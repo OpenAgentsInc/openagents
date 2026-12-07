@@ -203,7 +203,7 @@ final class MobileAccountController: NSObject, ObservableObject, ASWebAuthentica
         var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 15)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = Data("{\"returnTo\":\"/claim?auto_claim=1\",\"nativeRedirectUri\":\"openagents://github/callback\"}".utf8)
+        req.httpBody = Data("{\"returnTo\":\"/settings/accounts\",\"nativeRedirectUri\":\"openagents://github/callback\"}".utf8)
         do {
             let authed = try await auth.authorize(req)
             let (data, resp) = try await URLSession.shared.data(for: authed)

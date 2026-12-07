@@ -648,7 +648,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
   })
 
   rt.authManager.setGitHubCallbackHandler(() => {
-    rt.windowBus.pushEventToWeb({ kind: "creditsRefresh", autoClaim: true })
+    rt.windowBus.pushEventToWeb({ kind: "creditsRefresh" })
   })
 
   if (!resumeAuthListenerAttached && powerMonitor && typeof powerMonitor.on === "function") {

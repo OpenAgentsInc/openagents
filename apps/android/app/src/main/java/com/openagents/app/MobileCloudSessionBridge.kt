@@ -472,27 +472,6 @@ class MobileCloudSessionBridge(
         }
     }
 
-    suspend fun claimStarterCredits(): JSONObject {
-        if (!authVerified || !auth.isLoggedIn) {
-            return JSONObject().put("ok", false).put("error", "Not logged in.")
-        }
-        return withContext(Dispatchers.IO) {
-            try {
-                val token = auth.validAccessToken()
-                val resp = authorizedRequest("POST", "/api/credits/claim", "{}", token, 20_000)
-                val obj = parseJson(resp.body) ?: JSONObject()
-                val ok = resp.status in 200..299 && obj.optBoolean("ok", false)
-                obj.put("ok", ok)
-                if (!ok && obj.optString("error", "").isEmpty()) {
-                    obj.put("error", "Could not claim \$100 starter credits (HTTP ${resp.status}).")
-                }
-                obj
-            } catch (e: Exception) {
-                JSONObject().put("ok", false).put("error", e.message ?: "Could not claim \$100 starter credits.")
-            }
-        }
-    }
-
     suspend fun requestGitHubConnectUrl(): JSONObject {
         if (!authVerified || !auth.isLoggedIn) {
             return JSONObject().put("ok", false).put("message", "Not logged in.")
@@ -501,7 +480,7 @@ class MobileCloudSessionBridge(
             try {
                 val token = auth.validAccessToken()
                 val payload = JSONObject()
-                    .put("returnTo", "/claim?auto_claim=1")
+                    .put("returnTo", "/settings/accounts")
                     .put("nativeRedirectUri", "openagents://github/callback")
                 val resp = authorizedRequest("POST", "/api/auth/github/connect", payload.toString(), token, 15_000)
                 val obj = parseJson(resp.body)

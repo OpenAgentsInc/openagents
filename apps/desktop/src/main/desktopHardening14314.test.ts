@@ -805,9 +805,6 @@ describe("Desktop security & process hardening (#14314)", () => {
       getCreditsStatus: async () => {
         throw new Error("credits_status_boom")
       },
-      claimStarterCredits: async () => {
-        throw new Error("credits_claim_boom")
-      },
       startGitHubConnect: async () => {
         throw new Error("github_connect_boom")
       },
@@ -869,7 +866,6 @@ describe("Desktop security & process hardening (#14314)", () => {
       { id: "r3", method: "authOAuth", expectedErr: "oauth_boom" },
       { id: "r4", method: "authSyncToken", expectedErr: "sync_token_boom" },
       { id: "r5", method: "creditsStatus", expectedErr: "credits_status_boom" },
-      { id: "r6", method: "creditsClaim", expectedErr: "credits_claim_boom" },
       { id: "r7", method: "connectGitHub", expectedErr: "github_connect_boom" },
       { id: "r8", method: "cloudApi", expectedErr: "cloud_api_boom" },
       { id: "r9", method: "authLogout", expectedErr: "logout_boom" }

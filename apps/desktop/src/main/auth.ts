@@ -902,20 +902,9 @@ export class DesktopAuthManager {
     }
   }
 
-  async claimStarterCredits(): Promise<Record<string, unknown>> {
-    const res = await this.authorizedJson("POST", "/api/credits/claim", {})
-    if (res.json) {
-      return {
-        ...res.json,
-        ok: res.status >= 200 && res.status < 300 && res.json["ok"] === true
-      }
-    }
-    return { ok: false, error: "Could not claim $100 starter credits." }
-  }
-
   async startGitHubConnect(): Promise<Record<string, unknown>> {
     const res = await this.authorizedJson("POST", "/api/auth/github/connect", {
-      returnTo: "/claim?auto_claim=1",
+      returnTo: "/settings/accounts",
       nativeRedirectUri: "openagents://github/callback"
     })
     const url =

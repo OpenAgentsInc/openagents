@@ -311,7 +311,7 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
 
     @objc private func handleWillEnterForegroundNotification() {
         bridge.syncAppAuthIfUnverified()
-        bridge.notifyCreditsRefresh(autoClaim: false)
+        bridge.notifyCreditsRefresh()
     }
 
     @objc private func handleDeepLinkNotification(_ note: Notification) {
@@ -319,7 +319,7 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
         let host = (url.host ?? "").lowercased()
         let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         if host == "github" {
-            bridge.notifyCreditsRefresh(autoClaim: true)
+            bridge.notifyCreditsRefresh()
             return
         }
         if host == "ask" {

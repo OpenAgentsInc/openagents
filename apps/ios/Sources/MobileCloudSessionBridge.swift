@@ -1099,32 +1099,6 @@ final class MobileCloudSessionBridge {
         }
     }
 
-    func claimStarterCredits() async -> [String: Any] {
-        guard authVerified, account.auth.loggedIn else {
-            return ["ok": false, "error": "Not logged in."]
-        }
-        guard let url = URL(string: apiOrigin + "/api/credits/claim") else {
-            return ["ok": false, "error": "Invalid credits claim URL."]
-        }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 20)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = Data("{}".utf8)
-        do {
-            let authed = try await account.auth.authorize(req)
-            let (data, resp) = try await urlSession.data(for: authed)
-            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            if var obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-                obj["ok"] = (200..<300).contains(status) && ((obj["ok"] as? Bool) ?? false)
-                return obj
-            }
-            return ["ok": false, "error": "Could not claim $100 starter credits (HTTP \(status))."]
-        } catch {
-            return ["ok": false, "error": error.localizedDescription]
-        }
-    }
-
     func connectGitHub() async -> [String: Any] {
         guard authVerified, account.auth.loggedIn else {
             return ["ok": false, "message": "Not logged in."]
@@ -1137,7 +1111,7 @@ final class MobileCloudSessionBridge {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let payload: [String: Any] = [
-            "returnTo": "/claim?auto_claim=1",
+            "returnTo": "/settings/accounts",
             "nativeRedirectUri": "openagents://github/callback",
         ]
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)

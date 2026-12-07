@@ -81,8 +81,8 @@ class MobileBridgeHost(
         }
     }
 
-    fun notifyCreditsRefresh(autoClaim: Boolean = false) {
-        pushAppEvent(JSONObject().put("kind", "creditsRefresh").put("autoClaim", autoClaim))
+    fun notifyCreditsRefresh() {
+        pushAppEvent(JSONObject().put("kind", "creditsRefresh"))
     }
 
     fun cancelAllStreams() {
@@ -197,13 +197,6 @@ class MobileBridgeHost(
                 val id = msg.optString("id", "")
                 scope.launch {
                     val res = sessionBridge.getCreditsStatus()
-                    sendAppRpcReply(id, res)
-                }
-            }
-            "creditsClaim" -> {
-                val id = msg.optString("id", "")
-                scope.launch {
-                    val res = sessionBridge.claimStarterCredits()
                     sendAppRpcReply(id, res)
                 }
             }

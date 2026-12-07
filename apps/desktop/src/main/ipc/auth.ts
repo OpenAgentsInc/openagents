@@ -357,20 +357,6 @@ export function handleDesktopAuthMessage(
         })
       return true
 
-    case "creditsClaim":
-      if (!rt.authVerified) {
-        replyRpc(id, { ok: false, error: "Not logged in." })
-        return true
-      }
-      void rt.authManager
-        .claimStarterCredits()
-        .then((res) => replyRpc(id, res))
-        .catch((err: unknown) => {
-          const message = formatAsyncRpcError(err, "Could not claim starter credits.")
-          replyRpc(id, { ok: false, error: message, message })
-        })
-      return true
-
     case "connectGitHub":
       if (!rt.authVerified) {
         replyRpc(id, { ok: false, message: "Not logged in." })

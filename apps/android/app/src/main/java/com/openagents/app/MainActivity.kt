@@ -187,7 +187,7 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
             window.decorView.postDelayed({ sessionBridge.cancelPendingOAuthIfNeeded() }, 600L)
         }
         bridgeHost.syncAppAuthIfUnverified()
-        bridgeHost.notifyCreditsRefresh(autoClaim = false)
+        bridgeHost.notifyCreditsRefresh()
     }
 
     override fun onDestroy() {
@@ -218,7 +218,7 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
         }
         if (data.host.equals("github", ignoreCase = true)) {
             launchingOAuthTab = false
-            bridgeHost.notifyCreditsRefresh(autoClaim = true)
+            bridgeHost.notifyCreditsRefresh()
             return
         }
         bridgeHost.pushEvent("mobile.openDeepLink", JSONObject().put("url", rawUrl))
