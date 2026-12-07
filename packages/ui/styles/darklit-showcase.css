@@ -1,0 +1,259 @@
+/* Showcase screens (packages/ui/src/showcase/screens): the layout of a
+ * 1440 by 900 frame around kit components. Fixtures for the library, not
+ * product surfaces. Tokens only. No shadows, gradients or fills of colour.
+ */
+@layer oa.workbench {
+  .oa-screen {
+    position: relative;
+    display: flex;
+    flex: none;
+    width: 1440px;
+    height: 900px;
+    overflow: hidden;
+    background: var(--oa-void);
+    color: var(--oa-ink-body);
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    line-height: 18px;
+    text-align: left;
+  }
+  .oa-screen-main {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .oa-screen-body {
+    display: flex;
+    flex: 1 1 0;
+    min-height: 0;
+  }
+  .oa-screen-pane {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-width: 0;
+    padding: 12px 24px 24px 12px;
+  }
+  .oa-screen-column {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: 24px;
+    width: 100%;
+    min-height: 0;
+  }
+  .oa-screen-pane[data-narrow="true"] > .oa-screen-column {
+    max-width: 720px;
+    margin-inline: auto;
+  }
+  .oa-screen-side {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    width: 400px;
+    border-left: 1px solid var(--oa-hairline-subtle);
+    background: var(--oa-surface-0);
+  }
+  .oa-screen-side > .oa-panel-header {
+    padding-inline: 24px 14px;
+  }
+  .oa-screen-side-body {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: 24px;
+    min-height: 0;
+    padding: 12px 24px 24px;
+  }
+  .oa-screen-block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .oa-screen-label {
+    margin: 0;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    font-weight: 500;
+    line-height: 16px;
+  }
+  .oa-screen-text {
+    margin: 0;
+    color: var(--oa-ink-body);
+    font-size: var(--text-body);
+    line-height: 22px;
+    letter-spacing: -0.006em;
+  }
+  .oa-screen-text[data-lead="true"] {
+    color: var(--oa-ink-primary);
+  }
+  .oa-screen-text[data-quiet="true"] {
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    line-height: 16px;
+    letter-spacing: 0;
+  }
+  .oa-screen-by {
+    margin-right: 8px;
+    color: var(--oa-ink-muted);
+  }
+  .oa-screen-meta {
+    color: var(--oa-ink-muted);
+    font-size: var(--text-ui);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  /* A line of controls: what it says at the left, the action at the right edge. */
+  .oa-screen-bar {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 32px;
+  }
+  .oa-screen-bar > [data-grow] {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .oa-screen-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 16px 24px 24px;
+  }
+  .oa-screen-pane .oa-screen-actions {
+    padding: 0;
+  }
+  /* Rows in a pane line their labels up with the text above them. */
+  .oa-screen .oa-screen-rows {
+    margin-inline: -8px;
+  }
+  /* Every row here leads with a bright name, so the selected one also takes a wash. */
+  .oa-screen-rows > .oa-row[data-selected="true"] {
+    background: var(--oa-surface-1);
+  }
+  /* A ghost action's text ends on the same edge as a value or a switch. */
+  .oa-screen-rows .oa-row-control > .oa-btn[data-variant="ghost"] {
+    margin-right: -10px;
+  }
+  .oa-screen-fold {
+    padding: 0 0 8px 24px;
+  }
+  /* One muted line under a list: something that is off, and stays off. */
+  .oa-screen-note {
+    margin: 0;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-ui);
+    line-height: 18px;
+  }
+  .oa-screen-rows > .oa-screen-fold + .oa-row {
+    border-top: 1px solid var(--oa-hairline-subtle);
+  }
+  .oa-shell-header-end > .oa-screen-presence {
+    padding-right: 8px;
+  }
+  .oa-screen-fold-line {
+    display: flex;
+    align-items: center;
+    min-height: 28px;
+  }
+  /* The questions an agent pulled out of a thread, numbered. */
+  .oa-screen-questions {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .oa-screen-questions > li {
+    display: flex;
+    gap: 12px;
+  }
+  .oa-screen-questions > li > span {
+    flex: none;
+    width: 10px;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-body);
+    line-height: 22px;
+    font-variant-numeric: tabular-nums;
+  }
+  .oa-screen-decisions {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
+  .oa-screen-exchange {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    width: 100%;
+    max-width: 720px;
+    margin-inline: auto;
+  }
+  /* The capacity bar: a hairline track and how much of it is used. */
+  .oa-screen-capacity {
+    position: relative;
+    height: 2px;
+    border-radius: 0;
+    background: var(--oa-hairline);
+  }
+  .oa-screen-capacity > span {
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: var(--oa-ink-body);
+  }
+  /* Who else has the screen open: a dot and a name. */
+  .oa-screen-presence {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin: 0;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    line-height: 16px;
+  }
+  .oa-screen-graph {
+    flex: none;
+    height: 420px;
+  }
+  /* The contact sheet: every screen, scaled down, with one word under it. */
+  .oa-screen-sheet {
+    display: grid;
+    grid-template-columns: repeat(4, 320px);
+    gap: 32px 24px;
+    padding: 32px;
+    background: var(--oa-void);
+  }
+  .oa-screen-thumb {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+  }
+  .oa-screen-thumb-frame {
+    width: 320px;
+    height: 200px;
+    overflow: hidden;
+    border-radius: var(--oa-radius-control);
+    outline: 1px solid var(--oa-hairline);
+  }
+  .oa-screen-thumb-frame {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+  }
+  .oa-screen-thumb-frame .oa-screen {
+    transform: scale(0.2222);
+    transform-origin: 0 0;
+    pointer-events: none;
+  }
+  .oa-screen-thumb > figcaption {
+    color: var(--oa-ink-muted);
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    line-height: 18px;
+  }
+}
