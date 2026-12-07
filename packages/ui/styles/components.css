@@ -3571,6 +3571,116 @@
     background: var(--oa-surface-2);
   }
 
+  /* ---- Thread views (DESIGN-SYSTEM §5.9): the dock slot and one view ---- */
+
+  .oa-thread-view-dock {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  /* On a phone the dock sits above the composer, centred. */
+  @media (max-width: 767px) {
+    .oa-thread-view-dock {
+      display: flex;
+      justify-content: center;
+      padding: 8px 12px 0;
+    }
+  }
+
+  .oa-thread-view {
+    display: flex;
+    flex: 1 1 0;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: var(--oa-void);
+    animation: oa-thread-view-in var(--oa-dur-base) var(--oa-ease);
+  }
+
+  .oa-thread-view > .oa-panel-header {
+    flex-shrink: 0;
+    padding: 12px 24px;
+  }
+
+  /* Beside the stream at 1440px and wider. */
+  .oa-thread-view[data-column="true"] {
+    flex: 0 0 44%;
+    max-width: 720px;
+    border-left: 1px solid var(--oa-hairline);
+  }
+
+  .oa-thread-view-scroll {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: none;
+    padding: 4px 24px 24px;
+  }
+
+  .oa-thread-view:not([data-column="true"]) > .oa-thread-view-scroll > * {
+    width: 100%;
+    max-width: 880px;
+    margin-inline: auto;
+  }
+
+  .oa-thread-workspace-view {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .oa-thread-view-rows {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .oa-thread-view-note {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 0;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-sm);
+    line-height: 20px;
+  }
+
+  .oa-thread-view > .oa-thread-view-note {
+    padding: 12px 24px;
+  }
+
+  .oa-thread-view-skeleton {
+    height: 96px;
+    border-radius: var(--oa-radius-control);
+    background: var(--oa-surface-2);
+  }
+
+  @keyframes oa-thread-view-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @media (max-width: 767px) {
+    .oa-thread-view > .oa-panel-header {
+      padding: 12px 16px;
+    }
+    .oa-thread-view-scroll {
+      padding: 4px 16px 16px;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .oa-thread-view {
+      animation: none;
+    }
+  }
+
   .oa-diff-comment-target {
     color: var(--oa-ink-muted);
     font-size: var(--text-micro);

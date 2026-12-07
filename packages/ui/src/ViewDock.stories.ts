@@ -16,13 +16,11 @@ export default defineStories({
     ViewDock(h, {
       key: `${ctx.key}-dock`,
       label: "Views",
-      // `message-square`, `list-checks` and `layers` stand in until the icons
-      // agent lands the Ring tile, `rail` and `grid-dots` glyphs.
       items: [
         { value: "thread", icon: "message-square", label: "Thread" },
-        { value: "structure", icon: "list-checks", label: "Structure" },
-        { value: "canvas", icon: "layers", label: "Canvas" },
-        { value: "changes", icon: "git-diff", label: "Changes" },
+        { value: "structure", icon: "rail", label: "Structure" },
+        { value: "canvas", icon: "grid-dots", label: "Canvas" },
+        { value: "changes", icon: "diff", label: "Changes" },
         { value: "files", icon: "folder", label: "Files" },
         { value: "terminal", icon: "terminal", label: "Terminal" }
       ],

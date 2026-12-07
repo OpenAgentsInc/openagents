@@ -120,6 +120,7 @@ import {
   sessionViewUpdateHandlers,
   type WorkspaceHeaderViewContext
 } from "./slices/SessionViewSlice.ts"
+import { threadViewsUpdateHandlers } from "./slices/ThreadViewsSlice.ts"
 import {
   renderDomainWorkspaceScreen,
   renderEarlyPublicOrAuthRoute,
@@ -156,11 +157,13 @@ const hydrateBrowserQueriesSubscription = Subscription.make(
         if (typeof window === "undefined") return undefined
         const isMobileNow = () => window.innerWidth < 768
         const isUltrawideNow = () => window.innerWidth >= 1600
+        const isWideNow = () => window.innerWidth >= 1440
         Queue.offerUnsafe(
           queue,
           AppMessage.HydratedBrowser({
             isMobile: isMobileNow(),
-            isUltrawide: isUltrawideNow()
+            isUltrawide: isUltrawideNow(),
+            isWide: isWideNow()
           })
         )
         const onResize = () => {
@@ -168,7 +171,8 @@ const hydrateBrowserQueriesSubscription = Subscription.make(
             queue,
             AppMessage.ChangedViewport({
               isMobile: isMobileNow(),
-              isUltrawide: isUltrawideNow()
+              isUltrawide: isUltrawideNow(),
+              isWide: isWideNow()
             })
           )
         }
@@ -378,6 +382,7 @@ export const App = AppSpec.make({
     ...voiceUpdateHandlers,
     ...keybindingAndMruUpdateHandlers,
     ...sessionViewUpdateHandlers,
+    ...threadViewsUpdateHandlers,
     ...settingsAndOverlaysUpdateHandlers,
 
     ChangedRoute: ($, { route }) => {
@@ -413,11 +418,11 @@ export const App = AppSpec.make({
           nextSessionId === $.model.sessionId ? $.model.mcpElicitationErrors : {}
       })
     },
-    HydratedBrowser: ($, { isMobile, isUltrawide }) => {
+    HydratedBrowser: ($, { isMobile, isUltrawide, isWide }) => {
       const ultrawide = Boolean(isUltrawide)
       const nowMs = Date.now()
       if (isBrowserHydrated($.model.invalidations)) {
-        return $.evolve({ isMobile, isUltrawide: ultrawide, nowMs })
+        return $.evolve({ isMobile, isUltrawide: ultrawide, isWide: Boolean(isWide), nowMs })
       }
       const savedCtx = readWorkspaceContextHint()
       const routeProjectId =
@@ -454,6 +459,7 @@ export const App = AppSpec.make({
           (routeProjectId === null ? (savedCtx.activeEnvId ?? null) : null),
         isMobile,
         isUltrawide: ultrawide,
+        isWide: Boolean(isWide),
         sidebarOpen: isMobile ? false : $.model.sidebarOpen,
         projectOverviewOpen: isMobile ? false : $.model.projectOverviewOpen
       })
@@ -470,10 +476,11 @@ export const App = AppSpec.make({
           )
         : withTheme
     },
-    ChangedViewport: ($, { isMobile, isUltrawide }) =>
+    ChangedViewport: ($, { isMobile, isUltrawide, isWide }) =>
       $.evolve({
         isMobile,
         ...(isUltrawide !== undefined ? { isUltrawide } : {}),
+        ...(isWide !== undefined ? { isWide } : {}),
         ...(isMobile && !$.model.isMobile
           ? { sidebarOpen: false, projectOverviewOpen: false }
           : {})
@@ -583,10 +590,6 @@ export const App = AppSpec.make({
         sidebarOpen: !$.model.sidebarOpen
       }),
     ClosedSidebar: ($) => $.evolve({ sidebarOpen: false }),
-    ToggledThreadDetails: ($) =>
-      $.evolve({
-        threadDetailsOpen: !$.model.threadDetailsOpen
-      }),
     RequestedDetailsHandoff: ($, { target, desktopHostId }) =>
       $.run(
         Command.map(

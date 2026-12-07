@@ -15,6 +15,7 @@ import type { AuthStatusResult } from "../queries/WorkspaceQueries.ts"
 import { triggerMobileHaptic } from "../services/MobileBridge.ts"
 import { getDefaultOfflineOutbox } from "../services/OfflineOutbox.ts"
 import { AppMessage, type AppModel, type AppViewH, defineAppUpdateHandlers, type DesktopHostSelectSummary, invalidateQueryDomains } from "./AppTypes.ts"
+import { renderThreadViewDock } from "./ThreadViewsSlice.ts"
 
 export const offlineOutboxSubscription = Subscription.make(
   "openagents/AppOfflineOutbox",
@@ -782,12 +783,36 @@ export const buildWorkspaceHeaderMenu = (
       ? [
           { value: "copy", label: "Copy chat", icon: "copy" as const, testId: "header-copy-chat" },
           {
-            value: "details",
-            label: "Details",
-            icon: "panel-right" as const,
-            ...(model.threadDetailsOpen ? { checked: true } : {}),
-            testId: "toggle-thread-details-btn"
-          }
+            value: "preview",
+            label: "Preview",
+            icon: "play" as const,
+            ...(model.threadView === "preview" ? { checked: true } : {}),
+            testId: "thread-view-preview"
+          },
+          // A view sits beside the stream at 1440px and wider.
+          ...(model.isWide
+            ? [
+                {
+                  value: "view-split",
+                  label: "Split",
+                  icon: "panel-right" as const,
+                  ...(model.threadViewSplit ? { checked: true } : {}),
+                  testId: "thread-view-split"
+                }
+              ]
+            : []),
+          // The old details panel always offered this. The extended menu has its own.
+          ...(ctx.extendedUi
+            ? []
+            : [
+                {
+                  value: "btw",
+                  label: "Side question",
+                  icon: "message-square" as const,
+                  detail: "⌘⇧K",
+                  testId: "thread-view-side-chat"
+                }
+              ])
         ]
       : []),
     ...(ctx.extendedUi && hasThread && (model.isUltrawide || model.splitThreadId !== null)
@@ -850,8 +875,12 @@ const workspaceHeaderMenuTarget = (
       })
     case "copy":
       return AppMessage.RequestedCopyChat({ text: ctx.fullChatCopyText })
-    case "details":
-      return AppMessage.ToggledThreadDetails()
+    case "preview":
+      return AppMessage.SelectedThreadView({
+        view: model.threadView === "preview" ? "thread" : "preview"
+      })
+    case "view-split":
+      return AppMessage.ToggledThreadViewSplit()
     case "split":
       return AppMessage.ToggledSplitThreadCompare()
     case "btw":
@@ -909,6 +938,22 @@ export const renderWorkspaceHeader = (
       ? { ring: { state: "semantic" as const, tone: "warn" as const, label: "Paused" } }
       : {}),
     focus,
+    // The view dock: the views of this one thread.
+    ...(ctx.onChatScreen && !model.isMobile
+      ? {
+          dock: renderThreadViewDock(
+            h,
+            model,
+            {
+              available: !ctx.isEmptyChat && !ctx.isLoadingConversation && !focus,
+              messages: [],
+              canEdit: true,
+              isDesktop: false
+            },
+            { menu: false }
+          )
+        }
+      : {}),
     menu: MoreMenu(h, {
       key: "workspace-header-menu",
       label: "More",

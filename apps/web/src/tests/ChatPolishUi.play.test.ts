@@ -50,7 +50,6 @@ import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspac
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
   formatTurnInfoText,
-  ThreadDetailsCard,
   TimelineMinimap
 } from "@openagentsinc/ui/ai"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
@@ -325,7 +324,7 @@ const makePolishAppLayer = (opts?: {
   )
 }
 
-describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer & ThreadDetailsCard", () => {
+describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer & thread views", () => {
   it.effect("renders non-overflowing sidebar lifecycle shelves with live archived count & read-only archive mode", () =>
     Effect.gen(function*() {
       window.localStorage.clear()
@@ -482,7 +481,7 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
     }).pipe(Effect.provide(TestHost.layer()))
   )
 
-  it.effect("renders floating ThreadDetailsCard, dispatches handoff, shifts below FindBar, and auto-hides on Right Panel or Zen mode", () => {
+  it.effect("switches thread views from the dock and hides the dock in Zen mode", () => {
     const handoffCalls: Array<{
       readonly sessionId: string
       readonly target: "cloud" | "desktop"
@@ -497,51 +496,43 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       })
       yield* TestClock.adjust("80 millis")
 
-      // Visible by default on active thread when Right Panel is closed
-      yield* play.expect(Locator.testId("thread-details-card")).toExist()
-      yield* play.expect(Locator.testId("thread-details-target-btn")).toHaveText("Cloud Sandbox")
-      yield* play.expect(Locator.testId("thread-details-commit-pr-btn")).toExist()
-      yield* play.expect(Locator.testId("thread-details-changes-btn")).toExist()
-      yield* play.expect(Locator.testId("thread-details-files-btn")).toExist()
-      yield* play.expect(Locator.testId("thread-details-terminal-btn")).toExist()
-      yield* play.expect(Locator.testId("thread-details-preview-btn")).toExist()
+      // The dock shows the views of the thread. The stream is the view at rest.
+      yield* play.expect(Locator.testId("thread-view-dock")).toExist()
+      yield* play.expect(Locator.testId("thread-view-pane")).toBeAbsent()
+      yield* play
+        .expect(Locator.testId("thread-view-dock-thread"))
+        .toHaveAttribute("aria-selected", "true")
+      for (const view of ["structure", "changes", "files", "terminal"]) {
+        yield* play.expect(Locator.testId(`thread-view-dock-${view}`)).toExist()
+      }
 
-      // Clicking execution target opens inline handoff switcher and triggers HandoffTargetCommand
-      yield* play.click(Locator.testId("thread-details-target-btn"))
+      // A tile replaces the stream with that view. The composer stays.
+      yield* play.click(Locator.testId("thread-view-dock-structure"))
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("thread-details-handoff-menu")).toExist()
-      yield* play.click(Locator.testId("thread-details-handoff-desktop-host_mac_studio"))
-      yield* TestClock.adjust("20 millis")
-      expect(handoffCalls).toEqual([
-        {
-          sessionId: "sess_active_1",
-          target: "desktop",
-          desktopHostId: "host_mac_studio"
-        }
-      ])
+      yield* play.expect(Locator.testId("thread-view-pane")).toHaveAttribute("data-view", "structure")
+      yield* play.expect(Locator.testId("thread-structure")).toExist()
+      yield* play.expect(Locator.testId("thread-view-header")).toHaveText("Structure")
 
-      // Opening FindBar keeps the dedicated right details sidebar docked cleanly alongside the center column
-      yield* play.press("f", { meta: true })
+      yield* play.click(Locator.testId("thread-view-dock-files"))
       yield* TestClock.adjust("20 millis")
-      const sidebarClass = attrOf(play.root.get(Locator.testId("thread-details-card")), "class") ?? ""
-      expect(sidebarClass).toContain("border-l")
-      yield* play.click(Locator.testId("thread-find-close"))
-      yield* TestClock.adjust("20 millis")
+      yield* play.expect(Locator.testId("thread-view-pane")).toHaveAttribute("data-view", "files")
 
-      // Header panel-right button toggles right details sidebar off and back on
+      // Preview is behind the header's menu.
       yield* play.click(Locator.testId("workspace-header-menu"))
-      yield* play.click(Locator.testId("toggle-thread-details-btn"))
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("thread-details-card")).toBeAbsent()
-      yield* play.click(Locator.testId("workspace-header-menu"))
-      yield* play.click(Locator.testId("toggle-thread-details-btn"))
+      yield* play.click(Locator.testId("thread-view-preview"))
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("thread-details-card")).toExist()
+      yield* play.expect(Locator.testId("thread-view-pane")).toHaveAttribute("data-view", "preview")
 
-      // Entering Zen mode hides ThreadDetailsCard
+      // The Thread tile brings the stream back.
+      yield* play.click(Locator.testId("thread-view-dock-thread"))
+      yield* TestClock.adjust("20 millis")
+      yield* play.expect(Locator.testId("thread-view-pane")).toBeAbsent()
+
+      // Zen mode hides the dock.
       yield* play.press("z", { meta: true, shift: true })
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("thread-details-card")).toBeAbsent()
+      yield* play.expect(Locator.testId("thread-view-dock")).toBeAbsent()
 
       // Command Palette includes keyboard hint footer
       yield* play.press("z", { meta: true, shift: true })
@@ -592,16 +583,8 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
     ).toBe("gemini-4-neon · end_turn")
   })
 
-  it.effect("renders ThreadDetailsCard standalone cleanly when closed vs open and monochrome Switch", () =>
+  it.effect("renders a monochrome Switch", () =>
     Effect.gen(function*() {
-      const closedPlay = yield* HtmlPlay.make(ThreadDetailsCard, {
-        open: false,
-        executionTarget: "cloud",
-        targetLabel: "Cloud Sandbox",
-        workspaceLabel: "OpenAgents"
-      })
-      yield* closedPlay.expect(Locator.testId("thread-details-card")).toBeAbsent()
-
       const { Html } = yield* Effect.promise(() => import("effect/ui/html"))
       const { Schema } = yield* Effect.promise(() => import("effect"))
       const SwitchHost = Html.component({

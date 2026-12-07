@@ -29,6 +29,8 @@ export interface ShellHeaderOptions<Msg> {
   readonly titleTestId?: string | undefined
   /** The state of the thing in the title, such as the working arc. */
   readonly ring?: RingGlyphOptions | undefined
+  /** The view dock of a thread, before `···`. Hidden in focus mode. */
+  readonly dock?: UiSlot<Msg> | undefined
   /** The one `···`. A `MoreMenu`. */
   readonly menu?: UiSlot<Msg> | undefined
   /** Focus mode: the menu is hidden. The leading control and the title stay. */
@@ -74,8 +76,8 @@ export const ShellHeader = <Msg>(h: Html.H<Msg>, options: ShellHeaderOptions<Msg
           .attrs({ "data-testid": options.titleTestId, title: options.titleHidden === true ? undefined : options.title })
           .children(options.title)
       ),
-      !focus && options.menu !== undefined
-        ? h.div.class("oa-shell-header-end").children(options.menu)
+      !focus && (options.menu !== undefined || options.dock !== undefined)
+        ? h.div.class("oa-shell-header-end").children(options.dock ?? null, options.menu ?? null)
         : null
     )
   return options.key !== undefined ? header.key(options.key) : header

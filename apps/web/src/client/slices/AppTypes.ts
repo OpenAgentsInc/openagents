@@ -188,6 +188,17 @@ export const invalidationToken = (
   domain: InvalidationDomain
 ): number => inv[domain]
 
+/** The views of one thread. The view dock switches between them. */
+export const ThreadViewName = Schema.Literals([
+  "thread",
+  "structure",
+  "changes",
+  "files",
+  "terminal",
+  "preview"
+])
+export type ThreadViewName = typeof ThreadViewName.Type
+
 export const AppModel = Schema.Struct({
   route: AppRoute,
   theme: UiThemeMode,
@@ -204,7 +215,9 @@ export const AppModel = Schema.Struct({
   isMobile: Schema.Boolean,
   isUltrawide: Schema.Boolean,
   sidebarOpen: Schema.Boolean,
-  threadDetailsOpen: Schema.Boolean,
+  isWide: Schema.Boolean,
+  threadView: ThreadViewName,
+  threadViewSplit: Schema.Boolean,
   terminalDrawerOpen: Schema.Boolean,
   terminalDrawerHeight: Schema.Number,
   previewMiniPlayerOpen: Schema.Boolean,
@@ -282,11 +295,13 @@ export const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
   HydratedBrowser: {
     isMobile: Schema.Boolean,
-    isUltrawide: Schema.optional(Schema.Boolean)
+    isUltrawide: Schema.optional(Schema.Boolean),
+    isWide: Schema.optional(Schema.Boolean)
   },
   ChangedViewport: {
     isMobile: Schema.Boolean,
-    isUltrawide: Schema.optional(Schema.Boolean)
+    isUltrawide: Schema.optional(Schema.Boolean),
+    isWide: Schema.optional(Schema.Boolean)
   },
   SelectedModel: {
     model: Schema.String,
@@ -316,7 +331,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedCopyChat: { text: Schema.String },
   /** Opens a same-origin page in this tab, such as the site home or the GitHub connect flow. */
   RequestedOpenPath: { url: Schema.String },
-  ToggledThreadDetails: {},
+  SelectedThreadView: { view: ThreadViewName },
+  ToggledThreadViewSplit: {},
+  OpenedStructurePoint: { messageId: Schema.String, messageIndex: Schema.Number },
   RequestedDetailsHandoff: {
     target: Schema.Literals(["cloud", "desktop"]),
     desktopHostId: Schema.optional(Schema.String)
@@ -702,7 +719,9 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     isMobile: false,
     isUltrawide: false,
     sidebarOpen: true,
-    threadDetailsOpen: true,
+    isWide: false,
+    threadView: "thread" as const,
+    threadViewSplit: false,
     terminalDrawerOpen: false,
     terminalDrawerHeight: 260,
     previewMiniPlayerOpen: false,

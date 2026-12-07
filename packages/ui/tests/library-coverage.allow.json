@@ -86,7 +86,6 @@
   "StatusDot",
   "ThemeProvider",
   "ThreadActivityAnnouncer",
-  "ThreadDetailsCard",
   "ThreadFindBar",
   "TimelineMinimap",
   "TlsProbeBarView",

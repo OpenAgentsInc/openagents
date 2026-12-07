@@ -10,7 +10,7 @@ import { findMatchesInMessages } from "@openagentsinc/shared/thread-hygiene.ts"
 import { isWebExtendedWorkspaceUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
 import type { ChatMessage, SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import type { DesktopHostState } from "@openagentsinc/shared/desktop-bridge.ts"
-import { ErrorBanner, OfflineOutboxIndicator, renderEmptyHero, renderTodosPanel, renderTranscript, ThreadDetailsCard, ThreadFindBar } from "@openagentsinc/ui/ai"
+import { ErrorBanner, OfflineOutboxIndicator, renderEmptyHero, renderTodosPanel, renderTranscript, ThreadFindBar } from "@openagentsinc/ui/ai"
 import type { OAComposerRuntimeOption } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Alert, Button, EmptyMessage, LoadingIndicator, MoreMenu, Select } from "@openagentsinc/ui/primitives"
@@ -24,6 +24,13 @@ import type { PlatformCapabilitiesInfo } from "../services/PlatformCapabilities.
 import { AppMessage, type AppModel, type AppViewH, type DesktopHostSelectSummary } from "./AppTypes.ts"
 import { orderThreadsForDirectJump } from "./KeybindingAndMruSlice.ts"
 import { AttachTerminalDrawerResize } from "./SessionViewSlice.ts"
+import {
+  activeThreadView,
+  renderThreadViewDock,
+  renderThreadViewPane,
+  threadViewIsColumn,
+  type ThreadViewContext
+} from "./ThreadViewsSlice.ts"
 
 type TurnStats = NonNullable<SessionSnapshot["stats"]>
 
@@ -129,26 +136,17 @@ export const renderActiveSessionChatMain = (
     model.findOpen && activeFindMatch !== null
       ? activeFindMatch.messageIndex
       : model.scrollToMessageIndex
-  const showThreadDetailsCard =
-    !isEmptyChat &&
-    !isLoadingConversation &&
-    model.activityLogMode !== "zen" &&
-    model.threadDetailsOpen
-  const detailsExecutionTarget: "cloud" | "desktop" =
-    snapshot?.executionTarget === "desktop" ? "desktop" : "cloud"
-  const matchedDesktopHost =
-    detailsExecutionTarget === "desktop" && snapshot?.desktopHostId
-      ? desktopHosts.find((host) => host.id === snapshot.desktopHostId)
-      : undefined
-  const detailsTargetLabel =
-    detailsExecutionTarget === "desktop"
-      ? matchedDesktopHost?.label || desktopHost?.folderLabel || "Desktop Host"
-      : "Cloud Sandbox"
-  const detailsPrimaryRepo = effectiveEnvRepos[0]?.slug
-  const detailsBranchLabel = isDesktop
-    ? desktopHost?.gitBranch || effectiveEnvRepos[0]?.ref || "local"
-    : effectiveEnvRepos[0]?.ref ||
-      (effectiveEnvRepos.length > 1 ? `${effectiveEnvRepos.length} repos` : "main")
+  const threadViewCtx: ThreadViewContext = {
+    available: !isEmptyChat && !isLoadingConversation && model.activityLogMode !== "zen",
+    messages: displayMessages,
+    canEdit: !model.activeConversationArchived,
+    isDesktop
+  }
+  const threadViewColumn = threadViewIsColumn(model, threadViewCtx)
+  // A view replaces the stream, unless it sits beside it as a column.
+  const threadViewPane = renderThreadViewPane(h, model, threadViewCtx)
+  const threadViewReplacesStream =
+    activeThreadView(model, threadViewCtx) !== "thread" && !threadViewColumn
   const effectiveRuntimeCaps =
     activeRuntimeRecord?.capabilities ?? snapshot?.runtimeCapabilities ?? null
   const projectExplicitlyRepoLess =
@@ -310,6 +308,8 @@ export const renderActiveSessionChatMain = (
             .children(LoadingIndicator(h, { size: 18, label: "Loading conversation" }))
         : isEmptyChat
           ? renderEmptyHero(h, { projectName: headerProject?.name ?? effectiveProject?.name })
+          : threadViewReplacesStream
+            ? threadViewPane
           : renderTranscript(h, displayMessages, {
               sessionId: model.sessionId,
               projectId: effectiveProject?.id ?? snapshot?.projectId ?? null,
@@ -346,7 +346,7 @@ export const renderActiveSessionChatMain = (
               activeFindOccurrenceIndex,
               minimapEnabled: model.minimapEnabled,
               activeMinimapMessageId: model.activeMinimapMessageId,
-              detailsCardVisible: showThreadDetailsCard,
+              detailsCardVisible: threadViewColumn,
               scrollToMessageIndex: effectiveScrollIndex,
               onMinimapJump: (messageId) => {
                 const idx = displayMessages.findIndex((m) => m.id === messageId)
@@ -422,6 +422,8 @@ export const renderActiveSessionChatMain = (
               },
               onMcpAppOpenLink: ({ url }) => AppMessage.RequestedMcpAppOpenLink({ url })
             }),
+
+      model.isMobile ? renderThreadViewDock(h, model, threadViewCtx) : null,
 
       model.activeConversationArchived
         ? null
@@ -682,55 +684,7 @@ export const renderActiveSessionChatMain = (
     .class("flex flex-1 min-w-0 min-h-0 overflow-hidden")
     .children(
       primaryMain,
-      showThreadDetailsCard
-        ? ThreadDetailsCard(h, {
-            key: `thread-details-${model.sessionId}`,
-            props: {
-              open: true,
-              executionTarget: detailsExecutionTarget,
-              targetLabel: detailsTargetLabel,
-              workspaceLabel: effectiveProject?.name || effectiveEnvName,
-              workspaceMode: activeWorkspaceMode,
-              ...(detailsPrimaryRepo !== undefined && activeWorkspaceMode === "code"
-                ? { repoLabel: detailsPrimaryRepo }
-                : {}),
-              ...(activeWorkspaceMode === "code" ? { branchLabel: detailsBranchLabel } : {}),
-              canHandoff: !model.activeConversationArchived,
-              ...(snapshot?.desktopHostId !== undefined
-                ? { desktopHostId: snapshot.desktopHostId }
-                : {}),
-              desktopHosts: desktopHosts.map((host) => ({
-                id: host.id,
-                label: host.label,
-                online: host.online
-              })),
-              findBarOpen: model.findOpen
-            },
-            onEmit: (ev) => {
-              if (ev._tag === "RequestedHandoff") {
-                return AppMessage.RequestedDetailsHandoff({
-                  target: ev.target,
-                  ...(ev.desktopHostId !== undefined ? { desktopHostId: ev.desktopHostId } : {})
-                })
-              }
-              if (ev._tag === "RequestedOpenEnvironments") {
-                return platform.local.localFilesystem && activeEnv.id === "local_mac"
-                  ? AppMessage.RequestedPickFolder()
-                  : AppMessage.OpenedEnvironments()
-              }
-              if (ev._tag === "RequestedOpenTerminal") {
-                return AppMessage.ToggledTerminalDrawer()
-              }
-              if (ev._tag === "RequestedOpenSideChat") {
-                return AppMessage.OpenedBtw()
-              }
-              if (ev._tag === "RequestedClose") {
-                return AppMessage.ToggledThreadDetails()
-              }
-              return undefined
-            }
-          })
-        : null
+      threadViewColumn ? threadViewPane : null
     )
 
   if (model.splitThreadId === null) {

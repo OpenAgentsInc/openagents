@@ -102,7 +102,6 @@ import { EMPTY_ENV_ID } from "@openagentsinc/shared/environments.ts"
 import { resolveAdaptiveWorkbenchTabs } from "@openagentsinc/shared/right-panel.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
-import { ThreadDetailsCard } from "@openagentsinc/ui/ai"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()
 
@@ -1127,30 +1126,9 @@ const sampleKnowledgeConversations: ReadonlyArray<ConversationSummary> = [
 
 describe("ADE-4 @effect/ui HtmlPlay: Knowledge/Reader Mode & Briefings Sidebar Shelf (#52)", () => {
   it.effect(
-    "hides git/code chrome in ThreadDetailsCard and extracts Sources | Canvas | Drafts in knowledge mode",
+    "extracts Sources | Canvas | Drafts in knowledge mode",
     () =>
       Effect.gen(function*() {
-        // 1. Standalone ThreadDetailsCard in knowledge mode hides Commit/PR, Changes, and branch
-        const cardPlay = yield* HtmlPlay.make(ThreadDetailsCard, {
-          open: true,
-          executionTarget: "cloud",
-          targetLabel: "Cloud Sandbox",
-          workspaceLabel: "Research Notes",
-          workspaceMode: "knowledge",
-          repoLabel: "should-stay-hidden",
-          branchLabel: "main"
-        })
-        yield* cardPlay
-          .expect(Locator.testId("thread-details-card"))
-          .toHaveAttribute("data-workspace-mode", "knowledge")
-        yield* cardPlay.expect(Locator.testId("thread-details-commit-pr-btn")).toBeAbsent()
-        yield* cardPlay.expect(Locator.testId("thread-details-changes-btn")).toBeAbsent()
-        yield* cardPlay.expect(Locator.testId("thread-details-branch")).toBeAbsent()
-        yield* cardPlay.expect(Locator.testId("thread-details-sources-btn")).toExist()
-        yield* cardPlay.expect(Locator.testId("thread-details-canvas-btn")).toExist()
-        yield* cardPlay.expect(Locator.testId("thread-details-drafts-btn")).toExist()
-        yield* cardPlay.expect(Locator.testId("thread-details-side-chat-btn")).toExist()
-
         // 2. Snapshot artifact extraction in knowledge mode
         const extracted = extractKnowledgeArtifactsFromSnapshot(knowledgeSnapshot)
         expect(extracted.sources).toHaveLength(2)
@@ -1251,17 +1229,10 @@ describe("ADE-4 @effect/ui HtmlPlay: Knowledge/Reader Mode & Briefings Sidebar S
         })
         yield* TestClock.adjust("80 millis")
 
-        // 1. Auto-inferred Knowledge mode hides git/code chrome from ThreadDetailsCard and composer sub-bar!
-        yield* play
-          .expect(Locator.testId("thread-details-card"))
-          .toHaveAttribute("data-workspace-mode", "knowledge")
-        yield* play.expect(Locator.testId("thread-details-commit-pr-btn")).toBeAbsent()
-        yield* play.expect(Locator.testId("thread-details-changes-btn")).toBeAbsent()
-        yield* play.expect(Locator.testId("thread-details-branch")).toBeAbsent()
-        yield* play.expect(Locator.testId("thread-details-sources-btn")).toExist()
-
-        // 2. Clicking Side Chat on ThreadDetailsCard opens Quick Side Question (/btw) dialog
-        yield* play.click(Locator.testId("thread-details-side-chat-btn"))
+        // 1. The side question is behind the header's menu.
+        yield* play.click(Locator.testId("workspace-header-menu"))
+        yield* TestClock.adjust("20 millis")
+        yield* play.click(Locator.testId("thread-view-side-chat"))
         yield* TestClock.adjust("30 millis")
         yield* play.expect(Locator.testId("web-btw-dialog")).toExist()
 
