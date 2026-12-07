@@ -18,7 +18,7 @@ import { coveredExports, storyFiles } from "../src/library/registry.ts"
 const here = path.dirname(fileURLToPath(import.meta.url))
 const allowPath = path.join(here, "library-coverage.allow.json")
 /** The size of the list when the gate landed. Lower it as stories land. Never raise it. */
-const allowCeiling = 130
+const allowCeiling = 126
 
 /** A component is a PascalCase export that is a view function `(h, options)` or an `Html.component`. */
 const isComponent = (name: string, value: unknown): boolean => {

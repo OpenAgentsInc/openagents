@@ -1,6 +1,5 @@
 [
   "AgentSetupAction",
-  "ApprovalCardView",
   "ArtifactPreviewCard",
   "AssistantSelectionToolbar",
   "BrowserSignInCard",
@@ -34,7 +33,6 @@
   "DesktopUserBubble",
   "DiffPanel",
   "DiffView",
-  "DraftApprovalCard",
   "Drawer",
   "DrawerProvider",
   "EnvironmentsTopologyMap",
@@ -67,7 +65,6 @@
   "PullRequestReviewPane",
   "PushHooksApprovalDetails",
   "QuantumExposureScorecardView",
-  "QuestionCard",
   "QueuedRunsBar",
   "RightPanelTabs",
   "SarahPqcKnowledgeSourcesView",

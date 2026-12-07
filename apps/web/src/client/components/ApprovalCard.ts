@@ -18,7 +18,8 @@ export const ApprovalCardModel = Schema.Struct({
   status: ApprovalStatus,
   decision: Schema.NullOr(ApprovalDecision),
   selectedOption: Schema.NullOr(Schema.String),
-  error: Schema.NullOr(Schema.String)
+  error: Schema.NullOr(Schema.String),
+  detailsOpen: Schema.Boolean
 })
 export type ApprovalCardModel = typeof ApprovalCardModel.Type
 
@@ -26,6 +27,7 @@ export const ApprovalCardMessage = UiSchema.TaggedEnum({
   ClickedAllow: {},
   ClickedDeny: {},
   ClickedOption: { option: Schema.String },
+  ToggledDetails: { open: Schema.Boolean },
   SettledApprove: { result: CommandAck }
 })
 export type ApprovalCardMessage = typeof ApprovalCardMessage.Type
@@ -46,13 +48,17 @@ export const ApprovalCard = Html.component({
   model: ApprovalCardModel,
   message: ApprovalCardMessage
 }).make({
-  init: () => ({
+  init: ($) => ({
     status: "idle",
     decision: null,
     selectedOption: null,
-    error: null
+    error: null,
+    // A push with hooks opens with its hook files in view.
+    detailsOpen: $.props.permit.pushHooks !== undefined
   }),
   update: {
+    ToggledDetails: ($, { open }) => $.evolve({ detailsOpen: open }),
+
     ClickedAllow: ($) => {
       if ($.model.status === "submitting" || $.model.status === "resolved") {
         return $.model
@@ -132,6 +138,8 @@ export const ApprovalCard = Html.component({
       status: model.status,
       decision: model.decision,
       error: model.error,
+      detailsOpen: model.detailsOpen,
+      onToggleDetails: (open) => ApprovalCardMessage.ToggledDetails({ open }),
       onAllow: ApprovalCardMessage.ClickedAllow(),
       onDeny: ApprovalCardMessage.ClickedDeny(),
       onSelectOption: (option) => ApprovalCardMessage.ClickedOption({ option })

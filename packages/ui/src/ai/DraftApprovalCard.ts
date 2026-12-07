@@ -3,9 +3,9 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { EmailDraftRecord, type EmailPriority } from "@openagentsinc/shared/consumer-oauth.ts"
 import { Alert } from "../Alert.ts"
-import { Badge } from "../Badge.ts"
 import { Button } from "../Button.ts"
 import { Icon } from "../Icon.ts"
+import { RingGlyph } from "../RingGlyph.ts"
 import { Textarea } from "../Textarea.ts"
 
 export const DraftApprovalCardProps = Schema.Struct({
@@ -51,20 +51,14 @@ export const DraftApprovalCardEvents = UiSchema.TaggedEnum({
 })
 export type DraftApprovalCardEvents = typeof DraftApprovalCardEvents.Type
 
-const priorityBadgeMeta = (
-  priority: EmailPriority
-): {
-  readonly label: string
-  readonly color: "warning" | "secondary"
-  readonly variant: "soft" | "outline"
-} => {
+const priorityLabel = (priority: EmailPriority): string => {
   switch (priority) {
     case "vip":
-      return { label: "VIP", color: "warning", variant: "soft" }
+      return "VIP"
     case "actionable":
-      return { label: "Actionable", color: "secondary", variant: "outline" }
+      return "Actionable"
     case "fyi":
-      return { label: "FYI", color: "secondary", variant: "soft" }
+      return "FYI"
   }
 }
 
@@ -162,26 +156,18 @@ export const DraftApprovalCard = Html.component({
     const props = h.props
     const draft = props.draft
     const testId = props.testId ?? `draft-approval-card-${draft.draftId}`
-    const badgeMeta = priorityBadgeMeta(draft.priority)
+    const priority = priorityLabel(draft.priority)
 
     // Compact single-line monochrome resolved state once approved, snoozed, archived, or rejected
     if (draft.status !== "pending_approval") {
-      const iconName =
-        draft.status === "approved_sent"
-          ? "check"
-          : draft.status === "snoozed"
-            ? "clock"
-            : draft.status === "archived"
-              ? "archive"
-              : "x"
       const statusText =
         draft.status === "approved_sent"
           ? `Sent to ${draft.to}`
           : draft.status === "snoozed"
-            ? `Snoozed · ${draft.to}`
+            ? "Snoozed"
             : draft.status === "archived"
-              ? `Archived · ${draft.to}`
-              : `Rejected · ${draft.to}`
+              ? "Archived"
+              : "Rejected"
 
       return h.div
         .attrs({
@@ -189,22 +175,16 @@ export const DraftApprovalCard = Html.component({
           "data-draft-status": draft.status,
           "data-draft-priority": draft.priority
         })
-        .class(
-          "flex min-w-0 items-center justify-between gap-2 rounded-lg border border-subtle bg-surface-secondary px-3 py-2 text-xs text-secondary"
-        )
+        .class("flex min-w-0 items-center gap-2 px-1 py-1.5 text-[13px]")
         .children(
-          h.div.class("flex min-w-0 items-center gap-2").children(
-            Icon(h, { name: iconName, size: 13, className: "shrink-0 text-tertiary" }),
-            h.span.class("truncate font-medium text-primary").children(draft.subject),
-            h.span.class("text-tertiary").children("·"),
-            h.span.class("truncate text-secondary").children(statusText)
-          ),
-          Badge(h, {
-            color: badgeMeta.color,
-            variant: badgeMeta.variant,
-            size: "sm",
-            children: badgeMeta.label
-          })
+          RingGlyph(h, {
+            state: draft.status === "approved_sent" ? "semantic" : "idle",
+            tone: "ok",
+            settled: draft.status !== "approved_sent",
+            decorative: true
+          }),
+          h.span.class("truncate text-primary").children(draft.subject),
+          h.span.class("shrink-0 truncate text-tertiary").children(statusText)
         )
     }
 
@@ -226,19 +206,21 @@ export const DraftApprovalCard = Html.component({
         h.div.class("flex min-w-0 flex-col gap-1").children(
           h.div.class("flex min-w-0 items-center justify-between gap-2").children(
             h.div.class("flex min-w-0 items-center gap-2").children(
-              Icon(h, { name: "inbox", size: 14, className: "shrink-0 text-secondary" }),
+              RingGlyph(h, {
+                state: "semantic",
+                tone: "warn",
+                size: 12,
+                label: "Waiting on you"
+              }),
               h.span
                 .attrs({ "data-testid": "draft-approval-subject" })
                 .class("truncate text-sm font-medium text-primary")
                 .children(draft.subject)
             ),
-            Badge(h, {
-              color: badgeMeta.color,
-              variant: badgeMeta.variant,
-              size: "sm",
-              attrs: { "data-testid": "draft-approval-priority-badge" },
-              children: badgeMeta.label
-            })
+            h.span
+              .attrs({ "data-testid": "draft-approval-priority-badge" })
+              .class("shrink-0 text-xs text-tertiary")
+              .children(priority)
           ),
           h.div
             .attrs({ "data-testid": "draft-approval-recipient" })
@@ -248,7 +230,7 @@ export const DraftApprovalCard = Html.component({
               h.span.class("truncate text-primary").children(draft.to),
               ...(draft.cc
                 ? [
-                    h.span.class("text-tertiary").children("· Cc:"),
+                    h.span.class("text-tertiary").children("Cc:"),
                     h.span.class("truncate text-secondary").children(draft.cc)
                   ]
                 : [])
@@ -264,7 +246,7 @@ export const DraftApprovalCard = Html.component({
                 maxRows: 12,
                 autoResize: true,
                 disabled: busy,
-                placeholder: "Edit email reply before sending…",
+                placeholder: "Edit reply",
                 attrs: {
                   "data-testid": "draft-approval-textarea",
                   "aria-label": "Edit draft body"
@@ -288,7 +270,7 @@ export const DraftApprovalCard = Html.component({
                   disabled: busy || model.editedBody.trim().length === 0,
                   attrs: { "data-testid": "draft-save-edit-btn" },
                   onClick: DraftApprovalCardMessage.ClickedSaveEdit(),
-                  children: "Save draft"
+                  children: "Save"
                 })
               )
             )
@@ -315,8 +297,8 @@ export const DraftApprovalCard = Html.component({
             .attrs({ "data-testid": "draft-approval-safety-note" })
             .class("inline-flex min-w-0 items-center gap-1.5 text-xs text-tertiary")
             .children(
-              Icon(h, { name: "lock", size: 11, className: "shrink-0" }),
-              h.span.class("truncate").children("Requires your approval · Never sent automatically")
+              Icon(h, { name: "lock", size: 12, className: "shrink-0" }),
+              h.span.class("truncate").children("Never sent automatically")
             ),
           h.div.class("ml-auto flex flex-wrap shrink-0 items-center gap-1.5").children(
             Button(h, {
@@ -352,7 +334,7 @@ export const DraftApprovalCard = Html.component({
               onClick: DraftApprovalCardMessage.ClickedToggleEdit(),
               children: [
                 Icon(h, { name: "pencil", size: 12 }),
-                h.span(model.editing ? "Preview" : "Edit draft")
+                h.span(model.editing ? "Preview" : "Edit")
               ]
             }),
             Button(h, {

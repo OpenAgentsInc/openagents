@@ -8,6 +8,7 @@ import { Checkbox } from "../Checkbox.ts"
 import { Icon } from "../Icon.ts"
 import { Input } from "../Input.ts"
 import { Kbd } from "../Kbd.ts"
+import { RingGlyph } from "../RingGlyph.ts"
 import { Card } from "../Surface.ts"
 import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 
@@ -502,7 +503,7 @@ export const QuestionCard = Html.component({
       })
       .children(
         h.div
-          .class("flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-subtle bg-surface-secondary")
+          .class("flex items-center justify-between gap-2 px-3.5 py-2.5 border-b border-subtle")
           .children(
             primitiveButton(h)
               .attrs({
@@ -515,13 +516,14 @@ export const QuestionCard = Html.component({
               )
               .on("click", () => QuestionCardMessage.ToggledCollapsed())
               .children(
-                h.span.class("text-secondary shrink-0").children(
-                  Icon(h, { name: "message-square", size: 14 })
-                ),
-                h.span.class("text-xs font-medium text-primary truncate").children(headerTitle),
-                h.span.class("text-xs text-tertiary shrink-0").children(
-                  visibleFields.length === 1 ? "· 1 question" : `· ${visibleFields.length} questions`
-                )
+                RingGlyph(h, {
+                  state: "semantic",
+                  tone: "warn",
+                  size: 12,
+                  label: "Waiting on you",
+                  testId: "question-card-ring"
+                }),
+                h.span.class("text-[13px] text-primary truncate").children(headerTitle)
               ),
             Button(h, {
               color: "secondary",
