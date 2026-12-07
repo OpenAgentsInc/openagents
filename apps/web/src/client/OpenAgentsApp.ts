@@ -111,6 +111,7 @@ import {
   makeAppConvexTeamDetailsLiveSubscription,
   makeAppJobPollSubscription
 } from "./app/subscriptions.ts"
+import { makeAppEnvironmentsPresenceSubscription } from "./app/environmentsPresenceSubscription.ts"
 import { authAndConversationHandlers } from "./app/update/authAndConversationHandlers.ts"
 import { environmentsHandlers } from "./app/update/environmentsHandlers.ts"
 import {
@@ -376,6 +377,14 @@ export const OpenAgentsApp = Html.component({
       model.voice.status === "connecting" ||
       model.voice.status === "connected"
         ? [bareVoiceEventsSubscription]
+        : []),
+      ...(model.authState === "signed_in" || model.env.localPairedOrigin !== null
+        ? [
+            makeAppEnvironmentsPresenceSubscription(
+              model.env.localPairedOrigin ?? model.authAccountId ?? "pro",
+              model.activeView === "environments"
+            )
+          ]
         : []),
       ...(model.authState === "signed_in" && model.authAccountId.length > 0
         ? [

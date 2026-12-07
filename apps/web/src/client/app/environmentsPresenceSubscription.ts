@@ -1,0 +1,56 @@
+import { Subscription } from "effect/ui"
+import { Effect, Queue, Stream } from "effect"
+import { AppMsg } from "./msg.ts"
+
+/**
+ * Refreshes Pro connected machine presence and Local Direct paired host reachability
+ * on foreground resume (`visibilitychange` / `focus` / `online`) and polls every 20s
+ * while the Environments view is active (#14353).
+ */
+export const makeAppEnvironmentsPresenceSubscription = (
+  key: string,
+  pollWhileActive: boolean
+) =>
+  Subscription.make(
+    "openagents/AppEnvironmentsPresence",
+    [key, pollWhileActive] as const,
+    ([, shouldPoll]) =>
+      Stream.callback<AppMsg>((queue) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            const emitIfVisible = () => {
+              if (typeof document !== "undefined" && document.visibilityState !== "visible") {
+                return
+              }
+              Queue.offerUnsafe(queue, AppMsg.EnvPresenceRefreshRequested())
+            }
+            const onVisibility = () => {
+              if (typeof document !== "undefined" && document.visibilityState === "visible") {
+                Queue.offerUnsafe(queue, AppMsg.EnvPresenceRefreshRequested())
+              }
+            }
+            const onFocus = () => emitIfVisible()
+            const onOnline = () => emitIfVisible()
+            if (typeof document !== "undefined") {
+              document.addEventListener("visibilitychange", onVisibility)
+            }
+            if (typeof window !== "undefined") {
+              window.addEventListener("focus", onFocus)
+              window.addEventListener("online", onOnline)
+            }
+            const timer = shouldPoll ? setInterval(emitIfVisible, 20_000) : null
+            return () => {
+              if (timer !== null) clearInterval(timer)
+              if (typeof document !== "undefined") {
+                document.removeEventListener("visibilitychange", onVisibility)
+              }
+              if (typeof window !== "undefined") {
+                window.removeEventListener("focus", onFocus)
+                window.removeEventListener("online", onOnline)
+              }
+            }
+          }),
+          (cleanup) => Effect.sync(cleanup)
+        )
+      )
+  )

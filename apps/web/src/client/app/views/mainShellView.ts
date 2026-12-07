@@ -88,6 +88,12 @@ import {
   renderAppThreadViewPane
 } from "./threadViewsView.ts"
 import { renderAppDocsPane } from "./docsView.ts"
+import {
+  renderMobileOfflineTargetNotice,
+  renderMobileTargetChip,
+  renderMobileTargetSheet
+} from "./mobileTargetStripView.ts"
+import { renderMobilePairingSheet } from "./mobilePairingSheetView.ts"
 
 export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     setLatestAppVoiceModel(model)
@@ -208,6 +214,16 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     onDeleteEnvironment: (envId) => AppMsg.EnvDeletedEnvironment({ envId }),
                     onMintConnectCommand: () => AppMsg.EnvMintConnectCommand(),
                     onDismissConnectCommand: () => AppMsg.EnvConnectCommandDismissed(),
+                    onShareConnectCommand: () => AppMsg.EnvSharedConnectCommand(),
+                    onOpenPairSheet: () => AppMsg.EnvOpenedPairSheet({}),
+                    onClosePairSheet: () => AppMsg.EnvClosedPairSheet(),
+                    onPairModeChanged: (mode) => AppMsg.EnvPairDraftChanged({ field: "mode", value: mode }),
+                    onPairCodeChanged: (value) => AppMsg.EnvPairDraftChanged({ field: "code", value }),
+                    onSubmitPairCode: () => AppMsg.EnvSubmittedPairCode(),
+                    onPairLocalOriginChanged: (value) => AppMsg.EnvPairDraftChanged({ field: "origin", value }),
+                    onPairLocalTokenChanged: (value) => AppMsg.EnvPairDraftChanged({ field: "token", value }),
+                    onSubmitLocalPair: () => AppMsg.EnvSubmittedLocalPair(),
+                    onClearLocalPair: () => AppMsg.EnvClearedLocalPair(),
                     onRevokeHost: (hostId) => AppMsg.EnvRevokedHost({ hostId }),
                     onOpenHostSwarm: (hostId) => AppMsg.SwarmOpenedView({ hostId })
                   }
@@ -930,7 +946,10 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                 modelId ? { modelId } : {}
                               )
                           }
-                        })
+                        }),
+                        !isElectronLocalModelHost()
+                          ? renderMobileTargetChip(h, model.env, isBusy)
+                          : null
                       )
 
                     {
@@ -1001,6 +1020,9 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               : model.dictation.partial
 
                       return h.div.class("oa-app-form").children(
+                        !isElectronLocalModelHost()
+                          ? renderMobileOfflineTargetNotice(h, model.env)
+                          : null,
                         model.attachmentError !== null
                           ? h.div
                               .key("app-att-error")
@@ -1171,7 +1193,22 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                 : AppMsg.ToggledVoiceView()
                           }
                         }),
-                        contextStrip
+                        contextStrip,
+                        !isElectronLocalModelHost()
+                          ? renderMobileTargetSheet(h, model.env)
+                          : null,
+                        !isElectronLocalModelHost()
+                          ? renderMobilePairingSheet(h, model.env, {
+                              onClose: () => AppMsg.EnvClosedPairSheet(),
+                              onChangeMode: (mode) => AppMsg.EnvPairDraftChanged({ field: "mode", value: mode }),
+                              onChangeCode: (value) => AppMsg.EnvPairDraftChanged({ field: "code", value }),
+                              onSubmitCode: () => AppMsg.EnvSubmittedPairCode(),
+                              onChangeLocalOrigin: (value) => AppMsg.EnvPairDraftChanged({ field: "origin", value }),
+                              onChangeLocalToken: (value) => AppMsg.EnvPairDraftChanged({ field: "token", value }),
+                              onSubmitLocalPair: () => AppMsg.EnvSubmittedLocalPair(),
+                              onClearLocalPair: () => AppMsg.EnvClearedLocalPair()
+                            })
+                          : null
                       )
                     }
                   })()

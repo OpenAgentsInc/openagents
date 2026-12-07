@@ -1204,6 +1204,7 @@ final class MobileCloudSessionBridge {
         "/api/chat/environments/v1",
         "/api/desktop/hosts",
         "/api/desktop/token",
+        "/api/desktop/pair",
         "/api/sessions",
     ]
 

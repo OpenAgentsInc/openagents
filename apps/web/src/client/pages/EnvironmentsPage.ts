@@ -24,6 +24,8 @@ import {
 } from "@openagentsinc/shared/environments.ts"
 import { TeamSummary } from "@openagentsinc/shared/teams-projects.ts"
 import { Icon } from "@openagentsinc/ui/icons"
+import { isMobileHost } from "../services/MobileBridge.ts"
+import { renderMobilePairingSheet } from "../app/views/mobilePairingSheetView.ts"
 import {
   Alert,
   Button,
@@ -200,6 +202,7 @@ interface AddMenuOptions<Msg> {
   readonly busy: boolean
   readonly onNewSandbox: Msg
   readonly onConnectMachine: Msg
+  readonly onPairMachine?: Msg | undefined
   readonly onRefresh: Msg
   readonly machineTestId: string
 }
@@ -220,6 +223,9 @@ const addMenu = <Msg>(h: Html.H<Msg>, options: AddMenuOptions<Msg>): UiSlot<Msg>
       items: [
         { value: "sandbox", label: "Sandbox", icon: "box", testId: `${options.prefix}-new-btn` },
         { value: "machine", label: "Machine", icon: "laptop", testId: options.machineTestId },
+        ...(options.onPairMachine !== undefined
+          ? [{ value: "pair", label: "Pair", icon: "key" as const, testId: `${options.prefix}-pair-btn` }]
+          : []),
         { value: "refresh", label: "Refresh", icon: "refresh", separatorBefore: true, testId: `${options.prefix}-refresh-btn` }
       ]
     },
@@ -229,6 +235,8 @@ const addMenu = <Msg>(h: Html.H<Msg>, options: AddMenuOptions<Msg>): UiSlot<Msg>
           ? options.onNewSandbox
           : value === "machine"
           ? options.onConnectMachine
+          : value === "pair" && options.onPairMachine !== undefined
+          ? options.onPairMachine
           : options.onRefresh
     }
   })
@@ -407,7 +415,13 @@ const environmentSheet = <Msg>(h: Html.H<Msg>, options: EnvironmentSheetOptions<
 /** The sheet that shows the command a new machine runs to connect. */
 const connectSheet = <Msg>(
   h: Html.H<Msg>,
-  options: { readonly key: string; readonly command: string | null; readonly onClose: Msg; readonly testId: string }
+  options: {
+    readonly key: string
+    readonly command: string | null
+    readonly onClose: Msg
+    readonly onShare?: Msg | undefined
+    readonly testId: string
+  }
 ): UiSlot<Msg> =>
   Dialog(h, {
     key: options.key,
@@ -423,18 +437,30 @@ const connectSheet = <Msg>(
         .attrs({ "data-testid": options.testId })
         .children(options.command ?? ""),
       options.command !== null
-        ? CopyButton(h, {
-          key: `${options.key}-copy`,
-          props: {
-            copyValue: options.command,
-            label: "Copy",
-            copiedLabel: "Copied",
-            size: "sm",
-            variant: "outline",
-            color: "secondary",
-            testId: `${options.testId}-copy`
-          }
-        })
+        ? h.div.class("flex items-center gap-2").children(
+          CopyButton(h, {
+            key: `${options.key}-copy`,
+            props: {
+              copyValue: options.command,
+              label: "Copy",
+              copiedLabel: "Copied",
+              size: "sm",
+              variant: "outline",
+              color: "secondary",
+              testId: `${options.testId}-copy`
+            }
+          }),
+          options.onShare !== undefined
+            ? Button(h, {
+              size: "sm",
+              variant: "outline",
+              color: "secondary",
+              attrs: { "data-testid": `${options.testId}-share` },
+              onClick: options.onShare,
+              children: "Share"
+            })
+            : null
+        )
         : null
     )
   })
@@ -462,6 +488,16 @@ export interface AppEnvironmentsHandlers<Msg> {
   readonly onDeleteEnvironment: (envId: string) => Msg
   readonly onMintConnectCommand: () => Msg
   readonly onDismissConnectCommand: () => Msg
+  readonly onShareConnectCommand?: (() => Msg) | undefined
+  readonly onOpenPairSheet?: (() => Msg) | undefined
+  readonly onClosePairSheet?: (() => Msg) | undefined
+  readonly onPairModeChanged?: ((mode: "code" | "local") => Msg) | undefined
+  readonly onPairCodeChanged?: ((value: string) => Msg) | undefined
+  readonly onSubmitPairCode?: (() => Msg) | undefined
+  readonly onPairLocalOriginChanged?: ((value: string) => Msg) | undefined
+  readonly onPairLocalTokenChanged?: ((value: string) => Msg) | undefined
+  readonly onSubmitLocalPair?: (() => Msg) | undefined
+  readonly onClearLocalPair?: (() => Msg) | undefined
   readonly onRevokeHost: (hostId: string) => Msg
   readonly onOpenHostSwarm?: ((hostId: string) => Msg) | undefined
 }
@@ -566,6 +602,7 @@ export const renderAppEnvironmentsPane = <Msg>(
         busy: busy || state.mintingToken,
         onNewSandbox: handlers.onStartCreate(),
         onConnectMachine: handlers.onMintConnectCommand(),
+        ...(handlers.onOpenPairSheet ? { onPairMachine: handlers.onOpenPairSheet() } : {}),
         onRefresh: handlers.onRefresh(),
         machineTestId: "app-env-mint-token-btn"
       }),
@@ -609,8 +646,30 @@ export const renderAppEnvironmentsPane = <Msg>(
         key: "app-env-connect",
         command: state.connectCommand,
         onClose: handlers.onDismissConnectCommand(),
+        ...(isMobileHost() && handlers.onShareConnectCommand
+          ? { onShare: handlers.onShareConnectCommand() }
+          : {}),
         testId: "app-env-connect-cmd"
-      })
+      }),
+      handlers.onClosePairSheet &&
+      handlers.onPairModeChanged &&
+      handlers.onPairCodeChanged &&
+      handlers.onSubmitPairCode &&
+      handlers.onPairLocalOriginChanged &&
+      handlers.onPairLocalTokenChanged &&
+      handlers.onSubmitLocalPair &&
+      handlers.onClearLocalPair
+        ? renderMobilePairingSheet(h, state, {
+          onClose: handlers.onClosePairSheet,
+          onChangeMode: handlers.onPairModeChanged,
+          onChangeCode: handlers.onPairCodeChanged,
+          onSubmitCode: handlers.onSubmitPairCode,
+          onChangeLocalOrigin: handlers.onPairLocalOriginChanged,
+          onChangeLocalToken: handlers.onPairLocalTokenChanged,
+          onSubmitLocalPair: handlers.onSubmitLocalPair,
+          onClearLocalPair: handlers.onClearLocalPair
+        })
+        : null
     ]
   })
 }

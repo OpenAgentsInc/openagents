@@ -415,6 +415,33 @@ export const AppMsg = UiSchema.TaggedEnum({
     notice: Schema.NullOr(Schema.String),
     error: Schema.NullOr(Schema.String)
   },
+  EnvSharedConnectCommand: {},
+  EnvOpenedPairSheet: { mode: Schema.optional(Schema.Literals(["code", "local"])) },
+  EnvClosedPairSheet: {},
+  EnvPairDraftChanged: {
+    field: Schema.Literals(["mode", "code", "origin", "token"]),
+    value: Schema.String
+  },
+  EnvSubmittedPairCode: {},
+  EnvPairCodeSettled: {
+    ok: Schema.Boolean,
+    notice: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String)
+  },
+  EnvSubmittedLocalPair: {},
+  EnvLocalPairSettled: {
+    ok: Schema.Boolean,
+    origin: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String)
+  },
+  EnvClearedLocalPair: {},
+  EnvOpenedTargetSheet: {},
+  EnvClosedTargetSheet: {},
+  EnvPresenceRefreshRequested: {},
+  EnvLocalHostProbed: {
+    origin: Schema.String,
+    reachable: Schema.Boolean
+  },
 
   // Cloud Voice (Sarah · Sulafat via @openagentsinc/voice)
   ToggledVoiceView: {},

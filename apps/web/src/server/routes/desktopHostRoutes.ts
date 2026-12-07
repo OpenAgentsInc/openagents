@@ -1,8 +1,9 @@
 /**
  * Connected Desktop Hosts (NIP-HOST + NIP-REACH + NIP-TERM) & Detached Resumable Exec HTTP routes.
  */
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { HttpRouter } from "effect/http"
+import { defaultDesktopPairingStore } from "../DesktopPairingStore.ts"
 import {
   DesktopHostControlRequest,
   ExecDesktopCommandRequest,
@@ -53,6 +54,44 @@ const ROUTE_MINT_DESKTOP_TOKEN: DeclaredRouteSpec = {
   authScope: "authenticated",
   summary: "Mint a 14-day workstation bridge token and bootstrap CLI command"
 }
+
+const ROUTE_PAIR_INIT: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/desktop/pair/init",
+  authScope: "public",
+  summary: "Initialize a short-lived 6-digit / QR desktop machine pairing session"
+}
+
+const ROUTE_PAIR_APPROVE: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/desktop/pair/approve",
+  authScope: "authenticated",
+  summary: "Approve a 6-digit desktop pairing code from an authenticated phone or browser"
+}
+
+const ROUTE_PAIR_CLAIM: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/desktop/pair/claim",
+  authScope: "public",
+  summary: "Poll or claim an approved desktop pairing session with its single-use poll token"
+}
+
+const PairInitRequestBody = Schema.Struct({
+  hostname: Schema.optional(Schema.String),
+  platform: Schema.optional(Schema.String),
+  arch: Schema.optional(Schema.String),
+  workspaceRoots: Schema.optional(Schema.Array(Schema.String)),
+  localOrigin: Schema.optional(Schema.String),
+  p2pEndpointId: Schema.optional(Schema.String)
+})
+
+const PairApproveRequestBody = Schema.Struct({
+  code: Schema.String
+})
+
+const PairClaimRequestBody = Schema.Struct({
+  pollToken: Schema.String
+})
 
 const ROUTE_REGISTER_HOST: DeclaredRouteSpec = {
   method: "POST",
@@ -163,6 +202,9 @@ export const DESKTOP_HOST_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_LIST_HOSTS,
   ROUTE_CHAT_ENVIRONMENTS_V1,
   ROUTE_MINT_DESKTOP_TOKEN,
+  ROUTE_PAIR_INIT,
+  ROUTE_PAIR_APPROVE,
+  ROUTE_PAIR_CLAIM,
   ROUTE_REGISTER_HOST,
   ROUTE_ISSUE_GRANT,
   ROUTE_REVOKE_HOST,
@@ -297,6 +339,92 @@ export const DesktopHostRoutes = HttpRouter.addAll(
               200,
               { "cache-control": "no-store" }
             )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_PAIR_INIT,
+        (req) =>
+          Effect.gen(function*() {
+            const origin = resolveRequestOrigin(req)
+            const body = yield* decodeJsonBody(PairInitRequestBody, req).pipe(
+              Effect.catch(() => Effect.succeed({}))
+            )
+            const session = defaultDesktopPairingStore.initPairing(body, { origin })
+            return yield* jsonResponse(session, 200, { "cache-control": "no-store" })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_PAIR_APPROVE,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const body = yield* decodeJsonBody(PairApproveRequestBody, req)
+            const origin = resolveRequestOrigin(req)
+            const ttlSeconds = 60 * 60 * 24 * 14
+            const nowMs = Date.now()
+            const token =
+              auth.sessionSecret.length > 0
+                ? signSessionToken(
+                    {
+                      accountId: principal.accountId,
+                      kind: principal.kind,
+                      label: principal.label,
+                      workosUserId: principal.workosUserId,
+                      email: principal.email,
+                      organizationId: principal.organizationId
+                    },
+                    auth.sessionSecret,
+                    { nowMs, ttlSeconds }
+                  )
+                : ""
+            const bridgeUrl = `${origin}/desktop-host-bridge.mjs`
+            const cliUrl = `${origin}/oa-desktop.cjs`
+            const installPrefix = `mkdir -p ~/.openagents/bin && curl -fsSL ${bridgeUrl} -o ~/.openagents/bin/desktop-host-bridge.mjs && curl -fsSL ${cliUrl} -o ~/.openagents/bin/oa-desktop && chmod +x ~/.openagents/bin/oa-desktop`
+            const command =
+              token.length > 0
+                ? `${installPrefix} && node ~/.openagents/bin/desktop-host-bridge.mjs --origin ${origin} --token "${token}" --workspace "$PWD"`
+                : `${installPrefix} && node ~/.openagents/bin/desktop-host-bridge.mjs --origin ${origin} --workspace "$PWD"`
+            const result = defaultDesktopPairingStore.approvePairing(
+              body.code,
+              {
+                accountId: principal.accountId,
+                token,
+                origin,
+                expiresAtMs: nowMs + ttlSeconds * 1000,
+                command
+              },
+              nowMs
+            )
+            if (!result.ok) {
+              return yield* jsonError(result.status, result.error)
+            }
+            return yield* jsonResponse(
+              {
+                ok: true,
+                hostname: result.hostname,
+                expiresAtMs: result.expiresAtMs
+              },
+              200,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_PAIR_CLAIM,
+        (req) =>
+          Effect.gen(function*() {
+            const body = yield* decodeJsonBody(PairClaimRequestBody, req)
+            const result = defaultDesktopPairingStore.claimPairing(body.pollToken)
+            if (result.status === "not_found") {
+              return yield* jsonError(404, result.error)
+            }
+            if (result.status === "expired") {
+              return yield* jsonError(410, result.error)
+            }
+            return yield* jsonResponse(result, 200, { "cache-control": "no-store" })
           }).pipe(Effect.catch(mapAnyError))
       ),
 

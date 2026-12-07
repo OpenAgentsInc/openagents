@@ -55,6 +55,16 @@ export const AppEnvironmentsState = Schema.Struct({
   connectCommand: Schema.NullOr(Schema.String),
   mintingToken: Schema.Boolean,
 
+  // Dual-track pairing sheet (#14351) & chat target switcher (#14350)
+  pairSheetOpen: Schema.Boolean,
+  pairMode: Schema.Literals(["code", "local"]),
+  pairCodeInput: Schema.String,
+  pairLocalOriginInput: Schema.String,
+  pairLocalTokenInput: Schema.String,
+  localPairedOrigin: Schema.NullOr(Schema.String),
+  localPairedReachable: Schema.NullOr(Schema.Boolean),
+  targetSheetOpen: Schema.Boolean,
+
   // Create / edit sandbox environment form
   formMode: Schema.Literals(["none", "create", "edit"]),
   editingId: Schema.NullOr(Schema.String),
@@ -70,13 +80,15 @@ export interface StoredAppEnvironmentPrefs {
   readonly activeEnvId: string
   readonly activeTargetKind: AppExecutionTargetKind
   readonly activeDesktopHostId: string | null
+  readonly localPairedOrigin?: string | null | undefined
 }
 
 export const readStoredAppEnvironmentPrefs = (): StoredAppEnvironmentPrefs => {
   const fallback: StoredAppEnvironmentPrefs = {
     activeEnvId: DEFAULT_ENV_ID,
     activeTargetKind: "cloud",
-    activeDesktopHostId: null
+    activeDesktopHostId: null,
+    localPairedOrigin: null
   }
   try {
     if (typeof window === "undefined" || !window.localStorage) return fallback
@@ -95,10 +107,17 @@ export const readStoredAppEnvironmentPrefs = (): StoredAppEnvironmentPrefs => {
       typeof rec["activeDesktopHostId"] === "string" && rec["activeDesktopHostId"].trim().length > 0
         ? rec["activeDesktopHostId"].trim()
         : null
+    const localPairedOrigin =
+      typeof rec["localPairedOrigin"] === "string" &&
+      (rec["localPairedOrigin"].trim().startsWith("http://") ||
+        rec["localPairedOrigin"].trim().startsWith("https://"))
+        ? rec["localPairedOrigin"].trim().replace(/\/+$/, "")
+        : null
     return {
       activeEnvId,
       activeTargetKind: activeTargetKind === "desktop" && activeDesktopHostId ? "desktop" : "cloud",
-      activeDesktopHostId
+      activeDesktopHostId,
+      localPairedOrigin
     }
   } catch {
     return fallback
@@ -131,6 +150,14 @@ export const makeInitialAppEnvironmentsState = (): AppEnvironmentsState => {
     cachedRepos: [],
     connectCommand: null,
     mintingToken: false,
+    pairSheetOpen: false,
+    pairMode: "code",
+    pairCodeInput: "",
+    pairLocalOriginInput: stored.localPairedOrigin ?? "",
+    pairLocalTokenInput: "",
+    localPairedOrigin: stored.localPairedOrigin ?? null,
+    localPairedReachable: null,
+    targetSheetOpen: false,
     formMode: "none",
     editingId: null,
     draftName: "",

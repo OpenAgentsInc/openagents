@@ -9,11 +9,16 @@ import { persistAppEnvironmentPrefs } from "../environmentsState.ts"
 import { isNarrowViewport } from "../helpers.ts"
 import { postNativeMessage } from "../bridge.ts"
 import {
+  approveAppDesktopPairCodeCmd,
+  clearAppLocalPairedHostCmd,
   deleteAppEnvironmentCmd,
   fetchAppEnvironmentsCmd,
   mintAppDesktopTokenCmd,
+  probeAppLocalHostCmd,
   revokeAppDesktopHostCmd,
-  saveAppEnvironmentCmd
+  saveAppEnvironmentCmd,
+  setAppLocalPairedHostCmd,
+  shareAppConnectCommandCmd
 } from "../environmentCommands.ts"
 import { defineAppUpdateHandlers } from "./types.ts"
 
@@ -21,6 +26,7 @@ const syncNativeEnvironmentTarget = (opts: {
   readonly activeEnvId: string
   readonly activeTargetKind: "cloud" | "desktop"
   readonly activeDesktopHostId: string | null
+  readonly localPairedOrigin?: string | null | undefined
 }): void => {
   persistAppEnvironmentPrefs(opts)
   postNativeMessage({
@@ -40,6 +46,7 @@ export const environmentsHandlers = defineAppUpdateHandlers({
       env: {
         ...$.model.env,
         loading: true,
+        targetSheetOpen: false,
         error: null,
         notice: null
       },
@@ -142,6 +149,7 @@ export const environmentsHandlers = defineAppUpdateHandlers({
         activeEnvId: nextId,
         activeTargetKind: "cloud" as const,
         activeDesktopHostId: null,
+        targetSheetOpen: false,
         error: null,
         notice: `Active environment set to ${envName}.`
       }
@@ -162,6 +170,7 @@ export const environmentsHandlers = defineAppUpdateHandlers({
         ...$.model.env,
         activeTargetKind: "desktop" as const,
         activeDesktopHostId: cleanId,
+        targetSheetOpen: false,
         error: null,
         notice: `Cloud sessions will now execute on ${hostLabel}.`
       }
@@ -376,17 +385,184 @@ export const environmentsHandlers = defineAppUpdateHandlers({
         activeDesktopHostId: null
       })
     }
+      return $.evolve({
+        env: {
+          ...$.model.env,
+          busy: false,
+          loading: true,
+          ...(wasSelected
+            ? { activeTargetKind: "cloud" as const, activeDesktopHostId: null }
+            : {}),
+          error: null,
+          notice
+        }
+      }).run(fetchAppEnvironmentsCmd.make({}))
+    },
+
+  EnvSharedConnectCommand: ($) => {
+    const command = $.model.env.connectCommand
+    if (!command) return $.model
+    return $.run(shareAppConnectCommandCmd.make({ text: command }))
+  },
+
+  EnvOpenedPairSheet: ($, { mode }) =>
+    $.evolve({
+      env: {
+        ...$.model.env,
+        pairSheetOpen: true,
+        targetSheetOpen: false,
+        pairMode: mode ?? $.model.env.pairMode,
+        error: null,
+        notice: null
+      }
+    }),
+
+  EnvClosedPairSheet: ($) =>
+    $.evolve({
+      env: {
+        ...$.model.env,
+        pairSheetOpen: false,
+        error: null
+      }
+    }),
+
+  EnvPairDraftChanged: ($, { field, value }) => {
+    const prev = $.model.env
+    if (field === "mode") {
+      return $.evolve({
+        env: { ...prev, pairMode: value === "local" ? ("local" as const) : ("code" as const), error: null }
+      })
+    }
+    if (field === "code") {
+      return $.evolve({ env: { ...prev, pairCodeInput: value, error: null } })
+    }
+    if (field === "origin") {
+      return $.evolve({ env: { ...prev, pairLocalOriginInput: value, error: null } })
+    }
+    return $.evolve({ env: { ...prev, pairLocalTokenInput: value, error: null } })
+  },
+
+  EnvSubmittedPairCode: ($) => {
+    const digits = $.model.env.pairCodeInput.replace(/[^0-9]/g, "")
+    if (digits.length !== 6) {
+      return $.evolve({
+        env: { ...$.model.env, error: "Enter a 6-digit code." }
+      })
+    }
+    return $.evolve({
+      env: { ...$.model.env, busy: true, error: null, notice: null }
+    }).run(approveAppDesktopPairCodeCmd.make({ code: digits }))
+  },
+
+  EnvPairCodeSettled: ($, { error, notice, ok }) => {
+    if (!ok) {
+      return $.evolve({
+        env: { ...$.model.env, busy: false, error: error ?? "Pairing failed.", notice: null }
+      })
+    }
     return $.evolve({
       env: {
         ...$.model.env,
         busy: false,
         loading: true,
-        ...(wasSelected
-          ? { activeTargetKind: "cloud" as const, activeDesktopHostId: null }
-          : {}),
+        pairSheetOpen: false,
+        pairCodeInput: "",
         error: null,
         notice
       }
     }).run(fetchAppEnvironmentsCmd.make({}))
+  },
+
+  EnvSubmittedLocalPair: ($) => {
+    const origin = $.model.env.pairLocalOriginInput.trim()
+    if (!origin) {
+      return $.evolve({
+        env: { ...$.model.env, error: "Enter host address." }
+      })
+    }
+    const token = $.model.env.pairLocalTokenInput.trim()
+    return $.evolve({
+      env: { ...$.model.env, busy: true, error: null, notice: null }
+    }).run(
+      setAppLocalPairedHostCmd.make({
+        origin,
+        ...(token.length > 0 ? { pairingToken: token } : {})
+      })
+    )
+  },
+
+  EnvLocalPairSettled: ($, { error, ok, origin }) => {
+    if (!ok || !origin) {
+      return $.evolve({
+        env: { ...$.model.env, busy: false, error: error ?? "Could not pair host.", notice: null }
+      })
+    }
+    syncNativeEnvironmentTarget({
+      activeEnvId: $.model.env.activeEnvId,
+      activeTargetKind: "desktop",
+      activeDesktopHostId: $.model.env.activeDesktopHostId,
+      localPairedOrigin: origin
+    })
+    return $.evolve({
+      env: {
+        ...$.model.env,
+        busy: false,
+        pairSheetOpen: false,
+        pairLocalOriginInput: origin,
+        pairLocalTokenInput: "",
+        localPairedOrigin: origin,
+        localPairedReachable: true,
+        error: null,
+        notice: "Paired local host."
+      }
+    }).run(probeAppLocalHostCmd.make({ origin }))
+  },
+
+  EnvClearedLocalPair: ($) => {
+    syncNativeEnvironmentTarget({
+      activeEnvId: $.model.env.activeEnvId,
+      activeTargetKind: $.model.env.activeTargetKind,
+      activeDesktopHostId: $.model.env.activeDesktopHostId,
+      localPairedOrigin: null
+    })
+    return $.evolve({
+      env: {
+        ...$.model.env,
+        localPairedOrigin: null,
+        localPairedReachable: null,
+        pairSheetOpen: false,
+        notice: "Local host unpaired."
+      }
+    }).run(clearAppLocalPairedHostCmd.make({}))
+  },
+
+  EnvOpenedTargetSheet: ($) =>
+    $.evolve({
+      env: { ...$.model.env, targetSheetOpen: true }
+    }),
+
+  EnvClosedTargetSheet: ($) =>
+    $.evolve({
+      env: { ...$.model.env, targetSheetOpen: false }
+    }),
+
+  EnvPresenceRefreshRequested: ($) => {
+    const localOrigin = $.model.env.localPairedOrigin
+    if (localOrigin) {
+      return $.run(probeAppLocalHostCmd.make({ origin: localOrigin }))
+    }
+    if ($.model.authState !== "signed_in" || $.model.env.loading) {
+      return $.model
+    }
+    return $.evolve({
+      env: { ...$.model.env, loading: true }
+    }).run(fetchAppEnvironmentsCmd.make({}))
+  },
+
+  EnvLocalHostProbed: ($, { origin, reachable }) => {
+    if ($.model.env.localPairedOrigin !== origin) return $.model
+    return $.evolve({
+      env: { ...$.model.env, localPairedReachable: reachable }
+    })
   }
 })
