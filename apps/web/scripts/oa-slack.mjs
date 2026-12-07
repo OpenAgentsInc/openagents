@@ -1,12 +1,16 @@
 #!/usr/bin/env node
-// Firm reason: 4 (CLI utility in apps/web/scripts enabling 1-command headless Slack App Manifest generation and live Socket Mode + Agent Q / Cloud listening for instant workspace testing).
+// Firm reason: 4 (CLI utility in apps/web/scripts enabling Slack App Manifest generation, static plugin/skill validation, Slack-free local chat harness, sandbox snapshot warmup, and live Socket Mode listening).
+import path from "node:path"
+import readline from "node:readline"
 import { buildOpenAgentsSlackAppManifest } from "@openagentsinc/shared/slack-agent.ts"
+import { validateSlackAppDirectory, loadPersonaBundleFromDir } from "../src/server/slack/SlackJitSteering.ts"
 import { makeSlackSocketModeManager } from "../src/server/slack/SlackSocketModeManager.ts"
 import {
   probeAgentQSidecarStatus,
   readDesktopAgentQManifest
 } from "../src/server/slack/SlackTurnBridge.ts"
 import { makeSlackWebApiClient } from "../src/server/slack/SlackWebApiClient.ts"
+import { makeSlackWorkspaceSnapshotsAndCacheService } from "../src/server/slack/SlackWorkspaceSnapshotsAndCache.ts"
 
 const cmd = (process.argv[2] ?? "help").trim().toLowerCase()
 
@@ -21,8 +25,59 @@ const runManifest = () => {
   process.stdout.write(mode === "http" ? manifest.httpWebhookYaml : manifest.socketModeYaml)
 }
 
-const runDirectReply = async (prompt, actorLabel) => {
-  const qManifest = readDesktopAgentQManifest()
+const runCheck = () => {
+  const rawTarget = process.argv[3]
+  const targetDir = rawTarget ? path.resolve(process.cwd(), rawTarget) : process.cwd()
+  console.log(`Checking ${targetDir}`)
+  const res = validateSlackAppDirectory(targetDir)
+  for (const w of res.warnings) {
+    console.warn(`warning: ${w}`)
+  }
+  if (!res.valid) {
+    for (const err of res.errors) {
+      console.error(`✖ error: ${err}`)
+    }
+    console.error(
+      `oa:slack check failed: Validation failed (${res.errors.length} error(s), ${res.pluginCount} plugin manifest(s), ${res.skillCount} skill directorie(s) checked).`
+    )
+    process.exit(1)
+  }
+  console.log(
+    `✓ Validation passed (${res.pluginCount} plugin manifest(s), ${res.skillCount} skill directorie(s) checked).`
+  )
+}
+
+const runSnapshotCreate = () => {
+  if (process.env["OA_SKIP_SNAPSHOT"] === "1") {
+    console.log("Skipping sandbox snapshot warmup (OA_SKIP_SNAPSHOT=1).")
+    return
+  }
+  const snapSvc = makeSlackWorkspaceSnapshotsAndCacheService()
+  const res = snapSvc.createOrReuseSnapshot({
+    plugins: [
+      {
+        pluginName: "agent-browser",
+        systemDependencies: ["gtk3"],
+        npmDependencies: [{ package: "agent-browser", version: "1.0.0" }],
+        postinstallCommands: ["agent-browser install"]
+      }
+    ],
+    rebuildEpoch: process.env["SANDBOX_SNAPSHOT_REBUILD_EPOCH"]
+  })
+  console.log(
+    `Sandbox snapshot create complete: runtime=${res.runtime} resolve_outcome=${res.resolveOutcome} cache_hit=${res.cacheHit} dependency_count=${res.dependencyCount} profile_hash=${res.profileHash} snapshot_id=${res.snapshotId}`
+  )
+}
+
+const runDirectReply = async (prompt, actorLabel, historyLines = [], opts = {}) => {
+  const persona = loadPersonaBundleFromDir(process.cwd())
+  const personaPrefix = [persona.soulMd, persona.worldMd].filter(Boolean).join("\n")
+  const contextText =
+    historyLines.length > 0
+      ? `${personaPrefix ? `${personaPrefix}\n\n` : ""}Prior conversation:\n${historyLines.join("\n")}\n\n[${actorLabel}]: ${prompt}`
+      : `${personaPrefix ? `${personaPrefix}\n\n` : ""}[${actorLabel}]: ${prompt}`
+
+  const qManifest = opts.localOnly ? null : readDesktopAgentQManifest()
   if (qManifest) {
     try {
       const sRes = await fetch(`${qManifest.baseUrl}/v1/agent-q/sessions`, {
@@ -48,11 +103,13 @@ const runDirectReply = async (prompt, actorLabel) => {
               "Content-Type": "application/json"
             },
             body: JSON.stringify({
-              prompt: `[Slack ${actorLabel}]: ${prompt}`,
+              prompt: contextText,
               stream: false,
               syncUi: false
             }),
-            signal: AbortSignal.timeout(180_000)
+            signal: AbortSignal.timeout(
+              Number(process.env["OA_SLACK_CHAT_TIMEOUT_MS"] ?? "60000")
+            )
           }
         )
         if (tRes.ok) {
@@ -61,11 +118,13 @@ const runDirectReply = async (prompt, actorLabel) => {
         }
       }
     } catch {
-      // Fall through to Gemini / OpenRouter if configured
+      // Fall through to Gemini / deterministic local CLI echo if offline
     }
   }
 
-  const geminiKey = (process.env["GEMINI_API_KEY"] ?? process.env["GOOGLE_API_KEY"] ?? "").trim()
+  const geminiKey = opts.localOnly
+    ? ""
+    : (process.env["GEMINI_API_KEY"] ?? process.env["GOOGLE_API_KEY"] ?? "").trim()
   if (geminiKey) {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(geminiKey)}`,
@@ -73,7 +132,7 @@ const runDirectReply = async (prompt, actorLabel) => {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: `[Slack ${actorLabel}]: ${prompt}` }] }]
+          contents: [{ role: "user", parts: [{ text: contextText }] }]
         }),
         signal: AbortSignal.timeout(30_000)
       }
@@ -85,7 +144,44 @@ const runDirectReply = async (prompt, actorLabel) => {
     }
   }
 
-  return "OpenAgents Slack Agent is connected! Start OpenAgents Desktop (for $0.00 local Agent Q) or run `pnpm --dir apps/web dev` for full Project & Cloud execution."
+  return `[OpenAgents local-cli]: Received "${prompt}" (${historyLines.length} prior turn(s) in local session).`
+}
+
+const runChat = async () => {
+  const localOnly = process.argv.includes("--local")
+  const pIdx = process.argv.indexOf("-p")
+  if (pIdx !== -1) {
+    const oneShotPrompt = (process.argv[pIdx + 1] ?? "").trim()
+    if (!oneShotPrompt) {
+      console.error('Usage: pnpm --dir apps/web oa:slack chat -p "<message>" [--local]')
+      process.exit(1)
+    }
+    const reply = await runDirectReply(oneShotPrompt, "local-cli", [], { localOnly })
+    console.log(reply)
+    process.exit(0)
+  }
+
+  const history = []
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+    prompt: "oa-slack> "
+  })
+  console.log("Interactive OpenAgents local validation session started (type /exit to quit).")
+  rl.prompt()
+  for await (const line of rl) {
+    const trimmed = line.trim()
+    if (trimmed === "/exit" || trimmed === "exit" || trimmed === "quit") {
+      rl.close()
+      break
+    }
+    if (trimmed.length > 0) {
+      const reply = await runDirectReply(trimmed, "local-cli", history)
+      history.push(`User: ${trimmed}`, `Assistant: ${reply}`)
+      console.log(reply)
+    }
+    rl.prompt()
+  }
 }
 
 const runListen = async () => {
@@ -170,6 +266,12 @@ const runListen = async () => {
 
 if (cmd === "manifest") {
   runManifest()
+} else if (cmd === "check") {
+  runCheck()
+} else if (cmd === "chat") {
+  await runChat()
+} else if (cmd === "snapshot" && (process.argv[3] ?? "").trim().toLowerCase() === "create") {
+  runSnapshotCreate()
 } else if (cmd === "listen") {
   await runListen()
 } else {
@@ -178,8 +280,11 @@ if (cmd === "manifest") {
       "Usage: pnpm --dir apps/web oa:slack <command>",
       "",
       "Commands:",
-      "  manifest [--http]   Print ready-to-import Slack App Manifest YAML (Socket Mode default)",
-      "  listen              Connect live via Slack Socket Mode (SLACK_BOT_TOKEN + SLACK_APP_TOKEN)"
+      "  manifest [--http]     Print ready-to-import Slack App Manifest YAML (Socket Mode default)",
+      "  check [dir]           Validate SOUL/WORLD/DESCRIPTION, plugin manifests, and SKILL.md files",
+      '  chat [-p "<prompt>"]  Run Slack-free interactive or one-shot local agent validation',
+      "  snapshot create       Resolve and warm content-addressed sandbox runtime snapshot",
+      "  listen                Connect live via Slack Socket Mode (SLACK_BOT_TOKEN + SLACK_APP_TOKEN)"
     ].join("\n")
   )
 }
