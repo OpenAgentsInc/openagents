@@ -22,7 +22,8 @@ import {
   PreviewViewportModeSchema
 } from "@openagentsinc/shared/preview-schema.ts"
 import type { ImageAttachment } from "@openagentsinc/shared/wire.ts"
-import { Button, EmptyMessage, Input, RingGlyph } from "./primitives/index.ts"
+import { Button, ButtonLink, EmptyMessage, Input, RingGlyph } from "./primitives/index.ts"
+import { type MenuActionItem, MoreMenu } from "./Menu.ts"
 import { Icon, type IconName } from "./Icon.ts"
 import { dispatchComposerPreviewChip } from "./ai/composer/eventBus.ts"
 
@@ -64,6 +65,8 @@ const PreviewPaneModel = Schema.Struct({
   loadingServers: Schema.Boolean,
   serversMenuOpen: Schema.Boolean,
   showSystemPorts: Schema.Boolean,
+  /** True when the previewed server runs on this machine: its URL opens in a browser here. */
+  opensHere: Schema.Boolean,
   activeSession: Schema.NullOr(PreviewSessionSnapshotSchema),
   addressInput: Schema.String,
   busyAction: Schema.Boolean,
@@ -80,9 +83,13 @@ const PreviewPaneModel = Schema.Struct({
 })
 
 const PreviewApiResult = UiSchema.TaggedEnum({
-  ServersLoaded: { servers: Schema.Array(DiscoveredPreviewServerSchema) },
+  ServersLoaded: {
+    servers: Schema.Array(DiscoveredPreviewServerSchema),
+    plane: Schema.optional(Schema.String)
+  },
   SessionUpdated: {
     session: PreviewSessionSnapshotSchema,
+    plane: Schema.optional(Schema.String),
     picked: Schema.optional(PickedElementInfoSchema)
   },
   SessionClosed: {},
@@ -141,6 +148,10 @@ const extractErrorMessage = (data: unknown, fallback: string): string => {
   return fallback
 }
 
+/** Where the previewed server runs, as the API reports it. */
+const planeOf = (json: Record<string, unknown>): { plane?: string } =>
+  typeof json["plane"] === "string" ? { plane: json["plane"] } : {}
+
 const DiscoverServersCmd = Command.make(
   "preview/DiscoverServers",
   { args: { sessionId: Schema.String }, mode: "switch" },
@@ -162,7 +173,7 @@ const DiscoverServersCmd = Command.make(
           ? (json["servers"] as Array<typeof DiscoveredPreviewServerSchema.Type>)
           : []
         return PreviewPaneMessage.SettledApi({
-          result: PreviewApiResult.ServersLoaded({ servers })
+          result: PreviewApiResult.ServersLoaded({ servers, ...planeOf(json) })
         })
       } catch (e) {
         return PreviewPaneMessage.SettledApi({
@@ -210,7 +221,8 @@ const OpenPreviewSessionCmd = Command.make(
         }
         return PreviewPaneMessage.SettledApi({
           result: PreviewApiResult.SessionUpdated({
-            session: json["session"] as PreviewSessionSnapshot
+            session: json["session"] as PreviewSessionSnapshot,
+            ...planeOf(json)
           })
         })
       } catch (e) {
@@ -258,6 +270,7 @@ const DispatchPreviewActionCmd = Command.make(
         return PreviewPaneMessage.SettledApi({
           result: PreviewApiResult.SessionUpdated({
             session: json["session"] as PreviewSessionSnapshot,
+            ...planeOf(json),
             ...(picked !== undefined ? { picked } : {})
           })
         })
@@ -502,6 +515,7 @@ export const PreviewPane = Html.component({
       loadingServers: autoDiscover && initialServers.length === 0,
       serversMenuOpen: false,
       showSystemPorts: false,
+      opensHere: false,
       activeSession: initialSession,
       addressInput: initialSession?.url ?? initialPreferredUrl,
       busyAction: false,
@@ -1009,6 +1023,7 @@ export const PreviewPane = Html.component({
         return $.evolve({
           loadingServers: false,
           servers: [...result.servers],
+          ...(result.plane !== undefined ? { opensHere: result.plane === "local" } : {}),
           ...($.model.addressInput.trim().length === 0 && firstUrl ? { addressInput: firstUrl } : {})
         })
       }
@@ -1018,6 +1033,7 @@ export const PreviewPane = Html.component({
           error: null,
           activeSession: result.session,
           addressInput: result.session.url,
+          ...(result.plane !== undefined ? { opensHere: result.plane === "local" } : {}),
           ...(result.picked !== undefined ? { pickedElement: result.picked } : {})
         }).emit(PreviewPaneEvents.UpdatedSession({ session: result.session }))
       }
@@ -1061,194 +1077,140 @@ export const PreviewPane = Html.component({
     const consoleErrorCount = consoleLogs.filter((c) => c.level === "error").length
     const { devServers, systemServers } = partitionDiscoveredServers(model.servers)
 
-    const renderServerItem = (
-      item: (typeof devServers)[number],
-      idx: number,
-      isSystem: boolean
-    ) => {
-      const srv = item.server
-      const active = session?.url.startsWith(srv.url) === true
-      return h.button
-        .key(`srv-${isSystem ? "sys" : "dev"}-${idx}-${srv.port}-${srv.host}`)
-        .class(
-          [
-            "w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md text-left text-xs transition-colors cursor-pointer",
-            active
-              ? "bg-surface-secondary text-primary font-medium"
-              : isSystem
-                ? "text-tertiary hover:text-secondary hover:bg-surface-secondary/60"
-                : "text-primary hover:bg-surface-secondary"
-          ].join(" ")
-        )
-        .attrs({
-          type: "button",
-          role: "menuitem",
-          "data-testid": `preview-server-${srv.port}`,
-          "data-server-category": item.category,
-          title: srv.title ? `${srv.title} (${srv.url})` : srv.url
-        })
-        .on("click", () => PreviewPaneMessage.ClickedServer({ url: srv.url }))
-        .children(
-          h.span.class("flex items-center gap-1.5 min-w-0 flex-1 font-mono").children(
-            h.span.class("shrink-0 font-medium").children(`:${srv.port}`),
-            srv.title
-              ? h.span.class("truncate text-secondary").children(srv.title)
-              : srv.processName
-                ? h.span.class("truncate text-tertiary").children(srv.processName)
-                : null
-          ),
-          h.span.class("flex items-center gap-1 shrink-0").children(
-            srv.title && srv.processName
-              ? h.span.class("font-mono text-xs text-tertiary").children(srv.processName)
-              : null,
-            active ? Icon(h, { name: "check", size: 11, className: "shrink-0 text-primary" }) : null
-          )
-        )
+    const annotating = model.interactionMode === "region" || model.interactionMode === "stroke"
+    const serverItem = (item: (typeof devServers)[number]): MenuActionItem => ({
+      value: `server:${item.server.url}`,
+      label: `${item.server.title || item.server.processName || item.server.host} :${item.server.port}`,
+      icon: "globe",
+      checked: session?.url.startsWith(item.server.url) === true,
+      testId: `preview-server-${item.server.port}`
+    })
+    // The servers found, last in the menu: the one group that grows.
+    const serverItems: ReadonlyArray<MenuActionItem> = [
+      ...devServers.map(serverItem),
+      ...(model.showSystemPorts ? systemServers.map(serverItem) : []),
+      ...(systemServers.length > 0
+        ? [
+            {
+              value: "system-ports",
+              label: "System ports",
+              icon: "layers" as const,
+              checked: model.showSystemPorts,
+              testId: "preview-show-system-ports-toggle"
+            }
+          ]
+        : []),
+      {
+        value: "refresh-servers",
+        label: "Refresh servers",
+        icon: "refresh" as const,
+        testId: "preview-refresh-servers-btn"
+      }
+    ].map((item, index) => (index === 0 ? { ...item, separatorBefore: true } : item))
+    // Everything but the address, reload and open: one menu.
+    const menuItems: ReadonlyArray<MenuActionItem> = [
+      ...(session?.canGoBack
+        ? [{ value: "back", label: "Back", icon: "arrow-left" as const, testId: "preview-back-btn" }]
+        : []),
+      ...(session?.canGoForward
+        ? [{ value: "forward", label: "Forward", icon: "arrow-right" as const, testId: "preview-forward-btn" }]
+        : []),
+      {
+        value: "pick",
+        label: "Pick element",
+        icon: "crosshair" as const,
+        checked: model.interactionMode === "pick",
+        ...(session?.canGoBack || session?.canGoForward ? { separatorBefore: true } : {}),
+        testId: "preview-pick-toggle"
+      },
+      {
+        value: "annotate",
+        label: "Annotate",
+        icon: "pencil" as const,
+        checked: annotating,
+        testId: "preview-annotate-toggle"
+      },
+      ...(session !== null
+        ? [
+            {
+              value: "screenshot",
+              label: "Screenshot",
+              icon: "camera" as const,
+              testId: "preview-screenshot-btn"
+            },
+            {
+              value: "float",
+              label: "Float",
+              icon: "picture-in-picture" as const,
+              checked: props.floating === true,
+              testId: "preview-float-btn"
+            }
+          ]
+        : []),
+      ...PREVIEW_VIEWPORT_PRESETS.map((preset, index) => ({
+        value: `viewport:${preset.mode}`,
+        label: preset.label,
+        icon: viewportIcon(preset.mode),
+        checked: viewport.mode === preset.mode,
+        // The size in use, on the preset in use.
+        ...(viewport.mode === preset.mode ? { detail: `${viewport.width} × ${viewport.height}` } : {}),
+        ...(index === 0 ? { separatorBefore: true } : {}),
+        testId: `preview-viewport-${preset.mode}`
+      })),
+      ...(session !== null
+        ? [
+            { value: "rotate", label: "Rotate", icon: "rotate-cw" as const, testId: "preview-rotate-btn" },
+            {
+              value: "control",
+              label: humanControl ? "Release control" : "Take control",
+              icon: humanControl ? ("mouse-pointer" as const) : ("hand" as const),
+              separatorBefore: true,
+              testId: "preview-control-toggle"
+            }
+          ]
+        : []),
+      ...serverItems
+    ]
+    const pickMenu = (value: string) => {
+      if (value.startsWith("server:")) return PreviewPaneMessage.ClickedServer({ url: value.slice(7) })
+      const mode = PREVIEW_VIEWPORT_PRESETS.find((preset) => value === `viewport:${preset.mode}`)?.mode
+      if (mode !== undefined) return PreviewPaneMessage.SelectedViewportMode({ mode })
+      switch (value) {
+        case "back":
+          return PreviewPaneMessage.ClickedBack()
+        case "forward":
+          return PreviewPaneMessage.ClickedForward()
+        case "system-ports":
+          return PreviewPaneMessage.ToggledShowSystemPorts()
+        case "refresh-servers":
+          return PreviewPaneMessage.RequestedRefreshServers()
+        case "pick":
+          return PreviewPaneMessage.ToggledPickMode()
+        case "annotate":
+          return PreviewPaneMessage.ToggledAnnotateMode()
+        case "screenshot":
+          return PreviewPaneMessage.ClickedCaptureScreenshot()
+        case "float":
+          return PreviewPaneMessage.ToggledFloatMiniPlayer()
+        case "rotate":
+          return PreviewPaneMessage.ClickedRotateViewport()
+        case "control":
+          return PreviewPaneMessage.ToggledControl()
+        default:
+          return undefined
+      }
     }
 
     return h.div
       .class("flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-2")
       .attrs({ "data-testid": props.testId ?? "preview-pane" })
       .children(
-        // 1. Preview Chrome & Compact URL Bar with Collapsible Servers Picker
+        // 1. The toolbar: address, reload, open, and `···` for the rest.
         h.div
-          .class("flex flex-wrap items-center gap-1")
+          .class("flex items-center gap-1")
           .attrs({ "data-testid": "preview-chrome-row" })
           .children(
-            Button(h, {
-              color: "secondary",
-              variant: "ghost",
-              size: "2xs",
-              uniform: true,
-              disabled: !session?.canGoBack,
-              attrs: { "aria-label": "Back", "data-testid": "preview-back-btn" },
-              onClick: PreviewPaneMessage.ClickedBack(),
-              children: Icon(h, { name: "arrow-left", size: 12 })
-            }),
-            Button(h, {
-              color: "secondary",
-              variant: "ghost",
-              size: "2xs",
-              uniform: true,
-              disabled: !session?.canGoForward,
-              attrs: { "aria-label": "Forward", "data-testid": "preview-forward-btn" },
-              onClick: PreviewPaneMessage.ClickedForward(),
-              children: Icon(h, { name: "arrow-right", size: 12 })
-            }),
-            Button(h, {
-              color: "secondary",
-              variant: "ghost",
-              size: "2xs",
-              uniform: true,
-              disabled: !session,
-              attrs: { "aria-label": "Reload preview", "data-testid": "preview-reload-btn" },
-              onClick: PreviewPaneMessage.ClickedReload(),
-              children: Icon(h, { name: "refresh", size: 12 })
-            }),
-            // Compact Servers (N) Dropdown Picker pinned in the URL bar
-            h.div
-              .class("relative shrink-0")
-              .attrs({ "data-testid": "preview-servers-bar" })
-              .children(
-                Button(h, {
-                  color: model.serversMenuOpen ? "primary" : "secondary",
-                  variant: model.serversMenuOpen ? "solid" : "outline",
-                  size: "2xs",
-                  className: "font-mono",
-                  attrs: {
-                    "aria-haspopup": "menu",
-                    "aria-expanded": String(model.serversMenuOpen),
-                    "data-testid": "preview-servers-trigger",
-                    title:
-                      systemServers.length > 0
-                        ? `${devServers.length} dev server(s) detected (${systemServers.length} background port(s) hidden)`
-                        : `${devServers.length} dev server(s) detected`
-                  },
-                  onClick: PreviewPaneMessage.ToggledServersMenu(),
-                  children: [
-                    Icon(h, { name: "globe", size: 11 }),
-                    h.span(`Servers (${devServers.length})`),
-                    Icon(h, { name: "chevron-down", size: 10 })
-                  ]
-                }),
-                model.serversMenuOpen
-                  ? h.div
-                      .class(
-                        "oa-preview-servers-popover absolute left-0 top-full mt-1 z-40 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-default bg-surface-elevated p-1.5 flex flex-col gap-1"
-                      )
-                      .attrs({
-                        role: "menu",
-                        "aria-label": "Discovered local servers",
-                        "data-testid": "preview-servers-menu"
-                      })
-                      .children(
-                        h.div.class("flex items-center justify-between gap-2 px-1.5 py-0.5").children(
-                          h.div.class("flex items-center gap-1.5 text-xs font-medium text-secondary").children(
-                            h.span("Dev servers"),
-                            h.span.class("oa-file-editor-note").children(String(devServers.length))
-                          ),
-                          Button(h, {
-                            color: "secondary",
-                            variant: "ghost",
-                            size: "2xs",
-                            uniform: true,
-                            loading: model.loadingServers,
-                            attrs: {
-                              "aria-label": "Refresh running dev servers",
-                              "data-testid": "preview-refresh-servers-btn"
-                            },
-                            onClick: PreviewPaneMessage.RequestedRefreshServers(),
-                            children: Icon(h, { name: "refresh", size: 11 })
-                          })
-                        ),
-                        devServers.length === 0
-                          ? h.div.class("px-2 py-1.5 text-xs text-tertiary").children(
-                              model.loadingServers
-                                ? "Scanning loopback dev servers…"
-                                : "No web dev servers detected. Enter a localhost URL in the address bar."
-                            )
-                          : h.div.class("flex flex-col gap-0.5 max-h-48 overflow-y-auto").children(
-                              ...devServers.map((item, idx) => renderServerItem(item, idx, false))
-                            ),
-                        systemServers.length > 0
-                          ? h.div.class("pt-1 mt-0.5 border-t border-subtle flex flex-col gap-1").children(
-                              h.button
-                                .class(
-                                  "w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md text-left text-xs text-tertiary hover:text-secondary hover:bg-surface-secondary cursor-pointer"
-                                )
-                                .attrs({
-                                  type: "button",
-                                  "aria-expanded": model.showSystemPorts ? "true" : "false",
-                                  "data-testid": "preview-show-system-ports-toggle"
-                                })
-                                .on("click", () => PreviewPaneMessage.ToggledShowSystemPorts())
-                                .children(
-                                  h.span(
-                                    model.showSystemPorts
-                                      ? `Hide system ports (${systemServers.length})`
-                                      : `Show all system ports (${systemServers.length})`
-                                  ),
-                                  Icon(h, {
-                                    name: model.showSystemPorts ? "chevron-up" : "chevron-down",
-                                    size: 11
-                                  })
-                                ),
-                              model.showSystemPorts
-                                ? h.div
-                                    .class("flex flex-col gap-0.5 max-h-44 overflow-y-auto")
-                                    .attrs({ "data-testid": "preview-system-ports-list" })
-                                    .children(
-                                      ...systemServers.map((item, idx) =>
-                                        renderServerItem(item, idx, true)
-                                      )
-                                    )
-                                : null
-                            )
-                          : null
-                      )
-                  : null
-              ),
-            h.div.class("min-w-28 flex-1").children(
+            h.div.class("min-w-0 flex-1").children(
               Input(h, {
                 value: model.addressInput,
                 placeholder: "http://localhost:3000",
@@ -1262,148 +1224,38 @@ export const PreviewPane = Html.component({
               })
             ),
             Button(h, {
-              color: "primary",
-              variant: "solid",
-              size: "2xs",
-              loading: model.busyAction,
-              attrs: { "data-testid": "preview-go-btn" },
-              onClick: PreviewPaneMessage.SubmittedAddress(),
-              children: "Go"
-            }),
-            Button(h, {
-              color: model.interactionMode === "pick" ? "primary" : "secondary",
-              variant: model.interactionMode === "pick" ? "solid" : "outline",
-              size: "2xs",
-              uniform: true,
-              attrs: {
-                "aria-label": "Pick element",
-                "aria-pressed": model.interactionMode === "pick" ? "true" : "false",
-                "data-testid": "preview-pick-toggle",
-                title: "Element picker (click element to attach selector to Composer)"
-              },
-              onClick: PreviewPaneMessage.ToggledPickMode(),
-              children: Icon(h, { name: "crosshair", size: 12 })
-            }),
-            Button(h, {
-              color:
-                model.interactionMode === "region" || model.interactionMode === "stroke"
-                  ? "primary"
-                  : "secondary",
-              variant:
-                model.interactionMode === "region" || model.interactionMode === "stroke"
-                  ? "solid"
-                  : "outline",
-              size: "2xs",
-              uniform: true,
-              attrs: {
-                "aria-label": "Annotate region or stroke",
-                "aria-pressed":
-                  model.interactionMode === "region" || model.interactionMode === "stroke"
-                    ? "true"
-                    : "false",
-                "data-testid": "preview-annotate-toggle",
-                title: "Region & freehand stroke annotation"
-              },
-              onClick: PreviewPaneMessage.ToggledAnnotateMode(),
-              children: Icon(h, { name: "pencil", size: 12 })
-            }),
-            Button(h, {
               color: "secondary",
-              variant: "outline",
-              size: "2xs",
+              variant: "ghost",
+              size: "xs",
               uniform: true,
-              disabled: !session,
-              attrs: {
-                "aria-label": "Capture screenshot",
-                "data-testid": "preview-screenshot-btn",
-                title: "Capture screenshot"
-              },
-              onClick: PreviewPaneMessage.ClickedCaptureScreenshot(),
-              children: Icon(h, { name: "camera", size: 12 })
+              loading: model.busyAction,
+              attrs: { "aria-label": "Reload", "data-testid": "preview-reload-btn" },
+              // With nothing loaded yet, reload loads the address.
+              onClick:
+                session !== null ? PreviewPaneMessage.ClickedReload() : PreviewPaneMessage.SubmittedAddress(),
+              children: Icon(h, { name: "refresh", size: 14 })
             }),
-            Button(h, {
-              color: props.floating ? "primary" : "secondary",
-              variant: props.floating ? "solid" : "outline",
-              size: "2xs",
-              uniform: true,
-              disabled: !session,
-              attrs: {
-                "aria-label": props.floating ? "Dock mini-player" : "Float mini-player",
-                "aria-pressed": props.floating ? "true" : "false",
-                "data-testid": "preview-float-btn",
-                title: "Float mini-player over chat"
-              },
-              onClick: PreviewPaneMessage.ToggledFloatMiniPlayer(),
-              children: Icon(h, { name: "picture-in-picture", size: 12 })
+            // Only where the server runs on this machine: elsewhere the URL leads nowhere here.
+            session !== null && model.opensHere
+              ? ButtonLink(h, {
+                  href: session.url,
+                  external: true,
+                  color: "secondary",
+                  variant: "ghost",
+                  size: "xs",
+                  uniform: true,
+                  attrs: { "aria-label": "Open in browser", "data-testid": "preview-open-external" },
+                  children: Icon(h, { name: "external-link", size: 14 })
+                })
+              : null,
+            MoreMenu(h, {
+              key: "preview-more",
+              label: "More",
+              align: "end",
+              testId: "preview-more",
+              items: menuItems,
+              onPick: pickMenu
             })
-          ),
-
-        // 3. Viewport Preset & Control Handoff Toolbar
-        h.div
-          .class(
-            "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-subtle bg-surface-secondary px-2 py-1.5"
-          )
-          .attrs({ "data-testid": "preview-viewport-toolbar" })
-          .children(
-            h.div.class("flex flex-wrap items-center gap-1").children(
-              ...PREVIEW_VIEWPORT_PRESETS.map((preset) => {
-                const active = viewport.mode === preset.mode
-                return Button(h, {
-                  key: `vp-${preset.mode}`,
-                  color: active ? "primary" : "secondary",
-                  variant: active ? "solid" : "ghost",
-                  size: "2xs",
-                  attrs: {
-                    "aria-pressed": active ? "true" : "false",
-                    "data-testid": `preview-viewport-${preset.mode}`,
-                    title: `${preset.label} (${preset.detail})`
-                  },
-                  onClick: PreviewPaneMessage.SelectedViewportMode({ mode: preset.mode }),
-                  children: [
-                    Icon(h, { name: viewportIcon(preset.mode), size: 11 }),
-                    h.span(preset.label)
-                  ]
-                })
-              }),
-              Button(h, {
-                color: "secondary",
-                variant: "ghost",
-                size: "2xs",
-                uniform: true,
-                disabled: !session,
-                attrs: {
-                  "aria-label": "Rotate viewport orientation",
-                  "data-testid": "preview-rotate-btn",
-                  title: "Rotate viewport"
-                },
-                onClick: PreviewPaneMessage.ClickedRotateViewport(),
-                children: Icon(h, { name: "rotate-cw", size: 11 })
-              }),
-              h.span
-                .class("ml-1 text-xs text-tertiary")
-                .attrs({ "data-testid": "preview-viewport-dims" })
-                .children(`${viewport.width} × ${viewport.height}`)
-            ),
-
-            session !== null
-              ? h.div.class("flex items-center gap-1.5").children(
-                h.span
-                  .class("text-xs text-secondary")
-                  .attrs({ "data-testid": "preview-control-status" })
-                  .children(humanControl ? "You have control" : "Agent controlling"),
-                Button(h, {
-                  color: humanControl ? "primary" : "secondary",
-                  variant: humanControl ? "solid" : "outline",
-                  size: "2xs",
-                  attrs: { "data-testid": "preview-control-toggle" },
-                  onClick: PreviewPaneMessage.ToggledControl(),
-                  children: [
-                    Icon(h, { name: humanControl ? "mouse-pointer" : "hand", size: 11 }),
-                    h.span(humanControl ? "Release control" : "Take control")
-                  ]
-                })
-              )
-              : null
           ),
 
         // 4. Error Banner / Attached Confirmation
@@ -1526,7 +1378,7 @@ export const PreviewPane = Html.component({
               icon: "monitor",
               title: "No live preview active",
               description:
-                "Select a discovered local dev server above or enter a localhost URL to launch a live preview."
+                "Enter a localhost URL to launch a live preview."
             })
           )
           : h.div

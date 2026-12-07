@@ -207,57 +207,68 @@ describe("WP-4.1 Monochrome PreviewPane, Element Picker -> Composer ContextChip 
       const play = yield* HtmlPlay.make(Harness, {})
       yield* TestClock.adjust("20 millis")
 
-      // 1. Compact URL-bar Servers dropdown filters noisy system ports by default
-      yield* play.expect(Locator.testId("preview-servers-trigger")).toHaveText(/Servers \(2\)/)
-      yield* play.expect(Locator.testId("preview-servers-menu")).toBeAbsent()
-      yield* play.click(Locator.testId("preview-servers-trigger"))
-      yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("preview-servers-menu")).toExist()
+      const openMenu = Effect.gen(function* () {
+        yield* play.click(Locator.testId("preview-more"))
+        yield* TestClock.adjust("20 millis")
+      })
+      const pick = (testId: string) =>
+        Effect.gen(function* () {
+          yield* openMenu
+          yield* play.click(Locator.testId(testId))
+          yield* TestClock.adjust("20 millis")
+        })
+
+      // 1. The toolbar is the address, reload and `···`. Open-in-browser needs a local server.
+      yield* play.expect(Locator.testId("preview-url-input")).toExist()
+      yield* play.expect(Locator.testId("preview-reload-btn")).toExist()
+      yield* play.expect(Locator.testId("preview-open-external")).toBeAbsent()
+      yield* play.expect(Locator.testId("preview-go-btn")).toBeAbsent()
+      yield* play.expect(Locator.testId("preview-viewport-toolbar")).toBeAbsent()
+
+      // The menu lists dev servers and keeps noisy system ports out until asked
+      yield* openMenu
       yield* play.expect(Locator.testId("preview-server-3000")).toExist()
       yield* play.expect(Locator.testId("preview-server-5173")).toExist()
       yield* play.expect(Locator.testId("preview-server-11434")).toBeAbsent()
       yield* play.expect(Locator.testId("preview-server-5000")).toBeAbsent()
-
-      // Expanding "Show all system ports (3)" reveals hidden system/daemon ports
-      yield* play
-        .expect(Locator.testId("preview-show-system-ports-toggle"))
-        .toHaveText(/Show all system ports \(3\)/)
       yield* play.click(Locator.testId("preview-show-system-ports-toggle"))
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("preview-system-ports-list")).toExist()
+      yield* openMenu
       yield* play.expect(Locator.testId("preview-server-11434")).toExist()
       yield* play.expect(Locator.testId("preview-server-5000")).toExist()
 
-      // Selecting a dev server navigates and closes the dropdown
+      // Selecting a dev server navigates
       yield* play.click(Locator.testId("preview-server-5173"))
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("preview-servers-menu")).toBeAbsent()
 
       // 2. Visible Agent Cursor renders with click phase
       yield* play.expect(Locator.testId("agent-browser-cursor")).toHaveText(/Clicking Save/)
 
-      // 3. Viewport preset switcher & rotation
-      yield* play.expect(Locator.testId("preview-viewport-dims")).toHaveText("1280 × 800")
-      yield* play.click(Locator.testId("preview-viewport-mobile"))
-      yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("preview-viewport-dims")).toHaveText("390 × 844")
+      // 3. Viewport presets & rotation: the preset in use carries its size
+      yield* pick("preview-viewport-mobile")
+      yield* openMenu
+      yield* play.expect(Locator.testId("preview-viewport-mobile")).toHaveText(/390 × 844/)
       yield* play.click(Locator.testId("preview-rotate-btn"))
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("preview-viewport-dims")).toHaveText("844 × 390")
+      yield* openMenu
+      yield* play.expect(Locator.testId("preview-viewport-mobile")).toHaveText(/844 × 390/)
       yield* play.click(Locator.testId("preview-viewport-tablet"))
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("preview-viewport-dims")).toHaveText("768 × 1024")
+      yield* openMenu
+      yield* play.expect(Locator.testId("preview-viewport-tablet")).toHaveText(/768 × 1024/)
 
       // 4. Take control / Release control handoff
-      yield* play.expect(Locator.testId("preview-control-status")).toHaveText("Agent controlling")
       yield* play.expect(Locator.testId("preview-control-toggle")).toHaveText(/Take control/)
       yield* play.click(Locator.testId("preview-control-toggle"))
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("preview-control-status")).toHaveText("You have control")
+      yield* openMenu
       yield* play.expect(Locator.testId("preview-control-toggle")).toHaveText(/Release control/)
       yield* play.click(Locator.testId("preview-control-toggle"))
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("preview-control-status")).toHaveText("Agent controlling")
+      yield* openMenu
+      yield* play.expect(Locator.testId("preview-control-toggle")).toHaveText(/Take control/)
+      yield* play.click(Locator.testId("preview-more"))
+      yield* TestClock.adjust("20 millis")
 
       // 5. Console & Network drawer toggles
       yield* play.click(Locator.testId("preview-drawer-console"))
@@ -268,7 +279,7 @@ describe("WP-4.1 Monochrome PreviewPane, Element Picker -> Composer ContextChip 
       yield* play.expect(Locator.testId("preview-network-list")).toHaveText(/\/api\/status/)
 
       // 6. Element Picker -> pick element on stage -> note -> Attach to Composer -> ContextChip pill -> Submit
-      yield* play.click(Locator.testId("preview-pick-toggle"))
+      yield* pick("preview-pick-toggle")
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("preview-annotation-bar")).toExist()
       yield* play.click(Locator.testId("preview-stage"))
@@ -303,7 +314,7 @@ describe("WP-4.1 Monochrome PreviewPane, Element Picker -> Composer ContextChip 
       assert.strictEqual(submitted.attachments[0]!.mimeType, "image/png")
 
       // 7. Region & Stroke annotation modes draw overlays and attach a region ContextChip
-      yield* play.click(Locator.testId("preview-annotate-toggle"))
+      yield* pick("preview-annotate-toggle")
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("preview-mode-region")).toExist()
       yield* play.fire(Locator.testId("preview-stage"), "pointerdown", {})
