@@ -599,11 +599,13 @@ final class MobileCoreTests: XCTestCase {
             bridge.setInteractiveApprovals(origApprovals)
         }
 
+        bridge.setSelectedModel("agent-q/agent-q")
+        XCTAssertEqual(bridge.selectedModel, "agent-q/agent-q")
+        // Non-Agent-Q / unknown model IDs are ignored safely (#14457).
         bridge.setSelectedModel("google/gemini-4-hydrogen")
-        XCTAssertEqual(bridge.selectedModel, "google/gemini-4-hydrogen")
-        // Unknown model IDs are ignored safely.
+        XCTAssertEqual(bridge.selectedModel, "agent-q/agent-q")
         bridge.setSelectedModel("invalid/model")
-        XCTAssertEqual(bridge.selectedModel, "google/gemini-4-hydrogen")
+        XCTAssertEqual(bridge.selectedModel, "agent-q/agent-q")
 
         bridge.setInteractiveApprovals(true)
         XCTAssertTrue(bridge.interactiveApprovals)
@@ -662,9 +664,55 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertEqual(bridge.activeExecutionTarget, "cloud")
         XCTAssertNil(bridge.activeDesktopHostId)
 
+        let cloudBody = bridge.buildCreateConversationBody()
+        XCTAssertEqual(cloudBody["sourceDevice"] as? String, "ios")
+        XCTAssertEqual(cloudBody["executionTarget"] as? String, "cloud")
+        XCTAssertEqual(cloudBody["environmentId"] as? String, "env_custom_1")
+        XCTAssertNil(cloudBody["desktopHostId"])
+
         bridge.setEnvironment(environmentId: "env_custom_1", executionTarget: "desktop", desktopHostId: "host_mac_1")
         XCTAssertEqual(bridge.activeExecutionTarget, "desktop")
         XCTAssertEqual(bridge.activeDesktopHostId, "host_mac_1")
+
+        let desktopBody = bridge.buildCreateConversationBody()
+        XCTAssertEqual(desktopBody["sourceDevice"] as? String, "ios")
+        XCTAssertEqual(desktopBody["executionTarget"] as? String, "desktop")
+        XCTAssertEqual(desktopBody["desktopHostId"] as? String, "host_mac_1")
+        XCTAssertNil(desktopBody["environmentId"])
+
+        // Cloud API allowlist parity includes /api/chat/environments/v1 (#14349).
+        XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/chat/environments/v1"))
+        XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/desktop/hosts"))
+        XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/desktop/token"))
+        XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/sessions/conv_1/handoff-target"))
+        XCTAssertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/admin/secret"))
+        XCTAssertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/environments/../secret"))
+
+        // Wave T4 Local Direct Pairing state transitions (#14462).
+        let origLocalOrigin = bridge.localPairedOrigin
+        let origLocalToken = bridge.localPairingToken
+        defer {
+            if let origLocalOrigin {
+                bridge.setLocalPairedHost(origin: origLocalOrigin, pairingToken: origLocalToken)
+            } else {
+                bridge.clearLocalPairedHost()
+            }
+        }
+        var appEvents: [[String: Any]] = []
+        bridge.onAppEvent = { appEvents.append($0) }
+
+        bridge.setLocalPairedHost(origin: "http://100.64.0.12:47110/", pairingToken: "tok_local_1")
+        XCTAssertTrue(bridge.isLocalDirectPaired)
+        XCTAssertEqual(bridge.runtimeTrack, "local")
+        XCTAssertEqual(bridge.localPairedOrigin, "http://100.64.0.12:47110")
+        XCTAssertEqual(appEvents.last?["kind"] as? String, "mode_state")
+        XCTAssertEqual(appEvents.last?["track"] as? String, "local")
+
+        bridge.clearLocalPairedHost()
+        XCTAssertFalse(bridge.isLocalDirectPaired)
+        XCTAssertEqual(bridge.runtimeTrack, "pro")
+        XCTAssertNil(bridge.localPairedOrigin)
+        XCTAssertEqual(appEvents.last?["track"] as? String, "pro")
     }
 
     @MainActor

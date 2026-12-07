@@ -116,9 +116,8 @@ class MobileCloudSessionBridge(
      * Pair directly to the user's Desktop host over LAN / Tailscale / @coax/p2p
      * so mobile enters Local track without requiring Pro Cloud login (#14462 Wave T4).
      */
-    fun setLocalPairedHost(rawOrigin: String, pairingToken: String? = null) {
-        val trimmed = rawOrigin.trim().trimEnd('/')
-        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return
+    fun setLocalPairedHost(rawOrigin: String, pairingToken: String? = null): Boolean {
+        val trimmed = normalizeLocalPairedOrigin(rawOrigin) ?: return false
         localPairedOrigin = trimmed
         localPairingToken = pairingToken?.trim()?.takeIf { it.isNotEmpty() }
         activeExecutionTarget = "desktop"
@@ -136,6 +135,7 @@ class MobileCloudSessionBridge(
                 .put("appMode", "local_only")
                 .put("localPairedOrigin", trimmed)
         )
+        return true
     }
 
     fun clearLocalPairedHost() {
@@ -880,13 +880,11 @@ class MobileCloudSessionBridge(
     }
 
     private suspend fun createCloudConversation(): CreateConversationResult = withContext(Dispatchers.IO) {
-        val bodyObj = JSONObject()
-            .put("sourceDevice", "android")
-            .put("executionTarget", activeExecutionTarget)
-        val hostId = activeDesktopHostId
-        if (activeExecutionTarget == "desktop" && !hostId.isNullOrEmpty()) {
-            bodyObj.put("desktopHostId", hostId)
-        }
+        val bodyObj = buildCreateConversationPayload(
+            executionTarget = activeExecutionTarget,
+            desktopHostId = activeDesktopHostId,
+            environmentId = activeEnvironmentId,
+        )
         val body = bodyObj.toString()
         for (attempt in 0 until 2) {
             try {
@@ -1333,10 +1331,42 @@ class MobileCloudSessionBridge(
             "/api/teams",
             "/api/projects",
             "/api/environments",
+            "/api/chat/environments/v1",
             "/api/desktop/hosts",
             "/api/desktop/token",
             "/api/sessions",
         )
+
+        fun normalizeLocalPairedOrigin(rawOrigin: String): String? {
+            val trimmed = rawOrigin.trim().trimEnd('/')
+            val validScheme = trimmed.startsWith("http://") || trimmed.startsWith("https://")
+            if (!validScheme) return null
+            val hostPart = trimmed.substringAfter("://").substringBefore("/")
+            if (hostPart.isBlank() || hostPart.any { it.isWhitespace() }) return null
+            return trimmed
+        }
+
+        fun buildCreateConversationPayload(
+            executionTarget: String,
+            desktopHostId: String?,
+            environmentId: String,
+            sourceDevice: String = "android",
+        ): JSONObject {
+            val normalizedTarget = if (executionTarget == "desktop" && !desktopHostId.isNullOrBlank()) {
+                "desktop"
+            } else {
+                "cloud"
+            }
+            val bodyObj = JSONObject()
+                .put("sourceDevice", sourceDevice)
+                .put("executionTarget", normalizedTarget)
+            if (normalizedTarget == "desktop" && !desktopHostId.isNullOrBlank()) {
+                bodyObj.put("desktopHostId", desktopHostId.trim())
+            } else if (environmentId.isNotBlank()) {
+                bodyObj.put("environmentId", environmentId.trim())
+            }
+            return bodyObj
+        }
 
         fun isAllowedCloudApiPath(rawPath: String): Boolean {
             val clean = rawPath.trim()

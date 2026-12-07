@@ -305,6 +305,49 @@ class MobileBridgeHost(
                     sendAppRpcReply(id, JSONObject().put("ok", true))
                 }
             }
+            "setLocalPairedHost" -> {
+                val origin = msg.optString("origin", "")
+                val pairingToken = msg.optString("pairingToken", "").ifBlank { null }
+                val accepted = sessionBridge.setLocalPairedHost(origin, pairingToken)
+                val id = msg.optString("id", "")
+                if (id.isNotEmpty()) {
+                    val reply = JSONObject()
+                        .put("ok", accepted)
+                        .put("isLocalDirectPaired", sessionBridge.isLocalDirectPaired)
+                        .put("runtimeTrack", sessionBridge.runtimeTrack)
+                    val paired = sessionBridge.localPairedOrigin
+                    if (paired != null) {
+                        reply.put("localPairedOrigin", paired)
+                    } else {
+                        reply.put("error", "Invalid local paired host origin.")
+                    }
+                    sendAppRpcReply(id, reply)
+                }
+            }
+            "clearLocalPairedHost" -> {
+                sessionBridge.clearLocalPairedHost()
+                val id = msg.optString("id", "")
+                if (id.isNotEmpty()) {
+                    sendAppRpcReply(
+                        id,
+                        JSONObject()
+                            .put("ok", true)
+                            .put("isLocalDirectPaired", false)
+                            .put("runtimeTrack", sessionBridge.runtimeTrack),
+                    )
+                }
+            }
+            "getLocalPairedHost" -> {
+                val id = msg.optString("id", "")
+                if (id.isNotEmpty()) {
+                    val reply = JSONObject()
+                        .put("ok", true)
+                        .put("isLocalDirectPaired", sessionBridge.isLocalDirectPaired)
+                        .put("runtimeTrack", sessionBridge.runtimeTrack)
+                    sessionBridge.localPairedOrigin?.let { reply.put("localPairedOrigin", it) }
+                    sendAppRpcReply(id, reply)
+                }
+            }
             "submit" -> {
                 val id = msg.optString("id", "")
                 val text = msg.optString("text", "")

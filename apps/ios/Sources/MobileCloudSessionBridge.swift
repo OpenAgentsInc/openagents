@@ -1197,6 +1197,29 @@ final class MobileCloudSessionBridge {
         }
     }
 
+    static let allowedCloudApiPrefixes: [String] = [
+        "/api/teams",
+        "/api/projects",
+        "/api/environments",
+        "/api/chat/environments/v1",
+        "/api/desktop/hosts",
+        "/api/desktop/token",
+        "/api/sessions",
+    ]
+
+    static func isAllowedCloudApiPath(_ rawPath: String) -> Bool {
+        let cleanPath = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanPath.isEmpty,
+              !cleanPath.contains(".."),
+              !cleanPath.contains("//"),
+              cleanPath.rangeOfCharacter(from: .whitespacesAndNewlines) == nil else {
+            return false
+        }
+        return allowedCloudApiPrefixes.contains { prefix in
+            cleanPath == prefix || cleanPath.hasPrefix(prefix + "/") || cleanPath.hasPrefix(prefix + "?")
+        }
+    }
+
     func cloudApiRequest(method rawMethod: String, path rawPath: String, body: Any?) async -> [String: Any] {
         guard authVerified, account.auth.loggedIn else {
             return ["ok": false, "status": 401, "error": "Not logged in."]
@@ -1206,18 +1229,7 @@ final class MobileCloudSessionBridge {
             return ["ok": false, "status": 400, "error": "Unsupported HTTP method."]
         }
         let cleanPath = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
-        let allowedPrefixes = [
-            "/api/teams",
-            "/api/projects",
-            "/api/environments",
-            "/api/desktop/hosts",
-            "/api/desktop/token",
-            "/api/sessions",
-        ]
-        let isAllowed = allowedPrefixes.contains { prefix in
-            cleanPath == prefix || cleanPath.hasPrefix(prefix + "/") || cleanPath.hasPrefix(prefix + "?")
-        }
-        if !isAllowed || cleanPath.contains("..") || cleanPath.contains("//") || cleanPath.rangeOfCharacter(from: .whitespacesAndNewlines) != nil {
+        if !Self.isAllowedCloudApiPath(cleanPath) {
             return ["ok": false, "status": 400, "error": "Disallowed API path."]
         }
         guard let url = URL(string: apiOrigin + cleanPath) else {
@@ -1564,14 +1576,24 @@ final class MobileCloudSessionBridge {
         case failure(String)
     }
 
+    func buildCreateConversationBody() -> [String: Any] {
+        var bodyDict: [String: Any] = [
+            "sourceDevice": "ios",
+            "executionTarget": activeExecutionTarget,
+        ]
+        if activeExecutionTarget == "desktop", let hostId = activeDesktopHostId, !hostId.isEmpty {
+            bodyDict["desktopHostId"] = hostId
+        } else if !activeEnvironmentId.isEmpty {
+            bodyDict["environmentId"] = activeEnvironmentId
+        }
+        return bodyDict
+    }
+
     private func createCloudConversation() async -> CreateConversationResult {
         guard let url = URL(string: apiOrigin + "/api/v1/conversations") else {
             return .failure("Invalid OpenAgents Cloud URL.")
         }
-        let bodyDict: [String: Any] = [
-            "sourceDevice": "ios",
-            "executionTarget": "cloud",
-        ]
+        let bodyDict = buildCreateConversationBody()
         let bodyData = (try? JSONSerialization.data(withJSONObject: bodyDict)) ?? Data("{}".utf8)
 
         for attempt in 0..<2 {

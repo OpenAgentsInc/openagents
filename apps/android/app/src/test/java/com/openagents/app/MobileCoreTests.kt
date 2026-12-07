@@ -250,12 +250,43 @@ class MobileCoreTests {
         assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/projects/proj_1/workspace"))
         assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/teams"))
         assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/environments"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/chat/environments/v1"))
         assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/desktop/hosts"))
         assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/desktop/token"))
         assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/sessions/conv_1/snapshot"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/sessions/conv_1/handoff-target"))
         assertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/admin/secret"))
         assertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/projects/../secret"))
         assertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("//evil.example/api/projects"))
+
+        // Verify conversation creation payloads carry active executionTarget, desktopHostId, or environmentId (#14348).
+        val cloudPayload = MobileCloudSessionBridge.buildCreateConversationPayload(
+            executionTarget = "cloud",
+            desktopHostId = null,
+            environmentId = "env_custom_1",
+        )
+        assertEquals("android", cloudPayload.getString("sourceDevice"))
+        assertEquals("cloud", cloudPayload.getString("executionTarget"))
+        assertEquals("env_custom_1", cloudPayload.getString("environmentId"))
+        assertFalse(cloudPayload.has("desktopHostId"))
+
+        val desktopPayload = MobileCloudSessionBridge.buildCreateConversationPayload(
+            executionTarget = "desktop",
+            desktopHostId = "host_mac_1",
+            environmentId = "env_custom_1",
+        )
+        assertEquals("android", desktopPayload.getString("sourceDevice"))
+        assertEquals("desktop", desktopPayload.getString("executionTarget"))
+        assertEquals("host_mac_1", desktopPayload.getString("desktopHostId"))
+        assertFalse(desktopPayload.has("environmentId"))
+
+        // Verify Wave T4 Local Direct Pairing origin normalization (#14462).
+        assertEquals(
+            "http://100.64.0.12:47110",
+            MobileCloudSessionBridge.normalizeLocalPairedOrigin("  http://100.64.0.12:47110/ "),
+        )
+        assertNull(MobileCloudSessionBridge.normalizeLocalPairedOrigin("ftp://100.64.0.12:47110"))
+        assertNull(MobileCloudSessionBridge.normalizeLocalPairedOrigin("http://"))
 
         val dnsEx = java.net.UnknownHostException("Unable to resolve host \"openagents.com\": No address associated with hostname")
         assertTrue(ApiSecurity.isRetryablePreConnectException(dnsEx))

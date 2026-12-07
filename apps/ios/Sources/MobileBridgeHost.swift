@@ -428,6 +428,48 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             if let id = msg["id"] as? String, !id.isEmpty {
                 sendAppRpcReply(id: id, payload: ["ok": true])
             }
+        case "setLocalPairedHost":
+            let origin = (msg["origin"] as? String) ?? ""
+            let pairingToken = msg["pairingToken"] as? String
+            let prevOrigin = sessionBridge.localPairedOrigin
+            sessionBridge.setLocalPairedHost(origin: origin, pairingToken: pairingToken)
+            let accepted = sessionBridge.isLocalDirectPaired
+                && (sessionBridge.localPairedOrigin != prevOrigin
+                    || origin.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix(sessionBridge.localPairedOrigin ?? "__none__"))
+            if let id = msg["id"] as? String, !id.isEmpty {
+                var reply: [String: Any] = [
+                    "ok": accepted,
+                    "isLocalDirectPaired": sessionBridge.isLocalDirectPaired,
+                    "runtimeTrack": sessionBridge.runtimeTrack,
+                ]
+                if let paired = sessionBridge.localPairedOrigin {
+                    reply["localPairedOrigin"] = paired
+                } else {
+                    reply["error"] = "Invalid local paired host origin."
+                }
+                sendAppRpcReply(id: id, payload: reply)
+            }
+        case "clearLocalPairedHost":
+            sessionBridge.clearLocalPairedHost()
+            if let id = msg["id"] as? String, !id.isEmpty {
+                sendAppRpcReply(id: id, payload: [
+                    "ok": true,
+                    "isLocalDirectPaired": false,
+                    "runtimeTrack": sessionBridge.runtimeTrack,
+                ])
+            }
+        case "getLocalPairedHost":
+            if let id = msg["id"] as? String, !id.isEmpty {
+                var reply: [String: Any] = [
+                    "ok": true,
+                    "isLocalDirectPaired": sessionBridge.isLocalDirectPaired,
+                    "runtimeTrack": sessionBridge.runtimeTrack,
+                ]
+                if let paired = sessionBridge.localPairedOrigin {
+                    reply["localPairedOrigin"] = paired
+                }
+                sendAppRpcReply(id: id, payload: reply)
+            }
         case "submit":
             let id = (msg["id"] as? String) ?? ""
             let text = (msg["text"] as? String) ?? ""
