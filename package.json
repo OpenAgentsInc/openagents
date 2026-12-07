@@ -28,7 +28,7 @@
     "doctest": "vitest run --config vitest.docs.ts",
     "effect:diagnostics": "effect-language-service diagnostics",
     "audit:wordiness": "node scripts/wordiness-audit.mjs",
-    "audit:wordiness:check": "node scripts/wordiness-audit.mjs --baseline docs/audits/2026-12-07-ui-wordiness-baseline.json --max-words 13951 --top 5",
+    "audit:wordiness:check": "node scripts/wordiness-audit.mjs --baseline docs/audits/2026-12-07-ui-wordiness-baseline.json --max-words 13665 --top 5",
     "design:lint": "node scripts/design-lint.mjs",
     "design:lint:check": "node scripts/design-lint.mjs --baseline docs/audits/design-lint-baseline.json",
     "test:scripts": "node --test scripts/tests/wordiness-audit.test.mjs scripts/tests/design-lint.test.mjs",
