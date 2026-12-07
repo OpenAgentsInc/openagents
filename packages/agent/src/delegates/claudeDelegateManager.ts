@@ -444,6 +444,10 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
     }
   }
 
+  async probe(opts?: { readonly runLiveStartupProbe?: boolean | undefined }): Promise<ClaudeDelegateStatus> {
+    return await this.probeStatus(opts)
+  }
+
   async probeStatus(opts?: { readonly runLiveStartupProbe?: boolean | undefined }): Promise<ClaudeDelegateStatus> {
     const checkedAtMs = Date.now()
     const cfg = this.getConfig()

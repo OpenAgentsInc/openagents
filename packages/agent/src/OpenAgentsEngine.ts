@@ -65,6 +65,10 @@ import {
   resolveOpenAgentsSearchDbPath,
   type IndexConversationInput
 } from "./conversationSearch.ts"
+import type {
+  QExternalCodingDelegateTarget,
+  QSovereignDelegateOrchestrator
+} from "./q/delegates/sovereignDelegates.ts"
 import { type ActiveProviderAndContext } from "./oaWorkerHarnessPlugin.ts"
 import { type TrackedToolCall } from "./engine/engineHelpers.ts"
 import {
@@ -178,6 +182,20 @@ export class OpenAgentsEngine {
 
   registerExternalSubagentAdapter(adapter: ExternalSubagentAdapter): () => void {
     return registerExternalSubagentAdapterFn(this.ctx, adapter)
+  }
+
+  setSovereignDelegateOrchestrator(orchestrator: QSovereignDelegateOrchestrator | null): void {
+    this.ctx.sovereignDelegateOrchestrator = orchestrator
+  }
+
+  getSovereignDelegateOrchestrator(): QSovereignDelegateOrchestrator | null {
+    return this.ctx.sovereignDelegateOrchestrator
+  }
+
+  setEnabledExternalDelegatesGetter(
+    getter: ((sessionID?: string) => ReadonlyArray<QExternalCodingDelegateTarget>) | null
+  ): void {
+    this.ctx.enabledExternalDelegatesGetter = getter
   }
 
   /** @internal */

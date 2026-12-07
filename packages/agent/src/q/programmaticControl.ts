@@ -22,6 +22,7 @@ import {
   redactCloudTunnelInvitesInText,
   type ComposerTBenchTaskOption
 } from "@openagentsinc/shared/composer.ts"
+import { parseComposerDelegateCommand } from "@openagentsinc/shared/composer-delegates.ts"
 import type {
   InteractionChoice,
   InteractionDeliveryChannel
@@ -32,11 +33,19 @@ import {
   AGENT_Q_MODEL_OPTION_ID,
   AGENT_Q_OUTPUT_TOKENS
 } from "../agentQProviderPlugin.ts"
+import type { AntigravityDelegateManager } from "../delegates/antigravityDelegateManager.ts"
+import type { ClaudeDelegateManager } from "../delegates/claudeDelegateManager.ts"
 import type {
   EngineTurnStats,
   OpenAgentsEngineEvent
 } from "../engine/engineTypes.ts"
 import type { OpenAgentsEngine } from "../OpenAgentsEngine.ts"
+import { QClassEModuleRegistry } from "./classE/classERouter.ts"
+import {
+  QSovereignDelegateOrchestrator,
+  type LoopbackProviderProxyHandle,
+  type QExternalCodingDelegateTarget
+} from "./delegates/sovereignDelegates.ts"
 import {
   dispatchProgrammaticHttpRequest,
   type ProgrammaticControlHttpSurface
@@ -55,6 +64,9 @@ import {
   type AgentQConnectedHostSummary,
   type AgentQControlStatus,
   type AgentQDesktopUiBridge,
+  type AgentQExternalDelegateRequest,
+  type AgentQExternalDelegateResponse,
+  type AgentQExternalDelegatesStatus,
   type AgentQRoutingSnapshot,
   type AgentQSessionDetail,
   type AgentQSessionMessage,
@@ -248,6 +260,9 @@ const deriveSessionTitle = (prompt: string, fallback: string): string => {
 export class AgentQControlCoordinator {
   private readonly engine: OpenAgentsEngine
   private readonly uiBridge: AgentQDesktopUiBridge | null
+  private readonly antigravityDelegate: AntigravityDelegateManager | null
+  private readonly claudeDelegate: ClaudeDelegateManager | null
+  readonly sovereignOrchestrator: QSovereignDelegateOrchestrator | null
   readonly tbench: TBenchPracticeCoordinator
   readonly inferControl?: ProgrammaticControlHttpSurface["inferControl"]
   private readonly unsubscribeEngine: () => void
@@ -260,6 +275,10 @@ export class AgentQControlCoordinator {
     readonly engine: OpenAgentsEngine
     readonly uiBridge?: AgentQDesktopUiBridge | null | undefined
     readonly inferControl?: ProgrammaticControlHttpSurface["inferControl"]
+    readonly antigravityDelegate?: AntigravityDelegateManager | null | undefined
+    readonly claudeDelegate?: ClaudeDelegateManager | null | undefined
+    readonly sovereignOrchestrator?: QSovereignDelegateOrchestrator | null | undefined
+    readonly loopbackProxy?: LoopbackProviderProxyHandle | undefined
     readonly tbenchCoordinator?: TBenchPracticeCoordinator | undefined
     readonly tbenchCatalogOptions?: TBenchCatalogOptions | undefined
     readonly onTBenchCatalogUpdated?:
@@ -269,6 +288,107 @@ export class AgentQControlCoordinator {
     this.engine = opts.engine
     this.uiBridge = opts.uiBridge ?? null
     this.inferControl = opts.inferControl
+    this.antigravityDelegate = opts.antigravityDelegate ?? null
+    this.claudeDelegate = opts.claudeDelegate ?? null
+
+    if (this.antigravityDelegate) {
+      this.engine.registerExternalSubagentAdapter(this.antigravityDelegate)
+    }
+    if (this.claudeDelegate) {
+      this.engine.registerExternalSubagentAdapter(this.claudeDelegate)
+    }
+
+    if (opts.sovereignOrchestrator !== undefined) {
+      this.sovereignOrchestrator = opts.sovereignOrchestrator
+    } else if (this.antigravityDelegate || this.claudeDelegate) {
+      this.sovereignOrchestrator = new QSovereignDelegateOrchestrator({
+        classEExecutor: new QClassEModuleRegistry(),
+        ...(opts.loopbackProxy ? { proxy: opts.loopbackProxy } : {}),
+        isDelegateConnected: (target) => {
+          if (target === "antigravity") {
+            return Boolean(this.antigravityDelegate?.getConfig().enabled)
+          }
+          return Boolean(this.claudeDelegate?.getConfig().enabled)
+        },
+        resolveDelegateAuthMode: (target) => {
+          if (target === "antigravity") {
+            return this.antigravityDelegate?.getConfig().authMode === "api_key"
+              ? "api_key"
+              : "oauth"
+          }
+          return this.claudeDelegate?.getConfig().authMode === "api_key"
+            ? "api_key"
+            : "cli_login"
+        },
+        runDelegateTurn: async (turnIn) => {
+          if (turnIn.target === "antigravity") {
+            if (!this.antigravityDelegate) {
+              throw new Error("Antigravity delegate manager is not mounted.")
+            }
+            const out = await this.antigravityDelegate.runTask({
+              parentSessionId: turnIn.parentSessionId,
+              conversationId: turnIn.parentSessionId,
+              cwd: turnIn.cwd,
+              description: turnIn.description,
+              prompt: turnIn.prompt,
+              executionMode: turnIn.mode === "read_only" ? "plan" : "auto",
+              worktree: false,
+              ...(turnIn.existingSubagentId ? { sessionId: turnIn.existingSubagentId } : {}),
+              ...(turnIn.model ? { model: turnIn.model } : {}),
+              ...(turnIn.effort ? { effort: turnIn.effort } : {}),
+              systemPromptAppend: turnIn.systemBriefXml,
+              envOverrides: turnIn.sanitizedEnv
+            })
+            if (!out.ok) {
+              throw new Error(out.errorText || `Antigravity run ended with status ${out.status}`)
+            }
+            return {
+              subagentId: out.subagentId,
+              providerSessionId: out.agySessionId,
+              model: turnIn.model ?? (this.antigravityDelegate.getConfig().model || null),
+              summaryText: out.reply || "(Antigravity completed with empty text reply)",
+              costUsd: 0
+            }
+          }
+
+          if (!this.claudeDelegate) {
+            throw new Error("Claude delegate manager is not mounted.")
+          }
+          const out = await this.claudeDelegate.runTask({
+            parentSessionId: turnIn.parentSessionId,
+            conversationId: turnIn.parentSessionId,
+            cwd: turnIn.cwd,
+            description: turnIn.description,
+            prompt: turnIn.prompt,
+            permissionMode: turnIn.mode === "read_only" ? "plan" : "acceptEdits",
+            worktree: false,
+            ...(turnIn.existingSubagentId ? { sessionId: turnIn.existingSubagentId } : {}),
+            ...(turnIn.model ? { model: turnIn.model } : {}),
+            ...(turnIn.effort ? { effort: turnIn.effort } : {}),
+            ...(turnIn.maxBudgetUsd !== undefined ? { maxBudgetUsd: turnIn.maxBudgetUsd } : {}),
+            systemPromptAppend: turnIn.systemBriefXml,
+            envOverrides: turnIn.sanitizedEnv
+          })
+          if (!out.ok) {
+            throw new Error(out.errorText || `Claude run ended with status ${out.status}`)
+          }
+          return {
+            subagentId: out.subagentId,
+            providerSessionId: out.claudeSessionId,
+            model: turnIn.model ?? (this.claudeDelegate.getConfig().model || null),
+            summaryText: out.reply || "(Claude completed with empty text reply)",
+            ...(out.costUsd !== undefined ? { costUsd: out.costUsd } : {})
+          }
+        }
+      })
+    } else {
+      this.sovereignOrchestrator = null
+    }
+
+    if (this.sovereignOrchestrator) {
+      this.engine.setSovereignDelegateOrchestrator(this.sovereignOrchestrator)
+      this.engine.setEnabledExternalDelegatesGetter(() => this.listEnabledDelegateTargets())
+    }
     this.tbench =
       opts.tbenchCoordinator ??
       new TBenchPracticeCoordinator({
@@ -866,6 +986,7 @@ export class AgentQControlCoordinator {
       })
 
       const tbenchCmd = parseTBenchSlashCommand(prompt)
+      const delegateCmd = tbenchCmd ? null : parseComposerDelegateCommand(prompt)
       if (tbenchCmd) {
         void this.tbench
           .executeSlashCommand({
@@ -878,11 +999,39 @@ export class AgentQControlCoordinator {
               text: err instanceof Error ? err.message : String(err)
             })
           })
+      } else if (delegateCmd?.kind === "direct") {
+        void this.delegate({
+          conversationId: convId,
+          target: delegateCmd.delegateId,
+          prompt: delegateCmd.task,
+          mode: delegateCmd.worktree === false ? "in_place" : "worktree_patch",
+          ...(delegateCmd.model ? { model: delegateCmd.model } : {}),
+          cwd: req.cwd?.trim() ? cwd : rec.cwd,
+          syncUi: false
+        })
+          .then((delOut) => {
+            this.finalizeTurn(convId, {
+              ending: delOut.ok ? "finished" : "error",
+              text: delOut.summaryText
+            })
+          })
+          .catch((err: unknown) => {
+            this.finalizeTurn(convId, {
+              ending: "error",
+              text: err instanceof Error ? err.message : String(err)
+            })
+          })
       } else {
         const boundContainer = this.engine.getConversationContainer(convId)
         const effectiveCwd = req.cwd?.trim() ? cwd : (boundContainer?.hostMirrorDir ?? cwd)
+        const enabledTargets = this.listEnabledDelegateTargets()
+        const effectivePrompt =
+          delegateCmd?.kind === "inline_mention" &&
+          enabledTargets.includes(delegateCmd.delegateId)
+            ? `<delegation_hint>The user mentioned @${delegateCmd.delegateId === "antigravity" ? "agy" : "claude"} in this prompt. Invoke \`delegate_agent\` with \`target: "${delegateCmd.delegateId}"\` and \`mode: "worktree_patch"\` for the delegated subtask.</delegation_hint>\n\n${prompt}`
+            : prompt
         void this.engine
-          .sendPrompt(prompt, {
+          .sendPrompt(effectivePrompt, {
             conversationId: convId,
             model,
             cwd: effectiveCwd
@@ -1179,6 +1328,86 @@ export class AgentQControlCoordinator {
       if (list.length === 0) this.waiters.delete(convId)
       if (waiter.timer) clearTimeout(waiter.timer)
       waiter.resolve(result)
+    }
+  }
+
+  listEnabledDelegateTargets(): ReadonlyArray<QExternalCodingDelegateTarget> {
+    const out: Array<QExternalCodingDelegateTarget> = []
+    if (this.antigravityDelegate?.getConfig().enabled) out.push("antigravity")
+    if (this.claudeDelegate?.getConfig().enabled) out.push("claude")
+    return out
+  }
+
+  async getDelegatesStatus(): Promise<AgentQExternalDelegatesStatus> {
+    const [agyStatus, claudeStatus] = await Promise.all([
+      this.antigravityDelegate ? this.antigravityDelegate.probe() : Promise.resolve(null),
+      this.claudeDelegate ? this.claudeDelegate.probe() : Promise.resolve(null)
+    ])
+    return {
+      ok: true,
+      enabledTargets: this.listEnabledDelegateTargets(),
+      antigravity:
+        agyStatus && this.antigravityDelegate
+          ? {
+              ...agyStatus,
+              warmPool: this.antigravityDelegate.getWarmPoolStats()
+            }
+          : agyStatus,
+      claude: claudeStatus
+    }
+  }
+
+  async delegate(req: AgentQExternalDelegateRequest): Promise<AgentQExternalDelegateResponse> {
+    if (!this.sovereignOrchestrator) {
+      throw new Error("Sovereign external delegation orchestrator is not configured on this runtime.")
+    }
+    const convId =
+      req.conversationId?.trim() ||
+      this.engine.getActiveConversationId() ||
+      Array.from(this.sessions.keys()).pop() ||
+      `qconv_${randomUUID().slice(0, 12)}`
+    const rec = this.ensureSessionRecord({
+      id: convId,
+      origin: "programmatic",
+      cwd: req.cwd
+    })
+    const effectiveCwd = req.cwd?.trim() ? path.resolve(req.cwd.trim()) : rec.cwd
+    const ledgerSnap = this.engine.getAgentQSymbolicLedger(convId)
+    const parentSid = ledgerSnap.sessionId ?? rec.sessionId ?? convId
+
+    const orchestrated = await this.sovereignOrchestrator.delegate({
+      parentSessionId: String(parentSid),
+      target: req.target,
+      prompt: req.prompt,
+      ...(req.description ? { description: req.description } : {}),
+      mode: req.mode ?? "worktree_patch",
+      ...(req.verifyCommand ? { verifyCommand: req.verifyCommand } : {}),
+      ...(req.sessionId ? { sessionHandleOrId: req.sessionId } : {}),
+      ...(req.model ? { model: req.model } : {}),
+      ...(req.effort ? { effort: req.effort } : {}),
+      ...(req.maxBudgetUsd !== undefined ? { maxBudgetUsd: req.maxBudgetUsd } : {}),
+      repoRootCwd: effectiveCwd,
+      ledger: ledgerSnap.ledger
+    })
+
+    const updatedLedger = this.engine.getAgentQSymbolicLedger(convId)
+    const contextNote = [
+      `<delegated_${req.target}_result handle="${orchestrated.receipt.handle}" landing="${orchestrated.receipt.patchLandingStatus}">`,
+      `changed_files: ${orchestrated.receipt.changedFiles.join(", ") || "(none)"}`,
+      `cost_usd: $${orchestrated.receipt.costUsd.toFixed(2)}`,
+      orchestrated.summaryText,
+      `</delegated_${req.target}_result>`
+    ].join("\n")
+    this.engine.queueConversationContextNote(convId, contextNote)
+
+    return {
+      ok: orchestrated.ok,
+      conversationId: convId,
+      summaryText: orchestrated.summaryText,
+      unifiedDiffPreview: orchestrated.unifiedDiffPreview,
+      verifyOutput: orchestrated.verifyOutput,
+      receipt: orchestrated.receipt,
+      ledger: updatedLedger.ledger
     }
   }
 

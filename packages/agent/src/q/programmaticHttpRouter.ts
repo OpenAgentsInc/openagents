@@ -12,6 +12,9 @@ import {
 import type {
   AgentQConnectedHostSummary,
   AgentQControlStatus,
+  AgentQExternalDelegateRequest,
+  AgentQExternalDelegateResponse,
+  AgentQExternalDelegatesStatus,
   AgentQRoutingSnapshot,
   AgentQSessionDetail,
   AgentQSessionSummary,
@@ -138,6 +141,10 @@ export interface ProgrammaticControlHttpSurface {
       readonly lastVerification: unknown
     }>
   } | undefined
+  readonly getDelegatesStatus?: (() => Promise<AgentQExternalDelegatesStatus>) | undefined
+  readonly delegate?: ((
+    req: AgentQExternalDelegateRequest
+  ) => Promise<AgentQExternalDelegateResponse>) | undefined
 }
 
 const asObj = (val: unknown): Record<string, unknown> | null =>
@@ -321,6 +328,74 @@ export async function dispatchProgrammaticHttpRequest(
     if (req.method === "GET" && pathname === "/v1/agent-q/ledger") {
       const sessionId = parsedUrl.searchParams.get("sessionId") ?? undefined
       sendJson(200, { ok: true, ...surface.getLedger(sessionId) })
+      return true
+    }
+
+    if (req.method === "GET" && pathname === "/v1/agent-q/delegates") {
+      if (!surface.getDelegatesStatus) {
+        sendJson(200, { ok: true, enabledTargets: [], antigravity: null, claude: null })
+        return true
+      }
+      sendJson(200, await surface.getDelegatesStatus())
+      return true
+    }
+
+    const delegateRouteMatch =
+      pathname === "/v1/agent-q/delegate"
+        ? { sessionId: undefined as string | undefined }
+        : (() => {
+            const m = /^\/v1\/agent-q\/sessions\/([^/]+)\/delegate$/.exec(pathname)
+            return m ? { sessionId: decodeURIComponent(m[1]!) } : null
+          })()
+    if (delegateRouteMatch && req.method === "POST") {
+      if (!surface.delegate) {
+        sendJson(501, { ok: false, error: "External delegation is not configured on this runtime." })
+        return true
+      }
+      const body = await readJsonBody()
+      const rawTarget = String(body["target"] ?? "").trim().toLowerCase()
+      const target =
+        rawTarget === "antigravity" || rawTarget === "agy"
+          ? "antigravity"
+          : rawTarget === "claude"
+            ? "claude"
+            : null
+      const prompt = typeof body["prompt"] === "string" ? body["prompt"].trim() : ""
+      if (!target || !prompt) {
+        sendJson(400, {
+          ok: false,
+          error: "POST /delegate requires target ('antigravity' | 'claude') and non-empty prompt."
+        })
+        return true
+      }
+      const rawMode = typeof body["mode"] === "string" ? body["mode"].trim() : undefined
+      const mode =
+        rawMode === "read_only" || rawMode === "worktree_patch" || rawMode === "in_place"
+          ? rawMode
+          : undefined
+      const rawEffort = typeof body["effort"] === "string" ? body["effort"].trim() : undefined
+      const effort =
+        rawEffort === "low" || rawEffort === "medium" || rawEffort === "high" || rawEffort === "max"
+          ? rawEffort
+          : undefined
+      const convId =
+        delegateRouteMatch.sessionId ??
+        (typeof body["conversationId"] === "string" ? body["conversationId"].trim() : undefined)
+      const out = await surface.delegate({
+        ...(convId ? { conversationId: convId } : {}),
+        target,
+        prompt,
+        ...(typeof body["description"] === "string" ? { description: body["description"] } : {}),
+        ...(mode ? { mode } : {}),
+        ...(typeof body["verifyCommand"] === "string" ? { verifyCommand: body["verifyCommand"] } : {}),
+        ...(typeof body["sessionId"] === "string" ? { sessionId: body["sessionId"] } : {}),
+        ...(typeof body["model"] === "string" ? { model: body["model"] } : {}),
+        ...(effort ? { effort } : {}),
+        ...(typeof body["maxBudgetUsd"] === "number" ? { maxBudgetUsd: body["maxBudgetUsd"] } : {}),
+        ...(typeof body["cwd"] === "string" ? { cwd: body["cwd"] } : {}),
+        ...(typeof body["syncUi"] === "boolean" ? { syncUi: body["syncUi"] } : {})
+      })
+      sendJson(200, out)
       return true
     }
 

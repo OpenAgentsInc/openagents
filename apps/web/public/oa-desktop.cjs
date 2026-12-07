@@ -554,7 +554,7 @@ async function callControlJson(endpoint, method, route, body, timeoutMs = 18e4, 
 		body: isRecord(parsed) ? parsed : { raw }
 	};
 }
-var agentQCliUsageText = () => "  oa-desktop agent-q status [--control-file PATH] [--url URL --token TOK] [--json]\n  oa-desktop agent-q hosts [--infer] [--refresh] [--qualify [HOST]] [--json]\n  oa-desktop agent-q sessions [--control-file PATH] [--url URL --token TOK] [--json]\n  oa-desktop agent-q run <prompt> [--session ID] [--cwd PATH] [--inference-host HOST] [--exec-host HOST] [--exec-cwd PATH] [--infer-invite-stdin] [--stream] [--headless|--sync-ui] [--timeout MS] [--json]\n  oa-desktop agent-q infer <connect|disconnect|status> [--infer-invite-stdin] [--session ID] [--json]\n  oa-desktop agent-q steer <message> [--session ID] [--headless|--sync-ui] [--json]\n  oa-desktop agent-q interrupt [--session ID] [--json]\n  oa-desktop agent-q ledger [--session ID] [--json]\n  oa-desktop agent-q tbench [task|random|list|verify|status|reset|stop] [--session ID] [--stream] [--headless|--sync-ui] [--json]\n  oa-desktop agent-q ui <select-model|select-conversation|set-cwd|set-routing|new-chat|focus> [VALUE] [--inference-host HOST] [--exec-host HOST] [--cwd PATH] [--json]\n";
+var agentQCliUsageText = () => "  oa-desktop agent-q status [--control-file PATH] [--url URL --token TOK] [--json]\n  oa-desktop agent-q hosts [--infer] [--refresh] [--qualify [HOST]] [--json]\n  oa-desktop agent-q sessions [--control-file PATH] [--url URL --token TOK] [--json]\n  oa-desktop agent-q run <prompt> [--session ID] [--cwd PATH] [--inference-host HOST] [--exec-host HOST] [--exec-cwd PATH] [--infer-invite-stdin] [--stream] [--headless|--sync-ui] [--timeout MS] [--json]\n  oa-desktop agent-q infer <connect|disconnect|status> [--infer-invite-stdin] [--session ID] [--json]\n  oa-desktop agent-q steer <message> [--session ID] [--headless|--sync-ui] [--json]\n  oa-desktop agent-q interrupt [--session ID] [--json]\n  oa-desktop agent-q ledger [--session ID] [--json]\n  oa-desktop agent-q delegates [--json]\n  oa-desktop agent-q delegate <antigravity|agy|claude> <prompt> [--session ID] [--mode read_only|worktree_patch|in_place] [--verify CMD] [--model ID] [--effort low|medium|high|max] [--cwd PATH] [--json]\n  oa-desktop agent-q tbench [task|random|list|verify|status|reset|stop] [--session ID] [--stream] [--headless|--sync-ui] [--json]\n  oa-desktop agent-q ui <select-model|select-conversation|set-cwd|set-routing|new-chat|focus> [VALUE] [--inference-host HOST] [--exec-host HOST] [--cwd PATH] [--json]\n";
 var readProcessStdin = async () => {
 	const chunks = [];
 	for await (const chunk of process.stdin) chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
@@ -585,6 +585,10 @@ async function runAgentQSubcommand(argv, deps) {
 	let refreshHosts = false;
 	let qualifyFlag = false;
 	let inferOnlyFilter = false;
+	let delegateMode = void 0;
+	let verifyCommand = void 0;
+	let delegateModel = void 0;
+	let delegateEffort = void 0;
 	const positionals = [];
 	for (let i = 1; i < argv.length; i += 1) {
 		const tok = argv[i];
@@ -655,6 +659,22 @@ async function runAgentQSubcommand(argv, deps) {
 		}
 		if (tok === "--infer") {
 			inferOnlyFilter = true;
+			continue;
+		}
+		if (tok === "--mode" && i + 1 < argv.length) {
+			delegateMode = argv[++i];
+			continue;
+		}
+		if (tok === "--verify" && i + 1 < argv.length) {
+			verifyCommand = argv[++i];
+			continue;
+		}
+		if (tok === "--model" && i + 1 < argv.length) {
+			delegateModel = argv[++i];
+			continue;
+		}
+		if (tok === "--effort" && i + 1 < argv.length) {
+			delegateEffort = argv[++i];
 			continue;
 		}
 		if (tok === "--") {
@@ -958,6 +978,54 @@ async function runAgentQSubcommand(argv, deps) {
 		else if (res.ok) writeOut(`Interrupted session ${targetSessionId}.\n`);
 		else writeErr(`oa-desktop agent-q interrupt failed (${res.status})\n`);
 		return res.ok ? 0 : 1;
+	}
+	if (action === "delegates") {
+		const res = await callControlJson(endpoint, "GET", "/v1/agent-q/delegates", void 0, 25e3, fetchImpl);
+		if (asJson) writeOut(`${JSON.stringify(res.body, null, 2)}\n`);
+		else if (res.ok) {
+			const enabled = Array.isArray(res.body["enabledTargets"]) ? res.body["enabledTargets"].join(", ") : "(none)";
+			const agy = isRecord(res.body["antigravity"]) ? res.body["antigravity"] : null;
+			const claude = isRecord(res.body["claude"]) ? res.body["claude"] : null;
+			writeOut([
+				`Enabled targets: ${enabled || "(none)"}`,
+				`Antigravity: ${agy ? `ready=${String(agy["ready"])} version=${String(agy["detectedVersion"] ?? "n/a")} auth=${String(agy["authMode"] ?? "n/a")}` : "unmounted"}`,
+				`Claude SDK:  ${claude ? `ready=${String(claude["ready"])} version=${String(claude["detectedVersion"] ?? "n/a")} auth=${String(claude["authMode"] ?? "n/a")}` : "unmounted"}`
+			].join("\n") + "\n");
+		} else writeErr(`oa-desktop agent-q delegates failed (${res.status})\n`);
+		return res.ok ? 0 : 1;
+	}
+	if (action === "delegate") {
+		const rawTarget = (positionals[0] ?? "").trim().toLowerCase();
+		const target = rawTarget === "antigravity" || rawTarget === "agy" ? "antigravity" : rawTarget === "claude" ? "claude" : "";
+		const promptText = positionals.slice(1).join(" ").trim();
+		if (!target || !promptText) {
+			writeErr(`oa-desktop agent-q delegate requires <antigravity|agy|claude> <prompt>.\n${agentQCliUsageText()}`);
+			return 2;
+		}
+		const res = await callControlJson(endpoint, "POST", sessionId ? `/v1/agent-q/sessions/${encodeURIComponent(sessionId)}/delegate` : "/v1/agent-q/delegate", {
+			target,
+			prompt: promptText,
+			...delegateMode ? { mode: delegateMode } : {},
+			...verifyCommand ? { verifyCommand } : {},
+			...delegateModel ? { model: delegateModel } : {},
+			...delegateEffort ? { effort: delegateEffort } : {},
+			...cwd ? { cwd } : {},
+			...syncUi !== void 0 ? { syncUi } : {}
+		}, timeoutMs ?? 3e5, fetchImpl);
+		if (asJson) writeOut(`${JSON.stringify(res.body, null, 2)}\n`);
+		else {
+			const receipt = isRecord(res.body["receipt"]) ? res.body["receipt"] : {};
+			const handle = String(receipt["handle"] ?? "sub-01");
+			const landing = String(receipt["patchLandingStatus"] ?? "unknown");
+			const costNum = typeof receipt["costUsd"] === "number" ? receipt["costUsd"] : 0;
+			const files = Array.isArray(receipt["changedFiles"]) ? receipt["changedFiles"].join(", ") : "";
+			writeOut([
+				`[${handle} · ${target} · ${landing} · $${costNum.toFixed(2)}]`,
+				...files ? [`Changed files: ${files}`] : [],
+				String(res.body["summaryText"] ?? "")
+			].join("\n") + "\n");
+		}
+		return res.ok && res.body["ok"] !== false ? 0 : 1;
 	}
 	if (action === "ui") {
 		const uiVerb = positionals[0] ?? "";

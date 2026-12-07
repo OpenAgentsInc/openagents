@@ -26,13 +26,35 @@ import {
   AGENT_Q_MODEL_OPTION_ID,
   type AgentQBackendMode
 } from "../agentQProviderPlugin.ts"
+import type { AcpAgentRunner } from "../delegates/antigravityAcpRunner.ts"
+import { AntigravityDelegateManager } from "../delegates/antigravityDelegateManager.ts"
+import {
+  DEFAULT_ANTIGRAVITY_DELEGATE_CONFIG,
+  type AntigravityDelegateConfig
+} from "../delegates/antigravityDelegateTypes.ts"
+import {
+  ClaudeDelegateManager,
+  type ClaudeSdkModuleSubset
+} from "../delegates/claudeDelegateManager.ts"
+import {
+  DEFAULT_CLAUDE_DELEGATE_CONFIG,
+  type ClaudeDelegateConfig
+} from "../delegates/claudeDelegateTypes.ts"
+import { SessionMcpHost } from "../mcp/sessionMcpHost.ts"
 import { OpenAgentsEngine } from "../OpenAgentsEngine.ts"
+import {
+  createLoopbackProviderProxy,
+  type LoopbackProviderProxyHandle
+} from "./delegates/sovereignDelegates.ts"
 import {
   AgentQControlCoordinator,
   discoverDesktopControlManifest,
   type AgentQConnectedHostSummary,
   type AgentQControlStatus,
   type AgentQDesktopUiBridge,
+  type AgentQExternalDelegateRequest,
+  type AgentQExternalDelegateResponse,
+  type AgentQExternalDelegatesStatus,
   type AgentQRoutingSnapshot,
   type AgentQSessionDetail,
   type AgentQSessionSummary,
@@ -445,6 +467,20 @@ export class AgentQClient {
     )
   }
 
+  async delegatesStatus(): Promise<AgentQExternalDelegatesStatus> {
+    return await this.requestJson("GET", "/v1/agent-q/delegates", undefined, 25_000)
+  }
+
+  async delegate(
+    req: AgentQExternalDelegateRequest,
+    timeoutMs = 300_000
+  ): Promise<AgentQExternalDelegateResponse> {
+    const route = req.conversationId
+      ? `/v1/agent-q/sessions/${encodeURIComponent(req.conversationId)}/delegate`
+      : "/v1/agent-q/delegate"
+    return await this.requestJson("POST", route, req as unknown as Record<string, unknown>, timeoutMs)
+  }
+
   async chatCompletion(req: AgentQChatCompletionRequest): Promise<Record<string, unknown>> {
     return await this.requestJson<Record<string, unknown>>(
       "POST",
@@ -462,6 +498,18 @@ export class AgentQClient {
   }
 }
 
+export interface ProgrammaticAgentQDelegatesOptions {
+  readonly autoDiscover?: boolean | undefined
+  readonly antigravity?: Partial<AntigravityDelegateConfig> | undefined
+  readonly claude?: Partial<ClaudeDelegateConfig> | undefined
+  readonly anthropicApiKey?: string | undefined
+  readonly geminiApiKey?: string | undefined
+  readonly antigravityRunnerFactory?:
+    | ((opts: ConstructorParameters<typeof AcpAgentRunner>[0]) => AcpAgentRunner)
+    | undefined
+  readonly loadClaudeSdk?: (() => Promise<ClaudeSdkModuleSubset>) | undefined
+}
+
 export interface ProgrammaticAgentQOptions {
   readonly cwd?: string | undefined
   readonly qwen4BaseUrl?: string | undefined
@@ -470,6 +518,7 @@ export interface ProgrammaticAgentQOptions {
   readonly databasePath?: string | undefined
   readonly bearerToken?: string | undefined
   readonly uiBridge?: AgentQDesktopUiBridge | undefined
+  readonly delegates?: ProgrammaticAgentQDelegatesOptions | undefined
 }
 
 export interface ProgrammaticAgentQHandle {
@@ -479,6 +528,9 @@ export interface ProgrammaticAgentQHandle {
   readonly baseUrl: string
   readonly openAiBaseUrl: string
   readonly bearerToken: string
+  readonly antigravityDelegate?: AntigravityDelegateManager | undefined
+  readonly claudeDelegate?: ClaudeDelegateManager | undefined
+  readonly mcpHost?: SessionMcpHost | undefined
   readonly close: () => Promise<void>
 }
 
@@ -536,10 +588,159 @@ export async function createProgrammaticAgentQ(
   engine.setModel(AGENT_Q_MODEL_OPTION_ID)
   await engine.start()
 
+  let loopbackProxy: LoopbackProviderProxyHandle | undefined
+  let antigravityDelegate: AntigravityDelegateManager | undefined
+  let claudeDelegate: ClaudeDelegateManager | undefined
+  let mcpHost: SessionMcpHost | undefined
+  let coordinatorRef: AgentQControlCoordinator | null = null
+
+  if (opts?.delegates) {
+    const delOpts = opts.delegates
+    if (delOpts.anthropicApiKey || delOpts.geminiApiKey) {
+      loopbackProxy = await createLoopbackProviderProxy({
+        ...(delOpts.anthropicApiKey
+          ? { resolveAnthropicSecret: () => delOpts.anthropicApiKey! }
+          : {}),
+        ...(delOpts.geminiApiKey
+          ? { resolveGeminiSecret: () => delOpts.geminiApiKey! }
+          : {})
+      })
+    }
+
+    mcpHost = new SessionMcpHost({
+      hostBackend: {
+        whoAmI: async () => ({
+          userId: "local",
+          hostName: os.hostname(),
+          platform: process.platform,
+          activeWorkspacePath: cwd
+        }),
+        listRepositories: async () => [
+          { path: cwd, displayName: path.basename(cwd), defaultBranch: "main" }
+        ],
+        listModels: async () => [{ id: AGENT_Q_MODEL_OPTION_ID, label: "Agent Q", harness: "agent-q" }],
+        listWorkspaces: async () => [],
+        getWorkspaces: async () => [],
+        createWorkspace: async () => {
+          throw new Error("createWorkspace is not supported in headless mode")
+        },
+        archiveWorkspaces: async () => ({ archivedIds: [] }),
+        listSessions: async () => [],
+        getSessions: async () => [],
+        createSession: async () => {
+          throw new Error("createSession is not supported in child MCP host")
+        },
+        sendSessionMessage: async () => ({ ok: false, mode: "queue" }),
+        waitForSessions: async () => ({ timedOut: false, sessions: [] }),
+        listSessionMessages: async () => ({ messages: [], nextAfterIndex: null }),
+        cancelSessions: async () => ({ cancelledIds: [] }),
+        getWorkspaceDiff: async () => ({ targetBranch: "main", stat: "", diff: "" }),
+        getDiffComments: async () => [],
+        addDiffComment: async () => {
+          throw new Error("addDiffComment is not supported in headless mode")
+        },
+        getTerminalOutput: async () => ({ tabs: [] }),
+        setTargetBranch: async () => ({ ok: true, targetBranch: "main" }),
+        notifyUser: async () => ({ ok: true }),
+        getAgentQLedger: async ({ sessionId }) =>
+          coordinatorRef ? coordinatorRef.getLedger(sessionId) : engine.getAgentQSymbolicLedger(sessionId),
+        getExternalDelegatesStatus: async () =>
+          coordinatorRef ? await coordinatorRef.getDelegatesStatus() : { ok: true, enabledTargets: [] },
+        delegateToExternalAgent: async (input) => {
+          if (!coordinatorRef) throw new Error("Coordinator not ready")
+          return await coordinatorRef.delegate({
+            target: input.target,
+            prompt: input.prompt,
+            ...(input.description ? { description: input.description } : {}),
+            ...(input.mode ? { mode: input.mode } : {}),
+            ...(input.verifyCommand ? { verifyCommand: input.verifyCommand } : {}),
+            ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+            ...(input.parentSessionId ? { conversationId: input.parentSessionId } : {}),
+            ...(input.model ? { model: input.model } : {}),
+            ...(input.effort ? { effort: input.effort } : {}),
+            ...(input.maxBudgetUsd !== undefined ? { maxBudgetUsd: input.maxBudgetUsd } : {})
+          })
+        }
+      },
+      getWorkspaceDir: () => cwd,
+      getManagedServers: () => [],
+      getExcludedServerIdsForRepo: () => new Set()
+    })
+    await mcpHost.start()
+
+    const agyCfg: AntigravityDelegateConfig = {
+      ...DEFAULT_ANTIGRAVITY_DELEGATE_CONFIG,
+      enabled: delOpts.antigravity?.enabled ?? Boolean(delOpts.autoDiscover),
+      ...delOpts.antigravity
+    }
+    const claudeCfg: ClaudeDelegateConfig = {
+      ...DEFAULT_CLAUDE_DELEGATE_CONFIG,
+      enabled: delOpts.claude?.enabled ?? Boolean(delOpts.autoDiscover),
+      ...delOpts.claude
+    }
+
+    antigravityDelegate = new AntigravityDelegateManager({
+      getConfig: () => agyCfg,
+      getApiKey: () => delOpts.geminiApiKey ?? null,
+      getDefaultCwd: () => cwd,
+      getActiveConversationId: () => engine.getActiveConversationId(),
+      getActiveSessionId: () => engine.getActiveSessionId(),
+      getMcpServers: (srvOpts) =>
+        mcpHost
+          ? mcpHost.getAcpMcpDeclarationsForWorkspace({
+              repoRoot: srvOpts?.repoRoot ?? cwd,
+              harness: "antigravity",
+              delegateDepth: 1,
+              parentSessionId: srvOpts?.parentSessionId,
+              geminiHome: srvOpts?.geminiHome
+            })
+          : [],
+      nextTicket: () => engine.nextExternalTicket(),
+      emitEvent: (ev) => engine.emitExternalSubagentEvent(ev),
+      ...(delOpts.antigravityRunnerFactory ? { runnerFactory: delOpts.antigravityRunnerFactory } : {})
+    })
+
+    claudeDelegate = new ClaudeDelegateManager({
+      getConfig: () => claudeCfg,
+      getApiKey: () => delOpts.anthropicApiKey ?? null,
+      getDefaultCwd: () => cwd,
+      getActiveConversationId: () => engine.getActiveConversationId(),
+      getActiveSessionId: () => engine.getActiveSessionId(),
+      getMcpServers: ({ repoRoot, parentSessionId }) =>
+        mcpHost
+          ? mcpHost.getClaudeSdkMcpServersForWorkspace({
+              repoRoot,
+              delegateDepth: 1,
+              parentSessionId
+            })
+          : {},
+      nextTicket: () => engine.nextExternalTicket(),
+      emitEvent: (ev) => engine.emitExternalSubagentEvent(ev),
+      ...(delOpts.loadClaudeSdk ? { loadSdk: delOpts.loadClaudeSdk } : {})
+    })
+
+    if (delOpts.autoDiscover) {
+      const [agyProbe, claudeProbe] = await Promise.all([
+        antigravityDelegate.probe().catch(() => null),
+        claudeDelegate.probe().catch(() => null)
+      ])
+      if (delOpts.antigravity?.enabled === undefined && !agyProbe?.ready) {
+        ;(agyCfg as { enabled: boolean }).enabled = false
+      }
+      if (delOpts.claude?.enabled === undefined && !claudeProbe?.ready) {
+        ;(claudeCfg as { enabled: boolean }).enabled = false
+      }
+    }
+  }
+
   const coordinator = new AgentQControlCoordinator({
     engine,
-    ...(opts?.uiBridge ? { uiBridge: opts.uiBridge } : {})
+    ...(opts?.uiBridge ? { uiBridge: opts.uiBridge } : {}),
+    ...(antigravityDelegate ? { antigravityDelegate } : {}),
+    ...(claudeDelegate ? { claudeDelegate } : {}),
+    ...(loopbackProxy ? { loopbackProxy } : {})
   })
+  coordinatorRef = coordinator
   const bearerToken = opts?.bearerToken?.trim() || randomBytes(32).toString("hex")
 
   const server = http.createServer((req, res) => {
@@ -584,10 +785,19 @@ export async function createProgrammaticAgentQ(
     baseUrl,
     openAiBaseUrl: `${baseUrl}/v1`,
     bearerToken,
+    ...(antigravityDelegate ? { antigravityDelegate } : {}),
+    ...(claudeDelegate ? { claudeDelegate } : {}),
+    ...(mcpHost ? { mcpHost } : {}),
     close: async () => {
       coordinator.dispose()
       server.closeAllConnections?.()
       await new Promise<void>((resolve) => server.close(() => resolve()))
+      await Promise.allSettled([
+        antigravityDelegate?.close(),
+        claudeDelegate?.close(),
+        mcpHost?.close(),
+        loopbackProxy?.close()
+      ])
       await engine.close()
     }
   }

@@ -773,6 +773,45 @@ export function createDesktopHostControlBackend(
         return { ok: true, ...eng.getAgentQSymbolicLedger(input.sessionId) }
       }
       return { ok: false, error: "Engine not initialized." }
+    },
+
+    async getExternalDelegatesStatus() {
+      const qCtrl = deps.getAgentQControl?.() ?? null
+      if (qCtrl) {
+        return await qCtrl.getDelegatesStatus()
+      }
+      const [antigravity, claude] = await Promise.all([
+        deps.antigravityDelegate.probe(),
+        deps.claudeDelegate.probe()
+      ])
+      return {
+        ok: true,
+        enabledTargets: [
+          ...(antigravity.enabled ? (["antigravity"] as const) : []),
+          ...(claude.enabled ? (["claude"] as const) : [])
+        ],
+        antigravity,
+        claude
+      }
+    },
+
+    async delegateToExternalAgent(input) {
+      const qCtrl = deps.getAgentQControl?.() ?? null
+      if (!qCtrl) {
+        return { ok: false, error: "Agent Q control coordinator is not initialized." }
+      }
+      return await qCtrl.delegate({
+        target: input.target,
+        prompt: input.prompt,
+        ...(input.description ? { description: input.description } : {}),
+        ...(input.mode ? { mode: input.mode } : {}),
+        ...(input.verifyCommand ? { verifyCommand: input.verifyCommand } : {}),
+        ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+        ...(input.parentSessionId ? { conversationId: input.parentSessionId } : {}),
+        ...(input.model ? { model: input.model } : {}),
+        ...(input.effort ? { effort: input.effort } : {}),
+        ...(input.maxBudgetUsd !== undefined ? { maxBudgetUsd: input.maxBudgetUsd } : {})
+      })
     }
   }
 }

@@ -9,6 +9,13 @@ import type {
   OpenAgentsEngineEvent
 } from "../engine/engineTypes.ts"
 import type { OaHarnessDiagnostics } from "../oaHarnessCore.ts"
+import type { AntigravityDelegateStatus } from "../delegates/antigravityDelegateTypes.ts"
+import type { ClaudeDelegateStatus } from "../delegates/claudeDelegateTypes.ts"
+import type {
+  QExternalCodingDelegateTarget,
+  QSovereignDelegationReceiptV1
+} from "./delegates/sovereignDelegates.ts"
+import type { QDelegationExecutionMode } from "./liveSymbolicHarness.ts"
 import type { QSymbolicStateLedger } from "./symbolicLedger.ts"
 
 export const DESKTOP_CONTROL_MANIFEST_FILENAME = "desktop-control.json"
@@ -240,4 +247,42 @@ export interface AgentQControlStatus {
   readonly engineDiagnostics: EngineDiagnosticsSnapshot
   readonly harness: OaHarnessDiagnostics
   readonly extra?: Record<string, unknown> | undefined
+}
+
+export interface AgentQExternalDelegatesStatus {
+  readonly ok: true
+  readonly enabledTargets: ReadonlyArray<QExternalCodingDelegateTarget>
+  readonly antigravity: (AntigravityDelegateStatus & {
+    readonly warmPool?: {
+      readonly warmIdleRunners: number
+      readonly warmReuseCount: number
+      readonly circuitBreakerTrips: number
+    } | undefined
+  }) | null
+  readonly claude: ClaudeDelegateStatus | null
+}
+
+export interface AgentQExternalDelegateRequest {
+  readonly conversationId?: string | undefined
+  readonly target: QExternalCodingDelegateTarget
+  readonly prompt: string
+  readonly description?: string | undefined
+  readonly mode?: QDelegationExecutionMode | undefined
+  readonly verifyCommand?: string | undefined
+  readonly sessionId?: string | undefined
+  readonly model?: string | undefined
+  readonly effort?: "low" | "medium" | "high" | "max" | undefined
+  readonly maxBudgetUsd?: number | undefined
+  readonly cwd?: string | undefined
+  readonly syncUi?: boolean | undefined
+}
+
+export interface AgentQExternalDelegateResponse {
+  readonly ok: boolean
+  readonly conversationId: string
+  readonly summaryText: string
+  readonly unifiedDiffPreview: string
+  readonly verifyOutput: string
+  readonly receipt: QSovereignDelegationReceiptV1
+  readonly ledger: QSymbolicStateLedger | null
 }

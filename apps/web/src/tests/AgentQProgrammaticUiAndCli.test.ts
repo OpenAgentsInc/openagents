@@ -210,6 +210,32 @@ describe("Agent Q Programmatic UI Component Sync & oa-desktop agent-q CLI", () =
                 { status: 200, headers: { "content-type": "application/json" } }
               )
             }
+            if (url.endsWith("/v1/agent-q/delegates")) {
+              return new Response(
+                JSON.stringify({
+                  ok: true,
+                  enabledTargets: ["antigravity", "claude"],
+                  antigravity: { ready: true, detectedVersion: "1.5.17", authMode: "oauth_personal" },
+                  claude: { ready: true, detectedVersion: "2.1.337", authMode: "local_cli" }
+                }),
+                { status: 200, headers: { "content-type": "application/json" } }
+              )
+            }
+            if (url.endsWith("/v1/agent-q/delegate") && method === "POST") {
+              return new Response(
+                JSON.stringify({
+                  ok: true,
+                  summaryText: "Applied verified patch via Antigravity.",
+                  receipt: {
+                    handle: "sub-01",
+                    patchLandingStatus: "applied_cleanly",
+                    changedFiles: ["src/index.ts"],
+                    costUsd: 0
+                  }
+                }),
+                { status: 200, headers: { "content-type": "application/json" } }
+              )
+            }
             return new Response(JSON.stringify({ ok: true }), { status: 200 })
           }
 
@@ -290,6 +316,45 @@ describe("Agent Q Programmatic UI Component Sync & oa-desktop agent-q CLI", () =
           )
           assert.strictEqual(codeUi, 0)
           assert.isTrue(calls.some((c) => c.url.endsWith("/v1/ui/control")))
+
+          out = ""
+          const codeDelegates = await runAgentQSubcommand(
+            ["delegates", "--control-file", manifestPath],
+            {
+              fetchImpl: fakeFetch,
+              stdout: (s) => {
+                out += s
+              }
+            }
+          )
+          assert.strictEqual(codeDelegates, 0)
+          assert.isTrue(out.includes("Enabled targets: antigravity, claude"))
+          assert.isTrue(out.includes("version=1.5.17"))
+
+          out = ""
+          const codeDelegate = await runAgentQSubcommand(
+            [
+              "delegate",
+              "agy",
+              "Fix",
+              "src/index.ts",
+              "--mode",
+              "worktree_patch",
+              "--verify",
+              "pnpm test",
+              "--control-file",
+              manifestPath
+            ],
+            {
+              fetchImpl: fakeFetch,
+              stdout: (s) => {
+                out += s
+              }
+            }
+          )
+          assert.strictEqual(codeDelegate, 0)
+          assert.isTrue(out.includes("[sub-01 · antigravity · applied_cleanly · $0.00]"))
+          assert.isTrue(out.includes("Changed files: src/index.ts"))
         } finally {
           fs.rmSync(tmpDir, { recursive: true, force: true })
         }

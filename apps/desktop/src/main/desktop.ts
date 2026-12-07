@@ -274,6 +274,8 @@ function ensureRuntime(): DesktopRuntime {
 
   const agentQControl = new AgentQControlCoordinator({
     engine,
+    antigravityDelegate: c.antigravityDelegate,
+    claudeDelegate: c.claudeDelegate,
     uiBridge: {
       getSelectedModel: () => rt?.prefs.selectedModel ?? c.initialPrefs.selectedModel,
       setSelectedModel: (model) => {

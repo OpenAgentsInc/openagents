@@ -380,9 +380,9 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
   const workerPrompt =
     delegateParsed?.kind === "inline_mention" && isElectronLocalModelHost()
       ? delegateParsed.delegateId === "antigravity" && $.model.antigravity.status?.enabled === true
-        ? `<delegation_hint>The user mentioned @agy in this prompt. Delegate the @agy-scoped portion using external_agents.delegate_antigravity (discoverable via get_dynamic_tools({ namespace: "external_agents" })).</delegation_hint>\n\n${baseWorkerPrompt}`
+        ? `<delegation_hint>The user mentioned @agy in this prompt. Delegate the @agy-scoped portion using delegate_agent({ target: "antigravity", mode: "worktree_patch", description, prompt }) (or external_agents.delegate_antigravity via call_dynamic_tool).</delegation_hint>\n\n${baseWorkerPrompt}`
         : delegateParsed.delegateId === "claude" && $.model.claudeDelegateStatus?.enabled === true
-          ? `<delegation_hint>The user mentioned @claude in this prompt. Delegate the @claude-scoped portion using external_agents.delegate_claude (discoverable via get_dynamic_tools({ namespace: "external_agents" })).</delegation_hint>\n\n${baseWorkerPrompt}`
+          ? `<delegation_hint>The user mentioned @claude in this prompt. Delegate the @claude-scoped portion using delegate_agent({ target: "claude", mode: "worktree_patch", description, prompt }) (or external_agents.delegate_claude via call_dynamic_tool).</delegation_hint>\n\n${baseWorkerPrompt}`
           : baseWorkerPrompt
       : baseWorkerPrompt
   // Always strip single-use oat1_ cloud GPU invites before storing in conversation title/history (#14413)

@@ -341,6 +341,14 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     getDefaultCwd: () => opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
     getActiveConversationId: () => opts.getEngine()?.getActiveConversationId() ?? "",
     getActiveSessionId: () => opts.getEngine()?.getActiveSessionId() ?? null,
+    getMcpServers: ({ repoRoot, parentSessionId }) =>
+      sessionMcpHostRef && sessionMcpHostRef.getPort() > 0
+        ? sessionMcpHostRef.getClaudeSdkMcpServersForWorkspace({
+            repoRoot,
+            delegateDepth: 1,
+            parentSessionId
+          })
+        : {},
     nextTicket: () => opts.getEngine()?.nextExternalTicket() ?? Date.now(),
     emitEvent: (ev) => opts.getEngine()?.emitExternalSubagentEvent(ev),
     onRunCompleted: (outcome, req) => {
@@ -391,11 +399,14 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     getDefaultCwd: () => opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
     getActiveConversationId: () => opts.getEngine()?.getActiveConversationId() ?? "",
     getActiveSessionId: () => opts.getEngine()?.getActiveSessionId() ?? null,
-    getMcpServers: () =>
+    getMcpServers: (srvOpts) =>
       sessionMcpHostRef && sessionMcpHostRef.getPort() > 0
         ? sessionMcpHostRef.getAcpMcpDeclarationsForWorkspace({
-            repoRoot: opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
-            harness: "antigravity"
+            repoRoot: srvOpts?.repoRoot ?? opts.getRuntime()?.activeCwd ?? persistedCwd.cwd,
+            harness: "antigravity",
+            delegateDepth: 1,
+            parentSessionId: srvOpts?.parentSessionId,
+            geminiHome: srvOpts?.geminiHome
           })
         : [],
     nextTicket: () => opts.getEngine()?.nextExternalTicket() ?? Date.now(),

@@ -1,5 +1,5 @@
 // Firm reason: 6 (Electron main web-to-desktop postMessage/IPC dispatcher for submit, RPC, auth, workspace, and local model commands #14325).
-import { inspectPdfBuffer } from "@openagentsinc/agent"
+import { compileSovereignDelegationBrief, inspectPdfBuffer } from "@openagentsinc/agent"
 import {
   buildTaskWithComposerContext,
   parseExecSlashCommand,
@@ -578,6 +578,19 @@ export function handleDesktopMessageWithContext(
         typeof body["model"] === "string" && body["model"].trim().length > 0
           ? body["model"].trim()
           : undefined
+      const ledgerForBrief =
+        typeof rt.engine.getAgentQSymbolicLedger === "function"
+          ? rt.engine.getAgentQSymbolicLedger(conversationId || undefined)?.ledger ?? null
+          : null
+      const compiledBriefXml = ledgerForBrief
+        ? compileSovereignDelegationBrief({
+            taskPrompt: task,
+            description,
+            mode: worktree ? "worktree_patch" : "in_place",
+            ledger: ledgerForBrief,
+            parentCwd: rt.activeCwd ?? process.cwd()
+          }).briefXml
+        : undefined
 
       if (delegateId === "antigravity") {
         if (!rt.prefs.antigravityDelegateEnabled) {
@@ -620,6 +633,7 @@ export function handleDesktopMessageWithContext(
             ...(model ? { model } : {}),
             ...(executionMode ? { executionMode } : {}),
             ...(effort ? { effort } : {}),
+            ...(compiledBriefXml ? { systemPromptAppend: compiledBriefXml } : {}),
             direct: true
           })
           .then((outcome) => {
@@ -684,6 +698,7 @@ export function handleDesktopMessageWithContext(
           ...(worktree !== undefined ? { worktree } : {}),
           ...(model ? { model } : {}),
           ...(permissionMode ? { permissionMode } : {}),
+          ...(compiledBriefXml ? { systemPromptAppend: compiledBriefXml } : {}),
           direct: true
         })
         .then((outcome) => {
