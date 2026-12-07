@@ -568,12 +568,14 @@ export const ProjectTriage = Html.component({
     })
 
     if (view === "graph") {
+      // The switch stays above the graph, where the list has it: the graph's
+      // own rail hides on a phone, and a hidden switch would trap the view.
       return h.div
-        .class("oa-project-triage")
+        .class("oa-project-triage flex flex-col gap-2")
         .attrs({ "data-testid": "project-triage", "data-view": "graph" })
-        .style({ height: "440px" })
         .children(
-          SplineGraph(h, {
+          switcher,
+          h.div.style({ height: "440px" }).children(SplineGraph(h, {
             label: "Threads",
             rootId: ROOT_ID,
             nodes: [
@@ -591,10 +593,9 @@ export const ProjectTriage = Html.component({
             compact: props.compact === true,
             state: model.graph,
             onState: (state) => ProjectTriageMessage.ChangedGraph({ state }),
-            rail: switcher,
             inspector: selected !== undefined ? inspector(selected) : undefined,
             testId: "triage-graph"
-          })
+          }))
         )
     }
 

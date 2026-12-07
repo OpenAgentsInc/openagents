@@ -569,4 +569,38 @@
       display: none;
     }
   }
+
+  /* A phone: the mark sits in the bar, so a 390 frame gets the whole width. */
+  @media (max-width: 480px) {
+    .oa-lib-shell {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .oa-lib-nav,
+    .oa-lib-nav[data-open="open"] {
+      position: absolute;
+      inset: 0 auto auto 0;
+      z-index: 1;
+    }
+    .oa-lib-nav[data-open="open"] {
+      bottom: 0;
+    }
+    .oa-lib-nav[data-open="open"] + .oa-lib-main {
+      margin-left: 0;
+    }
+    .oa-lib-bar {
+      padding-left: 52px;
+    }
+    .oa-lib-scroll {
+      padding: 8px 0 24px;
+    }
+    .oa-lib-frame[data-viewport="390"] {
+      width: 100%;
+      max-width: 390px;
+      border-inline: 0;
+      border-radius: 0;
+    }
+    .oa-lib-stage {
+      padding: 32px 16px;
+    }
+  }
 }

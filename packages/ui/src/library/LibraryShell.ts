@@ -90,6 +90,9 @@ const specUrl = (spec: string): string =>
 /** Below this width the tree starts closed and the inspector is hidden (see library.css). */
 const narrowWidth = 900
 
+/** At or below this width the mark sits in the bar and the frame is the 390 one (see library.css). */
+const phoneWidth = 480
+
 /**
  * Reads `?viewport=390` and the window width once the shell is in a browser.
  * The server can't know either, so it renders 1440 and lets CSS place the tree.
@@ -101,8 +104,10 @@ const readLocation = Subscription.make(
       const raw = typeof window === "undefined"
         ? Number.NaN
         : Number(new URLSearchParams(window.location.search).get("viewport"))
+      // A phone can't show a wider frame, so it starts on the 390 frame.
+      const phone = typeof window !== "undefined" && window.innerWidth <= phoneWidth
       return LibraryShellMessage.Mounted({
-        viewport: viewports.find((viewport) => viewport === raw) ?? null,
+        viewport: viewports.find((viewport) => viewport === raw) ?? (phone ? 390 : null),
         narrow: typeof window !== "undefined" && window.innerWidth < narrowWidth
       })
     })
