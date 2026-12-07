@@ -36,14 +36,16 @@ describe("Fixed viewport & Decompiled Desktop Kit UI", () => {
     }
   })
 
-  it("includes verbatim 35-step gray scale, Retina hairlines, and asymmetric hover timings in desktop-kit.css", () => {
+  it("seeds desktop-kit.css from Darklit tokens and keeps Retina hairlines and asymmetric hover timings", () => {
     const css = fs.readFileSync(path.resolve(process.cwd(), "../../packages/ui/styles/desktop-kit.css"), "utf8")
-    assert.include(css, "--dk-gray-900: #0b0b0b;")
+    assert.include(css, "--dk-surface-1: var(--oa-surface-1);")
+    assert.include(css, "--dk-text-primary: var(--oa-ink-primary);")
+    assert.notMatch(css, /#[0-9a-fA-F]{6}\b/)
     assert.include(css, "--dk-ring-hairline: 0.5px;")
     assert.include(css, "--dk-ring-hairline: calc(1px / 3);")
     assert.include(css, "--dk-msg-actions-in-delay: 0.1s;")
     assert.include(css, "--dk-dur-fast: 60ms;")
-    assert.include(css, "mask-image: linear-gradient(90deg, #000 calc(100% - 12px), #0000);")
+    assert.include(css, "mask-image: linear-gradient(90deg, black calc(100% - 12px), transparent);")
   })
 
   it("counts live find-in-page matches accurately", () => {

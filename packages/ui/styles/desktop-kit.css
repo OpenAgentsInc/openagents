@@ -158,8 +158,8 @@
   --dk-dur-base: 0.2s;
   --dk-dur-sheet: 0.3s;
   --dk-dur-slow: 0.45s;
-  --dk-ease-snap: cubic-bezier(0.32, 0.72, 0, 1);
-  --dk-ease-out: cubic-bezier(0.165, 0.84, 0.44, 1);
+  --dk-ease-snap: var(--oa-ease);
+  --dk-ease-out: var(--oa-ease);
 
   /* Asymmetric MessageActions reveal state machine */
   --dk-msg-actions-in-dur: var(--dk-dur-snap);
