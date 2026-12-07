@@ -259,9 +259,9 @@ export const BriefingsPanel = Html.component({
             ? h.div.class("px-0.5 py-3").attrs({ "data-testid": "briefings-empty" }).children(
                 EmptyMessage(h, {
                   icon: "radio",
-                  title: "No briefings yet",
+                  title: "No briefings",
                   description:
-                    "Tell your agent which arXiv feeds, blogs, or HN topics to watch — high-signal cards appear here."
+                    "Choose feeds or topics to watch."
                 })
               )
             : h.div

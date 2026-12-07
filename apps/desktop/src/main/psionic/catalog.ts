@@ -328,7 +328,7 @@ export const QWEN4_MMPROJ_BF16_COMPANION: PsionicCompanionFile = {
   sha256: "1beaf1fe78ba5a6adfbcf3dd58e40997562f015bb1c126253d55fd11f4d186ab",
   diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
   description:
-    "Optional Qwen4 BF16 multimodal vision projector for image attachments (0.84 GiB on-demand, 0 MiB steady VRAM)",
+    "Optional Qwen4 vision projector for images (0.84 GiB).",
   optional: true,
   modelFamily: "qwen4-35b-a3b",
   installDirName: QWEN4_MODEL_DIR_NAME,

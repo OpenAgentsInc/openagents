@@ -365,7 +365,7 @@ export function renderStreamInterruptedFailoverBanner<Msg>(
             .class("text-xs text-secondary")
             .children(
               props.detail ??
-                "Your local repository is untouched. Retry on the remote GPU or switch inference to This Computer ($0.00)."
+                "Local files are untouched. Retry remotely or switch to local."
             )
         ),
       h.div

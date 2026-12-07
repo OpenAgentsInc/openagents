@@ -419,7 +419,7 @@ export const McpElicitationCard = Html.component({
               props.mode === "oauth"
                 ? h.div.class("flex flex-col gap-3").children(
                     h.p.class("text-xs text-tertiary leading-relaxed").children(
-                      "Approve access in your browser. If it redirects to a page that cannot load here, copy that page's address and paste it below."
+                      "Approve access in your browser, or paste the callback URL below."
                     ),
                     props.url !== undefined
                       ? safeUrl !== null
@@ -462,16 +462,16 @@ export const McpElicitationCard = Html.component({
                       : null,
                     h.div.class("flex flex-col gap-1").children(
                       h.label.class("text-xs font-medium text-primary").children(
-                        "Address of the page your browser opened"
+                        "Callback URL"
                       ),
                       Input(h, {
                         value: model.callbackUrl,
                         type: "url",
                         name: "callbackUrl",
-                        placeholder: "Paste callback URL (optional if already completed in browser)",
+                        placeholder: "Paste callback URL (optional)",
                         size: "sm",
                         disabled: busy,
-                        ariaLabel: "Address of the page your browser opened",
+                        ariaLabel: "Callback URL",
                         testId: "mcp-oauth-callback-input",
                         onInput: (value) =>
                           McpElicitationCardMessage.UpdatedCallbackUrl({ value })

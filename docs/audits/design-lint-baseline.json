@@ -6,7 +6,7 @@
     "apps/web/src",
     "apps/gamebuilder/src"
   ],
-  "fileCount": 880,
+  "fileCount": 882,
   "totals": {
     "dropShadows": 0,
     "shadowClasses": 0,
@@ -17,13 +17,17 @@
     "smallFontSizes": 0,
     "offScaleRadii": 0,
     "uppercaseCss": 0,
-    "uppercaseClass": 1,
+    "uppercaseClass": 0,
     "gradients": 20,
     "spinners": 0,
     "emoji": 0,
     "badgeCalls": 102,
     "itemDescriptionCalls": 2,
     "signInStrings": 0,
-    "bounceEasings": 0
+    "bounceEasings": 0,
+    "offScaleIcons": 0,
+    "headerMultipleBadges": 0,
+    "multiMidDots": 0,
+    "retiredTerms": 0
   }
 }

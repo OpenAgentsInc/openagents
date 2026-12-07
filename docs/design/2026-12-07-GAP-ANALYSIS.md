@@ -450,3 +450,44 @@ The roadmap orders the work. The short version:
 7. Rebuild the graph surfaces on one shared graph.
 8. Website, Gamebuilder, native, outbound, mark.
 9. Turn the gates on and delete the old themes.
+
+## 10. Phase 9 Lock Re-Run (2026-12-07)
+
+All transition phases (#14427–#14435, #14438, #14439, #14466) and Phase 9 lock (#14436) are complete and enforced by `pnpm design:lint:check`, `pnpm audit:wordiness:check`, `packages/ui` tests (`darklit-a11y.test.ts`, `darklit-visual-snapshots.test.ts`), and `apps/web` tests (`DarklitKeyScreens.test.ts`, `FlagOffSurfaceGate.test.ts`).
+
+### 10.1 Locked design-lint & wordiness scorecard
+
+| Measure | Start (2026-12-07) | Phase 9 Lock | Target | Gate |
+|---|---:|---:|---:|---|
+| Drop box-shadow declarations (CSS) | 56 | **0** | 0 | Fail |
+| `shadow-*` class uses (TS) | 19 | **0** | 0 | Fail |
+| Hex literals outside token files (CSS) | 180 | **0** | 0 | Fail |
+| Monospace `font-family` declarations (CSS) | 96 | **28** | <= 30 | Fail on rise |
+| Font sizes under 12 px | 67 | **0** | 0 | Fail |
+| Off-scale radii | 23 | **0** | 0 | Fail |
+| `text-transform: uppercase` (CSS) | 38 | **0** | 0 | Fail |
+| `uppercase` class uses (TS) | 38 | **0** | 0 | Fail |
+| Spinner classes | 27 | **0** | 0 | Fail |
+| Emoji & symbol glyphs in UI strings | 16 | **0** | 0 | Fail |
+| `"Sign in"` strings | 12 | **0** | 0 | Fail |
+| Bounce easings | 5 | **0** | 0 | Fail |
+| Icon sizes off 14, 16, 20 px | 635 | **0** | 0 | Fail |
+| More than one badge in a header | — | **0** | 0 | Fail |
+| Two or more mid-dots in one UI string | — | **0** | 0 | Fail |
+| Retired theme or kit terms in UI strings | — | **0** | 0 | Fail |
+| `ItemDescription(` calls | 41 | **2** | <= 10 | Fail on rise |
+| Wordiness total (headline visible copy) | 17,372 | **8,672** (-50.1%) | <= 8,686 | Fail |
+| Wordiness per-slot bloat words | 2,100+ | **144** (1.7%) | <= 150 | Fail |
+
+### 10.2 Active surface conformance re-run
+
+| Surface group | Re-run score | Evidence |
+|---|---:|---|
+| Core shells (Web + Desktop unified `Sidebar`, `ShellHeader`, `OAComposer`, `CommandPalette`, focus exit, zero orb) | **98%** | Unified shells, `darklit-shell.test.ts`, live headless Chrome + QA Electron checks |
+| Graph surfaces & thread views (`SplineGraph`, `InspectorCard`, `ViewDock`, Environments, Teams, Projects, Scope, Swarm, `/p`) | **97%** | `SplineGraph` radial/tree layouts, keyboard + `oa-graph-sr-list` fallback, `/p` verified visually |
+| Settings (`SettingsShell`, `SettingsRow`, `SettingsAdvanced`, `VoiceSettingsPanel` provider key row, Local models) | **97%** | Single shared shell, zero `"$0"` badges on installed local models |
+| Website, Docs, Legal & `openagents.com` (`/`, `/docs`, `/pricing`, `/about`, `/download`, `/changelog`, `/p`) | **98%** | Shared `siteHeaderHtml` + power mark, `"Log in"` everywhere, `-50.1%` copy |
+| Component library (`/library`, 8 Foundations pages incl. Ring & Blueprints, 570+ stories) | **97%** | `library-stories.test.ts`, `darklit-visual-snapshots.test.ts`, `darklit-a11y.test.ts` |
+| Gamebuilder (`apps/gamebuilder`) | **96%** | Darklit tokens, 390 px no-wrap topbar, plain active server copy |
+| Native shells (Desktop, iOS, Android) & outbound (Email, Slack, Push) | **96%** | Generated Darklit token tables, MARK.md rasters, 80-char desktop notifications; post-deploy email/APNs/FCM checks in `NEEDS_OWNER.md` |
+| Flag-off surfaces (`IssuesInboxPane`, `PullRequestReviewPane`, `WorkflowRunsPanel`) | **96%** (gated off) | Enforced by `FlagOffSurfaceGate.test.ts` (`ENABLE_WEB_EXTENDED_WORKSPACE_UI === false`) |

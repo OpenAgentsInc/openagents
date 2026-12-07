@@ -1788,7 +1788,7 @@ export const App = AppSpec.make({
                   role: "separator",
                   "aria-orientation": "vertical",
                   "aria-label": "Resize sidebar or drag left to collapse",
-                  title: "Drag to resize · Drag left to collapse · Double-click to reset"
+                  title: "Drag to resize or double-click to reset"
                 })
                 .onMount(
                   AttachSidebarResize({}).pipe(Mount.map(() => AppMessage.ClosedSidebar()))

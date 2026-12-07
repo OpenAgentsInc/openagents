@@ -319,7 +319,7 @@ export const ConnectorActionCard = Html.component({
 
         h.p.class("m-0 text-xs leading-relaxed text-secondary").children(
           isReconnected
-            ? `${action.providerLabel} OAuth refreshed and existing mounts were healed in place. You can continue this chat now.`
+            ? `${action.providerLabel} reconnected. Continue this chat.`
             : action.detail
         ),
 

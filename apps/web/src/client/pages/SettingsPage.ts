@@ -420,8 +420,8 @@ class LocalMicLoopbackController {
               durationSec: elapsed,
               playing: false,
               status: this.objectUrl
-                ? `Recorded ${elapsed}s local loopback clip — audio stays on this device.`
-                : `Microphone check complete (${elapsed}s) — input level verified on-device.`
+                ? `Recorded ${elapsed}s clip.`
+                : `Check complete (${elapsed}s).`
             })
           })
           recorder.start()
@@ -450,7 +450,7 @@ class LocalMicLoopbackController {
           phase: "recording",
           elapsedSec: elapsed,
           level,
-          status: `Recording local loopback (${elapsed}s / ${MIC_LOOPBACK_MAX_SECONDS}s)…`
+          status: `Recording (${elapsed}s / ${MIC_LOOPBACK_MAX_SECONDS}s)…`
         })
       }, 150)
 
@@ -464,7 +464,7 @@ class LocalMicLoopbackController {
         level: 0.12,
         durationSec: 0,
         playing: false,
-        status: `Recording local loopback (0s / ${MIC_LOOPBACK_MAX_SECONDS}s)…`
+        status: `Recording (0s / ${MIC_LOOPBACK_MAX_SECONDS}s)…`
       })
       return this.snap
     } catch (err) {
@@ -475,9 +475,9 @@ class LocalMicLoopbackController {
           : ""
       const message =
         name === "NotAllowedError"
-          ? "Microphone permission was denied. Allow access in your browser settings."
+          ? "Microphone permission denied."
           : name === "NotFoundError"
-            ? "No microphone hardware detected on this device."
+            ? "No microphone found."
             : err instanceof Error
               ? err.message
               : "Could not access microphone."

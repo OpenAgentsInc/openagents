@@ -198,7 +198,7 @@ export const ProjectSurfaceCanvasPanel = Html.component({
               .children(
                 Input(h, {
                   size: "sm",
-                  placeholder: "Surface title (e.g. Q1 Scope Tradeoffs)...",
+                  placeholder: "Surface title",
                   value: model.titleDraft,
                   attrs: { "data-testid": "surface-title-input" },
                   onInput: (value) =>
@@ -206,7 +206,7 @@ export const ProjectSurfaceCanvasPanel = Html.component({
                 }),
                 Input(h, {
                   size: "sm",
-                  placeholder: "Options separated by | (e.g. Keep Full | Reduce | Defer)...",
+                  placeholder: "Options separated by |",
                   value: model.promptDraft,
                   attrs: { "data-testid": "surface-prompt-input" },
                   onInput: (value) =>
@@ -220,7 +220,7 @@ export const ProjectSurfaceCanvasPanel = Html.component({
                     disabled: !canPublish,
                     attrs: { "data-testid": "surface-publish-btn" },
                     onClick: ProjectSurfaceCanvasPanelMessage.SubmittedPublishSurface(),
-                    children: h.props.busy ? "Publishing..." : "Publish Surface"
+                    children: h.props.busy ? "Publishing…" : "Publish"
                   })
                 )
               )

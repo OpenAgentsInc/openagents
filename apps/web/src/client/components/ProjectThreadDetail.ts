@@ -617,8 +617,8 @@ export const ProjectThreadDetail = Html.component({
                   thread.triageSummary.length > 0
                     ? thread.triageSummary
                     : thread.triageState === "working" || running
-                      ? "Thread is starting up. Messages will appear here live."
-                      : "No messages in this thread yet. Send a prompt below to start work on this branch."
+                      ? "Starting thread."
+                      : "Send a prompt to start."
                 )
               )
               : renderTranscript(h, messages, {

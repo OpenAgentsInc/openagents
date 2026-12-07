@@ -384,7 +384,7 @@ final class MobileAccountController: NSObject, ObservableObject, ASWebAuthentica
         let cfg = await account.loadWorkOSConfig()
         guard cfg.enabled, !cfg.clientID.isEmpty else {
             let label = provider == "AppleOAuth" ? "Apple" : provider == "GoogleOAuth" ? "Google" : "OAuth"
-            errorMessage = "\(label) login is temporarily unavailable. Use Personal or work email to log in."
+            errorMessage = "\(label) login unavailable. Use email instead."
             return
         }
         do {

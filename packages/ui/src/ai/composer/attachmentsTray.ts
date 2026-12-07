@@ -67,7 +67,7 @@ export const renderAttachmentsTray = <Msg>(
           .class("oa-composer-editing-banner")
           .attrs({ "data-testid": "composer-editing-queued-banner" })
           .children(
-            h.span("Editing queued follow-up · Enter to save · ⌘Enter to send now · Esc to cancel"),
+            h.span("Editing queued follow-up · Enter to save, Esc to cancel"),
             h.div.class("flex items-center gap-1.5").children(
               primitiveButton(h)
                 .class("oa-queued-action-btn")

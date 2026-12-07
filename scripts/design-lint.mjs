@@ -71,7 +71,11 @@ export const MEASURES = [
   { id: "badgeCalls", label: "Badge( calls", target: 30 },
   { id: "itemDescriptionCalls", label: "ItemDescription( calls", target: 10 },
   { id: "signInStrings", label: '"Sign in" strings', target: 0 },
-  { id: "bounceEasings", label: "Bounce easings", target: 0 }
+  { id: "bounceEasings", label: "Bounce easings", target: 0 },
+  { id: "offScaleIcons", label: "Icon sizes off 14, 16, 20 px", target: 0 },
+  { id: "headerMultipleBadges", label: "More than one badge in a header", target: 0 },
+  { id: "multiMidDots", label: "Two or more mid-dots in one UI string", target: 0 },
+  { id: "retiredTerms", label: "Retired theme or kit terms in UI strings", target: 0 }
 ]
 
 export function emptyCounts() {
@@ -204,6 +208,10 @@ export function countBounceEasings(text) {
 const EMOJI_RE = /\p{Emoji_Presentation}|\p{Extended_Pictographic}\u{FE0F}|[\u{2600}-\u{27BF}](?!\u{FE0F})/gu
 /** Visible copy only: "Sign in" and "Sign In". Lower-case route and id names don't count. */
 const SIGN_IN_RE = /\bSign[ -][Ii]n\b/g
+const ICON_SIZE_RE = /Icon\s*\(\s*h\s*,\s*\{[^}]*?\bsize\s*:\s*(\d+)/g
+const HEADER_BLOCK_RE = /(?:ShellHeader|PanelHeader)\s*\([^;]{0,1200}/g
+const MULTI_MID_DOT_RE = /"[^"\n]* · [^"\n]* · [^"\n]*"/g
+const RETIRED_TERMS_RE = /"[^"\n]*\b(?:Institute Noir|Glass UI|Dark Midnight)\b[^"\n]*"/g
 
 /** Count the measures in one CSS file. */
 export function countCss(source, { tokenFile = false } = {}) {
@@ -222,7 +230,7 @@ export function countCss(source, { tokenFile = false } = {}) {
 }
 
 /** Count the measures in one TypeScript file. */
-export function countTs(source, { tokenFile = false } = {}) {
+export function countTs(source, { tokenFile = false, relPath = "" } = {}) {
   const ts = stripTsComments(source)
   const c = emptyCounts()
   c.shadowClasses = count(ts, /(?<![\w-])shadow-(?:xs|sm|md|lg|xl|2xl|\[)/g)
@@ -242,6 +250,18 @@ export function countTs(source, { tokenFile = false } = {}) {
   c.itemDescriptionCalls = count(ts, /(?<![\w.])ItemDescription\(/g)
   c.signInStrings = count(ts, SIGN_IN_RE)
   c.bounceEasings = countBounceEasings(ts)
+  for (const m of ts.matchAll(ICON_SIZE_RE)) {
+    const px = Number.parseInt(m[1], 10)
+    if (px !== 14 && px !== 16 && px !== 20) c.offScaleIcons++
+  }
+  for (const m of ts.matchAll(HEADER_BLOCK_RE)) {
+    const badges = (m[0].match(/(?<![\w.])Badge\(/g) || []).length
+    if (badges > 1) c.headerMultipleBadges++
+  }
+  if (!relPath.includes("/showcase/") && !relPath.includes("/qwen4-viz/")) {
+    c.multiMidDots = count(ts, MULTI_MID_DOT_RE)
+  }
+  c.retiredTerms = count(ts, RETIRED_TERMS_RE)
   return c
 }
 
@@ -249,7 +269,7 @@ export function countTs(source, { tokenFile = false } = {}) {
 export function countFile(relPath, source) {
   const tokenFile = TOKEN_FILE_RE.test(relPath)
   if (relPath.endsWith(".css")) return countCss(source, { tokenFile })
-  if (/\.tsx?$/.test(relPath)) return countTs(source, { tokenFile })
+  if (/\.tsx?$/.test(relPath)) return countTs(source, { tokenFile, relPath })
   return emptyCounts()
 }
 

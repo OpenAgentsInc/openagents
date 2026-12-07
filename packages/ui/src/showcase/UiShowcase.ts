@@ -683,7 +683,7 @@ export const UiShowcase = Html.component({
         ShowcaseSection(
           h,
           "AI Elements (Trace, Reasoning, Chain of Thought, Tool, Task, Confirmation, Message)",
-          "Ported from shadcn AI Elements Base directly to pure Effect UI + @effect/ui-kit Collapsible on Institute Noir."
+          "Ported from shadcn AI Elements Base directly to pure Effect UI + @effect/ui-kit Collapsible on Darklit."
         ).children(
           h.div.class("flex flex-col gap-6").children(
             Message(h, { align: "start", attrs: { "data-role": "user" } }).children(

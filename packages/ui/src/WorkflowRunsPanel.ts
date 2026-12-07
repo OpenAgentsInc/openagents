@@ -624,7 +624,7 @@ export const WorkflowRunsPanel = Html.component({
             : null,
           run.status === "paused" && step.status === "failed"
             ? h.p.class("text-xs text-tertiary").children(
-                "Only this failed step runs again on resume; completed steps before it stay memoized."
+                "Resume reruns only this failed step."
               )
             : null
         )
@@ -638,9 +638,9 @@ export const WorkflowRunsPanel = Html.component({
           snapshot.workflows.length === 0
             ? EmptyMessage(h, {
                 icon: "layers",
-                title: "No workflows registered",
+                title: "No workflows",
                 description:
-                  "Register a multi-provider workflow with cron, HMAC webhook, or GitHub PR/issue triggers to automate pipelines."
+                  "Add a cron, webhook, or GitHub workflow."
               })
             : h.div.class("flex flex-col gap-2").children(
                 ...snapshot.workflows.map((wf: WorkflowDefinitionSummary) =>
@@ -1078,12 +1078,12 @@ export const WorkflowRunsPanel = Html.component({
                   activeTab === "needs-you"
                     ? "Nothing waits on you"
                     : activeTab === "running"
-                      ? "No active workflow runs"
-                      : "No workflow runs yet",
+                      ? "No active runs"
+                      : "No runs",
                 description:
                   activeTab === "needs-you"
-                    ? "Human ask() approval gates and paused workflow steps will appear here."
-                    : "Multi-provider durable workflows chain Gemini, Codex, Claude, human approvals, and webhooks across restarts."
+                    ? "Approvals and paused steps appear here."
+                    : "Chain models, approvals, and webhooks across restarts."
               })
             : h.div.class("flex flex-col gap-3").children(
                 // Run list

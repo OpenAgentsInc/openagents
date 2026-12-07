@@ -1140,7 +1140,7 @@ const buildStore = (
       if (!ENV_VAR_NAME_RE.test(requestedEnvVar) || DAY0_RAW_SECRET_RE.test(requestedEnvVar)) {
         return yield* Effect.fail(
           new AgentRuntimeError(
-            "secretEnvVar must be an uppercase environment variable name (e.g. OPENROUTER_API_KEY).",
+            "secretEnvVar must be an all-caps environment variable name (e.g. OPENROUTER_API_KEY).",
             400,
             "invalid_input"
           )

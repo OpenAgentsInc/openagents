@@ -115,10 +115,10 @@ const isValidEmail = (raw: string): boolean => {
 
 const mapQueryError = (code: string): string | null => {
   if (code === "github_cancelled") {
-    return "GitHub connection was cancelled. Connect your GitHub account to continue."
+    return "GitHub cancelled. Connect GitHub to continue."
   }
   if (code === "github_link_failed") {
-    return "Could not connect your GitHub account. Try again."
+    return "GitHub connection failed. Try again."
   }
   if (code === "oauth_failed" || code === "oauth_exchange_failed") {
     return "Log-in did not finish. Try again."

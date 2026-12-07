@@ -164,7 +164,7 @@ export const renderMentionPopover = <Msg>(
     .children(
       h.div.class("oa-mention-popover-header").children(
         h.span(headerLabel),
-        h.span("↑↓ navigate · Enter/Tab select · Esc close")
+        h.span("↑↓ move · Enter pick")
       ),
       ...opts.items.map((item, idx) =>
         primitiveButton(h)

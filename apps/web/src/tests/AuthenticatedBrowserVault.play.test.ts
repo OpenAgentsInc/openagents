@@ -1108,7 +1108,7 @@ describe("ADE-2 Minimal Monochrome UI: BrowserSignInCard & /settings/accounts Ro
           yield* play.expect(Locator.testId("notion-signin-card")).toExist()
           yield* play
             .expect(Locator.testId("browser-signin-heading"))
-            .toHaveText("Log in to notion.so in a secure browser tab")
+            .toHaveText("Log in to notion.so")
           yield* play.expect(Locator.tag("input")).toBeAbsent()
 
           // Click "Take control" -> switches to active human-control state with "Done — Hand back to agent"
@@ -1118,7 +1118,7 @@ describe("ADE-2 Minimal Monochrome UI: BrowserSignInCard & /settings/accounts Ro
           yield* play.expect(Locator.testId("browser-signin-handback-btn")).toExist()
           yield* play
             .expect(Locator.testId("browser-signin-handback-btn"))
-            .toHaveText("Done — Hand back to agent")
+            .toHaveText("Hand back")
           yield* play.expect(Locator.tag("input")).toBeAbsent()
 
           // Click "Done — Hand back to agent" -> completes sign-in & resolves to single-line summary

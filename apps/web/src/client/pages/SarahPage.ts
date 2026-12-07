@@ -385,8 +385,7 @@ function sarahOrbPresentation(model: SarahPageModel): {
     sqClass: "oa-sarah-sq oa-sarah-sq-ivory",
     orbState: "idle",
     heading: "Quantum Risk Assessment with Sarah",
-    subtitle:
-      "Ask how exposed your stack is to Post-Quantum & HNDL risks — by live voice or text, with zero upfront forms."
+    subtitle: "Ask about your stack by voice or text."
   }
 }
 

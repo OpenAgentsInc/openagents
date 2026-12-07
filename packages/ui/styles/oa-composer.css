@@ -388,6 +388,9 @@
 .oa-model-picker-popover {
   display: flex;
   flex-direction: row;
+  right: auto;
+  bottom: 0;
+  left: 0;
   width: min(31rem, calc(100vw - 1.5rem));
   max-height: min(24rem, 62vh);
   overflow: hidden;

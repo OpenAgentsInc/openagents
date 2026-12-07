@@ -121,21 +121,21 @@ export const TlsProbeBarView = <Msg>(h: Html.H<Msg>, props: TlsProbeBarProps<Msg
       h.div.class("oa-sarah-arch-head").children(
         h.span.class("oa-sarah-arch-head-left").children(
           h.span.class("oa-sarah-sq oa-sarah-sq-ivory"),
-          h.span("LIVE HYBRID POST-QUANTUM TLS 1.3 PROBE")
+          h.span("TLS 1.3 PROBE")
         ),
         h.span.class("oa-sarah-arch-meta").children("PORT 443 · X25519MLKEM768")
       ),
       h.div.class("oa-sarah-arch-body").children(
         h.p
           .class("oa-sarah-arch-copy")
-          .children("Test any public domain on port 443 in real time (or ask Sarah aloud)."),
+          .children("Probe any public domain on port 443."),
         h.div.class("oa-sarah-probe-input-row").children(
           h.div.class("min-w-0 flex-1").children(
             Input(h, {
               size: "sm",
               value: props.domainDraft,
-              placeholder: "openagents.com or api.yourcompany.com",
-              ariaLabel: "Public domain to probe for Post-Quantum TLS 1.3",
+              placeholder: "example.com",
+              ariaLabel: "Domain to probe",
               testId: "sarah-tls-domain-input",
               disabled: props.probeBusy,
               onInput: (val) => props.onChangeDomainDraft(val),
@@ -352,7 +352,7 @@ export const QuantumExposureScorecardView = <Msg>(
             h.span.class("oa-sarah-sq oa-sarah-sq-ivory"),
             h.span("CRYPTOGRAPHIC EXPOSURE MATRIX")
           ),
-          h.span.class("oa-sarah-arch-meta").children("NIST FIPS 203 · 204 · 205")
+          h.span.class("oa-sarah-arch-meta").children("NIST FIPS 203, 204, 205")
         ),
         h.div.class("oa-sarah-surfaces-grid").children(
           ...props.scorecard.surfaces.map((surface, idx) => renderSurfaceCard(h, surface, idx))
@@ -402,7 +402,7 @@ export const SarahServiceCatalogView = <Msg>(
         ? Alert(h, {
             color: "danger",
             variant: "soft",
-            title: "Action could not complete",
+            title: "Action failed",
             description: props.actionError
           })
         : null,
@@ -420,8 +420,8 @@ export const SarahServiceCatalogView = <Msg>(
               ),
               h.span(
                 selected.id === props.recommendedOfferId
-                  ? "MATCHED PACKAGE // USD FIXED SCOPE"
-                  : "SELECTED PACKAGE // USD FIXED SCOPE"
+                  ? "MATCHED PACKAGE"
+                  : "SELECTED PACKAGE"
               )
             ),
             h.span
@@ -452,7 +452,7 @@ export const SarahServiceCatalogView = <Msg>(
               Input(h, {
                 size: "sm",
                 value: props.leadName,
-                placeholder: "Your name",
+                placeholder: "Name",
                 ariaLabel: "Your name",
                 testId: "sarah-lead-name-input",
                 onInput: props.onChangeLeadName
@@ -461,7 +461,7 @@ export const SarahServiceCatalogView = <Msg>(
                 size: "sm",
                 type: "email",
                 value: props.leadEmail,
-                placeholder: "Work email (for brief / checkout)",
+                placeholder: "Work email",
                 ariaLabel: "Work email",
                 testId: "sarah-lead-email-input",
                 onInput: props.onChangeLeadEmail
@@ -469,7 +469,7 @@ export const SarahServiceCatalogView = <Msg>(
               Input(h, {
                 size: "sm",
                 value: props.leadCompany,
-                placeholder: "Company / Org (optional)",
+                placeholder: "Company (optional)",
                 ariaLabel: "Company name",
                 testId: "sarah-lead-company-input",
                 onInput: props.onChangeLeadCompany
@@ -486,7 +486,7 @@ export const SarahServiceCatalogView = <Msg>(
                 onClick: props.onSaveLeadAndSendBrief,
                 children: [
                   Icon(h, { name: "file-text", size: 14 }),
-                  h.span(props.leadSaved ? "Update & Email Brief" : "Email Quantum Brief")
+                  h.span(props.leadSaved ? "Update brief" : "Email brief")
                 ]
               }),
               selected.priceUsd === 0

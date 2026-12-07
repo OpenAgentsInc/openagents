@@ -1123,10 +1123,10 @@ export const TeamsPage = Html.component({
       // The email can fail after the invitation is saved. Say so, and where to accept.
       const sent = result.emailDelivered !== false
       const notice = result.kind === "added"
-        ? sent ? `Added ${result.email}.` : `Added ${result.email}. The email did not send.`
+        ? sent ? `Added ${result.email}.` : `Added ${result.email}. Email failed.`
         : sent
         ? `Invited ${result.email}.`
-        : `Invited ${result.email}. The email did not send. They can join at openagents.com/teams.`
+        : `Invited ${result.email}. Email failed; join at openagents.com/teams.`
       return $.evolve({
         busy: false,
         inviteEmail: "",

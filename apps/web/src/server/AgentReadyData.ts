@@ -86,7 +86,7 @@ export const PUBLIC_PAGES: ReadonlyArray<PublicPageEntry> = [
       const o = clean(origin)
       return `# OpenAgents Documentation
 
-One agent workspace across web, mobile, and desktop. Sessions run in Linux sandboxes or your Mac with live sync, MCP \`2026-07-28\`, and REST \`v1\`.
+One workspace across web, mobile, and desktop. Linux sandboxes or your Mac, MCP \`2026-07-28\`, and REST \`v1\`.
 
 ## Quickstart
 
@@ -227,7 +227,7 @@ Programmatic access to conversations, sync, inference, traces (\`/api/v1/*\`), p
 ## Versioning
 
 - Versioned under \`/api/v1/\` with \`API-Version: ${API_VERSION}\`.
-- Breaking changes use a new major prefix. Deprecated routes stay live 90 days with RFC 8594 \`Deprecation\` and \`Sunset\` headers.
+- Breaking changes use a new major prefix. Deprecated routes stay live 90 days (RFC 8594).
 
 ## Authentication
 
@@ -286,7 +286,7 @@ Exceeding a bucket returns \`429\` with \`Retry-After\`.
     path: "/pricing",
     mdPath: "/pricing.md",
     title: "OpenAgents Pricing",
-    description: "Two tracks: Local is $0 and Apache-2.0 on your hardware; Pro is pay-as-you-go USD credits for cloud sync, sandboxes, and audio.",
+    description: "Local is $0 Apache-2.0; Pro is pay-as-you-go USD credits for cloud sync and sandboxes.",
     schemaType: "Offer",
     keywords: ["pricing", "plans", "local", "pro", "enterprise", "free", "credits", "usd", "cost", "byok", "open source", "team"],
     layout: "statements",

@@ -504,7 +504,7 @@ export const IssuesInboxPane = Html.component({
             ),
             selectedIssue.linkedThreads.length === 0
               ? h.p.class("text-xs text-tertiary").children(
-                  'No project threads linked yet. Click "Work on issue" to spawn and link a thread automatically.'
+                  'No threads linked. Click "Work on issue" to start one.'
                 )
               : h.div.class("flex flex-wrap gap-1.5").children(
                   ...selectedIssue.linkedThreads.map((lt) =>
@@ -759,7 +759,7 @@ export const IssuesInboxPane = Html.component({
                   }),
                   Input(h, {
                     value: model.createScope,
-                    placeholder: "Scope (owner/repo, team key, or Jira project key)",
+                    placeholder: "Scope (repo or project key)",
                     size: "sm",
                     testId: "issues-create-scope-input",
                     onInput: (value) => IssuesInboxPaneMessage.UpdatedCreateScope({ value })
@@ -774,7 +774,7 @@ export const IssuesInboxPane = Html.component({
                 }),
                 Textarea(h, {
                   value: model.createBody,
-                  placeholder: "Description (Markdown supported, converted to ADF for Jira)...",
+                  placeholder: "Description (Markdown)",
                   rows: 3,
                   size: "sm",
                   attrs: { "data-testid": "issues-create-body-input" },
@@ -782,7 +782,7 @@ export const IssuesInboxPane = Html.component({
                 }),
                 Input(h, {
                   value: model.createLabels,
-                  placeholder: "Labels (comma-separated, optional)",
+                  placeholder: "Labels (optional)",
                   size: "sm",
                   testId: "issues-create-labels-input",
                   onInput: (value) => IssuesInboxPaneMessage.UpdatedCreateLabels({ value })

@@ -87,13 +87,6 @@
   .oa-composer-popover {
     max-width: calc(100vw - 1.5rem);
   }
-  /* The model menu opens from the model chip, which sits under the row at its
-     left edge. The menu grows up from just above the chip, over the row. */
-  .oa-model-picker-popover {
-    right: auto;
-    bottom: 0;
-    left: 0;
-  }
   @media (max-width: 767px) {
     .oa-composer-popover {
       max-height: min(22rem, calc(var(--oa-mobile-vh, 100dvh) - 8.5rem));

@@ -397,7 +397,7 @@ class AppVoiceRuntime {
     } else {
       return {
         ok: false,
-        error: "Enter a Gemini API key to connect directly to Sarah in web preview.",
+        error: "Enter a Gemini API key to connect.",
         config
       }
     }

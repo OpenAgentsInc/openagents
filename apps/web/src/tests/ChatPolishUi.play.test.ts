@@ -528,12 +528,12 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       yield* play.expect(Locator.testId("thread-view-pane")).toBeAbsent()
 
       // Zen mode hides the dock.
-      yield* play.press("z", { meta: true, shift: true })
+      yield* play.press("z", { meta: true, alt: true })
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("thread-view-dock")).toBeAbsent()
 
       // Command Palette includes keyboard hint footer
-      yield* play.press("z", { meta: true, shift: true })
+      yield* play.press("z", { meta: true, alt: true })
       yield* TestClock.adjust("20 millis")
       yield* play.press("k", { meta: true })
       yield* TestClock.adjust("20 millis")

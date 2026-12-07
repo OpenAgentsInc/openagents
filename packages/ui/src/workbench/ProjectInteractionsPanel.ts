@@ -327,8 +327,8 @@ export const ProjectInteractionsPanel = Html.component({
                       value: model.recipientRef,
                       placeholder:
                         model.channel === "email"
-                          ? "Recipient email (e.g. reviewer@company.com)"
-                          : "Slack channel or webhook (#product or @handle)",
+                          ? "Recipient email"
+                          : "Slack channel or handle",
                       size: "xs",
                       ariaLabel: "Ask recipient",
                       testId: "ask-recipient-input",
@@ -338,8 +338,7 @@ export const ProjectInteractionsPanel = Html.component({
                   : null,
                 Textarea(h, {
                   value: model.prompt,
-                  placeholder:
-                    "Pointed question or numbered options (e.g. Should we use lazy backfill or dual-write?)…",
+                  placeholder: "Question or options",
                   rows: 2,
                   size: "sm",
                   attrs: {
@@ -352,7 +351,7 @@ export const ProjectInteractionsPanel = Html.component({
                 h.div.class("flex items-center justify-between gap-2").children(
                   h.span
                     .class("text-xs text-tertiary")
-                    .children("Tip: also available in chat via /email, /slack, or /ask"),
+                    .children("Also available via /email, /slack, or /ask"),
                   Button(h, {
                     color: "primary",
                     variant: "solid",

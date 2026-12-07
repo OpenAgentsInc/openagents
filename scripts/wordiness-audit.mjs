@@ -1387,7 +1387,8 @@ function parseArgs(argv) {
     top: 25,
     baseline: null,
     writeBaseline: null,
-    maxWords: null
+    maxWords: null,
+    maxBloat: null
   }
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i]
@@ -1398,6 +1399,7 @@ function parseArgs(argv) {
     else if (a === "--baseline") opts.baseline = argv[++i]
     else if (a === "--write-baseline") opts.writeBaseline = argv[++i]
     else if (a === "--max-words") opts.maxWords = Number(argv[++i])
+    else if (a === "--max-bloat") opts.maxBloat = Number(argv[++i])
   }
   return opts
 }
@@ -1441,6 +1443,12 @@ if (isMain) {
   if (opts.maxWords !== null && !Number.isNaN(opts.maxWords) && report.totals.totalWords > opts.maxWords) {
     process.stderr.write(
       `Wordiness budget exceeded: ${report.totals.totalWords} words > max ${opts.maxWords}\n`
+    )
+    process.exit(1)
+  }
+  if (opts.maxBloat !== null && !Number.isNaN(opts.maxBloat) && report.totals.bloatWords > opts.maxBloat) {
+    process.stderr.write(
+      `Per-slot bloat budget exceeded: ${report.totals.bloatWords} bloat words > max ${opts.maxBloat}\n`
     )
     process.exit(1)
   }

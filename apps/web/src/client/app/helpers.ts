@@ -798,7 +798,7 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
         statusBadge: ready ? "Metal 4 · DSpark" : "Not Installed",
         statusTone: ready ? "success" : "neutral",
         detailNote: ready
-          ? "155B-A36B Sub-MoE · Zero-copy QPack + DSpark · Offline"
+          ? "155B-A36B Sub-MoE · Offline"
           : "Place Ergo-E32-Maya-S in ~/.openagents/models/ergo-e32-maya-s",
         supportsImages: false,
         supportsTools: true,

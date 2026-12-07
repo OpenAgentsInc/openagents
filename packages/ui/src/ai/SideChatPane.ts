@@ -160,9 +160,9 @@ export const SideChatPane = Html.component({
             !hasMessages
               ? h.div.class("my-auto py-8 text-center flex flex-col items-center gap-2").children(
                   Icon(h, { name: "message-square", size: 20, className: "text-tertiary" }),
-                  h.div.class("text-xs font-medium text-primary").children("Quick side conversation"),
+                  h.div.class("text-xs font-medium text-primary").children("Side thread"),
                   h.div.class("text-xs text-tertiary max-w-[260px]").children(
-                    "Ask a tangential question with /side or /btw without interrupting the main thread. Promote it to a full thread anytime."
+                    "Ask with /side or /btw without interrupting this thread."
                   )
                 )
               : null,

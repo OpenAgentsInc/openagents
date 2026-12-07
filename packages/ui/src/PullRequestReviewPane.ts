@@ -916,7 +916,7 @@ export const PullRequestReviewPane = Html.component({
                 ),
                 Textarea(h, {
                   value: model.reviewSummaryDraft,
-                  placeholder: "Overall review summary (optional when approving or attaching inline comments)...",
+                  placeholder: "Review summary (optional)",
                   rows: 3,
                   size: "sm",
                   attrs: { "data-testid": "pr-review-body-input" },
@@ -1199,9 +1199,9 @@ export const PullRequestReviewPane = Html.component({
           .children(
             EmptyMessage(h, {
               icon: "sparkles",
-              title: "AI Pull Request Review Guide",
+              title: "Review guide",
               description:
-                "Build a structured, stop-by-stop review tour grouping related files, highlighting risk areas to inspect closely, and anchoring key diff excerpts.",
+                "Group changed files, highlight risks, and anchor key diffs.",
               actions: h.div.class("flex flex-col items-center gap-2 w-full max-w-md").children(
                 modelOptions.length > 0
                   ? Select(h, {
@@ -1222,7 +1222,7 @@ export const PullRequestReviewPane = Html.component({
                   : null,
                 Input(h, {
                   value: model.guideInstructions,
-                  placeholder: "Optional focus (e.g. security boundaries, SQL migrations)...",
+                  placeholder: "Optional focus",
                   size: "sm",
                   testId: "pr-guide-instructions-input",
                   className: "w-full",

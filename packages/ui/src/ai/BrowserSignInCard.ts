@@ -154,7 +154,7 @@ export const BrowserSignInCard = Html.component({
             h.span
               .attrs({ "data-testid": "browser-signin-heading" })
               .class("truncate text-sm font-medium text-primary")
-              .children(`Log in to ${host} in a secure browser tab`)
+              .children(`Log in to ${host}`)
           ),
           Badge(h, {
             color: inControl ? "info" : "secondary",
@@ -169,8 +169,8 @@ export const BrowserSignInCard = Html.component({
           .class("text-xs text-secondary break-words")
           .children(
             inControl
-              ? `Complete login on ${host} using your passkey, SSO, or 1Password in the live browser viewport, then hand control back. Write actions still require your approval.`
-              : `Take control of the isolated ${host} browser tab to log in directly with passkey, SSO, or 1Password. Passwords are never captured or stored.`
+              ? `Log in on ${host} in the browser, then hand control back.`
+              : `Take control of the ${host} tab to log in. Passwords are never stored.`
           ),
 
         props.error !== undefined && props.error !== null
@@ -211,7 +211,7 @@ export const BrowserSignInCard = Html.component({
                   onClick: BrowserSignInCardMessage.ClickedHandBack(),
                   children: [
                     Icon(h, { name: "check", size: 14 }),
-                    h.span("Done — Hand back to agent")
+                    h.span("Hand back")
                   ]
                 })
               : Button(h, {
