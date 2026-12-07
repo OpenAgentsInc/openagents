@@ -1562,7 +1562,7 @@ export const ProjectWorkspacePage = Html.component({
     }
 
     const activeCoordPhase = showOptimistic
-      ? "Starting…"
+      ? "Starting"
       : (coordSnapshot?.phase ?? undefined)
     const activeCoordPhaseDetail = showOptimistic
       ? undefined
@@ -2081,7 +2081,7 @@ export const ProjectWorkspacePage = Html.component({
 
                   h.div
                     .attrs({ "data-slot": "composer-form" })
-                    .class("w-full px-3 pt-0 pb-1.5 sm:px-6 sm:pb-2")
+                    .class("w-full px-3.5 pt-0 pb-1.5 sm:px-6 sm:pb-2")
                     .children(
                       !model.outboxOnline || coordOutboxItems.length > 0
                         ? h.div.class("mb-2 w-full").children(
@@ -2106,9 +2106,7 @@ export const ProjectWorkspacePage = Html.component({
                           model: effectiveCoordModel === "" ? "local" : effectiveCoordModel,
                           effort: effectiveCoordEffort,
                           runtimeMode: effectiveCoordRuntimeMode,
-                          placeholder: coordRunning
-                            ? "Steer the active turn…"
-                            : `Message ${project.name}`,
+                          placeholder: "Ask anything",
                           controlSize: "sm",
                           showContextStrip: false,
                           running: coordRunning,

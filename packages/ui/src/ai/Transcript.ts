@@ -177,7 +177,7 @@ export const renderTranscript = <Msg>(
               .attrs({ "data-testid": "transcript-viewport", role: "log", "aria-live": "polite" })
               .class("min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 pt-6 pb-0 sm:px-6 sm:pt-8")
           ).children(
-            vl.list(h.ol.class("mx-auto flex max-w-3xl flex-col gap-3")).children(
+            vl.list(h.ol.class("mx-auto flex max-w-[var(--oa-chat-content-max-width,45rem)] flex-col gap-3")).children(
               vl.items.map((index) => {
                 const msg = messages[index]!
                 const isLast = index === messages.length - 1

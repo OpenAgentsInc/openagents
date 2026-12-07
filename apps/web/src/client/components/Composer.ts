@@ -739,7 +739,7 @@ export const Composer = Html.component({
       .class(
         props.centered
           ? "w-full px-3 py-1 sm:px-6"
-          : "w-full px-3 pt-0 pb-1.5 sm:px-6 sm:pb-2"
+          : "w-full px-3.5 pt-0 pb-1.5 sm:px-6 sm:pb-2"
       )
       .children(
         model.error !== null

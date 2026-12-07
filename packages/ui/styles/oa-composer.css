@@ -6,7 +6,7 @@
 
 :root,
 [data-theme] {
-  --oa-chat-content-max-width: 44rem;
+  --oa-chat-content-max-width: 45rem;
   --oa-control-radius: 0.5rem;
   --oa-glass-blur: 14px;
   --oa-glass-opacity: 98%;

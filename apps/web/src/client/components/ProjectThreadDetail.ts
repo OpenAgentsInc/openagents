@@ -609,7 +609,7 @@ export const ProjectThreadDetail = Html.component({
             : messages.length === 0
               ? h.div.class("flex flex-1 flex-col items-center justify-center gap-2 px-6 py-8 text-center").children(
                 thread.triageState === "working" || running
-                  ? LoadingIndicator(h, { size: 16, label: "Starting thread…" })
+                  ? LoadingIndicator(h, { size: 16, label: "Starting" })
                   : Icon(h, { name: "git-branch", size: 18, className: "text-tertiary" }),
                 h.span.class("text-xs font-medium text-primary").children(thread.title),
                 h.span.class("font-mono text-[11px] text-tertiary").children(thread.branchName),
@@ -840,7 +840,7 @@ export const ProjectThreadDetail = Html.component({
               h.div.class("flex-1").children(
                 Textarea(h, {
                   value: model.steerText,
-                  placeholder: "Steer this thread…",
+                  placeholder: "Ask anything",
                   rows: 1,
                   maxRows: 4,
                   autoResize: true,
