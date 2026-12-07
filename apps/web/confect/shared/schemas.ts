@@ -594,6 +594,9 @@ export const sha256Hex = (input: string): string => {
 
 export const TEAM_INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
+export const TeamDocAccessSchema = Schema.Literals(["team", "people"]);
+export type TeamDocAccess = typeof TeamDocAccessSchema.Type;
+
 export const TeamRoleSchema = Schema.Literals([
   "owner",
   "admin",

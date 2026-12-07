@@ -74,6 +74,9 @@ import slackThreadSessions from "./tables/slackThreadSessions";
 import slackWorkspaces from "./tables/slackWorkspaces";
 import streamDeltas from "./tables/streamDeltas";
 import syncOperations from "./tables/syncOperations";
+import teamDocImages from "./tables/teamDocImages";
+import teamDocSteps from "./tables/teamDocSteps";
+import teamDocs from "./tables/teamDocs";
 import teamInvitations from "./tables/teamInvitations";
 import teamMembers from "./tables/teamMembers";
 import teams from "./tables/teams";
@@ -165,6 +168,9 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly slackWorkspaces: typeof slackWorkspaces;
   readonly streamDeltas: typeof streamDeltas;
   readonly syncOperations: typeof syncOperations;
+  readonly teamDocImages: typeof teamDocImages;
+  readonly teamDocSteps: typeof teamDocSteps;
+  readonly teamDocs: typeof teamDocs;
   readonly teamInvitations: typeof teamInvitations;
   readonly teamMembers: typeof teamMembers;
   readonly teams: typeof teams;
@@ -255,6 +261,9 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   slackWorkspaces,
   streamDeltas,
   syncOperations,
+  teamDocImages,
+  teamDocSteps,
+  teamDocs,
   teamInvitations,
   teamMembers,
   teams,

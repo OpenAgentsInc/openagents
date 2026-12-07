@@ -1,0 +1,20 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/teamDocs";
+
+export const attachImage = registeredFunctions.attachImage;
+export const attachImageInternal = registeredFunctions.attachImageInternal;
+export const create = registeredFunctions.create;
+export const createInternal = registeredFunctions.createInternal;
+export const generateImageUploadUrl = registeredFunctions.generateImageUploadUrl;
+export const generateImageUploadUrlInternal = registeredFunctions.generateImageUploadUrlInternal;
+export const get = registeredFunctions.get;
+export const getInternal = registeredFunctions.getInternal;
+export const list = registeredFunctions.list;
+export const listInternal = registeredFunctions.listInternal;
+export const pushSteps = registeredFunctions.pushSteps;
+export const pushStepsInternal = registeredFunctions.pushStepsInternal;
+export const replaceContent = registeredFunctions.replaceContent;
+export const replaceContentInternal = registeredFunctions.replaceContentInternal;
+export const stepsSince = registeredFunctions.stepsSince;
+export const stepsSinceInternal = registeredFunctions.stepsSinceInternal;
+export const update = registeredFunctions.update;
+export const updateInternal = registeredFunctions.updateInternal;

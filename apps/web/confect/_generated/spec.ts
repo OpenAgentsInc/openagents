@@ -26,6 +26,7 @@ import scopedConnectors from "../scopedConnectors.spec";
 import slackAgent from "../slackAgent.spec";
 import snapshots from "../snapshots.spec";
 import sync from "../sync.spec";
+import teamDocs from "../teamDocs.spec";
 import teams from "../teams.spec";
 import traces from "../traces.spec";
 import turns from "../turns.spec";
@@ -60,6 +61,7 @@ const spec: Spec.Spec<{
   readonly slackAgent: GroupSpec.NamedAt<typeof slackAgent, "slackAgent">;
   readonly snapshots: GroupSpec.NamedAt<typeof snapshots, "snapshots">;
   readonly sync: GroupSpec.NamedAt<typeof sync, "sync">;
+  readonly teamDocs: GroupSpec.NamedAt<typeof teamDocs, "teamDocs">;
   readonly teams: GroupSpec.NamedAt<typeof teams, "teams">;
   readonly traces: GroupSpec.NamedAt<typeof traces, "traces">;
   readonly turns: GroupSpec.NamedAt<typeof turns, "turns">;
@@ -93,6 +95,7 @@ const spec: Spec.Spec<{
   ["slackAgent"]: slackAgent,
   ["snapshots"]: snapshots,
   ["sync"]: sync,
+  ["teamDocs"]: teamDocs,
   ["teams"]: teams,
   ["traces"]: traces,
   ["turns"]: turns,

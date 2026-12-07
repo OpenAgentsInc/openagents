@@ -75,6 +75,9 @@ import slackThreadSessions from "./tables/slackThreadSessions";
 import slackWorkspaces from "./tables/slackWorkspaces";
 import streamDeltas from "./tables/streamDeltas";
 import syncOperations from "./tables/syncOperations";
+import teamDocImages from "./tables/teamDocImages";
+import teamDocSteps from "./tables/teamDocSteps";
+import teamDocs from "./tables/teamDocs";
 import teamInvitations from "./tables/teamInvitations";
 import teamMembers from "./tables/teamMembers";
 import teams from "./tables/teams";
@@ -166,6 +169,9 @@ export default $defineSchema({
   slackWorkspaces: $Table.tableDefinition(slackWorkspaces),
   streamDeltas: $Table.tableDefinition(streamDeltas),
   syncOperations: $Table.tableDefinition(syncOperations),
+  teamDocImages: $Table.tableDefinition(teamDocImages),
+  teamDocSteps: $Table.tableDefinition(teamDocSteps),
+  teamDocs: $Table.tableDefinition(teamDocs),
   teamInvitations: $Table.tableDefinition(teamInvitations),
   teamMembers: $Table.tableDefinition(teamMembers),
   teams: $Table.tableDefinition(teams),

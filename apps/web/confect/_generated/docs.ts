@@ -75,6 +75,9 @@ export type SlackThreadSessionsDoc = Document.Document<typeof schemaDefinition, 
 export type SlackWorkspacesDoc = Document.Document<typeof schemaDefinition, "slackWorkspaces">;
 export type StreamDeltasDoc = Document.Document<typeof schemaDefinition, "streamDeltas">;
 export type SyncOperationsDoc = Document.Document<typeof schemaDefinition, "syncOperations">;
+export type TeamDocImagesDoc = Document.Document<typeof schemaDefinition, "teamDocImages">;
+export type TeamDocStepsDoc = Document.Document<typeof schemaDefinition, "teamDocSteps">;
+export type TeamDocsDoc = Document.Document<typeof schemaDefinition, "teamDocs">;
 export type TeamInvitationsDoc = Document.Document<typeof schemaDefinition, "teamInvitations">;
 export type TeamMembersDoc = Document.Document<typeof schemaDefinition, "teamMembers">;
 export type TeamsDoc = Document.Document<typeof schemaDefinition, "teams">;
@@ -166,6 +169,9 @@ export interface Docs {
   slackWorkspaces: SlackWorkspacesDoc;
   streamDeltas: StreamDeltasDoc;
   syncOperations: SyncOperationsDoc;
+  teamDocImages: TeamDocImagesDoc;
+  teamDocSteps: TeamDocStepsDoc;
+  teamDocs: TeamDocsDoc;
   teamInvitations: TeamInvitationsDoc;
   teamMembers: TeamMembersDoc;
   teams: TeamsDoc;
