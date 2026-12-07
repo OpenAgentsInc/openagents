@@ -3,11 +3,8 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { formatUiError } from "@openagentsinc/shared/error-format.ts"
 import { Icon } from "../icons/index.ts"
-import {
-  Alert,
-  Button,
-  CopyButton
-} from "../primitives/index.ts"
+import { Button, CopyButton } from "../primitives/index.ts"
+import { ComposerStatusBanner } from "../workbench/WorkspaceBanner.ts"
 
 export const ErrorBannerProps = Schema.Struct({
   rawError: Schema.String,
@@ -35,8 +32,10 @@ export const ErrorBannerEmit = UiSchema.TaggedEnum({
 export type ErrorBannerEmit = typeof ErrorBannerEmit.Type
 
 /**
- * Readable, dismissable error banner with expandable technical diagnostics and
- * one-click copy. Replaces raw JSON error dumps and prevents translucent overlap.
+ * A dismissible error above a thread or a composer: a coral ring, one line and
+ * one button, like the other banners (`ComposerStatusBanner`). It has no box
+ * and no fill. `Details` opens the full sentence and the raw text, which holds the error
+ * code, with a copy action, so the line never carries a raw payload.
  */
 export const ErrorBanner = Html.component({
   name: "ErrorBanner",
@@ -56,79 +55,69 @@ export const ErrorBanner = Html.component({
       sessionId: h.props.sessionId
     })
     const canDismiss = h.props.dismissible !== false
+    const testId = h.props.testId ?? "error-banner"
 
-    return Alert(h, {
-      color: "danger",
-      variant: "soft",
-      className: "oa-error-banner",
-      actionsPlacement: "bottom",
-      attrs: {
-        ...(h.props.testId ? { "data-testid": h.props.testId } : {})
-      },
-      title: h.div.class("flex items-center justify-between gap-2").children(
-        h.div.class("flex min-w-0 flex-wrap items-center gap-1.5").children(
-          h.span.class("font-medium").children(formatted.title),
-          formatted.code
-            ? h.span
-              .attrs({ "data-slot": "error-code-pill" })
-              .children(formatted.code)
-            : null
-        ),
-        canDismiss
+    return h.div.class("oa-error-banner").children(
+      ComposerStatusBanner(h, {
+        key: `error-line-${testId}`,
+        testId,
+        role: "alert",
+        ring: { state: "semantic", tone: "alert" },
+        title: formatted.title,
+        detail: formatted.summary,
+        action: Button(h, {
+          color: "secondary",
+          variant: "outline",
+          size: "xs",
+          attrs: {
+            "aria-expanded": String(model.expanded),
+            "data-testid": "error-banner-toggle-details"
+          },
+          onClick: ErrorBannerMessage.ToggledDetails(),
+          children: model.expanded ? "Hide" : "Details"
+        }),
+        more: canDismiss
           ? Button(h, {
             color: "secondary",
             variant: "ghost",
-            size: "2xs",
+            size: "xs",
             uniform: true,
             attrs: {
-              "aria-label": "Dismiss error",
-              title: "Dismiss error",
+              "aria-label": "Dismiss",
+              title: "Dismiss",
               "data-testid": "error-banner-dismiss"
             },
             onClick: ErrorBannerMessage.ClickedDismiss(),
-            children: Icon(h, { name: "x", size: 13 })
+            children: Icon(h, { name: "x", size: 14 })
           })
           : null
-      ),
-      description: h.div.class("flex flex-col gap-2").children(
-        h.p.class("m-0 leading-snug").children(formatted.summary),
-        h.div.class("flex flex-wrap items-center gap-1.5").children(
-          Button(h, {
-            color: "secondary",
-            variant: "ghost",
-            size: "2xs",
-            attrs: {
-              "aria-expanded": String(model.expanded),
-              "data-testid": "error-banner-toggle-details"
-            },
-            onClick: ErrorBannerMessage.ToggledDetails(),
-            children: [
-              Icon(h, { name: model.expanded ? "chevron-up" : "chevron-down", size: 12 }),
-              h.span(model.expanded ? "Hide details" : "Details")
-            ]
-          }),
-          model.expanded
-            ? CopyButton(h, {
-              key: `copy-err-${h.props.testId ?? "banner"}`,
-              props: {
-                copyValue: formatted.details,
-                size: "2xs",
-                variant: "ghost",
-                color: "secondary",
-                ariaLabel: "Copy error details"
-              }
-            })
-            : null
-        ),
-        model.expanded
-          ? h.pre
-            .attrs({
-              "data-slot": "error-banner-details",
-              "data-testid": "error-banner-details"
-            })
-            .children(formatted.details)
-          : null
-      )
-    })
+      }),
+      model.expanded
+        ? h.div.attrs({ "data-slot": "error-banner-body" }).children(
+          h.p.attrs({ "data-slot": "error-banner-summary" }).children(formatted.summary),
+          h.div.attrs({ "data-slot": "error-banner-raw" }).children(
+            h.pre
+              .attrs({
+                "data-slot": "error-banner-details",
+                "data-testid": "error-banner-details"
+              })
+              .children(formatted.details),
+            h.div.attrs({ "data-slot": "error-banner-copy" }).children(
+              CopyButton(h, {
+                key: `copy-err-${testId}`,
+                props: {
+                  copyValue: formatted.details,
+                  size: "2xs",
+                  variant: "ghost",
+                  color: "secondary",
+                  uniform: true,
+                  ariaLabel: "Copy error details"
+                }
+              })
+            )
+          )
+        )
+        : null
+    )
   }
 })

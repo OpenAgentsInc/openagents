@@ -768,44 +768,6 @@ mark.oa-find-mark[data-find-active="true"] {
   padding-bottom: calc(17.5rem + env(safe-area-inset-bottom));
 }
 
-/* ---- Opaque, dismissable, expandable error banners (never translucent over transcript) ---- */
-
-.oa-error-banner {
-  padding: 10px 12px;
-  border-radius: var(--oa-radius-card);
-  background-color: var(--oa-surface-1);
-  box-shadow: 0 0 0 1px var(--oa-hairline) inset;
-}
-
-[data-slot="error-code-pill"] {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 9999px;
-  font-size: var(--text-micro);
-  line-height: 1rem;
-  background-color: rgba(239, 68, 68, 0.14);
-  border: 1px solid rgba(239, 68, 68, 0.28);
-  color: inherit;
-}
-
-[data-slot="error-banner-details"] {
-  margin: 0;
-  padding: 0.5rem 0.625rem;
-  max-height: 10rem;
-  overflow: auto;
-  border-radius: 0.5rem;
-  background-color: rgba(0, 0, 0, 0.42);
-  border: 1px solid rgba(0, 0, 0, 0.08);
-  font-family: var(--font-mono);
-  font-size: 0.75rem;
-  line-height: 1.35;
-  white-space: pre-wrap;
-  word-break: break-word;
-  color: var(--color-text-secondary);
-  border-color: rgba(255, 255, 255, 0.08);
-}
-
 /* ---- Desktop live working row at foot of streaming turn ---- */
 
 [data-slot="working-row"] {

@@ -133,8 +133,7 @@ describe("Error formatting and multi-chat concurrency", () => {
 
         yield* play.expect(Locator.testId("worker-error")).toExist()
         yield* play.expect(Locator.text("Cloud sandbox temporarily unavailable")).toExist()
-        yield* play.expect(Locator.text("HTTP 503")).toExist()
-        // Raw JSON is tucked inside Details, not dumped directly as the banner headline
+        // The error code and raw JSON sit inside Details, not on the banner line
         yield* play.expect(Locator.testId("error-banner-details")).toBeAbsent()
 
         // Expand technical details
