@@ -1,0 +1,23 @@
+# Stateless Zero-DB Coax Inference Tunnel Rendezvous Relay (#14411 Wave C1)
+# Build: docker build -f apps/daemon/Dockerfile.infer-relay -t openagents/infer-relay .
+# Run:   docker run -d -p 8080:8080 -p 127.0.0.1:9090:9090 openagents/infer-relay \
+#          --public-url https://tunnel.example.com --listen :8080 --health-listen 127.0.0.1:9090
+FROM ubuntu:24.04 AS builder
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates clang curl git libssl-dev pkg-config \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY . .
+RUN COAX_MUTATION=0 ./vendor/coax/coax/build.sh \
+ && ./vendor/coax/coax/web/tool.sh apps/daemon/host.coax version \
+ && cp vendor/coax/coax/web/build/tools/host-* /usr/local/bin/openagents-host \
+ && chmod +x /usr/local/bin/openagents-host
+
+FROM ubuntu:24.04
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libssl3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=builder /usr/local/bin/openagents-host /usr/local/bin/openagents-host
+COPY scripts/cloud-gpu-share.sh /opt/openagents/cloud-gpu-share.sh
+EXPOSE 8080 9090
+ENTRYPOINT ["/usr/local/bin/openagents-host", "infer-relay", "--gpu-script", "/opt/openagents/cloud-gpu-share.sh"]
+CMD ["--public-url", "https://tunnel.openagents.com", "--listen", ":8080", "--health-listen", "127.0.0.1:9090"]

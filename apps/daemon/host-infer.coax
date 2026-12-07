@@ -80,6 +80,10 @@ HiGateway :: struct {
   bound_port: int;
   bind_ip: [64] u8; nbind_ip: int;
   test_loopback: bool;
+  loopback_proxy_mode: bool;
+  zdr_mode: bool;
+  claim_token: [128] u8; nclaim_token: int;
+  claim_token_burned: bool;
   upstream_port_active: int;
   upstream_host: [64] u8; nupstream_host: int;
   owned_child: int;
@@ -665,6 +669,10 @@ hi_write_info_json :: (h: [] HsHost, gw: [] HiGateway, fl: [] FlHost, out: [] u8
   jo_key(o[..], "rpcPort"); jo_int(o[..], HT_SRV_DEFAULT_PORT);
   jo_key(o[..], "inferPort"); jo_int(o[..], ifx gw[0].bound_port > 0 then gw[0].bound_port else gw[0].cfg[0].port);
   jo_end(o[..]);
+  if gw[0].loopback_proxy_mode {
+    jo_key(o[..], "transport"); jo_str(o[..], "direct_https_pinned");
+  }
+  jo_key(o[..], "zdr"); jo_bool(o[..], gw[0].zdr_mode);
   jo_key(o[..], "updatedAtMs"); jo_int(o[..], now_ms);
   jo_end(o[..]);
   return ifx o[0].bad then -1 else o[0].n;
@@ -768,6 +776,31 @@ hi_begin_proxy :: (gw: [] HiGateway, idx: int, upstream_path: string) -> bool #e
   return true;
 }
 
+// Validates and immediately burns Transport B's one-time 256-bit claim token.
+// Returns "" on success, else a closed refusal code.
+hi_consume_claim_token :: (gw: [] HiGateway, supplied: string) -> string {
+  if !gw[0].loopback_proxy_mode { return ""; }
+  if gw[0].claim_token_burned || gw[0].nclaim_token < 32 { return "claim_token_burned"; }
+  expected := cast(string) gw[0].claim_token[0..<gw[0].nclaim_token];
+  if !hi_ct_eq(supplied, expected) { return "bad_claim_token"; }
+  wipe(gw[0].claim_token[..]);
+  gw[0].nclaim_token = 0;
+  gw[0].claim_token_burned = true;
+  return "";
+}
+
+hi_read_claim_token_stdin :: (out: [] u8) -> int #effects(all) {
+  n := 0;
+  while n < out.count {
+    b := cxterm_byte(2000);
+    if b < 0 { break; }
+    if b == '\n' || b == '\r' { if n > 0 { break; } continue; }
+    out[n] = cast(u8) b;
+    n += 1;
+  }
+  return n;
+}
+
 hi_start :: (h: [] HsHost, gw: [] HiGateway, tailnet_srv: [] HtTailnetServer, args: [] Args) #effects(all) {
   gw[0] = HiGateway.{};
   gw[0].listener = -1;
@@ -779,7 +812,9 @@ hi_start :: (h: [] HsHost, gw: [] HiGateway, tailnet_srv: [] HtTailnetServer, ar
   }
   _ = hi_cfg_load(gw[0].cfg[..]);
   gw[0].test_loopback = args_has(args, "--infer-test-loopback");
-  if args_has(args, "--infer-enable") || gw[0].test_loopback { gw[0].cfg[0].enabled = true; }
+  gw[0].loopback_proxy_mode = args_has(args, "--infer-bind-loopback");
+  gw[0].zdr_mode = args_has(args, "--zdr") || args_has(args, "--infer-zdr");
+  if args_has(args, "--infer-enable") || gw[0].test_loopback || gw[0].loopback_proxy_mode { gw[0].cfg[0].enabled = true; }
   port_arg := args_value(args, "--infer-port", "");
   if port_arg.count > 0 {
     p := hs_atoi(port_arg);
@@ -793,7 +828,30 @@ hi_start :: (h: [] HsHost, gw: [] HiGateway, tailnet_srv: [] HtTailnetServer, ar
   if !gw[0].cfg[0].enabled { return; }
 
   bind_ip := "";
-  if gw[0].test_loopback {
+  if gw[0].loopback_proxy_mode {
+    // Transport B: standing loopback reverse-proxy mode behind Caddy/Nginx TLS (NEVER 0.0.0.0!)
+    // Requires a >= 32-char (256-bit hex recommended) one-time claim token via stdin, file, or env.
+    if args_has(args, "--infer-claim-token-stdin") {
+      gw[0].nclaim_token = hi_read_claim_token_stdin(gw[0].claim_token[..]);
+    } else {
+      tf := args_value(args, "--infer-claim-token-file", "");
+      if tf.count > 0 && fs_exists(tf) {
+        tb: [256] u8; tn := fs_read(tf, tb[..]);
+        while tn > 0 && (tb[tn - 1] == '\n' || tb[tn - 1] == '\r' || tb[tn - 1] == ' ') { tn -= 1; }
+        gw[0].nclaim_token = hs_set(gw[0].claim_token[..], cast(string) tb[0..<tn]);
+        wipe(tb[..]);
+      } else {
+        eb: [256] u8; ev := proc_getenv("OA_INFER_CLAIM_TOKEN", eb[..]);
+        if ev.count > 0 { gw[0].nclaim_token = hs_set(gw[0].claim_token[..], ev); }
+        wipe(eb[..]);
+      }
+    }
+    if gw[0].nclaim_token < 32 {
+      tool_errln("openagents-host: --infer-bind-loopback requires a >=32-byte one-time claim token (--infer-claim-token-stdin / --infer-claim-token-file / OA_INFER_CLAIM_TOKEN)");
+      return;
+    }
+    bind_ip = "127.0.0.1";
+  } else if gw[0].test_loopback {
     bind_ip = "127.0.0.1";
   } else {
     if !tailnet_srv[0].has_owner { ht_srv_load_owner(tailnet_srv); }
@@ -860,9 +918,11 @@ hi_handle_request :: (
   path := cast(string) cl[0].path[0..<cl[0].npath];
   peer_ip := cast(string) cl[0].peer_ip[0..<cl[0].npeer_ip];
 
-  // Layer 1 admission: same-owner untagged Tailscale peer (or loopback in explicit test mode)
+  // Layer 1 admission: same-owner untagged Tailscale peer (or loopback in explicit proxy/test mode)
   ref := "";
-  if !(gw[0].test_loopback && peer_ip == "127.0.0.1") {
+  if gw[0].loopback_proxy_mode {
+    if peer_ip != "127.0.0.1" { ref = "loopback_proxy_only"; }
+  } else if !(gw[0].test_loopback && peer_ip == "127.0.0.1") {
     ref = ht_srv_admit_peer(tailnet_srv, peer_ip);
   }
   if ref.count > 0 {
@@ -880,8 +940,17 @@ hi_handle_request :: (
     hi_close_client(gw, idx); return;
   }
 
-  // Same-owner Tailscale `infer_only` grant bootstrap/renewal (issues HA_INFER only; zero fs/shell rights!)
+  // Same-owner Tailscale or Transport B one-time claim token `infer_only` grant bootstrap (issues HA_INFER only; zero fs/shell rights!)
   if method == "POST" && path == "/v1/infer/grant" {
+    if gw[0].loopback_proxy_mode {
+      ct_b: [128] u8;
+      ct_hdr := hi_http_header(hdrs, "X-OA-Claim-Token", ct_b[..]);
+      ct_err := hi_consume_claim_token(gw, ct_hdr);
+      if ct_err.count > 0 {
+        hi_send_err(c, 403, "Forbidden", ct_err, "One-time claim token invalid or already burned.");
+        hi_close_client(gw, idx); return;
+      }
+    }
     nodes: [256] JvNode; dv: [1] Jv;
     if !jv_parse(dv[..], body, nodes[..]) || jv_kind(dv[0], 0) != JV_OBJECT {
       hi_send_err(c, 400, "Bad Request", "malformed", "Expected JSON { device, label }.");
@@ -1271,6 +1340,10 @@ hi_cmd_infer :: (args: [] Args, sub: string) -> int #effects(all) {
   cfg: [1] HiConfig;
   _ = hi_cfg_load(cfg[..]);
 
+  if sub == "share" {
+    return htun_cmd_share(args);
+  }
+
   if sub == "enable" {
     cfg[0].enabled = true;
     cfg[0].tailnet_only = !args_has(args, "--allow-non-tailnet");
@@ -1393,4 +1466,13 @@ hi_cmd_infer :: (args: [] Args, sub: string) -> int #effects(all) {
   gw[0].clients[2].state = HI_CSTATE_QUEUED; gw[0].clients[2].queue_seq = 10;
   gw[0].clients[4].state = HI_CSTATE_QUEUED; gw[0].clients[4].queue_seq = 5;
   #assert hi_queue_depth(gw[..]) == 2 && hi_has_active_or_queued(gw[..]) && hi_next_queued_slot(gw[..]) == 4;
+
+  // 7. Transport B one-time claim token admission & immediate burn (#14411)
+  gw[0].loopback_proxy_mode = true;
+  tok := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  gw[0].nclaim_token = hs_set(gw[0].claim_token[..], tok);
+  gw[0].claim_token_burned = false;
+  #assert hi_consume_claim_token(gw[..], "wrong-token") == "bad_claim_token" && !gw[0].claim_token_burned;
+  #assert hi_consume_claim_token(gw[..], tok) == "" && gw[0].claim_token_burned && gw[0].nclaim_token == 0;
+  #assert hi_consume_claim_token(gw[..], tok) == "claim_token_burned";
 }

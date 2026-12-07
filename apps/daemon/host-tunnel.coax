@@ -1,0 +1,1053 @@
+// Host-Side 2-Phase Claim-and-Pin E2EE Inference Tunnel Client (`openagents-host infer share --ephemeral`)
+// (`docs/agent-q/CLOUD_GPU_TUNNEL_SPEC.md` §4.1, #14411 Wave C1).
+//
+// Runs on any non-Tailscale cloud GPU VM (GCP Spot Pro 6000, RunPod, Lambda, Vast.ai):
+//   - Keeps `psionic-qwen4-serve` strictly loopback (`127.0.0.1:8093`, `--zdr` RAM-only).
+//   - Dials outbound `ws://` / `wss://` to a stateless rendezvous relay (`infer-tunnel-relay.coax`).
+//   - Generates ephemeral X25519 keypair + 128-bit `sid` + 256-bit `claim_secret` and prints a
+//     single-use `oat1_<base64url(json)>` claim invite.
+//   - Phase 1 (One-Shot Claim): verifies client `CLAIM_REQ` (`0x10`) via HMAC-SHA256(claim_secret, ...),
+//     performs X25519 ECDH + HKDF-SHA256 directional key derivation (`c2h_key`, `h2c_key`),
+//     IMMEDIATELY ZEROIZES `claim_secret` & `host_sk`, sends `CLAIM_OK` (`0x11`) + encrypted `HOST_TELEMETRY` (`0x08`).
+//   - Phase 2 (Multiplexed E2EE Streams): ChaCha20-Poly1305 (`0x20`) with strictly monotonic u64 seq,
+//     multiplexing `REQ_HEAD (0x01)`, `REQ_BODY (0x02)`, `RESP_HEAD (0x03)`, `RESP_BODY (0x04)`,
+//     high-priority out-of-band `CANCEL_STREAM (0x05)`, `PING/PONG (0x06/0x07)`, `HOST_TELEMETRY (0x08)`.
+//   - Strictly allowlists ONLY `HA_INFER` routes to loopback `:8093` (zero shell/fs access).
+#load "@coax/crypto/x25519.coax";
+#load "@coax/crypto/hkdf.coax";
+#load "@coax/crypto/chacha20_poly1305.coax";
+
+HTUN_MSG_CLAIM_REQ :: cast(u8) 0x10;
+HTUN_MSG_CLAIM_OK  :: cast(u8) 0x11;
+HTUN_MSG_CLAIM_ERR :: cast(u8) 0x12;
+HTUN_MSG_DATA      :: cast(u8) 0x20;
+
+HTUN_FT_REQ_HEAD       :: cast(u8) 0x01;
+HTUN_FT_REQ_BODY       :: cast(u8) 0x02;
+HTUN_FT_RESP_HEAD      :: cast(u8) 0x03;
+HTUN_FT_RESP_BODY      :: cast(u8) 0x04;
+HTUN_FT_CANCEL_STREAM  :: cast(u8) 0x05;
+HTUN_FT_PING           :: cast(u8) 0x06;
+HTUN_FT_PONG           :: cast(u8) 0x07;
+HTUN_FT_HOST_TELEMETRY :: cast(u8) 0x08;
+HTUN_FT_P2P_OFFER      :: cast(u8) 0x09;
+HTUN_FT_P2P_ANSWER     :: cast(u8) 0x0a;
+
+HTUN_FLAG_END_STREAM :: cast(u8) 0x01;
+
+HTUN_MAX_STREAMS :: 4;
+HTUN_REQ_CAP     :: 524288;
+HTUN_CHUNK_MAX   :: 16384;
+
+HtunStream :: struct {
+  active: bool;
+  stream_id: u32;
+  method: [16] u8; nmethod: int;
+  path: [256] u8; npath: int;
+  session_key: [96] u8; nsession_key: int;
+  req_id: [96] u8; nreq_id: int;
+  content_type: [96] u8; ncontent_type: int;
+  is_chat: bool;
+  req_done: bool;
+  req_buf: [HTUN_REQ_CAP] u8; req_len: int;
+  upstream_fd: int;
+  resp_hdr_done: bool;
+  resp_hdr_buf: [4096] u8; nresp_hdr: int;
+}
+
+HtunSession :: struct {
+  sid_hex: [32] u8;
+  host_sk: [32] u8;
+  host_pk: [32] u8;
+  host_pk_hex: [64] u8;
+  claim_secret: [32] u8;
+  claim_secret_hex: [64] u8;
+  claimed: bool;
+  pinned_client_pk: [32] u8;
+  c2h_key: [32] u8;
+  h2c_key: [32] u8;
+  tx_seq: u64;
+  last_rx_seq: u64;
+  zdr: bool;
+  claim_deadline_ms: int;
+  idle_timeout_ms: int;
+  ttl_deadline_ms: int;
+  last_activity_ms: int;
+  upstream_port: int;
+  label: [96] u8; nlabel: int;
+  streams: [HTUN_MAX_STREAMS] HtunStream;
+}
+
+htun_put_be32 :: (out: [] u8, off: int, v: u32) {
+  out[off]     = cast,trunc(u8) (v >> 24);
+  out[off + 1] = cast,trunc(u8) (v >> 16);
+  out[off + 2] = cast,trunc(u8) (v >> 8);
+  out[off + 3] = cast,trunc(u8) v;
+}
+
+htun_get_be32 :: (b: [] u8, off: int) -> u32 {
+  return (cast(u32) b[off] << 24) | (cast(u32) b[off + 1] << 16) | (cast(u32) b[off + 2] << 8) | cast(u32) b[off + 3];
+}
+
+htun_put_be64 :: (out: [] u8, off: int, v: u64) {
+  for i: 0..<8 {
+    out[off + i] = cast,trunc(u8) (v >> cast(u32) ((7 - i) * 8));
+  }
+}
+
+htun_get_be64 :: (b: [] u8, off: int) -> u64 {
+  v: u64 = 0;
+  for i: 0..<8 { v = (v << 8) | cast(u64) b[off + i]; }
+  return v;
+}
+
+// Encodes standard base64 into unpadded RFC 4648 base64url.
+htun_b64url_encode :: (raw: string, out: [] u8) -> int {
+  n := ws_b64(raw, out);
+  if n < 0 { return -1; }
+  for i: 0..<n {
+    if out[i] == '+' { out[i] = '-'; }
+    else if out[i] == '/' { out[i] = '_'; }
+  }
+  while n > 0 && out[n - 1] == '=' { n -= 1; }
+  return n;
+}
+
+// Formats the single-use `oat1_<base64url(json)>` invite matching `packages/shared/src/agent-q-routing.ts`.
+htun_format_invite :: (
+  relay_origin: string,
+  sid_hex: string,
+  host_pk_hex: string,
+  claim_secret_hex: string,
+  exp_ms: int,
+  label: string,
+  zdr: bool,
+  out: [] u8
+) -> int {
+  jb: [1024] u8; o: [1] Jo; jo_start(o[..], jb[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "v"); jo_int(o[..], 1);
+  jo_key(o[..], "r"); jo_str(o[..], relay_origin);
+  jo_key(o[..], "s"); jo_str(o[..], sid_hex);
+  jo_key(o[..], "h"); jo_str(o[..], host_pk_hex);
+  jo_key(o[..], "k"); jo_str(o[..], claim_secret_hex);
+  jo_key(o[..], "exp"); jo_int(o[..], exp_ms);
+  if label.count > 0 { jo_key(o[..], "label"); jo_str(o[..], label); }
+  jo_key(o[..], "zdr"); jo_bool(o[..], zdr);
+  jo_end(o[..]);
+  if o[0].bad { return -1; }
+  if out.count < 16 { return -1; }
+  n := hs_cat(out, 0, "oat1_");
+  enc_n := htun_b64url_encode(cast(string) jb[0..<o[0].n], out[n..<out.count]);
+  if enc_n <= 0 { return -1; }
+  return n + enc_n;
+}
+
+// Converts https://host[:p] -> wss://host[:p]/v1/tunnel/host?sid=... (or http:// -> ws://).
+htun_make_relay_ws_url :: (relay_origin: string, sid_hex: string, out: [] u8) -> int {
+  rest := "";
+  scheme := "";
+  if hs_prefix(relay_origin, "https://") {
+    scheme = "wss://";
+    rest = relay_origin[8..<relay_origin.count];
+  } else if hs_prefix(relay_origin, "http://") {
+    scheme = "ws://";
+    rest = relay_origin[7..<relay_origin.count];
+  } else if hs_prefix(relay_origin, "wss://") {
+    scheme = "wss://";
+    rest = relay_origin[6..<relay_origin.count];
+  } else if hs_prefix(relay_origin, "ws://") {
+    scheme = "ws://";
+    rest = relay_origin[5..<relay_origin.count];
+  } else {
+    return -1;
+  }
+  while rest.count > 0 && rest[rest.count - 1] == '/' { rest = rest[0..<rest.count - 1]; }
+  if rest.count == 0 { return -1; }
+  n := hs_cat(out, 0, scheme);
+  n = hs_cat(out, n, rest);
+  n = hs_cat(out, n, "/v1/tunnel/host?sid=");
+  n = hs_cat(out, n, sid_hex);
+  return n;
+}
+
+// Strict HA_INFER-only path allowlist for cloud GPU E2EE tunnels (zero shell/fs access!).
+htun_path_allowed :: (method: string, path: string) -> bool {
+  if method == "GET" {
+    return path == "/v1/infer/info" || path == "/v1/infer/props" || path == "/v1/infer/health";
+  }
+  if method == "POST" {
+    return path == "/v1/chat/completions" ||
+           path == "/v1/responses" ||
+           path == "/v1/workspace-context" ||
+           path == "/v1/prefix-prewarm" ||
+           path == "/v1/infer/ensure" ||
+           path == "/v1/infer/cancel" ||
+           path == "/v1/infer/qualify";
+  }
+  return false;
+}
+
+// Computes Phase-1 Claim MAC:
+//   HMAC-SHA256(claim_secret, "oa-infer-tunnel-v1:claim:" || sid_hex(32) || host_pk(32) || client_pk(32) || client_eph_pk(32))
+htun_claim_mac :: (
+  claim_secret: [] u8,
+  sid_hex: [] u8,
+  host_pk: [] u8,
+  client_pk: [] u8,
+  client_eph_pk: [] u8,
+  out32: [] u8
+) -> bool {
+  if claim_secret.count < 32 || sid_hex.count != 32 || host_pk.count < 32 || client_pk.count < 32 || client_eph_pk.count < 32 || out32.count < 32 {
+    return false;
+  }
+  msg: [153] u8;
+  n := hs_cat(msg[..], 0, "oa-infer-tunnel-v1:claim:");
+  for i: 0..<32 { msg[n + i] = sid_hex[i]; } n += 32;
+  for i: 0..<32 { msg[n + i] = host_pk[i]; } n += 32;
+  for i: 0..<32 { msg[n + i] = client_pk[i]; } n += 32;
+  for i: 0..<32 { msg[n + i] = client_eph_pk[i]; } n += 32;
+  return hmac_sha256_checked(claim_secret[0..<32], msg[0..<n], out32[0..<32], false) == SHA_OK;
+}
+
+// Derives directional ChaCha20-Poly1305 session keys (c2h_key, h2c_key) via RFC 5869 HKDF-SHA256.
+htun_derive_keys :: (
+  claim_secret: [] u8,
+  shared_secret: [] u8,
+  sid_hex: [] u8,
+  host_pk: [] u8,
+  client_pk: [] u8,
+  client_eph_pk: [] u8,
+  c2h_key: [] u8,
+  h2c_key: [] u8
+) -> bool {
+  if claim_secret.count < 32 || shared_secret.count < 32 || sid_hex.count != 32 ||
+     host_pk.count < 32 || client_pk.count < 32 || client_eph_pk.count < 32 ||
+     c2h_key.count < 32 || h2c_key.count < 32 {
+    return false;
+  }
+  prk: [32] u8;
+  defer { secure_zero(prk[..]); }
+  if hkdf_extract_checked(claim_secret[0..<32], shared_secret[0..<32], prk[..], false) != SHA_OK {
+    return false;
+  }
+  info: [152] u8;
+  n := hs_cat(info[..], 0, "oa-infer-tunnel-v1:keys:");
+  for i: 0..<32 { info[n + i] = sid_hex[i]; } n += 32;
+  for i: 0..<32 { info[n + i] = host_pk[i]; } n += 32;
+  for i: 0..<32 { info[n + i] = client_pk[i]; } n += 32;
+  for i: 0..<32 { info[n + i] = client_eph_pk[i]; } n += 32;
+  okm: [64] u8;
+  defer { secure_zero(okm[..]); }
+  if hkdf_expand_checked(prk[..], info[0..<n], okm[..], 64, false) != SHA_OK {
+    return false;
+  }
+  for i: 0..<32 { c2h_key[i] = okm[i]; h2c_key[i] = okm[32 + i]; }
+  return true;
+}
+
+// Computes Phase-1 Host Confirm MAC:
+//   HMAC-SHA256(h2c_key, "oa-infer-tunnel-v1:confirm:" || sid_hex(32) || host_pk(32) || client_pk(32))
+htun_confirm_mac :: (
+  h2c_key: [] u8,
+  sid_hex: [] u8,
+  host_pk: [] u8,
+  client_pk: [] u8,
+  out32: [] u8
+) -> bool {
+  if h2c_key.count < 32 || sid_hex.count != 32 || host_pk.count < 32 || client_pk.count < 32 || out32.count < 32 {
+    return false;
+  }
+  msg: [123] u8;
+  n := hs_cat(msg[..], 0, "oa-infer-tunnel-v1:confirm:");
+  for i: 0..<32 { msg[n + i] = sid_hex[i]; } n += 32;
+  for i: 0..<32 { msg[n + i] = host_pk[i]; } n += 32;
+  for i: 0..<32 { msg[n + i] = client_pk[i]; } n += 32;
+  return hmac_sha256_checked(h2c_key[0..<32], msg[0..<n], out32[0..<32], false) == SHA_OK;
+}
+
+// Processes a Phase-1 `CLAIM_REQ` (`0x10`, 97 bytes), derives session keys, BURNS `claim_secret` & `host_sk`,
+// and writes the 33-byte `CLAIM_OK` (`0x11`) response into `reply_out`. Returns 33 on success, -1 on refusal.
+htun_handle_claim_req :: (sess: [] HtunSession, raw: [] u8, now_ms: int, reply_out: [] u8) -> int {
+  if sess[0].claimed || raw.count != 97 || raw[0] != HTUN_MSG_CLAIM_REQ || reply_out.count < 33 {
+    return -1;
+  }
+  if sess[0].claim_deadline_ms > 0 && now_ms > sess[0].claim_deadline_ms {
+    return -1;
+  }
+  client_pk := raw[1..<33];
+  client_eph_pk := raw[33..<65];
+  got_mac := raw[65..<97];
+  exp_mac: [32] u8;
+  defer { secure_zero(exp_mac[..]); }
+  if !htun_claim_mac(sess[0].claim_secret[..], sess[0].sid_hex[..], sess[0].host_pk[..], client_pk, client_eph_pk, exp_mac[..]) {
+    return -1;
+  }
+  if cb_ct_equal(got_mac, exp_mac[..]) != CB_MAX64 {
+    return -1;
+  }
+  shared: [32] u8;
+  defer { secure_zero(shared[..]); }
+  if !x25519_ecdh(sess[0].host_sk[..], client_eph_pk, shared[..]) {
+    return -1;
+  }
+  if !htun_derive_keys(
+    sess[0].claim_secret[..], shared[..], sess[0].sid_hex[..],
+    sess[0].host_pk[..], client_pk, client_eph_pk,
+    sess[0].c2h_key[..], sess[0].h2c_key[..]
+  ) {
+    return -1;
+  }
+  // Immediately burn one-time claim secret & ephemeral host secret key!
+  secure_zero(sess[0].claim_secret[..]);
+  secure_zero(sess[0].claim_secret_hex[..]);
+  secure_zero(sess[0].host_sk[..]);
+  for i: 0..<32 { sess[0].pinned_client_pk[i] = client_pk[i]; }
+  sess[0].claimed = true;
+  sess[0].tx_seq = 0;
+  sess[0].last_rx_seq = 0;
+  sess[0].last_activity_ms = now_ms;
+
+  reply_out[0] = HTUN_MSG_CLAIM_OK;
+  if !htun_confirm_mac(sess[0].h2c_key[..], sess[0].sid_hex[..], sess[0].host_pk[..], sess[0].pinned_client_pk[..], reply_out[1..<33]) {
+    return -1;
+  }
+  return 33;
+}
+
+// Seals a Phase-2 inner stream frame into `[0x20] || be64(seq) || ChaCha20Poly1305(inner)`.
+// Returns total sealed byte length, or -1 on error.
+htun_seal_frame :: (
+  key32: [] u8,
+  seq: u64,
+  stream_id: u32,
+  frame_type: u8,
+  flags: u8,
+  payload: [] u8,
+  plain_scratch: [] u8,
+  out: [] u8
+) -> int {
+  inner_len := 10 + payload.count;
+  if seq == 0 || plain_scratch.count < inner_len || out.count < 9 + inner_len + 16 { return -1; }
+  htun_put_be32(plain_scratch, 0, stream_id);
+  plain_scratch[4] = frame_type;
+  plain_scratch[5] = flags;
+  htun_put_be32(plain_scratch, 6, cast(u32) payload.count);
+  for i: 0..<payload.count { plain_scratch[10 + i] = payload[i]; }
+
+  out[0] = HTUN_MSG_DATA;
+  htun_put_be64(out, 1, seq);
+  nonce: [12] u8;
+  nonce[0] = 0; nonce[1] = 0; nonce[2] = 0; nonce[3] = 0;
+  htun_put_be64(nonce[..], 4, seq);
+  if chacha20_poly1305_seal(
+    key32[0..<32], nonce[..], out[0..<9], plain_scratch[0..<inner_len],
+    out[9..<9 + inner_len + 16], false
+  ) != CCP_OK {
+    return -1;
+  }
+  return 9 + inner_len + 16;
+}
+
+HtunParsedFrame :: struct {
+  ok: bool;
+  seq: u64;
+  stream_id: u32;
+  frame_type: u8;
+  flags: u8;
+  payload_len: int;
+}
+
+// Opens & authenticates a Phase-2 encrypted frame, enforcing strictly monotonic `seq > last_rx_seq`.
+// Plaintext payload lands in `plain_out[10..<10 + payload_len]`.
+htun_open_frame :: (
+  key32: [] u8,
+  last_rx_seq: u64,
+  wire: [] u8,
+  plain_out: [] u8
+) -> HtunParsedFrame {
+  res := HtunParsedFrame.{};
+  if wire.count < 9 + 10 + 16 || wire[0] != HTUN_MSG_DATA { return res; }
+  seq := htun_get_be64(wire, 1);
+  if seq <= last_rx_seq { return res; }
+  ct_len := wire.count - 9;
+  pt_len := ct_len - 16;
+  if plain_out.count < pt_len { return res; }
+  nonce: [12] u8;
+  nonce[0] = 0; nonce[1] = 0; nonce[2] = 0; nonce[3] = 0;
+  htun_put_be64(nonce[..], 4, seq);
+  if chacha20_poly1305_open(
+    key32[0..<32], nonce[..], wire[0..<9], wire[9..<wire.count],
+    plain_out[0..<pt_len], false
+  ) != CCP_OK {
+    return res;
+  }
+  sid := htun_get_be32(plain_out, 0);
+  ft := plain_out[4];
+  fl := plain_out[5];
+  plen := cast(int) htun_get_be32(plain_out, 6);
+  if plen != pt_len - 10 { return res; }
+  res.ok = true;
+  res.seq = seq;
+  res.stream_id = sid;
+  res.frame_type = ft;
+  res.flags = fl;
+  res.payload_len = plen;
+  return res;
+}
+
+htun_send_enc :: (
+  rc: [] RelayConn,
+  sess: [] HtunSession,
+  stream_id: u32,
+  frame_type: u8,
+  flags: u8,
+  payload: string,
+  plain_scratch: [] u8,
+  wire_scratch: [] u8
+) -> bool #effects(all) {
+  sess[0].tx_seq += 1;
+  pb: [1] u8;
+  // Copy string bytes into slice view via plain_scratch[10..] inside htun_seal_frame?
+  // Convert string safely via temporary slice wrapper
+  pbuf := plain_scratch[10..<10 + payload.count];
+  if 10 + payload.count > plain_scratch.count { return false; }
+  for i: 0..<payload.count { pbuf[i] = payload[i]; }
+  // Seal directly (note: htun_seal_frame copies payload -> plain_scratch[10..], so pass a non-overlapping slice or seal in-place)
+  inner_len := 10 + payload.count;
+  if wire_scratch.count < 9 + inner_len + 16 { return false; }
+  htun_put_be32(plain_scratch, 0, stream_id);
+  plain_scratch[4] = frame_type;
+  plain_scratch[5] = flags;
+  htun_put_be32(plain_scratch, 6, cast(u32) payload.count);
+  wire_scratch[0] = HTUN_MSG_DATA;
+  htun_put_be64(wire_scratch, 1, sess[0].tx_seq);
+  nonce: [12] u8;
+  nonce[0] = 0; nonce[1] = 0; nonce[2] = 0; nonce[3] = 0;
+  htun_put_be64(nonce[..], 4, sess[0].tx_seq);
+  if chacha20_poly1305_seal(
+    sess[0].h2c_key[..], nonce[..], wire_scratch[0..<9], plain_scratch[0..<inner_len],
+    wire_scratch[9..<9 + inner_len + 16], false
+  ) != CCP_OK {
+    return false;
+  }
+  _ = pb[0];
+  return relay_conn_send_binary(rc, cast(string) wire_scratch[0..<9 + inner_len + 16]);
+}
+
+htun_send_json_resp :: (
+  rc: [] RelayConn,
+  sess: [] HtunSession,
+  stream_id: u32,
+  status: int,
+  body: string,
+  plain_scratch: [] u8,
+  wire_scratch: [] u8
+) #effects(all) {
+  hb: [256] u8; o: [1] Jo; jo_start(o[..], hb[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "status"); jo_int(o[..], status);
+  jo_key(o[..], "headers"); jo_obj(o[..]);
+  jo_key(o[..], "content-type"); jo_str(o[..], "application/json");
+  jo_end(o[..]);
+  jo_end(o[..]);
+  _ = htun_send_enc(rc, sess, stream_id, HTUN_FT_RESP_HEAD, 0, cast(string) hb[0..<o[0].n], plain_scratch, wire_scratch);
+  _ = htun_send_enc(rc, sess, stream_id, HTUN_FT_RESP_BODY, HTUN_FLAG_END_STREAM, body, plain_scratch, wire_scratch);
+}
+
+htun_close_stream :: (sess: [] HtunSession, idx: int) #effects(all) {
+  if sess[0].streams[idx].upstream_fd >= 0 {
+    _ = cxsock_close(sess[0].streams[idx].upstream_fd);
+    sess[0].streams[idx].upstream_fd = -1;
+  }
+  sess[0].streams[idx].active = false;
+  sess[0].streams[idx].stream_id = 0;
+  sess[0].streams[idx].req_len = 0;
+  sess[0].streams[idx].nresp_hdr = 0;
+  sess[0].streams[idx].resp_hdr_done = false;
+  sess[0].streams[idx].req_done = false;
+  sess[0].streams[idx].is_chat = false;
+}
+
+htun_find_stream :: (sess: [] HtunSession, stream_id: u32) -> int {
+  for i: 0..<HTUN_MAX_STREAMS {
+    if sess[0].streams[i].active && sess[0].streams[i].stream_id == stream_id { return i; }
+  }
+  return -1;
+}
+
+htun_has_active_chat :: (sess: [] HtunSession) -> bool {
+  for i: 0..<HTUN_MAX_STREAMS {
+    if sess[0].streams[i].active && sess[0].streams[i].is_chat && sess[0].streams[i].upstream_fd >= 0 {
+      return true;
+    }
+  }
+  return false;
+}
+
+htun_write_telemetry_json :: (h: [] HsHost, gw: [] HiGateway, fl: [] FlHost, sess: [] HtunSession, out: [] u8) -> int {
+  o: [1] Jo; jo_start(o[..], out);
+  now_ms := cxproc_wall_us() / 1000;
+  jo_obj(o[..]);
+  jo_key(o[..], "schema"); jo_str(o[..], QS_SCHEMA_INFER_GATEWAY);
+  jo_key(o[..], "protocolVersion"); jo_int(o[..], 1);
+  jo_key(o[..], "hostId"); jo_str(o[..], cast(string) h[0].xhex[..]);
+  lbl := ifx sess[0].nlabel > 0 then cast(string) sess[0].label[0..<sess[0].nlabel] else ifx fl[0].nlabel > 0 then cast(string) fl[0].label[0..<fl[0].nlabel] else "cloud-gpu";
+  jo_key(o[..], "label"); jo_str(o[..], lbl);
+  jo_key(o[..], "enabled"); jo_bool(o[..], true);
+  state_s := ifx htun_has_active_chat(sess) then "busy" else ifx gw[0].nstate_label > 0 then cast(string) gw[0].state_label[0..<gw[0].nstate_label] else "ready";
+  jo_key(o[..], "state"); jo_str(o[..], state_s);
+  back_s := ifx gw[0].nbackend > 0 then cast(string) gw[0].backend[0..<gw[0].nbackend] else "cuda";
+  jo_key(o[..], "backend"); jo_str(o[..], back_s);
+  if gw[0].ngpu_name > 0 { jo_key(o[..], "gpuName"); jo_str(o[..], cast(string) gw[0].gpu_name[0..<gw[0].ngpu_name]); }
+  fb: [32] u8;
+  if gw[0].vram_total_x10 > 0 {
+    jo_key(o[..], "vramTotalGb"); jo_raw(o[..], fl_fmt_x10(gw[0].vram_total_x10, fb[..]));
+    jo_key(o[..], "vramFreeGb"); jo_raw(o[..], fl_fmt_x10(gw[0].vram_free_x10, fb[..]));
+  }
+  jo_key(o[..], "activeModelId"); jo_str(o[..], "qwen4-35b-a3b");
+  jo_key(o[..], "queueDepth"); jo_int(o[..], 0);
+  jo_key(o[..], "transport"); jo_str(o[..], "e2ee_tunnel");
+  jo_key(o[..], "zdr"); jo_bool(o[..], sess[0].zdr);
+  jo_key(o[..], "models"); jo_arr(o[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "id"); jo_str(o[..], "qwen4-35b-a3b");
+  jo_key(o[..], "displayName"); jo_str(o[..], "Qwen4 35B-A3B");
+  jo_key(o[..], "contextTokens"); jo_int(o[..], ifx gw[0].ctx_tokens > 0 then gw[0].ctx_tokens else 262144);
+  jo_key(o[..], "mtpReady"); jo_bool(o[..], gw[0].mtp_ready);
+  jo_key(o[..], "visionReady"); jo_bool(o[..], gw[0].vision_ready);
+  jo_end(o[..]);
+  jo_end(o[..]);
+  jo_key(o[..], "updatedAtMs"); jo_int(o[..], now_ms);
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+// Dispatches a completed stream request (`REQ_HEAD` + `REQ_BODY` END_STREAM) locally or to loopback `:8093`.
+htun_dispatch_stream :: (
+  rc: [] RelayConn,
+  h: [] HsHost,
+  gw: [] HiGateway,
+  fl: [] FlHost,
+  sess: [] HtunSession,
+  idx: int,
+  plain_scratch: [] u8,
+  wire_scratch: [] u8
+) #effects(all) {
+  s := sess[0].streams[idx..<idx + 1];
+  sid := s[0].stream_id;
+  method := cast(string) s[0].method[0..<s[0].nmethod];
+  path := cast(string) s[0].path[0..<s[0].npath];
+  body := cast(string) s[0].req_buf[0..<s[0].req_len];
+
+  if !htun_path_allowed(method, path) {
+    htun_send_json_resp(rc, sess, sid, 403, "{\"ok\":false,\"code\":\"path_not_allowed\"}", plain_scratch, wire_scratch);
+    htun_close_stream(sess, idx);
+    return;
+  }
+
+  // Local metadata / control endpoints
+  if method == "GET" && path == "/v1/infer/info" {
+    hi_refresh_status(gw);
+    ib: [4096] u8; in_len := htun_write_telemetry_json(h, gw, fl, sess, ib[..]);
+    if in_len > 0 { htun_send_json_resp(rc, sess, sid, 200, cast(string) ib[0..<in_len], plain_scratch, wire_scratch); }
+    else { htun_send_json_resp(rc, sess, sid, 500, "{\"ok\":false,\"code\":\"encode_error\"}", plain_scratch, wire_scratch); }
+    htun_close_stream(sess, idx);
+    return;
+  }
+
+  if method == "POST" && path == "/v1/infer/ensure" {
+    hi_refresh_status(gw);
+    ib: [4096] u8; in_len := htun_write_telemetry_json(h, gw, fl, sess, ib[..]);
+    if in_len > 0 { htun_send_json_resp(rc, sess, sid, 200, cast(string) ib[0..<in_len], plain_scratch, wire_scratch); }
+    else { htun_send_json_resp(rc, sess, sid, 503, "{\"ok\":false,\"code\":\"sidecar_unavailable\"}", plain_scratch, wire_scratch); }
+    htun_close_stream(sess, idx);
+    return;
+  }
+
+  if method == "GET" && path == "/v1/infer/props" {
+    busy := htun_has_active_chat(sess);
+    if !busy { _ = hi_probe_loopback_props(gw, sess[0].upstream_port, 1200); }
+    if gw[0].ncached_props > 0 {
+      htun_send_json_resp(rc, sess, sid, 200, cast(string) gw[0].cached_props[0..<gw[0].ncached_props], plain_scratch, wire_scratch);
+    } else {
+      fb: [512] u8; fn := hi_write_fallback_props_json(gw, fb[..]);
+      htun_send_json_resp(rc, sess, sid, 200, cast(string) fb[0..<fn], plain_scratch, wire_scratch);
+    }
+    htun_close_stream(sess, idx);
+    return;
+  }
+
+  if method == "POST" && path == "/v1/infer/cancel" {
+    target_req := "";
+    tb: [96] u8;
+    nodes: [64] JvNode; dv: [1] Jv;
+    if jv_parse(dv[..], body, nodes[..]) && jv_kind(dv[0], 0) == JV_OBJECT {
+      tn := hs_jstr(dv[0], 0, "requestId", tb[..]);
+      if tn > 0 { target_req = cast(string) tb[0..<tn]; }
+    }
+    cancelled := false;
+    for k: 0..<HTUN_MAX_STREAMS {
+      if k != idx && sess[0].streams[k].active && sess[0].streams[k].upstream_fd >= 0 {
+        kr := cast(string) sess[0].streams[k].req_id[0..<sess[0].streams[k].nreq_id];
+        if target_req.count == 0 || kr == target_req {
+          htun_close_stream(sess, k);
+          cancelled = true;
+        }
+      }
+    }
+    rb: [128] u8; o: [1] Jo; jo_start(o[..], rb[..]);
+    jo_obj(o[..]); jo_key(o[..], "ok"); jo_bool(o[..], true); jo_key(o[..], "cancelled"); jo_bool(o[..], cancelled); jo_end(o[..]);
+    htun_send_json_resp(rc, sess, sid, 200, cast(string) rb[0..<o[0].n], plain_scratch, wire_scratch);
+    htun_close_stream(sess, idx);
+    return;
+  }
+
+  if method == "POST" && path == "/v1/workspace-context" && s[0].req_len > HI_WORKSPACE_CTX_CAP {
+    htun_send_json_resp(rc, sess, sid, 413, "{\"ok\":false,\"code\":\"payload_too_large\"}", plain_scratch, wire_scratch);
+    htun_close_stream(sess, idx);
+    return;
+  }
+
+  if method == "POST" && path == "/v1/prefix-prewarm" && htun_has_active_chat(sess) {
+    htun_send_json_resp(rc, sess, sid, 409, "{\"ok\":false,\"code\":\"gpu_busy\"}", plain_scratch, wire_scratch);
+    htun_close_stream(sess, idx);
+    return;
+  }
+
+  // Forward to strictly loopback psionic-qwen4-serve (127.0.0.1:<upstream_port>)
+  up_path := path;
+  if path == "/v1/infer/health" { up_path = "/health"; }
+  else if path == "/v1/infer/qualify" { up_path = "/qualify"; }
+
+  for c: "127.0.0.1" { _ = cxsock_host_push(cast(int) c); }
+  up := cxsock_connect(sess[0].upstream_port, 2000);
+  if up < 0 {
+    htun_send_json_resp(rc, sess, sid, 503, "{\"ok\":false,\"code\":\"upstream_offline\"}", plain_scratch, wire_scratch);
+    htun_close_stream(sess, idx);
+    return;
+  }
+  s[0].upstream_fd = up;
+  s[0].is_chat = path == "/v1/chat/completions" || path == "/v1/responses";
+  s[0].resp_hdr_done = false;
+  s[0].nresp_hdr = 0;
+
+  hb: [2048] u8; dg: [32] u8; hn := 0;
+  hn = hs_cat(hb[..], hn, method); hn = hs_cat(hb[..], hn, " "); hn = hs_cat(hb[..], hn, up_path);
+  hn = hs_cat(hb[..], hn, " HTTP/1.1\r\nHost: 127.0.0.1:"); hn = hs_cat(hb[..], hn, hs_itoa(sess[0].upstream_port, dg[..]));
+  if s[0].ncontent_type > 0 {
+    hn = hs_cat(hb[..], hn, "\r\nContent-Type: "); hn = hs_cat(hb[..], hn, cast(string) s[0].content_type[0..<s[0].ncontent_type]);
+  } else if method == "POST" {
+    hn = hs_cat(hb[..], hn, "\r\nContent-Type: application/json");
+  }
+  if method == "POST" || s[0].req_len > 0 {
+    hn = hs_cat(hb[..], hn, "\r\nContent-Length: "); hn = hs_cat(hb[..], hn, hs_itoa(s[0].req_len, dg[..]));
+  }
+  if s[0].nsession_key > 0 {
+    hn = hs_cat(hb[..], hn, "\r\nX-OA-Session-Key: "); hn = hs_cat(hb[..], hn, cast(string) s[0].session_key[0..<s[0].nsession_key]);
+  }
+  if s[0].nreq_id > 0 {
+    hn = hs_cat(hb[..], hn, "\r\nX-OA-Request-Id: "); hn = hs_cat(hb[..], hn, cast(string) s[0].req_id[0..<s[0].nreq_id]);
+  }
+  hn = hs_cat(hb[..], hn, "\r\nConnection: close\r\n\r\n");
+  hi_write_all(up, cast(string) hb[0..<hn]);
+  if s[0].req_len > 0 {
+    hi_write_all(up, body);
+  }
+}
+
+// Parses upstream HTTP status line + Content-Type header and emits RESP_HEAD (`0x03`).
+htun_emit_upstream_resp_head :: (
+  rc: [] RelayConn,
+  sess: [] HtunSession,
+  stream_id: u32,
+  hdr_text: string,
+  plain_scratch: [] u8,
+  wire_scratch: [] u8
+) #effects(all) {
+  status := 200;
+  // Parse "HTTP/1.x NNN ..."
+  sp := -1;
+  for i: 0..<hdr_text.count {
+    if hdr_text[i] == ' ' { sp = i; break; }
+    if hdr_text[i] == '\r' || hdr_text[i] == '\n' { break; }
+  }
+  if sp > 0 && sp + 4 <= hdr_text.count {
+    st := hs_atoi(hdr_text[sp + 1..<sp + 4]);
+    if st >= 100 && st <= 599 { status = st; }
+  }
+  ctb: [128] u8;
+  ct := hi_http_header(hdr_text, "Content-Type", ctb[..]);
+  if ct.count == 0 { ct = "application/octet-stream"; }
+  jb: [512] u8; o: [1] Jo; jo_start(o[..], jb[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "status"); jo_int(o[..], status);
+  jo_key(o[..], "headers"); jo_obj(o[..]);
+  jo_key(o[..], "content-type"); jo_str(o[..], ct);
+  jo_end(o[..]);
+  jo_end(o[..]);
+  _ = htun_send_enc(rc, sess, stream_id, HTUN_FT_RESP_HEAD, 0, cast(string) jb[0..<o[0].n], plain_scratch, wire_scratch);
+}
+
+// CLI subcommand: `openagents-host infer share --ephemeral [--relay URL] [--upstream-port 8093] ...`
+htun_cmd_share :: (args: [] Args) -> int #effects(all) {
+  relay_origin := args_value(args, "--relay", "https://tunnel.openagents.com");
+  while relay_origin.count > 1 && relay_origin[relay_origin.count - 1] == '/' {
+    relay_origin = relay_origin[0..<relay_origin.count - 1];
+  }
+  up_port := hs_atoi(args_value(args, "--upstream-port", "8093"));
+  if up_port < 1 || up_port > 65535 { up_port = HI_DEFAULT_UPSTREAM_PORT; }
+  claim_s := hs_atoi(args_value(args, "--claim-timeout", "300"));
+  if claim_s < 5 { claim_s = 300; }
+  idle_s := hs_atoi(args_value(args, "--idle-timeout", "1800"));
+  if idle_s < 10 { idle_s = 1800; }
+  ttl_s := hs_atoi(args_value(args, "--ttl", "14400"));
+  if ttl_s < 10 { ttl_s = 14400; }
+  zdr := !args_has(args, "--no-zdr");
+  lbl := args_value(args, "--label", "cloud-gpu");
+
+  h_b: [1] HsHost; h := h_b[..];
+  _ = hs_key(h[0].secret[..], h[0].x[..], h[0].xhex[..]);
+  gw_b: [1] HiGateway; gw := gw_b[..];
+  hi_cfg_default(gw[0].cfg[..]);
+  gw[0].cfg[0].upstream_port = up_port;
+  gw[0].upstream_port_active = up_port;
+  gw[0].owned_child = -1;
+  gw[0].active_slot = -1;
+  gw[0].listener = -1;
+  fl_b: [1] FlHost; fl := fl_b[..];
+  hi_refresh_status(gw);
+
+  sess_b: [1] HtunSession; sess := sess_b[..];
+  for i: 0..<HTUN_MAX_STREAMS { sess[0].streams[i].upstream_fd = -1; }
+  sess[0].upstream_port = up_port;
+  sess[0].zdr = zdr;
+  sess[0].nlabel = hs_set(sess[0].label[..], lbl);
+
+  // Generate ephemeral 128-bit sid, 256-bit claim_secret, and X25519 keypair
+  sid_raw: [16] u8;
+  if cxrand_draw(sid_raw[..], 16) != 0 || cxrand_draw(sess[0].claim_secret[..], 32) != 0 || cxrand_draw(sess[0].host_sk[..], 32) != 0 {
+    tool_errln("infer share: OS entropy draw failed");
+    return 1;
+  }
+  if !x25519_public_from_secret(sess[0].host_sk[..], sess[0].host_pk[..]) {
+    tool_errln("infer share: X25519 keygen failed");
+    return 1;
+  }
+  r_sid := hex_encode_checked(cast(string) sid_raw[..], sess[0].sid_hex[..], false);
+  r_pk  := hex_encode_checked(cast(string) sess[0].host_pk[..], sess[0].host_pk_hex[..], false);
+  r_cs  := hex_encode_checked(cast(string) sess[0].claim_secret[..], sess[0].claim_secret_hex[..], false);
+  if r_sid.error != NC_OK || r_pk.error != NC_OK || r_cs.error != NC_OK {
+    tool_errln("infer share: hex encode failed");
+    return 1;
+  }
+
+  ws_url_b: [512] u8;
+  ws_n := htun_make_relay_ws_url(relay_origin, cast(string) sess[0].sid_hex[..], ws_url_b[..]);
+  if ws_n <= 0 {
+    tool_errln("infer share: invalid --relay URL");
+    return 2;
+  }
+  rc_b: [1] RelayConn; rc := rc_b[..];
+  rc[0].binary = true;
+  if !relay_conn_open(rc, cast(string) ws_url_b[0..<ws_n]) {
+    tool_errln("infer share: failed to connect to rendezvous relay");
+    return 1;
+  }
+  rc[0].binary = true;
+
+  now_ms := cxsock_now_ms();
+  wall_ms := cxproc_wall_us() / 1000;
+  sess[0].claim_deadline_ms = now_ms + claim_s * 1000;
+  sess[0].idle_timeout_ms = idle_s * 1000;
+  sess[0].ttl_deadline_ms = now_ms + ttl_s * 1000;
+  sess[0].last_activity_ms = now_ms;
+
+  inv_b: [2048] u8;
+  inv_n := htun_format_invite(
+    relay_origin, cast(string) sess[0].sid_hex[..],
+    cast(string) sess[0].host_pk_hex[..], cast(string) sess[0].claim_secret_hex[..],
+    wall_ms + claim_s * 1000, lbl, zdr, inv_b[..]
+  );
+  if inv_n <= 0 {
+    relay_conn_drop(rc);
+    tool_errln("infer share: failed to encode oat1_ invite");
+    return 1;
+  }
+  invite_str := cast(string) inv_b[0..<inv_n];
+
+  inv_file := args_value(args, "--invite-file", "");
+  if inv_file.count > 0 {
+    _ = fs_write(inv_file, invite_str);
+  }
+  hs_out("INVITE=");
+  hs_outln(invite_str);
+
+  _ = cxterm_watch();
+  plain_scratch: [HTUN_CHUNK_MAX + 128] u8;
+  wire_scratch: [HTUN_CHUNK_MAX + 256] u8;
+  rx_plain: [RC_MSG_MAX] u8;
+
+  defer {
+    for i: 0..<HTUN_MAX_STREAMS { htun_close_stream(sess, i); }
+    secure_zero(sess[0].host_sk[..]);
+    secure_zero(sess[0].claim_secret[..]);
+    secure_zero(sess[0].claim_secret_hex[..]);
+    secure_zero(sess[0].c2h_key[..]);
+    secure_zero(sess[0].h2c_key[..]);
+    _ = relay_conn_close(rc, WS_CLOSE_NORMAL);
+  }
+
+  while cxterm_stopped() == 0 {
+    now_ms = cxsock_now_ms();
+    if now_ms >= sess[0].ttl_deadline_ms { break; }
+    if !sess[0].claimed && now_ms >= sess[0].claim_deadline_ms { break; }
+    if sess[0].claimed && now_ms - sess[0].last_activity_ms >= sess[0].idle_timeout_ms { break; }
+
+    has_up := false;
+    for i: 0..<HTUN_MAX_STREAMS {
+      if sess[0].streams[i].active && sess[0].streams[i].upstream_fd >= 0 { has_up = true; break; }
+    }
+    ev := relay_conn_poll(rc, ifx has_up then 2 else 15);
+    if ev == RC_CLOSED || ev == RC_FAIL { break; }
+
+    if ev == RC_TEXT {
+      msg_n := rc[0].text_n;
+      sess[0].last_activity_ms = now_ms;
+      if !sess[0].claimed {
+        reply_b: [64] u8;
+        rn := htun_handle_claim_req(sess, rc[0].text[0..<msg_n], now_ms, reply_b[..]);
+        if rn <= 0 {
+          err_b := [2] u8.[HTUN_MSG_CLAIM_ERR, 0x01];
+          _ = relay_conn_send_binary(rc, cast(string) err_b[..]);
+          break;
+        }
+        if !relay_conn_send_binary(rc, cast(string) reply_b[0..<rn]) { break; }
+        // Immediately push encrypted HOST_TELEMETRY (0x08) after CLAIM_OK
+        tb: [4096] u8; tn := htun_write_telemetry_json(h, gw, fl, sess, tb[..]);
+        if tn > 0 {
+          _ = htun_send_enc(rc, sess, 0, HTUN_FT_HOST_TELEMETRY, 0, cast(string) tb[0..<tn], plain_scratch[..], wire_scratch[..]);
+        }
+      } else {
+        pf := htun_open_frame(sess[0].c2h_key[..], sess[0].last_rx_seq, rc[0].text[0..<msg_n], rx_plain[..]);
+        if !pf.ok { break; }
+        sess[0].last_rx_seq = pf.seq;
+        payload_s := cast(string) rx_plain[10..<10 + pf.payload_len];
+
+        if pf.frame_type == HTUN_FT_PING {
+          _ = htun_send_enc(rc, sess, 0, HTUN_FT_PONG, 0, payload_s, plain_scratch[..], wire_scratch[..]);
+        } else if pf.frame_type == HTUN_FT_CANCEL_STREAM {
+          si := htun_find_stream(sess, pf.stream_id);
+          if si >= 0 { htun_close_stream(sess, si); }
+        } else if pf.frame_type == HTUN_FT_REQ_HEAD {
+          // Allocate stream slot
+          si := htun_find_stream(sess, pf.stream_id);
+          if si < 0 {
+            for k: 0..<HTUN_MAX_STREAMS {
+              if !sess[0].streams[k].active { si = k; break; }
+            }
+          }
+          if si < 0 {
+            htun_send_json_resp(rc, sess, pf.stream_id, 503, "{\"ok\":false,\"code\":\"too_many_streams\"}", plain_scratch[..], wire_scratch[..]);
+          } else {
+            htun_close_stream(sess, si);
+            sess[0].streams[si].active = true;
+            sess[0].streams[si].stream_id = pf.stream_id;
+            nodes: [256] JvNode; dv: [1] Jv;
+            if !jv_parse(dv[..], payload_s, nodes[..]) || jv_kind(dv[0], 0) != JV_OBJECT {
+              htun_send_json_resp(rc, sess, pf.stream_id, 400, "{\"ok\":false,\"code\":\"bad_req_head\"}", plain_scratch[..], wire_scratch[..]);
+              htun_close_stream(sess, si);
+            } else {
+              d := dv[0];
+              mb: [16] u8; pb: [256] u8;
+              sess[0].streams[si].nmethod = hs_set(sess[0].streams[si].method[..], cast(string) mb[0..<hs_jstr(d, 0, "method", mb[..])]);
+              sess[0].streams[si].npath   = hs_set(sess[0].streams[si].path[..], cast(string) pb[0..<hs_jstr(d, 0, "path", pb[..])]);
+              hdr_node := jv_get(d, 0, "headers");
+              if hdr_node >= 0 && jv_kind(d, hdr_node) == JV_OBJECT {
+                sk_b: [96] u8; rq_b: [96] u8; ct_b: [96] u8;
+                skn := hs_jstr(d, hdr_node, "x-oa-session-key", sk_b[..]);
+                if skn == 0 { skn = hs_jstr(d, hdr_node, "X-OA-Session-Key", sk_b[..]); }
+                sess[0].streams[si].nsession_key = hs_set(sess[0].streams[si].session_key[..], cast(string) sk_b[0..<skn]);
+                rqn := hs_jstr(d, hdr_node, "x-oa-request-id", rq_b[..]);
+                if rqn == 0 { rqn = hs_jstr(d, hdr_node, "X-OA-Request-Id", rq_b[..]); }
+                sess[0].streams[si].nreq_id = hs_set(sess[0].streams[si].req_id[..], cast(string) rq_b[0..<rqn]);
+                ctn := hs_jstr(d, hdr_node, "content-type", ct_b[..]);
+                if ctn == 0 { ctn = hs_jstr(d, hdr_node, "Content-Type", ct_b[..]); }
+                sess[0].streams[si].ncontent_type = hs_set(sess[0].streams[si].content_type[..], cast(string) ct_b[0..<ctn]);
+              }
+              if (pf.flags & HTUN_FLAG_END_STREAM) != 0 {
+                sess[0].streams[si].req_done = true;
+                htun_dispatch_stream(rc, h, gw, fl, sess, si, plain_scratch[..], wire_scratch[..]);
+              }
+            }
+          }
+        } else if pf.frame_type == HTUN_FT_REQ_BODY {
+          si := htun_find_stream(sess, pf.stream_id);
+          if si >= 0 && !sess[0].streams[si].req_done {
+            if sess[0].streams[si].req_len + pf.payload_len > HTUN_REQ_CAP {
+              htun_send_json_resp(rc, sess, pf.stream_id, 413, "{\"ok\":false,\"code\":\"request_too_large\"}", plain_scratch[..], wire_scratch[..]);
+              htun_close_stream(sess, si);
+            } else {
+              for b: 0..<pf.payload_len {
+                sess[0].streams[si].req_buf[sess[0].streams[si].req_len + b] = rx_plain[10 + b];
+              }
+              sess[0].streams[si].req_len += pf.payload_len;
+              if (pf.flags & HTUN_FLAG_END_STREAM) != 0 {
+                sess[0].streams[si].req_done = true;
+                htun_dispatch_stream(rc, h, gw, fl, sess, si, plain_scratch[..], wire_scratch[..]);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Pump unbuffered loopback upstream responses -> encrypted RESP_HEAD / RESP_BODY frames
+    if sess[0].claimed {
+      for i: 0..<HTUN_MAX_STREAMS {
+        if !sess[0].streams[i].active || sess[0].streams[i].upstream_fd < 0 { continue; }
+        up := sess[0].streams[i].upstream_fd;
+        got := cxsock_read(up, 0);
+        if got > 0 {
+          sess[0].last_activity_ms = now_ms;
+          sid := sess[0].streams[i].stream_id;
+          if !sess[0].streams[i].resp_hdr_done {
+            body_off := -1;
+            for b: 0..<got {
+              ch := cast(u8) cxsock_byte(up, b);
+              if sess[0].streams[i].nresp_hdr < sess[0].streams[i].resp_hdr_buf.count {
+                sess[0].streams[i].resp_hdr_buf[sess[0].streams[i].nresp_hdr] = ch;
+                sess[0].streams[i].nresp_hdr += 1;
+                hn := sess[0].streams[i].nresp_hdr;
+                if hn >= 4 &&
+                   sess[0].streams[i].resp_hdr_buf[hn - 4] == '\r' &&
+                   sess[0].streams[i].resp_hdr_buf[hn - 3] == '\n' &&
+                   sess[0].streams[i].resp_hdr_buf[hn - 2] == '\r' &&
+                   sess[0].streams[i].resp_hdr_buf[hn - 1] == '\n' {
+                  sess[0].streams[i].resp_hdr_done = true;
+                  htun_emit_upstream_resp_head(rc, sess, sid, cast(string) sess[0].streams[i].resp_hdr_buf[0..<hn], plain_scratch[..], wire_scratch[..]);
+                  body_off = b + 1;
+                  break;
+                }
+              }
+            }
+            if body_off >= 0 && body_off < got {
+              rem := got - body_off;
+              off := 0;
+              while off < rem {
+                take := rem - off;
+                if take > HTUN_CHUNK_MAX { take = HTUN_CHUNK_MAX; }
+                cb: [HTUN_CHUNK_MAX] u8;
+                for k: 0..<take { cb[k] = cast(u8) cxsock_byte(up, body_off + off + k); }
+                _ = htun_send_enc(rc, sess, sid, HTUN_FT_RESP_BODY, 0, cast(string) cb[0..<take], plain_scratch[..], wire_scratch[..]);
+                off += take;
+              }
+            }
+          } else {
+            off := 0;
+            while off < got {
+              take := got - off;
+              if take > HTUN_CHUNK_MAX { take = HTUN_CHUNK_MAX; }
+              cb: [HTUN_CHUNK_MAX] u8;
+              for k: 0..<take { cb[k] = cast(u8) cxsock_byte(up, off + k); }
+              _ = htun_send_enc(rc, sess, sid, HTUN_FT_RESP_BODY, 0, cast(string) cb[0..<take], plain_scratch[..], wire_scratch[..]);
+              off += take;
+            }
+          }
+        } else if got != CXSOCK_TIMEOUT {
+          // Upstream EOF -> emit END_STREAM and free slot
+          sid := sess[0].streams[i].stream_id;
+          if !sess[0].streams[i].resp_hdr_done {
+            htun_send_json_resp(rc, sess, sid, 502, "{\"ok\":false,\"code\":\"empty_upstream\"}", plain_scratch[..], wire_scratch[..]);
+          } else {
+            _ = htun_send_enc(rc, sess, sid, HTUN_FT_RESP_BODY, HTUN_FLAG_END_STREAM, "", plain_scratch[..], wire_scratch[..]);
+          }
+          htun_close_stream(sess, i);
+        }
+      }
+    }
+  }
+  return 0;
+}
+
+#test "host-tunnel: 2-phase Claim-and-Pin crypto, secret burn, AEAD framing, replay defense, and HA_INFER path allowlist" #steps 500000000 {
+  // 1. Strict HA_INFER path allowlist refuses shell/fs/arbitrary endpoints
+  #assert htun_path_allowed("POST", "/v1/chat/completions");
+  #assert htun_path_allowed("POST", "/v1/workspace-context");
+  #assert htun_path_allowed("POST", "/v1/infer/cancel");
+  #assert htun_path_allowed("GET", "/v1/infer/props");
+  #assert htun_path_allowed("GET", "/v1/infer/info");
+  #assert !htun_path_allowed("POST", "/v1/exec");
+  #assert !htun_path_allowed("GET", "/etc/passwd");
+  #assert !htun_path_allowed("DELETE", "/v1/chat/completions");
+  #assert !htun_path_allowed("GET", "/v1/workspace/read");
+
+  // 2. Relay WS URL conversion & oat1_ invite encoding
+  ws_b: [256] u8;
+  ws_n := htun_make_relay_ws_url("https://tunnel.openagents.com/", "0123456789abcdef0123456789abcdef", ws_b[..]);
+  #assert cast(string) ws_b[0..<ws_n] == "wss://tunnel.openagents.com/v1/tunnel/host?sid=0123456789abcdef0123456789abcdef";
+  inv_b: [1024] u8;
+  inv_n := htun_format_invite(
+    "https://tunnel.openagents.com",
+    "0123456789abcdef0123456789abcdef",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    1796600300000, "gcp-pro6000", true, inv_b[..]
+  );
+  #assert inv_n > 30 && hs_prefix(cast(string) inv_b[0..<inv_n], "oat1_");
+
+  // 3. Full Phase 1 Claim-and-Pin handshake (X25519 + HMAC-SHA256 + HKDF-SHA256 + secret burn)
+  sess: [1] HtunSession;
+  sid_s := "0123456789abcdef0123456789abcdef";
+  for i: 0..<32 { sess[0].sid_hex[i] = sid_s[i]; }
+  for i: 0..<32 { sess[0].host_sk[i] = cast(u8) (i + 11); sess[0].claim_secret[i] = cast(u8) (i + 77); }
+  #assert x25519_public_from_secret(sess[0].host_sk[..], sess[0].host_pk[..]);
+  sess[0].claim_deadline_ms = 5000;
+
+  client_pk: [32] u8; client_eph_sk: [32] u8; client_eph_pk: [32] u8;
+  for i: 0..<32 { client_pk[i] = cast(u8) (200 - i); client_eph_sk[i] = cast(u8) (i + 33); }
+  #assert x25519_public_from_secret(client_eph_sk[..], client_eph_pk[..]);
+
+  // Build valid 97-byte CLAIM_REQ
+  claim_req: [97] u8;
+  claim_req[0] = HTUN_MSG_CLAIM_REQ;
+  for i: 0..<32 { claim_req[1 + i] = client_pk[i]; claim_req[33 + i] = client_eph_pk[i]; }
+  #assert htun_claim_mac(sess[0].claim_secret[..], sess[0].sid_hex[..], sess[0].host_pk[..], client_pk[..], client_eph_pk[..], claim_req[65..<97]);
+
+  // Client independently derives keys before host burns secret
+  cli_shared: [32] u8; cli_c2h: [32] u8; cli_h2c: [32] u8;
+  #assert x25519_ecdh(client_eph_sk[..], sess[0].host_pk[..], cli_shared[..]);
+  #assert htun_derive_keys(sess[0].claim_secret[..], cli_shared[..], sess[0].sid_hex[..], sess[0].host_pk[..], client_pk[..], client_eph_pk[..], cli_c2h[..], cli_h2c[..]);
+
+  // Wrong MAC fails BEFORE burning valid claim
+  bad_req := claim_req; bad_req[65] ^= 1;
+  rep: [64] u8;
+  #assert htun_handle_claim_req(sess[..], bad_req[..], 1000, rep[..]) == -1 && !sess[0].claimed;
+
+  // Valid claim succeeds, confirms h2c_key, burns claim_secret & host_sk, and blocks any 2nd claim!
+  #assert htun_handle_claim_req(sess[..], claim_req[..], 1000, rep[..]) == 33 && sess[0].claimed;
+  #assert rep[0] == HTUN_MSG_CLAIM_OK;
+  #assert cb_ct_equal(sess[0].c2h_key[..], cli_c2h[..]) == CB_MAX64;
+  #assert cb_ct_equal(sess[0].h2c_key[..], cli_h2c[..]) == CB_MAX64;
+  #assert crypto_zeroed(sess[0].claim_secret[..]) && crypto_zeroed(sess[0].host_sk[..]);
+  exp_conf: [32] u8;
+  #assert htun_confirm_mac(cli_h2c[..], sess[0].sid_hex[..], sess[0].host_pk[..], client_pk[..], exp_conf[..]);
+  #assert cb_ct_equal(rep[1..<33], exp_conf[..]) == CB_MAX64;
+  // Second claim attempt using leaked invite is rejected
+  #assert htun_handle_claim_req(sess[..], claim_req[..], 1001, rep[..]) == -1;
+
+  // 4. Phase-2 AEAD frame seal/open + strict anti-replay + tamper rejection
+  msg := "{\"method\":\"GET\",\"path\":\"/v1/infer/info\"}";
+  mbytes: [64] u8; for i: 0..<msg.count { mbytes[i] = msg[i]; }
+  pscr: [128] u8; wire: [256] u8; pout: [128] u8;
+  wn := htun_seal_frame(cli_c2h[..], 1, 7, HTUN_FT_REQ_HEAD, HTUN_FLAG_END_STREAM, mbytes[0..<msg.count], pscr[..], wire[..]);
+  #assert wn == 9 + 10 + msg.count + 16;
+  pf := htun_open_frame(sess[0].c2h_key[..], 0, wire[0..<wn], pout[..]);
+  #assert pf.ok && pf.seq == 1 && pf.stream_id == 7 && pf.frame_type == HTUN_FT_REQ_HEAD && pf.flags == HTUN_FLAG_END_STREAM;
+  #assert cast(string) pout[10..<10 + pf.payload_len] == msg;
+  // Replayed seq == 1 fails when last_rx_seq == 1
+  #assert !htun_open_frame(sess[0].c2h_key[..], 1, wire[0..<wn], pout[..]).ok;
+  // Flipped ciphertext bit fails Poly1305 tag check
+  wire[wn - 1] ^= 0x40;
+  #assert !htun_open_frame(sess[0].c2h_key[..], 0, wire[0..<wn], pout[..]).ok;
+}

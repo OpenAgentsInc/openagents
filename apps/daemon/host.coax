@@ -69,8 +69,13 @@
 #load "host-update.coax";
 #load "host-fleet.coax";
 #load "host-infer.coax";
+#load "infer-tunnel-relay.coax";
+#load "host-tunnel.coax";
 
 cxterm_write :: (s: [] u8) -> int #foreign #effects(all);
+cxterm_byte :: (timeout_ms: int) -> int #foreign #effects(all);
+cxterm_watch :: () -> int #foreign #effects(all);
+cxterm_stopped :: () -> int #foreign #effects(all);
 #load "@coax/sys/clock.coax";
 cxproc_pid_alive :: (pid: int) -> int #foreign #effects(all);
 
@@ -957,6 +962,7 @@ tool_main :: () -> int #export_c #effects(all) {
   if verb == "version" { vb: [64] u8; hs_outln(up_daemon_version(vb[..])); return 0; }
   if verb == "fleet-status" { return fl_cmd_status(); }
   if verb == "infer" { return hi_cmd_infer(args, arg); }
+  if verb == "infer-relay" { return ir_cmd_relay(args); }
   if verb == "release-sign" { return up_cmd_release_sign(args); }
   if verb == "release-verify" { return up_cmd_release_verify(args); }
   if verb == "rollback" { return up_cmd_rollback(args); }
