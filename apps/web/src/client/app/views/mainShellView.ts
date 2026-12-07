@@ -114,7 +114,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     const activeModelBypassesCloudCredits =
       activeModelIsAgentQ || activeModelIsPsionic || activeModelIsSubq || activeModelIsFireworks
     const accountLabel = isLocalOnly
-      ? "Local Mode"
+      ? "Local mode"
       : model.authLabel.trim() || model.authEmail.trim() || "Account"
     const accountEmail = isLocalOnly
       ? activeModelIsAgentQ

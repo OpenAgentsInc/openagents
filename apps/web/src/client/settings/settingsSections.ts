@@ -233,7 +233,7 @@ export const AccountRow = <Msg>(h: Html.H<Msg>, options: AccountRowOptions<Msg>)
       ? options.onSignOut !== undefined
         ? Button(h, {
           color: "secondary",
-          variant: "outline",
+          variant: "ghost",
           size: "xs",
           attrs: { "data-testid": options.signOutTestId },
           onClick: options.onSignOut,
@@ -242,8 +242,8 @@ export const AccountRow = <Msg>(h: Html.H<Msg>, options: AccountRowOptions<Msg>)
         : undefined
       : options.canSignIn !== false && options.onSignIn !== undefined
       ? Button(h, {
-        color: "primary",
-        variant: "solid",
+        color: "secondary",
+        variant: "ghost",
         size: "xs",
         attrs: { "data-testid": options.signInTestId },
         onClick: options.onSignIn,

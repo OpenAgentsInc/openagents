@@ -1,6 +1,7 @@
 import { Html } from "effect/ui/html"
 import { formatContextCompact } from "@openagentsinc/ui/ai"
-import { Button } from "@openagentsinc/ui/primitives"
+import type { UiSlot } from "@openagentsinc/ui"
+import { Button, MoreMenu } from "@openagentsinc/ui/primitives"
 import { Input } from "@openagentsinc/ui/primitives"
 import { Select } from "@openagentsinc/ui/primitives"
 import { Switch } from "@openagentsinc/ui/primitives"
@@ -129,27 +130,20 @@ const ghostButton = (
     children: label
   })
 
-const outlineButton = (
-  h: Html.H<AppMsg>,
-  label: string,
-  testId: string,
-  onClick: AppMsg,
-  disabled = false
-) =>
-  Button(h, {
-    color: "secondary",
-    variant: "outline",
-    size: "xs",
-    disabled,
-    attrs: { "data-testid": testId },
-    onClick,
-    children: label
-  })
+/** The accessible name of a row's `···` menu. */
+const MORE_LABEL = "More"
+
+/** A row's one primary action: a ghost text button, like every other row. */
+const outlineButton = ghostButton
 
 export const renderLocalModelsSettingsCard = (
   h: Html.H<AppMsg>,
   model: AppModel,
-  lm: AppLocalModelSnapshot
+  lm: AppLocalModelSnapshot,
+  slots: {
+    /** A last row of the group, after the model rows. */
+    readonly afterRows?: UiSlot<AppMsg> | undefined
+  } = {}
 ) => {
   const hw = lm.hardware
   const busy = model.localModelActionBusy
@@ -258,11 +252,16 @@ export const renderLocalModelsSettingsCard = (
             : {},
         pair: { primary: hardwareShortName(hw), muted: hardwareMemoryLabel(hw) },
         testId: "app-local-model-hardware",
-        control: SettingsRowAction(h, {
-          label: "Re-probe",
-          onClick: AppMsg.LocalModelClickedReprobeHardware(),
-          testId: "app-local-model-reprobe-btn",
-          disabled: busy
+        control: MoreMenu<AppMsg>(h, {
+          key: "app-local-model-hardware-menu",
+          label: MORE_LABEL,
+          align: "end",
+          disabled: busy,
+          testId: "app-local-model-hardware-menu",
+          items: [
+            { value: "reprobe", label: "Recheck", testId: "app-local-model-reprobe-btn" }
+          ],
+          onPick: () => AppMsg.LocalModelClickedReprobeHardware()
         })
       })
 
@@ -410,13 +409,23 @@ export const renderLocalModelsSettingsCard = (
                   anyStoreDownloadActive || busy
                 )
               : activeQwen4Variant?.installed
-                ? ghostButton(
-                    h,
-                    "Remove",
-                    "app-local-model-qwen4-delete-btn",
-                    AppMsg.LocalModelClickedDelete({ variantId: activeQwen4Variant.id }),
-                    busy
-                  )
+                ? MoreMenu<AppMsg>(h, {
+                    key: "app-local-model-qwen4-menu",
+                    label: MORE_LABEL,
+                    align: "end",
+                    disabled: busy,
+                    testId: "app-local-model-qwen4-menu",
+                    items: [
+                      {
+                        value: "remove",
+                        label: "Remove",
+                        danger: true,
+                        testId: "app-local-model-qwen4-delete-btn"
+                      }
+                    ],
+                    onPick: () =>
+                      AppMsg.LocalModelClickedDelete({ variantId: activeQwen4Variant.id })
+                  })
                 : activeQwen4Variant?.isCustom
                   ? outlineButton(
                       h,
@@ -452,7 +461,7 @@ export const renderLocalModelsSettingsCard = (
         ? SettingsNote(h, {
             text:
               hw.verdict === "LM_HW_DRIVER_TOO_OLD"
-                ? "Update your GPU driver, then re-probe."
+                ? "Update your GPU driver, then recheck."
                 : hw.reason || "This device can't run local models.",
             testId: "app-local-model-unsupported"
           })
@@ -1036,7 +1045,7 @@ export const renderLocalModelsSettingsCard = (
     testId: "app-settings-local-models",
     attrs: { "data-highlighted": model.localModelHighlight ? "true" : "false" },
     rows: [hardwareRow, inklingRow, qwen4Row],
-    after: [...notes, advanced]
+    after: [slots.afterRows ?? null, ...notes, advanced]
   })
 }
 

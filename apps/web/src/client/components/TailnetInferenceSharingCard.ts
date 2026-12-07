@@ -8,9 +8,16 @@ import {
   type SplitRoutingHostOption
 } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Button, type RingGlyphOptions, Select, Switch } from "@openagentsinc/ui/primitives"
 import {
-  SettingsAdvanced,
+  Button,
+  MoreMenu,
+  type RingGlyphOptions,
+  RowList,
+  SegmentedControl,
+  Switch
+} from "@openagentsinc/ui/primitives"
+import {
+  SettingsFold,
   SettingsNote,
   SettingsRow,
   SettingsSection,
@@ -225,23 +232,33 @@ const RevokeSettingsHostCommand = Command.make(
     })
 )
 
+const SHARE_LABEL = "Share over Tailscale"
+const FOLD_ID = "tailnet-sharing"
+const FOLD_DOM_ID = "settings-fold-tailnet-sharing"
+
 const IDLE_UNLOAD_ITEMS = [
-  { value: "5", label: "5 min" },
-  { value: "15", label: "15 min" },
-  { value: "30", label: "30 min" },
+  { value: "5", label: "5m" },
+  { value: "15", label: "15m" },
+  { value: "30", label: "30m" },
   { value: "0", label: "Never" }
 ]
 
 const EGRESS_ITEMS = [
-  { value: "scrub_secrets", label: "Scrub secrets" },
-  { value: "raw_owner_only", label: "Send as typed" }
+  { value: "scrub_secrets", label: "Scrub" },
+  { value: "raw_owner_only", label: "Send as is" }
 ]
 
-const FAILOVER_ITEMS = [
-  { value: "ask", label: "Ask" },
-  { value: "fallback_local", label: "Run here" },
-  { value: "fail_closed", label: "Stop" }
-]
+/** The middle choice names this machine: a Mac, or a computer. */
+const failoverItems = () => {
+  const mac =
+    typeof document === "undefined" ||
+    document.documentElement.getAttribute("data-desktop-os") === "macos"
+  return [
+    { value: "ask", label: "Ask" },
+    { value: "fallback_local", label: `Use this ${mac ? "Mac" : "computer"}` },
+    { value: "fail_closed", label: "Stop" }
+  ]
+}
 
 /** The host's state as a ring: green ready, working while it starts or tests. */
 const hostRing = (
@@ -281,7 +298,10 @@ const autoLoadSub = Subscription.make(
 
 export const TailnetInferenceSharingCard = Html.component({
   name: "TailnetInferenceSharingCard",
-  props: Schema.Struct({}),
+  props: Schema.Struct({
+    /** True inside another settings group: no heading of its own. */
+    embedded: Schema.optional(Schema.Boolean)
+  }),
   model: TailnetShareModel,
   message: TailnetShareMessage,
   restore: (model) => ({
@@ -375,54 +395,105 @@ export const TailnetInferenceSharingCard = Html.component({
       $.evolve({ advancedOpen: toggleSettingsAdvanced($.model.advancedOpen, id, open) })
   },
   view: (h, model) => {
+    const props = h.props
     if (!model.desktopAvailable) return h.div.class("hidden")
-    return SettingsSection(h, {
-      title: "Sharing",
-      testId: "tailnet-inference-sharing-card",
-      rows: [
-        SettingsRow(h, {
-          key: "tailnet-share",
-          icon: "shield",
-          label: "Share over Tailscale",
-          hint: {
-            id: "tailnet-share-hint",
-            sentence: "Your Tailscale devices can use this computer's local models."
-          },
-          control: Switch(h, {
-            checked: model.shareInferenceOverTailnet,
-            ariaLabel: "Share local inference over Tailscale",
-            testId: "tailnet-share-toggle-btn",
-            onCheckedChange: () => TailnetShareMessage.ToggledShare()
-          })
-        }),
-        ...model.hosts.map((host) => {
-          const r = formatSplitHostReadiness(host)
-          const testing = model.qualifyingHostId === host.hostId
-          return SettingsRow(h, {
-            key: `settings-ts-host-${host.hostId}`,
-            ring: hostRing(host, r, testing),
-            pair: {
-              primary: host.hostLabel,
-              muted: r.color === "success" ? host.gpuName : r.label
-            },
-            testId: `settings-ts-host-${host.hostLabel}`,
-            control: SettingsRowAction(h, {
-              label: testing ? "Testing…" : "Test",
-              disabled: testing,
-              onClick: TailnetShareMessage.ClickedQualifyHost({ hostId: host.hostId }),
-              testId: `settings-qualify-host-${host.hostLabel}`
-            })
-          })
+    const open = model.advancedOpen.includes(FOLD_ID)
+    const hostMenu = (host: SplitRoutingHostOption) =>
+      MoreMenu<TailnetShareMessage>(h, {
+        key: `settings-host-menu-${host.hostId}`,
+        label: "More",
+        align: "end",
+        disabled: model.qualifyingHostId === host.hostId,
+        testId: `settings-host-menu-${host.hostLabel}`,
+        items: [
+          {
+            value: "revoke",
+            label: "Revoke",
+            danger: true,
+            testId: `settings-revoke-host-${host.hostLabel}`
+          }
+        ],
+        onPick: () => TailnetShareMessage.ClickedRevokeHost({ hostId: host.hostId })
+      })
+    /** A row with a label and a segmented value. */
+    const choiceRow = (options: {
+      readonly key: string
+      readonly label: string
+      readonly value: string
+      readonly items: ReadonlyArray<{ readonly value: string; readonly label: string }>
+      readonly testId: string
+      readonly onChange: (value: string) => TailnetShareMessage
+    }) =>
+      SettingsRow(h, {
+        key: options.key,
+        label: options.label,
+        control: SegmentedControl(h, {
+          key: options.testId,
+          value: options.value,
+          options: options.items,
+          size: "sm",
+          ariaLabel: options.label,
+          testId: options.testId,
+          onChange: options.onChange
         })
-      ],
-      after: [
-        model.notice ? SettingsNote(h, { text: model.notice }) : null,
-        SettingsAdvanced(h, {
-          id: "tailnet-sharing",
-          openIds: model.advancedOpen,
-          onToggle: (id, open) => TailnetShareMessage.ToggledAdvanced({ id, open }),
-          testId: "tailnet-sharing-advanced",
+      })
+    // One row at rest. The row opens the rest.
+    const block = h.div
+      .class("oa-settings-foldrow")
+      .attrs({ "data-testid": "tailnet-sharing-advanced" })
+      .children(
+        RowList(h, {
+          label: SHARE_LABEL,
+          children: [
+            SettingsRow(h, {
+              key: "tailnet-share",
+              icon: "shield",
+              pair: { primary: SHARE_LABEL },
+              hint: {
+                id: "tailnet-share-hint",
+                name: "Sharing",
+                sentence: "Your Tailscale devices can use this computer's local models."
+              },
+              expanded: open,
+              controls: FOLD_DOM_ID,
+              onSelect: TailnetShareMessage.ToggledAdvanced({ id: FOLD_ID, open: !open }),
+              mainTestId: "tailnet-sharing-row",
+              control: Switch(h, {
+                checked: model.shareInferenceOverTailnet,
+                ariaLabel: SHARE_LABEL,
+                testId: "tailnet-share-toggle-btn",
+                onCheckedChange: () => TailnetShareMessage.ToggledShare()
+              })
+            })
+          ]
+        }),
+        SettingsFold(h, {
+          id: FOLD_DOM_ID,
+          open,
+          label: SHARE_LABEL,
           rows: [
+            ...model.hosts.map((host) => {
+              const r = formatSplitHostReadiness(host)
+              const testing = model.qualifyingHostId === host.hostId
+              return SettingsRow(h, {
+                key: `settings-ts-host-${host.hostId}`,
+                ring: hostRing(host, r, testing),
+                pair: {
+                  primary: host.hostLabel,
+                  muted: r.color === "success" ? hostDetail(host) : r.label
+                },
+                testId: `settings-ts-host-${host.hostLabel}`,
+                control: h.span.class("oa-settings-value").children(
+                  SettingsRowAction(h, {
+                    label: testing ? "Testing…" : "Test",
+                    disabled: testing,
+                    onClick: TailnetShareMessage.ClickedQualifyHost({ hostId: host.hostId }),
+                    testId: `settings-qualify-host-${host.hostLabel}`
+                  }),
+                  hostMenu(host)
+                )
+              })
+            }),
             SettingsRow(h, {
               key: "tailnet-scan",
               label: "Find hosts",
@@ -432,85 +503,41 @@ export const TailnetInferenceSharingCard = Html.component({
                 testId: "tailnet-hosts-refresh-btn"
               })
             }),
-            SettingsRow(h, {
+            choiceRow({
               key: "tailnet-idle-unload",
-              label: "Free GPU memory after",
-              control: Select(h, {
-                key: "tailnet-idle-unload-select",
-                props: {
-                  value: String(model.idleUnloadMin),
-                  items: IDLE_UNLOAD_ITEMS,
-                  size: "xs",
-                  variant: "outline",
-                  ariaLabel: "Idle VRAM unload",
-                  testId: "tailnet-idle-unload-select"
-                },
-                onEmit: {
-                  Picked: ({ value }) =>
-                    TailnetShareMessage.SelectedIdleUnload({ minutes: Number(value) })
-                }
-              })
+              label: "Unload after",
+              value: String(model.idleUnloadMin),
+              items: IDLE_UNLOAD_ITEMS,
+              testId: "tailnet-idle-unload-select",
+              onChange: (value) => TailnetShareMessage.SelectedIdleUnload({ minutes: Number(value) })
             }),
-            SettingsRow(h, {
+            choiceRow({
               key: "tailnet-egress",
-              label: "Secrets in prompts",
-              control: Select(h, {
-                key: "tailnet-egress-select",
-                props: {
-                  value: model.secretEgressPolicy,
-                  items: EGRESS_ITEMS,
-                  size: "xs",
-                  variant: "outline",
-                  ariaLabel: "Egress policy",
-                  testId: "tailnet-egress-select"
-                },
-                onEmit: {
-                  Picked: ({ value }) =>
-                    TailnetShareMessage.SelectedSecretPolicy({
-                      policy: value === "raw_owner_only" ? "raw_owner_only" : "scrub_secrets"
-                    })
-                }
-              })
-            }),
-            SettingsRow(h, {
-              key: "tailnet-failover",
-              label: "If a host fails",
-              control: Select(h, {
-                key: "tailnet-failover-select",
-                props: {
-                  value: model.failoverPolicy,
-                  items: FAILOVER_ITEMS,
-                  size: "xs",
-                  variant: "outline",
-                  ariaLabel: "Failover policy",
-                  testId: "tailnet-failover-select"
-                },
-                onEmit: {
-                  Picked: ({ value }) =>
-                    TailnetShareMessage.SelectedFailoverPolicy({
-                      policy: value === "fallback_local" || value === "fail_closed" ? value : "ask"
-                    })
-                }
-              })
-            }),
-            ...model.hosts.map((host) =>
-              SettingsRow(h, {
-                key: `settings-ts-host-detail-${host.hostId}`,
-                icon: "monitor",
-                pair: { primary: host.hostLabel, muted: hostDetail(host) },
-                control: SettingsRowAction(h, {
-                  label: "Revoke",
-                  disabled: model.qualifyingHostId === host.hostId,
-                  onClick: TailnetShareMessage.ClickedRevokeHost({ hostId: host.hostId }),
-                  testId: `settings-revoke-host-${host.hostLabel}`
+              label: "Secrets",
+              value: model.secretEgressPolicy,
+              items: EGRESS_ITEMS,
+              testId: "tailnet-egress-select",
+              onChange: (value) =>
+                TailnetShareMessage.SelectedSecretPolicy({
+                  policy: value === "raw_owner_only" ? "raw_owner_only" : "scrub_secrets"
                 })
-              })
-            ),
+            }),
+            choiceRow({
+              key: "tailnet-failover",
+              label: "If the host drops",
+              value: model.failoverPolicy,
+              items: failoverItems(),
+              testId: "tailnet-failover-select",
+              onChange: (value) =>
+                TailnetShareMessage.SelectedFailoverPolicy({
+                  policy: value === "fallback_local" || value === "fail_closed" ? value : "ask"
+                })
+            }),
             SettingsRow(h, {
               key: "tailnet-linux-setup",
-              label: "Add a Linux GPU host",
+              label: "Add a Linux GPU box",
               control: SettingsRowAction(h, {
-                label: model.setupDrawerOpen ? "Hide" : "Show",
+                label: model.setupDrawerOpen ? "Hide" : "Show command",
                 onClick: TailnetShareMessage.ToggledSetupDrawer(),
                 testId: "linux-gpu-setup-toggle"
               })
@@ -535,10 +562,22 @@ export const TailnetInferenceSharingCard = Html.component({
                       ]
                     })
                   )
-              : null
+              : null,
+            model.notice ? SettingsNote(h, { text: model.notice }) : null
           ]
         })
-      ]
+      )
+    // Inside another group, such as Local models, it is that group's last row.
+    if (props.embedded === true) {
+      return h.div
+        .attrs({ "data-testid": "tailnet-inference-sharing-card" })
+        .children(block)
+    }
+    return SettingsSection(h, {
+      title: "Sharing",
+      testId: "tailnet-inference-sharing-card",
+      rows: [],
+      after: [block]
     })
   }
 })

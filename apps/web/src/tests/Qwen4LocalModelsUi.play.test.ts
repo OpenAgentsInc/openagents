@@ -949,13 +949,15 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
               .toHaveText(/Est\. 24\.5 GiB GPU \/ 13\.5 GiB Host/)
 
             // 2. Click Re-probe Hardware -> clears VRAM contention -> shows Supported (2 GPUs)
+            yield* play.click(Locator.testId("app-local-model-hardware-menu"))
+            yield* TestHost.settle
             yield* play.click(Locator.testId("app-local-model-reprobe-btn"))
             yield* TestHost.settle
             assert.ok(ideCalls.some((c) => c.method === "localModelReprobeHardware"))
             yield* play.expect(Locator.testId("app-local-model-vram-contention")).toBeAbsent()
             yield* play
               .expect(Locator.testId("app-local-model-hardware"))
-              .toHaveText(/^RTX 5090\s*2 GPUs · 48 GB memory\s*Re-probe$/)
+              .toHaveText(/^RTX 5090\s*2 GPUs · 48 GB memory/)
 
             // 3. Click Verify Capabilities (`app-local-model-qwen4-qualify-btn`) -> renders verified tok/s & badges in Settings + ModelPicker
             yield* play.click(Locator.testId("app-local-model-qwen4-qualify-btn"))

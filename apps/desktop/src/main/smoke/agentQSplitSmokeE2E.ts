@@ -231,10 +231,10 @@ export async function runAgentQPackagedSplitE2E(
         const settingsCard = await waitFor(() => document.querySelector('[data-testid="tailnet-inference-sharing-card"]'), 5000);
         let setupDrawerVisible = false;
         if (settingsCard) {
-          // The Linux host setup sits in the Sharing section's Advanced fold.
+          // The Linux host setup sits in the fold the sharing row opens.
           const advanced = settingsCard.querySelector('[data-testid="tailnet-sharing-advanced"]');
-          if (advanced && !advanced.querySelector(".oa-advanced-panel")) {
-            advanced.querySelector(".oa-advanced-trigger")?.click();
+          if (advanced && !advanced.querySelector('[data-testid="linux-gpu-setup-toggle"]')) {
+            advanced.querySelector('[data-testid="tailnet-sharing-row"]')?.click();
             await waitFor(() => advanced.querySelector('[data-testid="linux-gpu-setup-toggle"]'), 2000);
           }
           const toggle = settingsCard.querySelector('[data-testid="linux-gpu-setup-toggle"]');

@@ -2919,7 +2919,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             // Local models: the hardware row at rest; the server status sits under Advanced
             yield* play.expect(Locator.testId("app-settings-local-models")).toExist()
             yield* play.expect(Locator.testId("app-local-model-hardware")).toHaveText(
-              /^This Mac\s*128 GB memory\s*Re-probe$/
+              /^This Mac\s*128 GB memory/
             )
             yield* play.expect(Locator.testId("app-local-model-server-badge")).toBeAbsent()
             yield* play.click(

@@ -52,7 +52,7 @@ const settle = Effect.gen(function* () {
 })
 
 describe("Tailnet sharing settings (#14432)", () => {
-  it.effect("shows one row per host and keeps every control wired through the Advanced fold", () =>
+  it.effect("shows one row and keeps every control wired through its fold", () =>
     Effect.gen(function* () {
       const calls: Array<string> = []
       setDesktopBridgeTestAdapter({
@@ -78,35 +78,41 @@ describe("Tailnet sharing settings (#14432)", () => {
         const play = yield* HtmlPlay.make(Host, {})
         yield* settle
 
-        // At rest: the switch and one flat row per host with a ring and one value.
+        // At rest: one row with the switch. The hosts and the rest are in its fold.
         yield* play.expect(Locator.testId("tailnet-inference-sharing-card")).toExist()
-        yield* play
-          .expect(Locator.testId("settings-ts-host-gpu-box"))
-          .toHaveText(/^gpu-box\s*Busy \(2 queued\)\s*Test$/)
-        yield* play.expect(Locator.testId("settings-revoke-host-studio")).toBeAbsent()
+        yield* play.expect(Locator.testId("settings-ts-host-gpu-box")).toBeAbsent()
         yield* play.expect(Locator.testId("tailnet-hosts-refresh-btn")).toBeAbsent()
 
+        // The row opens the fold.
+        yield* play.click(Locator.testId("tailnet-sharing-row"))
+        yield* settle
+        yield* play
+          .expect(Locator.testId("settings-ts-host-gpu-box"))
+          .toHaveText(/^gpu-box\s*Busy \(2 queued\)\s*Test/)
         yield* play.click(Locator.testId("settings-qualify-host-studio"))
         yield* settle
         assert.ok(calls.some((c) => c.startsWith("splitRoutingQualifyHost")))
 
-        // Technical controls live in the Advanced fold.
-        yield* play.click(
-          Locator.inside(
-            Locator.testId("tailnet-sharing-advanced"),
-            Locator.className("oa-advanced-trigger")
-          )
-        )
-        yield* settle
         yield* play.click(Locator.testId("linux-gpu-setup-toggle"))
         yield* settle
         yield* play.expect(Locator.testId("linux-gpu-setup-drawer")).toExist()
+        // Revoke is rare: it sits in the host row's menu.
+        yield* play.click(Locator.testId("settings-host-menu-gpu-box"))
+        yield* settle
         yield* play.click(Locator.testId("settings-revoke-host-gpu-box"))
         yield* settle
         assert.ok(calls.some((c) => c.startsWith("splitRoutingRevokeHost")))
         yield* play.click(Locator.testId("tailnet-hosts-refresh-btn"))
         yield* settle
         assert.ok(calls.some((c) => c === `splitRoutingListHosts:{"force":true}`))
+
+        // Each choice is a segment that sends the same setting.
+        yield* play.click(Locator.testId("tailnet-idle-unload-select-30"))
+        yield* settle
+        assert.ok(calls.some((c) => c.includes(`"idleUnloadMin":30`)))
+        yield* play.click(Locator.testId("tailnet-failover-select-fail_closed"))
+        yield* settle
+        assert.ok(calls.some((c) => c.includes(`"failoverPolicy":"fail_closed"`)))
 
         yield* play.click(Locator.testId("tailnet-share-toggle-btn"))
         yield* settle

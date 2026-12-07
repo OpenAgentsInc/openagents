@@ -175,7 +175,7 @@ export const renderAppSettingsPane = (
         control: canApply
           ? Button(h, {
               color: "secondary",
-              variant: "outline",
+              variant: "ghost",
               size: "xs",
               attrs: { "data-testid": "app-settings-update-apply-btn" },
               onClick: AppMsg.RequestedApplyUpdate(),
@@ -204,14 +204,13 @@ export const renderAppSettingsPane = (
 
   const providerCards = [
     // Local models: desktop only.
+    // Sharing is the group's last row.
     showLocalModelsCard && model.localModel !== null
-      ? renderLocalModelsSettingsCard(h, model, model.localModel)
-      : null,
-
-    showLocalModelsCard
-      ? TailnetInferenceSharingCard(h, {
-          key: "app-settings-tailnet-inference-sharing",
-          props: {}
+      ? renderLocalModelsSettingsCard(h, model, model.localModel, {
+          afterRows: TailnetInferenceSharingCard(h, {
+            key: "app-settings-tailnet-inference-sharing",
+            props: { embedded: true }
+          })
         })
       : null,
 
