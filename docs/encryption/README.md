@@ -1,0 +1,33 @@
+# OpenAgents Encryption Architecture, Post-Quantum Strategy & Multi-Device Sync Spec
+
+This directory defines OpenAgents' target encryption architecture across all platforms (**Desktop, Web, iOS, Android, CLI, Daemon, and Pro Cloud / Convex**), unifying:
+
+1. **Four Cryptographic Assurance Levels (`L0` → `L3`)** — progressive defense-in-depth from hardened baseline and hybrid post-quantum transport/identity up to application-layer at-rest encryption, zero-knowledge multi-device E2EE, and hardware-attested Confidential Compute.
+2. **Cloud KMS Envelope Encryption & Enterprise BYOK/CMEK** — eliminating long-lived raw master secrets in application environments while powering automatic rotation, auditability, and instant Enterprise cryptographic kill-switches.
+3. **Two-Layer Encryption at Rest + Multi-Device Sync (Including Offline & Desynced Devices)** — transparent local disk encryption on every device paired with a hybrid post-quantum (`X25519 + ML-KEM-768/1024`) multi-device key hierarchy that handles offline edits, key-epoch rotations, and device revocation silently in the background.
+4. **Zero-Friction UX Principles** — security that operates invisibly day-to-day (OS hardware keychains, Passkey PRF one-tap onboarding, background outbox re-sealing) while being transparent about the boundary between zero-knowledge local/personal sync and server-processed Pro Cloud features.
+
+---
+
+## Core Design Principles
+
+- **Invisible by default:** Users never manage raw keys, resolve encryption conflicts on desynced devices, or type 24-word phrases during normal operation.
+- **Two-Layer Separation:**
+  - **Layer 1 (Local Device At-Rest):** Hardware-backed OS key custody (macOS Keychain / Secure Enclave, Windows DPAPI / TPM, Linux Secret Service, iOS Secure Enclave, Android StrongBox / Keystore, Web Passkey PRF) encrypts local SQLite databases, transcripts, memory, and IndexedDB caches **100% offline** on both the `\$0.00` Local track and Pro track.
+  - **Layer 2 (Cloud & Cross-Device):**
+    - **Tier A — Zero-Knowledge Post-Quantum E2EE (`e2ee_pq`):** Hybrid `X25519 + ML-KEM-768` key wrapping + streaming key-committing AEAD (`openagents.e2ee.v3` / `OA3E`) for personal synced chats, transcripts, notes, memory, and vaults.
+    - **Tier B — Cloud KMS Envelope Encryption (`pro_cloud_cmek`):** GCP Cloud KMS DEK/KEK envelope encryption (plus optional Enterprise BYOK/CMEK) for server-processed Pro features (Cloud Sandboxes, Managed Agents, Team Docs OT, Slack Agent, Hybrid Server RAG).
+    - **Tier C — Attested Confidential Compute (`pro_tee`):** Future hardware-attested Intel TDX / AMD SEV-SNP / NVIDIA CC enclaves with PQ-bound attestation quotes so even Pro cloud compute becomes zero-operator-visibility.
+- **Honest UI & `#authority` Policy Enforcement:** Every workspace/thread discloses its exact protection tier (`End-to-End Post-Quantum Encrypted` vs. `Cloud-Processed (KMS Encrypted at Rest)`), enforced by `#authority` Coax egress gates (`runtime/convex-sync/sync-egress-gate.coax`) — never hiding server visibility behind misleading labels.
+- **Crypto-Agile & Post-Quantum Ready:** Reuses OpenAgents' `#authority` Coax cryptographic library (`vendor/coax/coax/lib/crypto/{ml_kem,ml_dsa,slh_dsa,x25519,xchacha20_poly1305,aes_gcm,hkdf,blake3}.coax`) with versioned algorithm IDs so upgrading from NIST Level 3 (`ML-KEM-768` / `ML-DSA-65`) to CNSA 2.0 Level 5 (`ML-KEM-1024` / `ML-DSA-87` / `SLH-DSA-256s`) is a suite-ID switch.
+
+---
+
+## Document Map
+
+| Document | Scope |
+| :--- | :--- |
+| [01-assurance-levels-and-pqc-architecture.md](./01-assurance-levels-and-pqc-architecture.md) | The 4 Cryptographic Assurance Levels (`L0`–`L3`), hybrid PQ standards for TLS/tunnels/updates/identity/JWTs, the `openagents.e2ee.v3` (`OA3E`) streaming key-committing multi-recipient wire format, and password KDF standards (`Argon2id` / `scrypt`). |
+| [02-cloud-kms-and-cmek-spec.md](./02-cloud-kms-and-cmek-spec.md) | GCP Cloud KMS Envelope Encryption (`VaultCryptoV2`), DEK/KEK hierarchy, 5-minute zeroized RAM cache, 90-day auto-rotation, Enterprise BYOK/CMEK (`cmkKeyId`) cryptographic kill-switch, HSM-backed PQ release signing, and Confect schema additions. |
+| [03-at-rest-encryption-and-synced-devices.md](./03-at-rest-encryption-and-synced-devices.md) | Platform-by-platform Layer 1 local at-rest storage design (Desktop SQLite encryption VFS / AEAD, iOS, Android, Web, CLI/Daemon), Layer 2 hybrid PQ multi-device key hierarchy, Passkey PRF / SAS device onboarding, all 5 offline/desynced device protocols, and Local vs. Pro compatibility matrix. |
+| [04-implementation-plan.md](./04-implementation-plan.md) | Phased engineering rollout plan (Waves E0–E5), target files & `#authority` Coax modules, Confect schema migrations, cost/latency budgets, and mandatory E2E verification drills. |
