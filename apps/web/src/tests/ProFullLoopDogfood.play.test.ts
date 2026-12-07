@@ -11,19 +11,7 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { afterEach, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
-import { GlobalAttentionInboxHost } from "../client/components/GlobalAttentionInboxHost.ts"
 import { ProjectSurfaceCanvasHost } from "../client/components/ProjectSurfaceCanvasHost.ts"
-import {
-  AttentionRoutingRulesQuery,
-  CreateAttentionRoutingRuleCommand,
-  DeleteAttentionRoutingRuleCommand,
-  RouteAttentionInteractionCommand
-} from "../client/queries/AttentionRoutingQueries.ts"
-import {
-  AttentionInboxQuery,
-  InteractionMutationAck,
-  ResolveProjectInteractionCommand
-} from "../client/queries/InteractionQueries.ts"
 import {
   ExecuteProjectSurfaceBridgeCommand,
   ProjectSurfaceRevisionsQuery,
@@ -814,57 +802,10 @@ describe("OpenAgents Pro Full-Loop Dogfood & Convex Persistence (#14387)", () =>
     }
   })
 
-  it.effect("renders GlobalAttentionInboxHost and ProjectSurfaceCanvasHost side-by-side in HtmlPlay", () =>
+  it.effect("renders ProjectSurfaceCanvasHost in HtmlPlay", () =>
     Effect.gen(function*() {
       const layer = Layer.mergeAll(
         TestHost.layer(),
-        AttentionInboxQuery.toLayer(() =>
-          Effect.succeed({
-            openCount: 1,
-            replyReadyCount: 1,
-            interactions: [
-              {
-                interactionId: "ixn_dogfood_1",
-                projectId: "proj_1",
-                accountId: "acct_founder",
-                targetKind: "conversation" as const,
-                targetId: "conv_1",
-                kind: "question" as const,
-                state: "viewed" as const,
-                title: "Settlement Tier Confirmation",
-                prompt: "Instant T+0 or Standard T+1?",
-                choices: [{ id: "t0", label: "Instant T+0", recommended: true }],
-                allowFreeform: true,
-                resumeMode: "confirm" as const,
-                externalBindings: [],
-                hasPendingExternalReply: true,
-                pendingExternalReply: {
-                  channel: "email" as const,
-                  respondentLabel: "exec@example.com",
-                  choiceId: "t0",
-                  choiceLabel: "Instant T+0",
-                  rawText: "1",
-                  receivedAtMs: 5_000
-                },
-                createdMs: 1_000,
-                updatedMs: 5_000
-              }
-            ]
-          })
-        ),
-        AttentionRoutingRulesQuery.toLayer(() => Effect.succeed({ rules: [] })),
-        ResolveProjectInteractionCommand.toLayer(() =>
-          Effect.succeed(InteractionMutationAck.Ok({ message: "Resolved." }))
-        ),
-        RouteAttentionInteractionCommand.toLayer(() =>
-          Effect.succeed({ _tag: "Ok" as const, message: "Routed." })
-        ),
-        CreateAttentionRoutingRuleCommand.toLayer(() =>
-          Effect.succeed({ _tag: "Ok" as const, message: "Saved." })
-        ),
-        DeleteAttentionRoutingRuleCommand.toLayer(() =>
-          Effect.succeed({ _tag: "Ok" as const, message: "Deleted." })
-        ),
         ProjectSurfaceRevisionsQuery.toLayer(() =>
           Effect.succeed({
             itemId: "surf_dogfood_1",
@@ -899,15 +840,6 @@ describe("OpenAgents Pro Full-Loop Dogfood & Convex Persistence (#14387)", () =>
       )
 
       yield* Effect.gen(function*() {
-        const inboxPlay = yield* HtmlPlay.make(GlobalAttentionInboxHost, {
-          refresh: 0,
-          projects: [{ id: "proj_1", name: "Acme Platform" }],
-          sessions: [{ id: "conv_1", title: "Launch Thread", projectId: "proj_1" }],
-          currentAccountId: "acct_founder",
-          currentUserEmail: "founder@example.com"
-        })
-        yield* inboxPlay.expect(Locator.testId("global-attention-count-badge")).toExist()
-
         const canvasPlay = yield* HtmlPlay.make(ProjectSurfaceCanvasHost, {
           projectId: "proj_1",
           libraryItems: [

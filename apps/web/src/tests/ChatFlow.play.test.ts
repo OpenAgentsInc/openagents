@@ -241,7 +241,7 @@ describe("ChatFlow Play & SSR", () => {
         yield* TestClock.adjust("20 millis")
         yield* play.expect(infoBtn).toHaveAttribute("aria-expanded", "true")
         yield* play.expect(HtmlLocator.role("button", { name: "Send" })).toExist()
-        yield* play.expect(HtmlLocator.role("button", { name: "Copy chat" })).toExist()
+        yield* play.expect(Locator.testId("header-copy-chat")).toExist()
         yield* play.expect(HtmlLocator.role("button", { name: "Retry" })).toExist()
         yield* play.expect(HtmlLocator.role("button", { name: "Edit & resend" })).toExist()
         assert.strictEqual(stopCount, 0)

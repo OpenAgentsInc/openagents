@@ -23,7 +23,6 @@ export const AppRoute = Route.union({
   LegacyConversation: Route.make("/c/:id", { params: { id: Schema.String } }),
   Projects: Route.make("/projects"),
   ProjectWorkspace: Route.make("/projects/:id", { params: { id: Schema.String } }),
-  Attention: Route.make("/attention"),
   PullRequests: Route.make("/pull-requests"),
   Issues: Route.make("/issues"),
   Teams: Route.make("/teams"),

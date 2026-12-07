@@ -116,7 +116,9 @@ import {
   AttachSidebarResize,
   offlineOutboxSubscription,
   renderWorkspaceHeader,
-  sessionViewUpdateHandlers
+  renderWorkspaceNavTree,
+  sessionViewUpdateHandlers,
+  type WorkspaceHeaderViewContext
 } from "./slices/SessionViewSlice.ts"
 import {
   renderDomainWorkspaceScreen,
@@ -1508,7 +1510,6 @@ export const App = AppSpec.make({
           : ("general" as const)
     const onSettingsScreen = settingsSection !== null
     const onChatScreen =
-      model.route._tag !== "Attention" &&
       !onProjectsScreen &&
       !onProjectWorkspaceScreen &&
       !onTeamsScreen &&
@@ -1726,6 +1727,7 @@ export const App = AppSpec.make({
                     })
                   },
                   RequestedOpenPalette: () => AppMessage.OpenedPalette(),
+                  RequestedOpenHome: () => AppMessage.RequestedOpenPath({ url: "/" }),
                   RequestedOpenEnvironments: () => AppMessage.OpenedEnvironments(),
                   RequestedOpenTeams: () => AppMessage.OpenedTeams(),
                   RequestedOpenProjects: () => AppMessage.OpenedProjects(),
@@ -1762,7 +1764,8 @@ export const App = AppSpec.make({
             : null,
 
           h.div.attrs({ "data-slot": "workspace-frame" }).children(
-            renderWorkspaceHeader(h, model, {
+            ...(() => {
+              const headerCtx: WorkspaceHeaderViewContext = {
               extendedUi,
               teamsProjectsUi,
               teamContextReady:
@@ -1780,6 +1783,7 @@ export const App = AppSpec.make({
                   AsyncResult.isFailure(queryResult)),
               activeTeamId: effectiveTeamId,
               teams: [...teams],
+              projects: [...projects],
               onChatScreen,
               onProjectsScreen,
               onProjectWorkspaceScreen,
@@ -1799,7 +1803,12 @@ export const App = AppSpec.make({
               effectiveCreditsMicros,
               usageSummary,
               sessionContextPct
-            }),
+              }
+              return [
+                renderWorkspaceHeader(h, model, headerCtx),
+                renderWorkspaceNavTree(h, model, headerCtx)
+              ]
+            })(),
             domainScreenView ?? renderActiveSessionChatMain(h, model, chatCtx)
           )
         ),

@@ -333,7 +333,7 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("100 millis")
-          yield* play.expect(Locator.testId("sidebar-account-credits")).toHaveText("$100.00")
+          yield* play.expect(Locator.testId("sidebar-credits-amount")).toHaveText("$100.00")
           yield* play.expect(Locator.testId("account-credits-amount")).toHaveText("$100.00")
         }).pipe(Effect.provide(multiGrantLayer))
 

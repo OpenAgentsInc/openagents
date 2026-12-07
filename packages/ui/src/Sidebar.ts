@@ -38,7 +38,7 @@ export const sidebarThreadRing = (
   }
 }
 
-export interface SidebarThread<Msg> {
+export interface SidebarThread<Msg, R = never> {
   readonly key: string
   /** The title only. No age, model, workspace or count. */
   readonly title: string
@@ -51,24 +51,26 @@ export interface SidebarThread<Msg> {
   readonly unread?: boolean | undefined
   readonly onSelect: Msg
   /** The row's `···`, shown on hover and focus. */
-  readonly menu?: UiSlot<Msg> | undefined
+  readonly menu?: UiSlot<Msg, R> | undefined
   /** Layer 1 content that opens under the row. */
-  readonly below?: UiSlot<Msg> | undefined
+  readonly below?: UiSlot<Msg, R> | undefined
   readonly testId?: string | undefined
 }
 
-export interface SidebarNavItem<Msg> {
+export interface SidebarNavItem<Msg, R = never> {
   readonly key: string
   /** One word. */
   readonly label: string
   readonly icon: IconName
+  /** The row's `···`, such as a list of projects to pick from. */
+  readonly menu?: UiSlot<Msg, R> | undefined
   readonly current?: boolean | undefined
   readonly onSelect?: Msg | undefined
   readonly href?: string | undefined
   readonly testId?: string | undefined
 }
 
-export interface SidebarOptions<Msg> {
+export interface SidebarOptions<Msg, R = never> {
   readonly key?: string | undefined
   /** The accessible name of the sidebar. */
   readonly label: string
@@ -80,25 +82,25 @@ export interface SidebarOptions<Msg> {
   readonly onCollapse: Msg
   readonly collapseTestId?: string | undefined
   /** The sidebar's own `···`. */
-  readonly menu?: UiSlot<Msg> | undefined
+  readonly menu?: UiSlot<Msg, R> | undefined
   /** A quiet group of places, at most 4, one word each. */
-  readonly nav?: ReadonlyArray<SidebarNavItem<Msg>> | undefined
+  readonly nav?: ReadonlyArray<SidebarNavItem<Msg, R>> | undefined
   /** Layer 1 content above the list, such as a filter field opened from `···`. */
-  readonly top?: UiSlot<Msg> | undefined
+  readonly top?: UiSlot<Msg, R> | undefined
   /** Pinned threads come first. The caller orders them. */
-  readonly threads: ReadonlyArray<SidebarThread<Msg>>
+  readonly threads: ReadonlyArray<SidebarThread<Msg, R>>
   /** Shows skeleton rows in place of the list. */
   readonly loading?: boolean | undefined
   /** Two words for an empty list. Defaults to "No threads". */
   readonly emptyLabel?: string | undefined
   /** Replaces the list. */
-  readonly body?: UiSlot<Msg> | undefined
+  readonly body?: UiSlot<Msg, R> | undefined
   /** A last row that loads older threads. */
   readonly more?: { readonly onSelect: Msg; readonly testId?: string | undefined } | undefined
   /** One line above the footer, such as an update that is ready. */
-  readonly notice?: UiSlot<Msg> | undefined
+  readonly notice?: UiSlot<Msg, R> | undefined
   /** The Profile row: an account menu trigger, or a `SidebarProfileRow`. */
-  readonly profile: UiSlot<Msg>
+  readonly profile: UiSlot<Msg, R>
   readonly settings: {
     readonly onSelect?: Msg | undefined
     readonly href?: string | undefined
@@ -118,10 +120,14 @@ export interface SidebarOptions<Msg> {
 
 export const SIDEBAR_MAX_NAV = 4
 
-const skeletonRows = <Msg>(h: Html.H<Msg>) =>
+const skeletonRows = <Msg>(h: Html.H<Msg>, testId: string | undefined) =>
   h.div
     .class("oa-sidebar-skeleton")
-    .attrs({ role: "status", "aria-label": "Loading" })
+    .attrs({
+      role: "status",
+      "aria-label": "Loading",
+      "data-testid": testId !== undefined ? `${testId}-loading` : undefined
+    })
     .children(...[0, 1, 2, 3].map((index) => h.span.key(`s${index}`).class("oa-sidebar-skeleton-row")))
 
 /** A footer row for a signed-out person: `○ Log in`. */
@@ -139,14 +145,14 @@ export const SidebarProfileRow = <Msg>(
     ring: { state: "person" },
     onSelect: options.onSelect,
     href: options.href,
-    testId: options.testId
+    mainTestId: options.testId
   })
 
 /**
  * The one sidebar. Top row `+ New` and `<`, a flat list of ring and title, and
  * a footer of Profile, Settings and Credits. Everything else is behind `···`.
  */
-export const Sidebar = <Msg>(h: Html.H<Msg>, options: SidebarOptions<Msg>) => {
+export const Sidebar = <Msg, R = never>(h: Html.H<Msg>, options: SidebarOptions<Msg, R>) => {
   const nav = options.nav ?? []
   if (nav.length > SIDEBAR_MAX_NAV) {
     warnDarklitLimit("Sidebar", `nav has ${nav.length} rows, the limit is ${SIDEBAR_MAX_NAV}. The rest are not shown.`)
@@ -158,7 +164,7 @@ export const Sidebar = <Msg>(h: Html.H<Msg>, options: SidebarOptions<Msg>) => {
   const list = options.body !== undefined
     ? options.body
     : options.loading === true
-    ? skeletonRows(h)
+    ? skeletonRows(h, options.testId)
     : options.threads.length === 0
     ? h.div
       .class("oa-sidebar-empty")
@@ -234,6 +240,7 @@ export const Sidebar = <Msg>(h: Html.H<Msg>, options: SidebarOptions<Msg>) => {
               selected: item.current,
               onSelect: item.onSelect,
               href: item.href,
+              control: item.menu,
               mainTestId: item.testId
             })
           )

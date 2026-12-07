@@ -13,7 +13,6 @@ import {
   type IconName
 } from "@openagentsinc/ui/icons"
 import {
-  Badge,
   Button,
   Dialog,
   EmptyMessage,
@@ -144,118 +143,137 @@ interface PaletteActionItem {
   readonly label: string
   readonly group: string
   readonly icon: IconName
+  /** Longer names and old words that still find the command. */
+  readonly keywords?: string | undefined
   readonly shortcut?: string | undefined
-  readonly badge?: string | undefined
+  /** The mode or toggle is on. */
+  readonly active?: boolean | undefined
 }
 
 type UnifiedPaletteEntry =
   | PaletteActionItem
   | { readonly kind: "hit"; readonly hit: GlobalSearchHit }
 
+/**
+ * The palette is the destination list of the navigation tree (Threads,
+ * Projects, Agents, Settings) with a search row, then every command. Labels
+ * are 3 words at most. `keywords` keeps the longer names findable.
+ */
 const buildItems = (props: CommandPaletteProps): ReadonlyArray<PaletteActionItem> => {
   const mode: ActivityLogDisplayMode = props.activityLogMode ?? "show_all"
   return [
-    { kind: "action", id: "new-chat", label: "New Conversation", group: "Workspace", icon: "plus", shortcut: "⌘N" },
+    // Destinations, in the order of the tree.
+    { kind: "action", id: "new-chat", label: "New chat", keywords: "new conversation thread session", group: "Threads", icon: "plus", shortcut: "⌘N" },
+    { kind: "action", id: "manage-projects", label: "Projects", keywords: "projects repos instructions", group: "Projects", icon: "layers" },
+    { kind: "action", id: "manage-teams", label: "Teams", keywords: "teams members invitations", group: "Agents", icon: "users" },
+    { kind: "action", id: "manage-environments", label: "Environments", keywords: "sandbox environments pre-cloned repos", group: "Agents", icon: "git-branch" },
+    { kind: "action", id: "open-settings", label: "Settings", keywords: "account settings", group: "Settings", icon: "sliders", shortcut: "⌘," },
+    { kind: "action", id: "open-credits", label: "Credits", keywords: "credits billing", group: "Settings", icon: "gauge" },
+    // Commands.
     ...((props.canPickLocalFolder ?? props.isDesktop)
       ? [
           {
             kind: "action" as const,
             id: "pick-local-folder" as const,
-            label: "Choose Working Folder…",
-            group: "Desktop",
+            label: "Choose folder",
+            keywords: "choose working folder desktop",
+            group: "Threads",
             icon: "folder" as const
           }
         ]
       : []),
-    { kind: "action", id: "open-btw", label: "Quick Side Question (/btw)", group: "Threads", icon: "message-square", shortcut: "⌘⇧K" },
-    { kind: "action", id: "toggle-split-compare", label: "Toggle Split-Thread Compare", group: "Threads", icon: "columns", shortcut: "⌘⌥\\" },
-    { kind: "action", id: "compact-session", label: "Compact Session Context", group: "Threads", icon: "layers" },
-    { kind: "action", id: "export-transcript", label: "Copy Transcript Markdown", group: "Threads", icon: "copy" },
-    { kind: "action", id: "fork-thread", label: "Fork Current Thread", group: "Threads", icon: "git-fork", shortcut: "⌘⇧F" },
-    { kind: "action", id: "settle-thread", label: "Settle Current Thread", group: "Threads", icon: "check-circle", shortcut: "⌘⇧S" },
-    { kind: "action", id: "snooze-thread-1h", label: "Snooze Current Thread (1 hour)", group: "Threads", icon: "clock", shortcut: "⌘⇧H" },
-    { kind: "action", id: "archive-thread", label: "Archive Current Thread", group: "Threads", icon: "archive", shortcut: "⌘⇧A" },
-    { kind: "action", id: "undo-thread-action", label: "Undo Last Thread Action", group: "Threads", icon: "undo-2", shortcut: "⌘Z" },
-    { kind: "action", id: "find-in-thread", label: "Find in Thread", group: "Timeline", icon: "search", shortcut: "⌘F" },
+    { kind: "action", id: "open-btw", label: "Side question", keywords: "quick side question /btw", group: "Threads", icon: "message-square", shortcut: "⌘⇧K" },
+    { kind: "action", id: "toggle-split-compare", label: "Compare threads", keywords: "toggle split-thread compare", group: "Threads", icon: "columns", shortcut: "⌘⌥\\" },
+    { kind: "action", id: "compact-session", label: "Compact thread", keywords: "compact session context", group: "Threads", icon: "layers" },
+    { kind: "action", id: "export-transcript", label: "Copy transcript", keywords: "copy transcript markdown export", group: "Threads", icon: "copy" },
+    { kind: "action", id: "fork-thread", label: "Fork thread", keywords: "fork current thread", group: "Threads", icon: "git-fork", shortcut: "⌘⇧F" },
+    { kind: "action", id: "settle-thread", label: "Settle thread", keywords: "settle current thread", group: "Threads", icon: "check-circle", shortcut: "⌘⇧S" },
+    { kind: "action", id: "snooze-thread-1h", label: "Snooze 1 hour", keywords: "snooze current thread", group: "Threads", icon: "clock", shortcut: "⌘⇧H" },
+    { kind: "action", id: "archive-thread", label: "Archive thread", keywords: "archive current thread", group: "Threads", icon: "archive", shortcut: "⌘⇧A" },
+    { kind: "action", id: "undo-thread-action", label: "Undo", keywords: "undo last thread action", group: "Threads", icon: "undo-2", shortcut: "⌘Z" },
+    { kind: "action", id: "find-in-thread", label: "Find", keywords: "find in thread timeline", group: "Threads", icon: "search", shortcut: "⌘F" },
     {
       kind: "action",
       id: "toggle-zen-mode",
-      label: mode === "zen" ? "Exit Zen Mode" : "Enter Zen Mode",
-      group: "Timeline",
+      label: mode === "zen" ? "Exit focus" : "Focus mode",
+      keywords: "enter exit zen mode focus timeline",
+      group: "View",
       icon: mode === "zen" ? "minimize-2" : "maximize-2",
       shortcut: "⌘⇧Z",
-      ...(mode === "zen" ? { badge: "active" } : {})
+      ...(mode === "zen" ? { active: true } : {})
     },
     {
       kind: "action",
       id: "cycle-activity-mode",
-      label: `Cycle Activity Log Mode (${mode})`,
-      group: "Timeline",
+      label: "Activity detail",
+      keywords: `cycle activity log mode ${mode} timeline`,
+      group: "View",
       icon: "sliders",
       shortcut: "⌘⇧L"
     },
     {
       kind: "action",
       id: "toggle-minimap",
-      label: props.minimapEnabled === false ? "Show Timeline Minimap" : "Hide Timeline Minimap",
-      group: "Timeline",
+      label: props.minimapEnabled === false ? "Show minimap" : "Hide minimap",
+      keywords: "timeline minimap",
+      group: "View",
       icon: "layers",
       shortcut: "⌘⇧M"
     },
     {
       kind: "action",
       id: "toggle-sidebar",
-      label: props.sidebarOpen ? "Hide Conversations Sidebar" : "Show Conversations Sidebar",
-      group: "Workspace",
+      label: props.sidebarOpen ? "Hide sidebar" : "Show sidebar",
+      keywords: "conversations sidebar workspace",
+      group: "View",
       icon: "panel-left",
       shortcut: "⌘B"
     },
     {
       kind: "action",
       id: "toggle-terminal-drawer",
-      label: "Toggle Interactive Terminal Drawer",
-      group: "Workspace",
+      label: "Terminal",
+      keywords: "toggle interactive terminal drawer workspace",
+      group: "View",
       icon: "terminal",
       shortcut: "⌃`"
     },
-    { kind: "action", id: "focus-next-landmark", label: "Focus Next Workspace Area", group: "Focus", icon: "arrow-right", shortcut: "F6" },
-    { kind: "action", id: "focus-prev-landmark", label: "Focus Previous Workspace Area", group: "Focus", icon: "arrow-left", shortcut: "⇧F6" },
-    { kind: "action", id: "open-keybindings", label: "Keyboard Shortcuts & Keybindings", group: "Settings", icon: "keyboard", shortcut: "⌘⇧?" },
-    { kind: "action", id: "open-settings", label: "Account & Settings", group: "Settings", icon: "settings", shortcut: "⌘," },
-    { kind: "action", id: "export-diagnostics", label: "Download Diagnostics Bundle…", group: "Settings", icon: "download" },
-    { kind: "action", id: "model-neon", label: "Use Model: Gemini 4 Neon", group: "Models", icon: "sparkles" },
-    { kind: "action", id: "model-carbon", label: "Use Model: Gemini 4 Carbon", group: "Models", icon: "sparkles" },
-    { kind: "action", id: "model-hydrogen", label: "Use Model: Gemini 4 Hydrogen", group: "Models", icon: "sparkles" },
-    { kind: "action", id: "open-credits", label: "Credits & Billing", group: "Account", icon: "credit-card" },
-    { kind: "action", id: "manage-teams", label: "Teams, Members & Invitations", group: "Workspace", icon: "users" },
-    { kind: "action", id: "manage-projects", label: "Projects, Repos & Instructions", group: "Workspace", icon: "briefcase" },
-    { kind: "action", id: "manage-environments", label: "Sandbox Environments & Pre-cloned Repos", group: "Workspace", icon: "git-branch" },
+    { kind: "action", id: "focus-next-landmark", label: "Next area", keywords: "focus next workspace area", group: "View", icon: "arrow-right", shortcut: "F6" },
+    { kind: "action", id: "focus-prev-landmark", label: "Previous area", keywords: "focus previous workspace area", group: "View", icon: "arrow-left", shortcut: "⇧F6" },
+    { kind: "action", id: "open-keybindings", label: "Keyboard shortcuts", keywords: "keybindings settings", group: "Settings", icon: "keyboard", shortcut: "⌘⇧?" },
+    { kind: "action", id: "export-diagnostics", label: "Download diagnostics", keywords: "diagnostics bundle settings", group: "Settings", icon: "download" },
+    { kind: "action", id: "model-neon", label: "Gemini 4 Neon", keywords: "use model models", group: "Agents", icon: "sparkles" },
+    { kind: "action", id: "model-carbon", label: "Gemini 4 Carbon", keywords: "use model models", group: "Agents", icon: "sparkles" },
+    { kind: "action", id: "model-hydrogen", label: "Gemini 4 Hydrogen", keywords: "use model models", group: "Agents", icon: "sparkles" },
     {
       kind: "action",
       id: "mode-ask",
-      label: "Execution Mode: Ask (Approval Gated)",
-      group: "Agent Mode",
+      label: "Ask first",
+      keywords: "execution mode ask approval gated agent mode",
+      group: "Agents",
       icon: "shield",
-      ...(props.executionMode === "ask" ? { badge: "active" } : {})
+      ...(props.executionMode === "ask" ? { active: true } : {})
     },
     {
       kind: "action",
       id: "mode-plan",
-      label: "Execution Mode: Plan Only",
-      group: "Agent Mode",
+      label: "Plan only",
+      keywords: "execution mode plan agent mode",
+      group: "Agents",
       icon: "file-text",
-      ...(props.executionMode === "plan" ? { badge: "active" } : {})
+      ...(props.executionMode === "plan" ? { active: true } : {})
     },
     {
       kind: "action",
       id: "mode-auto",
-      label: "Execution Mode: Full Auto",
-      group: "Agent Mode",
+      label: "Full auto",
+      keywords: "execution mode auto agent mode",
+      group: "Agents",
       icon: "sparkles",
-      ...(props.executionMode === "auto" ? { badge: "active" } : {})
+      ...(props.executionMode === "auto" ? { active: true } : {})
     },
-    { kind: "action", id: "toggle-dictation", label: "Toggle Voice Dictation", group: "Voice", icon: "mic", shortcut: "⌥Space" },
-    { kind: "action", id: "toggle-live-voice", label: "Toggle Live Voice Duplex Conversation", group: "Voice", icon: "radio", shortcut: "⌥⇧Space" }
+    { kind: "action", id: "toggle-dictation", label: "Dictation", keywords: "toggle voice dictation", group: "Agents", icon: "mic", shortcut: "⌥Space" },
+    { kind: "action", id: "toggle-live-voice", label: "Live voice", keywords: "toggle live voice duplex conversation", group: "Agents", icon: "radio", shortcut: "⌥⇧Space" }
   ]
 }
 
@@ -269,7 +287,7 @@ const buildUnifiedEntries = (
     parsed.isEmpty
       ? actions
       : actions.filter((item) =>
-          matchesParsedSearchQuery(`${item.label} ${item.group} ${item.id}`, parsed)
+          matchesParsedSearchQuery(`${item.label} ${item.keywords ?? ""} ${item.group} ${item.id}`, parsed)
         )
   ).map((a) => a)
 
@@ -460,7 +478,7 @@ export const CommandPalette = Html.component({
         h.div.class("border-b border-subtle px-2.5 py-2 flex flex-col gap-1.5").children(
           Input(h, {
             value: model.query,
-            placeholder: 'Search commands, threads, messages ("exact phrase"), PRs, settings…',
+            placeholder: "Search",
             size: "md",
             variant: "soft",
             clearable: true,
@@ -482,7 +500,7 @@ export const CommandPalette = Html.component({
           }),
           !parsed.isEmpty && model.searchResponse !== null
             ? h.div
-                .class("flex items-center gap-2 text-[11px] font-mono text-tertiary px-0.5")
+                .class("flex items-center gap-2 text-xs tabular-nums text-tertiary px-0.5")
                 .attrs({ "data-testid": "command-palette-search-counts" })
                 .children(
                   `${model.searchResponse.counts.conversations} threads · ${model.searchResponse.counts.projects} projects · ${model.searchResponse.counts.pullRequests} PRs · ${model.searchResponse.counts.settings} settings`,
@@ -497,12 +515,7 @@ export const CommandPalette = Html.component({
           .attrs({ "data-testid": "command-palette-results" })
           .children(
             entries.length === 0
-              ? EmptyMessage(h, {
-                  icon: "search",
-                  title: "No matching results",
-                  description:
-                    'Try searching for commands, thread titles, "exact phrases" in messages, projects, PRs, or settings.'
-                })
+              ? EmptyMessage(h, { icon: "search", title: "No results" })
               : entries.map((entry, idx) => {
                   const selected = idx === model.selectedIndex
                   if (entry.kind === "hit") {
@@ -525,24 +538,17 @@ export const CommandPalette = Html.component({
                           h.div.class("min-w-0 flex-1").children(
                             h.div.class("text-xs font-medium text-primary truncate").children(hit.title),
                             hit.snippet
-                              ? h.div.class("text-[11px] text-secondary truncate").children(hit.snippet)
-                              : h.div.class("text-[11px] text-tertiary truncate").children(hit.subtitle)
+                              ? h.div.class("text-xs text-secondary truncate").children(hit.snippet)
+                              : h.div.class("text-xs text-tertiary truncate").children(hit.subtitle)
                           )
                         ),
-                        h.div.class("inline-flex items-center gap-1 shrink-0").children(
-                          hit.archived
-                            ? Badge(h, { color: "secondary", variant: "outline", size: "sm", children: "Archived" })
-                            : hit.settled
-                              ? Badge(h, { color: "secondary", variant: "outline", size: "sm", children: "Settled" })
-                              : hit.snoozed
-                                ? Badge(h, { color: "secondary", variant: "outline", size: "sm", children: "Snoozed" })
-                                : null,
-                          Badge(h, {
-                            color: "secondary",
-                            variant: "soft",
-                            size: "sm",
-                            children: labelForHitGroup(hit.kind)
-                          })
+                        h.span.class("shrink-0 text-xs text-tertiary").children(
+                          [
+                            hit.archived ? "Archived" : hit.settled ? "Settled" : hit.snoozed ? "Snoozed" : "",
+                            labelForHitGroup(hit.kind)
+                          ]
+                            .filter((part) => part.length > 0)
+                            .join(" · ")
                         )
                       ]
                     })
@@ -555,7 +561,10 @@ export const CommandPalette = Html.component({
                     size: "sm",
                     block: true,
                     className: "justify-between text-left",
-                    attrs: { "data-testid": `palette-item-${item.id}` },
+                    attrs: {
+                      "data-testid": `palette-item-${item.id}`,
+                      "data-active": item.active ? "true" : undefined
+                    },
                     onClick: CommandPaletteMessage.ClickedAction({ action: item.id }),
                     children: [
                       h.span.class("inline-flex items-center gap-2 min-w-0 truncate").children(
@@ -563,9 +572,7 @@ export const CommandPalette = Html.component({
                         h.span.class("truncate").children(item.label)
                       ),
                       h.span.class("inline-flex items-center gap-1.5 shrink-0").children(
-                        item.badge
-                          ? Badge(h, { color: "secondary", variant: "soft", size: "sm", children: item.badge })
-                          : null,
+                        item.active ? Icon(h, { name: "check", size: 14 }) : null,
                         item.shortcut ? Kbd(h, item.shortcut) : null
                       )
                     ]
@@ -573,7 +580,7 @@ export const CommandPalette = Html.component({
                 })
           ),
         h.div
-          .class("flex flex-wrap items-center justify-between gap-2 border-t border-subtle px-3 py-2 text-[11px] text-tertiary")
+          .class("flex flex-wrap items-center justify-between gap-2 border-t border-subtle px-3 py-2 text-xs text-tertiary")
           .attrs({ "data-testid": "command-palette-footer" })
           .children(
             h.div.class("flex flex-wrap items-center gap-x-3 gap-y-1").children(

@@ -52,8 +52,6 @@ export const isProtectedChatPagePath = (pathname: string): boolean =>
   pathname.startsWith("/c/") ||
   pathname === "/projects" ||
   pathname.startsWith("/projects/") ||
-  pathname === "/attention" ||
-  pathname.startsWith("/attention/") ||
   pathname === "/pull-requests" ||
   pathname.startsWith("/pull-requests/") ||
   pathname === "/issues" ||
@@ -121,6 +119,9 @@ export const ChatAuthGuard = HttpRouter.use((router) =>
           if (
             url.pathname === "/agents" ||
             url.pathname.startsWith("/agents/") ||
+            // The Attention page is gone. Asks show in their thread.
+            url.pathname === "/attention" ||
+            url.pathname.startsWith("/attention/") ||
             url.pathname === "/models" ||
             url.pathname.startsWith("/models/")
           ) {

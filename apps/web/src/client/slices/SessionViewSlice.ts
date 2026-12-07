@@ -6,10 +6,11 @@ import type { UsageSummary } from "@openagentsinc/shared/usage.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { McpElicitationResolvedState } from "@openagentsinc/ui/ai"
 import { dispatchComposerContextChip } from "@openagentsinc/ui/composer/prosemirror"
-import { Icon } from "@openagentsinc/ui/icons"
-import { Badge, Button, ButtonLink, CopyButton } from "@openagentsinc/ui/primitives"
+import { type MenuActionItem, MoreMenu } from "@openagentsinc/ui/primitives"
+import { ConnectorTree, type ConnectorTreeNode, NavTree, ShellHeader } from "@openagentsinc/ui/workbench"
 import { CallMcpAppToolCommand, CreateConversationCommand, FocusComposerCommand, OpenExternalLinkCommand, PersistWorkspaceContextCommand, PrefillComposerCommand, RespondMcpElicitationCommand, StartTurnCommand, SteerCommand } from "../commands/SessionCommands.ts"
 import type { SettingsSection } from "../pages/SettingsPage.ts"
+import { copyTextToClipboard } from "../services/WebIdeBridge.ts"
 import type { AuthStatusResult } from "../queries/WorkspaceQueries.ts"
 import { triggerMobileHaptic } from "../services/MobileBridge.ts"
 import { getDefaultOfflineOutbox } from "../services/OfflineOutbox.ts"
@@ -623,8 +624,48 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
     )
   },
   RequestedMcpAppOpenLink: ($, { url }) =>
-    $.run(OpenExternalLinkCommand.make({ url }))
+    $.run(OpenExternalLinkCommand.make({ url })),
+  RequestedCopyChat: ($, { text }) => $.run(CopyChatTextCmd.make({ text })),
+  RequestedOpenPath: ($, { url }) => $.run(AssignLocationCmd.make({ url })),
+  ToggledNavTree: ($) => $.evolve({ navTreeOpen: !$.model.navTreeOpen }),
+  ClosedNavTree: ($) => ($.model.navTreeOpen ? $.evolve({ navTreeOpen: false }) : $.model),
+  PickedNavTree: ($, { id }) => {
+    if (id === "threads:more") return $.evolve({ navTreeOpen: false, sidebarOpen: true })
+    if (workspaceNavTreeTarget(id) === null) return $.evolve({ navTreeOpen: false })
+    return $.evolve({ navTreeOpen: false }).run(ForwardNavTargetCmd.make({ id }))
+  }
 })
+
+const CopyChatTextCmd = Command.make(
+  "openagents/CopyChatText",
+  { args: { text: Schema.String }, mode: "switch" },
+  ({ text }) =>
+    Effect.promise(async () => {
+      const copied = await copyTextToClipboard(text)
+      return AppMessage.SettledSessionUtility({
+        ok: copied,
+        message: copied ? "Copied the chat." : "Clipboard permission unavailable."
+      })
+    })
+)
+
+/** Opens a same-origin page in this tab, such as the GitHub connect flow. */
+const AssignLocationCmd = Command.make(
+  "openagents/AssignLocation",
+  { args: { url: Schema.String }, mode: "switch" },
+  ({ url }) =>
+    Effect.sync(() => {
+      if (typeof window !== "undefined" && url.startsWith("/")) window.location.assign(url)
+      return Component.noop
+    })
+)
+
+/** Sends the message a navigation tree destination stands for. */
+const ForwardNavTargetCmd = Command.make(
+  "openagents/ForwardWorkspaceNavTarget",
+  { args: { id: Schema.String } },
+  ({ id }) => Effect.sync((): AppMessage => workspaceNavTreeTarget(id) ?? AppMessage.ClosedNavTree())
+)
 
 
 export interface WorkspaceHeaderViewContext {
@@ -633,6 +674,7 @@ export interface WorkspaceHeaderViewContext {
   readonly teamContextReady: boolean
   readonly activeTeamId: string | null
   readonly teams: ReadonlyArray<{ readonly id: string; readonly name: string; readonly status?: string | undefined }>
+  readonly projects: ReadonlyArray<ProjectRecord>
   readonly onChatScreen: boolean
   readonly onProjectsScreen: boolean
   readonly onProjectWorkspaceScreen: boolean
@@ -654,385 +696,344 @@ export interface WorkspaceHeaderViewContext {
   readonly sessionContextPct: number
 }
 
+/** The place named in the header. A thread shows its own title. */
+const workspaceHeaderTitle = (ctx: WorkspaceHeaderViewContext): string =>
+  ctx.onProjectsScreen
+    ? "Projects"
+    : ctx.onProjectWorkspaceScreen
+      ? (ctx.workspaceProject?.name ?? "Project")
+      : ctx.onTeamsScreen
+        ? "Teams"
+        : ctx.onEnvironmentsScreen
+          ? "Environments"
+          : ctx.onSettingsScreen
+            ? "Settings"
+            : ctx.isEmptyChat && ctx.headerProject !== null
+              ? ctx.headerProject.name
+              : ctx.sessionTitle.length > 0
+                ? ctx.sessionTitle
+                : (ctx.headerProject?.name ?? "OpenAgents")
+
+/** Every header action except the leading control lives in this one menu. */
+export const buildWorkspaceHeaderMenu = (
+  model: AppModel,
+  ctx: WorkspaceHeaderViewContext
+): ReadonlyArray<MenuActionItem> => {
+  const activeTeamName =
+    ctx.activeTeamId !== null
+      ? (ctx.teams.find((t) => t.id === ctx.activeTeamId)?.name ?? "Personal")
+      : "Personal"
+  // Thread tools that need room. A phone doesn't show them.
+  const hasThread =
+    ctx.onChatScreen && !model.isMobile && !ctx.isEmptyChat && !ctx.isLoadingConversation
+  return [
+    ...(ctx.onChatScreen
+      ? [{ value: "new", label: "New chat", icon: "square-pen" as const, testId: "header-new-chat-btn" }]
+      : []),
+    ...(ctx.teamsProjectsUi
+      ? [
+          {
+            value: "teams",
+            label: "Teams",
+            icon: "users" as const,
+            ...(ctx.teamContextReady ? { detail: activeTeamName } : { disabled: true }),
+            testId: "sidebar-team-switcher"
+          }
+        ]
+      : []),
+    ...(ctx.onChatScreen && ctx.headerProject !== null
+      ? [
+          {
+            value: "project",
+            label: "Open project",
+            icon: "layers" as const,
+            detail: ctx.headerProject.name,
+            testId: "workspace-header-project"
+          }
+        ]
+      : []),
+    ...(ctx.onProjectWorkspaceScreen
+      ? [
+          {
+            value: "overview",
+            label: "Overview",
+            icon: "panel-right" as const,
+            ...(model.projectOverviewOpen ? { checked: true } : {}),
+            testId: "toggle-project-overview-btn"
+          },
+          {
+            value: "project-settings",
+            label: "Project settings",
+            icon: "settings" as const,
+            testId: "open-project-settings-btn"
+          }
+        ]
+      : []),
+    ...(!ctx.isDesktop &&
+    !model.isMobile &&
+    ctx.onChatScreen &&
+    ctx.authStatus?.workosEnabled &&
+    ctx.authStatus.checked &&
+    ctx.authStatus.signedIn &&
+    !ctx.authStatus.githubConnected
+      ? [{ value: "github", label: "Connect GitHub", icon: "git-branch" as const, testId: "header-connect-github" }]
+      : []),
+    ...(hasThread
+      ? [
+          { value: "copy", label: "Copy chat", icon: "copy" as const, testId: "header-copy-chat" },
+          {
+            value: "details",
+            label: "Details",
+            icon: "panel-right" as const,
+            ...(model.threadDetailsOpen ? { checked: true } : {}),
+            testId: "toggle-thread-details-btn"
+          }
+        ]
+      : []),
+    ...(ctx.extendedUi && hasThread && (model.isUltrawide || model.splitThreadId !== null)
+      ? [
+          {
+            value: "split",
+            label: "Compare",
+            icon: "columns" as const,
+            ...(model.splitThreadId !== null ? { checked: true } : {}),
+            testId: "toggle-split-thread-btn"
+          }
+        ]
+      : []),
+    ...(ctx.extendedUi && ctx.onChatScreen && !model.isMobile
+      ? [
+          {
+            value: "btw",
+            label: "Side question",
+            icon: "message-square" as const,
+            detail: "⌘⇧K",
+            testId: "header-btw-btn"
+          }
+        ]
+      : []),
+    {
+      value: "focus",
+      label: "Focus",
+      icon: "maximize-2",
+      detail: "⌘⇧Z",
+      separatorBefore: true,
+      testId: "header-focus-btn"
+    }
+  ]
+}
+
+const workspaceHeaderMenuTarget = (
+  model: AppModel,
+  ctx: WorkspaceHeaderViewContext,
+  value: string
+): AppMessage | undefined => {
+  switch (value) {
+    case "new":
+      return AppMessage.ExecutedPaletteAction({ action: "new-chat" })
+    case "teams":
+      return AppMessage.OpenedTeams()
+    case "project":
+      return ctx.headerProject !== null
+        ? AppMessage.OpenedProjectWorkspace({ projectId: ctx.headerProject.id })
+        : undefined
+    case "overview":
+      return AppMessage.ToggledProjectOverview()
+    case "project-settings":
+      return AppMessage.OpenedProjectSettings()
+    case "github":
+      return AppMessage.RequestedOpenPath({
+        url:
+          model.sessionId && model.sessionId !== "demo"
+            ? `/api/auth/github/connect?return_to=${encodeURIComponent(`/chat/${model.sessionId}`)}`
+            : `/api/auth/github/connect?return_to=${encodeURIComponent("/settings/accounts")}`
+      })
+    case "copy":
+      return AppMessage.RequestedCopyChat({ text: ctx.fullChatCopyText })
+    case "details":
+      return AppMessage.ToggledThreadDetails()
+    case "split":
+      return AppMessage.ToggledSplitThreadCompare()
+    case "btw":
+      return AppMessage.OpenedBtw()
+    case "focus":
+      return AppMessage.ToggledZenMode()
+    default:
+      return undefined
+  }
+}
+
+/**
+ * The one header of the web shell (docs/design/DESIGN-SYSTEM.md §5.3): `>`
+ * while the sidebar is hidden, the mark on phone and in focus mode, the
+ * title, and one `···`.
+ */
 export const renderWorkspaceHeader = (
   h: AppViewH,
   model: AppModel,
   ctx: WorkspaceHeaderViewContext
 ) => {
-  const hasSecondaryBreadcrumb =
-    ctx.onProjectsScreen ||
-    ctx.onProjectWorkspaceScreen ||
-    ctx.onTeamsScreen ||
-    ctx.onEnvironmentsScreen ||
-    ctx.onSettingsScreen ||
-    ctx.headerProject !== null ||
-    ctx.sessionTitle.length > 0
-
-  const activeTeamName =
-    ctx.activeTeamId !== null
-      ? (ctx.teams.find((t) => t.id === ctx.activeTeamId)?.name ?? "Personal")
-      : "Personal"
-
-  return h.header
-    .attrs({
+  const focus = model.activityLogMode === "zen"
+  const useMark = focus || model.isMobile
+  const titleHidden =
+    (ctx.teamsProjectsUi && !ctx.teamContextReady) ||
+    (ctx.onChatScreen && ctx.sessionTitle.length === 0)
+  return ShellHeader(h, {
+    attrs: {
       "data-slot": "workspace-header",
       "data-mobile": model.isMobile ? "true" : undefined,
-      "data-quiet": ctx.onChatScreen && ctx.isEmptyChat ? "true" : undefined
+      "data-quiet": ctx.onChatScreen && ctx.isEmptyChat ? "true" : undefined,
+      "aria-busy": ctx.teamsProjectsUi && !ctx.teamContextReady ? "true" : undefined
+    },
+    ...(useMark
+      ? {
+          leading: "mark" as const,
+          onLeading: AppMessage.ToggledNavTree(),
+          leadingLabel: "Open navigation",
+          leadingTestId: "workspace-nav-mark"
+        }
+      : model.sidebarOpen
+        ? { leading: "none" as const }
+        : {
+            leading: "expand" as const,
+            onLeading: AppMessage.ToggledSidebar(),
+            leadingLabel: "Show sidebar",
+            leadingTestId: "toggle-sidebar-btn"
+          }),
+    title: titleHidden && ctx.sessionTitle.length === 0 ? "OpenAgents" : workspaceHeaderTitle(ctx),
+    titleHidden,
+    titleTestId: "workspace-header-title",
+    ...(ctx.onProjectWorkspaceScreen && ctx.workspaceProject?.paused
+      ? { ring: { state: "semantic" as const, tone: "warn" as const, label: "Paused" } }
+      : {}),
+    focus,
+    menu: MoreMenu(h, {
+      key: "workspace-header-menu",
+      label: "More",
+      size: "md",
+      align: "end",
+      testId: "workspace-header-menu",
+      items: buildWorkspaceHeaderMenu(model, ctx),
+      onPick: (value) => workspaceHeaderMenuTarget(model, ctx, value)
     })
-    .children(
-      h.div.class("flex items-center gap-1.5 min-w-0 flex-1").children(
-        !model.sidebarOpen
-          ? Button(h, {
-              color: "secondary",
-              variant: "ghost",
-              size: "xs",
-              uniform: true,
-              className: "hidden md:inline-flex shrink-0",
-              attrs: {
-                "aria-label": "Show sidebar",
-                title: "Show sidebar (⌘B)",
-                "data-testid": "toggle-sidebar-btn"
-              },
-              onClick: AppMessage.ToggledSidebar(),
-              children: Icon(h, { name: "panel-left", size: 15 })
-            })
-          : null,
-        Button(h, {
-          color: "secondary",
-          variant: "ghost",
-          size: model.isMobile ? "sm" : "xs",
-          uniform: true,
-          className: "md:hidden shrink-0",
-          attrs: {
-            "aria-label": "Toggle sidebar",
-            "data-testid": "mobile-toggle-sidebar-btn"
-          },
-          onClick: AppMessage.ToggledSidebar(),
-          children: Icon(h, { name: "panel-left", size: model.isMobile ? 17 : 15 })
-        }),
-        ctx.teamsProjectsUi && !ctx.teamContextReady
-          ? h.div.class("flex min-w-0 items-center").children(
-              h.span
-                .attrs({
-                  "data-testid": "sidebar-team-switcher",
-                  "aria-busy": "true",
-                  "aria-label": "Loading workspace context"
-                })
-                .class("sr-only"),
-              h.h1
-                .attrs({ "data-testid": "workspace-header-title" })
-                .class("sr-only")
-                .children("OpenAgents")
-            )
-          : h.div.class("flex min-w-0 items-center gap-1.5").children(
-              ctx.teamsProjectsUi
-                ? Button(h, {
-                    color: "secondary",
-                    variant: "ghost",
-                    size: "xs",
-                    className: hasSecondaryBreadcrumb
-                      ? "hidden sm:inline-flex min-w-0 max-w-[11rem] md:max-w-[14rem] shrink !px-1.5 font-medium text-primary"
-                      : "min-w-0 max-w-[12rem] sm:max-w-[14rem] shrink !px-1.5 font-medium text-primary",
-                    attrs: {
-                      "data-testid": "sidebar-team-switcher",
-                      title: `Open ${activeTeamName}`
-                    },
-                    onClick: AppMessage.OpenedTeams(),
-                    children: h.span.class("truncate").children(activeTeamName)
-                  })
-                : null,
-              ctx.teamsProjectsUi && hasSecondaryBreadcrumb
-                ? Icon(h, {
-                    name: "chevron-right",
-                    size: 12,
-                    className: "hidden sm:inline-block shrink-0 text-tertiary/70"
-                  })
-                : null,
-              ctx.onTeamsScreen
-                ? Icon(h, { name: "users", size: 15 })
-                : ctx.onEnvironmentsScreen
-                    ? Icon(h, { name: "git-branch", size: 15 })
-                    : ctx.onSettingsScreen
-                      ? Icon(h, {
-                          name:
-                            ctx.settingsSection === "accounts"
-                              ? "layers"
-                              : ctx.settingsSection === "notifications"
-                                ? "bell"
-                                : ctx.settingsSection === "voice"
-                                  ? "mic"
-                                  : ctx.settingsSection === "usage"
-                                    ? "activity"
-                                    : "settings",
-                          size: 15
-                        })
-                      : null,
-              ctx.onProjectsScreen
-                ? h.h1
-                    .attrs({ "data-testid": "workspace-header-title" })
-                    .class("oa-text-13 truncate font-medium text-primary")
-                    .children("Projects")
-                : ctx.onProjectWorkspaceScreen
-                  ? h.div.class("flex min-w-0 items-center gap-1.5").children(
-                      h.h1
-                        .attrs({ "data-testid": "workspace-header-title" })
-                        .class("oa-text-13 truncate font-medium text-primary")
-                        .children(
-                          h.span
-                            .attrs({ "data-testid": "workspace-header-project" })
-                            .children(ctx.workspaceProject?.name ?? "Project")
-                        ),
-                      ctx.workspaceProject?.paused
-                        ? Badge(h, {
-                            color: "warning",
-                            variant: "soft",
-                            size: "sm",
-                            children: "Paused"
-                          })
-                        : null
-                    )
-                  : ctx.onTeamsScreen
-                    ? h.h1
-                        .attrs({ "data-testid": "workspace-header-title" })
-                        .class("oa-text-13 truncate font-medium text-primary")
-                        .children("Teams")
-                    : ctx.onEnvironmentsScreen
-                      ? h.h1
-                          .attrs({ "data-testid": "workspace-header-title" })
-                          .class("oa-text-13 truncate font-medium text-primary")
-                          .children("Environments")
-                      : ctx.onSettingsScreen
-                        ? h.h1
-                            .attrs({ "data-testid": "workspace-header-title" })
-                            .class("oa-text-13 truncate font-medium text-primary")
-                            .children(
-                              ctx.settingsSection === "accounts"
-                                ? "Settings · Connected Accounts"
-                                : ctx.settingsSection === "notifications"
-                                  ? "Settings · Notifications"
-                                  : ctx.settingsSection === "voice"
-                                    ? "Settings · Voice"
-                                    : ctx.settingsSection === "usage"
-                                      ? "Settings · Usage & Credits"
-                                      : "Settings"
-                            )
-                        : ctx.headerProject !== null && ctx.sessionTitle.length > 0
-                          ? h.div.class("flex min-w-0 items-center gap-1.5").children(
-                              Button(h, {
-                                color: "secondary",
-                                variant: "ghost",
-                                size: "xs",
-                                className:
-                                  "oa-text-13 hidden sm:inline-flex min-w-0 max-w-[12rem] shrink truncate !px-1.5 font-medium text-secondary hover:text-primary",
-                                attrs: {
-                                  "data-testid": "workspace-header-project",
-                                  title: `Open ${ctx.headerProject.name} project`
-                                },
-                                onClick: AppMessage.OpenedProjectWorkspace({
-                                  projectId: ctx.headerProject.id
-                                }),
-                                children: ctx.headerProject.name
-                              }),
-                              Icon(h, {
-                                name: "chevron-right",
-                                size: 12,
-                                className: "hidden sm:inline-block shrink-0 text-tertiary/70"
-                              }),
-                              h.h1
-                                .attrs({ "data-testid": "workspace-header-title" })
-                                .class("oa-text-13 truncate font-medium text-primary")
-                                .children(ctx.sessionTitle)
-                            )
-                          : ctx.headerProject !== null
-                            ? h.h1
-                                .attrs({ "data-testid": "workspace-header-title" })
-                                .class("flex min-w-0 items-center")
-                                .children(
-                                  Button(h, {
-                                    color: "secondary",
-                                    variant: "ghost",
-                                    size: "xs",
-                                    className:
-                                      "oa-text-13 min-w-0 max-w-full sm:max-w-[14rem] shrink truncate !px-1.5 font-medium text-primary",
-                                    attrs: {
-                                      "data-testid": "workspace-header-project",
-                                      title: `Open ${ctx.headerProject.name} project`
-                                    },
-                                    onClick: AppMessage.OpenedProjectWorkspace({
-                                      projectId: ctx.headerProject.id
-                                    }),
-                                    children: ctx.headerProject.name
-                                  })
-                                )
-                            : ctx.teamsProjectsUi && ctx.sessionTitle.length === 0
-                              ? h.h1
-                                  .attrs({ "data-testid": "workspace-header-title" })
-                                  .class("sr-only")
-                                  .children("OpenAgents")
-                              : h.h1
-                                  .attrs({ "data-testid": "workspace-header-title" })
-                                  .class("oa-text-13 truncate font-medium text-primary")
-                                  .children(ctx.sessionTitle || "OpenAgents")
-            )
-      ),
-      h.div.class("flex shrink-0 items-center gap-1 sm:gap-1.5").children(
-        ctx.onProjectWorkspaceScreen
-          ? Button(h, {
-              color: "secondary",
-              variant: model.projectOverviewOpen ? "soft" : "ghost",
-              size: model.isMobile ? "sm" : "xs",
-              uniform: model.isMobile,
-              attrs: {
-                "data-testid": "toggle-project-overview-btn",
-                "aria-label": model.projectOverviewOpen
-                  ? "Hide Overview panel"
-                  : "Show Overview panel",
-                "aria-pressed": String(model.projectOverviewOpen),
-                title: "Toggle Overview panel"
-              },
-              onClick: AppMessage.ToggledProjectOverview(),
-              children: [
-                Icon(h, { name: "panel-right", size: model.isMobile ? 16 : 13 }),
-                h.span.class("hidden sm:inline").children("Overview")
-              ]
-            })
-          : null,
-        ctx.onProjectWorkspaceScreen
-          ? Button(h, {
-              color: "secondary",
-              variant: "ghost",
-              size: model.isMobile ? "sm" : "xs",
-              uniform: model.isMobile,
-              attrs: {
-                "data-testid": "open-project-settings-btn",
-                "aria-label": "Project settings",
-                title: "Project settings"
-              },
-              onClick: AppMessage.OpenedProjectSettings(),
-              children: [
-                Icon(h, { name: "settings", size: model.isMobile ? 16 : 13 }),
-                h.span.class("hidden sm:inline").children("Settings")
-              ]
-            })
-          : null,
-        !ctx.isDesktop &&
-        !model.isMobile &&
-        ctx.onChatScreen &&
-        ctx.authStatus?.workosEnabled &&
-        ctx.authStatus.checked &&
-        ctx.authStatus.signedIn &&
-        !ctx.authStatus.githubConnected
-          ? ButtonLink(h, {
-              href:
-                model.sessionId && model.sessionId !== "demo"
-                  ? `/api/auth/github/connect?return_to=${encodeURIComponent(`/chat/${model.sessionId}`)}`
-                  : `/api/auth/github/connect?return_to=${encodeURIComponent("/settings/accounts")}`,
-              color: "primary",
-              variant: "soft",
-              size: "xs",
-              pill: true,
-              className: "hidden md:inline-flex",
-              attrs: { "data-testid": "header-connect-github" },
-              children: [Icon(h, { name: "git-branch", size: 12 }), h.span("Connect GitHub")]
-            })
-          : null,
-        ctx.onChatScreen && !model.isMobile && !ctx.isEmptyChat && !ctx.isLoadingConversation
-          ? h.span.class("hidden md:inline-flex").children(
-              CopyButton(h, {
-                key: `copy-chat-${model.sessionId}`,
-                props: {
-                  copyValue: ctx.fullChatCopyText,
-                  size: "xs",
-                  variant: "ghost",
-                  color: "secondary",
-                  uniform: true,
-                  ariaLabel: "Copy chat"
-                }
-              })
-            )
-          : null,
-        ctx.onChatScreen && (!model.sidebarOpen || model.isMobile)
-          ? Button(h, {
-              color: "secondary",
-              variant: "ghost",
-              size: model.isMobile ? "sm" : "xs",
-              uniform: true,
-              attrs: {
-                "aria-label": "New chat",
-                title: model.isMobile ? "New chat" : "New chat (⌃N)",
-                "data-testid": "header-new-chat-btn"
-              },
-              onClick: AppMessage.ExecutedPaletteAction({ action: "new-chat" }),
-              children: Icon(h, { name: "square-pen", size: model.isMobile ? 16 : 14 })
-            })
-          : null,
-        ctx.onChatScreen &&
-        !model.isMobile &&
-        !ctx.isEmptyChat &&
-        !ctx.isLoadingConversation &&
-        model.activityLogMode !== "zen"
-          ? Button(h, {
-              color: "secondary",
-              variant: model.threadDetailsOpen ? "soft" : "ghost",
-              size: "xs",
-              uniform: true,
-              className: "hidden xl:inline-flex",
-              attrs: {
-                "aria-label": model.threadDetailsOpen
-                  ? "Hide right sidebar"
-                  : "Show right sidebar",
-                "aria-pressed": String(model.threadDetailsOpen),
-                title: model.threadDetailsOpen ? "Hide right sidebar" : "Show right sidebar",
-                "data-testid": "toggle-thread-details-btn"
-              },
-              onClick: AppMessage.ToggledThreadDetails(),
-              children: Icon(h, { name: "panel-right", size: 14 })
-            })
-          : null,
-        ctx.extendedUi &&
-        ctx.onChatScreen &&
-        !model.isMobile &&
-        (model.isUltrawide || model.splitThreadId !== null) &&
-        !ctx.isEmptyChat &&
-        !ctx.isLoadingConversation &&
-        model.activityLogMode !== "zen"
-          ? Button(h, {
-              color: "secondary",
-              variant: model.splitThreadId !== null ? "soft" : "ghost",
-              size: "xs",
-              uniform: true,
-              className: "hidden xl:inline-flex",
-              attrs: {
-                "aria-label":
-                  model.splitThreadId !== null
-                    ? "Close split-thread compare"
-                    : "Compare another thread side-by-side",
-                "aria-pressed": String(model.splitThreadId !== null),
-                title: "Split-thread compare (⌘⌥\\)",
-                "data-testid": "toggle-split-thread-btn"
-              },
-              onClick: AppMessage.ToggledSplitThreadCompare(),
-              children: Icon(h, { name: "columns", size: 14 })
-            })
-          : null,
-        ctx.extendedUi && ctx.onChatScreen && !model.isMobile
-          ? Button(h, {
-              color: "secondary",
-              variant: model.btwOpen ? "soft" : "ghost",
-              size: "xs",
-              uniform: true,
-              className: "hidden md:inline-flex",
-              attrs: {
-                "aria-label": "Quick Side Question (/btw)",
-                title: "Quick Side Question (/btw, ⌘⇧K)",
-                "data-testid": "header-btw-btn"
-              },
-              onClick: AppMessage.OpenedBtw(),
-              children: Icon(h, { name: "message-square", size: 14 })
-            })
-          : null
-      )
-    )
+  })
+}
+
+/** The destination list of the web shell: Threads, Projects, Agents, Settings. */
+export const buildWorkspaceNavTree = (
+  model: AppModel,
+  ctx: WorkspaceHeaderViewContext
+): ReadonlyArray<ConnectorTreeNode> => {
+  const signedIn = ctx.authStatus?.signedIn === true
+  return [
+    // The thread list is the sidebar: picking Threads opens it.
+    { id: "threads:more", label: "Threads", icon: "message-square" },
+    ...(ctx.teamsProjectsUi
+      ? [
+          {
+            id: "projects",
+            label: "Projects",
+            icon: "layers" as const,
+            children: [
+              ...ctx.projects.slice(0, 5).map((project) => ({
+                id: `project:${project.id}`,
+                label: project.name,
+                named: true
+              })),
+              { id: "projects:all", label: "All" }
+            ]
+          }
+        ]
+      : []),
+    {
+      id: "agents",
+      label: "Agents",
+      icon: "bot",
+      children: [
+        ...(ctx.teamsProjectsUi ? [{ id: "agents:teams", label: "Teams" }] : []),
+        { id: "agents:environments", label: "Environments" }
+      ]
+    },
+    {
+      id: "settings",
+      label: "Settings",
+      icon: "sliders",
+      children: [
+        { id: "settings:general", label: "General" },
+        { id: "settings:credits", label: "Credits" },
+        ...(signedIn ? [{ id: "settings:logout", label: "Log out" }] : []),
+        ...(model.activityLogMode === "zen" ? [{ id: "settings:focus", label: "Exit focus" }] : [])
+      ]
+    }
+  ]
+}
+
+const workspaceNavTreeCurrentId = (ctx: WorkspaceHeaderViewContext): string | undefined =>
+  ctx.onProjectsScreen
+    ? "projects:all"
+    : ctx.onProjectWorkspaceScreen && ctx.workspaceProject !== null
+      ? `project:${ctx.workspaceProject.id}`
+      : ctx.onTeamsScreen
+        ? "agents:teams"
+        : ctx.onEnvironmentsScreen
+          ? "agents:environments"
+          : ctx.onSettingsScreen
+            ? ctx.settingsSection === "usage"
+              ? "settings:credits"
+              : "settings:general"
+            : ctx.onChatScreen
+              ? "threads:more"
+              : undefined
+
+/** What picking a destination does. `null` for an id that only changes the shell. */
+export const workspaceNavTreeTarget = (id: string): AppMessage | null => {
+  if (id.startsWith("project:")) {
+    return AppMessage.OpenedProjectWorkspace({ projectId: id.slice("project:".length) })
+  }
+  switch (id) {
+    case "threads:new":
+      return AppMessage.ExecutedPaletteAction({ action: "new-chat" })
+    case "projects:all":
+      return AppMessage.OpenedProjects()
+    case "agents:teams":
+      return AppMessage.OpenedTeams()
+    case "agents:environments":
+      return AppMessage.OpenedEnvironments()
+    case "settings:general":
+      return AppMessage.OpenedSettings({ section: "general" })
+    case "settings:credits":
+      return AppMessage.OpenedSettings({ section: "usage" })
+    case "settings:logout":
+      return AppMessage.RequestedSignOut()
+    case "settings:focus":
+      return AppMessage.ToggledZenMode()
+    default:
+      return null
+  }
+}
+
+export const renderWorkspaceNavTree = (
+  h: AppViewH,
+  model: AppModel,
+  ctx: WorkspaceHeaderViewContext
+) => {
+  const currentId = workspaceNavTreeCurrentId(ctx)
+  return NavTree(h, {
+    key: "workspace-nav-tree",
+    open: model.navTreeOpen,
+    onClose: AppMessage.ClosedNavTree(),
+    testId: "workspace-nav-tree",
+    tree: ConnectorTree(h, {
+      key: `workspace-nav-tree-list-${currentId ?? "none"}`,
+      props: {
+        label: "Navigation",
+        nodes: buildWorkspaceNavTree(model, ctx) as ReadonlyArray<never>,
+        testId: "workspace-nav",
+        ...(currentId !== undefined ? { currentId } : {})
+      },
+      onEmit: { Selected: ({ id }) => AppMessage.PickedNavTree({ id }) }
+    })
+  })
 }
 
 export { type DesktopHostSelectSummary }

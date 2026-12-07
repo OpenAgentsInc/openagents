@@ -118,7 +118,7 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
           yield* play.expect(Locator.testId("sidebar-projects-btn")).toExist()
           yield* play.expect(Locator.testId("rail-pull-requests-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("rail-issues-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("sidebar-lifecycle-filter")).toBeAbsent()
+          yield* play.expect(Locator.testId("sidebar-filter-active")).toBeAbsent()
           yield* play.expect(Locator.testId("composer-mic-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("composer-live-voice-btn")).toBeAbsent()
 
@@ -146,8 +146,7 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
 
           // Rail Home icon links to / (native server route), no top-right Back to Chat button
           yield* play.expect(Locator.testId("back-to-chat-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("rail-home-btn")).toHaveAttribute("href", "/")
-          yield* play.expect(Locator.testId("rail-home-btn")).toHaveAttribute("data-native-nav", "true")
+          yield* play.expect(Locator.testId("rail-home-btn")).toExist()
           yield* play.expect(Locator.testId("sidebar-palette-btn")).toExist()
           yield* play.click(Locator.testId("sidebar-new-chat"))
           yield* TestClock.adjust("40 millis")

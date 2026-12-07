@@ -8,7 +8,7 @@ import { OA_DEFAULT_MODELS } from "@openagentsinc/ui/composer"
 import { Icon, type IconName } from "@openagentsinc/ui/icons"
 import { Advanced, RingGlyph, Row, RowList, type UiSlot } from "@openagentsinc/ui"
 import { type ProjectRowItem, ProjectRows } from "@openagentsinc/ui/workbench"
-import { Alert, Button, ButtonLink, EmptyMessage, Input, Select, Switch, Textarea } from "@openagentsinc/ui/primitives"
+import { Alert, Button, EmptyMessage, Input, Select, Switch, Textarea } from "@openagentsinc/ui/primitives"
 import { ArchiveProjectCommand, CommandAck, DeleteProjectCommand, NavigateLocationCommand, SaveProjectAck, SaveProjectCommand } from "../commands/SessionCommands.ts"
 import { classifyWorkspaceQueryFailure, CloudAccessState, ProjectsQuery } from "../queries/WorkspaceQueries.ts"
 
@@ -821,18 +821,6 @@ export const ProjectsPage = Html.component({
             isEditing || effectiveCloudState === "unauthenticated"
               ? null
               : h.div.class("flex items-center gap-1").children(
-                ButtonLink(h, {
-                  href: "/attention",
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "sm",
-                  uniform: true,
-                  attrs: {
-                    "data-testid": "projects-attention-inbox-link",
-                    "aria-label": "Attention"
-                  },
-                  children: Icon(h, { name: "bell", size: 14 })
-                }),
                 Button(h, {
                   color: "primary",
                   variant: "solid",

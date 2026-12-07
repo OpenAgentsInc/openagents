@@ -1278,9 +1278,10 @@ describe("ADE-4 @effect/ui HtmlPlay: Knowledge/Reader Mode & Briefings Sidebar S
         })
         yield* TestClock.adjust("50 millis")
         yield* sbPlay.expect(Locator.testId("sidebar-filter-briefings")).toExist()
-        yield* sbPlay.expect(Locator.testId("sidebar-filter-briefings-count")).toHaveText("2")
+        yield* sbPlay.expect(Locator.testId("sidebar-filter-briefings")).toHaveText(/2$/)
 
         // 4. Clicking Briefings shelf reveals monochrome signal cards with all 4 1-click actions
+        yield* sbPlay.click(Locator.testId("sidebar-menu"))
         yield* sbPlay.click(Locator.testId("sidebar-filter-briefings"))
         yield* TestClock.adjust("30 millis")
         yield* sbPlay.expect(Locator.testId("briefings-panel")).toExist()
@@ -1307,9 +1308,7 @@ describe("ADE-4 @effect/ui HtmlPlay: Knowledge/Reader Mode & Briefings Sidebar S
         yield* TestClock.adjust("30 millis")
         expect(statusUpdates).toContainEqual({ itemId: "brit_ui_1", status: "read" })
 
-        // Verify sidebar still has overflow-x-hidden
-        const sidebarNode = play.root.get(Locator.testId("workspace-sidebar"))
-        expect(attrOf(sidebarNode, "class") ?? "").toContain("overflow-x-hidden")
+        yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
       }).pipe(Effect.provide(appLayer))
     }
   )

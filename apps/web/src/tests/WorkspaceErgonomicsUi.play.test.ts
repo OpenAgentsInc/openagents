@@ -251,9 +251,9 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
 
       // Sidebar lifecycle filter (extended UI), Transcript Fork button & Minimap exist
       if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
-        yield* play.expect(Locator.testId("sidebar-lifecycle-filter")).toExist()
+        yield* play.expect(Locator.testId("sidebar-filter-active")).toExist()
       } else {
-        yield* play.expect(Locator.testId("sidebar-lifecycle-filter")).toBeAbsent()
+        yield* play.expect(Locator.testId("sidebar-filter-active")).toBeAbsent()
       }
       yield* play.expect(Locator.testId("message-fork-msg-2")).toExist()
       yield* play.expect(Locator.testId("timeline-minimap")).toExist()
@@ -297,6 +297,7 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       yield* TestClock.adjust("20 millis")
 
       // Archive thread shows 5-second Undo toast, which auto-expires after 5s
+      yield* play.click(Locator.testId("sidebar-row-menu-sess_ergo_34"))
       yield* play.click(Locator.testId("sidebar-archive-sess_ergo_34"))
       yield* TestClock.adjust("50 millis")
       yield* play.expect(Locator.testId("thread-undo-toast")).toExist()

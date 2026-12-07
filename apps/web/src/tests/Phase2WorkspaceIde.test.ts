@@ -302,6 +302,7 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         yield* play.expect(Locator.testId("sidebar-search")).toBeAbsent()
 
         // 1b. Clicking Recent filter icon toggles the session filter input and preserves toggle on zero matches
+        yield* play.click(Locator.testId("sidebar-menu"))
         yield* play.click(Locator.testId("sidebar-filter-toggle"))
         yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.testId("sidebar-search")).toExist()
@@ -311,8 +312,9 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         yield* play.expect(Locator.text("Main Thread")).toBeAbsent()
         yield* play.type(Locator.testId("sidebar-search"), "nonexistent-thread")
         yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.text("No matching sessions")).toExist()
+        yield* play.expect(Locator.testId("workspace-sidebar-empty")).toExist()
         yield* play.expect(Locator.testId("sidebar-filter-toggle")).toExist()
+        yield* play.click(Locator.testId("sidebar-menu"))
         yield* play.click(Locator.testId("sidebar-filter-toggle"))
         yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.testId("sidebar-search")).toBeAbsent()
@@ -389,7 +391,7 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
 
           // Sidebar auto-closes on mobile after hydration so chat takes full width
           yield* play.expect(Locator.testId("workspace-sidebar")).toBeAbsent()
-          yield* play.expect(Locator.testId("mobile-toggle-sidebar-btn")).toExist()
+          yield* play.expect(Locator.testId("workspace-nav-mark")).toExist()
           yield* play.expect(Locator.testId("workspace-header-title")).toExist()
           yield* play.expect(Locator.testId("header-new-chat-btn")).toExist()
 
@@ -400,7 +402,9 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
           yield* play.expect(Locator.testId("toggle-thread-details-btn")).toBeAbsent()
 
           // Tapping header drawer toggle opens sidebar + backdrop
-          yield* play.click(Locator.testId("mobile-toggle-sidebar-btn"))
+          yield* play.click(Locator.testId("workspace-nav-mark"))
+          yield* TestClock.adjust("20 millis")
+          yield* play.click(Locator.testId("workspace-nav-row-threads:more"))
           yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
           yield* play.expect(Locator.testId("mobile-sidebar-backdrop")).toExist()
@@ -411,7 +415,9 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
           yield* play.expect(Locator.testId("workspace-sidebar")).toBeAbsent()
 
           // Opening drawer and tapping backdrop closes it
-          yield* play.click(Locator.testId("mobile-toggle-sidebar-btn"))
+          yield* play.click(Locator.testId("workspace-nav-mark"))
+          yield* TestClock.adjust("20 millis")
+          yield* play.click(Locator.testId("workspace-nav-row-threads:more"))
           yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
           yield* play.click(Locator.testId("mobile-sidebar-backdrop"))
@@ -553,48 +559,26 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
         yield* TestClock.adjust("50 millis")
         yield* play.expect(Locator.testId(`sidebar-conv-${uuidA}`)).toExist()
-        // Active background chat appears ONCE in Working — NOT duplicated in Recent
-        yield* play.expect(Locator.testId(`sidebar-working-conv-${uuidB}`)).toExist()
-        yield* play.expect(Locator.testId(`sidebar-conv-${uuidB}`)).toBeAbsent()
+        // One flat list: the working chat shows once, with the working arc
+        yield* play.expect(Locator.testId(`sidebar-conv-${uuidB}`)).toExist()
 
-        const findBySlot = (node: TestHost.TestNode, slot: string): TestHost.TestElement | null => {
+        const findRing = (node: TestHost.TestNode): TestHost.TestElement | null => {
           if (node._tag !== "Element") return null
-          if (node.attrs["data-slot"] === slot) return node
+          if ((node.attrs["class"] ?? "").split(" ").includes("oa-ring")) return node
           for (const child of node.children) {
-            const hit = findBySlot(child, slot)
+            const hit = findRing(child)
             if (hit !== null) return hit
           }
           return null
         }
-        const textOf = (node: TestHost.TestNode): string => {
-          if (node._tag === "Text") return node.text
-          if (node._tag !== "Element") return ""
-          return node.children.map(textOf).join("")
-        }
+        const ringState = (id: string) =>
+          findRing(play.root.get(Locator.testId(`sidebar-conv-${id}`)))?.attrs["data-state"]
 
-        const selectedRow = play.root.get(Locator.testId(`sidebar-conv-${uuidA}`))
-        const bgRow = play.root.get(Locator.testId(`sidebar-working-conv-${uuidB}`))
+        // The selected idle chat shows the current ring, the background chat the working arc
+        assert.strictEqual(ringState(uuidA), "active")
+        assert.strictEqual(ringState(uuidB), "working")
 
-        const selectedDot = findBySlot(selectedRow, "session-state-dot")
-        const bgDot = findBySlot(bgRow, "session-state-dot")
-
-        // Selected idle chat is idle (not bogus green "active"), unselected running chat is blue "running"
-        assert.strictEqual(selectedDot?.attrs["data-state"], "idle")
-        assert.strictEqual(bgDot?.attrs["data-state"], "running")
-
-        // Subtitles show Personal / Project instead of raw UUIDs
-        const selectedMetaEl = findBySlot(selectedRow, "sidebar-row-meta")
-        const bgMetaEl = findBySlot(bgRow, "sidebar-row-meta")
-        assert.isNotNull(selectedMetaEl)
-        assert.isNotNull(bgMetaEl)
-        const selectedMetaText = selectedMetaEl ? textOf(selectedMetaEl) : ""
-        const bgMetaText = bgMetaEl ? textOf(bgMetaEl) : ""
-        assert.notInclude(selectedMetaText, uuidA)
-        assert.include(selectedMetaText, "Personal")
-        assert.notInclude(bgMetaText, uuidB)
-        assert.include(bgMetaText, "OpenAgents")
-
-        // When background turn finishes in Convex stream, it leaves Working and moves to Recent as idle
+        // When the background turn finishes it goes back to idle
         latestConvs = {
           conversations: [
             {
@@ -614,14 +598,8 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         }
         yield* PubSub.publish(convPubSub, latestConvs)
         yield* TestClock.adjust("30 millis")
-        yield* play.expect(Locator.testId(`sidebar-working-conv-${uuidB}`)).toBeAbsent()
-        yield* play.expect(Locator.testId(`sidebar-conv-${uuidB}`)).toExist()
-
-        const bgDotAfter = findBySlot(
-          play.root.get(Locator.testId(`sidebar-conv-${uuidB}`)),
-          "session-state-dot"
-        )
-        assert.strictEqual(bgDotAfter?.attrs["data-state"], "idle")
+        yield* TestHost.settle
+        assert.strictEqual(ringState(uuidB), "idle")
       }).pipe(Effect.provide(testLayer))
 
       // Verify SessionEventStore.layerMemory tracks activeTurnId on start, complete, and updateTurnState

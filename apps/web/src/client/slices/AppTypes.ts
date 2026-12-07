@@ -250,6 +250,8 @@ export const AppModel = Schema.Struct({
   webUpdate: Schema.NullOr(AppUpdateState),
   activityLogMode: ActivityLogDisplayMode,
   preZenSidebarOpen: Schema.Boolean,
+  /** The navigation tree the mark opens on phone and in focus mode. */
+  navTreeOpen: Schema.Boolean,
   minimapEnabled: Schema.Boolean,
   advancedProjectView: Schema.Boolean,
   autoSettleInactiveDays: Schema.Number,
@@ -308,6 +310,12 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledGated: {},
   ToggledSidebar: {},
   ClosedSidebar: {},
+  ToggledNavTree: {},
+  ClosedNavTree: {},
+  PickedNavTree: { id: Schema.String },
+  RequestedCopyChat: { text: Schema.String },
+  /** Opens a same-origin page in this tab, such as the site home or the GitHub connect flow. */
+  RequestedOpenPath: { url: Schema.String },
   ToggledThreadDetails: {},
   RequestedDetailsHandoff: {
     target: Schema.Literals(["cloud", "desktop"]),
@@ -550,7 +558,6 @@ export const isChatWorkspaceRoute = (route: AppRoute): boolean =>
   isChatRoute(route) ||
   route._tag === "Projects" ||
   route._tag === "ProjectWorkspace" ||
-  route._tag === "Attention" ||
   route._tag === "Teams" ||
   route._tag === "Environments" ||
   route._tag === "Settings" ||
@@ -638,9 +645,7 @@ export const authRedirectPathForRoute = (route: AppRoute): string =>
         ? "/projects"
         : route._tag === "ProjectWorkspace"
           ? `/projects/${encodeURIComponent(route.params.id)}`
-          : route._tag === "Attention"
-            ? "/attention"
-            : route._tag === "Teams"
+          : route._tag === "Teams"
             ? "/teams"
             : route._tag === "Environments"
               ? "/environments"
@@ -743,6 +748,7 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     webUpdate: null,
     activityLogMode: "show_all" as const,
     preZenSidebarOpen: true,
+    navTreeOpen: false,
     minimapEnabled: true,
     advancedProjectView: false,
     autoSettleInactiveDays: AUTO_SETTLE_DEFAULT_INACTIVE_DAYS,

@@ -248,19 +248,15 @@ describe("Universal Introspection Sidebar Sections (#14180)", () => {
           yield* TestClock.adjust("100 millis")
 
           // Live working chat appears ONCE in Working — never duplicated in Recent
-          yield* play.expect(Locator.testId("sidebar-working-conv-cnv_running_1")).toExist()
-          yield* play.expect(Locator.testId("sidebar-conv-cnv_running_1")).toBeAbsent()
+          yield* play.expect(Locator.testId("sidebar-conv-cnv_running_1")).toExist()
 
           // 4-hour-old stale activeTurnId chat is NOT shown in Working — appears once as idle in Recent
-          yield* play.expect(Locator.testId("sidebar-working-conv-cnv_stale_4h")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-conv-cnv_stale_4h")).toExist()
 
           // Empty zero-message "New chat" conversations (lastEventId === 0) NEVER appear in sidebar
           yield* play.expect(Locator.testId("sidebar-conv-cnv_empty_draft_1")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-conv-cnv_empty_draft_2")).toBeAbsent()
-          yield* play.expect(Locator.text("New chat")).toBeAbsent()
 
-          yield* play.expect(Locator.testId("sidebar-working-local:tmux:dev:0.0")).toExist()
           yield* play.expect(Locator.testId("sidebar-tui-local:tmux:dev:0.0")).toExist()
           yield* play.expect(Locator.text("Other Harnesses")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-machine-host_4080")).toBeAbsent()
@@ -310,8 +306,8 @@ describe("Universal Introspection Sidebar Sections (#14180)", () => {
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
-          yield* play.expect(Locator.testId("sidebar-sessions-loading")).toExist()
-          yield* play.expect(Locator.text("No sessions yet")).toBeAbsent()
+          yield* play.expect(Locator.testId("workspace-sidebar-loading")).toExist()
+          yield* play.expect(Locator.testId("workspace-sidebar-empty")).toBeAbsent()
         }).pipe(Effect.provide(unconfirmedLayer))
 
         // 2. Pending Convex stream shows spinner until confirmed empty arrives
@@ -335,13 +331,13 @@ describe("Universal Introspection Sidebar Sections (#14180)", () => {
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("100 millis")
-          yield* play.expect(Locator.testId("sidebar-sessions-loading")).toExist()
-          yield* play.expect(Locator.text("No sessions yet")).toBeAbsent()
+          yield* play.expect(Locator.testId("workspace-sidebar-loading")).toExist()
+          yield* play.expect(Locator.testId("workspace-sidebar-empty")).toBeAbsent()
 
           // After Convex confirms 0 sessions, spinner disappears and empty state appears
           yield* TestClock.adjust("500 millis")
-          yield* play.expect(Locator.testId("sidebar-sessions-loading")).toBeAbsent()
-          yield* play.expect(Locator.text("No sessions yet")).toExist()
+          yield* play.expect(Locator.testId("workspace-sidebar-loading")).toBeAbsent()
+          yield* play.expect(Locator.testId("workspace-sidebar-empty")).toExist()
         }).pipe(Effect.provide(pendingLayer))
       })
   )

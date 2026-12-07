@@ -2,9 +2,7 @@
 import { Command, Query, UiSchema } from "effect/ui"
 import { Effect, Layer, Schema } from "effect"
 import {
-  AttentionInboxResponse,
   CreateInteractionResponse,
-  EMPTY_ATTENTION_INBOX_RESPONSE,
   EMPTY_PROJECT_INTERACTIONS_RESPONSE,
   InteractionDeliveryChannel,
   InteractionRecord,
@@ -68,40 +66,6 @@ export class ProjectInteractionsQuery extends Query.Service<ProjectInteractionsQ
 
   static readonly layerSsr = this.toLayer(({ projectId }) =>
     Effect.succeed(EMPTY_PROJECT_INTERACTIONS_RESPONSE(projectId))
-  )
-}
-
-export class AttentionInboxQuery extends Query.Service<AttentionInboxQuery>()(
-  "openagents/AttentionInboxQuery",
-  {
-    args: {
-      refresh: Schema.Number
-    },
-    success: AttentionInboxResponse,
-    error: InteractionQueryError,
-    tags: [ProjectInteractionsTag],
-    staleTime: "0 millis"
-  }
-) {
-  static readonly layerBrowser = this.toLayer(() =>
-    Effect.tryPromise({
-      try: () =>
-        fetchSchemaJson("/api/projections/attention", AttentionInboxResponse, {
-          method: "GET",
-          credentials: "same-origin",
-          cache: "no-store",
-          errorFallback: "Failed to load attention inbox"
-        }),
-      catch: toQueryError
-    })
-  )
-
-  static readonly layerSsr = this.toLayer(() =>
-    Effect.succeed({
-      interactions: [...EMPTY_ATTENTION_INBOX_RESPONSE.interactions],
-      openCount: 0,
-      replyReadyCount: 0
-    })
   )
 }
 
@@ -285,12 +249,6 @@ export class WithdrawProjectInteractionCommand extends Command.Service<WithdrawP
 }
 
 import {
-  AttentionRoutingCommandsBrowser,
-  AttentionRoutingCommandsNoop,
-  AttentionRoutingQueriesBrowser,
-  AttentionRoutingQueriesSsr
-} from "./AttentionRoutingQueries.ts"
-import {
   ProPrimitivesCommandsBrowser,
   ProPrimitivesCommandsNoop,
   ProPrimitivesQueriesBrowser,
@@ -299,15 +257,11 @@ import {
 
 export const InteractionQueriesBrowser = Layer.mergeAll(
   ProjectInteractionsQuery.layerBrowser,
-  AttentionInboxQuery.layerBrowser,
-  AttentionRoutingQueriesBrowser,
   ProPrimitivesQueriesBrowser
 )
 
 export const InteractionQueriesSsr = Layer.mergeAll(
   ProjectInteractionsQuery.layerSsr,
-  AttentionInboxQuery.layerSsr,
-  AttentionRoutingQueriesSsr,
   ProPrimitivesQueriesSsr
 )
 
@@ -315,7 +269,6 @@ export const InteractionCommandsBrowser = Layer.mergeAll(
   CreateProjectInteractionCommand.layerBrowser,
   ResolveProjectInteractionCommand.layerBrowser,
   WithdrawProjectInteractionCommand.layerBrowser,
-  AttentionRoutingCommandsBrowser,
   ProPrimitivesCommandsBrowser
 )
 
@@ -323,6 +276,5 @@ export const InteractionCommandsNoop = Layer.mergeAll(
   CreateProjectInteractionCommand.layerNoop,
   ResolveProjectInteractionCommand.layerNoop,
   WithdrawProjectInteractionCommand.layerNoop,
-  AttentionRoutingCommandsNoop,
   ProPrimitivesCommandsNoop
 )

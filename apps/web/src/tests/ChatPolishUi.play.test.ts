@@ -334,19 +334,18 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       })
       yield* TestClock.adjust("80 millis")
 
-      // Sidebar has overflow-x-hidden so horizontal scrolling can never clip primary nav
-      const sidebarNode = play.root.get(Locator.testId("workspace-sidebar"))
-      expect(attrOf(sidebarNode, "class") ?? "").toContain("overflow-x-hidden")
+      yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
 
       // Lifecycle shelf buttons exist only when extended Web workspace UI is enabled
       if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
-        yield* play.expect(Locator.testId("sidebar-lifecycle-filter")).toExist()
-        yield* play.expect(Locator.testId("sidebar-filter-active-count")).toHaveText("1")
-        yield* play.expect(Locator.testId("sidebar-filter-snoozed-count")).toHaveText("1")
-        yield* play.expect(Locator.testId("sidebar-filter-settled-count")).toHaveText("1")
-        yield* play.expect(Locator.testId("sidebar-filter-archived-count")).toHaveText("2")
+        yield* play.expect(Locator.testId("sidebar-filter-active")).toExist()
+        yield* play.expect(Locator.testId("sidebar-filter-active")).toHaveText(/1$/)
+        yield* play.expect(Locator.testId("sidebar-filter-snoozed")).toHaveText(/1$/)
+        yield* play.expect(Locator.testId("sidebar-filter-settled")).toHaveText(/1$/)
+        yield* play.expect(Locator.testId("sidebar-filter-archived")).toHaveText(/2$/)
 
         // Open Archive shelf -> both archived conversations appear
+        yield* play.click(Locator.testId("sidebar-menu"))
         yield* play.click(Locator.testId("sidebar-filter-archived"))
         yield* TestClock.adjust("30 millis")
         yield* play.expect(Locator.testId("sidebar-archived-sess_archived_1")).toExist()
@@ -360,11 +359,12 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
         yield* play.expect(Locator.testId("composer-input")).toBeAbsent()
 
         // Clicking Archive shelf again collapses cleanly back to Active threads
+        yield* play.click(Locator.testId("sidebar-menu"))
         yield* play.click(Locator.testId("sidebar-filter-archived"))
         yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.testId("sidebar-conv-sess_active_1")).toExist()
       } else {
-        yield* play.expect(Locator.testId("sidebar-lifecycle-filter")).toBeAbsent()
+        yield* play.expect(Locator.testId("sidebar-filter-active")).toBeAbsent()
         yield* play.expect(Locator.testId("sidebar-conv-sess_active_1")).toExist()
       }
     }).pipe(Effect.provide(makePolishAppLayer()))
@@ -529,9 +529,11 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       yield* TestClock.adjust("20 millis")
 
       // Header panel-right button toggles right details sidebar off and back on
+      yield* play.click(Locator.testId("workspace-header-menu"))
       yield* play.click(Locator.testId("toggle-thread-details-btn"))
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("thread-details-card")).toBeAbsent()
+      yield* play.click(Locator.testId("workspace-header-menu"))
       yield* play.click(Locator.testId("toggle-thread-details-btn"))
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("thread-details-card")).toExist()
