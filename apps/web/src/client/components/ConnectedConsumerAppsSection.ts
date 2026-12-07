@@ -8,18 +8,9 @@ import {
   EMPTY_CONSUMER_APPS_LIST_RESPONSE,
   type ConsumerAppConnectionStatus
 } from "@openagentsinc/shared/consumer-oauth.ts"
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemTitle
-} from "@openagentsinc/ui/ai"
-import {
-  Alert,
-  Badge,
-  Button,
-  LoadingIndicator
-} from "@openagentsinc/ui/primitives"
+import { Icon } from "@openagentsinc/ui/icons"
+import { Button, type RingGlyphOptions } from "@openagentsinc/ui/primitives"
+import { SettingsNote, SettingsRow, SettingsSection } from "@openagentsinc/ui/workbench"
 import {
   ConsumerAppsQuery,
   DisconnectConsumerAppAck,
@@ -72,7 +63,7 @@ const ConnectGoogleDriveCmd = Command.make(
         if (!res.ok) {
           return ConnectedConsumerAppsSectionMessage.SettledConnectGoogleDrive({
             ok: false,
-            message: `Could not start Google Drive OAuth (HTTP ${res.status})`
+            message: "We couldn't start the Google Drive login."
           })
         }
         const data = (await res.json()) as {
@@ -82,8 +73,7 @@ const ConnectGoogleDriveCmd = Command.make(
         if (data.clientConfigured === false) {
           return ConnectedConsumerAppsSectionMessage.SettledConnectGoogleDrive({
             ok: false,
-            message:
-              "Google OAuth client credentials are not configured on this server (OA_OAUTH_GOOGLE_CLIENT_ID)."
+            message: "Google login isn't set up on this server."
           })
         }
         if (typeof data.authorizeUrl === "string" && data.authorizeUrl.startsWith("https://")) {
@@ -96,12 +86,12 @@ const ConnectGoogleDriveCmd = Command.make(
           }
           return ConnectedConsumerAppsSectionMessage.SettledConnectGoogleDrive({
             ok: true,
-            message: "Opening Google Drive authorization…"
+            message: "Opening Google Drive…"
           })
         }
         return ConnectedConsumerAppsSectionMessage.SettledConnectGoogleDrive({
           ok: false,
-          message: "Server did not return a valid authorizeUrl."
+          message: "We couldn't start the Google Drive login."
         })
       } catch (err) {
         return ConnectedConsumerAppsSectionMessage.SettledConnectGoogleDrive({
@@ -121,29 +111,23 @@ const autoFetchConsumerAppsSubscription = Subscription.make(
   )
 )
 
-const statusMetaForConsumerApp = (
-  status: ConsumerAppConnectionStatus
-): { readonly label: string; readonly color: "success" | "warning" | "danger" | "secondary" } => {
+const ringForConsumerApp = (status: ConsumerAppConnectionStatus): RingGlyphOptions => {
   switch (status) {
     case "connected":
-      return { label: "Connected", color: "success" }
+      return { state: "semantic", tone: "ok", size: 12, label: "Connected" }
     case "pending":
-      return { label: "Pending", color: "warning" }
+      return { state: "semantic", tone: "warn", size: 12, label: "Pending" }
     case "error":
-      return { label: "Reconnect required", color: "danger" }
+      return { state: "semantic", tone: "alert", size: 12, label: "Needs a new login" }
     case "revoked":
-      return { label: "Disconnected", color: "secondary" }
+      return { size: 12, label: "Disconnected" }
   }
 }
 
 /**
- * Whisper-quiet monochrome Connected Consumer Apps list rendered directly inside
- * existing `/settings/accounts` ("Connected Accounts") below Authenticated Browser
- * Sessions (#51 / ADE-3).
- *
- * Zero new settings tabs, zero OAuth JSON config forms, zero raw inputs — just
- * quiet single-line rows:
- * `Google Workspace (Gmail · Calendar · Drive) · Connected · Disconnect`, `Slack`, `Notion`.
+ * The Apps section of Settings > Accounts (#51 / ADE-3). One flat row per
+ * connected app: a status ring, the app, its account and Disconnect. `+`
+ * connects Google Drive. No inputs.
  */
 export const ConnectedConsumerAppsSection = Html.component({
   name: "ConnectedConsumerAppsSection",
@@ -207,7 +191,7 @@ export const ConnectedConsumerAppsSection = Html.component({
             disconnectingProvider: null,
             refresh: $.model.refresh + 1,
             error: null,
-            notice: `${CONSUMER_OAUTH_PROVIDERS[result.provider].shortLabel} disconnected and tokens wiped.`
+            notice: `${CONSUMER_OAUTH_PROVIDERS[result.provider].shortLabel} disconnected.`
           })
         : $.evolve({
             disconnectingProvider: null,
@@ -234,129 +218,92 @@ export const ConnectedConsumerAppsSection = Html.component({
       : EMPTY_CONSUMER_APPS_LIST_RESPONSE
     const visibleConnections = data.connections.filter((c) => c.status !== "revoked")
 
-    return h.section
-      .attrs({ "data-testid": "connected-consumer-apps-section" })
-      .class("flex flex-col gap-2.5")
-      .children(
-        h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-          h.span
-            .class("text-xs font-medium uppercase tracking-wider text-tertiary")
-            .children("Connected Consumer Apps"),
-          Button(h, {
+    const rows = loading && visibleConnections.length === 0
+      ? [
+        SettingsRow(h, {
+          key: "consumer-apps-loading",
+          ring: { state: "working", size: 12 },
+          label: "Loading"
+        })
+      ]
+      : visibleConnections.length === 0
+      ? [
+        SettingsRow(h, {
+          key: "consumer-apps-empty",
+          ring: { size: 12 },
+          label: "No apps",
+          testId: "connected-consumer-apps-empty",
+          control: Button(h, {
             color: "secondary",
-            variant: "outline",
+            variant: "ghost",
             size: "xs",
-            attrs: { "data-testid": "settings-connect-gdrive-btn" },
+            attrs: {
+              "data-testid": "settings-connect-gdrive-btn",
+              "aria-label": "Connect Google Drive"
+            },
             onClick: ConnectedConsumerAppsSectionMessage.ClickedConnectGoogleDrive(),
-            children: "Connect Google Drive"
+            children: [Icon(h, { name: "plus", size: 14 })]
           })
-        ),
-
-        model.error !== null
-          ? Alert(h, {
-              color: "danger",
-              variant: "soft",
-              description: model.error,
-              attrs: { "data-testid": "connected-consumer-apps-error" }
+        })
+      ]
+      : [
+        ...visibleConnections.map((conn) => {
+          const isDisconnecting = model.disconnectingProvider === conn.provider
+          const showLabel = conn.accountLabel.trim().length > 0 &&
+            conn.accountLabel.trim().toLowerCase() !==
+              CONSUMER_OAUTH_PROVIDERS[conn.provider].shortLabel.toLowerCase()
+          return h.div
+            .key(`consumer-app-${conn.provider}`)
+            .attrs({
+              "data-testid": `consumer-app-row-${conn.provider}`,
+              "data-consumer-app-status": conn.status
             })
-          : null,
-
-        model.notice !== null
-          ? Alert(h, {
-              color: "success",
-              variant: "soft",
-              description: model.notice,
-              attrs: { "data-testid": "connected-consumer-apps-notice" }
-            })
-          : null,
-
-        loading && visibleConnections.length === 0
-          ? Item(h, { variant: "muted" }).children(
-              ItemContent(h, [
-                h.span
-                  .class("inline-flex items-center gap-2 text-xs text-tertiary")
-                  .children(
-                    LoadingIndicator(h, { size: 12 }),
-                    h.span("Loading connected apps…")
-                  )
-              ])
+            .children(
+              SettingsRow(h, {
+                ring: { ...ringForConsumerApp(conn.status), decorative: false },
+                pair: showLabel
+                  ? { primary: conn.displayName, muted: conn.accountLabel }
+                  : { primary: conn.displayName },
+                control: Button(h, {
+                  color: "secondary",
+                  variant: "ghost",
+                  size: "xs",
+                  disabled: isDisconnecting,
+                  loading: isDisconnecting,
+                  attrs: { "data-testid": `consumer-app-disconnect-btn-${conn.provider}` },
+                  onClick: ConnectedConsumerAppsSectionMessage.ClickedDisconnectApp({
+                    provider: conn.provider
+                  }),
+                  children: isDisconnecting ? "Disconnecting…" : "Disconnect"
+                })
+              })
             )
-          : visibleConnections.length === 0
-            ? Item(h, { variant: "muted" })
-                .attrs({ "data-testid": "connected-consumer-apps-empty" })
-                .children(
-                  ItemContent(h, [
-                    h.span
-                      .class("text-xs text-secondary")
-                      .children(
-                        "No consumer apps connected yet. Ask your agent in chat to connect Google Workspace (Gmail · Calendar · Drive), Slack, or Notion."
-                      )
-                  ])
-                )
-            : h.div
-                .attrs({ "data-testid": "connected-consumer-apps-list" })
-                .class("flex flex-col gap-1.5")
-                .children(
-                  ...visibleConnections.map((conn) => {
-                    const statusMeta = statusMetaForConsumerApp(conn.status)
-                    const isDisconnecting = model.disconnectingProvider === conn.provider
-                    const showLabel =
-                      conn.accountLabel.trim().length > 0 &&
-                      conn.accountLabel.trim().toLowerCase() !==
-                        CONSUMER_OAUTH_PROVIDERS[conn.provider].shortLabel.toLowerCase()
-                    return Item(h, { variant: "outline" })
-                      .key(`consumer-app-${conn.provider}`)
-                      .attrs({
-                        "data-testid": `consumer-app-row-${conn.provider}`,
-                        "data-consumer-app-status": conn.status
-                      })
-                      .children(
-                        ItemContent(h, [
-                          ItemTitle(
-                            h,
-                            h.span
-                              .class("inline-flex flex-wrap items-center gap-2 text-xs")
-                              .children(
-                                h.span
-                                  .class("font-medium text-primary")
-                                  .children(conn.displayName),
-                                h.span.class("text-tertiary").children("·"),
-                                Badge(h, {
-                                  color: statusMeta.color,
-                                  variant: "soft",
-                                  size: "sm",
-                                  children: statusMeta.label
-                                }),
-                                ...(showLabel
-                                  ? [
-                                      h.span.class("text-tertiary").children("·"),
-                                      h.span
-                                        .class("font-mono text-[11px] text-secondary")
-                                        .children(conn.accountLabel)
-                                    ]
-                                  : [])
-                              )
-                          )
-                        ]),
-                        ItemActions(h, [
-                          Button(h, {
-                            color: "secondary",
-                            variant: "ghost",
-                            size: "xs",
-                            disabled: isDisconnecting,
-                            loading: isDisconnecting,
-                            attrs: {
-                              "data-testid": `consumer-app-disconnect-btn-${conn.provider}`
-                            },
-                            onClick: ConnectedConsumerAppsSectionMessage.ClickedDisconnectApp({
-                              provider: conn.provider
-                            }),
-                            children: isDisconnecting ? "Disconnecting…" : "Disconnect"
-                          })
-                        ])
-                      )
-                  })
-                )
-      )
+        }),
+        SettingsRow(h, {
+          key: "consumer-apps-add",
+          icon: "plus",
+          label: "Google Drive",
+          onSelect: ConnectedConsumerAppsSectionMessage.ClickedConnectGoogleDrive(),
+          mainTestId: "settings-connect-gdrive-btn"
+        })
+      ]
+
+    return SettingsSection(h, {
+      title: "Apps",
+      testId: "connected-consumer-apps-section",
+      rows,
+      after: [
+        model.error !== null
+          ? SettingsNote(h, {
+            text: model.error,
+            tone: "alert",
+            testId: "connected-consumer-apps-error"
+          })
+          : null,
+        model.notice !== null
+          ? SettingsNote(h, { text: model.notice, testId: "connected-consumer-apps-notice" })
+          : null
+      ]
+    })
   }
 })
