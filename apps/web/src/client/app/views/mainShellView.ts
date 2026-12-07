@@ -1,5 +1,5 @@
 import { Html } from "effect/ui/html"
-import { defaultImagePrompt, MAX_IMAGE_ATTACHMENTS } from "@openagentsinc/shared/wire.ts"
+import { defaultImagePrompt } from "@openagentsinc/shared/wire.ts"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import {
   ActivityGroup,
@@ -9,12 +9,12 @@ import {
   WorkingDirPicker,
   WorkingRow
 } from "@openagentsinc/ui/ai"
-import { ComposerBar } from "@openagentsinc/ui/composer"
+import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import { isMobileHost } from "../../services/MobileBridge.ts"
 import type { OAModelOption } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Button, LoadingIndicator, MarkdownView } from "@openagentsinc/ui/primitives"
 import { SidebarBackdrop, SidebarIconButton } from "@openagentsinc/ui/workbench"
-import { getDesktopComposer } from "../composerHost.ts"
 import {
   APP_PERSONAL_TEAM_VALUE,
   renderAppProjectsPane,
@@ -40,12 +40,12 @@ import {
   formatLocalSpeed,
   formatServerEngineLabel,
   isAgentQModel,
-  isAppModelTextOnly,
   isFireworksModel,
   isLocalPsionicModel,
   isPsionicErgoLocalModel,
   isPsionicErgoModel,
   isPsionicQwen4Model,
+  isAppModelTextOnly,
   isSubqModel,
   psionicTextOnlyTooltip
 } from "../helpers.ts"
@@ -110,7 +110,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     const activeModelIsFireworks = isFireworksModel(model.selectedModel)
     const activeModelIsPsionic =
       activeModelIsLocal || activeModelIsQwen4 || activeModelIsErgo || activeModelIsErgoLocal
-    const activeModelTextOnly = isAppModelTextOnly(model.selectedModel, model.localModel)
     const activeModelBypassesCloudCredits =
       activeModelIsAgentQ || activeModelIsPsionic || activeModelIsSubq || activeModelIsFireworks
     const shouldShowClaimGate =
@@ -180,15 +179,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     const isBusy = model.submitting || model.streaming
     const activePendingQuestions = selectActivePendingQuestions(model)
     const localCloudBlocked = isLocalOnly && !activeModelBypassesCloudCredits
-    const canSubmit =
-      !model.submitting &&
-      !isLoadingConv &&
-      !model.processingImages &&
-      !localCloudBlocked &&
-      (model.draft.trim().length > 0 || (!isBusy && !activeModelTextOnly && model.attachments.length > 0))
-    const atAttachmentLimit = model.attachments.length >= MAX_IMAGE_ATTACHMENTS
-    const attachDisabled =
-      activeModelTextOnly || isBusy || isLoadingConv || model.processingImages || atAttachmentLimit
 
     const runningSubagents = model.subagents.filter((s) => s.status === "running").length
     const hasSubagents = model.subagents.length > 0
@@ -1001,12 +991,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     }
                   }),
                   (() => {
-                    const RichComposer = getDesktopComposer()
-                    const placeholderText = showLocalOnlyHomeWidget
-                      ? model.localModel?.hardware.probed && !model.localModel.hardware.supported
-                        ? "Log in or import a local model to chat"
-                        : "Download Inkling 2 Mini above to start chatting locally"
-                      : "Ask OpenAgents"
+                    const RichComposer = OAComposer
+                    const placeholderText = "Ask anything"
                     const contextStrip = h.div
                       .class("oa-app-context-strip")
                       .attrs({ "data-testid": "app-context-strip" })
@@ -1024,11 +1010,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             SelectedDirectory: ({ path }) => AppMsg.SelectedCwd({ path })
                           }
                         }),
-                        RichComposer === null
-                          ? h.span
-                              .class("oa-app-context-sep")
-                              .attrs({ "aria-hidden": "true" })
-                          : null,
                         ModelPicker(h, {
                           key: "app-model-picker",
                           props: {
@@ -1038,7 +1019,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             favoriteModels: [...model.favoriteModels],
                             recentModels: [...model.recentModels],
                             disabled: isBusy,
-                            hideTrigger: RichComposer !== null,
+                            hideTrigger: false,
                             showManageButton: true,
                             manageLabel: isElectronLocalModelHost()
                               ? "Manage models & local weights"
@@ -1068,7 +1049,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                         })
                       )
 
-                    if (RichComposer !== null) {
+                    {
                       const oaModels: Array<OAModelOption> = buildAppModelPickerOptions(model).map(
                         (opt) => {
                           const badge = opt.statusBadge ?? opt.costBadge
@@ -1176,13 +1157,21 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                           props: {
                             sessionId: model.conversationId || "desktop-draft",
                             draftKey: model.conversationId || "desktop-draft",
-                            editorEngine: "prosemirror",
+                            // Phones use the plain text field: it follows the system keyboard.
+                            editorEngine: isMobileHost() ? "textarea" : "prosemirror",
                             models: oaModels,
                             model: model.selectedModel,
                             ...(model.streaming ? {} : { placeholder: placeholderText }),
                             controlSize: "sm",
                             compactNotch: false,
                             showContextStrip: false,
+                            showModelPicker: false,
+                            sendDisabled: localCloudBlocked,
+                            ...(isAppModelTextOnly(model.selectedModel, model.localModel)
+                              ? {
+                                  attachDisabledReason: psionicTextOnlyTooltip(model.selectedModel)
+                                }
+                              : {}),
                             running: model.streaming,
                             dispatchMode: model.composerDispatchMode,
                             queuedTurns: model.queuedFollowUps
@@ -1296,48 +1285,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                         contextStrip
                       )
                     }
-
-                    return h.form
-                      .class("oa-app-form")
-                      .on(
-                        "submit",
-                        () =>
-                          isBusy && model.draft.trim().length === 0
-                            ? AppMsg.Interrupt()
-                            : AppMsg.Submit(),
-                        {
-                          preventDefault: true
-                        }
-                      )
-                      .children(
-                        ComposerBar(h, {
-                          draft: model.draft,
-                          placeholder: placeholderText,
-                          draggingImages: model.draggingImages,
-                          attachments: model.attachments,
-                          processingImages: model.processingImages,
-                          attachmentError: model.attachmentError,
-                          attachDisabled,
-                          attachTitle: activeModelTextOnly
-                            ? psionicTextOnlyTooltip(model.selectedModel)
-                            : atAttachmentLimit
-                              ? `Maximum ${MAX_IMAGE_ATTACHMENTS} images attached`
-                              : "Attach images (or paste / drag & drop)",
-                          attachAriaLabel: activeModelTextOnly
-                            ? psionicTextOnlyTooltip(model.selectedModel)
-                            : "Attach image",
-                          isBusy,
-                          canSubmit,
-                          onDraftChanged: (value): AppMsg => AppMsg.DraftChanged({ value }),
-                          onSubmit: AppMsg.Submit() as AppMsg,
-                          onInterrupt: AppMsg.Interrupt() as AppMsg,
-                          onAddedImageFiles: (files): AppMsg | undefined =>
-                            files.length > 0 ? AppMsg.AddedImageFiles({ files }) : undefined,
-                          onRemovedAttachment: (id): AppMsg => AppMsg.RemovedAttachment({ id }),
-                          onDismissedAttachmentError: AppMsg.DismissedAttachmentError() as AppMsg
-                        }),
-                        contextStrip
-                      )
                   })()
                 )
               )

@@ -1,5 +1,6 @@
 /* Lean iOS/Android WKWebView stylesheet entrypoint (@openagentsinc/ui/styles/mobile.css).
- * Excludes desktop-kit, ide-workbench, and desktop drag-region styles. */
+ * Excludes desktop-kit, ide-workbench, and desktop drag-region styles. The
+ * composer sheet is included: every host renders the one composer. */
 @import "./layers.css";
 @import "./fonts.css";
 @import "./base.css";
@@ -13,7 +14,9 @@
 @import "./sidebar.css";
 @import "./darklit-shell-nav.css";
 @import "./ai-elements.css";
+@import "./oa-composer.css";
 @import "./app-shell.css";
+@import "./darklit-thread.css";
 @import "./voice-funnel.css";
 @import "./darklit-shell.css";
 @import "./color-themes.css";

@@ -13,6 +13,7 @@ import type {
   SpawnProjectThreadRequest
 } from "@openagentsinc/shared/teams-projects.ts"
 import { processImageFiles } from "@openagentsinc/ui/ai"
+import { dispatchComposerAttachments } from "@openagentsinc/ui/composer"
 import { STREAM_FADE_SETTLE_MS } from "@openagentsinc/ui/dom"
 import {
   AppProjectItem,
@@ -1151,9 +1152,13 @@ export class ProcessAppImages extends Command.Service<ProcessAppImages>()(
   static readonly layer = this.toLayer(({ existingCount, files, gen }) =>
     Effect.promise<AppMsg>(async () => {
       const result = await processImageFiles(files, existingCount)
+      // Images pasted or dropped on the window join the composer's draft, where
+      // they show and send. With no composer mounted the app keeps them.
+      const taken =
+        result.attachments.length > 0 && dispatchComposerAttachments(result.attachments)
       return AppMsg.ProcessedImages({
         gen,
-        attachments: [...result.attachments],
+        attachments: taken ? [] : [...result.attachments],
         error: result.error
       })
     })

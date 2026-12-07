@@ -465,9 +465,19 @@ export const OAComposerProps = Schema.Struct({
   promptHistory: Schema.optional(Schema.Array(ComposerHistoryItemSchema)),
   promptSuggestions: Schema.optional(Schema.Array(Schema.String)),
   initialStashEntries: Schema.optional(Schema.Array(PromptStashEntry)),
+  /** The draft the composer mounts with. */
+  initialPrompt: Schema.optional(Schema.String),
+  /** Mounts with the `···` tray open. */
+  initialMoreOpen: Schema.optional(Schema.Boolean),
   placeholder: Schema.optional(Schema.String),
   controlSize: Schema.optional(OAControlSize),
   showContextStrip: Schema.optional(Schema.Boolean),
+  /** The host can't take a message now, for a reason it shows itself. Typing still works. */
+  sendDisabled: Schema.optional(Schema.Boolean),
+  /** Why attaching is off, in one line: the model takes text only. Unset when attaching works. */
+  attachDisabledReason: Schema.optional(Schema.String),
+  /** `false` when the host shows its own model picker beside the tray. Defaults to `true`. */
+  showModelPicker: Schema.optional(Schema.Boolean),
   running: Schema.optional(Schema.Boolean),
   submitting: Schema.optional(Schema.Boolean),
   autoFocus: Schema.optional(Schema.Boolean),

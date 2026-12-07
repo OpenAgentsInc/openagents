@@ -54,7 +54,6 @@ import {
   isAnyPsionicModel,
   parseLocalModelSnapshot
 } from "./helpers.ts"
-import { getDesktopComposer } from "./composerHost.ts"
 import {
   parseAntigravityDelegatePrefs,
   parseAntigravityDelegateStatus,
@@ -577,7 +576,6 @@ export const bareImageEventsSubscription = Subscription.make(
         }
         let dragDepth = 0
         const isHandledByDesktopComposer = (ev: Event): boolean => {
-          if (getDesktopComposer() === null) return false
           const target = ev.target
           return target instanceof Element && target.closest(".oa-composer-shell") !== null
         }

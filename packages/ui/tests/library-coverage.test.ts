@@ -2,6 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
+import * as richComposer from "../src/composer/prosemirror/index.ts"
 import * as ui from "../src/index.ts"
 import { coveredExports, storyFiles } from "../src/library/registry.ts"
 
@@ -69,7 +70,8 @@ describe("component library: registry coverage (#14429)", () => {
   })
 
   it("stories only claim exports that exist", () => {
-    const exported = new Set(Object.keys(ui))
+    // The rich composer ships from its own subpath, not from src/index.ts.
+    const exported = new Set([...Object.keys(ui), ...Object.keys(richComposer)])
     const unknown = storyFiles
       .filter((file) => file.group !== "Foundations" && file.group !== "Screens")
       .flatMap((file) => file.covers.filter((name) => !exported.has(name)).map((name) => `${file.id}: ${name}`))

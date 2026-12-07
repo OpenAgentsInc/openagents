@@ -36,7 +36,7 @@ import {
   psionicTextOnlyTooltip,
   upsertConversationChronological
 } from "../helpers.ts"
-import { getDesktopComposer } from "../composerHost.ts"
+import { dispatchComposerAttachments } from "@openagentsinc/ui/composer"
 import {
   clearAppStreamDeltaBuffer,
   focusAppInput,
@@ -1205,6 +1205,8 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
         clearAppStreamDeltaBuffer($.model.conversationId)
       }
       queueMicrotask(() => focusAppInput(true))
+      // A new chat starts with no staged images. The draft text stays.
+      dispatchComposerAttachments([], { replace: true })
       return $.evolve({
         settingsOpen: false,
         activeView: "chat" as const,
@@ -1278,10 +1280,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
         return $.model.draggingImages ? $.evolve({ draggingImages: false }) : $.model
       }
       if (isAppModelTextOnly($.model.selectedModel, $.model.localModel)) {
-        if (
-          getDesktopComposer() !== null &&
-          !files.some((file) => file.type.toLowerCase().startsWith("image/"))
-        ) {
+        if (!files.some((file) => file.type.toLowerCase().startsWith("image/"))) {
           return $.model.draggingImages ? $.evolve({ draggingImages: false }) : $.model
         }
         return $.evolve({

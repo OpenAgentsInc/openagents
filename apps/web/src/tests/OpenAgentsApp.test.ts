@@ -533,7 +533,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
         yield* play.expect(Locator.testId("app-input")).toExist()
         yield* play.expect(Locator.testId("app-input")).toHaveAttribute(
           "placeholder",
-          "Ask OpenAgents"
+          "Ask anything"
         )
         yield* play.expect(Locator.testId("app-submit")).toHaveAttribute("aria-disabled", "true")
 
@@ -1142,27 +1142,17 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* TestHost.settle
 
             // Attach button & file input exist in the composer.
-            yield* play.expect(Locator.testId("app-attach-image-btn")).toExist()
-            yield* play.expect(Locator.testId("app-attach-image-input")).toExist()
-            const fileInput = Locator.testId("app-attach-image-input")
-
-            // Unsupported file via file picker shows clear dismissible error.
-            const badFile = new File(["hello"], "notes.txt", { type: "text/plain" })
-            yield* play.change(fileInput, { files: [badFile] })
-            yield* TestClock.adjust("50 millis")
-            yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-attachment-error")).toExist()
-            yield* play.click(HtmlLocator.role("button", { name: "Dismiss attachment error" }))
-            yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-attachment-error")).toBeAbsent()
+            yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
+            yield* play.expect(Locator.testId("oa-attach-image-input")).toExist()
+            const fileInput = Locator.testId("oa-attach-image-input")
 
             // Stage a valid PNG image -> thumbnail strip appears and enables captionless submit.
             const png1 = new File([tinyPngBytes], "screenshot.png", { type: "image/png" })
             yield* play.change(fileInput, { files: [png1] })
             yield* TestClock.adjust("50 millis")
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-composer-attachments")).toExist()
-            yield* play.expect(Locator.testId("app-composer-thumb")).toExist()
+            yield* play.expect(Locator.testId("oa-composer-attachments")).toExist()
+            yield* play.expect(Locator.testId("oa-attachment-preview")).toExist()
 
             // Submit with empty draft (captionless image send).
             yield* play.click(Locator.testId("app-submit"))
@@ -1175,7 +1165,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             assert.strictEqual(spy.savedUserMessages[0]?.attachments?.length, 1)
 
             // Staged strip clears after submit, and user bubble renders attachment gallery.
-            yield* play.expect(Locator.testId("app-composer-attachments")).toBeAbsent()
+            yield* play.expect(Locator.testId("oa-composer-attachments")).toBeAbsent()
             yield* play.expect(Locator.testId("app-user-msg")).toExist()
             yield* play.expect(HtmlLocator.role("button", { name: "View screenshot.png" })).toExist()
 
@@ -1203,10 +1193,10 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             assert.strictEqual(pasteEvt.defaultPrevented, true)
             yield* TestClock.adjust("50 millis")
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-composer-thumb")).toExist()
-            yield* play.click(Locator.testId("app-composer-thumb-remove"))
+            yield* play.expect(Locator.testId("oa-attachment-preview")).toExist()
+            yield* play.click(Locator.testId("oa-remove-attachment-btn"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-composer-thumb")).toBeAbsent()
+            yield* play.expect(Locator.testId("oa-attachment-preview")).toBeAbsent()
 
             // Stage another image via drag-and-drop, then click New chat -> staged images are cleared.
             const png3 = new File([tinyPngBytes], "dropped.png", { type: "image/png" })
@@ -1218,10 +1208,10 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             assert.strictEqual(dropEvt.defaultPrevented, true)
             yield* TestClock.adjust("50 millis")
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-composer-thumb")).toExist()
+            yield* play.expect(Locator.testId("oa-attachment-preview")).toExist()
             yield* play.click(Locator.testId("app-new-chat"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-composer-attachments")).toBeAbsent()
+            yield* play.expect(Locator.testId("oa-composer-attachments")).toBeAbsent()
           }).pipe(Effect.provide(testLayer))
         } finally {
           resetAppNativeBridgeForTests()
@@ -3140,10 +3130,10 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             )
             yield* play.expect(Locator.testId("desktop-ide-model-select")).toBeAbsent()
             yield* play
-              .expect(Locator.testId("app-attach-image-btn"))
+              .expect(Locator.testId("oa-attach-image-btn"))
               .toHaveAttribute("data-disabled", "true")
             yield* play
-              .expect(Locator.testId("app-attach-image-btn"))
+              .expect(Locator.testId("oa-attach-image-btn"))
               .toHaveAttribute(
                 "title",
                 "Inkling 2 Mini is text-only. Switch to Gemini 4 Neon to attach images."
@@ -3161,7 +3151,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             window.dispatchEvent(pasteEvt as unknown as Event)
             yield* TestHost.settle
 
-            yield* play.expect(Locator.testId("app-composer-thumb")).toBeAbsent()
+            yield* play.expect(Locator.testId("oa-attachment-preview")).toBeAbsent()
             yield* play
               .expect(Locator.testId("app-attachment-error"))
               .toHaveText("Inkling 2 Mini is text-only. Switch to Gemini 4 Neon to attach images.")

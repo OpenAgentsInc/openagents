@@ -4,7 +4,6 @@ import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
-import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import {
   ApplyAppUpdate,
   AppMsg,
@@ -28,7 +27,6 @@ import {
   SubmitAppPrompt,
   VerifyAppMagicAuth
 } from "../client/OpenAgentsApp.ts"
-import { registerDesktopComposer } from "../client/app/composerHost.ts"
 
 const makeDesktopAppTestLayer = (
   submitted: Array<string>,
@@ -98,7 +96,6 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
     () =>
       Effect.gen(function* () {
         resetAppNativeBridgeForTests()
-        registerDesktopComposer(OAComposer)
         try {
           const submitted: Array<string> = []
           const submittedDeliveries: Array<"steer" | "queue" | undefined> = []
@@ -122,10 +119,14 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
             .expect(Locator.testId("app-composer-bar"))
             .toHaveAttribute("data-composer-engine", "prosemirror")
           yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
-          yield* play.expect(Locator.testId("oa-model-picker-trigger")).toExist()
+          // One model picker: the shell's, shown with the composer's `···` tray (#14330, #14431).
+          yield* play.expect(Locator.testId("app-model-trigger")).toExist()
+          yield* play.expect(Locator.testId("oa-model-picker-trigger")).toBeAbsent()
           yield* play.expect(Locator.testId("app-cwd-trigger")).toExist()
-          // No duplicate legacy ModelPicker trigger rendered underneath OAComposer (#14330)
-          yield* play.expect(Locator.testId("app-model-trigger")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-composer-more")).toHaveAttribute("data-open", "false")
+          yield* play.click(Locator.testId("oa-composer-more-btn"))
+          yield* play.expect(Locator.testId("oa-composer-more")).toHaveAttribute("data-open", "true")
+          yield* play.click(Locator.testId("oa-composer-more-btn"))
           yield* play.expect(Locator.testId("app-input")).toExist()
           yield* play
             .expect(Locator.testId("app-input"))
@@ -260,7 +261,6 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
           yield* play.expect(Locator.testId("app-jobs-strip")).toBeAbsent()
           yield* play.expect(Locator.testId("app-header-jobs-btn")).toBeAbsent()
         } finally {
-          registerDesktopComposer(null)
         }
       })
   )
@@ -270,7 +270,6 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
     () =>
       Effect.gen(function* () {
         resetAppNativeBridgeForTests()
-        registerDesktopComposer(OAComposer)
         const win = window as unknown as Record<string, unknown>
         const prevIdeBridge = win["__oaIdeBridge"]
         const prevDesktopPost = win["__oaDesktopPostMessage"]
@@ -340,10 +339,10 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
               .expect(Locator.testId("app-attachment-error"))
               .toHaveText("Inkling 2 Mini is text-only. Switch to Gemini 4 Neon to attach images.")
 
-            // Switch to Ergo E32 Maya-S via the OAComposer model picker -> stale Inkling warning MUST clear
-            yield* play.click(Locator.testId("oa-model-picker-trigger"))
+            // Switch to Ergo E32 Maya-S via the model picker -> stale Inkling warning MUST clear
+            yield* play.click(Locator.testId("app-model-trigger"))
             yield* TestHost.settle
-            yield* play.click(Locator.testId("oa-model-option-3"))
+            yield* play.click(Locator.testId("model-picker-row-psionic/ergo-e32-maya-s"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-attachment-error")).toBeAbsent()
             yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00 (Ergo)")
@@ -373,7 +372,6 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
           else win["__oaIdeBridge"] = prevIdeBridge
           if (prevDesktopPost === undefined) delete win["__oaDesktopPostMessage"]
           else win["__oaDesktopPostMessage"] = prevDesktopPost
-          registerDesktopComposer(null)
         }
       })
   )

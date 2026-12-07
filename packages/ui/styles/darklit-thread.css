@@ -1,0 +1,406 @@
+/* The Darklit thread (@openagentsinc/ui, docs/design/DESIGN-SYSTEM.md §5.3,
+ * docs/design/COMPONENT-LIBRARY.md §4.21 to §4.23).
+ *
+ * One block for the three parts of a thread: the composer, the messages and
+ * the execution rail. It loads after the older composer, chat and shell
+ * sheets and sits in a later layer, so it decides how those parts look.
+ * Rules: tokens only, no shadow, Inter outside code, nothing under 12px,
+ * radii 8/12/18/9999, one curve at 140/220ms and a still form for all motion.
+ */
+
+@layer oa.workbench {
+  /* =============================================
+    Composer: one 48px row
+  ============================================= */
+  .oa-composer-shell {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  /* Attachments and context chips: a quiet row above, only when present. */
+  .oa-composer-above {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .oa-composer-above:empty {
+    display: none;
+  }
+  .oa-composer-above > * {
+    padding: 0;
+    margin: 0;
+  }
+
+  .oa-composer-host {
+    box-sizing: border-box;
+    min-height: 48px;
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-composer);
+    background-color: var(--oa-surface-1);
+    box-shadow: none;
+    transition: border-color var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-composer-host::after {
+    content: none;
+  }
+  .oa-composer-host:focus-within,
+  .oa-composer-host[data-dragging="true"] {
+    border-color: var(--oa-hairline-strong);
+  }
+  .oa-composer-host[data-dragging="true"] {
+    border-style: dashed;
+  }
+
+  .oa-composer-main {
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+    padding: 0 5px;
+    border-radius: 0;
+  }
+
+  .oa-composer-editor-wrap {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  /* 13/18 text with 14px above and below makes the 46px inner row. Eight
+     lines is the most it grows to. */
+  .oa-composer-textarea,
+  .oa-pm-editor,
+  .oa-pm-editor.ProseMirror {
+    min-height: 46px;
+    padding: 14px 6px;
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    line-height: 18px;
+    letter-spacing: var(--text-ui--letter-spacing);
+    color: var(--oa-ink-primary);
+  }
+  .oa-composer-textarea,
+  .oa-composer-pm-host {
+    min-height: 46px;
+    max-height: 172px;
+  }
+  .oa-composer-textarea::placeholder,
+  .oa-pm-editor p.is-editor-empty:first-child::before {
+    color: var(--oa-ink-muted);
+  }
+  .oa-composer-ghost-overlay {
+    padding: 14px 6px;
+    font-size: var(--text-ui);
+    line-height: 18px;
+    color: var(--oa-ink-muted);
+  }
+
+  .oa-composer-actions {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 2px;
+    height: 46px;
+  }
+
+  /* Voice and `···`: quiet 36px targets with a 16px glyph. */
+  .oa-composer-voice,
+  .oa-composer-more-btn {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    margin: 5px 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--oa-radius-control);
+    background: transparent;
+    color: var(--oa-ink-muted);
+    cursor: pointer;
+    transition: color var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-composer-more-btn {
+    margin: 0;
+  }
+  .oa-composer-voice:focus-visible,
+  .oa-composer-more-btn:focus-visible {
+    outline: 1px solid var(--oa-hairline-strong);
+    outline-offset: -1px;
+  }
+  .oa-composer-voice[data-active="true"],
+  .oa-composer-more-btn[aria-expanded="true"] {
+    color: var(--oa-ink-primary);
+  }
+  @media (hover: hover) {
+    .oa-composer-voice:hover,
+    .oa-composer-more-btn:hover {
+      color: var(--oa-ink-primary);
+    }
+  }
+
+  /* Send is the view's one inverted element. It is a 28px disc in a 36px target. */
+  .oa-composer-send-btn {
+    position: relative;
+    flex: none;
+    width: 28px;
+    height: 28px;
+    margin: 0 4px;
+    border: 1px solid transparent;
+    border-radius: var(--oa-radius-full);
+    background-color: var(--oa-ink-primary);
+    color: var(--oa-ink-inverse);
+    transition: background-color var(--oa-dur-fast) var(--oa-ease),
+      color var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-composer-send-btn::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+  }
+  .oa-composer-send-btn[data-active="false"] {
+    background-color: var(--oa-surface-3);
+    color: var(--oa-ink-faint);
+    cursor: default;
+  }
+  .oa-composer-send-btn[data-running="true"],
+  .oa-composer-send-btn[data-running="true"]:hover {
+    background-color: var(--oa-ink-primary);
+    color: var(--oa-ink-inverse);
+  }
+  .oa-composer-send-btn[data-running="true"] .oa-composer-stop-square {
+    width: 10px;
+    height: 10px;
+    border-radius: 0;
+    background-color: currentColor;
+  }
+  /* With a draft during a turn `↑` is the inverted element and stop steps back. */
+  .oa-composer-send-btn[data-quiet="true"],
+  .oa-composer-send-btn[data-quiet="true"]:hover {
+    border-color: var(--oa-hairline);
+    background-color: transparent;
+    color: var(--oa-ink-primary);
+  }
+  .oa-composer-send-btn:focus-visible {
+    outline: 1px solid var(--oa-hairline-strong);
+    outline-offset: 2px;
+  }
+  .oa-composer-send-btn:active:not(:disabled) {
+    transform: none;
+  }
+
+  /* The `···` tray: values as chips, actions as quiet rows. */
+  .oa-composer-more {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 8px;
+    min-width: 0;
+    padding: 0 6px;
+  }
+  .oa-composer-more[hidden] {
+    display: none;
+  }
+  .oa-composer-more-context {
+    display: contents;
+  }
+  .oa-composer-more .oa-value-chip {
+    max-width: 220px;
+  }
+  .oa-composer-more-action {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    margin: 0;
+    padding: 0 6px;
+    border: 0;
+    border-radius: var(--oa-radius-control);
+    background: transparent;
+    color: var(--oa-ink-body);
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    line-height: 18px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-composer-more-action::after {
+    content: "";
+    position: absolute;
+    inset: -6px 0;
+  }
+  .oa-composer-more-action:focus-visible,
+  .oa-composer-more-action:focus-within {
+    outline: 1px solid var(--oa-hairline-strong);
+  }
+  .oa-composer-more-action[data-active="true"],
+  .oa-composer-more-action[aria-expanded="true"] {
+    color: var(--oa-ink-primary);
+  }
+  .oa-composer-more-action:disabled,
+  .oa-composer-more-action[data-disabled="true"] {
+    color: var(--oa-ink-faint);
+    cursor: default;
+  }
+  @media (hover: hover) {
+    .oa-composer-more-action:not(:disabled):not([data-disabled="true"]):hover {
+      color: var(--oa-ink-primary);
+    }
+  }
+  .oa-composer-more-note,
+  .oa-composer-more-count {
+    color: var(--oa-ink-muted);
+    font-family: var(--font-sans);
+    font-size: var(--text-micro);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+  .oa-composer-more-running {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .oa-composer-more-hints {
+    display: flex;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    gap: 8px 24px;
+    padding-top: 4px;
+  }
+  .oa-composer-more-hints > .oa-hint {
+    position: static;
+  }
+  .oa-composer-menu-empty {
+    padding: 8px 10px;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    line-height: 16px;
+  }
+
+  /* Menus opened from the tray sit above the row: no shadow, 12px radius. */
+  .oa-composer-popover {
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-card);
+    background-color: var(--oa-surface-1);
+    box-shadow: none;
+  }
+
+  /* What a host adds to the composer follows the tray: shown with it, hidden with it. */
+  .oa-composer-shell ~ .oa-app-context-strip {
+    display: none;
+  }
+  .oa-composer-shell[data-more-open="true"] ~ .oa-app-context-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 6px 0;
+  }
+  /* The host's folder and model triggers read as value chips: value, chevron. */
+  .oa-app-context-strip :is(.oa-cwd-trigger, .oa-model-trigger) {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    max-width: 220px;
+    padding: 0 6px 0 8px;
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-control);
+    background: transparent;
+    box-shadow: none;
+    color: var(--oa-ink-body);
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    line-height: 18px;
+    transition: color var(--oa-dur-fast) var(--oa-ease),
+      border-color var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-app-context-strip :is(.oa-cwd-trigger, .oa-model-trigger):is(:focus-visible, [aria-expanded="true"]) {
+    outline: 0;
+    border-color: var(--oa-hairline-strong);
+    background: transparent;
+    color: var(--oa-ink-primary);
+  }
+  @media (hover: hover) {
+    .oa-app-context-strip :is(.oa-cwd-trigger, .oa-model-trigger):hover:not(:disabled) {
+      border-color: var(--oa-hairline-strong);
+      background: transparent;
+      color: var(--oa-ink-primary);
+    }
+  }
+  .oa-app-context-strip :is(.oa-cwd-trigger-label, .oa-model-trigger-name) {
+    color: inherit;
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    font-weight: 400;
+  }
+  .oa-app-context-strip
+    :is(
+      .oa-cwd-trigger-icon,
+      .oa-model-trigger-icon,
+      .oa-model-trigger-provider,
+      .oa-model-trigger-slash,
+      .oa-model-trigger-badge
+    ) {
+    display: none;
+  }
+  .oa-app-context-strip :is(.oa-cwd-trigger-chevron, .oa-model-trigger-chevron) {
+    color: var(--oa-ink-muted);
+    opacity: 1;
+  }
+  :is([data-slot="composer-form"], .oa-app-composer-col):not(
+      :has(.oa-composer-shell[data-more-open="true"])
+    )
+    [data-testid="split-routing-bar"] {
+    display: none;
+  }
+
+  /* Touch: 16px text stops the page zooming on focus, and targets are 44px. */
+  @media (pointer: coarse) {
+    .oa-composer-textarea,
+    .oa-pm-editor,
+    .oa-pm-editor.ProseMirror {
+      padding: 12px 6px;
+      font-size: 16px;
+      line-height: 22px;
+    }
+    .oa-composer-textarea,
+    .oa-composer-pm-host {
+      max-height: 200px;
+    }
+    .oa-composer-ghost-overlay {
+      padding: 12px 6px;
+      font-size: 16px;
+      line-height: 22px;
+    }
+    .oa-composer-voice,
+    .oa-composer-more-btn {
+      width: 44px;
+      height: 44px;
+      margin: 1px 0;
+    }
+    .oa-composer-more-btn {
+      margin: 0;
+    }
+    .oa-composer-send-btn::after {
+      inset: -9px;
+    }
+    .oa-composer-more-action::after {
+      inset: -10px 0;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .oa-composer-host,
+    .oa-composer-voice,
+    .oa-composer-more-btn,
+    .oa-composer-send-btn,
+    .oa-composer-more-action {
+      transition: none;
+    }
+  }
+}

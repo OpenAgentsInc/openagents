@@ -28,18 +28,15 @@ import {
   VerifyAppMagicAuth
 } from "./OpenAgentsApp.ts"
 import { installDesktopHost } from "./services/DesktopHost.ts"
-import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import {
   initSpinnerEpoch,
   installViewportScrollRestoration,
   installWindowRefocusGuard
 } from "@openagentsinc/ui/dom"
-import { registerDesktopComposer } from "./app/composerHost.ts"
 
 initSpinnerEpoch()
 installWindowRefocusGuard()
 installViewportScrollRestoration()
-registerDesktopComposer(OAComposer)
 import { registerStaticAssetServiceWorker } from "./services/ServiceWorkerRegistration.ts"
 import { installWebIdeBridgeIfBrowser } from "./services/WebIdeBridge.ts"
 
@@ -52,8 +49,8 @@ const installSubmitFocusGuard = () => {
   document.addEventListener("mousedown", (event) => {
     if (event.button !== 0) return
     const target = event.target
-    if (target instanceof Element && target.closest(".oa-app-submit")) {
-      // Keep focus in the textarea when clicking the submit/stop button.
+    if (target instanceof Element && target.closest(".oa-composer-send-btn")) {
+      // Keep focus in the composer when pressing send or stop.
       event.preventDefault()
     }
   })

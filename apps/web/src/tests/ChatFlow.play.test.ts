@@ -173,6 +173,9 @@ describe("ChatFlow Play & SSR", () => {
 
         // 5. Send a mid-turn steer while running and verify it immediately appears in the transcript
         yield* play.type(input, "Keep it concise")
+        // Steer lives in the composer's `···` tray.
+        yield* play.click(Locator.testId("oa-composer-more-btn"))
+        yield* play.expect(Locator.testId("oa-composer-more")).toHaveAttribute("data-open", "true")
         yield* play.click(HtmlLocator.role("button", { name: "Steer" }))
         yield* TestClock.adjust("50 millis")
         assert.deepStrictEqual(sentSteers, [{ steer: "Keep it concise", turn: 1 }])

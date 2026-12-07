@@ -557,7 +557,7 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
               .toHaveText("$0.00 (Qwen4)")
             yield* play.expect(Locator.testId("sidebar-account-credits")).toBeAbsent()
             yield* play
-              .expect(Locator.testId("app-attach-image-btn"))
+              .expect(Locator.testId("oa-attach-image-btn"))
               .toHaveAttribute("data-disabled", "true")
 
             const fakePng = new File([new Uint8Array([137, 80, 78, 71])], "diagram.png", {
@@ -643,7 +643,7 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
             yield* play.click(Locator.testId("model-picker-row-psionic/qwen4-35b-a3b"))
             yield* TestHost.settle
             yield* play
-              .expect(Locator.testId("app-attach-image-btn"))
+              .expect(Locator.testId("oa-attach-image-btn"))
               .toHaveAttribute("data-disabled", "false")
 
             // 6. Remove Vision companion in Settings -> Vision badge disappears immediately from ModelPicker and attach button disables again!
@@ -663,7 +663,7 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
             yield* play.click(Locator.testId("app-settings-back"))
             yield* TestHost.settle
             yield* play
-              .expect(Locator.testId("app-attach-image-btn"))
+              .expect(Locator.testId("oa-attach-image-btn"))
               .toHaveAttribute("data-disabled", "true")
             yield* play.click(Locator.testId("app-model-trigger"))
             yield* TestHost.settle

@@ -734,6 +734,9 @@ describe("Composer Power-User Upgrade (Play + Story)", () => {
 
         // Click Steer button calls SteerCommand
         yield* play.type(input, "Steer right now")
+        // Steer lives in the composer's `···` tray.
+        yield* play.click(Locator.testId("oa-composer-more-btn"))
+        yield* play.expect(Locator.testId("oa-composer-more")).toHaveAttribute("data-open", "true")
         yield* play.click(HtmlLocator.role("button", { name: "Steer" }))
         yield* TestClock.adjust("30 millis")
         assert.deepStrictEqual(steered, ["Steer right now"])

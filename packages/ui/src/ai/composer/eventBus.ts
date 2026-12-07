@@ -14,6 +14,10 @@ export interface ComposerEventBusHandlers {
     prompt: string,
     attachments: ReadonlyArray<ImageAttachment>
   ) => void
+  /** Images added from outside the composer: a paste or a drop on the window. */
+  readonly onAttachments?:
+    | ((attachments: ReadonlyArray<ImageAttachment>, replace: boolean) => void)
+    | undefined
 }
 
 const activeComposerPrefillListeners = new Set<(text: string, append: boolean) => void>()
@@ -21,6 +25,9 @@ const activeComposerContextChipListeners = new Set<(chip: ComposerContextChipInp
 const activeComposerPreviewChipListeners = new Set<(chip: PreviewContextChipSchema) => void>()
 const activeComposerDraftListeners = new Set<
   (draftKey: string, prompt: string, attachments: ReadonlyArray<ImageAttachment>) => void
+>()
+const activeComposerAttachmentListeners = new Set<
+  (attachments: ReadonlyArray<ImageAttachment>, replace: boolean) => void
 >()
 let pendingComposerPrefill: { readonly text: string; readonly append: boolean } | null = null
 
@@ -80,11 +87,33 @@ export const dispatchComposerDraft = (
   return true
 }
 
+/**
+ * Adds processed images to the mounted composer's draft, or with `replace`
+ * swaps the draft's images for them (an empty list clears them). Returns
+ * `false` when no composer is mounted, so the caller can keep them.
+ */
+export const dispatchComposerAttachments = (
+  attachments: ReadonlyArray<ImageAttachment>,
+  options?: { readonly replace?: boolean | undefined }
+): boolean => {
+  if (activeComposerAttachmentListeners.size === 0) return false
+  for (const fn of activeComposerAttachmentListeners) {
+    try {
+      fn(attachments, options?.replace === true)
+    } catch {
+      // isolate listener errors
+    }
+  }
+  return true
+}
+
 export const subscribeComposerEventBus = (handlers: ComposerEventBusHandlers): (() => void) => {
   activeComposerPrefillListeners.add(handlers.onPrefill)
   activeComposerContextChipListeners.add(handlers.onContextChip)
   activeComposerPreviewChipListeners.add(handlers.onPreviewChip)
   activeComposerDraftListeners.add(handlers.onDraft)
+  const onAttachments = handlers.onAttachments
+  if (onAttachments !== undefined) activeComposerAttachmentListeners.add(onAttachments)
   if (pendingComposerPrefill !== null) {
     const queued = pendingComposerPrefill
     pendingComposerPrefill = null
@@ -95,5 +124,6 @@ export const subscribeComposerEventBus = (handlers: ComposerEventBusHandlers): (
     activeComposerContextChipListeners.delete(handlers.onContextChip)
     activeComposerPreviewChipListeners.delete(handlers.onPreviewChip)
     activeComposerDraftListeners.delete(handlers.onDraft)
+    if (onAttachments !== undefined) activeComposerAttachmentListeners.delete(onAttachments)
   }
 }
