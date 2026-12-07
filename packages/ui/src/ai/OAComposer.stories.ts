@@ -102,7 +102,8 @@ export default defineStories({
           )
           yield* play.expect(Locator.testId("oa-composer-voice")).toExist()
           yield* play.expect(Locator.testId("oa-send-btn")).toHaveAttribute("aria-disabled", "true")
-          yield* play.expect(Locator.testId("oa-composer-more")).toHaveAttribute("data-open", "false")
+          yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
+          yield* play.expect(Locator.testId("oa-composer-more-btn")).toBeAbsent()
         })
     },
     Draft: {
@@ -138,8 +139,6 @@ export default defineStories({
       args: { context: true, stash: true },
       play: ({ play, Locator }) =>
         Effect.gen(function* () {
-          yield* play.click(Locator.testId("oa-composer-more-btn"))
-          yield* play.expect(Locator.testId("oa-composer-more")).toHaveAttribute("data-open", "true")
           yield* play.expect(Locator.testId("oa-model-picker-trigger")).toHaveText("Opus")
           yield* play.expect(Locator.testId("oa-permissions-trigger")).toHaveText("Ask first")
           yield* play.click(Locator.testId("oa-model-picker-trigger"))

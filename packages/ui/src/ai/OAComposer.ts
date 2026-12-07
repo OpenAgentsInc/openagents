@@ -49,6 +49,9 @@ import { renderAttachmentsTray } from "./composer/attachmentsTray.ts"
 import { nextLocalId } from "./composer/localId.ts"
 import {
   renderComposerActions,
+  composerHasMore,
+  renderComposerAttach,
+  renderComposerContext,
   renderComposerMore,
   renderComposerPopovers,
   renderComposerVoiceButton,
@@ -2496,13 +2499,13 @@ export const OAComposer = Html.component({
 
             ...renderComposerPopovers(h, controls, context),
 
-            // The one row: voice, text, `···`, send.
+            // The row: attach, text, voice, `···`, send.
             h.div
               .key("composer-main")
               .class("oa-composer-main")
               .attrs({ "data-chat-composer-main-surface": "true" })
               .children(
-                renderComposerVoiceButton(h, controls),
+                renderComposerAttach(h, controls),
                 h.div
                   .key("composer-editor-wrap")
                   .class("oa-composer-editor-wrap")
@@ -2560,11 +2563,13 @@ export const OAComposer = Html.component({
                           onPortEvent: handlePortEvent
                         })
                   ),
+                renderComposerVoiceButton(h, controls),
                 renderComposerActions(h, controls)
               )
           ),
 
-        renderComposerMore(h, controls, context)
+        renderComposerContext(h, controls, context),
+        composerHasMore(controls) ? renderComposerMore(h, controls) : null
       )
   }
 })

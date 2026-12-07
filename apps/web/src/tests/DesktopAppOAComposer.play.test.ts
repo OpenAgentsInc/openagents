@@ -123,10 +123,10 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
           yield* play.expect(Locator.testId("app-model-trigger")).toExist()
           yield* play.expect(Locator.testId("oa-model-picker-trigger")).toBeAbsent()
           yield* play.expect(Locator.testId("app-cwd-trigger")).toExist()
-          yield* play.expect(Locator.testId("oa-composer-more")).toHaveAttribute("data-open", "false")
-          yield* play.click(Locator.testId("oa-composer-more-btn"))
-          yield* play.expect(Locator.testId("oa-composer-more")).toHaveAttribute("data-open", "true")
-          yield* play.click(Locator.testId("oa-composer-more-btn"))
+          // Attach is on the row, and folder and model stay in view under the box.
+          yield* play.expect(Locator.testId("oa-attach-image-btn")).toExist()
+          yield* play.expect(Locator.testId("app-context-strip")).toExist()
+          yield* play.expect(Locator.testId("oa-composer-more-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("app-input")).toExist()
           yield* play
             .expect(Locator.testId("app-input"))

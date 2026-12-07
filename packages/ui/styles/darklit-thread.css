@@ -10,7 +10,7 @@
 
 @layer oa.workbench {
   /* =============================================
-    Composer: one 48px row
+    Composer: one box, with what a message will use under it
   ============================================= */
   .oa-composer-shell {
     display: flex;
@@ -83,7 +83,7 @@
   .oa-composer-textarea,
   .oa-composer-pm-host {
     min-height: 46px;
-    max-height: 172px;
+    max-height: 244px;
   }
   .oa-composer-textarea::placeholder,
   .oa-pm-editor p.is-editor-empty:first-child::before {
@@ -105,6 +105,7 @@
   }
 
   /* Voice and `···`: quiet 36px targets with a 16px glyph. */
+  .oa-composer-attach,
   .oa-composer-voice,
   .oa-composer-more-btn {
     display: inline-flex;
@@ -125,6 +126,11 @@
   .oa-composer-more-btn {
     margin: 0;
   }
+  .oa-composer-attach[data-disabled="true"] {
+    color: var(--oa-ink-faint);
+    cursor: default;
+  }
+  .oa-composer-attach:focus-within,
   .oa-composer-voice:focus-visible,
   .oa-composer-more-btn:focus-visible {
     outline: 1px solid var(--oa-hairline-strong);
@@ -135,6 +141,7 @@
     color: var(--oa-ink-primary);
   }
   @media (hover: hover) {
+    .oa-composer-attach:not([data-disabled="true"]):hover,
     .oa-composer-voice:hover,
     .oa-composer-more-btn:hover {
       color: var(--oa-ink-primary);
@@ -206,8 +213,18 @@
   .oa-composer-more-context {
     display: contents;
   }
-  .oa-composer-more .oa-value-chip {
+  .oa-composer-more .oa-value-chip,
+  .oa-composer-context .oa-value-chip {
     max-width: 220px;
+  }
+  /* Under the box, always in view: model, folder, where it runs, permissions. */
+  .oa-composer-context {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    padding: 0 6px;
   }
   .oa-composer-more-action {
     position: relative;
@@ -290,15 +307,12 @@
     box-shadow: none;
   }
 
-  /* What a host adds to the composer follows the tray: shown with it, hidden with it. */
+  /* What a host adds under the box is always in view, like the kit's own row. */
   .oa-composer-shell ~ .oa-app-context-strip {
-    display: none;
-  }
-  .oa-composer-shell[data-more-open="true"] ~ .oa-app-context-strip {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    padding: 8px 6px 0;
+    padding: 8px 6px 4px;
   }
   /* The host's folder and model triggers read as value chips: value, chevron. */
   .oa-app-context-strip :is(.oa-cwd-trigger, .oa-model-trigger) {

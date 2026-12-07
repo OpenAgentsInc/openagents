@@ -546,7 +546,7 @@ export const renderComposerActions = <Msg>(
   const sendWhileRunning = opts.running && opts.hasDraft && !opts.isEditingQueued
   const showSend = !opts.running || sendWhileRunning
   return h.div.key("composer-actions").class("oa-composer-actions").children(
-    primitiveButton(h)
+    !composerHasMore(opts) ? null : primitiveButton(h)
       .class("oa-composer-more-btn")
       .attrs({
         type: "button",
@@ -743,34 +743,61 @@ export const renderComposerPopovers = <Msg>(
     : null
 ]
 
+/** Whether the tray has anything in it; without it the row has no tray button. */
+export const composerHasMore = <Msg>(opts: RenderComposerFooterOpts<Msg>): boolean =>
+  opts.stashEntries.length > 0 || (opts.extendedWorkspaceUi ?? false) || opts.running
+
+/** The left slot of the composer row: attach. */
+export const renderComposerAttach = <Msg>(
+  h: Html.H<Msg>,
+  opts: RenderComposerFooterOpts<Msg>
+) => {
+  const attachDisabled =
+    opts.submitting || opts.atAttachmentLimit || opts.attachDisabledReason !== undefined
+  const title =
+    opts.attachDisabledReason ?? (opts.atAttachmentLimit ? "Attachment limit reached" : "Attach")
+  return h.label
+    .key("composer-attach")
+    .class("oa-composer-attach")
+    .attrs({
+      "data-disabled": attachDisabled ? "true" : "false",
+      title,
+      "data-testid": "oa-attach-image-btn"
+    })
+    .children(
+      Icon(h, { name: "paperclip", size: 16 }),
+      primitiveInput(h)
+        .class("oa-composer-file-input")
+        .attrs({
+          type: "file",
+          accept: COMPOSER_FILE_ACCEPT_ATTR,
+          multiple: "",
+          "aria-label": "Attach image",
+          "data-testid": "oa-attach-image-input"
+        })
+        .prop("disabled", attachDisabled)
+        .value("")
+        .on("change", ({ files }) => opts.onChoseFiles(files))
+    )
+}
+
 /**
- * The `···` tray: every control that left the composer row. Values are
- * `ValueChip`s that open their menu above the row. It stays in the document
- * while closed, so a value keeps one home whether or not the tray shows.
+ * What a message will use, always in view under the box: model, folder,
+ * where it runs and permissions. Each is a `ValueChip` that opens its menu.
  */
-export const renderComposerMore = <Msg>(
+export const renderComposerContext = <Msg>(
   h: Html.H<Msg>,
   opts: RenderComposerFooterOpts<Msg>,
   context: RenderComposerSubbarOpts<Msg> | null
 ) => {
   const extendedWorkspaceUi = opts.extendedWorkspaceUi ?? false
-  const attachDisabled =
-    opts.submitting || opts.atAttachmentLimit || opts.attachDisabledReason !== undefined
-  const showRunningActions = opts.running && opts.hasDraft && !opts.isEditingQueued
   const showEffort =
     extendedWorkspaceUi && !opts.isMultiModelMode && opts.activeModelOption.supportsEffort !== false
+  if (!opts.showModelPicker && context === null) return null
   return h.div
-    .key("composer-more")
-    .class("oa-composer-more")
-    .attrs({
-      id: COMPOSER_MORE_ID,
-      role: "group",
-      "aria-label": "More",
-      hidden: opts.moreOpen ? undefined : "",
-      "data-open": opts.moreOpen ? "true" : "false",
-      "data-slot": "composer-more",
-      "data-testid": "oa-composer-more"
-    })
+    .key("composer-context")
+    .class("oa-composer-context")
+    .attrs({ "data-slot": "composer-context" })
     .children(
       opts.showModelPicker
         ? ValueChip(h, {
@@ -831,35 +858,34 @@ export const renderComposerMore = <Msg>(
                 testId: "oa-permissions-trigger"
               })
             )
-        : null,
+        : null
+    )
+}
 
-      h.label
-        .key("more-attach")
-        .class("oa-composer-more-action")
-        .attrs({
-          "data-disabled": attachDisabled ? "true" : "false",
-          title:
-            opts.attachDisabledReason ??
-            (opts.atAttachmentLimit ? "Attachment limit reached" : "Attach"),
-          "data-testid": "oa-attach-image-btn"
-        })
-        .children(
-          Icon(h, { name: "paperclip", size: 14 }),
-          h.span("Attach"),
-          primitiveInput(h)
-            .class("oa-composer-file-input")
-            .attrs({
-              type: "file",
-              accept: COMPOSER_FILE_ACCEPT_ATTR,
-              multiple: "",
-              "aria-label": "Attach image",
-              "data-testid": "oa-attach-image-input"
-            })
-            .prop("disabled", attachDisabled)
-            .value("")
-            .on("change", ({ files }) => opts.onChoseFiles(files))
-        ),
-
+/**
+ * The `···` tray: every control that left the composer row. Values are
+ * `ValueChip`s that open their menu above the row. It stays in the document
+ * while closed, so a value keeps one home whether or not the tray shows.
+ */
+export const renderComposerMore = <Msg>(
+  h: Html.H<Msg>,
+  opts: RenderComposerFooterOpts<Msg>
+) => {
+  const extendedWorkspaceUi = opts.extendedWorkspaceUi ?? false
+  const showRunningActions = opts.running && opts.hasDraft && !opts.isEditingQueued
+  return h.div
+    .key("composer-more")
+    .class("oa-composer-more")
+    .attrs({
+      id: COMPOSER_MORE_ID,
+      role: "group",
+      "aria-label": "More",
+      hidden: opts.moreOpen ? undefined : "",
+      "data-open": opts.moreOpen ? "true" : "false",
+      "data-slot": "composer-more",
+      "data-testid": "oa-composer-more"
+    })
+    .children(
       opts.stashEntries.length > 0
         ? primitiveButton(h)
             .key("more-stash")
