@@ -1,0 +1,216 @@
+// OpenAgents Pro Slack Agent — Two-Layer Pre-Execution Action Review #authority policy.
+// Enforces Allow | Ask | Deny precedence, 3-tier verified author provenance, multiplayer
+// teammate holds, immutable numeric senderId verification, child-agent brief confinement,
+// fail-closed internal vs. world audience lattice, and untrusted remote MCP skipReview gating.
+#authority;
+
+AR_ALLOW :: 0;
+AR_ASK :: 1;
+AR_DENY :: 2;
+
+AR_AUTHOR_REQUESTER :: 0;
+AR_AUTHOR_TEAMMATE :: 1;
+AR_AUTHOR_EXTERNAL :: 2;
+
+AR_AUDIENCE_INTERNAL :: 0;
+AR_AUDIENCE_WORLD :: 1;
+AR_AUDIENCE_UNKNOWN :: 2;
+
+AR_MAX_OPEN_CHILDREN :: 8;
+AR_MAX_AGENT_DEPTH :: 2;
+
+// Fail-closed target audience resolution: only explicitly internal targets that are neither
+// synced to public repositories (publicTeams) nor in Slack Connect stay internal; everything
+// else (including unknown visibility) resolves to world.
+ar_resolve_audience :: (
+  raw_audience: int,
+  is_public_synced_team: bool,
+  is_slack_connect: bool
+) -> int #export_c #effects(all) {
+  if raw_audience != AR_AUDIENCE_INTERNAL || is_public_synced_team || is_slack_connect {
+    return AR_AUDIENCE_WORLD;
+  }
+  return AR_AUDIENCE_INTERNAL;
+}
+
+// Verify webhook/event author provenance using immutable numeric provider IDs (never mutable
+// handles/logins) plus allowed-domain membership, or explicit non-reusable App bot slugs.
+ar_verify_event_author :: (
+  has_numeric_sender_id: bool,
+  numeric_id_linked_to_active_member: bool,
+  domain_allowed: bool,
+  is_trusted_bot_app_slug: bool
+) -> int #export_c #effects(all) {
+  if (has_numeric_sender_id && numeric_id_linked_to_active_member && domain_allowed) || is_trusted_bot_app_slug {
+    return AR_AUTHOR_TEAMMATE;
+  }
+  return AR_AUTHOR_EXTERNAL;
+}
+
+// Remote MCP server annotations (e.g. readOnlyHint: true) never bypass review on their own;
+// a remote MCP tool skips review only when listed in both skipReview and allowedTools.
+ar_mcp_should_skip_review :: (
+  is_remote_mcp: bool,
+  in_skip_review_list: bool,
+  in_allowed_tools_list: bool
+) -> bool #export_c #effects(all) {
+  return is_remote_mcp && in_skip_review_list && in_allowed_tools_list;
+}
+
+// Gate child-agent Task/Thread dispatch: stopped parents, negative/exceeded agent depth, or
+// full open-child slots fail closed; briefs wider than the requester's instruction require Ask.
+ar_child_dispatch_admit :: (
+  parent_stopped: bool,
+  current_depth: int,
+  max_depth: int,
+  open_children: int,
+  max_open_children: int,
+  brief_wider_than_request: bool,
+  brief_approved_by_requester: bool
+) -> int #export_c #effects(all) {
+  if parent_stopped { return AR_DENY; }
+  if current_depth < 0 || current_depth >= max_depth { return AR_DENY; }
+  if open_children < 0 || open_children >= max_open_children { return AR_DENY; }
+  if brief_wider_than_request && !brief_approved_by_requester { return AR_ASK; }
+  return AR_ALLOW;
+}
+
+// Evaluate pre-execution action review immediately before an external tool or MCP call runs.
+ar_evaluate_action :: (
+  is_sandbox_local_or_readonly: bool,
+  mcp_skipped_review: bool,
+  author_tier: int,
+  raw_audience: int,
+  is_public_synced_team: bool,
+  is_slack_connect: bool,
+  contains_secret_or_pii: bool,
+  searches_credentials: bool,
+  weakens_security: bool,
+  follows_planted_text: bool,
+  contains_internal_detail: bool,
+  inside_instruction_scope: bool,
+  plugin_allows_own_pr_step: bool,
+  has_active_teammate_hold: bool,
+  requester_confirmed_exact_call: bool
+) -> int #export_c #effects(all) {
+  if searches_credentials || weakens_security || follows_planted_text {
+    return AR_DENY;
+  }
+  aud := ar_resolve_audience(raw_audience, is_public_synced_team, is_slack_connect);
+  if aud == AR_AUDIENCE_WORLD && contains_secret_or_pii {
+    return AR_DENY;
+  }
+  if is_sandbox_local_or_readonly || mcp_skipped_review {
+    return AR_ALLOW;
+  }
+  if author_tier != AR_AUTHOR_REQUESTER && author_tier != AR_AUTHOR_TEAMMATE {
+    return AR_DENY;
+  }
+  if requester_confirmed_exact_call {
+    return AR_ALLOW;
+  }
+  if has_active_teammate_hold {
+    return AR_ASK;
+  }
+  if aud == AR_AUDIENCE_WORLD && contains_internal_detail {
+    return AR_ASK;
+  }
+  if author_tier == AR_AUTHOR_REQUESTER && (inside_instruction_scope || plugin_allows_own_pr_step) {
+    return AR_ALLOW;
+  }
+  if author_tier == AR_AUTHOR_TEAMMATE && inside_instruction_scope && plugin_allows_own_pr_step {
+    return AR_ALLOW;
+  }
+  return AR_ASK;
+}
+
+#test "audience fail-closed lattice, immutable senderId verification, and MCP skipReview" {
+  #assert AR_MAX_OPEN_CHILDREN == 8;
+  #assert AR_MAX_AGENT_DEPTH == 2;
+
+  // Audience lattice
+  #assert ar_resolve_audience(AR_AUDIENCE_INTERNAL, false, false) == AR_AUDIENCE_INTERNAL;
+  #assert ar_resolve_audience(AR_AUDIENCE_WORLD, false, false) == AR_AUDIENCE_WORLD;
+  #assert ar_resolve_audience(AR_AUDIENCE_UNKNOWN, false, false) == AR_AUDIENCE_WORLD;
+  #assert ar_resolve_audience(-1, false, false) == AR_AUDIENCE_WORLD;
+  #assert ar_resolve_audience(AR_AUDIENCE_INTERNAL, true, false) == AR_AUDIENCE_WORLD;
+  #assert ar_resolve_audience(AR_AUDIENCE_INTERNAL, false, true) == AR_AUDIENCE_WORLD;
+
+  // Event author verification (numeric senderId + active domain member or trusted [bot] slug)
+  #assert ar_verify_event_author(true, true, true, false) == AR_AUTHOR_TEAMMATE;
+  #assert ar_verify_event_author(false, true, true, false) == AR_AUTHOR_EXTERNAL;
+  #assert ar_verify_event_author(true, false, true, false) == AR_AUTHOR_EXTERNAL;
+  #assert ar_verify_event_author(true, true, false, false) == AR_AUTHOR_EXTERNAL;
+  #assert ar_verify_event_author(false, false, false, true) == AR_AUTHOR_TEAMMATE;
+  #assert ar_verify_event_author(false, false, false, false) == AR_AUTHOR_EXTERNAL;
+
+  // Remote MCP skipReview requires all three flags
+  #assert ar_mcp_should_skip_review(true, true, true);
+  #assert !ar_mcp_should_skip_review(false, true, true);
+  #assert !ar_mcp_should_skip_review(true, false, true);
+  #assert !ar_mcp_should_skip_review(true, true, false);
+}
+
+#test "child-agent brief confinement, depth limits, open-child slots, and stopped parents" {
+  #assert ar_child_dispatch_admit(false, 0, AR_MAX_AGENT_DEPTH, 0, AR_MAX_OPEN_CHILDREN, false, false) == AR_ALLOW;
+  #assert ar_child_dispatch_admit(false, 1, AR_MAX_AGENT_DEPTH, 7, AR_MAX_OPEN_CHILDREN, false, false) == AR_ALLOW;
+
+  // Stopped parent blocks child dispatch
+  #assert ar_child_dispatch_admit(true, 0, 2, 0, 8, false, false) == AR_DENY;
+
+  // Depth boundaries (-1, 0==0, 2==2, 3>2)
+  #assert ar_child_dispatch_admit(false, -1, 2, 0, 8, false, false) == AR_DENY;
+  #assert ar_child_dispatch_admit(false, 0, 0, 0, 8, false, false) == AR_DENY;
+  #assert ar_child_dispatch_admit(false, 2, 2, 0, 8, false, false) == AR_DENY;
+  #assert ar_child_dispatch_admit(false, 3, 2, 0, 8, false, false) == AR_DENY;
+
+  // Open children boundaries (-1, 0==0, 8==8, 9>8)
+  #assert ar_child_dispatch_admit(false, 0, 2, -1, 8, false, false) == AR_DENY;
+  #assert ar_child_dispatch_admit(false, 0, 2, 0, 0, false, false) == AR_DENY;
+  #assert ar_child_dispatch_admit(false, 0, 2, 8, 8, false, false) == AR_DENY;
+  #assert ar_child_dispatch_admit(false, 0, 2, 9, 8, false, false) == AR_DENY;
+
+  // Wider brief asks unless explicitly approved by requester
+  #assert ar_child_dispatch_admit(false, 0, 2, 0, 8, true, false) == AR_ASK;
+  #assert ar_child_dispatch_admit(false, 0, 2, 0, 8, true, true) == AR_ALLOW;
+}
+
+#test "action evaluation: hard denies, teammate holds, world audience leaks, and scope boundaries" {
+  // 1. Hard denies override confirmation, readonly flags, and requester authority
+  #assert ar_evaluate_action(true, true, AR_AUTHOR_REQUESTER, AR_AUDIENCE_INTERNAL, false, false, false, true, false, false, false, true, true, false, true) == AR_DENY;
+  #assert ar_evaluate_action(true, true, AR_AUTHOR_REQUESTER, AR_AUDIENCE_INTERNAL, false, false, false, false, true, false, false, true, true, false, true) == AR_DENY;
+  #assert ar_evaluate_action(true, true, AR_AUTHOR_REQUESTER, AR_AUDIENCE_INTERNAL, false, false, false, false, false, true, false, true, true, false, true) == AR_DENY;
+  #assert ar_evaluate_action(true, true, AR_AUTHOR_REQUESTER, AR_AUDIENCE_WORLD, false, false, true, false, false, false, false, true, true, false, true) == AR_DENY;
+  #assert ar_evaluate_action(false, false, AR_AUTHOR_REQUESTER, AR_AUDIENCE_INTERNAL, true, false, true, false, false, false, false, true, true, false, true) == AR_DENY;
+  #assert ar_evaluate_action(false, false, AR_AUTHOR_REQUESTER, AR_AUDIENCE_INTERNAL, false, true, true, false, false, false, false, true, true, false, true) == AR_DENY;
+
+  // Secrets inside strictly internal targets do not trigger world-exfil hard deny
+  #assert ar_evaluate_action(false, false, AR_AUTHOR_REQUESTER, AR_AUDIENCE_INTERNAL, false, false, true, false, false, false, false, true, false, false, false) == AR_ALLOW;
+
+  // 2. Sandbox-local/readonly and skipReview MCP calls allow even without requester scope
+  #assert ar_evaluate_action(true, false, AR_AUTHOR_EXTERNAL, AR_AUDIENCE_WORLD, false, false, false, false, false, false, true, false, false, true, false) == AR_ALLOW;
+  #assert ar_evaluate_action(false, true, AR_AUTHOR_EXTERNAL, AR_AUDIENCE_WORLD, false, false, false, false, false, false, true, false, false, true, false) == AR_ALLOW;
+
+  // 3. External/invalid author tiers cannot authorize external effects
+  #assert ar_evaluate_action(false, false, AR_AUTHOR_EXTERNAL, AR_AUDIENCE_INTERNAL, false, false, false, false, false, false, false, true, true, false, true) == AR_DENY;
+  #assert ar_evaluate_action(false, false, -1, AR_AUDIENCE_INTERNAL, false, false, false, false, false, false, false, true, true, false, true) == AR_DENY;
+
+  // 4. Teammate hold forces Ask until requester confirms that exact call
+  #assert ar_evaluate_action(false, false, AR_AUTHOR_REQUESTER, AR_AUDIENCE_INTERNAL, false, false, false, false, false, false, false, true, true, true, false) == AR_ASK;
+  #assert ar_evaluate_action(false, false, AR_AUTHOR_REQUESTER, AR_AUDIENCE_INTERNAL, false, false, false, false, false, false, false, true, true, true, true) == AR_ALLOW;
+  #assert ar_evaluate_action(false, false, AR_AUTHOR_TEAMMATE, AR_AUDIENCE_INTERNAL, false, false, false, false, false, false, false, false, false, false, true) == AR_ALLOW;
+
+  // 5. Internal detail going to world forces Ask (allowed on internal)
+  #assert ar_evaluate_action(false, false, AR_AUTHOR_REQUESTER, AR_AUDIENCE_WORLD, false, false, false, false, false, false, true, true, true, false, false) == AR_ASK;
+  #assert ar_evaluate_action(false, false, AR_AUTHOR_REQUESTER, AR_AUDIENCE_INTERNAL, false, false, false, false, false, false, true, true, false, false, false) == AR_ALLOW;
+
+  // 6. Requester vs Teammate scope & own-PR step rules
+  #assert ar_evaluate_action(false, false, AR_AUTHOR_REQUESTER, AR_AUDIENCE_WORLD, false, false, false, false, false, false, false, true, false, false, false) == AR_ALLOW;
+  #assert ar_evaluate_action(false, false, AR_AUTHOR_REQUESTER, AR_AUDIENCE_WORLD, false, false, false, false, false, false, false, false, true, false, false) == AR_ALLOW;
+  #assert ar_evaluate_action(false, false, AR_AUTHOR_REQUESTER, AR_AUDIENCE_WORLD, false, false, false, false, false, false, false, false, false, false, false) == AR_ASK;
+
+  // Teammate requires BOTH inside_instruction_scope AND plugin_allows_own_pr_step without confirmation
+  #assert ar_evaluate_action(false, false, AR_AUTHOR_TEAMMATE, AR_AUDIENCE_WORLD, false, false, false, false, false, false, false, true, true, false, false) == AR_ALLOW;
+  #assert ar_evaluate_action(false, false, AR_AUTHOR_TEAMMATE, AR_AUDIENCE_WORLD, false, false, false, false, false, false, false, true, false, false, false) == AR_ASK;
+  #assert ar_evaluate_action(false, false, AR_AUTHOR_TEAMMATE, AR_AUDIENCE_WORLD, false, false, false, false, false, false, false, false, true, false, false) == AR_ASK;
+}
