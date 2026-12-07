@@ -65,7 +65,23 @@ describe("Sidebar (#14431, COMPONENT-LIBRARY §4.19)", () => {
     expect(html.match(/data-selected="true"/g)).toHaveLength(1)
   })
 
-  it("shows skeleton rows while loading and two words when empty", async () => {
+  it("keeps the Darklit type tokens after the Tailwind text reset", () => {
+    const read = (name: string) =>
+      readFileSync(fileURLToPath(new URL(`../styles/${name}`, import.meta.url)), "utf8")
+    const semantic = read("variables-semantic.css")
+    // A `--text-*: initial` after the tokens deletes --text-ui and every row falls back to 16px.
+    expect(read("tailwind-utilities.css")).not.toMatch(/^\s*--text-\*:\s*initial/m)
+    expect(semantic.indexOf("--text-*: initial")).toBeGreaterThan(-1)
+    expect(semantic.indexOf("--text-*: initial")).toBeLessThan(semantic.indexOf("--text-ui:"))
+  })
+
+  it("uses one size for every sidebar row", () => {
+    const css = shellCss()
+    expect(css).toMatch(/\.oa-sidebar \.oa-sidebar-new,[\s\S]*?font-size: var\(--text-ui, 0\.8125rem\);\s*line-height: 18px;/)
+    expect(css).not.toContain("oa-sidebar-empty")
+  })
+
+  it("shows skeleton rows while loading and nothing when empty", async () => {
     const base = { label: "Threads", onNew: noop, onCollapse: noop, settings: {}, threads: [] } as const
     const loading = await renderView((h) =>
       Sidebar(h, { ...base, loading: true, profile: SidebarProfileRow(h, {}) })
@@ -73,7 +89,8 @@ describe("Sidebar (#14431, COMPONENT-LIBRARY §4.19)", () => {
     expect(loading).toContain("oa-sidebar-skeleton")
     expect(loading).not.toMatch(/spinner|oa-ai-spin/)
     const empty = await renderView((h) => Sidebar(h, { ...base, profile: SidebarProfileRow(h, {}) }))
-    expect(visibleText(empty)).toBe("New No threads Profile Settings")
+    expect(empty).toContain('class="oa-sr-only"')
+    expect(empty).not.toContain("oa-sidebar-empty")
   })
 
   it("keeps at most 4 places and warns about the rest", async () => {
@@ -150,7 +167,7 @@ describe("ShellHeader (#14431, DESIGN-SYSTEM §5.3)", () => {
   it("sets the title at --text-heading, weight 500, with 36px targets and 44px on touch", () => {
     const css = shellCss()
     const title = cssRule(css, ".oa-shell-header-title")
-    expect(title).toContain("font-size: var(--text-heading)")
+    expect(title).toContain("font-size: var(--text-heading, 0.9375rem)")
     expect(title).toContain("font-weight: 500")
     expect(cssRule(css, ".oa-sidebar-collapse,")).toContain("width: 36px")
     expect(css).toMatch(/@media \(pointer: coarse\) \{[^}]*\.oa-sidebar-collapse,[\s\S]*?width: 44px/)

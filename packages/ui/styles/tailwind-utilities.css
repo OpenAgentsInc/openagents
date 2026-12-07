@@ -5,7 +5,8 @@
   /* =============================================
     Text sizes
   ============================================= */
-  --text-*: initial;
+  /* The `--text-*` reset lives in variables-semantic.css, before the Darklit
+     type tokens. A reset here would delete --text-ui, --text-micro and the rest. */
   --text-lg: var(--font-text-lg-size);
   --text-lg--line-height: var(--font-text-lg-line-height);
   --text-lg--font-weight: var(--font-text-lg-weight);

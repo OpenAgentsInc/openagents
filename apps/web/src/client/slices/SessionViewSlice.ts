@@ -875,9 +875,11 @@ export const renderWorkspaceHeader = (
 ) => {
   const focus = model.activityLogMode === "zen"
   const useMark = focus || model.isMobile
+  const title = workspaceHeaderTitle(ctx)
+  // An empty chat with no project has nothing to name, so the header shows no words.
   const titleHidden =
     (ctx.teamsProjectsUi && !ctx.teamContextReady) ||
-    (ctx.onChatScreen && ctx.sessionTitle.length === 0)
+    (ctx.onChatScreen && ctx.sessionTitle.length === 0 && ctx.headerProject === null)
   return ShellHeader(h, {
     attrs: {
       "data-slot": "workspace-header",
@@ -900,7 +902,7 @@ export const renderWorkspaceHeader = (
             leadingLabel: "Show sidebar",
             leadingTestId: "toggle-sidebar-btn"
           }),
-    title: titleHidden && ctx.sessionTitle.length === 0 ? "OpenAgents" : workspaceHeaderTitle(ctx),
+    title,
     titleHidden,
     titleTestId: "workspace-header-title",
     ...(ctx.onProjectWorkspaceScreen && ctx.workspaceProject?.paused

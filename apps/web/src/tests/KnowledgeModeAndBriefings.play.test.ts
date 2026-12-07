@@ -160,9 +160,6 @@ const textOf = (node: TestHost.TestNode): string => {
   return node.children.map(textOf).join("")
 }
 
-const attrOf = (node: TestHost.TestNode, key: string): string | undefined =>
-  node._tag === "Element" ? node.attrs[key] : undefined
-
 // ---- Fixtures: Real arXiv Atom + RSS 2.0 Feeds (Signal + Slop + Muted) ----
 
 const SAMPLE_ARXIV_ATOM_XML = `<?xml version="1.0" encoding="UTF-8"?>

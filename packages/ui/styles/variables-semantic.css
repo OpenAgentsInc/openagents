@@ -22,6 +22,8 @@
   /* =============================================
     Type scale: the 7 Darklit steps (DESIGN-SYSTEM §1)
   ============================================= */
+  /* Clear Tailwind's default text sizes first, so the tokens below survive. */
+  --text-*: initial;
   --text-display: 2rem; /* 32px / 38px, 500 */
   --text-display--line-height: 2.375rem;
   --text-display--letter-spacing: -0.03em;

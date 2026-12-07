@@ -4,7 +4,7 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { Icon, type IconName } from "./Icon.ts"
 import { Kbd } from "./Kbd.ts"
-import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
+import type { RingGlyphOptions } from "./RingGlyph.ts"
 import { Row, RowList } from "./Row.ts"
 import type { UiSlot } from "./types.ts"
 import { checkWordBudget, warnDarklitLimit } from "./WordBudget.ts"
@@ -142,7 +142,7 @@ export const SidebarProfileRow = <Msg>(
 ) =>
   Row(h, {
     label: options.label ?? "Profile",
-    ring: { state: "person" },
+    icon: "user",
     onSelect: options.onSelect,
     href: options.href,
     mainTestId: options.testId
@@ -166,10 +166,14 @@ export const Sidebar = <Msg, R = never>(h: Html.H<Msg>, options: SidebarOptions<
     : options.loading === true
     ? skeletonRows(h, options.testId)
     : options.threads.length === 0
+    // An empty list shows nothing. The words are for assistive technology only.
     ? h.div
-      .class("oa-sidebar-empty")
-      .attrs({ "data-testid": options.testId !== undefined ? `${options.testId}-empty` : undefined })
-      .children(RingGlyph(h, { decorative: true }), h.span(options.emptyLabel ?? "No threads"))
+      .class("oa-sr-only")
+      .attrs({
+        role: "status",
+        "data-testid": options.testId !== undefined ? `${options.testId}-empty` : undefined
+      })
+      .children(options.emptyLabel ?? "No threads")
     : RowList(h, {
       label: "Threads",
       dividers: false,
@@ -988,7 +992,7 @@ export const SidebarAccountMenu = Html.component({
               })
             })
             .children(
-              RingGlyph(h, { state: "person", decorative: true }),
+              Icon(h, { name: "user", size: 16, className: "oa-row-icon" }),
               h.span.class("oa-row-label").children("Profile")
             ),
           menu.positioner(h.div.class("oa-positioner")).children(

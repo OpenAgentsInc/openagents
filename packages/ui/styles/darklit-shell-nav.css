@@ -65,7 +65,7 @@
   .oa-menu-item-detail {
     flex: none;
     color: var(--oa-ink-muted);
-    font-size: var(--text-micro);
+    font-size: var(--text-micro, 0.75rem);
     font-variant-numeric: tabular-nums;
   }
 
@@ -79,8 +79,21 @@
     border-right: 1px solid var(--oa-hairline-subtle);
     background-color: var(--oa-surface-0);
     font-family: var(--font-sans);
-    font-size: var(--text-ui);
+    font-size: var(--text-ui, 0.8125rem);
+    line-height: 18px;
     color: var(--oa-ink-body);
+  }
+  /* One size for every row: 13px/18px. A selected row changes ink and weight only. */
+  .oa-sidebar .oa-sidebar-new,
+  .oa-sidebar .oa-sidebar-profile,
+  .oa-sidebar .oa-row,
+  .oa-sidebar .oa-row-main,
+  .oa-sidebar .oa-row-label,
+  .oa-sidebar .oa-sidebar-credits {
+    font-family: var(--font-sans);
+    font-size: var(--text-ui, 0.8125rem);
+    line-height: 18px;
+    letter-spacing: 0;
   }
   .oa-sidebar .oa-sidebar-top[data-slot="sidebar-header"] {
     gap: 4px;
@@ -111,7 +124,6 @@
     outline-offset: -1px;
     background: transparent;
     color: var(--oa-ink-primary);
-    font: inherit;
     font-weight: 450;
     cursor: pointer;
     -webkit-app-region: no-drag;
@@ -190,14 +202,6 @@
   .oa-sidebar-more {
     color: var(--oa-ink-muted);
   }
-  .oa-sidebar-empty {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-height: 32px;
-    padding: 0 8px;
-    color: var(--oa-ink-muted);
-  }
   .oa-sidebar-skeleton {
     display: flex;
     flex-direction: column;
@@ -238,7 +242,7 @@
     outline-offset: -1px;
     background: transparent;
     color: var(--oa-ink-muted);
-    font: inherit;
+    font-weight: 400;
     text-align: left;
     cursor: pointer;
     transition: background-color var(--oa-dur-fast) var(--oa-ease),
@@ -311,7 +315,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: var(--text-heading);
+    font-size: var(--text-heading, 0.9375rem);
     line-height: 21px;
     font-weight: 500;
     letter-spacing: -0.015em;
@@ -383,4 +387,11 @@
   [data-focus-mode="true"] [data-slot="sidebar-resize-handle"] {
     display: none;
   }
+}
+
+/* macOS window buttons end near x = 72. The header content starts clear of
+ * them, with the sidebar open or closed. Unlayered, so it wins over the older
+ * `.oa-app-header` inset in app-shell.css. */
+html[data-desktop-os="macos"]:not([data-desktop-fullscreen="true"]) .oa-shell-header.oa-app-header {
+  padding-left: 96px;
 }

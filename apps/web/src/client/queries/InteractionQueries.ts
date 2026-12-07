@@ -1,4 +1,4 @@
-// Firm reason: 1 (Effect v4 client Query & Command services for Project-scoped Interactions and Attention Inbox).
+// Firm reason: 1 (Effect v4 client Query & Command services for Project-scoped Interactions).
 import { Command, Query, UiSchema } from "effect/ui"
 import { Effect, Layer, Schema } from "effect"
 import {
