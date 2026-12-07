@@ -16,6 +16,8 @@ export interface DimBehindNode {
 }
 
 export const DIM_BEHIND_ATTRIBUTE = "data-oa-dim-behind"
+/** Class for full-screen trees and stages that dim background content to `--oa-dim` (0.15). */
+export const DIM_BEHIND_CLASS = "oa-dimmed"
 
 const SKIPPED_TAGS = new Set(["SCRIPT", "STYLE", "LINK", "TEMPLATE", "NOSCRIPT"])
 /** Portals and positioners hold the open surface itself, so they stay lit. */

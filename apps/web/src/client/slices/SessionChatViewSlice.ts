@@ -823,9 +823,7 @@ export const renderActiveSessionChatMain = (
                         })
                         .children(
                           h.div
-                            .class(
-                              "mb-1 text-[10px] font-medium uppercase tracking-wide text-tertiary"
-                            )
+                            .class("mb-1 text-xs font-medium text-tertiary")
                             .children(msg.role === "user" ? "You" : "Assistant"),
                           h.div.class("leading-relaxed").children(msg.text)
                         )

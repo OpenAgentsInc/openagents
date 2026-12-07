@@ -3896,8 +3896,8 @@
   .oa-csv-table {
     width: 100%;
     border-collapse: collapse;
-    font-family: var(--font-mono);
     font-size: var(--text-micro);
+    font-variant-numeric: tabular-nums;
   }
 
   .oa-csv-table th,

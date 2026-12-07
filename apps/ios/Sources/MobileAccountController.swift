@@ -81,12 +81,6 @@ final class MobileAccountController: NSObject, ObservableObject, ASWebAuthentica
         }
     }
 
-    var sidebarLabel: String {
-        if !isLoggedIn { return "Log in & Cloud" }
-        if !email.isEmpty { return email }
-        return "Account · Cloud"
-    }
-
     var formattedCredits: String { formattedPaidCredits }
 
     var formattedPaidCredits: String {

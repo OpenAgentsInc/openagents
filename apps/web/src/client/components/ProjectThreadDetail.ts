@@ -612,7 +612,7 @@ export const ProjectThreadDetail = Html.component({
                   ? LoadingIndicator(h, { size: 16, label: "Starting" })
                   : Icon(h, { name: "git-branch", size: 18, className: "text-tertiary" }),
                 h.span.class("text-xs font-medium text-primary").children(thread.title),
-                h.span.class("font-mono text-[11px] text-tertiary").children(thread.branchName),
+                h.span.class("text-xs text-tertiary").children(thread.branchName),
                 h.p.class("max-w-sm text-xs text-secondary").children(
                   thread.triageSummary.length > 0
                     ? thread.triageSummary
@@ -689,8 +689,8 @@ export const ProjectThreadDetail = Html.component({
           .children(
             h.div.class("flex flex-wrap items-center justify-between gap-2 text-xs").children(
               h.div.class("flex min-w-0 flex-wrap items-center gap-2").children(
-                h.span.class("inline-flex items-center gap-1 font-mono text-[11px] text-secondary").children(
-                  Icon(h, { name: "git-branch", size: 12 }),
+                h.span.class("inline-flex items-center gap-1 text-xs text-secondary").children(
+                  Icon(h, { name: "git-branch", size: 14 }),
                   h.span(snapshot?.branchName || thread.branchName)
                 ),
                 Select(h, {
@@ -733,7 +733,7 @@ export const ProjectThreadDetail = Html.component({
                       children: `${primaryPr.repoSlug.split("/").pop()} #${primaryPr.prNumber} · ${primaryPr.status}`
                     }),
                     primaryPr.additions > 0 || primaryPr.deletions > 0
-                      ? h.span.class("font-mono text-[11px] text-tertiary").children(
+                      ? h.span.class("tabular-nums text-xs text-tertiary").children(
                         `+${primaryPr.additions} -${primaryPr.deletions}`
                       )
                       : null

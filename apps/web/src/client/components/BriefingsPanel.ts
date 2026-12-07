@@ -215,11 +215,11 @@ export const BriefingsPanel = Html.component({
       .attrs({ "data-testid": "briefings-panel" })
       .children(
         h.div.class("flex items-center justify-between gap-1 px-1").children(
-          h.span.class("inline-flex items-center gap-1.5 text-[11px] font-medium text-secondary").children(
-            Icon(h, { name: "radio", size: 12, className: "shrink-0 text-tertiary" }),
+          h.span.class("inline-flex items-center gap-1.5 text-xs font-medium text-secondary").children(
+            Icon(h, { name: "radio", size: 14, className: "shrink-0 text-tertiary" }),
             h.span("Briefings"),
             h.span
-              .class("font-mono tabular-nums text-tertiary")
+              .class("tabular-nums text-tertiary")
               .attrs({ "data-testid": "briefings-panel-count" })
               .children(String(visibleItems.length))
           ),
@@ -235,14 +235,14 @@ export const BriefingsPanel = Html.component({
 
         model.error
           ? h.div
-              .class("rounded-md border border-default bg-surface-secondary px-2 py-1 text-[11px] text-secondary")
+              .class("rounded-md border border-default bg-surface-secondary px-2 py-1 text-xs text-secondary")
               .attrs({ role: "alert", "data-testid": "briefings-error" })
               .children(model.error)
           : null,
 
         model.notice && !model.error
           ? h.div
-              .class("px-1 text-[11px] text-tertiary")
+              .class("px-1 text-xs text-tertiary")
               .attrs({ "data-testid": "briefings-notice" })
               .children(model.notice)
           : null,
@@ -282,7 +282,7 @@ export const BriefingsPanel = Html.component({
                         "data-status": isSaved ? "saved" : item.status
                       })
                       .children(
-                        h.div.class("flex items-center justify-between gap-1.5 text-[10px] text-tertiary").children(
+                        h.div.class("flex items-center justify-between gap-1.5 text-xs text-tertiary").children(
                           h.span.class("truncate font-medium").children(
                             age ? `${item.sourceLabel} · ${age}` : item.sourceLabel
                           ),
@@ -290,7 +290,7 @@ export const BriefingsPanel = Html.component({
                             color: "secondary",
                             variant: "outline",
                             size: "sm",
-                            className: "font-mono tabular-nums shrink-0",
+                            className: "tabular-nums shrink-0",
                             children: String(item.signalScore)
                           })
                         ),
@@ -312,7 +312,7 @@ export const BriefingsPanel = Html.component({
                               .children(item.title),
                         item.summary
                           ? h.p
-                              .class("text-[11px] leading-snug text-secondary line-clamp-2")
+                              .class("text-xs leading-snug text-secondary line-clamp-2")
                               .children(item.summary)
                           : null,
                         item.topics.length > 0
@@ -321,7 +321,7 @@ export const BriefingsPanel = Html.component({
                                 h.span
                                   .key(topic)
                                   .class(
-                                    "rounded border border-subtle bg-surface px-1.5 py-0.5 font-mono text-[10px] text-tertiary"
+                                    "rounded border border-subtle bg-surface px-1.5 py-0.5 text-xs text-tertiary"
                                   )
                                   .children(topic)
                               )

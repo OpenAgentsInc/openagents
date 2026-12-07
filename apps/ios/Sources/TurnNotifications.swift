@@ -88,28 +88,6 @@ final class TurnNotifications {
         }
     }
 
-    /// Posts strictly zero-secret local notifications when the app is backgrounded.
-    func notifyBackgroundEvent(kind: String, title: String) {
-        guard !isUITestEnvironment else { return }
-        guard UIApplication.shared.applicationState != .active else { return }
-
-        let content = UNMutableNotificationContent()
-        content.title = "OpenAgents"
-        if kind == "approval" {
-            content.body = "OpenAgents is waiting for your approval."
-        } else {
-            content.body = title.isEmpty ? "OpenAgents finished your turn." : title
-        }
-        content.sound = .default
-
-        let request = UNNotificationRequest(
-            identifier: "oa-turn-\(kind)-\(UUID().uuidString)",
-            content: content,
-            trigger: nil
-        )
-        UNUserNotificationCenter.current().add(request)
-    }
-
     func beginBackgroundGracePeriod(activeTurnRunning: Bool) {
         guard activeTurnRunning, !isUITestEnvironment else { return }
         requestAuthorizationIfNeeded()

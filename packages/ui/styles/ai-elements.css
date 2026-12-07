@@ -1036,7 +1036,6 @@ mark.oa-find-mark[data-find-active="true"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono);
   font-size: 0.75rem;
   line-height: 1.125rem;
   color: var(--oa-ink-primary);
@@ -1048,7 +1047,6 @@ mark.oa-find-mark[data-find-active="true"] {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono);
   font-size: var(--text-micro);
   line-height: 1.125rem;
   color: var(--color-text-tertiary);

@@ -395,7 +395,7 @@ export const SplitRoutingBar = Html.component({
       model.notice
         ? h.div
             .attrs({ "data-testid": "split-routing-notice" })
-            .class("mb-1 px-1 font-mono text-[10px] text-secondary")
+            .class("mb-1 px-1 text-xs text-secondary")
             .children(model.notice)
         : null
     )

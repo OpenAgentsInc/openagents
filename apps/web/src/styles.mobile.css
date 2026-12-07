@@ -139,10 +139,9 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-approval-c
   flex-direction: column;
   gap: 6px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: 12px;
   background-color: var(--color-surface-elevated);
   border: 1px solid var(--color-border-subtle);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
 }
 
 /* Prevent WKWebView auto-zoom on workbench search, terminal, commit, and /btw inputs */

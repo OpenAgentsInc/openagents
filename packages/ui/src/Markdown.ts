@@ -85,8 +85,8 @@ const RAW_HTML_TOKEN_RE =
   /<(?:!--[\s\S]*?-->|!-->|!--->|\?[\s\S]*?\?|![A-Za-z][^>]*|!\[CDATA\[[\s\S]*?\]\]|\/?[A-Za-z][A-Za-z0-9-]*(?:\s+[a-zA-Z_:][a-zA-Z0-9:._-]*(?:\s*=\s*(?:[^"'=<>`\x00-\x20]+|'[^']*'|"[^"]*"))?)*\s*\/?)>/g
 const LINK_DEF_RE = /^[ ]{0,3}\[([^\]^][^\]]*)\]:[ \t]*<?([^\s>]+)>?(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/
 const FOOTNOTE_DEF_RE = /^[ ]{0,3}\[\^([^\]]+)\]:[ \t]*(.*)$/
-const TASK_BOX_OPEN = "☐"
-const TASK_BOX_DONE = "☑"
+const TASK_BOX_OPEN = "\uE000"
+const TASK_BOX_DONE = "\uE001"
 const TASK_MARKER_LENGTH = 2
 
 /** `true` done, `false` open, `null` when the text doesn't start with a task marker. */
