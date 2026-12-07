@@ -672,7 +672,7 @@ export const ProjectConnectorsPanel = Html.component({
             key: "custom-mcp-auth-seg",
             value: model.customAuthMode,
             size: "sm",
-            ariaLabel: "Sign-in method",
+            ariaLabel: "Login method",
             testId: "custom-mcp-auth-seg",
             options: [
               { value: "oauth", label: "Log in" },
