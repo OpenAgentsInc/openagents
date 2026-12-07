@@ -1,6 +1,12 @@
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
-import { HOME_RELEASE_TAG, HOME_RELEASE_VERSION } from "../client/pages/HomePage.ts"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import {
+  HOME_IOS_TESTFLIGHT_BUILD,
+  HOME_RELEASE_TAG,
+  HOME_RELEASE_VERSION
+} from "../client/pages/HomePage.ts"
 import {
   clearWorkspaceContextHint,
   readSessionEnvHint,
@@ -116,7 +122,7 @@ describe("Issue #14203 & P0 User-Scoped Environment / Sandbox Hardening", () => 
     })
   )
 
-  it("persists activeEnvId + per-session env hints scoped by accountId and wipes cleanly on sign-out", () => {
+  it("persists activeEnvId + per-session env hints scoped by accountId and wipes cleanly on logout", () => {
     const bag = new Map<string, string>()
     const prevStorage = globalThis.localStorage
     Object.defineProperty(globalThis, "localStorage", {
@@ -275,8 +281,16 @@ describe("Issue #14203 & P0 User-Scoped Environment / Sandbox Hardening", () => 
     ).toBeNull()
   })
 
-  it("keeps homepage release version aligned with v1.0.0-rc11", () => {
-    expect(HOME_RELEASE_VERSION).toBe("1.0.0-rc11")
-    expect(HOME_RELEASE_TAG).toBe("v1.0.0-rc11")
+  it("keeps homepage release stamps equal to apps/desktop/VERSION and the iOS build number", () => {
+    const appsDir = resolve(import.meta.dirname, "../../..")
+    const desktopVersion = readFileSync(resolve(appsDir, "desktop/VERSION"), "utf8")
+      .trim()
+      .replace(/^[vV]/, "")
+    const iosBuild = /CURRENT_PROJECT_VERSION:\s*"?(\d+)"?/.exec(
+      readFileSync(resolve(appsDir, "ios/project.yml"), "utf8")
+    )?.[1]
+    expect(HOME_RELEASE_VERSION).toBe(desktopVersion)
+    expect(HOME_RELEASE_TAG).toBe(`v${desktopVersion}`)
+    expect(HOME_IOS_TESTFLIGHT_BUILD).toBe(iosBuild)
   })
 })

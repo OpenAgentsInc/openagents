@@ -4,8 +4,8 @@
   "version": "1.0.0",
   "description": "Connect AI coding agents to OpenAgents cloud sandboxes, multi-repo Projects v2, connected desktop workstations, and the MCP 2026-07-28 control plane.",
   "homepage": "https://openagents.com/",
-  "repository": "https://github.com/OpenAgentsInc/openagents.com",
-  "license": "MIT",
+  "repository": "https://github.com/OpenAgentsInc/openagents",
+  "license": "Apache-2.0",
   "mcpServers": {
     "openagents": {
       "type": "streamable-http",

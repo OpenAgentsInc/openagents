@@ -6,7 +6,9 @@ import { Button } from "@openagentsinc/ui/primitives"
 // Kept for backwards-compatible imports across tests and utilities.
 export const LAUNCH_TARGET_MS = Date.parse("2026-11-30T13:00:00-06:00")
 export const HOME_RELEASE_VERSION = "1.0.0-rc11"
-export const HOME_RELEASE_TAG = "v1.0.0-rc11"
+export const HOME_RELEASE_TAG = `v${HOME_RELEASE_VERSION}`
+// Tests keep these stamps equal to apps/desktop/VERSION and apps/ios/project.yml.
+export const HOME_IOS_TESTFLIGHT_BUILD = "1461"
 
 export interface CountdownParts {
   readonly days: string
@@ -138,7 +140,7 @@ const PLATFORM_CONFIGS: Record<HomePlatform, PlatformConfig> = {
     rows: [
       {
         label: "iOS",
-        detail: "TestFlight Beta (Build 1459) · iOS 18 or later",
+        detail: `TestFlight Beta (Build ${HOME_IOS_TESTFLIGHT_BUILD}) · iOS 18 or later`,
         href: "https://testflight.openagents.com",
         external: true,
         kind: "external",
@@ -173,10 +175,10 @@ const PLATFORM_CONFIGS: Record<HomePlatform, PlatformConfig> = {
       },
       {
         label: "Starter Credits",
-        detail: "Sign in & connect GitHub to claim $100 in credits (first 50 testers)",
+        detail: "Log in & connect GitHub to claim $100 in credits (first 50 testers)",
         href: "/login?next=%2Fchat",
         kind: "arrow",
-        ariaLabel: "Sign in to claim $100 in starter credits",
+        ariaLabel: "Log in to claim $100 in starter credits",
         testId: "home-download-secondary"
       }
     ],
@@ -504,7 +506,7 @@ export const HomePage = Html.component({
             h.a
               .attrs({ href: "/login", "data-native-nav": "true", "data-testid": "home-signin-link" })
               .class("oa-lp-nav-link")
-              .children("Sign in"),
+              .children("Log in"),
             h.a
               .attrs({ href: "/chat", "data-native-nav": "true", "data-testid": "home-open-web-nav" })
               .class("oa-lp-nav-cta")

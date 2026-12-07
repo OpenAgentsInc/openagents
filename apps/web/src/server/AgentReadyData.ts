@@ -288,27 +288,27 @@ Error responses return structured JSON (\`application/problem+json\` or \`applic
     mdPath: "/pricing.md",
     title: "OpenAgents Pricing",
     description:
-      "Transparent pricing for OpenAgents v1.0.0: $0 MIT open-source local desktop & CLI (BYOK), pay-as-you-go USD cloud workspace credits, and team workspaces launching November 30, 2026.",
+      "Transparent pricing for OpenAgents v1.0.0: $0 Apache-2.0 open-source local desktop & CLI (BYOK), pay-as-you-go USD cloud workspace credits, and team workspaces.",
     schemaType: "Offer",
     keywords: ["pricing", "plans", "free", "credits", "usd", "cost", "byok", "open source", "team"],
     bodyMarkdown: (origin) => {
       const o = clean(origin)
       return `# OpenAgents Pricing
 
-OpenAgents v1.0.0 launches **Monday, November 30, 2026 at 1:00 PM CT** with an open-source local tier and transparent pay-as-you-go USD cloud credits.
+OpenAgents has an open-source local tier and transparent pay-as-you-go USD cloud credits.
 
 ## Plans at a glance
 
 | Plan | Price | Best for | What is included |
 | --- | --- | --- | --- |
-| **Open-Source Local (BYOK)** | **$0 / month** | Solo developers running locally | MIT-licensed desktop & CLI workspace, bring your own model provider keys, local \`oa-worker\` execution, local MCP servers, unlimited local repos. |
-| **Cloud Workspace** | **$0 base + pay-as-you-go USD credits** | Developers running cloud sandboxes across web, mobile & desktop | Starter USD credit allowance on launch, metered cloud Linux sandboxes, real-time web/mobile/desktop sync, Desktop Host Relay, and hosted MCP \`2026-07-28\` control plane. |
-| **Team Workspace** | **Usage-based USD credits (launching with v1.0.0)** | Engineering teams coordinating multi-repo projects | Shared teams and Projects v2 workspaces, role-based access control, shared environments and routines, encrypted team MCP connector vault, and WorkOS SSO. |
+| **Open-Source Local (BYOK)** | **$0 / month** | Solo developers running locally | Apache-2.0-licensed desktop & CLI workspace, bring your own model provider keys, local \`oa-worker\` execution, local MCP servers, unlimited local repos. |
+| **Cloud Workspace** | **$0 base + pay-as-you-go USD credits** | Developers running cloud sandboxes across web, mobile & desktop | Starter USD credit allowance, metered cloud Linux sandboxes, real-time web/mobile/desktop sync, Desktop Host Relay, and hosted MCP \`2026-07-28\` control plane. |
+| **Team Workspace** | **Usage-based USD credits** | Engineering teams coordinating multi-repo projects | Shared teams and Projects v2 workspaces, role-based access control, shared environments and routines, encrypted team MCP connector vault, and WorkOS SSO. |
 
 ## Metering and billing principles
 
 - **USD credits only**: All hosted cloud balances, top-ups, and usage limits in OpenAgents v1.0.0 are denominated exclusively in USD credits.
-- **No seat tax on local open source**: Running OpenAgents locally with your own provider API keys is free and MIT-licensed forever.
+- **No seat tax on local open source**: Running OpenAgents locally with your own provider API keys is free and Apache-2.0-licensed.
 - **Per-turn visibility**: Every cloud turn records token usage, time-to-first-token (TTFT), throughput, and USD cost directly in your workspace usage dashboard (\`/settings/usage\`) and via the Control Plane API.
 - **Hard budget controls**: Configure workspace and project credit guardrails so autonomous runs pause cleanly before exceeding your budget.
 
@@ -329,7 +329,7 @@ For volume team pricing, enterprise WorkOS SSO, or dedicated sandbox regions, em
       const o = clean(origin)
       return `# About OpenAgents
 
-OpenAgents, Inc. builds **OpenAgents** — one agent workspace for web, mobile, and desktop, launching **v1.0.0 on Monday, November 30, 2026 at 1:00 PM CT**.
+OpenAgents, Inc. builds **OpenAgents** — one agent workspace for web, mobile, and desktop.
 
 ## Mission
 
@@ -338,7 +338,7 @@ Software engineering agents should not be trapped inside a single browser tab or
 ## How OpenAgents is built
 
 - **Single verified agent engine**: Agent execution, permission gating, prompt-cache boundaries, compaction, and repository isolation run in the compiled Coax \`oa-worker\` runtime from [OpenAgentsInc/openagents](https://github.com/OpenAgentsInc/openagents).
-- **Typed web & control plane**: \`openagents.com\` is built in open source ([OpenAgentsInc/openagents.com](https://github.com/OpenAgentsInc/openagents.com)) on Effect v4, \`@effect/ui\`, and reactive cloud sync.
+- **Typed web & control plane**: \`openagents.com\` is built in open source ([OpenAgentsInc/openagents](https://github.com/OpenAgentsInc/openagents)) on Effect v4, \`@effect/ui\`, and reactive cloud sync.
 - **Open agent standards**: First-class support for Model Context Protocol (\`2026-07-28\`), OAuth 2.1 with RFC 9728 / RFC 8414 discovery, Progressive MCP tool gateways, Agent Skills, and WebMCP.
 
 ## Company information
@@ -407,7 +407,7 @@ OpenAgents, Inc. ("OpenAgents", "we", "us") respects your privacy and minimizes 
 
 ## Information we collect
 
-- **Account & authentication data**: When you sign in (via WorkOS email magic code, Google, Apple, or GitHub OAuth), we store your account identifier, email address, display name, and active session metadata required to authenticate your requests.
+- **Account & authentication data**: When you log in (via WorkOS email magic code, Google, Apple, or GitHub OAuth), we store your account identifier, email address, display name, and active session metadata required to authenticate your requests.
 - **Workspace & conversation data**: Conversations, project settings, memory facts, uploaded project library files, and execution logs you create in hosted cloud workspaces are persisted strictly to deliver synchronized workspace functionality across your devices.
 - **Connected integrations**: OAuth tokens and secrets you store for GitHub or external MCP connectors are encrypted at rest and never exposed in client bundles.
 
@@ -444,7 +444,7 @@ These Terms of Service ("Terms") govern your access to and use of \`${o}\`, our 
 
 ## 1. Open-source software vs. hosted services
 
-OpenAgents open-source repositories are licensed under their respective repository licenses (including MIT where specified). These Terms apply to the hosted cloud control plane, sandboxes, and APIs operated at \`${o}\`.
+OpenAgents open-source repositories are licensed under their respective repository licenses (including Apache-2.0 where specified). These Terms apply to the hosted cloud control plane, sandboxes, and APIs operated at \`${o}\`.
 
 ## 2. Accounts, credentials, and agent access
 
@@ -920,7 +920,7 @@ GET ${o}/.well-known/oauth-authorization-server
 
 This document publishes the live RFC 8414 endpoints (\`token_endpoint\` at \`${o}/api/auth/workos/exchange\`, RFC 7009 \`revocation_endpoint\` at \`${o}/api/auth/revoke\`, and \`jwks_uri\`) alongside the \`agent_auth\` block referencing \`skill\` (\`${o}/auth.md\`), \`identity_endpoint\` (\`${o}/api/auth/agent/identity\`), \`claim_endpoint\` (\`${o}/api/auth/agent/claim\`), \`events_endpoint\` (\`${o}/api/auth/agent/events\`), and supported identity types (\`identity_assertion\` with \`urn:ietf:params:oauth:token-type:id-jag\` and \`service_auth\`).
 
-> Note: \`GET ${o}/api/auth/login\` is a first-party browser WorkOS sign-in entrypoint and is **not** a third-party OAuth 2.1 \`authorization_endpoint\`. External agents should use one of the supported credential flows below rather than sending third-party \`client_id\` / \`redirect_uri\` / PKCE parameters to \`/api/auth/login\`.
+> Note: \`GET ${o}/api/auth/login\` is a first-party browser WorkOS login entrypoint and is **not** a third-party OAuth 2.1 \`authorization_endpoint\`. External agents should use one of the supported credential flows below rather than sending third-party \`client_id\` / \`redirect_uri\` / PKCE parameters to \`/api/auth/login\`.
 
 ## Step 2 — Pick a method
 
@@ -939,10 +939,10 @@ Anonymous unauthenticated access is **not** permitted for workspace mutations; o
 
 ## Step 4 — Claim ceremony
 
-When human sign-in or agent ownership binding is required (via \`agent_auth.claim_endpoint\` at \`${o}/api/auth/agent/claim\` or interactive WorkOS Magic Auth):
+When human login or agent ownership binding is required (via \`agent_auth.claim_endpoint\` at \`${o}/api/auth/agent/claim\` or interactive WorkOS Magic Auth):
 
-1. Direct the user to sign in interactively or complete the ownership claim URL and approve the requested scopes.
-2. Wait for the user to complete sign-in and provision the scoped credential.
+1. Direct the user to log in interactively or complete the ownership claim URL and approve the requested scopes.
+2. Wait for the user to complete login and provision the scoped credential.
 3. Never attempt to solve CAPTCHAs or bypass user approval dialogs.
 
 ## Step 5 — Exchange & refresh
@@ -1568,8 +1568,8 @@ export const buildOpenApiSpec = (origin: string) => {
         url: `${o}/contact`
       },
       license: {
-        name: "MIT",
-        url: "https://github.com/OpenAgentsInc/openagents.com"
+        name: "Apache-2.0",
+        url: "https://www.apache.org/licenses/LICENSE-2.0"
       }
     },
     externalDocs: {
@@ -1630,7 +1630,7 @@ export const buildOpenApiSpec = (origin: string) => {
           operationId: "getCurrentAuthSession",
           tags: ["Auth"],
           summary: "Get current authenticated principal",
-          description: "Returns the authenticated account identity, sign-in state, admin flag, auth mode, WorkOS flag, GitHub connection state, and active USD credits summary.",
+          description: "Returns the authenticated account identity, login state, admin flag, auth mode, WorkOS flag, GitHub connection state, and active USD credits summary.",
           security: [{}, { BearerAuth: [] }],
           responses: {
             "200": {
@@ -1733,7 +1733,7 @@ export const buildOpenApiSpec = (origin: string) => {
         post: {
           operationId: "startWorkosMagicAuth",
           tags: ["Auth"],
-          summary: "Start email 6-digit Magic Auth sign-in",
+          summary: "Start email 6-digit Magic Auth login",
           description: "Sends a 6-digit WorkOS Magic Auth verification code to the supplied email address subject to per-IP and durable per-email rate limits.",
           security: [],
           requestBody: {
@@ -3069,10 +3069,10 @@ export const searchNlWebAsk = (
       "@type": "SoftwareApplication",
       name: "OpenAgents Workspace (v1.0.0)",
       description:
-        "One agent workspace for web, mobile & desktop launching Monday, November 30, 2026 at 1:00 PM CT. Includes isolated cloud sandboxes, multi-repo Projects v2, desktop workstation delegation, and an MCP 2026-07-28 control plane.",
+        "One agent workspace for web, mobile & desktop. Includes isolated cloud sandboxes, multi-repo Projects v2, desktop workstation delegation, and an MCP 2026-07-28 control plane.",
       url: `${o}/`,
       haystack:
-        "openagents workspace web mobile desktop launch v1.0.0 november 30 sandbox agent coding projects mcp"
+        "openagents workspace web mobile desktop v1.0.0 sandbox agent coding projects mcp"
     },
     ...PUBLIC_PAGES.map((p) => ({
       "@type": p.schemaType,
