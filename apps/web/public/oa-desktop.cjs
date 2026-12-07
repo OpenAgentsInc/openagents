@@ -1082,6 +1082,251 @@ async function runAgentQSubcommand(argv, deps) {
 	writeErr(`Unknown agent-q subcommand: ${action}\n${agentQCliUsageText()}`);
 	return 2;
 }
+// src/standalone/oa-desktop/doctor.ts
+/**
+* Single-shot read-only health & topology probe (`oa-desktop doctor --json`).
+*
+* Designed for external agents following `https://openagents.com/AGENTS.md`:
+*  - Discovers `~/.openagents/desktop-control.json` (or `--control-file` / `--url` + `--token`).
+*  - Probes `/v1/status`, `/v1/agent-q/infer/status`, `/v1/agent-q/hosts`, and `/v1/agent-q/delegates`.
+*  - NEVER prints or serializes `bearerToken` or any `oat1_` invite secret.
+*  - Returns deterministic JSON even when OpenAgents Desktop is not running.
+*/
+var strOrNull = (value) => typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+var numOrNull = (value) => typeof value === "number" && Number.isFinite(value) ? value : null;
+var boolOrNull = (value) => typeof value === "boolean" ? value : null;
+async function probeGetJson(endpoint, route, fetchImpl, timeoutMs = 5e3) {
+	try {
+		const resp = await fetchImpl(`${endpoint.baseUrl}${route}`, {
+			method: "GET",
+			headers: {
+				authorization: `Bearer ${endpoint.bearerToken}`,
+				accept: "application/json"
+			},
+			signal: AbortSignal.timeout(timeoutMs)
+		});
+		const parsed = parseJsonOrNull(await resp.text());
+		return {
+			ok: resp.ok,
+			body: isRecord(parsed) ? parsed : null
+		};
+	} catch {
+		return {
+			ok: false,
+			body: null
+		};
+	}
+}
+var readControlMetadataUrls = (endpoint) => {
+	const fallback = {
+		mcpUrl: `${endpoint.baseUrl}/mcp/openagents`,
+		openAiBaseUrl: `${endpoint.baseUrl}/v1`
+	};
+	if (!endpoint.source.endsWith(".json")) return fallback;
+	try {
+		const parsed = parseJsonOrNull(node_fs.default.readFileSync(endpoint.source, "utf8"));
+		if (!isRecord(parsed)) return fallback;
+		return {
+			mcpUrl: strOrNull(parsed["mcpUrl"]) ?? fallback.mcpUrl,
+			openAiBaseUrl: strOrNull(parsed["openAiBaseUrl"]) ?? fallback.openAiBaseUrl
+		};
+	} catch {
+		return fallback;
+	}
+};
+var parseDelegateAvailability = (body, keys) => {
+	if (!body) return {
+		available: false,
+		version: null
+	};
+	const list = Array.isArray(body["delegates"]) ? body["delegates"] : Array.isArray(body["providers"]) ? body["providers"] : [];
+	for (const entry of list) {
+		if (!isRecord(entry)) continue;
+		const id = (strOrNull(entry["id"]) ?? strOrNull(entry["provider"]) ?? "").toLowerCase();
+		if (!keys.includes(id)) continue;
+		return {
+			available: entry["available"] === true || entry["installed"] === true || entry["ready"] === true || entry["status"] === "ready" || entry["status"] === "available",
+			version: strOrNull(entry["version"])
+		};
+	}
+	for (const key of keys) {
+		const direct = body[key];
+		if (isRecord(direct)) return {
+			available: direct["available"] === true || direct["installed"] === true || direct["ready"] === true,
+			version: strOrNull(direct["version"])
+		};
+	}
+	return {
+		available: false,
+		version: null
+	};
+};
+var collectDesktopDoctorReport = async (opts, deps) => {
+	const env = deps?.env ?? process.env;
+	const fetchImpl = deps?.fetchImpl ?? globalThis.fetch;
+	const endpoint = resolveLocalDesktopControlEndpoint({
+		controlFile: opts.controlFile,
+		url: opts.url,
+		token: opts.token,
+		env,
+		skipPidCheck: Boolean(opts.url)
+	});
+	if (!endpoint) {
+		const macHint = node_os.default.platform() === "darwin" ? "open -a OpenAgents" : "Launch OpenAgents Desktop, then re-run `oa-desktop doctor --json`";
+		const defaultControlPath = node_path.default.join(env["HOME"]?.trim() || node_os.default.homedir(), ".openagents", "desktop-control.json");
+		return {
+			ok: false,
+			desktopRunning: false,
+			platform: `${node_os.default.platform()}/${node_os.default.arch()}`,
+			control: {
+				found: false,
+				source: node_fs.default.existsSync(defaultControlPath) ? defaultControlPath : null,
+				baseUrl: null,
+				mcpUrl: null,
+				openAiBaseUrl: null,
+				pid: null,
+				tokenPresent: false
+			},
+			agentQ: {
+				reachable: false,
+				selectedModel: null,
+				activeCwd: null,
+				appVersion: null,
+				sidecarReady: null,
+				maxSlots: null,
+				mtpReady: null
+			},
+			routing: {
+				inferenceTarget: null,
+				executionTarget: null,
+				executionCwd: null,
+				remoteInferenceActive: false,
+				tailnetHostsCount: 0
+			},
+			delegates: {
+				antigravity: {
+					available: false,
+					version: null
+				},
+				claude: {
+					available: false,
+					version: null
+				}
+			},
+			nextSteps: [{
+				code: "launch_desktop",
+				command: macHint,
+				summary: "OpenAgents Desktop loopback control manifest not active; start OpenAgents Desktop."
+			}]
+		};
+	}
+	const urls = readControlMetadataUrls(endpoint);
+	const [statusRes, inferRes, hostsRes, delegatesRes] = await Promise.all([
+		probeGetJson(endpoint, "/v1/status", fetchImpl),
+		probeGetJson(endpoint, "/v1/agent-q/infer/status", fetchImpl),
+		probeGetJson(endpoint, "/v1/agent-q/hosts", fetchImpl),
+		probeGetJson(endpoint, "/v1/agent-q/delegates", fetchImpl)
+	]);
+	const statusBody = statusRes.body;
+	const sidecar = isRecord(statusBody?.["sidecar"]) ? statusBody["sidecar"] : isRecord(statusBody?.["qwen4"]) ? statusBody["qwen4"] : null;
+	const routingFromStatus = isRecord(statusBody?.["routing"]) ? statusBody["routing"] : null;
+	const routingFromInfer = isRecord(inferRes.body?.["routing"]) ? inferRes.body["routing"] : inferRes.body;
+	const hostsList = Array.isArray(hostsRes.body?.["hosts"]) ? hostsRes.body["hosts"] : [];
+	const inferenceTarget = strOrNull(routingFromInfer?.["inferenceTarget"]) ?? strOrNull(routingFromStatus?.["inferenceTarget"]) ?? "local";
+	const executionTarget = strOrNull(routingFromInfer?.["executionTarget"]) ?? strOrNull(routingFromStatus?.["executionTarget"]) ?? "local";
+	const executionCwd = strOrNull(routingFromInfer?.["executionCwd"]) ?? strOrNull(routingFromStatus?.["executionCwd"]) ?? strOrNull(statusBody?.["activeCwd"]);
+	const sidecarReady = boolOrNull(sidecar?.["ready"]) ?? boolOrNull(sidecar?.["running"]) ?? boolOrNull(statusBody?.["sidecarReady"]);
+	const nextSteps = [];
+	if (!statusRes.ok) nextSteps.push({
+		code: "desktop_unreachable",
+		command: "oa-desktop doctor --json",
+		summary: "Found control manifest but GET /v1/status failed; verify OpenAgents Desktop is responsive."
+	});
+	else if (sidecarReady === false && inferenceTarget === "local") nextSteps.push({
+		code: "local_sidecar_not_ready",
+		command: "oa-desktop agent-q infer status --json",
+		summary: "Local psionic-qwen4-serve is not ready yet; wait for warmup or connect a remote GPU."
+	});
+	return {
+		ok: statusRes.ok,
+		desktopRunning: statusRes.ok,
+		platform: `${node_os.default.platform()}/${node_os.default.arch()}`,
+		control: {
+			found: true,
+			source: endpoint.source,
+			baseUrl: endpoint.baseUrl,
+			mcpUrl: urls.mcpUrl,
+			openAiBaseUrl: urls.openAiBaseUrl,
+			pid: endpoint.pid ?? null,
+			tokenPresent: endpoint.bearerToken.length > 0
+		},
+		agentQ: {
+			reachable: statusRes.ok,
+			selectedModel: strOrNull(statusBody?.["selectedModel"]),
+			activeCwd: strOrNull(statusBody?.["activeCwd"]),
+			appVersion: strOrNull(statusBody?.["appVersion"]),
+			sidecarReady,
+			maxSlots: numOrNull(sidecar?.["maxSlots"] ?? sidecar?.["max_slots"]),
+			mtpReady: boolOrNull(sidecar?.["mtpReady"] ?? sidecar?.["mtp_ready"])
+		},
+		routing: {
+			inferenceTarget,
+			executionTarget,
+			executionCwd,
+			remoteInferenceActive: inferenceTarget !== "local",
+			tailnetHostsCount: hostsList.length
+		},
+		delegates: {
+			antigravity: parseDelegateAvailability(delegatesRes.body, ["antigravity", "agy"]),
+			claude: parseDelegateAvailability(delegatesRes.body, ["claude", "claude-sdk"])
+		},
+		nextSteps
+	};
+};
+var doctorCliUsageText = () => "  oa-desktop doctor [--control-file PATH] [--url URL --token TOK] [--json]\n";
+var runDoctorSubcommand = async (argv, deps) => {
+	const writeOut = deps?.stdout ?? ((s) => process.stdout.write(s));
+	const writeErr = deps?.stderr ?? ((s) => process.stderr.write(s));
+	let controlFile = void 0;
+	let url = void 0;
+	let token = void 0;
+	let asJson = false;
+	for (let i = 0; i < argv.length; i += 1) {
+		const tok = argv[i] ?? "";
+		if (tok === "-h" || tok === "--help") {
+			writeErr(`Usage:\n${doctorCliUsageText()}`);
+			return 0;
+		}
+		if (tok === "--json") {
+			asJson = true;
+			continue;
+		}
+		if (tok === "--control-file" && i + 1 < argv.length) {
+			controlFile = argv[++i];
+			continue;
+		}
+		if (tok === "--url" && i + 1 < argv.length) {
+			url = argv[++i];
+			continue;
+		}
+		if (tok === "--token" && i + 1 < argv.length) {
+			token = argv[++i];
+			continue;
+		}
+	}
+	const report = await collectDesktopDoctorReport({
+		controlFile,
+		url,
+		token
+	}, deps);
+	if (asJson) {
+		writeOut(`${JSON.stringify(report, null, 2)}\n`);
+		return 0;
+	}
+	writeOut(`DESKTOP   running=${report.desktopRunning}  platform=${report.platform}  control=${report.control.baseUrl ?? "none"}\nAGENT-Q   model=${report.agentQ.selectedModel ?? "n/a"}  cwd=${report.agentQ.activeCwd ?? "n/a"}  sidecar=${String(report.agentQ.sidecarReady ?? "n/a")}\nROUTING   brain=${report.routing.inferenceTarget ?? "n/a"}  tools=${report.routing.executionTarget ?? "n/a"}  tailnet_hosts=${report.routing.tailnetHostsCount}\nDELEGATES agy=${report.delegates.antigravity.available}${report.delegates.antigravity.version ? `(${report.delegates.antigravity.version})` : ""}  claude=${report.delegates.claude.available}${report.delegates.claude.version ? `(${report.delegates.claude.version})` : ""}\n`);
+	for (const step of report.nextSteps) writeOut(`NEXT      [${step.code}] ${step.summary}${step.command ? ` -> ${step.command}` : ""}\n`);
+	return report.ok ? 0 : 1;
+};
 // ../../packages/shared/src/node/desktop-chat-history.ts
 /**
 * Safe, opt-in, read-only local Desktop Chat History reader for OpenAgents
@@ -1653,7 +1898,7 @@ var formatWorktreeOutput = (data, hostLabel) => {
 *   3. Direct Reactive Convex (`CONVEX_URL` / `OA_CONVEX_URL` + `CONVEX_DEPLOY_KEY` or `OA_SYNC_TOKEN`)
 *   4. Direct Mac/Linux Desktop or CLI (`OA_DESKTOP_TOKEN` or `~/.openagents/desktop-bridge/bridge.env`)
 */
-var usageText = () => "Usage:\n  oa-desktop hosts [--json] [--http-only]\n  oa-desktop exec [--host LABEL_OR_ID] [--grant ID] [--epoch N] [--cwd PATH] [--timeout MS] [--json] [--http-only] -- <command>\n  oa-desktop chats list [--host LABEL_OR_ID] [--source all|antigravity|openagents] [--limit N] [--json] [--http-only]\n  oa-desktop chats search <query> [--host LABEL_OR_ID] [--source all|antigravity|openagents] [--limit N] [--json] [--http-only]\n  oa-desktop chats read <chatId> [--host LABEL_OR_ID] [--source antigravity|openagents] [--tail N] [--max-chars N] [--json] [--http-only]\n  oa-desktop worktree ensure --repo OWNER/REPO --branch BRANCH --thread ID [--base-ref REF] [--host LABEL_OR_ID] [--json] [--http-only]\n  oa-desktop worktree list [--thread ID] [--host LABEL_OR_ID] [--json] [--http-only]\n  oa-desktop worktree status --thread ID [--repo OWNER/REPO] [--host LABEL_OR_ID] [--json] [--http-only]\n  oa-desktop worktree remove --thread ID [--repo OWNER/REPO] [--host LABEL_OR_ID] [--json] [--http-only]\n" + agentQCliUsageText();
+var usageText = () => "Usage:\n" + doctorCliUsageText() + "  oa-desktop hosts [--json] [--http-only]\n  oa-desktop exec [--host LABEL_OR_ID] [--grant ID] [--epoch N] [--cwd PATH] [--timeout MS] [--json] [--http-only] -- <command>\n  oa-desktop chats list [--host LABEL_OR_ID] [--source all|antigravity|openagents] [--limit N] [--json] [--http-only]\n  oa-desktop chats search <query> [--host LABEL_OR_ID] [--source all|antigravity|openagents] [--limit N] [--json] [--http-only]\n  oa-desktop chats read <chatId> [--host LABEL_OR_ID] [--source antigravity|openagents] [--tail N] [--max-chars N] [--json] [--http-only]\n  oa-desktop worktree ensure --repo OWNER/REPO --branch BRANCH --thread ID [--base-ref REF] [--host LABEL_OR_ID] [--json] [--http-only]\n  oa-desktop worktree list [--thread ID] [--host LABEL_OR_ID] [--json] [--http-only]\n  oa-desktop worktree status --thread ID [--repo OWNER/REPO] [--host LABEL_OR_ID] [--json] [--http-only]\n  oa-desktop worktree remove --thread ID [--repo OWNER/REPO] [--host LABEL_OR_ID] [--json] [--http-only]\n" + agentQCliUsageText();
 var bodyErrorText = (body) => typeof body["error"] === "string" && body["error"].length > 0 ? body["error"] : JSON.stringify(body);
 var runCli = async (argv) => {
 	const sub = argv[0];
@@ -1661,6 +1906,7 @@ var runCli = async (argv) => {
 		process.stderr.write(usageText());
 		return 0;
 	}
+	if (sub === "doctor") return await runDoctorSubcommand(argv.slice(1));
 	if (sub === "agent-q") return await runAgentQSubcommand(argv.slice(1));
 	const transport = readTransport({ httpOnly: argv.includes("--http-only") });
 	if (sub === "hosts") {
@@ -1827,6 +2073,7 @@ exports.DESKTOP_WORKTREE_CAPABILITY = DESKTOP_WORKTREE_CAPABILITY;
 exports.DESKTOP_WORKTREE_COMMAND_PREFIX = DESKTOP_WORKTREE_COMMAND_PREFIX;
 exports.buildActingAsIdentity = buildActingAsIdentity;
 exports.buildConvexAuthHeader = buildConvexAuthHeader;
+exports.collectDesktopDoctorReport = collectDesktopDoctorReport;
 exports.convexHttpCall = convexHttpCall;
 exports.execConvex = execConvex;
 exports.formatChatsOutput = formatChatsOutput;
@@ -1841,6 +2088,7 @@ exports.resolveLocalDesktopControlEndpoint = resolveLocalDesktopControlEndpoint;
 exports.runAgentQSubcommand = runAgentQSubcommand;
 exports.runChatsCommand = runChatsCommand;
 exports.runCli = runCli;
+exports.runDoctorSubcommand = runDoctorSubcommand;
 exports.runWorktreeCommand = runWorktreeCommand;
 exports.selectChatsHost = selectChatsHost;
 exports.selectHost = selectHost;

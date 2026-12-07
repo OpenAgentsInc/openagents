@@ -1,0 +1,246 @@
+import fs from "node:fs"
+import path from "node:path"
+import { assert, describe, it } from "@effect/vitest"
+import { Effect, Layer } from "effect"
+import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http"
+import {
+  AGENT_SETUP_PROMPTS,
+  type AgentSetupIntentId
+} from "@openagentsinc/shared/agent-setup-prompts.ts"
+import {
+  AGENT_PLAYBOOKS,
+  AGENTS_MD_MAX_LINES,
+  buildAgentPlaybookMd,
+  buildAgentsMd
+} from "../server/AgentOnboardingDocs.ts"
+import { buildHomeMarkdown } from "../server/AgentReadyData.ts"
+import { AgentReadyRoutes } from "../server/AgentReadyRoutes.ts"
+import {
+  type DesktopDoctorReport,
+  runDoctorSubcommand
+} from "../standalone/oa-desktop/doctor.ts"
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "../../../..")
+
+const makeHandler = () => {
+  const MockRoot = HttpRouter.use((router) =>
+    Effect.gen(function*() {
+      yield* router.add(
+        "GET",
+        "/",
+        Effect.succeed(
+          HttpServerResponse.text("<!doctype html><html><body>OpenAgents</body></html>", {
+            status: 200,
+            headers: { "content-type": "text/html; charset=utf-8" }
+          })
+        )
+      )
+    })
+  )
+  const appLayer = Layer.mergeAll(AgentReadyRoutes, MockRoot).pipe(
+    Layer.provide(HttpServer.layerServices)
+  )
+  return HttpRouter.toWebHandler(appLayer)
+}
+
+describe("Canonical /AGENTS.md & /agents/*.md Zero-Drift Contract (#14422, #14423)", () => {
+  it("serves GET /AGENTS.md, GET /agents.md, and all 6 /agents/*.md playbooks with Link headers", async () => {
+    const { handler, dispose } = makeHandler()
+    try {
+      for (const reqPath of ["/AGENTS.md", "/agents.md"]) {
+        const res = await handler(new Request(`https://openagents.com${reqPath}`))
+        assert.strictEqual(res.status, 200, `${reqPath} should return 200`)
+        assert.include(res.headers.get("content-type") ?? "", "text/markdown")
+        assert.include(res.headers.get("link") ?? "", "https://openagents.com/AGENTS.md")
+        const body = await res.text()
+        const lineCount = body.split("\n").length
+        assert.isAtMost(
+          lineCount,
+          AGENTS_MD_MAX_LINES,
+          `/AGENTS.md must stay <= ${AGENTS_MD_MAX_LINES} lines (got ${lineCount})`
+        )
+        assert.include(body, "oa-desktop doctor --json")
+        assert.notInclude(body, "Coming Soon")
+        assert.notInclude(body, "November 30, 2026")
+      }
+
+      for (const pb of AGENT_PLAYBOOKS) {
+        const res = await handler(new Request(`https://openagents.com${pb.path}`))
+        assert.strictEqual(res.status, 200, `${pb.path} should return 200`)
+        assert.include(res.headers.get("content-type") ?? "", "text/markdown")
+        assert.include(res.headers.get("link") ?? "", 'rel="up"')
+        const body = await res.text()
+        assert.include(body, `canonical: https://openagents.com${pb.path}`)
+        assert.include(body, "https://openagents.com/AGENTS.md")
+      }
+
+      for (const id of Object.keys(AGENT_SETUP_PROMPTS) as ReadonlyArray<AgentSetupIntentId>) {
+        const pbPath = AGENT_SETUP_PROMPTS[id].playbookPath
+        const res = await handler(new Request(`https://openagents.com${pbPath}`))
+        assert.strictEqual(res.status, 200, `AGENT_SETUP_PROMPTS[${id}] path ${pbPath} must return 200`)
+      }
+    } finally {
+      await dispose()
+    }
+  })
+
+  it("keeps static apps/web/public/AGENTS.md and index.md in sync with dynamic builders", () => {
+    const staticAgents = fs.readFileSync(path.join(REPO_ROOT, "apps/web/public/AGENTS.md"), "utf8")
+    const dynamicAgents = buildAgentsMd("https://openagents.com")
+    assert.strictEqual(staticAgents, dynamicAgents)
+
+    const staticIndex = fs.readFileSync(path.join(REPO_ROOT, "apps/web/public/index.md"), "utf8")
+    const dynamicIndex = buildHomeMarkdown("https://openagents.com")
+    assert.strictEqual(staticIndex, dynamicIndex)
+  })
+
+  it("verifies zero drift for every /agents/*.md link, oa-desktop subcommand, and /v1/* route referenced", () => {
+    const allDocs = [
+      buildAgentsMd("https://openagents.com"),
+      ...AGENT_PLAYBOOKS.map((p) => buildAgentPlaybookMd(p.slug, "https://openagents.com"))
+    ].join("\n")
+
+    // 1. Every /agents/<slug>.md link points to a registered playbook
+    const registeredPaths = new Set(AGENT_PLAYBOOKS.map((p) => p.path))
+    for (const m of allDocs.matchAll(/\/agents\/([a-z0-9-]+)\.md/g)) {
+      const refPath = `/agents/${m[1]}.md`
+      assert.isTrue(registeredPaths.has(refPath as never), `Unregistered playbook reference: ${refPath}`)
+    }
+
+    // 2. Every `oa-desktop <subcommand>` exists in oa-desktop CLI dispatch
+    const oaDesktopSrc =
+      fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/standalone/oa-desktop.ts"), "utf8") +
+      "\n" +
+      fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/standalone/oa-desktop/agent-q.ts"), "utf8") +
+      "\n" +
+      fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/standalone/oa-desktop/doctor.ts"), "utf8")
+
+    const validTopSubs = new Set(["doctor", "hosts", "exec", "chats", "worktree", "agent-q"])
+    const validAgentQActions = new Set([
+      "status",
+      "hosts",
+      "sessions",
+      "run",
+      "infer",
+      "steer",
+      "interrupt",
+      "ledger",
+      "delegates",
+      "delegate",
+      "tbench",
+      "ui"
+    ])
+    for (const m of allDocs.matchAll(/(?<![/.])\boa-desktop[ \t]+([a-z-]+)(?:[ \t]+([a-z-]+))?/g)) {
+      const sub = m[1]!
+      assert.isTrue(validTopSubs.has(sub), `Unknown oa-desktop subcommand in docs: ${sub}`)
+      if (sub === "agent-q" && m[2]) {
+        assert.isTrue(
+          validAgentQActions.has(m[2]),
+          `Unknown oa-desktop agent-q action in docs: ${m[2]}`
+        )
+        assert.include(oaDesktopSrc, m[2])
+      }
+    }
+
+    // 3. Every `/v1/...` local loopback control route exists in programmaticHttpRouter.ts
+    const routerSrc = fs.readFileSync(
+      path.join(REPO_ROOT, "packages/agent/src/q/programmaticHttpRouter.ts"),
+      "utf8"
+    )
+    for (const m of allDocs.matchAll(/`(?:GET|POST)\s+(\/v1\/[a-z0-9/_-]+)`/g)) {
+      const route = m[1]!
+      assert.include(routerSrc, `"${route}"`, `Undocumented/missing loopback route in router: ${route}`)
+    }
+  })
+
+  it("oa-desktop doctor --json handles offline Desktop gracefully and never echoes bearer tokens", async () => {
+    // 1. Offline mode (isolated empty HOME)
+    const offlineChunks: Array<string> = []
+    const offlineCode = await runDoctorSubcommand(["--json"], {
+      env: { HOME: "/nonexistent-oa-doctor-test-dir" },
+      stdout: (s) => {
+        offlineChunks.push(s)
+      },
+      stderr: () => {}
+    })
+    assert.strictEqual(offlineCode, 0)
+    const offlineJson = JSON.parse(offlineChunks.join("")) as Record<string, unknown>
+    assert.strictEqual(offlineJson["ok"], false)
+    assert.strictEqual(offlineJson["desktopRunning"], false)
+    assert.isArray(offlineJson["nextSteps"])
+    assert.isAbove((offlineJson["nextSteps"] as ReadonlyArray<unknown>).length, 0)
+
+    // 2. Live mock Desktop control server — confirm zero secret leakage
+    const SECRET_TOKEN = "oa_super_secret_bearer_token_99887766554433221100"
+    const liveChunks: Array<string> = []
+    const liveCode = await runDoctorSubcommand(
+      ["--url", "http://127.0.0.1:59999", "--token", SECRET_TOKEN, "--json"],
+      {
+        fetchImpl: async (input) => {
+          const url = String(input)
+          if (url.endsWith("/v1/status")) {
+            return new Response(
+              JSON.stringify({
+                ok: true,
+                selectedModel: "agent-q/agent-q",
+                activeCwd: "/tmp/demo-repo",
+                appVersion: "1.0.0-rc11",
+                sidecar: { ready: true, max_slots: 4, mtp_ready: true }
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          }
+          if (url.endsWith("/v1/agent-q/infer/status")) {
+            return new Response(
+              JSON.stringify({
+                routing: {
+                  inferenceTarget: "coderos-4080",
+                  executionTarget: "local",
+                  executionCwd: "/tmp/demo-repo"
+                }
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          }
+          if (url.endsWith("/v1/agent-q/hosts")) {
+            return new Response(JSON.stringify({ hosts: [{ id: "coderos-4080" }] }), {
+              status: 200,
+              headers: { "content-type": "application/json" }
+            })
+          }
+          if (url.endsWith("/v1/agent-q/delegates")) {
+            return new Response(
+              JSON.stringify({
+                delegates: [
+                  { id: "antigravity", available: true, version: "1.5.17" },
+                  { id: "claude", available: true, version: "2.1.337" }
+                ]
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          }
+          return new Response("{}", { status: 404 })
+        },
+        stdout: (s) => {
+          liveChunks.push(s)
+        },
+        stderr: () => {}
+      }
+    )
+    assert.strictEqual(liveCode, 0)
+    const rawOut = liveChunks.join("")
+    assert.notInclude(rawOut, SECRET_TOKEN, "bearerToken must NEVER appear in doctor output")
+    const report = JSON.parse(rawOut) as DesktopDoctorReport
+    assert.strictEqual(report.ok, true)
+    assert.strictEqual(report.desktopRunning, true)
+    assert.strictEqual(report.control.tokenPresent, true)
+    assert.strictEqual(report.agentQ.maxSlots, 4)
+    assert.strictEqual(report.routing.inferenceTarget, "coderos-4080")
+    assert.strictEqual(report.routing.remoteInferenceActive, true)
+    assert.strictEqual(report.routing.tailnetHostsCount, 1)
+    assert.deepStrictEqual(report.delegates.antigravity, {
+      available: true,
+      version: "1.5.17"
+    })
+  })
+})
