@@ -17,6 +17,11 @@ export interface RowOptions<Msg> {
   readonly key?: string | undefined
   /** The label. At most 4 words. Use `pair` for a thing and its value. */
   readonly label?: string | undefined
+  /**
+   * A name the person or the system gave, such as a thread title, in place of
+   * the label. It isn't held to the label budget. It truncates on one line.
+   */
+  readonly title?: string | undefined
   /** A two-tone pair in place of the label. */
   readonly pair?: InlinePairOptions | undefined
   /** A ring for an agent, thread or state. */
@@ -68,7 +73,10 @@ export const Row = <Msg>(h: Html.H<Msg>, options: RowOptions<Msg>) => {
     : null
   const text = options.pair !== undefined
     ? InlinePair(h, options.pair)
-    : h.span.class("oa-row-label").children(options.label ?? "")
+    : h.span
+      .class("oa-row-label")
+      .attrs({ title: options.title })
+      .children(options.title ?? options.label ?? "")
   const content = [leading, text]
   const hint = options.hint
   const describedBy = options.describedBy ?? hint?.id

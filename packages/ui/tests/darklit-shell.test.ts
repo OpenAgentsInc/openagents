@@ -1,0 +1,190 @@
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { afterEach, describe, expect, it, vi } from "vitest"
+import { ShellHeader } from "../src/ShellHeader.ts"
+import { Sidebar, SidebarProfileRow, sidebarThreadRing } from "../src/Sidebar.ts"
+import { cssRule, renderView, visibleText } from "./darklit-helpers.ts"
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
+
+const noop = { _tag: "Noop" } as const
+
+const shellCss = (): string =>
+  readFileSync(fileURLToPath(new URL("../styles/darklit-shell-nav.css", import.meta.url)), "utf8")
+
+describe("Sidebar (#14431, COMPONENT-LIBRARY §4.19)", () => {
+  const render = () =>
+    renderView((h) =>
+      Sidebar(h, {
+        label: "Threads",
+        testId: "sb",
+        onNew: noop,
+        newTestId: "sb-new",
+        onCollapse: noop,
+        collapseTestId: "sb-collapse",
+        nav: [{ key: "projects", label: "Projects", icon: "layers", onSelect: noop }],
+        threads: [
+          { key: "a", title: "Fix login", state: "working", onSelect: noop, testId: "t-a" },
+          { key: "b", title: "Ship docs", current: true, onSelect: noop, testId: "t-b" },
+          { key: "c", title: "Rename tokens", state: "waiting", onSelect: noop },
+          { key: "d", title: "Flaky test", state: "failed", onSelect: noop }
+        ],
+        more: { onSelect: noop, testId: "sb-more" },
+        profile: SidebarProfileRow(h, { onSelect: noop }),
+        settings: { onSelect: noop },
+        credits: { amount: "$48.72", onSelect: noop, amountTestId: "sb-amount" }
+      })
+    )
+
+  it("renders the top row, a flat list of ring and title, and a 3-item footer", async () => {
+    const html = await render()
+    expect(html).toContain('data-slot="sidebar"')
+    expect(html).toContain('aria-label="Hide sidebar"')
+    expect(visibleText(html)).toBe(
+      "New Projects Fix login Ship docs Rename tokens Flaky test More Profile Settings Credits $48.72"
+    )
+    // No group, count, badge, timestamp or divider.
+    expect(html).not.toMatch(/sidebar-group|oa-badge|sidebar-row-meta/)
+    expect(html.match(/data-dividers="false"/g)).toHaveLength(2)
+    expect(html).toContain('data-testid="sb-amount"')
+  })
+
+  it("says state with the ring: working arc, current, amber for waiting, coral for failed", async () => {
+    const html = await render()
+    expect(sidebarThreadRing("working", true)).toEqual({ state: "working" })
+    expect(sidebarThreadRing(undefined, true)).toEqual({ state: "active", activeForm: "ring" })
+    expect(sidebarThreadRing(undefined, false)).toEqual({ state: "idle" })
+    expect(sidebarThreadRing("waiting", false)).toEqual({ state: "semantic", tone: "warn" })
+    expect(sidebarThreadRing("failed", false)).toEqual({ state: "semantic", tone: "alert" })
+    expect(html).toContain('data-state="working"')
+    expect(html).toContain('data-tone="warn"')
+    expect(html).toContain('data-tone="alert"')
+    expect(html.match(/data-selected="true"/g)).toHaveLength(1)
+  })
+
+  it("shows skeleton rows while loading and two words when empty", async () => {
+    const base = { label: "Threads", onNew: noop, onCollapse: noop, settings: {}, threads: [] } as const
+    const loading = await renderView((h) =>
+      Sidebar(h, { ...base, loading: true, profile: SidebarProfileRow(h, {}) })
+    )
+    expect(loading).toContain("oa-sidebar-skeleton")
+    expect(loading).not.toMatch(/spinner|oa-ai-spin/)
+    const empty = await renderView((h) => Sidebar(h, { ...base, profile: SidebarProfileRow(h, {}) }))
+    expect(visibleText(empty)).toBe("New No threads Profile Settings")
+  })
+
+  it("keeps at most 4 places and warns about the rest", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const html = await renderView((h) =>
+      Sidebar(h, {
+        label: "Threads",
+        onNew: noop,
+        onCollapse: noop,
+        nav: ["One", "Two", "Three", "Four", "Five"].map((label) => ({
+          key: label,
+          label,
+          icon: "layers" as const,
+          onSelect: noop
+        })),
+        threads: [],
+        profile: SidebarProfileRow(h, {}),
+        settings: {}
+      })
+    )
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(visibleText(html)).not.toContain("Five")
+  })
+
+  it("is 260px on surface-0 with a 24px fade and no shadow", () => {
+    const css = shellCss()
+    const root = cssRule(css, '.oa-sidebar[data-slot="sidebar"]')
+    expect(root).toContain("--oa-sidebar-width: 260px")
+    expect(root).toContain("background-color: var(--oa-surface-0)")
+    expect(cssRule(css, '.oa-sidebar [data-slot="sidebar-fade-bottom"]')).toContain("height: var(--oa-fade)")
+    expect(css).not.toMatch(/box-shadow|text-shadow|drop-shadow|backdrop-filter/)
+  })
+})
+
+describe("ShellHeader (#14431, DESIGN-SYSTEM §5.3)", () => {
+  it("renders a leading control, a title and one menu slot", async () => {
+    const html = await renderView((h) =>
+      ShellHeader(h, {
+        title: "Fix login",
+        leading: "expand",
+        onLeading: noop,
+        titleTestId: "title",
+        menu: h.span.attr("data-testid", "menu").children("m")
+      })
+    )
+    expect(html).toContain('aria-label="Show sidebar"')
+    expect(html).toContain('data-leading="expand"')
+    expect(html).toMatch(/<h1[^>]*data-testid="title"[^>]*>Fix login<\/h1>/)
+    expect(html.match(/data-testid="menu"/g)).toHaveLength(1)
+  })
+
+  it("shows the mark on phone and in focus mode, and hides the menu in focus mode", async () => {
+    const html = await renderView((h) =>
+      ShellHeader(h, {
+        title: "Fix login",
+        leading: "mark",
+        focus: true,
+        onLeading: noop,
+        menu: h.span.attr("data-testid", "menu").children("m")
+      })
+    )
+    expect(html).toContain('aria-label="Open navigation"')
+    expect(html).toContain('data-state="mark"')
+    expect(html).toContain('data-focus="true"')
+    expect(html).not.toContain('data-testid="menu"')
+  })
+
+  it("has no leading control while the sidebar is open, and can hide its title from sight", async () => {
+    const html = await renderView((h) => ShellHeader(h, { title: "OpenAgents", titleHidden: true }))
+    expect(html).not.toContain("oa-shell-header-leading")
+    expect(html).toContain("oa-sr-only")
+  })
+
+  it("sets the title at --text-heading, weight 500, with 36px targets and 44px on touch", () => {
+    const css = shellCss()
+    const title = cssRule(css, ".oa-shell-header-title")
+    expect(title).toContain("font-size: var(--text-heading)")
+    expect(title).toContain("font-weight: 500")
+    expect(cssRule(css, ".oa-overflow-trigger,")).toContain("width: 36px")
+    expect(css).toMatch(/@media \(pointer: coarse\) \{[^}]*\.oa-overflow-trigger,[\s\S]*?width: 44px/)
+  })
+})
+
+describe("darklit-shell-nav.css follows the system (#14431)", () => {
+  const css = shellCss()
+
+  it("is imported once by each stylesheet entry", () => {
+    for (const entry of ["index.css", "app.css", "mobile.css"]) {
+      const text = readFileSync(fileURLToPath(new URL(`../styles/${entry}`, import.meta.url)), "utf8")
+      expect(text.match(/@import "\.\/darklit-shell-nav\.css";/g), entry).toHaveLength(1)
+    }
+  })
+
+  it("reads tokens only: no literal colour, gradient or light-mode branch", () => {
+    expect(css.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).toEqual([])
+    expect(css).not.toMatch(/rgba?\(|gradient\(/)
+    expect(css).not.toMatch(/prefers-color-scheme|data-theme/)
+  })
+
+  it("never fills with a semantic colour", () => {
+    expect([...css.matchAll(/background(?:-color)?:\s*var\(--oa-sem-[a-z]+\)/g)]).toEqual([])
+  })
+
+  it("uses the radius scale, one curve and two durations", () => {
+    const radii = [...css.matchAll(/border-radius:\s*([^;]+);/g)].map(([, value]) => (value ?? "").trim())
+    expect(radii.filter((value) => !/^var\(--oa-radius-(?:control|card|full)\)$/.test(value))).toEqual([])
+    const transitions = [...css.matchAll(/(?:transition|animation):\s*([^;]+);/g)].map(([, value]) => value ?? "")
+    for (const value of transitions) {
+      if (value.trim() === "none") continue
+      expect(value, value).toMatch(/var\(--oa-dur-(?:fast|base)\) var\(--oa-ease\)/)
+    }
+    expect(css).not.toMatch(/text-transform:\s*uppercase|font-family:(?! var\(--font-sans\))/)
+    expect([...css.matchAll(/font-weight:\s*(\d+)/g)].every(([, weight]) => Number(weight) <= 500)).toBe(true)
+  })
+})

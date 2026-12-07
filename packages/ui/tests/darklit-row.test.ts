@@ -67,6 +67,16 @@ describe("Row (#14429, COMPONENT-LIBRARY §4.3)", () => {
     expect("description" in options).toBe(false)
   })
 
+  it("shows a given title without holding it to the label budget", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const html = await renderView((h) =>
+      Row(h, { title: "Fix the login redirect on mobile Safari", ring: {}, onSelect: { _tag: "Noop" } })
+    )
+    expect(warn).not.toHaveBeenCalled()
+    expect(html).toContain('title="Fix the login redirect on mobile Safari"')
+    expect(html).toContain(">Fix the login redirect on mobile Safari</span>")
+  })
+
   it("is flat at rest: no border or fill, a wash on hover, 44px on touch", () => {
     const css = darklitCss()
     const rest = cssRule(css, ".oa-row {")

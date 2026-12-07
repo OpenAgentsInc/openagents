@@ -4,7 +4,288 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { Icon, type IconName } from "./Icon.ts"
 import { Kbd } from "./Kbd.ts"
-import type { UiSlot } from "./types.ts"
+import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
+import { Row, RowList } from "./Row.ts"
+import type { UiChild, UiSlot } from "./types.ts"
+import { checkWordBudget, warnDarklitLimit } from "./WordBudget.ts"
+
+// ---------------------------------------------------------------------------
+// Sidebar (docs/design/DESIGN-SYSTEM.md §5.1, COMPONENT-LIBRARY.md §4.19)
+// ---------------------------------------------------------------------------
+
+/**
+ * What a thread's ring says: `idle`, the `working` arc, `current`, amber for
+ * `waiting` on you, coral for `failed`.
+ */
+export type SidebarThreadState = "idle" | "working" | "current" | "waiting" | "failed"
+
+/** The ring of a sidebar thread row. A working thread keeps its arc when it is also current. */
+export const sidebarThreadRing = (
+  state: SidebarThreadState | undefined,
+  current: boolean
+): RingGlyphOptions => {
+  switch (state ?? "idle") {
+    case "working":
+      return { state: "working" }
+    case "waiting":
+      return { state: "semantic", tone: "warn" }
+    case "failed":
+      return { state: "semantic", tone: "alert" }
+    case "current":
+      return { state: "active", activeForm: "ring" }
+    case "idle":
+      return current ? { state: "active", activeForm: "ring" } : { state: "idle" }
+  }
+}
+
+export interface SidebarThread<Msg> {
+  readonly key: string
+  /** The title only. No age, model, workspace or count. */
+  readonly title: string
+  readonly state?: SidebarThreadState | undefined
+  /** The thread on screen. */
+  readonly current?: boolean | undefined
+  /** A thread put away (settled, snoozed, archived): one step dimmer. */
+  readonly quiet?: boolean | undefined
+  /** Has something new: the title is bright. */
+  readonly unread?: boolean | undefined
+  readonly onSelect: Msg
+  /** The row's `···`, shown on hover and focus. */
+  readonly menu?: UiChild<Msg> | undefined
+  /** Layer 1 content that opens under the row. */
+  readonly below?: UiChild<Msg> | undefined
+  readonly testId?: string | undefined
+}
+
+export interface SidebarNavItem<Msg> {
+  readonly key: string
+  /** One word. */
+  readonly label: string
+  readonly icon: IconName
+  readonly current?: boolean | undefined
+  readonly onSelect?: Msg | undefined
+  readonly href?: string | undefined
+  readonly testId?: string | undefined
+}
+
+export interface SidebarOptions<Msg> {
+  readonly key?: string | undefined
+  /** The accessible name of the sidebar. */
+  readonly label: string
+  readonly testId?: string | undefined
+  /** Marks the sidebar as a workspace landmark that F6 can focus. */
+  readonly landmark?: boolean | undefined
+  readonly onNew: Msg
+  readonly newTestId?: string | undefined
+  readonly onCollapse: Msg
+  readonly collapseTestId?: string | undefined
+  /** The sidebar's own `···`. */
+  readonly menu?: UiChild<Msg> | undefined
+  /** A quiet group of places, at most 4, one word each. */
+  readonly nav?: ReadonlyArray<SidebarNavItem<Msg>> | undefined
+  /** Layer 1 content above the list, such as a filter field opened from `···`. */
+  readonly top?: UiChild<Msg> | undefined
+  /** Pinned threads come first. The caller orders them. */
+  readonly threads: ReadonlyArray<SidebarThread<Msg>>
+  /** Shows skeleton rows in place of the list. */
+  readonly loading?: boolean | undefined
+  /** Two words for an empty list. Defaults to "No threads". */
+  readonly emptyLabel?: string | undefined
+  /** Replaces the list. */
+  readonly body?: UiChild<Msg> | undefined
+  /** A last row that loads older threads. */
+  readonly more?: { readonly onSelect: Msg; readonly testId?: string | undefined } | undefined
+  /** One line above the footer, such as an update that is ready. */
+  readonly notice?: UiChild<Msg> | undefined
+  /** The Profile row: an account menu trigger, or a `SidebarProfileRow`. */
+  readonly profile: UiChild<Msg>
+  readonly settings: {
+    readonly onSelect?: Msg | undefined
+    readonly href?: string | undefined
+    readonly current?: boolean | undefined
+    readonly testId?: string | undefined
+  }
+  /** Credits in US dollars, such as `$48.72`. */
+  readonly credits?: {
+    readonly amount: string
+    readonly onSelect?: Msg | undefined
+    readonly href?: string | undefined
+    readonly testId?: string | undefined
+    readonly amountTestId?: string | undefined
+  } | undefined
+  readonly footerTestId?: string | undefined
+}
+
+export const SIDEBAR_MAX_NAV = 4
+
+const skeletonRows = <Msg>(h: Html.H<Msg>) =>
+  h.div
+    .class("oa-sidebar-skeleton")
+    .attrs({ role: "status", "aria-label": "Loading" })
+    .children(...[0, 1, 2, 3].map((index) => h.span.key(`s${index}`).class("oa-sidebar-skeleton-row")))
+
+/** A footer row for a signed-out person: `○ Log in`. */
+export const SidebarProfileRow = <Msg>(
+  h: Html.H<Msg>,
+  options: {
+    readonly label?: string | undefined
+    readonly onSelect?: Msg | undefined
+    readonly href?: string | undefined
+    readonly testId?: string | undefined
+  }
+) =>
+  Row(h, {
+    label: options.label ?? "Profile",
+    ring: { state: "person" },
+    onSelect: options.onSelect,
+    href: options.href,
+    testId: options.testId
+  })
+
+/**
+ * The one sidebar. Top row `+ New` and `<`, a flat list of ring and title, and
+ * a footer of Profile, Settings and Credits. Everything else is behind `···`.
+ */
+export const Sidebar = <Msg>(h: Html.H<Msg>, options: SidebarOptions<Msg>) => {
+  const nav = options.nav ?? []
+  if (nav.length > SIDEBAR_MAX_NAV) {
+    warnDarklitLimit("Sidebar", `nav has ${nav.length} rows, the limit is ${SIDEBAR_MAX_NAV}. The rest are not shown.`)
+  }
+  for (const item of nav) checkWordBudget("Sidebar", "nav", item.label, 1)
+  checkWordBudget("Sidebar", "emptyLabel", options.emptyLabel, 2)
+  const credits = options.credits
+
+  const list = options.body !== undefined
+    ? options.body
+    : options.loading === true
+    ? skeletonRows(h)
+    : options.threads.length === 0
+    ? h.div
+      .class("oa-sidebar-empty")
+      .attrs({ "data-testid": options.testId !== undefined ? `${options.testId}-empty` : undefined })
+      .children(RingGlyph(h, { decorative: true }), h.span(options.emptyLabel ?? "No threads"))
+    : RowList(h, {
+      label: "Threads",
+      dividers: false,
+      className: "oa-sidebar-threads",
+      children: options.threads.map((thread) => {
+        const current = thread.current === true
+        const row = Row(h, {
+          key: thread.below !== undefined ? undefined : thread.key,
+          ring: sidebarThreadRing(thread.state, current),
+          selected: current,
+          onSelect: thread.onSelect,
+          control: thread.menu,
+          className: [
+            "oa-sidebar-thread",
+            thread.quiet === true ? "oa-sidebar-thread-quiet" : "",
+            thread.unread === true ? "oa-sidebar-thread-unread" : ""
+          ].filter((part) => part.length > 0).join(" "),
+          testId: thread.testId,
+          title: thread.title
+        })
+        return thread.below !== undefined
+          ? h.div.key(thread.key).class("oa-sidebar-thread-group").children(row, thread.below)
+          : row
+      })
+    })
+
+  const aside = h.aside
+    .class("oa-sidebar")
+    .attrs({
+      "data-slot": "sidebar",
+      ...(options.landmark === true ? { "data-workspace-landmark": "sidebar", tabindex: "-1" } : {}),
+      "aria-label": options.label,
+      "data-testid": options.testId
+    })
+  const keyed = options.key !== undefined ? aside.key(options.key) : aside
+  return keyed.children(
+    h.div.class("oa-sidebar-top").attrs({ "data-slot": "sidebar-header" }).children(
+      h.div.class("oa-sidebar-top-row").children(
+        h.button
+          .class("oa-sidebar-new")
+          .attrs({ type: "button", "data-testid": options.newTestId })
+          .on("click", options.onNew)
+          .children(Icon(h, { name: "plus", size: 16 }), h.span("New")),
+        h.span.class("oa-sidebar-top-actions").children(
+          options.menu ?? null,
+          h.button
+            .class("oa-sidebar-collapse")
+            .attrs({
+              type: "button",
+              "aria-label": "Hide sidebar",
+              "data-testid": options.collapseTestId
+            })
+            .on("click", options.onCollapse)
+            .children(Icon(h, { name: "chevron-left", size: 16 }))
+        )
+      ),
+      nav.length > 0
+        ? RowList(h, {
+          label: "Places",
+          dividers: false,
+          className: "oa-sidebar-nav",
+          children: nav.slice(0, SIDEBAR_MAX_NAV).map((item) =>
+            Row(h, {
+              key: item.key,
+              label: item.label,
+              icon: item.icon,
+              selected: item.current,
+              onSelect: item.onSelect,
+              href: item.href,
+              testId: item.testId
+            })
+          )
+        })
+        : null
+    ),
+    h.div.attrs({ "data-slot": "sidebar-content-wrapper" }).children(
+      h.div.class("oa-sidebar-scroll").attrs({ "data-slot": "sidebar-content" }).children(
+        options.top ?? null,
+        list,
+        options.more !== undefined && options.body === undefined
+          ? Row(h, {
+            key: "more",
+            label: "More",
+            icon: "chevron-down",
+            onSelect: options.more.onSelect,
+            className: "oa-sidebar-more",
+            testId: options.more.testId
+          })
+          : null
+      ),
+      h.div.attrs({ "data-slot": "sidebar-fade-bottom", "aria-hidden": "true" })
+    ),
+    options.notice ?? null,
+    h.div
+      .class("oa-sidebar-footer")
+      .attrs({ "data-slot": "sidebar-footer", "data-testid": options.footerTestId })
+      .children(
+        options.profile,
+        Row(h, {
+          label: "Settings",
+          icon: "sliders",
+          selected: options.settings.current,
+          onSelect: options.settings.onSelect,
+          href: options.settings.href,
+          testId: options.settings.testId
+        }),
+        credits !== undefined
+          ? Row(h, {
+            label: "Credits",
+            icon: "gauge",
+            onSelect: credits.onSelect,
+            href: credits.href,
+            control: h.span
+              .class("oa-sidebar-credits")
+              .attrs({ "data-testid": credits.amountTestId })
+              .children(credits.amount),
+            testId: credits.testId
+          })
+          : null
+      )
+  )
+}
 
 export interface ServiceRailButtonOptions<Msg> {
   readonly icon: IconName
@@ -540,16 +821,6 @@ const toAccountMenuAction = (value: string): AccountMenuAction | null => {
 const WORKSPACE_MENU_PREFIX = "__ws__:"
 const WORKSPACE_PERSONAL_ID = "__personal__"
 
-const workspaceInitials = (label: string): string => {
-  const words = label
-    .trim()
-    .split(/\s+/)
-    .filter((w) => w.length > 0)
-  if (words.length === 0) return "WS"
-  if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase()
-  return `${words[0]![0] ?? ""}${words[1]![0] ?? ""}`.toUpperCase()
-}
-
 export const SidebarAccountMenu = Html.component({
   name: "SidebarAccountMenu",
   props: SidebarAccountMenuProps,
@@ -593,9 +864,6 @@ export const SidebarAccountMenu = Html.component({
         ? (workspaces.find((w) => w.id === activeWorkspaceId) ?? null)
         : null
     const triggerLabel = activeWorkspace ? activeWorkspace.label : displayName
-    const triggerInitials = activeWorkspace
-      ? workspaceInitials(activeWorkspace.label)
-      : props.initials
     const headerTitle = activeWorkspace ? activeWorkspace.label : displayName
     const headerSubtitle = activeWorkspace
       ? emailLine
@@ -642,7 +910,7 @@ export const SidebarAccountMenu = Html.component({
     if (props.showEnvironments !== false) {
       rawMenuItems.push({
         value: "environments",
-        label: "Environments & Machines",
+        label: "Environments",
         icon: "git-branch",
         trailing:
           props.envCount !== undefined && props.envCount > 0 ? String(props.envCount) : null,
@@ -660,7 +928,7 @@ export const SidebarAccountMenu = Html.component({
     if (props.authAction === "sign-in") {
       rawMenuItems.push({
         value: "sign-in",
-        label: "Log in for Cloud Models & Sync",
+        label: "Log in",
         icon: "cloud",
         separatorBefore: rawMenuItems.length > 0
       })
@@ -704,29 +972,16 @@ export const SidebarAccountMenu = Html.component({
         h.div.class("w-full").children(
           menu
             .trigger({
-              element: h.button.attrs({
+              element: h.button.class("oa-sidebar-profile").attrs({
                 type: "button",
-                "data-slot": "sidebar-footer-row",
-                "data-interactive": "true",
                 "data-testid": props.testId ?? "sidebar-account-menu-trigger",
-                "aria-label": `Workspace & account menu for ${triggerLabel}`,
+                "aria-label": `Profile: ${triggerLabel}`,
                 title: headerSubtitle ?? triggerLabel
               })
             })
             .children(
-              h.div.class("flex min-w-0 items-center gap-2").children(
-                h.span.class("oa-sidebar-avatar").children(triggerInitials),
-                h.span.class("oa-text-12 truncate text-primary").children(triggerLabel)
-              ),
-              h.span.class("flex shrink-0 items-center gap-1.5").children(
-                props.creditsBadge
-                  ? h.span
-                      .class("oa-text-12 tabular-nums text-tertiary")
-                      .attrs({ "data-testid": "sidebar-account-credits" })
-                      .children(props.creditsBadge)
-                  : null,
-                Icon(h, { name: "chevrons-up-down", size: 13, className: "text-tertiary shrink-0" })
-              )
+              RingGlyph(h, { state: "person", decorative: true }),
+              h.span.class("oa-row-label").children("Profile")
             ),
           menu.positioner(h.div.class("oa-positioner")).children(
             menu
@@ -744,9 +999,6 @@ export const SidebarAccountMenu = Html.component({
                 ),
                 ...(workspaceMenuItems.length > 0
                   ? [
-                      h.div
-                        .class("px-2.5 pt-1.5 pb-0.5 text-xs font-medium text-tertiary")
-                        .children("Workspace"),
                       ...workspaceMenuItems.map((ws) =>
                         menu
                           .item({
@@ -801,7 +1053,7 @@ export const SidebarAccountMenu = Html.component({
                       ),
                       item.trailing
                         ? h.span
-                          .class("oa-text-12 text-secondary shrink-0")
+                          .class("oa-overflow-item-detail")
                           .children(item.trailing)
                         : null
                     )

@@ -11,6 +11,7 @@
 @import "./components.css";
 @import "./darklit-primitives.css";
 @import "./sidebar.css";
+@import "./darklit-shell-nav.css";
 @import "./ai-elements.css";
 @import "./oa-composer.css";
 @import "./ide-workbench.css";

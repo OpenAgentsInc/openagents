@@ -105,6 +105,17 @@ export default defineStories({
           })
         )
     },
+    Title: {
+      budget: { words: 7 },
+      render: (h, _args, ctx) =>
+        h.div.style({ width: "260px" }).children(
+          Row(h, {
+            title: "Fix the login redirect on mobile Safari",
+            ring: {},
+            onSelect: ctx.action("Selected", "a")
+          })
+        )
+    },
     Link: {
       render: (h, args) =>
         h.div.style({ width: "260px" }).children(

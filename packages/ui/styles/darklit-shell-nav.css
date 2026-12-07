@@ -1,0 +1,411 @@
+/* Darklit shell navigation (@openagentsinc/ui, docs/design/DESIGN-SYSTEM.md §5.1, §5.3,
+ * §5.7 and docs/design/COMPONENT-LIBRARY.md §4.19).
+ *
+ * The one sidebar, the one header, the `···` menu and the navigation tree.
+ * Tokens only: no literal colour, no drop shadow, Inter, nothing under 12px,
+ * radii 8/12/9999, one curve at 140/220ms.
+ */
+
+@layer oa.workbench {
+  /* =============================================
+    OverflowMenu: the `···`
+  ============================================= */
+  .oa-overflow {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+  }
+  .oa-overflow-trigger,
+  .oa-sidebar-collapse,
+  .oa-shell-header-leading {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--oa-radius-control);
+    outline: 1px solid transparent;
+    outline-offset: -1px;
+    background: transparent;
+    color: var(--oa-ink-muted);
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+    transition: background-color var(--oa-dur-fast) var(--oa-ease),
+      color var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-overflow[data-size="row"] .oa-overflow-trigger {
+    width: 24px;
+    height: 24px;
+  }
+  @media (pointer: coarse) {
+    .oa-overflow-trigger,
+    .oa-overflow[data-size="row"] .oa-overflow-trigger,
+    .oa-sidebar-collapse,
+    .oa-shell-header-leading {
+      width: 44px;
+      height: 44px;
+    }
+  }
+  @media (hover: hover) {
+    .oa-overflow-trigger:hover,
+    .oa-sidebar-collapse:hover,
+    .oa-shell-header-leading:hover {
+      background: var(--oa-surface-2);
+      color: var(--oa-ink-primary);
+    }
+  }
+  .oa-overflow-trigger[data-popup-open],
+  .oa-overflow-trigger[aria-expanded="true"] {
+    background: var(--oa-surface-2);
+    color: var(--oa-ink-primary);
+  }
+  .oa-overflow-trigger:focus-visible,
+  .oa-sidebar-collapse:focus-visible,
+  .oa-shell-header-leading:focus-visible,
+  .oa-sidebar-new:focus-visible {
+    outline-color: var(--oa-hairline-strong);
+  }
+  .oa-overflow-trigger:disabled {
+    color: var(--oa-ink-faint);
+    cursor: default;
+  }
+  .oa-overflow-popup {
+    min-width: 176px;
+    border-radius: var(--oa-radius-card);
+    background: var(--oa-surface-1);
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    line-height: 18px;
+    color: var(--oa-ink-body);
+  }
+  .oa-overflow-popup .oa-menu-item {
+    min-height: 32px;
+    border-radius: var(--oa-radius-control);
+    color: var(--oa-ink-body);
+  }
+  .oa-overflow-popup .oa-menu-item[data-highlighted],
+  .oa-overflow-popup .oa-menu-item[data-checked="true"] {
+    color: var(--oa-ink-primary);
+  }
+  .oa-overflow-popup .oa-menu-item-danger,
+  .oa-overflow-popup .oa-menu-item-danger[data-highlighted] {
+    color: var(--oa-sem-alert);
+  }
+  .oa-overflow-item-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .oa-overflow-item-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .oa-overflow-item-detail {
+    flex: none;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* =============================================
+    Sidebar
+  ============================================= */
+  .oa-sidebar[data-slot="sidebar"] {
+    --oa-sidebar-width: 260px;
+    --oa-sidebar-pad: 8px;
+    width: var(--oa-sidebar-width);
+    border-right: 1px solid var(--oa-hairline-subtle);
+    background-color: var(--oa-surface-0);
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    color: var(--oa-ink-body);
+  }
+  .oa-sidebar .oa-sidebar-top[data-slot="sidebar-header"] {
+    gap: 4px;
+    padding-bottom: 8px;
+  }
+  .oa-sidebar-top-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 44px;
+  }
+  .oa-sidebar-top-actions {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+  }
+  .oa-sidebar-new {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    margin: 0;
+    padding: 0 12px 0 8px;
+    border: 0;
+    border-radius: var(--oa-radius-control);
+    outline: 1px solid transparent;
+    outline-offset: -1px;
+    background: transparent;
+    color: var(--oa-ink-primary);
+    font: inherit;
+    font-weight: 450;
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+    transition: background-color var(--oa-dur-fast) var(--oa-ease);
+  }
+  @media (pointer: coarse) {
+    .oa-sidebar-new {
+      min-height: 44px;
+    }
+  }
+  @media (hover: hover) {
+    .oa-sidebar-new:hover {
+      background: var(--oa-surface-2);
+    }
+  }
+  .oa-sidebar-nav .oa-row,
+  .oa-sidebar-footer .oa-row {
+    color: var(--oa-ink-muted);
+  }
+  .oa-sidebar-nav .oa-row[data-selected="true"],
+  .oa-sidebar-footer .oa-row[data-selected="true"] {
+    color: var(--oa-ink-primary);
+  }
+  .oa-sidebar .oa-sidebar-scroll[data-slot="sidebar-content"] {
+    padding: 0 var(--oa-sidebar-pad) var(--oa-fade);
+    scrollbar-gutter: auto;
+  }
+  .oa-sidebar [data-slot="sidebar-fade-bottom"] {
+    height: var(--oa-fade);
+  }
+  /* The title truncates, and gives its last characters to the row's `···`. */
+  .oa-sidebar-thread .oa-row-control {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    padding-right: 4px;
+    opacity: 0;
+    transition: opacity var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-sidebar-thread:hover .oa-row-control,
+  .oa-sidebar-thread:focus-within .oa-row-control,
+  .oa-sidebar-thread .oa-row-control:has([data-popup-open]),
+  .oa-sidebar-thread .oa-row-control:has([aria-expanded="true"]) {
+    opacity: 1;
+  }
+  .oa-sidebar-thread:hover .oa-row-main,
+  .oa-sidebar-thread:focus-within .oa-row-main {
+    padding-right: 32px;
+  }
+  @media (pointer: coarse) {
+    .oa-sidebar-thread .oa-row-control {
+      opacity: 1;
+    }
+    .oa-sidebar-thread .oa-row-main {
+      padding-right: 48px;
+    }
+  }
+  .oa-sidebar-thread-quiet {
+    color: var(--oa-ink-muted);
+  }
+  .oa-sidebar-thread-unread .oa-row-label {
+    color: var(--oa-ink-primary);
+    font-weight: 500;
+  }
+  .oa-sidebar-more {
+    color: var(--oa-ink-muted);
+  }
+  .oa-sidebar-empty {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 32px;
+    padding: 0 8px;
+    color: var(--oa-ink-muted);
+  }
+  .oa-sidebar-skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+  }
+  .oa-sidebar-skeleton-row {
+    display: block;
+    height: 16px;
+    border-radius: var(--oa-radius-control);
+    background: var(--oa-surface-2);
+    animation: oa-shell-fade-in var(--oa-dur-base) var(--oa-ease) both;
+  }
+  .oa-sidebar-skeleton-row:nth-child(2n) {
+    width: 72%;
+  }
+  .oa-sidebar .oa-sidebar-footer[data-slot="sidebar-footer"] {
+    gap: 0;
+    padding: 4px var(--oa-sidebar-pad) 8px;
+    background-color: var(--oa-surface-0);
+  }
+  .oa-sidebar-credits {
+    color: var(--oa-ink-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  /* The Profile row is an account menu trigger drawn as a row. */
+  .oa-sidebar-profile {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 32px;
+    margin: 0;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--oa-radius-control);
+    outline: 1px solid transparent;
+    outline-offset: -1px;
+    background: transparent;
+    color: var(--oa-ink-muted);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color var(--oa-dur-fast) var(--oa-ease),
+      color var(--oa-dur-fast) var(--oa-ease);
+  }
+  @media (pointer: coarse) {
+    .oa-sidebar-profile {
+      min-height: 44px;
+    }
+  }
+  @media (hover: hover) {
+    .oa-sidebar-profile:hover {
+      background: var(--oa-surface-1);
+      color: var(--oa-ink-primary);
+    }
+  }
+  .oa-sidebar-profile[aria-expanded="true"] {
+    background: var(--oa-surface-1);
+    color: var(--oa-ink-primary);
+  }
+  .oa-sidebar-profile:focus-visible {
+    outline-color: var(--oa-hairline-strong);
+  }
+
+  /* =============================================
+    ShellHeader
+  ============================================= */
+  .oa-shell-header {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 44px;
+    padding: 0 8px 0 12px;
+    border-bottom: 0;
+    background-color: var(--oa-void);
+    font-family: var(--font-sans);
+    color: var(--oa-ink-primary);
+  }
+  .oa-shell-header-start {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .oa-shell-header-leading {
+    margin-left: -8px;
+    color: var(--oa-ink-body);
+  }
+  .oa-shell-header-leading .oa-ring {
+    color: var(--oa-ink-primary);
+  }
+  .oa-shell-header-title {
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--text-heading);
+    line-height: 21px;
+    font-weight: 500;
+    letter-spacing: -0.015em;
+    color: var(--oa-ink-primary);
+  }
+  .oa-shell-header-end {
+    display: flex;
+    flex: none;
+    align-items: center;
+    -webkit-app-region: no-drag;
+  }
+
+  /* =============================================
+    Navigation tree overlay (§5.7): dim, don't cover
+  ============================================= */
+  .oa-nav-tree {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+  .oa-nav-tree-dismiss {
+    position: absolute;
+    inset: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: color-mix(in srgb, var(--oa-void) calc((1 - var(--oa-dim)) * 100%), transparent);
+    cursor: default;
+    animation: oa-shell-fade-in var(--oa-dur-base) var(--oa-ease) both;
+  }
+  .oa-nav-tree-panel {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-sizing: border-box;
+    width: min(320px, 100vw);
+    max-height: 100%;
+    padding: calc(12px + env(safe-area-inset-top)) 24px 24px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    animation: oa-shell-fade-in var(--oa-dur-base) var(--oa-ease) both;
+  }
+  .oa-nav-tree-panel .oa-shell-header-leading {
+    margin-left: -11px;
+  }
+  @keyframes oa-shell-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .oa-sidebar-skeleton-row,
+    .oa-nav-tree-dismiss,
+    .oa-nav-tree-panel {
+      animation: none;
+    }
+  }
+
+  /* Focus mode (§5.3): one shortcut hides the sidebars and the header actions. */
+  [data-focus-mode="true"] [data-slot="sidebar"],
+  [data-focus-mode="true"] [data-slot="sidebar-backdrop"],
+  [data-focus-mode="true"] [data-slot="sidebar-resize-handle"] {
+    display: none;
+  }
+}
