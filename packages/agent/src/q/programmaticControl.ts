@@ -333,6 +333,9 @@ export class AgentQControlCoordinator {
               prompt: turnIn.prompt,
               executionMode: turnIn.mode === "read_only" ? "plan" : "auto",
               worktree: false,
+              autoApproveConfinedWorktree:
+                turnIn.mode === "worktree_patch" || turnIn.mode === "read_only",
+              readOnlyConfinement: turnIn.mode === "read_only",
               ...(turnIn.existingSubagentId ? { sessionId: turnIn.existingSubagentId } : {}),
               ...(turnIn.model ? { model: turnIn.model } : {}),
               ...(turnIn.effort ? { effort: turnIn.effort } : {}),
@@ -362,6 +365,8 @@ export class AgentQControlCoordinator {
             prompt: turnIn.prompt,
             permissionMode: turnIn.mode === "read_only" ? "plan" : "acceptEdits",
             worktree: false,
+            autoApproveConfinedWorktree:
+              turnIn.mode === "worktree_patch" || turnIn.mode === "read_only",
             ...(turnIn.existingSubagentId ? { sessionId: turnIn.existingSubagentId } : {}),
             ...(turnIn.model ? { model: turnIn.model } : {}),
             ...(turnIn.effort ? { effort: turnIn.effort } : {}),

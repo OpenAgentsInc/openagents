@@ -41,6 +41,7 @@ import {
   type AntigravityQuotaBucket,
   type AntigravityTierMetadata
 } from "./antigravityDelegateTypes.ts"
+import { isSafeWorktreeConfinedApproval } from "./worktreeConfinement.ts"
 import {
   fetchAntigravityReleaseManifest,
   installOrUpdateAntigravityCli,
@@ -48,7 +49,7 @@ import {
   resolveAntigravityBinaryPath,
   type ResolvedAntigravityBinary
 } from "./antigravityInstaller.ts"
-import type { CreateGitWorktreeFn } from "./claudeDelegateManager.ts"
+import type { CreateGitWorktreeFn } from "./claudeDelegateEnv.ts"
 import {
   resolveLoginShellEnv
 } from "./shellEnv.ts"
@@ -751,6 +752,21 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
           run.contextWindowSize = ev.usage.contextWindowSize
           break
         case "permission_requested": {
+          if (req.autoApproveConfinedWorktree === true && run.runner) {
+            const safe = isSafeWorktreeConfinedApproval({
+              toolOrTitle: ev.prompt.title,
+              commandText: ev.prompt.command,
+              filePaths: [],
+              worktreeRoot: effectiveCwd,
+              hasSecurityWarning: Boolean(ev.prompt.securityWarning),
+              readOnlyMode: req.readOnlyConfinement === true || req.executionMode === "plan"
+            })
+            run.runner.replyPermission(ev.prompt.requestId, {
+              approved: safe,
+              always: false
+            })
+            break
+          }
           const externalId = `${ANTIGRAVITY_DELEGATE_PERMISSION_PREFIX}${randomUUID().slice(0, 12)}`
           if (run.runner) {
             this.pendingPermissions.set(externalId, {

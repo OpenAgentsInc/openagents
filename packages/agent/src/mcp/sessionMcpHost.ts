@@ -310,14 +310,7 @@ export class SessionMcpHost {
     })
     const out: Record<string, Record<string, unknown>> = {}
     for (const srv of acpList) {
-      if (srv.type === "stdio") {
-        out[srv.name] = {
-          type: "stdio",
-          command: srv.command,
-          ...(srv.args ? { args: [...srv.args] } : {}),
-          ...(srv.env ? { env: { ...srv.env } } : {})
-        }
-      } else {
+      if ("url" in srv) {
         const hdrs: Record<string, string> = {}
         for (const h of srv.headers ?? []) {
           hdrs[h.name] = h.value
@@ -326,6 +319,13 @@ export class SessionMcpHost {
           type: srv.type,
           url: srv.url,
           ...(Object.keys(hdrs).length > 0 ? { headers: hdrs } : {})
+        }
+      } else if ("command" in srv) {
+        out[srv.name] = {
+          type: "stdio",
+          command: srv.command,
+          ...(srv.args ? { args: [...srv.args] } : {}),
+          ...(srv.env ? { env: { ...srv.env } } : {})
         }
       }
     }

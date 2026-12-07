@@ -70,6 +70,7 @@ export interface ClaudeDelegateRunRequest {
   readonly mcpServers?: Readonly<Record<string, Record<string, unknown>>> | undefined
   readonly disallowedTools?: ReadonlyArray<string> | undefined
   readonly envOverrides?: Readonly<Record<string, string>> | undefined
+  readonly autoApproveConfinedWorktree?: boolean | undefined
   /** True when invoked directly by the user via `/claude` or leading `@claude`. */
   readonly direct?: boolean | undefined
 }

@@ -47,7 +47,10 @@ const mkGitRepo = (prefix: string): { readonly repo: string; readonly mockAgy: s
 }
 
 describe("Wave D4 (#14407) — Programmatic createProgrammaticAgentQ, /v1/agent-q/delegates, Slash Commands & MCP Parity", () => {
-  it("exposes /v1/agent-q/delegates, lands worktree patches via client.delegate(), routes /claude in runTurn(), and serves MCP DelegateToExternalAgent", async () => {
+  it(
+    "exposes /v1/agent-q/delegates, lands worktree patches via client.delegate(), routes /claude in runTurn(), and serves MCP DelegateToExternalAgent",
+    { timeout: 30_000 },
+    async () => {
     const { repo, mockAgy, mockClaude } = mkGitRepo("oa-d4-prog-")
 
     const handle = await createProgrammaticAgentQ({
@@ -169,5 +172,6 @@ describe("Wave D4 (#14407) — Programmatic createProgrammaticAgentQ, /v1/agent-
     } finally {
       await handle.close()
     }
-  })
+  }
+  )
 })

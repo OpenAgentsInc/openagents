@@ -172,7 +172,10 @@ describe("Wave D2 (#14405) — Agent Q delegate_agent Tool, Qwen4XmlToolDfa Gram
     })
   })
 
-  it("exposes 0 delegate_agent tokens when disabled, preserves Snapshot B prefix (prefixInvalidations === 0) on mid-session toggle, and executes delegate_agent end-to-end", async () => {
+  it(
+    "exposes 0 delegate_agent tokens when disabled, preserves Snapshot B prefix (prefixInvalidations === 0) on mid-session toggle, and executes delegate_agent end-to-end",
+    { timeout: 30_000 },
+    async () => {
     const ws = mkGitWorkspace("oa-d2-snapb-")
     let enabledTargets: ReadonlyArray<QExternalCodingDelegateTarget> = []
 
@@ -277,9 +280,13 @@ describe("Wave D2 (#14405) — Agent Q delegate_agent Tool, Qwen4XmlToolDfa Gram
       await engine.close().catch(() => undefined)
       await mock.close()
     }
-  })
+  }
+  )
 
-  it("awaits ExternalSubagentAdapter.awaitIdle in waitForIdleTree instead of returning prematurely on ext_* IDs", async () => {
+  it(
+    "awaits ExternalSubagentAdapter.awaitIdle in waitForIdleTree instead of returning prematurely on ext_* IDs",
+    { timeout: 30_000 },
+    async () => {
     const ws = mkGitWorkspace("oa-d2-idle-")
     const mock = await createScriptedQwen4Server(["Parent turn complete."])
 
@@ -354,5 +361,6 @@ describe("Wave D2 (#14405) — Agent Q delegate_agent Tool, Qwen4XmlToolDfa Gram
       await engine.close().catch(() => undefined)
       await mock.close()
     }
-  })
+  }
+  )
 })

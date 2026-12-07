@@ -125,6 +125,8 @@ export interface AntigravityDelegateRunRequest {
   readonly attachmentPaths?: ReadonlyArray<string> | undefined
   readonly systemPromptAppend?: string | undefined
   readonly envOverrides?: Readonly<Record<string, string>> | undefined
+  readonly autoApproveConfinedWorktree?: boolean | undefined
+  readonly readOnlyConfinement?: boolean | undefined
 }
 
 export interface AntigravityDelegateRunOutcome {

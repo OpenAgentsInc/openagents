@@ -21,7 +21,6 @@ import { SUBQ_PROVIDER_ID } from "../subqProviderPlugin.ts"
 import type { OpenAgentsEngineContext } from "./engineInternals.ts"
 import type { QuestionAnswerValue } from "./engineTypes.ts"
 import { parseModelRef } from "./openCodeLayer.ts"
-import { findExternalSubagentAdapter } from "./subagentQueries.ts"
 
 export async function replyPermission(
   ctx: OpenAgentsEngineContext,
@@ -632,7 +631,8 @@ export async function waitForIdleTree(
 
     for (const sub of ctx.subagents.values()) {
       if (sub.parentSessionId !== parentSid || sub.status !== "running") continue
-      const extAdapter = findExternalSubagentAdapter(ctx, sub.id)
+      const extAdapter =
+        ctx.externalSubagentAdapters.find((a) => sub.id.startsWith(a.idPrefix)) ?? null
       if (extAdapter) {
         seenExternalIds.add(sub.id)
         if (extAdapter.awaitIdle) {

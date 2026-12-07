@@ -336,10 +336,11 @@ describe("Wave D3 (#14406) — Warm Antigravity ACP Router Pool, /mcp/q-context 
                 { command: "node check.mjs" },
                 {
                   signal: new AbortController().signal,
-                  toolUseID: "tu_bash_1"
+                  toolUseID: "tu_bash_1",
+                  requestId: "req_bash_1"
                 }
               )
-              expect(permRes.behavior).toBe("allow")
+              expect(permRes?.behavior).toBe("allow")
             }
             yield {
               type: "assistant",

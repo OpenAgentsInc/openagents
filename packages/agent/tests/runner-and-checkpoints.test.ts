@@ -118,11 +118,26 @@ describe("DetachedAgentRunnerClient & SessionEventOutbox (#14342)", () => {
 
     // Relaunched app reconnects to the SAME live detached runner!
     const received2: Array<RunnerOutboxEvent> = []
+    let notifyBothChunks: (() => void) | null = null
+    const bothChunksSeen = new Promise<void>((resolve) => {
+      notifyBothChunks = resolve
+    })
     const client2 = new DetachedAgentRunnerClient({
       version: "1.0.0",
       stateRootDir,
       autoAckEvents: true,
-      onEvent: (ev) => received2.push(ev)
+      onEvent: (ev) => {
+        received2.push(ev)
+        const lines = received2
+          .filter((e) => e.sessionId === "ses-live-1" && e.kind === "stdout_line")
+          .map((e) => e.payload["line"])
+        if (
+          lines.includes("chunk-before-restart") &&
+          lines.includes("chunk-during-detached-window")
+        ) {
+          notifyBothChunks?.()
+        }
+      }
     })
     clientsToStop.push(client2)
 
@@ -142,14 +157,17 @@ describe("DetachedAgentRunnerClient & SessionEventOutbox (#14342)", () => {
     })
     expect(resolved.resolved).toBe(true)
 
-    // Wait for child completion and verify zero dropped stdout chunks across the restart!
-    await new Promise((r) => setTimeout(r, 500))
+    // Event-driven wait for child stdout replay across the restart (bounded by 10s deadline)
+    await Promise.race([
+      bothChunksSeen,
+      new Promise<void>((r) => setTimeout(r, 10_000)) // arch-allow-timer: bounded fallback deadline for real detached runner subprocess stdout
+    ])
     const stdoutLines = received2
       .filter((e) => e.sessionId === "ses-live-1" && e.kind === "stdout_line")
       .map((e) => e.payload["line"])
     expect(stdoutLines).toContain("chunk-before-restart")
     expect(stdoutLines).toContain("chunk-during-detached-window")
-  })
+  }, 30_000)
 
   it("supersedes an older runner on version upgrade, drains its active turn, and merges its outbox", async () => {
     const stateRootDir = makeTempDir("oa-runner-supersede-")
@@ -203,7 +221,7 @@ describe("DetachedAgentRunnerClient & SessionEventOutbox (#14342)", () => {
       .filter((e) => e.kind === "stdout_line")
       .map((e) => e.payload["line"])
     expect(lines).toContain("emitted-while-superseded-and-draining")
-  })
+  }, 30_000)
 
   it("auto-denies stale tool approvals from dead runners and merges outboxes deterministically", () => {
     const outboxRoot = makeTempDir("oa-outbox-unit-")

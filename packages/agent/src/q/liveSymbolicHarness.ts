@@ -1059,4 +1059,62 @@ export const evaluateQAuthorityDelegateGate = (input: {
   return { decision: "allow", reason: "delegate_policy_admitted" }
 }
 
+export const AGENT_Q_DIRECT_SECONDARY_TOOLS: ReadonlySet<string> = new Set([
+  "q_ledger",
+  "todowrite",
+  "webfetch",
+  "websearch"
+])
+
+export const evaluateLiveSymbolicToolAuthority = (input: {
+  readonly toolName: string
+  readonly toolInput: unknown
+  readonly approachSig: string
+  readonly qSym: QLiveSymbolicSessionRuntime
+  readonly qCls: QLiveToolClassification
+}): { readonly blockedMessage: string | null; readonly countedTaintAsk: boolean } => {
+  const lmCounts = input.qSym.landmarkGuard.getLandmarkCounts()
+  const extDelSpec = extractExternalDelegateCallSpec(input.toolName, input.toolInput)
+  const authGate =
+    extDelSpec && !extDelSpec.isStatusOnly
+      ? evaluateQAuthorityDelegateGate({
+          delegateConnected: true,
+          mode: extDelSpec.mode,
+          configuredDecision: "allow",
+          tainted: input.qSym.sessionTainted,
+          secretScrubbed: true,
+          insideWorkspace: true
+        })
+      : evaluateQAuthorityReversibilityLandmarkGate({
+          reversibilityTier: input.qCls.reversibilityTier,
+          hasReversiblePass: lmCounts.hasReversiblePass,
+          unlockedSubgoals: lmCounts.unlockedSubgoals,
+          regressedSubgoals: input.qSym.regressedSubgoalsCount,
+          configuredDecision: "allow",
+          capability: input.qCls.capability,
+          tainted: input.qSym.sessionTainted,
+          insideWorkspace: true
+        })
+  if (authGate.decision === "deny") {
+    return {
+      blockedMessage: `[Q Authority Reversibility/Landmark Gate: DENY] ${authGate.reason}. Pass reversible verification and lock all subgoal landmarks before executing irreversible effects.`,
+      countedTaintAsk: false
+    }
+  }
+  if (authGate.decision === "ask") {
+    if (input.qSym.oneShotTaintApprovals.has(input.approachSig)) {
+      input.qSym.oneShotTaintApprovals.delete(input.approachSig)
+    } else if (input.qSym.oneShotTaintApprovals.has("*")) {
+      input.qSym.oneShotTaintApprovals.delete("*")
+    } else {
+      const askReason =
+        authGate.reason === "in_place_delegate_requires_explicit_approval"
+          ? `[Q Authority Delegate Gate: ASK] Direct 'in_place' external delegation bypasses isolated git worktree quarantine and requires explicit interactive approval for (${input.approachSig}). Prefer mode='worktree_patch' or approve once.`
+          : `[Q Authority Taint Narrowing: ASK] Session is tainted (${input.qSym.taintSources.join(", ") || "untrusted_external_input"}); 'Always Allow' on '${input.qCls.capability}' capability narrowed to explicit interactive approval for (${input.approachSig}).`
+      return { blockedMessage: askReason, countedTaintAsk: true }
+    }
+  }
+  return { blockedMessage: null, countedTaintAsk: false }
+}
+
 

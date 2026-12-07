@@ -7,12 +7,11 @@ import { AGENT_Q_PROVIDER_ID } from "../agentQProviderPlugin.ts"
 import { resolveOpenAgentsProjectsRoot } from "../conversationSearch.ts"
 import { PSIONIC_PROVIDER_ID } from "../psionicProviderPlugin.ts"
 import {
+  AGENT_Q_DIRECT_SECONDARY_TOOLS,
   classifyToolCapabilityAndReversibility,
   computeQApproachSignature,
   createLiveSymbolicSessionRuntime,
-  evaluateQAuthorityDelegateGate,
-  evaluateQAuthorityReversibilityLandmarkGate,
-  extractExternalDelegateCallSpec,
+  evaluateLiveSymbolicToolAuthority,
   Q_LEDGER_TOOL_NAME,
   syncSymbolicLedgerFromSession
 } from "../q/liveSymbolicHarness.ts"
@@ -356,14 +355,14 @@ export const registerHarnessToolHooks = (
             }
           }
 
-          // Transparent self-healing shim: if a model invokes an offloaded Tier 2 tool directly
-          // instead of wrapping in `call_dynamic_tool`, rewrite into `call_dynamic_tool` seamlessly
-          // (skipped on <= 32K compact local profiles and specialist roles whose allowed tools are exposed statically).
-          const isCompactMicroLocal = isPsionic && active.contextTokens <= 32_768
+          // Transparent self-healing shim: if a cloud model or 262K Agent Q invokes an offloaded Tier 2 tool
+          // directly instead of wrapping in `call_dynamic_tool`, rewrite into `call_dynamic_tool` seamlessly
+          // (skipped on `psionic/*` where secondary tools stay direct, and on Agent Q's direct native tools).
           if (
             dispatchDepth === 0 &&
             !event.codemode &&
-            !isCompactMicroLocal &&
+            !isPsionic &&
+            !(isAgentQ && AGENT_Q_DIRECT_SECONDARY_TOOLS.has(event.tool)) &&
             cfg.dynamicTools &&
             (!isSpecialistAgentRole(activeAgentRole) || activeAgentRole === "worker")
           ) {
@@ -629,52 +628,18 @@ export const registerHarnessToolHooks = (
                 }
               }
 
-              const lmCounts = qSym.landmarkGuard.getLandmarkCounts()
-              const extDelSpec = extractExternalDelegateCallSpec(event.tool, event.input)
-              const authGate =
-                extDelSpec && !extDelSpec.isStatusOnly
-                  ? evaluateQAuthorityDelegateGate({
-                      delegateConnected: true,
-                      mode: extDelSpec.mode,
-                      configuredDecision: "allow",
-                      tainted: qSym.sessionTainted,
-                      secretScrubbed: true,
-                      insideWorkspace: true
-                    })
-                  : evaluateQAuthorityReversibilityLandmarkGate({
-                      reversibilityTier: qCls.reversibilityTier,
-                      hasReversiblePass: lmCounts.hasReversiblePass,
-                      unlockedSubgoals: lmCounts.unlockedSubgoals,
-                      regressedSubgoals: qSym.regressedSubgoalsCount,
-                      configuredDecision: "allow",
-                      capability: qCls.capability,
-                      tainted: qSym.sessionTainted,
-                      insideWorkspace: true
-                    })
-              if (authGate.decision === "deny") {
-                return Effect.fail(
-                  new Tool.Error({
-                    message: `[Q Authority Reversibility/Landmark Gate: DENY] ${authGate.reason}. Pass reversible verification and lock all subgoal landmarks before executing irreversible effects.`
-                  })
-                )
+              const authVerdict = evaluateLiveSymbolicToolAuthority({
+                toolName: event.tool,
+                toolInput: event.input,
+                approachSig,
+                qSym,
+                qCls
+              })
+              if (authVerdict.countedTaintAsk) {
+                diag.qTaintNarrowingAsks += 1
               }
-              if (authGate.decision === "ask") {
-                if (qSym.oneShotTaintApprovals.has(approachSig)) {
-                  qSym.oneShotTaintApprovals.delete(approachSig)
-                } else if (qSym.oneShotTaintApprovals.has("*")) {
-                  qSym.oneShotTaintApprovals.delete("*")
-                } else {
-                  diag.qTaintNarrowingAsks += 1
-                  const askReason =
-                    authGate.reason === "in_place_delegate_requires_explicit_approval"
-                      ? `[Q Authority Delegate Gate: ASK] Direct 'in_place' external delegation bypasses isolated git worktree quarantine and requires explicit interactive approval for (${approachSig}). Prefer mode='worktree_patch' or approve once.`
-                      : `[Q Authority Taint Narrowing: ASK] Session is tainted (${qSym.taintSources.join(", ") || "untrusted_external_input"}); 'Always Allow' on '${qCls.capability}' capability narrowed to explicit interactive approval for (${approachSig}).`
-                  return Effect.fail(
-                    new Tool.Error({
-                      message: askReason
-                    })
-                  )
-                }
+              if (authVerdict.blockedMessage !== null) {
+                return Effect.fail(new Tool.Error({ message: authVerdict.blockedMessage }))
               }
 
               if (qCls.isReadOnlyProbe && qSym.hypothesisTracker.getActiveHypothesisCount() >= 2) {

@@ -1,0 +1,92 @@
+{
+  "phase": "Q8",
+  "receiptType": "sovereign-external-delegation-e2e",
+  "recordedAt": "2026-12-07T05:12:59.976Z",
+  "issues": ["#14403", "#14404", "#14405", "#14406", "#14407", "#14408", "#14409"],
+  "host": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "node": "v24.13.1",
+    "qwen4Endpoint": "http://127.0.0.1:8093",
+    "qwen4Model": "qwen4-35b-a3b",
+    "antigravityBinary": "/Users/christopherdavid/.local/bin/agy",
+    "antigravityVersion": "1.5.17",
+    "claudeBinary": "/Users/christopherdavid/.local/bin/claude",
+    "claudeVersion": "2.1.337"
+  },
+  "authorityMutationVerification": {
+    "file": "runtime/agent/q_authority.coax",
+    "procedure": "q_auth_delegate_gate",
+    "mutantsTotal": 19,
+    "mutantsKilled": 19,
+    "mutantsSurvived": 0
+  },
+  "cliDelegatesProbe": {
+    "ok": true,
+    "subprocessMs": 100.52,
+    "enabledTargets": ["antigravity", "claude"],
+    "antigravityReady": true,
+    "claudeReady": true
+  },
+  "liveAntigravityAcp": {
+    "turn1WorktreePatch": {
+      "ok": true,
+      "wallMs": 36236.86,
+      "handle": "sub-01",
+      "subagentId": "ext_agy_e225f5d6-ca4",
+      "providerSessionId": "43635d2f-d821-4150-9f74-4f4ef975ef5d",
+      "patchLandingStatus": "applied_cleanly",
+      "changedFiles": ["src/checksum.mjs"],
+      "classEDiffReceiptSha256": "1a065fee4d7767ff5a8a028edeeeb68681e6f7fe4da9f864f33e7065c3a770c4",
+      "localVerifyExitCode": 0,
+      "repairAttempted": false,
+      "costUsd": 0,
+      "checksumFixedOnDisk": true
+    },
+    "turn2WarmPoolReadOnly": {
+      "ok": true,
+      "wallMs": 4867.46,
+      "speedupVsColdX": 7.44,
+      "handle": "sub-01",
+      "warmPool": {
+        "warmIdleRunners": 1,
+        "warmReuseCount": 1,
+        "circuitBreakerTrips": 0
+      },
+      "replyPreview": "AGY_WARM_OK"
+    }
+  },
+  "liveClaudeAgentSdk": {
+    "ok": true,
+    "wallMs": 5989.56,
+    "handle": "sub-01",
+    "subagentId": "ext_claude_c941bcb0-fe0",
+    "providerSessionId": "74cc39a2-e310-47cc-8a81-365ac7d52562",
+    "patchLandingStatus": "applied_cleanly",
+    "changedFiles": ["src/slug.mjs"],
+    "classEDiffReceiptSha256": "a1b99154ac5cc9a58677f1a0ebd99df5a469858ff2ce923e4d9095f26de44cbe",
+    "localVerifyExitCode": 0,
+    "repairAttempted": false,
+    "costUsd": 0.3212308,
+    "slugFixedOnDisk": true
+  },
+  "livePsionicQwen4AutonomousDelegation": {
+    "ok": true,
+    "delegatedTarget": "claude",
+    "wallMs": 29539.86,
+    "ending": "finished",
+    "model": "agent-q/agent-q",
+    "portVerifyOut": "PASS_PORT_8093",
+    "activitiesCount": 2,
+    "prefixInvalidations": 0,
+    "qStepZeroBriefings": 1,
+    "replyPreview": "AGENT_Q_DELEGATED_OK sub-01",
+    "stats": {
+      "model": "agent-q/agent-q",
+      "ttftMs": 16387,
+      "decodeMs": 13110,
+      "outputTokens": 12,
+      "tokPerSec": 0.8
+    }
+  }
+}
