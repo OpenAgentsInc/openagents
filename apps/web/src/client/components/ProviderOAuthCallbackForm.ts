@@ -6,12 +6,8 @@ import {
   ProviderAccountPublic,
   ProviderOAuthKind
 } from "@openagentsinc/shared/provider-accounts.ts"
-import { Icon } from "@openagentsinc/ui/icons"
-import {
-  Alert,
-  Button,
-  Input
-} from "@openagentsinc/ui/primitives"
+import { Button, Input } from "@openagentsinc/ui/primitives"
+import { SettingsNote } from "@openagentsinc/ui/workbench"
 import { CompleteProviderOAuthCommand } from "../commands/ProviderAccountCommands.ts"
 
 export const ProviderOAuthCallbackFormProps = Schema.Struct({
@@ -102,34 +98,18 @@ export const ProviderOAuthCallbackForm = Html.component({
   },
   view: (h, model) => {
     const props = h.props
-    const promptCopy =
-      props.provider === "openai"
-        ? "If login doesn't return automatically, paste the full redirect URL from the final browser page."
-        : "If login doesn't return automatically, paste the redirect URL or Google authorization code."
-
     return h.div
       .attrs({ "data-testid": "provider-oauth-callback-form" })
-      .class("flex flex-col gap-2.5 rounded-lg border border-subtle bg-surface p-3")
+      .class("flex flex-col gap-2")
       .children(
-        h.p.class("text-xs text-secondary").children(promptCopy),
-
-        model.error !== null
-          ? Alert(h, {
-              color: "danger",
-              variant: "soft",
-              description: model.error,
-              attrs: { "data-testid": "provider-oauth-callback-error" }
-            })
-          : null,
-
         Input(h, {
           type: "password",
           value: Redacted.value(model.callbackInput),
           size: "sm",
-          placeholder: `${props.redirectUri}?code=…&state=…`,
+          placeholder: props.provider === "openai" ? "Redirect URL" : "Code or redirect URL",
           disabled: model.submitting,
           testId: "provider-oauth-callback-input",
-          ariaLabel: "OAuth redirect URL or code",
+          ariaLabel: "Redirect URL or code",
           attrs: { autocomplete: "off", spellcheck: "false" },
           onInput: (value) =>
             ProviderOAuthCallbackFormMessage.EditedCallbackInput({
@@ -141,7 +121,17 @@ export const ProviderOAuthCallbackForm = Html.component({
               : undefined
         }),
 
-        h.div.class("flex flex-wrap items-center justify-end gap-2").children(
+        h.div.class("flex flex-wrap items-center gap-2").children(
+          Button(h, {
+            color: "secondary",
+            variant: "outline",
+            size: "xs",
+            loading: model.submitting,
+            disabled: model.submitting,
+            attrs: { "data-testid": "provider-oauth-callback-submit-btn" },
+            onClick: ProviderOAuthCallbackFormMessage.SubmittedCallback(),
+            children: model.submitting ? "Checking…" : "Finish login"
+          }),
           Button(h, {
             color: "secondary",
             variant: "ghost",
@@ -150,21 +140,16 @@ export const ProviderOAuthCallbackForm = Html.component({
             attrs: { "data-testid": "provider-oauth-callback-cancel-btn" },
             onClick: ProviderOAuthCallbackFormMessage.ClickedCancel(),
             children: "Cancel"
-          }),
-          Button(h, {
-            color: "primary",
-            variant: "solid",
-            size: "xs",
-            loading: model.submitting,
-            disabled: model.submitting,
-            attrs: { "data-testid": "provider-oauth-callback-submit-btn" },
-            onClick: ProviderOAuthCallbackFormMessage.SubmittedCallback(),
-            children: [
-              Icon(h, { name: "check", size: 12 }),
-              h.span(model.submitting ? "Verifying…" : "Complete login")
-            ]
           })
-        )
+        ),
+
+        model.error !== null
+          ? SettingsNote(h, {
+              text: model.error,
+              tone: "alert",
+              testId: "provider-oauth-callback-error"
+            })
+          : null
       )
   }
 })

@@ -1,6 +1,7 @@
 import type { Html } from "effect/ui/html"
 import { Icon, type IconName } from "@openagentsinc/ui/icons"
 import { Button, ButtonLink } from "@openagentsinc/ui/primitives"
+import type { RingGlyphOptions } from "@openagentsinc/ui/primitives"
 import { SettingsRow, type SettingsShellSection } from "@openagentsinc/ui/workbench"
 
 /**
@@ -268,14 +269,45 @@ export interface GitHubRowOptions<Msg> {
   readonly disconnectTestId?: string | undefined
 }
 
+export interface GitHubState {
+  readonly ring: RingGlyphOptions
+  /** `@login` when connected. */
+  readonly value: string | undefined
+  readonly needsReauth: boolean
+  /** True when the one action is Disconnect rather than Connect or Reconnect. */
+  readonly canDisconnect: boolean
+  readonly connectLabel: "Connect" | "Reconnect"
+}
+
+/**
+ * The one source of truth for GitHub's ring, value and action labels. The
+ * settings row and the Accounts rail both read it.
+ */
+export const gitHubState = (options: {
+  readonly connected: boolean
+  readonly needsReauth?: boolean | undefined
+  readonly login?: string | null | undefined
+}): GitHubState => {
+  const needsReauth = options.connected && options.needsReauth === true
+  return {
+    ring: options.connected
+      ? { state: "semantic", tone: needsReauth ? "warn" : "ok", size: 12 }
+      : { size: 12 },
+    value: options.connected && options.login ? `@${options.login}` : undefined,
+    needsReauth,
+    canDisconnect: options.connected && !needsReauth,
+    connectLabel: needsReauth || options.connected ? "Reconnect" : "Connect"
+  }
+}
+
 /**
  * The one GitHub row. Green ring connected, amber when it needs a new login,
  * dim when not connected. One action at the right.
  */
 export const GitHubRow = <Msg>(h: Html.H<Msg>, options: GitHubRowOptions<Msg>) => {
-  const needsReauth = options.connected && options.needsReauth === true
-  const value = options.connected && options.login ? `@${options.login}` : undefined
-  const connectLabel = needsReauth || options.connected ? "Reconnect" : "Connect"
+  const state = gitHubState(options)
+  const value = state.value
+  const connectLabel = state.connectLabel
   const connect = options.onConnect !== undefined
     ? Button(h, {
       color: "secondary",
@@ -298,9 +330,7 @@ export const GitHubRow = <Msg>(h: Html.H<Msg>, options: GitHubRowOptions<Msg>) =
     : undefined
   return SettingsRow(h, {
     key: "settings-row-github",
-    ring: options.connected
-      ? { state: "semantic", tone: needsReauth ? "warn" : "ok", size: 12 }
-      : { size: 12 },
+    ring: state.ring,
     pair: {
       primary: "GitHub",
       ...(value !== undefined ? { muted: value } : {})
@@ -311,7 +341,7 @@ export const GitHubRow = <Msg>(h: Html.H<Msg>, options: GitHubRowOptions<Msg>) =
       sentence: "Clone private repositories and open pull requests."
     },
     testId: options.testId,
-    control: options.connected && !needsReauth && options.onDisconnect !== undefined
+    control: state.canDisconnect && options.onDisconnect !== undefined
       ? ghost(h, {
         label: options.busy === true ? "Disconnecting…" : "Disconnect",
         onClick: options.onDisconnect,
