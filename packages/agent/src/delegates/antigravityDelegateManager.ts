@@ -1,6 +1,6 @@
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 Antigravity external delegate manager #14344).
 import { execFile } from "node:child_process"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { promisify } from "node:util"
@@ -85,13 +85,31 @@ async function defaultCreateAgyWorktree(
     return { ok: false, error: `Worktree directory already exists: ${targetDir}` }
   }
   try {
-    await execFileAsync("git", ["worktree", "add", "-b", clean, targetDir], {
-      cwd: canonRoot,
-      timeout: 8_000,
-      maxBuffer: 8 * 1024 * 1024,
-      windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }
-    })
+    await execFileAsync(
+      "git",
+      [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "filter.lfs.process=",
+        "-c",
+        "filter.lfs.smudge=",
+        "-c",
+        "filter.lfs.clean=",
+        "worktree",
+        "add",
+        "-b",
+        clean,
+        targetDir
+      ],
+      {
+        cwd: canonRoot,
+        timeout: 8_000,
+        maxBuffer: 8 * 1024 * 1024,
+        windowsHide: true,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0", SSH_CONNECTION: "1" }
+      }
+    )
     return { ok: true, path: targetDir, branch: clean }
   } catch (err) {
     const stderr =
@@ -155,7 +173,15 @@ export interface AntigravityDelegateManagerDeps {
   readonly getDefaultCwd: () => string
   readonly getActiveConversationId: () => string
   readonly getActiveSessionId: () => string | null
-  readonly getMcpServers?: (() => ReadonlyArray<AcpMcpServer>) | undefined
+  readonly getMcpServers?:
+    | ((opts?: {
+        readonly repoRoot?: string | undefined
+        readonly parentSessionId?: string | undefined
+        readonly geminiHome?: string | undefined
+      }) => ReadonlyArray<AcpMcpServer>)
+    | undefined
+  readonly enableWarmRouterPool?: boolean | undefined
+  readonly warmPoolIdleTtlMs?: number | undefined
   readonly nextTicket: () => number
   readonly emitEvent: (event: ExternalSubagentEvent) => void
   readonly onRunCompleted?:
@@ -179,6 +205,20 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
   private readonly runs = new Map<string, TrackedAntigravityRun>()
   private readonly pendingPermissions = new Map<string, PendingDelegatePermission>()
   private readonly pendingQuestions = new Map<string, PendingDelegateQuestion>()
+  private readonly idleWaitersByRunId = new Map<string, Set<() => void>>()
+  private readonly warmPool = new Map<
+    string,
+    Array<{
+      readonly fingerprint: string
+      readonly runner: AcpAgentRunner
+      busy: boolean
+      currentEventListener: ((event: AcpRunnerStreamEvent) => void) | null
+      idleTimer: ReturnType<typeof setTimeout> | null
+    }>
+  >()
+  private readonly crashHistoryByFingerprint = new Map<string, Array<number>>()
+  private warmReuseCount = 0
+  private circuitBreakerTrips = 0
 
   private lastResolvedBinary: ResolvedAntigravityBinary | null = null
   private cachedTier: AntigravityTierMetadata | null = null
@@ -226,6 +266,44 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
 
   getActiveRunCount(): number {
     return this.activeRunCount()
+  }
+
+  getWarmPoolStats(): {
+    readonly warmIdleRunners: number
+    readonly warmReuseCount: number
+    readonly circuitBreakerTrips: number
+  } {
+    let idle = 0
+    for (const list of this.warmPool.values()) {
+      for (const item of list) {
+        if (!item.busy) idle += 1
+      }
+    }
+    return {
+      warmIdleRunners: idle,
+      warmReuseCount: this.warmReuseCount,
+      circuitBreakerTrips: this.circuitBreakerTrips
+    }
+  }
+
+  private resolveIdleWaiters(runId: string): void {
+    const set = this.idleWaitersByRunId.get(runId)
+    if (!set) return
+    this.idleWaitersByRunId.delete(runId)
+    for (const fn of set) fn()
+  }
+
+  async awaitIdle(subagentId: string): Promise<void> {
+    const run = this.runs.get(subagentId.trim())
+    if (!run || run.status !== "running") return
+    await new Promise<void>((resolve) => {
+      let set = this.idleWaitersByRunId.get(run.id)
+      if (!set) {
+        set = new Set()
+        this.idleWaitersByRunId.set(run.id, set)
+      }
+      set.add(resolve)
+    })
   }
 
   private activeRunCount(): number {
@@ -469,6 +547,31 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
       )
     }
 
+    // Pre-flight quota bucket check (#14406): fail fast with `quota_exhausted` before spawning ACP
+    const requestedModelHint = (req.model ?? cfg.model ?? "").trim().toLowerCase()
+    const nowCheckMs = Date.now()
+    const exhaustedBucket = this.cachedQuotaBuckets.find((b) => {
+      const groupMatch =
+        requestedModelHint.length === 0 ||
+        requestedModelHint.includes(b.modelGroup.toLowerCase()) ||
+        b.modelGroup.toLowerCase().includes(requestedModelHint)
+      const stillLocked = b.resetsAtMs === null || b.resetsAtMs > nowCheckMs
+      return groupMatch && stillLocked && (b.disabled || b.remainingFraction <= 0)
+    })
+    if (exhaustedBucket) {
+      return {
+        ok: false,
+        subagentId: req.sessionId?.trim() || `${ANTIGRAVITY_DELEGATE_SUBAGENT_PREFIX}quota_${randomUUID().slice(0, 8)}`,
+        agySessionId: null,
+        status: "failed",
+        cwd: (req.cwd?.trim() || this.deps.getDefaultCwd()).trim(),
+        reply: "",
+        errorCode: "quota_exhausted",
+        errorText: `Antigravity quota bucket "${exhaustedBucket.modelGroup}/${exhaustedBucket.bucketName}" is exhausted.`,
+        ...(exhaustedBucket.resetsAtMs !== null ? { usageLimitResetAtMs: exhaustedBucket.resetsAtMs } : {})
+      }
+    }
+
     const baseCwd = (req.cwd?.trim() || this.deps.getDefaultCwd()).trim()
     let effectiveCwd = baseCwd
     let worktreePath: string | undefined
@@ -549,7 +652,7 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
     }
 
     const launchEnv = buildAntigravitySubprocessEnv({
-      baseEnv,
+      baseEnv: req.envOverrides ? { ...baseEnv, ...req.envOverrides } : baseEnv,
       authMode: cfg.authMode,
       profileMode: cfg.profileMode,
       profilesRootDir: this.deps.profilesRootDir,
@@ -557,7 +660,16 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
       gcpProject: cfg.gcpProject,
       gcpLocation: cfg.gcpLocation
     })
-    const mcpServers = cfg.shareMcpServers ? (this.deps.getMcpServers?.() ?? []) : []
+    const mergedLaunchEnv = req.envOverrides
+      ? { ...launchEnv.env, ...req.envOverrides }
+      : launchEnv.env
+    const mcpServers = cfg.shareMcpServers
+      ? (this.deps.getMcpServers?.({
+          repoRoot: effectiveCwd,
+          parentSessionId: run.parentSessionId,
+          geminiHome: mergedLaunchEnv["GEMINI_HOME"]
+        }) ?? [])
+      : []
 
     const handleStreamEvent = (ev: AcpRunnerStreamEvent) => {
       switch (ev.kind) {
@@ -697,26 +809,130 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
       ...launchEnv.extraCliArgs
     ]
 
-    const runner = (this.deps.runnerFactory ?? ((o) => new AcpAgentRunner(o)))({
-      binaryPath: resolved.binaryPath,
-      args: baseArgs,
-      enableSandbox: cfg.enableSandbox,
-      disableTelemetry: cfg.disableTelemetry,
-      authMode: cfg.authMode,
-      cwd: effectiveCwd,
-      additionalDirectories: req.additionalDirectories,
-      env: launchEnv.env,
-      unsetEnvKeys: launchEnv.unsetEnvKeys,
-      mcpServers,
-      continuesAfterTurn: true,
-      runtimeRootDir: this.deps.runtimeRootDir,
-      configCache: this.configCache,
-      onEvent: handleStreamEvent
-    })
+    const useWarmPool = this.deps.enableWarmRouterPool !== false
+    const idleTtlMs = Math.max(1_000, this.deps.warmPoolIdleTtlMs ?? 5 * 60_000)
+    const fingerprint = createHash("sha256")
+      .update(
+        JSON.stringify({
+          binaryPath: resolved.binaryPath,
+          args: baseArgs,
+          cwd: effectiveCwd,
+          authMode: cfg.authMode,
+          envKeys: Object.entries(mergedLaunchEnv)
+            .filter(([, v]) => typeof v === "string")
+            .sort(([a], [b]) => a.localeCompare(b)),
+          unsetEnvKeys: [...launchEnv.unsetEnvKeys].sort()
+        })
+      )
+      .digest("hex")
+
+    // Circuit breaker: 3 crashes within 10 minutes trips fast-fail
+    const CRASH_WINDOW_MS = 10 * 60_000
+    const nowTs = Date.now()
+    const recentCrashes = (this.crashHistoryByFingerprint.get(fingerprint) ?? []).filter(
+      (ts) => nowTs - ts < CRASH_WINDOW_MS
+    )
+    if (recentCrashes.length > 0) {
+      this.crashHistoryByFingerprint.set(fingerprint, recentCrashes)
+    } else {
+      this.crashHistoryByFingerprint.delete(fingerprint)
+    }
+    if (recentCrashes.length >= 3) {
+      this.circuitBreakerTrips += 1
+      run.status = "failed"
+      run.endedAtMs = nowTs
+      run.currentAction = ""
+      run.errorText =
+        "Antigravity ACP router crashed 3 times within 10 minutes; circuit breaker open."
+      this.emitActivity(run, { kind: "status", status: "failed", errorText: run.errorText })
+      this.emitUpdate(run)
+      this.resolveIdleWaiters(run.id)
+      return {
+        ok: false,
+        subagentId: run.id,
+        agySessionId: run.agySessionId,
+        status: "failed",
+        cwd: run.directory,
+        ...(run.worktreePath ? { worktreePath: run.worktreePath } : {}),
+        reply: "",
+        errorCode: "circuit_breaker_open",
+        errorText: run.errorText
+      }
+    }
+
+    let poolList = this.warmPool.get(fingerprint)
+    if (!poolList) {
+      poolList = []
+      this.warmPool.set(fingerprint, poolList)
+    }
+    let pooledEntry = useWarmPool ? poolList.find((item) => !item.busy) : undefined
+    if (pooledEntry) {
+      if (pooledEntry.idleTimer !== null) {
+        clearTimeout(pooledEntry.idleTimer)
+        pooledEntry.idleTimer = null
+      }
+      pooledEntry.busy = true
+      pooledEntry.currentEventListener = handleStreamEvent
+      this.warmReuseCount += 1
+    } else {
+      const createdEntry: {
+        readonly fingerprint: string
+        runner: AcpAgentRunner
+        busy: boolean
+        currentEventListener: ((event: AcpRunnerStreamEvent) => void) | null
+        idleTimer: ReturnType<typeof setTimeout> | null
+      } = {
+        fingerprint,
+        runner: null as unknown as AcpAgentRunner,
+        busy: true,
+        currentEventListener: handleStreamEvent,
+        idleTimer: null
+      }
+      const createdRunner = (this.deps.runnerFactory ?? ((o) => new AcpAgentRunner(o)))({
+        binaryPath: resolved.binaryPath,
+        args: baseArgs,
+        enableSandbox: cfg.enableSandbox,
+        disableTelemetry: cfg.disableTelemetry,
+        authMode: cfg.authMode,
+        cwd: effectiveCwd,
+        additionalDirectories: req.additionalDirectories,
+        env: mergedLaunchEnv,
+        unsetEnvKeys: launchEnv.unsetEnvKeys,
+        mcpServers,
+        ...(req.systemPromptAppend ? { systemPromptAppend: req.systemPromptAppend } : {}),
+        capabilityOverrides: { httpMcp: true },
+        continuesAfterTurn: true,
+        runtimeRootDir: this.deps.runtimeRootDir,
+        configCache: this.configCache,
+        onEvent: (ev) => createdEntry.currentEventListener?.(ev)
+      })
+      createdEntry.runner = createdRunner
+      pooledEntry = createdEntry
+      if (useWarmPool) {
+        poolList.push(pooledEntry)
+      }
+    }
+
+    const runner = pooledEntry.runner
     run.runner = runner
+
+    const evictPooledEntry = async () => {
+      if (pooledEntry?.idleTimer) {
+        clearTimeout(pooledEntry.idleTimer)
+        pooledEntry.idleTimer = null
+      }
+      const list = this.warmPool.get(fingerprint)
+      if (list && pooledEntry) {
+        const idx = list.indexOf(pooledEntry)
+        if (idx >= 0) list.splice(idx, 1)
+        if (list.length === 0) this.warmPool.delete(fingerprint)
+      }
+      await runner.close().catch(() => undefined)
+    }
 
     const readStatus = (): EngineSubagentStatus => run.status
     let usageLimitResetAtMs: number | undefined
+    let runnerHealthyForPool = false
     try {
       const turnRes = await runner.runTurn({
         prompt: req.prompt.trim(),
@@ -724,8 +940,12 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
         model: req.model ?? (cfg.model || undefined),
         effort: req.effort ?? (cfg.effort || undefined),
         executionMode: req.executionMode ?? cfg.executionMode,
-        attachments: (req.attachmentPaths ?? []).map((p) => ({ path: p }))
+        attachments: (req.attachmentPaths ?? []).map((p) => ({ path: p })),
+        ...(req.additionalDirectories ? { additionalDirectories: req.additionalDirectories } : {}),
+        ...(mcpServers.length > 0 ? { mcpServers } : {}),
+        ...(req.systemPromptAppend ? { systemPromptAppend: req.systemPromptAppend } : {})
       })
+      runnerHealthyForPool = true
       run.agySessionId = turnRes.sessionId
       if (!run.reply && turnRes.reply) {
         run.reply = turnRes.reply
@@ -759,6 +979,9 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
       if (readStatus() !== "stopped") {
         run.status = "failed"
         run.errorText = msg
+        const list = this.crashHistoryByFingerprint.get(fingerprint) ?? []
+        list.push(Date.now())
+        this.crashHistoryByFingerprint.set(fingerprint, list)
       }
       run.endedAtMs = Date.now()
       run.currentAction = ""
@@ -770,8 +993,19 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
       })
       this.emitUpdate(run)
     } finally {
-      await runner.close().catch(() => undefined)
+      pooledEntry.currentEventListener = null
       run.runner = null
+      if (useWarmPool && runnerHealthyForPool && !this.closed && readStatus() !== "stopped") {
+        pooledEntry.busy = false
+        const timer = setTimeout(() => {
+          void evictPooledEntry()
+        }, idleTtlMs)
+        timer.unref?.()
+        pooledEntry.idleTimer = timer
+      } else {
+        await evictPooledEntry()
+      }
+      this.resolveIdleWaiters(run.id)
     }
 
     const cur = readStatus()
@@ -945,5 +1179,14 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
       .filter((r) => r.status === "running")
       .map((r) => r.id)
     await Promise.allSettled(runningIds.map((id) => this.stop(id)))
+    const warmClosing: Array<Promise<unknown>> = []
+    for (const list of this.warmPool.values()) {
+      for (const item of list) {
+        if (item.idleTimer) clearTimeout(item.idleTimer)
+        warmClosing.push(item.runner.close().catch(() => undefined))
+      }
+    }
+    this.warmPool.clear()
+    await Promise.allSettled(warmClosing)
   }
 }

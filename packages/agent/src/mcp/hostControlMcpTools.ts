@@ -199,6 +199,25 @@ export interface HostControlMcpBackend {
   readonly getAgentQLedger?: ((input: {
     readonly sessionId?: string | undefined
   }) => Promise<unknown>) | undefined
+  readonly getAgentQStepZeroBriefing?: ((input: {
+    readonly sessionId?: string | undefined
+  }) => Promise<unknown>) | undefined
+  readonly listAgentQFalsifiedDeadEnds?: ((input: {
+    readonly sessionId?: string | undefined
+  }) => Promise<unknown>) | undefined
+  readonly getExternalDelegatesStatus?: (() => Promise<unknown>) | undefined
+  readonly delegateToExternalAgent?: ((input: {
+    readonly target: "antigravity" | "claude"
+    readonly prompt: string
+    readonly description?: string | undefined
+    readonly mode?: "read_only" | "worktree_patch" | "in_place" | undefined
+    readonly verifyCommand?: string | undefined
+    readonly sessionId?: string | undefined
+    readonly parentSessionId?: string | undefined
+    readonly model?: string | undefined
+    readonly effort?: "low" | "medium" | "high" | "max" | undefined
+    readonly maxBudgetUsd?: number | undefined
+  }) => Promise<unknown>) | undefined
   readonly synthesizeSessionInteraction?: ((input: {
     readonly sessionId?: string | undefined
     readonly guidance?: string | undefined
@@ -651,6 +670,83 @@ export const HOST_CONTROL_MCP_TOOLS: ReadonlyArray<HostControlMcpToolSpec> = [
       required: ["sessionId", "interactionId", "title", "prompt"],
       additionalProperties: false
     }
+  },
+  {
+    name: "GetExternalDelegatesStatus",
+    description:
+      "Returns installation, authentication, version, quota, and warm-pool readiness status for sovereign external coding delegates (`antigravity` and `claude`).",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false
+    }
+  },
+  {
+    name: "DelegateToExternalAgent",
+    description:
+      "Delegates a coding or review subtask to Google Antigravity (`antigravity`) or Claude Agent SDK (`claude`) under Agent Q's #authority taint gate, Class-E diff verification, and local `verifyCommand` check.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        target: { type: "string", enum: ["antigravity", "claude"] },
+        prompt: { type: "string" },
+        description: { type: "string" },
+        mode: { type: "string", enum: ["read_only", "worktree_patch", "in_place"] },
+        verifyCommand: { type: "string" },
+        sessionId: { type: "string" },
+        parentSessionId: { type: "string" },
+        model: { type: "string" },
+        effort: { type: "string", enum: ["low", "medium", "high", "max"] },
+        maxBudgetUsd: { type: "number" }
+      },
+      required: ["target", "prompt"],
+      additionalProperties: false
+    }
+  }
+]
+
+export const RECURSIVE_DELEGATION_BLOCKED_MCP_TOOLS: ReadonlySet<string> = new Set([
+  "CreateSession",
+  "CreateWorkspace",
+  "DelegateToExternalAgent"
+])
+
+export const Q_CONTEXT_MCP_TOOLS: ReadonlyArray<HostControlMcpToolSpec> = [
+  {
+    name: "GetQSymbolicLedger",
+    description:
+      "Read-only snapshot of the parent Agent Q session's QSymbolicStateLedger (goal contract, compaction-immune constraints, confirmed invariants, active hypotheses, falsified dead-ends, and subgoals).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "GetStepZeroBriefing",
+    description:
+      "Read-only snapshot of the parent Agent Q session's deterministic Step-Zero workspace/git/toolchain briefing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" }
+      },
+      additionalProperties: false
+    }
+  },
+  {
+    name: "ListFalsifiedDeadEnds",
+    description:
+      "Read-only list of falsified approaches and counterexamples in the parent Agent Q session that MUST NOT be repeated.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        sessionId: { type: "string" }
+      },
+      additionalProperties: false
+    }
   }
 ]
 
@@ -994,7 +1090,101 @@ export async function dispatchHostControlMcpTool(
         ...(typeof args["resumeNow"] === "boolean" ? { resumeNow: args["resumeNow"] } : {})
       })
     }
+    case "GetExternalDelegatesStatus": {
+      if (!backend.getExternalDelegatesStatus) {
+        return { ok: false, error: "External delegates status is not configured on this host." }
+      }
+      return await backend.getExternalDelegatesStatus()
+    }
+    case "DelegateToExternalAgent": {
+      if (!backend.delegateToExternalAgent) {
+        return { ok: false, error: "DelegateToExternalAgent is not configured on this host." }
+      }
+      const rawTarget = asStr(args["target"]).trim().toLowerCase()
+      const target = rawTarget === "antigravity" || rawTarget === "agy" ? "antigravity" : rawTarget === "claude" ? "claude" : null
+      const prompt = asStr(args["prompt"]).trim()
+      if (!target || !prompt) {
+        throw new Error("DelegateToExternalAgent requires target ('antigravity' | 'claude') and prompt")
+      }
+      const description = asStr(args["description"]).trim()
+      const rawMode = asStr(args["mode"]).trim()
+      const mode =
+        rawMode === "read_only" || rawMode === "worktree_patch" || rawMode === "in_place"
+          ? rawMode
+          : undefined
+      const verifyCommand = asStr(args["verifyCommand"]).trim()
+      const sessionId = asStr(args["sessionId"]).trim()
+      const parentSessionId = asStr(args["parentSessionId"]).trim()
+      const model = asStr(args["model"]).trim()
+      const rawEffort = asStr(args["effort"]).trim()
+      const effort =
+        rawEffort === "low" || rawEffort === "medium" || rawEffort === "high" || rawEffort === "max"
+          ? rawEffort
+          : undefined
+      const maxBudgetUsd =
+        typeof args["maxBudgetUsd"] === "number" && Number.isFinite(args["maxBudgetUsd"])
+          ? args["maxBudgetUsd"]
+          : undefined
+      return await backend.delegateToExternalAgent({
+        target,
+        prompt,
+        ...(description ? { description } : {}),
+        ...(mode ? { mode } : {}),
+        ...(verifyCommand ? { verifyCommand } : {}),
+        ...(sessionId ? { sessionId } : {}),
+        ...(parentSessionId ? { parentSessionId } : {}),
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
+        ...(maxBudgetUsd !== undefined ? { maxBudgetUsd } : {})
+      })
+    }
     default:
       throw new Error(`Unknown OpenAgents host control MCP tool: ${toolName}`)
+  }
+}
+
+export async function dispatchQContextMcpTool(
+  backend: HostControlMcpBackend,
+  toolName: string,
+  rawArgs: unknown,
+  defaultSessionId?: string
+): Promise<unknown> {
+  const args = asObj(rawArgs)
+  const sid = asStr(args["sessionId"]).trim() || (defaultSessionId?.trim() ?? "")
+  const sessionArg = sid ? { sessionId: sid } : {}
+
+  switch (toolName) {
+    case "GetQSymbolicLedger": {
+      if (!backend.getAgentQLedger) {
+        return { ok: false, error: "Agent Q symbolic ledger is not configured on this host." }
+      }
+      return await backend.getAgentQLedger(sessionArg)
+    }
+    case "GetStepZeroBriefing": {
+      if (backend.getAgentQStepZeroBriefing) {
+        return await backend.getAgentQStepZeroBriefing(sessionArg)
+      }
+      return { ok: true, sessionId: sid || null, stepZeroBriefing: null }
+    }
+    case "ListFalsifiedDeadEnds": {
+      if (backend.listAgentQFalsifiedDeadEnds) {
+        return await backend.listAgentQFalsifiedDeadEnds(sessionArg)
+      }
+      if (backend.getAgentQLedger) {
+        const ledgerRaw = await backend.getAgentQLedger(sessionArg)
+        const rec = asObj(ledgerRaw)
+        const innerLedger = asObj(rec["ledger"]) ?? rec
+        return {
+          ok: true,
+          sessionId: sid || null,
+          falsifiedDeadEnds: Array.isArray(innerLedger["falsifiedDeadEnds"])
+            ? innerLedger["falsifiedDeadEnds"]
+            : []
+        }
+      }
+      return { ok: true, sessionId: sid || null, falsifiedDeadEnds: [] }
+    }
+    default:
+      throw new Error(`Unknown read-only q-context MCP tool: ${toolName}`)
   }
 }

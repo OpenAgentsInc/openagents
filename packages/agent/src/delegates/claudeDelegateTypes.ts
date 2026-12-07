@@ -64,6 +64,12 @@ export interface ClaudeDelegateRunRequest {
   readonly maxBudgetUsd?: number | undefined
   readonly maxTurns?: number | undefined
   readonly permissionMode?: ClaudeDelegatePermissionMode | undefined
+  readonly effort?: "low" | "medium" | "high" | "max" | undefined
+  readonly additionalDirectories?: ReadonlyArray<string> | undefined
+  readonly systemPromptAppend?: string | undefined
+  readonly mcpServers?: Readonly<Record<string, Record<string, unknown>>> | undefined
+  readonly disallowedTools?: ReadonlyArray<string> | undefined
+  readonly envOverrides?: Readonly<Record<string, string>> | undefined
   /** True when invoked directly by the user via `/claude` or leading `@claude`. */
   readonly direct?: boolean | undefined
 }

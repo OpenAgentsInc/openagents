@@ -9,9 +9,13 @@ import {
 } from "./harnessCollisionAndSkills.ts"
 import {
   dispatchHostControlMcpTool,
+  dispatchQContextMcpTool,
   HOST_CONTROL_MCP_TOOLS,
+  Q_CONTEXT_MCP_TOOLS,
+  RECURSIVE_DELEGATION_BLOCKED_MCP_TOOLS,
   type HostControlMcpBackend
 } from "./hostControlMcpTools.ts"
+import { redactSecretsForAtif } from "../q/lora/rank8LoraAndQuarantine.ts"
 import type {
   ManagedMcpServerRecord,
   McpPkceStateBinding
@@ -201,15 +205,31 @@ export class SessionMcpHost {
     readonly repoRoot?: string | undefined
     readonly harness?: "antigravity" | "claude" | undefined
     readonly geminiHome?: string | undefined
+    readonly delegateDepth?: number | undefined
+    readonly parentSessionId?: string | undefined
   }): ReadonlyArray<AcpMcpServer> {
     if (this.port <= 0) return []
     const repoRoot = (opts?.repoRoot ?? this.opts.getWorkspaceDir()).trim()
+    const delegateDepth = Math.max(0, Math.trunc(opts?.delegateDepth ?? 0))
+    const parentSessionId = opts?.parentSessionId?.trim() ?? ""
     const authHeaders = [{ name: "authorization", value: `Bearer ${this.bearerSecret}` }]
+    const openagentsQuery = delegateDepth > 0 ? `?delegateDepth=${delegateDepth}` : ""
+    const qContextParams = new URLSearchParams()
+    if (delegateDepth > 0) qContextParams.set("delegateDepth", String(delegateDepth))
+    if (parentSessionId) qContextParams.set("sessionId", parentSessionId)
+    const qContextQuery = qContextParams.toString()
+
     const out: Array<AcpMcpServer> = [
       {
         type: "http",
         name: "openagents",
-        url: `http://127.0.0.1:${this.port}/mcp/openagents`,
+        url: `http://127.0.0.1:${this.port}/mcp/openagents${openagentsQuery}`,
+        headers: authHeaders
+      },
+      {
+        type: "http",
+        name: "q-context",
+        url: `http://127.0.0.1:${this.port}/mcp/q-context${qContextQuery ? `?${qContextQuery}` : ""}`,
         headers: authHeaders
       }
     ]
@@ -270,6 +290,45 @@ export class SessionMcpHost {
       })
     }
 
+    return out
+  }
+
+  /**
+   * Builds Claude Agent SDK `mcpServers` map (`Record<string, McpServerConfig>`) with
+   * `delegateDepth >= 1` recursion guard and read-only `q-context` symbolic ledger access (#14406).
+   */
+  getClaudeSdkMcpServersForWorkspace(opts?: {
+    readonly repoRoot?: string | undefined
+    readonly delegateDepth?: number | undefined
+    readonly parentSessionId?: string | undefined
+  }): Record<string, Record<string, unknown>> {
+    const acpList = this.getAcpMcpDeclarationsForWorkspace({
+      repoRoot: opts?.repoRoot,
+      harness: "claude",
+      delegateDepth: opts?.delegateDepth ?? 1,
+      parentSessionId: opts?.parentSessionId
+    })
+    const out: Record<string, Record<string, unknown>> = {}
+    for (const srv of acpList) {
+      if (srv.type === "stdio") {
+        out[srv.name] = {
+          type: "stdio",
+          command: srv.command,
+          ...(srv.args ? { args: [...srv.args] } : {}),
+          ...(srv.env ? { env: { ...srv.env } } : {})
+        }
+      } else {
+        const hdrs: Record<string, string> = {}
+        for (const h of srv.headers ?? []) {
+          hdrs[h.name] = h.value
+        }
+        out[srv.name] = {
+          type: srv.type,
+          url: srv.url,
+          ...(Object.keys(hdrs).length > 0 ? { headers: hdrs } : {})
+        }
+      }
+    }
     return out
   }
 
@@ -357,7 +416,12 @@ export class SessionMcpHost {
           protocolVersion:
             typeof params["protocolVersion"] === "string" ? params["protocolVersion"] : "2025-03-26",
           serverInfo: {
-            name: parsedUrl.pathname === "/mcp/gateway" ? "openagents-managed" : "openagents",
+            name:
+              parsedUrl.pathname === "/mcp/gateway"
+                ? "openagents-managed"
+                : parsedUrl.pathname === "/mcp/q-context"
+                  ? "q-context"
+                  : "openagents",
             version: "1.0.0"
           },
           capabilities: { tools: { listChanged: true } }
@@ -370,13 +434,69 @@ export class SessionMcpHost {
         return
       }
 
-      if (parsedUrl.pathname === "/mcp/openagents") {
+      const delegateDepth = Math.max(
+        0,
+        Number.parseInt(
+          parsedUrl.searchParams.get("delegateDepth") ??
+            String(req.headers["x-oa-delegate-depth"] ?? "0"),
+          10
+        ) || 0
+      )
+
+      if (parsedUrl.pathname === "/mcp/q-context") {
         if (method === "tools/list") {
-          sendResult({ tools: HOST_CONTROL_MCP_TOOLS })
+          sendResult({ tools: Q_CONTEXT_MCP_TOOLS })
           return
         }
         if (method === "tools/call") {
           const name = typeof params["name"] === "string" ? params["name"] : ""
+          const defaultSid = parsedUrl.searchParams.get("sessionId") ?? undefined
+          const rawOut = await dispatchQContextMcpTool(
+            this.opts.hostBackend,
+            name,
+            params["arguments"],
+            defaultSid
+          )
+          const serialized = JSON.stringify(rawOut, null, 2)
+          const scrubbedText = redactSecretsForAtif(serialized).text
+          let structured: Record<string, unknown> = {}
+          try {
+            const parsed = JSON.parse(scrubbedText) as unknown
+            structured =
+              typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+                ? (parsed as Record<string, unknown>)
+                : { result: parsed }
+          } catch {
+            structured = { result: scrubbedText }
+          }
+          sendResult({
+            content: [{ type: "text", text: scrubbedText }],
+            structuredContent: structured
+          })
+          return
+        }
+      }
+
+      if (parsedUrl.pathname === "/mcp/openagents") {
+        if (method === "tools/list") {
+          const visibleTools =
+            delegateDepth >= 1
+              ? HOST_CONTROL_MCP_TOOLS.filter(
+                  (t) => !RECURSIVE_DELEGATION_BLOCKED_MCP_TOOLS.has(t.name)
+                )
+              : HOST_CONTROL_MCP_TOOLS
+          sendResult({ tools: visibleTools })
+          return
+        }
+        if (method === "tools/call") {
+          const name = typeof params["name"] === "string" ? params["name"] : ""
+          if (delegateDepth >= 1 && RECURSIVE_DELEGATION_BLOCKED_MCP_TOOLS.has(name)) {
+            sendError(
+              -32602,
+              `Refused: tool "${name}" is blocked inside delegated child harnesses (delegateDepth=${delegateDepth}) to prevent recursive delegation loops.`
+            )
+            return
+          }
           const toolOut = await dispatchHostControlMcpTool(
             this.opts.hostBackend,
             name,

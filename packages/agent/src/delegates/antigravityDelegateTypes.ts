@@ -123,6 +123,8 @@ export interface AntigravityDelegateRunRequest {
   readonly sessionId?: string | undefined
   readonly direct?: boolean | undefined
   readonly attachmentPaths?: ReadonlyArray<string> | undefined
+  readonly systemPromptAppend?: string | undefined
+  readonly envOverrides?: Readonly<Record<string, string>> | undefined
 }
 
 export interface AntigravityDelegateRunOutcome {
@@ -134,6 +136,7 @@ export interface AntigravityDelegateRunOutcome {
   readonly worktreePath?: string | undefined
   readonly reply: string
   readonly errorText?: string | undefined
+  readonly errorCode?: "quota_exhausted" | "circuit_breaker_open" | string | undefined
   readonly outputTokens?: number | undefined
   readonly thoughtTokens?: number | undefined
   readonly contextUsedTokens?: number | undefined

@@ -12,6 +12,9 @@ import type {
   Query as ClaudeSdkQuery,
   SDKMessage
 } from "@anthropic-ai/claude-agent-sdk"
+import {
+  synthesizeUnifiedDiffFromSnapshots
+} from "@openagentsinc/shared/provider-adapter-core.ts"
 import type {
   EngineSubagentActivityDelta,
   EngineSubagentActivityItem,
@@ -83,13 +86,31 @@ async function defaultCreateGitWorktree(
     return { ok: false, error: `Worktree directory already exists: ${targetDir}` }
   }
   try {
-    await execFileAsync("git", ["worktree", "add", "-b", clean, targetDir], {
-      cwd: canonRoot,
-      timeout: 8_000,
-      maxBuffer: 8 * 1024 * 1024,
-      windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" }
-    })
+    await execFileAsync(
+      "git",
+      [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "filter.lfs.process=",
+        "-c",
+        "filter.lfs.smudge=",
+        "-c",
+        "filter.lfs.clean=",
+        "worktree",
+        "add",
+        "-b",
+        clean,
+        targetDir
+      ],
+      {
+        cwd: canonRoot,
+        timeout: 8_000,
+        maxBuffer: 8 * 1024 * 1024,
+        windowsHide: true,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: "0", SSH_CONNECTION: "1" }
+      }
+    )
     return { ok: true, path: targetDir, branch: clean }
   } catch (err) {
     const stderr =
@@ -158,7 +179,14 @@ interface TrackedClaudeRun {
   nextActSeq: number
   sawStreamText: boolean
   sawStreamThinking: boolean
-  readonly trackedToolNames: Map<string, { readonly name: string; readonly command: string }>
+  readonly trackedToolNames: Map<
+    string,
+    {
+      readonly name: string
+      readonly command: string
+      readonly synthesizedDiff?: string | undefined
+    }
+  >
   abortController: AbortController | null
   activeQuery: ClaudeSdkQuery | null
 }
@@ -170,6 +198,12 @@ export interface ClaudeDelegateManagerDeps {
   readonly getDefaultCwd: () => string
   readonly getActiveConversationId: () => string
   readonly getActiveSessionId: () => string | null
+  readonly getMcpServers?:
+    | ((opts: {
+        readonly repoRoot: string
+        readonly parentSessionId: string
+      }) => Readonly<Record<string, Record<string, unknown>>>)
+    | undefined
   readonly nextTicket: () => number
   readonly emitEvent: (event: ExternalSubagentEvent) => void
   readonly onRunCompleted?: ((outcome: ClaudeDelegateRunOutcome, req: ClaudeDelegateRunRequest) => void) | undefined
@@ -766,9 +800,39 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
           const toolName = typeof rec["name"] === "string" ? rec["name"].trim() : "Tool"
           const input = asRecord(rec["input"])
           const summary = summarizeToolCommand(toolName, input)
+          let synthesizedDiff: string | undefined
+          const lowerTool = toolName.toLowerCase()
+          if (lowerTool === "edit") {
+            const oldStr = typeof input["old_string"] === "string" ? input["old_string"] : ""
+            const newStr = typeof input["new_string"] === "string" ? input["new_string"] : ""
+            if ((oldStr || newStr) && summary.filePath) {
+              synthesizedDiff = synthesizeUnifiedDiffFromSnapshots(summary.filePath, oldStr, newStr)
+            }
+          } else if (lowerTool === "write" && typeof input["content"] === "string" && summary.filePath) {
+            let prevContent: string | null = null
+            try {
+              const candidate = path.isAbsolute(summary.filePath)
+                ? summary.filePath
+                : path.join(run.directory, summary.filePath)
+              if (fs.existsSync(candidate) && fs.statSync(candidate).size <= 256 * 1024) {
+                prevContent = fs.readFileSync(candidate, "utf8")
+              }
+            } catch {
+              prevContent = null
+            }
+            synthesizedDiff = synthesizeUnifiedDiffFromSnapshots(
+              summary.filePath,
+              prevContent,
+              input["content"]
+            )
+          }
           run.toolCount += 1
           run.currentAction = summary.command.slice(0, 140)
-          run.trackedToolNames.set(toolId, { name: toolName, command: summary.command })
+          run.trackedToolNames.set(toolId, {
+            name: toolName,
+            command: summary.command,
+            ...(synthesizedDiff ? { synthesizedDiff } : {})
+          })
           if (summary.isView) {
             this.emitActivity(run, {
               kind: "view",
@@ -804,7 +868,10 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
         const tracked = toolUseId ? run.trackedToolNames.get(toolUseId) : undefined
         if (!tracked) continue
         const isErr = rec["is_error"] === true
-        const output = extractToolResultText(rec["content"]).slice(0, 8000)
+        const rawOut = extractToolResultText(rec["content"]).slice(0, 8000)
+        const output = tracked.synthesizedDiff
+          ? [rawOut, tracked.synthesizedDiff].filter(Boolean).join("\n")
+          : rawOut
         if (tracked.name.toLowerCase() !== "read" && tracked.name.toLowerCase() !== "glob" && tracked.name.toLowerCase() !== "grep") {
           this.emitActivity(run, {
             kind: "command",
@@ -913,7 +980,7 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
         this.deps.emitEvent({
           kind: "permission_asked",
           id: requestId,
-          sessionId: run.id,
+          sessionId: run.parentSessionId,
           action: options.displayName?.trim() || `claude:${toolName}`,
           resources: resources.length > 0 ? resources : [toolName],
           message: promptMessage,
@@ -961,8 +1028,9 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
 
     const baseCwd = (req.cwd?.trim() || this.deps.getDefaultCwd()).trim()
     const baseEnv = await this.resolveBaseEnv()
-    const apiKey = this.deps.getApiKey()?.trim() || ""
-    const binaryPath = resolveClaudeBinaryPath(cfg.binaryPath, baseEnv["PATH"])
+    const mergedBaseEnv = req.envOverrides ? { ...baseEnv, ...req.envOverrides } : baseEnv
+    const apiKey = req.envOverrides?.["ANTHROPIC_API_KEY"]?.trim() || this.deps.getApiKey()?.trim() || ""
+    const binaryPath = resolveClaudeBinaryPath(cfg.binaryPath, mergedBaseEnv["PATH"])
     if (!binaryPath) {
       return {
         ok: false,
@@ -988,13 +1056,18 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
       }
     }
 
-    const env = buildClaudeSubprocessEnv({
-      baseEnv,
-      authMode: cfg.authMode,
-      apiKey: apiKey || null,
-      appVersion: this.deps.appVersion ?? "1.0.0",
-      disableNonessentialTraffic: cfg.disableNonessentialTraffic !== false
-    })
+    const env = {
+      ...buildClaudeSubprocessEnv({
+        baseEnv: mergedBaseEnv,
+        authMode: cfg.authMode,
+        apiKey: apiKey || null,
+        appVersion: this.deps.appVersion ?? "1.0.0",
+        disableNonessentialTraffic: cfg.disableNonessentialTraffic !== false
+      }),
+      SSH_CONNECTION: "1",
+      GIT_TERMINAL_PROMPT: "0",
+      ...(req.envOverrides ?? {})
+    }
 
     let detectedVersion: string | null = null
     try {
@@ -1135,11 +1208,31 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
           ? Math.floor(cfg.maxTurns)
           : DEFAULT_CLAUDE_DELEGATE_MAX_TURNS
     const model = (req.model?.trim() || cfg.model.trim()) || undefined
+    const resolvedMcpServers =
+      req.mcpServers ??
+      this.deps.getMcpServers?.({
+        repoRoot: effectiveCwd,
+        parentSessionId: run.parentSessionId
+      })
+    const disallowedSet = new Set<string>([
+      "mcp__openagents__CreateSession",
+      "mcp__openagents__CreateWorkspace",
+      "mcp__openagents__DelegateToExternalAgent",
+      ...(req.disallowedTools ?? [])
+    ])
+    if (permissionMode === "plan") {
+      disallowedSet.add("Edit")
+      disallowedSet.add("Write")
+      disallowedSet.add("NotebookEdit")
+    }
 
     const sdkOptions: ClaudeSdkOptions = {
       pathToClaudeCodeExecutable: binaryPath,
       cwd: effectiveCwd,
       ...(projectConfigRoot ? { projectConfigRoot } : {}),
+      ...(req.additionalDirectories && req.additionalDirectories.length > 0
+        ? { additionalDirectories: [...req.additionalDirectories] }
+        : {}),
       env,
       abortController,
       permissionMode,
@@ -1147,6 +1240,20 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
       maxTurns,
       includePartialMessages: true,
       mcpServersDelivery,
+      ...(resolvedMcpServers && Object.keys(resolvedMcpServers).length > 0
+        ? { mcpServers: resolvedMcpServers as NonNullable<ClaudeSdkOptions["mcpServers"]> }
+        : {}),
+      ...(req.systemPromptAppend
+        ? {
+            systemPrompt: {
+              type: "preset",
+              preset: "claude_code",
+              append: req.systemPromptAppend
+            }
+          }
+        : {}),
+      ...(req.effort ? { effort: req.effort } : {}),
+      disallowedTools: [...disallowedSet],
       ...(model ? { model } : {}),
       ...(resumeClaudeSessionId ? { resume: resumeClaudeSessionId } : {}),
       canUseTool: this.createCanUseToolHandler(run)
@@ -1199,6 +1306,7 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
       }
       run.activeQuery = null
       run.abortController = null
+      this.resolveIdleWaiters(run.id)
     }
 
     const finalStatus: "completed" | "failed" | "stopped" =
@@ -1237,6 +1345,28 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
   getDetail(subagentId: string): EngineSubagentDetail | null {
     const run = this.runs.get(subagentId.trim())
     return run ? this.detailRun(run) : null
+  }
+
+  private readonly idleWaitersByRunId = new Map<string, Set<() => void>>()
+
+  private resolveIdleWaiters(runId: string): void {
+    const set = this.idleWaitersByRunId.get(runId)
+    if (!set) return
+    this.idleWaitersByRunId.delete(runId)
+    for (const fn of set) fn()
+  }
+
+  async awaitIdle(subagentId: string): Promise<void> {
+    const run = this.runs.get(subagentId.trim())
+    if (!run || run.status !== "running") return
+    await new Promise<void>((resolve) => {
+      let set = this.idleWaitersByRunId.get(run.id)
+      if (!set) {
+        set = new Set()
+        this.idleWaitersByRunId.set(run.id, set)
+      }
+      set.add(resolve)
+    })
   }
 
   async stop(subagentId: string): Promise<{ readonly ok: boolean; readonly error?: string }> {
