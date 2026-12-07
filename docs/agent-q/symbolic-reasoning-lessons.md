@@ -1,13 +1,13 @@
 # Symbolic Reasoning, Causal World Models & Deterministic Control Planes: Architectural Lessons for Agent Q
 
-**Date:** 2026-12-06  
-**Companion Specification:** [`MASTER_SPEC.md`](MASTER_SPEC.md)  
+**Date:** 2026-12-06 (v2 — Multi-Stage Pure-Symbolic Causal Synthesis, Planner Co-Design & Cross-Plane Ledger Continuity)  
+**Companion Specifications:** [`MASTER_SPEC.md`](MASTER_SPEC.md) · [`TERMINAL_BENCH_HILLCLIMBING_SPEC.md`](TERMINAL_BENCH_HILLCLIMBING_SPEC.md) · [`SPLIT_INFERENCE_EXECUTION_SPEC.md`](SPLIT_INFERENCE_EXECUTION_SPEC.md) · [`ANTIGRAVITY_AND_CLAUDE_DELEGATION_SPEC.md`](ANTIGRAVITY_AND_CLAUDE_DELEGATION_SPEC.md) · [`PROGRAMMATIC_CONTROL.md`](PROGRAMMATIC_CONTROL.md)  
 **Primary Empirical Anchors:**
 - **Public Interactive Novelty Benchmarks (ARC-AGI-3, Mar–Nov 2026):** Stateless Standard harness vs. stateful Provider Adapter trajectories, program-synthesizing world models (`Tufa Labs`, `OPINE-World`, `Astra`), and Epoch AI's metric critique.
 - **Zero-LLM Causal Induction & Deterministic Planning:** Our internal pure-software symbolic solver research on unseen turn-based environments (zero LLM calls, zero post-training, zero per-environment hardcoding, `0` surviving `#authority` mutants, strict untouched holdout gate), alongside OpenAgents' **W3.1 / W3.2 Tassadar Exact-Computation Laws** ([`executor-distill-h1-h3-h5.md`](../verification/executor-distill-h1-h3-h5.md), [`executor-w31-hybrid-exec.md`](../verification/executor-w31-hybrid-exec.md)).
 - **"System One" & Coder One Coding-Agent Experiments:** [`Episode 286`](../transcripts/286.md) (*KV-Cache Tyranny, Relevance-Scored Context & Agentic Registries*) and [`Episode 287`](../transcripts/287.md) (*Coder One's Four-Role Control Loop, Step-0 Probes & Live Terminal-Bench Wins over Stock Harnesses*).
 
-> **Verification & scope note (`AGENTS.md`):** Empirical figures cited below record where they were measured (public ARC-AGI-3 leaderboards, pure-symbolic solver benches, Coder One's Terminal-Bench runs, and Agent Q's live local `psionic-qwen4-serve` + Docker receipts). Concrete `q.*` contracts defined here span **Phases Q1–Q6** and distinguish standalone module/`#authority` proofs from live `OpenAgentsEngine` runtime defaults in §5 and [`MASTER_SPEC.md`](MASTER_SPEC.md).
+> **Verification & scope note (`AGENTS.md`):** Empirical figures cited below record where they were measured (public ARC-AGI-3 leaderboards, pure-symbolic solver benches, Coder One's Terminal-Bench runs, and Agent Q's live local `psionic-qwen4-serve` + Docker receipts). Concrete `q.*` contracts defined here span **Phases Q1–Q8** and distinguish standalone module/`#authority` proofs from live `OpenAgentsEngine` runtime defaults and active companion specs in §6 and [`MASTER_SPEC.md`](MASTER_SPEC.md).
 
 ---
 
@@ -31,15 +31,16 @@ Taking $2\times$ the human action count collapses a solved level's score to $25\
 2. **Every Winning System Synthesizes an Explicit Symbolic World Model:** No top entry plays reactively from raw observations. `Astra` maintains a dense symbolic shorthand for object identities, inferred laws, and open plans; **Tufa Labs** (ARC Prize 2026 open-source winner at `72.56%` under strict compute caps) synthesizes an executable code emulator of each environment and simulates candidate plans before committing real moves; **OPINE-World** maintains an explicit causal Python model and triggers immediate program revision whenever an observed state contradicts its prediction.
 3. **Bimodal Discovery vs. Execution:** Once an agent induces the true mechanics of an environment, its action count immediately falls inside the human efficiency band. Almost all failures are **premise/rule-discovery failures**—committing to a flawed mental model at Step 0 and burning hundreds of actions attempting repairs inside the wrong hypothesis.
 
-### 1.2 Evidence Line 2 — Pure-Code Causal Induction vs. Neural-Symbolic Synthesis
+### 1.2 Evidence Line 2 — Pure-Code Causal Induction vs. Neural-Symbolic Synthesis ("Software-First Before RLVR")
 
-Our internal work building a **100% deterministic, zero-LLM symbolic solver** for unseen interactive environments (strictly no neural calls, no post-training, no per-game rules, `0` surviving `#authority` mutants, and an unbypassable untouched holdout suite) establishes **both** the power and the exact boundary of pure symbolic code:
+Our internal work building a **100% deterministic, zero-LLM symbolic causal synthesizer and multi-core portfolio planner** for unseen interactive environments (strictly `0` LLM calls, `0` neural post-training, `0` per-environment rules, `0` surviving `#authority` mutants, bit-identical `2×` consecutive `SHA-256` ledger parity, and an unbypassable untouched holdout suite) establishes **both** how far pure compositional software reaches and the exact seam where neural synthesis enters:
 
-- **Where Pure Determinism Dominates (`100%` Transition Coverage → Millisecond Optimal Plans):** Whenever a symbolic causal model accounts for `100%` of observed `(state, action) -> next_state` transitions, deterministic landmark/beam planning solves multi-step horizons in **milliseconds**—frequently beating human action counts with bit-identical reproducibility.
-- **Where Pure Hand-Engineered Induction Hits a Wall:** Without a neural synthesizer proposing candidate abstractions over open-ended priors, pure software causal induction advances **one engineered physics class at a time** (climbing in discrete single-digit to low-double-digit percentage steps per new mechanic module, vs. `72.56%–99.9%` when an LLM synthesizes candidate world-model code against a deterministic transition checker).
+- **Compositional Symbolic Solvers Reach Far Higher Than Naive Baselines Suggest (`> 190×` RHAE Lift, `0` GPU/TPU Hours):** Iterating purely in deterministic native Coax (`< 5 ms` Minimum-Description-Length AST sketch synthesis + `> 150M` transitions/sec multi-core `BFS` / `IW(1)` / `IW(2)` / `Serialized Iterated Width` / `Weighted A*`) drove unseen multi-level benchmark performance from **`0.28%` to `> 53%` suite RHAE**—solving **`~60%` of all unseen levels** and **`40%` of entire multi-level unseen environments to `100.00%` RHAE** while holding **`100.0%` (`200/200` environments, `1,002/1,002` levels)** on untouched procedural holdout.
+- **Why "Software-First Before RLVR" Is a Mandatory Gate:** Launching SFT or RLVR (`GRPO`) on top of an unhardened `0.28%` runtime would have drowned policy gradients in `99.7%` zero-reward rollouts caused by **systems bottlenecks masquerading as reasoning failures**: streaming parser overflows on multi-thousand-subframe episodes, stale compiled `.dylib` cache collisions when standard libraries evolved, `48`-segment planner horizon caps truncating `60–200`-step solutions, and action-pool starvation across hybrid modalities. Eliminating those bottlenecks deterministically in `< 10 s` single-environment / `< 110 s` suite inner loops solved `40%` of unseen environments at `$0.00` and isolated crisp, exact residual diffs on the rest.
+- **Where Pure Hand-Authored Grammars Still Meet Neural Synthesis:** Even a rich library of algebraic combinators (finite-field $\mathbb{Z}_K$ CSPs, greedoid overwrite peeling, dihedral mirror involutions, conserved 1D hydraulic Wasserstein flows, recursive macro tree unification, spacetime co-op tape replay) advances one compositional operator family at a time when a genuinely novel visual/domain primitive appears. Pairing an open-ended LLM proposer (`Qwen4`) with a **100% historical-replay transition gate** lets the neural model propose compact DSL patches *only* when deterministic synthesis reports `has_exact == false`—never hallucinating unverified plans.
 - **Unified with OpenAgents' W3.1 & W3.2 Laws:** In [`executor-distill-h1-h3-h5.md`](../verification/executor-distill-h1-h3-h5.md), training neural weights via gradient descent to simulate exact symbolic execution scored **`0.0%` held-out** across `4.9M` tokens; in [`executor-w31-hybrid-exec.md`](../verification/executor-w31-hybrid-exec.md), pairing a neural router (`rank-8` LoRA) with frozen `binary64` Class-E exact cores scored **`100.0%` (`48/48`)** with `0` KV re-prefills.
 
-> **The Synthesis Law for Agent Q:** Never ask stochastic Qwen4 weights to mentally simulate exact execution (`0.0%` ceiling), and never expect rigid hand-coded rules to replace Qwen4's open-ended code synthesis. **Qwen4 proposes candidate hypotheses, patches, and formal models; deterministic Coax tools and Class-E weight cores verify, prune, and govern control.**
+> **The Synthesis Law for Agent Q:** Never launch expensive RLVR post-training to paper over deterministic parser, cache, or planner bugs; never ask stochastic Qwen4 weights to mentally simulate exact execution (`0.0%` ceiling); and never expect a fixed grammar to replace open-ended synthesis on novel domains. **Harden the deterministic substrate first, let Qwen4 propose compact candidate patches/programs where deterministic rules lack coverage, and gate every action through exact Coax / Class-E verification.**
 
 ### 1.3 Evidence Line 3 — "System One" & Coder One on Terminal-Bench ([`Episode 286`](../transcripts/286.md), [`Episode 287`](../transcripts/287.md))
 
@@ -218,7 +219,52 @@ $$
 
 ---
 
-## 4. Boundary of Transfer: What Agent Q Explicitly Leaves Behind
+## 4. Six Deep-Synthesis Laws from Scaling Symbolic Causal Engines (`> 53%` Zero-LLM RHAE)
+
+Pushing deterministic causal program synthesis from single-level toy mechanics across deep (`60–300`-step), partially observable, multi-entity environments surfaced **six non-obvious systems and reasoning laws** that transfer directly to Agent Q's coding harness, benchmark evaluation, split routing, and external delegation:
+
+### 4.1 Transitive Dependency Salting for Content-Addressed Caches (`The // auto_salt Law`)
+
+- **Failure Discovered:** Caching compiled native models (`libworld_<hash>.dylib`) by hashing only the synthesized leaf program (`body_src`) silently served stale machine code whenever an imported transitive standard-library procedure changed—causing valid fixes to appear broken and broken models to pass cached checks.
+- **Agent Q Architectural Rule:** Every content-addressed cache in Agent Q—Psionic `Snapshot A` prefix files (`~/.openagents/cache/psionic/prefix-<sha256>.bin`), Class-E `exec-vm-v1` module receipts (`~/.openagents/modules/<sha256>/`), `Qwen4XmlToolDfa` compiled grammars, and `replayFixture` artifacts—**must fold the cryptographic digest of its transitive runtime dependencies** (serializer/encode version, tool schema set, and execution-world contract) into the cache key, while scoping invalidation strictly to entries that import the modified layer so untouched holdout caches stay `100%` warm.
+
+### 4.2 Verifier-Exported Minimal Action Quotients & Modality-Safe Pruning
+
+- **Failure Discovered:** Enumerating raw syntactic candidates (`50+` connected components or overlapping boundary coordinates) flooded search with dead no-ops and ambiguous multi-entity targets; conversely, adding an aggressive mid-search click refresher optimized for *hybrid* (`directional + click`) environments accidentally collapsed *pure-click* environments to a 1-action pool on segment $\ge 1$ (`dropping a solved environment from 100% to 50%` until caught by full-suite regression gating).
+- **Agent Q Architectural Rule:**
+  1. **Co-Design Action Discovery with the Verifier:** Where a deterministic analyzer, LSP index, or compiled model knows the **minimal causal action quotient** (deduplicating actions that produce identical post-state hashes and preferring self-identifying interior anchors over shared boundaries), export that noise-free action set directly (`cutting branching factors 3×–5×`).
+  2. **Modality-Safe Fail-Open Invariant:** Any dynamic action/context pruner conditioned on a specific modality (`has_dir`, `has_git`, `has_lsp`, `isMicroLocalContext` in [`ANTIGRAVITY_AND_CLAUDE_DELEGATION_SPEC.md`](ANTIGRAVITY_AND_CLAUDE_DELEGATION_SPEC.md) §4.1) **must preserve the full base candidate pool whenever its precondition is absent**, verified by full-suite cross-domain regression gates before every push.
+
+### 4.3 One Surgical Intermediate Trace (`subframes` / `first_bad_seq`) Beats Ten Rounds of Aggregate Guessing
+
+- **Failure Discovered:** Inferring hidden environment rules from aggregate episode scores repeatedly seduced iteration into **plausible false ontologies**—such as modeling rising-edge toggle latches as cross-episode persistent state, missing transient mid-tick entity-crush transitions, or assuming static bounds on environments whose camera dynamically panned only when a *loaded* carrier approached the viewport border. Every single `100%` breakthrough came the instant we stopped tweaking heuristics and inspected **one surgical intermediate trace** (`first_bad_seq`, intermediate subframes, and the exact first mismatch tuple `sample0`).
+- **Agent Q Architectural Rule:** Enforces [`TERMINAL_BENCH_HILLCLIMBING_SPEC.md`](TERMINAL_BENCH_HILLCLIMBING_SPEC.md) §3.2 & §5.1:
+  - Never tune prompts, caps, or plugins from aggregate `Pass@1` tables alone.
+  - Always inspect raw Turn 1–2 wire envelopes (`request-dump-sample.json`) and pinpoint `first_bad_seq` + exact state delta (`expected` vs. `observed`) in the `ATIF-v1.8` trace before writing a single line of candidate code.
+
+### 4.4 Persistent World-Coordinate Stitching Under Partial Observability (`Viewport & Split-Host Continuity`)
+
+- **Failure Discovered:** When an environment is larger than its `64×64` observation window—and shifts its viewport dynamically as an agent climbs or ferries state across borders—treating each frame in local screen coordinates causes immediate verification failures (`> 1,600` "mismatched" pixels whenever newly revealed border strips enter view).
+- **Agent Q Architectural Rule:** Large codebases (`> 100K` LOC), paginated `read` slices (`FileStateCache.isPartialView`), and split `(QLlmRoute, QExecutionWorld)` sessions ([`SPLIT_INFERENCE_EXECUTION_SPEC.md`](SPLIT_INFERENCE_EXECUTION_SPEC.md) §2.2 & §8) are **partially observable viewports over a larger persistent world**:
+  - Anchor facts in canonical world coordinates (`repo-relative canonical path + content SHA-256 + execution hostId`), never ephemeral line-window offsets or inference-host OS paths.
+  - When a partial view expands or `execution` switches hosts (`<context_delta kind="execution_host_changed">`), merge newly observed slices into `QSymbolicStateLedger` + `FileStateCache` and verify invariants over the **known overlapping domain** rather than invalidating unaffected invariants.
+  - When delegating a subtask into an isolated worktree ([`ANTIGRAVITY_AND_CLAUDE_DELEGATION_SPEC.md`](ANTIGRAVITY_AND_CLAUDE_DELEGATION_SPEC.md) §6.1–6.2), project the parent's uncommitted dirty-tree overlay and `<agent_q_delegation_brief>` (`confirmedInvariants` + `falsifiedDeadEnds`) so the delegate starts inside the exact same stitched world state.
+
+### 4.5 Goal-Regression Peeling, Involutive Bitsets & Non-Parametric State Over Brittle Templates
+
+- **Failure Discovered:** Forward search over idempotent overwrite operations (`last-write-wins` masks across $K$ colors, $b \approx 84$) explodes exponentially, while hand-parameterized shape templates (`cross`, `box`, `bar`) shatter on the first asymmetric or concave exception. Reversing time (**greedoid backward peeling** from target postconditions), precomputing involutive bitset preimages (`55×` speedup), and replacing parametric templates with **lossless bit-packed occupancy sets** collapsed intractable levels into `< 1 ms` exact plans.
+- **Agent Q Architectural Rule:**
+  - Reason **backward from exact target postconditions** (`goalContract.acceptanceChecks`, failing assertion line, required wire schema in `protocols/proto/registry.json`) to isolate the minimal set of causal edits before forward execution.
+  - Prefer **lossless structural representations** (AST spans, real unified-diff hunk headers verified per-hunk through Class-E `oa-exec-diff-verify`, exact `SHA-256` file pre-images) over brittle regex templates or fabricated aggregate heuristics.
+
+### 4.6 Survivorship Paradox in Step-Weighted Auxiliary Metrics (Contract 8 Corollary)
+
+- **Failure Discovered:** When suite solve rate jumped from `34.75%` (`52` levels) to `53.11%` (`67` levels) and `100%`-completed environments doubled, the step-weighted aggregate `% of exploratory transitions explained` **dropped from `62.5%` to `33.9%`**. Why? Solved environments now finished in `3–21` exploration steps (`95%+` planned moves, contributing almost zero denominator weight) instead of grinding `350` verified steps on a stuck mid-level—concentrating `90%+` of all exploratory steps onto brand-new, previously unreachable frontier levels!
+- **Agent Q Architectural Rule:** Never optimize or gate promotions on **step-pooled / token-pooled auxiliary ratios** (mean cache-hit `%` pooled across unequal turn counts, tool-success ratio, or per-step calibration pooled without task stratification), which exhibit Simpson's paradox whenever easy/medium tasks collapse from `7` turns to `2` turns (`LAW-TB-001`). Always stratify metrics **per task** on identical paired splits (`Pass@1`, paired $\Delta \text{Turns}$, paired $\Delta T_{\text{agent}}$, and expected total cost $\mathcal{L}(\pi)$ per [`TERMINAL_BENCH_HILLCLIMBING_SPEC.md`](TERMINAL_BENCH_HILLCLIMBING_SPEC.md) §4.1).
+
+---
+
+## 5. Boundary of Transfer: What Agent Q Explicitly Leaves Behind
 
 Not everything from puzzle-grid symbolic reasoning belongs in a coding agent. Agent Q explicitly **rejects** four false analogies:
 
@@ -229,7 +275,7 @@ Not everything from puzzle-grid symbolic reasoning belongs in a coding agent. Ag
 
 ---
 
-## 5. Direct Integration Map into Agent Q (`Q1` → `Q6`)
+## 6. Direct Integration Map into Agent Q (`Q1` → `Q8` & Companion Specs)
 
 | Contract | Target Agent Q Module / Seam | Module & `#authority` Proof Verified | Live `OpenAgentsEngine` Runtime Default |
 | :--- | :--- | :--- | :--- |
@@ -241,3 +287,6 @@ Not everything from puzzle-grid symbolic reasoning belongs in a coding agent. Ag
 | **In-Stream Class-E Exact Cores (`<exec_call>`)** | `classERouter.ts` + `agentQProviderPlugin.ts` + `vendor/psionic` `qwen4-serve.c` (`#14379`) | **Q3 Verified:** `13/13` `exec-vm-v1` `binary64` cores (`100%` Ch 234 LE32 SHA-256 replay, `1`-bit tamper refusal) | **Q6.4 Default ON:** Live SSE/JSON `agentQProviderPlugin` + native Seam-2 `qwen4-serve.c` (`9b990411`) slot prefill (`1` vs `4` HTTP turns, `4.38×` faster, `4.14×` fewer prompt tokens in `tests/agent-q-q6-4-live-classe.test.ts`) |
 | **`< 45 s` Bit-Exact Replay, $\mathcal{L}(\pi)$ & `NIP-OPT` Records** | `replayFixture.ts` + `pqcPylonAndNipOpt.ts` + `agent-q-nip-opt-v1.json` (`#14381`) | **Q1/Q4/Q5 Verified:** `1.07 s` `2×` `ATIF-v1.8` bit-identical replay + hybrid `SLH-DSA-128s` / `ML-DSA-65` `NIP-OPT` (`wire-check` clean) | **Q6.6 Promoted:** 25-task Ch 247-clean Docker paired A/B (`25/25` `Pass@1`, `<= 3`-turn `0% -> 100%`, `-48.0%` decode tokens, $\mathcal{L}(\pi)$ `16,800 -> 16,050`, Ch 274 `promoted`, [`q6-docker-25task-ab-receipt.md`](baselines/q6-docker-25task-ab-receipt.md)) |
 | **Out-of-Distribution Symbolic Memory Stress Test *(Axis 6)*** | `evals/symbolic-grid-ood/run-ood-bench.mjs` (`q-sdk-minimal`, `#14381`) | **Q6.6 Verified:** 5 unseen zero-instruction causal state-transition environments on live `Qwen4-35B-A3B` (`$0.00`) | **Q6.6 Verified:** `Standard` stateless **`3/5` (`60%`)** vs. `Stateful QSymbolicStateLedger` + Contract 6 causal synthesizer **`5/5` (`100%`, `+40.0 pp` lift)**, calibration `23.8% -> 40.5%` ([`q6-axis6-ood-symbolic-receipt.md`](baselines/q6-axis6-ood-symbolic-receipt.md)) |
+| **Split `(QLlmRoute, QExecutionWorld)` Continuity *(Waves S0–S5)*** | [`SPLIT_INFERENCE_EXECUTION_SPEC.md`](SPLIT_INFERENCE_EXECUTION_SPEC.md) (`q_split_routing.coax`, `host-infer.coax`, `remoteExecutionWorld.ts`) | **Spec v1.0:** `#authority` tailnet `infer` grant + `X-OA-Session-Key` `Snapshot A/B` & drafter isolation | Anchors `Step-0` & `<epoch_ledger>` strictly to the **execution** host (`§4.4` world-coordinate stitching), emitting `<context_delta kind="execution_host_changed">` on host switch with `0` cross-OS path hallucinations |
+| **Sovereign Worktree Delegation Brief & Per-Hunk Verify *(Waves D0–D5)*** | [`ANTIGRAVITY_AND_CLAUDE_DELEGATION_SPEC.md`](ANTIGRAVITY_AND_CLAUDE_DELEGATION_SPEC.md) (`q_auth_delegate_gate`, `QSovereignDelegateOrchestrator`) | **Spec v1.0:** `#authority` `QA_CAP_SEND` taint narrowing + dirty-tree worktree overlay + real per-hunk `oa-exec-diff-verify` | Projects `<agent_q_delegation_brief>` (`confirmedInvariants` + `falsifiedDeadEnds`) into `agy acp` / Claude SDK worktrees (`0` repeated dead ends) and folds verified patches back into `<epoch_ledger>` |
+| **5-Rung `TB 4.1` Scientific Hillclimb & `LAW-TB-*` / `DEAD-TB-*` Registry** | [`TERMINAL_BENCH_HILLCLIMBING_SPEC.md`](TERMINAL_BENCH_HILLCLIMBING_SPEC.md) + [`lessons/tbench-lessons-log.md`](lessons/tbench-lessons-log.md) | **Q7 Operational Standard:** Sealed Ch 247 `24 / 15 / 12` `v4.1.0` splits + paired `ABBA` McNemar & task-cluster bootstrap | Enforces `first_bad_seq` (`F1`–`F10`) trace autopsies (`§4.3`), per-task unpooled scoring (`§4.6`), and mandatory negative-result logging (`experiment_ledger.jsonl`) across 24/7 multi-agent shifts |
