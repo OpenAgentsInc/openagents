@@ -3,7 +3,7 @@
  * sheets (new thread, track a pull request).
  */
 import type { Html } from "effect/ui/html"
-import type { ProjectPullRequest } from "@openagentsinc/shared/teams-projects.ts"
+import type { ProjectLibraryItem, ProjectPullRequest, ProjectRoutine } from "@openagentsinc/shared/teams-projects.ts"
 import { Dialog, InspectorCard, MoreMenu, type RingGlyphOptions, Row, RowList } from "@openagentsinc/ui"
 import { Button, Input, Switch, Textarea } from "@openagentsinc/ui/primitives"
 import { ProjectWorkspacePageMessage, type ProjectWorkspacePageModel } from "./projectWorkspaceSchemas.ts"
@@ -121,6 +121,163 @@ export const renderPullRows = (
     })
   })
 
+/**
+ * Library items as flat rows. Selecting a row opens the item. Pin and delete
+ * are behind the row's `···`. A pinned item shows a pin in place of the file.
+ */
+export const renderLibraryRows = (h: Html.H<Msg>, items: ReadonlyArray<ProjectLibraryItem>) =>
+  RowList(h, {
+    label: "Library",
+    testId: "library-list",
+    children: items.map((item) =>
+      Row(h, {
+        key: `library-row-${item.id}`,
+        size: "settings",
+        icon: item.pinned ? "pin" : "file-text",
+        title: item.title,
+        onSelect: ProjectWorkspacePageMessage.OpenedArtifact({ itemId: item.id }),
+        control: MoreMenu(h, {
+          key: `library-more-${item.id}`,
+          label: `More for ${item.title}`,
+          align: "end",
+          testId: `library-more-${item.id}`,
+          items: [
+            { value: "pin", label: item.pinned ? "Unpin" : "Pin" },
+            { value: "delete", label: "Delete", separatorBefore: true }
+          ],
+          onPick: (action) =>
+            action === "pin"
+              ? ProjectWorkspacePageMessage.ClickedTogglePinLib({
+                itemId: item.id,
+                kind: item.kind,
+                title: item.title,
+                content: item.content,
+                pinned: item.pinned
+              })
+              : action === "delete"
+              ? ProjectWorkspacePageMessage.ClickedDeleteLib({ itemId: item.id })
+              : undefined
+        }),
+        testId: `library-item-${item.id}`,
+        mainTestId: `open-artifact-btn-${item.id}`
+      })
+    )
+  })
+
+const routineRing = (routine: ProjectRoutine): RingGlyphOptions =>
+  routine.enabled
+    ? { state: "semantic", tone: "ok", label: "On" }
+    : { state: "idle", label: "Off" }
+
+/**
+ * Routines as flat rows: a ring for on or off, the name and the schedule.
+ * Selecting a row shows its inspector, with `Run now` as the one action.
+ * Turning it on or off and delete are behind the row's `···`.
+ */
+export const renderRoutineRows = (
+  h: Html.H<Msg>,
+  routines: ReadonlyArray<ProjectRoutine>,
+  inspectedRoutineId: string | null
+) =>
+  RowList(h, {
+    label: "Routines",
+    testId: "routine-list",
+    children: routines.flatMap((routine) => {
+      const inspected = routine.id === inspectedRoutineId
+      return [
+        Row(h, {
+          key: `routine-row-${routine.id}`,
+          size: "settings",
+          ring: routineRing(routine),
+          pair: { primary: routine.name, muted: routine.scheduleLabel },
+          selected: inspected,
+          onSelect: ProjectWorkspacePageMessage.ToggledInspectedRoutine({ routineId: routine.id }),
+          control: MoreMenu(h, {
+            key: `routine-more-${routine.id}`,
+            label: `More for ${routine.name}`,
+            align: "end",
+            testId: `routine-more-${routine.id}`,
+            items: [
+              {
+                value: "toggle",
+                label: routine.enabled ? "Turn off" : "Turn on",
+                testId: `routine-toggle-${routine.id}`
+              },
+              { value: "delete", label: "Delete", separatorBefore: true }
+            ],
+            onPick: (action) =>
+              action === "toggle"
+                ? ProjectWorkspacePageMessage.ToggledRoutineEnabled({
+                  routineId: routine.id,
+                  enabled: !routine.enabled
+                })
+                : action === "delete"
+                ? ProjectWorkspacePageMessage.ClickedDeleteRoutine({ routineId: routine.id })
+                : undefined
+          }),
+          testId: `routine-card-${routine.id}`,
+          mainTestId: `routine-row-${routine.id}`
+        }),
+        inspected
+          ? h.div
+            .key(`routine-detail-${routine.id}`)
+            .class("flex flex-col gap-2 px-2 pb-3 pt-1")
+            .attrs({ "data-testid": `routine-inspector-${routine.id}` })
+            .children(
+              InspectorCard(h, {
+                name: routine.name,
+                ring: routineRing(routine),
+                bullets: [routine.scheduleLabel, routine.lastStatus],
+                action: {
+                  label: "Run now",
+                  onPress: ProjectWorkspacePageMessage.ClickedRunRoutine({ routineId: routine.id }),
+                  testId: `routine-run-btn-${routine.id}`
+                }
+              }),
+              // The whole prompt: the card's summary is one line.
+              h.p.class("px-1 text-ui text-secondary whitespace-pre-wrap").children(routine.prompt)
+            )
+          : null
+      ]
+    })
+  })
+
+/** The advanced view's Context tab as flat rows, then the instructions. */
+export const renderContextRows = (
+  h: Html.H<Msg>,
+  context: {
+    readonly environment: string
+    readonly repos: string
+    readonly openPulls: number
+    readonly instructions: string
+  }
+) =>
+  h.div.class("flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3").children(
+    RowList(h, {
+      label: "Context",
+      testId: "advanced-context-list",
+      children: [
+        Row(h, { key: "ctx-env", pair: { primary: "Environment", muted: context.environment } }),
+        Row(h, { key: "ctx-repos", pair: { primary: "Repos", muted: context.repos } }),
+        Row(h, { key: "ctx-pulls", pair: { primary: "Open pulls", muted: String(context.openPulls) } }),
+        Row(h, {
+          key: "ctx-settings",
+          icon: "settings",
+          label: "Settings",
+          onSelect: ProjectWorkspacePageMessage.RequestedOpenSettings(),
+          mainTestId: "advanced-context-settings"
+        })
+      ]
+    }),
+    h.div.class("flex flex-col gap-1 px-2").children(
+      h.span.class("text-ui font-medium text-primary").children("Instructions"),
+      h.p
+        .class("text-ui text-secondary whitespace-pre-wrap")
+        .attrs({ "data-testid": "advanced-context-instructions" })
+        .children(context.instructions.length > 0 ? context.instructions : "No instructions")
+    )
+  )
+
 const sheetActions = (h: Html.H<Msg>, cancel: Msg, submit: Msg, label: string, testId: string) =>
   h.div.class("flex justify-end gap-1.5").children(
     Button(h, { color: "secondary", variant: "ghost", size: "sm", onClick: cancel, children: "Cancel" }),
@@ -143,7 +300,7 @@ export const renderNewThreadSheet = (h: Html.H<Msg>, model: ProjectWorkspacePage
     title: "New thread",
     size: "sm",
     testId: "new-thread-sheet",
-    children: h.div.class("flex flex-col gap-3").children(
+    children: h.div.class("flex flex-col gap-3 p-4").children(
       Input(h, {
         value: model.newThreadTitle,
         placeholder: "Fix auth redirect",
@@ -183,7 +340,7 @@ export const renderTrackPullSheet = (
     title: "Track pull request",
     size: "sm",
     testId: "track-pr-sheet",
-    children: h.div.class("flex flex-col gap-3").children(
+    children: h.div.class("flex flex-col gap-3 p-4").children(
       Input(h, {
         value: model.newPrRepo,
         placeholder: defaultRepoSlug || "owner/repo",

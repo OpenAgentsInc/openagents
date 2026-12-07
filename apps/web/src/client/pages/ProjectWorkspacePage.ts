@@ -12,7 +12,7 @@ import { ErrorBanner, OfflineOutboxIndicator, renderTodosPanel, renderTranscript
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { MoreMenu, PanelHeader, RingGlyph } from "@openagentsinc/ui"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Alert, Button, EmptyMessage, Input, LibraryFilePicker, LoadingIndicator, SegmentedControl, Switch, Tabs, Textarea } from "@openagentsinc/ui/primitives"
+import { Alert, Button, EmptyMessage, Input, LibraryFilePicker, LoadingIndicator, SegmentedControl, Tabs, Textarea } from "@openagentsinc/ui/primitives"
 import { CoordinatorPlanCard, IssuesInboxPane, ProjectArtifactViewer, ProjectConnectorsPanel, ProjectTriage, PullRequestReviewPane, renderWaitingWorkflowQuestionsSection, WorkflowRunsPanel } from "@openagentsinc/ui/workbench"
 import {
   AddPrCommentCommand, CommentIssueCommand, CreateIssueCommand, GeneratePrReviewGuideCommand,
@@ -71,6 +71,7 @@ import { ProjectSurfaceCanvasHost } from "../components/ProjectSurfaceCanvasHost
 import { ProjectWorkGraphHost } from "../components/ProjectWorkGraphHost.ts"
 import { ScopedConnectorsHost } from "../components/ScopedConnectorsHost.ts"
 import { ProjectSettingsModal } from "../components/ProjectSettingsModal.ts"
+import { graphFitWidth } from "../components/graphPage.ts"
 import { ProjectThreadDetail } from "../components/ProjectThreadDetail.ts"
 import { applyOutboxTriageOverlay, getDefaultOfflineOutbox } from "../services/OfflineOutbox.ts"
 
@@ -88,7 +89,14 @@ import {
   toOverviewTab,
   toRuntimeMode
 } from "./projectWorkspaceSchemas.ts"
-import { renderNewThreadSheet, renderPullRows, renderTrackPullSheet } from "./projectWorkspaceParts.ts"
+import {
+  renderContextRows,
+  renderLibraryRows,
+  renderNewThreadSheet,
+  renderPullRows,
+  renderRoutineRows,
+  renderTrackPullSheet
+} from "./projectWorkspaceParts.ts"
 
 export {
   OverviewTab,
@@ -267,6 +275,7 @@ export const ProjectWorkspacePage = Html.component({
     newPrTitle: "",
     selectedPrId: null,
     inspectedPrId: null,
+    inspectedRoutineId: null,
     prDetailRefreshNonce: 0,
     prGuideGenerating: false,
     prGuideOverride: null,
@@ -755,6 +764,10 @@ export const ProjectWorkspacePage = Html.component({
       }),
     ToggledInspectedPr: ($, { prId }) =>
       $.evolve({ inspectedPrId: $.model.inspectedPrId === prId ? null : prId }),
+    ToggledInspectedRoutine: ($, { routineId }) =>
+      $.evolve({
+        inspectedRoutineId: $.model.inspectedRoutineId === routineId ? null : routineId
+      }),
     ClearedSelectedPr: ($) =>
       $.evolve({
         selectedPrId: null,
@@ -1713,7 +1726,8 @@ export const ProjectWorkspacePage = Html.component({
         threads: effectiveThreads,
         answeringThreadId: model.answeringThreadId,
         pendingSyncThreadIds: [...pendingSyncThreadIds],
-        compact: props.isMobile === true
+        compact: props.isMobile === true,
+        fitWidth: props.isMobile === true ? graphFitWidth(32) : undefined
       },
       onEmit: {
         SelectedThread: ({ conversationId }) =>
@@ -2552,55 +2566,14 @@ export const ProjectWorkspacePage = Html.component({
                           )
                         )
                       : // Context tab
-                        h.div.class("flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3").children(
-                          h.div
-                            .class("rounded-xl border border-subtle bg-surface-elevated/40 p-3 flex flex-col gap-2")
-                            .children(
-                              h.div.class("flex items-center justify-between").children(
-                                h.span.class("oa-text-12 font-medium text-primary").children("Environment"),
-                                h.span.class("oa-text-12 text-tertiary").children(
-                                  activeEnvObj?.isDefault ? "Default" : "Sandbox"
-                                )
-                              ),
-                              h.div.class("oa-text-12 text-secondary").children(
-                                activeEnvObj?.name ?? "Default Sandbox"
-                              ),
-                              h.div.class("oa-text-12 text-tertiary truncate").children(
-                                project.repos.length > 0
-                                  ? project.repos.map((r) => r.slug).join(", ")
-                                  : project.githubRepo || "No linked repositories"
-                              ),
-                              h.div.class("flex items-center justify-between pt-1 border-t border-subtle").children(
-                                h.span.class("oa-text-12 text-tertiary").children(
-                                  `${openPrs.length} open PR${openPrs.length === 1 ? "" : "s"}`
-                                ),
-                                Button(h, {
-                                  color: "secondary",
-                                  variant: "ghost",
-                                  size: "2xs",
-                                  onClick: ProjectWorkspacePageMessage.RequestedOpenSettings(),
-                                  children: [
-                                    Icon(h, { name: "settings", size: 11 }),
-                                    h.span("Settings")
-                                  ]
-                                })
-                              )
-                            ),
-                          h.div
-                            .class("rounded-xl border border-subtle bg-surface-elevated/40 p-3 flex flex-col gap-1.5")
-                            .children(
-                              h.div.class("flex items-center justify-between").children(
-                                h.span.class("oa-text-12 font-medium text-primary").children("Instructions"),
-                                h.span.class("oa-text-11 text-tertiary").children("Project context")
-                              ),
-                              h.p
-                                .class("oa-text-12 leading-relaxed text-secondary whitespace-pre-wrap")
-                                .children(
-                                  project.instructions?.trim() ||
-                                    "No project instructions yet. Add shared goals, constraints, or conventions in Project Settings."
-                                )
-                            )
-                        )
+                        renderContextRows(h, {
+                          environment: activeEnvObj?.name ?? "Default Sandbox",
+                          repos: project.repos.length > 0
+                            ? project.repos.map((r) => r.slug).join(", ")
+                            : project.githubRepo || "None",
+                          openPulls: openPrs.length,
+                          instructions: project.instructions?.trim() ?? ""
+                        })
                 )
             })()
           : props.overviewOpen
@@ -3041,7 +3014,7 @@ export const ProjectWorkspacePage = Html.component({
                               )
                             ),
                             model.newLibOpen
-                              ? h.div.class("flex flex-col gap-2 rounded-xl border border-default bg-surface p-3").children(
+                              ? h.div.class("flex flex-col gap-2").children(
                                 SegmentedControl(h, {
                                   key: "new-lib-kind-seg",
                                   value: model.newLibKind,
@@ -3098,71 +3071,7 @@ export const ProjectWorkspacePage = Html.component({
                                 description:
                                   "Upload specs or collect markdown artifacts generated by project threads. All threads share read access to the Library."
                               })
-                              : h.div.class("flex flex-col gap-2").children(
-                                ...filteredLibrary.map((item) =>
-                                  h.div
-                                    .key(item.id)
-                                    .attrs({ "data-testid": `library-item-${item.id}` })
-                                    .class("flex flex-col gap-1.5 rounded-xl border border-subtle bg-surface p-3")
-                                    .children(
-                                      h.div.class("flex items-start justify-between gap-2").children(
-                                        h.div.class("flex min-w-0 items-center gap-1.5").children(
-                                          Icon(h, { name: "file-text", size: 13 }),
-                                          h.span.class("truncate text-xs font-medium text-primary").children(
-                                            item.title
-                                          ),
-                                          h.span.class("shrink-0 text-xs text-tertiary").children(item.folder)
-                                        ),
-                                        h.div.class("flex shrink-0 items-center gap-1").children(
-                                          Button(h, {
-                                            color: "secondary",
-                                            variant: "outline",
-                                            size: "2xs",
-                                            attrs: { "data-testid": `open-artifact-btn-${item.id}` },
-                                            onClick: ProjectWorkspacePageMessage.OpenedArtifact({
-                                              itemId: item.id
-                                            }),
-                                            children: "Open"
-                                          }),
-                                          Button(h, {
-                                            color: item.pinned ? "info" : "secondary",
-                                            variant: "ghost",
-                                            size: "2xs",
-                                            uniform: true,
-                                            attrs: { "aria-label": item.pinned ? "Unpin" : "Pin" },
-                                            onClick: ProjectWorkspacePageMessage.ClickedTogglePinLib({
-                                              itemId: item.id,
-                                              kind: item.kind,
-                                              title: item.title,
-                                              content: item.content,
-                                              pinned: item.pinned
-                                            }),
-                                            children: Icon(h, { name: "pin", size: 12 })
-                                          }),
-                                          Button(h, {
-                                            color: "secondary",
-                                            variant: "ghost",
-                                            size: "2xs",
-                                            uniform: true,
-                                            attrs: { "aria-label": "Delete item" },
-                                            onClick: ProjectWorkspacePageMessage.ClickedDeleteLib({
-                                              itemId: item.id
-                                            }),
-                                            children: Icon(h, { name: "trash", size: 12 })
-                                          })
-                                        )
-                                      ),
-                                      h.p.class("line-clamp-2 text-xs text-secondary").children(
-                                        item.summary
-                                      ),
-                                      item.comments.length > 0
-                                        ? h.span.class("text-xs text-tertiary").children(
-                                          `${item.comments.length} comment${item.comments.length === 1 ? "" : "s"}`
-                                        )
-                                        : null
-                                    )
-                                )
-                              )
+                              : renderLibraryRows(h, filteredLibrary)
                           )
                       },
                       {
@@ -3223,7 +3132,7 @@ export const ProjectWorkspacePage = Html.component({
                                 })
                               ),
                             model.newRoutineOpen
-                              ? h.div.class("flex flex-col gap-2 rounded-xl border border-default bg-surface p-3").children(
+                              ? h.div.class("flex flex-col gap-2").children(
                                 Input(h, {
                                   value: model.newRoutineName,
                                   placeholder: "Routine name (e.g. Morning CI & PR Digest)",
@@ -3277,67 +3186,7 @@ export const ProjectWorkspacePage = Html.component({
                                 description:
                                   "Create a routine here or ask the coordinator (e.g. \"Every morning at 9am triage Sentry errors\")."
                               })
-                              : h.div.class("flex flex-col gap-2").children(
-                                ...workspace.routines.map((r) =>
-                                  h.div
-                                    .key(r.id)
-                                    .attrs({ "data-testid": `routine-card-${r.id}` })
-                                    .class("flex flex-col gap-2 rounded-xl border border-subtle bg-surface p-3")
-                                    .children(
-                                      h.div.class("flex items-start justify-between gap-2").children(
-                                        h.div.class("flex min-w-0 flex-col gap-0.5").children(
-                                          h.span.class("text-xs font-medium text-primary").children(r.name),
-                                          h.span.class("text-xs text-secondary").children(r.scheduleLabel)
-                                        ),
-                                        Switch(h, {
-                                          checked: r.enabled,
-                                          label: "",
-                                          testId: `routine-toggle-${r.id}`,
-                                          onCheckedChange: (enabled) =>
-                                            ProjectWorkspacePageMessage.ToggledRoutineEnabled({
-                                              routineId: r.id,
-                                              enabled
-                                            })
-                                        })
-                                      ),
-                                      h.p.class("line-clamp-2 text-xs text-secondary").children(r.prompt),
-                                      h.div.class("flex items-center justify-between gap-2 border-t border-subtle pt-2").children(
-                                        h.span.class("flex items-center gap-1.5 text-xs text-secondary").children(
-                                          RingGlyph(
-                                            h,
-                                            r.enabled
-                                              ? { state: "semantic", tone: "ok", size: 12, label: "On" }
-                                              : { state: "idle", size: 12, label: "Off" }
-                                          ),
-                                          r.lastStatus
-                                        ),
-                                        h.div.class("flex items-center gap-1.5").children(
-                                          Button(h, {
-                                            color: "primary",
-                                            variant: "soft",
-                                            size: "2xs",
-                                            attrs: { "data-testid": `routine-run-btn-${r.id}` },
-                                            onClick: ProjectWorkspacePageMessage.ClickedRunRoutine({
-                                              routineId: r.id
-                                            }),
-                                            children: "Run now"
-                                          }),
-                                          Button(h, {
-                                            color: "secondary",
-                                            variant: "ghost",
-                                            size: "2xs",
-                                            uniform: true,
-                                            attrs: { "aria-label": "Delete routine" },
-                                            onClick: ProjectWorkspacePageMessage.ClickedDeleteRoutine({
-                                              routineId: r.id
-                                            }),
-                                            children: Icon(h, { name: "trash", size: 12 })
-                                          })
-                                        )
-                                      )
-                                    )
-                                )
-                              )
+                              : renderRoutineRows(h, workspace.routines, model.inspectedRoutineId)
                             )
                           )
                       }

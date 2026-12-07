@@ -620,6 +620,8 @@ describe("WorkflowRunsPanel & Projects v2 Durable Workflows UI (Play + SSR)", ()
           yield* play.expect(Locator.testId("workflow-runs-panel")).toExist()
           yield* play.expect(Locator.testId("workflow-run-feed-wfr_multi_1")).toExist()
           yield* play.expect(Locator.testId("routine-card-rtn_nightly")).toExist()
+          yield* play.click(Locator.testId("routine-row-rtn_nightly"))
+          yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.testId("routine-run-btn-rtn_nightly")).toExist()
 
           // Resume paused run from inside ProjectWorkspacePage

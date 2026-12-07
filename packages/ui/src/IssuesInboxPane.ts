@@ -836,11 +836,11 @@ export const IssuesInboxPane = Html.component({
                     ? "Try adjusting your tracker, state, or search filters."
                     : "Connect GitHub, GitLab, Linear, or Jira in Connectors to triage issues here."
               })
-            : h.div.class("space-y-2").children(
+            : h.div.class("flex flex-col").children(
                 ...visibleIssues.map((issue) =>
                   h.div
                     .key(`issue-${issue.tracker}-${issue.scope}-${issue.key}`)
-                    .class("flex flex-wrap items-center justify-between gap-2 rounded-lg border border-subtle bg-surface p-3")
+                    .class("flex flex-wrap items-center justify-between gap-2 border-b border-subtle px-2 py-2.5 last:border-b-0")
                     .attrs({ "data-testid": `issue-row-${issue.key}` })
                     .children(
                       h.div.class("min-w-0 flex-1 space-y-1").children(
