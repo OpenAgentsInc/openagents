@@ -267,12 +267,20 @@ export const formatMcpTwoStepEscalationReminder = (
     "</system-reminder>"
   ].join("\n")
 
+const isAgentQIdentity = (modelIdentity: string): boolean => {
+  const normalized = modelIdentity.trim().toLowerCase()
+  return normalized === "agent q" || normalized === "agent-q" || normalized.includes("agent-q") || normalized.includes("agent q")
+}
+
 export const resolveHarnessModelIdentity = (
   providerID: string,
   modelID?: string | undefined
 ): string => {
   const cleanModel = modelID?.trim() ?? ""
   const lowerModel = cleanModel.toLowerCase()
+  if (providerID === "agent-q" || lowerModel === "agent-q" || lowerModel === "agent q") {
+    return "Agent Q"
+  }
   if (providerID === "psionic") {
     if (
       lowerModel === "qwen4" ||
@@ -781,10 +789,15 @@ export const buildCompactLocalCodingSystemPrompt = (
       ? COMPACT_LOCAL_16K_SYSTEM_PROMPT_MAX_BYTES - 1
       : COMPACT_LOCAL_SYSTEM_PROMPT_MAX_BYTES - 1
 
+  const isAgentQ = isAgentQIdentity(modelIdentity)
+  const identityLine = isAgentQ
+    ? "You are Agent Q, a local-first coding agent."
+    : `You are OpenAgents, a local coding assistant powered by ${modelIdentity}.`
+
   const staticPrefix =
     ctxTokens <= 16_384
       ? [
-          `You are OpenAgents, a local coding assistant powered by ${modelIdentity}.`,
+          identityLine,
           "",
           "How to work:",
           "- Answer plain questions directly without tools.",
@@ -794,7 +807,7 @@ export const buildCompactLocalCodingSystemPrompt = (
           "- Never run `git commit` or `git push` unless explicitly asked. Ground replies strictly in observed tool output."
         ].join("\n")
       : [
-          `You are OpenAgents, a local coding assistant powered by ${modelIdentity}.`,
+          identityLine,
           "",
           "How to work:",
           "- For plain questions or conversation, answer directly without calling tools.",
@@ -804,7 +817,7 @@ export const buildCompactLocalCodingSystemPrompt = (
           "- After code changes, run the relevant test or verification command once via `shell` before claiming success.",
           "- Stay inside the workspace directory below. Never run global filesystem searches (`find /`, `find ~`, `rg ~`, `mdfind`).",
           "- Never run `git commit` or `git push` unless the user explicitly asks you to.",
-          ...(modelIdentity.toLowerCase().includes("agent-q")
+          ...(isAgentQ
             ? [
                 "- For bounded exact arithmetic/schema/diff/lint/anchor checks (`<= 4 KiB`), you may emit `<exec_call module=\"oa-exec-conf-lint\">[openB,closeB,openK,closeK,quoteP,missSemi]</exec_call>` (or `oa-exec-regex-nfa` / `oa-exec-edit-anchor`) for zero-turn SHA-256 verified evaluation."
               ]
@@ -989,7 +1002,9 @@ export const buildHillclimbedCodingSystemPrompt = (opts: {
   const isCloudSandbox = opts.cloudSandbox ?? process.env["OA_CLOUD_SANDBOX"] === "1"
   const sections: Array<string> = [
     [
-      `You are OpenAgents, an autonomous software engineering coding agent powered by ${modelIdentity}.`,
+      isAgentQIdentity(modelIdentity)
+        ? "You are Agent Q, an autonomous local-first software engineering coding agent."
+        : `You are OpenAgents, an autonomous software engineering coding agent powered by ${modelIdentity}.`,
       `Working directory: ${opts.cwd}`,
       `Platform: ${platform}`,
       ...(opts.terminalsDir?.trim()

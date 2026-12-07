@@ -7,10 +7,13 @@ import {
   AGENT_Q_PROVIDER_ID,
   OpenAgentsEngine,
   buildAgentQPingPongReply,
+  buildCompactLocalCodingSystemPrompt,
   buildDesktopModelsList,
+  buildHillclimbedCodingSystemPrompt,
   isAgentQModelId,
   isAgentQModelSelection,
   parseModelRef,
+  resolveHarnessModelIdentity,
   shouldBypassCloudAuthForSubmit
 } from "../src/index.ts"
 
@@ -36,6 +39,36 @@ describe("Phase Q0 — agentQProviderPlugin vertical slice", () => {
     expect(models[0]?.name).toBe("Agent Q")
     expect(models[0]?.local).toBe(true)
     expect(models[0]?.ready).toBe(true)
+  })
+
+  it("identifies as Agent Q rather than OpenAgents powered by agent-q", () => {
+    const identity = resolveHarnessModelIdentity(AGENT_Q_PROVIDER_ID, "agent-q")
+    expect(identity).toBe("Agent Q")
+
+    const compact32k = buildCompactLocalCodingSystemPrompt({
+      cwd: "/tmp/repo",
+      modelIdentity: identity,
+      contextTokens: 32_768
+    })
+    expect(compact32k).toContain("You are Agent Q, a local-first coding agent.")
+    expect(compact32k).not.toContain("OpenAgents")
+    expect(compact32k).not.toContain("powered by agent-q")
+    expect(compact32k).toContain("oa-exec-conf-lint")
+
+    const compact16k = buildCompactLocalCodingSystemPrompt({
+      cwd: "/tmp/repo",
+      modelIdentity: identity,
+      contextTokens: 16_384
+    })
+    expect(compact16k).toContain("You are Agent Q, a local-first coding agent.")
+    expect(compact16k).not.toContain("OpenAgents")
+
+    const full = buildHillclimbedCodingSystemPrompt({
+      cwd: "/tmp/repo",
+      modelIdentity: identity
+    })
+    expect(full).toContain("You are Agent Q, an autonomous local-first software engineering coding agent.")
+    expect(full).not.toContain("powered by agent-q")
   })
 
   it("produces deterministic ping-pong replies in offline scaffold mode", () => {
