@@ -1080,12 +1080,16 @@ describe("ACP-4 Settings → Connected Accounts: whisper-quiet runtime rows & co
             .toBeAbsent()
 
           // 3. Test button runs TestRuntimeCommand and shows quiet notice
+          yield* play.click(Locator.testId("runtime-menu-rt_grok_build"))
+          yield* TestClock.adjust("10 millis")
           yield* play.click(Locator.testId("runtime-test-btn-rt_grok_build"))
           yield* TestClock.adjust("30 millis")
           expect(testedRuntimeIds).toEqual(["rt_grok_build"])
           yield* play.expect(Locator.testId("connected-runtimes-notice")).toExist()
 
           // 4. Disconnect button runs DisconnectRuntimeCommand and removes row cleanly
+          yield* play.click(Locator.testId("runtime-menu-rt_hermes_research"))
+          yield* TestClock.adjust("10 millis")
           yield* play.click(Locator.testId("runtime-disconnect-btn-rt_hermes_research"))
           yield* TestClock.adjust("30 millis")
           expect(disconnectedRuntimeIds).toEqual(["rt_hermes_research"])

@@ -9,19 +9,15 @@ import {
   type AgentRuntimeRecord,
   type AgentRuntimeStatus
 } from "@openagentsinc/shared/agent-runtimes.ts"
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemTitle
-} from "@openagentsinc/ui/ai"
 import { Icon } from "@openagentsinc/ui/icons"
+import { Button, MoreMenu, type RingGlyphOptions } from "@openagentsinc/ui/primitives"
 import {
-  Alert,
-  Badge,
-  Button,
-  LoadingIndicator
-} from "@openagentsinc/ui/primitives"
+  SettingsAdvanced,
+  SettingsNote,
+  SettingsRow,
+  SettingsSection,
+  toggleSettingsAdvanced
+} from "@openagentsinc/ui/workbench"
 import {
   DisconnectRuntimeAck,
   DisconnectRuntimeCommand,
@@ -47,18 +43,19 @@ const ConnectedRuntimesSectionModel = Schema.Struct({
   autoFetched: Schema.Boolean,
   testingRuntimeId: Schema.NullOr(Schema.String),
   disconnectingRuntimeId: Schema.NullOr(Schema.String),
+  advancedOpen: Schema.Array(Schema.String),
   notice: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String)
 })
 
 const ConnectedRuntimesSectionMessage = UiSchema.TaggedEnum({
   AutoTriggeredRefresh: {},
-  ClickedTestRuntime: { runtimeId: Schema.String },
   SettledTestRuntime: { result: TestRuntimeAck },
-  ClickedDisconnectRuntime: { runtimeId: Schema.String },
   SettledDisconnectRuntime: { result: DisconnectRuntimeAck },
   ClickedConnectAntigravityCloud: {},
-  ClickedAskAgentConnect: {}
+  ClickedAskAgentConnect: {},
+  PickedRuntimeAction: { runtimeId: Schema.String, action: Schema.String },
+  ToggledAdvanced: { id: Schema.String, open: Schema.Boolean }
 })
 type ConnectedRuntimesSectionMessage = typeof ConnectedRuntimesSectionMessage.Type
 
@@ -97,7 +94,7 @@ const transportLabelForRuntime = (rt: AgentRuntimeRecord): string => {
 const hostLabelForRuntime = (rt: AgentRuntimeRecord): string => {
   switch (rt.hostScope) {
     case "desktop":
-      return rt.desktopHostId ? `Desktop (${rt.desktopHostId.slice(0, 12)})` : "Desktop"
+      return "Desktop"
     case "remote":
       return "Remote"
     case "cloud":
@@ -105,32 +102,27 @@ const hostLabelForRuntime = (rt: AgentRuntimeRecord): string => {
   }
 }
 
-const statusMetaForRuntime = (
-  status: AgentRuntimeStatus
-): { readonly label: string; readonly color: "success" | "warning" | "danger" | "secondary" } => {
+const ringForRuntime = (status: AgentRuntimeStatus): RingGlyphOptions => {
   switch (status) {
     case "connected":
-      return { label: "Connected", color: "success" }
+      return { state: "semantic", tone: "ok", size: 12, label: "Connected" }
     case "installing":
-      return { label: "Installing", color: "secondary" }
+      return { state: "working", size: 12, label: "Installing" }
     case "auth_required":
-      return { label: "Auth required", color: "warning" }
+      return { state: "semantic", tone: "warn", size: 12, label: "Needs login" }
     case "degraded":
-      return { label: "Degraded", color: "warning" }
+      return { state: "semantic", tone: "warn", size: 12, label: "Degraded" }
     case "offline":
-      return { label: "Offline", color: "danger" }
+      return { state: "semantic", tone: "alert", size: 12, label: "Offline" }
     case "disabled":
-      return { label: "Disabled", color: "secondary" }
+      return { size: 12, label: "Disabled" }
   }
 }
 
 /**
- * Whisper-quiet monochrome Connected Runtimes list rendered directly inside
- * existing `/settings/accounts` ("Connected Accounts") below provider accounts.
- *
- * Conversational-first: zero forms, zero wizards, zero JSON editors — just
- * single-line runtime rows (`Name · Transport / Host · Status · Test · Disconnect`)
- * plus one quiet button launching chat to connect or manage runtimes.
+ * The Runtimes section of Settings > Accounts. One flat row per runtime: a
+ * status ring, the name, where it runs, and a `···` menu with Test and
+ * Disconnect. Adding a runtime starts a chat. Transports sit in Advanced.
  */
 export const ConnectedRuntimesSection = Html.component({
   name: "ConnectedRuntimesSection",
@@ -161,6 +153,7 @@ export const ConnectedRuntimesSection = Html.component({
     autoFetched: false,
     testingRuntimeId: null,
     disconnectingRuntimeId: null,
+    advancedOpen: [],
     notice: null,
     error: null
   }),
@@ -178,20 +171,6 @@ export const ConnectedRuntimesSection = Html.component({
             refresh: $.model.refresh + 1
           }),
 
-    ClickedTestRuntime: ($, { runtimeId }) => {
-      if ($.model.testingRuntimeId !== null) return $.model
-      return $.evolve({
-        testingRuntimeId: runtimeId,
-        error: null,
-        notice: null
-      }).run(
-        Command.map(
-          TestRuntimeCommand.make({ runtimeId }),
-          (result) => ConnectedRuntimesSectionMessage.SettledTestRuntime({ result })
-        )
-      )
-    },
-
     SettledTestRuntime: ($, { result }) =>
       result._tag === "Tested"
         ? $.evolve({
@@ -207,20 +186,6 @@ export const ConnectedRuntimesSection = Html.component({
             error: result.message,
             notice: null
           }),
-
-    ClickedDisconnectRuntime: ($, { runtimeId }) => {
-      if ($.model.disconnectingRuntimeId !== null) return $.model
-      return $.evolve({
-        disconnectingRuntimeId: runtimeId,
-        error: null,
-        notice: null
-      }).run(
-        Command.map(
-          DisconnectRuntimeCommand.make({ runtimeId }),
-          (result) => ConnectedRuntimesSectionMessage.SettledDisconnectRuntime({ result })
-        )
-      )
-    },
 
     SettledDisconnectRuntime: ($, { result }) =>
       result._tag === "Disconnected"
@@ -244,6 +209,30 @@ export const ConnectedRuntimesSection = Html.component({
         })
       ),
 
+    PickedRuntimeAction: ($, { runtimeId, action }) =>
+      action === "test"
+        ? $.model.testingRuntimeId !== null
+          ? $.model
+          : $.evolve({ testingRuntimeId: runtimeId, error: null, notice: null }).run(
+            Command.map(
+              TestRuntimeCommand.make({ runtimeId }),
+              (result) => ConnectedRuntimesSectionMessage.SettledTestRuntime({ result })
+            )
+          )
+        : action === "disconnect"
+        ? $.model.disconnectingRuntimeId !== null
+          ? $.model
+          : $.evolve({ disconnectingRuntimeId: runtimeId, error: null, notice: null }).run(
+            Command.map(
+              DisconnectRuntimeCommand.make({ runtimeId }),
+              (result) => ConnectedRuntimesSectionMessage.SettledDisconnectRuntime({ result })
+            )
+          )
+        : $.model,
+
+    ToggledAdvanced: ($, { id, open }) =>
+      $.evolve({ advancedOpen: toggleSettingsAdvanced($.model.advancedOpen, id, open) }),
+
     ClickedAskAgentConnect: ($) =>
       $.emit(
         ConnectedRuntimesSectionEvents.RequestedConnectRuntime({
@@ -264,159 +253,144 @@ export const ConnectedRuntimesSection = Html.component({
       : EMPTY_AGENT_RUNTIMES_LIST_RESPONSE
     const customRuntimes = data.runtimes.filter((r) => !isProjectedNativeRuntimeId(r.runtimeId))
 
-    return h.section
-      .attrs({ "data-testid": "connected-runtimes-section" })
-      .class("flex flex-col gap-2.5")
-      .children(
-        h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-          h.span
-            .class("text-xs font-medium uppercase tracking-wider text-tertiary")
-            .children("Connected Runtimes"),
-          h.div.class("flex flex-wrap items-center gap-1.5").children(
-            Button(h, {
-              color: "primary",
-              variant: "outline",
-              size: "xs",
-              attrs: { "data-testid": "connect-antigravity-cloud-btn" },
-              onClick: ConnectedRuntimesSectionMessage.ClickedConnectAntigravityCloud(),
-              children: "+ Google Antigravity (Cloud)"
-            }),
-            Button(h, {
-              color: "secondary",
-              variant: "outline",
-              size: "xs",
-              attrs: { "data-testid": "ask-agent-connect-runtime-btn" },
-              onClick: ConnectedRuntimesSectionMessage.ClickedAskAgentConnect(),
-              children: "Ask agent to connect a runtime →"
-            })
-          )
-        ),
+    const addButton = Button(h, {
+      color: "secondary",
+      variant: "ghost",
+      size: "xs",
+      attrs: {
+        "data-testid": "ask-agent-connect-runtime-btn",
+        "aria-label": "Add runtime"
+      },
+      onClick: ConnectedRuntimesSectionMessage.ClickedAskAgentConnect(),
+      children: [Icon(h, { name: "plus", size: 14 })]
+    })
 
-        model.error !== null
-          ? Alert(h, {
-              color: "danger",
-              variant: "soft",
-              description: model.error,
-              attrs: { "data-testid": "connected-runtimes-error" }
-            })
-          : null,
-
-        model.notice !== null
-          ? Alert(h, {
-              color: "success",
-              variant: "soft",
-              description: model.notice,
-              attrs: { "data-testid": "connected-runtimes-notice" }
-            })
-          : null,
-
-        loading && customRuntimes.length === 0
-          ? Item(h, { variant: "muted" }).children(
-              ItemContent(h, [
-                h.span
-                  .class("inline-flex items-center gap-2 text-xs text-tertiary")
-                  .children(LoadingIndicator(h, { size: 12 }), h.span("Loading connected runtimes…"))
-              ])
-            )
-          : customRuntimes.length === 0
-            ? Item(h, { variant: "muted" })
-                .attrs({ "data-testid": "connected-runtimes-empty" })
-                .children(
-                  ItemContent(h, [
-                    h.span
-                      .class("text-xs text-secondary")
-                      .children(
-                        "No ACP or remote runtimes connected yet. Ask your agent in chat to connect Grok Build, Hermes, OpenClaw, Muse, or Devin."
-                      )
-                  ])
-                )
-            : h.div
-                .attrs({ "data-testid": "connected-runtimes-list" })
-                .class("flex flex-col gap-1.5")
-                .children(
-                  ...customRuntimes.map((rt) => {
-                    const statusMeta = statusMetaForRuntime(rt.status)
-                    const isTesting = model.testingRuntimeId === rt.runtimeId
-                    const isDisconnecting = model.disconnectingRuntimeId === rt.runtimeId
-                    const transportHost = `${transportLabelForRuntime(rt)} / ${hostLabelForRuntime(rt)}`
-                    return Item(h, { variant: "outline" })
-                      .key(`runtime-${rt.runtimeId}`)
-                      .attrs({
-                        "data-testid": `runtime-row-${rt.runtimeId}`,
-                        "data-runtime-status": rt.status
-                      })
-                      .children(
-                        ItemContent(h, [
-                          ItemTitle(
-                            h,
-                            h.span
-                              .class("inline-flex flex-wrap items-center gap-2 text-xs")
-                              .children(
-                                h.span
-                                  .class("font-medium text-primary")
-                                  .children(rt.displayName),
-                                h.span
-                                  .class("text-tertiary")
-                                  .children("·"),
-                                h.span
-                                  .class("font-mono text-[11px] text-secondary")
-                                  .children(transportHost),
-                                h.span
-                                  .class("text-tertiary")
-                                  .children("·"),
-                                Badge(h, {
-                                  color: statusMeta.color,
-                                  variant: "soft",
-                                  size: "sm",
-                                  children: statusMeta.label
-                                })
-                              )
-                          )
-                        ]),
-                        ItemActions(h, [
-                          Button(h, {
-                            color: "secondary",
-                            variant: "ghost",
-                            size: "xs",
-                            disabled: isTesting || isDisconnecting,
-                            loading: isTesting,
-                            attrs: { "data-testid": `runtime-test-btn-${rt.runtimeId}` },
-                            onClick: ConnectedRuntimesSectionMessage.ClickedTestRuntime({
-                              runtimeId: rt.runtimeId
-                            }),
-                            children: isTesting ? "Testing…" : "Test"
-                          }),
-                          Button(h, {
-                            color: "secondary",
-                            variant: "ghost",
-                            size: "xs",
-                            disabled:
-                              rt.managedPolicyLocked || isTesting || isDisconnecting,
-                            loading: isDisconnecting,
-                            attrs: {
-                              "data-testid": `runtime-disconnect-btn-${rt.runtimeId}`,
-                              ...(rt.managedPolicyLocked
-                                ? { title: "Locked by enterprise policy" }
-                                : {})
-                            },
-                            onClick: ConnectedRuntimesSectionMessage.ClickedDisconnectRuntime({
-                              runtimeId: rt.runtimeId
-                            }),
-                            children: [
-                              rt.managedPolicyLocked
-                                ? Icon(h, { name: "lock", size: 11 })
-                                : null,
-                              h.span(isDisconnecting ? "Disconnecting…" : "Disconnect")
-                            ]
-                          })
-                        ])
-                      )
-                  })
-                ),
-        TailnetInferenceSharingCard(h, {
-          key: "settings-tailnet-inference-sharing",
-          props: {}
+    const rows = loading && customRuntimes.length === 0
+      ? [
+        SettingsRow(h, {
+          key: "runtimes-loading",
+          ring: { state: "working", size: 12 },
+          label: "Loading"
         })
-      )
+      ]
+      : customRuntimes.length === 0
+      ? [
+        SettingsRow(h, {
+          key: "runtimes-empty",
+          ring: { size: 12 },
+          label: "No runtimes",
+          testId: "connected-runtimes-empty",
+          control: addButton
+        })
+      ]
+      : [
+        ...customRuntimes.map((rt) => {
+          const isTesting = model.testingRuntimeId === rt.runtimeId
+          const isDisconnecting = model.disconnectingRuntimeId === rt.runtimeId
+          return h.div
+            .key(`runtime-${rt.runtimeId}`)
+            .attrs({
+              "data-testid": `runtime-row-${rt.runtimeId}`,
+              "data-runtime-status": rt.status
+            })
+            .children(
+              SettingsRow(h, {
+                ring: { ...ringForRuntime(rt.status), decorative: false },
+                pair: {
+                  primary: rt.displayName,
+                  muted: isTesting
+                    ? "Testing…"
+                    : isDisconnecting
+                    ? "Disconnecting…"
+                    : hostLabelForRuntime(rt)
+                },
+                control: MoreMenu(h, {
+                  key: `runtime-menu-${rt.runtimeId}`,
+                  label: `${rt.displayName} actions`,
+                  align: "end",
+                  disabled: isTesting || isDisconnecting,
+                  testId: `runtime-menu-${rt.runtimeId}`,
+                  items: [
+                    { value: "test", label: "Test", testId: `runtime-test-btn-${rt.runtimeId}` },
+                    {
+                      value: "disconnect",
+                      label: rt.managedPolicyLocked ? "Locked by policy" : "Disconnect",
+                      danger: !rt.managedPolicyLocked,
+                      disabled: rt.managedPolicyLocked,
+                      testId: `runtime-disconnect-btn-${rt.runtimeId}`
+                    }
+                  ],
+                  onPick: (action) =>
+                    ConnectedRuntimesSectionMessage.PickedRuntimeAction({
+                      runtimeId: rt.runtimeId,
+                      action
+                    })
+                })
+              })
+            )
+        }),
+        SettingsRow(h, {
+          key: "runtimes-add",
+          icon: "plus",
+          label: "Add runtime",
+          onSelect: ConnectedRuntimesSectionMessage.ClickedAskAgentConnect(),
+          mainTestId: "ask-agent-connect-runtime-btn"
+        })
+      ]
+
+    return h.div.class("flex flex-col gap-6").children(
+      SettingsSection(h, {
+        title: "Runtimes",
+        testId: "connected-runtimes-section",
+        rows,
+        after: [
+          model.error !== null
+            ? SettingsNote(h, {
+              text: model.error,
+              tone: "alert",
+              testId: "connected-runtimes-error"
+            })
+            : null,
+          model.notice !== null
+            ? SettingsNote(h, { text: model.notice, testId: "connected-runtimes-notice" })
+            : null,
+          SettingsAdvanced(h, {
+            id: "runtimes",
+            openIds: model.advancedOpen,
+            onToggle: (id, open) => ConnectedRuntimesSectionMessage.ToggledAdvanced({ id, open }),
+            testId: "advanced-runtimes",
+            rows: [
+              SettingsRow(h, {
+                key: "runtimes-antigravity",
+                icon: "cloud",
+                label: "Antigravity cloud",
+                hint: {
+                  id: "runtimes-hint-antigravity",
+                  sentence: "Run Antigravity in cloud sandboxes with your Gemini key."
+                },
+                control: Button(h, {
+                  color: "secondary",
+                  variant: "outline",
+                  size: "xs",
+                  attrs: { "data-testid": "connect-antigravity-cloud-btn" },
+                  onClick: ConnectedRuntimesSectionMessage.ClickedConnectAntigravityCloud(),
+                  children: "Connect"
+                })
+              }),
+              ...customRuntimes.map((rt) =>
+                SettingsRow(h, {
+                  key: `runtime-transport-${rt.runtimeId}`,
+                  pair: { primary: rt.displayName, muted: transportLabelForRuntime(rt) }
+                })
+              )
+            ]
+          })
+        ]
+      }),
+      TailnetInferenceSharingCard(h, {
+        key: "settings-tailnet-inference-sharing",
+        props: {}
+      })
+    )
   }
 })
