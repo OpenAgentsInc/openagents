@@ -31,6 +31,7 @@ export interface SaveGitCheckpointOptions {
   readonly cwd: string
   readonly checkpointId: string
   readonly message?: string | undefined
+  readonly timeoutMs?: number | undefined
 }
 
 export interface SaveGitCheckpointResult {
@@ -73,20 +74,29 @@ interface GitExecResult {
   readonly stderr: string
 }
 
+const NO_HOOKS_GIT_ARGS: ReadonlyArray<string> = [
+  "-c",
+  "core.hooksPath=/dev/null",
+  "-c",
+  "submodule.recurse=false"
+]
+
 async function runGitCommand(
   cwd: string,
   args: ReadonlyArray<string>,
-  extraEnv?: Readonly<Record<string, string>>
+  extraEnv?: Readonly<Record<string, string>>,
+  timeoutMs: number = GIT_CHECKPOINT_TIMEOUT_MS
 ): Promise<GitExecResult> {
   try {
-    const { stdout, stderr } = await execFileAsync("git", [...args], {
+    const { stdout, stderr } = await execFileAsync("git", [...NO_HOOKS_GIT_ARGS, ...args], {
       cwd,
-      timeout: GIT_CHECKPOINT_TIMEOUT_MS,
+      timeout: timeoutMs,
       maxBuffer: 16 * 1024 * 1024,
       windowsHide: true,
       env: {
         ...process.env,
         GIT_TERMINAL_PROMPT: "0",
+        GIT_LFS_SKIP_SMUDGE: "1",
         ...extraEnv
       }
     })
@@ -270,7 +280,13 @@ export async function saveGitCheckpoint(
     }
 
     const indexEnv = { GIT_INDEX_FILE: tempIndexPath }
-    const addRes = await runGitCommand(busy.workTreeRoot, ["add", "-A", "--", "."], indexEnv)
+    const cmdTimeout = opts.timeoutMs ?? GIT_CHECKPOINT_TIMEOUT_MS
+    const addRes = await runGitCommand(
+      busy.workTreeRoot,
+      ["add", "-A", "--", "."],
+      indexEnv,
+      cmdTimeout
+    )
     if (!addRes.ok) {
       return {
         ok: false,
@@ -280,7 +296,7 @@ export async function saveGitCheckpoint(
       }
     }
 
-    const treeRes = await runGitCommand(busy.workTreeRoot, ["write-tree"], indexEnv)
+    const treeRes = await runGitCommand(busy.workTreeRoot, ["write-tree"], indexEnv, cmdTimeout)
     if (!treeRes.ok || !treeRes.stdout.trim()) {
       return {
         ok: false,

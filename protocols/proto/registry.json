@@ -139,6 +139,22 @@
       "note": "Non-Tailscale ephemeral E2EE inference tunnel descriptor & 2-phase Claim-and-Pin oat1_ invite contract (#14410 Wave C0)."
     },
     {
+      "id": "openagents.workspace.handoff.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/workspace-handoff-v1.json",
+      "codec": "runtime/agent/checkpoint-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/checkpoint-policy.coax --library",
+      "step": "new",
+      "files": [
+        "packages/agent/src/checkpoints/handoffGit.ts"
+      ],
+      "tests": [
+        "packages/agent/tests/t3-wave-n4.test.ts"
+      ],
+      "note": "Portable cross-machine workspace & transcript git-bundle handoff envelope (tip, staged index tree, working-tree snapshot, < 1 KiB LFS pointer guard, slash-command sanitization, and fenced peer adoption; #14419 Wave T3-N4)."
+    },
+    {
       "id": "openagents.desktop.metaverse-route.v1",
       "kind": "profile",
       "owner": "coder",

@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.workspace.handoff.v1",
+  "title": "OpenAgents Portable Workspace & Transcript Handoff Bundle Envelope",
+  "note": "Pinned profile for runtime/agent/checkpoint-policy.coax and packages/agent/src/checkpoints/handoffGit.ts (docs/t3/2026-12-06-next-wave-borrowing-plan.md Track T3-W4, #14419 Wave T3-N4).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "bundleBytes",
+    "branch",
+    "tipSha",
+    "stagedTreeSha",
+    "snapshotCommitSha",
+    "baseRemoteUrl",
+    "fenced",
+    "adoptedAtMs",
+    "sanitizedMessages"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.workspace.handoff.v1" },
+    "version": { "const": 1 },
+    "bundleBytes": { "type": "integer", "minimum": 1, "maximum": 67108864 },
+    "branch": {
+      "oneOf": [
+        { "type": "string", "minLength": 1, "maxLength": 256 },
+        { "type": "null" }
+      ]
+    },
+    "tipSha": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" },
+    "stagedTreeSha": {
+      "oneOf": [
+        { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" },
+        { "type": "null" }
+      ]
+    },
+    "snapshotCommitSha": { "type": "string", "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$" },
+    "baseRemoteUrl": {
+      "oneOf": [
+        { "type": "string", "minLength": 1, "maxLength": 1024 },
+        { "type": "null" }
+      ]
+    },
+    "fenced": { "type": "boolean" },
+    "adoptedAtMs": {
+      "oneOf": [
+        { "type": "integer", "minimum": 0 },
+        { "type": "null" }
+      ]
+    },
+    "sanitizedMessages": {
+      "type": "array",
+      "maxItems": 512,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["role", "text", "createdAtMs"],
+        "properties": {
+          "role": { "enum": ["user", "assistant", "system", "reasoning"] },
+          "text": { "type": "string" },
+          "createdAtMs": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  },
+  "golden": {
+    "schema": "openagents.workspace.handoff.v1",
+    "version": 1,
+    "bundleBytes": 18432,
+    "branch": "feat/split-handoff",
+    "tipSha": "0123456789abcdef0123456789abcdef01234567",
+    "stagedTreeSha": "89abcdef0123456789abcdef0123456789abcdef",
+    "snapshotCommitSha": "fedcba9876543210fedcba9876543210fedcba98",
+    "baseRemoteUrl": "https://github.com/OpenAgentsInc/openagents.git",
+    "fenced": false,
+    "adoptedAtMs": 1796600123000,
+    "sanitizedMessages": [
+      {
+        "role": "user",
+        "text": "`/compact` summarize and continue on remote host",
+        "createdAtMs": 1796600100000
+      },
+      {
+        "role": "assistant",
+        "text": "Workspace bundle prepared for handoff.",
+        "createdAtMs": 1796600110000
+      }
+    ]
+  }
+}

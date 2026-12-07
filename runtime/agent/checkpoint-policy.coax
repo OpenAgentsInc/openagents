@@ -1,0 +1,496 @@
+// #authority Ordered Turn-End Checkpoint Restore Safety & Workspace Handoff Policy
+// (`docs/t3/2026-12-06-next-wave-borrowing-plan.md` Track T3-W4, #14419 Wave T3-N4).
+//
+// Governs:
+//   1. `cp_auth_can_restore`: fail-closed preflight before any checkpoint filesystem write
+//      (active turn, shared checkout peers, git busy state, provider rollback capability,
+//      and session ownership).
+//   2. `cp_is_git_lfs_pointer_blob`: bounded `< 1 KiB` (`CP_LFS_SCAN_MAX_BYTES`) Git LFS
+//      pointer header detector (#49963).
+//   3. `cp_auth_admit_handoff_bundle`: fail-closed cross-machine git bundle admission
+//      (missing commit, `<= 64 MiB` size cap, unresolved LFS pointer, dirty target checkout
+//      #50112, checked-out branch conflict, and fenced peer link state until `adopt`).
+//   4. Canonical wire validator & JSON writer for `openagents.workspace.handoff.v1`.
+//
+// Wire shapes owned by this file (registered in protocols/proto/registry.json):
+//   - openagents.workspace.handoff.v1 (protocols/proto/coder/workspace-handoff-v1.json)
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/agent/checkpoint-policy.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/agent/checkpoint-policy.coax --changed origin/main
+#authority;
+#load "@coax/json/json.coax";
+
+CP_HANDOFF_SCHEMA  :: "openagents.workspace.handoff.v1";
+CP_HANDOFF_VERSION :: 1;
+
+CP_MAX_HANDOFF_BUNDLE_BYTES :: 67108864; // 64 MiB
+CP_LFS_SCAN_MAX_BYTES       :: 1024;     // 1 KiB (#49963)
+CP_LFS_POINTER_HEADER       :: "version https://git-lfs.github.com/spec/v1\n";
+CP_LFS_POINTER_HEADER_CRLF  :: "version https://git-lfs.github.com/spec/v1\r\n";
+
+// Checkpoint restore verdicts (`cp_auth_can_restore`)
+CP_RESTORE_ALLOW                     :: 0;
+CP_RESTORE_DENY_ACTIVE_TURN          :: 1;
+CP_RESTORE_DENY_SHARED_CHECKOUT      :: 2;
+CP_RESTORE_DENY_GIT_BUSY             :: 3;
+CP_RESTORE_DENY_PROVIDER_NO_ROLLBACK :: 4;
+CP_RESTORE_DENY_SESSION_MISMATCH     :: 5;
+
+// Handoff bundle admission verdicts (`cp_auth_admit_handoff_bundle`)
+CP_HANDOFF_DENY_NO_COMMIT          :: 0;
+CP_HANDOFF_DENY_SIZE               :: 1;
+CP_HANDOFF_DENY_LFS_POINTER        :: 2;
+CP_HANDOFF_DENY_DIRTY_TARGET       :: 3;
+CP_HANDOFF_DENY_BRANCH_CHECKED_OUT :: 4;
+CP_HANDOFF_ADMIT_FULL              :: 5;
+CP_HANDOFF_ADMIT_FENCED            :: 6;
+
+CpHandoffMessage :: struct {
+  role: string;
+  text: string;
+  created_at_ms: int;
+}
+
+CpHandoffEnvelope :: struct {
+  version: int;
+  bundle_bytes: int;
+  has_branch: bool;
+  branch: string;
+  tip_sha: string;
+  has_staged_tree: bool;
+  staged_tree_sha: string;
+  snapshot_commit_sha: string;
+  has_base_remote: bool;
+  base_remote_url: string;
+  fenced: bool;
+  has_adopted_at: bool;
+  adopted_at_ms: int;
+}
+
+// ---------------------------------------------------------------- #test checks (written first)
+
+#test "constants match Wave T3-N4 specification" {
+  #assert CP_MAX_HANDOFF_BUNDLE_BYTES == 67108864;
+  #assert CP_LFS_SCAN_MAX_BYTES == 1024;
+  #assert CP_HANDOFF_SCHEMA == "openagents.workspace.handoff.v1";
+  #assert CP_HANDOFF_VERSION == 1;
+}
+
+#test "cp_auth_can_restore fails closed before any file write on every safety invariant" {
+  // Clean isolated session with rollback support is allowed
+  #assert cp_auth_can_restore(false, 0, 0, true, true) == CP_RESTORE_ALLOW;
+
+  // Individual denials
+  #assert cp_auth_can_restore(true, 0, 0, true, true) == CP_RESTORE_DENY_ACTIVE_TURN;
+  #assert cp_auth_can_restore(false, 1, 0, true, true) == CP_RESTORE_DENY_SHARED_CHECKOUT;
+  #assert cp_auth_can_restore(false, 2, 0, true, true) == CP_RESTORE_DENY_SHARED_CHECKOUT;
+  #assert cp_auth_can_restore(false, -1, 0, true, true) == CP_RESTORE_DENY_SHARED_CHECKOUT;
+  #assert cp_auth_can_restore(false, 0, 101, true, true) == CP_RESTORE_DENY_GIT_BUSY;
+  #assert cp_auth_can_restore(false, 0, 102, true, true) == CP_RESTORE_DENY_GIT_BUSY;
+  #assert cp_auth_can_restore(false, 0, -1, true, true) == CP_RESTORE_DENY_GIT_BUSY;
+  #assert cp_auth_can_restore(false, 0, 0, false, true) == CP_RESTORE_DENY_PROVIDER_NO_ROLLBACK;
+  #assert cp_auth_can_restore(false, 0, 0, true, false) == CP_RESTORE_DENY_SESSION_MISMATCH;
+
+  // Precedence order when multiple guards fail simultaneously
+  #assert cp_auth_can_restore(true, 2, 101, false, false) == CP_RESTORE_DENY_ACTIVE_TURN;
+  #assert cp_auth_can_restore(false, 2, 101, false, false) == CP_RESTORE_DENY_SHARED_CHECKOUT;
+  #assert cp_auth_can_restore(false, 0, 101, false, false) == CP_RESTORE_DENY_GIT_BUSY;
+  #assert cp_auth_can_restore(false, 0, 0, false, false) == CP_RESTORE_DENY_PROVIDER_NO_ROLLBACK;
+}
+
+#forall "cp_auth_can_restore allows iff every restore guard holds" run: bool, peers: -1..<3, busy: -1..<2, rb: bool, own: bool {
+  verdict := cp_auth_can_restore(run, peers, busy, rb, own);
+  if !run && peers == 0 && busy == 0 && rb && own {
+    #assert verdict == CP_RESTORE_ALLOW;
+  } else {
+    #assert verdict != CP_RESTORE_ALLOW;
+  }
+}
+
+#test "cp_is_git_lfs_pointer_blob enforces strict < 1 KiB cutoff and exact header match" {
+  // Empty and short non-LFS blobs return false
+  #assert !cp_is_git_lfs_pointer_blob("");
+  #assert !cp_is_git_lfs_pointer_blob("hello world\n");
+  #assert !cp_is_git_lfs_pointer_blob("version https://git-lfs.github.com/spec/v1");
+  #assert !cp_is_git_lfs_pointer_blob("version https://git-lfs.github.com/spec/v1 ");
+  #assert !cp_is_git_lfs_pointer_blob("version https://git-lfs.github.com/spec/v1\r");
+  #assert !cp_is_git_lfs_pointer_blob("Version https://git-lfs.github.com/spec/v1\n");
+  #assert !cp_is_git_lfs_pointer_blob("version https://git-lfs.github.com/spec/v2\n");
+
+  // Exact LF and CRLF headers and realistic LFS pointer payloads (< 1024 bytes) return true
+  #assert cp_is_git_lfs_pointer_blob("version https://git-lfs.github.com/spec/v1\n");
+  #assert cp_is_git_lfs_pointer_blob("version https://git-lfs.github.com/spec/v1\r\n");
+  #assert cp_is_git_lfs_pointer_blob("version https://git-lfs.github.com/spec/v1\noid sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\nsize 987654\n");
+
+  // Exact boundary: 1023 bytes starting with LFS header -> true; 1024 bytes -> false (#49963)
+  buf: [1025] u8;
+  for i: 0..<1025 { buf[i] = 'a'; }
+  hdr := CP_LFS_POINTER_HEADER;
+  for i: 0..<hdr.count { buf[i] = hdr[i]; }
+  #assert cp_is_git_lfs_pointer_blob(cast(string) buf[0..<1023]);
+  #assert !cp_is_git_lfs_pointer_blob(cast(string) buf[0..<1024]);
+  #assert !cp_is_git_lfs_pointer_blob(cast(string) buf[0..<1025]);
+}
+
+#test "cp_auth_admit_handoff_bundle enforces commit, 64 MiB cap, LFS, dirty target, branch lock, and fencing" {
+  // Full-access vs fenced peer link admission
+  #assert cp_auth_admit_handoff_bundle(true, 1, false, false, false, true) == CP_HANDOFF_ADMIT_FULL;
+  #assert cp_auth_admit_handoff_bundle(true, 1, false, false, false, false) == CP_HANDOFF_ADMIT_FENCED;
+  #assert cp_auth_admit_handoff_bundle(true, CP_MAX_HANDOFF_BUNDLE_BYTES, false, false, false, true) == CP_HANDOFF_ADMIT_FULL;
+  #assert cp_auth_admit_handoff_bundle(true, CP_MAX_HANDOFF_BUNDLE_BYTES, false, false, false, false) == CP_HANDOFF_ADMIT_FENCED;
+
+  // Individual fail-closed denials and exact byte boundaries
+  #assert cp_auth_admit_handoff_bundle(false, 1024, false, false, false, true) == CP_HANDOFF_DENY_NO_COMMIT;
+  #assert cp_auth_admit_handoff_bundle(true, 0, false, false, false, true) == CP_HANDOFF_DENY_SIZE;
+  #assert cp_auth_admit_handoff_bundle(true, -1, false, false, false, true) == CP_HANDOFF_DENY_SIZE;
+  #assert cp_auth_admit_handoff_bundle(true, CP_MAX_HANDOFF_BUNDLE_BYTES + 1, false, false, false, true) == CP_HANDOFF_DENY_SIZE;
+  #assert cp_auth_admit_handoff_bundle(true, 1024, true, false, false, true) == CP_HANDOFF_DENY_LFS_POINTER;
+  #assert cp_auth_admit_handoff_bundle(true, 1024, false, true, false, true) == CP_HANDOFF_DENY_DIRTY_TARGET;
+  #assert cp_auth_admit_handoff_bundle(true, 1024, false, false, true, true) == CP_HANDOFF_DENY_BRANCH_CHECKED_OUT;
+
+  // Precedence order
+  #assert cp_auth_admit_handoff_bundle(false, 0, true, true, true, true) == CP_HANDOFF_DENY_NO_COMMIT;
+  #assert cp_auth_admit_handoff_bundle(true, 0, true, true, true, true) == CP_HANDOFF_DENY_SIZE;
+  #assert cp_auth_admit_handoff_bundle(true, 10, true, true, true, true) == CP_HANDOFF_DENY_LFS_POINTER;
+  #assert cp_auth_admit_handoff_bundle(true, 10, false, true, true, true) == CP_HANDOFF_DENY_DIRTY_TARGET;
+}
+
+#test "cp_is_lower_hex_oid validates 40-char SHA-1 and 64-char SHA-256 lowercase hex oids" {
+  #assert cp_is_lower_hex_oid("0123456789abcdef0123456789abcdef01234567");
+  #assert cp_is_lower_hex_oid("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+
+  // Length boundaries
+  #assert !cp_is_lower_hex_oid("");
+  #assert !cp_is_lower_hex_oid("0123456789abcdef0123456789abcdef0123456");
+  #assert !cp_is_lower_hex_oid("0123456789abcdef0123456789abcdef012345678");
+  #assert !cp_is_lower_hex_oid("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde");
+  #assert !cp_is_lower_hex_oid("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0");
+
+  // Character boundaries at index 0, middle, and index 39 ('/', ':', '`', 'g', 'A')
+  #assert !cp_is_lower_hex_oid("/123456789abcdef0123456789abcdef01234567");
+  #assert !cp_is_lower_hex_oid(":123456789abcdef0123456789abcdef01234567");
+  #assert !cp_is_lower_hex_oid("`123456789abcdef0123456789abcdef01234567");
+  #assert !cp_is_lower_hex_oid("g123456789abcdef0123456789abcdef01234567");
+  #assert !cp_is_lower_hex_oid("A123456789abcdef0123456789abcdef01234567");
+  #assert !cp_is_lower_hex_oid("0123456789abcdef0123456789abcdef0123456g");
+}
+
+#test "cp_validate_handoff_envelope and cp_handoff_write_json match workspace-handoff-v1.json golden" {
+  msgs := [2] CpHandoffMessage.[
+    CpHandoffMessage.{
+      role = "user",
+      text = "`/compact` summarize and continue on remote host",
+      created_at_ms = 1796600100000
+    },
+    CpHandoffMessage.{
+      role = "assistant",
+      text = "Workspace bundle prepared for handoff.",
+      created_at_ms = 1796600110000
+    }
+  ];
+  env := CpHandoffEnvelope.{
+    version = 1,
+    bundle_bytes = 18432,
+    has_branch = true,
+    branch = "feat/split-handoff",
+    tip_sha = "0123456789abcdef0123456789abcdef01234567",
+    has_staged_tree = true,
+    staged_tree_sha = "89abcdef0123456789abcdef0123456789abcdef",
+    snapshot_commit_sha = "fedcba9876543210fedcba9876543210fedcba98",
+    has_base_remote = true,
+    base_remote_url = "https://github.com/OpenAgentsInc/openagents.git",
+    fenced = false,
+    has_adopted_at = true,
+    adopted_at_ms = 1796600123000
+  };
+  #assert cp_validate_handoff_envelope(env, msgs[..]);
+
+  out: [2048] u8;
+  n := cp_handoff_write_json(env, msgs[..], out[..]);
+  #assert n > 0;
+  golden := "{\"schema\":\"openagents.workspace.handoff.v1\",\"version\":1,\"bundleBytes\":18432,\"branch\":\"feat/split-handoff\",\"tipSha\":\"0123456789abcdef0123456789abcdef01234567\",\"stagedTreeSha\":\"89abcdef0123456789abcdef0123456789abcdef\",\"snapshotCommitSha\":\"fedcba9876543210fedcba9876543210fedcba98\",\"baseRemoteUrl\":\"https://github.com/OpenAgentsInc/openagents.git\",\"fenced\":false,\"adoptedAtMs\":1796600123000,\"sanitizedMessages\":[{\"role\":\"user\",\"text\":\"`/compact` summarize and continue on remote host\",\"createdAtMs\":1796600100000},{\"role\":\"assistant\",\"text\":\"Workspace bundle prepared for handoff.\",\"createdAtMs\":1796600110000}]}";
+  #assert cast(string) out[0..<n] == golden;
+
+  // Detached, unstaged, remote-less, fenced envelope (all nullable fields null)
+  sys_And_reason := [2] CpHandoffMessage.[
+    CpHandoffMessage.{ role = "system", text = "sys", created_at_ms = 0 },
+    CpHandoffMessage.{ role = "reasoning", text = "plan", created_at_ms = 1 }
+  ];
+  fenced_env := CpHandoffEnvelope.{
+    version = 1,
+    bundle_bytes = 1,
+    has_branch = false,
+    branch = "",
+    tip_sha = "0123456789abcdef0123456789abcdef01234567",
+    has_staged_tree = false,
+    staged_tree_sha = "",
+    snapshot_commit_sha = "fedcba9876543210fedcba9876543210fedcba98",
+    has_base_remote = false,
+    base_remote_url = "",
+    fenced = true,
+    has_adopted_at = false,
+    adopted_at_ms = -1
+  };
+  n2 := cp_handoff_write_json(fenced_env, sys_And_reason[..], out[..]);
+  #assert n2 > 0;
+  expected_fenced := "{\"schema\":\"openagents.workspace.handoff.v1\",\"version\":1,\"bundleBytes\":1,\"branch\":null,\"tipSha\":\"0123456789abcdef0123456789abcdef01234567\",\"stagedTreeSha\":null,\"snapshotCommitSha\":\"fedcba9876543210fedcba9876543210fedcba98\",\"baseRemoteUrl\":null,\"fenced\":true,\"adoptedAtMs\":null,\"sanitizedMessages\":[{\"role\":\"system\",\"text\":\"sys\",\"createdAtMs\":0},{\"role\":\"reasoning\",\"text\":\"plan\",\"createdAtMs\":1}]}";
+  #assert cast(string) out[0..<n2] == expected_fenced;
+
+  // Small output buffer fails cleanly with -1
+  tiny: [32] u8;
+  #assert cp_handoff_write_json(fenced_env, sys_And_reason[..], tiny[..]) == -1;
+}
+
+#test "cp_validate_handoff_envelope rejects every out-of-range or contradictory field" {
+  base := CpHandoffEnvelope.{
+    version = 1,
+    bundle_bytes = 1024,
+    has_branch = true,
+    branch = "main",
+    tip_sha = "0123456789abcdef0123456789abcdef01234567",
+    has_staged_tree = true,
+    staged_tree_sha = "89abcdef0123456789abcdef0123456789abcdef",
+    snapshot_commit_sha = "fedcba9876543210fedcba9876543210fedcba98",
+    has_base_remote = true,
+    base_remote_url = "https://example.com/r.git",
+    fenced = false,
+    has_adopted_at = true,
+    adopted_at_ms = 0
+  };
+  empty_holder: [1] CpHandoffMessage;
+  empty_msgs := empty_holder[0..<0];
+  #assert cp_validate_handoff_envelope(base, empty_msgs);
+
+  // Version & bundle_bytes boundaries
+  bad := base; bad.version = 0; #assert !cp_validate_handoff_envelope(bad, empty_msgs);
+  bad = base; bad.version = 2; #assert !cp_validate_handoff_envelope(bad, empty_msgs);
+  bad = base; bad.bundle_bytes = 0; #assert !cp_validate_handoff_envelope(bad, empty_msgs);
+  bad = base; bad.bundle_bytes = CP_MAX_HANDOFF_BUNDLE_BYTES; #assert cp_validate_handoff_envelope(bad, empty_msgs);
+  bad = base; bad.bundle_bytes = CP_MAX_HANDOFF_BUNDLE_BYTES + 1; #assert !cp_validate_handoff_envelope(bad, empty_msgs);
+
+  // Branch length boundaries (1..256)
+  bbuf: [257] u8;
+  for i: 0..<257 { bbuf[i] = 'b'; }
+  bad = base; bad.branch = ""; #assert !cp_validate_handoff_envelope(bad, empty_msgs);
+  bad = base; bad.branch = cast(string) bbuf[0..<256]; #assert cp_validate_handoff_envelope(bad, empty_msgs);
+  bad = base; bad.branch = cast(string) bbuf[0..<257]; #assert !cp_validate_handoff_envelope(bad, empty_msgs);
+
+  // OIDs
+  bad = base; bad.tip_sha = "bad"; #assert !cp_validate_handoff_envelope(bad, empty_msgs);
+  bad = base; bad.staged_tree_sha = "bad"; #assert !cp_validate_handoff_envelope(bad, empty_msgs);
+  bad = base; bad.snapshot_commit_sha = "bad"; #assert !cp_validate_handoff_envelope(bad, empty_msgs);
+
+  // Remote URL boundaries (1..1024)
+  ubuf: [1025] u8;
+  for i: 0..<1025 { ubuf[i] = 'u'; }
+  bad = base; bad.base_remote_url = ""; #assert !cp_validate_handoff_envelope(bad, empty_msgs);
+  bad = base; bad.base_remote_url = cast(string) ubuf[0..<1024]; #assert cp_validate_handoff_envelope(bad, empty_msgs);
+  bad = base; bad.base_remote_url = cast(string) ubuf[0..<1025]; #assert !cp_validate_handoff_envelope(bad, empty_msgs);
+
+  // Fenced vs adopted invariants
+  bad = base; bad.fenced = true; bad.has_adopted_at = true; #assert !cp_validate_handoff_envelope(bad, empty_msgs);
+  bad = base; bad.has_adopted_at = true; bad.adopted_at_ms = -1; #assert !cp_validate_handoff_envelope(bad, empty_msgs);
+
+  // Message array count & element validation (index 0, last index, max 512)
+  bad_role_first := [2] CpHandoffMessage.[
+    CpHandoffMessage.{ role = "tool", text = "x", created_at_ms = 0 },
+    CpHandoffMessage.{ role = "user", text = "y", created_at_ms = 0 }
+  ];
+  bad_role_last := [2] CpHandoffMessage.[
+    CpHandoffMessage.{ role = "user", text = "x", created_at_ms = 0 },
+    CpHandoffMessage.{ role = "", text = "y", created_at_ms = 0 }
+  ];
+  bad_time := [1] CpHandoffMessage.[
+    CpHandoffMessage.{ role = "user", text = "x", created_at_ms = -1 }
+  ];
+  #assert !cp_validate_handoff_envelope(base, bad_role_first[..]);
+  #assert !cp_validate_handoff_envelope(base, bad_role_last[..]);
+  #assert !cp_validate_handoff_envelope(base, bad_time[..]);
+
+  many: [513] CpHandoffMessage;
+  for i: 0..<513 {
+    many[i] = CpHandoffMessage.{ role = "user", text = "ok", created_at_ms = 1 };
+  }
+  #assert cp_validate_handoff_envelope(base, many[0..<512]);
+  #assert !cp_validate_handoff_envelope(base, many[0..<513]);
+
+  out: [64] u8;
+  #assert cp_handoff_write_json(bad, empty_msgs, out[..]) == -1;
+}
+
+// ---------------------------------------------------------------- #authority implementation
+
+cp_auth_can_restore :: (
+  active_turn_running: bool,
+  shared_checkout_peer_count: int,
+  git_busy_code: int,
+  provider_supports_rollback: bool,
+  checkpoint_belongs_to_session: bool
+) -> int #effects() {
+  if active_turn_running {
+    return CP_RESTORE_DENY_ACTIVE_TURN;
+  }
+  if shared_checkout_peer_count != 0 {
+    return CP_RESTORE_DENY_SHARED_CHECKOUT;
+  }
+  if git_busy_code != 0 {
+    return CP_RESTORE_DENY_GIT_BUSY;
+  }
+  if !provider_supports_rollback {
+    return CP_RESTORE_DENY_PROVIDER_NO_ROLLBACK;
+  }
+  if !checkpoint_belongs_to_session {
+    return CP_RESTORE_DENY_SESSION_MISMATCH;
+  }
+  return CP_RESTORE_ALLOW;
+}
+
+cp_has_prefix :: (s: string, pfx: string) -> bool #effects(reads, traps) {
+  if s.count < pfx.count {
+    return false;
+  }
+  return cast(string) s[0..<pfx.count] == pfx;
+}
+
+cp_is_git_lfs_pointer_blob :: (blob: string) -> bool #effects(reads, traps) {
+  if blob.count >= CP_LFS_SCAN_MAX_BYTES {
+    return false;
+  }
+  if cp_has_prefix(blob, CP_LFS_POINTER_HEADER) {
+    return true;
+  }
+  return cp_has_prefix(blob, CP_LFS_POINTER_HEADER_CRLF);
+}
+
+cp_auth_admit_handoff_bundle :: (
+  has_commit: bool,
+  bundle_bytes: int,
+  has_unresolved_lfs_pointer: bool,
+  target_has_dirty_edits: bool,
+  target_branch_checked_out_elsewhere: bool,
+  peer_full_access: bool
+) -> int #effects() {
+  if !has_commit {
+    return CP_HANDOFF_DENY_NO_COMMIT;
+  }
+  if bundle_bytes <= 0 || bundle_bytes > CP_MAX_HANDOFF_BUNDLE_BYTES {
+    return CP_HANDOFF_DENY_SIZE;
+  }
+  if has_unresolved_lfs_pointer {
+    return CP_HANDOFF_DENY_LFS_POINTER;
+  }
+  if target_has_dirty_edits {
+    return CP_HANDOFF_DENY_DIRTY_TARGET;
+  }
+  if target_branch_checked_out_elsewhere {
+    return CP_HANDOFF_DENY_BRANCH_CHECKED_OUT;
+  }
+  if peer_full_access {
+    return CP_HANDOFF_ADMIT_FULL;
+  }
+  return CP_HANDOFF_ADMIT_FENCED;
+}
+
+cp_is_lower_hex_oid :: (sha: string) -> bool #effects(reads, traps) {
+  if sha.count != 40 && sha.count != 64 {
+    return false;
+  }
+  for i: 0..<sha.count {
+    c := sha[i];
+    is_num := c >= '0' && c <= '9';
+    is_hex := c >= 'a' && c <= 'f';
+    if !is_num && !is_hex {
+      return false;
+    }
+  }
+  return true;
+}
+
+cp_valid_role :: (role: string) -> bool #effects(reads) {
+  return role == "user" || role == "assistant" || role == "system" || role == "reasoning";
+}
+
+cp_validate_handoff_envelope :: (
+  env: CpHandoffEnvelope,
+  msgs: [] const CpHandoffMessage
+) -> bool #effects(reads, traps) {
+  if env.version != CP_HANDOFF_VERSION {
+    return false;
+  }
+  if env.bundle_bytes <= 0 || env.bundle_bytes > CP_MAX_HANDOFF_BUNDLE_BYTES {
+    return false;
+  }
+  if env.has_branch && (env.branch.count == 0 || env.branch.count > 256) {
+    return false;
+  }
+  if !cp_is_lower_hex_oid(env.tip_sha) {
+    return false;
+  }
+  if env.has_staged_tree && !cp_is_lower_hex_oid(env.staged_tree_sha) {
+    return false;
+  }
+  if !cp_is_lower_hex_oid(env.snapshot_commit_sha) {
+    return false;
+  }
+  if env.has_base_remote && (env.base_remote_url.count == 0 || env.base_remote_url.count > 1024) {
+    return false;
+  }
+  if env.fenced && env.has_adopted_at {
+    return false;
+  }
+  if env.has_adopted_at && env.adopted_at_ms < 0 {
+    return false;
+  }
+  if msgs.count > 512 {
+    return false;
+  }
+  for i: 0..<msgs.count {
+    if !cp_valid_role(msgs[i].role) || msgs[i].created_at_ms < 0 {
+      return false;
+    }
+  }
+  return true;
+}
+
+cp_handoff_write_json :: (
+  env: CpHandoffEnvelope,
+  msgs: [] const CpHandoffMessage,
+  out: [] u8
+) -> int #effects(all) {
+  if !cp_validate_handoff_envelope(env, msgs) {
+    return -1;
+  }
+  o: [1] Jo;
+  jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "schema"); jo_str(o[..], CP_HANDOFF_SCHEMA);
+  jo_key(o[..], "version"); jo_int(o[..], env.version);
+  jo_key(o[..], "bundleBytes"); jo_int(o[..], env.bundle_bytes);
+  jo_key(o[..], "branch");
+  if env.has_branch { jo_str(o[..], env.branch); } else { jo_null(o[..]); }
+  jo_key(o[..], "tipSha"); jo_str(o[..], env.tip_sha);
+  jo_key(o[..], "stagedTreeSha");
+  if env.has_staged_tree { jo_str(o[..], env.staged_tree_sha); } else { jo_null(o[..]); }
+  jo_key(o[..], "snapshotCommitSha"); jo_str(o[..], env.snapshot_commit_sha);
+  jo_key(o[..], "baseRemoteUrl");
+  if env.has_base_remote { jo_str(o[..], env.base_remote_url); } else { jo_null(o[..]); }
+  jo_key(o[..], "fenced"); jo_bool(o[..], env.fenced);
+  jo_key(o[..], "adoptedAtMs");
+  if env.has_adopted_at { jo_int(o[..], env.adopted_at_ms); } else { jo_null(o[..]); }
+  jo_key(o[..], "sanitizedMessages");
+  jo_arr(o[..]);
+  for i: 0..<msgs.count {
+    jo_obj(o[..]);
+    jo_key(o[..], "role"); jo_str(o[..], msgs[i].role);
+    jo_key(o[..], "text"); jo_str(o[..], msgs[i].text);
+    jo_key(o[..], "createdAtMs"); jo_int(o[..], msgs[i].created_at_ms);
+    jo_end(o[..]);
+  }
+  jo_end(o[..]);
+  jo_end(o[..]);
+  if o[0].bad {
+    return -1;
+  }
+  return o[0].n;
+}

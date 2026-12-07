@@ -141,6 +141,50 @@ export const renderEpochCompiledLedgerPrompt = (ledger: QSymbolicStateLedger): s
   return sections.join("\n\n")
 }
 
+/**
+ * Rewinds `QSymbolicStateLedger` to `targetSeq` on `Edit from here` / checkpoint restore
+ * (`#14419` Wave T3-N4, `#49964`):
+ * - Drops `confirmedInvariants` and `falsifiedDeadEnds` with `witnessSeq > targetSeq` so Agent Q
+ *   never hallucinates reverted edits or reverted dead ends as verified facts.
+ * - Resets `subgoals` whose `lockedAtSeq > targetSeq` (or whose `id` is in `retiredSubgoalIds`)
+ *   back to `"pending"` and removes `lockedAtSeq`.
+ * - Preserves `goalContract` and `compactionImmuneConstraints` intact.
+ */
+export const rewindSymbolicLedgerToSeq = (
+  ledger: QSymbolicStateLedger,
+  targetSeq: number,
+  retiredSubgoalIds?: ReadonlySet<string>
+): QSymbolicStateLedger => {
+  const valid = Schema.decodeUnknownSync(QSymbolicStateLedgerSchema)(ledger)
+  return Schema.decodeUnknownSync(QSymbolicStateLedgerSchema)({
+    goalContract: {
+      verbatimPrompt: valid.goalContract.verbatimPrompt,
+      acceptanceChecks: [...valid.goalContract.acceptanceChecks]
+    },
+    compactionImmuneConstraints: valid.compactionImmuneConstraints.map((c) => ({ ...c })),
+    confirmedInvariants: valid.confirmedInvariants
+      .filter((inv) => inv.witnessSeq <= targetSeq)
+      .map((inv) => ({ ...inv })),
+    activeHypotheses: valid.activeHypotheses.map((h) => ({ ...h })),
+    falsifiedDeadEnds: valid.falsifiedDeadEnds
+      .filter((d) => d.witnessSeq <= targetSeq)
+      .map((d) => ({ ...d })),
+    subgoals: valid.subgoals.map((g) => {
+      const lockedAfterTarget = g.lockedAtSeq !== undefined && g.lockedAtSeq > targetSeq
+      const explicitlyRetired = retiredSubgoalIds?.has(g.id) === true
+      if (lockedAfterTarget || explicitlyRetired) {
+        return {
+          id: g.id,
+          title: g.title,
+          verifyCommand: g.verifyCommand,
+          status: "pending" as const
+        }
+      }
+      return { ...g }
+    })
+  })
+}
+
 export const estimateMessagesTokenCount = (messages: ReadonlyArray<QDerivedChatMessage>): number => {
   let chars = 0
   for (const m of messages) {
