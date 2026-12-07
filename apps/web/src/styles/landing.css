@@ -215,6 +215,25 @@
   }
 }
 
+/* 404: one ring, two words, one link. */
+.oa-lp-notfound {
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+}
+
+.oa-lp-notfound-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--oa-ink-primary);
+  font-size: var(--text-title, 1.25rem);
+  font-weight: 500;
+  line-height: 26px;
+  letter-spacing: -0.02em;
+}
+
 @media (max-width: 640px) {
   .oa-lp-hero > .oa-lp-mark {
     width: 88px;

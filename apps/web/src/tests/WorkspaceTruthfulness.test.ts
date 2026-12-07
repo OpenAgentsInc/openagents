@@ -192,7 +192,7 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
         yield* Effect.gen(function*() {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
-          yield* play.expect(Locator.text("Page not found")).toExist()
+          yield* play.expect(Locator.text("Not found")).toExist()
           yield* play.expect(Locator.testId("ui-showcase")).toBeAbsent()
           yield* play.expect(Locator.testId("ui-sidebar-showcase")).toBeAbsent()
           yield* play.expect(Locator.testId("ui-desktop-kit-page")).toBeAbsent()

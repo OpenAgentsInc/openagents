@@ -12,6 +12,7 @@ import {
   LoadingIndicator
 } from "@openagentsinc/ui/primitives"
 import { AuthCardHead } from "../components/AuthCardHead.ts"
+import { SiteHeader } from "../components/SiteChrome.ts"
 import {
   CommandAck,
   FocusLoginInputCommand,
@@ -522,6 +523,7 @@ export const LoginPage = Html.component({
       .class("lw-page")
       .attrs({ "data-testid": "login-page" })
       .children(
+        isDesktop ? null : SiteHeader(h, "/login"),
         h.section.class("lw-box").children(
           AuthCardHead(h, {
             line: subtitle,

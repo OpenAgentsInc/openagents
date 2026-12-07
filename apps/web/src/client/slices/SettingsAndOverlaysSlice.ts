@@ -1,3 +1,5 @@
+import { RingGlyph } from "@openagentsinc/ui"
+import { SiteFooter, SiteHeader } from "../components/SiteChrome.ts"
 import { Command, Component, Router, Subscription } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
@@ -22,7 +24,6 @@ import {
   Button,
   ButtonLink,
   Dialog,
-  EmptyMessage,
   Input,
   UndoToast
 } from "@openagentsinc/ui/primitives"
@@ -416,6 +417,29 @@ export const renderUiShowcaseOrNotFoundView = (
     model.route._tag === "NotFound" || (isUiShowcaseRoute(model.route) && uiRouteBlocked)
   const isScrollableUiShowcase = isUiRoute || isUiComposerRoute || isUiDesktopKitRoute
 
+  // 404: the public header and footer around one ring, two words and one link.
+  if (isNotFound) {
+    return ThemeProvider(h, { theme: "dark", className: "oa-lp-shell" }).children(
+      SiteHeader(h, ""),
+      h.main.class("oa-lp-main oa-lp-notfound").attrs({ "data-testid": "not-found" }).children(
+        h.h1.class("oa-lp-notfound-line").children(
+          RingGlyph(h, { state: "idle", size: 12 }),
+          h.span("Not found")
+        ),
+        ButtonLink(h, {
+          href: AppRoute.print(AppRoute.Home()),
+          native: true,
+          color: "primary",
+          variant: "solid",
+          size: "md",
+          attrs: { "data-native-nav": "true" },
+          children: "Home"
+        })
+      ),
+      SiteFooter(h, "")
+    )
+  }
+
   return ThemeProvider(h, {
     theme: model.theme,
     className: isScrollableUiShowcase ? "flex min-h-screen flex-col" : "flex h-screen flex-col"
@@ -476,22 +500,7 @@ export const renderUiShowcaseOrNotFoundView = (
               key: "ui-desktop-kit-page",
               props: { theme: model.theme }
             })
-          : isNotFound
-            ? h.main.class("flex flex-1 items-center justify-center p-8").children(
-                EmptyMessage(h, {
-                  icon: "alert-circle",
-                  title: "Page not found",
-                  description: "The requested route does not exist.",
-                  actions: ButtonLink(h, {
-                    href: AppRoute.print(AppRoute.Home()),
-                    color: "primary",
-                    variant: "solid",
-                    size: "sm",
-                    children: "Return to OpenAgents"
-                  })
-                })
-              )
-            : null
+          : null
   )
 }
 

@@ -242,7 +242,7 @@ describe("Public Teams & Public Follow-Along Projects", () => {
   )
 
   it.effect(
-    "SSRs /openagents/psionic-ergo and /p with full Institute Noir UI without authentication",
+    "SSRs /openagents/psionic-ergo and /p as flat rows under the shared header without authentication",
     () =>
       Effect.gen(function*() {
         const store = TeamProjectStore.makeMemory()
@@ -323,12 +323,10 @@ describe("Public Teams & Public Follow-Along Projects", () => {
           )
         )
         expect(ergoSsr.html).toContain("Psionic: Amazon Ergo 1.1T Support")
-        expect(ergoSsr.html).toContain("1.1T / 55B")
-        expect(ergoSsr.html).toContain("4 / 5 SHIPPED")
         expect(ergoSsr.html).toContain("Milestone D")
         expect(ergoSsr.html).toContain("#14247")
-        expect(ergoSsr.html).toContain("c275b28d0f")
-        expect(ergoSsr.html).toContain("public-graph-3d-host")
+        expect(ergoSsr.html).toContain("public-project-milestones")
+        expect(ergoSsr.html).toContain("oa-site-header")
 
         const dirSsr = yield* ssr(App, Router.props(AppRoute)).pipe(
           Effect.provide(
@@ -338,7 +336,8 @@ describe("Public Teams & Public Follow-Along Projects", () => {
             )
           )
         )
-        expect(dirSsr.html).toContain("Follow OpenAgents Engineering Live")
+        expect(dirSsr.html).toContain("public-projects-list")
+        expect(dirSsr.html).toContain("oa-site-header")
         expect(dirSsr.html).toContain("Psionic: Amazon Ergo 1.1T Support")
       })
   )

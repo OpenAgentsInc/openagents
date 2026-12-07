@@ -3,6 +3,8 @@
 @source "../../../packages/ui/src";
 @source "./";
 @import "@openagentsinc/ui/styles/app.css";
+@import "./styles/site-chrome.css";
+@import "./styles/landing.css";
 @import "./styles/login.css";
 @import "./styles/qwen4-viz.css";
 @import "./styles/swarm-client.css";

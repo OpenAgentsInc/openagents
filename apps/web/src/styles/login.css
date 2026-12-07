@@ -31,6 +31,14 @@
   color: var(--oa-ink-primary);
 }
 
+/* The shared public header sits at the top; the column stays centred. */
+.lw-page > .oa-site-header {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+}
+
 /* Login: a bare column on the void. */
 .lw-box,
 .lw-card {
