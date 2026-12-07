@@ -33,6 +33,16 @@ describe("ValueChip (#14429, COMPONENT-LIBRARY §4.6)", () => {
     expect(warn).toHaveBeenCalledTimes(1)
   })
 
+  it("does not check a named value against the budget, and truncates it", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    const html = await renderView((h) =>
+      ValueChip(h, { value: "Claude Opus 4.5 Thinking", label: "Model", named: true })
+    )
+    expect(warn).not.toHaveBeenCalled()
+    expect(html).toContain('data-named="true"')
+    expect(cssRule(darklitCss(), ".oa-value-chip-value")).toContain("text-overflow: ellipsis")
+  })
+
   it("is 24px high with a hairline, 13px text, no fill and a 36/44px target", () => {
     const css = darklitCss()
     const rest = cssRule(css, ".oa-value-chip {")

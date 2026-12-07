@@ -46,6 +46,11 @@ export default defineStories({
     Branch: { args: { value: "main" } },
     Schedule: { args: { value: "Weekly" } },
     TwoWords: { args: { value: "Fable 5" } },
+    Named: {
+      render: (h) =>
+        ValueChip(h, { value: "Claude Opus 4.5", label: "Model", named: true, testId: "chip" }),
+      budget: { words: 3 }
+    },
     Matrix: { matrix: { expanded: "*", disabled: "*" } }
   },
   budget: { words: 2 }

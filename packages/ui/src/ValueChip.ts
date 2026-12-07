@@ -15,6 +15,12 @@ export interface ValueChipOptions<Msg> {
   /** The value. At most 2 words. */
   readonly value: string
   /**
+   * The value is a name the person or a catalogue chose (a model, a folder, a
+   * branch), not copy we wrote. It truncates and is not checked against the
+   * word budget.
+   */
+  readonly named?: boolean | undefined
+  /**
    * What the value is, for assistive technology only: `Model`, `Branch`.
    * The accessible name becomes `Model: Opus`.
    */
@@ -32,7 +38,9 @@ export interface ValueChipOptions<Msg> {
 export const VALUE_CHIP_WORDS = 2
 
 export const ValueChip = <Msg>(h: Html.H<Msg>, options: ValueChipOptions<Msg>) => {
-  checkWordBudget("ValueChip", "value", options.value, VALUE_CHIP_WORDS)
+  if (options.named !== true) {
+    checkWordBudget("ValueChip", "value", options.value, VALUE_CHIP_WORDS)
+  }
   const expanded = options.expanded === true
   const button = h.button
     .class(options.className ? `oa-value-chip ${options.className}` : "oa-value-chip")
@@ -42,6 +50,7 @@ export const ValueChip = <Msg>(h: Html.H<Msg>, options: ValueChipOptions<Msg>) =
       "aria-expanded": expanded ? "true" : "false",
       "aria-controls": options.controls,
       "aria-label": options.label !== undefined ? `${options.label}: ${options.value}` : undefined,
+      "data-named": options.named === true ? "true" : undefined,
       disabled: options.disabled ? "" : undefined,
       "data-testid": options.testId
     })
