@@ -31,18 +31,24 @@ import {
   type IconName
 } from "@openagentsinc/ui/icons"
 import {
-  Alert,
-  Badge,
   Button,
   CopyButton,
   Dialog,
   Input,
   MarkdownView,
+  MoreMenu,
   Select,
   Switch,
   Tabs,
   Textarea
 } from "@openagentsinc/ui/primitives"
+import {
+  SettingsAdvanced,
+  SettingsNote,
+  SettingsRow,
+  SettingsSection,
+  toggleSettingsAdvanced
+} from "@openagentsinc/ui/workbench"
 import {
   ArchiveProjectCommand,
   CommandAck,
@@ -103,13 +109,16 @@ export const ProjectSettingsModalModel = Schema.Struct({
   draftMemoryDoc: Schema.String,
   saving: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
-  notice: Schema.NullOr(Schema.String)
+  notice: Schema.NullOr(Schema.String),
+  /** The open `Advanced` folds, one per tab. */
+  advancedOpen: Schema.Array(Schema.String)
 })
 export type ProjectSettingsModalModel = typeof ProjectSettingsModalModel.Type
 
 export const ProjectSettingsModalMessage = UiSchema.TaggedEnum({
   Closed: {},
   SelectedTab: { tab: ProjectSettingsTab },
+  ToggledAdvanced: { id: Schema.String, open: Schema.Boolean },
   UpdatedName: { value: Schema.String },
   PickedIcon: { icon: Schema.String },
   UpdatedDescription: { value: Schema.String },
@@ -171,10 +180,10 @@ const PROJECT_ICON_CHOICES: ReadonlyArray<IconName> = [
 ]
 
 const EFFORT_ITEMS = [
-  { value: "low", label: "Low (fast & light)" },
-  { value: "medium", label: "Medium (balanced)" },
-  { value: "high", label: "High (deep reasoning)" },
-  { value: "max", label: "Max (maximum depth)" }
+  { value: "low", label: "Low" },
+  { value: "medium", label: "Medium" },
+  { value: "high", label: "High" },
+  { value: "max", label: "Max" }
 ] as const
 
 const HARNESS_ITEMS = [
@@ -183,15 +192,15 @@ const HARNESS_ITEMS = [
 ] as const
 
 const EXECUTION_TARGET_ITEMS = [
-  { value: "auto", label: "Auto (smart cloud / local placement)" },
-  { value: "cloud", label: "Cloud sandbox" },
+  { value: "auto", label: "Auto" },
+  { value: "cloud", label: "Cloud" },
   { value: "desktop", label: "Connected workstation" }
 ] as const
 
 const VISIBILITY_ITEMS = [
-  { value: "private", label: "Private (only you)" },
-  { value: "team", label: "Team (all team members)" },
-  { value: "public", label: "Public (read-only links)" }
+  { value: "private", label: "Only you" },
+  { value: "team", label: "Team" },
+  { value: "public", label: "Anyone with link" }
 ] as const
 
 const toEffort = (raw: string): EffortLevel =>
@@ -217,7 +226,7 @@ const buildAccountSelectItems = (
   accounts: ReadonlyArray<ProviderAccountPublic> | undefined
 ): ReadonlyArray<{ readonly value: string; readonly label: string }> => {
   const items: Array<{ readonly value: string; readonly label: string }> = [
-    { value: "__default__", label: "OpenAgents Managed (default)" }
+    { value: "__default__", label: "OpenAgents" }
   ]
   const seen = new Set<string>([MANAGED_PROVIDER_ACCOUNT_ID])
   for (const acct of accounts ?? []) {
@@ -315,11 +324,14 @@ export const ProjectSettingsModal = Html.component({
     editingRawMemory: false,
     saving: false,
     error: null,
-    notice: null
+    notice: null,
+    advancedOpen: []
   }),
   update: {
     Closed: ($) => $.evolve({ error: null, notice: null }).emit(ProjectSettingsModalEmit.RequestedClose()),
     SelectedTab: ($, { tab }) => $.evolve({ activeTab: tab, error: null, notice: null }),
+    ToggledAdvanced: ($, { id, open }) =>
+      $.evolve({ advancedOpen: toggleSettingsAdvanced($.model.advancedOpen, id, open) }),
     UpdatedName: ($, { value }) => $.evolve({ draftName: value, error: null }),
     PickedIcon: ($, { icon }) => $.evolve({ draftIcon: icon, error: null }),
     UpdatedDescription: ($, { value }) => $.evolve({ draftDescription: value, error: null }),
@@ -365,7 +377,7 @@ export const ProjectSettingsModal = Html.component({
       const parsed = parseRepoSpec($.model.repoInput)
       if (!parsed) {
         return $.evolve({
-          error: "Enter a GitHub repository like owner/repo or owner/repo@branch."
+          error: "Enter a repo like owner/repo."
         })
       }
       if ($.model.draftRepos.some((r) => r.slug.toLowerCase() === parsed.slug.toLowerCase())) {
@@ -402,7 +414,7 @@ export const ProjectSettingsModal = Html.component({
       if ($.model.repoInput.trim().length > 0) {
         const extra = parseRepoSpec($.model.repoInput)
         if (!extra) {
-          return $.evolve({ error: "Invalid repo spec — use owner/repo." })
+          return $.evolve({ error: "Enter a repo like owner/repo." })
         }
         if (!repos.some((r) => r.slug.toLowerCase() === extra.slug.toLowerCase())) {
           repos = [...repos, extra]
@@ -469,14 +481,14 @@ export const ProjectSettingsModal = Html.component({
           saving: false,
           ...seedFromProject(result.project),
           error: null,
-          notice: "Project settings saved."
+          notice: "Saved."
         }).emit(ProjectSettingsModalEmit.ChangedProject()),
     UpdatedMemoryInstruction: ($, { value }) =>
       $.evolve({ memoryInstruction: value, error: null }),
     ClickedApplyMemoryInstruction: ($) => {
       const text = $.model.memoryInstruction.trim()
       if (text.length === 0) {
-        return $.evolve({ error: "Describe what to remember, update, or remove." })
+        return $.evolve({ error: "Say what to remember or forget." })
       }
       return $.evolve({ saving: true, error: null, notice: null }).run(
         Command.map(
@@ -517,7 +529,7 @@ export const ProjectSettingsModal = Html.component({
           editingRawMemory: false,
           draftMemoryDoc: result.project.memoryDoc ?? "",
           error: null,
-          notice: "Updated MEMORY.md."
+          notice: "Memory updated."
         }).emit(ProjectSettingsModalEmit.ChangedProject()),
     ClickedArchive: ($) =>
       $.evolve({ saving: true, error: null, notice: null }).run(
@@ -554,6 +566,7 @@ export const ProjectSettingsModal = Html.component({
     const project = workspace.project
     const usage = workspace.usage
     const cachedLower = new Set(props.cachedRepos.map((s) => s.toLowerCase()))
+    const activeTab: ProjectSettingsTab = model.activeTab === "debug" ? "usage" : model.activeTab
 
     const scopedEnvs = filterEnvironmentsForContext({
       environments: props.environments,
@@ -563,7 +576,7 @@ export const ProjectSettingsModal = Html.component({
       includeEnvId: project.defaultEnvironmentId
     })
     const envItems = [
-      { value: "__default__", label: "Use workspace default" },
+      { value: "__default__", label: "Workspace default" },
       ...scopedEnvs.map((e) => ({ value: e.id, label: e.name }))
     ]
     const accountItems = buildAccountSelectItems(props.providerAccounts)
@@ -609,680 +622,608 @@ export const ProjectSettingsModal = Html.component({
       2
     )
 
+    const onToggleAdvanced = (id: string, open: boolean) =>
+      ProjectSettingsModalMessage.ToggledAdvanced({ id, open })
+
+    const selectControl = (options: {
+      readonly key: string
+      readonly value: string
+      readonly items: ReadonlyArray<{ readonly value: string; readonly label: string }>
+      readonly ariaLabel: string
+      readonly testId?: string
+      readonly onPick: (value: string) => ProjectSettingsModalMessage
+    }) =>
+      Select(h, {
+        key: options.key,
+        props: {
+          value: options.value,
+          items: [...options.items],
+          size: "sm",
+          variant: "outline",
+          ariaLabel: options.ariaLabel,
+          ...(options.testId !== undefined ? { testId: options.testId } : {})
+        },
+        onEmit: { Picked: ({ value }) => options.onPick(value) }
+      })
+
+    const switchRow = (options: {
+      readonly key: string
+      readonly label: string
+      readonly checked: boolean
+      readonly hint?: string
+      readonly testId?: string
+      readonly onChange: (checked: boolean) => ProjectSettingsModalMessage
+    }) =>
+      SettingsRow(h, {
+        key: options.key,
+        label: options.label,
+        ...(options.hint !== undefined
+          ? { hint: { id: `project-settings-hint-${options.key}`, sentence: options.hint } }
+          : {}),
+        control: Switch(h, {
+          checked: options.checked,
+          ariaLabel: options.label,
+          ...(options.testId !== undefined ? { testId: options.testId } : {}),
+          onCheckedChange: options.onChange
+        })
+      })
+
+    const selectRow = (options: {
+      readonly key: string
+      readonly label: string
+      readonly value: string
+      readonly items: ReadonlyArray<{ readonly value: string; readonly label: string }>
+      readonly ariaLabel: string
+      readonly testId?: string
+      readonly hint?: string
+      readonly onPick: (value: string) => ProjectSettingsModalMessage
+    }) =>
+      SettingsRow(h, {
+        key: `row-${options.key}`,
+        label: options.label,
+        ...(options.hint !== undefined
+          ? { hint: { id: `project-settings-hint-${options.key}`, sentence: options.hint } }
+          : {}),
+        control: selectControl(options)
+      })
+
+    const metricRow = (label: string, value: number) =>
+      SettingsRow(h, {
+        key: `metric-${label}`,
+        pair: { primary: label, muted: String(value) }
+      })
+
+    const generalTab = () =>
+      SettingsSection(h, {
+        title: "General",
+        hideTitle: true,
+        testId: "project-settings-general",
+        rows: [
+          SettingsRow(h, {
+            key: "row-name",
+            label: "Name",
+            control: Input(h, {
+              value: model.draftName,
+              size: "sm",
+              ariaLabel: "Project name",
+              testId: "project-settings-name-input",
+              onInput: (value) => ProjectSettingsModalMessage.UpdatedName({ value })
+            })
+          }),
+          selectRow({
+            key: `settings-thread-model-${model.draftThreadProviderAccountId}`,
+            label: "Model",
+            value: model.draftThreadModel,
+            items: threadModelItems,
+            ariaLabel: "Default thread model",
+            testId: "project-settings-thread-model",
+            hint: "The model new threads start with.",
+            onPick: (value) => ProjectSettingsModalMessage.UpdatedThreadModel({ value })
+          })
+        ],
+        after: [
+          h.div.class("oa-settings-fields").children(
+            Textarea(h, {
+              value: model.draftGoal,
+              placeholder: "Project goal",
+              rows: 2,
+              maxRows: 8,
+              autoResize: true,
+              size: "sm",
+              attrs: {
+                "aria-label": "Project goal",
+                "data-testid": "project-settings-goal-input"
+              },
+              onInput: (value) => ProjectSettingsModalMessage.UpdatedGoal({ value })
+            }),
+            SettingsNote(h, { text: `${model.draftGoal.length} / 8,000` })
+          ),
+          SettingsAdvanced(h, {
+            id: "general",
+            openIds: model.advancedOpen,
+            onToggle: onToggleAdvanced,
+            rows: [
+              selectRow({
+                key: "settings-visibility-select",
+                label: "Visibility",
+                value: model.draftVisibility,
+                items: VISIBILITY_ITEMS,
+                ariaLabel: "Project visibility",
+                onPick: (value) => ProjectSettingsModalMessage.UpdatedVisibility({ value })
+              }),
+              SettingsRow(h, {
+                key: "row-icon",
+                label: "Icon",
+                control: h.div.class("flex flex-wrap items-center gap-1").children(
+                  ...PROJECT_ICON_CHOICES.map((iconName) =>
+                    Button(h, {
+                      key: iconName,
+                      color: "secondary",
+                      variant: model.draftIcon === iconName ? "soft" : "ghost",
+                      size: "xs",
+                      uniform: true,
+                      attrs: {
+                        "aria-label": `Icon ${iconName}`,
+                        "aria-pressed": model.draftIcon === iconName ? "true" : "false"
+                      },
+                      onClick: ProjectSettingsModalMessage.PickedIcon({ icon: iconName }),
+                      children: Icon(h, { name: iconName, size: 14 })
+                    })
+                  )
+                )
+              }),
+              selectRow({
+                key: "settings-thread-account",
+                label: "Thread account",
+                value: model.draftThreadProviderAccountId,
+                items: accountItems,
+                ariaLabel: "Default thread provider account",
+                testId: "project-settings-thread-account",
+                onPick: (value) => ProjectSettingsModalMessage.UpdatedThreadProviderAccount({ value })
+              }),
+              selectRow({
+                key: "settings-thread-effort",
+                label: "Thread effort",
+                value: model.draftThreadEffort,
+                items: EFFORT_ITEMS,
+                ariaLabel: "Default thread effort",
+                testId: "project-settings-thread-effort",
+                onPick: (value) => ProjectSettingsModalMessage.UpdatedThreadEffort({ value })
+              }),
+              selectRow({
+                key: "settings-thread-harness",
+                label: "Thread harness",
+                value: model.draftThreadHarness,
+                items: HARNESS_ITEMS,
+                ariaLabel: "Default thread harness",
+                testId: "project-settings-thread-harness",
+                onPick: (value) => ProjectSettingsModalMessage.UpdatedThreadHarness({ value })
+              }),
+              selectRow({
+                key: "settings-coord-account",
+                label: "Coordinator account",
+                value: model.draftCoordinatorProviderAccountId,
+                items: accountItems,
+                ariaLabel: "Coordinator provider account",
+                testId: "project-settings-coord-account",
+                onPick: (value) =>
+                  ProjectSettingsModalMessage.UpdatedCoordinatorProviderAccount({ value })
+              }),
+              selectRow({
+                key: `settings-coord-model-${model.draftCoordinatorProviderAccountId}`,
+                label: "Coordinator model",
+                value: model.draftCoordinatorModel,
+                items: coordModelItems,
+                ariaLabel: "Coordinator model",
+                testId: "project-settings-coord-model",
+                onPick: (value) => ProjectSettingsModalMessage.UpdatedCoordinatorModel({ value })
+              }),
+              selectRow({
+                key: "settings-coord-effort",
+                label: "Coordinator effort",
+                value: model.draftCoordinatorEffort,
+                items: EFFORT_ITEMS,
+                ariaLabel: "Coordinator effort",
+                testId: "project-settings-coord-effort",
+                onPick: (value) => ProjectSettingsModalMessage.UpdatedCoordinatorEffort({ value })
+              }),
+              selectRow({
+                key: "settings-coord-harness",
+                label: "Coordinator harness",
+                value: model.draftCoordinatorHarness,
+                items: HARNESS_ITEMS,
+                ariaLabel: "Coordinator harness",
+                testId: "project-settings-coord-harness",
+                onPick: (value) => ProjectSettingsModalMessage.UpdatedCoordinatorHarness({ value })
+              }),
+              selectRow({
+                key: "settings-default-target",
+                label: "Runs on",
+                value: model.draftDefaultExecutionTarget,
+                items: EXECUTION_TARGET_ITEMS,
+                ariaLabel: "Default execution target",
+                testId: "project-settings-default-target",
+                onPick: (value) =>
+                  ProjectSettingsModalMessage.UpdatedDefaultExecutionTarget({ value })
+              }),
+              SettingsRow(h, {
+                key: "row-max-threads",
+                label: "Threads at once",
+                hint: { id: "project-settings-hint-max-threads", sentence: "From 1 to 16." },
+                control: Input(h, {
+                  value: model.draftMaxConcurrentThreads,
+                  size: "sm",
+                  ariaLabel: "Max concurrent threads",
+                  testId: "project-settings-max-threads-input",
+                  onInput: (value) => ProjectSettingsModalMessage.UpdatedMaxConcurrent({ value })
+                })
+              }),
+              switchRow({
+                key: "plan",
+                label: "Plan first",
+                hint: "Plan before starting threads.",
+                checked: model.draftPlanBeforeStart,
+                testId: "project-settings-plan-switch",
+                onChange: (checked) => ProjectSettingsModalMessage.ToggledPlanBeforeStart({ checked })
+              }),
+              switchRow({
+                key: "autocontinue",
+                label: "Resume after limits",
+                hint: "Continue when usage limits reset.",
+                checked: model.draftAutoContinue,
+                testId: "project-settings-autocontinue-switch",
+                onChange: (checked) => ProjectSettingsModalMessage.ToggledAutoContinue({ checked })
+              }),
+              switchRow({
+                key: "pause",
+                label: "Paused",
+                hint: "Stops new threads and routines.",
+                checked: model.draftPaused,
+                testId: "project-settings-pause-switch",
+                onChange: (checked) => ProjectSettingsModalMessage.ToggledPaused({ checked })
+              }),
+              switchRow({
+                key: "pin",
+                label: "Pinned",
+                checked: model.draftPinned,
+                onChange: (checked) => ProjectSettingsModalMessage.ToggledPinned({ checked })
+              })
+            ],
+            children: [
+              Textarea(h, {
+                value: model.draftInstructions,
+                placeholder: "Run tests before every PR",
+                rows: 3,
+                maxRows: 10,
+                autoResize: true,
+                size: "sm",
+                attrs: {
+                  "aria-label": "Project instructions",
+                  "data-testid": "project-settings-instructions-input"
+                },
+                onInput: (value) => ProjectSettingsModalMessage.UpdatedInstructions({ value })
+              }),
+              SettingsNote(h, { text: `${model.draftInstructions.length} / 16,000` })
+            ]
+          })
+        ]
+      })
+
+    const memoryTab = () =>
+      SettingsSection(h, {
+        title: "Memory",
+        hideTitle: true,
+        testId: "project-settings-memory",
+        rows: [
+          SettingsRow(h, {
+            key: "row-memory-updated",
+            pair: { primary: "Updated", muted: formatTimestamp(project.memoryUpdatedAtMs) },
+            hint: {
+              id: "project-settings-hint-memory",
+              name: "Memory",
+              sentence: "Every thread in this project reads this memory."
+            },
+            control: Button(h, {
+              color: "secondary",
+              variant: "ghost",
+              size: "xs",
+              attrs: { "data-testid": "memory-toggle-raw-btn" },
+              onClick: ProjectSettingsModalMessage.ToggledRawMemoryEditor(),
+              children: model.editingRawMemory ? "Preview" : "Edit"
+            })
+          })
+        ],
+        after: [
+          h.div.class("oa-settings-fields").children(
+            h.div.class("flex items-center gap-2").children(
+              h.div.class("min-w-0 flex-1").children(
+                Input(h, {
+                  value: model.memoryInstruction,
+                  placeholder: "Remember to run tests",
+                  size: "sm",
+                  ariaLabel: "Memory instruction",
+                  testId: "memory-instruction-input",
+                  onInput: (value) =>
+                    ProjectSettingsModalMessage.UpdatedMemoryInstruction({ value }),
+                  onKeyDown: ({ key }) =>
+                    key === "Enter"
+                      ? ProjectSettingsModalMessage.ClickedApplyMemoryInstruction()
+                      : undefined
+                })
+              ),
+              Button(h, {
+                color: "secondary",
+                variant: "outline",
+                size: "sm",
+                loading: model.saving,
+                attrs: { "data-testid": "memory-apply-btn" },
+                onClick: ProjectSettingsModalMessage.ClickedApplyMemoryInstruction(),
+                children: "Apply"
+              })
+            ),
+            model.editingRawMemory
+              ? h.div.class("flex flex-col gap-2").children(
+                Textarea(h, {
+                  value: model.draftMemoryDoc,
+                  rows: 10,
+                  maxRows: 18,
+                  autoResize: true,
+                  size: "sm",
+                  attrs: {
+                    "aria-label": "Raw MEMORY.md",
+                    "data-testid": "memory-raw-textarea"
+                  },
+                  onInput: (value) => ProjectSettingsModalMessage.UpdatedRawMemory({ value })
+                }),
+                h.div.class("flex justify-end").children(
+                  Button(h, {
+                    color: "secondary",
+                    variant: "outline",
+                    size: "sm",
+                    loading: model.saving,
+                    attrs: { "data-testid": "memory-save-raw-btn" },
+                    onClick: ProjectSettingsModalMessage.ClickedSaveRawMemory(),
+                    children: "Save memory"
+                  })
+                )
+              )
+              : h.div
+                .attrs({ "data-testid": "memory-preview" })
+                .class("max-h-72 overflow-y-auto text-xs")
+                .children(
+                  currentMemory.length > 0
+                    ? MarkdownView(h, { content: currentMemory })
+                    : SettingsNote(h, { text: "No memory yet." })
+                )
+          )
+        ]
+      })
+
+    const environmentTab = () =>
+      h.div.class("flex flex-col gap-4").children(
+        SettingsSection(h, {
+          title: "Environment",
+          hideTitle: true,
+          testId: "project-settings-environment",
+          rows: [
+            selectRow({
+              key: "settings-env-select",
+              label: "Environment",
+              value: model.draftEnvId,
+              items: envItems,
+              ariaLabel: "Default environment",
+              hint: "Where new threads run.",
+              onPick: (value) => ProjectSettingsModalMessage.UpdatedEnvId({ value })
+            })
+          ]
+        }),
+        SettingsSection(h, {
+          title: "Repos",
+          testId: "project-settings-repos",
+          rows: model.draftRepos.map((repo) => {
+            const warm = cachedLower.has(repo.slug.toLowerCase())
+            return SettingsRow(h, {
+              key: `repo-${repo.slug}`,
+              icon: "git-branch",
+              ...(warm
+                ? { pair: { primary: repo.slug, muted: "Ready" } }
+                : { title: repo.slug }),
+              hint: {
+                id: `project-settings-hint-repo-${repo.slug}`,
+                name: "Repo",
+                sentence: `Cloned to ./${repoDirName(repo)}.`
+              },
+              control: Button(h, {
+                color: "secondary",
+                variant: "ghost",
+                size: "xs",
+                uniform: true,
+                attrs: { "aria-label": `Remove ${repo.slug}` },
+                onClick: ProjectSettingsModalMessage.RemovedRepo({ slug: repo.slug }),
+                children: Icon(h, { name: "x", size: 12 })
+              })
+            })
+          }),
+          after: [
+            model.draftRepos.length === 0
+              ? SettingsNote(h, { text: "No repos. Threads use the environment's repos." })
+              : null,
+            h.div.class("oa-settings-fields").children(
+              h.div.class("flex items-center gap-2").children(
+                h.div.class("min-w-0 flex-1").children(
+                  Input(h, {
+                    value: model.repoInput,
+                    placeholder: "owner/repo",
+                    size: "sm",
+                    ariaLabel: "Add repository",
+                    onInput: (value) => ProjectSettingsModalMessage.UpdatedRepoInput({ value }),
+                    onKeyDown: ({ key }) =>
+                      key === "Enter" ? ProjectSettingsModalMessage.AddedRepo() : undefined
+                  })
+                ),
+                Button(h, {
+                  color: "secondary",
+                  variant: "outline",
+                  size: "sm",
+                  onClick: ProjectSettingsModalMessage.AddedRepo(),
+                  children: "Add"
+                })
+              )
+            ),
+            props.cachedRepos.length > 0
+              ? SettingsAdvanced(h, {
+                id: "environment",
+                openIds: model.advancedOpen,
+                onToggle: onToggleAdvanced,
+                rows: props.cachedRepos.slice(0, 4).map((slug) =>
+                  SettingsRow(h, {
+                    key: `cached-${slug}`,
+                    icon: "git-branch",
+                    pair: { primary: slug, muted: "Ready" },
+                    control: Button(h, {
+                      color: "secondary",
+                      variant: "ghost",
+                      size: "xs",
+                      onClick: ProjectSettingsModalMessage.QuickAddedRepo({ slug }),
+                      children: "Add"
+                    })
+                  })
+                )
+              })
+              : null
+          ]
+        })
+      )
+
+    const usageTab = () =>
+      h.div.class("flex flex-col gap-4").children(
+        SettingsSection(h, {
+          title: "Usage",
+          hideTitle: true,
+          testId: "project-settings-usage",
+          rows: [
+            metricRow("Threads", usage.totalThreads),
+            metricRow("Working", usage.workingThreads),
+            metricRow("Open PRs", usage.openPrs),
+            metricRow("Total Turns", usage.totalTurns)
+          ]
+        }),
+        SettingsSection(h, {
+          title: "Activity",
+          rows: workspace.activity.slice(0, 20).map((entry, idx) =>
+            SettingsRow(h, {
+              key: `activity-${entry.createdAtMs}-${idx}`,
+              title: entry.summary,
+              control: h.span.class("oa-settings-value").children(entry.action.replace(/_/g, " "))
+            })
+          ),
+          after: [
+            workspace.activity.length === 0 ? SettingsNote(h, { text: "No activity yet." }) : null,
+            SettingsAdvanced(h, {
+              id: "usage",
+              openIds: model.advancedOpen,
+              onToggle: onToggleAdvanced,
+              rows: [
+                metricRow("Waiting on you", usage.waitingThreads),
+                metricRow("Ready for review", usage.reviewThreads),
+                metricRow("Merged PRs", usage.mergedPrs),
+                metricRow("Artifacts", usage.artifactCount),
+                metricRow("Routines", usage.activeRoutines),
+                metricRow("Connectors", usage.connectedServices),
+                SettingsRow(h, {
+                  key: "row-debug",
+                  label: "Project data",
+                  control: CopyButton(h, {
+                    key: `copy-debug-${project.id}`,
+                    props: {
+                      copyValue: debugText,
+                      size: "xs",
+                      variant: "ghost",
+                      color: "secondary",
+                      ariaLabel: "Copy project data"
+                    }
+                  })
+                })
+              ],
+              children: [
+                h.pre
+                  .attrs({ "data-testid": "project-settings-debug-pre" })
+                  .class("max-h-72 overflow-auto font-mono text-xs text-secondary")
+                  .children(debugText)
+              ]
+            })
+          ]
+        })
+      )
+
+    const canSave = activeTab === "general" || activeTab === "environment"
+
     return Dialog(h, {
       key: `project-settings-dialog-${project.id}`,
       open: props.open,
       onClose: ProjectSettingsModalMessage.Closed(),
-      title: `Project Settings · ${project.name}`,
-      description:
-        "Configure coordinator & thread models, working preferences, MEMORY.md, repositories, and usage.",
+      title: "Project settings",
       size: "lg",
       testId: "project-settings-modal",
-      children: h.div.class("flex flex-col gap-4").children(
-        model.error !== null
-          ? Alert(h, { color: "danger", variant: "soft", description: model.error })
-          : null,
-        model.notice !== null
-          ? Alert(h, { color: "success", variant: "soft", description: model.notice })
-          : null,
-
+      children: h.div.class("flex flex-col gap-3").children(
         Tabs(h, {
           key: `project-settings-tabs-${project.id}`,
-          value: model.activeTab,
+          value: activeTab,
           testId: "project-settings-tabs",
           onSelect: (tab) => ProjectSettingsModalMessage.SelectedTab({ tab: toSettingsTab(tab) }),
           tabs: [
-            {
-              value: "general",
-              label: "General",
-              icon: "sliders",
-              panel: () =>
-                h.div.class("flex flex-col gap-4 pt-3").children(
-                  h.div.class("grid grid-cols-1 gap-3 sm:grid-cols-2").children(
-                    h.div.class("flex flex-col gap-1.5").children(
-                      h.span.class("text-xs font-medium text-secondary").children("Project Name"),
-                      Input(h, {
-                        value: model.draftName,
-                        size: "sm",
-                        ariaLabel: "Project name",
-                        testId: "project-settings-name-input",
-                        onInput: (value) => ProjectSettingsModalMessage.UpdatedName({ value })
-                      })
-                    ),
-                    h.div.class("flex flex-col gap-1.5").children(
-                      h.span.class("text-xs font-medium text-secondary").children("Visibility"),
-                      Select(h, {
-                        key: "settings-visibility-select",
-                        props: {
-                          value: model.draftVisibility,
-                          items: [...VISIBILITY_ITEMS],
-                          size: "sm",
-                          block: true,
-                          ariaLabel: "Project visibility"
-                        },
-                        onEmit: {
-                          Picked: ({ value }) =>
-                            ProjectSettingsModalMessage.UpdatedVisibility({ value })
-                        }
-                      })
-                    )
-                  ),
-
-                  h.div.class("flex flex-col gap-1.5").children(
-                    h.span.class("text-xs font-medium text-secondary").children("Project Icon"),
-                    h.div.class("flex flex-wrap items-center gap-1.5").children(
-                      ...PROJECT_ICON_CHOICES.map((iconName) =>
-                        Button(h, {
-                          key: iconName,
-                          color: model.draftIcon === iconName ? "primary" : "secondary",
-                          variant: model.draftIcon === iconName ? "soft" : "outline",
-                          size: "xs",
-                          uniform: true,
-                          attrs: { "aria-label": `Icon ${iconName}` },
-                          onClick: ProjectSettingsModalMessage.PickedIcon({ icon: iconName }),
-                          children: Icon(h, { name: iconName, size: 14 })
-                        })
-                      )
-                    )
-                  ),
-
-                  h.div.class("flex flex-col gap-1.5").children(
-                    h.div.class("flex items-center justify-between gap-2").children(
-                      h.span.class("text-xs font-medium text-secondary").children("Goal"),
-                      h.span.class("font-mono text-[11px] text-tertiary").children(
-                        `${model.draftGoal.length} / 8,000`
-                      )
-                    ),
-                    Textarea(h, {
-                      value: model.draftGoal,
-                      placeholder:
-                        "What are you building or shipping in this project? The coordinator and all threads use this goal to stay aligned.",
-                      rows: 3,
-                      maxRows: 8,
-                      autoResize: true,
-                      size: "sm",
-                      attrs: {
-                        "aria-label": "Project goal",
-                        "data-testid": "project-settings-goal-input"
-                      },
-                      onInput: (value) => ProjectSettingsModalMessage.UpdatedGoal({ value })
-                    })
-                  ),
-
-                  h.div
-                    .class("flex flex-col gap-3 rounded-xl border border-subtle bg-surface-secondary p-3.5")
-                    .children(
-                      h.span.class("text-xs font-semibold text-primary").children(
-                        "Working Preferences & Model Split"
-                      ),
-                      h.div.class("grid grid-cols-1 gap-3 sm:grid-cols-2").children(
-                        h.div.class("flex flex-col gap-1.5").children(
-                          h.span.class("text-xs text-secondary").children("Coordinator Account"),
-                          Select(h, {
-                            key: "settings-coord-account",
-                            props: {
-                              value: model.draftCoordinatorProviderAccountId,
-                              items: [...accountItems],
-                              size: "sm",
-                              block: true,
-                              ariaLabel: "Coordinator provider account",
-                              testId: "project-settings-coord-account"
-                            },
-                            onEmit: {
-                              Picked: ({ value }) =>
-                                ProjectSettingsModalMessage.UpdatedCoordinatorProviderAccount({
-                                  value
-                                })
-                            }
-                          })
-                        ),
-                        h.div.class("flex flex-col gap-1.5").children(
-                          h.span.class("text-xs text-secondary").children("Coordinator Model"),
-                          Select(h, {
-                            key: `settings-coord-model-${model.draftCoordinatorProviderAccountId}`,
-                            props: {
-                              value: model.draftCoordinatorModel,
-                              items: [...coordModelItems],
-                              size: "sm",
-                              block: true,
-                              ariaLabel: "Coordinator model",
-                              testId: "project-settings-coord-model"
-                            },
-                            onEmit: {
-                              Picked: ({ value }) =>
-                                ProjectSettingsModalMessage.UpdatedCoordinatorModel({ value })
-                            }
-                          })
-                        ),
-                        h.div.class("flex flex-col gap-1.5").children(
-                          h.span.class("text-xs text-secondary").children("Coordinator Effort"),
-                          Select(h, {
-                            key: "settings-coord-effort",
-                            props: {
-                              value: model.draftCoordinatorEffort,
-                              items: [...EFFORT_ITEMS],
-                              size: "sm",
-                              block: true,
-                              ariaLabel: "Coordinator effort",
-                              testId: "project-settings-coord-effort"
-                            },
-                            onEmit: {
-                              Picked: ({ value }) =>
-                                ProjectSettingsModalMessage.UpdatedCoordinatorEffort({ value })
-                            }
-                          })
-                        ),
-                        h.div.class("flex flex-col gap-1.5").children(
-                          h.span.class("text-xs text-secondary").children("Coordinator Harness"),
-                          Select(h, {
-                            key: "settings-coord-harness",
-                            props: {
-                              value: model.draftCoordinatorHarness,
-                              items: [...HARNESS_ITEMS],
-                              size: "sm",
-                              block: true,
-                              ariaLabel: "Coordinator harness",
-                              testId: "project-settings-coord-harness"
-                            },
-                            onEmit: {
-                              Picked: ({ value }) =>
-                                ProjectSettingsModalMessage.UpdatedCoordinatorHarness({ value })
-                            }
-                          })
-                        ),
-                        h.div.class("flex flex-col gap-1.5").children(
-                          h.span.class("text-xs text-secondary").children("Default Thread Account"),
-                          Select(h, {
-                            key: "settings-thread-account",
-                            props: {
-                              value: model.draftThreadProviderAccountId,
-                              items: [...accountItems],
-                              size: "sm",
-                              block: true,
-                              ariaLabel: "Default thread provider account",
-                              testId: "project-settings-thread-account"
-                            },
-                            onEmit: {
-                              Picked: ({ value }) =>
-                                ProjectSettingsModalMessage.UpdatedThreadProviderAccount({ value })
-                            }
-                          })
-                        ),
-                        h.div.class("flex flex-col gap-1.5").children(
-                          h.span.class("text-xs text-secondary").children("Default Thread Model"),
-                          Select(h, {
-                            key: `settings-thread-model-${model.draftThreadProviderAccountId}`,
-                            props: {
-                              value: model.draftThreadModel,
-                              items: [...threadModelItems],
-                              size: "sm",
-                              block: true,
-                              ariaLabel: "Default thread model",
-                              testId: "project-settings-thread-model"
-                            },
-                            onEmit: {
-                              Picked: ({ value }) =>
-                                ProjectSettingsModalMessage.UpdatedThreadModel({ value })
-                            }
-                          })
-                        ),
-                        h.div.class("flex flex-col gap-1.5").children(
-                          h.span.class("text-xs text-secondary").children("Default Thread Effort"),
-                          Select(h, {
-                            key: "settings-thread-effort",
-                            props: {
-                              value: model.draftThreadEffort,
-                              items: [...EFFORT_ITEMS],
-                              size: "sm",
-                              block: true,
-                              ariaLabel: "Default thread effort",
-                              testId: "project-settings-thread-effort"
-                            },
-                            onEmit: {
-                              Picked: ({ value }) =>
-                                ProjectSettingsModalMessage.UpdatedThreadEffort({ value })
-                            }
-                          })
-                        ),
-                        h.div.class("flex flex-col gap-1.5").children(
-                          h.span.class("text-xs text-secondary").children("Default Thread Harness"),
-                          Select(h, {
-                            key: "settings-thread-harness",
-                            props: {
-                              value: model.draftThreadHarness,
-                              items: [...HARNESS_ITEMS],
-                              size: "sm",
-                              block: true,
-                              ariaLabel: "Default thread harness",
-                              testId: "project-settings-thread-harness"
-                            },
-                            onEmit: {
-                              Picked: ({ value }) =>
-                                ProjectSettingsModalMessage.UpdatedThreadHarness({ value })
-                            }
-                          })
-                        )
-                      ),
-
-                      h.div.class("grid grid-cols-1 gap-3 sm:grid-cols-2").children(
-                        h.div.class("flex flex-col gap-1.5").children(
-                          h.span.class("text-xs text-secondary").children("Default Execution Target"),
-                          Select(h, {
-                            key: "settings-default-target",
-                            props: {
-                              value: model.draftDefaultExecutionTarget,
-                              items: [...EXECUTION_TARGET_ITEMS],
-                              size: "sm",
-                              block: true,
-                              ariaLabel: "Default execution target",
-                              testId: "project-settings-default-target"
-                            },
-                            onEmit: {
-                              Picked: ({ value }) =>
-                                ProjectSettingsModalMessage.UpdatedDefaultExecutionTarget({ value })
-                            }
-                          })
-                        ),
-                        h.div.class("flex flex-col gap-1.5").children(
-                          h.span.class("text-xs text-secondary").children("Max Concurrent Threads (1–16)"),
-                          Input(h, {
-                            value: model.draftMaxConcurrentThreads,
-                            size: "sm",
-                            ariaLabel: "Max concurrent threads",
-                            testId: "project-settings-max-threads-input",
-                            onInput: (value) =>
-                              ProjectSettingsModalMessage.UpdatedMaxConcurrent({ value })
-                          })
-                        )
-                      ),
-
-                      h.div.class("flex flex-col gap-2").children(
-                        Switch(h, {
-                          checked: model.draftPlanBeforeStart,
-                          label: "Plan before starting threads",
-                          testId: "project-settings-plan-switch",
-                          onCheckedChange: (checked) =>
-                            ProjectSettingsModalMessage.ToggledPlanBeforeStart({ checked })
-                        }),
-                        Switch(h, {
-                          checked: model.draftAutoContinue,
-                          label: "Auto-continue when usage limits reset",
-                          testId: "project-settings-autocontinue-switch",
-                          onCheckedChange: (checked) =>
-                            ProjectSettingsModalMessage.ToggledAutoContinue({ checked })
-                        })
-                      ),
-
-                      h.div.class("flex flex-wrap items-center justify-between gap-2 border-t border-subtle pt-2.5").children(
-                        Switch(h, {
-                          checked: model.draftPaused,
-                          label: "Pause project (stops new threads & routines)",
-                          testId: "project-settings-pause-switch",
-                          onCheckedChange: (checked) =>
-                            ProjectSettingsModalMessage.ToggledPaused({ checked })
-                        }),
-                        Switch(h, {
-                          checked: model.draftPinned,
-                          label: "Pin project",
-                          onCheckedChange: (checked) =>
-                            ProjectSettingsModalMessage.ToggledPinned({ checked })
-                        })
-                      )
-                    ),
-
-                  h.div.class("flex flex-col gap-1.5").children(
-                    h.div.class("flex items-center justify-between gap-2").children(
-                      h.span.class("text-xs font-medium text-secondary").children(
-                        "Project instructions"
-                      ),
-                      h.span.class("font-mono text-[11px] text-tertiary").children(
-                        `${model.draftInstructions.length} / 16,000`
-                      )
-                    ),
-                    Textarea(h, {
-                      value: model.draftInstructions,
-                      placeholder:
-                        "Standing rules, conventions, verification gates, and architectural constraints shared by the coordinator and every thread…",
-                      rows: 4,
-                      maxRows: 10,
-                      autoResize: true,
-                      size: "sm",
-                      attrs: {
-                        "aria-label": "Project instructions",
-                        "data-testid": "project-settings-instructions-input"
-                      },
-                      onInput: (value) =>
-                        ProjectSettingsModalMessage.UpdatedInstructions({ value })
-                    })
-                  ),
-
-                  h.div.class("flex flex-wrap items-center justify-between gap-2 border-t border-subtle pt-3").children(
-                    h.div.class("flex items-center gap-2").children(
-                      Button(h, {
-                        color: "secondary",
-                        variant: "outline",
-                        size: "xs",
-                        onClick: ProjectSettingsModalMessage.ClickedArchive(),
-                        children: project.archived ? "Restore Project" : "Archive Project"
-                      }),
-                      Button(h, {
-                        color: "danger",
-                        variant: "ghost",
-                        size: "xs",
-                        onClick: ProjectSettingsModalMessage.ClickedDelete(),
-                        children: "Delete Project"
-                      })
-                    ),
-                    Button(h, {
-                      color: "primary",
-                      variant: "solid",
-                      size: "sm",
-                      loading: model.saving,
-                      attrs: { "data-testid": "project-settings-save-btn" },
-                      onClick: ProjectSettingsModalMessage.ClickedSave(),
-                      children: "Save Changes"
-                    })
-                  )
-                )
-            },
-            {
-              value: "memory",
-              label: "Memory",
-              icon: "brain",
-              panel: () =>
-                h.div.class("flex flex-col gap-4 pt-3").children(
-                  h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-                    h.div.class("flex flex-col gap-0.5").children(
-                      h.span.class("text-sm font-medium text-primary").children("Auto memory (MEMORY.md)"),
-                      h.span.class("text-xs text-secondary").children(
-                        `Last updated: ${formatTimestamp(project.memoryUpdatedAtMs)} · Materialized into every thread sandbox.`
-                      )
-                    ),
-                    Button(h, {
-                      color: "secondary",
-                      variant: "outline",
-                      size: "xs",
-                      attrs: { "data-testid": "memory-toggle-raw-btn" },
-                      onClick: ProjectSettingsModalMessage.ToggledRawMemoryEditor(),
-                      children: model.editingRawMemory ? "Preview Markdown" : "Edit raw MEMORY.md"
-                    })
-                  ),
-
-                  h.div.class("flex flex-col gap-2 rounded-xl border border-subtle bg-surface-secondary p-3.5").children(
-                    h.span.class("text-xs font-medium text-primary").children(
-                      "Tell OpenAgents what to change or remove"
-                    ),
-                    h.div.class("flex items-center gap-2").children(
-                      h.div.class("flex-1").children(
-                        Input(h, {
-                          value: model.memoryInstruction,
-                          placeholder:
-                            "e.g. Remember to run pnpm verify before opening PRs, or Forget that we use Yarn",
-                          size: "sm",
-                          ariaLabel: "Memory instruction",
-                          testId: "memory-instruction-input",
-                          onInput: (value) =>
-                            ProjectSettingsModalMessage.UpdatedMemoryInstruction({ value }),
-                          onKeyDown: ({ key }) =>
-                            key === "Enter"
-                              ? ProjectSettingsModalMessage.ClickedApplyMemoryInstruction()
-                              : undefined
-                        })
-                      ),
-                      Button(h, {
-                        color: "primary",
-                        variant: "solid",
-                        size: "sm",
-                        loading: model.saving,
-                        attrs: { "data-testid": "memory-apply-btn" },
-                        onClick: ProjectSettingsModalMessage.ClickedApplyMemoryInstruction(),
-                        children: "Apply"
-                      })
-                    )
-                  ),
-
-                  model.editingRawMemory
-                    ? h.div.class("flex flex-col gap-2").children(
-                      Textarea(h, {
-                        value: model.draftMemoryDoc,
-                        rows: 10,
-                        maxRows: 18,
-                        autoResize: true,
-                        size: "sm",
-                        attrs: {
-                          "aria-label": "Raw MEMORY.md",
-                          "data-testid": "memory-raw-textarea"
-                        },
-                        onInput: (value) =>
-                          ProjectSettingsModalMessage.UpdatedRawMemory({ value })
-                      }),
-                      h.div.class("flex justify-end").children(
-                        Button(h, {
-                          color: "primary",
-                          variant: "solid",
-                          size: "sm",
-                          loading: model.saving,
-                          attrs: { "data-testid": "memory-save-raw-btn" },
-                          onClick: ProjectSettingsModalMessage.ClickedSaveRawMemory(),
-                          children: "Save MEMORY.md"
-                        })
-                      )
-                    )
-                    : h.div
-                      .attrs({ "data-testid": "memory-preview" })
-                      .class("max-h-72 overflow-y-auto rounded-xl border border-default bg-surface p-4 text-xs")
-                      .children(
-                        currentMemory.length > 0
-                          ? MarkdownView(h, { content: currentMemory })
-                          : h.p.class("text-tertiary").children(
-                            "No project memory recorded yet. Use the box above or tell the Coordinator \"Remember that…\" to build shared memory."
-                          )
-                      )
-                )
-            },
-            {
-              value: "environment",
-              label: "Environment",
-              icon: "git-branch",
-              panel: () =>
-                h.div.class("flex flex-col gap-4 pt-3").children(
-                  h.div.class("flex flex-col gap-1.5").children(
-                    h.span.class("text-xs font-medium text-secondary").children(
-                      "Default Sandbox Environment"
-                    ),
-                    Select(h, {
-                      key: "settings-env-select",
-                      props: {
-                        value: model.draftEnvId,
-                        items: envItems,
-                        size: "sm",
-                        block: true,
-                        ariaLabel: "Default environment"
-                      },
-                      onEmit: {
-                        Picked: ({ value }) => ProjectSettingsModalMessage.UpdatedEnvId({ value })
-                      }
-                    })
-                  ),
-
-                  h.div.class("flex flex-col gap-2").children(
-                    h.span.class("text-xs font-medium text-secondary").children(
-                      "Linked GitHub Repositories (Multi-Repo Support)"
-                    ),
-                    model.draftRepos.length > 0
-                      ? h.div.class("flex flex-col gap-1.5").children(
-                        ...model.draftRepos.map((repo) => {
-                          const warm = cachedLower.has(repo.slug.toLowerCase())
-                          const dir = repoDirName(repo)
-                          return h.div
-                            .key(repo.slug)
-                            .class(
-                              "flex items-center justify-between gap-2 rounded-lg border border-subtle bg-surface-secondary px-3 py-1.5 text-xs"
-                            )
-                            .children(
-                              h.div.class("flex min-w-0 flex-wrap items-center gap-2").children(
-                                Icon(h, { name: "git-branch", size: 13 }),
-                                h.span.class("truncate font-mono text-primary").children(repo.slug),
-                                h.span.class("font-mono text-tertiary").children(`→ ./${dir}`),
-                                warm
-                                  ? Badge(h, {
-                                    color: "success",
-                                    variant: "soft",
-                                    size: "sm",
-                                    children: "instant"
-                                  })
-                                  : null
-                              ),
-                              Button(h, {
-                                color: "secondary",
-                                variant: "ghost",
-                                size: "2xs",
-                                uniform: true,
-                                attrs: { "aria-label": `Remove ${repo.slug}` },
-                                onClick: ProjectSettingsModalMessage.RemovedRepo({ slug: repo.slug }),
-                                children: Icon(h, { name: "x", size: 12 })
-                              })
-                            )
-                        })
-                      )
-                      : h.p.class("text-xs text-tertiary").children(
-                        "No repositories explicitly attached — threads inherit the default environment's repositories."
-                      ),
-                    h.div.class("flex items-center gap-2").children(
-                      h.div.class("flex-1").children(
-                        Input(h, {
-                          value: model.repoInput,
-                          placeholder: "owner/repo or owner/repo@branch",
-                          size: "sm",
-                          ariaLabel: "Add repository",
-                          onInput: (value) =>
-                            ProjectSettingsModalMessage.UpdatedRepoInput({ value }),
-                          onKeyDown: ({ key }) =>
-                            key === "Enter" ? ProjectSettingsModalMessage.AddedRepo() : undefined
-                        })
-                      ),
-                      Button(h, {
-                        color: "secondary",
-                        variant: "outline",
-                        size: "sm",
-                        onClick: ProjectSettingsModalMessage.AddedRepo(),
-                        children: [Icon(h, { name: "plus", size: 13 }), h.span("Add")]
-                      })
-                    ),
-                    props.cachedRepos.length > 0
-                      ? h.div.class("flex flex-wrap items-center gap-1.5").children(
-                        h.span.class("text-[11px] text-tertiary").children("Instant warm repos:"),
-                        ...props.cachedRepos.slice(0, 4).map((slug) =>
-                          Button(h, {
-                            key: slug,
-                            color: "secondary",
-                            variant: "soft",
-                            size: "2xs",
-                            onClick: ProjectSettingsModalMessage.QuickAddedRepo({ slug }),
-                            children: slug
-                          })
-                        )
-                      )
-                      : null
-                  ),
-
-                  h.div.class("flex justify-end border-t border-subtle pt-3").children(
-                    Button(h, {
-                      color: "primary",
-                      variant: "solid",
-                      size: "sm",
-                      loading: model.saving,
-                      onClick: ProjectSettingsModalMessage.ClickedSave(),
-                      children: "Save Environment"
-                    })
-                  )
-                )
-            },
-            {
-              value: "usage",
-              label: "Usage",
-              icon: "activity",
-              panel: () =>
-                h.div.class("flex flex-col gap-4 pt-3").children(
-                  h.div.class("grid grid-cols-2 gap-2.5 sm:grid-cols-4").children(
-                    ...[
-                      { label: "Total Threads", value: usage.totalThreads },
-                      { label: "Working", value: usage.workingThreads },
-                      { label: "Waiting on You", value: usage.waitingThreads },
-                      { label: "Ready for Review", value: usage.reviewThreads },
-                      { label: "Open PRs", value: usage.openPrs },
-                      { label: "Merged PRs", value: usage.mergedPrs },
-                      { label: "Artifacts", value: usage.artifactCount },
-                      { label: "Active Routines", value: usage.activeRoutines },
-                      { label: "Connectors", value: usage.connectedServices },
-                      { label: "Total Turns", value: usage.totalTurns }
-                    ].map((metric) =>
-                      h.div
-                        .key(metric.label)
-                        .class("flex flex-col gap-0.5 rounded-xl border border-subtle bg-surface-secondary p-3")
-                        .children(
-                          h.span.class("text-[11px] text-tertiary").children(metric.label),
-                          h.span.class("font-mono text-lg font-semibold text-primary").children(
-                            String(metric.value)
-                          )
-                        )
-                    )
-                  ),
-
-                  h.div.class("flex flex-col gap-2").children(
-                    h.span.class("text-xs font-medium text-secondary").children("Recent Activity"),
-                    workspace.activity.length === 0
-                      ? h.p.class("text-xs text-tertiary").children("No project activity yet.")
-                      : h.div.class("flex max-h-52 flex-col gap-1.5 overflow-y-auto").children(
-                        ...workspace.activity.slice(0, 20).map((entry, idx) =>
-                          h.div
-                            .key(`${entry.createdAtMs}-${idx}`)
-                            .class("flex items-center justify-between gap-2 rounded-lg border border-subtle bg-surface px-3 py-1.5 text-xs")
-                            .children(
-                              h.span.class("truncate text-primary").children(entry.summary),
-                              Badge(h, {
-                                color: "secondary",
-                                variant: "soft",
-                                size: "sm",
-                                children: entry.action
-                              })
-                            )
-                        )
-                      )
-                  )
-                )
-            },
-            {
-              value: "debug",
-              label: "Debug",
-              icon: "terminal",
-              panel: () =>
-                h.div.class("flex flex-col gap-3 pt-3").children(
-                  h.div.class("flex items-center justify-between gap-2").children(
-                    h.span.class("text-xs font-medium text-secondary").children(
-                      "Workspace State & Identifiers"
-                    ),
-                    CopyButton(h, {
-                      key: `copy-debug-${project.id}`,
-                      props: {
-                        copyValue: debugText,
-                        size: "xs",
-                        variant: "outline",
-                        color: "secondary",
-                        ariaLabel: "Copy debug JSON"
-                      }
-                    })
-                  ),
-                  h.pre
-                    .attrs({ "data-testid": "project-settings-debug-pre" })
-                    .class(
-                      "max-h-72 overflow-auto rounded-xl border border-subtle bg-surface-secondary p-3 font-mono text-[11px] text-secondary"
-                    )
-                    .children(debugText)
-                )
-            }
+            { value: "general", label: "General", panel: generalTab },
+            { value: "memory", label: "Memory", panel: memoryTab },
+            { value: "environment", label: "Environment", panel: environmentTab },
+            { value: "usage", label: "Usage", panel: usageTab }
           ]
-        })
+        }),
+        model.error !== null
+          ? SettingsNote(h, { text: model.error, tone: "alert", testId: "project-settings-error" })
+          : null,
+        model.notice !== null
+          ? SettingsNote(h, { text: model.notice, testId: "project-settings-notice" })
+          : null,
+        h.div.class("flex items-center justify-between gap-2").children(
+          MoreMenu(h, {
+            key: `project-settings-more-${project.id}`,
+            label: "More project actions",
+            side: "top",
+            testId: "project-settings-more",
+            items: [
+              {
+                value: "archive",
+                label: project.archived ? "Restore" : "Archive",
+                icon: "archive",
+                testId: "project-settings-archive"
+              },
+              {
+                value: "delete",
+                label: "Delete",
+                icon: "trash",
+                danger: true,
+                testId: "project-settings-delete"
+              }
+            ],
+            onPick: (value) =>
+              value === "archive"
+                ? ProjectSettingsModalMessage.ClickedArchive()
+                : value === "delete"
+                  ? ProjectSettingsModalMessage.ClickedDelete()
+                  : undefined
+          }),
+          canSave
+            ? Button(h, {
+              color: "primary",
+              variant: "solid",
+              size: "sm",
+              loading: model.saving,
+              attrs: { "data-testid": "project-settings-save-btn" },
+              onClick: ProjectSettingsModalMessage.ClickedSave(),
+              children: "Save"
+            })
+            : null
+        )
       )
     })
   }

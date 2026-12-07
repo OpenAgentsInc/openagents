@@ -479,10 +479,14 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
           })
           yield* TestClock.adjust("30 millis")
 
+          // Per-role overrides live in the General tab's Advanced fold
+          yield* play.click(Locator.inside(Locator.testId("advanced-general"), Locator.className("oa-advanced-trigger")))
+          yield* TestClock.adjust("10 millis")
+
           // Change Coordinator settings
           yield* pickUiSelect(play, "project-settings-coord-account", "ChatGPT Plus")
           yield* pickUiSelect(play, "project-settings-coord-model", "GPT-6.1 Sol")
-          yield* pickUiSelect(play, "project-settings-coord-effort", "Max (maximum depth)")
+          yield* pickUiSelect(play, "project-settings-coord-effort", "Max")
           yield* pickUiSelect(play, "project-settings-coord-harness", "Codex App Server")
 
           // Change Default Thread settings
@@ -492,7 +496,7 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
             "Claude CLI (Mac Studio) · Local"
           )
           yield* pickUiSelect(play, "project-settings-thread-model", "Claude Opus 5.5")
-          yield* pickUiSelect(play, "project-settings-thread-effort", "High (deep reasoning)")
+          yield* pickUiSelect(play, "project-settings-thread-effort", "High")
           yield* pickUiSelect(play, "project-settings-thread-harness", "Claude Code")
 
           // Change Default Execution Target
