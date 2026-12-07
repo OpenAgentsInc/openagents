@@ -39,9 +39,12 @@ import {
 import {
   computePkceChallengeS256,
   decryptOAuthBundle,
+  decryptOAuthStateEnvelope,
   encryptOAuthBundle,
+  encryptOAuthStateEnvelope,
   makeConvexScopedConnectorBackend,
   makeMemoryScopedConnectorBackend,
+  parseOAuthTokenErrorBody,
   parseStoredResourceFilter,
   resolveOAuthClientId,
   resolveOAuthClientSecret,
@@ -310,6 +313,22 @@ export const makeScopedConnectorService = (
     .replace(/\/+$/, "")
 
   const pendingPkce = new Map<string, PendingPkceTx>()
+  const consumedStates = new Set<string>()
+  const refreshInflight = new Map<
+    string,
+    Promise<
+      | { readonly _tag: "Success"; readonly success: string }
+      | { readonly _tag: "Failure"; readonly failure: ScopedConnectorError }
+    >
+  >()
+
+  const markStateConsumed = (stateKey: string): void => {
+    consumedStates.add(stateKey)
+    if (consumedStates.size > 1024) {
+      const oldest = consumedStates.values().next().value
+      if (oldest !== undefined) consumedStates.delete(oldest)
+    }
+  }
 
   const hydrateMount = (
     row: StoredMountRow,
@@ -412,20 +431,21 @@ export const makeScopedConnectorService = (
             )
     })
 
-  const resolveValidAccessToken = (
+  const runAccessTokenRefresh = (
     conn: StoredConnectionRow
   ): Effect.Effect<string, ScopedConnectorError> =>
     Effect.gen(function*() {
-      if (conn.status !== "connected" || conn.tokenEnc.length === 0) {
+      const latestConn = (yield* backend.getConnection(conn.connectionId)) ?? conn
+      if (latestConn.status !== "connected" || latestConn.tokenEnc.length === 0) {
         return yield* Effect.fail(
           new ScopedConnectorError(
-            `Connection "${conn.connectionId}" is not connected (status: ${conn.status}).`,
+            `Connection "${latestConn.connectionId}" is not connected (status: ${latestConn.status}).`,
             401,
             "not_connected"
           )
         )
       }
-      const bundle = yield* decryptOAuthBundle(keyRing, conn.tokenEnc, conn)
+      const bundle = yield* decryptOAuthBundle(keyRing, latestConn.tokenEnc, latestConn)
       const now = nowMs()
       const needsRefresh = bundle.expiresAtMs !== null && bundle.expiresAtMs - now < 120_000
       if (!needsRefresh && bundle.accessToken.length > 0) {
@@ -436,10 +456,12 @@ export const makeScopedConnectorService = (
         const enc = yield* encryptOAuthBundle(
           keyRing,
           { ...bundle, accessToken: refreshed.accessToken, obtainedAtMs: now, expiresAtMs: refreshed.expiresAtMs },
-          conn
+          latestConn
         )
         yield* backend.upsertConnection({
-          ...conn,
+          ...latestConn,
+          status: "connected",
+          lastError: undefined,
           tokenEnc: enc.tokenEnc,
           keyVersion: enc.keyVersion,
           expiresAtMs: refreshed.expiresAtMs,
@@ -449,10 +471,10 @@ export const makeScopedConnectorService = (
       }
       if (!bundle.refreshToken) return bundle.accessToken
 
-      const desc = SCOPED_OAUTH_PROVIDERS[conn.provider]
-      const clientId = resolveOAuthClientId(conn.provider)
-      const clientSecret = resolveOAuthClientSecret(conn.provider)
-      const refreshed = yield* Effect.tryPromise({
+      const desc = SCOPED_OAUTH_PROVIDERS[latestConn.provider]
+      const clientId = resolveOAuthClientId(latestConn.provider)
+      const clientSecret = resolveOAuthClientSecret(latestConn.provider)
+      const refreshAttempt = yield* Effect.tryPromise({
         try: async () => {
           const form = new URLSearchParams({
             grant_type: "refresh_token",
@@ -466,13 +488,26 @@ export const makeScopedConnectorService = (
             body: form.toString()
           })
           if (!res.ok) {
-            throw new ScopedConnectorError(
-              `OAuth token refresh failed for ${desc.shortLabel} (HTTP ${res.status}).`,
-              401,
-              "oauth_exchange_failed"
+            const rawErr = await res.text().catch(() => "")
+            const parsedErr = parseOAuthTokenErrorBody(rawErr)
+            const detailPart = parsedErr.detail ? `, ${parsedErr.detail}` : ""
+            const message =
+              `OAuth token refresh failed for ${desc.shortLabel} (HTTP ${res.status}${detailPart}). ` +
+              `Reconnect ${desc.shortLabel} in Settings → Connectors.`
+            console.error(
+              `[scoped-connectors] OAuth token refresh failed connection=${latestConn.connectionId} provider=${latestConn.provider} status=${res.status}${parsedErr.detail ? ` detail=${parsedErr.detail}` : ""}`
             )
+            return {
+              ok: false as const,
+              httpStatus: res.status,
+              oauthError: parsedErr.oauthError,
+              message
+            }
           }
-          return (await res.json()) as Record<string, unknown>
+          return {
+            ok: true as const,
+            payload: (await res.json()) as Record<string, unknown>
+          }
         },
         catch: (err) =>
           err instanceof ScopedConnectorError
@@ -480,6 +515,29 @@ export const makeScopedConnectorService = (
             : new ScopedConnectorError("OAuth refresh network error.", 502, "oauth_exchange_failed")
       })
 
+      if (!refreshAttempt.ok) {
+        const isPermanentAuthRejection =
+          refreshAttempt.httpStatus === 400 ||
+          refreshAttempt.httpStatus === 401 ||
+          refreshAttempt.oauthError === "invalid_grant" ||
+          refreshAttempt.oauthError === "invalid_client" ||
+          refreshAttempt.oauthError === "unauthorized_client"
+        if (isPermanentAuthRejection) {
+          yield* backend
+            .upsertConnection({
+              ...latestConn,
+              status: "expired",
+              lastError: refreshAttempt.message,
+              updatedMs: now
+            })
+            .pipe(Effect.ignore)
+        }
+        return yield* Effect.fail(
+          new ScopedConnectorError(refreshAttempt.message, 401, "oauth_exchange_failed")
+        )
+      }
+
+      const refreshed = refreshAttempt.payload
       const newAccess = typeof refreshed["access_token"] === "string" ? refreshed["access_token"].trim() : ""
       if (!newAccess) {
         return yield* Effect.fail(
@@ -503,10 +561,12 @@ export const makeScopedConnectorService = (
           obtainedAtMs: now,
           expiresAtMs: newExpiresAtMs
         },
-        conn
+        latestConn
       )
       yield* backend.upsertConnection({
-        ...conn,
+        ...latestConn,
+        status: "connected",
+        lastError: undefined,
         tokenEnc: enc.tokenEnc,
         keyVersion: enc.keyVersion,
         expiresAtMs: newExpiresAtMs,
@@ -515,17 +575,61 @@ export const makeScopedConnectorService = (
       return newAccess
     })
 
+  const resolveValidAccessToken = (
+    conn: StoredConnectionRow
+  ): Effect.Effect<string, ScopedConnectorError> =>
+    Effect.gen(function*() {
+      if (conn.status !== "connected" || conn.tokenEnc.length === 0) {
+        return yield* Effect.fail(
+          new ScopedConnectorError(
+            `Connection "${conn.connectionId}" is not connected (status: ${conn.status}).`,
+            401,
+            "not_connected"
+          )
+        )
+      }
+      const bundle = yield* decryptOAuthBundle(keyRing, conn.tokenEnc, conn)
+      const now = nowMs()
+      const needsRefresh = bundle.expiresAtMs !== null && bundle.expiresAtMs - now < 120_000
+      if (!needsRefresh && bundle.accessToken.length > 0) {
+        return bundle.accessToken
+      }
+      const existing = refreshInflight.get(conn.connectionId)
+      if (existing) {
+        const res = yield* Effect.promise(() => existing)
+        return res._tag === "Success" ? res.success : yield* Effect.fail(res.failure)
+      }
+      // arch-allow-effect-run: single-flight OAuth token refresh shared across concurrent requests
+      const inflight = Effect.runPromise(runAccessTokenRefresh(conn).pipe(Effect.result))
+      refreshInflight.set(conn.connectionId, inflight)
+      try {
+        const res = yield* Effect.promise(() => inflight)
+        return res._tag === "Success" ? res.success : yield* Effect.fail(res.failure)
+      } finally {
+        if (refreshInflight.get(conn.connectionId) === inflight) {
+          refreshInflight.delete(conn.connectionId)
+        }
+      }
+    })
+
   const completeOAuthImpl = (state: string, code: string) =>
     Effect.gen(function*() {
       const cleanState = state.trim()
       const cleanCode = code.trim()
-      const tx = pendingPkce.get(cleanState)
+      if (cleanState.length === 0 || consumedStates.has(cleanState)) {
+        return yield* Effect.fail(
+          new ScopedConnectorError("OAuth state is invalid or already consumed.", 400, "oauth_state_mismatch")
+        )
+      }
+      const memTx = pendingPkce.get(cleanState)
       pendingPkce.delete(cleanState)
+      const tx = memTx ?? decryptOAuthStateEnvelope<PendingPkceTx>(keyRing, cleanState)
       if (!tx) {
         return yield* Effect.fail(
           new ScopedConnectorError("OAuth state is invalid or already consumed.", 400, "oauth_state_mismatch")
         )
       }
+      markStateConsumed(cleanState)
       if (nowMs() > tx.expiresAtMs) {
         return yield* Effect.fail(
           new ScopedConnectorError("OAuth state expired. Please retry connecting.", 400, "oauth_state_expired")
@@ -611,7 +715,18 @@ export const makeScopedConnectorService = (
       }
       if (!accountLabel) accountLabel = desc.shortLabel
 
-      const connectionId = `conn_${randomBytes(10).toString("hex")}`
+      const existingConns = yield* backend
+        .listConnectionsByOwner(tx.ownerScope, tx.ownerId)
+        .pipe(Effect.catch(() => Effect.succeed([] as ReadonlyArray<StoredConnectionRow>)))
+      const normalizedAccountLabel = accountLabel.trim().toLowerCase()
+      const existingMatch = existingConns.find(
+        (c) =>
+          c.status !== "revoked" &&
+          c.provider === tx.provider &&
+          c.authKind === "oauth2_pkce" &&
+          c.accountLabel.trim().toLowerCase() === normalizedAccountLabel
+      )
+      const connectionId = existingMatch?.connectionId ?? `conn_${randomBytes(10).toString("hex")}`
       const aadMeta = { ownerScope: tx.ownerScope, ownerId: tx.ownerId, provider: tx.provider, connectionId }
       const enc = yield* encryptOAuthBundle(
         keyRing,
@@ -631,22 +746,26 @@ export const makeScopedConnectorService = (
         connectionId,
         ownerScope: tx.ownerScope,
         ownerId: tx.ownerId,
-        createdByAccountId: tx.accountId,
+        createdByAccountId: existingMatch?.createdByAccountId ?? tx.accountId,
         provider: tx.provider,
         authKind: "oauth2_pkce",
         displayName: desc.displayName,
         accountLabel,
         grantedScopes,
         status: "connected",
+        lastError: undefined,
         tokenEnc: enc.tokenEnc,
         keyVersion: enc.keyVersion,
         ...(expiresAtMs !== null ? { expiresAtMs } : {}),
-        connectedMs: now,
+        connectedMs: existingMatch?.connectedMs ?? now,
         updatedMs: now
       })
+      const activeMounts = yield* backend
+        .listMountsByConnection(connectionId)
+        .pipe(Effect.catch(() => Effect.succeed([] as ReadonlyArray<StoredMountRow>)))
 
       return {
-        connection: toPublicConnectionRecord(stored, 0),
+        connection: toPublicConnectionRecord(stored, activeMounts.filter((m) => m.enabled).length),
         ...(tx.returnTo ? { returnTo: tx.returnTo } : {})
       }
     })
@@ -741,13 +860,10 @@ export const makeScopedConnectorService = (
             : [...defaultScopesForProvider(provider, accessMode)]
         const origin = (req.publicOrigin ?? defaultOrigin).replace(/\/+$/, "")
         const redirectUri = (req.redirectUri ?? `${origin}/api/oauth-connections/callback`).trim()
-        const state = `oa_sc_${randomBytes(24).toString("base64url")}`
         const codeVerifier = randomBytes(32).toString("base64url")
         const codeChallenge = computePkceChallengeS256(codeVerifier)
         const expiresAtMs = nowMs() + 10 * 60 * 1000
-
-        pendingPkce.set(state, {
-          state,
+        const txBase = {
           accountId: callerAccountId,
           ownerScope,
           ownerId,
@@ -757,6 +873,13 @@ export const makeScopedConnectorService = (
           requestedScopes,
           ...(req.returnTo ? { returnTo: req.returnTo } : {}),
           expiresAtMs
+        }
+        const state =
+          encryptOAuthStateEnvelope(keyRing, txBase) ?? `oa_sc_${randomBytes(24).toString("base64url")}`
+
+        pendingPkce.set(state, {
+          state,
+          ...txBase
         })
 
         const clientId = resolveOAuthClientId(provider)
@@ -771,7 +894,10 @@ export const makeScopedConnectorService = (
         if (provider === "google_drive" || provider === "google_workspace") {
           authUrl.searchParams.set("access_type", "offline")
           authUrl.searchParams.set("prompt", "consent")
-          authUrl.searchParams.set("include_granted_scopes", "true")
+          // Never request include_granted_scopes=true: merging unrelated previously-granted
+          // scopes (especially cloud-platform) triggers Google Workspace GCP RAPT expiry
+          // and kills Drive refresh tokens after ~16-24h.
+          authUrl.searchParams.set("include_granted_scopes", "false")
           if (req.accountHint) authUrl.searchParams.set("login_hint", req.accountHint)
         }
 

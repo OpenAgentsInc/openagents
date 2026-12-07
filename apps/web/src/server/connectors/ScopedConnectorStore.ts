@@ -257,6 +257,56 @@ export const makeMemoryScopedConnectorBackend = (): ScopedConnectorBackend => {
   }
 }
 
+export const pickConnectionMutationArgs = (row: StoredConnectionRow): StoredConnectionRow => ({
+  connectionId: row.connectionId,
+  ownerScope: row.ownerScope,
+  ownerId: row.ownerId,
+  createdByAccountId: row.createdByAccountId,
+  provider: row.provider,
+  authKind: row.authKind,
+  displayName: row.displayName,
+  accountLabel: row.accountLabel,
+  ...(row.externalAccountId !== undefined ? { externalAccountId: row.externalAccountId } : {}),
+  grantedScopes: [...row.grantedScopes],
+  status: row.status,
+  tokenEnc: row.tokenEnc,
+  keyVersion: row.keyVersion,
+  ...(row.expiresAtMs !== undefined ? { expiresAtMs: row.expiresAtMs } : {}),
+  ...(row.lastError !== undefined ? { lastError: row.lastError } : {}),
+  connectedMs: row.connectedMs,
+  updatedMs: row.updatedMs
+})
+
+export const pickMountMutationArgs = (row: StoredMountRow): StoredMountRow => ({
+  mountId: row.mountId,
+  targetScope: row.targetScope,
+  targetId: row.targetId,
+  connectionId: row.connectionId,
+  provider: row.provider,
+  alias: row.alias,
+  displayName: row.displayName,
+  visibility: row.visibility,
+  accessMode: row.accessMode,
+  enabled: row.enabled,
+  resourceFilterJson: row.resourceFilterJson,
+  ...(row.syncCursor !== undefined ? { syncCursor: row.syncCursor } : {}),
+  ...(row.syncStatus !== undefined ? { syncStatus: row.syncStatus } : {}),
+  ...(row.lastSyncedMs !== undefined ? { lastSyncedMs: row.lastSyncedMs } : {}),
+  ...(row.syncedFileCount !== undefined ? { syncedFileCount: row.syncedFileCount } : {}),
+  ...(row.syncError !== undefined ? { syncError: row.syncError } : {}),
+  createdByAccountId: row.createdByAccountId,
+  createdMs: row.createdMs,
+  updatedMs: row.updatedMs
+})
+
+export const pickOverrideMutationArgs = (row: StoredOverrideRow): StoredOverrideRow => ({
+  projectId: row.projectId,
+  teamMountId: row.teamMountId,
+  enabled: row.enabled,
+  updatedByAccountId: row.updatedByAccountId,
+  updatedMs: row.updatedMs
+})
+
 export const makeConvexScopedConnectorBackend = (
   client: ConvexAdminClientApi
 ): ScopedConnectorBackend => {
@@ -280,7 +330,9 @@ export const makeConvexScopedConnectorBackend = (
         .pipe(Effect.mapError(mapErr("listConnectionsByOwner"))),
     upsertConnection: (row) =>
       client
-        .mutation<StoredConnectionRow>("scopedConnectors:upsertConnectionInternal", { ...row })
+        .mutation<StoredConnectionRow>("scopedConnectors:upsertConnectionInternal", {
+          ...pickConnectionMutationArgs(row)
+        })
         .pipe(Effect.mapError(mapErr("upsertConnection"))),
     revokeConnectionCascade: (connectionId, updatedMs) =>
       client
@@ -308,7 +360,9 @@ export const makeConvexScopedConnectorBackend = (
         .pipe(Effect.mapError(mapErr("listMountsByConnection"))),
     upsertMount: (row) =>
       client
-        .mutation<StoredMountRow>("scopedConnectors:upsertMountInternal", { ...row })
+        .mutation<StoredMountRow>("scopedConnectors:upsertMountInternal", {
+          ...pickMountMutationArgs(row)
+        })
         .pipe(Effect.mapError(mapErr("upsertMount"))),
     deleteMount: (mountId) =>
       client
@@ -326,7 +380,9 @@ export const makeConvexScopedConnectorBackend = (
         .pipe(Effect.mapError(mapErr("listProjectOverrides"))),
     upsertProjectOverride: (row) =>
       client
-        .mutation<StoredOverrideRow>("scopedConnectors:upsertProjectOverrideInternal", { ...row })
+        .mutation<StoredOverrideRow>("scopedConnectors:upsertProjectOverrideInternal", {
+          ...pickOverrideMutationArgs(row)
+        })
         .pipe(Effect.mapError(mapErr("upsertProjectOverride"))),
     listSyncedFilesByMount: (mountId) =>
       client
@@ -426,6 +482,85 @@ export const decryptOAuthBundle = (
 
 export const computePkceChallengeS256 = (verifier: string): string =>
   createHash("sha256").update(verifier, "utf8").digest("base64url")
+
+const OAUTH_STATE_AAD = Buffer.from("oa-scoped-oauth-state:v1", "utf8")
+
+export const encryptOAuthStateEnvelope = (
+  keyRing: ProviderVaultKeyRing,
+  payload: Record<string, unknown>
+): string | null => {
+  try {
+    const key = keyRing.keys.get(keyRing.activeVersion)
+    if (!key) return null
+    const iv = randomBytes(12)
+    const cipher = createCipheriv("aes-256-gcm", key, iv)
+    cipher.setAAD(OAUTH_STATE_AAD)
+    const plaintext = Buffer.from(JSON.stringify(payload), "utf8")
+    const enc = Buffer.concat([cipher.update(plaintext), cipher.final()])
+    const tag = cipher.getAuthTag()
+    return `oa_sc_v1.${keyRing.activeVersion}.${iv.toString("base64url")}.${tag.toString("base64url")}.${enc.toString("base64url")}`
+  } catch {
+    return null
+  }
+}
+
+export const decryptOAuthStateEnvelope = <T>(
+  keyRing: ProviderVaultKeyRing,
+  state: string
+): T | null => {
+  try {
+    const parts = state.split(".")
+    if (parts.length !== 5 || parts[0] !== "oa_sc_v1") return null
+    const key = keyRing.keys.get(parts[1]!)
+    if (!key) return null
+    const iv = Buffer.from(parts[2]!, "base64url")
+    const tag = Buffer.from(parts[3]!, "base64url")
+    const data = Buffer.from(parts[4]!, "base64url")
+    const decipher = createDecipheriv("aes-256-gcm", key, iv)
+    decipher.setAAD(OAUTH_STATE_AAD)
+    decipher.setAuthTag(tag)
+    const plaintext = Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8")
+    return JSON.parse(plaintext) as T
+  } catch {
+    return null
+  }
+}
+
+export interface ParsedOAuthTokenError {
+  readonly oauthError: string
+  readonly oauthDescription: string
+  readonly oauthSubtype: string
+  readonly detail: string
+}
+
+export const parseOAuthTokenErrorBody = (rawBody: string): ParsedOAuthTokenError => {
+  const trimmed = rawBody.trim()
+  if (trimmed.length === 0) {
+    return { oauthError: "", oauthDescription: "", oauthSubtype: "", detail: "" }
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as Record<string, unknown>
+    const oauthError = typeof parsed["error"] === "string" ? parsed["error"].trim() : ""
+    const oauthDescription =
+      typeof parsed["error_description"] === "string" ? parsed["error_description"].trim() : ""
+    const oauthSubtype =
+      typeof parsed["error_subtype"] === "string" ? parsed["error_subtype"].trim() : ""
+    const parts = [oauthError, oauthSubtype, oauthDescription].filter((p) => p.length > 0)
+    return {
+      oauthError,
+      oauthDescription,
+      oauthSubtype,
+      detail: parts.join(": ").slice(0, 220)
+    }
+  } catch {
+    return {
+      oauthError: "",
+      oauthDescription: "",
+      oauthSubtype: "",
+      detail: trimmed.replace(/\s+/g, " ").slice(0, 180)
+    }
+  }
+}
 
 export const resolveOAuthClientId = (provider: ScopedOAuthProviderKind): string => {
   if (provider === "google_drive" || provider === "google_workspace") {

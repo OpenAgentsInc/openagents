@@ -5,6 +5,13 @@ import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import { validateConnectorMountPolicy } from "@openagentsinc/shared/scoped-connectors.ts"
 import { ScopedConnectorService } from "../server/connectors/ScopedConnectorService.ts"
+import {
+  makeConvexScopedConnectorBackend,
+  makeMemoryScopedConnectorBackend,
+  pickConnectionMutationArgs,
+  pickMountMutationArgs
+} from "../server/connectors/ScopedConnectorStore.ts"
+import { buildProviderVaultKeyRingFromEnv } from "../server/ProviderVaultCrypto.ts"
 import { runCli as runOaMcpCli } from "../standalone/oa-mcp.ts"
 // @ts-expect-error untyped ESM CLI script
 import { runOaProjectCli } from "../../scripts/oa-project.mjs"
@@ -634,5 +641,226 @@ describe("Scoped OAuth Connectors & Google Drive Integration", () => {
     } finally {
       await fs.rm(tmpDir, { recursive: true, force: true })
     }
+  })
+
+  it("sets include_granted_scopes=false, marks expired on HTTP 400 invalid_grant, deduplicates concurrent refreshes, heals mounts on reconnect, and survives cross-instance PKCE state", async () => {
+    let clockMs = 1_800_000_000_000
+    let refreshCalls = 0
+    let refreshMode: "ok" | "invalid_grant" = "ok"
+    let tokenSeq = 0
+
+    const mockFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      if (url === "https://oauth2.googleapis.com/token") {
+        const body = String(init?.body ?? "")
+        if (body.includes("grant_type=refresh_token")) {
+          refreshCalls += 1
+          await new Promise((r) => setTimeout(r, 15))
+          if (refreshMode === "invalid_grant") {
+            return new Response(
+              JSON.stringify({
+                error: "invalid_grant",
+                error_description: "Token has been expired or revoked.",
+                error_subtype: "invalid_rapt"
+              }),
+              { status: 400, headers: { "content-type": "application/json" } }
+            )
+          }
+          tokenSeq += 1
+          return new Response(
+            JSON.stringify({
+              access_token: `ya29.refreshed_${tokenSeq}`,
+              expires_in: 3600,
+              token_type: "Bearer"
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        tokenSeq += 1
+        return new Response(
+          JSON.stringify({
+            access_token: `ya29.initial_${tokenSeq}`,
+            refresh_token: `1//refresh_${tokenSeq}`,
+            expires_in: 3600,
+            token_type: "Bearer",
+            scope: "https://www.googleapis.com/auth/drive openid email"
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (url.includes("googleapis.com/oauth2/v2/userinfo")) {
+        return new Response(JSON.stringify({ email: "chris@openagents.com" }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        })
+      }
+      if (url.includes("/drive/v3/files")) {
+        return new Response(JSON.stringify({ files: [] }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        })
+      }
+      return new Response(JSON.stringify({ error: `unexpected ${url}` }), { status: 404 })
+    }) as unknown as typeof fetch
+
+    const sharedBackend = makeMemoryScopedConnectorBackend()
+    const sharedKeyRing = buildProviderVaultKeyRingFromEnv({
+      OA_PROVIDER_VAULT_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    })
+    const svcA = ScopedConnectorService.makeMemory({
+      backend: sharedBackend,
+      keyRing: sharedKeyRing,
+      fetchFn: mockFetch,
+      nowMs: () => clockMs
+    })
+    const svcB = ScopedConnectorService.makeMemory({
+      backend: sharedBackend,
+      keyRing: sharedKeyRing,
+      fetchFn: mockFetch,
+      nowMs: () => clockMs
+    })
+
+    // 1. startOAuth must NOT send include_granted_scopes=true (prevents cloud-platform RAPT contamination)
+    const started = await Effect.runPromise(
+      svcA.startOAuth("acct_chris", "google_drive", {
+        ownerScope: "account",
+        accessMode: "read_write",
+        returnTo: "/settings"
+      })
+    )
+    const authUrl = new URL(started.authorizeUrl)
+    expect(authUrl.searchParams.get("include_granted_scopes")).toBe("false")
+    expect(authUrl.searchParams.get("access_type")).toBe("offline")
+    expect(authUrl.searchParams.get("prompt")).toBe("consent")
+
+    // 2. Callback landing on a different serverless instance (svcB) still succeeds via encrypted state
+    const completed = await Effect.runPromise(
+      svcB.completeOAuth({ state: started.state, code: "auth_code_cross_instance" })
+    )
+    const connId = completed.connection.connectionId
+    expect(completed.connection.status).toBe("connected")
+
+    // Replaying the same state on svcB fails closed
+    const replayErr = await Effect.runPromise(
+      svcB.completeOAuth({ state: started.state, code: "auth_code_cross_instance" }).pipe(Effect.flip)
+    )
+    expect(replayErr.code).toBe("oauth_state_mismatch")
+
+    // Mount a folder on the connection
+    const mount = await Effect.runPromise(
+      svcB.upsertMount("acct_chris", "team", "team_grotto", {
+        connectionId: connId,
+        provider: "google_drive",
+        alias: "cakbam",
+        visibility: "team",
+        accessMode: "read_write",
+        resourceFilter: {
+          kind: "google_drive",
+          rootFolderId: "folder_cakbam",
+          rootFolderName: "Cakbam",
+          includeSubfolders: true,
+          syncMode: "bidirectional"
+        }
+      })
+    )
+
+    // 3. Advance past access token expiry -> concurrent requests coalesce into a SINGLE refresh call
+    clockMs += 3_600_000
+    await Promise.all([
+      Effect.runPromise(svcB.browseResources("acct_chris", connId)),
+      Effect.runPromise(svcB.browseResources("acct_chris", connId)),
+      Effect.runPromise(svcB.browseResources("acct_chris", connId))
+    ])
+    expect(refreshCalls).toBe(1)
+
+    // 4. Advance past expiry again with Google returning HTTP 400 invalid_grant -> surfaces exact detail & marks status="expired"
+    clockMs += 3_600_000
+    refreshMode = "invalid_grant"
+    const err = await Effect.runPromise(
+      svcB.browseResources("acct_chris", connId).pipe(Effect.flip)
+    )
+    expect(err.status).toBe(401)
+    expect(err.message).toContain("HTTP 400")
+    expect(err.message).toContain("invalid_grant")
+    expect(err.message).toContain("Token has been expired or revoked")
+
+    const expiredConn = await Effect.runPromise(svcB.getConnection(connId))
+    expect(expiredConn?.status).toBe("expired")
+    expect(expiredConn?.lastError).toContain("invalid_grant")
+
+    // 5. Reconnecting the same account reuses connId, resets status="connected", clears lastError, and heals existing mount in place
+    refreshMode = "ok"
+    const reStart = await Effect.runPromise(
+      svcA.startOAuth("acct_chris", "google_drive", {
+        ownerScope: "account",
+        accessMode: "read_write"
+      })
+    )
+    const reCompleted = await Effect.runPromise(
+      svcB.completeOAuth({ state: reStart.state, code: "auth_code_reconnect" })
+    )
+    expect(reCompleted.connection.connectionId).toBe(connId)
+    expect(reCompleted.connection.status).toBe("connected")
+    expect(reCompleted.connection.lastError).toBeUndefined()
+    expect(reCompleted.connection.mountCount).toBe(1)
+
+    const healedMount = await Effect.runPromise(svcB.getMount(mount.mountId))
+    expect(healedMount?.connectionId).toBe(connId)
+    expect(healedMount?.liveToolsMounted).toBe(true)
+
+    // 6. Convex mutation arg pickers strip _id and _creationTime so Convex validators never reject refreshed docs
+    const mutatedCalls: Array<{ fn: string; args: Record<string, unknown> }> = []
+    const convexBackend = makeConvexScopedConnectorBackend({
+      query: () => Effect.succeed(null),
+      mutation: (fn: string, args: unknown) => {
+        mutatedCalls.push({ fn, args: args as Record<string, unknown> })
+        return Effect.succeed(args as never)
+      }
+    } as never)
+    const rawConvexConn = {
+      _id: "j57123",
+      _creationTime: 123456,
+      connectionId: connId,
+      ownerScope: "account" as const,
+      ownerId: "acct_chris",
+      createdByAccountId: "acct_chris",
+      provider: "google_drive" as const,
+      authKind: "oauth2_pkce" as const,
+      displayName: "Google Drive",
+      accountLabel: "chris@openagents.com",
+      grantedScopes: ["https://www.googleapis.com/auth/drive"],
+      status: "connected" as const,
+      tokenEnc: "v1:k1:a:b:c",
+      keyVersion: "k1",
+      connectedMs: 1000,
+      updatedMs: 2000
+    }
+    const strippedConn = pickConnectionMutationArgs(rawConvexConn)
+    expect("_id" in strippedConn).toBe(false)
+    expect("_creationTime" in strippedConn).toBe(false)
+    await Effect.runPromise(convexBackend.upsertConnection(rawConvexConn))
+    expect(mutatedCalls[0]?.args["_id"]).toBeUndefined()
+    expect(mutatedCalls[0]?.args["_creationTime"]).toBeUndefined()
+
+    const strippedMount = pickMountMutationArgs({
+      _id: "m57123",
+      _creationTime: 123456,
+      mountId: mount.mountId,
+      targetScope: "team",
+      targetId: "team_grotto",
+      connectionId: connId,
+      provider: "google_drive",
+      alias: "cakbam",
+      displayName: "Cakbam",
+      visibility: "team",
+      accessMode: "read_write",
+      enabled: true,
+      resourceFilterJson: "{}",
+      createdByAccountId: "acct_chris",
+      createdMs: 1000,
+      updatedMs: 2000
+    } as never)
+    expect("_id" in strippedMount).toBe(false)
+    expect("_creationTime" in strippedMount).toBe(false)
   })
 })
