@@ -373,6 +373,15 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* play.click(Locator.testId("project-new-btn"))
           yield* TestClock.adjust("20 millis")
           yield* play.type(Locator.testId("project-name-input"), "Mobile Sync")
+          // Instructions are a technical field: they sit behind Advanced.
+          yield* play.expect(Locator.testId("project-instructions-input")).toBeAbsent()
+          yield* play.click(
+            Locator.inside(
+              Locator.testId("project-form-advanced"),
+              Locator.className("oa-advanced-trigger")
+            )
+          )
+          yield* TestClock.adjust("20 millis")
           yield* play.type(Locator.testId("project-instructions-input"), "Ship Swift Convex client")
           yield* play.click(Locator.testId("project-save-btn"))
           yield* TestClock.adjust("30 millis")
