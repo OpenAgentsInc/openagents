@@ -828,6 +828,8 @@ export const runArchitectureCheck = async (rootDir = process.cwd()) => {
     }
     for (const abs of entries) {
       if (path.basename(abs) === "index.ts") continue
+      // Story files are collected by glob in packages/ui/src/library/registry.ts, never by a static import.
+      if (abs.endsWith(".stories.ts")) continue
       const rel = path.relative(rootDir, abs).replaceAll(path.sep, "/")
       if (legacyOrphanAllowlist.has(rel)) continue
       if (!referencedTargets.has(abs)) {
