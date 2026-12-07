@@ -172,19 +172,13 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   max-width: 720px;
   display: flex;
   flex-direction: column;
-  gap: 20px;
 }
 
 .oa-app-msg {
   display: flex;
   flex-direction: column;
-  gap: 8px;
   min-width: 0;
   max-width: 100%;
-}
-
-.oa-app-msg[data-role="user"] {
-  align-items: flex-end;
 }
 
 .oa-app-assistant {
@@ -247,8 +241,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 24px;
-  padding-top: 2px;
   color: var(--color-text-tertiary);
 }
 
@@ -482,16 +474,8 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
 /* Live Subagents Strip above the main composer */
 .oa-subagents-strip {
   width: 100%;
-  border-radius: 12px;
-  border: 1px solid var(--color-border-subtle);
-  background: var(--color-surface-secondary);
-  overflow: hidden;
   -webkit-user-select: none;
   user-select: none;
-}
-
-.oa-subagents-strip[data-running="true"] {
-  border-color: var(--color-border);
 }
 
 .oa-subagents-strip-title {

@@ -38,13 +38,10 @@
   position: relative;
   z-index: 10;
   width: 100%;
-  border-radius: var(--oa-radius-composer);
-  background-color: var(--oa-composer-glass-surface);
   cursor: text;
 }
 
 .oa-composer-host::after {
-  content: "";
   pointer-events: none;
   position: absolute;
   inset: 0;
@@ -310,8 +307,6 @@
 .oa-composer-main {
   position: relative;
   z-index: 10;
-  border-radius: 0.75rem;
-  padding: 0;
 }
 
 /* Prompt editor wrapper & quiet monochrome ghost-text prediction overlay */
@@ -324,11 +319,7 @@
   inset: 0;
   pointer-events: none;
   user-select: none;
-  padding: 0.9375rem 1.125rem 0.5rem;
   font-family: var(--font-sans);
-  font-size: 0.9375rem;
-  line-height: 1.5;
-  color: var(--color-text-tertiary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -370,18 +361,7 @@
   overflow-y: auto;
   border: 0;
   background: transparent;
-  padding: 0.875rem 1rem 0.375rem;
-  font-family: var(--font-sans);
-  font-size: 0.90625rem;
-  line-height: 1.5;
-  color: var(--color-text-primary);
   outline: none;
-  min-height: 2.375rem;
-  max-height: 14rem;
-}
-
-.oa-composer-textarea::placeholder {
-  color: var(--color-text-tertiary);
 }
 
 /* Primary send / stop action */
@@ -389,41 +369,8 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.875rem;
-  height: 1.875rem;
-  border-radius: 9999px;
-  border: 1px solid transparent;
   cursor: pointer;
   outline: none;
-  transition:
-    background-color 140ms ease,
-    color 140ms ease,
-    opacity 140ms ease,
-    transform 100ms ease;
-}
-
-.oa-composer-send-btn[data-active="true"] {
-  background-color: var(--color-text-primary);
-  color: var(--color-text-inverse);
-}
-
-.oa-composer-send-btn[data-active="false"] {
-  background-color: var(--oa-composer-accent);
-  color: var(--color-text-tertiary);
-  cursor: not-allowed;
-}
-
-.oa-composer-send-btn[data-running="true"] {
-  background-color: var(--oa-ink-primary);
-  color: var(--oa-ink-inverse);
-}
-
-.oa-composer-send-btn[data-running="true"]:hover {
-  background-color: var(--white);
-}
-
-.oa-composer-send-btn:active:not(:disabled) {
-  transform: scale(0.95);
 }
 
 .oa-composer-send-btn:focus-visible,
@@ -476,9 +423,6 @@
   z-index: 50;
   max-height: min(26rem, 60vh);
   overflow-y: auto;
-  border-radius: var(--oa-radius-card);
-  border: 1px solid var(--oa-composer-popover-border);
-  background-color: var(--oa-composer-popover-bg);
   color: var(--color-text-primary);
 }
 
@@ -875,17 +819,6 @@
 
 /* Mobile composer layout: prevent iOS zoom (16px font), tighten padding, avoid control overlap */
 @media (max-width: 767px) {
-  .oa-composer-host {
-    border-radius: var(--oa-radius-card);
-  }
-
-  .oa-composer-textarea {
-    font-size: 16px;
-    line-height: 1.45;
-    padding: 0.6875rem 0.875rem 0.3125rem;
-    min-height: 2.25rem;
-    max-height: min(10rem, 30dvh);
-  }
 
   .oa-composer-popover-search {
     font-size: 16px;
@@ -925,12 +858,6 @@
     padding-bottom: 0.375rem;
   }
 
-  :root[data-keyboard-open="true"] .oa-composer-textarea {
-    min-height: 2rem;
-    max-height: min(6.5rem, 24dvh);
-    padding: 0.5rem 0.8125rem 0.2rem;
-  }
-
 }
 
 @media (max-width: 520px) {
@@ -941,10 +868,6 @@
 
 :root[data-mobile-os="ios"] [data-slot="composer-form"]:not([data-centered="true"]) {
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
-}
-
-:root[data-mobile-os="ios"] .oa-composer-textarea {
-  font-size: 16px;
 }
 
 /* Monochrome terminal & preview selection ContextChips */
@@ -1743,8 +1666,6 @@
 .oa-composer-pm-host {
   position: relative;
   width: 100%;
-  min-height: 2.375rem;
-  max-height: 14rem;
   overflow-x: hidden;
   overflow-y: auto;
   cursor: text;
@@ -1754,12 +1675,6 @@
 .oa-pm-editor.ProseMirror {
   position: relative;
   width: 100%;
-  min-height: 2.375rem;
-  padding: 0.875rem 1rem 0.375rem;
-  font-family: var(--font-sans);
-  font-size: 0.90625rem;
-  line-height: 1.5;
-  color: var(--color-text-primary);
   white-space: break-spaces;
   word-wrap: break-word;
   font-feature-settings: inherit;
@@ -1826,7 +1741,6 @@
   position: absolute;
   inset-inline: 0;
   pointer-events: none;
-  color: var(--color-text-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2012,10 +1926,6 @@
 }
 
 /* Live `!` Bash-Mode Monochrome Highlighting */
-.oa-pm-editor[data-bash-mode="true"] {
-  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 0.84375rem;
-}
 
 .oa-bash-prefix {
   font-weight: 700;
@@ -2082,33 +1992,5 @@
 }
 
 /* Ensure ProseMirror editor fits mobile iOS/browser font-size rules without auto-zoom */
-@media (max-width: 767px) {
-  .oa-composer-pm-host {
-    min-height: 2.25rem;
-    max-height: min(10rem, 30dvh);
-  }
 
-  .oa-pm-editor,
-  .oa-pm-editor.ProseMirror {
-    font-size: 16px;
-    line-height: 1.45;
-    padding: 0.6875rem 0.875rem 0.3125rem;
-    min-height: 2.25rem;
-  }
-
-  :root[data-keyboard-open="true"] .oa-composer-pm-host {
-    min-height: 2rem;
-    max-height: min(6.5rem, 24dvh);
-  }
-
-  :root[data-keyboard-open="true"] .oa-pm-editor,
-  :root[data-keyboard-open="true"] .oa-pm-editor.ProseMirror {
-    padding: 0.5rem 0.8125rem 0.2rem;
-    min-height: 2rem;
-  }
-}
-
-:root[data-mobile-os="ios"] .oa-pm-editor {
-  font-size: 1rem;
-}
 }

@@ -38,7 +38,6 @@
     "./styles/tokens.css": "./styles/variables-semantic.css",
     "./styles/tokens-standalone.css": "./styles/tokens-standalone.css",
     "./styles/color-themes.css": "./styles/color-themes.css",
-    "./styles/theme-bridge.css": "./styles/theme-bridge.css",
     "./styles/darklit-primitives.css": "./styles/darklit-primitives.css",
     "./styles/index.css": "./styles/index.css",
     "./styles/app.css": "./styles/app.css",
