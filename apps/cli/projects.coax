@@ -5,7 +5,7 @@
 #load "../../runtime/cloud/account-chat-wire.coax";
 
 projects_usage :: () {
- print("%\n","Account Projects (login first; --origin and --profile choose the account):");
+ print("%\n","Account Projects (first: openagents login; --origin and --profile choose the account):");
  print("%\n","  projects list [--cursor ID] | show ID");
  print("%\n","  projects create NAME [--description TEXT] [--instructions FILE|-]");
  print("%\n","  projects update ID --rev N [--name NAME] [--description TEXT]");

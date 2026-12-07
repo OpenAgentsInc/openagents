@@ -62,7 +62,7 @@ mcp_main :: (a: [] Args, r: [] Rep, profile: string) -> int {
 }
 
 mcp_usage :: () {
-  print("%\n", "Agents:");
+  print("%\n", "MCP (tool servers on stdio; --domains defaults to executor):");
   print("%\n", "  mcp --domains device                                the iOS Simulator's tools (simulator_*) on stdio, as oasim mcp serves them");
   print("%\n", "  mcp --domains lean                                  the Lean proof runner tools on stdio");
   print("%\n", "  mcp --domains executor                              the W2.2 compiled weight-module executor tools (executor_*) on stdio");

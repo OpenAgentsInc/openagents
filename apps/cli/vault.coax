@@ -25,7 +25,7 @@
 VT_BUCKET :: "openagentsgemini-openagents-vault";
 
 vault_usage :: () {
-  print("%\n", "Vault (files encrypted locally with hybrid X25519+ML-KEM-768 pqc_envelope; ciphertext in private bucket):");
+  print("%\n", "Vault (files encrypted on this computer, then stored):");
   print("%\n", "  vault put FILE... [--name NAME]          encrypt here (v2 PQ), upload ciphertext; prints each id");
   print("%\n", "  vault list                               your files: id, size, name");
   print("%\n", "  vault get ID [--out PATH] [--force]      download and decrypt to PATH (default ./NAME), mode 0600");

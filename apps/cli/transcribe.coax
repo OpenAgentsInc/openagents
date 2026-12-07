@@ -38,7 +38,7 @@ transcribe_usage :: () {
   print("%\n", "                                     default: pinned local Parakeet v3; automatic language");
   print("%\n", "                                     exact bounded offline windows; coarse TDT emission cues, not word alignment");
   print("%\n", "  transcribe models                  the default Parakeet checkpoint and pinned cache");
-  print("%\n", "                                     setup: psionic/docs/parakeet.md; no automatic download");
+  print("%\n", "                                     setup: vendor/psionic/psionic/docs/parakeet.md; no automatic download");
   print("%\n", "  transcribe FILE --backend psionic|whispercpp [--model SIZE] [--language CODE]");
   print("%\n", "                  [--text|--srt|--vtt|--json] [--threads N]  explicit legacy Whisper");
   print("%\n", "  transcribe fetch MODEL --backend psionic   fetch a legacy Whisper model explicitly");
@@ -187,7 +187,7 @@ transcribe_main :: (a: [] Args, r: [] Rep, verb: string) -> int {
   if verb == "compare" { return transcribe_compare(a, r); }
   if verb == "corpus" { return transcribe_corpus(r, positional(a, 2)); }
   if selected==0 {
-    if verb=="fetch" {return fail(r,EXIT_USAGE,"Parakeet uses pinned safetensors data; install it with psionic/docs/parakeet.md (no implicit download)");}
+    if verb=="fetch" {return fail(r,EXIT_USAGE,"Parakeet uses pinned safetensors data; install it with vendor/psionic/psionic/docs/parakeet.md (no implicit download)");}
     return tr_parakeet(a,r,verb);
   }
   language := args_value(a, "--language", "en");

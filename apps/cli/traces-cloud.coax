@@ -335,7 +335,7 @@ trc_fail_http :: (r: [] Rep, origin: string, resp: TrcHttpResp, body: string, wh
     return cli_fail_from(r, EXIT_FAIL, origin, http_error_text(resp.err));
   }
   if resp.status == 401 && !resp.used_bearer && !resp.keyed {
-    return fail(r, EXIT_AUTH, "not signed in: run `openagents login --workos`, pass --token, or set OPENAGENTS_API_TOKEN");
+    return fail(r, EXIT_AUTH, "not logged in: run `openagents login --workos`, pass --token, or set OPENAGENTS_API_TOKEN");
   }
   why: [512] u8;
   w := trc_extract_error(body, why[..]);

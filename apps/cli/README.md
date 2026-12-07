@@ -33,6 +33,18 @@ coax/remote/remote.sh run -- apps/cli/build.sh --emit-c
 coax/remote/remote.sh run --local -- apps/cli/build.sh --link-c
 ```
 
+## Help
+
+```sh
+openagents help            # one line per command, at most 8 words each
+openagents help chat       # that command's verbs and flags; `openagents chat --help` is the same
+openagents help all        # every command's detail, and the exit codes
+```
+
+The top-level list is the table `HELP_NAMES` and `HELP_WORDS` in `main.coax`. A
+test there holds each description to 8 words. Keep protocol, engine and hosting
+names in a command's own detail.
+
 ## Durable chat
 
 The new `chat` domain uses the durable v2alpha1 service and the existing account

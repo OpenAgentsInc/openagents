@@ -9,7 +9,7 @@
 #load "@psionic/peer/module-registry.coax";
 
 module_usage :: () {
-  print("%\n", "Module (Executor W2.2 + Wave 2/3 compiled weight modules & Nostr kind 30212 registry):");
+  print("%\n", "Modules (compiled weight modules and their registry):");
   print("%\n", "  module install-builtins         compile, verify (24 cases each), and install all 8 Class-E coding-agent modules + 2 composites");
   print("%\n", "  module list                     list digest-pinned modules in ~/.openagents/modules/");
   print("%\n", "  module inspect ID               show manifest & conformance summary for a module digest/name");

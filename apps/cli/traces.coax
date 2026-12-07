@@ -16,7 +16,7 @@ TR_BATCH_MAX :: 16;
 TR_BATCH_BYTES :: 16777216;   // 16 MiB staging cap per gcloud storage cp batch
 
 traces_usage :: () {
-  print("%\n", "Traces (historical ATIF-v1.8 account archive + encrypted GCS backup):");
+  print("%\n", "Traces (your chat history: archive and encrypted backup):");
   print("%\n", "  traces upload [--source all|antigravity|claude|codex|openagents|opencode] [--file PATH] [--id ID] [--project P] [--title T] [--tag TAG] [--limit N] [--since DAYS] [--import] [--dry-run] [--no-redact]");
   print("%\n", "  traces import TRACE_ID [--title T] [--project P]       promote an archived ATIF trace into a continuable cloud conversation");
   print("%\n", "  traces list [--source ...] [--project P] [--model M] [--tool T] [--tag TAG] [--errors-only] [--limit N]");

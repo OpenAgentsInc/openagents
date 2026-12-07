@@ -3,7 +3,7 @@
 // (relay.coax).
 
 nostr_usage :: () {
-  print("%\n", "Identity (Nostr, NIP-06):");
+  print("%\n", "Identity (your key, signed events and relays):");
   print("%\n", "  nostr new [--force]              make a key from 12 new words; the words are shown once");
   print("%\n", "  nostr import --words | --nsec    read 12 words or an nsec/hex secret from stdin");
   print("%\n", "  nostr show [--os-signer]         your npub and public key (delegates to oa-signer when available)");
@@ -12,6 +12,9 @@ nostr_usage :: () {
   print("%\n", "  nostr auth URL [--method M] [--body FILE] [--os-signer]            print a NIP-98 Authorization header");
   print("%\n", "  nostr publish --content TEXT [--kind N] [--tags JSON] [--relay URL]   sign, publish, wait for OK");
   print("%\n", "  nostr req FILTER-JSON [--relay URL] [--limit N] [--timeout S]        verified events to EOSE");
+  print("%\n", "  Keys are kept in ~/.openagents/cli/keys/PROFILE, mode 0600.");
+  print("%\n", "  OPENAGENTS_KEYCHAIN=1 uses the macOS Keychain instead (it asks for your password after each rebuild).");
+  print("%\n", "  OPENAGENTS_NSEC=nsec1... uses that key for one run and stores nothing.");
   print("%\n", "");
 }
 

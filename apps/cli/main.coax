@@ -4,7 +4,9 @@
 // the clock), and every decision is in the Coax files or rules.coax.
 //
 //   apps/cli/build.sh            builds apps/cli/build/openagents
-//   openagents help
+//   openagents help             one line per command
+//   openagents help COMMAND     that command's verbs and flags (also COMMAND --help)
+//   openagents help all         every command's detail, and the exit codes
 //
 // This file is the dispatch. Each domain has its own file, so domains change
 // apart: out.coax (the report, arguments, paths), nostr.coax (your NIP-06
@@ -70,10 +72,106 @@ cxcli_keychain_get :: (account: [] u8, out: [] u8) -> int #foreign #effects(all)
 cxcli_keychain_remove :: (account: [] u8) -> int #foreign #effects(all);
 // cxrand_draw comes from coax/lib/net/relay_conn.coax (loaded by relay.coax).
 
+HELP_N :: 31;
+HELP_PAD :: "              ";
+HELP_NAMES :: [HELP_N] string.["login", "logout", "whoami", "account", "access", "referral", "agent", "chat", "projects", "project", "environments", "tasks", "sync", "traces", "vault", "wallet", "nostr", "pylon", "models", "module", "executor", "transcribe", "dictate", "desktop", "browser", "os", "contribute", "mcp", "admin", "version", "help"];
+HELP_WORDS :: [HELP_N] string.[
+  "Log in on this computer",
+  "Log out and forget this computer's key",
+  "Show your account",
+  "List your account's keys",
+  "Show, redeem or request invites",
+  "Show your invite link and credit",
+  "Manage agents that act for you",
+  "Start, follow and stop chats",
+  "Manage your projects and their chats",
+  "Work a project's task queue",
+  "Manage your enrolled computers",
+  "Inspect and control running tasks",
+  "Watch live account data",
+  "Upload, search and back up chat history",
+  "Store encrypted files",
+  "Check your balance, receive and pay",
+  "Manage your identity key and signed events",
+  "Sell this computer's compute",
+  "List, fetch and share local models",
+  "Install, verify and run modules",
+  "Update or roll back the executor",
+  "Turn an audio file into text",
+  "Turn your microphone into text",
+  "Control the running Desktop app",
+  "Open pages in the Desktop browser",
+  "Check OpenAgents OS services",
+  "Choose whether to share redacted traces",
+  "Serve tools to agents",
+  "Run site admin tasks",
+  "Print the version",
+  "Show this list, or one command's detail"];
+
+// The budget: a name of at most 12 characters and a description of 1 to 8 words.
+help_words :: (s: string) -> int { n := 0; for i: 0..<s.count { if s[i] != 32 && (i == 0 || s[i - 1] == 32) { n += 1; } } return n; }
+
+#test "help: the top-level list is one line a command, at most 8 words each" {
+  for i: 0..<HELP_N {
+    #assert HELP_NAMES[i].count >= 1 && HELP_NAMES[i].count <= 12;
+    #assert help_words(HELP_WORDS[i]) >= 1 && help_words(HELP_WORDS[i]) <= 8;
+  }
+  #assert help_words("Log out and forget this computer's key") == 7 && help_words("") == 0;
+}
+
+// The top-level help: one line per command, at most 8 words each, at most 3
+// examples (docs/design/DESIGN-BIBLE.md Part 4; GitHub #14435). No protocol,
+// engine or hosting names here: the detail is `openagents help COMMAND`.
 usage :: () {
-  print("%\n", "openagents 1.0.0-dev: the OpenAgents command line");
+  print("%\n", "openagents 1.0.0-dev");
   print("%\n", "");
-  print("%\n", "Usage: openagents [--json] [--profile NAME] DOMAIN VERB [ARGS]");
+  print("%\n", "Usage: openagents COMMAND [VERB] [ARGS] [--json] [--profile NAME]");
+  print("%\n", "");
+  for i: 0..<HELP_N { n := HELP_NAMES[i]; print("  %", n); print("%", HELP_PAD[0..<14 - n.count]); print("%\n", HELP_WORDS[i]); }
+  print("%\n", "");
+  print("%\n", "Examples:");
+  print("%\n", "  openagents login");
+  print("%\n", "  openagents chat new --file question.txt");
+  print("%\n", "  openagents help chat");
+  print("%\n", "");
+  print("%\n", "Everything, with exit codes: openagents help all");
+}
+
+// One command's detail: its verbs and flags. False when `topic` names no command.
+usage_for :: (topic: string) -> bool {
+  if topic == "login" || topic == "logout" || topic == "whoami" || topic == "account" || topic == "access" { account_usage(); return true; }
+  if topic == "nostr" { nostr_usage(); return true; }
+  if topic == "vault" { vault_usage(); return true; }
+  if topic == "wallet" { wallet_usage(); return true; }
+  if topic == "traces" { traces_usage(); return true; }
+  if topic == "pylon" { pylon_usage(); return true; }
+  if topic == "project" { project_usage(); return true; }
+  if topic == "projects" { projects_usage(); return true; }
+  if topic == "environments" { environments_usage(); return true; }
+  if topic == "chat" { chat_usage(); return true; }
+  if topic == "sync" { sync_usage(); return true; }
+  if topic == "tasks" { tasks_usage(); return true; }
+  if topic == "referral" { referral_usage(); return true; }
+  if topic == "agent" { agent_usage(); return true; }
+  if topic == "admin" { admin_usage(); return true; }
+  if topic == "transcribe" { transcribe_usage(); return true; }
+  if topic == "dictate" { dictate_usage(); return true; }
+  if topic == "desktop" { desktop_usage(); return true; }
+  if topic == "os" { os_usage(); return true; }
+  if topic == "browser" { browser_usage(); return true; }
+  if topic == "contribute" { contribute_usage(); return true; }
+  if topic == "module" { module_usage(); return true; }
+  if topic == "executor" { executor_usage(); return true; }
+  if topic == "models" { models_usage(); return true; }
+  if topic == "mcp" { mcp_usage(); return true; }
+  return false;
+}
+
+// Every command's detail in one page: `openagents help all`.
+usage_all :: () {
+  print("%\n", "openagents 1.0.0-dev");
+  print("%\n", "");
+  print("%\n", "Usage: openagents COMMAND [VERB] [ARGS] [--json] [--profile NAME]");
   print("%\n", "");
   nostr_usage();
   vault_usage();
@@ -101,12 +199,18 @@ usage :: () {
   models_usage();
   mcp_usage();
   print("%\n", "Other:");
-  print("%\n", "  version, help");
+  print("%\n", "  version, help [COMMAND | all]");
   print("%\n", "");
-  print("%\n", "Every command takes --json. Keys are kept in ~/.openagents/cli/keys/PROFILE, mode 0600.");
-  print("%\n", "OPENAGENTS_KEYCHAIN=1 uses the macOS Keychain instead (it asks for your password after each rebuild).");
-  print("%\n", "OPENAGENTS_NSEC=nsec1... uses that key for one run and stores nothing.");
+  print("%\n", "Every command takes --json.");
   print("%\n", "Exit codes: 0 done, 1 failed, 2 usage, 3 no identity or key, 4 forbidden, 5 conflict (changed since), 6 not found, 7 slow down, 8 a needed program is missing.");
+}
+
+// `openagents help`, `help COMMAND`, `help all`, and `COMMAND --help`. An unknown
+// topic gets the top-level list.
+usage_show :: (domain: string, verb: string) {
+  topic := ifx domain == "help" then verb else domain;
+  if topic == "all" { usage_all(); return; }
+  if !usage_for(topic) { usage(); }
 }
 
 
@@ -124,7 +228,7 @@ tool_main :: () -> int #export_c #effects(all) {
   if profile == "" { profile = "default"; }
   if !cli_profile_ok(profile) { return fail(r[..], EXIT_USAGE, "--profile is 1 to 32 of a-z, 0-9, - and _"); }
   help := args_has(a[..], "--help");
-  if domain == "" || domain == "help" || help || domain == "-h" { usage(); return ifx domain == "" && !help then EXIT_USAGE else EXIT_OK; }
+  if domain == "" || domain == "help" || help || domain == "-h" { usage_show(domain, verb); return ifx domain == "" && !help then EXIT_USAGE else EXIT_OK; }
   if domain == "version" { rep_str(r[..], "openagents", CLI_VERSION); return rep_done(r[..], EXIT_OK); }
   code := cli_dispatch(a[..], r[..], profile, domain, verb);
   // A profile with no origin of its own keeps an explicit --origin that worked, as login does.

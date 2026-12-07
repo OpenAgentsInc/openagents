@@ -7,7 +7,7 @@ OS_SOCKET_TIMEOUT_MS :: 3000;
 OS_VMM_TIMEOUT_MS :: 30000;
 
 os_usage :: () {
-  print("%\n", "OpenAgents OS (host grants, hardware signer, compositor, KVM microVM workrooms):");
+  print("%\n", "OpenAgents OS (signer, compositor and workrooms):");
   print("%\n", "  os status                                            detect OpenAgents OS grants, signer, compositor, vmm");
   print("%\n", "  os signer status | pubkey [--socket PATH]            query oa-signer hardware custody daemon");
   print("%\n", "  os signer sign-nostr --content TEXT [--kind N] [--tags JSON] [--domain D] [--epoch E]");

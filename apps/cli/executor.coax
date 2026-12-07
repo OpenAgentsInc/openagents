@@ -11,7 +11,7 @@
 #load "@psionic/peer/executor-release-store.coax";
 
 executor_usage :: () {
-  print("%\n", "Executor (W6.3 signed shadow-to-promote auto-distribution & status):");
+  print("%\n", "Executor (signed checkpoint updates):");
   print("%\n", "  executor status [--home DIR]                                    show active checkpoint, shadow rollout, Pylon & settled sats");
   print("%\n", "  executor init --payload FILE [--home DIR]                       seed active canonical checkpoint from payload file");
   print("%\n", "  executor sign --release-id ID --payload FILE --rollback-sha HEX --out FILE   sign openagents.executor-release.v1 with profile key");

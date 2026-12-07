@@ -8,7 +8,7 @@
 SCLI_JSON_NODES :: 2048;
 
 sync_usage :: () {
-  print("%\n", "Real-time Convex sync (coax/lib/convex-sync/, Option A1 /api/auth/sync-token):");
+  print("%\n", "Live sync (first: openagents login):");
   print("%\n", "  sync token [--allow-insecure]                             fetch & inspect Option A1 sync token metadata");
   print("%\n", "  sync status [--convex-url URL] [--sync-token JWT]         connect, authenticate, and report sync session state");
   print("%\n", "  sync conversations [--limit N] [--timeout MS]             subscribe to conversations:list over WebSocket sync");

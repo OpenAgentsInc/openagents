@@ -6,6 +6,7 @@
 #load "../../runtime/agent/redact-trajectory.coax";
 
 contribute_usage :: () {
+  print("Contribute (off until you enable it):\n");
   print("  openagents contribute status                      Show global opt-in status (default OFF)\n");
   print("  openagents contribute enable                      Explicitly opt in to redacted trajectory capture\n");
   print("  openagents contribute disable                     Disable trajectory capture (local only)\n");

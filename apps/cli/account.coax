@@ -67,7 +67,7 @@ cli_http :: (a: [] Args, r: [] Rep) -> int {
 account_usage :: () {
   print("%\n", "Account (https://openagents.com, or --origin; a login keeps its origin for the profile):");
   print("%\n", "  login [--machine NAME] [--poll SECONDS]   approve this computer in a browser: a link and a QR code");
-  print("%\n", "  login --workos [--poll SECONDS]           sign in with WorkOS (RFC 8628 device authorization)");
+  print("%\n", "  login --workos [--poll SECONDS]           log in with WorkOS: a link and a code");
   print("%\n", "  login --words | --key-stdin              log in with your 12 words or a secret, from stdin");
   print("%\n", "  logout [--yes]                           unlink this computer's key, then forget it here");
   print("%\n", "  whoami                                   the account and its keys, as the server sees this key");
@@ -297,7 +297,7 @@ cli_login_workos :: (a: [] Args, r: [] Rep, profile: string, origin: string) -> 
   show_uri := ifx uri_c.count > 0 then uri_c else uri;
 
   tool_errln("");
-  tool_err("Open this link in a browser to sign in with WorkOS:\n\n  ");
+  tool_err("Open this link in a browser to log in with WorkOS:\n\n  ");
   tool_errln(show_uri);
   if ucode.count > 0 { tool_err("\nCode: "); tool_errln(ucode); }
   q: [ACCT_QR_GRID] u8; qt: [ACCT_QR_TEXT] u8;
@@ -354,7 +354,7 @@ cli_login_workos :: (a: [] Args, r: [] Rep, profile: string, origin: string) -> 
       is_denied := ec == "access_denied";
       is_expired := ec == "expired_token";
       wos_flow_clear(wf[..]);
-      if is_denied { return fail(r, EXIT_AUTH, "sign-in was denied in the browser"); }
+      if is_denied { return fail(r, EXIT_AUTH, "login was denied in the browser"); }
       if is_expired { return fail(r, EXIT_AUTH, "device code expired: run `openagents login --workos` again"); }
       return fail(r, EXIT_FAIL, "WorkOS device authorization failed");
     }

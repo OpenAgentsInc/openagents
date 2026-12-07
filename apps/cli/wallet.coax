@@ -4,7 +4,7 @@
 #load "@coax/json/json.coax";
 
 wallet_usage :: () {
-  print("%\n", "Bitcoin & Lightning wallet (via OpenAgents Desktop Spark RPC):");
+  print("%\n", "Wallet (open OpenAgents Desktop first):");
   print("%\n", "  wallet status [--json]                             balance, Spark address, and daily limit");
   print("%\n", "  wallet receive [--amount SATS] [--note TEXT] [--spark|--bitcoin] [--json]");
   print("%\n", "  wallet quote DEST [--amount SATS] [--json]         preview exact fee quote");

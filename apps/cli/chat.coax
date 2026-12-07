@@ -3,7 +3,7 @@
 #load "../../runtime/cloud/account-chat-turn-record.coax";
 
 chat_usage :: () {
- print("%\n","Durable account and Project chat (login first):");
+ print("%\n","Chat (first: openagents login):");
  print("%\n","  chat list [--project ID] [--cursor ID]");
  print("%\n","  chat show CONVERSATION_ID [--after N] | turn TURN_ID");
  print("%\n","  chat events TURN_ID [--after N]");

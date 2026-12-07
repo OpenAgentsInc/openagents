@@ -6,7 +6,7 @@
 #load "task-models.coax";
 
 tasks_usage :: () {
- print("%\n","Native tasks (login first):");
+ print("%\n","Tasks (first: openagents login):");
  print("%\n","  tasks show HOST_PUBKEY TASK_ID");
  print("%\n","  tasks models HOST_PUBKEY [--engine claude|codex] [--provider-account ID] [--operation-id PROBE_ID]");
  print("%\n","  tasks stop HOST_PUBKEY TASK_ID --command-file FILE");

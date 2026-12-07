@@ -14,7 +14,7 @@ dictate_usage :: () {
   print("%\n", "                                     prints the final text; nothing is pasted, typed, sent or saved");
   print("%\n", "  dictate --stream [--events] [--seconds N] [--capture pipewire|pulse|alsa] [--model-dir DIR]");
   print("%\n", "                                     Linux CUDA, separate English streaming model; partials on stderr or JSONL");
-  print("%\n", "                                     --stream refuses --json, --terms, --format code and CPU; see psionic/docs/parakeet.md");
+  print("%\n", "                                     --stream refuses --json, --terms, --format code and CPU; see vendor/psionic/psionic/docs/parakeet.md");
   print("%\n", "                                     exit 0 text, 9 no speech, 130 cancelled, 4 microphone permission denied,");
   print("%\n", "                                     6 model or input not found, 8 recorder program missing, 1 failed");
 }

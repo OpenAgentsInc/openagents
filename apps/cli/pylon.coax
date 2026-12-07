@@ -8,7 +8,7 @@
 #load "pylon-onboard.coax";
 
 pylon_usage :: () {
-  print("%\n", "Pylon (sells this computer's compute; scripts/join-pylon.sh does the work):");
+  print("%\n", "Pylon (sells this computer's compute):");
   print("%\n", "  pylon onboard [--json] [--relay URL] [--device REF] [--armed] [--daily-cap SAT]  run local digest self-test & operator readiness audit");
   print("%\n", "  pylon verify-relay --relay URL [--worker-device A] [--validator-device B] [--json]  one-command live relay rehearsal (30210 -> Ch 234 -> 30211 -> 3-leg dry-run)");
   print("%\n", "  pylon start [--model psionic-toy|elephant-1] [--label TEXT] [--slug NAME]");

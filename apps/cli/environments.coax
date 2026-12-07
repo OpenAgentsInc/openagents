@@ -3,7 +3,7 @@
 #load "../../runtime/agent/environment/enroll-wire.coax";
 
 environments_usage :: () {
-  print("%\n", "Enrolled computers (login first; --origin and --profile choose the account):");
+  print("%\n", "Enrolled computers (first: openagents login; --origin and --profile choose the account):");
   print("%\n", "  environments list [--detail]");
   print("%\n", "  environments enroll --host HEX --grant HEX [--epoch N] [--relay URL] [--name LABEL] [--workspace DIR]");
   print("%\n", "  environments remove --host HEX");

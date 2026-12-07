@@ -27,7 +27,7 @@ OA_GPTOSS_WT_BYTES :: 13761300984;
 OA_GPTOSS_WT_SHA :: "3340a61d1a0391e8c5b5d3463d18d4c48129a84bbc04a554c762c99020aa06ed";
 
 models_usage :: () {
-  print("%\n", "Local models (shared by every OpenAgents app; BEP 52 swarm + Hugging Face Range fallback):");
+  print("%\n", "Local models (shared by every OpenAgents app):");
   print("%\n", "  models ls [--json]                  installed checkpoints in ~/.openagents/models");
   print("%\n", "  models verify parakeet [--json]     check the pinned complete weight/tokenizer hashes");
   print("%\n", "  models migrate [--json]             move legacy model caches into ~/.openagents/models");
