@@ -31,9 +31,9 @@
 
 ## Redeploy self-hosted `relay` and `room` GCP VM TLS listeners for `X25519MLKEM768` (`OpenAgentsInc/pqc#1`, 2026-12-03)
 
-- [ ] All 15 edge/web/auth/Convex/voice/docs/coax domains already negotiate hybrid PQ TLS 1.3 (`X25519MLKEM768`). On the two self-hosted GCP VM services still negotiating classical `X25519`:
-  - `relay.openagents.com` / `relay-coax.openagents.com`: redeploy `protocols/nostr/relay` rebuilt with the hardened `vendor/coax/coax/platform/tls-native.c` linked against OpenSSL 3.5+ / 4.x so `cxtls_server_load` serves `X25519MLKEM768`.
-  - `room.openagents.com` / `room-staging.openagents.com`: upgrade the host Caddy reverse proxy binary to Caddy >= 2.10 (built with Go 1.24+, where `X25519MLKEM768` is enabled by default), then add all four hosts to `OpenAgentsInc/pqc/hardening/prod-domains.txt`.
+- [x] Verified live 2026-12-07: all 4 self-hosted GCP VM endpoints now negotiate hybrid PQ TLS 1.3 (`X25519MLKEM768`, group `0x11ec`) verified via both `openssl s_client -brief -tls1_3 -groups X25519MLKEM768:X25519` and `apps/web/src/server/SarahTlsProbe.ts`:
+  - `relay.openagents.com` / `relay-coax.openagents.com` (`oa-relay-1`): redeployed `protocols/nostr/relay` (`/opt/nostr-relay/relay-d4ec29b540d5`, statically linked against OpenSSL 3.5.10 LTS + hardened `vendor/coax/coax/platform/tls-native.c`, backup `/opt/nostr-relay/relay-1b42be622f67` retained). Negotiates `TLSv1.3` / `X25519MLKEM768` / `TLS_AES_256_GCM_SHA384`; NIP-11 HTTP 200 and live WSS NIP-45 `COUNT` (`12299`, 119,203 events replayed from fresh checkpoint) verified.
+  - `room.openagents.com` / `room-staging.openagents.com` (`oa-room-1`): upgraded host Caddy binary from `2.6.2` (backup `/usr/bin/caddy.bak-2.6.2`, apt-held) to official Caddy `v2.11.9` (Go `go1.27.3`). Negotiates `TLSv1.3` / `X25519MLKEM768` / `TLS_AES_128_GCM_SHA256` on `:443` and shard ports (`:4431`..`:4436`); `caddy` + `oa-room@s1..s6` + `oa-room@staging` all `active`. Note: adding all four hosts to external repo `OpenAgentsInc/pqc/hardening/prod-domains.txt` can now be done whenever updating `OpenAgentsInc/pqc`.
 
 ## Update `OpenAgentsInc/openagents.com` vendor pin for unified root workspace & `@openagentsinc/*` packages (#14277, 2026-12-02)
 
