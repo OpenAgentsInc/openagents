@@ -127,6 +127,29 @@
       background: var(--oa-surface-2);
     }
   }
+  /* One size for every sidebar row: the row scale, never the inherited size. */
+  .oa-sidebar-new,
+  .oa-sidebar-empty,
+  .oa-sidebar-profile {
+    font-family: var(--oa-font, inherit);
+    font-size: var(--text-ui);
+    line-height: 18px;
+    letter-spacing: var(--text-ui--letter-spacing);
+  }
+  .oa-sidebar-new {
+    gap: 10px;
+    padding: 0 12px 0 8px;
+  }
+  /* A ring sits in the same 16px column as a row's icon, so labels line up. */
+  .oa-sidebar-empty > .oa-ring-svg,
+  .oa-sidebar-profile > .oa-ring-svg,
+  .oa-sidebar .oa-row-main > .oa-ring-svg {
+    flex: none;
+    box-sizing: content-box;
+    width: 10px;
+    height: 10px;
+    padding: 0 3px;
+  }
   .oa-sidebar-nav .oa-row,
   .oa-sidebar-footer .oa-row {
     color: var(--oa-ink-muted);
