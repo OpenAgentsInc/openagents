@@ -1,5 +1,6 @@
 import { Effect, Scope } from "effect"
 import { settleMessageActivity } from "@openagentsinc/shared/activity-fold.ts"
+import { isCanonicalAgentQModelId } from "@openagentsinc/shared/agent-q-routing.ts"
 import {
   computeInferenceCostMicros,
   isManagedProviderAccountId
@@ -272,7 +273,10 @@ export const createSessionWorkerSupervisor = (
                   ev.ending !== "no_capacity" &&
                   ev.ending !== "usage_limit"
                 if (outTok > 0 || (isCleanEnd && ev.text.trim().length > 0)) {
-                  const effModel = managed.snapshot.model || "google/gemini-4-neon"
+                  const rawEffModel = managed.snapshot.model || "google/gemini-4-neon"
+                  const effModel = isCanonicalAgentQModelId(rawEffModel)
+                    ? (process.env["OA_DEFAULT_MODEL"] ?? "").trim() || "google/gemini-4-neon"
+                    : rawEffModel
                   const effOut = Math.max(outTok, Math.ceil(ev.text.length / 4))
                   const costMicros = computeInferenceCostMicros({
                     model: effModel,

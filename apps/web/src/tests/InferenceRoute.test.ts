@@ -161,6 +161,16 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
       })
     }
 
+    const agentQ = normalizeInferenceRequestBody({
+      model: "agent-q/agent-q",
+      messages: [{ role: "user", content: "hello" }]
+    })
+    expect(agentQ.ok).toBe(true)
+    if (agentQ.ok) {
+      expect(agentQ.value.model).toBe("google/gemini-4-neon")
+      expect(agentQ.value.upstreamBody["model"]).toBe("google/gemini-4-neon")
+    }
+
     const badModel = normalizeInferenceRequestBody({
       model: "unknown/model",
       messages: [{ role: "user", content: "hello" }]

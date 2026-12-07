@@ -11,6 +11,7 @@
  * before streaming begins, `tryStartDirectSimpleChat` returns `false` so the caller
  * falls back seamlessly to the sandbox bridge.
  */
+import { isCanonicalAgentQModelId } from "@openagentsinc/shared/agent-q-routing.ts"
 import type { WorkerEvent } from "@openagentsinc/shared/wire.ts"
 import { applyWorkerEvent } from "./sessionEventReducer.ts"
 import type { ManagedSession } from "./sessionHubTypes.ts"
@@ -334,12 +335,16 @@ export async function prepareDirectSimpleChatStream(
   const openRouterKey = (process.env["OPENROUTER_API_KEY"] ?? "").trim()
   if (geminiKey.length === 0 && openRouterKey.length === 0) return null
 
+  const effectiveModel = isCanonicalAgentQModelId(input.model)
+    ? (process.env["OA_DEFAULT_MODEL"] ?? "").trim() || "google/gemini-4-neon"
+    : input.model
+
   let stream: ProviderStream | null = null
   if (geminiKey.length > 0) {
-    stream = await openGeminiStream(geminiKey, input.model, input)
+    stream = await openGeminiStream(geminiKey, effectiveModel, input)
   }
   if (stream === null && openRouterKey.length > 0) {
-    stream = await openOpenRouterStream(openRouterKey, input.model, input)
+    stream = await openOpenRouterStream(openRouterKey, effectiveModel, input)
   }
   return stream
 }

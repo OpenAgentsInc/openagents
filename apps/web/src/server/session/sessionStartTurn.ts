@@ -5,6 +5,7 @@ import {
 } from "./directSimpleChat.ts"
 import type { StartTurnRequest } from "@openagentsinc/shared/api.ts"
 import { settleMessageActivity } from "@openagentsinc/shared/activity-fold.ts"
+import { isCanonicalAgentQModelId } from "@openagentsinc/shared/agent-q-routing.ts"
 import { defaultCapabilitiesForRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
 import {
   buildMultiplayerPinnedContext,
@@ -481,9 +482,10 @@ export const createStartTurnHandler = (
           updatedAt: Date.now()
         }
       }
+      const isLocalWorker = attachedWorker?.mode === "local_worker"
       const defaultCloudModel =
         (process.env["OA_DEFAULT_MODEL"] ?? "").trim() || "google/gemini-4-neon"
-      const resolvedModel =
+      const requestedModel =
         req.model && req.model.trim().length > 0
           ? req.model.trim()
           : activeProject?.defaultModel && activeProject.defaultModel.trim().length > 0
@@ -491,6 +493,14 @@ export const createStartTurnHandler = (
             : cur.model && cur.model.trim().length > 0
               ? cur.model.trim()
               : defaultCloudModel
+      // Agent Q (`agent-q/agent-q`) is the canonical client-facing model ID (#14457).
+      // Local Electron/Desktop workers execute it directly on local Qwen4 (`psionic-qwen4-serve`);
+      // hosted cloud sandboxes & direct cloud chat resolve it to the configured cloud model
+      // so the cloud worker never fails with "Model unavailable: agent-q/agent-q".
+      const resolvedModel =
+        !isLocalWorker && isCanonicalAgentQModelId(requestedModel)
+          ? defaultCloudModel
+          : requestedModel
       const speakerName =
         ctx?.label?.trim() ||
         (ctx?.email?.trim() ? ctx.email.trim().split("@")[0] ?? "" : "")
@@ -608,7 +618,6 @@ export const createStartTurnHandler = (
         activeProject
       })
 
-      const isLocalWorker = attachedWorker?.mode === "local_worker"
       const envRepoSlugs = (envConfig.repos ?? []).map((r) => r.slug)
       const hasWorkspaceTargets =
         envConfig.repos === undefined ||
@@ -1032,7 +1041,7 @@ export const createStartTurnHandler = (
           conversation: sessionId,
           request: durableRequest,
           compute,
-          model: req.model ?? cur.model,
+          model: resolvedModel,
           sourceDevice: "web",
           workspace: cwd
         })

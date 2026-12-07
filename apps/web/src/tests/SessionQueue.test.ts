@@ -327,4 +327,79 @@ describe("SessionHub Follow-Up Queue Persistence, Promotion & Auto-Drain", () =>
         yield* Effect.promise(() => fs.rm(wsRoot, { recursive: true, force: true }))
       }
     }))
+
+  it.effect("maps canonical agent-q/agent-q to default cloud model on remote_sandbox while keeping it on local_worker", () =>
+    Effect.gen(function*() {
+      const dispatchedCloudModels: Array<string | undefined> = []
+      const dispatchedLocalModels: Array<string | undefined> = []
+
+      const makeFakeBackend = (
+        mode: "remote_sandbox" | "local_worker",
+        sink: Array<string | undefined>
+      ) =>
+        WorkerBackend.of({
+          mode,
+          health: () =>
+            Effect.succeed({
+              mode,
+              controlPlaneOk: true,
+              worker: { binary: "fake", source: mode, ready: true, label: "Fake" }
+            }),
+          attach: () =>
+            Effect.sync<AttachedWorkerSession>(() => ({
+              mode,
+              pid: mode === "local_worker" ? 1234 : null,
+              sandboxId: mode === "remote_sandbox" ? "sb-cloud-test" : null,
+              sendTask: (req) =>
+                Effect.sync(() => {
+                  sink.push(req.model)
+                }),
+              sendAnswer: () => Effect.void,
+              sendSteer: () => Effect.void,
+              sendStop: () => Effect.void
+            }))
+        })
+
+      const cloudStore = yield* SessionEventStore.pipe(Effect.provide(SessionEventStore.layerMemory))
+      const cloudHubLayer = SessionHub.layer.pipe(
+        Layer.provide(
+          Layer.merge(
+            Layer.succeed(WorkerBackend, makeFakeBackend("remote_sandbox", dispatchedCloudModels)),
+            Layer.succeed(SessionEventStore, cloudStore)
+          )
+        )
+      )
+      yield* Effect.gen(function*() {
+        const hub = yield* SessionHub
+        yield* hub.startTurn(
+          "conv-cloud-agent-q",
+          { task: "try again", model: "agent-q/agent-q" },
+          { accountId: "acct_cloud_agent_q", accountKind: "person" }
+        )
+      }).pipe(Effect.provide(cloudHubLayer))
+
+      assert.strictEqual(dispatchedCloudModels.length, 1)
+      assert.strictEqual(dispatchedCloudModels[0], "google/gemini-4-neon")
+
+      const localStore = yield* SessionEventStore.pipe(Effect.provide(SessionEventStore.layerMemory))
+      const localHubLayer = SessionHub.layer.pipe(
+        Layer.provide(
+          Layer.merge(
+            Layer.succeed(WorkerBackend, makeFakeBackend("local_worker", dispatchedLocalModels)),
+            Layer.succeed(SessionEventStore, localStore)
+          )
+        )
+      )
+      yield* Effect.gen(function*() {
+        const hub = yield* SessionHub
+        yield* hub.startTurn(
+          "conv-local-agent-q",
+          { task: "try again", model: "agent-q/agent-q" },
+          { accountId: "acct_local_agent_q", accountKind: "person" }
+        )
+      }).pipe(Effect.provide(localHubLayer))
+
+      assert.strictEqual(dispatchedLocalModels.length, 1)
+      assert.strictEqual(dispatchedLocalModels[0], "agent-q/agent-q")
+    }))
 })
