@@ -9,6 +9,7 @@ import {
 } from "@openagentsinc/shared/environments.ts"
 import {
   ProjectRecord,
+  type ProjectThreadSummary,
   ProjectVisibility
 } from "@openagentsinc/shared/teams-projects.ts"
 import { OA_DEFAULT_MODELS } from "@openagentsinc/ui/composer"
@@ -16,8 +17,16 @@ import {
   Icon,
   type IconName
 } from "@openagentsinc/ui/icons"
-import { Advanced, RingGlyph, Row, RowList, type UiSlot } from "@openagentsinc/ui"
-import { type ProjectRowItem, ProjectRows } from "@openagentsinc/ui/workbench"
+import {
+  Advanced,
+  RingGlyph,
+  type RingGlyphOptions,
+  Row,
+  RowList,
+  type UiSlot,
+  WordSwitcher
+} from "@openagentsinc/ui"
+import { type ProjectRowItem, ProjectRows, ProjectTriage } from "@openagentsinc/ui/workbench"
 import {
   Alert,
   Button,
@@ -965,3 +974,842 @@ export const ProjectsPage = Html.component({
       )
   }
 })
+
+// ---------------------------------------------------------------------------
+// The app pane
+//
+// The desktop and mobile app keeps projects in its own model and talks to the
+// cloud through the native bridge. It draws the same list, form and threads as
+// the page above, from plain state and callbacks.
+// ---------------------------------------------------------------------------
+
+export const AppProjectItem = Schema.Struct({
+  id: Schema.String,
+  teamId: Schema.NullOr(Schema.String),
+  name: Schema.String,
+  description: Schema.String,
+  goal: Schema.String,
+  instructions: Schema.String,
+  repos: Schema.Array(Schema.String),
+  visibility: Schema.String,
+  pinned: Schema.Boolean,
+  archived: Schema.Boolean,
+  coordinatorConversationId: Schema.NullOr(Schema.String),
+  updatedAtMs: Schema.Number
+})
+export type AppProjectItem = typeof AppProjectItem.Type
+
+export const AppProjectThreadItem = Schema.Struct({
+  conversationId: Schema.String,
+  title: Schema.String,
+  status: Schema.String,
+  triageState: Schema.String,
+  branchName: Schema.String,
+  model: Schema.String,
+  pendingQuestion: Schema.String,
+  updatedAtMs: Schema.Number
+})
+export type AppProjectThreadItem = typeof AppProjectThreadItem.Type
+
+export const AppProjectWorkspaceData = Schema.Struct({
+  project: AppProjectItem,
+  coordinatorConversationId: Schema.String,
+  threads: Schema.Array(AppProjectThreadItem),
+  totalThreads: Schema.Number,
+  workingThreads: Schema.Number,
+  waitingThreads: Schema.Number,
+  reviewThreads: Schema.Number
+})
+export type AppProjectWorkspaceData = typeof AppProjectWorkspaceData.Type
+
+const asRecord = (raw: unknown): Record<string, unknown> | null =>
+  typeof raw === "object" && raw !== null && !Array.isArray(raw)
+    ? (raw as Record<string, unknown>)
+    : null
+
+const str = (rec: Record<string, unknown>, key: string, fallback = ""): string =>
+  typeof rec[key] === "string" ? (rec[key] as string) : fallback
+
+const num = (rec: Record<string, unknown>, key: string, fallback = 0): number =>
+  typeof rec[key] === "number" && Number.isFinite(rec[key] as number)
+    ? (rec[key] as number)
+    : fallback
+
+const bool = (rec: Record<string, unknown>, key: string, fallback = false): boolean =>
+  typeof rec[key] === "boolean" ? (rec[key] as boolean) : fallback
+
+export const parseAppProjectItem = (raw: unknown): AppProjectItem | null => {
+  const rec = asRecord(raw)
+  if (!rec) return null
+  const id = (str(rec, "id") || str(rec, "projectId")).trim()
+  const name = str(rec, "name").trim()
+  if (!id || !name) return null
+  const repos: Array<string> = []
+  if (Array.isArray(rec["repos"])) {
+    for (const item of rec["repos"]) {
+      if (typeof item === "string" && item.trim().length > 0) {
+        repos.push(item.trim())
+      } else {
+        const repoRec = asRecord(item)
+        const slug = repoRec ? (str(repoRec, "slug") || str(repoRec, "repo")).trim() : ""
+        if (slug.length > 0) repos.push(slug)
+      }
+    }
+  }
+  const ghRepo = str(rec, "githubRepo").trim()
+  if (repos.length === 0 && ghRepo.length > 0) {
+    repos.push(ghRepo)
+  }
+  const rawTeamId = rec["teamId"]
+  const teamId =
+    typeof rawTeamId === "string" && rawTeamId.trim().length > 0 ? rawTeamId.trim() : null
+  const rawCoord = rec["coordinatorConversationId"]
+  const coordinatorConversationId =
+    typeof rawCoord === "string" && rawCoord.trim().length > 0 ? rawCoord.trim() : null
+  return {
+    id,
+    teamId,
+    name,
+    description: str(rec, "description"),
+    goal: str(rec, "goal"),
+    instructions: str(rec, "instructions"),
+    repos,
+    visibility: str(rec, "visibility", teamId ? "team" : "private"),
+    pinned: bool(rec, "pinned", false),
+    archived: bool(rec, "archived", false),
+    coordinatorConversationId,
+    updatedAtMs: num(rec, "updatedAtMs", 0) || num(rec, "updatedMs", 0)
+  }
+}
+
+export const parseAppProjectThreadItem = (raw: unknown): AppProjectThreadItem | null => {
+  const rec = asRecord(raw)
+  if (!rec) return null
+  const conversationId = (
+    str(rec, "conversationId") ||
+    str(rec, "externalId") ||
+    str(rec, "id")
+  ).trim()
+  if (!conversationId) return null
+  return {
+    conversationId,
+    title: str(rec, "title") || "Project thread",
+    status: str(rec, "status", "idle"),
+    triageState: str(rec, "triageState", "idle"),
+    branchName: str(rec, "branchName"),
+    model: str(rec, "model"),
+    pendingQuestion: str(rec, "pendingQuestion"),
+    updatedAtMs: num(rec, "updatedAtMs", 0) || num(rec, "updatedMs", 0)
+  }
+}
+
+export const parseAppProjectWorkspace = (raw: unknown): AppProjectWorkspaceData | null => {
+  const rec = asRecord(raw)
+  if (!rec) return null
+  const ws = asRecord(rec["workspace"]) ?? rec
+  const project = parseAppProjectItem(ws["project"])
+  if (!project) return null
+  const threads = Array.isArray(ws["threads"])
+    ? ws["threads"]
+        .map(parseAppProjectThreadItem)
+        .filter((t): t is AppProjectThreadItem => t !== null)
+    : []
+  const usage = asRecord(ws["usage"])
+  const workingCount = threads.filter(
+    (t) => t.triageState === "working" || t.status === "running"
+  ).length
+  const waitingCount = threads.filter((t) => t.triageState === "waiting_on_user").length
+  const reviewCount = threads.filter((t) => t.triageState === "ready_for_review").length
+  return {
+    project,
+    coordinatorConversationId:
+      str(ws, "coordinatorConversationId").trim() || project.coordinatorConversationId || "",
+    threads,
+    totalThreads: usage ? num(usage, "totalThreads", threads.length) : threads.length,
+    workingThreads: usage ? num(usage, "workingThreads", workingCount) : workingCount,
+    waitingThreads: usage ? num(usage, "waitingThreads", waitingCount) : waitingCount,
+    reviewThreads: usage ? num(usage, "reviewThreads", reviewCount) : reviewCount
+  }
+}
+
+export const normalizeRepoSlug = (raw: string): string | null => {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return null
+  const parsed = parseRepoSpec(trimmed)
+  return parsed ? parsed.slug : null
+}
+
+/** What the app panes read. The app's teams and projects state satisfies it. */
+export interface AppProjectsPaneState {
+  readonly loading: boolean
+  readonly busy: boolean
+  readonly error: string | null
+  readonly notice: string | null
+  readonly activeTeamId: string | null
+  readonly activeProjectId: string | null
+  readonly teams: ReadonlyArray<{ readonly id: string; readonly name: string }>
+  readonly projects: ReadonlyArray<AppProjectItem>
+  readonly cachedRepos: ReadonlyArray<string>
+  readonly projectSearch: string
+  readonly showArchivedProjects: boolean
+  readonly projectFormMode: "none" | "create" | "edit"
+  readonly projectDraftName: string
+  readonly projectDraftGoal: string
+  readonly projectDraftDescription: string
+  readonly projectDraftInstructions: string
+  readonly projectDraftRepos: ReadonlyArray<string>
+  readonly projectRepoInput: string
+  readonly projectDraftVisibility: string
+  readonly projectDraftPinned: boolean
+  readonly projectAdvancedOpen: boolean
+  readonly workspaceTab: "coordinator" | "threads" | "settings"
+  readonly workspaceLoading: boolean
+  readonly workspace: AppProjectWorkspaceData | null
+  readonly coordinatorDraft: string
+  readonly coordinatorReply: string | null
+  readonly threadDraftTitle: string
+  readonly threadDraftPrompt: string
+}
+
+export interface AppProjectFormCallbacks<Msg> {
+  readonly onChangeName: (value: string) => Msg
+  readonly onChangeGoal: (value: string) => Msg
+  readonly onChangeDescription: (value: string) => Msg
+  readonly onChangeInstructions: (value: string) => Msg
+  readonly onChangeRepoInput: (value: string) => Msg
+  readonly onAddRepo: () => Msg
+  readonly onQuickAddRepo: (slug: string) => Msg
+  readonly onRemoveRepo: (slug: string) => Msg
+  readonly onChangeVisibility: (value: string) => Msg
+  readonly onTogglePinned: (checked: boolean) => Msg
+  readonly onToggleAdvanced: (open: boolean) => Msg
+  readonly onSaveProject: () => Msg
+  readonly onCancelProjectForm: () => Msg
+}
+
+export interface AppProjectsCallbacks<Msg> extends AppProjectFormCallbacks<Msg> {
+  readonly onRefresh: () => Msg
+  readonly onOpenTeams: () => Msg
+  readonly onSearchChange: (value: string) => Msg
+  readonly onToggleShowArchived: (checked: boolean) => Msg
+  readonly onOpenProject: (projectId: string) => Msg
+  readonly onStartNewProject: () => Msg
+  readonly onStartEditProject: (projectId: string) => Msg
+  readonly onToggleArchiveProject: (projectId: string, archived: boolean) => Msg
+  readonly onDeleteProject: (projectId: string) => Msg
+}
+
+const appField = <Msg>(h: Html.H<Msg>, label: string, control: UiSlot<Msg>) =>
+  h.label.class("flex flex-col gap-1.5").children(
+    h.span.class("text-xs text-secondary").children(label),
+    control
+  )
+
+const appAlerts = <Msg>(h: Html.H<Msg>, state: AppProjectsPaneState) => [
+  state.error ? Alert(h, { color: "danger", variant: "soft", description: state.error }) : null,
+  state.notice ? Alert(h, { color: "success", variant: "soft", description: state.notice }) : null
+]
+
+const renderAppProjectForm = <Msg>(
+  h: Html.H<Msg>,
+  state: AppProjectsPaneState,
+  cb: AppProjectFormCallbacks<Msg>,
+  opts: { readonly submitLabel: string; readonly showCancel: boolean }
+) => {
+  const quickRepos = state.cachedRepos
+    .filter((r) => !state.projectDraftRepos.includes(r))
+    .slice(0, 6)
+  return h.div
+    .class("flex flex-col gap-4")
+    .attrs({ "data-testid": "app-project-form" })
+    .children(
+      appField(
+        h,
+        "Name",
+        Input(h, {
+          value: state.projectDraftName,
+          placeholder: "Core product",
+          size: "sm",
+          ariaLabel: "Project name",
+          testId: "app-project-name-input",
+          onInput: (v) => cb.onChangeName(v)
+        })
+      ),
+      appField(
+        h,
+        "Goal",
+        Input(h, {
+          value: state.projectDraftGoal,
+          placeholder: "What should this build?",
+          size: "sm",
+          ariaLabel: "Project goal",
+          testId: "app-project-goal-input",
+          onInput: (v) => cb.onChangeGoal(v)
+        })
+      ),
+      h.div.class("flex flex-col gap-1.5").children(
+        h.span.class("text-xs text-secondary").children("Repos"),
+        state.projectDraftRepos.length > 0
+          ? RowList(h, {
+            label: "Linked repos",
+            children: state.projectDraftRepos.map((repo) =>
+              Row(h, {
+                key: `repo-${repo}`,
+                ring: { state: "idle", label: "Linked" },
+                label: repo,
+                control: Button(h, {
+                  size: "2xs",
+                  variant: "ghost",
+                  color: "secondary",
+                  uniform: true,
+                  attrs: { "aria-label": `Remove ${repo}` },
+                  onClick: cb.onRemoveRepo(repo),
+                  children: Icon(h, { name: "x", size: 12 })
+                })
+              })
+            )
+          })
+          : null,
+        h.div.class("flex items-center gap-2").children(
+          h.div.class("flex-1").children(
+            Input(h, {
+              value: state.projectRepoInput,
+              placeholder: "owner/repo",
+              size: "sm",
+              ariaLabel: "Add repository",
+              testId: "app-project-repo-input",
+              onInput: (v) => cb.onChangeRepoInput(v),
+              onKeyDown: (ev) => (ev.key === "Enter" ? cb.onAddRepo() : undefined)
+            })
+          ),
+          Button(h, {
+            size: "sm",
+            variant: "outline",
+            color: "secondary",
+            disabled: state.projectRepoInput.trim().length === 0,
+            attrs: { "data-testid": "app-project-add-repo-btn" },
+            onClick: cb.onAddRepo(),
+            children: [Icon(h, { name: "plus", size: 13 }), h.span("Add")]
+          })
+        ),
+        quickRepos.length > 0
+          ? h.div.class("flex flex-wrap items-center gap-1.5").children(
+            ...quickRepos.map((slug) =>
+              Button(h, {
+                key: `quick-repo-${slug}`,
+                size: "2xs",
+                variant: "ghost",
+                color: "secondary",
+                attrs: { "data-testid": `app-project-quick-repo-${slug}` },
+                onClick: cb.onQuickAddRepo(slug),
+                children: [Icon(h, { name: "plus", size: 12 }), h.span(slug)]
+              })
+            )
+          )
+          : null
+      ),
+      Advanced(h, {
+        key: "app-project-form-advanced",
+        open: state.projectAdvancedOpen,
+        testId: "app-project-form-advanced",
+        onOpenChange: (open) => cb.onToggleAdvanced(open),
+        children: h.div.class("flex flex-col gap-4 pt-3").children(
+          appField(
+            h,
+            "Summary",
+            Input(h, {
+              value: state.projectDraftDescription,
+              placeholder: "One line",
+              size: "sm",
+              ariaLabel: "Project description",
+              onInput: (v) => cb.onChangeDescription(v)
+            })
+          ),
+          appField(
+            h,
+            "Instructions",
+            Textarea(h, {
+              value: state.projectDraftInstructions,
+              placeholder: "Rules for every agent",
+              rows: 3,
+              size: "sm",
+              attrs: { "aria-label": "Project instructions" },
+              onInput: (v) => cb.onChangeInstructions(v)
+            })
+          ),
+          h.div.class("flex flex-wrap items-center gap-3").children(
+            Select(h, {
+              key: "app-project-visibility-select",
+              props: {
+                value: state.projectDraftVisibility,
+                items: [
+                  { value: "team", label: "Team" },
+                  { value: "private", label: "Private" },
+                  { value: "public", label: "Public" }
+                ],
+                size: "xs",
+                variant: "outline",
+                ariaLabel: "Project visibility"
+              },
+              onEmit: {
+                Picked: ({ value }) => cb.onChangeVisibility(value)
+              }
+            }),
+            Switch(h, {
+              checked: state.projectDraftPinned,
+              label: "Pin to top",
+              onCheckedChange: (checked) => cb.onTogglePinned(checked)
+            })
+          )
+        )
+      }),
+      h.div.class("flex items-center justify-end gap-2 pt-1").children(
+        opts.showCancel
+          ? Button(h, {
+            size: "sm",
+            variant: "ghost",
+            color: "secondary",
+            onClick: cb.onCancelProjectForm(),
+            children: "Cancel"
+          })
+          : null,
+        Button(h, {
+          size: "sm",
+          variant: "solid",
+          color: "primary",
+          loading: state.busy,
+          disabled: state.busy || state.projectDraftName.trim().length === 0,
+          attrs: { "data-testid": "app-project-save-btn" },
+          onClick: cb.onSaveProject(),
+          children: opts.submitLabel
+        })
+      )
+    )
+}
+
+export const renderAppProjectsPane = <Msg>(
+  h: Html.H<Msg>,
+  state: AppProjectsPaneState,
+  cb: AppProjectsCallbacks<Msg>
+) => {
+  const activeTeam = state.activeTeamId
+    ? state.teams.find((t) => t.id === state.activeTeamId) ?? null
+    : null
+  const editing = state.projectFormMode !== "none"
+  const needle = state.projectSearch.trim().toLowerCase()
+  const filtered = state.projects
+    .filter((p) => (state.showArchivedProjects ? true : !p.archived))
+    .filter((p) => {
+      if (!needle) return true
+      return (
+        p.name.toLowerCase().includes(needle) ||
+        p.goal.toLowerCase().includes(needle) ||
+        p.description.toLowerCase().includes(needle) ||
+        p.repos.some((r) => r.toLowerCase().includes(needle))
+      )
+    })
+    .sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
+      return b.updatedAtMs - a.updatedAtMs
+    })
+  const items: ReadonlyArray<ProjectRowItem> = filtered.map((project) => ({
+    id: project.id,
+    name: project.name,
+    current: project.id === state.activeProjectId,
+    paused: false,
+    archived: project.archived,
+    repos: project.repos,
+    publicHref: null
+  }))
+
+  return h.div
+    .key("app-projects-view")
+    .class("oa-app-settings overflow-y-auto")
+    .attrs({ "data-testid": "app-projects-view" })
+    .children(
+      h.div.class("oa-app-settings-inner flex flex-col gap-4").children(
+        h.div.class("flex min-h-9 items-center justify-between gap-3").children(
+          h.div.class("flex min-w-0 items-center gap-2").children(
+            editing
+              ? Button(h, {
+                size: "xs",
+                variant: "ghost",
+                color: "secondary",
+                uniform: true,
+                attrs: { "aria-label": "Back to projects" },
+                onClick: cb.onCancelProjectForm(),
+                children: Icon(h, { name: "arrow-left", size: 14 })
+              })
+              : null,
+            h.h1.class("text-xl font-medium text-primary").children(
+              editing
+                ? state.projectFormMode === "create" ? "New project" : "Edit project"
+                : "Projects"
+            ),
+            editing
+              ? null
+              : Button(h, {
+                size: "xs",
+                variant: "ghost",
+                color: "secondary",
+                attrs: { "aria-label": "Switch team" },
+                onClick: cb.onOpenTeams(),
+                children: activeTeam ? activeTeam.name : "Personal"
+              })
+          ),
+          editing
+            ? null
+            : h.div.class("flex items-center gap-1").children(
+              Button(h, {
+                size: "sm",
+                variant: "ghost",
+                color: "secondary",
+                uniform: true,
+                disabled: state.loading || state.busy,
+                attrs: { "aria-label": "Refresh" },
+                onClick: cb.onRefresh(),
+                children: Icon(h, { name: "refresh", size: 14 })
+              }),
+              Button(h, {
+                size: "sm",
+                variant: "solid",
+                color: "primary",
+                disabled: state.busy,
+                attrs: { "data-testid": "app-projects-new-btn" },
+                onClick: cb.onStartNewProject(),
+                children: [Icon(h, { name: "plus", size: 14 }), h.span("New")]
+              })
+            )
+        ),
+
+        ...appAlerts(h, state),
+
+        editing
+          ? renderAppProjectForm(h, state, cb, {
+            submitLabel: state.projectFormMode === "create" ? "Create" : "Save",
+            showCancel: true
+          })
+          : h.div.class("flex flex-col gap-4").children(
+            h.div.class("flex flex-wrap items-center gap-2").children(
+              h.div.class("min-w-40 flex-1").children(
+                Input(h, {
+                  value: state.projectSearch,
+                  placeholder: "Search",
+                  size: "xs",
+                  startAdornment: Icon(h, { name: "search", size: 12 }),
+                  ariaLabel: "Search projects",
+                  testId: "app-projects-search-input",
+                  onInput: (v) => cb.onSearchChange(v)
+                })
+              ),
+              Switch(h, {
+                checked: state.showArchivedProjects,
+                label: "Archived",
+                onCheckedChange: (checked) => cb.onToggleShowArchived(checked)
+              })
+            ),
+            state.loading && items.length === 0
+              ? h.div
+                .class("flex items-center justify-center py-12")
+                .children(RingGlyph(h, { state: "working", size: 14, label: "Loading projects" }))
+              : items.length === 0
+              ? EmptyMessage(h, { title: needle ? "No matches" : "No projects" })
+              : ProjectRows(h, {
+                items,
+                testIdPrefix: "app-project-row",
+                busy: state.busy,
+                onOpen: (projectId) => cb.onOpenProject(projectId),
+                onPick: (projectId, action) =>
+                  action === "edit"
+                    ? cb.onStartEditProject(projectId)
+                    : action === "delete"
+                    ? cb.onDeleteProject(projectId)
+                    : action === "archive" || action === "restore"
+                    ? cb.onToggleArchiveProject(projectId, action === "archive")
+                    : undefined
+              })
+          )
+      )
+    )
+}
+
+export interface AppProjectWorkspaceCallbacks<Msg> extends AppProjectFormCallbacks<Msg> {
+  readonly onToggleArchiveProject: (projectId: string, archived: boolean) => Msg
+  readonly onDeleteProject: (projectId: string) => Msg
+  readonly onBackToProjects: () => Msg
+  readonly onRefreshWorkspace: () => Msg
+  readonly onSelectTab: (tab: "coordinator" | "threads" | "settings") => Msg
+  readonly onOpenConversation: (conversationId: string) => Msg
+  readonly onChangeCoordinatorDraft: (value: string) => Msg
+  readonly onSendCoordinatorMessage: () => Msg
+  readonly onChangeThreadTitle: (value: string) => Msg
+  readonly onChangeThreadPrompt: (value: string) => Msg
+  readonly onSpawnThread: () => Msg
+}
+
+const toTriageState = (thread: AppProjectThreadItem): ProjectThreadSummary["triageState"] =>
+  thread.triageState === "waiting_on_user" ||
+    thread.triageState === "ready_for_review" ||
+    thread.triageState === "working" ||
+    thread.triageState === "resolved"
+    ? thread.triageState
+    : thread.status === "running"
+    ? "working"
+    : "idle"
+
+/** An app thread in the shape the shared triage list draws. */
+const toThreadSummary = (projectId: string, thread: AppProjectThreadItem): ProjectThreadSummary => ({
+  conversationId: thread.conversationId,
+  projectId,
+  teamId: null,
+  title: thread.title,
+  branchName: thread.branchName,
+  executionTarget: "cloud",
+  desktopHostId: null,
+  triageState: toTriageState(thread),
+  triageSummary: "",
+  blockedQuestion: thread.pendingQuestion.trim().length > 0 ? thread.pendingQuestion : null,
+  progressDone: 0,
+  progressTotal: 0,
+  model: thread.model,
+  effort: "medium",
+  artifactCount: 0,
+  unread: false,
+  prs: [],
+  createdAtMs: thread.updatedAtMs,
+  updatedAtMs: thread.updatedAtMs
+})
+
+const statRow = <Msg>(h: Html.H<Msg>, name: string, count: number, ring: RingGlyphOptions) =>
+  Row(h, {
+    key: `stat-${name}`,
+    ring,
+    pair: { primary: name, muted: String(count) }
+  })
+
+export const renderAppProjectWorkspacePane = <Msg>(
+  h: Html.H<Msg>,
+  state: AppProjectsPaneState,
+  cb: AppProjectWorkspaceCallbacks<Msg>
+) => {
+  const ws = state.workspace
+  const fallbackProject = state.activeProjectId
+    ? state.projects.find((p) => p.id === state.activeProjectId) ?? null
+    : null
+  const project = ws?.project ?? fallbackProject
+
+  if (!project) {
+    return h.div
+      .key("app-project-ws-empty")
+      .class("oa-app-settings overflow-y-auto")
+      .children(
+        h.div.class("oa-app-settings-inner flex flex-col items-center gap-4").children(
+          state.workspaceLoading
+            ? h.div
+              .class("flex items-center justify-center py-12")
+              .children(RingGlyph(h, { state: "working", size: 14, label: "Loading project" }))
+            : EmptyMessage(h, { title: "Project not found" }),
+          Button(h, {
+            size: "sm",
+            variant: "outline",
+            color: "secondary",
+            onClick: cb.onBackToProjects(),
+            children: "Projects"
+          })
+        )
+      )
+  }
+
+  const coordConvId = ws?.coordinatorConversationId || project.coordinatorConversationId || ""
+  const threads = (ws?.threads ?? []).map((thread) => toThreadSummary(project.id, thread))
+
+  const coordinator = () =>
+    h.div.class("flex flex-col gap-4").children(
+      ws
+        ? RowList(h, {
+          label: "Threads by state",
+          children: [
+            statRow(h, "Threads", ws.totalThreads, { state: "idle", settled: true }),
+            statRow(h, "Working", ws.workingThreads, { state: "working" }),
+            statRow(h, "Waiting", ws.waitingThreads, { state: "semantic", tone: "warn" }),
+            statRow(h, "Review", ws.reviewThreads, { state: "semantic", tone: "ok" })
+          ]
+        })
+        : null,
+      h.div.class("flex flex-col gap-2").children(
+        Textarea(h, {
+          value: state.coordinatorDraft,
+          placeholder: "Ask the coordinator",
+          rows: 3,
+          size: "sm",
+          attrs: { "aria-label": "Message the coordinator", "data-testid": "app-coordinator-input" },
+          onInput: (v) => cb.onChangeCoordinatorDraft(v)
+        }),
+        h.div.class("flex items-center justify-end").children(
+          Button(h, {
+            size: "sm",
+            variant: "solid",
+            color: "primary",
+            loading: state.busy,
+            disabled: state.busy || state.coordinatorDraft.trim().length === 0,
+            attrs: { "data-testid": "app-coordinator-send-btn" },
+            onClick: cb.onSendCoordinatorMessage(),
+            children: "Send"
+          })
+        )
+      ),
+      state.coordinatorReply
+        ? Alert(h, { color: "info", variant: "soft", description: state.coordinatorReply })
+        : null
+    )
+
+  const threadsView = () =>
+    h.div.class("flex flex-col gap-4").children(
+      h.div.class("flex flex-col gap-2").children(
+        Input(h, {
+          value: state.threadDraftTitle,
+          placeholder: "Title",
+          size: "sm",
+          ariaLabel: "Thread title",
+          testId: "app-project-thread-title",
+          onInput: (v) => cb.onChangeThreadTitle(v)
+        }),
+        Textarea(h, {
+          value: state.threadDraftPrompt,
+          placeholder: "Describe the task",
+          rows: 2,
+          size: "sm",
+          attrs: { "aria-label": "Thread task", "data-testid": "app-project-thread-prompt" },
+          onInput: (v) => cb.onChangeThreadPrompt(v)
+        }),
+        h.div.class("flex justify-end").children(
+          Button(h, {
+            size: "sm",
+            variant: "outline",
+            color: "secondary",
+            loading: state.busy,
+            disabled:
+              state.busy ||
+              (state.threadDraftTitle.trim().length === 0 &&
+                state.threadDraftPrompt.trim().length === 0),
+            attrs: { "data-testid": "app-project-thread-spawn-btn" },
+            onClick: cb.onSpawnThread(),
+            children: "Start"
+          })
+        )
+      ),
+      state.workspaceLoading && threads.length === 0
+        ? h.div
+          .class("flex items-center justify-center py-8")
+          .children(RingGlyph(h, { state: "working", size: 14, label: "Loading threads" }))
+        : threads.length === 0
+        ? EmptyMessage(h, { title: "No threads" })
+        : ProjectTriage(h, {
+          key: `app-project-triage-${project.id}`,
+          props: {
+            projectName: project.name,
+            threads,
+            readOnly: true,
+            rowTestIdPrefix: "app-project-thread"
+          },
+          onEmit: {
+            SelectedThread: ({ conversationId }) => cb.onOpenConversation(conversationId),
+            SubmittedQuickAnswer: () => undefined,
+            ClickedMergePr: () => undefined,
+            RequestedSettleThread: () => undefined,
+            RequestedSnoozeThread: () => undefined,
+            RequestedUnsnoozeThread: () => undefined
+          }
+        })
+    )
+
+  const settings = () =>
+    h.div.class("flex flex-col gap-6").children(
+      renderAppProjectForm(h, state, cb, { submitLabel: "Save", showCancel: false }),
+      h.div.class("flex items-center gap-2").children(
+        Button(h, {
+          size: "sm",
+          variant: "outline",
+          color: "secondary",
+          disabled: state.busy,
+          onClick: cb.onToggleArchiveProject(project.id, !project.archived),
+          children: project.archived ? "Restore" : "Archive"
+        }),
+        Button(h, {
+          size: "sm",
+          variant: "outline",
+          color: "danger",
+          disabled: state.busy,
+          onClick: cb.onDeleteProject(project.id),
+          children: "Delete"
+        })
+      )
+    )
+
+  return h.div
+    .key(`app-project-ws-${project.id}`)
+    .class("oa-app-settings overflow-y-auto")
+    .attrs({ "data-testid": "app-project-workspace-view" })
+    .children(
+      h.div.class("oa-app-settings-inner flex flex-col gap-4").children(
+        h.div.class("flex min-h-9 items-center justify-between gap-3").children(
+          h.div.class("flex min-w-0 items-center gap-2").children(
+            Button(h, {
+              size: "xs",
+              variant: "ghost",
+              color: "secondary",
+              uniform: true,
+              attrs: { "aria-label": "Back to projects" },
+              onClick: cb.onBackToProjects(),
+              children: Icon(h, { name: "arrow-left", size: 14 })
+            }),
+            h.h1.class("truncate text-xl font-medium text-primary").children(project.name)
+          ),
+          h.div.class("flex items-center gap-1").children(
+            coordConvId.length > 0
+              ? Button(h, {
+                size: "sm",
+                variant: "ghost",
+                color: "secondary",
+                uniform: true,
+                attrs: { "aria-label": "Open chat", "data-testid": "app-project-open-coord-chat" },
+                onClick: cb.onOpenConversation(coordConvId),
+                children: Icon(h, { name: "message-square", size: 14 })
+              })
+              : null,
+            Button(h, {
+              size: "sm",
+              variant: "ghost",
+              color: "secondary",
+              uniform: true,
+              disabled: state.workspaceLoading || state.busy,
+              attrs: { "aria-label": "Refresh" },
+              onClick: cb.onRefreshWorkspace(),
+              children: Icon(h, { name: "refresh", size: 14 })
+            })
+          )
+        ),
+
+        ...appAlerts(h, state),
+
+        WordSwitcher(h, {
+          key: `app-project-tabs-${project.id}`,
+          label: "Project view",
+          words: [
+            { value: "coordinator", word: "Coordinator" },
+            { value: "threads", word: "Threads" },
+            { value: "settings", word: "Settings" }
+          ],
+          value: state.workspaceTab,
+          onSelect: (tab) => cb.onSelectTab(tab),
+          testId: "app-project-tabs"
+        }),
+
+        state.workspaceTab === "threads"
+          ? threadsView()
+          : state.workspaceTab === "settings"
+          ? settings()
+          : coordinator()
+      )
+    )
+}

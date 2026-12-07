@@ -12,9 +12,8 @@ import {
   Qwen4InferenceTelemetryFrame,
   Qwen4ViewerAccent
 } from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
+import { AppProjectItem, AppProjectWorkspaceData } from "../pages/ProjectsPage.ts"
 import {
-  AppProjectItem,
-  AppProjectWorkspaceData,
   AppTeamDetails,
   AppTeamInvitationItem,
   AppTeamItem,
@@ -527,6 +526,7 @@ export const AppMsg = UiSchema.TaggedEnum({
     value: Schema.String
   },
   TpProjectPinnedToggled: { checked: Schema.Boolean },
+  TpProjectAdvancedToggled: { open: Schema.Boolean },
   TpProjectRepoAdded: { slug: Schema.optional(Schema.String) },
   TpProjectRepoRemoved: { slug: Schema.String },
   TpSavedProject: {},

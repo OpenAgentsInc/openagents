@@ -11,16 +11,18 @@ import {
   parseAppDesktopHostItem
 } from "./environmentsState.ts"
 import {
-  AppProjectItem,
   AppTeamInvitationItem,
   AppTeamItem,
   callAppCloudApi,
   parseAppInvitationItem,
-  parseAppProjectItem,
-  parseAppProjectWorkspace,
   parseAppTeamItem,
   parseAppTeamMemberItem
 } from "../components/AppTeamsProjects.ts"
+import {
+  AppProjectItem,
+  parseAppProjectItem,
+  parseAppProjectWorkspace
+} from "../pages/ProjectsPage.ts"
 import { bareVoiceRuntime } from "../components/AppVoiceScreen.ts"
 import {
   type VoiceAccountContextInput,

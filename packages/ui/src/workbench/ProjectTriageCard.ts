@@ -183,6 +183,10 @@ export const ProjectTriageProps = Schema.Struct({
   pendingSyncThreadIds: Schema.optional(Schema.Array(Schema.String)),
   /** A tighter graph for a phone. */
   compact: Schema.optional(Schema.Boolean),
+  /** Threads can only be opened: no menu, no merge and no answers. */
+  readOnly: Schema.optional(Schema.Boolean),
+  /** The prefix of each row's test id. Defaults to `overview-thread-card`. */
+  rowTestIdPrefix: Schema.optional(Schema.String),
   /** The view it opens in. Defaults to `list`. */
   initialView: Schema.optional(Schema.Literals(["list", "graph"])),
   /** The thread it opens with selected. Defaults to none. */
@@ -399,6 +403,8 @@ export const ProjectTriage = Html.component({
     const threads = orderTriageThreads(props.threads)
     const pending = new Set(props.pendingSyncThreadIds ?? [])
     const view = model.graph.view
+    const readOnly = props.readOnly === true
+    const rowPrefix = props.rowTestIdPrefix ?? "overview-thread-card"
     const selected = threads.find((thread) => thread.conversationId === model.graph.selectedId)
 
     const select = (conversationId: string) =>
@@ -439,6 +445,11 @@ export const ProjectTriage = Html.component({
     const answer = (thread: ProjectThreadSummary) => {
       if (thread.triageState !== "waiting_on_user") return null
       const id = thread.conversationId
+      if (readOnly) {
+        return thread.blockedQuestion
+          ? h.p.class("text-sm text-primary").children(thread.blockedQuestion)
+          : null
+      }
       const answering = props.answeringThreadId === id
       const options = extractQuickAnswerOptions(thread.blockedQuestion)
       const showInput = model.quickReplyOpen || options.length === 0
@@ -515,7 +526,7 @@ export const ProjectTriage = Html.component({
 
     const inspector = (thread: ProjectThreadSummary) => {
       const id = thread.conversationId
-      const pr = mergeablePr(thread)
+      const pr = readOnly ? undefined : mergeablePr(thread)
       const summary = thread.triageState === "waiting_on_user" && thread.blockedQuestion
         ? ""
         : thread.triageSummary
@@ -615,8 +626,8 @@ export const ProjectTriage = Html.component({
                 },
                 selected: isSelected,
                 onSelect: select(id),
-                control: more(thread),
-                testId: `overview-thread-card-${id}`
+                ...(readOnly ? {} : { control: more(thread) }),
+                testId: `${rowPrefix}-${id}`
               }),
               isSelected
                 ? h.div.key(`triage-detail-${id}`).class("px-2 pb-3 pt-1").children(inspector(thread))

@@ -16,11 +16,13 @@ import { Button, LoadingIndicator, MarkdownView, MoreMenu } from "@openagentsinc
 import { ComposerStatusBanner, SidebarBackdrop } from "@openagentsinc/ui/workbench"
 import {
   APP_PERSONAL_TEAM_VALUE,
-  renderAppProjectsPane,
-  renderAppProjectWorkspacePane,
   renderAppTeamsPane
 } from "../../components/AppTeamsProjects.ts"
 import { renderAppEnvironmentsPane } from "../../pages/EnvironmentsPage.ts"
+import {
+  renderAppProjectsPane,
+  renderAppProjectWorkspacePane
+} from "../../pages/ProjectsPage.ts"
 import { SplitRoutingBar } from "../../components/SplitRoutingBar.ts"
 import { renderAppVoiceScreen } from "../../components/AppVoiceScreen.ts"
 import {
@@ -288,6 +290,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                       AppMsg.TpProjectDraftChanged({ field: "visibility", value }),
                     onTogglePinned: (checked) =>
                       AppMsg.TpProjectPinnedToggled({ checked }),
+                    onToggleAdvanced: (open) =>
+                      AppMsg.TpProjectAdvancedToggled({ open }),
                     onSaveProject: () => AppMsg.TpSavedProject(),
                     onToggleArchiveProject: (projectId, archived) =>
                       AppMsg.TpToggledArchiveProject({ projectId, archived }),
@@ -325,6 +329,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                         AppMsg.TpProjectDraftChanged({ field: "visibility", value }),
                       onTogglePinned: (checked) =>
                         AppMsg.TpProjectPinnedToggled({ checked }),
+                      onToggleAdvanced: (open) =>
+                        AppMsg.TpProjectAdvancedToggled({ open }),
                       onSaveProject: () => AppMsg.TpSavedProject(),
                       onCancelProjectForm: () => AppMsg.TpCancelledProjectForm(),
                       onToggleArchiveProject: (projectId, archived) =>

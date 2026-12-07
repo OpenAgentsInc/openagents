@@ -2452,20 +2452,21 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.type(Locator.testId("app-project-name-input"), "Psionic")
             yield* play.type(Locator.testId("app-project-goal-input"), "Ship Inkling 2 Mini")
             yield* play.type(Locator.testId("app-project-repo-input"), "OpenAgentsInc/pqc")
-            yield* play.click(Locator.text("Add repo"))
-            yield* play.click(Locator.text("+ OpenAgentsInc/openagents"))
+            yield* play.click(Locator.testId("app-project-add-repo-btn"))
+            yield* play.click(Locator.testId("app-project-quick-repo-OpenAgentsInc/openagents"))
             yield* play.click(Locator.testId("app-project-save-btn"))
             yield* TestHost.settle
 
-            // 4. Creating a project opens its Project Workspace and renders all linked repos!
+            // 4. Creating a project opens its workspace. Its linked repos are in Settings.
             yield* play.expect(Locator.testId("app-project-workspace-view")).toExist()
             yield* play.expect(Locator.text("Psionic")).toExist()
-            yield* play.expect(Locator.text("Ship Inkling 2 Mini")).toExist()
+            yield* play.click(Locator.testId("app-project-tabs-settings"))
+            yield* TestHost.settle
             yield* play.expect(Locator.text("OpenAgentsInc/pqc")).toExist()
             yield* play.expect(Locator.text("OpenAgentsInc/openagents")).toExist()
 
-            // 5. Switch to Threads tab and spawn a new project thread -> jumps directly into OpenAgentsApp chat!
-            yield* play.click(Locator.testId("tab-threads"))
+            // 5. Switch to Threads and start a new project thread -> jumps directly into OpenAgentsApp chat!
+            yield* play.click(Locator.testId("app-project-tabs-threads"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-project-thread-conv_thread_1")).toExist()
             yield* play.type(Locator.testId("app-project-thread-title"), "Wire GPU kernels")

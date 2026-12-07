@@ -4,7 +4,7 @@ import type {
   ProjectVisibility,
   UpsertProjectRequest
 } from "@openagentsinc/shared/teams-projects.ts"
-import { normalizeRepoSlug } from "../../components/AppTeamsProjects.ts"
+import { normalizeRepoSlug } from "../../pages/ProjectsPage.ts"
 import {
   isPsionicQwen4Model,
   syncAvailableModelsWithLocalSnapshot,
@@ -66,6 +66,9 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
 
     TpProjectPinnedToggled: ($, { checked }) =>
       $.evolve({ tp: { ...$.model.tp, projectDraftPinned: checked } }),
+
+    TpProjectAdvancedToggled: ($, { open }) =>
+      $.evolve({ tp: { ...$.model.tp, projectAdvancedOpen: open } }),
 
     TpProjectRepoAdded: ($, { slug }) => {
       const raw = slug ?? $.model.tp.projectRepoInput
