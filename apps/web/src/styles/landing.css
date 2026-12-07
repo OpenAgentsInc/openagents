@@ -53,10 +53,169 @@
 /* ── Hero ────────────────────────────────────────────────────────────────── */
 
 .oa-lp-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  align-items: center;
+  gap: 64px;
+  width: 100%;
+}
+
+.oa-lp-hero-copy {
   display: flex;
   flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+}
+
+/* The example session: a window, and the same session on a phone. */
+.oa-lp-demo {
+  position: relative;
+  padding: 0 32px 84px 0;
+  font-size: var(--text-ui, 0.8125rem);
+  line-height: 20px;
+}
+
+.oa-lp-demo-window,
+.oa-lp-demo-phone {
+  border: 1px solid var(--oa-hairline);
+  border-radius: var(--oa-radius-card, 12px);
+  background: var(--oa-surface-0);
+}
+
+.oa-lp-demo-window {
+  min-height: 300px;
+}
+
+.oa-lp-demo-head {
+  display: flex;
   align-items: center;
-  text-align: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--oa-hairline-subtle);
+}
+
+.oa-lp-demo-ring {
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border: 2px solid var(--oa-ink-primary);
+  border-radius: 50%;
+}
+
+.oa-lp-demo-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--oa-ink-primary);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oa-lp-demo-where {
+  color: var(--oa-ink-muted);
+  font-size: var(--text-micro, 0.75rem);
+}
+
+.oa-lp-demo-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 14px 18px;
+}
+
+.oa-lp-demo-user {
+  align-self: flex-end;
+  max-width: 82%;
+  margin-bottom: 4px;
+  padding: 8px 12px;
+  border-radius: var(--oa-radius-card, 12px);
+  background: var(--oa-surface-2);
+  color: var(--oa-ink-primary);
+}
+
+.oa-lp-demo-thought {
+  color: var(--oa-ink-muted);
+}
+
+.oa-lp-demo-tool {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.oa-lp-demo-verb {
+  width: 34px;
+  flex: none;
+  color: var(--oa-ink-muted);
+}
+
+.oa-lp-demo-target {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--oa-ink-body);
+  font-family: var(--font-mono);
+  font-size: var(--text-micro, 0.75rem);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oa-lp-demo-result {
+  flex: none;
+  margin-left: auto;
+  color: var(--oa-ink-muted);
+  font-size: var(--text-micro, 0.75rem);
+  font-variant-numeric: tabular-nums;
+}
+
+.oa-lp-demo-answer {
+  margin: 6px 0 0;
+  color: var(--oa-ink-primary);
+}
+
+.oa-lp-demo-phone {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 208px;
+  background: var(--oa-surface-1);
+}
+
+.oa-lp-demo-phone .oa-lp-demo-tool,
+.oa-lp-demo-phone .oa-lp-demo-answer {
+  margin: 0;
+  padding: 10px 14px 0;
+}
+
+.oa-lp-demo-phone .oa-lp-demo-answer {
+  padding-bottom: 12px;
+  color: var(--oa-ink-muted);
+}
+
+@keyframes oa-lp-demo-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+@keyframes oa-lp-demo-word {
+  from {
+    opacity: 0;
+  }
+}
+
+.oa-lp-demo-step {
+  animation: oa-lp-demo-in 320ms var(--oa-ease, ease-out) both;
+  animation-delay: calc(600ms + var(--i) * 750ms);
+}
+
+.oa-lp-demo-word {
+  animation: oa-lp-demo-word 160ms linear both;
+  animation-delay: calc(600ms + var(--i) * 750ms + var(--w) * 70ms);
 }
 
 /* The canonical tile mark, as on the app icon, with a hairline so its edge
@@ -99,7 +258,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 8px;
   margin-top: 28px;
 }
@@ -118,13 +277,14 @@
 
 .oa-lp-other.oa-btn {
   margin-top: 4px;
+  margin-left: calc(var(--button-gutter, 8px) * -1);
   color: var(--oa-ink-muted);
 }
 
 .oa-lp-platforms {
   display: flex;
   flex-wrap: wrap;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 0 20px;
 }
 
@@ -183,6 +343,13 @@
 }
 
 /* Phone: no spline. The statements become a calm single column. */
+@media (max-width: 960px) {
+  .oa-lp-hero {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 48px;
+  }
+}
+
 @media (max-width: 720px) {
   .oa-lp-main {
     gap: 48px;
@@ -235,13 +402,18 @@
 }
 
 @media (max-width: 640px) {
-  .oa-lp-hero > .oa-lp-mark {
+  .oa-lp-hero-copy > .oa-lp-mark {
     width: 88px;
     height: 88px;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .oa-lp-demo-step,
+  .oa-lp-demo-word {
+    animation: none;
+  }
+
   .oa-lp-link {
     transition: none;
   }

@@ -250,6 +250,65 @@ const navLink = <Msg>(
     .class("oa-lp-link")
     .children(label)
 
+// The example session beside the hero: one request, the agent's steps, the
+// answer streaming in, then the same session on a phone. It is a picture, so
+// assistive technology skips it. CSS plays it once; `--i` orders the steps.
+const DEMO_ANSWER = "The test raced the token refresh. I now wait for the refresh before the redirect."
+const DEMO_STEPS: ReadonlyArray<readonly [verb: string, target: string, result: string]> = [
+  ["Read", "tests/login.test.ts", ""],
+  ["Run", "pnpm test login", "1 failed"],
+  ["Edit", "src/session.ts", "+4 −1"],
+  ["Run", "pnpm test login", "12 passed"]
+]
+const DEMO_ANSWER_AT = 3 + DEMO_STEPS.length
+
+const demoStep = <Msg>(h: Html.H<Msg>, index: number, className: string) =>
+  h.div.class(`oa-lp-demo-step ${className}`).style({ "--i": String(index) })
+
+const HomeDemo = <Msg>(h: Html.H<Msg>) => {
+  const words = DEMO_ANSWER.split(" ")
+  return h.div.attrs({ "aria-hidden": "true", "data-testid": "home-demo" }).class("oa-lp-demo").children(
+    h.div.class("oa-lp-demo-window").children(
+      h.div.class("oa-lp-demo-head").children(
+        h.span.class("oa-lp-demo-ring"),
+        h.span.class("oa-lp-demo-title").children("Fix login test"),
+        h.span.class("oa-lp-demo-where").children("Mac")
+      ),
+      h.div.class("oa-lp-demo-thread").children(
+        demoStep(h, 0, "oa-lp-demo-user").children("The login test fails on CI. Find out why and fix it."),
+        demoStep(h, 1, "oa-lp-demo-thought").children("Reading the test and the session code"),
+        ...DEMO_STEPS.map(([verb, target, result], index) =>
+          demoStep(h, 2 + index, "oa-lp-demo-tool").children(
+            h.span.class("oa-lp-demo-verb").children(verb),
+            h.code.class("oa-lp-demo-target").children(target),
+            result.length > 0 ? h.span.class("oa-lp-demo-result").children(result) : null
+          )
+        ),
+        h.p.class("oa-lp-demo-answer").children(
+          ...words.map((word, index) =>
+            h.span
+              .class("oa-lp-demo-word")
+              .style({ "--i": String(DEMO_ANSWER_AT), "--w": String(index) })
+              .children(index < words.length - 1 ? `${word} ` : word)
+          )
+        )
+      )
+    ),
+    h.div.class("oa-lp-demo-phone oa-lp-demo-step").style({ "--i": String(DEMO_ANSWER_AT + 3) }).children(
+      h.div.class("oa-lp-demo-head").children(
+        h.span.class("oa-lp-demo-ring"),
+        h.span.class("oa-lp-demo-title").children("Fix login test"),
+        h.span.class("oa-lp-demo-where").children("iPhone")
+      ),
+      h.div.class("oa-lp-demo-tool").children(
+        h.span.class("oa-lp-demo-verb").children("Run"),
+        h.span.class("oa-lp-demo-result").children("12 passed")
+      ),
+      h.p.class("oa-lp-demo-answer").children("Synced live")
+    )
+  )
+}
+
 /**
  * The public home page: the mark, one headline, one line, one download row
  * for the detected platform, and the features as two-tone statements.
@@ -278,6 +337,7 @@ export const HomePage = Html.component({
 
         h.main.class("oa-lp-main").children(
           h.section.attrs({ "aria-label": "Download OpenAgents" }).class("oa-lp-hero").children(
+            h.div.class("oa-lp-hero-copy").children(
             h.div.attrs({ "aria-hidden": "true" }).class("oa-lp-mark").children(MarkTile(h)),
             h.h1.class("oa-lp-title").children(HOME_HEADLINE),
             h.p.class("oa-lp-subtitle").children(HOME_SUBTITLE),
@@ -335,6 +395,8 @@ export const HomePage = Html.component({
                   })
                 )
               )
+            ),
+            HomeDemo(h)
           ),
 
           h.section
