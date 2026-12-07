@@ -4,12 +4,11 @@
     /* =============================================
       Alert
     ============================================= */
-    --alert-border-radius: var(--radius-xl);
-    --alert-gap: calc(var(--spacing) * 3);
-    --alert-gutter: calc(var(--spacing) * 4);
-    --alert-font-size: var(--font-text-sm-size);
-    --alert-line-height: var(--font-text-sm-line-height);
-    --alert-title-font-weight: var(--font-weight-semibold);
+        --alert-gap: calc(var(--spacing) * 2);
+    --alert-gutter: calc(var(--spacing) * 1);
+    --alert-font-size: var(--text-ui);
+    --alert-line-height: var(--text-ui--line-height);
+    --alert-title-font-weight: var(--font-weight-medium);
 
     /* =============================================
       Avatar
@@ -37,18 +36,18 @@
     --badge-size-sm: calc(var(--control-size-3xs) - 2px);
     --badge-size-md: var(--control-size-3xs);
     --badge-size-lg: var(--control-size-2xs);
-    --badge-radius-sm: var(--radius-xs);
-    --badge-radius-md: var(--radius-xs);
-    --badge-radius-lg: var(--radius-sm);
-    --badge-font-size-sm: var(--font-text-xs-size);
-    --badge-font-size-md: var(--font-text-sm-size);
-    --badge-font-size-lg: var(--font-text-sm-size);
-    --badge-tracking-sm: var(--tracking-wide);
+    --badge-radius-sm: var(--oa-radius-control);
+    --badge-radius-md: var(--oa-radius-control);
+    --badge-radius-lg: var(--oa-radius-control);
+    --badge-font-size-sm: var(--text-micro);
+    --badge-font-size-md: var(--text-micro);
+    --badge-font-size-lg: var(--text-micro);
+    --badge-tracking-sm: var(--tracking-normal);
     --badge-tracking-md: var(--tracking-normal);
     --badge-tracking-lg: var(--tracking-normal);
-    --badge-font-weight-sm: var(--font-weight-semibold);
-    --badge-font-weight-md: var(--font-weight-semibold);
-    --badge-font-weight-lg: var(--font-weight-semibold);
+    --badge-font-weight-sm: var(--font-weight-normal);
+    --badge-font-weight-md: var(--font-weight-normal);
+    --badge-font-weight-lg: var(--font-weight-normal);
     --badge-icon-font-size-sm: var(--font-text-xs-size);
     --badge-icon-font-size-md: var(--font-text-md-size);
     --badge-icon-font-size-lg: var(--font-text-md-size);

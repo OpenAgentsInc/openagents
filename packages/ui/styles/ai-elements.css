@@ -842,6 +842,8 @@ mark.oa-find-mark[data-find-active="true"] {
 /* ---- Opaque, dismissable, expandable error banners (never translucent over transcript) ---- */
 
 .oa-error-banner {
+  padding: 10px 12px;
+  border-radius: var(--oa-radius-card);
   background-color: var(--oa-surface-1);
   box-shadow: 0 0 0 1px var(--oa-hairline) inset;
 }

@@ -91,147 +91,21 @@
   /* =============================================
     Alert
   ============================================= */
+  /* Darklit: a ring plus one line. No box, no fill. Old colour and variant props only pick the ring. */
   .oa-alert {
     display: flex;
     align-items: center;
     gap: var(--alert-gap);
     width: 100%;
-    padding: var(--alert-gutter);
-    border-radius: var(--alert-border-radius);
+    padding: var(--alert-gutter) 0;
+    background-color: transparent;
+    color: var(--oa-ink-body);
     font-size: var(--alert-font-size);
     line-height: var(--alert-line-height);
   }
 
   .oa-alert[data-actions-placement="bottom"] {
     align-items: flex-start;
-  }
-
-  .oa-alert[data-variant="soft"] {
-    background-color: var(--alert-background-color);
-    box-shadow: 0 0 0 1px var(--alert-border-color) inset;
-    color: var(--alert-text-color);
-  }
-
-  .oa-alert[data-variant="soft"][data-color="primary"] {
-    --alert-background-color: var(--color-background-primary-surface);
-    --alert-border-color: var(--color-border-primary-surface);
-    --alert-text-color: var(--color-text);
-  }
-
-  .oa-alert[data-variant="soft"][data-color="success"] {
-    --alert-background-color: var(--color-background-success-surface);
-    --alert-border-color: var(--color-border-success-surface);
-    --alert-text-color: var(--color-text-success-surface);
-  }
-
-  .oa-alert[data-variant="soft"][data-color="warning"] {
-    --alert-background-color: var(--color-background-warning-surface);
-    --alert-border-color: var(--color-border-warning-surface);
-    --alert-text-color: var(--color-text-warning-surface);
-  }
-
-  .oa-alert[data-variant="soft"][data-color="caution"] {
-    --alert-background-color: var(--color-background-caution-surface);
-    --alert-border-color: var(--color-border-caution-surface);
-    --alert-text-color: var(--color-text-caution-surface);
-  }
-
-  .oa-alert[data-variant="soft"][data-color="danger"] {
-    --alert-background-color: var(--color-background-danger-surface);
-    --alert-border-color: var(--color-border-danger-surface);
-    --alert-text-color: var(--color-text-danger-surface);
-  }
-
-  .oa-alert[data-variant="soft"][data-color="info"] {
-    --alert-background-color: var(--color-background-info-surface);
-    --alert-border-color: var(--color-border-info-surface);
-    --alert-text-color: var(--color-text-info-surface);
-  }
-
-  .oa-alert[data-variant="soft"][data-color="discovery"] {
-    --alert-background-color: var(--color-background-discovery-surface);
-    --alert-border-color: var(--color-border-discovery-surface);
-    --alert-text-color: var(--color-text-discovery-surface);
-  }
-
-  .oa-alert[data-variant="solid"] {
-    background-color: var(--alert-background-color);
-    color: var(--alert-text-color);
-  }
-
-  .oa-alert[data-variant="solid"][data-color="primary"] {
-    --alert-background-color: var(--color-background-primary-solid);
-    --alert-text-color: var(--color-text-primary-solid);
-  }
-
-  .oa-alert[data-variant="solid"][data-color="success"] {
-    --alert-background-color: var(--color-background-success-solid);
-    --alert-text-color: var(--color-text-success-solid);
-  }
-
-  .oa-alert[data-variant="solid"][data-color="warning"] {
-    --alert-background-color: var(--color-background-warning-solid);
-    --alert-text-color: var(--color-text-warning-solid);
-  }
-
-  .oa-alert[data-variant="solid"][data-color="caution"] {
-    --alert-background-color: var(--color-background-caution-solid);
-    --alert-text-color: var(--color-text-caution-solid);
-  }
-
-  .oa-alert[data-variant="solid"][data-color="danger"] {
-    --alert-background-color: var(--color-background-danger-solid);
-    --alert-text-color: var(--color-text-danger-solid);
-  }
-
-  .oa-alert[data-variant="solid"][data-color="info"] {
-    --alert-background-color: var(--color-background-info-solid);
-    --alert-text-color: var(--color-text-info-solid);
-  }
-
-  .oa-alert[data-variant="solid"][data-color="discovery"] {
-    --alert-background-color: var(--color-background-discovery-solid);
-    --alert-text-color: var(--color-text-discovery-solid);
-  }
-
-  .oa-alert[data-variant="outline"] {
-    box-shadow: 0 0 0 1px var(--alert-border-color) inset;
-    color: var(--alert-text-color);
-  }
-
-  .oa-alert[data-variant="outline"][data-color="primary"] {
-    --alert-border-color: var(--color-border);
-    --alert-text-color: var(--color-text);
-  }
-
-  .oa-alert[data-variant="outline"][data-color="success"] {
-    --alert-border-color: var(--color-border-success-outline);
-    --alert-text-color: var(--color-text-success-outline);
-  }
-
-  .oa-alert[data-variant="outline"][data-color="warning"] {
-    --alert-border-color: var(--color-border-warning-outline);
-    --alert-text-color: var(--color-text-warning-outline);
-  }
-
-  .oa-alert[data-variant="outline"][data-color="caution"] {
-    --alert-border-color: var(--color-border-caution-outline);
-    --alert-text-color: var(--color-text-caution-outline);
-  }
-
-  .oa-alert[data-variant="outline"][data-color="danger"] {
-    --alert-border-color: var(--color-border-danger-outline);
-    --alert-text-color: var(--color-text-danger-outline);
-  }
-
-  .oa-alert[data-variant="outline"][data-color="info"] {
-    --alert-border-color: var(--color-border-info-outline);
-    --alert-text-color: var(--color-text-info-outline);
-  }
-
-  .oa-alert[data-variant="outline"][data-color="discovery"] {
-    --alert-border-color: var(--color-border-discovery-outline);
-    --alert-text-color: var(--color-text-discovery-outline);
   }
 
   .oa-alert-content {
@@ -251,11 +125,8 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-  }
-
-  .oa-alert-indicator svg {
-    width: var(--alert-indicator-size, 20px);
-    height: var(--alert-indicator-size, 20px);
+    /* Centre the 10px ring on the first text line. */
+    height: var(--alert-line-height);
   }
 
   .oa-alert-message {
@@ -264,6 +135,7 @@
   }
 
   .oa-alert-title {
+    color: var(--oa-ink-primary);
     font-weight: var(--alert-title-font-weight);
     text-wrap: pretty;
   }
@@ -482,13 +354,19 @@
 
     display: inline-flex;
     align-items: center;
-    gap: calc(var(--spacing) * 1);
+    gap: calc(var(--spacing) * 1.5);
     height: var(--badge-size);
     padding: 0 var(--badge-gutter);
     border-radius: var(--badge-radius);
+    /* Darklit: one look. No fill, a hairline ring, body ink. Old variants map onto it. */
+    background-color: transparent;
+    box-shadow: 0 0 0 1px var(--oa-hairline) inset;
+    color: var(--oa-ink-body);
+    font-family: var(--font-sans);
     font-size: var(--badge-font-size);
     font-weight: var(--badge-font-weight);
     letter-spacing: var(--badge-tracking);
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
 
@@ -497,109 +375,31 @@
     height: var(--badge-icon-font-size);
   }
 
-  .oa-badge[data-variant="soft"] {
-    background-color: var(--badge-background-color);
-    color: var(--badge-text-color);
+  /* A semantic colour shows only as a small hollow ring before the text, never as fill or ink. */
+  .oa-badge[data-color]:not([data-color="secondary"])::before {
+    content: "";
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border: 1.25px solid var(--badge-ring-color);
+    border-radius: var(--radius-full);
   }
 
-  .oa-badge[data-variant="soft"][data-color="secondary"] {
-    --badge-background-color: var(--color-background-secondary-soft-alpha);
-    --badge-text-color: var(--color-text-secondary-soft);
+  .oa-badge[data-color="success"] {
+    --badge-ring-color: var(--oa-sem-ok);
   }
 
-  .oa-badge[data-variant="soft"][data-color="success"] {
-    --badge-background-color: var(--color-background-success-soft-alpha);
-    --badge-text-color: var(--color-text-success-soft);
+  .oa-badge[data-color="warning"] {
+    --badge-ring-color: var(--oa-sem-warn);
   }
 
-  .oa-badge[data-variant="soft"][data-color="warning"] {
-    --badge-background-color: var(--color-background-warning-soft-alpha);
-    --badge-text-color: var(--color-text-warning-soft);
+  .oa-badge[data-color="danger"] {
+    --badge-ring-color: var(--oa-sem-alert);
   }
 
-  .oa-badge[data-variant="soft"][data-color="danger"] {
-    --badge-background-color: var(--color-background-danger-soft-alpha);
-    --badge-text-color: var(--color-text-danger-soft);
-  }
-
-  .oa-badge[data-variant="soft"][data-color="info"] {
-    --badge-background-color: var(--color-background-info-soft-alpha);
-    --badge-text-color: var(--color-text-info-soft);
-  }
-
-  .oa-badge[data-variant="soft"][data-color="discovery"] {
-    --badge-background-color: var(--color-background-discovery-soft-alpha);
-    --badge-text-color: var(--color-text-discovery-soft);
-  }
-
-  .oa-badge[data-variant="solid"] {
-    background-color: var(--badge-background-color);
-    color: var(--badge-text-color);
-  }
-
-  .oa-badge[data-variant="solid"][data-color="secondary"] {
-    --badge-background-color: var(--color-background-secondary-solid);
-    --badge-text-color: var(--color-text-secondary-solid);
-  }
-
-  .oa-badge[data-variant="solid"][data-color="success"] {
-    --badge-background-color: var(--color-background-success-solid);
-    --badge-text-color: var(--color-text-success-solid);
-  }
-
-  .oa-badge[data-variant="solid"][data-color="warning"] {
-    --badge-background-color: var(--color-background-warning-solid);
-    --badge-text-color: var(--color-text-warning-solid);
-  }
-
-  .oa-badge[data-variant="solid"][data-color="danger"] {
-    --badge-background-color: var(--color-background-danger-solid);
-    --badge-text-color: var(--color-text-danger-solid);
-  }
-
-  .oa-badge[data-variant="solid"][data-color="info"] {
-    --badge-background-color: var(--color-background-info-solid);
-    --badge-text-color: var(--color-text-info-solid);
-  }
-
-  .oa-badge[data-variant="solid"][data-color="discovery"] {
-    --badge-background-color: var(--color-background-discovery-solid);
-    --badge-text-color: var(--color-text-discovery-solid);
-  }
-
-  .oa-badge[data-variant="outline"] {
-    box-shadow: 0 0 0 1px var(--badge-border-color) inset;
-    color: var(--badge-text-color);
-  }
-
-  .oa-badge[data-variant="outline"][data-color="secondary"] {
-    --badge-border-color: var(--color-border-secondary-outline);
-    --badge-text-color: var(--color-text-secondary-outline);
-  }
-
-  .oa-badge[data-variant="outline"][data-color="success"] {
-    --badge-border-color: var(--color-border-success-outline);
-    --badge-text-color: var(--color-text-success-outline);
-  }
-
-  .oa-badge[data-variant="outline"][data-color="warning"] {
-    --badge-border-color: var(--color-border-warning-outline);
-    --badge-text-color: var(--color-text-warning-outline);
-  }
-
-  .oa-badge[data-variant="outline"][data-color="danger"] {
-    --badge-border-color: var(--color-border-danger-outline);
-    --badge-text-color: var(--color-text-danger-outline);
-  }
-
-  .oa-badge[data-variant="outline"][data-color="info"] {
-    --badge-border-color: var(--color-border-info-outline);
-    --badge-text-color: var(--color-text-info-outline);
-  }
-
-  .oa-badge[data-variant="outline"][data-color="discovery"] {
-    --badge-border-color: var(--color-border-discovery-outline);
-    --badge-text-color: var(--color-text-discovery-outline);
+  .oa-badge[data-color="info"],
+  .oa-badge[data-color="discovery"] {
+    --badge-ring-color: var(--oa-sem-info);
   }
 
   .oa-badge[data-size="sm"] {
@@ -821,417 +621,104 @@
     padding: 0;
   }
 
-  /* Ghost variant */
-  .oa-btn[data-variant="ghost"] {
-    --button-ring-offset: -1px;
+  /*
+    Darklit looks. Old variant and colour props map onto four:
+      primary  solid + primary                          inverted ink, one per view
+      neutral  solid, soft or outline in any other mix  hairline, no fill
+      ghost    ghost                                    no chrome until hover
+      danger   any variant + danger                     ghost with alert text
+    There are no semantic fills.
+  */
+  .oa-btn[data-variant] {
+    --button-background-color: transparent;
+    --button-background-color-hover: var(--oa-surface-2);
+    --button-background-color-active: var(--oa-surface-3);
+    --button-border-color: transparent;
+    --button-border-color-hover: transparent;
+    --button-text-color: var(--oa-ink-primary);
+    --button-text-color-hover: var(--oa-ink-primary);
+    --button-ring-color: var(--color-ring);
+
     color: var(--button-text-color);
   }
 
-  .oa-btn[data-variant="ghost"]::before {
+  .oa-btn[data-variant]::before {
     background-color: var(--button-background-color);
-    opacity: 0;
-    transform: scale(var(--scale));
-  }
-
-  .oa-btn[data-variant="ghost"][aria-expanded="true"],
-  .oa-btn[data-variant="ghost"][data-popup-open] {
-    color: var(--button-text-color-hover);
-  }
-
-  .oa-btn[data-variant="ghost"][aria-expanded="true"]::before,
-  .oa-btn[data-variant="ghost"][data-popup-open]::before {
-    opacity: 0.6;
-    transform: scale(1);
-  }
-
-  .oa-btn[data-variant="ghost"][data-selected] {
-    color: var(--button-text-color-hover);
-  }
-
-  .oa-btn[data-variant="ghost"][data-selected]::before {
-    opacity: 1;
-    transform: scale(1);
-  }
-
-  @media (hover: hover) and (pointer: fine) {
-    .oa-btn[data-variant="ghost"]:not([data-disabled]):hover {
-      color: var(--button-text-color-hover);
-    }
-
-    .oa-btn[data-variant="ghost"]:not([data-disabled]):hover::before {
-      opacity: 1;
-      transform: scale(1);
-    }
-  }
-
-  .oa-btn[data-variant="ghost"]:not([data-disabled]):active::before {
-    background-color: var(--button-background-color-active);
-    opacity: 1;
-    transform: scale(var(--scale));
-  }
-
-  .oa-btn[data-variant="ghost"][data-color="primary"] {
-    --button-background-color: var(--color-background-primary-ghost-hover);
-    --button-background-color-active: var(--color-background-primary-ghost-active);
-    --button-text-color: var(--color-text-primary-ghost);
-    --button-text-color-hover: var(--color-text-primary-ghost-hover);
-    --button-ring-color: var(--color-ring-primary-ghost);
-  }
-
-  .oa-btn[data-variant="ghost"][data-color="secondary"] {
-    --button-background-color: var(--color-background-secondary-ghost-hover);
-    --button-background-color-active: var(--color-background-secondary-ghost-active);
-    --button-text-color: var(--color-text-secondary-ghost);
-    --button-text-color-hover: var(--color-text-secondary-ghost-hover);
-    --button-ring-color: var(--color-ring-secondary-ghost);
-  }
-
-  .oa-btn[data-variant="ghost"][data-color="danger"] {
-    --button-background-color: var(--color-background-danger-ghost-hover);
-    --button-background-color-active: var(--color-background-danger-ghost-active);
-    --button-text-color: var(--color-text-danger-ghost);
-    --button-text-color-hover: var(--color-text-danger-ghost-hover);
-    --button-ring-color: var(--color-ring-danger-ghost);
-  }
-
-  .oa-btn[data-variant="ghost"][data-color="success"] {
-    --button-background-color: var(--color-background-success-ghost-hover);
-    --button-background-color-active: var(--color-background-success-ghost-active);
-    --button-text-color: var(--color-text-success-ghost);
-    --button-text-color-hover: var(--color-text-success-ghost-hover);
-    --button-ring-color: var(--color-ring-success-ghost);
-  }
-
-  .oa-btn[data-variant="ghost"][data-color="warning"] {
-    --button-background-color: var(--color-background-warning-ghost-hover);
-    --button-background-color-active: var(--color-background-warning-ghost-active);
-    --button-text-color: var(--color-text-warning-ghost);
-    --button-text-color-hover: var(--color-text-warning-ghost-hover);
-    --button-ring-color: var(--color-ring-warning-ghost);
-  }
-
-  .oa-btn[data-variant="ghost"][data-color="caution"] {
-    --button-background-color: var(--color-background-caution-ghost-hover);
-    --button-background-color-active: var(--color-background-caution-ghost-active);
-    --button-text-color: var(--color-text-caution-ghost);
-    --button-text-color-hover: var(--color-text-caution-ghost-hover);
-    --button-ring-color: var(--color-ring-caution-ghost);
-  }
-
-  .oa-btn[data-variant="ghost"][data-color="info"] {
-    --button-background-color: var(--color-background-info-ghost-hover);
-    --button-background-color-active: var(--color-background-info-ghost-active);
-    --button-text-color: var(--color-text-info-ghost);
-    --button-text-color-hover: var(--color-text-info-ghost-hover);
-    --button-ring-color: var(--color-ring-info-ghost);
-  }
-
-  .oa-btn[data-variant="ghost"][data-color="discovery"] {
-    --button-background-color: var(--color-background-discovery-ghost-hover);
-    --button-background-color-active: var(--color-background-discovery-ghost-active);
-    --button-text-color: var(--color-text-discovery-ghost);
-    --button-text-color-hover: var(--color-text-discovery-ghost-hover);
-    --button-ring-color: var(--color-ring-discovery-ghost);
-  }
-
-  /* Solid variant */
-  .oa-btn[data-variant="solid"] {
-    color: var(--button-text-color);
-  }
-
-  .oa-btn[data-variant="solid"]::before {
-    background-color: var(--button-background-color);
-  }
-
-  .oa-btn[data-variant="solid"][aria-expanded="true"]::before,
-  .oa-btn[data-variant="solid"][data-popup-open]::before,
-  .oa-btn[data-variant="solid"][data-selected]::before {
-    background-color: var(--button-background-color-hover);
-  }
-
-  @media (hover: hover) and (pointer: fine) {
-    .oa-btn[data-variant="solid"]:not([data-disabled]):hover::before {
-      background-color: var(--button-background-color-hover);
-    }
-  }
-
-  .oa-btn[data-variant="solid"]:not([data-disabled]):active::before {
-    background-color: var(--button-background-color-active);
-    transform: scale(var(--scale));
-  }
-
-  .oa-btn[data-variant="solid"][data-color="primary"] {
-    --button-background-color: var(--color-background-primary-solid);
-    --button-background-color-hover: var(--color-background-primary-solid-hover);
-    --button-background-color-active: var(--color-background-primary-solid-active);
-    --button-text-color: var(--color-text-primary-solid);
-    --button-ring-color: var(--color-ring-primary-solid);
-  }
-
-  .oa-btn[data-variant="solid"][data-color="secondary"] {
-    --button-background-color: var(--color-background-secondary-solid);
-    --button-background-color-hover: var(--color-background-secondary-solid-hover);
-    --button-background-color-active: var(--color-background-secondary-solid-active);
-    --button-text-color: var(--color-text-secondary-solid);
-    --button-ring-color: var(--color-ring-secondary-solid);
-  }
-
-  .oa-btn[data-variant="solid"][data-color="success"] {
-    --button-background-color: var(--color-background-success-solid);
-    --button-background-color-hover: var(--color-background-success-solid-hover);
-    --button-background-color-active: var(--color-background-success-solid-active);
-    --button-text-color: var(--color-text-success-solid);
-    --button-ring-color: var(--color-ring-success-solid);
-  }
-
-  .oa-btn[data-variant="solid"][data-color="danger"] {
-    --button-background-color: var(--color-background-danger-solid);
-    --button-background-color-hover: var(--color-background-danger-solid-hover);
-    --button-background-color-active: var(--color-background-danger-solid-active);
-    --button-text-color: var(--color-text-danger-solid);
-    --button-ring-color: var(--color-ring-danger-solid);
-  }
-
-  .oa-btn[data-variant="solid"][data-color="warning"] {
-    --button-background-color: var(--color-background-warning-solid);
-    --button-background-color-hover: var(--color-background-warning-solid-hover);
-    --button-background-color-active: var(--color-background-warning-solid-active);
-    --button-text-color: var(--color-text-warning-solid);
-    --button-ring-color: var(--color-ring-warning-solid);
-  }
-
-  .oa-btn[data-variant="solid"][data-color="caution"] {
-    --button-background-color: var(--color-background-caution-solid);
-    --button-background-color-hover: var(--color-background-caution-solid-hover);
-    --button-background-color-active: var(--color-background-caution-solid-active);
-    --button-text-color: var(--color-text-caution-solid);
-    --button-ring-color: var(--color-ring-caution-solid);
-  }
-
-  .oa-btn[data-variant="solid"][data-color="info"] {
-    --button-background-color: var(--color-background-info-solid);
-    --button-background-color-hover: var(--color-background-info-solid-hover);
-    --button-background-color-active: var(--color-background-info-solid-active);
-    --button-text-color: var(--color-text-info-solid);
-    --button-ring-color: var(--color-ring-info-solid);
-  }
-
-  .oa-btn[data-variant="solid"][data-color="discovery"] {
-    --button-background-color: var(--color-background-discovery-solid);
-    --button-background-color-hover: var(--color-background-discovery-solid-hover);
-    --button-background-color-active: var(--color-background-discovery-solid-active);
-    --button-text-color: var(--color-text-discovery-solid);
-    --button-ring-color: var(--color-ring-discovery-solid);
-  }
-
-  /* Soft variant */
-  .oa-btn[data-variant="soft"] {
-    color: var(--button-text-color);
-  }
-
-  .oa-btn[data-variant="soft"]::before {
-    background-color: var(--button-background-color);
-  }
-
-  .oa-btn[data-variant="soft"][aria-expanded="true"]::before,
-  .oa-btn[data-variant="soft"][data-popup-open]::before,
-  .oa-btn[data-variant="soft"][data-selected]::before {
-    background-color: var(--button-background-color-hover);
-  }
-
-  @media (hover: hover) and (pointer: fine) {
-    .oa-btn[data-variant="soft"]:not([data-disabled]):hover::before {
-      background-color: var(--button-background-color-hover);
-    }
-  }
-
-  .oa-btn[data-variant="soft"]:not([data-disabled]):active::before {
-    background-color: var(--button-background-color-active);
-    transform: scale(var(--scale));
-  }
-
-  .oa-btn[data-variant="soft"][data-color="primary"] {
-    --button-background-color: var(--color-background-primary-soft-alpha);
-    --button-background-color-hover: var(--color-background-primary-soft-alpha-hover);
-    --button-background-color-active: var(--color-background-primary-soft-alpha-active);
-    --button-text-color: var(--color-text-primary-soft);
-    --button-ring-color: var(--color-ring-primary-soft);
-  }
-
-  .oa-btn[data-variant="soft"][data-color="secondary"] {
-    --button-background-color: var(--color-background-secondary-soft-alpha);
-    --button-background-color-hover: var(--color-background-secondary-soft-alpha-hover);
-    --button-background-color-active: var(--color-background-secondary-soft-alpha-active);
-    --button-text-color: var(--color-text-secondary-soft);
-    --button-ring-color: var(--color-ring-secondary-soft);
-  }
-
-  .oa-btn[data-variant="soft"][data-color="success"] {
-    --button-background-color: var(--color-background-success-soft-alpha);
-    --button-background-color-hover: var(--color-background-success-soft-alpha-hover);
-    --button-background-color-active: var(--color-background-success-soft-alpha-active);
-    --button-text-color: var(--color-text-success-soft);
-    --button-ring-color: var(--color-ring-success-soft);
-  }
-
-  .oa-btn[data-variant="soft"][data-color="danger"] {
-    --button-background-color: var(--color-background-danger-soft-alpha);
-    --button-background-color-hover: var(--color-background-danger-soft-alpha-hover);
-    --button-background-color-active: var(--color-background-danger-soft-alpha-active);
-    --button-text-color: var(--color-text-danger-soft);
-    --button-ring-color: var(--color-ring-danger-soft);
-  }
-
-  .oa-btn[data-variant="soft"][data-color="warning"] {
-    --button-background-color: var(--color-background-warning-soft-alpha);
-    --button-background-color-hover: var(--color-background-warning-soft-alpha-hover);
-    --button-background-color-active: var(--color-background-warning-soft-alpha-active);
-    --button-text-color: var(--color-text-warning-soft);
-    --button-ring-color: var(--color-ring-warning-soft);
-  }
-
-  .oa-btn[data-variant="soft"][data-color="caution"] {
-    --button-background-color: var(--color-background-caution-soft-alpha);
-    --button-background-color-hover: var(--color-background-caution-soft-alpha-hover);
-    --button-background-color-active: var(--color-background-caution-soft-alpha-active);
-    --button-text-color: var(--color-text-caution-soft);
-    --button-ring-color: var(--color-ring-caution-soft);
-  }
-
-  .oa-btn[data-variant="soft"][data-color="info"] {
-    --button-background-color: var(--color-background-info-soft-alpha);
-    --button-background-color-hover: var(--color-background-info-soft-alpha-hover);
-    --button-background-color-active: var(--color-background-info-soft-alpha-active);
-    --button-text-color: var(--color-text-info-soft);
-    --button-ring-color: var(--color-ring-info-soft);
-  }
-
-  .oa-btn[data-variant="soft"][data-color="discovery"] {
-    --button-background-color: var(--color-background-discovery-soft-alpha);
-    --button-background-color-hover: var(--color-background-discovery-soft-alpha-hover);
-    --button-background-color-active: var(--color-background-discovery-soft-alpha-active);
-    --button-text-color: var(--color-text-discovery-soft);
-    --button-ring-color: var(--color-ring-discovery-soft);
-  }
-
-  /* Outline variant */
-  .oa-btn[data-variant="outline"] {
-    --button-ring-offset: -1px;
-    color: var(--button-text-color);
-  }
-
-  .oa-btn[data-variant="outline"]::before {
-    background-color: transparent;
     box-shadow: 0 0 0 1px var(--button-border-color) inset;
   }
 
-  .oa-btn[data-variant="outline"][aria-expanded="true"],
-  .oa-btn[data-variant="outline"][data-popup-open],
-  .oa-btn[data-variant="outline"][data-selected] {
+  .oa-btn[data-variant][aria-expanded="true"],
+  .oa-btn[data-variant][data-popup-open],
+  .oa-btn[data-variant][data-selected] {
     color: var(--button-text-color-hover);
   }
 
-  .oa-btn[data-variant="outline"][aria-expanded="true"]::before,
-  .oa-btn[data-variant="outline"][data-popup-open]::before,
-  .oa-btn[data-variant="outline"][data-selected]::before {
+  .oa-btn[data-variant][aria-expanded="true"]::before,
+  .oa-btn[data-variant][data-popup-open]::before,
+  .oa-btn[data-variant][data-selected]::before {
     background-color: var(--button-background-color-hover);
     box-shadow: 0 0 0 1px var(--button-border-color-hover) inset;
   }
 
   @media (hover: hover) and (pointer: fine) {
-    .oa-btn[data-variant="outline"]:not([data-disabled]):hover {
+    .oa-btn[data-variant]:not([data-disabled]):hover {
       color: var(--button-text-color-hover);
     }
 
-    .oa-btn[data-variant="outline"]:not([data-disabled]):hover::before {
+    .oa-btn[data-variant]:not([data-disabled]):hover::before {
       background-color: var(--button-background-color-hover);
       box-shadow: 0 0 0 1px var(--button-border-color-hover) inset;
     }
   }
 
-  .oa-btn[data-variant="outline"]:not([data-disabled]):active::before {
+  .oa-btn[data-variant]:not([data-disabled]):active::before {
     background-color: var(--button-background-color-active);
     transform: scale(var(--scale));
   }
 
-  .oa-btn[data-variant="outline"][data-color="primary"] {
-    --button-background-color-hover: var(--color-background-primary-outline-hover);
-    --button-background-color-active: var(--color-background-primary-outline-active);
-    --button-border-color: var(--color-border-primary-outline);
-    --button-border-color-hover: var(--color-border-primary-outline-hover);
-    --button-text-color: var(--color-text-primary-outline);
-    --button-text-color-hover: var(--color-text-primary-outline-hover);
-    --button-ring-color: var(--color-ring-primary-outline);
+  /* Ghost */
+  .oa-btn[data-variant="ghost"] {
+    --button-ring-offset: -1px;
+    --button-text-color: var(--oa-ink-body);
   }
 
-  .oa-btn[data-variant="outline"][data-color="secondary"] {
-    --button-background-color-hover: var(--color-background-secondary-outline-hover);
-    --button-background-color-active: var(--color-background-secondary-outline-active);
-    --button-border-color: var(--color-border-secondary-outline);
-    --button-border-color-hover: var(--color-border-secondary-outline-hover);
-    --button-text-color: var(--color-text-secondary-outline);
-    --button-text-color-hover: var(--color-text-secondary-outline-hover);
-    --button-ring-color: var(--color-ring-secondary-outline);
+  .oa-btn[data-variant="ghost"][data-color="primary"] {
+    --button-text-color: var(--oa-ink-primary);
   }
 
-  .oa-btn[data-variant="outline"][data-color="danger"] {
-    --button-background-color-hover: var(--color-background-danger-outline-hover);
-    --button-background-color-active: var(--color-background-danger-outline-active);
-    --button-border-color: var(--color-border-danger-outline);
-    --button-border-color-hover: var(--color-border-danger-outline-hover);
-    --button-text-color: var(--color-text-danger-outline);
-    --button-text-color-hover: var(--color-text-danger-outline-hover);
-    --button-ring-color: var(--color-ring-danger-outline);
+  /* Neutral */
+  .oa-btn[data-variant="solid"],
+  .oa-btn[data-variant="soft"],
+  .oa-btn[data-variant="outline"] {
+    --button-ring-offset: -1px;
+    --button-background-color-hover: var(--oa-surface-1);
+    --button-background-color-active: var(--oa-surface-2);
+    --button-border-color: var(--oa-hairline);
+    --button-border-color-hover: var(--oa-hairline-strong);
   }
 
-  .oa-btn[data-variant="outline"][data-color="success"] {
-    --button-background-color-hover: var(--color-background-success-outline-hover);
-    --button-background-color-active: var(--color-background-success-outline-active);
-    --button-border-color: var(--color-border-success-outline);
-    --button-border-color-hover: var(--color-border-success-outline-hover);
-    --button-text-color: var(--color-text-success-outline);
-    --button-text-color-hover: var(--color-text-success-outline-hover);
-    --button-ring-color: var(--color-ring-success-outline);
+  /* Primary: the one inverted button of a view */
+  .oa-btn[data-variant="solid"][data-color="primary"] {
+    --button-ring-offset: 2px;
+    --button-background-color: var(--oa-ink-primary);
+    --button-background-color-hover: var(--white);
+    --button-background-color-active: var(--oa-ink-body);
+    --button-border-color: transparent;
+    --button-border-color-hover: transparent;
+    --button-text-color: var(--oa-ink-inverse);
+    --button-text-color-hover: var(--oa-ink-inverse);
   }
 
-  .oa-btn[data-variant="outline"][data-color="warning"] {
-    --button-background-color-hover: var(--color-background-warning-outline-hover);
-    --button-background-color-active: var(--color-background-warning-outline-active);
-    --button-border-color: var(--color-border-warning-outline);
-    --button-border-color-hover: var(--color-border-warning-outline-hover);
-    --button-text-color: var(--color-text-warning-outline);
-    --button-text-color-hover: var(--color-text-warning-outline-hover);
-    --button-ring-color: var(--color-ring-warning-outline);
-  }
-
-  .oa-btn[data-variant="outline"][data-color="caution"] {
-    --button-background-color-hover: var(--color-background-caution-outline-hover);
-    --button-background-color-active: var(--color-background-caution-outline-active);
-    --button-border-color: var(--color-border-caution-outline);
-    --button-border-color-hover: var(--color-border-caution-outline-hover);
-    --button-text-color: var(--color-text-caution-outline);
-    --button-text-color-hover: var(--color-text-caution-outline-hover);
-    --button-ring-color: var(--color-ring-caution-outline);
-  }
-
-  .oa-btn[data-variant="outline"][data-color="info"] {
-    --button-background-color-hover: var(--color-background-info-outline-hover);
-    --button-background-color-active: var(--color-background-info-outline-active);
-    --button-border-color: var(--color-border-info-outline);
-    --button-border-color-hover: var(--color-border-info-outline-hover);
-    --button-text-color: var(--color-text-info-outline);
-    --button-text-color-hover: var(--color-text-info-outline-hover);
-    --button-ring-color: var(--color-ring-info-outline);
-  }
-
-  .oa-btn[data-variant="outline"][data-color="discovery"] {
-    --button-background-color-hover: var(--color-background-discovery-outline-hover);
-    --button-background-color-active: var(--color-background-discovery-outline-active);
-    --button-border-color: var(--color-border-discovery-outline);
-    --button-border-color-hover: var(--color-border-discovery-outline-hover);
-    --button-text-color: var(--color-text-discovery-outline);
-    --button-text-color-hover: var(--color-text-discovery-outline-hover);
-    --button-ring-color: var(--color-ring-discovery-outline);
+  /* Danger: a ghost button with alert text */
+  .oa-btn[data-variant][data-color="danger"] {
+    --button-ring-offset: -1px;
+    --button-background-color: transparent;
+    --button-background-color-hover: var(--oa-surface-2);
+    --button-background-color-active: var(--oa-surface-3);
+    --button-border-color: transparent;
+    --button-border-color-hover: transparent;
+    --button-text-color: var(--oa-sem-alert);
+    --button-text-color-hover: var(--oa-sem-alert);
   }
 
   .oa-btn[disabled] {
@@ -1239,11 +726,13 @@
   }
 
   .oa-btn[data-disabled][data-variant] {
-    --button-background-color: var(--color-background-disabled);
-    --button-border-color: var(--color-border-disabled);
     --button-text-color: var(--color-text-disabled);
 
     cursor: not-allowed;
+  }
+
+  .oa-btn[data-disabled][data-variant="solid"][data-color="primary"] {
+    --button-background-color: var(--oa-surface-2);
   }
 
   .oa-btn-inner {
