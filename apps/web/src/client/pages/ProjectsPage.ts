@@ -531,14 +531,24 @@ export const ProjectsPage = Html.component({
               })
               : effectiveCloudState === "unauthenticated"
                 ? null
-                : Button(h, {
-                  color: "primary",
-                  variant: "solid",
-                  size: "sm",
-                  attrs: { "data-testid": "project-new-btn" },
-                  onClick: ProjectsPageMessage.StartedNew(),
-                  children: [Icon(h, { name: "folder-plus", size: 14 }), h.span("New Project")]
-                })
+                : h.div.class("flex items-center gap-2").children(
+                    ButtonLink(h, {
+                      href: "/attention",
+                      color: "secondary",
+                      variant: "outline",
+                      size: "sm",
+                      attrs: { "data-testid": "projects-attention-inbox-link" },
+                      children: [Icon(h, { name: "bell", size: 14 }), h.span("Attention Inbox")]
+                    }),
+                    Button(h, {
+                      color: "primary",
+                      variant: "solid",
+                      size: "sm",
+                      attrs: { "data-testid": "project-new-btn" },
+                      onClick: ProjectsPageMessage.StartedNew(),
+                      children: [Icon(h, { name: "folder-plus", size: 14 }), h.span("New Project")]
+                    })
+                  )
           ),
 
           h.div

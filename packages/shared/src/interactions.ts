@@ -364,6 +364,52 @@ export const AckInteractionResumeResponse = Schema.Struct({
 })
 export type AckInteractionResumeResponse = typeof AckInteractionResumeResponse.Type
 
+export const AttentionRoutingRule = Schema.Struct({
+  ruleId: Schema.String,
+  accountId: Schema.String,
+  senderPattern: Schema.String,
+  subjectContains: Schema.optional(Schema.String),
+  targetProjectId: Schema.String,
+  targetConversationId: Schema.optional(Schema.String),
+  autoInject: Schema.Boolean,
+  enabled: Schema.Boolean,
+  hitCount: Schema.Number,
+  createdMs: Schema.Number,
+  updatedMs: Schema.Number
+})
+export type AttentionRoutingRule = typeof AttentionRoutingRule.Type
+
+export const CreateAttentionRoutingRuleRequest = Schema.Struct({
+  senderPattern: Schema.String,
+  subjectContains: Schema.optional(Schema.String),
+  targetProjectId: Schema.String,
+  targetConversationId: Schema.optional(Schema.String),
+  autoInject: Schema.optional(Schema.Boolean)
+})
+export type CreateAttentionRoutingRuleRequest = typeof CreateAttentionRoutingRuleRequest.Type
+
+export const AttentionRoutingRulesResponse = Schema.Struct({
+  rules: Schema.Array(AttentionRoutingRule)
+})
+export type AttentionRoutingRulesResponse = typeof AttentionRoutingRulesResponse.Type
+
+export const RouteInteractionRequest = Schema.Struct({
+  sourceProjectId: Schema.optional(Schema.String),
+  targetProjectId: Schema.String,
+  targetConversationId: Schema.optional(Schema.String),
+  saveAsRule: Schema.optional(Schema.Boolean),
+  senderPattern: Schema.optional(Schema.String)
+})
+export type RouteInteractionRequest = typeof RouteInteractionRequest.Type
+
+export const RouteInteractionResponse = Schema.Struct({
+  interaction: InteractionRecord,
+  routedProjectId: Schema.String,
+  routedConversationId: Schema.String,
+  createdRule: Schema.optional(AttentionRoutingRule)
+})
+export type RouteInteractionResponse = typeof RouteInteractionResponse.Type
+
 export const EMPTY_PROJECT_INTERACTIONS_RESPONSE = (
   projectId: string
 ): ProjectInteractionsListResponse => ({

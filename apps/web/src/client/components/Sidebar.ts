@@ -31,7 +31,7 @@ import {
 import { BriefingsPanel } from "./BriefingsPanel.ts"
 import { renderSidebarFooter } from "./sidebarFooter.ts"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Button, EmptyMessage, Input } from "@openagentsinc/ui/primitives"
+import { Badge, Button, ButtonLink, EmptyMessage, Input } from "@openagentsinc/ui/primitives"
 import {
   AccountMenuAction,
   formatSidebarConversationTitle,
@@ -127,6 +127,7 @@ export const SidebarProps = Schema.Struct({
   teams: Schema.optional(Schema.Array(TeamSummary)),
   projects: Schema.optional(Schema.Array(ProjectRecord)),
   pendingInvitationCount: Schema.optional(Schema.Number),
+  attentionCount: Schema.optional(Schema.Number),
   envCount: Schema.optional(Schema.Number),
   workosEnabled: Schema.optional(Schema.Boolean),
   authChecked: Schema.optional(Schema.Boolean),
@@ -1163,6 +1164,34 @@ export const Sidebar = Html.component({
                   testId: "sidebar-projects-btn",
                   onClick: SidebarMessage.ClickedOpenProjects()
                 })
+              : null,
+            teamsProjectsUi && h.props.showProjects !== false
+              ? h.li.children(
+                  ButtonLink(h, {
+                    href: "/attention",
+                    color: "secondary",
+                    variant: h.props.activeRouteTag === "Attention" ? "soft" : "ghost",
+                    size: "xs",
+                    block: true,
+                    className: "justify-start",
+                    attrs: { "data-testid": "sidebar-attention-link" },
+                    children: [
+                      Icon(h, { name: "bell", size: 14 }),
+                      h.span("Attention"),
+                      ...(h.props.attentionCount && h.props.attentionCount > 0
+                        ? [
+                            Badge(h, {
+                              color: "secondary",
+                              variant: "solid",
+                              size: "sm",
+                              pill: true,
+                              children: String(h.props.attentionCount)
+                            })
+                          ]
+                        : [])
+                    ]
+                  })
+                )
               : null
           )
       ],

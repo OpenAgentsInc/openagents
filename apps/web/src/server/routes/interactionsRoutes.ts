@@ -1,15 +1,18 @@
 // Firm reason: 1 (Effect v4 HTTP route module inside @openagentsinc/web for Project-scoped Interactions, Attention Inbox projection, and HMAC-verified external reply webhooks).
-import { Effect } from "effect"
+import { Effect, Option } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import {
   AckInteractionResumeRequest,
+  CreateAttentionRoutingRuleRequest,
   CreateInteractionRequest,
   InboundInteractionWebhookRequest,
   InteractionState,
   type LocalSessionHarness,
   ResolveInteractionRequest,
+  RouteInteractionRequest,
   WithdrawInteractionRequest
 } from "@openagentsinc/shared/interactions.ts"
+import { AttentionRoutingService } from "../AttentionRoutingService.ts"
 import { Auth } from "../Auth.ts"
 import {
   decodeJsonBody,
@@ -59,6 +62,34 @@ const ROUTE_ATTENTION_PROJECTION: DeclaredRouteSpec = {
   summary: "List cross-project open and reply-ready Interactions for the authenticated user's Attention Inbox"
 }
 
+const ROUTE_LIST_ATTENTION_RULES: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/projections/attention/rules",
+  authScope: "authenticated",
+  summary: "List persistent cross-project Attention Inbox routing rules"
+}
+
+const ROUTE_CREATE_ATTENTION_RULE: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/projections/attention/rules",
+  authScope: "authenticated",
+  summary: "Create or update a persistent Attention Inbox routing rule"
+}
+
+const ROUTE_DELETE_ATTENTION_RULE: DeclaredRouteSpec = {
+  method: "DELETE",
+  path: "/api/projections/attention/rules/:ruleId",
+  authScope: "authenticated",
+  summary: "Delete a persistent Attention Inbox routing rule"
+}
+
+const ROUTE_ROUTE_ATTENTION_INTERACTION: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/projections/attention/:interactionId/route",
+  authScope: "authenticated",
+  summary: "Route an Attention Inbox Interaction to a target Project and Session (optionally saving a routing rule)"
+}
+
 const ROUTE_INTERACTION_RESUME_QUEUE: DeclaredRouteSpec = {
   method: "GET",
   path: "/api/interactions/resume-queue",
@@ -93,6 +124,10 @@ export const INTERACTIONS_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_RESOLVE_PROJECT_INTERACTION,
   ROUTE_WITHDRAW_PROJECT_INTERACTION,
   ROUTE_ATTENTION_PROJECTION,
+  ROUTE_LIST_ATTENTION_RULES,
+  ROUTE_CREATE_ATTENTION_RULE,
+  ROUTE_DELETE_ATTENTION_RULE,
+  ROUTE_ROUTE_ATTENTION_INTERACTION,
   ROUTE_INTERACTION_RESUME_QUEUE,
   ROUTE_ACK_INTERACTION_RESUME,
   ROUTE_WEBHOOK_INTERACTION_REPLY,
@@ -161,6 +196,7 @@ export const InteractionsRoutes = HttpRouter.addAll(
   Effect.gen(function*() {
     const auth = yield* Auth
     const interactions = yield* InteractionService
+    const routingOpt = yield* Effect.serviceOption(AttentionRoutingService)
 
     const authenticate = (req: HttpServerRequest.HttpServerRequest) =>
       auth.resolveHeaders(
@@ -211,6 +247,17 @@ export const InteractionsRoutes = HttpRouter.addAll(
                 ...(principal.email ? { senderEmail: principal.email } : {})
               }
             )
+            if (Option.isSome(routingOpt)) {
+              const routedIxn = yield* routingOpt.value.autoRouteInteractionIfMatched(
+                principal.accountId,
+                out.interaction
+              )
+              return yield* jsonResponse(
+                { interaction: routedIxn, delivery: out.delivery },
+                201,
+                { "cache-control": "no-store" }
+              )
+            }
             return yield* jsonResponse(out, 201, { "cache-control": "no-store" })
           }).pipe(Effect.catch(mapInteractionRouteError))
       ),
@@ -283,6 +330,92 @@ export const InteractionsRoutes = HttpRouter.addAll(
               ...(state ? { state } : {}),
               ...(Number.isFinite(limitRaw) && limitRaw > 0 ? { limit: limitRaw } : {})
             })
+            if (Option.isSome(routingOpt)) {
+              const mapped = yield* Effect.all(
+                out.interactions.map((ixn) =>
+                  routingOpt.value.autoRouteInteractionIfMatched(principal.accountId, ixn)
+                )
+              )
+              return yield* jsonResponse(
+                { ...out, interactions: mapped },
+                200,
+                { "cache-control": "no-store" }
+              )
+            }
+            return yield* jsonResponse(out, 200, { "cache-control": "no-store" })
+          }).pipe(Effect.catch(mapInteractionRouteError))
+      ),
+
+      declareRoute(
+        ROUTE_LIST_ATTENTION_RULES,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            if (Option.isNone(routingOpt)) {
+              return yield* jsonResponse({ rules: [] }, 200, { "cache-control": "no-store" })
+            }
+            const out = yield* routingOpt.value.listRules(principal.accountId)
+            return yield* jsonResponse(out, 200, { "cache-control": "no-store" })
+          }).pipe(Effect.catch(mapInteractionRouteError))
+      ),
+
+      declareRoute(
+        ROUTE_CREATE_ATTENTION_RULE,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            if (Option.isNone(routingOpt)) {
+              return yield* jsonError(501, "AttentionRoutingService is not mounted")
+            }
+            const payload = yield* decodeJsonBody(CreateAttentionRoutingRuleRequest, req)
+            const rule = yield* routingOpt.value.upsertRule(principal.accountId, payload)
+            return yield* jsonResponse({ rule }, 201, { "cache-control": "no-store" })
+          }).pipe(Effect.catch(mapInteractionRouteError))
+      ),
+
+      declareRoute(
+        ROUTE_DELETE_ATTENTION_RULE,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            if (Option.isNone(routingOpt)) {
+              return yield* jsonResponse({ deleted: false }, 200, { "cache-control": "no-store" })
+            }
+            const params = yield* HttpRouter.params
+            const ruleId = (params["ruleId"] ?? "").trim()
+            if (!ruleId) return yield* jsonError(400, "ruleId is required")
+            const out = yield* routingOpt.value.deleteRule(principal.accountId, ruleId)
+            return yield* jsonResponse(out, 200, { "cache-control": "no-store" })
+          }).pipe(Effect.catch(mapInteractionRouteError))
+      ),
+
+      declareRoute(
+        ROUTE_ROUTE_ATTENTION_INTERACTION,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            if (Option.isNone(routingOpt)) {
+              return yield* jsonError(501, "AttentionRoutingService is not mounted")
+            }
+            const params = yield* HttpRouter.params
+            const interactionId = (params["interactionId"] ?? "").trim()
+            if (!interactionId) return yield* jsonError(400, "interactionId is required")
+            const payload = yield* decodeJsonBody(RouteInteractionRequest, req)
+            const callbackUrl = resolveSandboxCallbackUrl(req)
+            const out = yield* routingOpt.value.routeInteraction(
+              principal.accountId,
+              interactionId,
+              payload,
+              {
+                accountId: principal.accountId,
+                accountKind: principal.kind,
+                workosUserId: principal.workosUserId,
+                organizationId: principal.organizationId,
+                label: principal.label,
+                email: principal.email,
+                callbackUrl
+              }
+            )
             return yield* jsonResponse(out, 200, { "cache-control": "no-store" })
           }).pipe(Effect.catch(mapInteractionRouteError))
       ),

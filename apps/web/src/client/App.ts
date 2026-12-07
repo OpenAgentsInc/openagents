@@ -1536,6 +1536,7 @@ export const App = AppSpec.make({
           : ("general" as const)
     const onSettingsScreen = settingsSection !== null
     const onChatScreen =
+      model.route._tag !== "Attention" &&
       !onProjectsScreen &&
       !onProjectWorkspaceScreen &&
       !onTeamsScreen &&

@@ -42,6 +42,7 @@ import {
 } from "@openagentsinc/ui/workbench"
 import { CommandPalette } from "../components/CommandPalette.ts"
 import { ExternalSessionView } from "../components/ExternalSessionView.ts"
+import { GlobalAttentionInboxHost } from "../components/GlobalAttentionInboxHost.ts"
 import { ClaimCreditsPage } from "../pages/ClaimCreditsPage.ts"
 import { EnvironmentsPage } from "../pages/EnvironmentsPage.ts"
 import { HomePage } from "../pages/HomePage.ts"
@@ -561,6 +562,32 @@ export const renderDomainWorkspaceScreen = (
   model: AppModel,
   ctx: DomainWorkspaceScreenContext
 ) => {
+  if (model.route._tag === "Attention") {
+    const mentionConvsRes = h.queries.mentionConversations
+    const sessions =
+      AsyncResult.isSuccess(mentionConvsRes) && Array.isArray(mentionConvsRes.value?.conversations)
+        ? mentionConvsRes.value.conversations.slice(0, 32).map((c) => ({
+            id: c.id,
+            title: c.title || c.id.slice(0, 12),
+            ...(c.projectId ? { projectId: c.projectId } : {})
+          }))
+        : []
+    return GlobalAttentionInboxHost(h, {
+      key: "global-attention-inbox-host",
+      props: {
+        refresh: model.invalidations.projects + model.invalidations.sidebar,
+        projects: ctx.projects.map((p) => ({ id: p.id, name: p.name })),
+        sessions,
+        currentAccountId: ctx.authStatus?.accountId ?? null,
+        currentUserEmail: ctx.authStatus?.email ?? null
+      },
+      onEmit: {
+        RequestedOpenSession: ({ conversationId }) =>
+          AppMessage.SelectedConversation({ id: conversationId })
+      }
+    })
+  }
+
   if (ctx.onTeamsScreen) {
     return TeamsPage(h, {
       key: "teams-page",

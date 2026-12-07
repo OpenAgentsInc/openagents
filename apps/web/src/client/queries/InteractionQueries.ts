@@ -285,6 +285,12 @@ export class WithdrawProjectInteractionCommand extends Command.Service<WithdrawP
 }
 
 import {
+  AttentionRoutingCommandsBrowser,
+  AttentionRoutingCommandsNoop,
+  AttentionRoutingQueriesBrowser,
+  AttentionRoutingQueriesSsr
+} from "./AttentionRoutingQueries.ts"
+import {
   ProPrimitivesCommandsBrowser,
   ProPrimitivesCommandsNoop,
   ProPrimitivesQueriesBrowser,
@@ -294,12 +300,14 @@ import {
 export const InteractionQueriesBrowser = Layer.mergeAll(
   ProjectInteractionsQuery.layerBrowser,
   AttentionInboxQuery.layerBrowser,
+  AttentionRoutingQueriesBrowser,
   ProPrimitivesQueriesBrowser
 )
 
 export const InteractionQueriesSsr = Layer.mergeAll(
   ProjectInteractionsQuery.layerSsr,
   AttentionInboxQuery.layerSsr,
+  AttentionRoutingQueriesSsr,
   ProPrimitivesQueriesSsr
 )
 
@@ -307,6 +315,7 @@ export const InteractionCommandsBrowser = Layer.mergeAll(
   CreateProjectInteractionCommand.layerBrowser,
   ResolveProjectInteractionCommand.layerBrowser,
   WithdrawProjectInteractionCommand.layerBrowser,
+  AttentionRoutingCommandsBrowser,
   ProPrimitivesCommandsBrowser
 )
 
@@ -314,5 +323,6 @@ export const InteractionCommandsNoop = Layer.mergeAll(
   CreateProjectInteractionCommand.layerNoop,
   ResolveProjectInteractionCommand.layerNoop,
   WithdrawProjectInteractionCommand.layerNoop,
+  AttentionRoutingCommandsNoop,
   ProPrimitivesCommandsNoop
 )

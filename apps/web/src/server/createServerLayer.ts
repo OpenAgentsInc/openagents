@@ -75,6 +75,7 @@ import {
   SarahHostedBroker
 } from "./hosted/HostedSeams.ts"
 import { HybridOffloadRouter } from "./HybridOffloadRouter.ts"
+import { AttentionRoutingService } from "./AttentionRoutingService.ts"
 import { InteractionService } from "./InteractionService.ts"
 import { PlatformV1CoreService } from "./PlatformV1CoreService.ts"
 import { PlatformV1ManagedService } from "./PlatformV1ManagedService.ts"
@@ -313,6 +314,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   const ControlPlaneServices = Layer.mergeAll(
     ProjectCoordinator.layer.pipe(Layer.provideMerge(AutonomousControlPlane)),
     InteractionServiceLive,
+    AttentionRoutingService.layer.pipe(Layer.provideMerge(InteractionServiceLive)),
     ProContextServiceLive,
     ProGovernanceServiceLive,
     ProWorkAndSurfaceServiceLive,

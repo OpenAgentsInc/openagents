@@ -52,6 +52,8 @@ export const isProtectedChatPagePath = (pathname: string): boolean =>
   pathname.startsWith("/c/") ||
   pathname === "/projects" ||
   pathname.startsWith("/projects/") ||
+  pathname === "/attention" ||
+  pathname.startsWith("/attention/") ||
   pathname === "/pull-requests" ||
   pathname.startsWith("/pull-requests/") ||
   pathname === "/issues" ||

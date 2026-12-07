@@ -553,6 +553,7 @@ export const isChatWorkspaceRoute = (route: AppRoute): boolean =>
   isChatRoute(route) ||
   route._tag === "Projects" ||
   route._tag === "ProjectWorkspace" ||
+  route._tag === "Attention" ||
   route._tag === "Teams" ||
   route._tag === "Environments" ||
   route._tag === "Settings" ||
@@ -616,7 +617,9 @@ export const authRedirectPathForRoute = (route: AppRoute): string =>
         ? "/projects"
         : route._tag === "ProjectWorkspace"
           ? `/projects/${encodeURIComponent(route.params.id)}`
-          : route._tag === "Teams"
+          : route._tag === "Attention"
+            ? "/attention"
+            : route._tag === "Teams"
             ? "/teams"
             : route._tag === "Environments"
               ? "/environments"
