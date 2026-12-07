@@ -20,7 +20,7 @@ import {
   VoiceTranscriptEntry,
   formatVoiceDisplayName
 } from "@openagentsinc/voice"
-import { PresenceOrb, type PresenceOrbState } from "@openagentsinc/ui"
+import { GlyphTile, PresenceOrb, PresenceOrbButton, type PresenceOrbState } from "@openagentsinc/ui"
 import { Icon, OpenAgentsMark } from "@openagentsinc/ui/icons"
 import { Alert, Button, ButtonLink, Select } from "@openagentsinc/ui/primitives"
 import {
@@ -603,25 +603,24 @@ export const SarahPage = Html.component({
         .children(
           SiteHeader(h, "/sarah"),
           h.main.class("oa-sarah-rest-stage").children(
-            h.button
-              .class("oa-sarah-rest-orb")
-              .attrs({
-                type: "button",
-                "aria-label": "Talk to Sarah, an AI advisor",
-                "data-testid": "sarah-voice-connect-btn"
-              })
-              .on("click", SarahPageMessage.ConnectVoice())
-              .children(PresenceOrb(h, { state: "idle", size: 200, testId: "sarah-voice-orb" })),
-            h.button
-              .class("oa-sarah-rest-type")
-              .attrs({
-                type: "button",
-                "aria-label": "Type instead",
-                title: "Type instead",
-                "data-testid": "sarah-open-workbench"
-              })
-              .on("click", SarahPageMessage.OpenWorkbench())
-              .children(Icon(h, { name: "keyboard", size: 16 })),
+            PresenceOrbButton(h, {
+              state: "idle",
+              size: 200,
+              testId: "sarah-voice-orb",
+              press: {
+                onPress: SarahPageMessage.ConnectVoice(),
+                label: "Talk to Sarah, an AI advisor",
+                className: "oa-sarah-rest-orb",
+                testId: "sarah-voice-connect-btn"
+              }
+            }),
+            GlyphTile(h, {
+              icon: "keyboard",
+              label: "Type instead",
+              className: "oa-sarah-rest-type",
+              testId: "sarah-open-workbench",
+              onPress: SarahPageMessage.OpenWorkbench()
+            }),
             model.voiceError
               ? Alert(h, { color: "warning", variant: "soft", description: model.voiceError })
               : null

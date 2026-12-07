@@ -1785,6 +1785,23 @@
     A liquid obsidian form: blurred ink inside a black body. No icon, no
     caption. State is motion. The level arrives as --oa-orb-level, 0 to 1.
   ============================================= */
+  /* The orb as a target: a bare button around the orb. */
+  .oa-orb-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+  }
+  .oa-orb-button:focus-visible {
+    outline: 1px solid var(--oa-ink-primary);
+    outline-offset: 4px;
+  }
   .oa-orb {
     --_orb-size: clamp(160px, var(--oa-orb-size, 200px), 240px);
     --_orb-level: var(--oa-orb-level, 0);

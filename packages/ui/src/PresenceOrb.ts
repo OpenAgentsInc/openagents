@@ -33,6 +33,15 @@ export interface PresenceOrbOptions {
   readonly testId?: string | undefined
 }
 
+/** What pressing the orb does. The orb is then the content of one button. */
+export interface PresenceOrbPress<Msg> {
+  readonly onPress: Msg
+  /** The accessible name. Required: the orb shows no words. */
+  readonly label: string
+  readonly className?: string | undefined
+  readonly testId?: string | undefined
+}
+
 export const PRESENCE_ORB_MIN_SIZE = 160
 export const PRESENCE_ORB_MAX_SIZE = 240
 
@@ -99,3 +108,18 @@ export const PresenceOrb = <Msg>(
         .children(presenceOrbLabel(state, options?.labels))
     )
 }
+
+/** The orb as a target: one button whose only content is the orb. */
+export const PresenceOrbButton = <Msg>(
+  h: Html.H<Msg>,
+  options: PresenceOrbOptions & { readonly press: PresenceOrbPress<Msg> }
+) =>
+  h.button
+    .class(options.press.className ? `oa-orb-button ${options.press.className}` : "oa-orb-button")
+    .attrs({
+      type: "button",
+      "aria-label": options.press.label,
+      "data-testid": options.press.testId
+    })
+    .on("click", options.press.onPress)
+    .children(PresenceOrb(h, options))

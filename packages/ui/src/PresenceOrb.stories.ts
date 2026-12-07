@@ -1,9 +1,10 @@
 import { control, defineStories } from "./library/story.ts"
-import { PresenceOrb } from "./PresenceOrb.ts"
+import { PresenceOrb, PresenceOrbButton } from "./PresenceOrb.ts"
 
 export default defineStories({
   group: "Patterns",
   title: "PresenceOrb",
+  covers: ["PresenceOrbButton"],
   spec: "COMPONENT-LIBRARY.md#424-presenceorb",
   status: "stable",
   tokens: [
@@ -45,6 +46,15 @@ export default defineStories({
     },
     Muted: { args: { state: "muted" } },
     Dimmed: { args: { dimmed: true } },
+    Pressable: {
+      render: (h, args, ctx) =>
+        PresenceOrbButton(h, {
+          state: args.state,
+          size: args.size,
+          press: { onPress: ctx.action("Pressed"), label: "Talk", testId: "orb-button" }
+        }),
+      play: ({ play, Locator }) => play.expect(Locator.testId("orb-button")).toHaveAttribute("aria-label", "Talk")
+    },
     Matrix: { matrix: { state: "*", size: [160, 240] } }
   },
   budget: { words: 0 }

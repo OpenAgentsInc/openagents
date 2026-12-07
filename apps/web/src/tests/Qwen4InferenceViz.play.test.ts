@@ -647,8 +647,18 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
           yield* Effect.scoped(
             Effect.gen(function* () {
               yield* BrowserHost.mountEffect(OpenAgentsApp, {}, rootEl)
-              yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 25)))
+              // The app boots from real bridge callbacks and the view mounts after a lazy import, so
+              // wait for each element instead of a fixed delay.
+              const waitFor = (selector: string) =>
+                Effect.promise(async () => {
+                  // arch-allow-timer: real-clock DOM mount (BrowserHost boot + lazy viz import), no TestClock
+                  for (let i = 0; i < 200; i++) {
+                    if (rootEl.querySelector(selector) !== null) return
+                    await new Promise<void>((r) => setTimeout(r, 25))
+                  }
+                })
 
+              yield* waitFor('[data-testid="app-header-qwen4-3d-btn"]')
               const hudBtn = rootEl.querySelector<HTMLButtonElement>(
                 '[data-testid="app-header-qwen4-3d-btn"]'
               )
@@ -658,13 +668,7 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
                 new KeyboardEvent("keydown", { key: "I", metaKey: true, shiftKey: true })
               )
 
-              // The view mounts after a lazy import, so wait for the canvas instead of a fixed delay.
-              yield* Effect.promise(async () => {
-                for (let i = 0; i < 80; i++) {
-                  if (rootEl.querySelector('[data-testid="app-qwen4-viz-canvas"]') !== null) return
-                  await new Promise<void>((r) => setTimeout(r, 25))
-                }
-              })
+              yield* waitFor('[data-testid="app-qwen4-viz-canvas"]')
               const canvasEl = rootEl.querySelector<HTMLCanvasElement>(
                 '[data-testid="app-qwen4-viz-canvas"]'
               )
