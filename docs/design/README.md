@@ -16,7 +16,7 @@ Start with the bible. It states every rule once and links to the rest.
 
 ## Where we are and how we get there
 
-- **[2026-12-07-GAP-ANALYSIS.md](2026-12-07-GAP-ANALYSIS.md)**: audit of about 160 user-facing surfaces against the system, with scores, evidence, defects found, and 8 owner decisions.
+- **[2026-12-07-GAP-ANALYSIS.md](2026-12-07-GAP-ANALYSIS.md)**: audit of about 160 user-facing surfaces against the system, with scores, evidence, defects found, and 8 decisions, all settled.
 - **[2026-12-07-TRANSITION-ROADMAP.md](2026-12-07-TRANSITION-ROADMAP.md)**: the 10-phase plan from about 25% to 100% compliance, with work items, exit tests, word ceilings, gates and risks.
 - **[gap/](gap/index.html)**: the gap analysis as a visual page with side-by-side comparisons. Run `python3 -m http.server 4173 --directory docs/design/gap` and open `http://localhost:4173`.
 

@@ -53,7 +53,7 @@ Adding a helper sentence below a heading almost always *lowers* clarity. Removin
 
 ### Axiom 4 — Two-Tone `Inter` (Luminance *Is* Hierarchy)
 - **Reference:** `OpenAgents-Deck.pdf` Slides 5 & 6 (`Bitcoin's applied AI Lab` in bright white + `based in Austin, Texas` in muted grey on **one single line**), and Slide 3 (`New conversation` muted above `Would you like to learn about what I can do?` bright).
-- **Rule:** `Inter` Variable (`300–600`) is the base typeface everywhere. Instead of bold `18px` headings stacked over `12px` multi-sentence grey descriptions, pair a **bright lead phrase (`#F5F5F7`)** with a **muted inline qualifier (`#6E6E73`)** on a single calm line.
+- **Rule:** `Inter` Variable (`300–600`) is the base typeface everywhere. Instead of bold `18px` headings stacked over `12px` multi-sentence grey descriptions, pair a **bright lead phrase (`#F5F5F7`)** with a **muted inline qualifier (`#78787E`)** on a single calm line.
 - **Monospace discipline:** Monospace appears *only* in code blocks, diffs, and terminal output. Numeric values (`$48.72`, `12/50`, `42ms`) use `Inter` with `tabular-nums`. Never use monospace for general UI prose or marketing.
 
 ### Axiom 5 — Kinetic Presence Over Text Status

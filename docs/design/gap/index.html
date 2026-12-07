@@ -151,7 +151,7 @@ footer{padding:40px 0 80px;color:var(--m);font-size:12px}
     <div class="v2"><div class="hd"><b>v2</b><span>Darklit</span></div><div class="stage"><div class="col">
       <div class="sw"><i style="background:#000"></i><i style="background:#09090B"></i><i style="background:#0E0E11"></i><i style="background:#141418"></i><i style="background:#1C1C21"></i></div>
       <div style="font-size:12px;color:var(--m)">void, surface 0 to 3, hairlines at 5, 8 and 16%</div>
-      <div class="sw"><i style="background:#F5F5F7"></i><i style="background:#A1A1A6"></i><i style="background:#6E6E73"></i><i style="background:#48484D"></i><i style="background:#000;display:grid;place-items:center"><span class="ring ok"></span></i></div>
+      <div class="sw"><i style="background:#F5F5F7"></i><i style="background:#A1A1A6"></i><i style="background:#78787E"></i><i style="background:#48484D"></i><i style="background:#000;display:grid;place-items:center"><span class="ring ok"></span></i></div>
       <div style="font-size:12px;color:var(--m)">four inks. Colour only as a ring stroke.</div></div></div></div>
   </div></div>
 
@@ -289,8 +289,9 @@ footer{padding:40px 0 80px;color:var(--m);font-size:12px}
 </div></section>
 
 <section id="decisions"><div class="wrap">
-  <h2>Owner decisions</h2>
-  <table id="decT"><tr><th>#</th><th>Question</th><th>Recommendation</th></tr></table>
+  <h2>Decisions</h2>
+  <p class="lead">All eight are decided. D1, D3 and D7 are owner decisions. The coordinator decided the rest on 2026-12-07, and the owner may revise them.</p>
+  <table id="decT"><tr><th>#</th><th>Question</th><th>Decision</th></tr></table>
 </div></section>
 
 <footer><div class="wrap">Source: <code>docs/design/2026-12-07-GAP-ANALYSIS.md</code> and <code>2026-12-07-TRANSITION-ROADMAP.md</code>. Scores are judgments, good to about 10 points.</div></footer>
@@ -316,7 +317,7 @@ $("#phases").innerHTML=ph.map(([n,d,c,w],i)=>`<div class="ph"><span class="k">Ph
 
 const defects=[["Pricing says the licence is MIT. It's Apache-2.0.","AgentReadyData.ts:306"],["Home links to /download and /changelog, which don't exist.","HomePage.ts"],["One home source says “Now Live”, the other “Coming Soon”.","AgentReadyData.ts:52"],["Home shows a stale version and TestFlight build.","HomePage.ts:8,141"],["UndoToast has a transparent background.","UndoToast.ts:69"],["Android never asks for the microphone.","AndroidManifest.xml:6"],["The server sends pushes. Neither app registers for them.","notifications.impl.ts:675"],["iOS flashes white at launch in light mode.","project.yml:51"],["ArtifactPreviewCard has no CSS.","packages/ui/src/workbench"],["Android light themes show light bar icons on a light bar.","MainActivity.kt:70"],["“Sign in” appears in 12 places. The rule is “Log in”.","HomePage.ts:507 and others"],["Linux metainfo names a stale model.","metainfo.xml:9"]];
 $("#defectT").insertAdjacentHTML("beforeend",defects.map(([d,w],i)=>`<tr><td>B${i+1}</td><td style="color:var(--b)">${d}</td><td><code>${w}</code></td></tr>`).join(""));
-const dec=[["The mark: torus ring or the power symbol?","Decided: the power symbol, unchanged. Generated from exact geometry."],["Does the Ring open navigation?","On phone and in focus mode first."],["Which themes ship?","Decided: Darklit only. No light mode."],["Frameless titlebar on Linux?","Keep the native frame."],["Does CLI help follow word budgets?","Top-level help only."],["Redesign hidden surfaces now?","When the flag turns on, and not before they pass."],["Email dark, light or both?","Decided: Darklit only."],["Muted ink is 4.1:1 on black. Raise it?","Yes, to about #78787E (4.8:1)."]];
+const dec=[["The mark: torus ring or the power symbol?","Decided: the power symbol, unchanged. Generated from exact geometry."],["Does the mark open navigation?","Decided 2026-12-07 (coordinator, owner may revise): on phone and in focus mode only."],["Which themes ship?","Decided: Darklit only. No light mode."],["Frameless titlebar on Linux?","Decided 2026-12-07 (coordinator, owner may revise): Linux keeps the native titlebar."],["Does CLI help follow word budgets?","Decided 2026-12-07 (coordinator, owner may revise): top-level help only."],["Redesign hidden surfaces now?","Decided 2026-12-07 (coordinator, owner may revise): when the flag turns on. The flag can't turn on before they pass."],["Email dark, light or both?","Decided: Darklit only."],["Muted ink was 4.1:1 on black. Raise it?","Decided 2026-12-07 (coordinator, owner may revise): muted ink is #78787E (4.8:1). Faint ink is never used for text a person must read."]];
 $("#decT").insertAdjacentHTML("beforeend",dec.map(([q,r],i)=>`<tr><td>D${i+1}</td><td style="color:var(--b)">${q}</td><td>${r}</td></tr>`).join(""));
 </script>
 </body>

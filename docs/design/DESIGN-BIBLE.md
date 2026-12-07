@@ -70,7 +70,7 @@ Exact values: [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) §1 to §4.
 | Focus, strong border | `--oa-hairline-strong` | white 16% |
 | Titles, user text, active | `--oa-ink-primary` | `#F5F5F7` |
 | Body, assistant text | `--oa-ink-body` | `#A1A1A6` |
-| Values, hints | `--oa-ink-muted` | `#6E6E73` |
+| Values, hints | `--oa-ink-muted` | `#78787E` |
 | Idle rings, disabled | `--oa-ink-faint` | `#48484D` |
 | Done, connected | `--oa-sem-ok` | `#4ADE80` |
 | Error, destructive | `--oa-sem-alert` | `#F06458` |
@@ -85,7 +85,7 @@ The theme is named **Darklit**. It is the only theme. There is no light mode.
 - No drop shadows. No glows. No gradients, except the Orb and the specular rim.
 - No blue chrome. Links are `--oa-ink-primary` with a hairline underline.
 - Every colour in code is a token. No hex values outside the token files.
-- Contrast: text a person must read uses primary or body ink. Muted ink is for values and hints at 12 px and above. Faint ink is never text. Open decision D8 in the gap analysis proposes raising muted to pass WCAG AA.
+- Contrast: text a person must read uses primary or body ink. Muted ink is for values and hints at 12 px and above. Muted ink is `#78787E`, 4.8:1 on `#000000`, which passes WCAG AA (decision D8). Faint ink is never used for text a person must read. It is for decoration, idle rings and disabled states.
 
 ### 3.2 Type
 
@@ -201,7 +201,7 @@ Full blueprints: [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) §5.
 | **Empty chat** | The Orb and the composer | ≤ 5 |
 | **Thread** | `>` and a title, bubble-free text, a 1 px rail of rings with 2-word steps, the composer | content |
 | **Composer** | One 48 px row: waveform, "Ask anything", `↑` | 2 |
-| **Navigation open** | A connector tree from the Ring, content dimmed | ≤ 20 |
+| **Navigation open** | A connector tree from the mark, content dimmed. The mark opens navigation on phone and in focus mode only (decision D2). | ≤ 20 |
 | **Thread views** | A dock of glyph tiles: Thread, Structure, Canvas, Changes, Files, Terminal | 0 |
 | **Graph** | A central Ring, splines, ring nodes. An inspector on selection. | node names |
 | **Inspector** | `○ Name`, ≤ 4 bullets, one line, one button | ≤ 35 |
@@ -261,15 +261,19 @@ The catalogue and every component's specification are in [COMPONENT-LIBRARY.md](
 | Platform | Rules beyond the shared renderer |
 |---|---|
 | **Web** | `theme-color` `#000000`. The website and the app share one token file. |
-| **Desktop** | Window background `#000000`. Frameless titlebar on macOS and Windows. Native menus and dialogs follow the word budgets. Notification bodies under 10 words. |
+| **Desktop** | Window background `#000000`. Frameless titlebar on macOS and Windows. Linux keeps the native titlebar (decision D4). Native menus and dialogs follow the word budgets. Notification bodies under 10 words. |
 | **iOS** | Launch screen `#000000`. Status bar follows the theme. Permission strings under 10 words. Native controls only where the system requires them. |
 | **Android** | Status and navigation bars `#000000`. Adaptive icon with a monochrome layer. |
 | **Email** | One Darklit template. The mark, one line, one button. No pills, no raw references. |
 | **Slack and push** | One sentence. No IDs. A push body under 10 words. |
 | **Gamebuilder** | The same tokens. The HUD is a name and one ring. |
-| **CLI** | Top-level help is one line per command. |
+| **CLI** | Top-level help is one line per command. Word budgets apply to top-level help only, not to subcommand help (decision D5). |
 
 Native colour values are generated from `packages/ui/src/Theme.ts`. They are never typed by hand.
+
+**Flag-off surfaces.** A surface behind a feature flag is redesigned when the flag turns on. The flag can't turn on before the surface passes this bible (decision D6).
+
+Decisions D2, D4, D5, D6 and D8 are recorded in [gap analysis §8](2026-12-07-GAP-ANALYSIS.md): decided 2026-12-07 (coordinator, owner may revise).
 
 ## Part 9: The mark
 

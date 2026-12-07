@@ -259,7 +259,7 @@ Each entry gives the purpose, anatomy, states, tokens, word budget and rules. Va
 - **Words:** at most 2.
 
 ### 4.7 `WordSwitcher`
-- **Anatomy:** 2 or 3 words in a row, 20 px apart. Active `--oa-ink-primary`, others `--oa-ink-faint`.
+- **Anatomy:** 2 or 3 words in a row, 20 px apart. Active `--oa-ink-primary`, others `--oa-ink-muted`.
 - **Rules:** For modes of one surface only. Never a global mode switch. Uses `role="tablist"`.
 - **Words:** 1 each.
 

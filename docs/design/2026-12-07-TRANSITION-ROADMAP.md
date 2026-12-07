@@ -11,7 +11,7 @@ This roadmap takes the product from about 25% to 100% compliance with the `v2` d
 2. **Merge before redesign.** Sidebar, header, composer, settings, Teams, Projects and Environments each exist twice. Redesign one copy, not two.
 3. **Ratchets, not a big switch.** Every phase lowers a ceiling that `pnpm verify` enforces. Nothing regresses between phases.
 4. **One owner for `packages/ui`.** One agent or person owns the shared kit for the whole transition. Surface work goes to others in parallel once phase 3 ends.
-5. **Docs-only until decisions land.** Phase 0 holds the owner decisions. Mark and icon work waits for D1.
+5. **Decisions first.** Phase 0 records all eight decisions (gap analysis §8). None is open.
 
 ## 2. Phases at a glance
 
@@ -53,7 +53,7 @@ Legal text (523 words) and accessibility strings (2,185 words) are excluded and 
 
 | # | Work item | Where |
 |---|---|---|
-| 0.1 | Owner settles D2, D4 to D6 and D8. D1, D3 and D7 are decided: the power symbol stays, one theme named Darklit, no light mode (gap analysis §8). | — |
+| 0.1 | **Done.** All eight decisions are recorded in gap analysis §8. D1, D3 and D7 are owner decisions: the power symbol stays, one theme named Darklit, no light mode. D2, D4, D5, D6 and D8 are "Decided 2026-12-07 (coordinator, owner may revise)": the mark opens navigation on phone and in focus mode only, Linux keeps the native titlebar, word budgets apply to top-level CLI help only, flag-off surfaces are redesigned when the flag turns on, and `--oa-ink-muted` is `#78787E`. | `docs/design/` |
 | 0.2 | Add `pnpm audit:wordiness --baseline … --max-words 17372` to root `verify`. Add its test to `test:packages`. | `package.json:30-31` |
 | 0.3 | Add `scripts/design-lint.mjs` in report-only mode. It counts the measures in gap analysis §4.1 and writes `docs/audits/design-lint-baseline.json`. | `scripts/` |
 | 0.4 | Fix defects B1 to B12: MIT to Apache-2.0, dead `/download` and `/changelog` links, "Now Live" against "Coming Soon", stale version and build, transparent `UndoToast`, Android microphone request, iOS launch colour, Android bar icons, "Sign in" to "Log in" (12 places), Linux metainfo. | gap analysis §6 |
@@ -252,7 +252,7 @@ A new rule goes to the Kit stream, not to every stream. Surface streams don't ad
 | Risk | Mitigation |
 |---|---|
 | The theme flips on three platforms at once. | Ship `darklit` opt-in first. Generate native colours from `Theme.ts`. |
-| `--oa-ink-muted` `#6E6E73` on `#000000` has a contrast ratio of about 4.1:1, under the 4.5:1 that WCAG AA asks for body-size text. `--oa-ink-faint` is about 2.3:1. | Decision D8: raise muted to about `#78787E` (4.8:1), and restrict faint to decoration and disabled states. |
+| The first muted ink was about 4.1:1 on `#000000`, under the 4.5:1 that WCAG AA asks for body-size text. `--oa-ink-faint` is about 2.3:1. | Decision D8: `--oa-ink-muted` is `#78787E` (4.8:1), and faint is never used for text a person must read. |
 | Removing words removes meaning for new users. | Hints on focus carry the explanation. Accessibility labels are protected. Test the 20 key screens with someone who hasn't seen the product. |
 | Icon-only controls hurt discoverability. | Every icon-only control has an `aria-label`, a hint, and a 36 or 44 px target. Navigation keeps words. |
 | Graphs are slower to scan than lists for large sets. | Above 40 nodes, the graph offers a list view. Screen readers always get the list. |

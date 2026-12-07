@@ -39,7 +39,9 @@
     /* Calibrated Ink Ladder (Two-Tone Hierarchy) */
     --oa-ink-primary: #f5f5f7;
     --oa-ink-body: #a1a1a6;
-    --oa-ink-muted: #6e6e73;
+    /* Decision D8: muted is #78787e (4.8:1 on #000000, passes WCAG AA). The earlier value was 4.1:1. */
+    --oa-ink-muted: #78787e;
+    /* Faint is 2.3:1. Never use it for text a person must read: decoration, idle rings, disabled only. */
     --oa-ink-faint: #48484d;
     --oa-ink-inverse: #09090b;
 
@@ -314,7 +316,7 @@
   display: inline-flex;
   gap: 20px;
   font-size: var(--text-body);
-  color: var(--oa-ink-faint);
+  color: var(--oa-ink-muted);
 }
 .oa-word-switcher [aria-selected="true"] { color: var(--oa-ink-primary); }
 

@@ -1,5 +1,7 @@
 # Institute Noir — Default Theme & Zero-Base UI Specification
 
+> **Superseded (2026-12-07).** The Darklit design system in [`docs/design/`](../design/README.md) replaces this specification. Start with [`docs/design/DESIGN-BIBLE.md`](../design/DESIGN-BIBLE.md). This file stays for history only. Don't build from it.
+
 **Status:** Specification (`2026-11-27`). Ready for implementation.  
 **Canonical Name:** **Institute Noir** (`institute-noir` / `UISKIN_INSTITUTE_NOIR`)  
 **Default Scope:** Site-wide default across `openagents.com` (`/`, `/login`, `/onboarding`, `/chat`, `/settings/*`, `/r/*`, `/referrals`, `/components`, `/books`), plus first-class `UiSkin` parity for OpenAgents Desktop (`apps/openagents-desktop/`) and OpenAgents iOS (`apps/ios/`).  

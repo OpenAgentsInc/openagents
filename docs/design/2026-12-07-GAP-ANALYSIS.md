@@ -11,10 +11,10 @@ This document lists every user-facing surface in the repository, says how far ea
 
 - **The product is about 25% compliant.** No surface is fully compliant. Scores run from 10% (voice screen, Swarm inspector, Slack agent panel) to 90% (one file picker).
 - **The system doesn't exist in code yet.** `docs/design/` describes `v2`, but none of it has landed: 0 `--oa-*` `v2` tokens, Inter isn't loaded, the default ground is `#0a0a0c` and not `#000000`, and none of the four required primitives exists.
-- **Words haven't moved.** `pnpm audit:wordiness` reports 17,372 visible words against a target of 8,686. Progress since the baseline is 0.0%. The gate isn't wired into `verify` or CI.
+- **Words haven't moved.** `pnpm audit:wordiness` reports 17,372 visible words against a target of 8,686. Progress since the baseline is 0.0%. Root `verify` now runs the gate (`pnpm audit:wordiness:check`) and fails when the total rises.
 - **Most violations come from eight shared causes.** Fixing them in `packages/ui` raises every surface before any screen is redesigned. See §4.
 - **About 160 surfaces were audited** across 12 areas. 31 need a large or extra-large rebuild. The rest are small or medium once the shared pieces exist.
-- **Five decisions belong to the owner** before work starts. Three are decided: the theme is named Darklit, no light mode ships, and the mark stays the power symbol. See §8.
+- **All eight decisions are settled.** The owner decided three: the theme is named Darklit, no light mode ships, and the mark stays the power symbol. The coordinator decided the other five on 2026-12-07, and the owner may revise them. See §8.
 
 | Area | Surfaces | Compliance | Largest gaps |
 |---|---:|---:|---|
@@ -97,7 +97,9 @@ These gaps live in shared code. Each one lowers the score of every surface.
 | Icon sizes used | 12 (167×), 13 (109×), 11 (69×), 14 (59×), 15 (23×), 10 (12×) | 14, 16, 20 | C9 |
 | Retired terms in client UI | 0 | 0 | C17 |
 | Visible words | 17,372 | 8,686 | C11 |
-| Wordiness gate in `verify` or CI | no | yes | §6.4 |
+| Wordiness gate in `verify` or CI | yes (`pnpm audit:wordiness:check`) | yes | §6.4 |
+
+`pnpm design:lint` counts the code measures in this table. Its counting rules are stricter in places (for example, it skips inset and ring shadows), so its baseline in `docs/audits/design-lint-baseline.json` differs from the audit counts above. Root `verify` runs `pnpm design:lint:check`, which fails when any measure rises above that baseline.
 
 ### 4.2 The eight shared causes
 
@@ -117,7 +119,7 @@ These gaps live in shared code. Each one lowers the score of every surface.
 | Gap | Evidence | Fix | Effort |
 |---|---|---|---|
 | Type scale | Headings use weight 600 and 0 tracking. 15, 13 and 12.5 px steps are missing. Controls use 14 px. | `variables-semantic.css:273-336,368` | Add the 7 `--text-*` steps. | M |
-| Ink ladder | `#f3f2ee`, 56%, 38%, 35% white | `color-themes.css:36-39` | `#F5F5F7`, `#A1A1A6`, `#6E6E73`, `#48484D` | S |
+| Ink ladder | `#f3f2ee`, 56%, 38%, 35% white | `color-themes.css:36-39` | `#F5F5F7`, `#A1A1A6`, `#78787E`, `#48484D` | S |
 | Semantic hues | `#34d399`, `#ef4444`, `#79c0ff`, `#f97316`/`#eab308` | `color-themes.css:65-71` | `#4ADE80`, `#F06458`, `#7AA2C4`, `#F59E0B` | S |
 | Focus ring | 2 px at 0.35, white, or blue by theme. Emerald `--oa-ring` in the Tailwind bridge. | `color-themes.css:41,422`; `theme-bridge.css:96,169` | 1 px `--oa-hairline-strong` | S |
 | Motion | Base is `150ms ease`. Spinner is 0.8 s. | `variables-semantic.css:380-385`; `components.css:1716` | Spec curve, 140/220/1100 | S |
@@ -420,18 +422,20 @@ The audit found seven places where the `v2` documents disagreed with each other.
 | Rim token | System §2.2 said `--oa-specular-top` | `--oa-specular-rim` |
 | Shell radius | `--oa-radius-shell: 24px` wasn't in the system document | Listed in §4.1 for the device frame only |
 
-## 8. Decisions for the owner
+## 8. Decisions
 
-| # | Decision | Options | Recommendation |
+All eight are decided. D1, D3 and D7 are owner decisions. D2, D4, D5, D6 and D8 are marked "Decided 2026-12-07 (coordinator, owner may revise)".
+
+| # | Decision | Status | Outcome |
 |---|---|---|---|
 | D1 | **The mark.** | **Decided 2026-12-07.** | The mark is the power symbol, unchanged. It isn't a circle or a torus. [MARK.md](MARK.md) fixes its geometry and `scripts/generate-mark.mjs` generates every asset. Remaining work: replace the Android ring-and-dot icon and the diamond `openagents` icon in `Icon.ts:609-612` with it. |
-| D2 | **The Ring as menu.** The reference study makes the top-left Ring open navigation. | Adopt on phone and focus mode only, or everywhere. | Phone and focus mode first. |
+| D2 | **The Ring as menu.** The reference study makes the top-left Ring open navigation. | **Decided 2026-12-07 (coordinator, owner may revise).** | The mark opens navigation on phone and in focus mode only. Everywhere else the sidebar is the navigation and the mark is just the mark. |
 | D3 | **Themes.** Eight themes exist. | **Decided 2026-12-07.** | One theme, named **Darklit**. No light mode ships. Delete the other seven themes, the "system" mode and the theme picker. |
-| D4 | **Linux titlebar.** The spec names macOS and Windows as frameless. | Frameless on Linux too, or keep the native frame. | Keep native. |
-| D5 | **CLI.** Does CLI help count as product UI for word budgets and retired terms? | Yes or no. | Top-level help yes: one line per command. Subcommand help no. |
-| D6 | **Flag-off surfaces.** Issues, PRs, Library and Workflows are hidden. | Redesign now, or when the flag turns on. | When the flag turns on, with a rule that the flag can't turn on before they pass. |
+| D4 | **Linux titlebar.** The spec names macOS and Windows as frameless. | **Decided 2026-12-07 (coordinator, owner may revise).** | Linux keeps the native titlebar. macOS and Windows are frameless. |
+| D5 | **CLI.** Does CLI help count as product UI for word budgets and retired terms? | **Decided 2026-12-07 (coordinator, owner may revise).** | Word budgets apply to top-level CLI help only: one line per command. Subcommand help is outside the budgets. |
+| D6 | **Flag-off surfaces.** Issues, PRs, Library and Workflows are hidden. | **Decided 2026-12-07 (coordinator, owner may revise).** | Flag-off surfaces are redesigned when the flag turns on. The flag can't turn on before they pass. |
 | D7 | **Email.** Emails are light only. | **Decided 2026-12-07** (follows D3). | Darklit only. Set `color-scheme: dark` so mail clients don't invert it. |
-| D8 | **Muted ink contrast.** `--oa-ink-muted` `#6E6E73` on `#000000` is about 4.1:1. WCAG AA asks 4.5:1 for text under 18 px. `--oa-ink-faint` `#48484D` is about 2.3:1. | Keep the spec values, or raise muted. | Raise muted to about `#78787E` (4.8:1). Use faint only for decoration, idle rings and disabled states, never for text a user must read. |
+| D8 | **Muted ink contrast.** The first `--oa-ink-muted` was about 4.1:1 on `#000000`. WCAG AA asks 4.5:1 for text under 18 px. `--oa-ink-faint` `#48484D` is about 2.3:1. | **Decided 2026-12-07 (coordinator, owner may revise).** | `--oa-ink-muted` is `#78787E` (4.8:1). `--oa-ink-faint` is never used for text a person must read. It is for decoration, idle rings and disabled states. |
 
 ## 9. Where to start
 

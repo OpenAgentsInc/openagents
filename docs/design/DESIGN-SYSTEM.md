@@ -74,8 +74,8 @@ No heavy borders or drop shadows. Separation comes from `1px` translucent rims:
 |---|---|---:|---|
 | `--oa-ink-primary` | `#F5F5F7` | `19.4:1` (AAA) | Active titles, primary inline leads, active icons, solid button bg |
 | `--oa-ink-body` | `#A1A1A6` | `8.1:1` (AAA) | Assistant prose, readable body text |
-| `--oa-ink-muted` | `#6E6E73` | `4.2:1` | Inline qualifiers, inactive sidebar items, muted icons |
-| `--oa-ink-faint` | `#48484D` | — | Placeholders (`Ask anything`), disabled controls, rail lines |
+| `--oa-ink-muted` | `#78787E` | `4.8:1` | Decided 2026-12-07 (coordinator, owner may revise). Inline qualifiers, inactive sidebar items, placeholders (`Ask anything`), inactive word-switcher words, muted icons |
+| `--oa-ink-faint` | `#48484D` | `2.3:1` | Idle rings, disabled controls, rail lines, decoration. Never text a person must read. |
 | `--oa-ink-inverse` | `#09090B` | `19.4:1` | Text/icons on primary `#F5F5F7` solid buttons |
 
 ### 2.4 Ring-Only Semantic Accents (Strict Restraint)
@@ -218,7 +218,7 @@ Every product noun has one glyph and one name. The glyph is the same in navigati
 ### 5.5 Settings & Configuration (Anti-Bloat Contract)
 - **Flat hairline rows**, not stacked boxes-inside-boxes.
 - **No mandatory section subtitles.** `SettingsSectionHeader.description` becomes optional and defaults to omitted.
-- **Two-tone inline pattern:** `GitHub` `#F5F5F7` · `@atlantispleb` `#6E6E73` on left; single ghost button `Disconnect` on right.
+- **Two-tone inline pattern:** `GitHub` `#F5F5F7` · `@atlantispleb` `#78787E` on left; single ghost button `Disconnect` on right.
 - **Advanced / technical fields** (manifest YAML, OTLP endpoints, swarm upload limits, cipher specs) stay collapsed behind a single `Advanced` disclosure or `···`.
 
 ### 5.6 Public Website (`openagents.com` — Deck Slides 1, 2, 5, 6, 8)
@@ -227,7 +227,7 @@ Every product noun has one glyph and one name. The glyph is the same in navigati
 
 ### 5.7 Connector Tree Navigation
 Source: [REFERENCE-INTERFACE-STUDY.md](REFERENCE-INTERFACE-STUDY.md) §1.1.
-- **Trigger:** The Ring at the top left, on phone and in focus mode. `⌘K` opens the same tree with a search row.
+- **Trigger:** The mark at the top left, on phone and in focus mode only. On wider layouts the sidebar is the navigation. Decided 2026-12-07 (coordinator, owner may revise). `⌘K` opens the same tree with a search row.
 - **Structure:** Roots in `--oa-ink-body`. Children hang from a `1px` `--oa-tree-line` connector with an `8px` elbow. Row pitch `22px`, indent `20px`, text `--text-ui`.
 - **Limits:** At most 5 roots, 6 children per level, 3 levels. Labels are 1 or 2 words. One branch is open at a time.
 - **Focus:** The focused row is `--oa-ink-primary`. Nothing else changes. No row background.
@@ -250,7 +250,7 @@ Source: [REFERENCE-INTERFACE-STUDY.md](REFERENCE-INTERFACE-STUDY.md) §1.1.
 
 ### 5.10 Value Chips and Word Switchers
 - **Value chip:** A control that shows its own value: `Weekly ⌄`, `Opus ⌄`, `main ⌄`. `1px` hairline, `8px` radius, `--text-ui`, no label, no colour. Use it instead of a labelled select when the value explains itself.
-- **Word switcher:** 2 or 3 one-word modes of a single surface (`Text` `Voice`). The active word is `--oa-ink-primary`. The rest are `--oa-ink-faint`. It is never a global mode switch. OpenAgents has one conversation surface, with no Chat, Work or Code modes.
+- **Word switcher:** 2 or 3 one-word modes of a single surface (`Text` `Voice`). The active word is `--oa-ink-primary`. The rest are `--oa-ink-muted`. It is never a global mode switch. OpenAgents has one conversation surface, with no Chat, Work or Code modes.
 
 ### 5.11 Suggestion Cards
 - **Form:** `×` on the left, a title of at most 8 words, `>` on the right, and one line of at most 16 words in `--oa-ink-muted`. `--oa-surface-1`, `12px` radius, no border.
@@ -291,6 +291,6 @@ To enforce this system structurally in code (not just taste):
 | Surface | Shell | How Darklit Applies |
 |---|---|---|
 | **Web (`apps/web`)** | `@effect/ui` + Tailwind | Directly consumes `packages/ui/styles/` + `Inter Variable` |
-| **Desktop (`apps/desktop`)** | Electron + `apps/web` renderer | Identical renderer; frameless `#000000` macOS/Windows titlebar (`windowBackgroundHex: "#000000"`) |
+| **Desktop (`apps/desktop`)** | Electron + `apps/web` renderer | Identical renderer; frameless `#000000` macOS/Windows titlebar (`windowBackgroundHex: "#000000"`). Linux keeps the native titlebar. Decided 2026-12-07 (coordinator, owner may revise). |
 | **iOS (`apps/ios`)** | SwiftUI + `apps/web` WKWebView | Directly matches `OA-Device.png` 3-screen mobile ergonomics (390px, `44px` touch targets, `0`-word voice orb screen) |
 | **Android (`apps/android`)** | WebView + `apps/web` mobile bundle | Identical mobile bundle, pure OLED `#000000` navigation/status bars |
