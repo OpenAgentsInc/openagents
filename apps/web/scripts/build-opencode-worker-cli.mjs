@@ -13,12 +13,25 @@ import { build } from "vite"
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const webRoot = path.resolve(scriptDir, "..")
+const repoRoot = path.resolve(webRoot, "../..")
 const outDir = path.resolve(process.argv[2] ?? path.join(webRoot, "dist/sandbox"))
 
 await build({
   root: webRoot,
   configFile: false,
   logLevel: "warn",
+  resolve: {
+    alias: [
+      {
+        find: "@openagentsinc/effect-acp/transports",
+        replacement: path.join(repoRoot, "packages/effect-acp/transports.ts")
+      },
+      {
+        find: "@openagentsinc/effect-acp",
+        replacement: path.join(repoRoot, "packages/effect-acp/index.ts")
+      }
+    ]
+  },
   plugins: [
     {
       name: "stub-optional-native-addons",
@@ -77,7 +90,9 @@ await build({
       output: {
         entryFileNames: "opencode-worker-cli.mjs",
         format: "es",
-        codeSplitting: false
+        codeSplitting: false,
+        banner:
+          'import { fileURLToPath as __oa_fileURLToPath } from "node:url"; import { dirname as __oa_dirname } from "node:path"; const __filename = __oa_fileURLToPath(import.meta.url); const __dirname = __oa_dirname(__filename);'
       }
     }
   },

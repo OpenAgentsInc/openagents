@@ -136,6 +136,7 @@ const usageText = (): string =>
     "",
     "Usage:",
     "  oa-mcp search [query] [--namespace NS] [--project-id ID] [--limit N] [--offset N] [--json]",
+    "  oa-mcp list [query] [--namespace NS] [--project-id ID] [--limit N] [--offset N] [--json]  (alias for search)",
     "  oa-mcp describe <path> [path2 ...] [--project-id ID] [--json]",
     "  oa-mcp call <path> ['<json>'] [--project-id ID] [--save-file PATH] [--json]",
     "  oa-mcp call --batch '<json-array>' [--project-id ID] [--json]",
@@ -489,7 +490,7 @@ export const runCli = async (
   const transport = resolveGatewayTransport(opts)
   const projectId = flags["project-id"] ? String(flags["project-id"]).trim() : undefined
 
-  if (cmd === "search") {
+  if (cmd === "search" || cmd === "list" || cmd === "ls") {
     const query = positional.slice(1).join(" ").trim()
     const payload = {
       ...(query ? { query } : {}),

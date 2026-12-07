@@ -601,6 +601,17 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
       const oaMcpShim = fs.readFileSync(path.resolve("src/sandbox/oa-mcp.cjs"), "utf8")
       assert.isTrue(oaMcpShim.includes("../../public/oa-mcp.cjs"))
       assert.isAtMost(oaMcpShim.split("\n").length, 50)
+
+      // Verify `oa-mcp list` and `oa-mcp ls` work as aliases for `oa-mcp search`
+      const cliList = await runOaMcp(["list", "--namespace", "openagents", "--limit", "5", "--json"])
+      assert.strictEqual(cliList.code, 0, cliList.err)
+      const cliListJson = JSON.parse(cliList.out) as { items: Array<{ path: string }> }
+      assert.isAtLeast(cliListJson.items.length, 1)
+
+      const cliLs = await runOaMcp(["ls", "memory", "--json"])
+      assert.strictEqual(cliLs.code, 0, cliLs.err)
+      const cliLsJson = JSON.parse(cliLs.out) as { items: Array<{ path: string }> }
+      assert.isTrue(cliLsJson.items.some((i) => i.path === "openagents.memory.verify_ledger"))
     } finally {
       if (prevBridge === undefined) delete process.env["OA_SANDBOX_BRIDGE_TOKEN"]
       else process.env["OA_SANDBOX_BRIDGE_TOKEN"] = prevBridge

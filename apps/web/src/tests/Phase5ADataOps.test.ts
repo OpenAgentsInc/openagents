@@ -621,6 +621,52 @@ describe("Phase 5A — Data & Ops (Projections, Analytics Export, Backfill & Neo
               createdMs: 4900
             })
 
+            // Add tool_result-only events for trn_failed (matches OpenCode/sandbox turns that emit tool_result without tool_call)
+            yield* c.mutation(refs.internal.analytics.backfillTurnEventInternal, {
+              accountId: "acct_phase5a_alice",
+              conversationId: "cnv_exp_1",
+              turnId: "trn_failed",
+              sequence: 3,
+              kind: "tool_result",
+              text: "ok",
+              toolId: "tool_res_1",
+              toolName: "Bash",
+              toolArgs: "git log -n 5",
+              diff: "",
+              failed: false,
+              approvalStatus: "",
+              compute: "sandbox",
+              model: "gemini-4-neon",
+              costMsat: 0,
+              sourceDevice: "sandbox",
+              workspace: "/workspace/openagents.com",
+              usage: null,
+              stopReason: "0",
+              createdMs: 5500
+            })
+            yield* c.mutation(refs.internal.analytics.backfillTurnEventInternal, {
+              accountId: "acct_phase5a_alice",
+              conversationId: "cnv_exp_1",
+              turnId: "trn_failed",
+              sequence: 4,
+              kind: "tool_result",
+              text: "file content",
+              toolId: "tool_res_2",
+              toolName: "Read",
+              toolArgs: "README.md",
+              diff: "",
+              failed: false,
+              approvalStatus: "",
+              compute: "sandbox",
+              model: "gemini-4-neon",
+              costMsat: 0,
+              sourceDevice: "sandbox",
+              workspace: "/workspace/openagents.com",
+              usage: null,
+              stopReason: "",
+              createdMs: 5600
+            })
+
             // Page 1 (limit 2): trn_done (5000), trn_failed (6000)
             const page1 = yield* c.query(
               refs.internal.analytics.exportCompletedTurnsInternal,
@@ -639,6 +685,10 @@ describe("Phase 5A — Data & Ops (Projections, Analytics Export, Backfill & Neo
             expect(doneSummary.toolCallCount).toBe(1)
             expect(doneSummary.eventCount).toBe(2)
             expect(doneSummary.durationMs).toBe(3000)
+
+            const failedSummary = page1.turns[1]!
+            expect(failedSummary.toolCallCount).toBe(2)
+            expect(failedSummary.eventCount).toBe(2)
 
             // Page 2 (sinceMs = page1.nextSinceMs): trn_cancelled (7000)
             const page2 = yield* c.query(

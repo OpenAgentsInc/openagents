@@ -125,11 +125,14 @@ const exportCompletedTurnsInternal = FunctionImpl.make(
         let ttftMs: number | null = null;
         let totalDecodeMs = 0;
         let hasDecodeMs = false;
-        let toolCallCount = 0;
+        let toolCallEvents = 0;
+        let toolResultEvents = 0;
 
         for (const ev of events) {
           if (ev.kind === "tool_call") {
-            toolCallCount += 1;
+            toolCallEvents += 1;
+          } else if (ev.kind === "tool_result") {
+            toolResultEvents += 1;
           }
           if (ev.usage !== null) {
             inputTokens += ev.usage.input;
@@ -156,6 +159,8 @@ const exportCompletedTurnsInternal = FunctionImpl.make(
           }
         }
 
+        const toolCallCount =
+          toolCallEvents > 0 ? toolCallEvents : toolResultEvents;
         const decodeMs = hasDecodeMs ? totalDecodeMs : null;
         const toksPerSec =
           decodeMs !== null && decodeMs > 0 && outputTokens > 0
