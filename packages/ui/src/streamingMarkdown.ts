@@ -33,11 +33,11 @@ const ATX_HEADING_PATTERN =
 const SETEXT_UNDERLINE_PATTERN =
   /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*(?:=+|-+)[ \t]*$/
 
-/** Minimum interval between paced block deliveries during fast streaming. */
-export const ASSISTANT_DELIVERY_THROTTLE_MS = 400
+/** Minimum interval between frame-paced streaming deliveries (~20fps). */
+export const ASSISTANT_DELIVERY_THROTTLE_MS = 48
 
-/** Idle timeout after which held partial text flushes whole so paused turns never feel stuck. */
-export const ASSISTANT_IDLE_FLUSH_MS = 800
+/** Idle timeout after which held trailing syntax markers flush whole so paused turns never feel stuck. */
+export const ASSISTANT_IDLE_FLUSH_MS = 120
 
 /** Grace window after turn end so the final 600ms opacity transition completes without snapping. */
 export const STREAM_FADE_SETTLE_MS = 650
@@ -196,6 +196,27 @@ export const readyAssistantBoundary = (scan: AssistantTextScan): number => {
     if (PARTIAL_LIST_ITEM_START_PATTERN.test(scan.text)) return scan.lineStart
   }
   return scan.boundary
+}
+
+const TRAILING_UNFINISHED_BLOCK_MARKER_PATTERN =
+  /^[ \t]*(?:[-*+]+|={1,3}|#{1,6}|`{1,2}|~{1,2}|\d{1,3}[.)])[ \t\r]*$/
+
+/**
+ * Returns the prefix of `text` safe to render live during streaming: all prose
+ * streams immediately while holding back only an unfinished trailing block-opener
+ * line with zero content yet (e.g. `\n- `, `\n## `, `\n---`, `\n`` `) so partial
+ * markers never flash empty blocks or briefly convert the previous paragraph into
+ * a Setext heading.
+ */
+export const streamableAssistantPrefix = (text: string): string => {
+  if (text.length === 0) return ""
+  const lastNl = text.lastIndexOf("\n")
+  const lineStart = lastNl === -1 ? 0 : lastNl + 1
+  const tailLine = text.slice(lineStart)
+  if (tailLine.length > 0 && TRAILING_UNFINISHED_BLOCK_MARKER_PATTERN.test(tailLine)) {
+    return text.slice(0, lineStart)
+  }
+  return text
 }
 
 /**

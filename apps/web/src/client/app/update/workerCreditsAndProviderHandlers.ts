@@ -8,6 +8,10 @@ import {
 } from "@openagentsinc/ui/ai"
 import { applyColorTheme } from "@openagentsinc/ui/tokens"
 import {
+  ASSISTANT_IDLE_FLUSH_MS,
+  streamableAssistantPrefix
+} from "@openagentsinc/ui/dom"
+import {
   previewDesktopIdeTheme,
   syncDesktopIdePreferences
 } from "../bridge.ts"
@@ -364,8 +368,26 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       if (!last || last.role !== "assistant") {
         return $.evolve({ idleTimerArmed: false, idleFlushDueAt: 0 })
       }
-      const changed = last.text !== last.rawText
       const nextMessages = [...$.model.messages]
+      const streamable = streamableAssistantPrefix(last.rawText)
+      if (streamable.length > last.text.length && streamable !== last.rawText) {
+        const nextDueAt = msg.at + ASSISTANT_IDLE_FLUSH_MS
+        nextMessages[lastIdx] = { ...last, text: streamable }
+        scrollThreadToBottom(false, true)
+        return $.evolve({
+          lastDeliveryAt: msg.at,
+          idleTimerArmed: true,
+          idleFlushDueAt: nextDueAt,
+          messages: nextMessages
+        }).run(
+          ScheduleAppStreamFlush.make({
+            gen: msg.gen,
+            delayMs: ASSISTANT_IDLE_FLUSH_MS,
+            wakeAt: nextDueAt
+          })
+        )
+      }
+      const changed = last.text !== last.rawText
       if (changed) {
         nextMessages[lastIdx] = { ...last, text: last.rawText }
         scrollThreadToBottom(false, true)

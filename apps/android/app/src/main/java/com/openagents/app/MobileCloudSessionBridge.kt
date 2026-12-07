@@ -59,6 +59,16 @@ class MobileCloudSessionBridge(
         private set
     @Volatile var interactiveApprovals: Boolean = prefs.getBoolean(KEY_INTERACTIVE_APPROVALS, false)
         private set
+    @Volatile var permissionMode: String = loadPermissionMode()
+        private set
+    @Volatile var activeEnvironmentId: String = prefs.getString(KEY_ACTIVE_ENVIRONMENT, "").orEmpty()
+        private set
+    @Volatile var activeExecutionTarget: String =
+        prefs.getString(KEY_ACTIVE_EXECUTION_TARGET, "cloud")?.takeIf { it == "desktop" || it == "cloud" } ?: "cloud"
+        private set
+    @Volatile var activeDesktopHostId: String? =
+        prefs.getString(KEY_ACTIVE_DESKTOP_HOST, null)?.takeIf { it.isNotBlank() }
+        private set
 
     @Volatile private var authCheckInFlight: Boolean = false
     @Volatile private var activeTurnJob: Job? = null
@@ -91,6 +101,103 @@ class MobileCloudSessionBridge(
         interactiveApprovals = enabled
         prefs.edit().putBoolean(KEY_INTERACTIVE_APPROVALS, enabled).apply()
     }
+
+    private fun loadPermissionMode(): String {
+        val stored = prefs.getString(KEY_PERMISSION_MODE, "default") ?: "default"
+        return if (stored == "plan") "plan" else "default"
+    }
+
+    fun setPermissionMode(rawMode: String) {
+        val normalized = if (rawMode.trim().lowercase() == "plan") "plan" else "default"
+        permissionMode = normalized
+        prefs.edit().putString(KEY_PERMISSION_MODE, normalized).apply()
+    }
+
+    fun togglePlanMode(): String {
+        val next = if (permissionMode == "plan") "default" else "plan"
+        setPermissionMode(next)
+        return next
+    }
+
+    fun setEnvironment(rawEnvId: String, rawTarget: String, rawHostId: String) {
+        val trimmedEnv = rawEnvId.trim()
+        val editor = prefs.edit()
+        if (trimmedEnv.isNotEmpty()) {
+            activeEnvironmentId = trimmedEnv
+            editor.putString(KEY_ACTIVE_ENVIRONMENT, trimmedEnv)
+        }
+        val trimmedTarget = rawTarget.trim().lowercase()
+        val trimmedHost = rawHostId.trim()
+        if (trimmedTarget == "desktop" && trimmedHost.isNotEmpty()) {
+            activeExecutionTarget = "desktop"
+            activeDesktopHostId = trimmedHost
+            editor.putString(KEY_ACTIVE_EXECUTION_TARGET, "desktop")
+            editor.putString(KEY_ACTIVE_DESKTOP_HOST, trimmedHost)
+        } else {
+            activeExecutionTarget = "cloud"
+            activeDesktopHostId = null
+            editor.putString(KEY_ACTIVE_EXECUTION_TARGET, "cloud")
+            editor.remove(KEY_ACTIVE_DESKTOP_HOST)
+        }
+        editor.apply()
+    }
+
+    suspend fun replyPermit(
+        rawConvId: String? = null,
+        ticket: Int,
+        approved: Boolean,
+        option: String? = null,
+        why: String? = null,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val resolvedConv = (rawConvId ?: activeTurnServerConversationId ?: activeConversationId ?: "").trim()
+        if (resolvedConv.isEmpty() || !ApiSecurity.isSafeSessionId(resolvedConv) || !authVerified || !auth.isLoggedIn) {
+            return@withContext false
+        }
+        approvedTickets.add(ticket)
+        val bodyObj = JSONObject()
+            .put("answer", approved)
+            .put("ticket", ticket)
+        val trimmedOpt = option?.trim().orEmpty()
+        if (trimmedOpt.isNotEmpty()) {
+            bodyObj.put("option", trimmedOpt)
+        } else if (approved) {
+            bodyObj.put("option", "allow_once")
+        }
+        val trimmedWhy = why?.trim().orEmpty()
+        if (trimmedWhy.isNotEmpty()) {
+            bodyObj.put("why", trimmedWhy)
+        }
+        return@withContext try {
+            val token = auth.validAccessToken()
+            val resp = authorizedRequest("POST", "/api/sessions/$resolvedConv/approve", bodyObj.toString(), token, 15_000)
+            if (resp.status in 200..299) {
+                onIdeEvent?.invoke(
+                    JSONObject()
+                        .put("kind", "permission_replied")
+                        .put("id", "ticket-$ticket")
+                        .put("reply", if (approved) (if (trimmedOpt == "allow_always") "always" else "once") else "reject")
+                )
+                true
+            } else {
+                false
+            }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    suspend fun replyQuestion(
+        rawConvId: String? = null,
+        ticket: Int,
+        selectedOption: String?,
+        freeText: String? = null,
+    ): Boolean = replyPermit(
+        rawConvId = rawConvId,
+        ticket = ticket,
+        approved = true,
+        option = selectedOption,
+        why = freeText,
+    )
 
     // ---- Auth Lifecycle & WorkOS RPCs ----
 
@@ -420,11 +527,7 @@ class MobileCloudSessionBridge(
             return JSONObject().put("ok", false).put("status", 400).put("error", "Unsupported HTTP method.")
         }
         val cleanPath = rawPath.trim()
-        val allowedPrefixes = listOf("/api/teams", "/api/projects", "/api/environments", "/api/sessions")
-        val isAllowed = allowedPrefixes.any { prefix ->
-            cleanPath == prefix || cleanPath.startsWith("$prefix/") || cleanPath.startsWith("$prefix?")
-        }
-        if (!isAllowed || cleanPath.contains("..") || cleanPath.contains("//") || cleanPath.any { it.isWhitespace() }) {
+        if (!isAllowedCloudApiPath(cleanPath)) {
             return JSONObject().put("ok", false).put("status", 400).put("error", "Disallowed API path.")
         }
         val bodyStr = when (rawBody) {
@@ -432,32 +535,63 @@ class MobileCloudSessionBridge(
             is String -> rawBody.takeIf { it.isNotBlank() }
             else -> null
         }
+        val extraHeaders = if (method != "GET" && method != "HEAD") {
+            mapOf("Idempotency-Key" to "android-cloudapi-${UUID.randomUUID().toString().lowercase()}")
+        } else {
+            emptyMap()
+        }
         return withContext(Dispatchers.IO) {
-            try {
-                val token = auth.validAccessToken()
-                val resp = authorizedRequest(method, cleanPath, bodyStr, token, 25_000)
-                val parsed = parseJson(resp.body)
-                if (resp.status in 200..299) {
-                    return@withContext JSONObject()
-                        .put("ok", true)
+            var lastErr: Throwable? = null
+            var refreshedToken = false
+            for (attempt in 0 until 3) {
+                try {
+                    val token = auth.validAccessToken()
+                    val resp = authorizedRequest(method, cleanPath, bodyStr, token, 25_000, extraHeaders)
+                    if (resp.status == 401 && !refreshedToken) {
+                        refreshedToken = true
+                        if (runCatching { auth.refreshed() }.isSuccess) continue
+                    }
+                    val parsed = parseJson(resp.body)
+                    if (resp.status in 200..299) {
+                        return@withContext JSONObject()
+                            .put("ok", true)
+                            .put("status", resp.status)
+                            .put("data", parsed ?: JSONObject())
+                    }
+                    val errMsg = parsed?.optString("error", "").orEmpty()
+                        .ifEmpty { parsed?.optString("message", "").orEmpty() }
+                        .ifEmpty { "Request failed (HTTP ${resp.status})." }
+                    val out = JSONObject()
+                        .put("ok", false)
                         .put("status", resp.status)
-                        .put("data", parsed ?: JSONObject())
+                        .put("error", errMsg)
+                    if (parsed != null) out.put("data", parsed)
+                    return@withContext out
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: AuthFailure) {
+                    if (e.unauthorized && !refreshedToken) {
+                        refreshedToken = true
+                        if (runCatching { auth.refreshed() }.isSuccess) continue
+                    }
+                    return@withContext JSONObject()
+                        .put("ok", false)
+                        .put("status", if (e.unauthorized) 401 else 0)
+                        .put("error", e.message ?: "Authentication error.")
+                } catch (e: Exception) {
+                    lastErr = e
+                    val canRetry = attempt < 2 && (method == "GET" || ApiSecurity.isRetryablePreConnectException(e))
+                    if (canRetry) {
+                        delay(350L * (attempt + 1))
+                        continue
+                    }
+                    break
                 }
-                val errMsg = parsed?.optString("error", "").orEmpty()
-                    .ifEmpty { parsed?.optString("message", "").orEmpty() }
-                    .ifEmpty { "Request failed (HTTP ${resp.status})." }
-                val out = JSONObject()
-                    .put("ok", false)
-                    .put("status", resp.status)
-                    .put("error", errMsg)
-                if (parsed != null) out.put("data", parsed)
-                out
-            } catch (e: Exception) {
-                JSONObject()
-                    .put("ok", false)
-                    .put("status", 0)
-                    .put("error", e.message ?: "Could not reach OpenAgents Cloud.")
             }
+            JSONObject()
+                .put("ok", false)
+                .put("status", 0)
+                .put("error", ApiSecurity.friendlyCloudError(lastErr))
         }
     }
 
@@ -475,9 +609,19 @@ class MobileCloudSessionBridge(
         onIdeEvent?.invoke(JSONObject().put("kind", "session").put("sessionId", trimmed))
     }
 
-    fun submitPrompt(rawPrompt: String, clientConversationId: String? = null): Boolean {
-        val prompt = rawPrompt.trim()
-        if (prompt.isEmpty()) return false
+    fun submitPrompt(
+        rawPrompt: String,
+        attachments: JSONArray? = null,
+        clientConversationId: String? = null,
+    ): Boolean {
+        val trimmedPrompt = rawPrompt.trim()
+        val attachCount = attachments?.length() ?: 0
+        val prompt = when {
+            trimmedPrompt.isNotEmpty() -> trimmedPrompt
+            attachCount == 1 -> "Analyze the attached image."
+            attachCount > 1 -> "Analyze the attached images."
+            else -> return false
+        }
         if (!authVerified || !auth.isLoggedIn) {
             authVerified = false
             emitAuthEvent("signed_out", "", "", "")
@@ -497,7 +641,7 @@ class MobileCloudSessionBridge(
 
         activeTurnJob = scope.launch {
             try {
-                runCloudTurn(prompt, targetConvId, eventConvId, gen)
+                runCloudTurn(prompt, attachments, targetConvId, eventConvId, gen)
             } finally {
                 if (turnGeneration == gen) {
                     activeTurnJob = null
@@ -555,6 +699,7 @@ class MobileCloudSessionBridge(
 
     private suspend fun runCloudTurn(
         prompt: String,
+        attachments: JSONArray?,
         initialServerConversationId: String?,
         clientConversationId: String,
         generation: Long,
@@ -593,7 +738,7 @@ class MobileCloudSessionBridge(
 
         if (turnGeneration != generation) return
 
-        val startSnapshot: AppSessionSnapshot = when (val started = startCloudTurn(convId, prompt)) {
+        val startSnapshot: AppSessionSnapshot = when (val started = startCloudTurn(convId, prompt, attachments)) {
             is StartTurnResult.Success -> started.snapshot
             is StartTurnResult.NotFound -> {
                 if (activeConversationId == convId) {
@@ -619,7 +764,7 @@ class MobileCloudSessionBridge(
                         return
                     }
                 }
-                when (val retryStart = startCloudTurn(convId, prompt)) {
+                when (val retryStart = startCloudTurn(convId, prompt, attachments)) {
                     is StartTurnResult.Success -> retryStart.snapshot
                     is StartTurnResult.Unauthorized -> {
                         handleAuthExpiredDuringTurn(eventConvId, generation)
@@ -700,10 +845,14 @@ class MobileCloudSessionBridge(
     }
 
     private suspend fun createCloudConversation(): CreateConversationResult = withContext(Dispatchers.IO) {
-        val body = JSONObject()
+        val bodyObj = JSONObject()
             .put("sourceDevice", "android")
-            .put("executionTarget", "cloud")
-            .toString()
+            .put("executionTarget", activeExecutionTarget)
+        val hostId = activeDesktopHostId
+        if (activeExecutionTarget == "desktop" && !hostId.isNullOrEmpty()) {
+            bodyObj.put("desktopHostId", hostId)
+        }
+        val body = bodyObj.toString()
         for (attempt in 0 until 2) {
             try {
                 val token = auth.validAccessToken()
@@ -743,13 +892,29 @@ class MobileCloudSessionBridge(
         data class Failure(val message: String) : StartTurnResult()
     }
 
-    private suspend fun startCloudTurn(conversationId: String, prompt: String): StartTurnResult = withContext(Dispatchers.IO) {
-        val body = JSONObject()
+    private suspend fun startCloudTurn(
+        conversationId: String,
+        prompt: String,
+        attachments: JSONArray? = null,
+    ): StartTurnResult = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
             .put("task", prompt)
-            .put("executionTarget", "cloud")
+            .put("executionTarget", activeExecutionTarget)
             .put("model", selectedModel)
             .put("gated", interactiveApprovals)
-            .toString()
+        if (permissionMode == "plan") {
+            payload.put("mode", "plan")
+        }
+        val hostId = activeDesktopHostId
+        if (activeExecutionTarget == "desktop" && !hostId.isNullOrEmpty()) {
+            payload.put("desktopHostId", hostId)
+        } else if (activeEnvironmentId.isNotEmpty()) {
+            payload.put("environmentId", activeEnvironmentId)
+        }
+        if (attachments != null && attachments.length() > 0) {
+            payload.put("attachments", attachments)
+        }
+        val body = payload.toString()
         val idemKey = "android-turn-${UUID.randomUUID().toString().lowercase()}"
         val extraHeaders = mapOf("Idempotency-Key" to idemKey)
         for (attempt in 0 until 2) {
@@ -809,6 +974,7 @@ class MobileCloudSessionBridge(
                     readTimeout = 300_000
                     useCaches = false
                     setRequestProperty("Accept", "text/event-stream")
+                    setRequestProperty("Accept-Encoding", "identity")
                     setRequestProperty("Cache-Control", "no-cache")
                     setRequestProperty("Authorization", "Bearer $token")
                 }
@@ -858,7 +1024,7 @@ class MobileCloudSessionBridge(
                 }
             } catch (e: Exception) {
                 if (turnGeneration != generation) return@withContext StreamOutcome.Finished
-                return@withContext StreamOutcome.Dropped(e.message)
+                return@withContext StreamOutcome.Dropped(ApiSecurity.friendlyCloudError(e))
             } finally {
                 conn?.disconnect()
             }
@@ -1118,9 +1284,32 @@ class MobileCloudSessionBridge(
         private const val PREFS_NAME = "oa_mobile_session_prefs"
         private const val KEY_SELECTED_MODEL = "OAMobileSelectedModel"
         private const val KEY_INTERACTIVE_APPROVALS = "OAMobileInteractiveApprovals"
+        private const val KEY_PERMISSION_MODE = "OAMobilePermissionMode"
+        private const val KEY_ACTIVE_ENVIRONMENT = "OAMobileActiveEnvironment"
+        private const val KEY_ACTIVE_EXECUTION_TARGET = "OAMobileActiveExecutionTarget"
+        private const val KEY_ACTIVE_DESKTOP_HOST = "OAMobileActiveDesktopHost"
         private const val DEFAULT_CONVEX_URL = "https://convex.openagents.com"
         private const val OAUTH_REDIRECT_URI = "openagents://auth/callback"
         private const val DEFAULT_MODEL_ID = "google/gemini-4-neon"
+
+        val ALLOWED_CLOUD_API_PREFIXES: List<String> = listOf(
+            "/api/teams",
+            "/api/projects",
+            "/api/environments",
+            "/api/desktop/hosts",
+            "/api/desktop/token",
+            "/api/sessions",
+        )
+
+        fun isAllowedCloudApiPath(rawPath: String): Boolean {
+            val clean = rawPath.trim()
+            if (clean.isEmpty() || clean.contains("..") || clean.contains("//") || clean.any { it.isWhitespace() }) {
+                return false
+            }
+            return ALLOWED_CLOUD_API_PREFIXES.any { prefix ->
+                clean == prefix || clean.startsWith("$prefix/") || clean.startsWith("$prefix?")
+            }
+        }
 
         val ALLOWED_NEON_MODELS: Set<String> = setOf(
             "google/gemini-4-neon",

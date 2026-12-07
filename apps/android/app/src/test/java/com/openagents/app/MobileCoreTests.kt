@@ -242,4 +242,36 @@ class MobileCoreTests {
         assertEquals("pnpm test", snap.pendingPermit?.command)
         assertNull(snap.lastError)
     }
+
+    @Test
+    fun cloudApiPathAllowlistAndNetworkErrorNormalizationMatchMobileParity() {
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/projects"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/projects?includeArchived=true"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/projects/proj_1/workspace"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/teams"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/environments"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/desktop/hosts"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/desktop/token"))
+        assertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/sessions/conv_1/snapshot"))
+        assertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/admin/secret"))
+        assertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/projects/../secret"))
+        assertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("//evil.example/api/projects"))
+
+        val dnsEx = java.net.UnknownHostException("Unable to resolve host \"openagents.com\": No address associated with hostname")
+        assertTrue(ApiSecurity.isRetryablePreConnectException(dnsEx))
+        assertTrue(ApiSecurity.isRetryablePreConnectException(RuntimeException("wrap", dnsEx)))
+        assertFalse(ApiSecurity.isRetryablePreConnectException(java.net.SocketTimeoutException("Read timed out")))
+        assertEquals(
+            "Could not reach OpenAgents Cloud. Check your internet connection and try again.",
+            ApiSecurity.friendlyCloudError(dnsEx),
+        )
+
+        // Verify UTF-8 safe prefix length never splits a 4-byte emoji (👋 = F0 9F 91 8B).
+        val waveBytes = "Hi 👋!".toByteArray(StandardCharsets.UTF_8) // 'H','i',' ', F0,9F,91,8B, '!'
+        assertEquals(3, ApiSecurity.utf8SafeFlushPrefixLength(waveBytes.copyOfRange(0, 4)))
+        assertEquals(3, ApiSecurity.utf8SafeFlushPrefixLength(waveBytes.copyOfRange(0, 5)))
+        assertEquals(3, ApiSecurity.utf8SafeFlushPrefixLength(waveBytes.copyOfRange(0, 6)))
+        assertEquals(7, ApiSecurity.utf8SafeFlushPrefixLength(waveBytes.copyOfRange(0, 7)))
+        assertEquals(8, ApiSecurity.utf8SafeFlushPrefixLength(waveBytes))
+    }
 }

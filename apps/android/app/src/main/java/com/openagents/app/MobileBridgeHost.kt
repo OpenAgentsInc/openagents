@@ -241,11 +241,82 @@ class MobileBridgeHost(
                     sessionBridge.setInteractiveApprovals(msg.optBoolean("gated", false))
                 }
             }
+            "setPermissionMode" -> {
+                if (msg.has("permissionMode")) {
+                    sessionBridge.setPermissionMode(msg.optString("permissionMode", "default"))
+                }
+                val id = msg.optString("id", "")
+                if (id.isNotEmpty()) {
+                    sendAppRpcReply(id, JSONObject().put("ok", true).put("permissionMode", sessionBridge.permissionMode))
+                }
+            }
+            "togglePlanMode" -> {
+                val nextMode = sessionBridge.togglePlanMode()
+                hostActions.performHaptic("selection")
+                val id = msg.optString("id", "")
+                if (id.isNotEmpty()) {
+                    sendAppRpcReply(id, JSONObject().put("ok", true).put("permissionMode", nextMode))
+                }
+            }
+            "replyPermit" -> {
+                val id = msg.optString("id", "")
+                val ticket = msg.optInt("ticket", 0)
+                val approved = msg.optBoolean("approved", true)
+                val option = msg.optString("option", "").ifEmpty { null }
+                val why = msg.optString("why", "").ifEmpty { null }
+                val convId = msg.optString("conversationId", "").ifEmpty { null }
+                scope.launch {
+                    val ok = sessionBridge.replyPermit(convId, ticket, approved, option, why)
+                    if (id.isNotEmpty()) {
+                        sendAppRpcReply(id, JSONObject().put("ok", ok))
+                    }
+                }
+            }
+            "replyQuestion" -> {
+                val id = msg.optString("id", "")
+                val ticket = msg.optInt("ticket", 0)
+                val selectedOption = msg.optString("selectedOption", "").ifEmpty { null }
+                val freeText = msg.optString("freeText", "").ifEmpty { null }
+                val convId = msg.optString("conversationId", "").ifEmpty { null }
+                scope.launch {
+                    val ok = sessionBridge.replyQuestion(convId, ticket, selectedOption, freeText)
+                    if (id.isNotEmpty()) {
+                        sendAppRpcReply(id, JSONObject().put("ok", ok))
+                    }
+                }
+            }
+            "setColorTheme" -> {
+                val themeId = msg.optString("colorTheme", "").trim()
+                if (themeId.isNotEmpty()) {
+                    hostActions.performHaptic("selection")
+                }
+                val id = msg.optString("id", "")
+                if (id.isNotEmpty()) {
+                    sendAppRpcReply(id, JSONObject().put("ok", true).put("colorTheme", themeId))
+                }
+            }
+            "previewColorTheme" -> Unit
+            "setEnvironment" -> {
+                sessionBridge.setEnvironment(
+                    rawEnvId = msg.optString("environmentId", ""),
+                    rawTarget = msg.optString("executionTarget", "cloud"),
+                    rawHostId = msg.optString("desktopHostId", ""),
+                )
+                val id = msg.optString("id", "")
+                if (id.isNotEmpty()) {
+                    sendAppRpcReply(id, JSONObject().put("ok", true))
+                }
+            }
             "submit" -> {
                 val id = msg.optString("id", "")
                 val text = msg.optString("text", "")
                 val conversationId = msg.optString("conversationId", "").ifEmpty { null }
-                val accepted = sessionBridge.submitPrompt(text, clientConversationId = conversationId)
+                val attachments = msg.optJSONArray("attachments")
+                val accepted = sessionBridge.submitPrompt(
+                    text,
+                    attachments = attachments,
+                    clientConversationId = conversationId,
+                )
                 if (accepted) hostActions.performHaptic("light")
                 sendAppAck(id, accepted)
             }
@@ -495,56 +566,75 @@ class MobileBridgeHost(
         val fullUrl = ApiSecurity.validatedApiUrl(path, auth.apiOrigin)
         val reqHeaders = params.optJSONObject("headers")
         val body = if (params.has("body") && !params.isNull("body")) params.optString("body") else null
-        val accessToken = if (auth.isLoggedIn) auth.validAccessToken() else null
 
-        val conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
-            requestMethod = method
-            connectTimeout = 20_000
-            readTimeout = 60_000
-            useCaches = false
-            if (reqHeaders != null) {
-                val keys = reqHeaders.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next()
-                    if (!ApiSecurity.isProtectedHeader(k)) {
-                        setRequestProperty(k, reqHeaders.optString(k, ""))
+        var lastErr: Exception? = null
+        var refreshedToken = false
+        for (attempt in 0 until 3) {
+            val accessToken = if (auth.isLoggedIn) auth.validAccessToken() else null
+            val conn = (URL(fullUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = method
+                connectTimeout = 20_000
+                readTimeout = 60_000
+                useCaches = false
+                if (reqHeaders != null) {
+                    val keys = reqHeaders.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        if (!ApiSecurity.isProtectedHeader(k)) {
+                            setRequestProperty(k, reqHeaders.optString(k, ""))
+                        }
                     }
                 }
-            }
-            if (!accessToken.isNullOrEmpty()) {
-                setRequestProperty("Authorization", "Bearer $accessToken")
-            }
-        }
-
-        try {
-            if (body != null && method != "GET" && method != "HEAD") {
-                conn.doOutput = true
-                conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
-            }
-            val status = conn.responseCode
-            val respHeaders = JSONObject()
-            conn.headerFields?.forEach { (k, vals) ->
-                if (k != null && vals != null) {
-                    respHeaders.put(k.lowercase(), vals.joinToString(", "))
+                if (!accessToken.isNullOrEmpty()) {
+                    setRequestProperty("Authorization", "Bearer $accessToken")
                 }
             }
-            val stream = if (status in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
-            val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
-            val contentType = respHeaders.optString("content-type", "").lowercase()
-            val isBinary = contentType.startsWith("image/") || contentType.contains("octet-stream") || contentType.startsWith("audio/")
 
-            JSONObject().apply {
-                put("status", status)
-                put("headers", respHeaders)
-                if (isBinary) {
-                    put("bodyBase64", Base64.encodeToString(bytes, Base64.NO_WRAP))
-                } else {
-                    put("body", String(bytes, StandardCharsets.UTF_8))
+            try {
+                if (body != null && method != "GET" && method != "HEAD") {
+                    conn.doOutput = true
+                    conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
                 }
+                val status = conn.responseCode
+                if (status == 401 && auth.isLoggedIn && !refreshedToken) {
+                    refreshedToken = true
+                    if (runCatching { auth.refreshed() }.isSuccess) continue
+                }
+                val respHeaders = JSONObject()
+                conn.headerFields?.forEach { (k, vals) ->
+                    if (k != null && vals != null) {
+                        respHeaders.put(k.lowercase(), vals.joinToString(", "))
+                    }
+                }
+                val stream = if (status in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
+                val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+                val contentType = respHeaders.optString("content-type", "").lowercase()
+                val isBinary = contentType.startsWith("image/") || contentType.contains("octet-stream") || contentType.startsWith("audio/")
+
+                return@withContext JSONObject().apply {
+                    put("status", status)
+                    put("headers", respHeaders)
+                    if (isBinary) {
+                        put("bodyBase64", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                    } else {
+                        put("body", String(bytes, StandardCharsets.UTF_8))
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastErr = e
+                val canRetry = attempt < 2 && (method == "GET" || ApiSecurity.isRetryablePreConnectException(e))
+                if (canRetry) {
+                    delay(350L * (attempt + 1))
+                    continue
+                }
+                throw IllegalStateException(ApiSecurity.friendlyCloudError(e), e)
+            } finally {
+                conn.disconnect()
             }
-        } finally {
-            conn.disconnect()
         }
+        throw IllegalStateException(ApiSecurity.friendlyCloudError(lastErr))
     }
 
     private suspend fun handleSseOpen(params: JSONObject): JSONObject {
@@ -576,6 +666,7 @@ class MobileBridgeHost(
                 readTimeout = 300_000
                 useCaches = false
                 setRequestProperty("Accept", "text/event-stream")
+                setRequestProperty("Accept-Encoding", "identity")
                 setRequestProperty("Cache-Control", "no-cache")
                 if (reqHeaders != null) {
                     val keys = reqHeaders.keys()
@@ -609,10 +700,17 @@ class MobileBridgeHost(
                         chunkBuf.write(b)
                         val now = System.currentTimeMillis()
                         if ((b == 0x0A && chunkBuf.size() > 0) || chunkBuf.size() >= 4096 || (now - lastFlushMs) >= 50L) {
-                            val text = chunkBuf.toString(StandardCharsets.UTF_8.name())
-                            if (text.isNotEmpty()) {
-                                pushEvent("http.sseChunk", JSONObject().put("streamId", streamId).put("chunk", text))
+                            val rawBytes = chunkBuf.toByteArray()
+                            val safeLen = ApiSecurity.utf8SafeFlushPrefixLength(rawBytes)
+                            if (safeLen > 0) {
+                                val text = String(rawBytes, 0, safeLen, StandardCharsets.UTF_8)
+                                if (text.isNotEmpty()) {
+                                    pushEvent("http.sseChunk", JSONObject().put("streamId", streamId).put("chunk", text))
+                                }
                                 chunkBuf.reset()
+                                if (safeLen < rawBytes.size) {
+                                    chunkBuf.write(rawBytes, safeLen, rawBytes.size - safeLen)
+                                }
                                 lastFlushMs = now
                             }
                         }

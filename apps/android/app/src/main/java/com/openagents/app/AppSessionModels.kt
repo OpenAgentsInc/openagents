@@ -3,12 +3,17 @@ package com.openagents.app
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URLEncoder
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import javax.net.ssl.SSLException
 
 // ---- Live openagents.com SessionSnapshot Wire Models (1:1 parity with iOS MobileCloudSessionBridge.swift) ----
 
@@ -669,6 +674,80 @@ object ApiSecurity {
         if (clean.isEmpty()) return true
         if (clean.contains("..") || clean.contains("\\") || clean.contains('\u0000')) return false
         return true
+    }
+
+    /**
+     * Returns true when `err` failed strictly before a TCP connection could be established
+     * (DNS lookup or socket connect failure), making an immediate retry safe even for POST/PATCH.
+     */
+    fun isRetryablePreConnectException(err: Throwable?): Boolean {
+        var cur: Throwable? = err
+        var depth = 0
+        while (cur != null && depth < 6) {
+            if (cur is UnknownHostException || cur is ConnectException || cur is NoRouteToHostException) {
+                return true
+            }
+            cur = cur.cause
+            depth += 1
+        }
+        return false
+    }
+
+    /**
+     * Maps raw Java/Bionic socket & DNS exceptions (e.g. `Unable to resolve host "openagents.com":
+     * No address associated with hostname`) to clean user-facing error copy.
+     */
+    fun friendlyCloudError(
+        err: Throwable?,
+        fallback: String = "Could not reach OpenAgents Cloud. Check your connection and try again.",
+    ): String {
+        var cur: Throwable? = err
+        var depth = 0
+        while (cur != null && depth < 6) {
+            when (cur) {
+                is UnknownHostException, is ConnectException, is NoRouteToHostException ->
+                    return "Could not reach OpenAgents Cloud. Check your internet connection and try again."
+                is SocketTimeoutException ->
+                    return "OpenAgents Cloud request timed out. Check your connection and try again."
+                is SSLException ->
+                    return "Secure connection to OpenAgents Cloud failed. Check your network and try again."
+            }
+            cur = cur.cause
+            depth += 1
+        }
+        val msg = err?.message?.trim().orEmpty()
+        if (msg.contains("Unable to resolve host", ignoreCase = true) ||
+            msg.contains("No address associated with hostname", ignoreCase = true)
+        ) {
+            return "Could not reach OpenAgents Cloud. Check your internet connection and try again."
+        }
+        return msg.ifEmpty { fallback }
+    }
+
+    /**
+     * Returns the longest prefix length `0..bytes.size` that ends on a complete UTF-8 codepoint
+     * boundary so streaming chunk flushes never split multi-byte characters into U+FFFD.
+     */
+    fun utf8SafeFlushPrefixLength(bytes: ByteArray): Int {
+        val n = bytes.size
+        if (n == 0) return 0
+        var leadIdx = n - 1
+        var continuations = 0
+        while (leadIdx >= 0 && continuations < 3 && (bytes[leadIdx].toInt() and 0xC0) == 0x80) {
+            leadIdx -= 1
+            continuations += 1
+        }
+        if (leadIdx < 0) return n
+        val lead = bytes[leadIdx].toInt() and 0xFF
+        val expectedLen = when {
+            (lead and 0x80) == 0x00 -> 1
+            (lead and 0xE0) == 0xC0 -> 2
+            (lead and 0xF0) == 0xE0 -> 3
+            (lead and 0xF8) == 0xF0 -> 4
+            else -> 1
+        }
+        val actualLen = n - leadIdx
+        return if (actualLen < expectedLen) leadIdx else n
     }
 }
 

@@ -161,7 +161,12 @@ export const createSessionStateManager = (deps: SessionHubDeps) => {
   const persistWorkerEvent = (session: ManagedSession, ev: WorkerEvent): void => {
     const cloudEv = workerEventToCloudEventInput(ev)
     if (!cloudEv) return
-    const compute = session.worker?.mode === "local_worker" ? "local" : "sandbox"
+    const compute =
+      session.worker?.mode === "local_worker"
+        ? "local"
+        : session.activeRoute === "simple_chat" && session.worker === null
+          ? "cloud"
+          : "sandbox"
     const turnId = session.currentTurnId
     const model = session.snapshot.model
     const cwd = session.snapshot.cwd

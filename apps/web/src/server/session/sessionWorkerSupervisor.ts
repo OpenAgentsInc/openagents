@@ -8,6 +8,7 @@ import { MANAGED_PROVIDER_ACCOUNT_ID } from "@openagentsinc/shared/provider-acco
 import { classifyProviderUsageLimit } from "@openagentsinc/shared/provider-adapter-core.ts"
 import {
   AUTO_RESUME_MAX_AGE_MS,
+  isTurnActivityStale,
   TURN_STATE_CANCELLED,
   TURN_STATE_RUNNING
 } from "@openagentsinc/shared/turn-recovery.ts"
@@ -470,6 +471,29 @@ export const createSessionWorkerSupervisor = (
                     .getLatestTurn(managed.accountId, sessionId)
                     .pipe(Effect.orElseSucceed(() => null))
                   const nowMs = Date.now()
+                  const isActiveDirectCloudTurn =
+                    latestTurn !== null &&
+                    latestTurn.compute === "cloud" &&
+                    latestTurn.state === TURN_STATE_RUNNING &&
+                    !latestTurn.stopRequested &&
+                    !isTurnActivityStale(latestTurn.updatedAtMs, { nowMs, maxIdleMs: 90_000 })
+                  if (isActiveDirectCloudTurn) {
+                    managed.worker = null
+                    if (worker.detach !== undefined) {
+                      yield* worker.detach().pipe(Effect.ignore)
+                    }
+                    return managed
+                  }
+                  if (
+                    opts?.readOnlyAttach === true &&
+                    latestTurn !== null &&
+                    latestTurn.state === TURN_STATE_RUNNING &&
+                    !latestTurn.stopRequested &&
+                    nowMs >= latestTurn.updatedAtMs &&
+                    nowMs - latestTurn.updatedAtMs < 5_000
+                  ) {
+                    return managed
+                  }
                   const isLocalTurn =
                     latestTurn !== null &&
                     (latestTurn.compute === "local" || latestTurn.request.local === true)

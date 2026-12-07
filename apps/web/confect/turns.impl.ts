@@ -392,6 +392,19 @@ const performClaimTurnForResume = (params: {
       };
     }
 
+    if (
+      turn.compute === "cloud" &&
+      now >= turn.updatedMs &&
+      now - turn.updatedMs < 90_000
+    ) {
+      return {
+        claimed: false,
+        reason: "cooldown_active" as const,
+        attempt: turn.snapshot.resumeAttempts,
+        turn,
+      };
+    }
+
     if (turn.snapshot.resumeAttempts >= effectiveMaxAttempts) {
       return {
         claimed: false,

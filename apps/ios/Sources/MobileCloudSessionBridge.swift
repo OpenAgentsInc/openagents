@@ -1188,30 +1188,58 @@ final class MobileCloudSessionBridge {
         guard let url = URL(string: apiOrigin + cleanPath) else {
             return ["ok": false, "status": 400, "error": "Invalid API URL."]
         }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 25)
-        req.httpMethod = method
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        var baseReq = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalAndRemoteCacheData, timeoutInterval: 25)
+        baseReq.httpMethod = method
+        baseReq.setValue("application/json", forHTTPHeaderField: "Accept")
+        if method != "GET", method != "HEAD" {
+            baseReq.setValue("ios-cloudapi-\(UUID().uuidString.lowercased())", forHTTPHeaderField: "Idempotency-Key")
+        }
         if let body, method != "GET", method != "HEAD", JSONSerialization.isValidJSONObject(body) {
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+            baseReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            baseReq.httpBody = try? JSONSerialization.data(withJSONObject: body)
         }
-        do {
-            let authed = try await account.auth.authorize(req)
-            let (data, resp) = try await urlSession.data(for: authed)
-            let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
-            let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-            if (200..<300).contains(status) {
-                return ["ok": true, "status": status, "data": parsed ?? [:]]
+        var lastError: Error?
+        var refreshedOnce = false
+        for attempt in 0..<3 {
+            do {
+                let authed = try await account.auth.authorize(baseReq)
+                let (data, resp) = try await urlSession.data(for: authed)
+                let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                if status == 401, !refreshedOnce {
+                    refreshedOnce = true
+                    if (try? await account.auth.refreshed()) != nil {
+                        continue
+                    }
+                }
+                let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                if (200..<300).contains(status) {
+                    return ["ok": true, "status": status, "data": parsed ?? [:]]
+                }
+                let errMsg = (parsed?["error"] as? String)
+                    ?? (parsed?["message"] as? String)
+                    ?? "Request failed (HTTP \(status))."
+                var out: [String: Any] = ["ok": false, "status": status, "error": errMsg]
+                if let parsed { out["data"] = parsed }
+                return out
+            } catch {
+                lastError = error
+                let nsErr = error as NSError
+                let isPreConnectDnsOrSocket =
+                    nsErr.domain == NSURLErrorDomain && (
+                        nsErr.code == NSURLErrorCannotFindHost
+                        || nsErr.code == NSURLErrorDNSLookupFailed
+                        || nsErr.code == NSURLErrorCannotConnectToHost
+                        || nsErr.code == NSURLErrorNetworkConnectionLost
+                    )
+                if attempt < 2 && (method == "GET" || isPreConnectDnsOrSocket) {
+                    try? await Task.sleep(nanoseconds: UInt64(350 * (attempt + 1)) * 1_000_000)
+                    continue
+                }
+                break
             }
-            let errMsg = (parsed?["error"] as? String)
-                ?? (parsed?["message"] as? String)
-                ?? "Request failed (HTTP \(status))."
-            var out: [String: Any] = ["ok": false, "status": status, "error": errMsg]
-            if let parsed { out["data"] = parsed }
-            return out
-        } catch {
-            return ["ok": false, "status": 0, "error": error.localizedDescription]
         }
+        let message = lastError.map { AppAccount.words($0) } ?? "Could not reach OpenAgents Cloud. Check your connection and try again."
+        return ["ok": false, "status": 0, "error": message]
     }
 
     func logout() async -> [String: Any] {

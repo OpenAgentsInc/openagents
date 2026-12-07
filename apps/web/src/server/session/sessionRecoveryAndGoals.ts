@@ -82,6 +82,14 @@ export const createSessionRecoveryAndGoals = (
       if (turn.compute === "local" || turn.request.local === true) {
         return { resumed: false, reason: "local_compute", attempt: turn.snapshot.resumeAttempts }
       }
+      const nowCheckMs = opts?.nowMs ?? Date.now()
+      if (
+        turn.compute === "cloud" &&
+        nowCheckMs >= turn.updatedAtMs &&
+        nowCheckMs - turn.updatedAtMs < 90_000
+      ) {
+        return { resumed: false, reason: "cooldown", attempt: turn.snapshot.resumeAttempts }
+      }
       if (
         backend.mode !== "remote_sandbox" ||
         (backend.direct === undefined && opts?.attachedWorker === undefined)

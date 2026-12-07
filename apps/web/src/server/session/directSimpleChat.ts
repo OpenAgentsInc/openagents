@@ -169,12 +169,34 @@ const consumeSseStream = async (
   let promptTokens = 0
   let completionTokens = 0
 
+  let flushTimer: ReturnType<typeof setTimeout> | null = null
+  const clearFlushTimer = () => {
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer)
+      flushTimer = null
+    }
+  }
+
   const flushBuffers = (force: boolean) => {
     const now = Date.now()
     const elapsed = now - lastFlushMs
-    if (!force && elapsed < 75 && pendingReply.length < 48 && pendingThought.length < 48) {
+    const isFirstToken = firstTokenAtMs === null
+    if (
+      !force &&
+      !isFirstToken &&
+      elapsed < 75 &&
+      pendingReply.length < 48 &&
+      pendingThought.length < 48
+    ) {
+      if (flushTimer === null && (pendingReply.length > 0 || pendingThought.length > 0)) {
+        flushTimer = setTimeout(() => {
+          flushTimer = null
+          flushBuffers(true)
+        }, Math.max(1, 75 - elapsed))
+      }
       return
     }
+    clearFlushTimer()
     if (pendingThought.length > 0) {
       if (firstTokenAtMs === null) firstTokenAtMs = now
       emitAndPersist(managed, stateMgr, { kind: "thought", text: pendingThought })
@@ -284,6 +306,7 @@ const consumeSseStream = async (
     const msg = err instanceof Error ? err.message : String(err)
     emitAndPersist(managed, stateMgr, { kind: "ended", ending: "failed", text: msg })
   } finally {
+    clearFlushTimer()
     managed.activeRoute = null
     managed.activeTargetHostId = null
     managed.activeTargetHostLabel = null
@@ -292,20 +315,24 @@ const consumeSseStream = async (
   }
 }
 
+export type PreparedDirectSimpleChat = ProviderStream
+
 /**
- * Attempt to execute a `simple_chat` turn directly from the web server without
- * booting or waking a sandbox container. Returns `true` when direct streaming
- * started successfully, or `false` to fall back to the sandbox bridge.
+ * Open an upstream Gemini or OpenRouter SSE connection for a `simple_chat` turn
+ * before recording turn provenance, without consuming response chunks yet.
+ * Returns `null` when disabled, unconfigured, or upstream rejects pre-stream.
  */
-export async function tryStartDirectSimpleChat(input: DirectSimpleChatInput): Promise<boolean> {
-  if (process.env["OA_DIRECT_SIMPLE_CHAT"] === "0") return false
+export async function prepareDirectSimpleChatStream(
+  input: DirectSimpleChatInput
+): Promise<PreparedDirectSimpleChat | null> {
+  if (process.env["OA_DIRECT_SIMPLE_CHAT"] === "0") return null
   if (process.env["VITEST"] === "true" && process.env["OA_DIRECT_SIMPLE_CHAT"] !== "1") {
-    return false
+    return null
   }
 
   const geminiKey = (process.env["GEMINI_API_KEY"] ?? process.env["GOOGLE_API_KEY"] ?? "").trim()
   const openRouterKey = (process.env["OPENROUTER_API_KEY"] ?? "").trim()
-  if (geminiKey.length === 0 && openRouterKey.length === 0) return false
+  if (geminiKey.length === 0 && openRouterKey.length === 0) return null
 
   let stream: ProviderStream | null = null
   if (geminiKey.length > 0) {
@@ -314,12 +341,28 @@ export async function tryStartDirectSimpleChat(input: DirectSimpleChatInput): Pr
   if (stream === null && openRouterKey.length > 0) {
     stream = await openOpenRouterStream(openRouterKey, input.model, input)
   }
-  if (stream === null) return false
+  return stream
+}
 
+export function startPreparedDirectSimpleChat(
+  stream: PreparedDirectSimpleChat,
+  input: Pick<DirectSimpleChatInput, "managed" | "stateMgr" | "model">
+): void {
   console.log(
     `[session-hub] direct_simple_chat session=${input.managed.sessionId} provider=${stream.kind} model=${input.model} container=skipped`
   )
   const bgPromise = consumeSseStream(stream, input.managed, input.stateMgr)
   registerVercelWaitUntil(bgPromise)
+}
+
+/**
+ * Attempt to execute a `simple_chat` turn directly from the web server without
+ * booting or waking a sandbox container. Returns `true` when direct streaming
+ * started successfully, or `false` to fall back to the sandbox bridge.
+ */
+export async function tryStartDirectSimpleChat(input: DirectSimpleChatInput): Promise<boolean> {
+  const stream = await prepareDirectSimpleChatStream(input)
+  if (stream === null) return false
+  startPreparedDirectSimpleChat(stream, input)
   return true
 }

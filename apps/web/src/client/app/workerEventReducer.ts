@@ -1,10 +1,8 @@
 import { type ActivityItem } from "@openagentsinc/shared/wire.ts"
 import {
-  advanceAssistantTextScan,
   ASSISTANT_DELIVERY_THROTTLE_MS,
   ASSISTANT_IDLE_FLUSH_MS,
-  EMPTY_ASSISTANT_TEXT_SCAN,
-  readyAssistantBoundary
+  streamableAssistantPrefix
 } from "@openagentsinc/ui/dom"
 import { applyColorTheme } from "@openagentsinc/ui/tokens"
 import { generateAppUuid } from "../services/AppConvexSync.ts"
@@ -975,29 +973,28 @@ export const applyWorkerEvent = (
 
       const throttled =
         lastDeliveryAt >= 0 && at - lastDeliveryAt < ASSISTANT_DELIVERY_THROTTLE_MS
-      if (!throttled) {
-        const prevScan = scanByMessageId.get(last.id) ?? EMPTY_ASSISTANT_TEXT_SCAN
-        const scan = advanceAssistantTextScan(prevScan, replyRawText)
-        scanByMessageId.set(last.id, scan)
-        const boundary = readyAssistantBoundary(scan)
-        const ready = boundary === -1 ? "" : replyRawText.slice(0, boundary)
-        if (ready.length > 0 && !replyText.startsWith(ready)) {
-          replyText = ready
-          lastDeliveryAt = at
-          shouldScroll = true
-          smoothScroll = true
-        }
+      const streamable = streamableAssistantPrefix(replyRawText)
+      if (!throttled && streamable.length > replyText.length) {
+        replyText = streamable
+        lastDeliveryAt = at
+        shouldScroll = true
+        smoothScroll = true
       }
 
       if (replyText !== replyRawText) {
-        idleFlushDueAt = at + ASSISTANT_IDLE_FLUSH_MS
+        const nextWakeAt =
+          throttled && streamable.length > replyText.length
+            ? lastDeliveryAt + ASSISTANT_DELIVERY_THROTTLE_MS
+            : at + ASSISTANT_IDLE_FLUSH_MS
+        idleFlushDueAt = nextWakeAt
+        const delayMs = Math.max(1, idleFlushDueAt - at)
         if (!idleTimerArmed) {
           flushGen += 1
           idleTimerArmed = true
           commands.push(
             ScheduleAppStreamFlush.make({
               gen: flushGen,
-              delayMs: ASSISTANT_IDLE_FLUSH_MS,
+              delayMs,
               wakeAt: idleFlushDueAt
             })
           )

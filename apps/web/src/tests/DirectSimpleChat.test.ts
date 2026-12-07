@@ -122,6 +122,210 @@ describe("tryStartDirectSimpleChat", () => {
     }
   })
 
+  it("streams cross-instance SSE snapshots via Convex without triggering false sandbox recovery", async () => {
+    const { Effect, Layer, Stream } = await import("effect")
+    const { SessionHub } = await import("../server/SessionHub.ts")
+    const { SessionEventStore } = await import("../server/SessionEventStore.ts")
+    const { WorkerBackend } = await import("../server/SandboxBridge.ts")
+
+    const origFetch = globalThis.fetch
+    const origKey = process.env["GEMINI_API_KEY"]
+    const origFlag = process.env["OA_DIRECT_SIMPLE_CHAT"]
+    try {
+      process.env["GEMINI_API_KEY"] = "test-key"
+      process.env["OA_DIRECT_SIMPLE_CHAT"] = "1"
+
+      let releaseSecondChunk!: () => void
+      const secondChunkGate = new Promise<void>((resolve) => {
+        releaseSecondChunk = resolve
+      })
+
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        const reqUrl =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url
+        if (reqUrl.includes("/decisions")) {
+          return new Response(
+            JSON.stringify({
+              answers: {
+                route: { choice: "simple_chat", confidence: 0.99 },
+                needs_cloud_container: { noul: 0.02, confidence: 0.99 },
+                can_use_connected_device: { noul: 0.01, confidence: 0.99 },
+                target_device: { choice: "none", confidence: 0.99 }
+              }
+            }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          )
+        }
+        if (!reqUrl.includes(":streamGenerateContent")) {
+          // Return instant non-streaming response for title helper fetches.
+          return new Response("Not Found", { status: 404 })
+        }
+        return new Response(
+          new ReadableStream({
+            async start(controller) {
+              const enc = new TextEncoder()
+              controller.enqueue(
+                enc.encode(
+                  'data: {"candidates":[{"content":{"parts":[{"text":"Streaming first chunk — "}]}}]}\n\n'
+                )
+              )
+              await secondChunkGate
+              controller.enqueue(
+                enc.encode(
+                  'data: {"candidates":[{"content":{"parts":[{"text":"second chunk complete."}]}}],"usageMetadata":{"promptTokenCount":10,"candidatesTokenCount":8}}\n\n'
+                )
+              )
+              controller.close()
+            }
+          }),
+          { status: 200, headers: { "Content-Type": "text/event-stream" } }
+        )
+      }) as typeof fetch
+
+      let sandboxAttachCount = 0
+      let sandboxDirectTaskCount = 0
+      const fakeRemoteBackend = WorkerBackend.of({
+        mode: "remote_sandbox",
+        health: () =>
+          Effect.succeed({
+            controlPlaneOk: true,
+            mode: "remote_sandbox" as const,
+            worker: {
+              binary: "oa-worker",
+              source: "mock",
+              ready: true,
+              label: "mock-remote"
+            }
+          }),
+        attach: () =>
+          Effect.sync(() => {
+            sandboxAttachCount += 1
+            return {
+              pid: null,
+              sandboxId: "sb_mock",
+              mode: "remote_sandbox" as const,
+              persistEvents: false,
+              bridgePersists: true,
+              workerRunning: false,
+              detach: () => Effect.void,
+              sendTask: () => Effect.void,
+              sendAnswer: () => Effect.void,
+              sendSteer: () => Effect.void,
+              sendStop: () => Effect.void
+            }
+          }),
+        direct: {
+          sendTask: () =>
+            Effect.sync(() => {
+              sandboxDirectTaskCount += 1
+            }),
+          sendAnswer: () => Effect.void,
+          sendSteer: () => Effect.void,
+          sendStop: () => Effect.void
+        }
+      })
+
+      // Share a single durable store across two independent SessionHub instances (simulating Vercel Instance A + B).
+      const sharedStore = await Effect.runPromise(
+        Effect.gen(function*() {
+          return yield* SessionEventStore
+        }).pipe(Effect.provide(SessionEventStore.layerMemory))
+      )
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function*() {
+            const sharedDeps = Layer.mergeAll(
+              Layer.succeed(WorkerBackend, fakeRemoteBackend),
+              Layer.succeed(SessionEventStore, sharedStore)
+            )
+            const hubA = yield* Effect.gen(function*() {
+              return yield* SessionHub
+            }).pipe(Effect.provide(SessionHub.layer.pipe(Layer.provide(sharedDeps))))
+            const hubB = yield* Effect.gen(function*() {
+              return yield* SessionHub
+            }).pipe(Effect.provide(SessionHub.layer.pipe(Layer.provide(sharedDeps))))
+
+            yield* sharedStore.ensureConversation("acct_mobile", "conv_mobile_1", {
+              sourceDevice: "android",
+              executionTarget: "cloud"
+            })
+
+            // Instance A handles POST /api/sessions/:id/turn
+            yield* hubA.startTurn(
+              "conv_mobile_1",
+              {
+                task: "Hello!",
+                model: "google/gemini-2.5-flash",
+                executionTarget: "cloud"
+              },
+              {
+                accountId: "acct_mobile",
+                accountKind: "person",
+                callbackUrl: "https://openagents.com/api/internal/sandbox/events"
+              }
+            )
+
+            const latestTurn = yield* sharedStore.getLatestTurn("acct_mobile", "conv_mobile_1")
+            expect(latestTurn?.compute).toBe("cloud")
+
+            // Instance B handles GET /api/sessions/:id/stream
+            const streamB = yield* hubB.subscribe("conv_mobile_1", {
+              accountId: "acct_mobile",
+              accountKind: "person",
+              callbackUrl: "https://openagents.com/api/internal/sandbox/events",
+              afterSeq: -1
+            })
+
+            const observedTexts: Array<{ text: string; streaming: boolean }> = []
+            yield* Stream.runForEach(
+              streamB.pipe(
+                Stream.takeUntil((snap) => {
+                  const last = snap.messages[snap.messages.length - 1]
+                  return Boolean(last && last.role === "assistant" && !last.streaming)
+                })
+              ),
+              (snap) =>
+                Effect.sync(() => {
+                  const asst = [...snap.messages].reverse().find((m) => m.role === "assistant")
+                  if (asst) {
+                    observedTexts.push({ text: asst.text, streaming: asst.streaming })
+                    if (asst.text.includes("Streaming first chunk")) {
+                      releaseSecondChunk()
+                    }
+                  }
+                })
+            )
+
+            expect(sandboxAttachCount).toBe(0)
+            expect(sandboxDirectTaskCount).toBe(0)
+            expect(
+              observedTexts.some(
+                (item) => item.streaming && item.text.includes("Streaming first chunk")
+              )
+            ).toBe(true)
+            expect(
+              observedTexts.some(
+                (item) =>
+                  !item.streaming &&
+                  item.text === "Streaming first chunk — second chunk complete."
+              )
+            ).toBe(true)
+          })
+        )
+      )
+    } finally {
+      globalThis.fetch = origFetch
+      if (origKey === undefined) delete process.env["GEMINI_API_KEY"]
+      else process.env["GEMINI_API_KEY"] = origKey
+      if (origFlag === undefined) delete process.env["OA_DIRECT_SIMPLE_CHAT"]
+      else process.env["OA_DIRECT_SIMPLE_CHAT"] = origFlag
+    }
+  }, 20_000)
+
   it("returns false to fall back to sandbox bridge when provider returns 404", async () => {
     const origFetch = globalThis.fetch
     const origKey = process.env["GEMINI_API_KEY"]

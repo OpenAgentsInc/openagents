@@ -58,7 +58,7 @@ import {
   mapConvexSnapshotToAppMessages,
   normalizeConvexConversations
 } from "../client/services/AppConvexSync.ts"
-import { advanceAssistantTextScan, ASSISTANT_DELIVERY_THROTTLE_MS, ASSISTANT_IDLE_FLUSH_MS, EMPTY_ASSISTANT_TEXT_SCAN, readyAssistantBoundary, splitBufferedAssistantText, splitMarkdownBlocks, STREAM_FADE_SETTLE_MS } from "@openagentsinc/ui/dom"
+import { advanceAssistantTextScan, ASSISTANT_DELIVERY_THROTTLE_MS, ASSISTANT_IDLE_FLUSH_MS, EMPTY_ASSISTANT_TEXT_SCAN, readyAssistantBoundary, splitBufferedAssistantText, splitMarkdownBlocks, STREAM_FADE_SETTLE_MS, streamableAssistantPrefix } from "@openagentsinc/ui/dom"
 import { SpawnProjectThreadRequest, UpsertProjectRequest } from "@openagentsinc/shared/teams-projects.ts"
 import { formatWorkingDirLabel, formatWorkingDirPath } from "@openagentsinc/ui/ai"
 
@@ -614,67 +614,52 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
   )
 
   it.effect(
-    "buffers partial paragraphs, paces at 400ms, preserves existing block nodes, and idle-flushes at 800ms",
+    "streams single-paragraph prose immediately, frame-paces rapid deltas, preserves block DOM nodes, and guards unfinished trailing markers",
     () =>
       Effect.gen(function* () {
-        const submitted: Array<string> = []
-        const testLayer = makeAppTestLayer(submitted)
-
+        assert.strictEqual(streamableAssistantPrefix("Hello! How can I help?"), "Hello! How can I help?")
+        assert.strictEqual(streamableAssistantPrefix("First done.\n-"), "First done.\n")
+        assert.strictEqual(streamableAssistantPrefix("First done.\n- item"), "First done.\n- item")
+        const testLayer = makeAppTestLayer([])
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(OpenAgentsApp, {})
           signInTestAccount()
           yield* TestHost.settle
-
           yield* play.type(Locator.testId("app-input"), "Explain streaming")
           yield* play.click(Locator.testId("app-submit"))
-
-          const streamingReply = Locator.inside(
-            Locator.testId("app-reply"),
-            Locator.attr("data-streaming", "")
-          )
+          const streamingReply = Locator.inside(Locator.testId("app-reply"), Locator.attr("data-streaming", ""))
           const replyParagraphs = Locator.inside(Locator.testId("app-reply"), Locator.tag("p"))
 
           dispatchAppWorkerEvent({ kind: "reply", text: "First paragraph" }, 0)
           yield* TestHost.settle
-          yield* play.expect(Locator.testId("app-reply")).toBeAbsent()
-
-          dispatchAppWorkerEvent({ kind: "reply", text: " done.\n\nSecond paragraph" }, 50)
-          yield* TestHost.settle
           yield* play.expect(streamingReply).toExist()
-          const paragraphsAfterFirst = play.root.all(replyParagraphs)
-          assert.strictEqual(paragraphsAfterFirst.length, 1)
-          const firstParagraphNode = paragraphsAfterFirst[0]!
-          assert.strictEqual(Locator.textOf(firstParagraphNode), "First paragraph done.")
+          const firstParagraphNode = play.root.all(replyParagraphs)[0]!
+          assert.strictEqual(Locator.textOf(firstParagraphNode), "First paragraph")
 
-          dispatchAppWorkerEvent(
-            { kind: "reply", text: " finished.\n\nThird partial" },
-            50 + ASSISTANT_DELIVERY_THROTTLE_MS - 100
-          )
+          dispatchAppWorkerEvent({ kind: "reply", text: " done." }, 15)
           yield* TestHost.settle
-          assert.strictEqual(play.root.all(replyParagraphs).length, 1)
+          assert.strictEqual(Locator.textOf(play.root.all(replyParagraphs)[0]!), "First paragraph")
 
-          dispatchAppWorkerEvent(
-            { kind: "reply", text: " still typing" },
-            50 + ASSISTANT_DELIVERY_THROTTLE_MS
-          )
+          dispatchAppWorkerEvent({ kind: "reply", text: "\n\nSecond paragraph" }, ASSISTANT_DELIVERY_THROTTLE_MS + 10)
           yield* TestHost.settle
-          const paragraphsAfterSecond = play.root.all(replyParagraphs)
-          assert.strictEqual(paragraphsAfterSecond.length, 2)
-          assert.strictEqual(paragraphsAfterSecond[0], firstParagraphNode)
-          assert.strictEqual(
-            Locator.textOf(paragraphsAfterSecond[1]!),
-            "Second paragraph finished."
-          )
+          const p2 = play.root.all(replyParagraphs)
+          assert.strictEqual(p2.length, 2)
+          assert.strictEqual(p2[0], firstParagraphNode)
+          assert.strictEqual(Locator.textOf(p2[0]!), "First paragraph done.")
+          assert.strictEqual(Locator.textOf(p2[1]!), "Second paragraph")
 
+          dispatchAppWorkerEvent({ kind: "reply", text: " finished.\n-" }, ASSISTANT_DELIVERY_THROTTLE_MS * 2 + 20)
+          yield* TestHost.settle
+          assert.strictEqual(Locator.textOf(play.root.all(replyParagraphs)[1]!), "Second paragraph finished.")
+
+          dispatchAppWorkerEvent({ kind: "reply", text: " live bullet" }, ASSISTANT_DELIVERY_THROTTLE_MS * 3 + 30)
+          yield* TestHost.settle
+          assert.strictEqual(Locator.textOf(play.root.all(Locator.inside(Locator.testId("app-reply"), Locator.tag("li")))[0]!), "live bullet")
+
+          dispatchAppWorkerEvent({ kind: "reply", text: "\n\n---" }, ASSISTANT_DELIVERY_THROTTLE_MS * 4 + 40)
+          yield* TestHost.settle
           yield* TestClock.adjust(`${ASSISTANT_IDLE_FLUSH_MS} millis`)
           yield* TestHost.settle
-          assert.strictEqual(play.root.all(replyParagraphs).length, 2)
-          yield* TestClock.adjust(`${50 + ASSISTANT_DELIVERY_THROTTLE_MS} millis`)
-          yield* TestHost.settle
-          const paragraphsAfterIdle = play.root.all(replyParagraphs)
-          assert.strictEqual(paragraphsAfterIdle.length, 3)
-          assert.strictEqual(paragraphsAfterIdle[0], firstParagraphNode)
-          assert.strictEqual(Locator.textOf(paragraphsAfterIdle[2]!), "Third partial still typing")
 
           dispatchAppWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 2000)
           yield* TestHost.settle

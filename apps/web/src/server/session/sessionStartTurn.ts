@@ -1,5 +1,8 @@
 import { Duration, Effect } from "effect"
-import { tryStartDirectSimpleChat } from "./directSimpleChat.ts"
+import {
+  prepareDirectSimpleChatStream,
+  startPreparedDirectSimpleChat
+} from "./directSimpleChat.ts"
 import type { StartTurnRequest } from "@openagentsinc/shared/api.ts"
 import { settleMessageActivity } from "@openagentsinc/shared/activity-fold.ts"
 import { defaultCapabilitiesForRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
@@ -664,20 +667,12 @@ export const createStartTurnHandler = (
             }
           }
         }
-      } else if (effectiveExecutionTarget === "cloud") {
-        executionRoute = "cloud_sandbox"
-        bootSandbox = hasWorkspaceTargets
-        loadDesktopHosts = false
-        targetHostId = null
-        targetHostLabel = null
-        if (bootSandbox) {
-          managed.sandboxBooted = true
-        }
       } else if (managed.sandboxBooted) {
         bootSandbox = true
-        loadDesktopHosts = true
+        loadDesktopHosts = effectiveExecutionTarget !== "cloud"
         executionRoute = "cloud_sandbox"
       } else {
+        const forceCloudOnly = effectiveExecutionTarget === "cloud"
         const nowMs = Date.now()
         const activeRunsList: Array<ActiveRunSummary> = []
         const delegatedByHost: Record<string, number> = {}
@@ -722,8 +717,9 @@ export const createStartTurnHandler = (
           })
         }
 
-        let routingHosts: ReadonlyArray<RoutingDesktopHostContext> | undefined = undefined
-        if (desktopHostHubOpt._tag === "Some") {
+        let routingHosts: ReadonlyArray<RoutingDesktopHostContext> | undefined =
+          forceCloudOnly ? [] : undefined
+        if (!forceCloudOnly && desktopHostHubOpt._tag === "Some") {
           const listed = yield* desktopHostHubOpt.value
             .listHosts(accountId)
             .pipe(
@@ -782,8 +778,9 @@ export const createStartTurnHandler = (
               envConfig.setupCommand && envConfig.setupCommand.trim().length > 0
             ),
             sessionSandboxWarm: managed.sandboxBooted,
-            hasConnectedDesktops:
-              routingHosts !== undefined
+            hasConnectedDesktops: forceCloudOnly
+              ? false
+              : routingHosts !== undefined
                 ? routingHosts.some((h) => h.online && h.hasTerminalGrant)
                 : true,
             connectedHosts: routingHosts,
@@ -798,13 +795,21 @@ export const createStartTurnHandler = (
             recentExchange
           })
         )
-        executionRoute = decision.route
-        bootSandbox = hasWorkspaceTargets && decision.bootSandbox
-        loadDesktopHosts = decision.loadDesktopHosts
+        executionRoute =
+          forceCloudOnly &&
+          (decision.route === "connected_device" || decision.route === "hybrid_cloud_and_device")
+            ? "cloud_sandbox"
+            : decision.route
+        bootSandbox =
+          hasWorkspaceTargets &&
+          (executionRoute === "cloud_sandbox" ||
+            executionRoute === "hybrid_cloud_and_device" ||
+            decision.bootSandbox)
+        loadDesktopHosts = forceCloudOnly ? false : decision.loadDesktopHosts
         loadPriorConversations = decision.loadPriorConversations
-        targetHostId = decision.targetHostId
-        targetHostLabel = decision.targetHostLabel
-        if (targetHostId && routingHosts) {
+        targetHostId = forceCloudOnly ? null : decision.targetHostId
+        targetHostLabel = forceCloudOnly ? null : decision.targetHostLabel
+        if (!forceCloudOnly && targetHostId && routingHosts) {
           const matchedHost = routingHosts.find((h) => h.id === targetHostId)
           if (matchedHost) {
             targetHostDetail = matchedHost.gpu ?? `${matchedHost.platform}/${matchedHost.arch}`
@@ -986,7 +991,43 @@ export const createStartTurnHandler = (
           ? { extraPinnedContext: req.extraPinnedContext.trim() }
           : {})
       }
-      const compute: "local" | "sandbox" = isLocalWorker ? "local" : "sandbox"
+      const dispatchedTask =
+        isMultiplayer && speakerAuthor !== undefined
+          ? formatMultiplayerSpeakerTask(task, speakerAuthor)
+          : task
+      const canUseDirectSimpleChat =
+        !isLocalWorker &&
+        executionRoute === "simple_chat" &&
+        !bootSandbox &&
+        !loadDesktopHosts &&
+        attachments.length === 0 &&
+        documentAttachments.length === 0 &&
+        !(req.gated ?? false) &&
+        requestedHarness === "oa-worker" &&
+        requestedProviderAccountId === MANAGED_PROVIDER_ACCOUNT_ID
+      const preparedDirectSimpleChat = canUseDirectSimpleChat
+        ? yield* Effect.promise(() =>
+            prepareDirectSimpleChatStream({
+              managed,
+              stateMgr,
+              model: resolvedModel,
+              task: dispatchedTask,
+              memoryDoc:
+                req.memoryDoc !== undefined
+                  ? req.memoryDoc
+                  : activeProject?.memoryDoc && activeProject.memoryDoc.trim().length > 0
+                    ? activeProject.memoryDoc
+                    : undefined,
+              pinnedContext: pinnedContext.length > 0 ? pinnedContext : undefined,
+              recall: finalRecall.length > 0 ? finalRecall : undefined
+            })
+          )
+        : null
+      const compute: "cloud" | "local" | "sandbox" = isLocalWorker
+        ? "local"
+        : preparedDirectSimpleChat !== null
+          ? "cloud"
+          : "sandbox"
       yield* store
         .recordTurnStart(accountId, {
           id: turnId,
@@ -1164,10 +1205,6 @@ export const createStartTurnHandler = (
           .catch(() => {})
       }
 
-      const dispatchedTask =
-        isMultiplayer && speakerAuthor !== undefined
-          ? formatMultiplayerSpeakerTask(task, speakerAuthor)
-          : task
       const taskPayload = {
         task: dispatchedTask,
         ...(attachments.length > 0 ? { attachments: [...attachments] } : {}),
@@ -1254,38 +1291,13 @@ export const createStartTurnHandler = (
         return new SessionHubError(err.message, err.status)
       }
 
-      const canUseDirectSimpleChat =
-        !isLocalWorker &&
-        executionRoute === "simple_chat" &&
-        !bootSandbox &&
-        !loadDesktopHosts &&
-        attachments.length === 0 &&
-        documentAttachments.length === 0 &&
-        !(req.gated ?? false) &&
-        requestedHarness === "oa-worker" &&
-        requestedProviderAccountId === MANAGED_PROVIDER_ACCOUNT_ID
-
-      let handledByDirectSimpleChat = false
-      if (canUseDirectSimpleChat) {
-        handledByDirectSimpleChat = yield* Effect.promise(() =>
-          tryStartDirectSimpleChat({
-            managed,
-            stateMgr,
-            model: resolvedModel,
-            task: dispatchedTask,
-            memoryDoc:
-              req.memoryDoc !== undefined
-                ? req.memoryDoc
-                : activeProject?.memoryDoc && activeProject.memoryDoc.trim().length > 0
-                  ? activeProject.memoryDoc
-                  : undefined,
-            pinnedContext: pinnedContext.length > 0 ? pinnedContext : undefined,
-            recall: finalRecall.length > 0 ? finalRecall : undefined
-          })
-        )
-      }
-
-      if (!handledByDirectSimpleChat) {
+      if (preparedDirectSimpleChat !== null) {
+        startPreparedDirectSimpleChat(preparedDirectSimpleChat, {
+          managed,
+          stateMgr,
+          model: resolvedModel
+        })
+      } else {
         if (useDirect && backend.direct) {
           yield* backend.direct
             .sendTask(sessionId, taskPayload)

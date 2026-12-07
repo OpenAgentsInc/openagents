@@ -17,7 +17,9 @@ import type {
 } from "@openagentsinc/shared/goal-verification.ts"
 import type { TurnExecutionRoute } from "@openagentsinc/shared/sandbox-boot-decision.ts"
 import {
+  isTurnActivityStale,
   TURN_STATE_CANCELLED,
+  TURN_STATE_RUNNING,
   type SideEffectTarget
 } from "@openagentsinc/shared/turn-recovery.ts"
 import type {
@@ -378,10 +380,27 @@ export class SessionHub extends Context.Service<
             const kind = resolveKind(ctx)
             const callbackUrl = ctx?.callbackUrl
             let session = yield* stateMgr.ensureManaged(accountId, sessionId)
-            const shouldAttachRemote =
+            const isInMemoryDirectCloudTurn =
+              session.activeRoute === "simple_chat" && session.worker === null
+            let shouldAttachRemote =
               backend.mode === "remote_sandbox" &&
+              !isInMemoryDirectCloudTurn &&
               (session.snapshot.status === "running" ||
                 session.snapshot.status === "waiting_approval")
+            if (shouldAttachRemote) {
+              const latestTurn = yield* store
+                .getLatestTurn(session.accountId, sessionId)
+                .pipe(Effect.orElseSucceed(() => null))
+              if (
+                latestTurn !== null &&
+                latestTurn.compute === "cloud" &&
+                latestTurn.state === TURN_STATE_RUNNING &&
+                !latestTurn.stopRequested &&
+                !isTurnActivityStale(latestTurn.updatedAtMs, { maxIdleMs: 90_000 })
+              ) {
+                shouldAttachRemote = false
+              }
+            }
             if (backend.mode === "local_worker" || shouldAttachRemote) {
               session = yield* workerSup
                 .attachWorker(accountId, kind, sessionId, undefined, callbackUrl, {
@@ -394,18 +413,32 @@ export class SessionHub extends Context.Service<
             session.lastActiveAt = Date.now()
             const live = Stream.fromPubSub(session.pubsub)
             const key = sessionKey(session.accountId, sessionId)
+            let lastIdleDbSyncMs = 0
             const liveWithDbFallback =
               backend.mode === "remote_sandbox"
                 ? Stream.merge(
                     live,
-                    Stream.fromSchedule(Schedule.spaced(Duration.seconds(2))).pipe(
-                      Stream.mapEffect(() =>
-                        session.worker !== null ||
-                        session.subscribers === 0 ||
-                        sessions.get(key) !== session
-                          ? Effect.void
-                          : stateMgr.syncManagedFromStore(session, accountId).pipe(Effect.ignore)
-                      ),
+                    Stream.fromSchedule(Schedule.spaced(Duration.millis(180))).pipe(
+                      Stream.mapEffect(() => {
+                        if (
+                          session.worker !== null ||
+                          session.subscribers === 0 ||
+                          sessions.get(key) !== session
+                        ) {
+                          return Effect.void
+                        }
+                        const isActiveTurn =
+                          session.snapshot.status === "running" ||
+                          session.snapshot.status === "waiting_approval"
+                        const nowMs = Date.now()
+                        if (!isActiveTurn && nowMs - lastIdleDbSyncMs < 2_000) {
+                          return Effect.void
+                        }
+                        lastIdleDbSyncMs = nowMs
+                        return stateMgr
+                          .syncManagedFromStore(session, accountId)
+                          .pipe(Effect.ignore)
+                      }),
                       Stream.filter((_): _ is never => false)
                     )
                   )

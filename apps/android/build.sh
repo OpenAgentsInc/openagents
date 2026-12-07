@@ -37,7 +37,17 @@ if [[ -z "${ANDROID_HOME:-}" || ! -d "$ANDROID_HOME/platforms" ]]; then
   exit 1
 fi
 
-if [[ -z "${JAVA_HOME:-}" ]]; then
+need_jdk17=0
+if [[ -z "${JAVA_HOME:-}" || ! -x "${JAVA_HOME}/bin/java" ]]; then
+  need_jdk17=1
+else
+  java_ver_line="$("${JAVA_HOME}/bin/java" -version 2>&1 | head -n 1 || true)"
+  if [[ ! "$java_ver_line" =~ \"(17|21)(\.|\"|-) ]]; then
+    need_jdk17=1
+  fi
+fi
+
+if [[ "$need_jdk17" == "1" ]]; then
   if [[ -d "/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ]]; then
     export JAVA_HOME="/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home"
   elif [[ -d "/usr/local/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home" ]]; then
