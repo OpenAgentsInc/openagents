@@ -545,4 +545,75 @@
       transition: none;
     }
   }
+
+  /* =============================================
+    ValueChip
+  ============================================= */
+  .oa-value-chip {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    box-sizing: border-box;
+    max-width: 100%;
+    height: 24px;
+    margin: 0;
+    padding: 0 6px 0 8px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-control);
+    background: transparent;
+    color: var(--_ink-body);
+    font-family: var(--_font);
+    font-size: var(--_text-ui);
+    line-height: 18px;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: color var(--_dur-fast) var(--_ease),
+      border-color var(--_dur-fast) var(--_ease);
+  }
+  /* The chip is 24px high. Its target is 36px, and 44px on touch. */
+  .oa-value-chip::after {
+    content: "";
+    position: absolute;
+    inset: calc((24px - var(--_target)) / 2 - 1px) -1px;
+  }
+  .oa-value-chip-value {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .oa-value-chip-chevron {
+    flex: none;
+    color: var(--_ink-muted);
+    transition: transform var(--_dur-fast) var(--_ease);
+  }
+  @media (hover: hover) {
+    .oa-value-chip:not(:disabled):hover {
+      border-color: var(--_hairline-strong);
+      color: var(--_ink-primary);
+    }
+  }
+  .oa-value-chip:focus-visible,
+  .oa-value-chip[aria-expanded="true"] {
+    outline: 0;
+    border-color: var(--_hairline-strong);
+    color: var(--_ink-primary);
+  }
+  .oa-value-chip[aria-expanded="true"] .oa-value-chip-chevron {
+    transform: rotate(180deg);
+  }
+  .oa-value-chip:disabled {
+    color: var(--_ink-faint);
+    cursor: default;
+  }
+  .oa-value-chip:disabled .oa-value-chip-chevron {
+    color: var(--_ink-faint);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .oa-value-chip,
+    .oa-value-chip-chevron {
+      transition: none;
+    }
+  }
 }
