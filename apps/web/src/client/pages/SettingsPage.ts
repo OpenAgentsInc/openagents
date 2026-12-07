@@ -6,16 +6,15 @@ import { ActivityLogDisplayMode, AUTO_SETTLE_DEFAULT_INACTIVE_DAYS, ScreenReader
 import { formatCompactTokens, formatResetCountdown, formatUsdSpend, type ProviderQuotaSnapshot, quotaToneForPct, UsageSummary } from "@openagentsinc/shared/usage.ts"
 import { normalizeCustomDictionary, parseCustomDictionaryInput } from "@openagentsinc/shared/voice.ts"
 import { ENABLE_TEAMS_AND_PROJECTS_UI, isWebExtendedWorkspaceUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
-import { Item, ItemContent, ItemDescription, ItemTitle } from "@openagentsinc/ui/ai"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Alert, Badge, Button, Input, SegmentedControl, Switch } from "@openagentsinc/ui/primitives"
+import { Alert, Button, Input, SegmentedControl, Switch } from "@openagentsinc/ui/primitives"
 import {
   DEFAULT_VOICE_DICTIONARY_SUGGESTIONS,
   KeybindingOverrideEntry,
   KeybindingsEditor,
   renderVoiceSettingsPanel,
   SettingsAdvanced,
-  SettingsCreditsSummaryCard,
+  SettingsNote,
   SettingsRow,
   SettingsSection as SettingsSectionView,
   SettingsShell,
@@ -23,6 +22,7 @@ import {
 } from "@openagentsinc/ui/workbench"
 import {
   AccountRow,
+  CreditsRow,
   filterSettingsSections,
   GitHubRow,
   LinkRow,
@@ -859,8 +859,8 @@ const buildUnifiedQuotaCards = (input: {
   cards.push({
     id: "openagents-managed",
     providerKey: "openagents",
-    title: "OpenAgents Managed Credits",
-    plan: "USD Credits",
+    title: "OpenAgents",
+    plan: "",
     statusLabel:
       input.effectiveCreditsMicros > 0 || input.hasActiveSyncedCredit
         ? `Balance ${input.balanceDisplay}`
@@ -869,12 +869,12 @@ const buildUnifiedQuotaCards = (input: {
       input.effectiveCreditsMicros > 0 || input.hasActiveSyncedCredit ? "success" : "secondary",
     windows: [
       {
-        label: "Monthly credit utilization",
+        label: "this month",
         usedPct: creditUsedPct,
         resetText: `${formatUsdSpend(monthMicros)} used`
       },
       {
-        label: "Active session context",
+        label: "context",
         usedPct: input.ctxPct,
         resetText: `${input.usage?.activeRuns ?? 0} running`
       }
@@ -934,19 +934,19 @@ const buildUnifiedQuotaCards = (input: {
     {
       key: "anthropic",
       id: "canonical-anthropic",
-      title: "Claude (Anthropic)",
+      title: "Claude",
       windowLabel: "5-hour & weekly rate window"
     },
     {
       key: "openai",
       id: "canonical-openai",
-      title: "OpenAI / Codex",
+      title: "OpenAI",
       windowLabel: "Subscription & API quota"
     },
     {
       key: "google",
       id: "canonical-google",
-      title: "Gemini (Google)",
+      title: "Gemini",
       windowLabel: "Daily token & RPM window"
     }
   ]
@@ -957,8 +957,8 @@ const buildUnifiedQuotaCards = (input: {
       id: entry.id,
       providerKey: entry.key,
       title: entry.title,
-      plan: "BYO Provider",
-      statusLabel: "Ready to connect",
+      plan: "",
+      statusLabel: "Not connected",
       statusColor: "secondary",
       windows: [
         {
@@ -967,7 +967,7 @@ const buildUnifiedQuotaCards = (input: {
           resetText: "No quota usage recorded"
         }
       ],
-      note: "Connect in Settings → Connected Accounts to track live quota windows."
+      note: ""
     })
   }
 
@@ -1279,16 +1279,6 @@ export const SettingsPage = Html.component({
           ? "$0.00"
           : "—"
     const resolvedBalanceDisplay = balanceDisplay
-    const balanceDescription = hasPromoUsd
-      ? effectiveCreditsExpiryMs !== null
-        ? `USD promotional credits available · expires ${formatExpiryDate(effectiveCreditsExpiryMs)}`
-        : "USD credits available for cloud sandboxes and model turns."
-      : hasActiveSyncedCredit
-        ? "Account credits are active and synced for cloud execution."
-        : hasBalanceSource
-          ? "No USD credits currently remaining on this account."
-          : "Live credit balance will appear here once synced for your account."
-
     const extendedUi = isWebExtendedWorkspaceUiEnabled()
     const teamsProjectsUi = ENABLE_TEAMS_AND_PROJECTS_UI || extendedUi
     const visibleSections = WEB_SECTIONS.filter(
@@ -1623,366 +1613,280 @@ export const SettingsPage = Html.component({
           card.id !== "openagents-managed" && !card.id.startsWith("canonical-")
       )
 
-      const renderQuotaCardList = (
-        heading: string,
-        cards: ReadonlyArray<UnifiedQuotaCard>
-      ) =>
-        h.div
-          .class("flex flex-col gap-2")
-          .attrs({ "data-testid": "account-usage-providers" })
+      const quotaRing = (card: UnifiedQuotaCard) =>
+        card.statusColor === "success"
+          ? ({ state: "semantic", tone: "ok", label: card.statusLabel } as const)
+          : card.statusColor === "warning"
+            ? ({ state: "semantic", tone: "warn", label: card.statusLabel } as const)
+            : card.statusColor === "danger"
+              ? ({ state: "semantic", tone: "alert", label: card.statusLabel } as const)
+              : ({ label: card.statusLabel } as const)
+
+      const renderQuotaCard = (card: UnifiedQuotaCard) => {
+        const connectable = card.id.startsWith("canonical-")
+        const windows = connectable ? [] : card.windows
+        const head = windows[0]
+        const value = (w: UnifiedQuotaCard["windows"][number]) => {
+          const pct = Math.min(100, Math.max(0, Math.round(w.usedPct)))
+          return h.span
+            .class("oa-settings-value")
+            .attrs({
+              "data-testid": `usage-quota-bar-${card.id}`,
+              "data-tone": quotaToneForPct(pct)
+            })
+            .children(
+              w.resetText ? h.span.class("oa-inline-pair-muted").children(w.resetText) : null,
+              h.span.class("oa-inline-pair-primary").children(`${pct}%`)
+            )
+        }
+        return h.div
+          .key(card.id)
+          .attrs({ "data-testid": `usage-quota-card-${card.id}` })
           .children(
-            h.div.class("oa-text-12 font-medium text-secondary").children(heading),
-            ...cards.map((card) =>
-              Item(h, {
-                variant: "outline",
-                attrs: { "data-testid": `usage-quota-card-${card.id}` }
+            SettingsRow(h, {
+              key: `usage-quota-${card.id}`,
+              ring: quotaRing(card),
+              pair: {
+                primary: card.title,
+                ...(head !== undefined
+                  ? { muted: head.label }
+                  : card.statusColor === "danger"
+                    ? { muted: card.statusLabel }
+                    : {})
+              },
+              ...(card.note !== "" && !connectable
+                ? { hint: { id: `usage-quota-hint-${card.id}`, sentence: card.note } }
+                : {}),
+              control:
+                head !== undefined
+                  ? value(head)
+                  : connectable && extendedUi
+                    ? SettingsRowAction(h, {
+                        label: "Connect",
+                        onClick: SettingsPageMessage.SelectedSection({ section: "accounts" }),
+                        testId: `usage-quota-connect-${card.id}`
+                      })
+                    : undefined
+            }),
+            ...windows.slice(1).map((w) =>
+              SettingsRow(h, {
+                key: `usage-quota-${card.id}-${w.label}`,
+                pair: { primary: "", muted: w.label },
+                control: value(w)
               })
-                .key(card.id)
-                .children(
-                  ItemContent(h, [
-                    ItemTitle(
-                      h,
-                      h.span
-                        .class("inline-flex flex-wrap items-center gap-2")
-                        .children(
-                          h.span(card.title),
-                          card.plan
-                            ? Badge(h, {
-                                color: "secondary",
-                                variant: "soft",
-                                size: "sm",
-                                children: card.plan
-                              })
-                            : null,
-                          Badge(h, {
-                            color: card.statusColor,
-                            variant: "soft",
-                            size: "sm",
-                            children: card.statusLabel
-                          })
-                        )
-                    ),
-                    card.windows.length > 0
-                      ? h.div.class("mt-2 flex flex-col gap-2").children(
-                          ...card.windows.map((w) => {
-                            const pct = Math.min(100, Math.max(0, Math.round(w.usedPct)))
-                            const tone = quotaToneForPct(pct)
-                            return h.div
-                              .key(`${card.id}-${w.label}`)
-                              .class("flex flex-col gap-1")
-                              .children(
-                                h.div
-                                  .class(
-                                    "flex items-center justify-between gap-2 text-xs text-secondary"
-                                  )
-                                  .children(
-                                    h.span(w.label),
-                                    h.span
-                                      .class("font-mono text-[11px] tabular-nums")
-                                      .children(
-                                        w.resetText ? `${pct}% · ${w.resetText}` : `${pct}%`
-                                      )
-                                  ),
-                                h.div
-                                  .attrs({
-                                    "data-testid": `usage-quota-bar-${card.id}`,
-                                    "data-tone": tone
-                                  })
-                                  .class(
-                                    "h-1.5 w-full overflow-hidden rounded-full bg-surface-tertiary"
-                                  )
-                                  .children(
-                                    h.div
-                                      .class(
-                                        tone === "critical"
-                                          ? "h-full rounded-full bg-primary transition-[width] duration-200"
-                                          : "h-full rounded-full bg-primary opacity-80 transition-[width] duration-200"
-                                      )
-                                      .style({
-                                        width: `${pct > 0 ? Math.max(4, pct) : 0}%`
-                                      })
-                                  )
-                              )
-                          })
-                        )
-                      : null,
-                    card.note ? ItemDescription(h, card.note) : null
-                  ])
-                )
             )
           )
+      }
+
+      const renderQuotaCardList = (cards: ReadonlyArray<UnifiedQuotaCard>) =>
+        SettingsSectionView(h, {
+          key: "usage-limits",
+          title: "Limits",
+          testId: "account-usage-providers",
+          rows: cards.map(renderQuotaCard)
+        })
 
       const envFilterOptions: ReadonlyArray<{ readonly value: UsageEnvFilter; readonly label: string }> = [
-        { value: "all", label: "All environments" },
-        { value: "cloud", label: "Cloud Sandbox" },
+        { value: "all", label: "Everywhere" },
+        { value: "cloud", label: "Cloud" },
         { value: "desktop", label: "Desktop" }
       ]
       const providerFilterOptions: ReadonlyArray<{
         readonly value: UsageProviderFilter
         readonly label: string
       }> = [
-        { value: "all", label: "All providers" },
+        { value: "all", label: "All" },
         { value: "openagents", label: "OpenAgents" },
         { value: "anthropic", label: "Claude" },
-        { value: "openai", label: "OpenAI / Codex" },
+        { value: "openai", label: "OpenAI" },
         { value: "google", label: "Gemini" }
       ]
 
       const renderModelTable = (mode: "cost" | "tokens") =>
-        h.div
-          .attrs({ "data-testid": "usage-model-breakdown-table" })
-          .class("overflow-x-auto rounded-xl border border-default bg-surface")
-          .children(
-            h.div
-              .class(
-                "flex items-center justify-between border-b border-subtle px-4 py-2.5 text-xs font-medium text-secondary"
-              )
-              .children(
-                h.span("Per-model breakdown"),
-                h.span.class("font-mono text-[11px] text-tertiary").children(
-                  mode === "cost" ? "Today USD" : "Today tokens"
-                )
-              ),
-            filteredModelRows.length === 0
-              ? h.div.class("px-4 py-6 text-center text-xs text-tertiary").children(
-                  "No model usage recorded for the selected filters."
-                )
-              : h.table.class("w-full border-collapse text-left text-xs").children(
-                  h.thead.class("border-b border-subtle text-[11px] uppercase tracking-wider text-tertiary").children(
-                    h.tr.children(
-                      h.th.class("px-4 py-2 font-medium").children("Model"),
-                      h.th.class("px-3 py-2 font-medium").children("Provider"),
-                      h.th.class("px-3 py-2 text-right font-medium").children(
-                        mode === "cost" ? "Tokens" : "In / Out"
-                      ),
-                      h.th.class("px-3 py-2 text-right font-medium").children(
-                        mode === "cost" ? "Est. Cost" : "Cached"
-                      ),
-                      h.th.class("hidden w-32 px-4 py-2 font-medium sm:table-cell").children("Share")
-                    )
+        SettingsSectionView(h, {
+          key: `usage-models-${mode}`,
+          title: "Models",
+          testId: "usage-model-breakdown-table",
+          rows: filteredModelRows.map((row) =>
+            SettingsRow(h, {
+              key: `usage-model-${row.id}`,
+              pair: { primary: row.model, muted: row.providerLabel },
+              control: h.span.class("oa-settings-value").children(
+                h.span
+                  .class("oa-inline-pair-muted")
+                  .children(
+                    mode === "cost"
+                      ? formatCompactTokens(row.totalTokens)
+                      : `${formatCompactTokens(row.inputTokens)} / ${formatCompactTokens(row.outputTokens)}`
                   ),
-                  h.tbody.class("divide-y divide-border-subtle").children(
-                    ...filteredModelRows.map((row) =>
-                      h.tr.key(row.id).class("text-secondary").children(
-                        h.td.class("px-4 py-2.5 font-mono text-primary").children(row.model),
-                        h.td.class("px-3 py-2.5").children(row.providerLabel),
-                        h.td.class("px-3 py-2.5 text-right font-mono tabular-nums").children(
-                          mode === "cost"
-                            ? formatCompactTokens(row.totalTokens)
-                            : `${formatCompactTokens(row.inputTokens)} / ${formatCompactTokens(row.outputTokens)}`
-                        ),
-                        h.td
-                          .class("px-3 py-2.5 text-right font-mono font-medium text-primary tabular-nums")
-                          .children(
-                            mode === "cost"
-                              ? formatUsdSpend(row.costMicros)
-                              : formatCompactTokens(row.cachedTokens)
-                          ),
-                        h.td.class("hidden px-4 py-2.5 sm:table-cell").children(
-                          h.div.class("flex items-center gap-2").children(
-                            h.div
-                              .class("h-1.5 flex-1 overflow-hidden rounded-full bg-surface-tertiary")
-                              .children(
-                                h.div
-                                  .class("h-full rounded-full bg-primary")
-                                  .style({ width: `${Math.max(row.sharePct > 0 ? 6 : 0, row.sharePct)}%` })
-                              ),
-                            h.span.class("w-8 text-right font-mono text-[11px] tabular-nums").children(
-                              `${row.sharePct}%`
-                            )
-                          )
-                        )
-                      )
-                    )
+                h.span
+                  .class("oa-inline-pair-primary")
+                  .children(
+                    mode === "cost"
+                      ? formatUsdSpend(row.costMicros)
+                      : formatCompactTokens(row.cachedTokens)
                   )
-                )
-          )
+              )
+            })
+          ),
+          after:
+            filteredModelRows.length === 0
+              ? [SettingsNote(h, { text: "No usage" })]
+              : []
+        })
+
+      const filterPill = (options: {
+        readonly key: string
+        readonly testId: string
+        readonly active: boolean
+        readonly label: string
+        readonly onClick: SettingsPageMessage
+      }) =>
+        Button(h, {
+          key: options.key,
+          color: "secondary",
+          variant: options.active ? "soft" : "ghost",
+          size: "xs",
+          attrs: {
+            "data-testid": options.testId,
+            "aria-pressed": options.active ? "true" : "false"
+          },
+          onClick: options.onClick,
+          children: options.label
+        })
 
       return h.div
-        .class("flex flex-col gap-4")
+        .class("oa-settings-shell-section")
         .attrs({
           "data-testid": "account-credits-panel",
           "data-usage-tab": model.usageTab
         })
         .children(
-          SettingsCreditsSummaryCard(h, {
-            title: "OpenAgents Credits",
-            layout: "hero",
-            showUsdBadge: true,
-            usdBadgeActive: effectiveCreditsMicros > 0 || hasActiveSyncedCredit,
-            amountDisplay: resolvedBalanceDisplay,
-            description: balanceDescription,
-            amountTestId: "account-credits-amount",
-            refreshWithIcon: true,
-            refreshTestId: "account-credits-refresh-btn",
-            onRefresh: SettingsPageMessage.ClickedRefreshBalance()
+          SettingsSectionView(h, {
+            key: "usage-summary",
+            title: "Usage",
+            hideTitle: true,
+            testId: "account-usage-metrics",
+            rows: [
+              CreditsRow(h, {
+                amount: resolvedBalanceDisplay,
+                ...(effectiveCreditsExpiryMs !== null && hasPromoUsd
+                  ? { detail: `until ${formatExpiryDate(effectiveCreditsExpiryMs)}` }
+                  : {}),
+                amountTestId: "account-credits-amount",
+                refreshTestId: "account-credits-refresh-btn",
+                onRefresh: SettingsPageMessage.ClickedRefreshBalance()
+              }),
+              SettingsRow(h, {
+                key: "usage-today",
+                label: "Today",
+                control: h.span.class("oa-settings-value").children(
+                  h.span
+                    .class("oa-inline-pair-muted")
+                    .children(
+                      model.usageTab === "tokens"
+                        ? `${todayInput} in / ${todayOutput} out`
+                        : `${todayTokens} tokens`
+                    ),
+                  h.span
+                    .class("oa-inline-pair-primary")
+                    .children(model.usageTab === "tokens" ? todayTokens : todaySpend)
+                )
+              }),
+              model.usageTab === "tokens"
+                ? SettingsRow(h, {
+                    key: "usage-cached",
+                    label: "Cached",
+                    control: h.span.class("oa-settings-value").children(
+                      h.span.class("oa-inline-pair-muted").children(`${cacheHitPct}%`),
+                      h.span.class("oa-inline-pair-primary").children(todayCached)
+                    )
+                  })
+                : SettingsRow(h, {
+                    key: "usage-month",
+                    label: "This month",
+                    control: h.span.class("oa-settings-value").children(
+                      h.span.class("oa-inline-pair-primary").children(monthSpend)
+                    )
+                  }),
+              SettingsRow(h, {
+                key: "usage-context",
+                label: "Context",
+                control: h.span.class("oa-settings-value").children(
+                  h.span
+                    .class("oa-inline-pair-muted")
+                    .children(`${usage?.activeRuns ?? 0} running`),
+                  h.span.class("oa-inline-pair-primary").children(`${ctxPct}%`)
+                )
+              })
+            ]
           }),
 
-          // Cost | Tokens | Limits Segmented Tabs + Environment / Provider Filter Pills
-          h.div.class("flex flex-col gap-2.5").children(
-            h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-              SegmentedControl(h, {
-                key: "usage-view-tabs",
-                value: model.usageTab,
-                size: "sm",
-                ariaLabel: "Usage view",
-                testId: "usage-view-tabs",
-                options: [
-                  { value: "cost", label: "Cost" },
-                  { value: "tokens", label: "Tokens" },
-                  { value: "limits", label: "Limits" }
-                ],
-                onChange: (tab) => SettingsPageMessage.SelectedUsageTab({ tab })
-              }),
-              h.div
-                .attrs({ "data-testid": "usage-env-filters" })
-                .class("flex flex-wrap items-center gap-1")
-                .children(
-                  ...envFilterOptions.map((opt) => {
-                    const active = model.usageEnvFilter === opt.value
-                    return Button(h, {
-                      key: `usage-env-${opt.value}`,
-                      color: "secondary",
-                      variant: active ? "soft" : "ghost",
-                      size: "xs",
-                      pill: true,
-                      attrs: {
-                        "data-testid": `usage-env-filter-${opt.value}`,
-                        "aria-pressed": active ? "true" : "false"
-                      },
-                      onClick: SettingsPageMessage.SelectedUsageEnvFilter({ env: opt.value }),
-                      children: opt.label
+          h.div.class("oa-settings-filters").children(
+            SegmentedControl(h, {
+              key: "usage-view-tabs",
+              value: model.usageTab,
+              size: "sm",
+              ariaLabel: "Usage view",
+              testId: "usage-view-tabs",
+              options: [
+                { value: "cost", label: "Cost" },
+                { value: "tokens", label: "Tokens" },
+                { value: "limits", label: "Limits" }
+              ],
+              onChange: (tab) => SettingsPageMessage.SelectedUsageTab({ tab })
+            }),
+            h.div
+              .attrs({ "data-testid": "usage-env-filters", role: "group", "aria-label": "Where" })
+              .class("oa-settings-filter-group")
+              .children(
+                ...envFilterOptions.map((opt) =>
+                  filterPill({
+                    key: `usage-env-${opt.value}`,
+                    testId: `usage-env-filter-${opt.value}`,
+                    active: model.usageEnvFilter === opt.value,
+                    label: opt.label,
+                    onClick: SettingsPageMessage.SelectedUsageEnvFilter({ env: opt.value })
+                  })
+                )
+              ),
+            h.div
+              .attrs({ "data-testid": "usage-filters", role: "group", "aria-label": "Provider" })
+              .class("oa-settings-filter-group")
+              .children(
+                ...providerFilterOptions.map((opt) =>
+                  filterPill({
+                    key: `usage-prov-${opt.value}`,
+                    testId: `usage-provider-filter-${opt.value}`,
+                    active: model.usageProviderFilter === opt.value,
+                    label: opt.label,
+                    onClick: SettingsPageMessage.SelectedUsageProviderFilter({
+                      provider: opt.value
                     })
                   })
                 )
-            ),
-            h.div
-              .attrs({ "data-testid": "usage-filters" })
-              .class("flex flex-wrap items-center gap-1")
-              .children(
-                ...providerFilterOptions.map((opt) => {
-                  const active = model.usageProviderFilter === opt.value
-                  return Button(h, {
-                    key: `usage-prov-${opt.value}`,
-                    color: "secondary",
-                    variant: active ? "soft" : "outline",
-                    size: "xs",
-                    pill: true,
-                    attrs: {
-                      "data-testid": `usage-provider-filter-${opt.value}`,
-                      "aria-pressed": active ? "true" : "false"
-                    },
-                    onClick: SettingsPageMessage.SelectedUsageProviderFilter({
-                      provider: opt.value
-                    }),
-                    children: opt.label
-                  })
-                })
               )
           ),
 
-          // Summary Metric Strip
-          h.div
-            .class("grid grid-cols-1 gap-2 sm:grid-cols-3")
-            .attrs({ "data-testid": "account-usage-metrics" })
-            .children(
-              model.usageTab === "tokens"
-                ? Item(h, { variant: "muted" }).children(
-                    ItemContent(h, [
-                      ItemDescription(h, "Today tokens"),
-                      h.div
-                        .class("font-mono text-sm font-semibold text-primary tabular-nums")
-                        .children(todayTokens),
-                      ItemDescription(h, `${todayInput} in · ${todayOutput} out`)
-                    ])
-                  )
-                : Item(h, { variant: "muted" }).children(
-                    ItemContent(h, [
-                      ItemDescription(h, "Today spend"),
-                      h.div
-                        .class("font-mono text-sm font-semibold text-primary tabular-nums")
-                        .children(todaySpend),
-                      ItemDescription(h, `${todayTokens} tokens`)
-                    ])
-                  ),
-              model.usageTab === "tokens"
-                ? Item(h, { variant: "muted" }).children(
-                    ItemContent(h, [
-                      ItemDescription(h, "Prompt cache"),
-                      h.div
-                        .class("font-mono text-sm font-semibold text-primary tabular-nums")
-                        .children(todayCached),
-                      ItemDescription(h, `${cacheHitPct}% cache hit ratio`)
-                    ])
-                  )
-                : Item(h, { variant: "muted" }).children(
-                    ItemContent(h, [
-                      ItemDescription(h, "Month spend"),
-                      h.div
-                        .class("font-mono text-sm font-semibold text-primary tabular-nums")
-                        .children(monthSpend),
-                      ItemDescription(h, "USD total")
-                    ])
-                  ),
-              Item(h, { variant: "muted" }).children(
-                ItemContent(h, [
-                  ItemDescription(h, "Active context"),
-                  h.div
-                    .class("font-mono text-sm font-semibold text-primary tabular-nums")
-                    .children(`${ctxPct}%`),
-                  ItemDescription(h, `${usage?.activeRuns ?? 0} running`)
-                ])
-              )
-            ),
-
-          // Active Tab Body
           model.usageTab === "cost"
             ? h.div
                 .attrs({ "data-testid": "usage-tab-panel-cost" })
-                .class("flex flex-col gap-3")
+                .class("oa-settings-shell-section")
                 .children(
                   renderModelTable("cost"),
                   liveObservedQuotaCards.length > 0
-                    ? renderQuotaCardList(
-                        "Connected Providers & Quotas",
-                        liveObservedQuotaCards
-                      )
+                    ? renderQuotaCardList(liveObservedQuotaCards)
                     : null
                 )
             : model.usageTab === "tokens"
               ? h.div
                   .attrs({ "data-testid": "usage-tab-panel-tokens" })
-                  .class("flex flex-col gap-3")
-                  .children(
-                    Item(h, { variant: "outline" }).children(
-                      ItemContent(h, [
-                        ItemTitle(h, "Active session context fill"),
-                        ItemDescription(
-                          h,
-                          `${ctxPct}% of active model context window currently occupied.`
-                        ),
-                        h.div
-                          .class(
-                            "mt-2 h-2 w-full overflow-hidden rounded-full bg-surface-tertiary"
-                          )
-                          .children(
-                            h.div
-                              .class("h-full rounded-full bg-primary transition-[width] duration-200")
-                              .style({ width: `${Math.max(ctxPct > 0 ? 4 : 0, ctxPct)}%` })
-                          )
-                      ])
-                    ),
-                    renderModelTable("tokens")
-                  )
+                  .class("oa-settings-shell-section")
+                  .children(renderModelTable("tokens"))
               : h.div
                   .attrs({ "data-testid": "usage-tab-panel-limits" })
-                  .class("flex flex-col gap-2.5")
-                  .children(
-                    renderQuotaCardList(
-                      "Connected Providers & Quota Limits",
-                      filteredQuotaCards
-                    )
-                  )
+                  .class("oa-settings-shell-section")
+                  .children(renderQuotaCardList(filteredQuotaCards))
         )
     }
 
