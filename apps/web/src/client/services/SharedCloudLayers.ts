@@ -126,6 +126,7 @@ import {
   PlatformCapabilities,
   PlatformCapabilitiesQuery
 } from "./PlatformCapabilities.ts"
+import { TeamDocsLayersConvex } from "../queries/TeamDocsQueries.ts"
 
 export interface SharedCloudQueryHooks {
   readonly onProjectWorkspaceLoaded?: ((bundle: ProjectWorkspaceBundle) => void) | undefined
@@ -164,6 +165,8 @@ export const makeSharedCloudQueriesLayer = (hooks?: SharedCloudQueryHooks) => {
   const signedOutOpts =
     hooks?.isSignedOut !== undefined ? { isSignedOut: hooks.isSignedOut } : undefined
   return Layer.mergeAll(
+    // Team docs: the queries and the commands, on Convex with REST polling behind it.
+    TeamDocsLayersConvex,
     DesktopHostsQuery.makeLayerConvex(signedOutOpts),
     TeamsQuery.makeLayerConvex(signedOutOpts),
     TeamDetailsQuery.makeLayerConvex(signedOutOpts),

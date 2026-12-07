@@ -5,6 +5,7 @@ import { HttpServer } from "effect/http"
 import { document } from "virtual:effect/ui/document"
 import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
+import { TeamDocsQueriesSsr } from "../client/queries/TeamDocsQueries.ts"
 import { BriefingsQueriesSsr } from "../client/queries/BriefingQueries.ts"
 import { BrowserSessionQueriesSsr } from "../client/queries/BrowserSessionQueries.ts"
 import { ConsumerAppsQueriesSsr } from "../client/queries/ConsumerAppQueries.ts"
@@ -469,6 +470,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
         }
       })
     ),
+    TeamDocsQueriesSsr,
     DesktopHostsQuery.layerSsr,
     TeamsQuery.layerSsr,
     TeamDetailsQuery.layerSsr,

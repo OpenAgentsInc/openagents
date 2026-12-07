@@ -265,6 +265,10 @@ export const AppModel = Schema.Struct({
   preZenSidebarOpen: Schema.Boolean,
   /** The navigation tree the mark opens on phone and in focus mode. */
   navTreeOpen: Schema.Boolean,
+  /** The open team doc, as its page last reported it: the header shows these. */
+  teamDocTitle: Schema.String,
+  teamDocSync: Schema.Literals(["idle", "saving", "offline", "rejected"]),
+  teamDocShareOpen: Schema.Boolean,
   minimapEnabled: Schema.Boolean,
   advancedProjectView: Schema.Boolean,
   autoSettleInactiveDays: Schema.Number,
@@ -357,6 +361,15 @@ export const AppMessage = UiSchema.TaggedEnum({
   OpenedChatWithPrompt: { prompt: Schema.String },
   OpenedEnvironments: {},
   OpenedTeams: {},
+  /** Opens a team's docs: the list, or one doc. */
+  OpenedTeamDocs: { teamId: Schema.String, docId: Schema.NullOr(Schema.String) },
+  ChangedTeamDocHeader: {
+    title: Schema.String,
+    sync: Schema.Literals(["idle", "saving", "offline", "rejected"])
+  },
+  SetTeamDocShare: { open: Schema.Boolean },
+  RequestedCopyTeamDocLink: { teamId: Schema.String, docId: Schema.String },
+  RequestedArchiveTeamDoc: { teamId: Schema.String, docId: Schema.String },
   OpenedProjects: {},
   RequestedPickFolder: {},
   SettledPickFolder: { result: PickFolderAck },
@@ -571,6 +584,8 @@ export const isChatWorkspaceRoute = (route: AppRoute): boolean =>
   route._tag === "Projects" ||
   route._tag === "ProjectWorkspace" ||
   route._tag === "Teams" ||
+  route._tag === "TeamDocs" ||
+  route._tag === "TeamDoc" ||
   route._tag === "Environments" ||
   route._tag === "Settings" ||
   route._tag === "SettingsKeybindings" ||
@@ -659,6 +674,10 @@ export const authRedirectPathForRoute = (route: AppRoute): string =>
           ? `/projects/${encodeURIComponent(route.params.id)}`
           : route._tag === "Teams"
             ? "/teams"
+            : route._tag === "TeamDocs"
+            ? `/teams/${encodeURIComponent(route.params.teamId)}/docs`
+            : route._tag === "TeamDoc"
+            ? `/teams/${encodeURIComponent(route.params.teamId)}/docs/${encodeURIComponent(route.params.docId)}`
             : route._tag === "Environments"
               ? "/environments"
               : route._tag === "Settings"
@@ -763,6 +782,9 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     activityLogMode: "show_all" as const,
     preZenSidebarOpen: true,
     navTreeOpen: false,
+    teamDocTitle: "",
+    teamDocSync: "idle" as const,
+    teamDocShareOpen: false,
     minimapEnabled: true,
     advancedProjectView: false,
     autoSettleInactiveDays: AUTO_SETTLE_DEFAULT_INACTIVE_DAYS,

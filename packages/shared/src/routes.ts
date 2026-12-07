@@ -26,6 +26,10 @@ export const AppRoute = Route.union({
   PullRequests: Route.make("/pull-requests"),
   Issues: Route.make("/issues"),
   Teams: Route.make("/teams"),
+  TeamDocs: Route.make("/teams/:teamId/docs", { params: { teamId: Schema.String } }),
+  TeamDoc: Route.make("/teams/:teamId/docs/:docId", {
+    params: { teamId: Schema.String, docId: Schema.String }
+  }),
   Environments: Route.make("/environments"),
   Settings: Route.make("/settings"),
   SettingsAccounts: Route.make("/settings/accounts"),

@@ -662,7 +662,7 @@ describe("Team docs", () => {
       })
     )
 
-    it("serves the six REST routes and answers 404 for a doc the caller cannot see", async () => {
+    it("serves the REST routes and answers 404 for a doc the caller cannot see", async () => {
       const teams = TeamProjectStore.makeMemory()
       const docs = TeamDocStore.makeMemory(teams)
       const syncLayer = Layer.sync(SyncTokenService, () => SyncTokenService.makeEphemeral())
@@ -754,6 +754,29 @@ describe("Team docs", () => {
         expect(detail.version).toBe(1)
         expect(detail.images).toEqual([{ ...image, mimeType: "image/png" }])
 
+        // Live editing over REST: push a step, read it back, and a stale push is refused.
+        const step = JSON.stringify({
+          stepType: "replace",
+          from: 1,
+          to: 1,
+          slice: { content: [{ type: "text", text: "A" }] }
+        })
+        const pushRes = await call("POST", `${docPath}/steps`, { version: 1, steps: [step], clientId: "c1" })
+        expect(pushRes.status).toBe(200)
+        expect(await pushRes.json()).toEqual({ ok: true, version: 2 })
+        const staleRes = await call("POST", `${docPath}/steps`, { version: 1, steps: [step], clientId: "c2" })
+        expect(await staleRes.json()).toEqual({ ok: false, version: 2 })
+        const sinceRes = await call("GET", `${docPath}/steps?since=1`)
+        expect(sinceRes.status).toBe(200)
+        expect(await sinceRes.json()).toEqual({
+          version: 2,
+          steps: [{ version: 2, stepJson: step, clientId: "c1" }]
+        })
+        expect((await call("GET", `${docPath}/steps?since=-1`)).status).toBe(400)
+        expect(firstText(((await (await call("GET", docPath)).json()) as { doc: TeamDocDetail }).doc.docJson)).toBe(
+          "ARewritten"
+        )
+
         // A `people` doc in my team that does not list me: 404 everywhere, and not in my list.
         await Effect.runPromise(
           teams.inviteMember(me, team.id, { email: "other@openagents.com", role: "member" }, { accountId: OTHER })
@@ -766,6 +789,8 @@ describe("Team docs", () => {
         expect((await call("PATCH", hiddenPath, { title: "Mine now" })).status).toBe(404)
         expect((await call("PUT", `${hiddenPath}/content`, { docJson: paragraphDoc("x") })).status).toBe(404)
         expect((await call("POST", `${hiddenPath}/images`, { mimeType: "image/png", dataBase64: png })).status).toBe(404)
+        expect((await call("GET", `${hiddenPath}/steps?since=0`)).status).toBe(404)
+        expect((await call("POST", `${hiddenPath}/steps`, { version: 0, steps: [step], clientId: "c1" })).status).toBe(404)
         expect((await call("GET", `${base}/doc_missing`)).status).toBe(404)
         const afterHidden = (await (await call("GET", base)).json()) as { docs: ReadonlyArray<TeamDocSummary> }
         expect(afterHidden.docs.map((d) => d.docId)).toEqual([created.docId])

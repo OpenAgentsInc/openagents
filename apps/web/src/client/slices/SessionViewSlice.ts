@@ -680,12 +680,16 @@ export interface WorkspaceHeaderViewContext {
   readonly onProjectsScreen: boolean
   readonly onProjectWorkspaceScreen: boolean
   readonly onTeamsScreen: boolean
+  /** The team whose docs are open, and the open doc, or null. */
+  readonly teamDocs: { readonly teamId: string; readonly docId: string | null } | null
   readonly onEnvironmentsScreen: boolean
   readonly onSettingsScreen: boolean
   readonly settingsSection: SettingsSection | null
   readonly workspaceProject: ProjectRecord | null
   readonly headerProject: ProjectRecord | null
   readonly sessionTitle: string
+  /** The open team doc's title, as its page reported it. */
+  readonly teamDocTitle: string
   readonly status: SessionSnapshot["status"]
   readonly isEmptyChat: boolean
   readonly isLoadingConversation: boolean
@@ -705,6 +709,12 @@ const workspaceHeaderTitle = (ctx: WorkspaceHeaderViewContext): string =>
       ? (ctx.workspaceProject?.name ?? "Project")
       : ctx.onTeamsScreen
         ? "Teams"
+        : ctx.teamDocs !== null
+        ? ctx.teamDocs.docId === null
+          ? "Docs"
+          : ctx.teamDocTitle.length > 0
+          ? ctx.teamDocTitle
+          : "Untitled"
         : ctx.onEnvironmentsScreen
           ? "Environments"
           : ctx.onSettingsScreen
@@ -742,6 +752,9 @@ export const buildWorkspaceHeaderMenu = (
           }
         ]
       : []),
+    ...(ctx.teamsProjectsUi && ctx.activeTeamId !== null && ctx.teamDocs?.docId !== null
+      ? [{ value: "docs", label: "Docs", icon: "file-text" as const, testId: "header-team-docs" }]
+      : []),
     ...(ctx.onChatScreen && ctx.headerProject !== null
       ? [
           {
@@ -751,6 +764,13 @@ export const buildWorkspaceHeaderMenu = (
             detail: ctx.headerProject.name,
             testId: "workspace-header-project"
           }
+        ]
+      : []),
+    ...(ctx.teamDocs !== null && ctx.teamDocs.docId !== null
+      ? [
+          { value: "doc-share", label: "Share", icon: "users" as const, testId: "doc-menu-share" },
+          { value: "doc-copy-link", label: "Copy link", icon: "copy" as const, testId: "doc-menu-copy-link" },
+          { value: "doc-archive", label: "Archive", icon: "archive" as const, testId: "doc-menu-archive" }
         ]
       : []),
     ...(ctx.onProjectWorkspaceScreen
@@ -862,6 +882,20 @@ const workspaceHeaderMenuTarget = (
       return ctx.headerProject !== null
         ? AppMessage.OpenedProjectWorkspace({ projectId: ctx.headerProject.id })
         : undefined
+    case "docs":
+      return ctx.activeTeamId !== null
+        ? AppMessage.OpenedTeamDocs({ teamId: ctx.activeTeamId, docId: null })
+        : undefined
+    case "doc-share":
+      return AppMessage.SetTeamDocShare({ open: true })
+    case "doc-copy-link":
+      return ctx.teamDocs !== null && ctx.teamDocs.docId !== null
+        ? AppMessage.RequestedCopyTeamDocLink({ teamId: ctx.teamDocs.teamId, docId: ctx.teamDocs.docId })
+        : undefined
+    case "doc-archive":
+      return ctx.teamDocs !== null && ctx.teamDocs.docId !== null
+        ? AppMessage.RequestedArchiveTeamDoc({ teamId: ctx.teamDocs.teamId, docId: ctx.teamDocs.docId })
+        : undefined
     case "overview":
       return AppMessage.ToggledProjectOverview()
     case "project-settings":
@@ -936,6 +970,17 @@ export const renderWorkspaceHeader = (
     titleTestId: "workspace-header-title",
     ...(ctx.onProjectWorkspaceScreen && ctx.workspaceProject?.paused
       ? { ring: { state: "semantic" as const, tone: "warn" as const, label: "Paused" } }
+      : ctx.teamDocs !== null && ctx.teamDocs.docId !== null && model.teamDocSync === "saving"
+      ? { ring: { state: "working" as const, label: "Saving", testId: "doc-sync-ring" } }
+      : ctx.teamDocs !== null && ctx.teamDocs.docId !== null && model.teamDocSync !== "idle"
+      ? {
+        ring: {
+          state: "semantic" as const,
+          tone: "alert" as const,
+          label: model.teamDocSync === "offline" ? "Offline" : "Not saved",
+          testId: "doc-sync-ring"
+        }
+      }
       : {}),
     focus,
     // The view dock: the views of this one thread.
@@ -998,6 +1043,9 @@ export const buildWorkspaceNavTree = (
       icon: "bot",
       children: [
         ...(ctx.teamsProjectsUi ? [{ id: "agents:teams", label: "Teams" }] : []),
+        ...(ctx.teamsProjectsUi && ctx.activeTeamId !== null
+          ? [{ id: `docs:${ctx.activeTeamId}`, label: "Docs" }]
+          : []),
         { id: "agents:environments", label: "Environments" }
       ]
     },
@@ -1022,6 +1070,8 @@ const workspaceNavTreeCurrentId = (ctx: WorkspaceHeaderViewContext): string | un
       ? `project:${ctx.workspaceProject.id}`
       : ctx.onTeamsScreen
         ? "agents:teams"
+        : ctx.teamDocs !== null
+        ? `docs:${ctx.teamDocs.teamId}`
         : ctx.onEnvironmentsScreen
           ? "agents:environments"
           : ctx.onSettingsScreen
@@ -1036,6 +1086,9 @@ const workspaceNavTreeCurrentId = (ctx: WorkspaceHeaderViewContext): string | un
 export const workspaceNavTreeTarget = (id: string): AppMessage | null => {
   if (id.startsWith("project:")) {
     return AppMessage.OpenedProjectWorkspace({ projectId: id.slice("project:".length) })
+  }
+  if (id.startsWith("docs:")) {
+    return AppMessage.OpenedTeamDocs({ teamId: id.slice("docs:".length), docId: null })
   }
   switch (id) {
     case "threads:new":

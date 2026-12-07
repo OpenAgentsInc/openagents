@@ -1,14 +1,18 @@
 // Team docs (docs/team-docs/README.md): the queries and commands of the Docs
 // screens, and the layers that back them. `teamDocsLayersFromApi` runs them on
-// any `TeamDocsApi` (the in-memory one in tests, the app shell's live
-// connection). `TeamDocsLayersConvex` is the web app's: Convex `teamDocs:*`
-// with the `/api/teams/:id/docs` routes as the fallback.
+// a `TeamDocsApi` per team: the in-memory one in tests, and the one in
+// services/TeamDocsRemoteApi.ts in the web app and the app shells.
 import { Command, Query, UiSchema } from "effect/ui"
-import { Effect, Layer, Option, Queue, Schema, Stream } from "effect"
+import { Effect, Fiber, Layer, Queue, Schema, Stream } from "effect"
+import { TeamDocRejectedError, type TeamDocsApi } from "@openagentsinc/ui/docs"
 import refs from "../../../confect/_generated/refs.ts"
-import type { TeamDocsApi } from "@openagentsinc/ui/docs"
 import { ConvexBrowserClient, type ConvexConnection } from "../services/ConvexClientLayer.ts"
-import { WorkspaceQueryError } from "./WorkspaceQueries.ts"
+import {
+  createRemoteTeamDocsApi,
+  fetchTeamDocsRest,
+  teamDocsApiByTeam,
+  type TeamDocsLive
+} from "../services/TeamDocsRemoteApi.ts"
 
 // ---------------------------------------------------------------------------
 // Wire schemas (packages/shared/src/team-docs.ts)
@@ -63,10 +67,13 @@ export const TeamDocsTeamResult = Schema.Struct({
 })
 export type TeamDocsTeamResult = typeof TeamDocsTeamResult.Type
 
+export const TeamDocsQueryError = Schema.TaggedStruct("TeamDocsQueryError", { message: Schema.String })
+export type TeamDocsQueryError = typeof TeamDocsQueryError.Type
+
 const NO_STEPS: TeamDocStepsWire = { version: -1, steps: [] }
 const NO_TEAM: TeamDocsTeamResult = { members: [], viewer: false }
 
-const queryError = (message: string): WorkspaceQueryError => ({ _tag: "WorkspaceQueryError", message })
+const queryError = (message: string): TeamDocsQueryError => ({ _tag: "TeamDocsQueryError", message })
 
 // ---------------------------------------------------------------------------
 // Queries
@@ -78,7 +85,7 @@ export class TeamDocsListQuery extends Query.StreamService<TeamDocsListQuery>()(
   {
     args: { teamId: Schema.String, refresh: Schema.Number },
     success: TeamDocsListResult,
-    error: WorkspaceQueryError,
+    error: TeamDocsQueryError,
     idleTimeToLive: "0 millis"
   }
 ) {
@@ -89,9 +96,9 @@ export class TeamDocsListQuery extends Query.StreamService<TeamDocsListQuery>()(
 export class TeamDocQuery extends Query.Service<TeamDocQuery>()(
   "openagents/TeamDocQuery",
   {
-    args: { docId: Schema.String, refresh: Schema.Number },
+    args: { teamId: Schema.String, docId: Schema.String, refresh: Schema.Number },
     success: TeamDocResult,
-    error: WorkspaceQueryError,
+    error: TeamDocsQueryError,
     staleTime: "0 millis"
   }
 ) {
@@ -102,9 +109,9 @@ export class TeamDocQuery extends Query.Service<TeamDocQuery>()(
 export class TeamDocStepsQuery extends Query.StreamService<TeamDocStepsQuery>()(
   "openagents/TeamDocStepsQuery",
   {
-    args: { docId: Schema.String, version: Schema.Number },
+    args: { teamId: Schema.String, docId: Schema.String, version: Schema.Number },
     success: TeamDocStepsSchema,
-    error: WorkspaceQueryError,
+    error: TeamDocsQueryError,
     idleTimeToLive: "0 millis"
   }
 ) {
@@ -117,7 +124,7 @@ export class TeamDocsTeamQuery extends Query.Service<TeamDocsTeamQuery>()(
   {
     args: { teamId: Schema.String },
     success: TeamDocsTeamResult,
-    error: WorkspaceQueryError,
+    error: TeamDocsQueryError,
     staleTime: "30 seconds"
   }
 ) {
@@ -143,6 +150,8 @@ export type TeamDocAck = typeof TeamDocAck.Type
 export const PushTeamDocStepsAck = UiSchema.TaggedEnum({
   /** `ok: false` means the version was stale: wait for the next steps, then send again. */
   Pushed: { ok: Schema.Boolean, version: Schema.Number },
+  /** The server refused the steps; sending them again would not help. */
+  Rejected: { message: Schema.String },
   /** The server could not be reached. */
   Failed: { message: Schema.String }
 })
@@ -196,6 +205,7 @@ export class PushTeamDocStepsCommand extends Command.Service<PushTeamDocStepsCom
   "openagents/PushTeamDocSteps",
   {
     args: {
+      teamId: Schema.String,
       docId: Schema.String,
       version: Schema.Number,
       steps: Schema.Array(Schema.String),
@@ -247,26 +257,27 @@ const attempt = <A>(run: () => Promise<A>): Effect.Effect<A, unknown> =>
   Effect.tryPromise({ try: run, catch: (cause) => cause })
 
 /**
- * Every Docs query and command on one `TeamDocsApi`. `resolve` is called per
- * request, so a host can hand out its connection once it has one.
+ * Every Docs query and command, on the `TeamDocsApi` that `resolve` returns
+ * for a team. `resolve` is called per request, so a host can hand out its
+ * connection once it has one.
  */
-export const teamDocsLayersFromApi = (resolve: () => TeamDocsApi | null) => {
-  const api = (): Effect.Effect<TeamDocsApi, WorkspaceQueryError> => {
-    const found = resolve()
+export const teamDocsLayersFromApi = (resolve: (teamId: string) => TeamDocsApi | null) => {
+  const api = (teamId: string): Effect.Effect<TeamDocsApi, TeamDocsQueryError> => {
+    const found = teamId.length > 0 ? resolve(teamId) : null
     return found !== null ? Effect.succeed(found) : Effect.fail(queryError("Docs are not available here."))
   }
   return Layer.mergeAll(
     TeamDocsListQuery.toLayer(({ teamId }) => {
-      const found = resolve()
-      if (found === null || teamId.length === 0) return Stream.succeed({ docs: [] })
+      const found = teamId.length > 0 ? resolve(teamId) : null
+      if (found === null) return Stream.succeed({ docs: [] })
       return watchStream<typeof TeamDocsListResult.Type>((emit) =>
         found.watchList(teamId, (docs) => emit({ docs: [...docs] }))
       )
     }),
-    TeamDocQuery.toLayer(({ docId }) =>
+    TeamDocQuery.toLayer(({ teamId, docId }) =>
       docId.length === 0
         ? Effect.succeed({ doc: null })
-        : api().pipe(
+        : api(teamId).pipe(
           Effect.flatMap((found) => attempt(() => found.get(docId))),
           Effect.map((doc) => ({
             doc: doc === null
@@ -276,24 +287,22 @@ export const teamDocsLayersFromApi = (resolve: () => TeamDocsApi | null) => {
           Effect.mapError((cause) => queryError(messageOf(cause, "Couldn't load the doc.")))
         )
     ),
-    TeamDocStepsQuery.toLayer(({ docId, version }) => {
-      const found = resolve()
+    TeamDocStepsQuery.toLayer(({ teamId, docId, version }) => {
+      const found = teamId.length > 0 ? resolve(teamId) : null
       if (found === null || docId.length === 0 || version < 0) return Stream.succeed(NO_STEPS)
       return watchStream<TeamDocStepsWire>((emit) =>
         found.watchSteps(docId, version, (batch) => emit({ version: batch.version, steps: [...batch.steps] }))
       )
     }),
     TeamDocsTeamQuery.toLayer(({ teamId }) =>
-      teamId.length === 0
-        ? Effect.succeed(NO_TEAM)
-        : api().pipe(
-          Effect.flatMap((found) => attempt(() => found.team(teamId))),
-          Effect.map((team) => ({ members: [...team.members], viewer: team.viewer })),
-          Effect.catch(() => Effect.succeed(NO_TEAM))
-        )
+      api(teamId).pipe(
+        Effect.flatMap((found) => attempt(() => found.team(teamId))),
+        Effect.map((team) => ({ members: [...team.members], viewer: team.viewer })),
+        Effect.catch(() => Effect.succeed(NO_TEAM))
+      )
     ),
     CreateTeamDocCommand.toLayer((args) =>
-      api().pipe(
+      api(args.teamId).pipe(
         Effect.flatMap((found) => attempt(() => found.create(args))),
         Effect.map(({ docId }) => CreateTeamDocAck.Created({ docId })),
         Effect.catch((cause) =>
@@ -301,8 +310,8 @@ export const teamDocsLayersFromApi = (resolve: () => TeamDocsApi | null) => {
         )
       )
     ),
-    UpdateTeamDocCommand.toLayer(({ teamId: _teamId, ...patch }) =>
-      api().pipe(
+    UpdateTeamDocCommand.toLayer(({ teamId, ...patch }) =>
+      api(teamId).pipe(
         Effect.flatMap((found) => attempt(() => found.update(patch))),
         Effect.map(({ ok }) => ok ? TeamDocAck.Ok() : TeamDocAck.Failed({ message: "Couldn't save the change." })),
         Effect.catch((cause) =>
@@ -310,17 +319,21 @@ export const teamDocsLayersFromApi = (resolve: () => TeamDocsApi | null) => {
         )
       )
     ),
-    PushTeamDocStepsCommand.toLayer((args) =>
-      api().pipe(
+    PushTeamDocStepsCommand.toLayer(({ teamId, ...args }) =>
+      api(teamId).pipe(
         Effect.flatMap((found) => attempt(() => found.pushSteps(args))),
         Effect.map(({ ok, version }) => PushTeamDocStepsAck.Pushed({ ok, version })),
         Effect.catch((cause) =>
-          Effect.succeed(PushTeamDocStepsAck.Failed({ message: messageOf(cause, "Offline") }))
+          Effect.succeed(
+            cause instanceof TeamDocRejectedError
+              ? PushTeamDocStepsAck.Rejected({ message: messageOf(cause, "Not saved") })
+              : PushTeamDocStepsAck.Failed({ message: messageOf(cause, "Offline") })
+          )
         )
       )
     ),
-    UploadTeamDocImageCommand.toLayer(({ docId, uploadId, file }) =>
-      api().pipe(
+    UploadTeamDocImageCommand.toLayer(({ teamId, docId, uploadId, file }) =>
+      api(teamId).pipe(
         Effect.flatMap((found) =>
           file instanceof Blob
             ? attempt(() => found.uploadImage({ docId, file }))
@@ -336,270 +349,100 @@ export const teamDocsLayersFromApi = (resolve: () => TeamDocsApi | null) => {
 }
 
 // ---------------------------------------------------------------------------
-// REST: /api/teams/:id/docs
+// The web app: Convex teamDocs:* when signed in to it, REST polling otherwise
 // ---------------------------------------------------------------------------
 
-const docsPath = (teamId: string, docId?: string, tail?: string): string =>
-  `/api/teams/${encodeURIComponent(teamId)}/docs` +
-  (docId !== undefined ? `/${encodeURIComponent(docId)}` : "") +
-  (tail !== undefined ? `/${tail}` : "")
+const TEAM_DOC_ERROR_TAGS = ["TeamDocNotFoundError", "TeamDocAccessDeniedError", "InvalidTeamDocError"]
 
-const restJson = (
-  method: "GET" | "POST" | "PATCH",
-  path: string,
-  body?: Record<string, unknown>
-): Effect.Effect<unknown, Error> =>
-  Effect.tryPromise({
-    try: async () => {
-      const res = await fetch(path, {
-        method,
-        cache: "no-store",
-        ...(body !== undefined
-          ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }
-          : {})
-      })
-      if (res.status === 404) return null
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      return (await res.json()) as unknown
-    },
-    catch: (cause) => (cause instanceof Error ? cause : new Error(String(cause)))
-  })
-
-const field = (value: unknown, key: string): unknown =>
-  typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined
-
-/** A route may answer with the value or wrap it: `[...]` or `{ docs: [...] }`. */
-const unwrap = (value: unknown, key: string): unknown => field(value, key) ?? value
-
-const decodeList = Schema.decodeUnknownOption(Schema.Array(TeamDocSummarySchema))
-const decodeDetail = Schema.decodeUnknownOption(TeamDocDetailSchema)
-const decodeSteps = Schema.decodeUnknownOption(TeamDocStepsSchema)
-
-const listOf = (raw: unknown): typeof TeamDocsListResult.Type => ({
-  docs: [...Option.getOrElse(decodeList(unwrap(raw, "docs")), () => [])]
-})
-
-const detailOf = (raw: unknown): typeof TeamDocResult.Type => ({
-  doc: Option.getOrNull(decodeDetail(unwrap(raw, "doc")))
-})
-
-const bytesToBase64 = (bytes: Uint8Array): string => {
-  let binary = ""
-  const chunk = 0x8000
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, Math.min(i + chunk, bytes.length)))
-  }
-  return btoa(binary)
-}
-
-const teamOf = (raw: unknown): TeamDocsTeamResult => {
-  const members = field(raw, "members")
-  return {
-    members: Array.isArray(members)
-      ? members.flatMap((member) => {
-        const accountId = field(member, "accountId")
-        if (typeof accountId !== "string" || accountId.length === 0) return []
-        const displayName = field(member, "displayName")
-        const email = field(member, "email")
-        const name = typeof displayName === "string" && displayName.trim().length > 0
-          ? displayName.trim()
-          : typeof email === "string" && email.length > 0
-          ? email
-          : accountId
-        return [{ accountId, name }]
-      })
-      : [],
-    viewer: field(raw, "currentUserRole") === "viewer"
-  }
-}
-
-const fetchTeam = (teamId: string): Effect.Effect<TeamDocsTeamResult> =>
-  restJson("GET", `/api/teams/${encodeURIComponent(teamId)}`).pipe(
-    Effect.map(teamOf),
-    Effect.catch(() => Effect.succeed(NO_TEAM))
-  )
-
-// ---------------------------------------------------------------------------
-// The web app: Convex teamDocs:*, REST as the fallback
-// ---------------------------------------------------------------------------
-
-type LooseClient = {
-  readonly query: (ref: unknown, args: unknown) => Effect.Effect<unknown, unknown>
-  readonly mutation: (ref: unknown, args: unknown) => Effect.Effect<unknown, unknown>
-  readonly reactiveQuery: (ref: unknown, args: unknown) => Stream.Stream<unknown, unknown>
-}
-
-interface TeamDocsLive {
-  readonly client: LooseClient
-  readonly fn: Readonly<Record<string, unknown>>
-}
+const isTeamDocError = (cause: unknown): boolean =>
+  typeof cause === "object" && cause !== null &&
+  TEAM_DOC_ERROR_TAGS.includes(String((cause as { readonly _tag?: unknown })._tag))
 
 /**
- * The connection and the `teamDocs` function refs, or null when either is
- * missing. The refs are read by name so this file builds before the generated
- * refs include the group; then every call below takes the REST path.
+ * Runs one call. A mutation sent while the socket is down waits for it, so
+ * after eight seconds the call counts as not reaching the server.
  */
-const liveOf = (conn: ConvexConnection | null): TeamDocsLive | null => {
-  if (conn === null) return null
-  const group = (refs.public as unknown as Record<string, unknown>)["teamDocs"]
-  if (typeof group !== "object" || group === null) return null
-  return { client: conn.client as unknown as LooseClient, fn: group as Record<string, unknown> }
+const runLive = async <A, E>(effect: Effect.Effect<A, E>): Promise<A> => {
+  const outcome = await Effect.runPromise(
+    effect.pipe(
+      Effect.timeoutOrElse({
+        duration: "8 seconds",
+        orElse: () => Effect.fail("timeout" as const)
+      }),
+      Effect.match({
+        onSuccess: (value) => ({ ok: true as const, value }),
+        onFailure: (cause) => ({ ok: false as const, cause })
+      })
+    )
+  )
+  if (outcome.ok) return outcome.value
+  if (isTeamDocError(outcome.cause)) throw new TeamDocRejectedError("Not saved")
+  throw new Error("Offline")
 }
 
-export const TeamDocsLayersConvex: Layer.Layer<
-  | TeamDocsListQuery
-  | TeamDocQuery
-  | TeamDocStepsQuery
-  | TeamDocsTeamQuery
-  | CreateTeamDocCommand
-  | UpdateTeamDocCommand
-  | PushTeamDocStepsCommand
-  | UploadTeamDocImageCommand,
-  never,
-  ConvexBrowserClient
-> = Layer.unwrap(
+const watchLive = <A, E>(
+  stream: Stream.Stream<A, E>,
+  onValue: (value: A) => void,
+  onError: (error: unknown) => void
+): () => void => {
+  const fiber = Effect.runFork(
+    stream.pipe(
+      Stream.runForEach((value) => Effect.sync(() => onValue(value))),
+      Effect.catch((cause) => Effect.sync(() => onError(cause)))
+    )
+  )
+  return () => void Effect.runFork(Fiber.interrupt(fiber))
+}
+
+const liveFromConnection = (conn: ConvexConnection): TeamDocsLive => {
+  const fn = refs.public.teamDocs
+  const client = conn.client
+  return {
+    watchList: (teamId, onDocs, onError) => watchLive(client.reactiveQuery(fn.list, { teamId }), onDocs, onError),
+    watchSteps: (docId, version, onSteps, onError) =>
+      watchLive(client.reactiveQuery(fn.stepsSince, { docId, version }), onSteps, onError),
+    get: (docId) => runLive(client.query(fn.get, { docId })),
+    pushSteps: (args) => runLive(client.mutation(fn.pushSteps, { ...args, steps: [...args.steps] })),
+    create: (args) => runLive(client.mutation(fn.create, { ...args, memberAccountIds: [...args.memberAccountIds] })),
+    update: ({ memberAccountIds, ...patch }) =>
+      runLive(
+        client.mutation(fn.update, {
+          ...patch,
+          ...(memberAccountIds !== undefined ? { memberAccountIds: [...memberAccountIds] } : {})
+        })
+      ),
+    uploadImage: async ({ docId, file }) => {
+      const { uploadUrl } = await runLive(client.mutation(fn.generateImageUploadUrl, { docId }))
+      const res = await fetch(uploadUrl, { method: "POST", headers: { "content-type": file.type }, body: file })
+      if (!res.ok) throw new Error("Couldn't upload.")
+      const stored = (await res.json()) as { readonly storageId?: unknown }
+      if (typeof stored.storageId !== "string") throw new Error("Couldn't upload.")
+      return runLive(
+        client.mutation(fn.attachImage, {
+          docId,
+          storageId: stored.storageId as never,
+          mimeType: file.type,
+          byteLength: file.size
+        })
+      )
+    }
+  }
+}
+
+export const TeamDocsLayersConvex = Layer.unwrap(
   Effect.gen(function*() {
     const convex = yield* ConvexBrowserClient
-    const live = convex.getClient().pipe(Effect.map(liveOf))
-    return Layer.mergeAll(
-      TeamDocsListQuery.toLayer(({ teamId }) => {
-        if (teamId.length === 0) return Stream.succeed({ docs: [] })
-        const rest = restJson("GET", docsPath(teamId)).pipe(
-          Effect.map(listOf),
-          Effect.mapError((cause) => queryError(cause.message))
-        )
-        return Stream.unwrap(
-          live.pipe(
-            Effect.map((found) =>
-              found === null
-                ? Stream.fromEffect(rest)
-                : found.client.reactiveQuery(found.fn["list"], { teamId }).pipe(
-                  Stream.map(listOf),
-                  Stream.catch(() => Stream.fromEffect(rest))
-                )
-            )
-          )
-        )
-      }),
-      TeamDocQuery.toLayer(({ docId }) => {
-        if (docId.length === 0) return Effect.succeed({ doc: null })
-        return live.pipe(
-          Effect.flatMap((found) =>
-            found === null
-              ? Effect.fail(queryError("Log in to open this doc."))
-              : found.client.query(found.fn["get"], { docId }).pipe(
-                Effect.map(detailOf),
-                Effect.mapError(() => queryError("Couldn't load the doc."))
-              )
-          )
-        )
-      }),
-      TeamDocStepsQuery.toLayer(({ docId, version }) => {
-        if (docId.length === 0 || version < 0) return Stream.succeed(NO_STEPS)
-        return Stream.unwrap(
-          live.pipe(
-            Effect.map((found) =>
-              found === null
-                ? Stream.succeed(NO_STEPS)
-                : found.client.reactiveQuery(found.fn["stepsSince"], { docId, version }).pipe(
-                  Stream.map((raw) => Option.getOrElse(decodeSteps(raw), () => NO_STEPS)),
-                  Stream.mapError(() => queryError("Lost the connection."))
-                )
-            )
-          )
-        )
-      }),
-      TeamDocsTeamQuery.toLayer(({ teamId }) => (teamId.length === 0 ? Effect.succeed(NO_TEAM) : fetchTeam(teamId))),
-      CreateTeamDocCommand.toLayer((args) =>
-        live.pipe(
-          Effect.flatMap((found) =>
-            found === null
-              ? restJson("POST", docsPath(args.teamId), { ...args })
-              : found.client.mutation(found.fn["create"], { ...args })
-          ),
-          Effect.map((raw) => {
-            const docId = field(raw, "docId")
-            return typeof docId === "string" && docId.length > 0
-              ? CreateTeamDocAck.Created({ docId })
-              : CreateTeamDocAck.Failed({ message: "Couldn't create the doc." })
-          }),
-          Effect.catch(() => Effect.succeed(CreateTeamDocAck.Failed({ message: "Couldn't create the doc." })))
-        )
-      ),
-      UpdateTeamDocCommand.toLayer(({ teamId, docId, ...patch }) =>
-        live.pipe(
-          Effect.flatMap((found) =>
-            found === null
-              ? restJson("PATCH", docsPath(teamId, docId), { ...patch })
-              : found.client.mutation(found.fn["update"], { docId, ...patch })
-          ),
-          Effect.map((raw) =>
-            field(raw, "ok") === false ? TeamDocAck.Failed({ message: "Couldn't save the change." }) : TeamDocAck.Ok()
-          ),
-          Effect.catch(() => Effect.succeed(TeamDocAck.Failed({ message: "Couldn't save the change." })))
-        )
-      ),
-      PushTeamDocStepsCommand.toLayer((args) =>
-        live.pipe(
-          Effect.flatMap((found) =>
-            found === null
-              ? Effect.fail(new Error("offline"))
-              : found.client.mutation(found.fn["pushSteps"], { ...args, steps: [...args.steps] })
-          ),
-          Effect.map((raw) => {
-            const version = field(raw, "version")
-            return PushTeamDocStepsAck.Pushed({
-              ok: field(raw, "ok") === true,
-              version: typeof version === "number" ? version : args.version
-            })
-          }),
-          Effect.catch(() => Effect.succeed(PushTeamDocStepsAck.Failed({ message: "Offline" })))
-        )
-      ),
-      UploadTeamDocImageCommand.toLayer(({ teamId, docId, uploadId, file }) =>
-        Effect.gen(function*() {
-          if (!(file instanceof Blob)) return yield* Effect.fail(new Error("That file could not be read."))
-          const found = yield* live
-          const raw = found === null
-            ? yield* restJson("POST", docsPath(teamId, docId, "images"), {
-              mimeType: file.type,
-              dataBase64: bytesToBase64(new Uint8Array(yield* Effect.promise(() => file.arrayBuffer())))
-            })
-            : yield* Effect.gen(function*() {
-              const ticket = yield* found.client.mutation(found.fn["generateImageUploadUrl"], { docId })
-              const uploadUrl = field(ticket, "uploadUrl")
-              if (typeof uploadUrl !== "string") return yield* Effect.fail(new Error("no upload address"))
-              const stored = yield* Effect.tryPromise({
-                try: async () => {
-                  const res = await fetch(uploadUrl, {
-                    method: "POST",
-                    headers: { "content-type": file.type },
-                    body: file
-                  })
-                  if (!res.ok) throw new Error(`HTTP ${res.status}`)
-                  return (await res.json()) as unknown
-                },
-                catch: (cause) => cause
-              })
-              return yield* found.client.mutation(found.fn["attachImage"], {
-                docId,
-                storageId: field(stored, "storageId"),
-                mimeType: file.type,
-                byteLength: file.size
-              })
-            })
-          const imageId = field(raw, "imageId")
-          const url = field(raw, "url")
-          if (typeof imageId !== "string" || typeof url !== "string") {
-            return yield* Effect.fail(new Error("no image"))
-          }
-          return UploadTeamDocImageAck.Uploaded({ uploadId, imageId, url, mimeType: file.type })
-        }).pipe(
-          Effect.catch(() => Effect.succeed(UploadTeamDocImageAck.Failed({ uploadId, message: "Couldn't upload." })))
-        )
-      )
+    const live = (): Promise<TeamDocsLive | null> =>
+      Effect.runPromise(convex.getClient().pipe(Effect.map((conn) => (conn === null ? null : liveFromConnection(conn)))))
+    return teamDocsLayersFromApi(
+      teamDocsApiByTeam((teamId) => createRemoteTeamDocsApi({ teamId, rest: fetchTeamDocsRest, live }))
     )
   })
+)
+
+/** REST only, polling: for a browser host with no Convex layer. */
+export const TeamDocsLayersRest = teamDocsLayersFromApi(
+  teamDocsApiByTeam((teamId) => createRemoteTeamDocsApi({ teamId, rest: fetchTeamDocsRest }))
 )
 
 /** Server render and hosts without docs: empty lists, and commands that say so. */
@@ -616,3 +459,10 @@ export const TeamDocsCommandsNoop = Layer.mergeAll(
   PushTeamDocStepsCommand.layerNoop,
   UploadTeamDocImageCommand.layerNoop
 )
+
+/**
+ * Team docs with nothing behind them. `SessionCommandsNoop` includes it, so a
+ * test host or a server render of the app has the docs queries too: the docs
+ * queries and commands always come as one set.
+ */
+export const TeamDocsNoop = Layer.mergeAll(TeamDocsQueriesSsr, TeamDocsCommandsNoop)

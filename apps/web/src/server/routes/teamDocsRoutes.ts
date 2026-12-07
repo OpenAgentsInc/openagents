@@ -60,13 +60,29 @@ const ROUTE_ADD_DOC_IMAGE: DeclaredRouteSpec = {
   summary: "Upload an image and attach it to a team doc"
 }
 
+const ROUTE_DOC_STEPS_SINCE: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/teams/:id/docs/:docId/steps",
+  authScope: "team_member",
+  summary: "Read the edits to a team doc after a version (?since=N)"
+}
+
+const ROUTE_PUSH_DOC_STEPS: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/teams/:id/docs/:docId/steps",
+  authScope: "team_member",
+  summary: "Add edits to a team doc on top of a version"
+}
+
 export const TEAM_DOCS_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_LIST_DOCS,
   ROUTE_CREATE_DOC,
   ROUTE_GET_DOC,
   ROUTE_PATCH_DOC,
   ROUTE_REPLACE_DOC_CONTENT,
-  ROUTE_ADD_DOC_IMAGE
+  ROUTE_ADD_DOC_IMAGE,
+  ROUTE_DOC_STEPS_SINCE,
+  ROUTE_PUSH_DOC_STEPS
 ]
 
 const TeamDocAccessBody = Schema.Literals(["team", "people"])
@@ -90,6 +106,12 @@ const ReplaceTeamDocContentBody = Schema.Struct({ docJson: Schema.String })
 const AddTeamDocImageBody = Schema.Struct({
   mimeType: Schema.String,
   dataBase64: Schema.String
+})
+
+const PushTeamDocStepsBody = Schema.Struct({
+  version: Schema.Number,
+  steps: Schema.Array(Schema.String),
+  clientId: Schema.String
 })
 
 const NO_STORE = { "cache-control": "no-store" }
@@ -218,6 +240,40 @@ export const TeamDocsRoutes = HttpRouter.addAll(
             }
             const image = yield* docs.addImage(principal.accountId, docId, { mimeType, bytes })
             return yield* jsonResponse(image, 201)
+          }).pipe(Effect.catch(mapDocError))
+      ),
+
+      // Live editing for clients without a Convex connection: they poll this.
+      declareRoute(
+        ROUTE_DOC_STEPS_SINCE,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const teamId = yield* readSessionId
+            const docId = yield* readDocId
+            const since = Number(new URL(req.url, "http://localhost").searchParams.get("since") ?? "0")
+            if (!Number.isInteger(since) || since < 0) return yield* jsonError(400, "since must be a version.")
+            if ((yield* findDoc(principal.accountId, teamId, docId)) === null) {
+              return yield* jsonError(404, "Doc not found.")
+            }
+            const result = yield* docs.stepsSince(principal.accountId, docId, since)
+            return yield* jsonResponse(result, 200, NO_STORE)
+          }).pipe(Effect.catch(mapDocError))
+      ),
+
+      declareRoute(
+        ROUTE_PUSH_DOC_STEPS,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const teamId = yield* readSessionId
+            const docId = yield* readDocId
+            const body = yield* decodeJsonBody(PushTeamDocStepsBody, req)
+            if ((yield* findDoc(principal.accountId, teamId, docId)) === null) {
+              return yield* jsonError(404, "Doc not found.")
+            }
+            const result = yield* docs.pushSteps(principal.accountId, docId, body)
+            return yield* jsonResponse(result, 200)
           }).pipe(Effect.catch(mapDocError))
       )
     ]

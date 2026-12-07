@@ -51,6 +51,7 @@ import { ProjectsPage } from "../pages/ProjectsPage.ts"
 import { ProjectWorkspacePage } from "../pages/ProjectWorkspacePage.ts"
 import { renderPublicRouteIfMatched } from "../app/views/publicRouteViews.ts"
 import { SettingsPage, type SettingsSection } from "../pages/SettingsPage.ts"
+import { TeamDocsPage } from "../pages/TeamDocsPage.ts"
 import { TeamsPage } from "../pages/TeamsPage.ts"
 import type {
   AccountBalanceSummary,
@@ -506,6 +507,8 @@ export const renderUiShowcaseOrNotFoundView = (
 
 export interface DomainWorkspaceScreenContext {
   readonly onTeamsScreen: boolean
+  /** The team whose docs are open, and the open doc, or null. */
+  readonly teamDocs: { readonly teamId: string; readonly docId: string | null } | null
   readonly onProjectsScreen: boolean
   readonly onProjectWorkspaceScreen: boolean
   readonly onEnvironmentsScreen: boolean
@@ -563,6 +566,19 @@ export const renderDomainWorkspaceScreen = (
         ChangedTeams: ({ selectTeamId }) => AppMessage.RefreshedTeams({ selectTeamId }),
         RequestedSignIn: () => AppMessage.RequestedDesktopSignIn(),
         RequestedRetry: () => AppMessage.RetriedCloudSync()
+      }
+    })
+  }
+
+  if (ctx.teamDocs !== null) {
+    const { teamId, docId } = ctx.teamDocs
+    return TeamDocsPage(h, {
+      key: `team-docs-${teamId}-${docId ?? "list"}`,
+      props: { teamId, docId, shareOpen: model.teamDocShareOpen },
+      onEmit: {
+        OpenedDoc: (opened) => AppMessage.OpenedTeamDocs({ teamId, docId: opened.docId }),
+        ChangedHeader: ({ title, sync }) => AppMessage.ChangedTeamDocHeader({ title, sync }),
+        ClosedShare: () => AppMessage.SetTeamDocShare({ open: false })
       }
     })
   }

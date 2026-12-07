@@ -1,6 +1,8 @@
 import { Command, Component, Mount, Router, Subscription } from "effect/ui"
 import { HtmlSubscription } from "effect/ui/html"
-import { Effect, Queue, Stream } from "effect"
+import { Effect, Queue, Schema, Stream } from "effect"
+import { UpdateTeamDocCommand } from "./queries/TeamDocsQueries.ts"
+import { copyTextToClipboard } from "./services/WebIdeBridge.ts"
 import { AsyncResult } from "effect/reactivity"
 import { formatAppVersionLabel } from "@openagentsinc/shared/app-update.ts"
 import {
@@ -358,6 +360,22 @@ const resolveWebFallbackAppVersion = (): string | null => {
   return formatAppVersionLabel({ version, channel, commit, isDevBuild })
 }
 
+/** Copies the address of a team doc. It opens the doc only for people who can see it. */
+const CopyTeamDocLinkCmd = Command.make(
+  "openagents/CopyTeamDocLink",
+  { args: { teamId: Schema.String, docId: Schema.String }, mode: "switch" },
+  ({ teamId, docId }) =>
+    Effect.promise(async () => {
+      const path = `/teams/${encodeURIComponent(teamId)}/docs/${encodeURIComponent(docId)}`
+      const origin = typeof window !== "undefined" ? window.location.origin : ""
+      const copied = await copyTextToClipboard(`${origin}${path}`)
+      return AppMessage.SettledSessionUtility({
+        ok: copied,
+        message: copied ? "Copied the link." : "Clipboard permission unavailable."
+      })
+    })
+)
+
 export const App = AppSpec.make({
   init: ($) => makeInitialAppModel($.props.route),
   subscriptions: ({ model }) => [
@@ -587,6 +605,41 @@ export const App = AppSpec.make({
         invalidations: invalidateQueryDomains($.model.invalidations, ["teams"]),
         ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(Command.map(Router.push(AppRoute, AppRoute.Teams()), () => Component.noop)),
+    OpenedTeamDocs: ($, { teamId, docId }) =>
+      $.evolve({
+        paletteOpen: false,
+        teamDocTitle: "",
+        teamDocSync: "idle",
+        teamDocShareOpen: false,
+        ...($.model.isMobile ? { sidebarOpen: false } : {})
+      }).run(
+        Command.map(
+          Router.push(
+            AppRoute,
+            docId === null
+              ? AppRoute.TeamDocs({ params: { teamId } })
+              : AppRoute.TeamDoc({ params: { teamId, docId } })
+          ),
+          () => Component.noop
+        )
+      ),
+    ChangedTeamDocHeader: ($, { title, sync }) =>
+      title === $.model.teamDocTitle && sync === $.model.teamDocSync
+        ? $.model
+        : $.evolve({ teamDocTitle: title, teamDocSync: sync }),
+    SetTeamDocShare: ($, { open }) => $.evolve({ teamDocShareOpen: open }),
+    RequestedCopyTeamDocLink: ($, { teamId, docId }) =>
+      $.run(CopyTeamDocLinkCmd.make({ teamId, docId })),
+    RequestedArchiveTeamDoc: ($, { teamId, docId }) =>
+      $.run(
+        Command.map(
+          UpdateTeamDocCommand.make({ teamId, docId, archived: true }),
+          (result) =>
+            result._tag === "Ok"
+              ? AppMessage.OpenedTeamDocs({ teamId, docId: null })
+              : AppMessage.SettledSessionUtility({ ok: false, message: result.message })
+        )
+      ),
     OpenedProjects: ($) =>
       $.evolve({
         paletteOpen: false,
@@ -1444,6 +1497,13 @@ export const App = AppSpec.make({
     const onProjectsScreen = teamsProjectsUi && model.route._tag === "Projects"
     const onProjectWorkspaceScreen = teamsProjectsUi && model.route._tag === "ProjectWorkspace"
     const onTeamsScreen = teamsProjectsUi && model.route._tag === "Teams"
+    const teamDocs = !teamsProjectsUi
+      ? null
+      : model.route._tag === "TeamDocs"
+      ? { teamId: model.route.params.teamId, docId: null }
+      : model.route._tag === "TeamDoc"
+      ? { teamId: model.route.params.teamId, docId: model.route.params.docId }
+      : null
     const onEnvironmentsScreen = model.route._tag === "Environments"
     const rawSettingsSection = settingsSectionFromRoute(model.route)
     const settingsSection =
@@ -1457,6 +1517,7 @@ export const App = AppSpec.make({
       !onProjectsScreen &&
       !onProjectWorkspaceScreen &&
       !onTeamsScreen &&
+      teamDocs === null &&
       !onEnvironmentsScreen &&
       !onSettingsScreen
     const workspaceProjectId =
@@ -1536,6 +1597,7 @@ export const App = AppSpec.make({
 
     const domainScreenView = renderDomainWorkspaceScreen(h, model, {
       onTeamsScreen,
+      teamDocs,
       onProjectsScreen,
       onProjectWorkspaceScreen,
       onEnvironmentsScreen,
@@ -1732,12 +1794,14 @@ export const App = AppSpec.make({
               onProjectsScreen,
               onProjectWorkspaceScreen,
               onTeamsScreen,
+              teamDocs,
               onEnvironmentsScreen,
               onSettingsScreen,
               settingsSection,
               workspaceProject,
               headerProject,
               sessionTitle,
+              teamDocTitle: model.teamDocTitle,
               status,
               isEmptyChat,
               isLoadingConversation,

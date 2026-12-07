@@ -45,6 +45,14 @@ export interface TeamDocPushArgs {
 
 export type TeamDocsUnwatch = () => void
 
+/**
+ * The server refused a change and sending it again would not help: the doc
+ * was archived, the person lost write access, or the change is not valid.
+ */
+export class TeamDocRejectedError extends Error {
+  override readonly name = "TeamDocRejectedError"
+}
+
 /** Who a doc can be shared with, and whether this person may write in the team. */
 export interface TeamDocsTeam {
   readonly members: ReadonlyArray<{ readonly accountId: string; readonly name: string }>
@@ -67,7 +75,10 @@ export interface TeamDocsApi {
     onSteps: (steps: TeamDocStepsSince) => void,
     onError?: (error: unknown) => void
   ) => TeamDocsUnwatch
-  /** Rejects when the server can't be reached. `ok: false` means the version was stale. */
+  /**
+   * `ok: false` means the version was stale. Rejects with `TeamDocRejectedError`
+   * when the server refused the steps, and with anything else when it can't be reached.
+   */
   readonly pushSteps: (args: TeamDocPushArgs) => Promise<TeamDocPushResult>
   readonly create: (args: TeamDocCreateArgs) => Promise<{ readonly docId: string }>
   readonly update: (args: TeamDocUpdateArgs) => Promise<{ readonly ok: boolean }>

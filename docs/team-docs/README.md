@@ -117,6 +117,11 @@ them.
 | `PATCH /api/teams/:id/docs/:docId` | title, access, members, archived |
 | `PUT /api/teams/:id/docs/:docId/content` | replace content; body `{ docJson }` |
 | `POST /api/teams/:id/docs/:docId/images` | body `{ mimeType, dataBase64 }`; returns `{ imageId, url }` |
+| `GET /api/teams/:id/docs/:docId/steps?since=N` | the steps after version `N`; returns `{ version, steps }` |
+| `POST /api/teams/:id/docs/:docId/steps` | body `{ version, steps, clientId }`; returns `{ ok, version }` |
+
+The two `steps` routes carry live editing for a client with no Convex
+connection: it polls the first every 2 seconds and sends edits to the second.
 
 ## Screens
 

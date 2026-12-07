@@ -80,6 +80,7 @@ import {
   SourceControlCommandsNoop
 } from "./SourceControlCommands.ts"
 import { dispatchComposerPrefill } from "@openagentsinc/ui/composer/prosemirror"
+import { TeamDocsNoop } from "../queries/TeamDocsQueries.ts"
 
 export const FocusComposerCommand = Command.make(
   "openagents/FocusComposer",
@@ -3567,6 +3568,7 @@ export const SessionCommandsBrowser = Layer.mergeAll(
 )
 
 export const SessionCommandsNoop = Layer.mergeAll(
+  TeamDocsNoop,
   StartTurnCommand.layerNoop,
   EnqueueTurnCommand.layerNoop,
   EditQueuedTurnCommand.layerNoop,

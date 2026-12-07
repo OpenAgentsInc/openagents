@@ -130,6 +130,7 @@ import {
   SourceControlQueriesBrowser,
   SourceControlQueriesSsr
 } from "./SourceControlQueries.ts"
+import { TeamDocsLayersConvex, TeamDocsLayersRest, TeamDocsQueriesSsr } from "./TeamDocsQueries.ts"
 
 export const WorkspaceQueryError = Schema.TaggedStruct("WorkspaceQueryError", {
   message: Schema.String,
@@ -2088,6 +2089,7 @@ export class ProjectWorkflowsQuery extends Query.Service<ProjectWorkflowsQuery>(
 }
 
 export const WorkspaceQueriesBrowser = Layer.mergeAll(
+  TeamDocsLayersRest,
   AuthStatusQuery.layerBrowser,
   ConversationsQuery.layerBrowser,
   ConversationsStreamQuery.layerBrowser,
@@ -2117,6 +2119,7 @@ export const WorkspaceQueriesBrowser = Layer.mergeAll(
 )
 
 export const WorkspaceQueriesConvexBrowser = Layer.mergeAll(
+  TeamDocsLayersConvex,
   AuthStatusQuery.layerBrowser,
   ConversationsQuery.layerConvex,
   ConversationsStreamQuery.layerConvex,
@@ -2149,6 +2152,7 @@ export const WorkspaceQueriesConvexBrowser = Layer.mergeAll(
 )
 
 export const WorkspaceQueriesSsr = Layer.mergeAll(
+  TeamDocsQueriesSsr,
   AuthStatusQuery.layerSsr,
   ConversationsQuery.layerSsr,
   ConversationsStreamQuery.layerSsr,
