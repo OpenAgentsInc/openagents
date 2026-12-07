@@ -2,7 +2,7 @@ import "@openagentsinc/ui/styles/layers.css"
 import "@openagentsinc/ui/styles/fonts.css"
 import "@openagentsinc/ui/styles/tokens-standalone.css"
 // The kit does not export its primitives sheet on its own yet, so this reads it by path.
-import "../../../../packages/ui/styles/darklit-primitives.css"
+import "@openagentsinc/ui/styles/darklit-primitives.css"
 import "./styles.css"
 import { Effect, Scope } from "effect"
 import { UnifiedControls } from "./controls.ts"
