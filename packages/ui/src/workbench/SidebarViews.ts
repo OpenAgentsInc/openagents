@@ -274,7 +274,7 @@ export const SidebarUpdateBanner = <Msg>(
         "aria-live": "polite"
       })
       .class(
-        "fixed bottom-14 right-4 z-50 flex items-center gap-2.5 rounded-lg border border-subtle bg-surface-elevated px-3 py-2 text-xs text-primary shadow-md"
+        "fixed bottom-14 right-4 z-50 flex items-center gap-2.5 rounded-lg border border-subtle bg-surface-elevated px-3 py-2 text-xs text-primary"
       )
       .children(
         Icon(h, { name: "download", size: 14 }),

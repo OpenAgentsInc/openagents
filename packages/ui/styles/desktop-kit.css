@@ -4,7 +4,7 @@
  *
  * Implements the verbatim structural token architecture, 35-step gray ramp,
  * CSS Color 5 relative alpha scale, Retina subpixel hairlines (1 / 0.5 / 0.333px),
- * double-ring elevation (--dk-shadow-panel / --dk-df-shadow-card), 5-ring
+ * hairline rings in place of shadows (--dk-ring-panel / --dk-df-ring-card), 5-ring
  * feathered focus halos, floating inset sidebar geometry, asymmetric hover
  * reveals, fluid reading measure, and signature motion curves.
  * ========================================================================== */
@@ -245,8 +245,6 @@
   --dk-dur-slow: 0.45s;
   --dk-ease-snap: cubic-bezier(0.32, 0.72, 0, 1);
   --dk-ease-out: cubic-bezier(0.165, 0.84, 0.44, 1);
-  --dk-ease-fade: cubic-bezier(0.1, 1.18, 0, 1);
-  --dk-ease-overshoot: cubic-bezier(0.34, 1.3, 0.64, 1);
 
   /* Asymmetric MessageActions reveal state machine */
   --dk-msg-actions-in-dur: var(--dk-dur-snap);
@@ -347,23 +345,13 @@
   --dk-switch-track-hover: var(--dk-alpha-4);
 
   /* Exact elevation & double-ring panel shadows */
-  --dk-shadow-color: hsl(from var(--dk-gray-900) h s l / 8%);
-  --dk-shadow-sm: 0 1px 2px 0 hsl(from var(--dk-gray-900) h s l / 6%), 0 2px 8px 0 var(--dk-shadow-color);
-  --dk-shadow-md: 0 2px 4px 0 hsl(from var(--dk-gray-900) h s l / 7%), 0 6px 16px 0 var(--dk-shadow-color);
-  --dk-shadow-popover: 0 8px 24px #0000001f, 0 2px 6px #00000014;
-  --dk-shadow-panel:
+  /* Darklit has no drop shadows: a floating panel is a surface with a hairline ring. */
+  --dk-ring-panel:
     inset 0 0 0 var(--dk-ring-inner) var(--dk-ring-color),
-    0 0 0 var(--dk-ring-outer) var(--dk-ring-color),
-    var(--dk-shadow-popover);
+    0 0 0 var(--dk-ring-outer) var(--dk-ring-color);
 
-  /* Exact Desktop Frame (.dframe-root) shadows */
-  --dk-df-shadow-card:
-    inset 0 0 0 0 transparent,
-    0 0 0 1px var(--dk-alpha-2),
-    0 4px 24px color-mix(in oklab, var(--dk-gray-900) 6%, transparent);
-  --dk-df-shadow-float: 0 0 0 0.5px #0000000d, 0 2px 8px #0000000a, 0 12px 32px #00000008;
-  --dk-df-shadow-lifted: 0 0 0 0.5px #00000017, 0 1px 3px #0000000d, 0 8px 20px #0000000f;
-  --dk-df-shadow-pop: 0 0 0 0.5px #0000000f, 0 4px 12px #0000000f, 0 16px 40px #00000014;
+  /* Desktop Frame rings: a hairline, no blur. */
+  --dk-df-ring-card: 0 0 0 1px var(--oa-hairline);
 
   /* Exact multi-ring feathered focus shadow (inner page cutout + 2px blue ring + soft halo) */
   --dk-focus-halo-steps:
@@ -473,16 +461,6 @@
   --dk-text-git-merged: #b796ff;
   --dk-bg-git-added: color-mix(in srgb, var(--dk-text-git-added) 13%, transparent);
   --dk-bg-git-removed: color-mix(in srgb, var(--dk-text-git-removed) 14%, transparent);
-
-  --dk-shadow-color: #0000003d;
-  --dk-shadow-popover: 0 8px 24px #00000052, 0 2px 6px #00000033;
-  --dk-df-shadow-card:
-    inset 0 0 0 1px #ffffff0f,
-    0 0 0 0 transparent,
-    0 4px 24px color-mix(in oklab, #000000 32%, transparent);
-  --dk-df-shadow-float: 0 0 0 0.5px #ffffff0f, 0 2px 8px #0000004d, 0 12px 32px #00000040;
-  --dk-df-shadow-lifted: 0 0 0 1px #ffffff1a, 0 1px 3px #0000004d, 0 8px 20px #0000004d;
-  --dk-df-shadow-pop: 0 0 0 0.5px #ffffff14, 0 4px 12px #00000066, 0 16px 40px #00000080;
 
   --dk-focus-halo-steps:
     0 0 0 7px #1757ac12,
@@ -731,7 +709,6 @@
   height: calc(var(--dk-switch-h) - 4px);
   border-radius: 9999px;
   background: var(--dk-switch-knob);
-  box-shadow: 0 1px 2px #0000002e;
   transform: translateX(0);
   transition: transform var(--dk-dur-base) var(--dk-ease-snap);
 }
@@ -919,7 +896,7 @@
   min-height: 680px;
   border-radius: calc(var(--dk-radius) + 4px);
   background: var(--dk-surface-0);
-  box-shadow: var(--dk-shadow-panel);
+  box-shadow: var(--dk-ring-panel);
   overflow: hidden;
   isolation: isolate;
 }
@@ -936,7 +913,7 @@
   flex-direction: column;
   border-radius: var(--dk-df-radius-card);
   background: var(--dk-df-sidebar-bg);
-  box-shadow: var(--dk-df-shadow-card);
+  box-shadow: var(--dk-df-ring-card);
   user-select: none;
   transition:
     transform var(--dk-dur-sheet) var(--dk-ease-snap),
@@ -1236,7 +1213,7 @@
 .dk-app-switch [role="radio"][aria-checked="true"] {
   background: var(--dk-surface-2);
   color: var(--dk-text-primary);
-  box-shadow: 0 0 0 var(--dk-ring-hairline) var(--dk-border-line), 0 1px 2px #00000014;
+  box-shadow: 0 0 0 var(--dk-ring-hairline) var(--dk-border-line);
 }
 
 /* Standard rounded SegmentedControl (for Preview / Diff / Raw) */
@@ -1271,7 +1248,7 @@
 .dk-segmented [role="radio"][aria-checked="true"] {
   background: var(--dk-surface-2);
   color: var(--dk-text-primary);
-  box-shadow: 0 0 0 var(--dk-ring-hairline) var(--dk-border-line), 0 1px 2px #00000012;
+  box-shadow: 0 0 0 var(--dk-ring-hairline) var(--dk-border-line);
 }
 
 /* ============================================================================
@@ -1308,7 +1285,7 @@
   font-size: var(--dk-font-size-prose);
   line-height: var(--dk-leading-prose);
   transform-origin: 100%;
-  animation: dk-code-user-bubble-enter var(--dk-dur-slow) var(--dk-ease-overshoot);
+  animation: dk-code-user-bubble-enter var(--dk-dur-slow) var(--oa-ease);
 }
 
 /* Exact [data-cds=AssistantMessage] fluid right-stop math */
@@ -1545,7 +1522,7 @@
   justify-content: space-between;
   gap: 8px;
   font-size: var(--dk-font-size-footnote);
-  animation: dk-chip-in var(--dk-dur-base) var(--dk-ease-overshoot);
+  animation: dk-chip-in var(--dk-dur-base) var(--oa-ease);
 }
 
 .dk-composer-quote {
@@ -1567,8 +1544,7 @@
   background: var(--dk-surface-2);
   box-shadow:
     inset 0 0 0 var(--dk-ring-inner) var(--dk-composer-ring),
-    0 0 0 var(--dk-ring-outer) var(--dk-composer-ring),
-    var(--dk-shadow-sm);
+    0 0 0 var(--dk-ring-outer) var(--dk-composer-ring);
   padding: 12px 12px 8px;
   display: flex;
   flex-direction: column;
@@ -1590,7 +1566,7 @@
   box-shadow: inset 0 0 0 var(--dk-ring-hairline) var(--dk-border-line);
   font-size: var(--dk-font-size-caption);
   color: var(--dk-text-primary);
-  animation: dk-chip-in var(--dk-dur-base) var(--dk-ease-overshoot);
+  animation: dk-chip-in var(--dk-dur-base) var(--oa-ease);
 }
 
 .dk-composer-chin {
@@ -1611,7 +1587,7 @@
 .dk-epitaxy-pane {
   border-radius: calc(var(--dk-radius) + 4px);
   background: var(--dk-surface-1);
-  box-shadow: var(--dk-shadow-panel);
+  box-shadow: var(--dk-ring-panel);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -1712,7 +1688,7 @@
 .dk-float-panel {
   border-radius: calc(var(--dk-radius) + 6px);
   background: var(--dk-surface-popover);
-  box-shadow: var(--dk-df-shadow-pop);
+  box-shadow: var(--dk-df-ring-card);
   overflow: hidden;
 }
 
@@ -1793,7 +1769,7 @@
   padding: 4px 8px;
   border-radius: calc(var(--dk-radius) + 2px);
   background: var(--dk-surface-popover);
-  box-shadow: var(--dk-df-shadow-lifted);
+  box-shadow: var(--dk-df-ring-card);
 }
 
 .dk-find-mark {
@@ -1812,7 +1788,7 @@
 .dk-dock-card {
   border-radius: var(--dk-radius-composer);
   background: var(--dk-surface-2);
-  box-shadow: var(--dk-shadow-panel);
+  box-shadow: var(--dk-ring-panel);
   overflow: hidden;
 }
 

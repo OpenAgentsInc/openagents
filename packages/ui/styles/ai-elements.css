@@ -566,14 +566,7 @@
   border-radius: 1rem;
   border: 1px solid var(--color-border);
   background: var(--color-surface-elevated);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.06);
-  transition: border-color 140ms ease, box-shadow 140ms ease;
-}
-
-[data-theme="dark"] [data-slot="input-group"] {
-  background: #111111;
-  border-color: #222222;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.44);
+  transition: border-color var(--oa-dur-fast) var(--oa-ease);
 }
 
 [data-slot="input-group"]:focus-within {
@@ -849,19 +842,8 @@ mark.oa-find-mark[data-find-active="true"] {
 /* ---- Opaque, dismissable, expandable error banners (never translucent over transcript) ---- */
 
 .oa-error-banner {
-  background-color: #fff5f5;
-  box-shadow:
-    0 0 0 1px color-mix(in srgb, var(--color-border-danger-surface) 90%, transparent) inset,
-    0 8px 24px -8px rgb(0 0 0 / 16%);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-}
-
-[data-theme="dark"] .oa-error-banner {
-  background-color: #1c1012;
-  box-shadow:
-    0 0 0 1px rgba(248, 113, 113, 0.28) inset,
-    0 12px 32px -8px rgb(0 0 0 / 72%);
+  background-color: var(--oa-surface-1);
+  box-shadow: 0 0 0 1px var(--oa-hairline) inset;
 }
 
 [data-slot="error-code-pill"] {

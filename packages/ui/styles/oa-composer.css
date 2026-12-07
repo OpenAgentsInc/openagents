@@ -11,9 +11,6 @@
   --oa-glass-blur: 14px;
   --oa-glass-opacity: 98%;
   --oa-glass-saturation: 1.04;
-  --oa-shadow-composer:
-    0 12px 32px -12px rgb(0 0 0 / 75%),
-    0 2px 6px -1px rgb(0 0 0 / 50%);
   --oa-composer-glass-surface: var(--oa-surface-1);
   --oa-composer-outline: var(--oa-hairline);
   --oa-composer-outline-focus: var(--oa-hairline-strong);
@@ -24,9 +21,6 @@
   --oa-composer-input-checked: rgb(255 255 255 / 12%);
   --oa-composer-popover-bg: var(--oa-surface-1);
   --oa-composer-popover-border: var(--oa-hairline);
-  --oa-composer-popover-shadow:
-    0 20px 44px -8px rgb(0 0 0 / 78%),
-    0 4px 14px -2px rgb(0 0 0 / 50%);
 }
 
 /* ComposerSurface.Shell */
@@ -46,7 +40,6 @@
   width: 100%;
   border-radius: 0.75rem;
   background-color: var(--oa-composer-glass-surface);
-  box-shadow: var(--oa-shadow-composer);
   cursor: text;
 }
 
@@ -594,7 +587,6 @@
   border-radius: 0.875rem;
   border: 1px solid var(--oa-composer-popover-border);
   background-color: var(--oa-composer-popover-bg);
-  box-shadow: var(--oa-composer-popover-shadow);
   color: var(--color-text-primary);
 }
 
@@ -1421,7 +1413,6 @@
   border-radius: 0.875rem;
   border: 1px solid var(--oa-composer-popover-border);
   background-color: var(--oa-composer-popover-bg);
-  box-shadow: var(--oa-composer-popover-shadow);
   padding: 0.375rem;
 }
 
@@ -1636,7 +1627,6 @@
   border-radius: 9999px;
   border: 1px solid var(--oa-composer-popover-border);
   background-color: var(--oa-composer-popover-bg);
-  box-shadow: var(--oa-composer-popover-shadow);
   padding: 0.1875rem;
 }
 
@@ -1720,8 +1710,7 @@
   max-width: calc(100vw - 2rem);
   border-radius: 0.75rem;
   border: 1px solid var(--color-border-default);
-  background-color: var(--color-surface);
-  box-shadow: 0 18px 42px -12px rgb(0 0 0 / 55%);
+  background-color: var(--oa-surface-1);
   overflow: hidden;
 }
 

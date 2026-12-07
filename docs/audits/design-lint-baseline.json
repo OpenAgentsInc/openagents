@@ -8,9 +8,9 @@
   ],
   "fileCount": 762,
   "totals": {
-    "dropShadows": 62,
-    "shadowClasses": 11,
-    "hexLiteralsCss": 444,
+    "dropShadows": 21,
+    "shadowClasses": 0,
+    "hexLiteralsCss": 412,
     "hexLiteralsTs": 55,
     "monoFontFamily": 134,
     "fontMonoClass": 304,
@@ -24,6 +24,6 @@
     "badgeCalls": 308,
     "itemDescriptionCalls": 85,
     "signInStrings": 0,
-    "bounceEasings": 2
+    "bounceEasings": 0
   }
 }

@@ -521,7 +521,7 @@ export const EnvironmentsTopologyMap = Html.component({
                           })
                           .class(
                             clientSelected
-                              ? "absolute flex cursor-pointer items-center gap-2.5 rounded-xl border border-strong bg-surface px-3.5 py-2.5 text-left shadow-sm transition-colors"
+                              ? "absolute flex cursor-pointer items-center gap-2.5 rounded-xl border border-strong bg-surface px-3.5 py-2.5 text-left transition-colors"
                               : "absolute flex cursor-pointer items-center gap-2.5 rounded-xl border border-default bg-surface px-3.5 py-2.5 text-left transition-colors hover:border-strong"
                           )
                           .style({
@@ -559,7 +559,7 @@ export const EnvironmentsTopologyMap = Html.component({
                           const isSelected = model.selectedId === target.id
                           const isOffline = target.status === "offline"
                           const cardBorder = isSelected
-                            ? "border-strong bg-surface shadow-sm"
+                            ? "border-strong bg-surface"
                             : isOffline
                               ? "border-dashed border-default bg-surface/80 opacity-80 hover:opacity-100"
                               : "border-default bg-surface hover:border-strong"

@@ -383,7 +383,7 @@ export const MessageAttachmentGallery = Html.component({
             "aria-label": expanded.name,
             "data-testid": "attachment-lightbox"
           })
-          .class("fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm")
+          .class("fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-4")
           .on("click", () => MessageAttachmentGalleryMessage.Closed())
           .children(
             primitiveButton(h)
@@ -399,7 +399,7 @@ export const MessageAttachmentGallery = Html.component({
                 src: attachmentDataUrl(expanded),
                 alt: expanded.name
               })
-              .class("max-h-[85vh] max-w-[90vw] rounded-xl border border-subtle object-contain shadow-2xl")
+              .class("max-h-[85vh] max-w-[90vw] rounded-xl border border-subtle object-contain")
           )
         : null
     )

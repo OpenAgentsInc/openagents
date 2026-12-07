@@ -72,7 +72,7 @@ export const MruThreadSwitcher = Html.component({
       })
       .children(
         h.div
-          .class("fixed inset-0 bg-black/45")
+          .class("fixed inset-0 bg-black/85")
           .attrs({
             "aria-hidden": "true",
             "data-testid": "mru-thread-switcher-backdrop"
@@ -80,7 +80,7 @@ export const MruThreadSwitcher = Html.component({
           .on("click", MruThreadSwitcherMessage.ClickedBackdrop()),
         h.div
           .class(
-            "relative z-10 w-full max-w-md overflow-hidden rounded-xl border border-default bg-surface-elevated shadow-2xl"
+            "relative z-10 w-full max-w-md overflow-hidden rounded-xl border border-default bg-surface-elevated"
           )
           .attrs({
             role: "dialog",

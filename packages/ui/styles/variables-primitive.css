@@ -252,10 +252,11 @@
     --gray-1000: #f5f5f7;
     --alpha-base: #ffffff;
 
-    --shadow-alpha-100: 0.35;
-    --shadow-alpha-200: 0.4;
-    --shadow-alpha-300: 0.5;
-    --shadow-alpha-400: 0.6;
+    /* Darklit has no drop shadows: every elevation shadow is transparent. */
+    --shadow-alpha-100: 0;
+    --shadow-alpha-200: 0;
+    --shadow-alpha-300: 0;
+    --shadow-alpha-400: 0;
     --shadow-hairline-width: 1px;
     --shadow-hairline-color: var(--oa-hairline);
 

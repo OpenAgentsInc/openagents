@@ -96,7 +96,7 @@ export const TimelineMinimap = Html.component({
     return h.aside
       .class(
         [
-          "oa-timeline-minimap pointer-events-auto absolute right-2 top-1/2 -translate-y-1/2 z-10 hidden sm:flex flex-col items-center justify-between gap-1 py-1.5 px-1 w-7 max-h-[60%] rounded-full border border-subtle bg-surface-elevated/90 backdrop-blur-sm shadow-sm select-none transition-opacity duration-150",
+          "oa-timeline-minimap pointer-events-auto absolute right-2 top-1/2 -translate-y-1/2 z-10 hidden sm:flex flex-col items-center justify-between gap-1 py-1.5 px-1 w-7 max-h-[60%] rounded-full border border-subtle bg-surface-elevated select-none transition-opacity duration-150",
           offsetForDetailsCard ? "xl:top-[64%]" : "",
           autoHidden ? "opacity-0 hover:opacity-100 focus-within:opacity-100" : "opacity-90 hover:opacity-100"
         ]
@@ -174,7 +174,7 @@ export const TimelineMinimap = Html.component({
 
         hovered
           ? h.div
-              .class("pointer-events-none absolute right-9 top-1/2 -translate-y-1/2 z-30 w-52 rounded-lg border border-default bg-surface-elevated px-2.5 py-1.5 text-[11px] text-primary shadow-md")
+              .class("pointer-events-none absolute right-9 top-1/2 -translate-y-1/2 z-30 w-52 rounded-lg border border-default bg-surface-elevated px-2.5 py-1.5 text-[11px] text-primary")
               .attrs({ "data-testid": "minimap-preview" })
               .children(
                 h.div.class("font-mono uppercase text-[10px] text-tertiary mb-0.5").children(

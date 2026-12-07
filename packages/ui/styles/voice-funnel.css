@@ -145,7 +145,6 @@
   background-color: var(--color-surface-elevated, var(--color-surface));
   border: 1px solid var(--color-border);
   color: var(--color-text-primary);
-  box-shadow: 0 8px 28px -12px rgba(0, 0, 0, 0.55);
   transition: transform 90ms ease-out, border-color 180ms ease, background-color 180ms ease;
   transform: scale(calc(1 + var(--oa-voice-level, 0) * 0.08));
 }
@@ -157,7 +156,6 @@
 
 .oa-voice-orb-section[data-voice-state="speaking"] .oa-voice-orb {
   border-color: var(--color-accent, var(--color-text-primary));
-  box-shadow: 0 0 32px -6px var(--color-accent, var(--color-border));
 }
 
 .oa-voice-orb-section[data-voice-state="speaking"] .oa-voice-orb-ring {

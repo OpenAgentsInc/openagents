@@ -472,7 +472,7 @@ export const RightPanelTabs = Html.component({
 
         model.addMenuOpen
           ? h.div
-              .class("oa-rp-add-menu absolute right-2 top-9 z-40 w-56 rounded-lg border border-default bg-surface-elevated p-1 shadow-lg")
+              .class("oa-rp-add-menu absolute right-2 top-9 z-40 w-56 rounded-lg border border-default bg-surface-elevated p-1")
               .attrs({
                 role: "menu",
                 "aria-label": "Add tab to right panel",

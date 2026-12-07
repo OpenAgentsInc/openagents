@@ -658,7 +658,6 @@
   width: 6px;
   height: 6px;
   background-color: var(--color-background-info-solid, var(--blue-400));
-  box-shadow: 0 0 6px var(--blue-a100, rgb(2 133 255 / 40%));
   opacity: 1;
   animation: oa-session-pulse 1.4s ease-in-out infinite;
 }
@@ -903,9 +902,7 @@
     z-index: 40;
     border: 0;
     padding: 0;
-    background: rgba(0, 0, 0, 0.56);
-    -webkit-backdrop-filter: blur(2px);
-    backdrop-filter: blur(2px);
+    background: var(--modal-backdrop-background);
     cursor: pointer;
   }
 
@@ -923,7 +920,6 @@
     padding-bottom: env(safe-area-inset-bottom);
     background-color: var(--oa-layout-ground);
     border-right: var(--oa-thin-pixel, 1px) solid var(--oa-border-divider);
-    box-shadow: 12px 0 36px rgb(0 0 0 / 55%);
   }
 
   /* Avoid an open-drawer flash on mobile during SSR paint before client hydration closes it */

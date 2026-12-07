@@ -196,7 +196,7 @@ export function renderSplitRoutingPillsBar<Msg>(
         ? h.div
             .attrs({ "data-testid": `split-menu-${props.openMenu}` })
             .class(
-              "rounded-lg border border-default bg-surface p-2 shadow-lg flex flex-col gap-1.5 text-xs"
+              "rounded-lg border border-default bg-surface p-2 flex flex-col gap-1.5 text-xs"
             )
             .children(
               h.div

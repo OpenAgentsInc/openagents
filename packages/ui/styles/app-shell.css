@@ -548,11 +548,9 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   border-radius: 16px;
   background-color: var(--color-surface-elevated);
   border: 1px solid var(--color-border);
-  box-shadow: var(--shadow);
   transition:
-    border-color 150ms ease,
-    box-shadow 150ms ease,
-    background-color 150ms ease;
+    border-color var(--oa-dur-fast) var(--oa-ease),
+    background-color var(--oa-dur-fast) var(--oa-ease);
   -webkit-user-select: text;
   user-select: text;
 }
@@ -563,9 +561,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
 
 .oa-app-bar[data-dragging="true"] {
   border-color: var(--color-text);
-  box-shadow:
-    0 0 0 1px var(--color-text),
-    var(--shadow);
+  box-shadow: 0 0 0 1px var(--color-text);
 }
 
 .oa-app-bar-row {

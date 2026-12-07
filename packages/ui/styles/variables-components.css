@@ -161,7 +161,7 @@
     --segmented-control-gap: 2px;
     --segmented-control-gutter: 2px;
     --segmented-control-font-weight: var(--font-weight-semibold);
-    --segmented-control-thumb-shadow: 0 1px 4px -1px rgb(0 0 0 / 20%);
+    --segmented-control-thumb-shadow: 0 0 0 0 transparent;
     --segmented-control-option-highlight-gutter: 1px;
 
     /* =============================================
@@ -176,7 +176,7 @@
     --switch-track-height: 19px;
     --switch-thumb-offset: 3px;
     --switch-thumb-size: calc(var(--switch-track-height) - 2 * var(--switch-thumb-offset));
-    --switch-thumb-shadow: 0 1px 2px rgb(0 0 0 / 20%);
+    --switch-thumb-shadow: 0 0 0 0 transparent;
     --switch-label-gap: calc(var(--spacing) * 2);
   }
 
@@ -197,9 +197,10 @@
     --link-primary-text-color-hover: var(--white);
     --user-message-background-color: var(--oa-surface-1);
     --codeblock-background-color: var(--oa-surface-1);
-    --dialog-backdrop-dim-background: rgb(0 0 0 / 70%);
+    --dialog-backdrop-dim-background: color-mix(in srgb, var(--oa-void) calc((1 - var(--oa-dim)) * 100%), transparent);
     --menu-item-background-color: var(--oa-surface-2);
-    --modal-backdrop-background: rgb(0 0 0 / 70%);
+    /* Dim, don't cover: the ground colour over the page leaves the content at --oa-dim. No blur. */
+    --modal-backdrop-background: color-mix(in srgb, var(--oa-void) calc((1 - var(--oa-dim)) * 100%), transparent);
     --segmented-control-background: var(--oa-surface-0);
     --segmented-control-thumb-background: var(--oa-surface-3);
     --segmented-control-option-highlight-background-color: var(--oa-surface-2);

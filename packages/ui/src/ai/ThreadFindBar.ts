@@ -67,7 +67,7 @@ export const ThreadFindBar = Html.component({
 
     return h.div
       .class(
-        "oa-thread-find-bar absolute top-3 right-3 z-30 flex items-center gap-1 rounded-xl border border-default bg-surface-elevated/95 backdrop-blur-md px-2 py-1 text-xs shadow-lg w-[min(22rem,calc(100%-1.5rem))]"
+        "oa-thread-find-bar absolute top-3 right-3 z-30 flex items-center gap-1 rounded-xl border border-default bg-surface-elevated px-2 py-1 text-xs w-[min(22rem,calc(100%-1.5rem))]"
       )
       .attrs({
         role: "search",

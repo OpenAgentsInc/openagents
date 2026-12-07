@@ -353,7 +353,6 @@
   border-radius: 10px;
   background-color: var(--color-surface-elevated);
   border: 1px solid var(--color-border-subtle);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
 }
 
 /* Command palette & modals */

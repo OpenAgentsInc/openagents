@@ -688,6 +688,7 @@
     --color-background-success-solid-hover: var(--green-500);
     --color-background-success-solid-active: var(--green-600);
 
-    --shadow: 0 12px 28px -6px rgb(0 0 0 / 55%), 0 4px 10px -4px rgb(0 0 0 / 45%);
+    /* Darklit has no drop shadows. The token stays so old call sites resolve to nothing. */
+    --shadow: 0 0 0 0 transparent;
   }
 }

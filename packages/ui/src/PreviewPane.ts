@@ -1174,7 +1174,7 @@ export const PreviewPane = Html.component({
                 model.serversMenuOpen
                   ? h.div
                       .class(
-                        "oa-preview-servers-popover absolute left-0 top-full mt-1 z-40 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-default bg-surface-elevated p-1.5 shadow-lg flex flex-col gap-1"
+                        "oa-preview-servers-popover absolute left-0 top-full mt-1 z-40 w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-default bg-surface-elevated p-1.5 flex flex-col gap-1"
                       )
                       .attrs({
                         role: "menu",
