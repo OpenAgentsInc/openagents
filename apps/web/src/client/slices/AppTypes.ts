@@ -911,7 +911,10 @@ export const AppSpec = Html.component({
       query: AccountBalancesQuery,
       args: ({ model }) =>
         isChatWorkspaceRoute(model.route)
-          ? { refresh: invalidationToken(model.invalidations, "balance") }
+          ? {
+              refresh: invalidationToken(model.invalidations, "balance"),
+              teamId: routeTeamIdOf(model.route) ?? model.activeTeamId
+            }
           : undefined,
       onChange: (result) =>
         AsyncResult.isSuccess(result) ? AppMessage.SyncedBalanceClock() : undefined
@@ -920,7 +923,10 @@ export const AppSpec = Html.component({
       query: UsageSummaryQuery,
       args: ({ model }) =>
         isChatWorkspaceRoute(model.route)
-          ? { refresh: invalidationToken(model.invalidations, "balance") }
+          ? {
+              refresh: invalidationToken(model.invalidations, "balance"),
+              teamId: routeTeamIdOf(model.route) ?? model.activeTeamId
+            }
           : undefined
     },
     introspect: {

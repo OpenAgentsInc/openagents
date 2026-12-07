@@ -535,10 +535,19 @@ export const runLocalModelActionCmd = Command.make(
 
 export const fetchAppCreditsCmd = Command.make(
   "openagents/FetchAppCredits",
-  {},
-  () =>
+  {
+    args: {
+      teamId: Schema.optional(Schema.NullOr(Schema.String))
+    }
+  },
+  ({ teamId }) =>
     Effect.promise<AppMsg>(async () => {
-      const res = await invokeNativeRpc<Record<string, unknown>>("creditsStatus", {}, 15_000)
+      const cleanTeam = typeof teamId === "string" && teamId.trim().length > 0 ? teamId.trim() : undefined
+      const res = await invokeNativeRpc<Record<string, unknown>>(
+        "creditsStatus",
+        cleanTeam !== undefined ? { teamId: cleanTeam } : {},
+        15_000
+      )
       const parsed = parseAppCreditsPayload(res)
       return AppMsg.CreditsStatusLoaded({ credits: parsed })
     })

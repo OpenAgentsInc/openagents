@@ -4,6 +4,60 @@ import { DatabaseReader, DatabaseWriter } from "../_generated/services";
 
 export const MANAGED_PROVIDER_ACCOUNT_ID = "managed_openagents_default";
 export const LEGACY_MANAGED_PROVIDER_ACCOUNT_ID = "managed_credits";
+export const TEAM_CREDIT_ACCOUNT_PREFIX = "team:";
+
+export const teamCreditAccountId = (teamId: string): string =>
+  `${TEAM_CREDIT_ACCOUNT_PREFIX}${teamId.trim()}`;
+
+export const isTeamCreditAccountId = (accountId: string | null | undefined): boolean => {
+  const clean = (accountId ?? "").trim();
+  return (
+    clean.startsWith(TEAM_CREDIT_ACCOUNT_PREFIX) &&
+    clean.length > TEAM_CREDIT_ACCOUNT_PREFIX.length
+  );
+};
+
+export const parseTeamCreditAccountId = (
+  accountId: string | null | undefined,
+): string | null => {
+  const clean = (accountId ?? "").trim();
+  if (!isTeamCreditAccountId(clean)) return null;
+  const teamId = clean.slice(TEAM_CREDIT_ACCOUNT_PREFIX.length).trim();
+  return teamId.length > 0 ? teamId : null;
+};
+
+export const resolveBillingAccountId = (
+  accountId: string,
+  teamId?: string | null | undefined,
+): string => {
+  const cleanTeam = (teamId ?? "").trim();
+  return cleanTeam.length > 0 ? teamCreditAccountId(cleanTeam) : accountId.trim();
+};
+
+export const resolveConversationBillingTeamIdInTx = (conv: {
+  readonly teamId?: string | undefined;
+  readonly projectId?: string | undefined;
+}): Effect.Effect<string | undefined, never, DatabaseReader> =>
+  Effect.gen(function* () {
+    const directTeam = (conv.teamId ?? "").trim();
+    if (directTeam.length > 0) return directTeam;
+    const projId = (conv.projectId ?? "").trim();
+    if (projId.length === 0) return undefined;
+    const reader = yield* DatabaseReader;
+    const proj = yield* reader
+      .table("projects")
+      .index("by_projectId", (q) => q.eq("projectId", projId))
+      .first()
+      .pipe(Effect.orDie);
+    if (
+      Option.isSome(proj) &&
+      proj.value.teamId !== undefined &&
+      proj.value.teamId.trim().length > 0
+    ) {
+      return proj.value.teamId.trim();
+    }
+    return undefined;
+  });
 
 /**
  * Standard reference BTC/USD rate ($100,000/BTC) used to project USD-micro
@@ -273,6 +327,8 @@ export const computeCloudTurnCostMicros = (input: {
 export interface CreditLedgerRecordInput {
   readonly entryId?: string | undefined;
   readonly accountId: string;
+  readonly teamId?: string | undefined;
+  readonly actorAccountId?: string | undefined;
   readonly kind: "grant" | "debit";
   readonly amountMicros: number;
   readonly balanceAfterMicros: number;
@@ -321,11 +377,22 @@ export const recordCreditLedgerEntryInTx = (input: CreditLedgerRecordInput) =>
     const cached = cleanInt(input.cachedTokens);
     const reasoning = cleanInt(input.reasoningTokens);
 
+    const cleanTeamId =
+      (input.teamId && input.teamId.trim().length > 0 ? input.teamId.trim() : undefined) ??
+      parseTeamCreditAccountId(input.accountId) ??
+      undefined;
+    const cleanActorId =
+      input.actorAccountId && input.actorAccountId.trim().length > 0
+        ? input.actorAccountId.trim()
+        : undefined;
+
     return yield* writer
       .table("creditLedger")
       .insert({
         entryId,
         accountId: input.accountId,
+        ...(cleanTeamId !== undefined ? { teamId: cleanTeamId } : {}),
+        ...(cleanActorId !== undefined ? { actorAccountId: cleanActorId } : {}),
         kind: input.kind,
         deltaMicros,
         amountMicros: magnitude,
@@ -412,6 +479,8 @@ export const syncAccountBalanceFromGrantsInTx = (
   });
 
 export interface CreditLedgerDebitMeta {
+  readonly teamId?: string | undefined;
+  readonly actorAccountId?: string | undefined;
   readonly reason?: string | undefined;
   readonly model?: string | undefined;
   readonly conversationId?: string | undefined;
@@ -473,6 +542,8 @@ export const deductAccountCreditsInTx = (
       if (deducted > 0) {
         yield* recordCreditLedgerEntryInTx({
           accountId,
+          teamId: meta?.teamId,
+          actorAccountId: meta?.actorAccountId,
           kind: "debit",
           amountMicros: deducted,
           balanceAfterMicros: synced.activePromo,
@@ -531,6 +602,8 @@ export const deductAccountCreditsInTx = (
     if (take > 0) {
       yield* recordCreditLedgerEntryInTx({
         accountId,
+        teamId: meta?.teamId,
+        actorAccountId: meta?.actorAccountId,
         kind: "debit",
         amountMicros: take,
         balanceAfterMicros: nextPromo,
@@ -587,6 +660,8 @@ const ZERO_BREAKDOWN: CloudTurnCostBreakdown = {
  */
 export const deductManagedCloudTurnCreditsInTx = (input: {
   readonly accountId: string;
+  readonly teamId?: string | undefined;
+  readonly actorAccountId?: string | undefined;
   readonly conversationId?: string | undefined;
   readonly turnId?: string | undefined;
   readonly compute: string;
@@ -680,11 +755,23 @@ export const deductManagedCloudTurnCreditsInTx = (input: {
       };
     }
 
+    const cleanTeamId =
+      input.teamId && input.teamId.trim().length > 0 ? input.teamId.trim() : undefined;
+    const billingAccountId = resolveBillingAccountId(input.accountId, cleanTeamId);
+    const cleanActorId =
+      input.actorAccountId && input.actorAccountId.trim().length > 0
+        ? input.actorAccountId.trim()
+        : cleanTeamId !== undefined
+          ? input.accountId
+          : undefined;
+
     const res = yield* deductAccountCreditsInTx(
-      input.accountId,
+      billingAccountId,
       breakdown.costMicros,
       input.nowMs,
       {
+        teamId: cleanTeamId,
+        actorAccountId: cleanActorId,
         reason:
           input.turnId && input.turnId.trim().length > 0
             ? `${input.compute}_turn:${input.turnId.trim()}`

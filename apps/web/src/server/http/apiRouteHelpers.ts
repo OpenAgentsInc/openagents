@@ -3,6 +3,7 @@ import { Context, Effect, Layer, type Option, Redacted, Schema } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { buildThemedHtmlDocument } from "@openagentsinc/ui/tokens"
 import type { ConversationSummary } from "@openagentsinc/shared/cloud-wire.ts"
+import { teamCreditAccountId } from "@openagentsinc/shared/credits.ts"
 import {
   isTurnActivityStale,
   TURN_STATE_CANCELLED
@@ -749,10 +750,11 @@ export interface ApiRouteSharedContextShape {
     principal: PrincipalIdentitySubset
   ) => Effect.Effect<VerifiedGitHubIdentity | null, GitHubConnectionError>
   readonly resolveCreditStatusForPrincipal: (
-    principal: PrincipalIdentitySubset
+    principal: PrincipalIdentitySubset,
+    teamId?: string | null | undefined
   ) => Effect.Effect<
     ReturnType<typeof buildPublicCreditStatus>,
-    GitHubConnectionError | EventStoreError
+    GitHubConnectionError | EventStoreError | TeamProjectStoreError
   >
   readonly autoClaimStarterForNative: (
     principal: PrincipalIdentitySubset
@@ -961,9 +963,39 @@ export const ApiRouteSharedContextLive = Layer.effect(
         }
       })
 
-    const resolveCreditStatusForPrincipal = (principal: PrincipalIdentitySubset) =>
+    const resolveCreditStatusForPrincipal = (
+      principal: PrincipalIdentitySubset,
+      teamId?: string | null | undefined
+    ) =>
       Effect.gen(function*() {
         const nowMs = Date.now()
+        const cleanTeamId = (teamId ?? "").trim()
+        if (cleanTeamId.length > 0) {
+          const teamDetails = yield* teamProjectStore
+            .getTeam(principal.accountId, cleanTeamId)
+            .pipe(Effect.catch(() => Effect.succeed(null)))
+          if (teamDetails === null) {
+            return yield* Effect.fail(
+              new TeamProjectStoreError(
+                `You do not have access to team ${cleanTeamId}.`,
+                403
+              )
+            )
+          }
+          const summary = yield* creditLedger.getAccountSummary(
+            teamCreditAccountId(cleanTeamId),
+            nowMs
+          )
+          return buildPublicCreditStatus({
+            summary,
+            scope: "team",
+            teamId: cleanTeamId,
+            teamName: teamDetails.team.name,
+            githubConnected: false,
+            githubLogin: null,
+            nowMs
+          })
+        }
         const [summary, github] = yield* Effect.all([
           creditLedger.getAccountSummary(principal.accountId, nowMs),
           resolveGitHubStatus(principal)
@@ -982,6 +1014,8 @@ export const ApiRouteSharedContextLive = Layer.effect(
         }
         return buildPublicCreditStatus({
           summary,
+          scope: "personal",
+          teamId: null,
           githubConnected: github.connected,
           githubLogin: ghIdentity?.login ?? github.login,
           githubUserId: ghIdentity?.id ?? null,

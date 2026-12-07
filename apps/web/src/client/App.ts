@@ -425,7 +425,7 @@ export const App = AppSpec.make({
         activeProjectId: teamChanged ? null : nextProjectId,
         ...(teamChanged || projectChanged ? { activeEnvId: null } : {}),
         ...(teamChanged
-          ? { invalidations: invalidateQueryDomains($.model.invalidations, ["projects", "sidebar"]) }
+          ? { invalidations: invalidateQueryDomains($.model.invalidations, ["projects", "sidebar", "balance"]) }
           : {}),
         projectSettingsOpen:
           route._tag === "ProjectWorkspace" ? $.model.projectSettingsOpen : false,
@@ -937,7 +937,7 @@ export const App = AppSpec.make({
         activeProjectId: null,
         activeEnvId: null,
         ...patch,
-        invalidations: invalidateQueryDomains($.model.invalidations, ["projects", "sidebar"])
+        invalidations: invalidateQueryDomains($.model.invalidations, ["projects", "sidebar", "balance"])
       })
       const persistCmd = PersistWorkspaceContextCommand.make({
         activeTeamId: teamId,
@@ -960,7 +960,7 @@ export const App = AppSpec.make({
         activeProjectId: null,
         activeEnvId: null,
         ...patch,
-        invalidations: invalidateQueryDomains($.model.invalidations, ["teams", "projects", "sidebar"])
+        invalidations: invalidateQueryDomains($.model.invalidations, ["teams", "projects", "sidebar", "balance"])
       })
       const persistCmd = PersistWorkspaceContextCommand.make({
         activeTeamId: selectTeamId,
@@ -1333,10 +1333,9 @@ export const App = AppSpec.make({
       authChecked &&
       AsyncResult.isSuccess(balanceResult) &&
       !AsyncResult.isWaiting(balanceResult) &&
-      accountBalance !== null &&
-      !resolvedCredits.balanceExpired &&
       AsyncResult.isSuccess(usageResult) &&
-      !AsyncResult.isWaiting(usageResult)
+      !AsyncResult.isWaiting(usageResult) &&
+      (accountBalance === null || !resolvedCredits.balanceExpired || usageSummary !== null)
     const paidMsat = accountBalance?.paidMsat ?? 0
     const showZeroCreditsBanner =
       authSignedIn &&

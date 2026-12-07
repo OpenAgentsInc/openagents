@@ -888,8 +888,13 @@ export class DesktopAuthManager {
     return { status: 401, json: { ok: false, error: "Session expired." } }
   }
 
-  async getCreditsStatus(): Promise<Record<string, unknown>> {
-    const res = await this.authorizedJson("GET", "/api/credits/status")
+  async getCreditsStatus(teamId?: string | null): Promise<Record<string, unknown>> {
+    const cleanTeam = typeof teamId === "string" && teamId.trim().length > 0 ? teamId.trim() : ""
+    const path =
+      cleanTeam.length > 0
+        ? `/api/credits/status?teamId=${encodeURIComponent(cleanTeam)}`
+        : "/api/credits/status"
+    const res = await this.authorizedJson("GET", path)
     if (res.status >= 200 && res.status < 300 && res.json) {
       return { ok: true, ...res.json }
     }

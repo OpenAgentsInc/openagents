@@ -1224,7 +1224,10 @@ export type AccountBalanceResult = typeof AccountBalanceResult.Type
 export class AccountBalancesQuery extends Query.StreamService<AccountBalancesQuery>()(
   "openagents/AccountBalancesQuery",
   {
-    args: { refresh: Schema.Number },
+    args: {
+      refresh: Schema.Number,
+      teamId: Schema.optional(Schema.NullOr(Schema.String))
+    },
     success: AccountBalanceResult,
     error: WorkspaceQueryError,
     idleTimeToLive: "0 millis"
@@ -1234,28 +1237,36 @@ export class AccountBalancesQuery extends Query.StreamService<AccountBalancesQue
     this.toLayer(
       Effect.gen(function*() {
         const convex = yield* ConvexBrowserClient
-        return () =>
+        return ({ teamId }) =>
           Stream.unwrap(
             Effect.gen(function*() {
               const conn = yield* convex.getClient()
               if (conn === null) {
                 return Stream.succeed({ balance: null })
               }
-              return conn.client.reactiveQuery(refs.public.accounts.getBalance).pipe(
-                Stream.map((doc): AccountBalanceResult => ({
-                  balance:
-                    doc !== null
-                      ? {
-                        accountId: doc.accountId,
-                        paidMsat: doc.paidMsat,
-                        promoMicros: doc.promoMicros,
-                        promoNearestExpiryMs: doc.promoNearestExpiryMs,
-                        updatedAtMs: doc.updatedMs
-                      }
-                      : null
-                })),
-                Stream.catch(() => Stream.succeed({ balance: null }))
-              )
+              const cleanTeam = typeof teamId === "string" && teamId.trim().length > 0
+                ? teamId.trim()
+                : undefined
+              return conn.client
+                .reactiveQuery(
+                  refs.public.accounts.getBalance,
+                  cleanTeam !== undefined ? { teamId: cleanTeam } : {}
+                )
+                .pipe(
+                  Stream.map((doc): AccountBalanceResult => ({
+                    balance:
+                      doc !== null
+                        ? {
+                          accountId: doc.accountId,
+                          paidMsat: doc.paidMsat,
+                          promoMicros: doc.promoMicros,
+                          promoNearestExpiryMs: doc.promoNearestExpiryMs,
+                          updatedAtMs: doc.updatedMs
+                        }
+                        : null
+                  })),
+                  Stream.catch(() => Stream.succeed({ balance: null }))
+                )
             })
           )
       })
@@ -1273,21 +1284,26 @@ export class AccountBalancesQuery extends Query.StreamService<AccountBalancesQue
 export class UsageSummaryQuery extends Query.Service<UsageSummaryQuery>()(
   "openagents/UsageSummaryQuery",
   {
-    args: { refresh: Schema.Number },
+    args: {
+      refresh: Schema.Number,
+      teamId: Schema.optional(Schema.NullOr(Schema.String))
+    },
     success: UsageSummary,
     error: WorkspaceQueryError,
     staleTime: "0 millis"
   }
 ) {
-  static readonly layerBrowser = this.toLayer(() =>
-    fetchJson("/api/v1/usage/summary", UsageSummary).pipe(
+  static readonly layerBrowser = this.toLayer(({ teamId }) => {
+    const cleanTeam = typeof teamId === "string" && teamId.trim().length > 0 ? teamId.trim() : ""
+    const qs = cleanTeam.length > 0 ? `?teamId=${encodeURIComponent(cleanTeam)}` : ""
+    return fetchJson(`/api/v1/usage/summary${qs}`, UsageSummary).pipe(
       Effect.catch((err) =>
         err.status === 401 || (err.status !== undefined && err.status >= 500)
           ? Effect.fail(err)
           : Effect.succeed(emptyUsageSummary("cloud"))
       )
     )
-  )
+  })
 
   static readonly layerSsr = this.toLayer(() =>
     Effect.succeed(emptyUsageSummary("cloud"))

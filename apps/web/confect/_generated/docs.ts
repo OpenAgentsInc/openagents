@@ -10,6 +10,7 @@ export type AtifTraceUploadChunksDoc = Document.Document<typeof schemaDefinition
 export type AtifTraceUploadsDoc = Document.Document<typeof schemaDefinition, "atifTraceUploads">;
 export type AtifTracesDoc = Document.Document<typeof schemaDefinition, "atifTraces">;
 export type AttentionRoutingRulesDoc = Document.Document<typeof schemaDefinition, "attentionRoutingRules">;
+export type AudioTranscriptsDoc = Document.Document<typeof schemaDefinition, "audioTranscripts">;
 export type AuthRateLimitsDoc = Document.Document<typeof schemaDefinition, "authRateLimits">;
 export type BriefingItemsDoc = Document.Document<typeof schemaDefinition, "briefingItems">;
 export type BriefingSubscriptionsDoc = Document.Document<typeof schemaDefinition, "briefingSubscriptions">;
@@ -104,6 +105,7 @@ export interface Docs {
   atifTraceUploads: AtifTraceUploadsDoc;
   atifTraces: AtifTracesDoc;
   attentionRoutingRules: AttentionRoutingRulesDoc;
+  audioTranscripts: AudioTranscriptsDoc;
   authRateLimits: AuthRateLimitsDoc;
   briefingItems: BriefingItemsDoc;
   briefingSubscriptions: BriefingSubscriptionsDoc;

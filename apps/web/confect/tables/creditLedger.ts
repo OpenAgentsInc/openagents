@@ -22,6 +22,8 @@ export default Table.make(() =>
   Schema.Struct({
     entryId: Schema.String,
     accountId: Schema.String,
+    teamId: Schema.optional(Schema.String),
+    actorAccountId: Schema.optional(Schema.String),
     kind: CreditLedgerEntryKind,
     deltaMicros: Schema.Number,
     amountMicros: Schema.Number,

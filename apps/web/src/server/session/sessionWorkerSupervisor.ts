@@ -3,7 +3,8 @@ import { settleMessageActivity } from "@openagentsinc/shared/activity-fold.ts"
 import { isCanonicalAgentQModelId } from "@openagentsinc/shared/agent-q-routing.ts"
 import {
   computeInferenceCostMicros,
-  isManagedProviderAccountId
+  isManagedProviderAccountId,
+  resolveBillingAccountId
 } from "@openagentsinc/shared/credits.ts"
 import { MANAGED_PROVIDER_ACCOUNT_ID } from "@openagentsinc/shared/provider-accounts.ts"
 import { classifyProviderUsageLimit } from "@openagentsinc/shared/provider-adapter-core.ts"
@@ -284,10 +285,17 @@ export const createSessionWorkerSupervisor = (
                     outputTokens: effOut
                   })
                   if (costMicros > 0) {
+                    const billingTeamId =
+                      managed.snapshot.teamId && managed.snapshot.teamId.trim().length > 0
+                        ? managed.snapshot.teamId.trim()
+                        : undefined
                     void Effect.runPromise(
                       creditLedgerOpt.value
                         .deduct({
-                          accountId: managed.accountId,
+                          accountId: resolveBillingAccountId(managed.accountId, billingTeamId),
+                          ...(billingTeamId
+                            ? { teamId: billingTeamId, actorAccountId: managed.accountId }
+                            : {}),
                           amountMicros: costMicros,
                           reason: `cloud_turn:${managed.sessionId}`,
                           model: effModel,

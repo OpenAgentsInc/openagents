@@ -321,7 +321,8 @@ export const voiceUpdateHandlers = defineAppUpdateHandlers({
         invalidations: invalidateQueryDomains(nextModel.invalidations, [
           "projects",
           "sidebar",
-          "environments"
+          "environments",
+          "balance"
         ])
       }
       persistTeamCmd = PersistWorkspaceContextCommand.make({

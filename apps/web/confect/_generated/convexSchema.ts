@@ -10,6 +10,7 @@ import atifTraceUploadChunks from "./tables/atifTraceUploadChunks";
 import atifTraceUploads from "./tables/atifTraceUploads";
 import atifTraces from "./tables/atifTraces";
 import attentionRoutingRules from "./tables/attentionRoutingRules";
+import audioTranscripts from "./tables/audioTranscripts";
 import authRateLimits from "./tables/authRateLimits";
 import briefingItems from "./tables/briefingItems";
 import briefingSubscriptions from "./tables/briefingSubscriptions";
@@ -104,6 +105,7 @@ export default $defineSchema({
   atifTraceUploads: $Table.tableDefinition(atifTraceUploads),
   atifTraces: $Table.tableDefinition(atifTraces),
   attentionRoutingRules: $Table.tableDefinition(attentionRoutingRules),
+  audioTranscripts: $Table.tableDefinition(audioTranscripts),
   authRateLimits: $Table.tableDefinition(authRateLimits),
   briefingItems: $Table.tableDefinition(briefingItems),
   briefingSubscriptions: $Table.tableDefinition(briefingSubscriptions),

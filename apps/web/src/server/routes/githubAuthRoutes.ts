@@ -508,7 +508,12 @@ export const GithubAuthRoutes = HttpRouter.addAll(
         (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
-            const status = yield* resolveCreditStatusForPrincipal(principal)
+            const url = new URL(req.url, "http://localhost")
+            const rawTeamId = (url.searchParams.get("teamId") ?? url.searchParams.get("team_id") ?? "").trim()
+            const status = yield* resolveCreditStatusForPrincipal(
+              principal,
+              rawTeamId.length > 0 ? rawTeamId : undefined
+            )
             return yield* jsonResponse(status, 200, { "cache-control": "no-store" })
           }).pipe(Effect.catch(mapAnyError))
       ),

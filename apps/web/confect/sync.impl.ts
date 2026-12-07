@@ -18,6 +18,7 @@ import {
   computeInferenceCostMicros,
   deductManagedCloudTurnCreditsInTx,
   isManagedProviderAccountId,
+  resolveConversationBillingTeamIdInTx,
   usdMicrosToCostMsat,
 } from "./shared/credits";
 import { scheduleNotificationTransition } from "./shared/notificationTrigger";
@@ -761,8 +762,11 @@ const applySyncInternal = FunctionImpl.make(
 
       let deductedCostMsat = 0;
       if (batchHasBillableTerminal) {
+        const billingTeamId = yield* resolveConversationBillingTeamIdInTx(conv);
         const deduction = yield* deductManagedCloudTurnCreditsInTx({
           accountId: ownerAccountId,
+          ...(billingTeamId !== undefined ? { teamId: billingTeamId } : {}),
+          actorAccountId: args.accountId,
           conversationId: resolvedConversationId,
           turnId,
           compute,

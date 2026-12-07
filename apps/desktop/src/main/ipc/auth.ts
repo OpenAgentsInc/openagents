@@ -339,19 +339,24 @@ export function handleDesktopAuthMessage(
         })
       return true
 
-    case "creditsStatus":
+    case "creditsStatus": {
       if (!rt.authVerified) {
         replyRpc(id, { ok: false, error: "Not logged in." })
         return true
       }
+      const reqTeamId =
+        typeof body["teamId"] === "string" && body["teamId"].trim().length > 0
+          ? body["teamId"].trim()
+          : undefined
       void rt.authManager
-        .getCreditsStatus()
+        .getCreditsStatus(reqTeamId)
         .then((res) => replyRpc(id, res))
         .catch((err: unknown) => {
           const message = formatAsyncRpcError(err, "Could not load credits status.")
           replyRpc(id, { ok: false, error: message, message })
         })
       return true
+    }
 
     case "connectGitHub":
       if (!rt.authVerified) {

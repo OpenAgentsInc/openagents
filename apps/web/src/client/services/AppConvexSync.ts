@@ -110,7 +110,7 @@ const SESSION_SNAPSHOT_QUERY = makeFunctionReference<
 
 const CREDIT_STATUS_QUERY = makeFunctionReference<
   "query",
-  Record<string, never>,
+  { readonly teamId?: string },
   ConvexCreditStatusWire
 >("accounts:getCreditStatus")
 
@@ -936,6 +936,38 @@ export class AppConvexLiveConnection {
     }
   }
 
+  private subscribeToCredits(
+    client: ConvexClient,
+    accountId: string,
+    teamId: string | null
+  ): void {
+    if (!this.onCreditsStatus) return
+    if (this.unsubCredits !== null) {
+      try {
+        this.unsubCredits()
+      } catch {
+        // ignore
+      }
+      this.unsubCredits = null
+    }
+    const cleanTeamId = teamId && teamId.trim().length > 0 ? teamId.trim() : undefined
+    this.unsubCredits = client.onUpdate(
+      CREDIT_STATUS_QUERY,
+      cleanTeamId !== undefined ? { teamId: cleanTeamId } : {},
+      (rawStatus) => {
+        if (this.accountId !== accountId) return
+        if ((this.watchedProjectsTeamId ?? undefined) !== cleanTeamId) return
+        const normalized = normalizeConvexCreditStatus(rawStatus)
+        if (!normalized) return
+        this.wsConnected = true
+        this.onCreditsStatus?.(accountId, normalized)
+      },
+      () => {
+        // Query errors (e.g. transient token refresh) are recovered by ConvexClient + focus refresh.
+      }
+    )
+  }
+
   watchProjectsTeam(teamId: string | null): void {
     const next = teamId && teamId.trim().length > 0 ? teamId.trim() : null
     if (next === this.watchedProjectsTeamId) return
@@ -950,6 +982,9 @@ export class AppConvexLiveConnection {
     }
     if (this.client !== null && this.accountId.length > 0 && this.onProjects) {
       this.subscribeToProjects(this.client, this.accountId, next)
+    }
+    if (this.client !== null && this.accountId.length > 0 && this.onCreditsStatus) {
+      this.subscribeToCredits(this.client, this.accountId, next)
     }
   }
 
@@ -1223,20 +1258,7 @@ export class AppConvexLiveConnection {
     )
 
     if (this.onCreditsStatus) {
-      this.unsubCredits = client.onUpdate(
-        CREDIT_STATUS_QUERY,
-        {},
-        (rawStatus) => {
-          if (this.accountId !== accountId) return
-          const normalized = normalizeConvexCreditStatus(rawStatus)
-          if (!normalized) return
-          this.wsConnected = true
-          this.onCreditsStatus?.(accountId, normalized)
-        },
-        () => {
-          // Query errors (e.g. transient token refresh) are recovered by ConvexClient + focus refresh.
-        }
-      )
+      this.subscribeToCredits(client, accountId, this.watchedProjectsTeamId)
     }
 
     if (this.onTeams) {

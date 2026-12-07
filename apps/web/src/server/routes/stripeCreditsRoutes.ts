@@ -8,8 +8,10 @@ import {
   USD_CREDIT_TOPUP_PRESETS_USD,
   USD_MICROS_PER_DOLLAR
 } from "@openagentsinc/shared/mode.ts"
+import { resolveBillingAccountId, teamCreditAccountId } from "@openagentsinc/shared/credits.ts"
 import { Auth, AuthError } from "../Auth.ts"
 import { CreditLedgerService } from "../CreditLedgerService.ts"
+import { TeamProjectStore } from "../TeamProjectStore.ts"
 import { declareRoute, type DeclaredRouteSpec } from "./routeAuth.ts"
 
 const STRIPE_TOPUP_TTL_MS = 365 * 24 * 60 * 60 * 1000
@@ -44,6 +46,7 @@ export const STRIPE_CREDITS_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
 
 const CheckoutBodySchema = Schema.Struct({
   amountUsd: Schema.Number,
+  teamId: Schema.optional(Schema.String),
   successUrl: Schema.optional(Schema.String),
   cancelUrl: Schema.optional(Schema.String)
 })
@@ -113,6 +116,8 @@ export function verifyStripeWebhookSignature(input: {
 
 export function buildStripeCheckoutFormBody(input: {
   readonly accountId: string
+  readonly teamId?: string | undefined
+  readonly actorAccountId?: string | undefined
   readonly email?: string | undefined
   readonly amountUsd: number
   readonly successUrl: string
@@ -121,11 +126,13 @@ export function buildStripeCheckoutFormBody(input: {
   const cleanUsd = Math.trunc(input.amountUsd)
   const amountCents = cleanUsd * 100
   const amountMicros = cleanUsd * USD_MICROS_PER_DOLLAR
+  const cleanTeamId = (input.teamId ?? "").trim()
+  const billingAccountId = resolveBillingAccountId(input.accountId, cleanTeamId || undefined)
   const params = new URLSearchParams()
   params.set("mode", "payment")
   params.set("success_url", input.successUrl)
   params.set("cancel_url", input.cancelUrl)
-  params.set("client_reference_id", input.accountId)
+  params.set("client_reference_id", billingAccountId)
   if (input.email && input.email.trim().length > 0) {
     params.set("customer_email", input.email.trim())
   }
@@ -133,10 +140,18 @@ export function buildStripeCheckoutFormBody(input: {
   params.set("line_items[0][price_data][unit_amount]", String(amountCents))
   params.set(
     "line_items[0][price_data][product_data][name]",
-    `OpenAgents Pro Credits ($${cleanUsd}.00 USD)`
+    cleanTeamId.length > 0
+      ? `OpenAgents Team Credits ($${cleanUsd}.00 USD)`
+      : `OpenAgents Pro Credits ($${cleanUsd}.00 USD)`
   )
   params.set("line_items[0][quantity]", "1")
-  params.set("metadata[accountId]", input.accountId)
+  params.set("metadata[accountId]", billingAccountId)
+  if (cleanTeamId.length > 0) {
+    params.set("metadata[teamId]", cleanTeamId)
+    if (input.actorAccountId && input.actorAccountId.trim().length > 0) {
+      params.set("metadata[actorAccountId]", input.actorAccountId.trim())
+    }
+  }
   params.set("metadata[usdMicros]", String(amountMicros))
   params.set("metadata[amountUsd]", String(cleanUsd))
   params.set("metadata[grantType]", "stripe_topup")
@@ -168,6 +183,8 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
   Effect.gen(function*() {
     const auth = yield* Auth
     const creditLedger = yield* CreditLedgerService
+    const teamProjectStoreOpt = yield* Effect.serviceOption(TeamProjectStore)
+    const teamProjectStore = teamProjectStoreOpt._tag === "Some" ? teamProjectStoreOpt.value : null
 
     const authenticate = (req: HttpServerRequest.HttpServerRequest) =>
       auth.resolveHeaders(req.headers, req.method)
@@ -176,7 +193,26 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
       declareRoute(ROUTE_GET_MODE, (req) =>
         Effect.gen(function*() {
           const principal = yield* authenticate(req)
-          const summary = yield* creditLedger.getAccountSummary(principal.accountId)
+          const url = new URL(req.url, "http://localhost")
+          const rawTeamId = (url.searchParams.get("teamId") ?? url.searchParams.get("team_id") ?? "").trim()
+          let billingAccountId = principal.accountId
+          let activeTeamId: string | null = null
+          if (rawTeamId.length > 0) {
+            if (teamProjectStore !== null) {
+              const details = yield* teamProjectStore
+                .getTeam(principal.accountId, rawTeamId)
+                .pipe(Effect.orElseSucceed(() => null))
+              if (details === null) {
+                return yield* jsonResponse(
+                  { error: `You do not have access to team ${rawTeamId}.`, code: "forbidden" },
+                  403
+                )
+              }
+            }
+            activeTeamId = rawTeamId
+            billingAccountId = teamCreditAccountId(rawTeamId)
+          }
+          const summary = yield* creditLedger.getAccountSummary(billingAccountId)
           const entitlement = evaluateProEntitlement({
             balanceUsdMicros: summary.balanceUsdMicros,
             authMode: auth.mode
@@ -190,6 +226,8 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             accountPlan: entitlement.effectivePlan,
             entitledForPro: entitlement.entitled,
             syncEnabled: true,
+            scope: activeTeamId ? "team" : "personal",
+            teamId: activeTeamId,
             usdBalanceMicros: summary.balanceUsdMicros,
             offlineForced: false,
             topUpPresetsUsd: USD_CREDIT_TOPUP_PRESETS_USD,
@@ -251,8 +289,28 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             "/settings?tab=usage&topup=cancelled"
           )
 
+          const requestedTeamId = (parsed.value.teamId ?? "").trim()
+          let billingTeamId: string | undefined
+          if (requestedTeamId.length > 0) {
+            if (teamProjectStore !== null) {
+              const details = yield* teamProjectStore
+                .getTeam(principal.accountId, requestedTeamId)
+                .pipe(Effect.orElseSucceed(() => null))
+              if (details === null) {
+                return yield* jsonResponse(
+                  { error: `You do not have access to team ${requestedTeamId}.`, code: "forbidden" },
+                  403
+                )
+              }
+              billingTeamId = details.team.id
+            } else {
+              billingTeamId = requestedTeamId
+            }
+          }
+
           const form = buildStripeCheckoutFormBody({
             accountId: principal.accountId,
+            ...(billingTeamId ? { teamId: billingTeamId, actorAccountId: principal.accountId } : {}),
             email: principal.email,
             amountUsd,
             successUrl,
@@ -391,14 +449,23 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             )
           }
 
+          const metadataTeamId =
+            typeof metadata["teamId"] === "string" ? metadata["teamId"].trim() : ""
+          const metadataActorId =
+            typeof metadata["actorAccountId"] === "string" ? metadata["actorAccountId"].trim() : ""
           const now = Date.now()
           const result = yield* creditLedger.grantCredits({
-            accountId,
+            accountId: metadataTeamId.length > 0 ? teamCreditAccountId(metadataTeamId) : accountId,
+            ...(metadataTeamId.length > 0 ? { teamId: metadataTeamId } : {}),
+            ...(metadataActorId.length > 0 ? { actorAccountId: metadataActorId } : {}),
             grantId: `stripe_cs_${sessionId}`,
             amountMicros: derivedMicros,
             expiresAtMs: now + STRIPE_TOPUP_TTL_MS,
             grantType: "stripe_topup",
-            reason: `Stripe USD credit top-up (${sessionId})`,
+            reason:
+              metadataTeamId.length > 0
+                ? `Stripe Team USD credit top-up (${sessionId})`
+                : `Stripe USD credit top-up (${sessionId})`,
             nowMs: now
           })
           if (!result.ok) {

@@ -15,6 +15,7 @@ export default Table.make(() =>
     grantId: Schema.String,
     grantType: Schema.String,
     accountId: Schema.String,
+    teamId: Schema.optional(Schema.String),
     githubUserId: Schema.String,
     githubLogin: Schema.String,
     initialMicros: Schema.Number,
@@ -25,6 +26,7 @@ export default Table.make(() =>
   }),
 )
   .index("by_accountId", ["accountId"])
+  .index("by_teamId", ["teamId"])
   .index("by_githubUserId", ["githubUserId"])
   .index("by_grantId", ["grantId"])
   .index("by_grantType", ["grantType"]);

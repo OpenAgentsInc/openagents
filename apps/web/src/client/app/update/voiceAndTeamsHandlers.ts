@@ -35,6 +35,7 @@ import {
   requestAppLiveRefresh
 } from "../bridge.ts"
 import {
+  fetchAppCreditsCmd,
   fetchAppTeamDetailsCmd,
   extractKnownSubagentIdsFromMessages,
   fetchAppProjectWorkspaceCmd,
@@ -818,7 +819,12 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
           error: null,
           notice: null
         }
-      }).run(fetchAppTeamsProjectsCmd.make({ teamId: nextTeamId, initialAutoPick: false }))
+      }).run(
+        fetchAppTeamsProjectsCmd.make({ teamId: nextTeamId, initialAutoPick: false }),
+        ...($.model.authState === "signed_in"
+          ? [fetchAppCreditsCmd.make({ teamId: nextTeamId })]
+          : [])
+      )
     },
 
     TpRefreshedAll: ($) =>
@@ -839,7 +845,8 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
         activeTeams.some((t) => t.id === $.model.tp.inspectedTeamId)
           ? $.model.tp.inspectedTeamId
           : msg.activeTeamId ?? activeTeams[0]?.id ?? null
-      return $.evolve({
+      const teamChanged = msg.activeTeamId !== $.model.tp.activeTeamId
+      const tr = $.evolve({
         tp: {
           ...$.model.tp,
           loaded: true,
@@ -853,6 +860,9 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
           ...(msg.error ? { error: msg.error } : {})
         }
       })
+      return teamChanged && $.model.authState === "signed_in"
+        ? tr.run(fetchAppCreditsCmd.make({ teamId: msg.activeTeamId }))
+        : tr
     },
 
     // Selecting a team on the map opens it: its people load and are drawn around it.

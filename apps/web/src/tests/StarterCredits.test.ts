@@ -1271,7 +1271,7 @@ describe("Convex atomic cloud sandbox credit deduction (events:appendEvent & sna
           trust: "L2",
           orgId: "org_openagents"
         })
-        const bal = yield* authed.query(refs.public.accounts.getBalance)
+        const bal = yield* authed.query(refs.public.accounts.getBalance, {})
         expect(bal?.promoMicros).toBe(100_000_000)
         expect(bal?.promoNearestExpiryMs).toBe(futureMs)
       }).pipe(Effect.provide(makeConfectTestLayer()))

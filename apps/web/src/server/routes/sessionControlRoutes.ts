@@ -11,6 +11,7 @@ import {
 } from "@openagentsinc/shared/api.ts"
 import {
   isManagedProviderAccountId,
+  resolveBillingAccountId,
   STARTER_CREDIT_DOLLARS
 } from "@openagentsinc/shared/credits.ts"
 import {
@@ -143,6 +144,7 @@ export const SessionControlRoutes = HttpRouter.addAll(
       store,
       hub,
       desktopHub,
+      teamProjectStore,
       creditLedger,
       authenticate
     } = yield* ApiRouteSharedContext
@@ -609,15 +611,49 @@ export const SessionControlRoutes = HttpRouter.addAll(
               principal.authMethod !== "dev_local" &&
               !usesByoProvider
             ) {
-              const summary = yield* creditLedger.getAccountSummary(principal.accountId)
+              const convMeta = yield* store
+                .getConversation(principal.accountId, id)
+                .pipe(Effect.orElseSucceed(() => null))
+              const reqProjectId =
+                (payload.projectId && payload.projectId.trim().length > 0
+                  ? payload.projectId.trim()
+                  : undefined) ?? convMeta?.projectId
+              const proj = reqProjectId
+                ? yield* teamProjectStore
+                    .getProject(principal.accountId, reqProjectId)
+                    .pipe(Effect.orElseSucceed(() => null))
+                : null
+              const candidateTeamId =
+                (proj?.teamId && proj.teamId.trim().length > 0 ? proj.teamId.trim() : undefined) ??
+                (convMeta?.teamId && convMeta.teamId.trim().length > 0
+                  ? convMeta.teamId.trim()
+                  : undefined) ??
+                (payload.teamId && payload.teamId.trim().length > 0
+                  ? payload.teamId.trim()
+                  : undefined)
+              let billingTeamId: string | undefined
+              if (candidateTeamId) {
+                const teamDetails = yield* teamProjectStore
+                  .getTeam(principal.accountId, candidateTeamId)
+                  .pipe(Effect.orElseSucceed(() => null))
+                if (teamDetails !== null) {
+                  billingTeamId = teamDetails.team.id
+                }
+              }
+              const billingAccountId = resolveBillingAccountId(principal.accountId, billingTeamId)
+              const summary = yield* creditLedger.getAccountSummary(billingAccountId)
               if (summary.balanceUsdMicros <= 0) {
                 const expired = Boolean(summary.starterGrant?.expired)
                 return yield* jsonResponse(
                   {
-                    error: summary.starterClaimed && expired
-                      ? `Your $${STARTER_CREDIT_DOLLARS} starter credits have expired.`
-                      : "Your OpenAgents credit balance is $0.00.",
+                    error: billingTeamId
+                      ? "This team's OpenAgents credit balance is $0.00."
+                      : summary.starterClaimed && expired
+                        ? `Your $${STARTER_CREDIT_DOLLARS} starter credits have expired.`
+                        : "Your OpenAgents credit balance is $0.00.",
                     code: "credits_exhausted_or_expired",
+                    scope: billingTeamId ? "team" : "personal",
+                    ...(billingTeamId ? { teamId: billingTeamId } : {}),
                     balanceUsdMicros: 0
                   },
                   402

@@ -97,6 +97,19 @@ export const GrantCreditsResult = Schema.Struct({
   status: AccountCreditStatusResult,
 });
 
+export const GrantTeamCreditsResult = Schema.Struct({
+  ok: Schema.Boolean,
+  alreadyGranted: Schema.Boolean,
+  teamId: Schema.String,
+  teamName: Schema.NullOr(Schema.String),
+  grantId: Schema.String,
+  amountMicros: Schema.Number,
+  expiresAtMs: Schema.Number,
+  code: Schema.optional(Schema.String),
+  message: Schema.optional(Schema.String),
+  status: AccountCreditStatusResult,
+});
+
 export const DeductCreditsResult = Schema.Struct({
   ok: Schema.Boolean,
   deductedMicros: Schema.Number,
@@ -107,6 +120,8 @@ export const DeductCreditsResult = Schema.Struct({
 export const CreditLedgerEntryView = Schema.Struct({
   entryId: Schema.String,
   accountId: Schema.String,
+  teamId: Schema.optional(Schema.NullOr(Schema.String)),
+  actorAccountId: Schema.optional(Schema.NullOr(Schema.String)),
   kind: Schema.Literals(["grant", "debit"]),
   deltaMicros: Schema.Number,
   amountMicros: Schema.Number,
@@ -192,12 +207,18 @@ export default GroupSpec.make()
   .addFunction(
     FunctionSpec.publicQuery({
       name: "getBalance",
+      args: () => ({
+        teamId: Schema.optional(Schema.String),
+      }),
       returns: () => Schema.NullOr(accountBalancesTable.Doc),
     }).middleware(RequireAccount),
   )
   .addFunction(
     FunctionSpec.publicQuery({
       name: "getCreditStatus",
+      args: () => ({
+        teamId: Schema.optional(Schema.String),
+      }),
       returns: () => AccountCreditStatusResult,
     }).middleware(RequireAccount),
   )
@@ -259,6 +280,8 @@ export default GroupSpec.make()
         grantId: Schema.String,
         amountMicros: Schema.Number,
         expiresAtMs: Schema.Number,
+        teamId: Schema.optional(Schema.String),
+        actorAccountId: Schema.optional(Schema.String),
         grantType: Schema.optional(Schema.String),
         reason: Schema.optional(Schema.String),
         nowMs: Schema.optional(Schema.Number),
@@ -268,11 +291,29 @@ export default GroupSpec.make()
   )
   .addFunction(
     FunctionSpec.internalMutation({
+      name: "grantTeamCreditsInternal",
+      args: () => ({
+        teamId: Schema.String,
+        grantId: Schema.String,
+        amountMicros: Schema.Number,
+        expiresAtMs: Schema.Number,
+        grantType: Schema.optional(Schema.String),
+        reason: Schema.optional(Schema.String),
+        actorAccountId: Schema.optional(Schema.String),
+        nowMs: Schema.optional(Schema.Number),
+      }),
+      returns: () => GrantTeamCreditsResult,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
       name: "deductCreditsInternal",
       args: () => ({
         accountId: Schema.String,
         amountMicros: Schema.Number,
         reason: Schema.String,
+        teamId: Schema.optional(Schema.String),
+        actorAccountId: Schema.optional(Schema.String),
         nowMs: Schema.optional(Schema.Number),
         model: Schema.optional(Schema.String),
         conversationId: Schema.optional(Schema.String),

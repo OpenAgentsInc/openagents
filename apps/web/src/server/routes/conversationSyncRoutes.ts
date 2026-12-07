@@ -15,6 +15,8 @@ import {
 import {
   computeCloudTurnCostBreakdown,
   isManagedProviderAccountId,
+  resolveBillingAccountId,
+  teamCreditAccountId,
   usdMicrosToCostMsat
 } from "@openagentsinc/shared/credits.ts"
 import { parseUsageLimitFromCloudEvent } from "@openagentsinc/shared/provider-adapter-core.ts"
@@ -444,9 +446,25 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
                   isCancelled: terminalEv.kind === "cancelled"
                 })
                 if (breakdown.costMicros > 0) {
+                  const convForBilling = yield* store
+                    .getConversation(accountId, conversation)
+                    .pipe(Effect.orElseSucceed(() => null))
+                  let billingTeamId =
+                    convForBilling?.teamId && convForBilling.teamId.trim().length > 0
+                      ? convForBilling.teamId.trim()
+                      : undefined
+                  if (!billingTeamId && convForBilling?.projectId) {
+                    const proj = yield* teamProjectStore
+                      .getProject(accountId, convForBilling.projectId)
+                      .pipe(Effect.orElseSucceed(() => null))
+                    if (proj?.teamId && proj.teamId.trim().length > 0) {
+                      billingTeamId = proj.teamId.trim()
+                    }
+                  }
                   const deductRes = yield* creditLedger
                     .deduct({
-                      accountId,
+                      accountId: resolveBillingAccountId(accountId, billingTeamId),
+                      ...(billingTeamId ? { teamId: billingTeamId, actorAccountId: accountId } : {}),
                       amountMicros: breakdown.costMicros,
                       reason: `sandbox_turn:${turn}`,
                       model: effModel,
@@ -651,8 +669,22 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
             const nowMs = Date.now()
+            const url = new URL(req.url, "http://localhost")
+            const rawTeamId = (url.searchParams.get("teamId") ?? url.searchParams.get("team_id") ?? "").trim()
+            let billingAccountId = principal.accountId
+            let activeTeamId: string | undefined
+            if (rawTeamId.length > 0) {
+              const teamDetails = yield* teamProjectStore
+                .getTeam(principal.accountId, rawTeamId)
+                .pipe(Effect.catch(() => Effect.succeed(null)))
+              if (teamDetails === null) {
+                return yield* jsonError(403, `You do not have access to team ${rawTeamId}.`)
+              }
+              activeTeamId = rawTeamId
+              billingAccountId = teamCreditAccountId(rawTeamId)
+            }
             const convs = yield* store
-              .listConversations(principal.accountId, {})
+              .listConversations(principal.accountId, activeTeamId ? { teamId: activeTeamId } : {})
               .pipe(Effect.catch(() => Effect.succeed([])))
             yield* reapStaleConversations(store, principal.accountId, convs, nowMs)
             let activeRuns = 0
@@ -662,8 +694,8 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
               }
             }
             const [creditSummary, usageAgg] = yield* Effect.all([
-              creditLedger.getAccountSummary(principal.accountId, nowMs),
-              creditLedger.getUsageSummary(principal.accountId, nowMs)
+              creditLedger.getAccountSummary(billingAccountId, nowMs),
+              creditLedger.getUsageSummary(billingAccountId, nowMs)
             ])
             return yield* jsonResponse(
               {
@@ -696,6 +728,19 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
             const principal = yield* authenticate(req)
             const nowMs = Date.now()
             const url = new URL(req.url, "http://localhost")
+            const rawTeamId = (url.searchParams.get("teamId") ?? url.searchParams.get("team_id") ?? "").trim()
+            let billingAccountId = principal.accountId
+            let activeTeamId: string | null = null
+            if (rawTeamId.length > 0) {
+              const teamDetails = yield* teamProjectStore
+                .getTeam(principal.accountId, rawTeamId)
+                .pipe(Effect.catch(() => Effect.succeed(null)))
+              if (teamDetails === null) {
+                return yield* jsonError(403, `You do not have access to team ${rawTeamId}.`)
+              }
+              activeTeamId = rawTeamId
+              billingAccountId = teamCreditAccountId(rawTeamId)
+            }
             const rawLimit = url.searchParams.get("limit")
             const rawBefore = url.searchParams.get("beforeMs") ?? url.searchParams.get("before_ms")
             const parsedLimit =
@@ -711,15 +756,17 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
                 ? Math.trunc(parsedBefore)
                 : undefined
             const [creditSummary, page] = yield* Effect.all([
-              creditLedger.getAccountSummary(principal.accountId, nowMs),
-              creditLedger.listLedgerEntries(principal.accountId, {
+              creditLedger.getAccountSummary(billingAccountId, nowMs),
+              creditLedger.listLedgerEntries(billingAccountId, {
                 ...(limit !== undefined ? { limit } : {}),
                 ...(beforeMs !== undefined ? { beforeMs } : {})
               })
             ])
             return yield* jsonResponse(
               {
-                accountId: principal.accountId,
+                accountId: billingAccountId,
+                scope: activeTeamId ? "team" : "personal",
+                teamId: activeTeamId,
                 balanceUsdMicros: creditSummary.balanceUsdMicros,
                 nearestExpiryMs: creditSummary.nearestExpiryMs,
                 entries: page.entries,

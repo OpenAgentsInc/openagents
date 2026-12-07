@@ -29,6 +29,7 @@ import {
 } from "@openagentsinc/shared/context-handoff.ts"
 import {
   isManagedProviderAccountId,
+  resolveBillingAccountId,
   STARTER_CREDIT_DOLLARS
 } from "@openagentsinc/shared/credits.ts"
 import {
@@ -255,16 +256,49 @@ export const createStartTurnHandler = (
         accountId !== "dev-local" &&
         accountId !== "local"
       ) {
-        const summary = yield* creditLedgerOpt.value.getAccountSummary(accountId)
+        const preProjectId =
+          (req.projectId && req.projectId.trim().length > 0 ? req.projectId.trim() : undefined) ??
+          preExistingConv?.projectId
+        const preProject =
+          preProjectId && teamProjectStore._tag === "Some"
+            ? yield* teamProjectStore.value
+                .getProject(accountId, preProjectId)
+                .pipe(Effect.orElseSucceed(() => null))
+            : null
+        const preCandidateTeamId =
+          (preProject?.teamId && preProject.teamId.trim().length > 0
+            ? preProject.teamId.trim()
+            : undefined) ??
+          (preExistingConv?.teamId && preExistingConv.teamId.trim().length > 0
+            ? preExistingConv.teamId.trim()
+            : undefined) ??
+          (req.teamId && req.teamId.trim().length > 0 ? req.teamId.trim() : undefined)
+        let billingTeamId: string | undefined
+        if (preCandidateTeamId) {
+          if (teamProjectStore._tag === "Some") {
+            const teamDetails = yield* teamProjectStore.value
+              .getTeam(accountId, preCandidateTeamId)
+              .pipe(Effect.orElseSucceed(() => null))
+            if (teamDetails !== null) {
+              billingTeamId = teamDetails.team.id
+            }
+          } else {
+            billingTeamId = preCandidateTeamId
+          }
+        }
+        const billingAccountId = resolveBillingAccountId(accountId, billingTeamId)
+        const summary = yield* creditLedgerOpt.value.getAccountSummary(billingAccountId)
         if (summary.balanceUsdMicros <= 0) {
           const expired = Boolean(summary.starterGrant?.expired)
           return yield* Effect.fail(
             new SessionHubError(
-              summary.starterClaimed
-                ? expired
-                  ? `Your $${STARTER_CREDIT_DOLLARS} starter credits have expired.`
-                  : "Your OpenAgents credit balance is $0.00."
-                : "Your OpenAgents credit balance is $0.00.",
+              billingTeamId
+                ? "This team's OpenAgents credit balance is $0.00."
+                : summary.starterClaimed
+                  ? expired
+                    ? `Your $${STARTER_CREDIT_DOLLARS} starter credits have expired.`
+                    : "Your OpenAgents credit balance is $0.00."
+                  : "Your OpenAgents credit balance is $0.00.",
               402
             )
           )

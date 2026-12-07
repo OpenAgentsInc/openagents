@@ -11,6 +11,7 @@ import {
   OA_SCHEMA_AUDIO_TRANSCRIPT,
   type AudioTranscriptRecord
 } from "@openagentsinc/shared/mode.ts"
+import { resolveBillingAccountId } from "@openagentsinc/shared/credits.ts"
 import {
   GEMINI_LIVE_DEFAULT_MODEL,
   GEMINI_LIVE_DEFAULT_VOICE,
@@ -19,6 +20,7 @@ import {
 } from "@openagentsinc/voice"
 import { Auth, AuthError } from "../Auth.ts"
 import { CreditLedgerService } from "../CreditLedgerService.ts"
+import { TeamProjectStore } from "../TeamProjectStore.ts"
 import { declareRoute, type DeclaredRouteSpec } from "./routeAuth.ts"
 
 /** Published Pro USD-micros metering rates (per minute of audio). */
@@ -131,17 +133,59 @@ export const makeProAudioRoutes = (opts?: {
     Effect.gen(function*() {
       const auth = yield* Auth
       const creditLedger = yield* CreditLedgerService
+      const teamProjectStoreOpt = yield* Effect.serviceOption(TeamProjectStore)
+      const teamProjectStore = teamProjectStoreOpt._tag === "Some" ? teamProjectStoreOpt.value : null
       const store = opts?.store ?? createProTranscriptMemoryStore()
       const fetchFn = opts?.fetchImpl ?? globalThis.fetch
 
       const authenticate = (req: HttpServerRequest.HttpServerRequest) =>
         auth.resolveHeaders(req.headers, req.method)
 
+      const resolveOptionalTeamBilling = (
+        accountId: string,
+        req: HttpServerRequest.HttpServerRequest
+      ) =>
+        Effect.gen(function*() {
+          const url = new URL(req.url, "http://localhost")
+          const rawHeader = req.headers["x-openagents-team-id"]
+          const requestedTeamId =
+            (url.searchParams.get("teamId") ??
+              url.searchParams.get("team_id") ??
+              (typeof rawHeader === "string" ? rawHeader : "")).trim()
+          if (requestedTeamId.length === 0) {
+            return {
+              ok: true as const,
+              billingAccountId: accountId,
+              teamId: undefined as string | undefined
+            }
+          }
+          if (teamProjectStore !== null) {
+            const details = yield* teamProjectStore
+              .getTeam(accountId, requestedTeamId)
+              .pipe(Effect.orElseSucceed(() => null))
+            if (details === null) {
+              return { ok: false as const, teamId: requestedTeamId }
+            }
+          }
+          return {
+            ok: true as const,
+            billingAccountId: resolveBillingAccountId(accountId, requestedTeamId),
+            teamId: requestedTeamId
+          }
+        })
+
       return [
         declareRoute(ROUTE_PRO_VOICE_TOKEN, (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
-            const summary = yield* creditLedger.getAccountSummary(principal.accountId)
+            const billing = yield* resolveOptionalTeamBilling(principal.accountId, req)
+            if (!billing.ok) {
+              return yield* jsonResponse(
+                { ok: false, code: "forbidden", error: `You do not have access to team ${billing.teamId}.` },
+                403
+              )
+            }
+            const summary = yield* creditLedger.getAccountSummary(billing.billingAccountId)
             if (creditLedger.enforceBalance) {
               const admission = admitUsdCredit({
                 track: "pro",
@@ -267,7 +311,14 @@ export const makeProAudioRoutes = (opts?: {
               )
             }
 
-            const summary = yield* creditLedger.getAccountSummary(principal.accountId)
+            const billing = yield* resolveOptionalTeamBilling(principal.accountId, req)
+            if (!billing.ok) {
+              return yield* jsonResponse(
+                { ok: false, code: "forbidden", error: `You do not have access to team ${billing.teamId}.` },
+                403
+              )
+            }
+            const summary = yield* creditLedger.getAccountSummary(billing.billingAccountId)
             if (creditLedger.enforceBalance) {
               const admission = admitUsdCredit({
                 track: "pro",
@@ -362,7 +413,8 @@ export const makeProAudioRoutes = (opts?: {
             const jobId = `ajob_${crypto.randomBytes(8).toString("hex")}`
             const transcriptId = `trsc_${crypto.randomBytes(10).toString("hex")}`
             const deducted = yield* creditLedger.deduct({
-              accountId: principal.accountId,
+              accountId: billing.billingAccountId,
+              ...(billing.teamId ? { teamId: billing.teamId, actorAccountId: principal.accountId } : {}),
               amountMicros: estimatedCostUsdMicros,
               reason: `Pro audio transcription (${modelTier}, ${jobId})`,
               model: modelTier

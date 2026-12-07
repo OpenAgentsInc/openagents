@@ -7,6 +7,8 @@ import {
   evaluateGitHubAccountAge,
   formatUsdCredits,
   isStarterGrantType,
+  parseTeamCreditAccountId,
+  resolveBillingAccountId,
   type CreditStatusSnapshot,
   type RawAccountBalanceRecord,
   type RawCreditGrantRecord,
@@ -14,6 +16,7 @@ import {
   STARTER_CREDIT_MICROS,
   STARTER_GITHUB_MIN_AGE_DAYS,
   STARTER_MAX_CLAIMS,
+  teamCreditAccountId,
   type StarterCreditGrantSnapshot
 } from "@openagentsinc/shared/credits.ts"
 import {
@@ -78,6 +81,11 @@ export interface GrantCreditsResult {
   readonly status: AccountCreditSummary
 }
 
+export interface GrantTeamCreditsResult extends GrantCreditsResult {
+  readonly teamId: string
+  readonly teamName: string | null
+}
+
 export interface BumpStarterCreditsAccountResult {
   readonly accountId: string
   readonly githubLogin: string
@@ -123,12 +131,26 @@ export interface CreditLedgerServiceApi {
     readonly grantId: string
     readonly amountMicros: number
     readonly expiresAtMs: number
+    readonly teamId?: string | undefined
+    readonly actorAccountId?: string | undefined
     readonly grantType?: string | undefined
     readonly reason?: string | undefined
     readonly nowMs?: number | undefined
   }) => Effect.Effect<GrantCreditsResult>
+  readonly grantTeamCredits?: (input: {
+    readonly teamId: string
+    readonly grantId: string
+    readonly amountMicros: number
+    readonly expiresAtMs: number
+    readonly grantType?: string | undefined
+    readonly reason?: string | undefined
+    readonly actorAccountId?: string | undefined
+    readonly nowMs?: number | undefined
+  }) => Effect.Effect<GrantTeamCreditsResult>
   readonly deduct: (input: {
     readonly accountId: string
+    readonly teamId?: string | undefined
+    readonly actorAccountId?: string | undefined
     readonly amountMicros: number
     readonly reason: string
     readonly nowMs?: number | undefined
@@ -156,6 +178,9 @@ export interface CreditLedgerServiceApi {
 
 export const buildPublicCreditStatus = (input: {
   readonly summary: AccountCreditSummary
+  readonly scope?: "personal" | "team" | undefined
+  readonly teamId?: string | null | undefined
+  readonly teamName?: string | null | undefined
   readonly githubConnected: boolean
   readonly githubLogin: string | null
   readonly githubUserId?: string | null | undefined
@@ -188,8 +213,14 @@ export const buildPublicCreditStatus = (input: {
   )
   const eligibleToClaim = false
 
+  const parsedTeamId = input.teamId ?? parseTeamCreditAccountId(input.summary.accountId)
+  const scope: "personal" | "team" = input.scope ?? (parsedTeamId ? "team" : "personal")
+
   return {
     accountId: input.summary.accountId,
+    scope,
+    teamId: parsedTeamId ?? null,
+    ...(input.teamName !== undefined ? { teamName: input.teamName } : {}),
     balanceUsdMicros: input.summary.balanceUsdMicros,
     balanceFormatted: formatUsdCredits(input.summary.balanceUsdMicros),
     starterAmountMicros: STARTER_CREDIT_MICROS,
@@ -381,16 +412,20 @@ export class CreditLedgerService extends Context.Service<
 
       grantCredits: ({
         accountId,
+        actorAccountId,
         amountMicros,
         expiresAtMs,
         grantId,
         grantType,
         nowMs,
-        reason
+        reason,
+        teamId
       }) =>
         Effect.sync(() => {
           const now = nowMs ?? Date.now()
-          const cleanAccount = accountId.trim()
+          const resolvedTeamId = (teamId ?? "").trim() || (parseTeamCreditAccountId(accountId) ?? "")
+          const cleanAccount =
+            resolvedTeamId.length > 0 ? teamCreditAccountId(resolvedTeamId) : accountId.trim()
           const cleanGrantId = grantId.trim()
           const micros = Number.isFinite(amountMicros) ? Math.trunc(amountMicros) : 0
           const expiry = Number.isFinite(expiresAtMs) ? Math.trunc(expiresAtMs) : 0
@@ -436,6 +471,7 @@ export class CreditLedgerService extends Context.Service<
             {
               grantId: cleanGrantId,
               accountId: cleanAccount,
+              ...(resolvedTeamId.length > 0 ? { teamId: resolvedTeamId } : {}),
               grantType: cleanType,
               initialMicros: micros,
               remainingMicros: micros,
@@ -451,6 +487,8 @@ export class CreditLedgerService extends Context.Service<
           ledger.push({
             entryId: `cr_${cleanGrantId}`,
             accountId: cleanAccount,
+            teamId: resolvedTeamId.length > 0 ? resolvedTeamId : null,
+            actorAccountId: actorAccountId?.trim() || null,
             kind: "grant",
             deltaMicros: micros,
             amountMicros: micros,
@@ -478,8 +516,107 @@ export class CreditLedgerService extends Context.Service<
           }
         }),
 
+      grantTeamCredits: ({
+        actorAccountId,
+        amountMicros,
+        expiresAtMs,
+        grantId,
+        grantType,
+        nowMs,
+        reason,
+        teamId
+      }) =>
+        Effect.sync(() => {
+          const now = nowMs ?? Date.now()
+          const cleanTeamId = teamId.trim()
+          const cleanAccount = cleanTeamId.length > 0 ? teamCreditAccountId(cleanTeamId) : ""
+          const cleanGrantId = grantId.trim()
+          const micros = Number.isFinite(amountMicros) ? Math.trunc(amountMicros) : 0
+          const expiry = Number.isFinite(expiresAtMs) ? Math.trunc(expiresAtMs) : 0
+          const cleanType = (grantType ?? "").trim() || "team_grant"
+          const cleanReason = (reason ?? "").trim() || cleanType
+          if (!cleanTeamId || !cleanGrantId || micros <= 0 || expiry <= now) {
+            return {
+              ok: false,
+              alreadyGranted: false,
+              teamId: cleanTeamId,
+              teamName: null,
+              grantId: cleanGrantId,
+              amountMicros: Math.max(0, micros),
+              expiresAtMs: Math.max(0, expiry),
+              code: "invalid_grant",
+              message: "teamId, grantId, positive amountMicros, and future expiresAtMs are required.",
+              status: computeSummary(cleanAccount, now)
+            }
+          }
+          const existing = grantsByAccount.get(cleanAccount) ?? []
+          if (existing.some((g) => g.grantId === cleanGrantId)) {
+            return {
+              ok: true,
+              alreadyGranted: true,
+              teamId: cleanTeamId,
+              teamName: null,
+              grantId: cleanGrantId,
+              amountMicros: micros,
+              expiresAtMs: expiry,
+              status: computeSummary(cleanAccount, now)
+            }
+          }
+          grantsByAccount.set(cleanAccount, [
+            ...existing,
+            {
+              grantId: cleanGrantId,
+              accountId: cleanAccount,
+              teamId: cleanTeamId,
+              grantType: cleanType,
+              initialMicros: micros,
+              remainingMicros: micros,
+              grantedAtMs: now,
+              expiresAtMs: expiry,
+              githubUserId: "",
+              githubLogin: "",
+              updatedMs: now
+            }
+          ])
+          const status = syncBalance(cleanAccount, now)
+          const ledger = ledgerByAccount.get(cleanAccount) ?? []
+          ledger.push({
+            entryId: `cr_${cleanGrantId}`,
+            accountId: cleanAccount,
+            teamId: cleanTeamId,
+            actorAccountId: actorAccountId?.trim() || null,
+            kind: "grant",
+            deltaMicros: micros,
+            amountMicros: micros,
+            balanceAfterMicros: status.balanceUsdMicros,
+            reason: cleanReason,
+            model: null,
+            conversationId: null,
+            turnId: null,
+            grantId: cleanGrantId,
+            stopReason: null,
+            inputTokens: 0,
+            outputTokens: 0,
+            cachedTokens: 0,
+            reasoningTokens: 0,
+            createdAtMs: now
+          })
+          ledgerByAccount.set(cleanAccount, ledger)
+          return {
+            ok: true,
+            alreadyGranted: false,
+            teamId: cleanTeamId,
+            teamName: null,
+            grantId: cleanGrantId,
+            amountMicros: micros,
+            expiresAtMs: expiry,
+            status
+          }
+        }),
+
       deduct: ({
         accountId,
+        actorAccountId,
         amountMicros,
         cachedTokens,
         conversationId,
@@ -490,12 +627,20 @@ export class CreditLedgerService extends Context.Service<
         reason,
         reasoningTokens,
         stopReason,
+        teamId,
         turnId
       }) =>
         Effect.sync(() => {
           const now = nowMs ?? Date.now()
+          const resolvedTeamId = (teamId ?? "").trim() || (parseTeamCreditAccountId(accountId) ?? "")
+          const billingAccountId = resolveBillingAccountId(accountId, resolvedTeamId || undefined)
+          const cleanActorId =
+            actorAccountId?.trim() ||
+            (resolvedTeamId.length > 0 && parseTeamCreditAccountId(accountId) === null
+              ? accountId.trim()
+              : null)
           const requested = Math.max(0, Math.trunc(Number.isFinite(amountMicros) ? amountMicros : 0))
-          const list = grantsByAccount.get(accountId) ?? []
+          const list = grantsByAccount.get(billingAccountId) ?? []
           const active = list
             .filter((g) => now < g.expiresAtMs && g.remainingMicros > 0)
             .sort((a, b) => a.expiresAtMs - b.expiresAtMs)
@@ -520,17 +665,19 @@ export class CreditLedgerService extends Context.Service<
 
           if (updatedMap.size > 0) {
             grantsByAccount.set(
-              accountId,
+              billingAccountId,
               list.map((g) => updatedMap.get(g.grantId) ?? g)
             )
           }
 
-          const status = syncBalance(accountId, now)
+          const status = syncBalance(billingAccountId, now)
           if (deducted > 0) {
             const safeInt = (v: number | undefined): number =>
               typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0
             appendLedgerEntry({
-              accountId,
+              accountId: billingAccountId,
+              teamId: resolvedTeamId.length > 0 ? resolvedTeamId : null,
+              actorAccountId: cleanActorId,
               kind: "debit",
               deltaMicros: -deducted,
               amountMicros: deducted,
@@ -685,12 +832,14 @@ export class CreditLedgerService extends Context.Service<
 
       grantCredits: ({
         accountId,
+        actorAccountId,
         amountMicros,
         expiresAtMs,
         grantId,
         grantType,
         nowMs,
-        reason
+        reason,
+        teamId
       }) =>
         convex
           .mutation<GrantCreditsResult>("accounts:grantCreditsInternal", {
@@ -698,6 +847,8 @@ export class CreditLedgerService extends Context.Service<
             grantId,
             amountMicros: Math.max(0, Math.trunc(amountMicros)),
             expiresAtMs: Math.trunc(expiresAtMs),
+            ...(teamId !== undefined ? { teamId } : {}),
+            ...(actorAccountId !== undefined ? { actorAccountId } : {}),
             ...(grantType !== undefined ? { grantType } : {}),
             ...(reason !== undefined ? { reason } : {}),
             ...(nowMs !== undefined ? { nowMs } : {})
@@ -725,8 +876,55 @@ export class CreditLedgerService extends Context.Service<
             }))
           ),
 
+      grantTeamCredits: ({
+        actorAccountId,
+        amountMicros,
+        expiresAtMs,
+        grantId,
+        grantType,
+        nowMs,
+        reason,
+        teamId
+      }) =>
+        convex
+          .mutation<GrantTeamCreditsResult>("accounts:grantTeamCreditsInternal", {
+            teamId,
+            grantId,
+            amountMicros: Math.max(0, Math.trunc(amountMicros)),
+            expiresAtMs: Math.trunc(expiresAtMs),
+            ...(grantType !== undefined ? { grantType } : {}),
+            ...(reason !== undefined ? { reason } : {}),
+            ...(actorAccountId !== undefined ? { actorAccountId } : {}),
+            ...(nowMs !== undefined ? { nowMs } : {})
+          })
+          .pipe(
+            Effect.orElseSucceed(() => ({
+              ok: false,
+              alreadyGranted: false,
+              teamId,
+              teamName: null,
+              grantId,
+              amountMicros: Math.max(0, Math.trunc(amountMicros)),
+              expiresAtMs: Math.trunc(expiresAtMs),
+              code: "convex_error",
+              message: "Failed to persist team credit grant.",
+              status: {
+                accountId: teamCreditAccountId(teamId),
+                balanceUsdMicros: 0,
+                starterClaimed: false,
+                starterGrant: null,
+                starterClaimsUsed: 0,
+                starterClaimsCap: maxStarterClaims,
+                starterCapReached: true,
+                nearestExpiryMs: null,
+                updatedMs: nowMs ?? Date.now()
+              }
+            }))
+          ),
+
       deduct: ({
         accountId,
+        actorAccountId,
         amountMicros,
         cachedTokens,
         conversationId,
@@ -737,6 +935,7 @@ export class CreditLedgerService extends Context.Service<
         reason,
         reasoningTokens,
         stopReason,
+        teamId,
         turnId
       }) =>
         convex
@@ -744,6 +943,8 @@ export class CreditLedgerService extends Context.Service<
             accountId,
             amountMicros: Math.max(0, Math.trunc(amountMicros)),
             reason,
+            ...(teamId !== undefined ? { teamId } : {}),
+            ...(actorAccountId !== undefined ? { actorAccountId } : {}),
             ...(nowMs !== undefined ? { nowMs } : {}),
             ...(model !== undefined ? { model } : {}),
             ...(conversationId !== undefined ? { conversationId } : {}),

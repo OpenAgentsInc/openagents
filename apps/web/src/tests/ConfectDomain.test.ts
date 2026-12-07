@@ -1352,6 +1352,7 @@ describe("Confect v1 Domain Suite (docs/v1/)", () => {
 
             const aliceBal = yield* alice.query(
               refs.public.accounts.getBalance,
+              {},
             );
             expect(aliceBal?.paidMsat).toBe(5_000_000);
             expect(aliceBal?.promoMicros).toBe(12_500_000);
@@ -1364,7 +1365,7 @@ describe("Confect v1 Domain Suite (docs/v1/)", () => {
 
             // Tenant isolation: Bob sees null
             expect(
-              yield* bob.query(refs.public.accounts.getBalance),
+              yield* bob.query(refs.public.accounts.getBalance, {}),
             ).toBeNull();
             expect(
               yield* bob.query(refs.public.accounts.getReferralStats),

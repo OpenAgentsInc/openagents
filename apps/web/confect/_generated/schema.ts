@@ -9,6 +9,7 @@ import atifTraceUploadChunks from "./tables/atifTraceUploadChunks";
 import atifTraceUploads from "./tables/atifTraceUploads";
 import atifTraces from "./tables/atifTraces";
 import attentionRoutingRules from "./tables/attentionRoutingRules";
+import audioTranscripts from "./tables/audioTranscripts";
 import authRateLimits from "./tables/authRateLimits";
 import briefingItems from "./tables/briefingItems";
 import briefingSubscriptions from "./tables/briefingSubscriptions";
@@ -103,6 +104,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly atifTraceUploads: typeof atifTraceUploads;
   readonly atifTraces: typeof atifTraces;
   readonly attentionRoutingRules: typeof attentionRoutingRules;
+  readonly audioTranscripts: typeof audioTranscripts;
   readonly authRateLimits: typeof authRateLimits;
   readonly briefingItems: typeof briefingItems;
   readonly briefingSubscriptions: typeof briefingSubscriptions;
@@ -196,6 +198,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   atifTraceUploads,
   atifTraces,
   attentionRoutingRules,
+  audioTranscripts,
   authRateLimits,
   briefingItems,
   briefingSubscriptions,

@@ -15,7 +15,11 @@ import fs from "node:fs"
 import { Effect, Queue, Stream } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { resolveRequestOrigin } from "../../mcp/OAuthServer.ts"
-import { computeInferenceCostMicros, STARTER_CREDIT_DOLLARS } from "@openagentsinc/shared/credits.ts"
+import {
+  computeInferenceCostMicros,
+  resolveBillingAccountId,
+  STARTER_CREDIT_DOLLARS
+} from "@openagentsinc/shared/credits.ts"
 import {
   decodeInferenceRequestBodyStream,
   MAX_INFERENCE_DECODED_BYTES,
@@ -33,6 +37,7 @@ import {
 } from "@openagentsinc/shared/vertex-thoughts.ts"
 import { Auth, AuthError, type AuthPrincipal } from "../Auth.ts"
 import { CreditLedgerService } from "../CreditLedgerService.ts"
+import { TeamProjectStore } from "../TeamProjectStore.ts"
 import {
   declareRoute,
   INFERENCE_ROUTE_AUTH_SPECS,
@@ -613,6 +618,8 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
       const auth = yield* Auth
       const creditLedgerOpt = yield* Effect.serviceOption(CreditLedgerService)
       const creditLedger = creditLedgerOpt._tag === "Some" ? creditLedgerOpt.value : null
+      const teamProjectStoreOpt = yield* Effect.serviceOption(TeamProjectStore)
+      const teamProjectStore = teamProjectStoreOpt._tag === "Some" ? teamProjectStoreOpt.value : null
       const env = options?.env ?? process.env
       const fetchImpl = options?.fetchImpl ?? globalThis.fetch
       const maxDecodedBytes = options?.maxDecodedBytes ?? MAX_INFERENCE_DECODED_BYTES
@@ -652,6 +659,31 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               )
             }
 
+            const rawTeamHeader = req.headers["x-openagents-team-id"]
+            const requestedTeamId =
+              typeof rawTeamHeader === "string" ? rawTeamHeader.trim() : ""
+            let billingTeamId: string | undefined
+            if (requestedTeamId.length > 0) {
+              if (teamProjectStore !== null) {
+                const details = yield* teamProjectStore
+                  .getTeam(principal.accountId, requestedTeamId)
+                  .pipe(Effect.orElseSucceed(() => null))
+                if (details === null) {
+                  return yield* jsonResponse(
+                    {
+                      error: `You do not have access to team ${requestedTeamId}.`,
+                      code: "forbidden"
+                    },
+                    403
+                  )
+                }
+                billingTeamId = details.team.id
+              } else {
+                billingTeamId = requestedTeamId
+              }
+            }
+            const billingAccountId = resolveBillingAccountId(principal.accountId, billingTeamId)
+
             const meterCredits =
               creditLedger !== null &&
               principal.authMethod !== "dev_local" &&
@@ -659,15 +691,19 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               principal.accountId.trim().length > 0
 
             if (meterCredits && creditLedger.enforceBalance) {
-              const summary = yield* creditLedger.getAccountSummary(principal.accountId)
+              const summary = yield* creditLedger.getAccountSummary(billingAccountId)
               if (summary.balanceUsdMicros <= 0) {
                 const expired = Boolean(summary.starterGrant?.expired)
                 return yield* jsonResponse(
                   {
-                    error: summary.starterClaimed && expired
-                      ? `Your $${STARTER_CREDIT_DOLLARS} starter credits have expired.`
-                      : "Your OpenAgents credit balance is $0.00.",
+                    error: billingTeamId
+                      ? "This team's OpenAgents credit balance is $0.00."
+                      : summary.starterClaimed && expired
+                        ? `Your $${STARTER_CREDIT_DOLLARS} starter credits have expired.`
+                        : "Your OpenAgents credit balance is $0.00.",
                     code: "credits_exhausted_or_expired",
+                    scope: billingTeamId ? "team" : "personal",
+                    ...(billingTeamId ? { teamId: billingTeamId } : {}),
                     balanceUsdMicros: 0
                   },
                   402
@@ -808,7 +844,10 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               void Effect.runPromise(
                 creditLedger
                   .deduct({
-                    accountId: principal.accountId,
+                    accountId: billingAccountId,
+                    ...(billingTeamId
+                      ? { teamId: billingTeamId, actorAccountId: principal.accountId }
+                      : {}),
                     amountMicros: costMicros,
                     reason: `inference:${normalized.value.model}`,
                     model: normalized.value.model,
@@ -991,7 +1030,10 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 if (costMicros > 0) {
                   yield* creditLedger
                     .deduct({
-                      accountId: principal.accountId,
+                      accountId: billingAccountId,
+                      ...(billingTeamId
+                        ? { teamId: billingTeamId, actorAccountId: principal.accountId }
+                        : {}),
                       amountMicros: costMicros,
                       reason: `inference:${normalized.value.model}`,
                       model: normalized.value.model,

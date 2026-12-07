@@ -11,6 +11,7 @@ export const getCreditStatusInternal = registeredFunctions.getCreditStatusIntern
 export const getReferralStats = registeredFunctions.getReferralStats;
 export const getUsageSummaryInternal = registeredFunctions.getUsageSummaryInternal;
 export const grantCreditsInternal = registeredFunctions.grantCreditsInternal;
+export const grantTeamCreditsInternal = registeredFunctions.grantTeamCreditsInternal;
 export const listCreditLedgerInternal = registeredFunctions.listCreditLedgerInternal;
 export const listDevices = registeredFunctions.listDevices;
 export const me = registeredFunctions.me;

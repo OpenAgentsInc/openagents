@@ -116,7 +116,7 @@ describe("Phase 5A — Data & Ops (Projections, Analytics Export, Backfill & Neo
             // Confirm public reactive query sees the non-regressed balance
             const pub = yield* c
               .withIdentity(aliceIdentity)
-              .query(refs.public.accounts.getBalance)
+              .query(refs.public.accounts.getBalance, {})
             expect(pub?.paidMsat).toBe(76_000)
             expect(pub?.updatedMs).toBe(2_000)
           })

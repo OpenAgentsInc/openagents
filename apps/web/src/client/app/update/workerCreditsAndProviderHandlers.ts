@@ -69,7 +69,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
         return $.evolve({
           creditsBusy: true,
           creditsError: null
-        }).run(fetchAppCreditsCmd.make())
+        }).run(fetchAppCreditsCmd.make({ teamId: $.model.tp.activeTeamId }))
       }
       const prevAuthState = $.model.authState
       const prevAccountId = $.model.authAccountId
@@ -88,7 +88,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       const nextCommands = [
         ...result.commands,
         ...(shouldFetchLocalModel ? [fetchLocalModelStateCmd.make()] : []),
-        ...(shouldFetchCredits ? [fetchAppCreditsCmd.make()] : []),
+        ...(shouldFetchCredits ? [fetchAppCreditsCmd.make({ teamId: result.model.tp.activeTeamId })] : []),
         ...(justSignedIn
           ? [
               fetchAppTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true }),
@@ -139,7 +139,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       }
       const next = $.evolve({ credits: nextCredits })
       if (becameConnected && !nextCredits.starterClaimed) {
-        return next.run(fetchAppCreditsCmd.make())
+        return next.run(fetchAppCreditsCmd.make({ teamId: $.model.tp.activeTeamId }))
       }
       return next
     },
@@ -281,7 +281,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       $.evolve({
         creditsBusy: true,
         creditsError: null
-      }).run(fetchAppCreditsCmd.make()),
+      }).run(fetchAppCreditsCmd.make({ teamId: $.model.tp.activeTeamId })),
 
     IdleFlushElapsed: ($, msg) => {
       if (msg.gen !== $.model.flushGen) {
@@ -376,7 +376,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       const closeAfter = isNarrowViewport()
       const cmds = [
         ...($.model.authState === "signed_in"
-          ? [fetchAppCreditsCmd.make()]
+          ? [fetchAppCreditsCmd.make({ teamId: $.model.tp.activeTeamId })]
           : []),
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]
@@ -401,7 +401,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
         }, 60)
       }
       const cmds = [
-        ...($.model.authState === "signed_in" ? [fetchAppCreditsCmd.make()] : []),
+        ...($.model.authState === "signed_in" ? [fetchAppCreditsCmd.make({ teamId: $.model.tp.activeTeamId })] : []),
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]
       const tr = $.evolve({
@@ -430,7 +430,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       }
       const cmds = [
         ...($.model.authState === "signed_in"
-          ? [fetchAppCreditsCmd.make()]
+          ? [fetchAppCreditsCmd.make({ teamId: $.model.tp.activeTeamId })]
           : []),
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]
@@ -456,7 +456,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       if (!nextOpen) return tr
       const cmds = [
         ...($.model.authState === "signed_in"
-          ? [fetchAppCreditsCmd.make()]
+          ? [fetchAppCreditsCmd.make({ teamId: $.model.tp.activeTeamId })]
           : []),
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]

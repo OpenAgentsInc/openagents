@@ -19,6 +19,7 @@ import {
   computeInferenceCostMicros,
   deductManagedCloudTurnCreditsInTx,
   isManagedProviderAccountId,
+  resolveConversationBillingTeamIdInTx,
   usdMicrosToCostMsat,
 } from "./shared/credits";
 import { scheduleNotificationTransition } from "./shared/notificationTrigger";
@@ -251,8 +252,11 @@ const appendEvent = FunctionImpl.make(
         const userPromptChars = Option.isSome(turn)
           ? turn.value.request.task.length
           : 0;
+        const billingTeamId = yield* resolveConversationBillingTeamIdInTx(conv);
         const deduction = yield* deductManagedCloudTurnCreditsInTx({
           accountId: ownerAccountId,
+          ...(billingTeamId !== undefined ? { teamId: billingTeamId } : {}),
+          actorAccountId: account.accountId,
           conversationId: resolvedConversationId,
           turnId,
           compute: resolvedCompute,

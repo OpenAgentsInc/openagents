@@ -15,6 +15,42 @@ export const STARTER_GITHUB_MIN_AGE_DAYS = 30
 export const STARTER_GITHUB_MIN_AGE_MS = STARTER_GITHUB_MIN_AGE_DAYS * 24 * 60 * 60 * 1000
 export const STARTER_GRANT_TYPE = "github_starter_100" as const
 export const LEGACY_STARTER_GRANT_TYPE = "github_starter_50" as const
+export const TEAM_CREDIT_ACCOUNT_PREFIX = "team:" as const
+
+/**
+ * Canonical billing principal ID for a team's shared credit pool (`team:<teamId>`).
+ * Strictly disjoint from personal `accountId` values (`wos_*`, `acct_*`, `npub*`).
+ */
+export const teamCreditAccountId = (teamId: string): string =>
+  `${TEAM_CREDIT_ACCOUNT_PREFIX}${teamId.trim()}`
+
+export const isTeamCreditAccountId = (accountId: string | null | undefined): boolean => {
+  const clean = (accountId ?? "").trim()
+  return (
+    clean.startsWith(TEAM_CREDIT_ACCOUNT_PREFIX) &&
+    clean.length > TEAM_CREDIT_ACCOUNT_PREFIX.length
+  )
+}
+
+export const parseTeamCreditAccountId = (accountId: string | null | undefined): string | null => {
+  const clean = (accountId ?? "").trim()
+  if (!isTeamCreditAccountId(clean)) return null
+  const teamId = clean.slice(TEAM_CREDIT_ACCOUNT_PREFIX.length).trim()
+  return teamId.length > 0 ? teamId : null
+}
+
+/**
+ * Resolves the billing principal ID for a request/turn:
+ * - When scoped to a team (`teamId` non-empty), bills against `team:<teamId>`.
+ * - Otherwise bills against the caller's personal `accountId`.
+ */
+export const resolveBillingAccountId = (
+  accountId: string,
+  teamId?: string | null | undefined
+): string => {
+  const cleanTeam = (teamId ?? "").trim()
+  return cleanTeam.length > 0 ? teamCreditAccountId(cleanTeam) : accountId.trim()
+}
 
 export const isStarterGrantType = (grantType: string | null | undefined): boolean =>
   grantType === STARTER_GRANT_TYPE || grantType === LEGACY_STARTER_GRANT_TYPE
@@ -64,6 +100,9 @@ export interface StarterCreditGrantSnapshot {
 
 export interface CreditStatusSnapshot {
   readonly accountId: string
+  readonly scope?: "personal" | "team" | undefined
+  readonly teamId?: string | null | undefined
+  readonly teamName?: string | null | undefined
   readonly balanceUsdMicros: number
   readonly balanceFormatted: string
   readonly starterAmountMicros: number
@@ -89,6 +128,7 @@ export interface RawCreditGrantRecord {
   readonly grantId: string
   readonly grantType: string
   readonly accountId: string
+  readonly teamId?: string | undefined
   readonly githubUserId: string
   readonly githubLogin: string
   readonly initialMicros: number
@@ -520,6 +560,8 @@ export const computeCloudTurnCostMicros = (input: {
 export interface CreditLedgerEntrySnapshot {
   readonly entryId: string
   readonly accountId: string
+  readonly teamId?: string | null | undefined
+  readonly actorAccountId?: string | null | undefined
   readonly kind: "grant" | "debit"
   readonly deltaMicros: number
   readonly amountMicros: number

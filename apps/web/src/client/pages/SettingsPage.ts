@@ -93,6 +93,7 @@ export const SettingsPageProps = Schema.Struct({
   githubScopes: Schema.optional(Schema.Array(Schema.String)),
   balance: Schema.NullOr(AccountBalanceSummary),
   usageSummary: Schema.optional(Schema.NullOr(UsageSummary)),
+  activeTeamName: Schema.optional(Schema.NullOr(Schema.String)),
   nowMs: Schema.optional(Schema.Number),
   sessionContextPct: Schema.optional(Schema.Number),
   voiceAutoSpeak: Schema.optional(Schema.Boolean),
@@ -1772,9 +1773,15 @@ export const SettingsPage = Html.component({
             rows: [
               CreditsRow(h, {
                 amount: resolvedBalanceDisplay,
-                ...(effectiveCreditsExpiryMs !== null && hasPromoUsd
-                  ? { detail: `until ${formatExpiryDate(effectiveCreditsExpiryMs)}` }
-                  : {}),
+                ...(() => {
+                  const parts: Array<string> = []
+                  const teamLabel = (h.props.activeTeamName ?? "").trim()
+                  if (teamLabel.length > 0) parts.push(teamLabel)
+                  if (effectiveCreditsExpiryMs !== null && hasPromoUsd) {
+                    parts.push(`until ${formatExpiryDate(effectiveCreditsExpiryMs)}`)
+                  }
+                  return parts.length > 0 ? { detail: parts.join(" · ") } : {}
+                })(),
                 amountTestId: "account-credits-amount",
                 refreshTestId: "account-credits-refresh-btn",
                 onRefresh: SettingsPageMessage.ClickedRefreshBalance()
