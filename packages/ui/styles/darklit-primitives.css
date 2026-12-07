@@ -443,6 +443,101 @@
   .oa-settings-note[data-tone="alert"] {
     color: var(--_sem-alert);
   }
+  .oa-settings-value {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .oa-settings-advanced {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  /* The settings shell: one section list, two layouts. Only this container
+     scrolls. The page never does. */
+  .oa-settings-shell {
+    flex: 1 1 auto;
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 32px;
+    width: 100%;
+    min-height: 0;
+    height: 100%;
+    padding: 32px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--_void);
+  }
+  .oa-settings-shell[data-layout="stack"] {
+    flex-direction: column;
+    align-items: center;
+  }
+  .oa-settings-shell-nav {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: 8px;
+    width: 200px;
+  }
+  .oa-settings-shell-body {
+    display: flex;
+    flex: 0 1 640px;
+    flex-direction: column;
+    gap: 24px;
+    width: 100%;
+    max-width: 640px;
+    min-width: 0;
+    padding-bottom: 48px;
+  }
+  .oa-settings-shell-section {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    min-width: 0;
+  }
+  .oa-settings-shell-title {
+    margin: 0;
+    padding: 0 8px;
+    color: var(--_ink-primary);
+    font-size: var(--text-title, 1.25rem);
+    font-weight: 500;
+    line-height: 26px;
+  }
+  @media (max-width: 767px) {
+    .oa-settings-shell {
+      flex-direction: column;
+      align-items: stretch;
+      justify-content: flex-start;
+      gap: 16px;
+      padding: 24px;
+    }
+    .oa-settings-shell-nav {
+      position: static;
+      width: 100%;
+    }
+    .oa-settings-shell-list {
+      flex-direction: row;
+      gap: 4px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .oa-settings-shell-list > .oa-row {
+      flex: none;
+    }
+    .oa-settings-shell-body {
+      flex: none;
+      max-width: none;
+    }
+    .oa-settings-section .oa-row-control {
+      max-width: 70%;
+    }
+  }
 
   /* =============================================
     Advanced

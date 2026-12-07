@@ -6,6 +6,7 @@ import {
   toggleFavoriteModelId,
   writeStoredModelIds
 } from "@openagentsinc/ui/ai"
+import { toggleSettingsAdvanced } from "@openagentsinc/ui/workbench"
 import {
   ASSISTANT_IDLE_FLUSH_MS,
   streamableAssistantPrefix
@@ -659,6 +660,11 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       syncDesktopIdePreferences({ interactiveApprovals: enabled })
       return $.evolve({ interactiveApprovals: enabled })
     },
+
+    SettingsToggledAdvanced: ($, { id, open }) =>
+      $.evolve({
+        settingsAdvancedOpen: toggleSettingsAdvanced($.model.settingsAdvancedOpen, id, open)
+      }),
 
     IdePreferencesSynced: ($, msg) => {
       const keepLocalModel =

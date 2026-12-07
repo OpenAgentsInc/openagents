@@ -3,7 +3,7 @@ import { HintTriad } from "./HintTriad.ts"
 import { Icon, type IconName } from "./Icon.ts"
 import { InlinePair, type InlinePairOptions } from "./InlinePair.ts"
 import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
-import type { UiChild } from "./types.ts"
+import type { UiSlot } from "./types.ts"
 import { checkWordBudget } from "./WordBudget.ts"
 
 /**
@@ -29,7 +29,7 @@ export interface RowOptions<Msg> {
   /** A 16px icon. Ignored when `ring` is set. */
   readonly icon?: IconName | undefined
   /** The one control or ghost action at the right. */
-  readonly control?: UiChild<Msg> | undefined
+  readonly control?: UiSlot<Msg> | undefined
   /** 32px in navigation, 44px in settings. Touch is always 44px. */
   readonly size?: "nav" | "settings" | undefined
   readonly selected?: boolean | undefined
@@ -47,6 +47,8 @@ export interface RowOptions<Msg> {
   readonly hint?: RowHint | undefined
   readonly className?: string | undefined
   readonly testId?: string | undefined
+  /** A test id on the label side: the button or link a test clicks. */
+  readonly mainTestId?: string | undefined
 }
 
 export interface RowHint {
@@ -87,7 +89,8 @@ export const Row = <Msg>(h: Html.H<Msg>, options: RowOptions<Msg>) => {
         type: "button",
         disabled: disabled ? "" : undefined,
         "aria-current": selected ? "true" : undefined,
-        "aria-describedby": describedBy
+        "aria-describedby": describedBy,
+        "data-testid": options.mainTestId
       })
       .on("click", options.onSelect)
       .children(...content)
@@ -97,12 +100,13 @@ export const Row = <Msg>(h: Html.H<Msg>, options: RowOptions<Msg>) => {
       .attrs({
         href: options.href,
         "aria-current": selected ? "page" : undefined,
-        "aria-describedby": describedBy
+        "aria-describedby": describedBy,
+        "data-testid": options.mainTestId
       })
       .children(...content)
     : h.div
       .class("oa-row-main")
-      .attrs({ "aria-describedby": describedBy })
+      .attrs({ "aria-describedby": describedBy, "data-testid": options.mainTestId })
       .children(...content)
   const row = h.div
     .class(options.className ? `oa-row ${options.className}` : "oa-row")
@@ -127,7 +131,7 @@ export const Row = <Msg>(h: Html.H<Msg>, options: RowOptions<Msg>) => {
           sentence: hint.sentence,
           open: false,
           className: "oa-row-hint"
-        }).attr("data-words", "skip")
+        }).attr("data-words", "skip") as unknown as UiSlot<Msg>
         : null
     )
   return options.key !== undefined ? row.key(options.key) : row
@@ -140,7 +144,7 @@ export interface RowListOptions<Msg> {
   readonly dividers?: boolean | undefined
   readonly className?: string | undefined
   readonly testId?: string | undefined
-  readonly children: ReadonlyArray<UiChild<Msg>>
+  readonly children: ReadonlyArray<UiSlot<Msg>>
 }
 
 /** A flat list of rows, with hairlines between them. */

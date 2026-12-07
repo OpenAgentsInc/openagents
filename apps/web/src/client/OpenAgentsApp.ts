@@ -258,6 +258,7 @@ export const OpenAgentsApp = Html.component({
       selectedModel: "google/gemini-4-neon",
       sessionModelExplicitlyChanged: false,
       interactiveApprovals: false,
+      settingsAdvancedOpen: [],
       availableModels: [...DEFAULT_APP_MODELS],
       modelPickerOpen: false,
       favoriteModels: [...readStoredModelIds(MODEL_PICKER_FAVORITES_STORAGE_KEY)],

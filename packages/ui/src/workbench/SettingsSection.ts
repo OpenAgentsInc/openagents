@@ -1,7 +1,8 @@
 import type { Html } from "effect/ui/html"
 import { Advanced } from "../Advanced.ts"
+import type { IconName } from "../Icon.ts"
 import { Row, RowList, type RowOptions } from "../Row.ts"
-import type { UiChild } from "../types.ts"
+import type { UiSlot } from "../types.ts"
 import { checkWordBudget } from "../WordBudget.ts"
 
 /**
@@ -18,9 +19,9 @@ export interface SettingsSectionOptions<Msg> {
   /** Hides the title when the surface already shows it, such as a page header. */
   readonly hideTitle?: boolean | undefined
   /** Rows. `null` entries are dropped. */
-  readonly rows: ReadonlyArray<UiChild<Msg> | null>
+  readonly rows: ReadonlyArray<UiSlot<Msg> | null>
   /** Content after the rows: a note, or an `Advanced` fold. */
-  readonly after?: ReadonlyArray<UiChild<Msg> | null> | undefined
+  readonly after?: ReadonlyArray<UiSlot<Msg> | null> | undefined
   readonly testId?: string | undefined
   readonly attrs?: Readonly<Record<string, string | undefined>> | undefined
 }
@@ -57,9 +58,9 @@ export interface SettingsAdvancedOptions<Msg> {
   readonly openIds: ReadonlyArray<string>
   readonly onToggle: (id: string, open: boolean) => Msg | undefined
   /** Rows shown when open. `null` entries are dropped. */
-  readonly rows?: ReadonlyArray<UiChild<Msg> | null> | undefined
+  readonly rows?: ReadonlyArray<UiSlot<Msg> | null> | undefined
   /** Fields and other content shown when open, after the rows. */
-  readonly children?: ReadonlyArray<UiChild<Msg> | null> | undefined
+  readonly children?: ReadonlyArray<UiSlot<Msg> | null> | undefined
   /** One word. Defaults to `Advanced`. */
   readonly label?: string | undefined
   readonly testId?: string | undefined
@@ -115,3 +116,111 @@ export const SettingsNote = <Msg>(h: Html.H<Msg>, options: SettingsNoteOptions) 
       role: options.tone === "alert" ? "alert" : undefined
     })
     .children(options.text)
+
+export interface SettingsShellSection {
+  readonly id: string
+  /** One or two words. The section's name everywhere. */
+  readonly label: string
+  readonly icon: IconName
+  /** A value beside the label in the list, such as a balance. */
+  readonly value?: string | undefined
+}
+
+export interface SettingsShellOptions<Msg> {
+  /**
+   * `split` shows the section list beside one section. `stack` shows every
+   * section in one column, for a narrow pane. The sections are the same.
+   */
+  readonly layout: "split" | "stack"
+  readonly sections: ReadonlyArray<SettingsShellSection>
+  /** The section shown in `split`. */
+  readonly activeId?: string | undefined
+  readonly onSelect?: ((id: string) => Msg) | undefined
+  /** A search field above the section list. */
+  readonly search?: UiSlot<Msg> | undefined
+  /** Shown in place of the list when a search has no match. Two words. */
+  readonly emptyLabel?: string | undefined
+  /** The body of a section. `stack` calls it for every section. */
+  readonly body: (section: SettingsShellSection) => UiSlot<Msg> | null
+  /** Notices above the body in `split`. */
+  readonly notices?: ReadonlyArray<UiSlot<Msg> | null> | undefined
+  readonly navTestId?: string | undefined
+  readonly navItemTestId?: ((id: string) => string) | undefined
+  readonly testId?: string | undefined
+  readonly attrs?: Readonly<Record<string, string | undefined>> | undefined
+}
+
+/**
+ * The one settings shell (docs/design/2026-12-07-TRANSITION-ROADMAP.md 3.3).
+ * Web, desktop and phone render the same section list through it. Only the
+ * layout differs.
+ */
+export const SettingsShell = <Msg>(
+  h: Html.H<Msg>,
+  options: SettingsShellOptions<Msg>
+) => {
+  const root = h.main
+    .class("oa-settings-shell oa-settings-section")
+    .attrs({
+      "data-layout": options.layout,
+      "data-testid": options.testId,
+      ...options.attrs
+    })
+  if (options.layout === "stack") {
+    return root.children(
+      h.div.class("oa-settings-shell-body").children(
+        h.h1.class("oa-settings-shell-title").children("Settings"),
+        ...options.sections.map((section) => {
+          const body = options.body(section)
+          return body === null
+            ? null
+            : h.div
+              .key(`settings-section-${section.id}`)
+              .class("oa-settings-shell-section")
+              .attrs({ "data-section": section.id })
+              .children(body)
+        })
+      )
+    )
+  }
+  const active = options.sections.find((section) => section.id === options.activeId)
+    ?? options.sections[0]
+  const onSelect = options.onSelect
+  return root.children(
+    h.nav
+      .class("oa-settings-shell-nav")
+      .attrs({ "aria-label": "Settings", "data-testid": options.navTestId })
+      .children(
+        options.search ?? null,
+        options.sections.length === 0 && options.emptyLabel !== undefined
+          ? h.p.class("oa-settings-note").attrs({ "data-testid": "settings-nav-empty" }).children(
+            options.emptyLabel
+          )
+          : null,
+        RowList(h, {
+          label: "Settings",
+          dividers: false,
+          className: "oa-settings-shell-list",
+          children: options.sections.map((section) =>
+            Row(h, {
+              key: `settings-nav-${section.id}`,
+              icon: section.icon,
+              ...(section.value !== undefined
+                ? { pair: { primary: section.label, muted: section.value } }
+                : { label: section.label }),
+              selected: section.id === options.activeId,
+              ...(onSelect !== undefined ? { onSelect: onSelect(section.id) } : {}),
+              mainTestId: options.navItemTestId?.(section.id)
+            })
+          )
+        })
+      ),
+    h.div.class("oa-settings-shell-body").children(
+      active !== undefined
+        ? h.h1.class("oa-settings-shell-title").children(active.label)
+        : null,
+      ...(options.notices ?? []),
+      active !== undefined ? options.body(active) : null
+    )
+  )
+}

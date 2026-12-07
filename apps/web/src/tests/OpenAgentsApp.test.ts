@@ -3010,7 +3010,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             dispatchAppWorkerEvent({ kind: "creditsRefresh", autoClaim: false })
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
-            yield* play.expect(Locator.testId("app-settings-credits-amount")).toHaveText("$0.00 (Local)")
+            yield* play.expect(Locator.testId("app-settings-credits-amount")).toHaveText("$0.00")
 
             // Click Download -> calls localModelStartDownload
             yield* play.click(Locator.testId("app-local-model-download-btn"))
@@ -3791,7 +3791,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* play.expect(Locator.testId("app-settings-signin-btn")).toExist()
           yield* play
             .expect(Locator.testId("app-settings-signin-btn"))
-            .toHaveText("Log in for Cloud Models & Sync")
+            .toHaveText("Log in")
 
           // Verify DSpark switch starts OFF while not installed (never falsely checked)
           yield* play.expect(Locator.testId("app-local-model-dspark")).toExist()

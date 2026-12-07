@@ -1336,6 +1336,8 @@ export const AppModel = Schema.Struct({
   selectedModel: Schema.String,
   sessionModelExplicitlyChanged: Schema.Boolean,
   interactiveApprovals: Schema.Boolean,
+  /** The settings `Advanced` folds that are open, by id. */
+  settingsAdvancedOpen: Schema.Array(Schema.String),
   availableModels: Schema.Array(AppModelOption),
   modelPickerOpen: Schema.Boolean,
   favoriteModels: Schema.Array(Schema.String),

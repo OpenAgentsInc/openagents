@@ -1,9 +1,150 @@
 import { Effect } from "effect"
 import { Button } from "../Button.ts"
+import { Icon } from "../Icon.ts"
 import { Input } from "../Input.ts"
 import { control, defineStories } from "../library/story.ts"
 import { Switch } from "../Switch.ts"
-import { SettingsAdvanced, SettingsNote, SettingsRow, SettingsSection } from "./SettingsSection.ts"
+import { Select } from "../Select.ts"
+import type { Html } from "effect/ui/html"
+import {
+  SettingsAdvanced,
+  SettingsNote,
+  SettingsRow,
+  SettingsSection,
+  SettingsShell,
+  type SettingsShellSection
+} from "./SettingsSection.ts"
+
+const shellSections: ReadonlyArray<SettingsShellSection> = [
+  { id: "general", label: "General", icon: "settings" },
+  { id: "models", label: "Models", icon: "cpu" },
+  { id: "accounts", label: "Accounts", icon: "layers" },
+  { id: "usage", label: "Usage", icon: "activity", value: "$48.72" }
+]
+
+/** One fixture body per section, shared by both layouts. */
+const shellBody = <Msg>(
+  h: Html.H<Msg>,
+  section: SettingsShellSection,
+  key: string,
+  hideTitle: boolean,
+  noop: Msg
+) => {
+  switch (section.id) {
+    case "general":
+      return SettingsSection(h, {
+        title: "General",
+        hideTitle,
+        rows: [
+          SettingsRow(h, {
+            ring: { state: "person", size: 12 },
+            pair: { primary: "Chris David", muted: "chris@openagents.com" },
+            control: Button(h, {
+              color: "secondary",
+              variant: "outline",
+              size: "xs",
+              onClick: noop,
+              children: "Log out"
+            })
+          }),
+          SettingsRow(h, {
+            icon: "git-branch",
+            pair: { primary: "Environments", muted: "openagents" },
+            onSelect: noop,
+            control: Icon(h, { name: "chevron-right", size: 14 })
+          }),
+          SettingsRow(h, {
+            icon: "users",
+            pair: { primary: "Teams", muted: "2" },
+            onSelect: noop,
+            control: Icon(h, { name: "chevron-right", size: 14 })
+          }),
+          SettingsRow(h, {
+            icon: "shield",
+            label: "Ask before tools",
+            control: Switch(h, { checked: true, ariaLabel: "Ask before tools", onCheckedChange: () => noop })
+          }),
+          SettingsRow(h, {
+            ring: { state: "semantic", tone: "ok", size: 12 },
+            pair: { primary: "Version", muted: "1.0.0" },
+            control: Button(h, { color: "secondary", variant: "ghost", size: "xs", onClick: noop, children: "Check" })
+          })
+        ]
+      })
+    case "models":
+      return SettingsSection(h, {
+        title: "Models",
+        hideTitle,
+        rows: [
+          SettingsRow(h, {
+            icon: "layers",
+            label: "Model",
+            control: Select(h, {
+              key: `${key}-model`,
+              props: {
+                value: "inkling",
+                items: [
+                  { value: "inkling", label: "Inkling 2 Mini" },
+                  { value: "neon", label: "Gemini 4 Neon" }
+                ],
+                size: "sm",
+                variant: "outline",
+                ariaLabel: "Model"
+              },
+              onEmit: { Picked: () => noop }
+            })
+          }),
+          SettingsRow(h, {
+            ring: { state: "semantic", tone: "ok", size: 12 },
+            pair: { primary: "Fireworks", muted: "DeepSeek V4.1" },
+            control: Button(h, { color: "secondary", variant: "ghost", size: "xs", onClick: noop, children: "Test" })
+          }),
+          SettingsRow(h, {
+            ring: { size: 12 },
+            pair: { primary: "Claude Code" },
+            control: Switch(h, { checked: false, ariaLabel: "Claude Code", onCheckedChange: () => noop })
+          })
+        ]
+      })
+    case "accounts":
+      return SettingsSection(h, {
+        title: "Accounts",
+        hideTitle,
+        rows: [
+          SettingsRow(h, {
+            ring: { state: "semantic", tone: "ok", size: 12 },
+            pair: { primary: "GitHub", muted: "@atlantispleb" },
+            control: Button(h, {
+              color: "secondary",
+              variant: "ghost",
+              size: "xs",
+              onClick: noop,
+              children: "Disconnect"
+            })
+          })
+        ]
+      })
+    default:
+      return SettingsSection(h, {
+        title: "Usage",
+        hideTitle,
+        rows: [
+          SettingsRow(h, {
+            icon: "credit-card",
+            pair: { primary: "Credits", muted: "$48.72" },
+            control: Button(h, {
+              color: "secondary",
+              variant: "ghost",
+              size: "xs",
+              attrs: { "aria-label": "Refresh credits" },
+              onClick: noop,
+              children: [Icon(h, { name: "refresh", size: 14 })]
+            })
+          })
+        ]
+      })
+  }
+}
 
 /**
  * The settings section pattern: a title, flat rows with one control each, a
@@ -12,7 +153,7 @@ import { SettingsAdvanced, SettingsNote, SettingsRow, SettingsSection } from "./
 export default defineStories({
   group: "Patterns",
   title: "SettingsSection",
-  covers: ["SettingsRow", "SettingsAdvanced", "SettingsNote"],
+  covers: ["SettingsRow", "SettingsAdvanced", "SettingsNote", "SettingsShell"],
   spec: "COMPONENT-LIBRARY.md#428-settingssection",
   status: "stable",
   tokens: [
@@ -118,6 +259,41 @@ export default defineStories({
         play.expect(Locator.className("oa-advanced-trigger")).toHaveAttribute("aria-expanded", "true")
     },
     Error: { args: { error: true }, budget: { words: 19 } },
+    ShellSplit: {
+      budget: { words: 24 },
+      render: (h, _args, ctx) =>
+        h.div.style({ width: "min(960px, 100%)", height: "520px", display: "flex" }).children(
+          SettingsShell(h, {
+            layout: "split",
+            sections: shellSections,
+            activeId: "general",
+            onSelect: (id) => ctx.action("Selected", id),
+            navTestId: "settings-nav",
+            navItemTestId: (id) => `settings-nav-${id}`,
+            body: (section) => shellBody(h, section, ctx.key, true, ctx.action("Pressed")),
+            testId: "settings-shell"
+          })
+        ),
+      play: ({ play, Locator }) =>
+        Effect.gen(function*() {
+          yield* play.expect(Locator.testId("settings-shell")).toHaveAttribute("data-layout", "split")
+          yield* play.expect(Locator.testId("settings-nav-general")).toHaveAttribute("aria-current", "true")
+        })
+    },
+    ShellStack: {
+      budget: { words: 41 },
+      render: (h, _args, ctx) =>
+        h.div.style({ width: "min(520px, 100%)", height: "640px", display: "flex" }).children(
+          SettingsShell(h, {
+            layout: "stack",
+            sections: shellSections,
+            body: (section) => shellBody(h, section, ctx.key, false, ctx.action("Pressed")),
+            testId: "settings-shell"
+          })
+        ),
+      play: ({ play, Locator }) =>
+        play.expect(Locator.testId("settings-shell")).toHaveAttribute("data-layout", "stack")
+    },
     Toggles: {
       budget: { words: 14 },
       play: ({ play, Locator }) =>

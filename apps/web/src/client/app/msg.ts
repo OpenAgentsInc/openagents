@@ -197,6 +197,7 @@ export const AppMsg = UiSchema.TaggedEnum({
   ModelPickerRequestedDownloadLocal: { modelId: Schema.optional(Schema.String) },
   SettingsSelectedModel: { model: Schema.String },
   SettingsToggledApprovals: { enabled: Schema.Boolean },
+  SettingsToggledAdvanced: { id: Schema.String, open: Schema.Boolean },
   IdePreferencesSynced: {
     selectedModel: Schema.String,
     interactiveApprovals: Schema.Boolean,
