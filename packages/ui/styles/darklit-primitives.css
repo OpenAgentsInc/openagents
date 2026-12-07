@@ -28,7 +28,8 @@
   .oa-inspector-card,
   .oa-suggestions,
   .oa-suggestion-card,
-  .oa-orb {
+  .oa-orb,
+  .oa-spline-graph {
     --_void: var(--oa-void, #000000);
     --_surface-0: var(--oa-surface-0, #09090b);
     --_surface-1: var(--oa-surface-1, #0e0e11);
@@ -66,6 +67,7 @@
     --_text-body: var(--text-body, 0.875rem);
     --_text-ui: var(--text-ui, 0.8125rem);
     --_text-micro: var(--text-micro, 0.75rem);
+    --_grid-dot: var(--oa-grid-dot, rgba(255, 255, 255, 0.08));
     --_target: 36px;
   }
 
@@ -1762,6 +1764,282 @@
     }
     .oa-orb[data-state="muted"] .oa-orb-ring {
       opacity: 0.15;
+    }
+  }
+
+  /* =============================================
+    SplineGraph (docs/design/DESIGN-SYSTEM.md §5.4,
+    COMPONENT-LIBRARY.md §4.27). Owned by SplineGraph.ts.
+  ============================================= */
+  .oa-spline-graph {
+    position: relative;
+    display: flex;
+    box-sizing: border-box;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    background: var(--_void);
+    color: var(--_ink-body);
+    font-family: var(--_font);
+    font-size: var(--_text-micro);
+    line-height: 16px;
+    container-type: inline-size;
+  }
+  .oa-spline-graph-rail {
+    flex: none;
+    box-sizing: border-box;
+    width: 104px;
+    padding: 20px 0 20px 20px;
+  }
+  .oa-spline-graph-rail .oa-word-switcher {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    font-size: var(--_text-micro);
+  }
+  .oa-spline-graph-stage {
+    position: relative;
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+  }
+  /* The canvas scrolls when the graph is larger than it. That is the pan. */
+  .oa-spline-graph-canvas {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    outline: 0;
+    container-type: scroll-state;
+  }
+  .oa-spline-graph-canvas::-webkit-scrollbar {
+    display: none;
+  }
+  .oa-spline-graph-plane {
+    position: relative;
+    display: grid;
+    flex: none;
+    place-items: center;
+    min-width: 100%;
+    min-height: 100%;
+  }
+  .oa-spline-graph-sheet {
+    position: relative;
+  }
+  /* The dot grid marks a surface that pans. A fixed canvas stays plain. */
+  .oa-spline-graph-grid {
+    position: absolute;
+    inset: 0;
+    display: none;
+    pointer-events: none;
+  }
+  .oa-spline-graph-dot {
+    fill: var(--_grid-dot);
+  }
+  @container scroll-state((scrollable: x) or (scrollable: y)) {
+    .oa-spline-graph-grid {
+      display: block;
+    }
+  }
+  .oa-spline-graph[data-pans="true"] .oa-spline-graph-grid {
+    display: block;
+  }
+  .oa-spline-graph[data-pans="false"] .oa-spline-graph-grid {
+    display: none;
+  }
+  .oa-spline-graph-edges {
+    position: absolute;
+    inset: 0;
+    overflow: visible;
+    pointer-events: none;
+  }
+  .oa-spline-graph-halo {
+    fill: var(--oa-graph-halo, var(--_surface-0));
+  }
+  .oa-spline-graph-edge {
+    stroke: var(--_hairline-strong);
+    stroke-width: 1px;
+    transition: stroke var(--_dur-base) var(--_ease);
+  }
+  /* Selection is luminance: the selected node's edges brighten, the rest fall back. */
+  .oa-spline-graph-edge[data-near="true"] {
+    stroke: var(--_ink-muted);
+  }
+  .oa-spline-graph-edge[data-near="false"] {
+    stroke: var(--_hairline);
+  }
+  .oa-spline-graph-node {
+    position: absolute;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    margin: -12px 0 0 -12px;
+    border-radius: var(--_radius-full);
+    color: var(--_ink-body);
+    cursor: pointer;
+    transition: color var(--_dur-base) var(--_ease), opacity var(--_dur-base) var(--_ease);
+  }
+  .oa-spline-graph-node > .oa-ring {
+    background-color: var(--_void);
+  }
+  .oa-spline-graph-node > .oa-ring[data-state="active"][data-form="ring"] {
+    background-color: var(--_void);
+  }
+  /* The centre is the Ring itself: a larger, brighter circle. */
+  .oa-spline-graph-node[data-centre="true"] {
+    width: 40px;
+    height: 40px;
+    margin: -20px 0 0 -20px;
+    border: 1px solid var(--_ink-body);
+    background: var(--_void);
+  }
+  .oa-spline-graph-node[data-centre="true"][data-ring="idle"]:not([data-kind="person"]) > .oa-ring {
+    display: none;
+  }
+  .oa-spline-graph-node[data-selected="true"],
+  .oa-spline-graph-node[data-focused="true"] {
+    color: var(--_ink-primary);
+  }
+  .oa-spline-graph-node[data-centre="true"][data-selected="true"],
+  .oa-spline-graph-node[data-centre="true"][data-focused="true"] {
+    border-color: var(--_ink-primary);
+  }
+  .oa-spline-graph-node[data-near="false"] {
+    color: var(--_ink-faint);
+  }
+  .oa-spline-graph-node[data-near="false"] > .oa-ring {
+    opacity: 0.45;
+  }
+  .oa-spline-graph-node[data-selected="true"] > .oa-ring[data-state="idle"] {
+    border-color: var(--_ink-primary);
+  }
+  .oa-spline-graph-node[data-selected="true"] > .oa-ring[data-state="person"]::before {
+    background: var(--_ink-primary);
+  }
+  /* Keyboard focus: a strong hairline around the node. */
+  .oa-spline-graph-canvas:focus-visible .oa-spline-graph-node[data-focused="true"]::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border: 1px solid var(--_hairline-strong);
+    border-radius: var(--_radius-full);
+  }
+  .oa-spline-graph-label {
+    position: absolute;
+    max-width: 132px;
+    padding: 0 3px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    background: var(--_void);
+    font-size: var(--_text-micro);
+    line-height: 16px;
+    pointer-events: none;
+  }
+  .oa-spline-graph-node[data-label-side="right"] > .oa-spline-graph-label {
+    left: calc(100% + 2px);
+  }
+  .oa-spline-graph-node[data-label-side="left"] > .oa-spline-graph-label {
+    right: calc(100% + 2px);
+  }
+  .oa-spline-graph-node[data-label-side="above"] > .oa-spline-graph-label {
+    bottom: calc(100% + 2px);
+  }
+  .oa-spline-graph-node[data-label-side="below"] > .oa-spline-graph-label {
+    top: calc(100% + 2px);
+  }
+  .oa-spline-graph-node[data-centre="true"] > .oa-spline-graph-label {
+    top: calc(100% + 6px);
+    color: var(--_ink-primary);
+  }
+  /* A label on demand is a pill that shows on hover, focus and selection. */
+  .oa-spline-graph-node[data-label="demand"] > .oa-spline-graph-label {
+    z-index: 1;
+    padding: 2px 8px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-full);
+    background: var(--_surface-2);
+    color: var(--_ink-primary);
+    opacity: 0;
+    transition: opacity var(--_dur-fast) var(--_ease);
+  }
+  .oa-spline-graph-node[data-label="demand"][data-focused="true"] > .oa-spline-graph-label,
+  .oa-spline-graph-node[data-label="demand"][data-selected="true"] > .oa-spline-graph-label {
+    opacity: 1;
+  }
+  @media (hover: hover) {
+    .oa-spline-graph-node:hover {
+      color: var(--_ink-primary);
+    }
+    .oa-spline-graph-node[data-label="demand"]:hover > .oa-spline-graph-label {
+      opacity: 1;
+    }
+  }
+  .oa-spline-graph-list {
+    flex: 1;
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 480px;
+    margin: 0 auto;
+    padding: 56px 20px 20px;
+    overflow-y: auto;
+  }
+  .oa-spline-graph-corner {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    z-index: 2;
+    display: flex;
+    gap: 8px;
+  }
+  .oa-spline-graph-corner > .oa-glyph-tile {
+    background: var(--_void);
+  }
+  /* The inspector is Layer 1: it sits at the right, and only on selection. */
+  .oa-spline-graph-inspector {
+    position: absolute;
+    top: 64px;
+    right: 16px;
+    z-index: 3;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 260px;
+    max-width: calc(100% - 32px);
+    max-height: calc(100% - 80px);
+    overflow-y: auto;
+    scrollbar-width: none;
+  }
+  @container (max-width: 560px) {
+    .oa-spline-graph-rail {
+      display: none;
+    }
+    .oa-spline-graph-inspector {
+      top: auto;
+      right: 50%;
+      bottom: 16px;
+      max-height: 60%;
+      transform: translateX(50%);
+    }
+  }
+  @media (pointer: coarse) {
+    .oa-spline-graph-node::before {
+      content: "";
+      position: absolute;
+      inset: -6px;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .oa-spline-graph-edge,
+    .oa-spline-graph-node,
+    .oa-spline-graph-label {
+      transition: none;
     }
   }
 }
