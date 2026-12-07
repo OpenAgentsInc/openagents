@@ -658,7 +658,13 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
                 new KeyboardEvent("keydown", { key: "I", metaKey: true, shiftKey: true })
               )
 
-              yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 35)))
+              // The view mounts after a lazy import, so wait for the canvas instead of a fixed delay.
+              yield* Effect.promise(async () => {
+                for (let i = 0; i < 80; i++) {
+                  if (rootEl.querySelector('[data-testid="app-qwen4-viz-canvas"]') !== null) return
+                  await new Promise<void>((r) => setTimeout(r, 25))
+                }
+              })
               const canvasEl = rootEl.querySelector<HTMLCanvasElement>(
                 '[data-testid="app-qwen4-viz-canvas"]'
               )
