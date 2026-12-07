@@ -1204,73 +1204,18 @@
   }
 
   /* =============================================
-    Indicators (LoadingIndicator, LoadingDots, CircularProgress)
+    Indicators: LoadingIndicator, LoadingDots and CircularProgress draw a RingGlyph
   ============================================= */
-  .oa-spinner {
-    position: relative;
-    display: inline-block;
-    width: var(--indicator-size, 1em);
-    height: var(--indicator-size, 1em);
-    animation: oa-rotate var(--indicator-rotate-duration, 0.8s) linear infinite;
-    animation-delay: calc(-1 * var(--oa-spinner-epoch-ms, 0ms));
-    transition: opacity 0.15s ease;
-  }
-
-  .oa-spinner::before {
-    position: absolute;
-    inset: 0;
-    display: block;
-    border: var(--indicator-stroke, 2px) solid var(--indicator-color, currentcolor);
-    border-radius: 50%;
-    content: "";
-    mask-image: conic-gradient(rgb(0 0 0 / 0%), rgb(0 0 0));
-  }
-
-  .oa-spinner::after {
-    position: absolute;
-    top: 0;
-    left: 50%;
-    display: block;
-    width: var(--indicator-stroke, 2px);
-    height: var(--indicator-stroke, 2px);
-    border-radius: 100%;
-    margin-left: calc(var(--indicator-stroke, 2px) * -0.5);
-    background-color: var(--indicator-color, currentcolor);
-    content: "";
-  }
-
-  @keyframes oa-rotate {
-    0% {
-      transform: rotate(0deg);
-    }
-
-    100% {
-      transform: rotate(1turn);
-    }
-  }
-
-  .oa-dots {
+  .oa-progress {
     display: inline-flex;
     align-items: center;
-    justify-content: flex-start;
-    gap: 4px;
-    height: var(--font-text-md-line-height);
+    justify-content: center;
   }
 
-  .oa-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 100%;
-    animation: oa-dot-pulse 1s infinite both;
-    background-color: currentcolor;
-  }
-
-  .oa-dot:nth-child(2) {
-    animation-delay: 0.2s;
-  }
-
-  .oa-dot:nth-child(3) {
-    animation-delay: 0.4s;
+  /* Inside a button the working ring takes the button's text colour. */
+  .oa-btn-loader .oa-ring[data-state="working"] {
+    border-color: currentcolor;
+    border-top-color: transparent;
   }
 
   @keyframes oa-dot-pulse {
@@ -1285,38 +1230,6 @@
     100% {
       opacity: 0.15;
     }
-  }
-
-  .oa-progress {
-    position: relative;
-    display: inline-block;
-    width: var(--circular-progress-size, 28px);
-    height: var(--circular-progress-size, 28px);
-  }
-
-  .oa-progress circle {
-    stroke-width: var(--circular-progress-stroke, 2px);
-  }
-
-  .oa-progress-track {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    stroke: var(--circular-progress-track-color, var(--green-a50));
-  }
-
-  .oa-progress-bar {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    z-index: 2;
-    stroke: var(--circular-progress-track-active-color, var(--green-500));
-    stroke-dasharray: 50.265;
-    stroke-linecap: round;
-    transform: rotate(-90deg);
-    transition: stroke-dashoffset 0.3s ease;
   }
 
   /* =============================================

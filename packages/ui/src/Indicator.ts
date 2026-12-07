@@ -1,8 +1,21 @@
 import type { Html } from "effect/ui/html"
-import { initSpinnerEpoch } from "./dom/spinnerEpoch.ts"
+import { RingGlyph, type RingGlyphSize } from "./RingGlyph.ts"
+
+/**
+ * Deprecated. These three keep their exports and props so call sites compile,
+ * and each draws the one way to show work: a `RingGlyph` in its `working` state
+ * (docs/design/COMPONENT-LIBRARY.md §4.1). Use `RingGlyph` in new code.
+ */
+
+/** The ring comes in 10, 12 and 14px. A requested size snaps to the nearest. */
+const ringSize = (size: number | string | undefined): RingGlyphSize => {
+  if (typeof size !== "number") return 12
+  return size <= 10 ? 10 : size <= 12 ? 12 : 14
+}
 
 export interface LoadingIndicatorOptions {
   readonly size?: number | string | undefined
+  /** No longer used. The ring has one stroke. */
   readonly stroke?: number | undefined
   readonly className?: string | undefined
   readonly label?: string | undefined
@@ -11,24 +24,13 @@ export interface LoadingIndicatorOptions {
 export const LoadingIndicator = <Msg>(
   h: Html.H<Msg>,
   options?: LoadingIndicatorOptions | undefined
-) => {
-  initSpinnerEpoch()
-  const style: Record<string, string> = {}
-  if (options?.size !== undefined) {
-    style["--indicator-size"] =
-      typeof options.size === "number" ? `${options.size}px` : options.size
-  }
-  if (options?.stroke !== undefined) {
-    style["--indicator-stroke"] = `${options.stroke}px`
-  }
-  return h.span
-    .class(options?.className ? `oa-spinner ${options.className}` : "oa-spinner")
-    .style(style)
-    .attrs({
-      role: "status",
-      "aria-label": options?.label ?? "Loading"
-    })
-}
+) =>
+  RingGlyph(h, {
+    state: "working",
+    size: ringSize(options?.size),
+    label: options?.label ?? "Loading",
+    className: options?.className
+  })
 
 export interface LoadingDotsOptions {
   readonly className?: string | undefined
@@ -39,44 +41,30 @@ export const LoadingDots = <Msg>(
   h: Html.H<Msg>,
   options?: LoadingDotsOptions | undefined
 ) =>
-  h.span
-    .class(options?.className ? `oa-dots ${options.className}` : "oa-dots")
-    .attrs({
-      role: "status",
-      "aria-label": options?.label ?? "Loading"
-    })
-    .children(
-      h.span.class("oa-dot"),
-      h.span.class("oa-dot"),
-      h.span.class("oa-dot")
-    )
+  RingGlyph(h, {
+    state: "working",
+    size: 12,
+    label: options?.label ?? "Loading",
+    className: options?.className
+  })
 
 export interface CircularProgressOptions {
   readonly progress: number
   readonly size?: number | string | undefined
+  /** No longer used. The ring has one stroke. */
   readonly strokeWidth?: number | undefined
   readonly className?: string | undefined
   readonly label?: string | undefined
 }
 
+/** A `working` ring that still reports its value to assistive technology. */
 export const CircularProgress = <Msg>(
   h: Html.H<Msg>,
   options: CircularProgressOptions
 ) => {
   const clamped = Math.max(0, Math.min(100, options.progress))
-  const circumference = 2 * Math.PI * 8
-  const offset = circumference - circumference * (clamped / 100)
-  const style: Record<string, string> = {}
-  if (options.size !== undefined) {
-    style["--circular-progress-size"] =
-      typeof options.size === "number" ? `${options.size}px` : options.size
-  }
-  if (options.strokeWidth !== undefined) {
-    style["--circular-progress-stroke"] = `${Math.min(4, options.strokeWidth)}px`
-  }
-  return h.div
+  return h.span
     .class(options.className ? `oa-progress ${options.className}` : "oa-progress")
-    .style(style)
     .attrs({
       role: "progressbar",
       "aria-valuenow": String(Math.round(clamped)),
@@ -84,18 +72,5 @@ export const CircularProgress = <Msg>(
       "aria-valuemax": "100",
       "aria-label": options.label ?? "Progress"
     })
-    .children(
-      h.svg
-        .class("oa-progress-track")
-        .attrs({ viewBox: "0 0 20 20", "aria-hidden": "true" })
-        .children(h.circle.attrs({ cx: "10", cy: "10", r: "8", fill: "none" })),
-      h.svg
-        .class("oa-progress-bar")
-        .attrs({ viewBox: "0 0 20 20", "aria-hidden": "true" })
-        .style({
-          strokeDasharray: String(circumference),
-          strokeDashoffset: String(offset)
-        })
-        .children(h.circle.attrs({ cx: "10", cy: "10", r: "8", fill: "none" }))
-    )
+    .children(RingGlyph(h, { state: "working", size: ringSize(options.size), decorative: true }))
 }
