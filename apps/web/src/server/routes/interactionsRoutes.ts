@@ -2,9 +2,11 @@
 import { Effect } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import {
+  AckInteractionResumeRequest,
   CreateInteractionRequest,
   InboundInteractionWebhookRequest,
   InteractionState,
+  type LocalSessionHarness,
   ResolveInteractionRequest,
   WithdrawInteractionRequest
 } from "@openagentsinc/shared/interactions.ts"
@@ -57,6 +59,20 @@ const ROUTE_ATTENTION_PROJECTION: DeclaredRouteSpec = {
   summary: "List cross-project open and reply-ready Interactions for the authenticated user's Attention Inbox"
 }
 
+const ROUTE_INTERACTION_RESUME_QUEUE: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/interactions/resume-queue",
+  authScope: "authenticated",
+  summary: "List resolved or reply-ready Interactions bound to local CLI or Desktop sessions awaiting resume injection"
+}
+
+const ROUTE_ACK_INTERACTION_RESUME: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/interactions/:interactionId/ack-resume",
+  authScope: "authenticated",
+  summary: "Acknowledge local/Desktop session injection (and optionally confirm a pending external reply)"
+}
+
 const ROUTE_WEBHOOK_INTERACTION_REPLY: DeclaredRouteSpec = {
   method: "POST",
   path: "/api/webhooks/interactions/reply",
@@ -77,6 +93,8 @@ export const INTERACTIONS_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_RESOLVE_PROJECT_INTERACTION,
   ROUTE_WITHDRAW_PROJECT_INTERACTION,
   ROUTE_ATTENTION_PROJECTION,
+  ROUTE_INTERACTION_RESUME_QUEUE,
+  ROUTE_ACK_INTERACTION_RESUME,
   ROUTE_WEBHOOK_INTERACTION_REPLY,
   ROUTE_WEBHOOK_INTERACTION_ONE_CLICK
 ]
@@ -104,6 +122,20 @@ const parseOptionalStateQuery = (raw: string | null): InteractionState | undefin
     clean === "declined" ||
     clean === "expired" ||
     clean === "withdrawn"
+  ) {
+    return clean
+  }
+  return undefined
+}
+
+const parseOptionalHarnessQuery = (raw: string | null): LocalSessionHarness | undefined => {
+  if (!raw) return undefined
+  const clean = raw.trim()
+  if (
+    clean === "claude" ||
+    clean === "codex" ||
+    clean === "openagents-desktop" ||
+    clean === "cli"
   ) {
     return clean
   }
@@ -251,6 +283,60 @@ export const InteractionsRoutes = HttpRouter.addAll(
               ...(state ? { state } : {}),
               ...(Number.isFinite(limitRaw) && limitRaw > 0 ? { limit: limitRaw } : {})
             })
+            return yield* jsonResponse(out, 200, { "cache-control": "no-store" })
+          }).pipe(Effect.catch(mapInteractionRouteError))
+      ),
+
+      declareRoute(
+        ROUTE_INTERACTION_RESUME_QUEUE,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const url = new URL(req.url, "http://localhost")
+            const harness = parseOptionalHarnessQuery(url.searchParams.get("harness"))
+            const localSessionId = (url.searchParams.get("localSessionId") ?? "").trim()
+            const cwd = (url.searchParams.get("cwd") ?? "").trim()
+            const includeConfirmParam = url.searchParams.get("includeConfirm")
+            const includeConfirm =
+              includeConfirmParam === null ? true : includeConfirmParam !== "false"
+            const limitRaw = Number(url.searchParams.get("limit") ?? "")
+            const out = yield* interactions.listResumeQueue(principal.accountId, {
+              ...(harness ? { harness } : {}),
+              ...(localSessionId ? { localSessionId } : {}),
+              ...(cwd ? { cwd } : {}),
+              includeConfirm,
+              ...(Number.isFinite(limitRaw) && limitRaw > 0 ? { limit: limitRaw } : {})
+            })
+            return yield* jsonResponse(out, 200, { "cache-control": "no-store" })
+          }).pipe(Effect.catch(mapInteractionRouteError))
+      ),
+
+      declareRoute(
+        ROUTE_ACK_INTERACTION_RESUME,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const params = yield* HttpRouter.params
+            const interactionId = (params["interactionId"] ?? "").trim()
+            if (!interactionId) return yield* jsonError(400, "interactionId is required")
+            const payload = yield* decodeJsonBody(AckInteractionResumeRequest, req).pipe(
+              Effect.orElseSucceed(() => ({}))
+            )
+            const callbackUrl = resolveSandboxCallbackUrl(req)
+            const out = yield* interactions.ackResumeDelivery(
+              principal.accountId,
+              interactionId,
+              payload,
+              {
+                accountId: principal.accountId,
+                accountKind: principal.kind,
+                workosUserId: principal.workosUserId,
+                organizationId: principal.organizationId,
+                label: principal.label,
+                email: principal.email,
+                callbackUrl
+              }
+            )
             return yield* jsonResponse(out, 200, { "cache-control": "no-store" })
           }).pipe(Effect.catch(mapInteractionRouteError))
       ),

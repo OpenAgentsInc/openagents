@@ -284,7 +284,7 @@ export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextS
 
   const resolvePrincipalMemberships = (accountId: string) =>
     Effect.gen(function*() {
-      const [projects, teamsRes] = yield* Effect.all([
+      const [personalProjects, teamsRes] = yield* Effect.all([
         teamProjectStore.listProjects(accountId, { includeArchived: false }).pipe(
           Effect.catch(() => Effect.succeed([]))
         ),
@@ -293,6 +293,19 @@ export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextS
         )
       ])
       const teams = teamsRes.teams
+      const teamProjectBatches = yield* Effect.all(
+        teams.map((t) =>
+          teamProjectStore
+            .listProjects(accountId, { teamId: t.id, includeArchived: false })
+            .pipe(Effect.catch(() => Effect.succeed([])))
+        )
+      )
+      const byProjId = new Map<string, (typeof personalProjects)[number]>()
+      for (const p of personalProjects) byProjId.set(p.id, p)
+      for (const batch of teamProjectBatches) {
+        for (const p of batch) byProjId.set(p.id, p)
+      }
+      const projects = [...byProjId.values()]
       const authorizedProjectIds = new Set(projects.map((p) => p.id))
       const authorizedTeamIds = new Set(teams.map((t) => t.id))
       for (const proj of projects) {

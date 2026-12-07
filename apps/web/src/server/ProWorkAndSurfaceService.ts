@@ -136,11 +136,10 @@ export const makeProWorkAndSurfaceServiceImpl = (
   const requireAuthorizedProject = (accountId: string, projectId: string) =>
     Effect.gen(function*() {
       const cleanId = projectId.trim()
-      const projects = yield* teamProjectStore
-        .listProjects(accountId, { includeArchived: false })
-        .pipe(Effect.catch(() => Effect.succeed([])))
-      const proj = projects.find((p) => p.id === cleanId)
-      if (!proj) {
+      const proj = yield* teamProjectStore
+        .getProject(accountId, cleanId)
+        .pipe(Effect.catch(() => Effect.succeed(null)))
+      if (!proj || proj.archived) {
         return yield* Effect.fail(
           new ProWorkAndSurfaceError(`Project "${projectId}" is not accessible.`, 403, "forbidden")
         )

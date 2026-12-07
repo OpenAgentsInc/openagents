@@ -21,6 +21,7 @@ import {
 import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
 import type { IpcMessageSenderLike } from "../windows/scheme.ts"
 import { handleDesktopAuthMessage } from "./auth.ts"
+import { ProInteractionResumeBridge } from "../mcp/proInteractionResumeBridge.ts"
 import type { DesktopMessageContext } from "./ipcTypes.ts"
 
 export type { DesktopMessageContext } from "./ipcTypes.ts"
@@ -687,6 +688,77 @@ export function handleDesktopMessageWithContext(
     }
 
     default: {
+      if (
+        method === "proHydrateSession" ||
+        method === "proSyncResumeQueue" ||
+        method === "proConfirmInteractionResume"
+      ) {
+        const invokeParams =
+          typeof body["params"] === "object" &&
+          body["params"] !== null &&
+          !Array.isArray(body["params"])
+            ? (body["params"] as Record<string, unknown>)
+            : body
+        const bridge = new ProInteractionResumeBridge({
+          getAuthSession: () => rt.authManager.currentSession,
+          getActiveCwd: () => rt.activeCwd,
+          getActiveConversationId: () => rt.engine.getActiveConversationId(),
+          injectPromptIntoSession: async ({ conversationId, cwd, prompt }) => {
+            const out = await rt.agentQControl.runTurn({
+              conversationId,
+              prompt,
+              cwd,
+              syncUi: true
+            })
+            return out.ok
+          },
+          emitIdeEvent: (ev) => ctx.pushIdeEventToWeb(ev)
+        })
+        const op =
+          method === "proHydrateSession"
+            ? bridge.hydrateSessionContext({
+                ...(typeof invokeParams["cwd"] === "string" ? { cwd: invokeParams["cwd"] } : {}),
+                ...(typeof invokeParams["projectId"] === "string"
+                  ? { projectId: invokeParams["projectId"] }
+                  : {}),
+                ...(typeof invokeParams["localSessionId"] === "string"
+                  ? { localSessionId: invokeParams["localSessionId"] }
+                  : {})
+              })
+            : method === "proSyncResumeQueue"
+              ? bridge.syncResumeQueueOnce({
+                  ...(typeof invokeParams["cwd"] === "string" ? { cwd: invokeParams["cwd"] } : {}),
+                  ...(typeof invokeParams["localSessionId"] === "string"
+                    ? { localSessionId: invokeParams["localSessionId"] }
+                    : {})
+                })
+              : bridge.confirmAndFeedSession({
+                  interactionId: String(invokeParams["interactionId"] ?? ""),
+                  ...(typeof invokeParams["conversationId"] === "string"
+                    ? { conversationId: invokeParams["conversationId"] }
+                    : {}),
+                  ...(typeof invokeParams["cwd"] === "string" ? { cwd: invokeParams["cwd"] } : {}),
+                  ...(typeof invokeParams["choiceId"] === "string"
+                    ? { choiceId: invokeParams["choiceId"] }
+                    : {}),
+                  ...(typeof invokeParams["freeformText"] === "string"
+                    ? { freeformText: invokeParams["freeformText"] }
+                    : {})
+                })
+        void op
+          .then((res) => {
+            if (id) replyRpc(id, res as unknown as Record<string, unknown>)
+          })
+          .catch((err: unknown) => {
+            if (id) {
+              replyRpc(id, {
+                ok: false,
+                error: err instanceof Error ? err.message : String(err)
+              })
+            }
+          })
+        return
+      }
       if (method.startsWith("localModel")) {
         const invokeParams =
           typeof body["params"] === "object" &&

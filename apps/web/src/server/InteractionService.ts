@@ -13,6 +13,8 @@ import {
   renderInteractionEmailDigest,
   renderInteractionSlackPayload,
   synthesizeInteractionFromSymbolicLedger,
+  type AckInteractionResumeRequest,
+  type AckInteractionResumeResponse,
   type AttentionInboxResponse,
   type CreateInteractionRequest,
   type CreateInteractionResponse,
@@ -25,9 +27,13 @@ import {
   type InteractionExternalBinding,
   type InteractionRecord,
   type InteractionResolution,
+  type InteractionResumeDeliveryMode,
   type InteractionResumeMode,
+  type InteractionResumeQueueItem,
+  type InteractionResumeQueueResponse,
   type InteractionState,
   type InteractionTargetKind,
+  type LocalSessionHarness,
   type ProjectInteractionsListResponse,
   type ResolveInteractionRequest,
   type ResolveInteractionResponse,
@@ -111,6 +117,22 @@ export interface InteractionServiceApi {
       readonly origin?: string | undefined
     }
   ) => Effect.Effect<InboundInteractionWebhookResponse, InteractionServiceError>
+  readonly listResumeQueue: (
+    accountId: string,
+    opts?: {
+      readonly harness?: LocalSessionHarness | undefined
+      readonly localSessionId?: string | undefined
+      readonly cwd?: string | undefined
+      readonly includeConfirm?: boolean | undefined
+      readonly limit?: number | undefined
+    }
+  ) => Effect.Effect<InteractionResumeQueueResponse, InteractionServiceError>
+  readonly ackResumeDelivery: (
+    accountId: string,
+    interactionId: string,
+    req?: AckInteractionResumeRequest | undefined,
+    ctx?: SessionContext | undefined
+  ) => Effect.Effect<AckInteractionResumeResponse, InteractionServiceError>
   readonly tryHandleCoordinatorSlashCommand: (
     accountId: string,
     projectId: string,
@@ -578,10 +600,22 @@ export const makeInteractionServiceImpl = (deps: {
         }
       }
 
+      if (req.localSessionBinding) {
+        externalBindings.push({
+          channel: "mcp_push",
+          recipient: `${req.localSessionBinding.harness}:${req.localSessionBinding.localSessionId}`,
+          ...(req.localSessionBinding.cwd ? { subject: req.localSessionBinding.cwd } : {}),
+          deliveryStatus: "queued"
+        })
+      }
+
       const draftPayload: InteractionDraftPayload = {
         ...(supportingContext.length > 0 ? { supportingContext } : {}),
         ...(req.sessionTainted !== undefined ? { sessionTainted: req.sessionTainted } : {}),
-        ...(req.taintSources !== undefined ? { taintSources: [...req.taintSources] } : {})
+        ...(req.taintSources !== undefined ? { taintSources: [...req.taintSources] } : {}),
+        ...(req.localSessionBinding !== undefined
+          ? { localSessionBinding: req.localSessionBinding }
+          : {})
       }
       const resumeMode: InteractionResumeMode =
         req.resumeMode ?? (channel === "in_app" ? "auto" : "confirm")
@@ -745,6 +779,9 @@ export const makeInteractionServiceImpl = (deps: {
               : {}),
             ...(existingDraft.taintSources !== undefined
               ? { taintSources: existingDraft.taintSources }
+              : {}),
+            ...(existingDraft.localSessionBinding !== undefined
+              ? { localSessionBinding: existingDraft.localSessionBinding }
               : {})
           }
         : undefined
@@ -972,6 +1009,202 @@ export const makeInteractionServiceImpl = (deps: {
       }
     })
 
+  const listResumeQueueImpl: InteractionServiceApi["listResumeQueue"] = (accountId, opts) =>
+    Effect.gen(function*() {
+      const cap = Math.max(1, Math.min(100, Math.floor(opts?.limit ?? 50)))
+      const includeConfirm = opts?.includeConfirm ?? true
+      if (convex) {
+        const states: ReadonlyArray<InteractionState> = ["resolved", "viewed", "open"]
+        const batches = yield* Effect.all(
+          states.map((st) =>
+            convex
+              .query<ReadonlyArray<StoredInteractionDoc>>(
+                "projectPrimitives:listAttentionInbox",
+                { state: st, limit: cap },
+                { actingAsAccountId: accountId }
+              )
+              .pipe(Effect.orElseSucceed(() => []))
+          )
+        )
+        for (const batch of batches) {
+          for (const d of batch) cacheDoc(d)
+        }
+      }
+
+      const items: Array<InteractionResumeQueueItem> = []
+      const sortedDocs = [...memoryDocs.values()]
+        .filter((d) => d.accountId === accountId)
+        .sort((a, b) => b.updatedMs - a.updatedMs)
+
+      for (const doc of sortedDocs) {
+        const rec = toInteractionRecord(doc)
+        const binding = rec.localSessionBinding
+        if (!binding || binding.resumeAckedAtMs !== undefined) continue
+        if (opts?.harness && binding.harness !== opts.harness) continue
+        if (opts?.localSessionId && binding.localSessionId !== opts.localSessionId) continue
+        if (opts?.cwd && binding.cwd && binding.cwd !== opts.cwd) continue
+
+        if (rec.state === "resolved" && rec.resolution) {
+          const deliveryMode: InteractionResumeDeliveryMode =
+            rec.resumeMode === "auto" ? "auto_inject" : "confirm_ready"
+          if (deliveryMode === "confirm_ready" && !includeConfirm) continue
+          const resumePrompt = formatInteractionResumePrompt(doc, {
+            channel: rec.resolution.channel,
+            respondentLabel: rec.resolution.respondentLabel,
+            ...(rec.resolution.choiceLabel ? { choiceLabel: rec.resolution.choiceLabel } : {}),
+            ...(rec.resolution.freeformText ? { freeformText: rec.resolution.freeformText } : {})
+          })
+          items.push({
+            interaction: rec,
+            deliveryMode,
+            resumePrompt,
+            appliedConstraintRule:
+              rec.resolution.appliedConstraintRule ??
+              buildInteractionConstraintRule(doc, {
+                channel: rec.resolution.channel,
+                respondentLabel: rec.resolution.respondentLabel,
+                ...(rec.resolution.choiceLabel ? { choiceLabel: rec.resolution.choiceLabel } : {}),
+                ...(rec.resolution.freeformText ? { freeformText: rec.resolution.freeformText } : {})
+              }),
+            respondentLabel: rec.resolution.respondentLabel
+          })
+        } else if (includeConfirm && rec.hasPendingExternalReply && rec.pendingExternalReply) {
+          const pending = rec.pendingExternalReply
+          const resumePrompt = formatInteractionResumePrompt(doc, {
+            channel: pending.channel,
+            respondentLabel: pending.respondentLabel,
+            ...(pending.choiceLabel ? { choiceLabel: pending.choiceLabel } : {}),
+            ...(pending.freeformText ? { freeformText: pending.freeformText } : {})
+          })
+          const appliedConstraintRule = buildInteractionConstraintRule(doc, {
+            channel: pending.channel,
+            respondentLabel: pending.respondentLabel,
+            ...(pending.choiceLabel ? { choiceLabel: pending.choiceLabel } : {}),
+            ...(pending.freeformText ? { freeformText: pending.freeformText } : {})
+          })
+          items.push({
+            interaction: rec,
+            deliveryMode: "confirm_ready",
+            resumePrompt,
+            appliedConstraintRule,
+            respondentLabel: pending.respondentLabel
+          })
+        }
+
+        if (items.length >= cap) break
+      }
+
+      let autoInjectCount = 0
+      let confirmReadyCount = 0
+      for (const item of items) {
+        if (item.deliveryMode === "auto_inject") autoInjectCount += 1
+        else confirmReadyCount += 1
+      }
+      return { items, autoInjectCount, confirmReadyCount }
+    })
+
+  const ackResumeDeliveryImpl: InteractionServiceApi["ackResumeDelivery"] = (
+    accountId,
+    interactionId,
+    req,
+    ctx
+  ) =>
+    Effect.gen(function*() {
+      let existing = memoryDocs.get(interactionId) ?? null
+      if (!existing && convex) {
+        yield* listResumeQueueImpl(accountId, { includeConfirm: true, limit: 100 })
+        existing = memoryDocs.get(interactionId) ?? null
+      }
+      if (!existing || existing.accountId !== accountId) {
+        return yield* Effect.fail(new InteractionServiceError("Interaction not found", 404))
+      }
+
+      if (existing.state !== "resolved") {
+        if (!req?.confirmPending) {
+          return yield* Effect.fail(
+            new InteractionServiceError(
+              "Interaction has not been resolved yet; pass confirmPending=true to confirm a pending reply",
+              409
+            )
+          )
+        }
+        if (!existing.projectId) {
+          return yield* Effect.fail(
+            new InteractionServiceError("Interaction is missing projectId", 400)
+          )
+        }
+        yield* resolveInteractionImpl(
+          accountId,
+          existing.projectId,
+          interactionId,
+          {
+            ...(req.choiceId ? { choiceId: req.choiceId } : {}),
+            ...(req.freeformText ? { freeformText: req.freeformText } : {}),
+            ...(req.respondentLabel ? { respondentLabel: req.respondentLabel } : {}),
+            injectIntoSession: true
+          },
+          ctx
+        )
+        existing = memoryDocs.get(interactionId) ?? existing
+      }
+
+      const nowMs = Date.now()
+      const draft = parseInteractionDraftPayload(existing.draftPayloadJson) ?? {}
+      const prevBinding = draft.localSessionBinding
+      const nextDraft: InteractionDraftPayload = {
+        ...draft,
+        ...(prevBinding
+          ? {
+              localSessionBinding: {
+                ...prevBinding,
+                resumeAckedAtMs: nowMs
+              }
+            }
+          : {})
+      }
+      const nextBindings = existing.externalBindings.map((b) =>
+        b.channel === "mcp_push"
+          ? { ...b, deliveryStatus: "sent" as const, deliveredAtMs: nowMs }
+          : b
+      )
+
+      const updatedDoc: StoredInteractionDoc = {
+        ...existing,
+        draftPayloadJson: JSON.stringify(nextDraft),
+        externalBindings: nextBindings,
+        updatedMs: nowMs
+      }
+      yield* persistDoc(updatedDoc)
+      if (updatedDoc.resolutionJson) {
+        yield* persistResolution(updatedDoc)
+      }
+
+      const finalRec = toInteractionRecord(updatedDoc)
+      const resInfo = finalRec.resolution
+      const respondentLabel = resInfo?.respondentLabel ?? accountId
+      const resumePrompt = formatInteractionResumePrompt(updatedDoc, {
+        channel: resInfo?.channel ?? "in_app",
+        respondentLabel,
+        ...(resInfo?.choiceLabel ? { choiceLabel: resInfo.choiceLabel } : {}),
+        ...(resInfo?.freeformText ? { freeformText: resInfo.freeformText } : {})
+      })
+      const appliedConstraintRule =
+        resInfo?.appliedConstraintRule ??
+        buildInteractionConstraintRule(updatedDoc, {
+          channel: resInfo?.channel ?? "in_app",
+          respondentLabel,
+          ...(resInfo?.choiceLabel ? { choiceLabel: resInfo.choiceLabel } : {}),
+          ...(resInfo?.freeformText ? { freeformText: resInfo.freeformText } : {})
+        })
+
+      return {
+        interaction: finalRec,
+        ackedAtMs: nowMs,
+        resumePrompt,
+        appliedConstraintRule
+      }
+    })
+
   const appendAskTranscriptExchange = (input: {
     readonly accountId: string
     readonly conversationId: string
@@ -1019,6 +1252,8 @@ export const makeInteractionServiceImpl = (deps: {
     resolveInteraction: resolveInteractionImpl,
     withdrawInteraction: withdrawInteractionImpl,
     ingestExternalReply: ingestExternalReplyImpl,
+    listResumeQueue: listResumeQueueImpl,
+    ackResumeDelivery: ackResumeDeliveryImpl,
 
     tryHandleCoordinatorSlashCommand: (accountId, projectId, rawText, opts) =>
       Effect.gen(function*() {

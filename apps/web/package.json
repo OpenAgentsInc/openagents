@@ -25,6 +25,7 @@
     "devtools": "effect-ui-devtools --dispatch",
     "mcp:stdio": "node --experimental-strip-types scripts/run-mcp-stdio.mjs",
     "oa:project": "node scripts/oa-project.mjs",
+    "oa:pro": "node scripts/oa-pro.mjs",
     "oa:slack": "node --experimental-strip-types scripts/oa-slack.mjs",
     "generate:acp": "node scripts/generate-acp-schemas.mjs",
     "confect:codegen": "confect codegen",

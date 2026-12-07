@@ -87,10 +87,28 @@ export const InteractionExternalBinding = Schema.Struct({
 })
 export type InteractionExternalBinding = typeof InteractionExternalBinding.Type
 
+export const LocalSessionHarness = Schema.Literals([
+  "claude",
+  "codex",
+  "openagents-desktop",
+  "cli"
+])
+export type LocalSessionHarness = typeof LocalSessionHarness.Type
+
+export const LocalSessionBinding = Schema.Struct({
+  harness: LocalSessionHarness,
+  localSessionId: Schema.String,
+  cwd: Schema.optional(Schema.String),
+  hostId: Schema.optional(Schema.String),
+  resumeAckedAtMs: Schema.optional(Schema.Number)
+})
+export type LocalSessionBinding = typeof LocalSessionBinding.Type
+
 export const InteractionDraftPayload = Schema.Struct({
   supportingContext: Schema.optional(Schema.String),
   sessionTainted: Schema.optional(Schema.Boolean),
   taintSources: Schema.optional(Schema.Array(Schema.String)),
+  localSessionBinding: Schema.optional(LocalSessionBinding),
   pendingExternalReply: Schema.optional(
     Schema.Struct({
       channel: InteractionDeliveryChannel,
@@ -140,6 +158,7 @@ export const InteractionRecord = Schema.Struct({
   draftPayloadJson: Schema.optional(Schema.String),
   contextArtifactId: Schema.optional(Schema.String),
   resumeMode: InteractionResumeMode,
+  localSessionBinding: Schema.optional(LocalSessionBinding),
   externalBindings: Schema.Array(InteractionExternalBinding),
   hasPendingExternalReply: Schema.Boolean,
   pendingExternalReply: Schema.optional(
@@ -228,6 +247,7 @@ export const CreateInteractionRequest = Schema.Struct({
   sessionTainted: Schema.optional(Schema.Boolean),
   taintSources: Schema.optional(Schema.Array(Schema.String)),
   confirmTaintedSend: Schema.optional(Schema.Boolean),
+  localSessionBinding: Schema.optional(LocalSessionBinding),
   ledgerSnapshot: Schema.optional(SymbolicLedgerSnapshotInput)
 })
 export type CreateInteractionRequest = typeof CreateInteractionRequest.Type
@@ -305,6 +325,44 @@ export const AttentionInboxResponse = Schema.Struct({
   replyReadyCount: Schema.Number
 })
 export type AttentionInboxResponse = typeof AttentionInboxResponse.Type
+
+export const InteractionResumeDeliveryMode = Schema.Literals([
+  "auto_inject",
+  "confirm_ready"
+])
+export type InteractionResumeDeliveryMode = typeof InteractionResumeDeliveryMode.Type
+
+export const InteractionResumeQueueItem = Schema.Struct({
+  interaction: InteractionRecord,
+  deliveryMode: InteractionResumeDeliveryMode,
+  resumePrompt: Schema.String,
+  appliedConstraintRule: Schema.String,
+  respondentLabel: Schema.String
+})
+export type InteractionResumeQueueItem = typeof InteractionResumeQueueItem.Type
+
+export const InteractionResumeQueueResponse = Schema.Struct({
+  items: Schema.Array(InteractionResumeQueueItem),
+  autoInjectCount: Schema.Number,
+  confirmReadyCount: Schema.Number
+})
+export type InteractionResumeQueueResponse = typeof InteractionResumeQueueResponse.Type
+
+export const AckInteractionResumeRequest = Schema.Struct({
+  confirmPending: Schema.optional(Schema.Boolean),
+  choiceId: Schema.optional(Schema.String),
+  freeformText: Schema.optional(Schema.String),
+  respondentLabel: Schema.optional(Schema.String)
+})
+export type AckInteractionResumeRequest = typeof AckInteractionResumeRequest.Type
+
+export const AckInteractionResumeResponse = Schema.Struct({
+  interaction: InteractionRecord,
+  ackedAtMs: Schema.Number,
+  resumePrompt: Schema.String,
+  appliedConstraintRule: Schema.String
+})
+export type AckInteractionResumeResponse = typeof AckInteractionResumeResponse.Type
 
 export const EMPTY_PROJECT_INTERACTIONS_RESPONSE = (
   projectId: string

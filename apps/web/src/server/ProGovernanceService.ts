@@ -280,7 +280,7 @@ export const makeProGovernanceServiceImpl = (deps: MakeProGovernanceDeps): ProGo
 
   const resolveMemberships = (accountId: string) =>
     Effect.gen(function*() {
-      const [projects, teamsRes] = yield* Effect.all([
+      const [personalProjects, teamsRes] = yield* Effect.all([
         teamProjectStore.listProjects(accountId, { includeArchived: false }).pipe(
           Effect.catch(() => Effect.succeed([]))
         ),
@@ -288,6 +288,19 @@ export const makeProGovernanceServiceImpl = (deps: MakeProGovernanceDeps): ProGo
           Effect.catch(() => Effect.succeed({ teams: [], pendingInvitations: [] }))
         )
       ])
+      const teamProjectBatches = yield* Effect.all(
+        teamsRes.teams.map((t) =>
+          teamProjectStore
+            .listProjects(accountId, { teamId: t.id, includeArchived: false })
+            .pipe(Effect.catch(() => Effect.succeed([])))
+        )
+      )
+      const byProjId = new Map<string, (typeof personalProjects)[number]>()
+      for (const p of personalProjects) byProjId.set(p.id, p)
+      for (const batch of teamProjectBatches) {
+        for (const p of batch) byProjId.set(p.id, p)
+      }
+      const projects = [...byProjId.values()]
       const projectIds = new Set(projects.map((p) => p.id))
       const teamIds = new Set(teamsRes.teams.map((t) => t.id))
       for (const p of projects) {

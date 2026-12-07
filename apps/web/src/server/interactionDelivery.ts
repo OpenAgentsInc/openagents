@@ -155,6 +155,9 @@ export const toInteractionRecord = (doc: StoredInteractionDoc): InteractionRecor
     ...(doc.draftPayloadJson !== undefined ? { draftPayloadJson: doc.draftPayloadJson } : {}),
     ...(doc.contextArtifactId !== undefined ? { contextArtifactId: doc.contextArtifactId } : {}),
     resumeMode: doc.resumeMode,
+    ...(draft?.localSessionBinding !== undefined
+      ? { localSessionBinding: draft.localSessionBinding }
+      : {}),
     externalBindings: [...doc.externalBindings],
     hasPendingExternalReply: Boolean(pendingExternalReply),
     ...(pendingExternalReply !== undefined ? { pendingExternalReply } : {}),

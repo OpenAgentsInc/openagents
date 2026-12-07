@@ -1,6 +1,7 @@
 // Firm reason: 1 (Modular HTTP routes for Wave 2 Scoped Memory, Hybrid Context Selection, and /v1/memory_stores parity).
 import { Effect } from "effect"
 import { HttpRouter, type HttpServerRequest } from "effect/http"
+import type { LocalSessionHarness } from "@openagentsinc/shared/interactions.ts"
 import type { MemoryScope } from "@openagentsinc/shared/memory-ledger.ts"
 import {
   ContextSelectRequestSchema,
@@ -17,8 +18,18 @@ import {
   jsonResponse,
   mapAnyError
 } from "../http/apiRouteHelpers.ts"
+import { InteractionService } from "../InteractionService.ts"
 import { ProContextError, ProContextService } from "../ProContextService.ts"
+import { buildSessionStartHydration } from "../proSessionHydration.ts"
+import { TeamProjectStore } from "../TeamProjectStore.ts"
 import { declareRoute, type DeclaredRouteSpec } from "./routeAuth.ts"
+
+const ROUTE_SESSION_START_CONTEXT: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/context/session-start",
+  authScope: "authenticated",
+  summary: "Hydrate cross-repo user/project/team memories, RAG context, and pending Interaction resumes for CLI/Desktop SessionStart"
+}
 
 const ROUTE_GET_SCOPED_MEMORY: DeclaredRouteSpec = {
   method: "GET",
@@ -126,6 +137,7 @@ const ROUTE_V1_REDACT_MEMORY_VERSION: DeclaredRouteSpec = {
 }
 
 export const PRO_CONTEXT_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
+  ROUTE_SESSION_START_CONTEXT,
   ROUTE_GET_SCOPED_MEMORY,
   ROUTE_POST_SCOPED_MEMORY,
   ROUTE_SELECT_PROJECT_CONTEXT,
@@ -165,6 +177,14 @@ const parseOwnerScope = (raw: string | null): ProResourceOwnerScope | undefined 
   return undefined
 }
 
+const parseHarnessParam = (raw: string | null): LocalSessionHarness | undefined => {
+  const v = (raw ?? "").trim()
+  if (v === "claude" || v === "codex" || v === "openagents-desktop" || v === "cli") {
+    return v
+  }
+  return undefined
+}
+
 const mapProContextError = (err: unknown) => {
   if (err instanceof ProContextError) {
     return jsonResponse(
@@ -186,6 +206,8 @@ export const ProContextRoutes = HttpRouter.addAll(
   Effect.gen(function*() {
     const auth = yield* Auth
     const proContext = yield* ProContextService
+    const teamProjects = yield* TeamProjectStore
+    const interactions = yield* InteractionService
 
     const authenticate = (req: HttpServerRequest.HttpServerRequest) =>
       auth.resolveHeaders(
@@ -194,6 +216,32 @@ export const ProContextRoutes = HttpRouter.addAll(
       )
 
     return [
+      declareRoute(ROUTE_SESSION_START_CONTEXT, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const url = new URL(req.url, "http://localhost")
+          const cwd = (url.searchParams.get("cwd") ?? "").trim() || undefined
+          const repo = (url.searchParams.get("repo") ?? "").trim() || undefined
+          const projectId = (url.searchParams.get("projectId") ?? "").trim() || undefined
+          const query = (url.searchParams.get("q") ?? "").trim() || undefined
+          const harness = parseHarnessParam(url.searchParams.get("harness"))
+          const localSessionId = (url.searchParams.get("localSessionId") ?? "").trim() || undefined
+          const hydrated = yield* buildSessionStartHydration(
+            { proContext, teamProjects, interactions },
+            {
+              accountId: principal.accountId,
+              ...(cwd ? { cwd } : {}),
+              ...(repo ? { repo } : {}),
+              ...(projectId ? { projectId } : {}),
+              ...(query ? { query } : {}),
+              ...(harness ? { harness } : {}),
+              ...(localSessionId ? { localSessionId } : {})
+            }
+          )
+          return yield* jsonResponse(hydrated, 200, { "cache-control": "no-store" })
+        }).pipe(Effect.catch(mapProContextError))
+      ),
+
       declareRoute(ROUTE_GET_SCOPED_MEMORY, (req) =>
         Effect.gen(function*() {
           const principal = yield* authenticate(req)
