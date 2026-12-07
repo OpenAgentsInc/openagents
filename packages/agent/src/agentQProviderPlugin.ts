@@ -35,7 +35,12 @@ import {
   resolvePsionicQwen4PrefixPrewarmUrl
 } from "./providers/qwen4WorkspaceContext.ts"
 import { scrubSplitEgressText, scrubSplitMessages } from "./q/secretScrubber.ts"
-import type { QSecretEgressPolicy, QSplitFailoverPolicy } from "@openagentsinc/shared/agent-q-routing.ts"
+import type {
+  QCloudAttestationKind,
+  QSecretEgressPolicy,
+  QSplitFailoverPolicy,
+  QSplitTrustTier
+} from "@openagentsinc/shared/agent-q-routing.ts"
 import {
   extractQwen4ToolParamTypes,
   wrapPsionicQwen4ResponseForToolCalls,
@@ -68,11 +73,23 @@ export const DEFAULT_AGENT_Q_QWEN4_OUTPUT_TOKENS = 16_384
 
 export type AgentQBackendMode = "auto" | "psionic-qwen4" | "scaffold"
 
+export type AgentQInferenceLocation =
+  | "local"
+  | "remote_tailnet"
+  | "remote_relay"
+  | "cloud_e2ee_tunnel"
+  | "cloud_https_pinned"
+
 export interface ResolvedAgentQInferenceRoute {
-  readonly kind: "local" | "remote_tailnet" | "remote_relay"
+  readonly kind: AgentQInferenceLocation
+  readonly trustTier?: QSplitTrustTier | undefined
   readonly hostId: string
   readonly hostLabel: string
   readonly baseUrl: string
+  /** Optional authenticated loopback bridge URL (`http://127.0.0.1:<p>`) for E2EE tunnel / SPKI-pinned HTTPS requests through `@opencode/sdk/effect`. */
+  readonly transportUrl?: string | undefined
+  readonly extraHeaders?: Readonly<Record<string, string>> | undefined
+  readonly fetchImpl?: typeof fetch | undefined
   readonly cancelUrl?: string | undefined
   readonly sessionCacheKey?: string | undefined
   readonly contextLimit?: number | undefined
@@ -80,6 +97,8 @@ export interface ResolvedAgentQInferenceRoute {
   readonly mtpActive?: boolean | undefined
   readonly backend?: "metal" | "cuda" | "unknown" | undefined
   readonly gpuName?: string | undefined
+  readonly zdr?: boolean | undefined
+  readonly attestationKind?: QCloudAttestationKind | undefined
   readonly rttMs?: number | undefined
   readonly secretEgressPolicy?: QSecretEgressPolicy | undefined
   readonly failoverPolicy?: QSplitFailoverPolicy | undefined
@@ -96,11 +115,13 @@ export interface ResolvedAgentQInferenceRoute {
 
 export interface AgentQRouteTelemetryEvent {
   readonly sessionId?: string | undefined
-  readonly location: "local" | "remote_tailnet" | "remote_relay"
+  readonly location: AgentQInferenceLocation
   readonly hostId: string
   readonly hostLabel: string
   readonly backend?: "metal" | "cuda" | "unknown" | undefined
   readonly gpuName?: string | undefined
+  readonly zdr?: boolean | undefined
+  readonly attestationKind?: QCloudAttestationKind | undefined
   readonly rttMs?: number | undefined
   readonly queuePosition?: number | undefined
   readonly scrubbedSecretsCount?: number | undefined
@@ -329,6 +350,8 @@ export const prewarmAgentQSystemPrefix = async (
   fetchImpl: typeof fetch = fetch,
   remoteOpts?: {
     readonly allowRemote?: boolean | undefined
+    readonly allowPinnedHttps?: boolean | undefined
+    readonly allowE2eeTunnel?: boolean | undefined
     readonly signRequest?: ResolvedAgentQInferenceRoute["signRequest"] | undefined
   }
 ): Promise<boolean> => {
@@ -336,7 +359,9 @@ export const prewarmAgentQSystemPrefix = async (
   let targetUrl: string
   try {
     targetUrl = resolvePsionicQwen4PrefixPrewarmUrl(rawBaseUrl, {
-      allowRemote: remoteOpts?.allowRemote
+      allowRemote: remoteOpts?.allowRemote,
+      allowPinnedHttps: remoteOpts?.allowPinnedHttps,
+      allowE2eeTunnel: remoteOpts?.allowE2eeTunnel
     })
   } catch {
     return false
@@ -524,9 +549,18 @@ export const createAgentQProviderPlugin = (
             if (!workspaceTracker.recordToolCompletion(sid, event)) return
             const activeRoute = activeRouteBySession.get(sid) ?? lastActiveRoute
             if (activeRoute && activeRoute.kind !== "local") {
-              const scrubEnabled = (activeRoute.secretEgressPolicy ?? "scrub_secrets") === "scrub_secrets"
+              const isExternalCloud =
+                activeRoute.kind === "cloud_e2ee_tunnel" ||
+                activeRoute.kind === "cloud_https_pinned" ||
+                activeRoute.trustTier === "external_cloud"
+              const scrubEnabled =
+                isExternalCloud ||
+                (activeRoute.secretEgressPolicy ?? "scrub_secrets") === "scrub_secrets"
               workspaceTracker.schedulePush(activeRoute.baseUrl, sid, {
+                ...(activeRoute.fetchImpl ? { fetchImpl: activeRoute.fetchImpl } : {}),
                 allowRemote: true,
+                allowPinnedHttps: activeRoute.kind === "cloud_https_pinned",
+                allowE2eeTunnel: activeRoute.kind === "cloud_e2ee_tunnel",
                 ...(activeRoute.sessionCacheKey
                   ? { extraHeaders: { "x-oa-session-key": activeRoute.sessionCacheKey } }
                   : {}),
@@ -602,7 +636,21 @@ export const createAgentQProviderPlugin = (
               }
 
               lastQwen4BaseUrl = isRemoteRoute ? "" : baseUrl
-              const endpoint = resolvePsionicQwen4Endpoint(baseUrl, { allowRemote: isRemoteRoute })
+              const isExternalCloudRoute =
+                resolvedRoute !== null &&
+                (resolvedRoute.kind === "cloud_e2ee_tunnel" ||
+                  resolvedRoute.kind === "cloud_https_pinned" ||
+                  resolvedRoute.trustTier === "external_cloud")
+              const allowPinnedHttps = resolvedRoute?.kind === "cloud_https_pinned"
+              const allowE2eeTunnel = resolvedRoute?.kind === "cloud_e2ee_tunnel"
+              const endpoint =
+                resolvedRoute?.transportUrl !== undefined
+                  ? resolvePsionicQwen4Endpoint(resolvedRoute.transportUrl, { allowRemote: false })
+                  : resolvePsionicQwen4Endpoint(baseUrl, {
+                      allowRemote: isRemoteRoute,
+                      allowPinnedHttps,
+                      allowE2eeTunnel
+                    })
               const targetUrl = endpoint.chatCompletionsUrl
 
               const attemptIndex = sid ? (cappedAttemptBySession.get(sid) ?? 0) : 0
@@ -631,7 +679,8 @@ export const createAgentQProviderPlugin = (
                 let effectiveParsedBody = parsedBody
                 if (
                   isRemoteRoute &&
-                  (resolvedRoute?.secretEgressPolicy ?? "scrub_secrets") === "scrub_secrets" &&
+                  (isExternalCloudRoute ||
+                    (resolvedRoute?.secretEgressPolicy ?? "scrub_secrets") === "scrub_secrets") &&
                   Array.isArray(parsedBody["messages"])
                 ) {
                   const scrubRes = scrubSplitMessages(parsedBody["messages"] as Array<unknown>)
@@ -659,9 +708,14 @@ export const createAgentQProviderPlugin = (
                       sysMsgs,
                       effectiveParsedBody["tools"],
                       effectiveEffort,
-                      options.fetchImpl,
+                      resolvedRoute?.fetchImpl ?? options.fetchImpl,
                       isRemoteRoute
-                        ? { allowRemote: true, signRequest: resolvedRoute?.signRequest }
+                        ? {
+                            allowRemote: true,
+                            allowPinnedHttps,
+                            allowE2eeTunnel,
+                            signRequest: resolvedRoute?.signRequest
+                          }
                         : undefined
                     )
                   }
@@ -677,9 +731,13 @@ export const createAgentQProviderPlugin = (
               if (!isAuxiliary && sid) {
                 if (isRemoteRoute && resolvedRoute) {
                   const scrubEnabled =
+                    isExternalCloudRoute ||
                     (resolvedRoute.secretEgressPolicy ?? "scrub_secrets") === "scrub_secrets"
                   workspaceTracker.schedulePush(baseUrl, sid, {
+                    ...(resolvedRoute.fetchImpl ? { fetchImpl: resolvedRoute.fetchImpl } : {}),
                     allowRemote: true,
+                    allowPinnedHttps,
+                    allowE2eeTunnel,
                     ...(resolvedRoute.sessionCacheKey
                       ? { extraHeaders: { "x-oa-session-key": resolvedRoute.sessionCacheKey } }
                       : {}),
@@ -700,6 +758,11 @@ export const createAgentQProviderPlugin = (
 
               let remoteRequestId: string | undefined
               if (isRemoteRoute && resolvedRoute) {
+                if (resolvedRoute.extraHeaders) {
+                  for (const [k, v] of Object.entries(resolvedRoute.extraHeaders)) {
+                    headers.set(k, v)
+                  }
+                }
                 if (resolvedRoute.signRequest) {
                   const signed = resolvedRoute.signRequest({
                     method: "POST",
@@ -710,6 +773,9 @@ export const createAgentQProviderPlugin = (
                   for (const [k, v] of Object.entries(signed.headers)) {
                     headers.set(k, v)
                   }
+                } else {
+                  remoteRequestId = headers.get("x-oa-request-id") ?? `oa-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
+                  headers.set("x-oa-request-id", remoteRequestId)
                 }
                 if (resolvedRoute.sessionCacheKey && !headers.has("x-oa-session-key")) {
                   headers.set("x-oa-session-key", resolvedRoute.sessionCacheKey)
@@ -722,6 +788,10 @@ export const createAgentQProviderPlugin = (
                     hostLabel: resolvedRoute.hostLabel,
                     ...(resolvedRoute.backend ? { backend: resolvedRoute.backend } : {}),
                     ...(resolvedRoute.gpuName ? { gpuName: resolvedRoute.gpuName } : {}),
+                    ...(resolvedRoute.zdr !== undefined ? { zdr: resolvedRoute.zdr } : {}),
+                    ...(resolvedRoute.attestationKind
+                      ? { attestationKind: resolvedRoute.attestationKind }
+                      : {}),
                     ...(resolvedRoute.rttMs !== undefined ? { rttMs: resolvedRoute.rttMs } : {}),
                     scrubbedSecretsCount
                   })

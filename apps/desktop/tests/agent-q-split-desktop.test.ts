@@ -182,4 +182,62 @@ describe("Desktop Wave S2: Agent Q Split Router, Sidecar Mutex Bypass & Remote T
     prefs = { ...prefs, agentQInferenceTarget: "local" }
     expect(router.isRemoteInferenceActive()).toBe(false)
   })
+
+  it("projects cloud_e2ee_tunnel + zdr telemetry in Qwen4TelemetryHub and manages Tier-4 cloud tunnel lifecycle in AgentQSplitRouter (#14412)", () => {
+    const telemetryEvents: Array<unknown> = []
+    const router = new AgentQSplitRouter({
+      getPrefs: () => ({
+        ...DEFAULT_DESKTOP_PREFS,
+        selectedModel: "agent-q/agent-q",
+        agentQInferenceTarget: "local",
+        agentQExecutionTarget: "local"
+      }),
+      getActiveCwd: () => "/tmp/local-repo",
+      stateDir: null,
+      onRouteTelemetry: (ev) => telemetryEvents.push(ev)
+    })
+    expect(router.getActiveCloudSummary()).toBeNull()
+    expect(router.disconnectCloudGpu()).toBe(false)
+
+    const hub = new Qwen4TelemetryHub({
+      getSelectedModel: () => "agent-q/agent-q",
+      psionic: { getLastHardwareReport: () => null, getCatalog: () => [] } as never,
+      qwen4Local: {
+        getServerSnapshot: () => ({
+          state: "stopped",
+          port: null,
+          baseUrl: null,
+          pid: null,
+          ctx: 262144,
+          mtpActive: true,
+          visionReady: false,
+          startupStatus: null
+        }),
+        getEffectiveContextTokens: () => 262144,
+        getSelectedVariantId: () => "qwen4-35b-a3b-q4_k_m",
+        resolvePaths: () => ({ backend: "metal" }),
+        isMtpActive: () => true,
+        isVisionReady: () => false
+      } as never,
+      pushFrame: () => undefined
+    })
+
+    hub.setRemoteInferenceRoute({
+      location: "cloud_e2ee_tunnel",
+      hostId: "d".repeat(64),
+      hostLabel: "gcp-pro6000-spot",
+      backend: "cuda",
+      gpuName: "NVIDIA RTX PRO 6000 Blackwell",
+      zdr: true,
+      attestationKind: "none",
+      executionHostLabel: "This Computer"
+    })
+    const frame = hub.getLatestFrame()
+    expect(frame).not.toBeNull()
+    expect(frame!.inferenceLocation).toBe("cloud_e2ee_tunnel")
+    expect(frame!.inferenceZdr).toBe(true)
+    expect(frame!.inferenceGpuName).toBe("NVIDIA RTX PRO 6000 Blackwell")
+    expect(frame!.hardware.backend).toBe("cuda")
+    expect(telemetryEvents).toHaveLength(0)
+  })
 })

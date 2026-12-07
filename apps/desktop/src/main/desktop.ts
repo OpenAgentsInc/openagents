@@ -228,6 +228,8 @@ function ensureRuntime(): DesktopRuntime {
                 hostLabel: ev.hostLabel,
                 ...(ev.backend ? { backend: ev.backend } : {}),
                 ...(ev.gpuName ? { gpuName: ev.gpuName } : {}),
+                ...(ev.zdr !== undefined ? { zdr: ev.zdr } : {}),
+                ...(ev.attestationKind ? { attestationKind: ev.attestationKind } : {}),
                 ...(ev.rttMs !== undefined ? { rttMs: ev.rttMs } : {}),
                 ...(ev.queuePosition !== undefined ? { queuePosition: ev.queuePosition } : {}),
                 ...(ev.scrubbedSecretsCount !== undefined

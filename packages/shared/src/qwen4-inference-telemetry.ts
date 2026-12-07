@@ -420,11 +420,23 @@ export const Qwen4InferenceTelemetryFrame = Schema.Struct({
   serverState: Schema.Literals(["idle", "starting", "ready", "failed"]),
   hardware: Qwen4HardwareTelemetry,
   metrics: Qwen4LiveMathMetrics,
-  inferenceLocation: Schema.optional(Schema.Literals(["local", "remote_tailnet", "remote_relay"])),
+  inferenceLocation: Schema.optional(
+    Schema.Literals([
+      "local",
+      "remote_tailnet",
+      "remote_relay",
+      "cloud_e2ee_tunnel",
+      "cloud_https_pinned"
+    ])
+  ),
   inferenceHostId: Schema.optional(Schema.String),
   inferenceHostLabel: Schema.optional(Schema.String),
   inferenceBackend: Schema.optional(Schema.Literals(["metal", "cuda"])),
   inferenceGpuName: Schema.optional(Schema.String),
+  inferenceZdr: Schema.optional(Schema.Boolean),
+  inferenceAttestationKind: Schema.optional(
+    Schema.Literals(["none", "tdx", "sev_snp", "nvidia_cc"])
+  ),
   networkRttMs: Schema.optional(Schema.Number),
   remoteQueuePosition: Schema.optional(Schema.Number),
   executionHostLabel: Schema.optional(Schema.String)

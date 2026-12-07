@@ -52,11 +52,18 @@ export class Qwen4TelemetryHub {
   private activeToolName: string | null = null
   private latestTokenPreview = ""
   private lastBroadcastAtMs = 0
-  private remoteLocation: "local" | "remote_tailnet" | "remote_relay" = "local"
+  private remoteLocation:
+    | "local"
+    | "remote_tailnet"
+    | "remote_relay"
+    | "cloud_e2ee_tunnel"
+    | "cloud_https_pinned" = "local"
   private remoteHostId: string | undefined = undefined
   private remoteHostLabel: string | undefined = undefined
   private remoteBackend: "metal" | "cuda" | undefined = undefined
   private remoteGpuName: string | undefined = undefined
+  private remoteZdr: boolean | undefined = undefined
+  private remoteAttestationKind: "none" | "tdx" | "sev_snp" | "nvidia_cc" | undefined = undefined
   private remoteRttMs: number | undefined = undefined
   private remoteQueuePosition: number | undefined = undefined
   private executionHostLabel: string | undefined = undefined
@@ -66,11 +73,18 @@ export class Qwen4TelemetryHub {
   }
 
   public setRemoteInferenceRoute(info: {
-    readonly location: "local" | "remote_tailnet" | "remote_relay"
+    readonly location:
+      | "local"
+      | "remote_tailnet"
+      | "remote_relay"
+      | "cloud_e2ee_tunnel"
+      | "cloud_https_pinned"
     readonly hostId?: string | undefined
     readonly hostLabel?: string | undefined
     readonly backend?: "metal" | "cuda" | "unknown" | undefined
     readonly gpuName?: string | undefined
+    readonly zdr?: boolean | undefined
+    readonly attestationKind?: "none" | "tdx" | "sev_snp" | "nvidia_cc" | undefined
     readonly rttMs?: number | undefined
     readonly queuePosition?: number | undefined
     readonly executionHostLabel?: string | undefined
@@ -81,6 +95,8 @@ export class Qwen4TelemetryHub {
     this.remoteBackend =
       info.backend === "metal" || info.backend === "cuda" ? info.backend : undefined
     this.remoteGpuName = info.gpuName
+    this.remoteZdr = info.zdr
+    this.remoteAttestationKind = info.attestationKind
     this.remoteRttMs = info.rttMs
     this.remoteQueuePosition = info.queuePosition
     if (info.executionHostLabel !== undefined) {
@@ -344,6 +360,8 @@ export class Qwen4TelemetryHub {
       ...(this.remoteHostLabel ? { inferenceHostLabel: this.remoteHostLabel } : {}),
       ...(this.remoteBackend ? { inferenceBackend: this.remoteBackend } : {}),
       ...(this.remoteGpuName ? { inferenceGpuName: this.remoteGpuName } : {}),
+      ...(this.remoteZdr !== undefined ? { inferenceZdr: this.remoteZdr } : {}),
+      ...(this.remoteAttestationKind ? { inferenceAttestationKind: this.remoteAttestationKind } : {}),
       ...(this.remoteRttMs !== undefined ? { networkRttMs: this.remoteRttMs } : {}),
       ...(this.remoteQueuePosition !== undefined
         ? { remoteQueuePosition: this.remoteQueuePosition }

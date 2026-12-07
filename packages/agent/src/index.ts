@@ -20,6 +20,7 @@ export {
   prewarmAgentQSystemPrefix,
   shouldUseAgentQQwen4Backend,
   type AgentQBackendMode,
+  type AgentQInferenceLocation,
   type AgentQProviderPluginOptions,
   type AgentQRouteTelemetryEvent,
   type ResolvedAgentQInferenceRoute
@@ -41,13 +42,24 @@ export {
   type TailscalePeerEntry
 } from "./q/remoteInferenceDiscovery.ts"
 export {
+  computeCertificateSpkiSha256,
   computeRemoteSessionCacheKey,
+  createSpkiPinnedHttpsFetch,
   RemoteQwen4Client,
   signRemoteInferRequestHeaders,
   type CachedRemoteInferGrant,
+  type ClaimDirectHttpsEndpointInput,
+  type ClaimedCloudTunnelSession,
+  type ClaimedDirectHttpsSession,
   type RemoteQwen4ClientOptions,
   type SignRemoteInferRequestInput
 } from "./q/remoteQwen4Client.ts"
+export {
+  connectRemoteTunnelInvite,
+  RemoteTunnelTransport,
+  type ConnectRemoteTunnelOptions,
+  type RemoteTunnelHostTelemetry
+} from "./q/remoteTunnelTransport.ts"
 export {
   makeRemoteHostExecutionWorld,
   RemoteHostTailnetRpcClient,

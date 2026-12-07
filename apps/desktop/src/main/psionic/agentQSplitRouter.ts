@@ -5,10 +5,14 @@ import {
   discoverConnectedInferenceHosts,
   RemoteQwen4Client,
   type AgentQRouteTelemetryEvent,
+  type ClaimDirectHttpsEndpointInput,
+  type ClaimedCloudTunnelSession,
+  type ClaimedDirectHttpsSession,
   type DiscoveredInferenceHost,
   type ResolvedAgentQInferenceRoute
 } from "@openagentsinc/agent"
 import type {
+  QCloudAttestationKind,
   QSecretEgressPolicy,
   QSplitFailoverPolicy
 } from "@openagentsinc/shared/agent-q-routing.ts"
@@ -31,11 +35,35 @@ export interface AgentQSplitSessionTarget {
   readonly executionTarget: string
 }
 
+export interface ActiveCloudGpuSummary {
+  readonly kind: "cloud_e2ee_tunnel" | "cloud_https_pinned"
+  readonly hostId: string
+  readonly hostLabel: string
+  readonly gpuName?: string | undefined
+  readonly backend: "cuda" | "metal" | "unknown"
+  readonly zdr: boolean
+  readonly attestationKind: QCloudAttestationKind
+  readonly relayOrigin?: string | undefined
+  readonly connectedAtMs: number
+}
+
+const DEFAULT_CLOUD_SCOPE = "__global__"
+
 export class AgentQSplitRouter {
   private readonly deps: AgentQSplitRouterDeps
   readonly client: RemoteQwen4Client
   private readonly sessionInferenceTargets = new Map<string, string>()
   private readonly sessionExecutionTargets = new Map<string, string>()
+  /** Tier-4 Ephemeral Cloud Tunnel sessions — strictly RAM-only, never persisted to disk (#14412). */
+  private readonly cloudTunnelsByScope = new Map<
+    string,
+    { readonly session: ClaimedCloudTunnelSession; readonly connectedAtMs: number }
+  >()
+  /** Tier-5 Direct Pinned HTTPS Cloud endpoints — strictly RAM-only in-session. */
+  private readonly directHttpsByScope = new Map<
+    string,
+    { readonly session: ClaimedDirectHttpsSession; readonly connectedAtMs: number }
+  >()
   private cachedHosts: ReadonlyArray<DiscoveredInferenceHost> = []
   private lastDiscoveryAtMs = 0
 
@@ -76,8 +104,11 @@ export class AgentQSplitRouter {
 
   getEffectiveTargets(sessionId?: string | undefined): AgentQSplitSessionTarget {
     const prefs = this.deps.getPrefs()
+    const activeCloud = this.getActiveCloudSummary(sessionId)
+    const sessionOverride = sessionId ? this.sessionInferenceTargets.get(sessionId) : undefined
     const inferenceTarget =
-      (sessionId ? this.sessionInferenceTargets.get(sessionId) : undefined) ??
+      sessionOverride ??
+      (activeCloud ? `${activeCloud.kind}:${activeCloud.hostLabel}` : undefined) ??
       prefs.agentQInferenceTarget?.trim() ??
       "local"
     const executionTarget =
@@ -90,7 +121,190 @@ export class AgentQSplitRouter {
     }
   }
 
+  /**
+   * Claims a single-use `oat1_...` Cloud GPU E2EE tunnel invite (Tier-4, RAM-only).
+   */
+  async connectCloudTunnelInvite(
+    oat1Invite: string,
+    opts?: {
+      readonly sessionId?: string | undefined
+      readonly allowLoopbackRelay?: boolean | undefined
+      readonly handshakeTimeoutMs?: number | undefined
+      readonly keepaliveMs?: number | undefined
+    }
+  ): Promise<ActiveCloudGpuSummary> {
+    const scope = opts?.sessionId?.trim() || DEFAULT_CLOUD_SCOPE
+    const prefs = this.deps.getPrefs()
+    const { executionTarget } = this.getEffectiveTargets(opts?.sessionId)
+    // Close any prior cloud session in this scope before claiming the new one
+    this.disconnectCloudGpu(opts?.sessionId)
+
+    const claimed = await this.client.claimTunnelInvite(oat1Invite, {
+      sessionId: opts?.sessionId ?? "default",
+      executionHostId: executionTarget,
+      executionCwd: this.deps.getActiveCwd(),
+      failoverPolicy: prefs.agentQFailoverPolicy ?? "ask",
+      allowLoopbackRelay: opts?.allowLoopbackRelay,
+      handshakeTimeoutMs: opts?.handshakeTimeoutMs,
+      keepaliveMs: opts?.keepaliveMs,
+      onClose: () => {
+        const cur = this.cloudTunnelsByScope.get(scope)
+        if (cur?.session === claimed) {
+          this.cloudTunnelsByScope.delete(scope)
+          this.deps.onRouteTelemetry?.({
+            ...(opts?.sessionId ? { sessionId: opts.sessionId } : {}),
+            location: "local",
+            hostId: "local",
+            hostLabel: "This Computer"
+          })
+        }
+      }
+    })
+    const connectedAtMs = Date.now()
+    this.cloudTunnelsByScope.set(scope, { session: claimed, connectedAtMs })
+    if (opts?.sessionId) {
+      this.sessionInferenceTargets.delete(opts.sessionId)
+    }
+    this.deps.onRouteTelemetry?.({
+      ...(opts?.sessionId ? { sessionId: opts.sessionId } : {}),
+      location: "cloud_e2ee_tunnel",
+      hostId: claimed.route.hostId,
+      hostLabel: claimed.route.hostLabel,
+      backend: claimed.route.backend,
+      ...(claimed.route.gpuName ? { gpuName: claimed.route.gpuName } : {}),
+      zdr: claimed.route.zdr,
+      attestationKind: claimed.route.attestationKind
+    })
+    return {
+      kind: "cloud_e2ee_tunnel",
+      hostId: claimed.route.hostId,
+      hostLabel: claimed.route.hostLabel,
+      ...(claimed.route.gpuName ? { gpuName: claimed.route.gpuName } : {}),
+      backend: claimed.route.backend,
+      zdr: claimed.route.zdr,
+      attestationKind: claimed.route.attestationKind,
+      relayOrigin: claimed.transport.relayOrigin,
+      connectedAtMs
+    }
+  }
+
+  /**
+   * Claims a standing non-Tailscale Cloud GPU endpoint via pinned TLS SPKI + one-time claim token (Tier-5).
+   */
+  async connectDirectHttpsEndpoint(
+    input: Omit<ClaimDirectHttpsEndpointInput, "sessionId" | "executionHostId" | "executionCwd" | "failoverPolicy"> & {
+      readonly sessionId?: string | undefined
+    }
+  ): Promise<ActiveCloudGpuSummary> {
+    const scope = input.sessionId?.trim() || DEFAULT_CLOUD_SCOPE
+    const prefs = this.deps.getPrefs()
+    const { executionTarget } = this.getEffectiveTargets(input.sessionId)
+    this.disconnectCloudGpu(input.sessionId)
+
+    const claimed = await this.client.claimDirectHttpsEndpoint({
+      ...input,
+      sessionId: input.sessionId ?? "default",
+      executionHostId: executionTarget,
+      executionCwd: this.deps.getActiveCwd(),
+      failoverPolicy: prefs.agentQFailoverPolicy ?? "ask"
+    })
+    const connectedAtMs = Date.now()
+    this.directHttpsByScope.set(scope, { session: claimed, connectedAtMs })
+    if (input.sessionId) {
+      this.sessionInferenceTargets.delete(input.sessionId)
+    }
+    this.deps.onRouteTelemetry?.({
+      ...(input.sessionId ? { sessionId: input.sessionId } : {}),
+      location: "cloud_https_pinned",
+      hostId: claimed.route.hostId,
+      hostLabel: claimed.route.hostLabel,
+      backend: claimed.route.backend,
+      ...(claimed.route.gpuName ? { gpuName: claimed.route.gpuName } : {}),
+      zdr: claimed.route.zdr,
+      attestationKind: claimed.route.attestationKind
+    })
+    return {
+      kind: "cloud_https_pinned",
+      hostId: claimed.route.hostId,
+      hostLabel: claimed.route.hostLabel,
+      ...(claimed.route.gpuName ? { gpuName: claimed.route.gpuName } : {}),
+      backend: claimed.route.backend,
+      zdr: claimed.route.zdr,
+      attestationKind: claimed.route.attestationKind,
+      connectedAtMs
+    }
+  }
+
+  disconnectCloudGpu(sessionId?: string | undefined): boolean {
+    let disconnected = false
+    const scopes = sessionId ? [sessionId.trim(), DEFAULT_CLOUD_SCOPE] : [...this.cloudTunnelsByScope.keys(), ...this.directHttpsByScope.keys()]
+    for (const sc of new Set(scopes)) {
+      const tun = this.cloudTunnelsByScope.get(sc)
+      if (tun) {
+        this.cloudTunnelsByScope.delete(sc)
+        tun.session.close()
+        disconnected = true
+      }
+      const httpsSess = this.directHttpsByScope.get(sc)
+      if (httpsSess) {
+        this.directHttpsByScope.delete(sc)
+        httpsSess.session.close()
+        disconnected = true
+      }
+    }
+    if (disconnected) {
+      this.deps.onRouteTelemetry?.({
+        ...(sessionId ? { sessionId } : {}),
+        location: "local",
+        hostId: "local",
+        hostLabel: "This Computer"
+      })
+    }
+    return disconnected
+  }
+
+  getActiveCloudSummary(sessionId?: string | undefined): ActiveCloudGpuSummary | null {
+    const scopes = sessionId ? [sessionId.trim(), DEFAULT_CLOUD_SCOPE] : [DEFAULT_CLOUD_SCOPE]
+    for (const sc of scopes) {
+      const tun = this.cloudTunnelsByScope.get(sc)
+      if (tun && tun.session.transport.isOpen()) {
+        return {
+          kind: "cloud_e2ee_tunnel",
+          hostId: tun.session.route.hostId,
+          hostLabel: tun.session.route.hostLabel,
+          ...(tun.session.route.gpuName ? { gpuName: tun.session.route.gpuName } : {}),
+          backend: tun.session.route.backend,
+          zdr: tun.session.route.zdr,
+          attestationKind: tun.session.route.attestationKind,
+          relayOrigin: tun.session.transport.relayOrigin,
+          connectedAtMs: tun.connectedAtMs
+        }
+      }
+      const httpsSess = this.directHttpsByScope.get(sc)
+      if (httpsSess) {
+        return {
+          kind: "cloud_https_pinned",
+          hostId: httpsSess.session.route.hostId,
+          hostLabel: httpsSess.session.route.hostLabel,
+          ...(httpsSess.session.route.gpuName ? { gpuName: httpsSess.session.route.gpuName } : {}),
+          backend: httpsSess.session.route.backend,
+          zdr: httpsSess.session.route.zdr,
+          attestationKind: httpsSess.session.route.attestationKind,
+          connectedAtMs: httpsSess.connectedAtMs
+        }
+      }
+    }
+    return null
+  }
+
+  dispose(): void {
+    this.disconnectCloudGpu()
+  }
+
   isRemoteInferenceActive(sessionId?: string | undefined): boolean {
+    const sessionOverride = sessionId ? this.sessionInferenceTargets.get(sessionId) : undefined
+    if (sessionOverride === "local") return false
+    if (this.getActiveCloudSummary(sessionId) !== null) return true
     const { inferenceTarget } = this.getEffectiveTargets(sessionId)
     if (!inferenceTarget || inferenceTarget === "local") return false
     if (inferenceTarget === "auto") {
@@ -149,6 +363,27 @@ export class AgentQSplitRouter {
     sessionId: string | undefined
   ): Promise<ResolvedAgentQInferenceRoute | null> {
     const prefs = this.deps.getPrefs()
+    const sessionOverride = sessionId ? this.sessionInferenceTargets.get(sessionId) : undefined
+    if (sessionOverride === "local") {
+      return null
+    }
+
+    // Tier-4 Ephemeral Cloud E2EE Tunnel or Tier-5 Direct Pinned HTTPS (takes precedence when active!)
+    const cloudScopes = sessionId ? [sessionId.trim(), DEFAULT_CLOUD_SCOPE] : [DEFAULT_CLOUD_SCOPE]
+    for (const sc of cloudScopes) {
+      const tun = this.cloudTunnelsByScope.get(sc)
+      if (tun) {
+        if (tun.session.transport.isOpen()) {
+          return tun.session.route
+        }
+        this.cloudTunnelsByScope.delete(sc)
+      }
+      const httpsSess = this.directHttpsByScope.get(sc)
+      if (httpsSess) {
+        return httpsSess.session.route
+      }
+    }
+
     const { inferenceTarget, executionTarget } = this.getEffectiveTargets(sessionId)
     if (!inferenceTarget || inferenceTarget === "local") {
       return null

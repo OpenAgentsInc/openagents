@@ -508,6 +508,7 @@ export const createQwen4WorkspaceContextTracker = (opts?: {
       rawBaseUrl: string,
       sessionID: string,
       pushOpts?: {
+        readonly fetchImpl?: typeof fetch | undefined
         readonly allowRemote?: boolean | undefined
         readonly allowPinnedHttps?: boolean | undefined
         readonly allowE2eeTunnel?: boolean | undefined
@@ -549,7 +550,7 @@ export const createQwen4WorkspaceContextTracker = (opts?: {
       if (lastDigestByTarget.get(key) === digest) return
       lastDigestByTarget.set(key, digest)
       void forwardPsionicQwen4WorkspaceContext(rawBaseUrl, payload, {
-        fetchImpl: opts?.fetchImpl,
+        fetchImpl: pushOpts?.fetchImpl ?? opts?.fetchImpl,
         allowRemote: pushOpts?.allowRemote,
         allowPinnedHttps: pushOpts?.allowPinnedHttps,
         allowE2eeTunnel: pushOpts?.allowE2eeTunnel,
