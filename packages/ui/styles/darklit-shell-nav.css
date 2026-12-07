@@ -432,9 +432,9 @@
     left: 50%;
     z-index: 60;
     padding: 4px 8px;
-    border-radius: var(--radius-md);
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-control);
     background: var(--oa-surface-2);
-    box-shadow: 0 0 0 1px var(--oa-hairline);
     color: var(--oa-ink-primary);
     font-size: var(--font-text-xs-size);
     font-weight: 400;
@@ -443,7 +443,7 @@
     pointer-events: none;
     opacity: 0;
     transform: translate(-50%, -2px);
-    transition: opacity 120ms ease, transform 120ms ease;
+    transition: opacity var(--oa-dur-fast) var(--oa-ease);
   }
   .oa-shell-header-start button[aria-label]:not(.oa-btn)::before,
   .oa-shell-header-start button.oa-btn[aria-label]::after {
