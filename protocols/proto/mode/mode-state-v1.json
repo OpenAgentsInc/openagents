@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "title": "OpenAgents Two-Track Runtime Mode & Capability Admission Contracts (v1)",
+  "contracts": [
+    {
+      "id": "openagents.mode.state.v1",
+      "description": "Canonical Local vs. Pro runtime track, egress policy, account plan, sync preference, and USD-micros balance snapshot.",
+      "fields": {
+        "schema": "openagents.mode.state.v1",
+        "track": "string (local | pro)",
+        "egress_policy": "string (strict_local | local_with_byo | pro_cloud)",
+        "account_plan": "string (local | pro | enterprise)",
+        "sync_enabled": "boolean (false in local; opt-in per-workspace in pro)",
+        "usd_balance_micros": "integer >= 0 (strictly 0 in local)",
+        "offline_forced": "boolean (hard-blocks all cloud/Convex/relay/BYO egress)"
+      }
+    },
+    {
+      "id": "openagents.mode.capability.v1",
+      "description": "Fail-closed #authority capability admission verdict evaluated by runtime/agent/mode-authority.coax.",
+      "fields": {
+        "schema": "openagents.mode.capability.v1",
+        "capability": "string (local_* | tailnet_owner | byo_* | cloud_* | convex_sync | workos_refresh | gcs_vault | cloud_relay | slack_hosted)",
+        "decision": "string (allow | ask | deny)",
+        "cost_usd_micros": "integer >= 0 (strictly 0 when track == local)",
+        "reason": "string"
+      }
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "title": "OpenAgents Consent-Gated Local -> Pro Selective Sync Promotion Contract (v1)",
+  "contracts": [
+    {
+      "id": "openagents.sync.promote.v1",
+      "description": "Explicit user-consented promotion manifest for selectively syncing Local items (conversations, projects, memories, transcripts, PQ vaults) into Pro Convex/Cloud.",
+      "fields": {
+        "schema": "openagents.sync.promote.v1",
+        "promotion_id": "string (prom_<ulid>)",
+        "scope_kind": "string (conversation | project | memory | transcript | vault)",
+        "item_ids": "array<string>",
+        "explicit_user_consent": "boolean (MUST be true)",
+        "secret_scan_clean": "boolean (MUST be true)",
+        "idempotency_key": "string",
+        "created_ms": "integer >= 0"
+      }
+    }
+  ]
+}

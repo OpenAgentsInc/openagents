@@ -219,6 +219,40 @@ dc_flags_parse_args :: (base: int, args_nl: string) -> int #effects(reads, traps
   return m;
 }
 
+DC_TRACK_LOCAL :: 0;
+DC_TRACK_PRO   :: 1;
+DC_TRACK_BOTH  :: 2;
+
+DC_MODE_LOCAL  :: 0;
+DC_MODE_PRO    :: 1;
+
+// Returns the canonical Two-Track classification for each Desktop flag (#14458 Wave T0).
+// Out-of-range flags return -1 (fail-closed).
+dc_flag_track :: (flag: int) -> int #effects() {
+  if flag < 0 || flag >= DC_FLAG_COUNT { return -1; }
+  if flag == DC_FLAG_ACCOUNT || flag == DC_FLAG_MODELS_INKLING_NEON || flag == DC_FLAG_USAGE {
+    return DC_TRACK_PRO;
+  }
+  if flag == DC_FLAG_GIT || flag == DC_FLAG_TERMINAL || flag == DC_FLAG_SIMULATOR || flag == DC_FLAG_GYM || flag == DC_FLAG_FOREMAN || flag == DC_FLAG_CAPABILITIES {
+    return DC_TRACK_LOCAL;
+  }
+  return DC_TRACK_BOTH;
+}
+
+// Filters a resolved flag bitmask for the active runtime track (Local strips Pro-only flags).
+dc_flags_filter_for_mode :: (mode: int, mask: int) -> int #effects(traps) {
+  clean := mask & DC_FLAGS_ALL;
+  if mode == DC_MODE_PRO { return clean; }
+  out := 0;
+  for i: 0..<DC_FLAG_COUNT { // mutant: equivalent — clean masks all bits >= DC_FLAG_COUNT to 0
+    b := 1 << i;
+    if (clean & b) != 0 && dc_flag_track(i) != DC_TRACK_PRO {
+      out |= b;
+    }
+  }
+  return out;
+}
+
 dc_flags_resolve :: (experimental: bool, defaults_mask: int, env_flags: string, env_experimental: string, args_nl: string) -> int #effects(reads, traps) {
   m := dc_flags_defaults() | (defaults_mask & DC_FLAGS_ALL);
   if experimental || dc_flag_trim(env_experimental) == "1" { m = DC_FLAGS_ALL; }
@@ -329,4 +363,29 @@ dc_flags_resolve :: (experimental: bool, defaults_mask: int, env_flags: string, 
   // Env and CLI compose with defaults
   r3 := dc_flags_resolve(false, dc_flag_bit(DC_FLAG_GIT), "terminal", "", "--flag\npreview");
   #assert r3 == (want_def | dc_flag_bit(DC_FLAG_TERMINAL) | dc_flag_bit(DC_FLAG_PREVIEW));
+}
+
+#test "Two-Track flag partitioning strips Pro-only flags in Local mode (#14458)" {
+  #assert dc_flag_track(-1) == -1 && dc_flag_track(DC_FLAG_COUNT) == -1;
+  #assert dc_flag_track(0) == DC_TRACK_BOTH;
+  #assert dc_flag_track(DC_FLAG_ACCOUNT) == DC_TRACK_PRO;
+  #assert dc_flag_track(DC_FLAG_MODELS_INKLING_NEON) == DC_TRACK_PRO;
+  #assert dc_flag_track(DC_FLAG_USAGE) == DC_TRACK_PRO;
+  #assert dc_flag_track(DC_FLAG_GIT) == DC_TRACK_LOCAL;
+  #assert dc_flag_track(DC_FLAG_TERMINAL) == DC_TRACK_LOCAL;
+  #assert dc_flag_track(DC_FLAG_SIMULATOR) == DC_TRACK_LOCAL;
+  #assert dc_flag_track(DC_FLAG_GYM) == DC_TRACK_LOCAL;
+  #assert dc_flag_track(DC_FLAG_FOREMAN) == DC_TRACK_LOCAL;
+  #assert dc_flag_track(DC_FLAG_CAPABILITIES) == DC_TRACK_LOCAL;
+  #assert dc_flag_track(DC_FLAG_VOICE) == DC_TRACK_BOTH;
+  #assert dc_flag_track(DC_FLAG_ENVIRONMENTS) == DC_TRACK_BOTH;
+  #assert dc_flag_track(DC_FLAG_MCP) == DC_TRACK_BOTH;
+
+  pro_only := dc_flag_bit(DC_FLAG_ACCOUNT) | dc_flag_bit(DC_FLAG_MODELS_INKLING_NEON) | dc_flag_bit(DC_FLAG_USAGE);
+  #assert dc_flags_filter_for_mode(DC_MODE_LOCAL, 0) == 0;
+  #assert dc_flags_filter_for_mode(DC_MODE_LOCAL, dc_flag_bit(DC_FLAG_ACCOUNT)) == 0;
+  #assert dc_flags_filter_for_mode(DC_MODE_LOCAL, dc_flag_bit(DC_FLAG_GIT)) == dc_flag_bit(DC_FLAG_GIT);
+  #assert dc_flags_filter_for_mode(DC_MODE_PRO, DC_FLAGS_ALL | (1 << DC_FLAG_COUNT)) == DC_FLAGS_ALL;
+  #assert dc_flags_filter_for_mode(DC_MODE_LOCAL, DC_FLAGS_ALL) == (DC_FLAGS_ALL ^ pro_only);
+  #assert dc_flags_filter_for_mode(99, DC_FLAGS_ALL) == (DC_FLAGS_ALL ^ pro_only);
 }

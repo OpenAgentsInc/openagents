@@ -1,0 +1,162 @@
+// #authority OpenAgents Pro USD-Credit Admission, Metering & Conservation Policy
+// (`docs/audits/2026-12-07-local-vs-pro-two-track-architecture-audit.md` §6.2, #14458 Wave T0).
+//
+// Enforces pure integer USD-micros accounting (1 USD = 1_000_000 micros) across all v1.0 Pro
+// metered surfaces (Cloud Inference, Cloud Sandbox, Cloud Audio 2B, Cloud Realtime Voice, Slack)
+// with zero Bitcoin/msat coupling and a hard $0.00 invariant in Local mode.
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/pay/usd-credit-policy.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/pay/usd-credit-policy.coax --changed origin/main
+#authority;
+
+USD_CREDIT_SCHEMA :: "openagents.pay.usd-credit.v1";
+
+USD_MODE_LOCAL :: 0;
+USD_MODE_PRO   :: 1;
+
+USD_KIND_INFERENCE  :: 0;
+USD_KIND_SANDBOX    :: 1;
+USD_KIND_AUDIO      :: 2;
+USD_KIND_VOICE_LIVE :: 3;
+USD_KIND_SLACK      :: 4;
+USD_KIND_MAX        :: 4;
+
+USD_ADMIT_ALLOW              :: 0;
+USD_ADMIT_ZERO_LOCAL         :: 1;
+USD_ADMIT_DENY_INSUFFICIENT  :: 2;
+USD_ADMIT_DENY_CAP           :: 3;
+USD_ADMIT_DENY_INVALID       :: 4;
+
+USD_MS_PER_MIN :: 60000;
+
+UsdSettleResult :: struct {
+  ok: bool;
+  new_balance_usd_micros: int;
+  debit_usd_micros: int;
+  refund_usd_micros: int;
+}
+
+// Admits a metered turn/job against the account USD-micros balance and optional monthly spend cap.
+//   - Local mode (0): strictly admits ONLY estimated_cost_usd_micros == 0 (USD_ADMIT_ZERO_LOCAL).
+//   - Pro mode (1): checks balance >= estimated_cost and, when monthly_cap > 0,
+//     spent_month + estimated_cost <= monthly_cap.
+//   - Negative values, unknown mode, or unknown work_kind fail closed (USD_ADMIT_DENY_INVALID).
+usd_credit_admit :: (
+  mode: int,
+  work_kind: int,
+  balance_usd_micros: int,
+  estimated_cost_usd_micros: int,
+  monthly_cap_usd_micros: int,
+  spent_month_usd_micros: int
+) -> int #effects(traps) {
+  if mode != USD_MODE_LOCAL && mode != USD_MODE_PRO { return USD_ADMIT_DENY_INVALID; }
+  if work_kind < USD_KIND_INFERENCE || work_kind > USD_KIND_MAX { return USD_ADMIT_DENY_INVALID; }
+  if balance_usd_micros < 0 || estimated_cost_usd_micros < 0 || monthly_cap_usd_micros < 0 || spent_month_usd_micros < 0 {
+    return USD_ADMIT_DENY_INVALID;
+  }
+  if mode == USD_MODE_LOCAL {
+    if estimated_cost_usd_micros == 0 { return USD_ADMIT_ZERO_LOCAL; }
+    return USD_ADMIT_DENY_INVALID;
+  }
+  if balance_usd_micros < estimated_cost_usd_micros {
+    return USD_ADMIT_DENY_INSUFFICIENT;
+  }
+  if monthly_cap_usd_micros > 0 && spent_month_usd_micros + estimated_cost_usd_micros > monthly_cap_usd_micros {
+    return USD_ADMIT_DENY_CAP;
+  }
+  return USD_ADMIT_ALLOW;
+}
+
+// Settles a completed Pro operation from a pre-held balance with exact integer conservation:
+//   new_balance == balance - actual_usd_micros
+//   refund      == ifx actual <= hold then hold - actual else 0
+// Refuses negative amounts or actual > balance (fail-closed).
+usd_credit_settle :: (
+  balance_usd_micros: int,
+  hold_usd_micros: int,
+  actual_usd_micros: int
+) -> UsdSettleResult #effects(traps) {
+  if balance_usd_micros < 0 || hold_usd_micros < 0 || actual_usd_micros < 0 {
+    return UsdSettleResult.{ok = false};
+  }
+  if actual_usd_micros > balance_usd_micros {
+    return UsdSettleResult.{ok = false};
+  }
+  refund := ifx actual_usd_micros < hold_usd_micros then hold_usd_micros - actual_usd_micros else 0; // mutant: equivalent — hold - actual == 0 when actual == hold
+  return UsdSettleResult.{
+    ok = true,
+    new_balance_usd_micros = balance_usd_micros - actual_usd_micros,
+    debit_usd_micros = actual_usd_micros,
+    refund_usd_micros = refund,
+  };
+}
+
+// Computes ceiling USD-micros cost for Pro audio transcription or realtime voice duration.
+// Returns -1 on invalid (negative) inputs and 0 when duration_ms == 0 or rate == 0.
+usd_audio_cost_micros :: (duration_ms: int, rate_usd_micros_per_min: int) -> int #effects(traps) {
+  if duration_ms < 0 || rate_usd_micros_per_min < 0 { return -1; }
+  return (duration_ms * rate_usd_micros_per_min + USD_MS_PER_MIN - 1) / USD_MS_PER_MIN;
+}
+
+// ---------------------------------------------------------------- checks
+
+#test "USD credit admission enforces Local $0 law, Pro balance floor, and monthly cap" {
+  // Invalid mode, work kind, or negative numbers fail closed
+  #assert usd_credit_admit(-1, USD_KIND_INFERENCE, 1000, 10, 0, 0) == USD_ADMIT_DENY_INVALID;
+  #assert usd_credit_admit(2, USD_KIND_INFERENCE, 1000, 10, 0, 0) == USD_ADMIT_DENY_INVALID;
+  #assert usd_credit_admit(USD_MODE_PRO, -1, 1000, 10, 0, 0) == USD_ADMIT_DENY_INVALID;
+  #assert usd_credit_admit(USD_MODE_PRO, USD_KIND_MAX + 1, 1000, 10, 0, 0) == USD_ADMIT_DENY_INVALID;
+  #assert usd_credit_admit(USD_MODE_PRO, USD_KIND_AUDIO, -1, 0, 0, 0) == USD_ADMIT_DENY_INVALID;
+  #assert usd_credit_admit(USD_MODE_PRO, USD_KIND_AUDIO, 100, -1, 0, 0) == USD_ADMIT_DENY_INVALID;
+  #assert usd_credit_admit(USD_MODE_PRO, USD_KIND_AUDIO, 100, 0, -1, 0) == USD_ADMIT_DENY_INVALID;
+  #assert usd_credit_admit(USD_MODE_PRO, USD_KIND_AUDIO, 100, 0, 0, -1) == USD_ADMIT_DENY_INVALID;
+
+  // Local mode: only $0.00 admitted
+  #assert usd_credit_admit(USD_MODE_LOCAL, USD_KIND_INFERENCE, 0, 0, 0, 0) == USD_ADMIT_ZERO_LOCAL;
+  #assert usd_credit_admit(USD_MODE_LOCAL, USD_KIND_AUDIO, 1000000, 1, 0, 0) == USD_ADMIT_DENY_INVALID;
+
+  // Pro mode: balance boundary (exact match allowed, 1 micro short denied)
+  #assert usd_credit_admit(USD_MODE_PRO, USD_KIND_INFERENCE, 500, 500, 0, 0) == USD_ADMIT_ALLOW;
+  #assert usd_credit_admit(USD_MODE_PRO, USD_KIND_SANDBOX, 499, 500, 0, 0) == USD_ADMIT_DENY_INSUFFICIENT;
+  #assert usd_credit_admit(USD_MODE_PRO, USD_KIND_VOICE_LIVE, 0, 0, 0, 0) == USD_ADMIT_ALLOW;
+
+  // Pro mode: monthly cap boundary (cap == 0 means uncapped; cap > 0 enforced inclusively)
+  #assert usd_credit_admit(USD_MODE_PRO, USD_KIND_SLACK, 10000, 500, 1000, 500) == USD_ADMIT_ALLOW;
+  #assert usd_credit_admit(USD_MODE_PRO, USD_KIND_SLACK, 10000, 501, 1000, 500) == USD_ADMIT_DENY_CAP;
+  #assert usd_credit_admit(USD_MODE_PRO, USD_KIND_SLACK, 10000, 1, 1, 1) == USD_ADMIT_DENY_CAP;
+  #assert usd_credit_admit(USD_MODE_PRO, USD_KIND_AUDIO, 10000, 500, 0, 99999) == USD_ADMIT_ALLOW;
+}
+
+#test "USD credit settlement conserves integer micros and audio ceiling metering" {
+  // Invalid inputs fail closed
+  #assert !usd_credit_settle(-1, 0, 0).ok;
+  #assert !usd_credit_settle(100, -1, 0).ok;
+  #assert !usd_credit_settle(100, 50, -1).ok;
+  #assert !usd_credit_settle(100, 100, 101).ok;
+
+  // Zero-boundary settlement succeeds
+  r0 := usd_credit_settle(0, 0, 0);
+  #assert r0.ok && r0.new_balance_usd_micros == 0 && r0.debit_usd_micros == 0 && r0.refund_usd_micros == 0;
+
+  // Exact refund when actual < hold
+  r1 := usd_credit_settle(1000, 300, 120);
+  #assert r1.ok && r1.new_balance_usd_micros == 880 && r1.debit_usd_micros == 120 && r1.refund_usd_micros == 180;
+
+  // Zero refund when actual == hold or actual > hold (within balance)
+  r2 := usd_credit_settle(1000, 300, 300);
+  #assert r2.ok && r2.new_balance_usd_micros == 700 && r2.debit_usd_micros == 300 && r2.refund_usd_micros == 0;
+  r3 := usd_credit_settle(1000, 300, 1000);
+  #assert r3.ok && r3.new_balance_usd_micros == 0 && r3.debit_usd_micros == 1000 && r3.refund_usd_micros == 0;
+
+  // Audio metering: ceiling per millisecond, zero-safe, negative-safe
+  #assert usd_audio_cost_micros(-1, 6000) == -1;
+  #assert usd_audio_cost_micros(1000, -1) == -1;
+  #assert usd_audio_cost_micros(0, 6000) == 0;
+  #assert usd_audio_cost_micros(60000, 0) == 0;
+  #assert usd_audio_cost_micros(60000, 1) == 1;
+  #assert usd_audio_cost_micros(1, 1) == 1;
+  #assert usd_audio_cost_micros(60000, 6000) == 6000;
+  #assert usd_audio_cost_micros(1, 6000) == 1;
+  #assert usd_audio_cost_micros(60001, 6000) == 6001;
+}

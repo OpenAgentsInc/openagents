@@ -2998,6 +2998,141 @@
         "packages/shared/tests/p2p-endpoint.test.ts"
       ],
       "note": "Verified content-addressed P2P blob stream manifest supporting BEP 52 16 KiB SHA-256 Merkle and BLAKE3 Bao streaming (#14440 Wave P0)."
+    },
+    {
+      "id": "openagents.mode.state.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/mode/mode-state-v1.json",
+      "codec": "runtime/agent/mode-authority.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/mode-authority.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/agent/mode-authority.coax",
+        "apps/daemon/host.coax",
+        "apps/daemon/host-daemon.coax"
+      ],
+      "tests": [
+        "runtime/agent/mode-authority.coax"
+      ],
+      "note": "Canonical Two-Track Local vs. Pro runtime mode, egress policy, account plan, and USD-micros balance snapshot (#14458 Wave T0)."
+    },
+    {
+      "id": "openagents.mode.capability.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/mode/mode-state-v1.json",
+      "codec": "runtime/agent/mode-authority.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/mode-authority.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/agent/mode-authority.coax"
+      ],
+      "tests": [
+        "runtime/agent/mode-authority.coax"
+      ],
+      "note": "Fail-closed #authority Two-Track capability admission verdict enforcing the Local Zero-Spend and Zero-Cloud-Egress Law (#14458 Wave T0)."
+    },
+    {
+      "id": "openagents.pay.usd-credit.v1",
+      "kind": "profile",
+      "owner": "payments",
+      "schema": "protocols/proto/pay/usd-credit-v1.json",
+      "codec": "runtime/pay/usd-credit-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/pay/usd-credit-policy.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/pay/usd-credit-policy.coax"
+      ],
+      "tests": [
+        "runtime/pay/usd-credit-policy.coax"
+      ],
+      "note": "Pure integer USD-micros credit admission, hold/debit/refund settlement, and Pro audio metering contract with $0 Local invariant (#14458 Wave T0)."
+    },
+    {
+      "id": "openagents.sync.promote.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/sync/sync-promote-v1.json",
+      "codec": "runtime/agent/mode-authority.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/convex-sync/sync-egress-gate.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/convex-sync/sync-egress-gate.coax",
+        "runtime/agent/mode-authority.coax"
+      ],
+      "tests": [
+        "runtime/convex-sync/sync-egress-gate.coax"
+      ],
+      "note": "Explicit consent-gated Local -> Pro selective sync promotion contract enforced by cxs_admit_egress and cxs_admit_promotion (#14458 Wave T0)."
+    },
+    {
+      "id": "openagents.audio.transcript.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/audio/audio-transcript-v1.json",
+      "codec": "runtime/agent/mode-authority.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/pay/usd-credit-policy.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/agent/mode-authority.coax",
+        "runtime/pay/usd-credit-policy.coax"
+      ],
+      "tests": [
+        "runtime/pay/usd-credit-policy.coax"
+      ],
+      "note": "Unified Local (Cohere Transcribe 2 Nano / on-device) and Pro (Transcribe 2 2B / Gemini 4 Live) transcript record (#14458 Wave T0)."
+    },
+    {
+      "id": "openagents.audio.job.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/audio/audio-transcript-v1.json",
+      "codec": "runtime/agent/mode-authority.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/pay/usd-credit-policy.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/agent/mode-authority.coax",
+        "runtime/pay/usd-credit-policy.coax"
+      ],
+      "tests": [
+        "runtime/pay/usd-credit-policy.coax"
+      ],
+      "note": "Long-form and diarized Pro cloud audio transcription job and USD-micros metering receipt (#14458 Wave T0)."
+    },
+    {
+      "id": "openagents.cloud.sandbox-meter.res.v1alpha1",
+      "kind": "profile",
+      "owner": "payments",
+      "schema": "protocols/proto/cloud/compute-placement-v1alpha1.json",
+      "codec": "runtime/pay/usd-credit-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/pay/usd-credit-policy.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/pay/usd-credit-policy.coax",
+        "runtime/cloud/compute-pricing-policy.coax"
+      ],
+      "tests": [
+        "runtime/pay/usd-credit-policy.coax",
+        "runtime/cloud/compute-pricing-policy.coax"
+      ],
+      "note": "Cloud sandbox compute metering response registered with mode and pure USD-micros fields (#14458 Wave T0)."
+    },
+    {
+      "id": "openagents.cloud.placement.res.v1alpha1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/cloud/compute-placement-v1alpha1.json",
+      "codec": "runtime/agent/engine/placement-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/engine/placement-policy.coax --library",
+      "step": "new",
+      "files": [
+        "runtime/agent/engine/placement-policy.coax"
+      ],
+      "tests": [
+        "runtime/agent/engine/placement-policy.coax"
+      ],
+      "note": "Mode-aware Auto execution tier placement response (refused_local | cloud | local | sandbox) with USD-micros balance (#14458 Wave T0)."
     }
   ]
 }

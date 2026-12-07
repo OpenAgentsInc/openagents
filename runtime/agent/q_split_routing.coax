@@ -141,6 +141,49 @@ q_split_admit_cloud_inference_target :: (
   return QS_DECISION_DENY;
 }
 
+// Two-Track mode & egress policy constants (#14458 Wave T0)
+QS_MODE_LOCAL          :: 0;
+QS_MODE_PRO            :: 1;
+QS_EGRESS_STRICT_LOCAL :: 0;
+QS_EGRESS_LOCAL_BYO    :: 1;
+QS_EGRESS_PRO_CLOUD    :: 2;
+
+// 1b-mode. Mode-aware cloud inference target gate (#14458 Wave T0):
+//    - Invalid mode or egress_policy fails closed to QS_DECISION_DENY.
+//    - Under QS_EGRESS_STRICT_LOCAL, external tunnels (QS_TARGET_E2EE_TUNNEL and
+//      QS_TARGET_DIRECT_HTTPS_PINNED) are unconditionally denied while loopback and
+//      same-owner Tailnet peers remain admitted.
+//    - Under QS_MODE_LOCAL + QS_EGRESS_PRO_CLOUD (invalid combination), fails closed to DENY.
+q_split_admit_cloud_inference_target_mode :: (
+  mode: int,
+  egress_policy: int,
+  target_class: int,
+  has_verified_host_id: bool,
+  has_valid_infer_grant: bool,
+  grant_epoch_current: bool,
+  same_owner_tailnet_peer: bool,
+  has_pinned_tunnel_claim: bool,
+  has_pinned_tls_spki: bool,
+  zdr_verified: bool
+) -> int #effects() {
+  if mode != QS_MODE_LOCAL && mode != QS_MODE_PRO { return QS_DECISION_DENY; }
+  if egress_policy < QS_EGRESS_STRICT_LOCAL || egress_policy > QS_EGRESS_PRO_CLOUD { return QS_DECISION_DENY; }
+  if mode == QS_MODE_LOCAL && egress_policy == QS_EGRESS_PRO_CLOUD { return QS_DECISION_DENY; }
+  if egress_policy == QS_EGRESS_STRICT_LOCAL && (target_class == QS_TARGET_E2EE_TUNNEL || target_class == QS_TARGET_DIRECT_HTTPS_PINNED) {
+    return QS_DECISION_DENY;
+  }
+  return q_split_admit_cloud_inference_target(
+    target_class,
+    has_verified_host_id,
+    has_valid_infer_grant,
+    grant_epoch_current,
+    same_owner_tailnet_peer,
+    has_pinned_tunnel_claim,
+    has_pinned_tls_spki,
+    zdr_verified
+  );
+}
+
 // 1c. Maps a target class to its canonical default trust tier for egress scrubbing.
 //     Unknown/denied classes return -1 so `q_split_admit_egress` fails closed (`QS_EGRESS_DENY`).
 q_split_default_trust_tier :: (target_class: int) -> int #effects() {
@@ -512,4 +555,23 @@ q_split_decide_failover :: (
   if ak != QS_ATT_NONE && (!q || !b || !s || !z) {
     #assert v == QS_CLOUD_TIER_DENY;
   }
+}
+
+#test "q_split_admit_cloud_inference_target_mode blocks external tunnels in strict_local (#14458)" {
+  // Invalid mode or egress fails closed
+  #assert q_split_admit_cloud_inference_target_mode(-1, QS_EGRESS_PRO_CLOUD, QS_TARGET_LOOPBACK, true, true, true, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target_mode(2, QS_EGRESS_PRO_CLOUD, QS_TARGET_LOOPBACK, true, true, true, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target_mode(QS_MODE_PRO, -1, QS_TARGET_LOOPBACK, true, true, true, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target_mode(QS_MODE_PRO, 3, QS_TARGET_LOOPBACK, true, true, true, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target_mode(QS_MODE_LOCAL, QS_EGRESS_PRO_CLOUD, QS_TARGET_LOOPBACK, true, true, true, true, true, true, true) == QS_DECISION_DENY;
+
+  // strict_local allows loopback & owner Tailnet, refuses E2EE tunnel & pinned HTTPS
+  #assert q_split_admit_cloud_inference_target_mode(QS_MODE_LOCAL, QS_EGRESS_STRICT_LOCAL, QS_TARGET_LOOPBACK, false, false, false, false, false, false, false) == QS_DECISION_ALLOW;
+  #assert q_split_admit_cloud_inference_target_mode(QS_MODE_LOCAL, QS_EGRESS_STRICT_LOCAL, QS_TARGET_TAILNET_DIRECT, true, true, true, true, false, false, false) == QS_DECISION_ALLOW;
+  #assert q_split_admit_cloud_inference_target_mode(QS_MODE_LOCAL, QS_EGRESS_STRICT_LOCAL, QS_TARGET_E2EE_TUNNEL, true, true, true, false, true, false, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target_mode(QS_MODE_LOCAL, QS_EGRESS_STRICT_LOCAL, QS_TARGET_DIRECT_HTTPS_PINNED, true, true, true, false, false, true, true) == QS_DECISION_DENY;
+
+  // local_with_byo & pro_cloud admit verified E2EE tunnel & pinned HTTPS
+  #assert q_split_admit_cloud_inference_target_mode(QS_MODE_LOCAL, QS_EGRESS_LOCAL_BYO, QS_TARGET_E2EE_TUNNEL, true, true, true, false, true, false, true) == QS_DECISION_ALLOW;
+  #assert q_split_admit_cloud_inference_target_mode(QS_MODE_PRO, QS_EGRESS_PRO_CLOUD, QS_TARGET_DIRECT_HTTPS_PINNED, true, true, true, false, false, true, true) == QS_DECISION_ALLOW;
 }

@@ -1,0 +1,212 @@
+// #authority OpenAgents Two-Track Mode & Capability Egress Policy Wall
+// (`docs/audits/2026-12-07-local-vs-pro-two-track-architecture-audit.md` §6.1–6.2, #14458 Wave T0).
+//
+// Enforces the Local Zero-Spend & Zero-Cloud-Egress Law:
+//   - Canonical runtime tracks: OA_MODE_LOCAL (0) vs. OA_MODE_PRO (1).
+//   - Egress policies: OA_EGRESS_STRICT_LOCAL (0), OA_EGRESS_LOCAL_BYO (1), OA_EGRESS_PRO_CLOUD (2).
+//   - Unknown modes, policies, or capabilities fail closed (DENY).
+//   - Under OA_MODE_LOCAL or offline_forced, cloud inference/audio/sandbox/tool/sync/vault/relay/Slack
+//     capabilities unconditionally return OA_DECISION_DENY and cost MUST equal 0.
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/agent/mode-authority.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/agent/mode-authority.coax --changed origin/main
+#authority;
+
+OA_SCHEMA_MODE_STATE :: "openagents.mode.state.v1";
+OA_SCHEMA_MODE_CAP   :: "openagents.mode.capability.v1";
+
+// Canonical runtime tracks
+OA_MODE_LOCAL :: 0;
+OA_MODE_PRO   :: 1;
+
+// Egress policy tiers
+OA_EGRESS_STRICT_LOCAL :: 0; // Loopback + same-owner Tailnet/P2P only; zero external cloud or BYO remote
+OA_EGRESS_LOCAL_BYO    :: 1; // Local $0 + user-configured local BYO CLI delegates / self-hosted oat1_ GPUs
+OA_EGRESS_PRO_CLOUD    :: 2; // Authenticated Pro account with Convex sync + USD-credit cloud capabilities
+
+// Account plans
+OA_PLAN_LOCAL      :: 0;
+OA_PLAN_PRO        :: 1;
+OA_PLAN_ENTERPRISE :: 2;
+
+// Policy verdicts (deny > ask > allow)
+OA_DECISION_ALLOW :: 0;
+OA_DECISION_ASK   :: 1;
+OA_DECISION_DENY  :: 2;
+
+// Local-track capabilities (0..7)
+OA_CAP_LOCAL_INFERENCE :: 0;
+OA_CAP_LOCAL_AUDIO     :: 1;
+OA_CAP_LOCAL_PROJECT   :: 2;
+OA_CAP_LOCAL_MEMORY    :: 3;
+OA_CAP_LOCAL_VAULT     :: 4;
+OA_CAP_LOCAL_VM        :: 5;
+OA_CAP_LOCAL_ROUTINE   :: 6;
+OA_CAP_TAILNET_OWNER   :: 7;
+
+// Local-with-BYO capabilities (8..9)
+OA_CAP_BYO_DELEGATE    :: 8;
+OA_CAP_BYO_TUNNEL      :: 9;
+
+// Pro-track capabilities (10..18)
+OA_CAP_CLOUD_INFERENCE :: 10; // Metered USD credits
+OA_CAP_CLOUD_AUDIO     :: 11; // Metered USD credits (Transcribe 2 2B / Gemini 4 Live)
+OA_CAP_CLOUD_SANDBOX   :: 12; // Metered USD credits
+OA_CAP_CLOUD_TOOL      :: 13; // Pro cloud tools
+OA_CAP_CONVEX_SYNC     :: 14; // Pro real-time multi-device sync
+OA_CAP_WORKOS_REFRESH  :: 15; // Pro auth session refresh
+OA_CAP_GCS_VAULT       :: 16; // Pro cloud PQ vault replication
+OA_CAP_CLOUD_RELAY     :: 17; // Pro Nostr/fleet cloud relay
+OA_CAP_SLACK_HOSTED    :: 18; // Pro multiplayer Slack agent
+
+OA_CAP_MAX :: 18;
+
+// Normalizes a runtime track; unknown values fail closed to OA_MODE_LOCAL.
+oa_mode_normalize :: (mode: int) -> int #effects() {
+  if mode == OA_MODE_PRO { return OA_MODE_PRO; }
+  return OA_MODE_LOCAL;
+}
+
+oa_mode_is_local :: (mode: int) -> bool #effects() {
+  return oa_mode_normalize(mode) == OA_MODE_LOCAL;
+}
+
+oa_mode_name :: (mode: int) -> string #effects() {
+  if mode == OA_MODE_PRO { return "pro"; }
+  return "local";
+}
+
+// Parses CLI/env mode strings strictly; returns -1 on unknown input so callers fail closed.
+oa_mode_parse_cli :: (raw: string) -> int #effects(reads, traps) {
+  if raw == "local" { return OA_MODE_LOCAL; }
+  if raw == "pro" { return OA_MODE_PRO; }
+  return -1;
+}
+
+// Local Zero-Spend Law: in Local mode both USD-micros and msat costs MUST be strictly 0.
+oa_mode_allow_cost :: (mode: int, cost_usd_micros: int, cost_msat: int) -> bool #effects() {
+  if cost_usd_micros < 0 || cost_msat < 0 { return false; }
+  if mode != OA_MODE_PRO {
+    return cost_usd_micros == 0 && cost_msat == 0;
+  }
+  return true;
+}
+
+// Returns true for Pro capabilities that consume metered USD credits.
+oa_cap_is_metered_pro :: (cap: int) -> bool #effects() {
+  return cap == OA_CAP_CLOUD_INFERENCE || cap == OA_CAP_CLOUD_AUDIO || cap == OA_CAP_CLOUD_SANDBOX;
+}
+
+// Canonical Two-Track capability admission gate (fail-closed):
+//   - Unknown mode, egress_policy, or capability -> OA_DECISION_DENY.
+//   - Local capabilities (0..7) -> OA_DECISION_ALLOW (even when offline_forced == true).
+//   - BYO capabilities (8..9) -> denied when offline_forced or egress_policy == strict_local;
+//     allowed under local_with_byo or pro_cloud.
+//   - Pro capabilities (10..18) -> denied whenever mode != OA_MODE_PRO, offline_forced,
+//     egress_policy != OA_EGRESS_PRO_CLOUD, or !has_pro_session.
+//     Metered Pro capabilities (10..12) additionally require credit_usd_micros > 0.
+oa_mode_admit_capability :: (
+  mode: int,
+  egress_policy: int,
+  cap: int,
+  has_pro_session: bool,
+  credit_usd_micros: int,
+  offline_forced: bool
+) -> int #effects() {
+  if mode != OA_MODE_LOCAL && mode != OA_MODE_PRO { return OA_DECISION_DENY; }
+  if egress_policy < OA_EGRESS_STRICT_LOCAL || egress_policy > OA_EGRESS_PRO_CLOUD { return OA_DECISION_DENY; }
+  if cap < OA_CAP_LOCAL_INFERENCE || cap > OA_CAP_MAX { return OA_DECISION_DENY; }
+
+  // All local capabilities work at $0.00 in both Local and Pro, even offline.
+  if cap <= OA_CAP_TAILNET_OWNER {
+    return OA_DECISION_ALLOW;
+  }
+
+  // Anything beyond local/tailnet requires network egress.
+  if offline_forced { return OA_DECISION_DENY; }
+
+  // User-configured BYO external delegates & self-hosted GPU tunnels.
+  if cap == OA_CAP_BYO_DELEGATE || cap == OA_CAP_BYO_TUNNEL {
+    if egress_policy == OA_EGRESS_STRICT_LOCAL { return OA_DECISION_DENY; }
+    return OA_DECISION_ALLOW;
+  }
+
+  // Pro cloud capabilities require Pro mode, Pro cloud egress, and an authenticated Pro session.
+  if mode != OA_MODE_PRO || egress_policy != OA_EGRESS_PRO_CLOUD || !has_pro_session {
+    return OA_DECISION_DENY;
+  }
+  if oa_cap_is_metered_pro(cap) && credit_usd_micros <= 0 {
+    return OA_DECISION_DENY;
+  }
+  return OA_DECISION_ALLOW;
+}
+
+// ---------------------------------------------------------------- checks
+
+#test "mode normalization, parsing, and Local Zero-Spend Law" {
+  #assert oa_mode_normalize(OA_MODE_LOCAL) == OA_MODE_LOCAL;
+  #assert oa_mode_normalize(OA_MODE_PRO) == OA_MODE_PRO;
+  #assert oa_mode_normalize(-1) == OA_MODE_LOCAL && oa_mode_normalize(99) == OA_MODE_LOCAL;
+  #assert oa_mode_is_local(OA_MODE_LOCAL) && !oa_mode_is_local(OA_MODE_PRO) && oa_mode_is_local(42);
+  #assert oa_mode_name(OA_MODE_LOCAL) == "local" && oa_mode_name(OA_MODE_PRO) == "pro" && oa_mode_name(7) == "local";
+  #assert oa_mode_parse_cli("local") == OA_MODE_LOCAL;
+  #assert oa_mode_parse_cli("pro") == OA_MODE_PRO;
+  #assert oa_mode_parse_cli("") == -1 && oa_mode_parse_cli("cloud") == -1;
+
+  // Local Zero-Spend Law
+  #assert oa_mode_allow_cost(OA_MODE_LOCAL, 0, 0);
+  #assert !oa_mode_allow_cost(OA_MODE_LOCAL, 1, 0);
+  #assert !oa_mode_allow_cost(OA_MODE_LOCAL, 0, 1);
+  #assert !oa_mode_allow_cost(OA_MODE_LOCAL, -1, 0);
+  #assert !oa_mode_allow_cost(OA_MODE_PRO, -1, 0);
+  #assert !oa_mode_allow_cost(OA_MODE_PRO, 0, -1);
+  #assert oa_mode_allow_cost(OA_MODE_PRO, 0, 0);
+  #assert oa_mode_allow_cost(OA_MODE_PRO, 2500, 0);
+  #assert oa_mode_allow_cost(OA_MODE_PRO, 0, 1000);
+  #assert !oa_mode_allow_cost(99, 1, 0);
+}
+
+#test "capability admission enforces fail-closed Local, BYO, and Pro boundaries" {
+  // Invalid mode, egress, or capability always fails closed
+  #assert oa_mode_admit_capability(-1, OA_EGRESS_PRO_CLOUD, OA_CAP_LOCAL_INFERENCE, true, 1000, false) == OA_DECISION_DENY;
+  #assert oa_mode_admit_capability(2, OA_EGRESS_PRO_CLOUD, OA_CAP_LOCAL_INFERENCE, true, 1000, false) == OA_DECISION_DENY;
+  #assert oa_mode_admit_capability(OA_MODE_PRO, -1, OA_CAP_LOCAL_INFERENCE, true, 1000, false) == OA_DECISION_DENY;
+  #assert oa_mode_admit_capability(OA_MODE_PRO, 3, OA_CAP_LOCAL_INFERENCE, true, 1000, false) == OA_DECISION_DENY;
+  #assert oa_mode_admit_capability(OA_MODE_PRO, OA_EGRESS_PRO_CLOUD, -1, true, 1000, false) == OA_DECISION_DENY;
+  #assert oa_mode_admit_capability(OA_MODE_PRO, OA_EGRESS_PRO_CLOUD, OA_CAP_MAX + 1, true, 1000, false) == OA_DECISION_DENY;
+
+  // All local capabilities (0..7) allowed offline and signed out
+  for c: 0..<(OA_CAP_TAILNET_OWNER + 1) {
+    #assert oa_mode_admit_capability(OA_MODE_LOCAL, OA_EGRESS_STRICT_LOCAL, c, false, 0, true) == OA_DECISION_ALLOW;
+    #assert oa_mode_admit_capability(OA_MODE_PRO, OA_EGRESS_PRO_CLOUD, c, false, 0, true) == OA_DECISION_ALLOW;
+  }
+
+  // BYO capabilities denied under strict_local or offline_forced; allowed under local_with_byo or pro_cloud
+  for c: OA_CAP_BYO_DELEGATE..<(OA_CAP_BYO_TUNNEL + 1) {
+    #assert oa_mode_admit_capability(OA_MODE_LOCAL, OA_EGRESS_STRICT_LOCAL, c, false, 0, false) == OA_DECISION_DENY;
+    #assert oa_mode_admit_capability(OA_MODE_LOCAL, OA_EGRESS_LOCAL_BYO, c, false, 0, true) == OA_DECISION_DENY;
+    #assert oa_mode_admit_capability(OA_MODE_LOCAL, OA_EGRESS_LOCAL_BYO, c, false, 0, false) == OA_DECISION_ALLOW;
+    #assert oa_mode_admit_capability(OA_MODE_PRO, OA_EGRESS_PRO_CLOUD, c, false, 0, false) == OA_DECISION_ALLOW;
+  }
+
+  // All Pro capabilities denied in Local mode even if caller passes a cached session + credits
+  for c: OA_CAP_CLOUD_INFERENCE..<(OA_CAP_MAX + 1) {
+    #assert oa_mode_admit_capability(OA_MODE_LOCAL, OA_EGRESS_PRO_CLOUD, c, true, 1000000, false) == OA_DECISION_DENY;
+    #assert oa_mode_admit_capability(OA_MODE_PRO, OA_EGRESS_LOCAL_BYO, c, true, 1000000, false) == OA_DECISION_DENY;
+    #assert oa_mode_admit_capability(OA_MODE_PRO, OA_EGRESS_PRO_CLOUD, c, false, 1000000, false) == OA_DECISION_DENY;
+    #assert oa_mode_admit_capability(OA_MODE_PRO, OA_EGRESS_PRO_CLOUD, c, true, 1000000, true) == OA_DECISION_DENY;
+    #assert oa_mode_admit_capability(OA_MODE_PRO, OA_EGRESS_PRO_CLOUD, c, true, 1, false) == OA_DECISION_ALLOW;
+  }
+
+  // Metered Pro capabilities (10..12) require positive USD credits; non-metered Pro (13..18) allow 0 balance
+  for c: OA_CAP_CLOUD_INFERENCE..<(OA_CAP_CLOUD_SANDBOX + 1) {
+    #assert oa_cap_is_metered_pro(c);
+    #assert oa_mode_admit_capability(OA_MODE_PRO, OA_EGRESS_PRO_CLOUD, c, true, 0, false) == OA_DECISION_DENY;
+    #assert oa_mode_admit_capability(OA_MODE_PRO, OA_EGRESS_PRO_CLOUD, c, true, -5, false) == OA_DECISION_DENY;
+  }
+  for c: OA_CAP_CLOUD_TOOL..<(OA_CAP_MAX + 1) {
+    #assert !oa_cap_is_metered_pro(c);
+    #assert oa_mode_admit_capability(OA_MODE_PRO, OA_EGRESS_PRO_CLOUD, c, true, 0, false) == OA_DECISION_ALLOW;
+  }
+}

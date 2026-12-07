@@ -1,0 +1,103 @@
+// #authority Convex Sync Egress & Explicit Local -> Pro Promotion Gate
+// (`docs/audits/2026-12-07-local-vs-pro-two-track-architecture-audit.md` §6.2, #14458 Wave T0).
+//
+// Enforces two non-negotiable sync safety laws:
+//   1. Convex WebSocket egress (Connect/Authenticate/Mutation/ModifyQuerySet) is unconditionally
+//      refused unless mode == PRO, !offline_forced, sync_opt_in == true, token_valid == true,
+//      and scope_kind is valid. Cached tokens on disk can never dial Convex in Local mode.
+//   2. Switching from Local to Pro NEVER silently uploads pre-existing local items: every
+//      Local -> Pro promotion requires explicit_user_consent, !item_marked_local_only, and
+//      a clean deterministic secret scan.
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/convex-sync/sync-egress-gate.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/convex-sync/sync-egress-gate.coax --changed origin/main
+#authority;
+
+CXS_PROMOTE_SCHEMA :: "openagents.sync.promote.v1";
+
+CXS_MODE_LOCAL :: 0;
+CXS_MODE_PRO   :: 1;
+
+CXS_SCOPE_CONVERSATION :: 0;
+CXS_SCOPE_PROJECT      :: 1;
+CXS_SCOPE_MEMORY       :: 2;
+CXS_SCOPE_TRANSCRIPT   :: 3;
+CXS_SCOPE_VAULT        :: 4;
+CXS_SCOPE_MAX          :: 4;
+
+CXS_PROMOTE_ALLOW           :: 0;
+CXS_PROMOTE_DENY_MODE       :: 1;
+CXS_PROMOTE_DENY_CONSENT    :: 2;
+CXS_PROMOTE_DENY_LOCAL_ONLY :: 3;
+CXS_PROMOTE_DENY_SECRET     :: 4;
+CXS_PROMOTE_DENY_SCOPE      :: 5;
+
+// Fail-closed Convex WebSocket egress gate.
+cxs_admit_egress :: (
+  mode: int,
+  offline_forced: bool,
+  sync_opt_in: bool,
+  token_valid: bool,
+  scope_kind: int
+) -> bool #effects() {
+  if mode != CXS_MODE_PRO { return false; }
+  if offline_forced || !sync_opt_in || !token_valid { return false; }
+  if scope_kind < CXS_SCOPE_CONVERSATION || scope_kind > CXS_SCOPE_MAX { return false; }
+  return true;
+}
+
+// Fail-closed Local -> Pro selective promotion gate.
+cxs_admit_promotion :: (
+  mode: int,
+  offline_forced: bool,
+  explicit_user_consent: bool,
+  item_marked_local_only: bool,
+  secret_scan_clean: bool,
+  scope_kind: int
+) -> int #effects() {
+  if scope_kind < CXS_SCOPE_CONVERSATION || scope_kind > CXS_SCOPE_MAX {
+    return CXS_PROMOTE_DENY_SCOPE;
+  }
+  if mode != CXS_MODE_PRO || offline_forced {
+    return CXS_PROMOTE_DENY_MODE;
+  }
+  if !explicit_user_consent {
+    return CXS_PROMOTE_DENY_CONSENT;
+  }
+  if item_marked_local_only {
+    return CXS_PROMOTE_DENY_LOCAL_ONLY;
+  }
+  if !secret_scan_clean {
+    return CXS_PROMOTE_DENY_SECRET;
+  }
+  return CXS_PROMOTE_ALLOW;
+}
+
+// ---------------------------------------------------------------- checks
+
+#test "Convex egress refuses Local mode, offline lock, unconsented sync, invalid token, and bad scope" {
+  for s: CXS_SCOPE_CONVERSATION..<(CXS_SCOPE_MAX + 1) {
+    #assert cxs_admit_egress(CXS_MODE_PRO, false, true, true, s);
+    #assert !cxs_admit_egress(CXS_MODE_LOCAL, false, true, true, s);
+    #assert !cxs_admit_egress(CXS_MODE_PRO, true, true, true, s);
+    #assert !cxs_admit_egress(CXS_MODE_PRO, false, false, true, s);
+    #assert !cxs_admit_egress(CXS_MODE_PRO, false, true, false, s);
+  }
+  #assert !cxs_admit_egress(CXS_MODE_PRO, false, true, true, -1);
+  #assert !cxs_admit_egress(CXS_MODE_PRO, false, true, true, CXS_SCOPE_MAX + 1);
+  #assert !cxs_admit_egress(99, false, true, true, CXS_SCOPE_PROJECT);
+}
+
+#test "Local -> Pro selective promotion enforces scope, mode, consent, local_only flag, and secret scan" {
+  #assert cxs_admit_promotion(CXS_MODE_PRO, false, true, false, true, -1) == CXS_PROMOTE_DENY_SCOPE;
+  #assert cxs_admit_promotion(CXS_MODE_PRO, false, true, false, true, CXS_SCOPE_MAX + 1) == CXS_PROMOTE_DENY_SCOPE;
+  #assert cxs_admit_promotion(CXS_MODE_LOCAL, false, true, false, true, CXS_SCOPE_PROJECT) == CXS_PROMOTE_DENY_MODE;
+  #assert cxs_admit_promotion(CXS_MODE_PRO, true, true, false, true, CXS_SCOPE_PROJECT) == CXS_PROMOTE_DENY_MODE;
+  #assert cxs_admit_promotion(CXS_MODE_PRO, false, false, false, true, CXS_SCOPE_PROJECT) == CXS_PROMOTE_DENY_CONSENT;
+  #assert cxs_admit_promotion(CXS_MODE_PRO, false, true, true, true, CXS_SCOPE_MEMORY) == CXS_PROMOTE_DENY_LOCAL_ONLY;
+  #assert cxs_admit_promotion(CXS_MODE_PRO, false, true, false, false, CXS_SCOPE_TRANSCRIPT) == CXS_PROMOTE_DENY_SECRET;
+  for s: CXS_SCOPE_CONVERSATION..<(CXS_SCOPE_MAX + 1) {
+    #assert cxs_admit_promotion(CXS_MODE_PRO, false, true, false, true, s) == CXS_PROMOTE_ALLOW;
+  }
+}

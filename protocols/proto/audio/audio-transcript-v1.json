@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "title": "OpenAgents Two-Track Audio Transcript & Transcription Job Contracts (v1)",
+  "contracts": [
+    {
+      "id": "openagents.audio.transcript.v1",
+      "description": "Unified Local (Cohere Transcribe 2 Nano / Parakeet / on-device) and Pro (Cohere Transcribe 2 2B / Gemini 4 Live) transcript record.",
+      "fields": {
+        "schema": "openagents.audio.transcript.v1",
+        "transcript_id": "string (trsc_<ulid>)",
+        "mode": "string (local | pro)",
+        "source": "string (dictation | file | meeting | voice_live)",
+        "model_tier": "string (cohere-transcribe-2-nano | cohere-transcribe-2-2b | parakeet-tdt-0.6b-v3 | on-device | gemini-4-live)",
+        "language": "string (ISO-639-1 or auto)",
+        "text": "string",
+        "segments": "array<{ start_ms: integer, end_ms: integer, text: string, speaker?: string }>",
+        "duration_ms": "integer >= 0",
+        "cost_usd_micros": "integer >= 0 (strictly 0 in local)",
+        "sync_state": "string (local_only | pending_sync | synced)",
+        "created_ms": "integer >= 0"
+      }
+    },
+    {
+      "id": "openagents.audio.job.v1",
+      "description": "Long-form / diarized Pro cloud audio transcription request and metering receipt.",
+      "fields": {
+        "schema": "openagents.audio.job.v1",
+        "job_id": "string (ajob_<ulid>)",
+        "mode": "string (local | pro)",
+        "model_tier": "string (cohere-transcribe-2-nano | cohere-transcribe-2-2b)",
+        "diarize": "boolean",
+        "word_timestamps": "boolean",
+        "duration_ms": "integer >= 0",
+        "cost_usd_micros": "integer >= 0",
+        "status": "string (queued | running | completed | failed)"
+      }
+    }
+  ]
+}

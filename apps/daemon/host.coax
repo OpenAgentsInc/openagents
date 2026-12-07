@@ -472,6 +472,7 @@ HsHost :: struct {
   rq: [HS_RETAINED] [64] u8; rev: [HS_RETAINED] [64] u8; rexp: [HS_RETAINED] int; rn: [HS_RETAINED] int; rbody: [HS_RETAINED] [HS_REPLY_MAX] u8; rnext: int;
   seen: [256] [64] u8; nseen: int;   // event IDs already answered (two subscriptions overlap)
   started_at: int;
+  local_mode: bool; // --mode local: disables cloud Nostr relay and cloud fleet polling (#14458 Wave T0)
   environment:[1]EsHost;providers:[1]PaManager;station:[1]StCache;offers:[1]XoHost;
   runs:[1]DrHost;   // Coder Desktop's worker runs (host-runs.coax)
   phone:[1]PhHost;  // what this computer runs for a phone's chat (host-phone.coax)
@@ -688,10 +689,17 @@ hs_serve :: (args: [] Args) -> int {
   configured:=es_load_configuration(h[0].environment[..]);
   local_listener:=es_local_listen();if local_listener<0 {tool_errln("Could not open the protected local environment socket.");return 1;}
   defer {_ = cxsock_close(local_listener);}
+  mb: [32] u8; env_mode := proc_getenv("OPENAGENTS_MODE", mb[..]);
+  mode_arg := args_value(args, "--mode", ifx env_mode.count > 0 then env_mode else "");
+  if mode_arg.count > 0 && mode_arg != "local" && mode_arg != "pro" {
+    tool_errln("coder host: --mode must be local or pro");
+    return 2;
+  }
+  h[0].local_mode = (mode_arg == "local");
   eb: [512] u8; env := proc_getenv("OPENAGENTS_NIP_HOST_RELAY", eb[..]);
   relay := args_value(args, "--relay", ifx env.count > 0 then env else HS_RELAY);
   if relay.count > 500 || !relay_uri(relay).ok { tool_errln("coder host: --relay is a ws:// or wss:// URL with a host name (ws://localhost:7777, not an IP address)"); return 2; }
-  h[0].nrelay = hs_set(h[0].relay[..], relay);
+  h[0].nrelay = hs_set(h[0].relay[..], ifx h[0].local_mode then "" else relay);
   h[0].started_at = hs_now();
   dm_write_discovery(h,true);
   defer {dm_write_discovery(h,false);}
@@ -711,22 +719,28 @@ hs_serve :: (args: [] Args) -> int {
   nb: [100] u8; npub := hs_npub(h[0].x[..], nb[..]);
   lb: [700] u8; ln := hs_cat(lb[..], 0, "Coder host "); ln = hs_cat(lb[..], ln, npub);
   ln = hs_cat(lb[..], ln, " ("); ln = hs_cat(lb[..], ln, cast(string) h[0].xhex[..]); ln = hs_cat(lb[..], ln, ")");
-  ln = hs_cat(lb[..], ln, " on "); ln = hs_cat(lb[..], ln, relay); ln = hs_cat(lb[..], ln, ", engine "); ln = hs_cat(lb[..], ln, engine);
-  hs_outln(cast(string) lb[0..<ln]);
-  hs_outln("Paste this key into Your computer in Settings, This machine on openagents.com to pair this computer.");
+  if h[0].local_mode {
+    ln = hs_cat(lb[..], ln, " in local mode (cloud relay disabled), engine "); ln = hs_cat(lb[..], ln, engine);
+    hs_outln(cast(string) lb[0..<ln]);
+  } else {
+    ln = hs_cat(lb[..], ln, " on "); ln = hs_cat(lb[..], ln, relay); ln = hs_cat(lb[..], ln, ", engine "); ln = hs_cat(lb[..], ln, engine);
+    hs_outln(cast(string) lb[0..<ln]);
+    hs_outln("Paste this key into Your computer in Settings, This machine on openagents.com to pair this computer.");
+  }
   retry_at := 0;
-  no_relay := args_has(args, "--no-relay");
+  no_relay := h[0].local_mode || args_has(args, "--no-relay");
   tailnet_srv: [1] HtTailnetServer;
   ht_srv_start(h, tailnet_srv[..], args);
   defer { ht_srv_close(tailnet_srv[..]); }
   defer { sc_webhook_close(h[0].sched[..]); }
   fl_b: [1] FlHost;
-  fl_init(h, fl_b[..], args);
+  if !h[0].local_mode { fl_init(h, fl_b[..], args); }
   hi_b: [1] HiGateway;
   hi_start(h, hi_b[..], tailnet_srv[..], args);
   defer { hi_close(hi_b[..]); }
   while end_at == 0 || hs_now() < end_at {
-    es_tick(h);pa_tick(h);xt_tick(h);xo_tick(h);dr_tick(h);ph_tick(h);sc_tick(h);fl_tick(h, fl_b[..]);
+    es_tick(h);pa_tick(h);xt_tick(h);xo_tick(h);dr_tick(h);ph_tick(h);sc_tick(h);
+    if !h[0].local_mode { fl_tick(h, fl_b[..]); }
     if fl_b[0].should_exit { break; }
     handled_local := false;
     for lk: 0..<8 { if !es_local_tick(h,local_listener,w_b[..],st_b[..],statebuf[..],file[..],out[..]) { break; } handled_local = true; }

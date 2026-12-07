@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "title": "OpenAgents Pro Pure USD-Micros Credit Admission & Settlement Contract (v1)",
+  "contracts": [
+    {
+      "id": "openagents.pay.usd-credit.v1",
+      "description": "Pure integer USD-micros (1 USD = 1_000_000 micros) admission, hold, debit, refund, and spend-cap contract across all v1.0 Pro surfaces (zero BTC/msat coupling).",
+      "fields": {
+        "schema": "openagents.pay.usd-credit.v1",
+        "mode": "string (local | pro)",
+        "work_kind": "string (inference | sandbox | audio | voice_live | slack)",
+        "balance_usd_micros": "integer >= 0",
+        "hold_usd_micros": "integer >= 0",
+        "debit_usd_micros": "integer >= 0 (strictly 0 in local)",
+        "refund_usd_micros": "integer >= 0",
+        "monthly_cap_usd_micros": "integer >= 0 (0 means uncapped)",
+        "spent_month_usd_micros": "integer >= 0"
+      }
+    }
+  ]
+}

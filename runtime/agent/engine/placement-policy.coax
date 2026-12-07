@@ -8,9 +8,13 @@
 //   ./coax/bin/coax mutate runtime/agent/engine/placement-policy.coax
 #authority;
 
-PL_TIER_CLOUD_TOOLS :: 1;
-PL_TIER_COMPUTER    :: 2;
-PL_TIER_SANDBOX     :: 3;
+PL_TIER_REFUSE_LOCAL :: 0;
+PL_TIER_CLOUD_TOOLS  :: 1;
+PL_TIER_COMPUTER     :: 2;
+PL_TIER_SANDBOX      :: 3;
+
+PL_MODE_LOCAL        :: 0;
+PL_MODE_PRO          :: 1;
 
 PL_WORK_READ_ONLY   :: 0;
 PL_WORK_CODE_EXEC   :: 1;
@@ -92,7 +96,27 @@ pl_decide_auto :: (work_kind: int, parallel_cloud: bool, has_station: bool, st: 
   return PlDecision.{tier = PL_TIER_CLOUD_TOOLS, station_status = PL_ST_OFFLINE, reason = "No enrolled computer linked and Cloud Sandbox unfunded; using Cloud Tools"};
 }
 
+// Mode-aware Auto execution target placement (#14458 Wave T0):
+//   - In PL_MODE_LOCAL (or any non-PRO mode, fail-closed), NEVER routes to PL_TIER_CLOUD_TOOLS
+//     or PL_TIER_SANDBOX (including PL_WORK_READ_ONLY and station overflow). Routes to
+//     PL_TIER_COMPUTER when a healthy local station exists, else PL_TIER_REFUSE_LOCAL.
+//   - In PL_MODE_PRO, preserves existing pl_decide_auto tiering across Cloud Tools, Computer, and Sandbox.
+pl_decide_auto_v2 :: (mode: int, work_kind: int, parallel_cloud: bool, has_station: bool, st: PlStation, sandbox_funded: bool) -> PlDecision #effects(all) {
+  if mode != PL_MODE_PRO {
+    if has_station {
+      el := pl_station_eligible(st);
+      if el == PL_ST_OK {
+        return PlDecision.{tier = PL_TIER_COMPUTER, station_status = PL_ST_OK, reason = "Local mode: routed to local computer ($0)"};
+      }
+      return PlDecision.{tier = PL_TIER_REFUSE_LOCAL, station_status = el, reason = "Local mode: local computer unavailable; cloud execution disabled"};
+    }
+    return PlDecision.{tier = PL_TIER_REFUSE_LOCAL, station_status = PL_ST_OFFLINE, reason = "Local mode: no local computer available; cloud execution disabled"};
+  }
+  return pl_decide_auto(work_kind, parallel_cloud, has_station, st, sandbox_funded);
+}
+
 pl_tier_compute :: (tier: int) -> string #effects(all) {
+  if tier == PL_TIER_REFUSE_LOCAL { return "refused_local"; }
   if tier == PL_TIER_COMPUTER { return "local"; }
   if tier == PL_TIER_SANDBOX { return "sandbox"; }
   return "cloud";
@@ -207,4 +231,28 @@ pl_classify_prompt :: (prompt: string) -> int #effects(all) {
   #assert pl_classify_prompt("COMMIT changes") == PL_WORK_CODE_EXEC;
   #assert pl_classify_prompt("Open SHELL") == PL_WORK_CODE_EXEC;
   #assert pl_classify_prompt("COAX check") == PL_WORK_CODE_EXEC;
+}
+
+#test "mode-aware Auto placement (pl_decide_auto_v2) never leaks to cloud in Local mode (#14458)" {
+  ok_st := PlStation.{online = true, repo_matched = true, keep_clear = false, active_turns = 0, max_turns = 2, cpu_pct = 20, free_ram_mb = 8192, free_disk_mb = 20000};
+  busy_st := ok_st; busy_st.cpu_pct = 92;
+
+  // Local mode keeps read-only AND code-exec strictly local ($0), never Cloud Tools or Cloud Sandbox
+  d1 := pl_decide_auto_v2(PL_MODE_LOCAL, PL_WORK_READ_ONLY, true, true, ok_st, true);
+  #assert d1.tier == PL_TIER_COMPUTER && d1.station_status == PL_ST_OK && d1.reason == "Local mode: routed to local computer ($0)";
+  d2 := pl_decide_auto_v2(PL_MODE_LOCAL, PL_WORK_CODE_EXEC, true, true, busy_st, true);
+  #assert d2.tier == PL_TIER_REFUSE_LOCAL && d2.station_status == PL_ST_BUSY && d2.reason == "Local mode: local computer unavailable; cloud execution disabled";
+  d3 := pl_decide_auto_v2(PL_MODE_LOCAL, PL_WORK_READ_ONLY, false, false, ok_st, true);
+  #assert d3.tier == PL_TIER_REFUSE_LOCAL && d3.station_status == PL_ST_OFFLINE && d3.reason == "Local mode: no local computer available; cloud execution disabled";
+  #assert pl_tier_compute(PL_TIER_REFUSE_LOCAL) == "refused_local";
+
+  // Unknown mode fails closed to Local behavior
+  d4 := pl_decide_auto_v2(99, PL_WORK_READ_ONLY, true, false, ok_st, true);
+  #assert d4.tier == PL_TIER_REFUSE_LOCAL;
+
+  // Pro mode preserves cloud placement behavior
+  d5 := pl_decide_auto_v2(PL_MODE_PRO, PL_WORK_READ_ONLY, false, true, ok_st, true);
+  #assert d5.tier == PL_TIER_CLOUD_TOOLS;
+  d6 := pl_decide_auto_v2(PL_MODE_PRO, PL_WORK_CODE_EXEC, false, true, busy_st, true);
+  #assert d6.tier == PL_TIER_SANDBOX;
 }

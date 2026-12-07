@@ -88,6 +88,7 @@ dm_write_discovery :: (h:[]HsHost,alive:bool) #effects(all) {
   jo_key(o[..],"host");jo_str(o[..],cast(string)h[0].xhex[..]);
   jo_key(o[..],"started_at");jo_int(o[..],h[0].started_at);
   jo_key(o[..],"updated_at");jo_int(o[..],hs_now());
+  jo_key(o[..],"mode");jo_str(o[..],ifx h[0].local_mode then "local" else "pro");
   jo_key(o[..],"relay");jo_str(o[..],cast(string)h[0].relay[0..<h[0].nrelay]);
   sock:[1400]u8;sp:=es_path("service.sock",sock[..]);
   jo_key(o[..],"socket");jo_str(o[..],sp);

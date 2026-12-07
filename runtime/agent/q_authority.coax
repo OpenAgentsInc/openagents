@@ -115,6 +115,43 @@ q_auth_two_gate_escalation :: (
   return ifx tainted then QA_ESC_ASK_TAINT else QA_ESC_ALLOW;
 }
 
+// Two-Track mode & egress policy constants (#14458 Wave T0)
+QA_MODE_LOCAL          :: 0;
+QA_MODE_PRO            :: 1;
+QA_EGRESS_STRICT_LOCAL :: 0;
+QA_EGRESS_LOCAL_BYO    :: 1;
+QA_EGRESS_PRO_CLOUD    :: 2;
+
+// 3b. Mode-aware Two-Gate Sovereign Cloud Escalation (#14458 Wave T0):
+//     - Invalid mode or invalid egress_policy fails closed to QA_ESC_STAY_LOCAL.
+//     - Under QA_EGRESS_STRICT_LOCAL (strict offline Local), NEVER escalates to external cloud delegates.
+//     - Under QA_MODE_LOCAL with QA_EGRESS_LOCAL_BYO or QA_MODE_PRO with QA_EGRESS_PRO_CLOUD,
+//       evaluates q_auth_two_gate_escalation(...) normally.
+q_auth_two_gate_escalation_mode :: (
+  mode: int,
+  egress_policy: int,
+  delegate_connected: bool,
+  explicit_user_tag: bool,
+  initial_tokens: int,
+  consecutive_think_caps: int,
+  made_edit: bool,
+  unchanged_fail_cycles: int,
+  tainted: bool
+) -> int #effects(all) {
+  if mode != QA_MODE_LOCAL && mode != QA_MODE_PRO { return QA_ESC_STAY_LOCAL; }
+  if egress_policy <= QA_EGRESS_STRICT_LOCAL || egress_policy > QA_EGRESS_PRO_CLOUD { return QA_ESC_STAY_LOCAL; }
+  if mode == QA_MODE_LOCAL && egress_policy != QA_EGRESS_LOCAL_BYO { return QA_ESC_STAY_LOCAL; }
+  return q_auth_two_gate_escalation(
+    delegate_connected,
+    explicit_user_tag,
+    initial_tokens,
+    consecutive_think_caps,
+    made_edit,
+    unchanged_fail_cycles,
+    tainted
+  );
+}
+
 // 4. Expected-total-cost routing objective L(pi) in basis-point-cents (`symbolic-reasoning-lessons.md` Contract 8):
 //    L(pi) = compute_cents * 10000 + lambda_time_bps * t_agent_sec + (10000 - pass_bps) * fallback_cents
 //    Returns -1 on out-of-range inputs so callers fail closed.
@@ -361,4 +398,23 @@ q_auth_delegate_gate :: (
   #assert q_auth_delegate_gate(true, QA_DEL_MODE_READ_ONLY, QA_DECISION_ALLOW, true, true, true) == QA_DECISION_ASK;
   #assert q_auth_delegate_gate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, true, true, true) == QA_DECISION_ASK;
   #assert q_auth_delegate_gate(true, QA_DEL_MODE_IN_PLACE, QA_DECISION_ALLOW, true, true, true) == QA_DECISION_ASK;
+}
+
+#test "q_authority: mode-aware escalation refuses cloud delegates in strict_local (#14458)" {
+  // Invalid mode or egress fails closed to STAY_LOCAL
+  #assert q_auth_two_gate_escalation_mode(-1, QA_EGRESS_PRO_CLOUD, true, true, 0, 0, false, 0, false) == QA_ESC_STAY_LOCAL;
+  #assert q_auth_two_gate_escalation_mode(2, QA_EGRESS_PRO_CLOUD, true, true, 0, 0, false, 0, false) == QA_ESC_STAY_LOCAL;
+  #assert q_auth_two_gate_escalation_mode(QA_MODE_PRO, -1, true, true, 0, 0, false, 0, false) == QA_ESC_STAY_LOCAL;
+  #assert q_auth_two_gate_escalation_mode(QA_MODE_PRO, 3, true, true, 0, 0, false, 0, false) == QA_ESC_STAY_LOCAL;
+
+  // strict_local always stays local even with explicit user tag
+  #assert q_auth_two_gate_escalation_mode(QA_MODE_LOCAL, QA_EGRESS_STRICT_LOCAL, true, true, 300000, 3, false, 4, false) == QA_ESC_STAY_LOCAL;
+  #assert q_auth_two_gate_escalation_mode(QA_MODE_PRO, QA_EGRESS_STRICT_LOCAL, true, true, 300000, 3, false, 4, false) == QA_ESC_STAY_LOCAL;
+  // Local mode with mismatched PRO_CLOUD egress fails closed
+  #assert q_auth_two_gate_escalation_mode(QA_MODE_LOCAL, QA_EGRESS_PRO_CLOUD, true, true, 0, 0, false, 0, false) == QA_ESC_STAY_LOCAL;
+
+  // Local with BYO and Pro with Cloud delegate normally
+  #assert q_auth_two_gate_escalation_mode(QA_MODE_LOCAL, QA_EGRESS_LOCAL_BYO, true, true, 0, 0, false, 0, false) == QA_ESC_ALLOW;
+  #assert q_auth_two_gate_escalation_mode(QA_MODE_LOCAL, QA_EGRESS_LOCAL_BYO, true, true, 0, 0, false, 0, true) == QA_ESC_ASK_TAINT;
+  #assert q_auth_two_gate_escalation_mode(QA_MODE_PRO, QA_EGRESS_PRO_CLOUD, true, true, 0, 0, false, 0, false) == QA_ESC_ALLOW;
 }
