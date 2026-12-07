@@ -671,4 +671,84 @@
       transition: none;
     }
   }
+
+  /* =============================================
+    HintTriad and HintTiles
+  ============================================= */
+  .oa-hint {
+    display: grid;
+    grid-template-columns: var(--oa-tile, 36px) minmax(0, 20ch);
+    align-content: start;
+    gap: 2px 12px;
+    font-family: var(--_font);
+    font-size: var(--_text-micro);
+    line-height: 16px;
+    color: var(--_ink-muted);
+    transition: opacity var(--_dur-fast) var(--_ease),
+      visibility 0s linear 0s;
+  }
+  .oa-hint > .oa-glyph-tile {
+    grid-row: span 2;
+  }
+  .oa-hint-name {
+    align-self: end;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--_ink-primary);
+    font-weight: 500;
+  }
+  /* One sentence: at most 20 characters wide and 3 lines. */
+  .oa-hint-sentence {
+    display: -webkit-box;
+    max-width: 20ch;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+  }
+  /* A closed hint leaves the screen but stays in the accessibility tree's
+     description of its control. */
+  .oa-hint[data-open="false"] {
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--_dur-fast) var(--_ease),
+      visibility 0s linear var(--_dur-fast);
+  }
+
+  .oa-hint-tiles {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .oa-hint-tiles[data-placement="above"] {
+    flex-direction: column-reverse;
+  }
+  .oa-hint-tiles[data-placement="beside"] {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 16px;
+  }
+  .oa-hint-tiles-row {
+    display: flex;
+    gap: 8px;
+  }
+  .oa-hint-tiles[data-placement="beside"] > .oa-hint-tiles-row {
+    flex-direction: column;
+  }
+  /* Every hint shares one cell, so the slot is as large as the largest hint
+     and nothing moves when the hint changes. */
+  .oa-hint-slot {
+    display: grid;
+  }
+  .oa-hint-slot > .oa-hint {
+    grid-area: 1 / 1;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .oa-hint,
+    .oa-hint[data-open="false"] {
+      transition: none;
+    }
+  }
 }
