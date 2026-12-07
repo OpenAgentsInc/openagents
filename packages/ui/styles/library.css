@@ -1,0 +1,572 @@
+/* The component library shell at /library (@openagentsinc/ui/library,
+ * docs/design/COMPONENT-LIBRARY.md §2.3). The shell follows the system it
+ * documents: Darklit only, the void as ground, hairlines, no shadows, Inter,
+ * nothing under 12px, radii 8 and 12, one curve at 140 and 220ms.
+ *
+ * Every value reads a `--oa-*` token. Until the token files land, each alias
+ * falls back to the semantic variable it replaces, so this file holds no
+ * colour literal of its own.
+ */
+
+@layer oa.workbench {
+  .oa-lib-root {
+    --_void: var(--oa-void, black);
+    --_surface-0: var(--oa-surface-0, var(--color-surface-secondary));
+    --_surface-1: var(--oa-surface-1, var(--color-surface-tertiary));
+    --_surface-2: var(--oa-surface-2, var(--color-surface-elevated));
+    --_hairline-subtle: var(--oa-hairline-subtle, var(--color-border-subtle));
+    --_hairline: var(--oa-hairline, var(--color-border));
+    --_hairline-strong: var(--oa-hairline-strong, var(--color-border-strong));
+    --_ink-primary: var(--oa-ink-primary, var(--color-text));
+    --_ink-body: var(--oa-ink-body, var(--color-text-secondary));
+    --_ink-muted: var(--oa-ink-muted, var(--color-text-tertiary));
+    --_ink-faint: var(--oa-ink-faint, var(--color-text-tertiary));
+    --_radius-control: var(--oa-radius-control, 8px);
+    --_radius-card: var(--oa-radius-card, 12px);
+    --_ease: var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1));
+    --_fast: var(--oa-dur-fast, 140ms);
+    --_base: var(--oa-dur-base, 220ms);
+
+    color: var(--_ink-body);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 18px;
+    font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* The page never scrolls or bounces. Three inner panes scroll instead. */
+  .oa-lib-shell {
+    position: fixed;
+    inset: 0;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    overflow: hidden;
+    overscroll-behavior: none;
+    background: var(--_void);
+  }
+
+  /* Left: the tree. The ring at the top left toggles it. */
+  .oa-lib-nav {
+    display: flex;
+    flex-direction: column;
+    width: 232px;
+    min-height: 0;
+    padding: 6px 8px 0;
+    transition: width var(--_base) var(--_ease);
+  }
+  .oa-lib-nav[data-open="closed"] {
+    width: 52px;
+  }
+  .oa-lib-nav[data-open="closed"] .oa-lib-tree {
+    display: none;
+  }
+
+  .oa-lib-ring-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 36px;
+    height: 36px;
+    border: 0;
+    border-radius: var(--_radius-control);
+    background: transparent;
+    color: var(--_ink-primary);
+    cursor: pointer;
+  }
+  .oa-lib-ring-toggle:hover {
+    background: var(--_surface-1);
+  }
+  .oa-lib-ring-toggle:focus-visible,
+  .oa-lib-chip:focus-visible,
+  .oa-lib-tree a:focus-visible,
+  .oa-lib-tree button:focus-visible {
+    outline: 1px solid var(--_hairline-strong);
+    outline-offset: 1px;
+  }
+
+  .oa-lib-tree {
+    flex: 1;
+    min-height: 0;
+    margin: 4px 0 0;
+    padding: 0 0 32px 10px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    list-style: none;
+  }
+  .oa-lib-tree ul {
+    margin: 0 0 0 7px;
+    padding: 0 0 4px 12px;
+    border-left: 1px solid var(--_hairline);
+    list-style: none;
+  }
+  .oa-lib-tree li {
+    margin: 0;
+  }
+  .oa-lib-tree a,
+  .oa-lib-tree button {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 26px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--_radius-control);
+    background: transparent;
+    color: var(--_ink-muted);
+    font: inherit;
+    text-align: left;
+    text-decoration: none;
+    cursor: pointer;
+    transition: color var(--_fast) var(--_ease), background-color var(--_fast) var(--_ease);
+  }
+  .oa-lib-tree a:hover,
+  .oa-lib-tree button:hover {
+    background: var(--_surface-1);
+    color: var(--_ink-body);
+  }
+  .oa-lib-tree [aria-current="page"],
+  .oa-lib-tree [aria-expanded="true"] > button,
+  .oa-lib-tree [aria-expanded="true"] > a {
+    color: var(--_ink-primary);
+  }
+
+  /* Centre: the bar and the canvas. */
+  .oa-lib-main {
+    display: grid;
+    grid-template-rows: 48px minmax(0, 1fr);
+    min-width: 0;
+    min-height: 0;
+  }
+  .oa-lib-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    min-width: 0;
+    padding: 0 16px 0 8px;
+  }
+  .oa-lib-title {
+    margin: 0;
+    overflow: hidden;
+    color: var(--_ink-primary);
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 21px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .oa-lib-chips {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 16px;
+  }
+  .oa-lib-chip-group {
+    display: flex;
+    gap: 4px;
+  }
+  .oa-lib-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-control);
+    background: transparent;
+    color: var(--_ink-muted);
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    transition: color var(--_fast) var(--_ease), border-color var(--_fast) var(--_ease);
+  }
+  .oa-lib-chip:hover {
+    color: var(--_ink-body);
+  }
+  .oa-lib-chip[aria-pressed="true"] {
+    border-color: var(--_hairline-strong);
+    color: var(--_ink-primary);
+  }
+  .oa-lib-chip[data-glyph] {
+    padding: 0 4px;
+  }
+
+  .oa-lib-scroll {
+    min-width: 0;
+    min-height: 0;
+    padding: 8px 16px 24px;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .oa-lib-frame {
+    /* A containing block, so a fixed toast or sheet stays inside the frame. */
+    contain: layout;
+    display: flex;
+    min-height: 100%;
+    margin: 0 auto;
+    border: 1px solid var(--_hairline-subtle);
+    border-radius: var(--_radius-card);
+  }
+  .oa-lib-frame[data-viewport="390"] {
+    width: 390px;
+  }
+  .oa-lib-frame[data-viewport="768"] {
+    width: 768px;
+  }
+  .oa-lib-frame[data-viewport="1440"] {
+    width: 100%;
+    max-width: 1440px;
+  }
+
+  /* The stage is the ground a story stands on. The harness in tests uses it alone. */
+  .oa-lib-stage {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    min-height: 240px;
+    padding: 32px;
+    border-radius: inherit;
+    background: var(--_void);
+  }
+  .oa-lib-stage[data-layout="fill"] {
+    display: block;
+    padding: 0;
+  }
+  .oa-lib-stage[data-ground="surface-0"] {
+    background: var(--_surface-0);
+  }
+  .oa-lib-stage[data-ground="surface-1"] {
+    background: var(--_surface-1);
+  }
+  .oa-lib-stage[data-reduced-motion="true"] *,
+  .oa-lib-stage[data-reduced-motion="true"] *::before,
+  .oa-lib-stage[data-reduced-motion="true"] *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+
+  /* The matrix: every combination of a story's args. */
+  .oa-lib-matrix {
+    border-collapse: separate;
+    border-spacing: 20px 14px;
+  }
+  .oa-lib-matrix th {
+    color: var(--_ink-muted);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 16px;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .oa-lib-matrix td {
+    vertical-align: middle;
+  }
+
+  /* Right: the inspector, a Layer-1 card. */
+  .oa-lib-inspector {
+    width: 292px;
+    min-height: 0;
+    padding: 8px 16px 24px 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .oa-lib-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    width: 276px;
+    padding: 16px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-card);
+    background: var(--_surface-1);
+  }
+  .oa-lib-card-rule {
+    height: 1px;
+    margin: 0;
+    border: 0;
+    background: var(--_hairline-subtle);
+  }
+  .oa-lib-controls {
+    display: flex;
+    flex-direction: column;
+  }
+  .oa-lib-control {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 40px;
+  }
+  .oa-lib-control + .oa-lib-control {
+    border-top: 1px solid var(--_hairline-subtle);
+  }
+  .oa-lib-control[data-kind="select-many"],
+  .oa-lib-control[data-kind="text"] {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 8px 0;
+  }
+  .oa-lib-control-name {
+    flex: none;
+    color: var(--_ink-body);
+  }
+  .oa-lib-control-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .oa-lib-pair {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    margin: 0;
+  }
+  .oa-lib-pair > :first-child {
+    color: var(--_ink-primary);
+    font-weight: 450;
+  }
+  .oa-lib-pair > :last-child {
+    overflow: hidden;
+    color: var(--_ink-muted);
+    font-variant-numeric: tabular-nums;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .oa-lib-pair[data-over="true"] > :last-child {
+    color: var(--oa-sem-alert, var(--color-text-danger-outline));
+  }
+  .oa-lib-token-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    color: var(--_ink-muted);
+    list-style: none;
+  }
+  .oa-lib-link {
+    color: var(--_ink-primary);
+    text-decoration: underline;
+    text-decoration-color: var(--_hairline-strong);
+    text-underline-offset: 3px;
+  }
+
+  /* Foundations pages. */
+  .oa-lib-page {
+    display: flex;
+    flex-direction: column;
+    gap: 40px;
+    width: 100%;
+    max-width: 880px;
+    margin: 0 auto;
+    padding: 32px;
+  }
+  .oa-lib-section {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .oa-lib-section > h3 {
+    margin: 0;
+    color: var(--_ink-primary);
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 21px;
+  }
+  .oa-lib-rows {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .oa-lib-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 44px;
+    padding: 6px 0;
+  }
+  .oa-lib-row + .oa-lib-row {
+    border-top: 1px solid var(--_hairline-subtle);
+  }
+  .oa-lib-row > .oa-lib-pair {
+    flex: 1;
+  }
+  .oa-lib-root code {
+    color: var(--_ink-muted);
+    font-size: 12.5px;
+    line-height: 20px;
+  }
+  .oa-lib-swatch {
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-control);
+    background: var(--swatch);
+  }
+  .oa-lib-swatch[data-shape="ring"] {
+    width: 14px;
+    height: 14px;
+    margin: 0 9px;
+    border: 1.25px solid var(--swatch);
+    border-radius: 9999px;
+    background: transparent;
+  }
+  .oa-lib-swatch[data-shape="line"] {
+    height: 1px;
+    border: 0;
+    border-radius: 0;
+  }
+  .oa-lib-sample {
+    margin: 0;
+    color: var(--_ink-primary);
+  }
+  .oa-lib-bar-sample {
+    flex: none;
+    height: 8px;
+    border-radius: 0;
+    background: var(--_ink-faint);
+  }
+  .oa-lib-radius-sample {
+    flex: none;
+    width: 56px;
+    height: 40px;
+    border: 1px solid var(--_hairline-strong);
+  }
+  .oa-lib-motion-track {
+    position: relative;
+    flex: 1;
+    height: 12px;
+  }
+  .oa-lib-motion-dot {
+    position: absolute;
+    top: 1px;
+    left: 0;
+    width: 10px;
+    height: 10px;
+    border: 1.25px solid var(--_ink-primary);
+    border-radius: 9999px;
+    transition-property: left;
+    transition-timing-function: var(--_ease);
+  }
+  .oa-lib-motion-track[data-moved="true"] .oa-lib-motion-dot {
+    left: calc(100% - 10px);
+  }
+  .oa-lib-skeleton {
+    flex: 1;
+    height: 18px;
+    border-radius: var(--_radius-control);
+    background: var(--_surface-2);
+    animation: oa-lib-fade-in var(--_base) var(--_ease) both;
+  }
+  .oa-lib-dim {
+    opacity: 0.15;
+    transition: opacity var(--_base) var(--_ease);
+  }
+  .oa-lib-icon-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+    gap: 4px 16px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .oa-lib-icon-cell {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 36px;
+    color: var(--_ink-body);
+  }
+  .oa-lib-icon-cell > span:last-child {
+    overflow: hidden;
+    color: var(--_ink-muted);
+    font-size: 12px;
+    line-height: 16px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .oa-lib-budget-pair {
+    display: grid;
+    grid-template-columns: 96px minmax(0, 1fr) minmax(0, 1fr) 40px;
+    align-items: baseline;
+    gap: 16px;
+    min-height: 44px;
+    padding: 10px 0;
+  }
+  .oa-lib-budget-pair + .oa-lib-budget-pair {
+    border-top: 1px solid var(--_hairline-subtle);
+  }
+  .oa-lib-budget-pair > :nth-child(1) {
+    color: var(--_ink-primary);
+  }
+  .oa-lib-budget-pair > :nth-child(2) {
+    color: var(--_ink-faint);
+    text-decoration: line-through;
+  }
+  .oa-lib-budget-pair > :nth-child(3) {
+    color: var(--_ink-body);
+  }
+  .oa-lib-budget-pair > :nth-child(4) {
+    color: var(--_ink-muted);
+    font-variant-numeric: tabular-nums;
+    text-align: right;
+  }
+
+  @keyframes oa-lib-fade-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .oa-lib-root *,
+    .oa-lib-root *::before,
+    .oa-lib-root *::after {
+      animation-duration: 1ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 1ms !important;
+    }
+  }
+
+  /* Narrow screens: the tree and the inspector give the canvas the width. */
+  @media (max-width: 900px) {
+    .oa-lib-inspector {
+      display: none;
+    }
+    /* Before the browser reports its width, a narrow screen starts closed. */
+    .oa-lib-nav[data-open="auto"] {
+      width: 52px;
+    }
+    .oa-lib-nav[data-open="auto"] .oa-lib-tree {
+      display: none;
+    }
+    /* Open, the tree lies over the canvas and the canvas dims. */
+    .oa-lib-nav[data-open="open"] {
+      position: absolute;
+      inset: 0 auto 0 0;
+      z-index: 1;
+      background: var(--_surface-0);
+    }
+    .oa-lib-nav[data-open="open"] + .oa-lib-main {
+      margin-left: 52px;
+      opacity: 0.15;
+    }
+    .oa-lib-chip-group[data-optional] {
+      display: none;
+    }
+  }
+}

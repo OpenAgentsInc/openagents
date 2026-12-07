@@ -601,7 +601,31 @@ export const isUiShowcaseRoute = (route: AppRoute): boolean =>
   route._tag === "UiSidebar" ||
   route._tag === "UiComposer" ||
   route._tag === "UiDesktopKit" ||
-  route._tag === "UiMultiplayer"
+  route._tag === "UiMultiplayer" ||
+  isLibraryRoute(route)
+
+/** `/library` and its deep links, `/library/:group/:component/:story`. */
+export const isLibraryRoute = (route: AppRoute): boolean =>
+  route._tag === "Library" ||
+  route._tag === "LibraryGroup" ||
+  route._tag === "LibraryComponent" ||
+  route._tag === "LibraryStory"
+
+/** The parts of a library deep link. `null` means "the first one". */
+export const libraryPropsFromRoute = (
+  route: AppRoute
+): { readonly group: string | null; readonly component: string | null; readonly story: string | null } => {
+  switch (route._tag) {
+    case "LibraryGroup":
+      return { group: route.params.group, component: null, story: null }
+    case "LibraryComponent":
+      return { group: route.params.group, component: route.params.component, story: null }
+    case "LibraryStory":
+      return { group: route.params.group, component: route.params.component, story: route.params.story }
+    default:
+      return { group: null, component: null, story: null }
+  }
+}
 
 export const sessionIdFromRoute = (route: AppRoute, fallback: string): string =>
   (route._tag === "Conversation" || route._tag === "LegacyConversation") && route.params.id.length > 0

@@ -179,6 +179,12 @@ export interface StoryContext<Args> {
   readonly viewport: Viewport
   readonly ground: Ground
   readonly reducedMotion: boolean
+  /**
+   * Computed values of the design tokens, by custom property name
+   * (`--oa-void`). The shell reads them from the live stylesheet. It is empty
+   * on the server, so a story must render without it.
+   */
+  readonly tokens: Readonly<Record<string, string>>
   /** Message that writes one arg. Wire it to the component's change handler. */
   readonly set: <K extends keyof Args & string>(name: K, value: Args[K] & ArgValue) => StoryMessage
   /** Message that records an event which changes no arg. */
@@ -430,6 +436,7 @@ export interface StoryRenderOptions {
   readonly viewport?: Viewport | undefined
   readonly ground?: Ground | undefined
   readonly reducedMotion?: boolean | undefined
+  readonly tokens?: Readonly<Record<string, string>> | undefined
 }
 
 const contextFor = (story: Story, key: string, options: StoryRenderOptions): StoryContext<any> => ({
@@ -438,6 +445,7 @@ const contextFor = (story: Story, key: string, options: StoryRenderOptions): Sto
   viewport: options.viewport ?? 1440,
   ground: options.ground ?? "void",
   reducedMotion: options.reducedMotion ?? false,
+  tokens: options.tokens ?? {},
   set: (name: string, value: ArgValue) => StoryMessage.StoryArgChanged({ name, value }),
   action: (name: string, detail?: string) => StoryMessage.StoryActionLogged({ name, detail: detail ?? "" })
 })

@@ -1,0 +1,443 @@
+/**
+ * The component library shell (docs/design/COMPONENT-LIBRARY.md §2.3).
+ *
+ * Left: a tree of groups, components and stories. The ring at the top left
+ * toggles it. Centre: one story, or its matrix, on the void. Right: an
+ * inspector with the controls generated from the story's args, the tokens the
+ * component reads and its word count. Top right: viewport, ground and reduced
+ * motion.
+ *
+ * The page never scrolls. Darklit is the only theme, so there is no theme
+ * switch. At rest the shell's own words are the component name and nothing
+ * else: every other piece of text is a value.
+ */
+import { Effect, Schema, Stream } from "effect"
+import { Subscription, UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { Button } from "../Button.ts"
+import { RingGlyph } from "../RingGlyph.ts"
+import { LibraryCanvas, libraryFrameAttribute } from "./Canvas.ts"
+import { ControlsPanel } from "./Controls.ts"
+import { libraryPath, resolveStory, storyTree } from "./registry.ts"
+import {
+  ArgValue,
+  countStoryWords,
+  type Ground,
+  grounds,
+  type Story,
+  type StoryArgs,
+  type StoryFile,
+  type Viewport,
+  viewports
+} from "./story.ts"
+import { libraryTokenNames } from "./tokens.ts"
+
+export const LibraryShellProps = Schema.Struct({
+  /** The parts of `/library/:group/:component/:story`. `null` falls back to the first match. */
+  group: Schema.NullOr(Schema.String),
+  component: Schema.NullOr(Schema.String),
+  story: Schema.NullOr(Schema.String)
+})
+export type LibraryShellProps = typeof LibraryShellProps.Type
+
+const ViewportValue = Schema.Literals(viewports)
+const GroundValue = Schema.Literals(grounds)
+
+const LibraryShellModel = Schema.Struct({
+  /** `auto` until the browser reports its width: open on a wide screen, closed on a narrow one. */
+  nav: Schema.Literals(["auto", "open", "closed"]),
+  /** The group the person opened by hand, and the story that was showing when they did. */
+  openGroup: Schema.NullOr(Schema.Struct({ slug: Schema.String, at: Schema.String })),
+  viewport: ViewportValue,
+  ground: GroundValue,
+  reducedMotion: Schema.Boolean,
+  /** Arg edits by story id. A story's args are its defaults plus these. */
+  edits: Schema.Record(Schema.String, Schema.Record(Schema.String, ArgValue)),
+  /** The measured word count, and the story and args it was measured for. */
+  words: Schema.NullOr(Schema.Struct({ key: Schema.String, count: Schema.Number })),
+  tokens: Schema.Record(Schema.String, Schema.String)
+})
+
+/**
+ * `StoryArgChanged` and `StoryActionLogged` are the two `StoryMessage`
+ * variants. Stories send them, and the shell handles them here.
+ */
+export const LibraryShellMessage = UiSchema.TaggedEnum({
+  StoryArgChanged: { name: Schema.String, value: ArgValue },
+  StoryActionLogged: { name: Schema.String, detail: Schema.String },
+  ToggledNav: {},
+  /** Sent once in the browser: what the URL and the window ask for. */
+  Mounted: { viewport: Schema.NullOr(ViewportValue), narrow: Schema.Boolean },
+  OpenedGroup: { slug: Schema.String, at: Schema.String },
+  PickedViewport: { viewport: ViewportValue },
+  PickedGround: { ground: GroundValue },
+  ToggledReducedMotion: {},
+  ResetArgs: {},
+  Measured: {
+    key: Schema.String,
+    count: Schema.Number,
+    tokens: Schema.Record(Schema.String, Schema.String)
+  }
+})
+export type LibraryShellMessage = typeof LibraryShellMessage.Type
+
+const specUrl = (spec: string): string =>
+  /^https?:\/\//.test(spec)
+    ? spec
+    : `https://github.com/OpenAgentsInc/openagents/blob/main/docs/design/${spec}`
+
+/** Below this width the tree starts closed and the inspector is hidden (see library.css). */
+const narrowWidth = 900
+
+/**
+ * Reads `?viewport=390` and the window width once the shell is in a browser.
+ * The server can't know either, so it renders 1440 and lets CSS place the tree.
+ */
+const readLocation = Subscription.make(
+  "library/location",
+  Stream.fromEffect(
+    Effect.sync(() => {
+      const raw = typeof window === "undefined"
+        ? Number.NaN
+        : Number(new URLSearchParams(window.location.search).get("viewport"))
+      return LibraryShellMessage.Mounted({
+        viewport: viewports.find((viewport) => viewport === raw) ?? null,
+        narrow: typeof window !== "undefined" && window.innerWidth < narrowWidth
+      })
+    })
+  )
+)
+
+const storyKey = (file: StoryFile, story: Story): string => `${file.id}/${story.slug}`
+
+const measureKey = (id: string, args: StoryArgs, viewport: Viewport): string =>
+  `${id}?${JSON.stringify(args)}&${viewport}`
+
+/**
+ * Reads the rendered canvas after the frame paints: the story's word count,
+ * and the computed values of the design tokens. Keyed on the story and its
+ * args, so it runs again whenever either changes. It never runs on the server.
+ */
+const measureCanvas = (key: string) =>
+  Subscription.make("library/measure", key, (measured) =>
+    Stream.fromEffect(
+      Effect.sleep("60 millis").pipe(
+        Effect.map(() => {
+          const frame = typeof document === "undefined"
+            ? null
+            : document.querySelector(`[${libraryFrameAttribute}]`)
+          const tokens: Record<string, string> = {}
+          if (frame !== null && typeof getComputedStyle === "function") {
+            const style = getComputedStyle(frame)
+            for (const name of libraryTokenNames) {
+              const value = style.getPropertyValue(name).trim()
+              if (value !== "") tokens[name] = value
+            }
+          }
+          return LibraryShellMessage.Measured({
+            key: measured,
+            count: frame === null ? 0 : countStoryWords(frame.innerHTML),
+            tokens
+          })
+        })
+      )
+    ))
+
+const sameTokens = (a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean => {
+  const names = Object.keys(a)
+  return names.length === Object.keys(b).length && names.every((name) => a[name] === b[name])
+}
+
+const matrixAxes = (story: Story): ReadonlyArray<string> =>
+  Object.keys(story.matrix?.rows[0]?.cells[0]?.args ?? {})
+
+export const LibraryShell = Html.component({
+  name: "LibraryShell",
+  props: LibraryShellProps,
+  model: LibraryShellModel,
+  message: LibraryShellMessage,
+  restore: false
+}).make({
+  init: () => ({
+    nav: "auto" as "auto" | "open" | "closed",
+    openGroup: null,
+    viewport: 1440 as Viewport,
+    ground: "void" as Ground,
+    reducedMotion: false,
+    edits: {},
+    words: null,
+    tokens: {}
+  }),
+
+  subscriptions: ({ props, model }) => {
+    const resolved = resolveStory(props.group ?? undefined, props.component ?? undefined, props.story ?? undefined)
+    if (resolved === undefined) return [readLocation]
+    const id = storyKey(resolved.file, resolved.story)
+    return [readLocation, measureCanvas(measureKey(id, { ...resolved.story.args, ...model.edits[id] }, model.viewport))]
+  },
+
+  update: {
+    StoryArgChanged: ($, { name, value }) => {
+      const resolved = resolveStory(
+        $.props.group ?? undefined,
+        $.props.component ?? undefined,
+        $.props.story ?? undefined
+      )
+      if (resolved === undefined) return $.model
+      const id = storyKey(resolved.file, resolved.story)
+      return $.evolve({ edits: { ...$.model.edits, [id]: { ...$.model.edits[id], [name]: value } } })
+    },
+    StoryActionLogged: ($) => $.model,
+    ToggledNav: ($) => $.evolve({ nav: $.model.nav === "closed" ? "open" : "closed" }),
+    Mounted: ($, { viewport, narrow }) =>
+      $.evolve({
+        nav: $.model.nav === "auto" ? (narrow ? "closed" : "open") : $.model.nav,
+        viewport: viewport ?? $.model.viewport
+      }),
+    OpenedGroup: ($, { slug, at }) => $.evolve({ openGroup: { slug, at } }),
+    PickedViewport: ($, { viewport }) => $.evolve({ viewport }),
+    PickedGround: ($, { ground }) => $.evolve({ ground }),
+    ToggledReducedMotion: ($) => $.evolve({ reducedMotion: !$.model.reducedMotion }),
+    ResetArgs: ($) => {
+      const resolved = resolveStory(
+        $.props.group ?? undefined,
+        $.props.component ?? undefined,
+        $.props.story ?? undefined
+      )
+      if (resolved === undefined) return $.model
+      const { [storyKey(resolved.file, resolved.story)]: _dropped, ...rest } = $.model.edits
+      return $.evolve({ edits: rest })
+    },
+    Measured: ($, { key, count, tokens }) =>
+      $.evolve({
+        words: { key, count },
+        tokens: sameTokens($.model.tokens, tokens) ? $.model.tokens : tokens
+      })
+  },
+
+  view: (h, model) => {
+    const props = h.props
+    const resolved = resolveStory(props.group ?? undefined, props.component ?? undefined, props.story ?? undefined)
+    if (resolved === undefined) {
+      return h.div.class("oa-lib-root oa-lib-shell").attrs({ "data-testid": "library-shell" })
+    }
+    const { file, story } = resolved
+    const id = storyKey(file, story)
+    const edits = model.edits[id]
+    const args: StoryArgs = { ...story.args, ...edits }
+    const openGroup = model.openGroup !== null && model.openGroup.at === id
+      ? model.openGroup.slug
+      : file.groupSlug
+    const measured = model.words !== null && model.words.key === measureKey(id, args, model.viewport)
+      ? model.words.count
+      : undefined
+    const over = measured !== undefined && story.budget !== undefined && measured > story.budget
+
+    const tree = h.ul.class("oa-lib-tree").attrs({ role: "tree", "aria-label": "Components" }).children(
+      storyTree.map((entry) => {
+        const expanded = entry.slug === openGroup
+        return h.li
+          .key(entry.slug)
+          .attrs({ role: "treeitem", "aria-expanded": expanded ? "true" : "false" })
+          .children(
+            h.button
+              .attrs({ type: "button", "data-testid": `library-group-${entry.slug}` })
+              .on("click", LibraryShellMessage.OpenedGroup({ slug: entry.slug, at: id }))
+              .children(entry.group),
+            expanded
+              ? h.ul.attrs({ role: "group" }).children(
+                entry.files.map((item) => {
+                  const current = item.id === file.id
+                  const showStories = current && item.stories.length > 1
+                  return h.li
+                    .key(item.slug)
+                    .attrs({
+                      role: "treeitem",
+                      "aria-expanded": showStories ? "true" : undefined
+                    })
+                    .children(
+                      h.a
+                        .attrs({
+                          href: libraryPath(item),
+                          "aria-current": current && story === item.stories[0] ? "page" : undefined,
+                          "data-testid": `library-nav-${item.slug}`
+                        })
+                        .children(item.title),
+                      showStories
+                        ? h.ul.attrs({ role: "group" }).children(
+                          item.stories.map((entryStory) =>
+                            h.li.key(entryStory.slug).attrs({ role: "treeitem" }).children(
+                              h.a
+                                .attrs({
+                                  href: libraryPath(item, entryStory),
+                                  "aria-current": entryStory === story ? "page" : undefined,
+                                  "data-testid": `library-nav-${item.slug}-${entryStory.slug}`
+                                })
+                                .children(entryStory.name)
+                            )
+                          )
+                        )
+                        : null
+                    )
+                })
+              )
+              : null
+          )
+      })
+    )
+
+    const chips = h.div.class("oa-lib-chips").children(
+      h.div.class("oa-lib-chip-group").attrs({ role: "group", "aria-label": "Viewport" }).children(
+        viewports.map((viewport) =>
+          h.button
+            .key(String(viewport))
+            .class("oa-lib-chip")
+            .attrs({
+              type: "button",
+              "aria-pressed": viewport === model.viewport ? "true" : "false",
+              "data-testid": `library-viewport-${viewport}`
+            })
+            .on("click", LibraryShellMessage.PickedViewport({ viewport }))
+            .children(String(viewport))
+        )
+      ),
+      h.div
+        .class("oa-lib-chip-group")
+        .attrs({ role: "group", "aria-label": "Ground", "data-optional": "" })
+        .children(
+          grounds.map((ground) =>
+            h.button
+              .key(ground)
+              .class("oa-lib-chip")
+              .attrs({
+                type: "button",
+                "aria-pressed": ground === model.ground ? "true" : "false",
+                "data-testid": `library-ground-${ground}`
+              })
+              .on("click", LibraryShellMessage.PickedGround({ ground }))
+              .children(ground)
+          )
+        ),
+      h.button
+        .class("oa-lib-chip")
+        .attrs({
+          type: "button",
+          title: "Reduced motion",
+          "aria-label": "Reduced motion",
+          "aria-pressed": model.reducedMotion ? "true" : "false",
+          "data-glyph": "",
+          "data-testid": "library-reduced-motion"
+        })
+        .on("click", LibraryShellMessage.ToggledReducedMotion())
+        .children(
+          RingGlyph(h, {
+            state: model.reducedMotion ? "idle" : "working",
+            size: 12,
+            decorative: true
+          })
+        )
+    )
+
+    const inspector = h.aside
+      .class("oa-lib-inspector")
+      .attrs({ "aria-label": "Inspector", "data-testid": "library-inspector" })
+      .children(
+        h.div.class("oa-lib-card").children(
+          h.p.class("oa-lib-pair").children(
+            h.span(story.name),
+            h.span.attrs({ "data-testid": "library-status" }).children(file.status)
+          ),
+          Object.keys(file.controls).length > 0 ? h.hr.class("oa-lib-card-rule") : null,
+          ControlsPanel(h, {
+            file,
+            args,
+            locked: matrixAxes(story),
+            onChange: (name, value) => LibraryShellMessage.StoryArgChanged({ name, value })
+          }),
+          h.hr.class("oa-lib-card-rule"),
+          h.p
+            .class("oa-lib-pair")
+            .attrs({ "data-over": over ? "true" : undefined, "data-testid": "library-words" })
+            .children(
+              h.span("Words"),
+              h.span(
+                story.budget === undefined
+                  ? (measured === undefined ? "" : String(measured))
+                  : `${measured === undefined ? "–" : String(measured)} / ${story.budget}`
+              )
+            ),
+          file.tokens.length > 0
+            ? h.ul.class("oa-lib-token-list").attrs({ "aria-label": "Tokens" }).children(
+              file.tokens.map((token) => h.li.key(token).children(h.code(token)))
+            )
+            : null,
+          file.spec !== undefined
+            ? h.a
+              .class("oa-lib-link")
+              .attrs({
+                href: specUrl(file.spec),
+                target: "_blank",
+                rel: "noopener noreferrer",
+                "data-testid": "library-spec"
+              })
+              .children("Spec")
+            : null,
+          edits !== undefined && Object.keys(edits).length > 0
+            ? Button(h, {
+              color: "secondary",
+              variant: "ghost",
+              size: "sm",
+              onClick: LibraryShellMessage.ResetArgs(),
+              attrs: { "data-testid": "library-reset" },
+              children: "Reset"
+            })
+            : null
+        )
+      )
+
+    return h.div
+      .class("oa-lib-root oa-lib-shell")
+      .attrs({
+        "data-testid": "library-shell",
+        "data-story": id,
+        "data-theme": "darklit"
+      })
+      .children(
+        h.nav
+          .class("oa-lib-nav")
+          .attrs({ "aria-label": "Library", "data-open": model.nav })
+          .children(
+            h.button
+              .class("oa-lib-ring-toggle")
+              .attrs({
+                type: "button",
+                title: "Navigation",
+                "aria-label": "Navigation",
+                "aria-expanded": model.nav === "closed" ? "false" : "true",
+                "data-testid": "library-nav-toggle"
+              })
+              .on("click", LibraryShellMessage.ToggledNav())
+              .children(RingGlyph(h, { state: "active", activeForm: "ring", size: 14, decorative: true })),
+            tree
+          ),
+        h.main.class("oa-lib-main").children(
+          h.header.class("oa-lib-bar").children(
+            h.h1.class("oa-lib-title").attrs({ "data-testid": "library-title" }).children(file.title),
+            chips
+          ),
+          h.div.class("oa-lib-scroll").children(
+            LibraryCanvas(h, {
+              file,
+              story,
+              args,
+              viewport: model.viewport,
+              ground: model.ground,
+              reducedMotion: model.reducedMotion,
+              tokens: model.tokens
+            })
+          )
+        ),
+        inspector
+      )
+  }
+})

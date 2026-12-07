@@ -1,0 +1,97 @@
+import { Effect } from "effect"
+import { HtmlServer } from "effect/ui/html"
+import { HtmlPlay } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
+import { describe, expect, it } from "vitest"
+import { LibraryShell } from "../src/library/LibraryShell.ts"
+import { libraryPath, resolveStory, storyFiles, storyTree } from "../src/library/registry.ts"
+import { countWords } from "../src/library/story.ts"
+
+const badge = { group: "primitives", component: "badge", story: null }
+
+const run = <A>(effect: Effect.Effect<A, unknown, TestHost.TestHost | import("effect").Scope.Scope>) =>
+  Effect.runPromise(effect.pipe(Effect.scoped, Effect.provide(TestHost.layer())))
+
+describe("component library: shell (#14429)", () => {
+  it("resolves deep links and falls back to the first story", () => {
+    expect(resolveStory("primitives", "badge", "matrix")?.story.name).toBe("Matrix")
+    expect(resolveStory("primitives", "badge")?.story.name).toBe("Default")
+    expect(resolveStory("primitives", "badge", "nope")?.story.name).toBe("Default")
+    expect(resolveStory()?.file).toBe(storyFiles[0])
+    expect(resolveStory("nope", "nope")?.file).toBe(storyFiles[0])
+    const file = resolveStory("primitives", "badge")!.file
+    expect(libraryPath(file)).toBe("/library/primitives/badge")
+    expect(libraryPath(file, file.stories.find((story) => story.slug === "matrix"))).toBe(
+      "/library/primitives/badge/matrix"
+    )
+    expect(storyTree.map((entry) => entry.group)).toContain("Primitives")
+  })
+
+  it("renders the tree, the canvas and the inspector on the server, with the component name as its only heading", async () => {
+    const { html } = await Effect.runPromise(HtmlServer.renderToHtml(LibraryShell, badge))
+    expect(html).toContain("data-testid=\"library-shell\"")
+    expect(html).toContain("data-story=\"primitives/badge/default\"")
+    expect(html).toContain("data-library-frame=\"primitives/badge/default\"")
+    expect(html).toContain("href=\"/library/primitives/badge/matrix\"")
+    expect(html).toContain("role=\"tree\"")
+    expect(html.match(/<h1/g)).toHaveLength(1)
+    expect(html).toMatch(/<h1[^>]*>Badge<\/h1>/)
+    // Darklit only: no theme switch. No page scroll: the shell is a fixed viewport.
+    expect(html).not.toMatch(/theme-toggle|ThemeToggle/)
+    expect(html).toContain("oa-lib-shell")
+  })
+
+  it("keeps its own chrome to the component name, tree labels and values", async () => {
+    const { html } = await Effect.runPromise(HtmlServer.renderToHtml(LibraryShell, badge))
+    const bar = html.slice(html.indexOf("<header"), html.indexOf("</header>"))
+    // Title, three viewports, three grounds. The reduced-motion control is a glyph.
+    expect(countWords(bar)).toBe(7)
+  })
+
+  it("renders a matrix story as a grid", async () => {
+    const { html } = await Effect.runPromise(
+      HtmlServer.renderToHtml(LibraryShell, { ...badge, story: "matrix" })
+    )
+    expect(html).toContain("data-testid=\"library-matrix\"")
+    expect(html.match(/data-words="cell"/g)).toHaveLength(9)
+  })
+
+  it("edits args from the controls, resets them, and switches viewport, ground and motion", async () => {
+    await run(
+      Effect.gen(function*() {
+        const play = yield* HtmlPlay.make(LibraryShell, badge)
+        const canvas = Locator.testId("library-canvas")
+        yield* play.expect(canvas).toHaveAttribute("data-viewport", "1440")
+        yield* play.expect(Locator.testId("library-reset")).toBeAbsent()
+
+        yield* play.click(Locator.testId("library-control-size-lg"))
+        yield* play.expect(Locator.testId("library-control-size-lg")).toHaveAttribute("aria-pressed", "true")
+        yield* play.expect(Locator.className("oa-badge")).toHaveAttribute("data-size", "lg")
+
+        yield* play.click(Locator.testId("library-control-pill"))
+        yield* play.expect(Locator.className("oa-badge")).toHaveAttribute("data-pill", "")
+
+        yield* play.click(Locator.testId("library-reset"))
+        yield* play.expect(Locator.className("oa-badge")).toHaveAttribute("data-size", "sm")
+        yield* play.expect(Locator.testId("library-reset")).toBeAbsent()
+
+        yield* play.click(Locator.testId("library-viewport-390"))
+        yield* play.expect(canvas).toHaveAttribute("data-viewport", "390")
+        yield* play.click(Locator.testId("library-ground-surface-1"))
+        yield* play.expect(Locator.className("oa-lib-stage")).toHaveAttribute(
+          "data-ground",
+          "surface-1"
+        )
+        yield* play.click(Locator.testId("library-reduced-motion"))
+        yield* play.expect(Locator.className("oa-lib-stage")).toHaveAttribute(
+          "data-reduced-motion",
+          "true"
+        )
+        yield* play.expect(Locator.testId("library-reduced-motion")).toHaveAttribute("aria-pressed", "true")
+
+        yield* play.click(Locator.testId("library-nav-toggle"))
+        yield* play.expect(Locator.testId("library-nav-toggle")).toHaveAttribute("aria-expanded", "false")
+      })
+    )
+  })
+})

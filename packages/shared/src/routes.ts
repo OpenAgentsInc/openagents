@@ -40,6 +40,14 @@ export const AppRoute = Route.union({
   UiComposer: Route.make("/ui/composer"),
   UiDesktopKit: Route.make("/ui/desktop-kit"),
   UiMultiplayer: Route.make("/ui/multiplayer"),
+  Library: Route.make("/library"),
+  LibraryGroup: Route.make("/library/:group", { params: { group: Schema.String } }),
+  LibraryComponent: Route.make("/library/:group/:component", {
+    params: { group: Schema.String, component: Schema.String }
+  }),
+  LibraryStory: Route.make("/library/:group/:component/:story", {
+    params: { group: Schema.String, component: Schema.String, story: Schema.String }
+  }),
   NotFound: Route.make("/*")
 })
 export type AppRoute = typeof AppRoute.Type

@@ -1,3 +1,7 @@
 export * from "./story.ts"
 export * from "./registry.ts"
 export * from "./StoryHarness.ts"
+export * from "./Canvas.ts"
+export * from "./Controls.ts"
+export * from "./LibraryShell.ts"
+export * from "./tokens.ts"

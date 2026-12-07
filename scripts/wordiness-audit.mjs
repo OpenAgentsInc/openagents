@@ -224,6 +224,9 @@ const SKIP_DIRS = new Set([
   "coverage",
   "vendor",
   "showcase",
+  // The component library and its *.stories.ts hold fixtures, not product copy.
+  // Stories have their own word budgets (packages/ui/tests/library-stories.test.ts).
+  "library",
   "examples",
   "tests",
   "test",
@@ -236,7 +239,7 @@ const SKIP_DIRS = new Set([
 ])
 
 const SKIP_FILE_RE =
-  /(?:\.test\.|\.spec\.|\.d\.ts$|vitest\.config|vite\..*config|electron.*\.config|schemas?\.ts$|Types\.ts$|types\.ts$|msg\.ts$|commands\.ts$|Commands\.ts$|Queries\.ts$|queries\.ts$|Reducer\.ts$|reducer\.ts$|Parser\.ts$|parser\.ts$|Helpers\.ts$|helpers\.ts$|bridge\.ts$|subscriptions\.ts$|acp-registry-snapshot\.json$)/i
+  /(?:\.test\.|\.spec\.|\.stories\.|\.d\.ts$|vitest\.config|vite\..*config|electron.*\.config|schemas?\.ts$|Types\.ts$|types\.ts$|msg\.ts$|commands\.ts$|Commands\.ts$|Queries\.ts$|queries\.ts$|Reducer\.ts$|reducer\.ts$|Parser\.ts$|parser\.ts$|Helpers\.ts$|helpers\.ts$|bridge\.ts$|subscriptions\.ts$|acp-registry-snapshot\.json$)/i
 
 // Files that are explicitly non-schema/non-helper UI views even if suffix overlaps
 const FORCE_INCLUDE_RE = /(?:HomePage|LoginPage|ClaimCreditsPage|PublicProjectsPage|SarahPage|SettingsPage|ProjectsPage|ProjectWorkspacePage|EnvironmentsPage|TeamsPage|views\/|components\/|workbench\/|desktop-kit\/|voice\/|i18n\.ts$|HudApp\.ts$)/

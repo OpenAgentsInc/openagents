@@ -33,6 +33,7 @@ import {
   UiShowcase,
   UiSidebarShowcase
 } from "@openagentsinc/ui/showcase"
+import { LibraryShell } from "@openagentsinc/ui/library"
 import { resolveTheme, ThemeProvider, ThemeToggle } from "@openagentsinc/ui/tokens"
 import {
   getAccountInitials,
@@ -68,7 +69,9 @@ import {
   defineAppUpdateHandlers,
   type DesktopHostSelectSummary,
   invalidateQueryDomains,
+  isLibraryRoute,
   isUiShowcaseRoute,
+  libraryPropsFromRoute,
   routeForSettingsSection
 } from "./AppTypes.ts"
 import { buildMruSwitcherItems } from "./KeybindingAndMruSlice.ts"
@@ -360,6 +363,20 @@ export const renderEarlyPublicOrAuthRoute = (
       key: "ui-multiplayer-room-showcase",
       props: { theme: model.theme }
     })
+  }
+
+  // The component library: the same route check as the showcase. Darklit is the
+  // only theme, and the shell is a fixed viewport, so the page never scrolls.
+  if (isLibraryRoute(model.route) && !uiRouteBlocked) {
+    return ThemeProvider(h, {
+      theme: "dark",
+      className: "fixed inset-0 overflow-hidden overscroll-none"
+    }).children(
+      LibraryShell(h, {
+        key: "library-shell",
+        props: libraryPropsFromRoute(model.route)
+      })
+    )
   }
 
   if (model.route._tag === "UiSidebar" && !uiRouteBlocked) {

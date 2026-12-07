@@ -8,6 +8,7 @@
 @import "./globals.css";
 @import "./components.css";
 @import "./darklit-primitives.css";
+@import "./library.css";
 @import "./ai-elements.css";
 @import "./oa-composer.css";
 @import "./sidebar.css";

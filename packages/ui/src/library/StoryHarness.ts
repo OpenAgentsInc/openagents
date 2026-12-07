@@ -24,6 +24,7 @@ export interface StoryHarnessOptions {
   readonly viewport?: Viewport | undefined
   readonly ground?: Ground | undefined
   readonly reducedMotion?: boolean | undefined
+  readonly tokens?: Readonly<Record<string, string>> | undefined
 }
 
 export const makeStoryHarness = (file: StoryFile, story: Story, options: StoryHarnessOptions = {}) =>
