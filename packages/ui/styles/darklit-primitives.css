@@ -1,0 +1,228 @@
+/* Darklit primitives (@openagentsinc/ui, docs/design/DESIGN-SYSTEM.md §3.2,
+ * §3.4, §4, §5.7–5.11, §6.5 and docs/design/COMPONENT-LIBRARY.md §4).
+ *
+ * Every value reads a `--oa-*` token with a literal fallback, so the file works
+ * before and after the token files land. The literals live only in the alias
+ * block below. Rules: Darklit only, no drop shadows, semantic colour as a
+ * stroke only, Inter, nothing under 12px, radii 0/8/12/18–20/9999, one curve at
+ * 140/220/1100ms, and a still form for every animation.
+ */
+
+@layer oa.primitives {
+  /* Token aliases. Each primitive root sets them and its parts inherit. */
+  .oa-ring,
+  .oa-inline-pair,
+  .oa-row,
+  .oa-row-list,
+  .oa-advanced,
+  .oa-glyph-tile,
+  .oa-panel-header,
+  .oa-value-chip,
+  .oa-word-switcher,
+  .oa-hint,
+  .oa-hint-tiles,
+  .oa-rail,
+  .oa-tree,
+  .oa-view-dock,
+  .oa-inspector-card,
+  .oa-suggestions,
+  .oa-suggestion-card,
+  .oa-orb {
+    --_void: var(--oa-void, #000000);
+    --_surface-0: var(--oa-surface-0, #09090b);
+    --_surface-1: var(--oa-surface-1, #0e0e11);
+    --_surface-2: var(--oa-surface-2, #141418);
+    --_surface-3: var(--oa-surface-3, #1c1c21);
+    --_hairline-subtle: var(--oa-hairline-subtle, rgba(255, 255, 255, 0.05));
+    --_hairline: var(--oa-hairline, rgba(255, 255, 255, 0.08));
+    --_hairline-strong: var(--oa-hairline-strong, rgba(255, 255, 255, 0.16));
+    --_ink-primary: var(--oa-ink-primary, #f5f5f7);
+    --_ink-body: var(--oa-ink-body, #a1a1a6);
+    --_ink-muted: var(--oa-ink-muted, #78787e);
+    --_ink-faint: var(--oa-ink-faint, #48484d);
+    --_ink-inverse: var(--oa-ink-inverse, #09090b);
+    --_sem-ok: var(--oa-sem-ok, #4ade80);
+    --_sem-alert: var(--oa-sem-alert, #f06458);
+    --_sem-info: var(--oa-sem-info, #7aa2c4);
+    --_sem-warn: var(--oa-sem-warn, #f59e0b);
+    --_radius-control: var(--oa-radius-control, 8px);
+    --_radius-card: var(--oa-radius-card, 12px);
+    --_radius-full: var(--oa-radius-full, 9999px);
+    --_ease: var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1));
+    --_dur-fast: var(--oa-dur-fast, 140ms);
+    --_dur-base: var(--oa-dur-base, 220ms);
+    --_dur-ring: var(--oa-dur-ring, 1100ms);
+    --_font: var(
+      --font-sans,
+      "Inter Variable",
+      "Inter",
+      -apple-system,
+      BlinkMacSystemFont,
+      "Segoe UI",
+      sans-serif
+    );
+    --_text-heading: var(--text-heading, 0.9375rem);
+    --_text-body: var(--text-body, 0.875rem);
+    --_text-ui: var(--text-ui, 0.8125rem);
+    --_text-micro: var(--text-micro, 0.75rem);
+    --_target: 36px;
+  }
+
+  @media (pointer: coarse) {
+    .oa-row,
+    .oa-advanced,
+    .oa-glyph-tile,
+    .oa-panel-header,
+    .oa-value-chip,
+    .oa-word-switcher,
+    .oa-hint-tiles,
+    .oa-rail,
+    .oa-tree,
+    .oa-view-dock,
+    .oa-inspector-card,
+    .oa-suggestion-card {
+      --_target: 44px;
+    }
+  }
+
+  /* Text for assistive technology only. Protected from word cuts. */
+  .oa-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+
+  /* =============================================
+    RingGlyph
+  ============================================= */
+  .oa-ring {
+    --_ring-size: 10px;
+    --_ring-stroke: 1.25px;
+    position: relative;
+    display: inline-block;
+    flex: none;
+    box-sizing: border-box;
+    width: var(--_ring-size);
+    height: var(--_ring-size);
+    border: var(--_ring-stroke) solid var(--_ink-faint);
+    border-radius: var(--_radius-full);
+    vertical-align: middle;
+  }
+  .oa-ring[data-size="12"] {
+    --_ring-size: 12px;
+  }
+  .oa-ring[data-size="14"] {
+    --_ring-size: 14px;
+  }
+  .oa-ring[data-settled="true"] {
+    border-color: var(--_ink-muted);
+  }
+
+  /* Working: a 270° arc that turns once in 1100ms. */
+  .oa-ring[data-state="working"] {
+    border-color: var(--_ink-primary);
+    border-top-color: transparent;
+    animation: oa-ring-spin var(--_dur-ring) linear infinite;
+  }
+
+  /* Active: a solid dot, or a heavier bright ring. */
+  .oa-ring[data-state="active"] {
+    border-color: var(--_ink-primary);
+    background: var(--_ink-primary);
+  }
+  .oa-ring[data-state="active"][data-form="ring"] {
+    border-width: 2px;
+    background: transparent;
+  }
+
+  /* Semantic: the hue is a stroke. Never a fill. */
+  .oa-ring[data-state="semantic"] {
+    border-color: var(--_sem-ok);
+  }
+  .oa-ring[data-state="semantic"][data-tone="alert"] {
+    border-color: var(--_sem-alert);
+  }
+  .oa-ring[data-state="semantic"][data-tone="info"] {
+    border-color: var(--_sem-info);
+  }
+  .oa-ring[data-state="semantic"][data-tone="warn"] {
+    border-color: var(--_sem-warn);
+  }
+
+  /* Person: an 8px filled dot. A ring is always an agent or a thread. */
+  .oa-ring[data-state="person"] {
+    border: 0;
+  }
+  .oa-ring[data-state="person"]::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 8px;
+    height: 8px;
+    margin: -4px 0 0 -4px;
+    border-radius: var(--_radius-full);
+    background: var(--_ink-body);
+  }
+
+  /* Phase and mark draw with SVG strokes. */
+  .oa-ring[data-state="phase"],
+  .oa-ring[data-state="mark"] {
+    border: 0;
+    color: var(--_ink-primary);
+  }
+  .oa-ring-svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+  }
+  .oa-ring-phase {
+    stroke: var(--_ink-body);
+  }
+  .oa-ring-phase-outer {
+    stroke: var(--_ink-primary);
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+    transform: rotate(-90deg);
+    transform-origin: center;
+    animation: oa-ring-draw var(--_dur-base) var(--_ease) both;
+  }
+  .oa-ring-mark {
+    stroke: currentColor;
+    stroke-width: 5;
+    stroke-linecap: round;
+  }
+
+  @keyframes oa-ring-spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @keyframes oa-ring-draw {
+    from {
+      stroke-dashoffset: 1;
+    }
+    to {
+      stroke-dashoffset: 0;
+    }
+  }
+
+  /* Still form: the arc stops and its top brightens over a dim ring. */
+  @media (prefers-reduced-motion: reduce) {
+    .oa-ring[data-state="working"] {
+      animation: none;
+      border-color: var(--_ink-muted);
+      border-top-color: var(--_ink-primary);
+    }
+    .oa-ring-phase-outer {
+      animation: none;
+    }
+  }
+}

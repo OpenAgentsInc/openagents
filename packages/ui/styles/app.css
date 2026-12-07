@@ -8,6 +8,7 @@
 @import "./tailwind-utilities.css";
 @import "./globals.css";
 @import "./components.css";
+@import "./darklit-primitives.css";
 @import "./sidebar.css";
 @import "./ai-elements.css";
 @import "./oa-composer.css";
