@@ -14,6 +14,7 @@
   .oa-inline-pair,
   .oa-row,
   .oa-row-list,
+  .oa-settings-section,
   .oa-advanced,
   .oa-glyph-tile,
   .oa-panel-header,
@@ -362,6 +363,83 @@
   .oa-row[data-disabled="true"] .oa-inline-pair-primary,
   .oa-row[data-disabled="true"] .oa-inline-pair-muted {
     color: var(--_ink-faint);
+  }
+
+  /* A row's hint floats under the row. It shows after 300ms of hover and at
+     once on keyboard focus. Closed, it stays in the page as the description. */
+  .oa-row > .oa-row-hint {
+    position: absolute;
+    top: calc(100% - 2px);
+    left: 8px;
+    z-index: 20;
+    padding: 8px 12px 8px 8px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-card);
+    background: var(--_surface-2);
+  }
+  @media (hover: hover) {
+    .oa-row:hover > .oa-row-hint {
+      visibility: visible;
+      opacity: 1;
+      transition: opacity var(--_dur-fast) var(--_ease) 300ms,
+        visibility 0s linear 300ms;
+    }
+  }
+  .oa-row:has(:focus-visible) > .oa-row-hint {
+    visibility: visible;
+    opacity: 1;
+    transition: opacity var(--_dur-fast) var(--_ease),
+      visibility 0s linear 0s;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .oa-row:hover > .oa-row-hint,
+    .oa-row:has(:focus-visible) > .oa-row-hint {
+      transition: none;
+    }
+  }
+
+  /* =============================================
+    SettingsSection
+  ============================================= */
+  .oa-settings-section {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    font-family: var(--_font);
+    font-size: var(--_text-ui);
+    line-height: 18px;
+    color: var(--_ink-body);
+  }
+  .oa-settings-title {
+    margin: 0;
+    padding: 0 8px 4px;
+    color: var(--_ink-primary);
+    font-size: var(--_text-heading);
+    font-weight: 500;
+    line-height: 21px;
+  }
+  /* A row that holds a field or a wide control stacks under 480px. */
+  .oa-settings-section .oa-row-control {
+    min-width: 0;
+    max-width: 62%;
+    gap: 8px;
+  }
+  .oa-settings-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 4px 8px 8px;
+  }
+  .oa-settings-note {
+    margin: 0;
+    padding: 4px 8px;
+    color: var(--_ink-muted);
+    font-size: var(--_text-micro);
+    line-height: 16px;
+  }
+  .oa-settings-note[data-tone="alert"] {
+    color: var(--_sem-alert);
   }
 
   /* =============================================

@@ -1,4 +1,5 @@
 import type { Html } from "effect/ui/html"
+import { HintTriad } from "./HintTriad.ts"
 import { Icon, type IconName } from "./Icon.ts"
 import { InlinePair, type InlinePairOptions } from "./InlinePair.ts"
 import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
@@ -34,8 +35,24 @@ export interface RowOptions<Msg> {
   readonly href?: string | undefined
   /** The id of the hint that explains this row. */
   readonly describedBy?: string | undefined
+  /**
+   * A hint that explains this row. It shows after 300ms of hover and on
+   * keyboard focus, and it is the row's `aria-describedby`.
+   */
+  readonly hint?: RowHint | undefined
   readonly className?: string | undefined
   readonly testId?: string | undefined
+}
+
+export interface RowHint {
+  /** The id the row names in `aria-describedby`. Unique on the page. */
+  readonly id: string
+  /** One sentence, at most 12 words. */
+  readonly sentence: string
+  /** At most 2 words. Defaults to the row's label. */
+  readonly name?: string | undefined
+  /** Defaults to the row's icon. */
+  readonly icon?: IconName | undefined
 }
 
 export const ROW_LABEL_WORDS = 4
@@ -53,6 +70,8 @@ export const Row = <Msg>(h: Html.H<Msg>, options: RowOptions<Msg>) => {
     ? InlinePair(h, options.pair)
     : h.span.class("oa-row-label").children(options.label ?? "")
   const content = [leading, text]
+  const hint = options.hint
+  const describedBy = options.describedBy ?? hint?.id
   const main = options.onSelect !== undefined
     ? h.button
       .class("oa-row-main")
@@ -60,7 +79,7 @@ export const Row = <Msg>(h: Html.H<Msg>, options: RowOptions<Msg>) => {
         type: "button",
         disabled: disabled ? "" : undefined,
         "aria-current": selected ? "true" : undefined,
-        "aria-describedby": options.describedBy
+        "aria-describedby": describedBy
       })
       .on("click", options.onSelect)
       .children(...content)
@@ -70,12 +89,12 @@ export const Row = <Msg>(h: Html.H<Msg>, options: RowOptions<Msg>) => {
       .attrs({
         href: options.href,
         "aria-current": selected ? "page" : undefined,
-        "aria-describedby": options.describedBy
+        "aria-describedby": describedBy
       })
       .children(...content)
     : h.div
       .class("oa-row-main")
-      .attrs({ "aria-describedby": options.describedBy })
+      .attrs({ "aria-describedby": describedBy })
       .children(...content)
   const row = h.div
     .class(options.className ? `oa-row ${options.className}` : "oa-row")
@@ -91,6 +110,16 @@ export const Row = <Msg>(h: Html.H<Msg>, options: RowOptions<Msg>) => {
       main,
       options.control !== undefined
         ? h.span.class("oa-row-control").children(options.control)
+        : null,
+      hint !== undefined
+        ? HintTriad(h, {
+          id: hint.id,
+          icon: hint.icon ?? options.icon ?? "info",
+          name: hint.name ?? options.label ?? options.pair?.primary ?? "",
+          sentence: hint.sentence,
+          open: false,
+          className: "oa-row-hint"
+        }).attr("data-words", "skip")
         : null
     )
   return options.key !== undefined ? row.key(options.key) : row
