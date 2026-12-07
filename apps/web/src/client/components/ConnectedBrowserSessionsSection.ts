@@ -7,19 +7,8 @@ import {
   EMPTY_BROWSER_SESSIONS_LIST_RESPONSE,
   type BrowserSessionStatus
 } from "@openagentsinc/shared/browser-policy.ts"
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemTitle
-} from "@openagentsinc/ui/ai"
-import { Icon } from "@openagentsinc/ui/icons"
-import {
-  Alert,
-  Badge,
-  Button,
-  LoadingIndicator
-} from "@openagentsinc/ui/primitives"
+import { Button, type RingGlyphOptions } from "@openagentsinc/ui/primitives"
+import { SettingsNote, SettingsRow, SettingsSection } from "@openagentsinc/ui/workbench"
 import {
   BrowserSessionsQuery,
   WipeBrowserSessionAck,
@@ -60,18 +49,16 @@ const autoFetchBrowserSessionsSubscription = Subscription.make(
   )
 )
 
-const statusMetaForBrowserSession = (
-  status: BrowserSessionStatus
-): { readonly label: string; readonly color: "success" | "warning" | "danger" | "secondary" } => {
+const ringForBrowserSession = (status: BrowserSessionStatus): RingGlyphOptions => {
   switch (status) {
     case "active":
-      return { label: "Active", color: "success" }
+      return { state: "semantic", tone: "ok", size: 12, label: "Active" }
     case "awaiting_signin":
-      return { label: "Awaiting login", color: "warning" }
+      return { state: "semantic", tone: "warn", size: 12, label: "Waiting for login" }
     case "expired":
-      return { label: "Expired", color: "warning" }
+      return { state: "semantic", tone: "warn", size: 12, label: "Expired" }
     case "revoked":
-      return { label: "Wiped", color: "secondary" }
+      return { size: 12, label: "Wiped" }
   }
 }
 
@@ -88,11 +75,9 @@ const formatLastUsed = (ms: number): string => {
 }
 
 /**
- * Whisper-quiet monochrome Authenticated Browser Sessions list rendered directly inside
- * existing `/settings/accounts` ("Connected Accounts") below Connected Runtimes (#50 / ADE-2).
- *
- * Zero new settings tabs, zero password inputs, zero forms — just single-line rows:
- * `Origin · Status · Cookies · Last used · Wipe session`.
+ * The Browser sessions section of Settings > Accounts (#50 / ADE-2). One flat
+ * row per saved login: a status ring, the site, its cookie count and Wipe.
+ * Sessions start from a chat, so there is no add action and no input.
  */
 export const ConnectedBrowserSessionsSection = Html.component({
   name: "ConnectedBrowserSessionsSection",
@@ -156,7 +141,7 @@ export const ConnectedBrowserSessionsSection = Html.component({
             wipingSessionId: null,
             refresh: $.model.refresh + 1,
             error: null,
-            notice: "Browser session cookies wiped."
+            notice: "Session wiped."
           })
         : $.evolve({
             wipingSessionId: null,
@@ -177,123 +162,73 @@ export const ConnectedBrowserSessionsSection = Html.component({
       : EMPTY_BROWSER_SESSIONS_LIST_RESPONSE
     const visibleSessions = data.sessions.filter((s) => s.status !== "revoked")
 
-    return h.section
-      .attrs({ "data-testid": "connected-browser-sessions-section" })
-      .class("flex flex-col gap-2.5")
-      .children(
-        h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-          h.span
-            .class("text-xs font-medium uppercase tracking-wider text-tertiary")
-            .children("Authenticated Browser Sessions")
-        ),
+    const rows = loading && visibleSessions.length === 0
+      ? [
+        SettingsRow(h, {
+          key: "browser-sessions-loading",
+          ring: { state: "working", size: 12 },
+          label: "Loading"
+        })
+      ]
+      : visibleSessions.length === 0
+      ? [
+        SettingsRow(h, {
+          key: "browser-sessions-empty",
+          ring: { size: 12 },
+          label: "No sessions",
+          testId: "connected-browser-sessions-empty"
+        })
+      ]
+      : visibleSessions.map((sess) => {
+        const isWiping = model.wipingSessionId === sess.sessionId
+        const cookieSummary = sess.cookieCount === 1 ? "1 cookie" : `${sess.cookieCount} cookies`
+        return h.div
+          .key(`browser-session-${sess.sessionId}`)
+          .attrs({
+            "data-testid": `browser-session-row-${sess.sessionId}`,
+            "data-browser-session-status": sess.status
+          })
+          .children(
+            SettingsRow(h, {
+              ring: { ...ringForBrowserSession(sess.status), decorative: false },
+              pair: { primary: displayHostForBrowserOrigin(sess.origin), muted: cookieSummary },
+              hint: {
+                id: `browser-session-hint-${sess.sessionId}`,
+                name: "Last used",
+                sentence: `${formatLastUsed(sess.lastUsedAtMs)}.`
+              },
+              control: Button(h, {
+                color: "secondary",
+                variant: "ghost",
+                size: "xs",
+                disabled: isWiping,
+                loading: isWiping,
+                attrs: { "data-testid": `browser-session-wipe-btn-${sess.sessionId}` },
+                onClick: ConnectedBrowserSessionsSectionMessage.ClickedWipeSession({
+                  sessionId: sess.sessionId
+                }),
+                children: isWiping ? "Wiping…" : "Wipe"
+              })
+            })
+          )
+      })
 
+    return SettingsSection(h, {
+      title: "Browser sessions",
+      testId: "connected-browser-sessions-section",
+      rows,
+      after: [
         model.error !== null
-          ? Alert(h, {
-              color: "danger",
-              variant: "soft",
-              description: model.error,
-              attrs: { "data-testid": "connected-browser-sessions-error" }
-            })
+          ? SettingsNote(h, {
+            text: model.error,
+            tone: "alert",
+            testId: "connected-browser-sessions-error"
+          })
           : null,
-
         model.notice !== null
-          ? Alert(h, {
-              color: "success",
-              variant: "soft",
-              description: model.notice,
-              attrs: { "data-testid": "connected-browser-sessions-notice" }
-            })
-          : null,
-
-        loading && visibleSessions.length === 0
-          ? Item(h, { variant: "muted" }).children(
-              ItemContent(h, [
-                h.span
-                  .class("inline-flex items-center gap-2 text-xs text-tertiary")
-                  .children(
-                    LoadingIndicator(h, { size: 12 }),
-                    h.span("Loading browser sessions…")
-                  )
-              ])
-            )
-          : visibleSessions.length === 0
-            ? Item(h, { variant: "muted" })
-                .attrs({ "data-testid": "connected-browser-sessions-empty" })
-                .children(
-                  ItemContent(h, [
-                    h.span
-                      .class("text-xs text-secondary")
-                      .children(
-                        "No saved browser sessions. When an agent needs an authenticated web app, you will log in once via Take control and approve every write action."
-                      )
-                  ])
-                )
-            : h.div
-                .attrs({ "data-testid": "connected-browser-sessions-list" })
-                .class("flex flex-col gap-1.5")
-                .children(
-                  ...visibleSessions.map((sess) => {
-                    const statusMeta = statusMetaForBrowserSession(sess.status)
-                    const isWiping = model.wipingSessionId === sess.sessionId
-                    const host = displayHostForBrowserOrigin(sess.origin)
-                    const cookieSummary =
-                      sess.cookieCount === 1 ? "1 cookie" : `${sess.cookieCount} cookies`
-                    return Item(h, { variant: "outline" })
-                      .key(`browser-session-${sess.sessionId}`)
-                      .attrs({
-                        "data-testid": `browser-session-row-${sess.sessionId}`,
-                        "data-browser-session-status": sess.status
-                      })
-                      .children(
-                        ItemContent(h, [
-                          ItemTitle(
-                            h,
-                            h.span
-                              .class("inline-flex flex-wrap items-center gap-2 text-xs")
-                              .children(
-                                h.span
-                                  .class("font-medium text-primary")
-                                  .children(host),
-                                h.span.class("text-tertiary").children("·"),
-                                Badge(h, {
-                                  color: statusMeta.color,
-                                  variant: "soft",
-                                  size: "sm",
-                                  children: statusMeta.label
-                                }),
-                                h.span.class("text-tertiary").children("·"),
-                                h.span
-                                  .class("font-mono text-[11px] text-secondary")
-                                  .children(cookieSummary),
-                                h.span.class("text-tertiary").children("·"),
-                                h.span
-                                  .class("text-[11px] text-tertiary")
-                                  .children(`Last used ${formatLastUsed(sess.lastUsedAtMs)}`)
-                              )
-                          )
-                        ]),
-                        ItemActions(h, [
-                          Button(h, {
-                            color: "secondary",
-                            variant: "ghost",
-                            size: "xs",
-                            disabled: isWiping,
-                            loading: isWiping,
-                            attrs: {
-                              "data-testid": `browser-session-wipe-btn-${sess.sessionId}`
-                            },
-                            onClick: ConnectedBrowserSessionsSectionMessage.ClickedWipeSession({
-                              sessionId: sess.sessionId
-                            }),
-                            children: [
-                              Icon(h, { name: "trash", size: 11 }),
-                              h.span(isWiping ? "Wiping…" : "Wipe session")
-                            ]
-                          })
-                        ])
-                      )
-                  })
-                )
-      )
+          ? SettingsNote(h, { text: model.notice, testId: "connected-browser-sessions-notice" })
+          : null
+      ]
+    })
   }
 })
