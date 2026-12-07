@@ -464,6 +464,10 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
     $.evolve({ dismissedWorkerError: error }),
   DismissedStreamError: ($, { error }) =>
     $.evolve({ dismissedStreamError: error }),
+  DismissedEmptySuggestion: ($, { id }) =>
+    $.model.dismissedSuggestionIds.includes(id)
+      ? $.model
+      : $.evolve({ dismissedSuggestionIds: [...$.model.dismissedSuggestionIds, id] }),
   ChangedComposerError: ($, { hasError }) =>
     $.evolve({ composerHasError: hasError }),
   PickedSuggestion: ($, { prompt, environmentId, repos, setupCommand, messageCount }) =>

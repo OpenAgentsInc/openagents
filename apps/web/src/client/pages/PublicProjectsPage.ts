@@ -1,3 +1,4 @@
+import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
@@ -8,7 +9,17 @@ import type {
   PublicTeamDetailPayload
 } from "@openagentsinc/shared/public-projects.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import { RingGlyph, type RingGlyphOptions, Row } from "@openagentsinc/ui"
+import {
+  RingGlyph,
+  type RingGlyphOptions,
+  Row,
+  SPLINE_GRAPH_INITIAL_STATE,
+  SplineGraph,
+  type SplineGraphEdge,
+  SplineGraphInspector,
+  type SplineGraphNode,
+  SplineGraphState
+} from "@openagentsinc/ui"
 import { SiteFooter, SiteHeader } from "../components/SiteChrome.ts"
 import {
   PublicGraphQuery,
@@ -17,13 +28,18 @@ import {
 } from "../queries/PublicProjectQueries.ts"
 
 /**
- * The public projects pages: the directory, a team and a project. Each is the
- * shared public header, one title, and flat rows on hairlines. A ring carries
- * the state of a row. The map of projects comes later, on the kit's graph.
+ * The public projects pages: the directory, a team and a project. Directory
+ * and team pages draw the 2D radial project map on `SplineGraph` with an
+ * on-demand inspector alongside the flat project list (roadmap 6.7).
  */
 
-const PublicProjectsPageModel = Schema.Struct({})
-const PublicProjectsPageMsg = Schema.Never
+const PublicProjectsPageModel = Schema.Struct({
+  graph: SplineGraphState
+})
+type PublicProjectsPageModel = typeof PublicProjectsPageModel.Type
+const PublicProjectsPageMsg = UiSchema.TaggedEnum({
+  ChangedGraph: { state: SplineGraphState }
+})
 type PublicProjectsPageMsg = typeof PublicProjectsPageMsg.Type
 type H = Html.H<PublicProjectsPageMsg>
 
@@ -124,21 +140,87 @@ const statusPage = (h: H, failed: boolean) =>
     SiteFooter(h, "/p")
   )
 
-const renderDirectory = (h: H, graph: PublicProjectGraphPayload) =>
+const renderProjectMap = (
+  h: H,
+  rootLabel: string,
+  projects: ReadonlyArray<PublicProjectSummary>,
+  graphState: SplineGraphState
+) => {
+  if (projects.length === 0) return null
+  const nodes: Array<SplineGraphNode> = [
+    { id: "root", label: rootLabel, ring: "current", stateLabel: rootLabel },
+    ...projects.map((project) => {
+      const done = project.milestonesTotal > 0 && project.milestonesCompleted === project.milestonesTotal
+      return {
+        id: project.id,
+        label: project.name,
+        ring: (done ? "ok" : "current") as "ok" | "current",
+        group: project.teamSlug,
+        stateLabel: project.statusLabel
+      }
+    })
+  ]
+  const edges: Array<SplineGraphEdge> = projects.map((project) => ({
+    from: "root",
+    to: project.id
+  }))
+  const selected = projects.find((project) => project.id === graphState.selectedId)
+  return SplineGraph(h, {
+    label: "Public projects map",
+    layout: "radial",
+    rootId: "root",
+    nodes,
+    edges,
+    state: graphState,
+    onState: (state) => PublicProjectsPageMsg.ChangedGraph({ state }),
+    testId: "public-projects-map",
+    inspector:
+      selected !== undefined
+        ? SplineGraphInspector(h, {
+            key: `public-project-inspector-${selected.id}`,
+            card: {
+              name: selected.name,
+              ring: ringFor(
+                selected.milestonesTotal > 0 && selected.milestonesCompleted === selected.milestonesTotal
+                  ? "completed"
+                  : "active"
+              ),
+              bullets: [
+                selected.teamSlug,
+                selected.milestonesTotal > 0
+                  ? `${selected.milestonesCompleted}/${selected.milestonesTotal} milestones`
+                  : selected.statusLabel
+              ]
+            },
+            link: {
+              label: "Open",
+              href: publicProjectHref(selected.teamSlug, selected.slug),
+              testId: `public-projects-open-${selected.slug}`
+            },
+            testId: "public-projects-inspector"
+          })
+        : undefined
+  })
+}
+
+const renderDirectory = (h: H, graph: PublicProjectGraphPayload, model: PublicProjectsPageModel) =>
   shell(h).children(
     SiteHeader(h, "/p"),
     main(h, "public-projects-directory").children(
       title(h, "Projects"),
       graph.projects.length === 0
         ? status(h, "No projects", false)
-        : rows(h, "public-projects-list").children(
-            ...graph.projects.map((project) => projectRow(h, project))
-          )
+        : [
+            renderProjectMap(h, "OpenAgents", graph.projects, model.graph),
+            rows(h, "public-projects-list").children(
+              ...graph.projects.map((project) => projectRow(h, project))
+            )
+          ]
     ),
     SiteFooter(h, "/p")
   )
 
-const renderTeam = (h: H, payload: PublicTeamDetailPayload) =>
+const renderTeam = (h: H, payload: PublicTeamDetailPayload, model: PublicProjectsPageModel) =>
   shell(h).children(
     SiteHeader(h, "/p"),
     main(h, "public-team").children(
@@ -148,9 +230,12 @@ const renderTeam = (h: H, payload: PublicTeamDetailPayload) =>
       }),
       payload.projects.length === 0
         ? status(h, "No projects", false)
-        : rows(h, "public-team-projects").children(
-            ...payload.projects.map((project) => projectRow(h, project))
-          )
+        : [
+            renderProjectMap(h, payload.team.name, payload.projects, model.graph),
+            rows(h, "public-team-projects").children(
+              ...payload.projects.map((project) => projectRow(h, project))
+            )
+          ]
     ),
     SiteFooter(h, "/p")
   )
@@ -247,11 +332,13 @@ export const PublicProjectsDirectoryPage = Html.component({
     }
   }
 }).make({
-  init: () => ({}),
-  update: ($) => $.model,
-  view: (h) =>
+  init: () => ({ graph: SPLINE_GRAPH_INITIAL_STATE }),
+  update: {
+    ChangedGraph: ($, { state }) => $.evolve({ graph: state })
+  },
+  view: (h, model) =>
     AsyncResult.isSuccess(h.queries.graph)
-      ? renderDirectory(h, h.queries.graph.value)
+      ? renderDirectory(h, h.queries.graph.value, model)
       : statusPage(h, AsyncResult.isFailure(h.queries.graph))
 })
 
@@ -269,11 +356,13 @@ export const PublicTeamPage = Html.component({
     }
   }
 }).make({
-  init: () => ({}),
-  update: ($) => $.model,
-  view: (h) =>
+  init: () => ({ graph: SPLINE_GRAPH_INITIAL_STATE }),
+  update: {
+    ChangedGraph: ($, { state }) => $.evolve({ graph: state })
+  },
+  view: (h, model) =>
     AsyncResult.isSuccess(h.queries.team)
-      ? renderTeam(h, h.queries.team.value)
+      ? renderTeam(h, h.queries.team.value, model)
       : statusPage(h, AsyncResult.isFailure(h.queries.team))
 })
 
@@ -295,8 +384,10 @@ export const PublicProjectDetailPage = Html.component({
     }
   }
 }).make({
-  init: () => ({}),
-  update: ($) => $.model,
+  init: () => ({ graph: SPLINE_GRAPH_INITIAL_STATE }),
+  update: {
+    ChangedGraph: ($, { state }) => $.evolve({ graph: state })
+  },
   view: (h) =>
     AsyncResult.isSuccess(h.queries.project)
       ? renderProject(h, h.queries.project.value)

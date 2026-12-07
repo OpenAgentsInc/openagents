@@ -11,6 +11,7 @@ import { isWebExtendedWorkspaceUiEnabled } from "@openagentsinc/shared/workspace
 import type { ChatMessage, SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import type { DesktopHostState } from "@openagentsinc/shared/desktop-bridge.ts"
 import { ErrorBanner, OfflineOutboxIndicator, renderEmptyHero, renderTodosPanel, renderTranscript, ThreadFindBar } from "@openagentsinc/ui/ai"
+import { SuggestionStack } from "@openagentsinc/ui"
 import type { OAComposerRuntimeOption } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Alert, Button, EmptyMessage, LoadingIndicator, MoreMenu, Select } from "@openagentsinc/ui/primitives"
@@ -621,7 +622,51 @@ export const renderActiveSessionChatMain = (
                   ErrorVisibilityChanged: ({ hasError }) =>
                     AppMessage.ChangedComposerError({ hasError })
                 }
-              })
+              }),
+
+              isEmptyChat && effectiveProject !== null
+                ? (() => {
+                    const dismissed = new Set(model.dismissedSuggestionIds)
+                    const cards = [
+                      {
+                        id: "review-changes",
+                        title: "Review recent changes",
+                        body: "Summarize modified files and open risks",
+                        prompt: "Review recent changes in this project and summarize open risks."
+                      },
+                      {
+                        id: "run-checks",
+                        title: "Run project checks",
+                        body: "Verify typecheck, lint, and tests",
+                        prompt: "Run the project checks and report any failures."
+                      },
+                      {
+                        id: "map-codebase",
+                        title: "Map the codebase",
+                        body: "List key modules and entry points",
+                        prompt: "Map the key modules and entry points in this project."
+                      }
+                    ].filter((card) => !dismissed.has(card.id))
+                    if (cards.length === 0) return null
+                    return h.div.class("mx-auto mt-4 w-full max-w-3xl px-3").children(
+                      SuggestionStack(h, {
+                        source: "From this project",
+                        testId: "empty-chat-suggestions",
+                        cards: cards.map((card) => ({
+                          id: card.id,
+                          title: card.title,
+                          body: card.body,
+                          testId: `empty-chat-suggestion-${card.id}`,
+                          onOpen: AppMessage.SubmittedComposerTask({
+                            task: card.prompt,
+                            messageCount: 0
+                          }),
+                          onDismiss: AppMessage.DismissedEmptySuggestion({ id: card.id })
+                        }))
+                      })
+                    )
+                  })()
+                : null
             ),
 
       isEmptyChat ? h.div.class("flex-1") : null,
