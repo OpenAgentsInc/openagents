@@ -1003,4 +1003,148 @@
       transition: none;
     }
   }
+
+  /* =============================================
+    ConnectorTree
+  ============================================= */
+  .oa-tree {
+    --_tree-row: var(--oa-tree-row, 22px);
+    --_tree-indent: var(--oa-tree-indent, 20px);
+    --_tree-elbow: var(--oa-tree-elbow, 8px);
+    --_tree-line: var(--oa-tree-line, rgba(255, 255, 255, 0.3));
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    outline: 0;
+    font-family: var(--_font);
+    font-size: var(--_text-ui);
+    color: var(--_ink-muted);
+  }
+  @media (pointer: coarse) {
+    .oa-tree {
+      --_tree-row: 44px;
+    }
+  }
+  .oa-tree-item {
+    position: relative;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .oa-tree-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: var(--_tree-row);
+    line-height: var(--_tree-row);
+    cursor: pointer;
+    transition: color var(--_dur-fast) var(--_ease);
+  }
+  .oa-tree-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* Roots are one step brighter than their children. */
+  .oa-tree-item[data-level="1"] > .oa-tree-row {
+    color: var(--_ink-body);
+  }
+  /* Focus and the current place are bright. Nothing else changes: no row fill. */
+  .oa-tree-item[aria-current="page"] > .oa-tree-row,
+  .oa-tree:focus-visible .oa-tree-item[data-focused="true"] > .oa-tree-row {
+    color: var(--_ink-primary);
+  }
+  @media (hover: hover) {
+    .oa-tree-item:not([aria-disabled="true"]) > .oa-tree-row:hover {
+      color: var(--_ink-primary);
+    }
+  }
+  .oa-tree-item[aria-disabled="true"] > .oa-tree-row {
+    color: var(--_ink-faint);
+    cursor: default;
+  }
+
+  /* Children hang from a 1px connector with an 8px elbow. */
+  .oa-tree-group {
+    margin: 0;
+    padding: 0 0 0 var(--_tree-indent);
+    list-style: none;
+    animation: oa-tree-slide var(--_dur-base) var(--_ease) both;
+  }
+  .oa-tree-group > .oa-tree-item::before {
+    content: "";
+    position: absolute;
+    left: calc(var(--_tree-indent) * -0.6);
+    top: calc(var(--_tree-row) * -0.5);
+    width: calc(var(--_tree-indent) * 0.45);
+    height: var(--_tree-row);
+    border-left: 1px solid var(--_tree-line);
+    border-bottom: 1px solid var(--_tree-line);
+    border-bottom-left-radius: var(--_tree-elbow);
+    pointer-events: none;
+  }
+  @keyframes oa-tree-slide {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  /* Rail: tile plus label, in a row that fades at both ends. Tiles: tiles only. */
+  .oa-tree[data-density="rail"],
+  .oa-tree[data-density="tiles"] {
+    display: flex;
+    gap: 8px;
+  }
+  .oa-tree[data-density="rail"] {
+    gap: 16px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    mask-image: linear-gradient(
+      to right,
+      transparent 0,
+      #000 var(--oa-fade, 24px),
+      #000 calc(100% - var(--oa-fade, 24px)),
+      transparent 100%
+    );
+    padding: 0 var(--oa-fade, 24px);
+  }
+  .oa-tree[data-density="rail"] .oa-tree-item,
+  .oa-tree[data-density="tiles"] .oa-tree-item {
+    flex: none;
+  }
+  .oa-tree[data-density="rail"] .oa-tree-row,
+  .oa-tree[data-density="tiles"] .oa-tree-row {
+    min-height: var(--_target);
+  }
+  .oa-tree .oa-tree-item[aria-current="page"] > .oa-tree-row > .oa-glyph-tile {
+    border-color: transparent;
+    background: var(--_ink-primary);
+    color: var(--_ink-inverse);
+  }
+  .oa-tree:focus-visible .oa-tree-item[data-focused="true"] > .oa-tree-row > .oa-glyph-tile {
+    outline: 1px solid var(--_hairline-strong);
+    outline-offset: 2px;
+  }
+
+  /* Dim, don't cover: lower what sits behind an open tree or menu. */
+  .oa-dimmed {
+    opacity: var(--oa-dim, 0.15);
+    transition: opacity var(--oa-dur-base, 220ms) var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1));
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .oa-tree-group {
+      animation: none;
+    }
+    .oa-tree-row,
+    .oa-dimmed {
+      transition: none;
+    }
+  }
 }
