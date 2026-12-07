@@ -1,10 +1,13 @@
 # T3 Code Reference & Borrowing Hub
 
-- **Last updated:** 2026-11-22
-- **T3 Code baseline:** `~/work/projects/repos/t3code` (`pingdotgg/t3code`, `main` @ [`18850a5eeb`](https://github.com/pingdotgg/t3code/commit/18850a5eeb388148fc2b8fa3499bf8e624a1154c), `v0.1.12-nightly.20261123.5124`, +2,121 commits since the 2026-11-13 `0.1.9` audit and +321 commits since the 2026-11-20 audits)
-- **OpenAgents baseline:** `origin/main` @ `5e9dc70b08` (plus local `main` `6ca74c39e3`, moving Archived chats toggle to `Settings > General`)
+- **Last updated:** 2026-12-06
+- **T3 Code baseline:** `~/work/projects/repos/t3code` (`pingdotgg/t3code`, `origin/main` @ [`a86e3007ef`](https://github.com/pingdotgg/t3code/commit/a86e3007ef), `v0.1.15-nightly.20261206.5838` / server `0.1.14`, **+4,050 commits** since the 2026-11-22 `18850a5eeb` audit and **+6,171 commits** since the 2026-11-13 `0.1.9` audit)
+- **OpenAgents baseline:** `origin/main` @ `355decc741` (Post-`#14260`/`#14277` unified Effect v4 / `@effect/ui` + Electron + Coax workspace, **Agent Q Phases Q0–Q7** [`../agent-q/MASTER_SPEC.md`](../agent-q/MASTER_SPEC.md), and **OpenAgents Pro & Slack Agent** [`../pro/README.md`](../pro/README.md))
 
 This directory is the **single live entry point** for everything OpenAgents learns from, tracks against, or deliberately rejects from `pingdotgg/t3code`. Older point-in-time audits in `docs/research/t3code/` and `docs/audits/` are retained for historical provenance and cross-links, with status banners pointing back here.
+
+> [!NOTE]
+> **Post-`#14260`/`#14277` Stack Context:** Documents written on or before `2026-11-22` reference the retired Coax Metal/Vulkan UI shell (`apps/openagents-desktop/`, `coax/native/`, 29-flag `flags.coax`). OpenAgents now unifies all product UI onto **Effect v4 (`4.2.0`) + `@effect/ui` + Electron + `@openagentsinc/*`** while keeping **Coax** canonical for Psionic ML kernels, `#authority` zero-mutant policies, post-quantum/Bitcoin/Nostr protocols, and native CLI/daemon runtimes. Start at [**Next-Wave Borrowing Plan (2026-12-06)**](2026-12-06-next-wave-borrowing-plan.md) for the current stack mapping and execution waves.
 
 ---
 
@@ -12,10 +15,11 @@ This directory is the **single live entry point** for everything OpenAgents lear
 
 | Doc | Role | When to read it |
 | --- | --- | --- |
-| [**Borrowing Theory**](2026-11-22-t3code-borrowing-theory.md) | **Decision framework & disposition matrix** | **Read first.** The 5-layer selective borrowing theory, 6-question pre-flight gate, empirical record of what stuck vs. what was reverted, and concrete disposition of every T3-inspired subsystem. |
-| [**Architecture & Provider Reference**](reference.md) | **Compact T3 Code `18850a5eeb` technical reference** | Replaces the stale `0.1.9` details in `docs/research/t3code/01`–`08` and `2026-11-20-t3code-comprehensive-gap-analysis.md`. Covers topology, routes/DPoP/peer links/tunnels, Orchestration V2, durable workflows, 11 providers + ACP Registry, 17 MCP toolkits, 8 forges, security invariants, and exact upstream source entry points. |
-| [**Antigravity 1.5+ Quirk Radar**](antigravity-quirks.md) | **Layer-1 external CLI parity ledger (`agy >= 1.5.0`)** | Tracks every Antigravity commit from `t3code` `v0.1.10` through `18850a5eeb` (45 in `v0.1.11` + 22 post-`v0.1.11`), separated into what OpenAgents has **already shipped** vs. the small set of remaining upstream fixes worth harvesting. |
-| [**Desktop Sidebar Gap Analysis**](2026-11-22-desktop-sidebar-gap-analysis.md) | **Updated Desktop sidebar comparison** | Reflects the post-correction OpenAgents Desktop sidebar (flat chronological 2-line `54pt` cards, pure `#000000` + 1px border, `Working` shelf, 5-chat `Load more`, icon-only footer, `Settings > General → Archived chats`, phone sync) vs. T3 Code Desktop (`18850a5eeb`), distinguishing real gaps from rejected chrome. |
+| [**Next-Wave Borrowing Plan (2026-12-06)**](2026-12-06-next-wave-borrowing-plan.md) | **Current roadmap (`a86e3007ef` × `Agent Q` + `Pro`)** | **Read first.** Audits the +4,050 T3 commits since Nov 22 against `docs/pro/`, `docs/agent-q/`, and the unified `@effect/ui` + Coax codebase, defining 5 concrete execution tracks (`Waves T3-N1 → T3-N5`) and updated non-goals. |
+| [**Borrowing Theory**](2026-11-22-t3code-borrowing-theory.md) | **Foundational 5-layer framework & Parity Trap history** | Explains the 5-layer selective borrowing theory, 6-question pre-flight gate, and the Nov 13–22 Parity Trap experiment (recalibrated for the Effect v4 + Coax boundary in the [2026-12-06 Plan](2026-12-06-next-wave-borrowing-plan.md) §1). |
+| [**Architecture & Provider Reference**](reference.md) | **T3 Code `18850a5eeb` baseline reference (+ `a86e3007ef` delta link)** | Covers T3's topology, routes/DPoP/peer links/tunnels, Orchestration V2, workflows, providers, MCP toolkits, forges, and source map at `18850a5eeb`; see [2026-12-06 Plan §2](2026-12-06-next-wave-borrowing-plan.md#2-fresh-audit-what-t3-code-added-since-nov-22-18850a5eeba86e3007ef-4050-commits) for the `a86e3007ef` delta (`133` migrations, `McpGateway`, `[NBR]` wire, `HandoffGit`, `10` drivers). |
+| [**Antigravity 1.5+ Quirk Radar**](antigravity-quirks.md) | **Layer-1 external CLI parity ledger (`agy >= 1.5.0`)** | Tracks the 67 Antigravity commits through `18850a5eeb`; see [2026-12-06 Plan Track T3-W1](2026-12-06-next-wave-borrowing-plan.md#track-t3-w1--openagentsinceffect-acp-v1350--layer-1-provider-hardening) for the ~60 newer `18850a5eeb..a86e3007ef` `agy 1.5.22+` and `effect-acp v1.35.0` fixes. |
+| [**Desktop Sidebar Gap Analysis**](2026-11-22-desktop-sidebar-gap-analysis.md) | **Desktop sidebar taste & calm-card reference** | Historical Coax-UI sidebar comparison whose core taste lessons (flat recency over folder trees, calm 2-line cards, `Working` shelf, `ShiftGuard`, narrow drawer) carry forward into `@openagentsinc/ui`. |
 
 ---
 
@@ -28,10 +32,11 @@ All 22+ T3 Code–related documents across the repository, their current status,
 | File | Status | Summary |
 | --- | --- | --- |
 | [docs/t3/README.md](README.md) | **Current** | This table of contents and corpus disposition index. |
-| [docs/t3/2026-11-22-t3code-borrowing-theory.md](2026-11-22-t3code-borrowing-theory.md) | **Current** | Main synthesis and selective-borrowing policy (`5e9dc70b08` / `18850a5eeb`). |
-| [docs/t3/reference.md](reference.md) | **Current** | Consolidated T3 Code `18850a5eeb` architecture, provider, MCP, and source-map reference. |
-| [docs/t3/antigravity-quirks.md](antigravity-quirks.md) | **Current** | Layer-1 Antigravity `agy >= 1.5.0` quirk tracker (`v0.1.10..18850a5eeb`). |
-| [docs/t3/2026-11-22-desktop-sidebar-gap-analysis.md](2026-11-22-desktop-sidebar-gap-analysis.md) | **Current** | Updated Desktop sidebar comparison aligned with the post-correction OpenAgents sidebar and Borrowing Theory. |
+| [docs/t3/2026-12-06-next-wave-borrowing-plan.md](2026-12-06-next-wave-borrowing-plan.md) | **Current** | Next-wave borrowing plan (`a86e3007ef` +4,050 T3 commits × `Agent Q` + `OpenAgents Pro` + `@effect/ui`, Waves `T3-N1`–`T3-N5`). |
+| [docs/t3/2026-11-22-t3code-borrowing-theory.md](2026-11-22-t3code-borrowing-theory.md) | **Current (Foundational)** | 5-layer selective-borrowing policy and Parity Trap history (`5e9dc70b08` / `18850a5eeb`; updated for Effect v4 + Coax in the [2026-12-06 Plan](2026-12-06-next-wave-borrowing-plan.md)). |
+| [docs/t3/reference.md](reference.md) | **Current (`18850a5eeb` base)** | Consolidated T3 Code `18850a5eeb` reference; see [2026-12-06 Plan §2](2026-12-06-next-wave-borrowing-plan.md) for the `a86e3007ef` (`0.1.14` / `v0.1.15-nightly`) delta. |
+| [docs/t3/antigravity-quirks.md](antigravity-quirks.md) | **Current (`18850a5eeb` base)** | Layer-1 Antigravity `agy >= 1.5.0` quirk tracker through `18850a5eeb`; post-Nov 22 `agy 1.5.22+` & `effect-acp v1.35.0` items are planned in [2026-12-06 Plan Track T3-W1](2026-12-06-next-wave-borrowing-plan.md). |
+| [docs/t3/2026-11-22-desktop-sidebar-gap-analysis.md](2026-11-22-desktop-sidebar-gap-analysis.md) | **Historical UI / Live Taste** | Pre-`#14260` Desktop sidebar comparison; taste decisions remain active in `@openagentsinc/ui`. |
 
 ### 2. Dated Audits (`docs/audits/`)
 
@@ -64,8 +69,8 @@ Kept intact with `2026-11-22` update notes because they hold deep per-subsystem 
 | File | Status | Relationship to T3 Code |
 | --- | --- | --- |
 | [docs/coder/compaction-theory.md](../coder/compaction-theory.md) | **Updated** | Explains structural compaction in Microcoder (now maintenance-mode) and **Inky** (`coax/lib/inky/compact.coax`, current local harness), plus Codex and T3 Code (`18850a5eeb`). Fixed stale `#13729` and `left_out` claims. |
-| [coax/native/composer.md](../../coax/native/composer.md) | **Updated (Historical UIKit Contract)** | Records T3 `f313d0a6cb` provenance for builds 1071/1072/1079 and the live `openagents.chat.thread.v1` contract; fixed stale `#346bf1` send color (mono skin `ACTION` button) and noted iOS's move to compiled Metal GPU. |
-| [docs/verification/2026-11-13-native-chat-composer.md](../verification/2026-11-13-native-chat-composer.md) | **Immutable Verification Record** | Build 1071 verification record (historical banner added). |
-| [docs/verification/2026-11-13-native-markdown.md](../verification/2026-11-13-native-markdown.md) | **Immutable Verification Record** | Build 1072 verification record (historical banner added). |
+| `coax/native/composer.md` *(retired in `#14260`)* | **Retired Historical Contract** | Recorded T3 `f313d0a6cb` provenance for early iOS builds 1071/1072/1079 (`git show 0b401561a0` / pre-`#14260` history); superseded by `@openagentsinc/ui`. |
+| `docs/verification/2026-11-13-native-chat-composer.md` *(retired in `#14260`)* | **Retired Verification Record** | Build 1071 historical verification record (preserved in git history). |
+| `docs/verification/2026-11-13-native-markdown.md` *(retired in `#14260`)* | **Retired Verification Record** | Build 1072 historical verification record (preserved in git history). |
 | [docs/protocol/environments-claude-and-world-editing.md](../protocol/environments-claude-and-world-editing.md) | **Updated Links** | Environments/HOST/ENV/SESS spec; T3 links now point to this hub and [Borrowing Theory](2026-11-22-t3code-borrowing-theory.md). |
 | [docs/research/zeron/2026-11-14-current-gap-analysis.md](../research/zeron/2026-11-14-current-gap-analysis.md) | **Historical Snapshot (annotated)** | Sibling Zeron gap analysis (`097e11c86d`); cross-link updated to reference this hub alongside archived `09-current-gap-analysis.md`. |

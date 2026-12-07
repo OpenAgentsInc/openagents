@@ -1,5 +1,9 @@
 # Antigravity 1.5+ (`agy`) Layer-1 Quirk & Parity Radar
 
+> [!NOTE]
+> **2026-12-06 update (`t3code` `a86e3007ef` & OpenAgents `@openagentsinc/effect-acp` + `Agent Q`):**
+> For the ~60 newer Antigravity (`agy >= 1.5.1 < 2`, rec `>= 1.5.22`) and `effect-acp` (`schema-v1.35.0`) commits merged in `t3code` `18850a5eeb..a86e3007ef`—and how they map onto `packages/effect-acp/` and `packages/agent/src/delegates/antigravity*` for Agent Q Sovereign Delegation (`Waves D0–D5`)—see [**`2026-12-06-next-wave-borrowing-plan.md` (Track T3-W1)**](2026-12-06-next-wave-borrowing-plan.md#track-t3-w1--openagentsinceffect-acp-v1350--layer-1-provider-hardening).
+
 - **Last updated:** 2026-11-22
 - **T3 Code reference:** `~/work/projects/repos/t3code` (`v0.1.10` `7d32075e37` → `HEAD` `18850a5eeb`, covering all **45** `v0.1.11` Antigravity commits + **22** post-`v0.1.11` Antigravity commits through `18850a5eeb`)
 - **OpenAgents baseline:** `origin/main` @ `5e9dc70b08`

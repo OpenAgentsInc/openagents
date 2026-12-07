@@ -1,5 +1,9 @@
 # T3 Code Architecture & Provider Reference (`18850a5eeb`)
 
+> [!NOTE]
+> **2026-12-06 update (`t3code` `a86e3007ef`, `v0.1.15-nightly.20261206.5838` / server `0.1.14`, +4,050 commits since `18850a5eeb`):**
+> Upstream T3 Code has since upgraded to Effect `4.2.0` and ACP `schema-v1.35.0`, consolidated from 11 to 10 built-in drivers (`provider-grok` folded into `provider-cursor` `#46363`, `@cursor/sdk@1.5.5`, `agy >= 1.5.1 < 2` rec `>= 1.5.22`), expanded SQLite to 133 top-level migrations, reorganized `docs/internals/00..17`, and added `McpGateway` (`/mcp/up/<name>`), `AgentMcpServers` read-only discovery, the `[NBR]` wire/cold-open performance architecture, and `HandoffGit` cross-machine thread handoff. See [**`2026-12-06-next-wave-borrowing-plan.md`**](2026-12-06-next-wave-borrowing-plan.md) for the complete `18850a5eeb..a86e3007ef` delta and OpenAgents execution roadmap.
+
 - **Audited:** 2026-11-22
 - **Reference repo:** `~/work/projects/repos/t3code` (`pingdotgg/t3code`)
 - **Pinned commit:** [`18850a5eeb388148fc2b8fa3499bf8e624a1154c`](https://github.com/pingdotgg/t3code/commit/18850a5eeb388148fc2b8fa3499bf8e624a1154c) (`2026-11-22 19:34:29 -0800`, tag `v0.1.12-nightly.20261123.5124`)
