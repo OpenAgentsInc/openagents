@@ -29,6 +29,16 @@ import {
   type SlackTurnBridge
 } from "./SlackTurnBridge.ts"
 import type { SlackWebApiClient } from "./SlackWebApiClient.ts"
+import type { SlackActionReviewer } from "./SlackActionReviewer.ts"
+import type { SlackWatchesAndAutomationsService } from "./SlackWatchesAndAutomations.ts"
+import type { SlackCredentialProxy } from "./SlackCredentialProxy.ts"
+import {
+  buildConversationLinkSharedUnfurl,
+  buildWorkObjectEntityDetails,
+  evaluateAllowedDomainAndBotAdmission,
+  renderSlackAppHomeView,
+  type SlackMemoryLifecycleService
+} from "./SlackMemoryAndSurfaces.ts"
 
 const stripBotMention = (text: string, botUserId: string): string =>
   text
@@ -86,6 +96,14 @@ export const makeSlackEventProcessor = (deps: {
   readonly interactionService: InteractionServiceApi
   readonly getSocketStatus: (teamId: string) => { readonly connected: boolean; readonly lastError: string | null }
   readonly fetchImpl?: typeof fetch | undefined
+  readonly actionReviewer?: SlackActionReviewer | undefined
+  readonly watchesAndAutomations?: SlackWatchesAndAutomationsService | undefined
+  readonly credentialProxy?: SlackCredentialProxy | undefined
+  readonly memoryLifecycle?: SlackMemoryLifecycleService | undefined
+  readonly allowedDomains?: ReadonlyArray<string> | undefined
+  readonly allowedBotUserIds?: ReadonlyArray<string> | undefined
+  readonly autoJoinNewChannels?: boolean | undefined
+  readonly publicOrigin?: string | undefined
 }) => {
   const { store, slackApi, turnBridge, teamStore, workspaceStore, interactionService, getSocketStatus } = deps
   const fetchFn = deps.fetchImpl ?? fetch
@@ -102,7 +120,14 @@ export const makeSlackEventProcessor = (deps: {
   }): Promise<void> => {
     const { ws, botToken, channel, threadTs, rawText, actorUserId, surface } = opts
     const userInfo = await slackApi.getUserInfo(botToken, actorUserId)
-    if (userInfo?.isBot) return
+    const domainAdmit = evaluateAllowedDomainAndBotAdmission({
+      isBot: Boolean(userInfo?.isBot),
+      slackUserId: actorUserId,
+      userEmail: userInfo?.email,
+      allowedDomains: deps.allowedDomains ?? [],
+      allowedBotUserIds: deps.allowedBotUserIds ?? []
+    })
+    if (!domainAdmit.allowed) return
 
     const actorLabel = userInfo?.displayName ?? actorUserId
     // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: async team membership check
@@ -157,6 +182,31 @@ export const makeSlackEventProcessor = (deps: {
     const threadKey = `${ws.slackTeamId}:${channel.slackChannelId}:${threadTs}`
     let threadDoc = await store.loadThread(threadKey)
     const cleanInput = stripBotMention(rawText, ws.botUserId)
+
+    // Record multiplayer teammate hold / lift phrases on active threads
+    if (deps.actionReviewer) {
+      deps.actionReviewer.ingestThreadMessageForHolds({
+        conversationKey: threadKey,
+        authorSlackUserId: actorUserId,
+        authorDisplayName: actorLabel,
+        isRequester:
+          !threadDoc ||
+          (threadDoc.invokerSlackUserId
+            ? threadDoc.invokerSlackUserId === actorUserId
+            : threadDoc.invokerAccountId === (matchedMember?.accountId ?? ws.updatedByAccountId)),
+        isVerifiedTeammate: true,
+        rawText: cleanInput
+      })
+    }
+
+    // If conversation was stopped via native Stop button, non-mention passive replies stay paused
+    if (deps.memoryLifecycle?.isConversationStopped(threadKey)) {
+      if (rawText.includes(`<@${ws.botUserId}>`) || surface === "channel" || surface === "dm") {
+        deps.memoryLifecycle.clearConversationStoppedOnMention(threadKey)
+      } else {
+        return
+      }
+    }
 
     if (/^!restart\b/i.test(cleanInput)) {
       if (threadDoc && !threadDoc.archived) {
@@ -288,6 +338,8 @@ export const makeSlackEventProcessor = (deps: {
         model: parsed.model,
         tainted,
         archived: false,
+        invokerAccountId: matchedMember?.accountId ?? ws.updatedByAccountId,
+        invokerSlackUserId: actorUserId,
         createdMs: now,
         updatedMs: now
       })
@@ -492,11 +544,115 @@ export const makeSlackEventProcessor = (deps: {
 
     const evType = String(ev["type"] ?? "")
     const subtype = typeof ev["subtype"] === "string" ? ev["subtype"] : ""
+
+    if (evType === "app_home_opened") {
+      const homeUser = String(ev["user"] ?? "")
+      if (homeUser) {
+        const connectedProviders =
+          deps.credentialProxy?.listActorConnectedPlugins(ws.teamId, homeUser) ?? []
+        const watchesCount = deps.watchesAndAutomations?.listWatches(ws.teamId).length ?? 0
+        const autosCount =
+          deps.watchesAndAutomations
+            ?.listAutomations(ws.teamId)
+            .filter((a) => a.status === "active").length ?? 0
+        await slackApi.publishAppHomeView(botToken, {
+          userId: homeUser,
+          view: renderSlackAppHomeView({
+            teamName: ws.slackTeamName,
+            connectedProviders,
+            activeWatchesCount: watchesCount,
+            activeAutomationsCount: autosCount,
+            publicOrigin: deps.publicOrigin ?? "https://openagents.com"
+          })
+        })
+      }
+      return
+    }
+
+    if (evType === "agent_session_stopped") {
+      const channelId = String(ev["channel_id"] ?? ev["channel"] ?? "")
+      const threadTs = String(ev["thread_ts"] ?? "")
+      if (channelId && threadTs) {
+        const threadKey = `${ws.slackTeamId}:${channelId}:${threadTs}`
+        const tDoc = await store.loadThread(threadKey)
+        if (tDoc) {
+          await turnBridge.stopSession({
+            ownerAccountId: ws.updatedByAccountId,
+            sessionId: tDoc.sessionId
+          })
+        }
+        deps.actionReviewer?.stopParentConversation(threadKey)
+        deps.memoryLifecycle?.markConversationStoppedWithBufferedWatches(threadKey)
+      }
+      return
+    }
+
+    if (evType === "channel_created") {
+      if (deps.autoJoinNewChannels) {
+        const chObj = (ev["channel"] ?? {}) as Record<string, unknown>
+        const newChannelId = String(chObj["id"] ?? "")
+        if (newChannelId) {
+          await slackApi.joinPublicChannel(botToken, newChannelId)
+        }
+      }
+      return
+    }
+
+    if (evType === "link_shared") {
+      const channelId = String(ev["channel"] ?? "")
+      const messageTs = String(ev["message_ts"] ?? ev["ts"] ?? "")
+      const links = Array.isArray(ev["links"]) ? (ev["links"] as Array<Record<string, unknown>>) : []
+      if (channelId && messageTs && links.length > 0) {
+        const ch = await store.ensureOrLoadChannelBinding(ws, botToken, channelId)
+        const unfurls: Record<string, unknown> = {}
+        for (const l of links) {
+          const urlStr = String(l["url"] ?? "")
+          const sessMatch = /\/(?:conversations|chat)\/([a-zA-Z0-9_-]+)/.exec(urlStr)
+          if (sessMatch && sessMatch[1]) {
+            const built = buildConversationLinkSharedUnfurl({
+              url: urlStr,
+              sessionId: sessMatch[1],
+              title: `OpenAgents Session ${sessMatch[1]}`,
+              summary: "Shared OpenAgents workspace session — click Continue here to attach to this Slack thread.",
+              isPublicConversation: true,
+              channelVisibility: ch.channelVisibility
+            })
+            if (built) unfurls[urlStr] = built
+          }
+        }
+        if (Object.keys(unfurls).length > 0) {
+          await slackApi.unfurlSharedLinks(botToken, {
+            channel: channelId,
+            ts: messageTs,
+            unfurls
+          })
+        }
+      }
+      return
+    }
+
+    if (evType === "entity_details_requested") {
+      const extRef = (ev["external_ref"] ?? {}) as Record<string, unknown>
+      const refId = String(extRef["id"] ?? "")
+      if (refId) {
+        buildWorkObjectEntityDetails({
+          externalRefId: refId,
+          kind: "task",
+          title: `OpenAgents Work Item ${refId}`,
+          status: "active",
+          url: `${(deps.publicOrigin ?? "https://openagents.com").replace(/\/+$/, "")}/work/${encodeURIComponent(refId)}`
+        })
+      }
+      return
+    }
+
+    const senderBotId = typeof ev["bot_id"] === "string" ? ev["bot_id"] : ""
+    const allowedBot =
+      Boolean(senderBotId) && Boolean(deps.allowedBotUserIds?.includes(senderBotId))
     if (
-      subtype === "bot_message" ||
       subtype === "message_changed" ||
       subtype === "message_deleted" ||
-      Boolean(ev["bot_id"])
+      ((subtype === "bot_message" || Boolean(ev["bot_id"])) && !allowedBot)
     ) {
       return
     }
@@ -776,6 +932,111 @@ export const makeSlackEventProcessor = (deps: {
         await slackApi.postMessage(botToken, {
           channel: chId,
           text: `Sent a spend-cap increase request from *${actorLabel}* to the Team Owners' OpenAgents Attention Inbox.`
+        })
+      }
+      return
+    }
+
+    if (actionId === "oa_slack_action_approve" || actionId === "oa_slack_action_reject") {
+      if (!deps.actionReviewer) return
+      let meta: { checkpointId?: string } = {}
+      try {
+        meta = JSON.parse(rawVal) as typeof meta
+      } catch {
+        return
+      }
+      if (!meta.checkpointId) return
+      const responderSlackId = String(userObj["id"] ?? "")
+      const resolved = await deps.actionReviewer.resolveCheckpoint({
+        checkpointId: meta.checkpointId,
+        responderSlackUserId: responderSlackId,
+        approve: actionId === "oa_slack_action_approve"
+      })
+      const chObj = (payload["channel"] ?? {}) as Record<string, unknown>
+      const chId = String(chObj["id"] ?? "")
+      const msgObj = (payload["message"] ?? {}) as Record<string, unknown>
+      const msgTs = String(msgObj["ts"] ?? "")
+      if (!resolved.ok) {
+        if (chId && responderSlackId) {
+          await slackApi.postEphemeral(botToken, {
+            channel: chId,
+            user: responderSlackId,
+            text: resolved.error ?? "Unable to resolve action review."
+          })
+        }
+        return
+      }
+      if (chId && msgTs && resolved.checkpoint) {
+        await slackApi.updateMessage(botToken, {
+          channel: chId,
+          ts: msgTs,
+          text: `Action \`${resolved.checkpoint.toolName}\` on \`${resolved.checkpoint.target}\`: *${resolved.checkpoint.status.toUpperCase()}* by <@${responderSlackId}>.`
+        })
+      }
+      return
+    }
+
+    if (actionId === "oa_slack_unlink_provider") {
+      const responderSlackId = String(userObj["id"] ?? "")
+      let meta: { pluginName?: string } = {}
+      try {
+        meta = JSON.parse(rawVal) as typeof meta
+      } catch {
+        return
+      }
+      if (responderSlackId && meta.pluginName && deps.credentialProxy) {
+        deps.credentialProxy.unlinkActorOAuthToken(ws.teamId, responderSlackId, meta.pluginName)
+        await slackApi.publishAppHomeView(botToken, {
+          userId: responderSlackId,
+          view: renderSlackAppHomeView({
+            teamName: ws.slackTeamName,
+            connectedProviders: deps.credentialProxy.listActorConnectedPlugins(ws.teamId, responderSlackId),
+            activeWatchesCount: deps.watchesAndAutomations?.listWatches(ws.teamId).length ?? 0,
+            activeAutomationsCount:
+              deps.watchesAndAutomations?.listAutomations(ws.teamId).filter((a) => a.status === "active").length ?? 0,
+            publicOrigin: deps.publicOrigin ?? "https://openagents.com"
+          })
+        })
+      }
+      return
+    }
+
+    if (actionId === "oa_slack_continue_here") {
+      let meta: { sessionId?: string } = {}
+      try {
+        meta = JSON.parse(rawVal) as typeof meta
+      } catch {
+        return
+      }
+      const chObj = (payload["channel"] ?? {}) as Record<string, unknown>
+      const chId = String(chObj["id"] ?? "")
+      const msgObj = (payload["message"] ?? {}) as Record<string, unknown>
+      const threadTs = String(msgObj["thread_ts"] ?? msgObj["ts"] ?? "")
+      if (meta.sessionId && chId && threadTs) {
+        const ch = await store.ensureOrLoadChannelBinding(ws, botToken, chId)
+        const now = Date.now()
+        await store.saveThread({
+          threadKey: `${ws.slackTeamId}:${chId}:${threadTs}`,
+          teamId: ws.teamId,
+          slackTeamId: ws.slackTeamId,
+          slackChannelId: chId,
+          threadTs,
+          sessionId: meta.sessionId,
+          projectId: ch.projectId,
+          personaName: ch.agentPersonaName,
+          executionTarget: ch.executionTarget,
+          model: ch.model,
+          tainted: false,
+          archived: false,
+          invokerAccountId: ws.updatedByAccountId,
+          invokerSlackUserId: String(userObj["id"] ?? ""),
+          createdMs: now,
+          updatedMs: now
+        })
+        await slackApi.postMessage(botToken, {
+          channel: chId,
+          threadTs,
+          text: `Continued session \`${meta.sessionId}\` in this Slack thread (initiated by *${actorLabel}*). Reply here without re-tagging to steer.`
         })
       }
       return

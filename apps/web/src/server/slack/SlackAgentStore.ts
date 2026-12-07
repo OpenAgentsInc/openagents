@@ -103,6 +103,8 @@ export interface StoredThreadSessionDoc {
   readonly statusMessageTs?: string | undefined
   readonly tainted: boolean
   readonly archived: boolean
+  readonly invokerAccountId?: string | undefined
+  readonly invokerSlackUserId?: string | undefined
   readonly createdMs: number
   readonly updatedMs: number
 }

@@ -402,9 +402,11 @@ const SLACK_BOT_SCOPES = [
   "app_mentions:read",
   "assistant:write",
   "channels:history",
+  "channels:join",
   "channels:read",
   "chat:write",
   "commands",
+  "dnd:read",
   "files:read",
   "files:write",
   "groups:history",
@@ -412,14 +414,26 @@ const SLACK_BOT_SCOPES = [
   "im:history",
   "im:read",
   "im:write",
+  "links:read",
+  "links:write",
+  "mpim:history",
   "reactions:write",
+  "search:read.files",
+  "search:read.public",
+  "search:read.users",
+  "team:read",
   "users:read"
 ] as const
 
 const SLACK_BOT_EVENTS = [
+  "agent_session_stopped",
+  "app_home_opened",
   "app_mention",
   "assistant_thread_context_changed",
   "assistant_thread_started",
+  "channel_created",
+  "entity_details_requested",
+  "link_shared",
   "member_joined_channel",
   "message.channels",
   "message.groups",
@@ -444,7 +458,7 @@ export const buildOpenAgentsSlackAppManifest = (opts: {
     },
     features: {
       app_home: {
-        home_tab_enabled: false,
+        home_tab_enabled: true,
         messages_tab_enabled: true,
         messages_tab_read_only_enabled: false
       },
@@ -509,7 +523,7 @@ export const buildOpenAgentsSlackAppManifest = (opts: {
       `  background_color: "#09090b"`,
       `features:`,
       `  app_home:`,
-      `    home_tab_enabled: false`,
+      `    home_tab_enabled: true`,
       `    messages_tab_enabled: true`,
       `    messages_tab_read_only_enabled: false`,
       `  bot_user:`,

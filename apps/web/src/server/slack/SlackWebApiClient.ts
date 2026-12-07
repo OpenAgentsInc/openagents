@@ -118,6 +118,26 @@ export interface SlackWebApiClient {
       readonly prompts: ReadonlyArray<{ readonly title: string; readonly message: string }>
     }
   ) => Promise<void>
+  readonly publishAppHomeView: (
+    botToken: string,
+    payload: {
+      readonly userId: string
+      readonly view: Record<string, unknown>
+    }
+  ) => Promise<void>
+  readonly unfurlSharedLinks: (
+    botToken: string,
+    payload: {
+      readonly channel: string
+      readonly ts: string
+      readonly unfurls: Record<string, unknown>
+    }
+  ) => Promise<void>
+  readonly joinPublicChannel: (botToken: string, channelId: string) => Promise<boolean>
+  readonly getUserDndInfo: (
+    botToken: string,
+    userId: string
+  ) => Promise<{ readonly snoozeEnabled: boolean; readonly dndEnabled: boolean; readonly nextDndEndTs?: number | undefined } | null>
 }
 
 const classifyChannelVisibility = (ch: Record<string, unknown>): SlackChannelVisibility => {
@@ -354,6 +374,45 @@ export const makeSlackWebApiClient = (opts?: SlackWebApiClientOptions): SlackWeb
         title: payload.title,
         prompts: payload.prompts
       }).catch(() => undefined)
+    },
+
+    publishAppHomeView: async (botToken, payload) => {
+      await callJson("views.publish", botToken, {
+        user_id: payload.userId,
+        view: payload.view
+      }).catch(() => undefined)
+    },
+
+    unfurlSharedLinks: async (botToken, payload) => {
+      await callJson("chat.unfurl", botToken, {
+        channel: payload.channel,
+        ts: payload.ts,
+        unfurls: payload.unfurls
+      }).catch(() => undefined)
+    },
+
+    joinPublicChannel: async (botToken, channelId) => {
+      try {
+        await callJson("conversations.join", botToken, { channel: channelId })
+        return true
+      } catch {
+        return false
+      }
+    },
+
+    getUserDndInfo: async (botToken, userId) => {
+      try {
+        const data = await callJson("dnd.info", botToken, undefined, { user: userId })
+        return {
+          snoozeEnabled: data["snooze_enabled"] === true,
+          dndEnabled: data["dnd_enabled"] === true,
+          ...(typeof data["next_dnd_end_ts"] === "number"
+            ? { nextDndEndTs: data["next_dnd_end_ts"] }
+            : {})
+        }
+      } catch {
+        return null
+      }
     }
   }
 }
