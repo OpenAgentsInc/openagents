@@ -89,7 +89,7 @@ Everything below is in the public repository so you — or your AI coding/securi
 ### 3.3 Quickstart for Reviewing With Your Own AI Agent
 
 ```sh
-git clone https://github.com/OpenAgentsInc/openagents.git
+git clone --depth 1 https://github.com/OpenAgentsInc/openagents.git
 cd openagents
 git submodule update --init --depth 1 vendor/coax
 
