@@ -6,17 +6,12 @@ import {
   STARTER_CREDIT_EXPIRY_DAYS,
   STARTER_GITHUB_MIN_AGE_DAYS
 } from "@openagentsinc/shared/credits.ts"
-import { Alert, Badge, Button, Input, LoadingIndicator, Select } from "@openagentsinc/ui/primitives"
+import { InlinePair, RingGlyph, type RingGlyphOptions } from "@openagentsinc/ui"
+import { Alert, Button, CollapsiblePanel, Input, MoreMenu, Select } from "@openagentsinc/ui/primitives"
 import { AppleMark, GoogleMark, Icon, OpenAgentsMark } from "@openagentsinc/ui/icons"
 export { AppleMark, GoogleMark, OpenAgentsMark } from "@openagentsinc/ui/icons"
 import { type AppModel } from "../schemas.ts"
-import {
-  formatContextK,
-  formatLocalBytes,
-  formatLocalEta,
-  formatLocalHardwareSummary,
-  formatLocalSpeed
-} from "../helpers.ts"
+import { formatLocalBytes, formatLocalHardwareSummary } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
 import { isElectronLocalModelHost } from "../bridge.ts"
 
@@ -34,210 +29,147 @@ export const renderClaimCreditsGate = (h: Html.H<AppMsg>, model: AppModel) => {
   const cr = model.credits
   const expiryText = formatCreditExpiryRemaining(cr.nearestExpiryMs)
   const busy = model.creditsClaimBusy
+  const claimed = cr.starterClaimed && cr.balanceUsdMicros > 0
+  const spotsLeft = cr.starterCapReached ? 0 : cr.starterClaimsRemaining
+
+  const skip = (label: string) =>
+    Button(h, {
+      color: "secondary",
+      variant: "ghost",
+      size: "sm",
+      attrs: { "data-testid": "app-claim-skip-btn" },
+      onClick: AppMsg.CreditsClickedSkip() as AppMsg,
+      children: label
+    })
+  const refresh = Button(h, {
+    color: "secondary",
+    variant: "outline",
+    size: "lg",
+    uniform: true,
+    disabled: busy,
+    attrs: { "data-testid": "app-claim-refresh-btn", "aria-label": "Refresh", title: "Refresh" },
+    onClick: AppMsg.CreditsClickedRefresh() as AppMsg,
+    children: Icon(h, { name: "refresh", size: 16 })
+  })
+  const primary = (testId: string, label: string, onClick: AppMsg, loading = false) =>
+    Button(h, {
+      color: "primary",
+      variant: "solid",
+      size: "lg",
+      block: true,
+      disabled: busy,
+      loading,
+      className: "lw-primary",
+      attrs: { "data-testid": testId },
+      onClick,
+      children: label
+    })
+  const warn = (testId: string, text: string) =>
+    Alert(h, { color: "warning", description: text, attrs: { "data-testid": testId } })
+
+  // One status line: what is left and for how long.
+  const status = claimed
+    ? InlinePair(h, {
+        primary: formatUsdCredits(cr.balanceUsdMicros),
+        muted: expiryText ? `expires ${expiryText}` : undefined,
+        separator: expiryText ? "·" : undefined,
+        size: "body"
+      })
+    : !cr.starterClaimed
+      ? h.span.attrs({ "data-testid": "app-claim-spots-status" }).children(
+          cr.githubConnected && !cr.starterCapReached && cr.githubLogin
+            ? `@${cr.githubLogin} · ${spotsLeft} of ${cr.starterClaimsCap} left`
+            : `${spotsLeft} of ${cr.starterClaimsCap} left · expire in ${STARTER_CREDIT_EXPIRY_DAYS} days`
+        )
+      : null
+
+  const actions = claimed
+    ? [primary("app-claim-continue-btn", "Start coding", AppMsg.CreditsClickedSkip() as AppMsg)]
+    : cr.starterCapReached
+      ? [
+          warn("app-claim-cap-reached", `All ${cr.starterClaimsCap} spots are claimed.`),
+          primary("app-claim-skip-btn", "Continue", AppMsg.CreditsClickedSkip() as AppMsg)
+        ]
+      : !cr.githubConnected
+        ? [
+            h.div.class("oa-gate-row").children(
+              primary(
+                "app-claim-connect-github-btn",
+                "Connect GitHub",
+                AppMsg.CreditsClickedConnectGitHub() as AppMsg,
+                busy
+              ),
+              refresh
+            ),
+            skip("Skip")
+          ]
+        : cr.githubAlreadyClaimedByOther
+          ? [
+              warn(
+                "app-claim-already-used",
+                `@${cr.githubLogin ?? "This account"} already claimed its credits.`
+              ),
+              h.div.class("oa-gate-row").children(
+                primary("app-claim-skip-btn", "Continue", AppMsg.CreditsClickedSkip() as AppMsg),
+                refresh
+              )
+            ]
+          : cr.githubAccountTooNew
+            ? [
+                warn(
+                  "app-claim-too-new",
+                  cr.githubAccountAgeDays !== null
+                    ? `Your GitHub account is ${cr.githubAccountAgeDays} day${cr.githubAccountAgeDays === 1 ? "" : "s"} old. Credits need ${STARTER_GITHUB_MIN_AGE_DAYS}.`
+                    : `Credits need a GitHub account ${STARTER_GITHUB_MIN_AGE_DAYS} days old.`
+                ),
+                primary("app-claim-skip-btn", "Continue", AppMsg.CreditsClickedSkip() as AppMsg)
+              ]
+            : [
+                primary(
+                  "app-claim-submit-btn",
+                  `Claim $${STARTER_CREDIT_DOLLARS}`,
+                  AppMsg.CreditsClickedClaim() as AppMsg,
+                  busy
+                ),
+                skip("Skip")
+              ]
 
   return h.main
-    .class("lw-page")
+    .class("lw-page oa-gate")
     .attrs({ "data-testid": "app-claim-credits-gate" })
     .children(
-      h.div.class("lw-card").children(
-        h.div.class("lw-brand").children(
-          OpenAgentsMark(h),
-          h.span.class("lw-brand-name").children("OpenAgents")
-        ),
+      h.div.class("lw-box oa-gate-box").children(
+        OpenAgentsMark(h, { variant: "glyph", size: 28, className: "oa-gate-mark" }),
         h.h1
-          .class("m-0 text-[22px] font-semibold tracking-tight text-primary")
+          .class("oa-gate-title")
           .attrs({ "data-testid": "app-claim-heading" })
-          .children(`Claim $${STARTER_CREDIT_DOLLARS} of credits`),
-        h.p.class("m-0 text-[13px] leading-relaxed text-secondary").children(
-          `Connect your GitHub account to claim $${STARTER_CREDIT_DOLLARS} in OpenAgents credits (limited to the first ${cr.starterClaimsCap} open beta testers). One $${STARTER_CREDIT_DOLLARS} batch per GitHub account (accounts must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old). Credits expire after ${STARTER_CREDIT_EXPIRY_DAYS} days.`
-        ),
-        !cr.starterClaimed
-          ? h.div
-              .class("flex items-center justify-between rounded-lg border border-subtle px-3 py-1.5 text-xs text-secondary")
-              .attrs({ "data-testid": "app-claim-spots-status" })
-              .children(
-                h.span.children("Open beta grant pool"),
-                h.span.class("font-mono text-primary tabular-nums").children(
-                  cr.starterCapReached
-                    ? `0 of ${cr.starterClaimsCap} spots left`
-                    : `${cr.starterClaimsRemaining} of ${cr.starterClaimsCap} spots left`
-                )
-              )
-          : null,
-
+          .children(`$${STARTER_CREDIT_DOLLARS} credits`),
+        status !== null ? h.p.class("oa-gate-status").children(status) : null,
         model.creditsClaimError !== null
           ? Alert(h, {
               color: "danger",
-              variant: "soft",
-              title: "Cannot claim credits",
               description: model.creditsClaimError,
               attrs: { "data-testid": "app-claim-error" }
             })
           : model.creditsClaimInfo !== null
             ? Alert(h, {
                 color: "info",
-                variant: "soft",
-                title: "Credits",
                 description: model.creditsClaimInfo,
                 attrs: { "data-testid": "app-claim-info" }
               })
             : null,
-
-        cr.starterClaimed && cr.balanceUsdMicros > 0
-          ? h.div.class("flex flex-col gap-2.5").children(
-              h.div.class("flex items-center justify-between rounded-lg border border-subtle px-3 py-2.5").children(
-                h.span.class("font-mono text-[18px] font-semibold text-primary tabular-nums").children(
-                  formatUsdCredits(cr.balanceUsdMicros)
-                ),
-                expiryText
-                  ? h.span.class("text-xs text-tertiary").children(`Expires · ${expiryText}`)
-                  : null
-              ),
-              Button(h, {
-                color: "primary",
-                variant: "solid",
-                size: "lg",
-                block: true,
-                className: "lw-primary",
-                attrs: { "data-testid": "app-claim-continue-btn" },
-                onClick: AppMsg.CreditsClickedSkip() as AppMsg,
-                children: "Start coding"
-              })
-            )
-          : cr.starterCapReached
-            ? h.div.class("flex flex-col gap-2").children(
-                Alert(h, {
-                  color: "warning",
-                  variant: "soft",
-                  title: `All ${cr.starterClaimsCap} open beta spots claimed`,
-                  description: `The first ${cr.starterClaimsCap} testers have claimed this $${STARTER_CREDIT_DOLLARS} open beta batch. Follow @OpenAgentsInc for the next batch.`,
-                  attrs: { "data-testid": "app-claim-cap-reached" }
-                }),
-                Button(h, {
-                  color: "primary",
-                  variant: "solid",
-                  size: "lg",
-                  block: true,
-                  className: "lw-primary",
-                  attrs: { "data-testid": "app-claim-skip-btn" },
-                  onClick: AppMsg.CreditsClickedSkip() as AppMsg,
-                  children: "Continue to app"
-                })
-              )
-          : !cr.githubConnected
-            ? h.div.class("flex flex-col gap-2").children(
-                Button(h, {
-                  color: "primary",
-                  variant: "solid",
-                  size: "lg",
-                  block: true,
-                  disabled: busy,
-                  className: "lw-primary",
-                  attrs: { "data-testid": "app-claim-connect-github-btn" },
-                  onClick: AppMsg.CreditsClickedConnectGitHub() as AppMsg,
-                  children: busy
-                    ? "Opening GitHub…"
-                    : `Connect GitHub to claim $${STARTER_CREDIT_DOLLARS}`
-                }),
-                Button(h, {
-                  color: "secondary",
-                  variant: "outline",
-                  size: "md",
-                  block: true,
-                  disabled: busy,
-                  attrs: { "data-testid": "app-claim-refresh-btn" },
-                  onClick: AppMsg.CreditsClickedRefresh() as AppMsg,
-                  children: "I connected GitHub — Refresh"
-                }),
-                Button(h, {
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "sm",
-                  block: true,
-                  attrs: { "data-testid": "app-claim-skip-btn" },
-                  onClick: AppMsg.CreditsClickedSkip() as AppMsg,
-                  children: "Skip for now"
-                })
-              )
-            : cr.githubAlreadyClaimedByOther
-              ? h.div.class("flex flex-col gap-2").children(
-                  Alert(h, {
-                    color: "warning",
-                    variant: "soft",
-                    title: "GitHub account already claimed",
-                    description: `GitHub account @${cr.githubLogin ?? "connected"} has already claimed its $${STARTER_CREDIT_DOLLARS} credit batch.`,
-                    attrs: { "data-testid": "app-claim-already-used" }
-                  }),
-                  Button(h, {
-                    color: "secondary",
-                    variant: "outline",
-                    size: "md",
-                    block: true,
-                    disabled: busy,
-                    attrs: { "data-testid": "app-claim-refresh-btn" },
-                    onClick: AppMsg.CreditsClickedRefresh() as AppMsg,
-                    children: "Refresh status"
-                  }),
-                  Button(h, {
-                    color: "secondary",
-                    variant: "ghost",
-                    size: "sm",
-                    block: true,
-                    attrs: { "data-testid": "app-claim-skip-btn" },
-                    onClick: AppMsg.CreditsClickedSkip() as AppMsg,
-                    children: "Continue to app"
-                  })
-                )
-              : cr.githubAccountTooNew
-                ? h.div.class("flex flex-col gap-2").children(
-                    Alert(h, {
-                      color: "warning",
-                      variant: "soft",
-                      title: `GitHub account must be ${STARTER_GITHUB_MIN_AGE_DAYS}+ days old`,
-                      description:
-                        cr.githubAccountAgeDays !== null
-                          ? `GitHub account @${cr.githubLogin ?? ""} is ${cr.githubAccountAgeDays} day${cr.githubAccountAgeDays === 1 ? "" : "s"} old. Starter credits require an account at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old.`
-                          : `Starter credits require a GitHub account at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old.`,
-                      attrs: { "data-testid": "app-claim-too-new" }
-                    }),
-                    Button(h, {
-                      color: "secondary",
-                      variant: "ghost",
-                      size: "sm",
-                      block: true,
-                      attrs: { "data-testid": "app-claim-skip-btn" },
-                      onClick: AppMsg.CreditsClickedSkip() as AppMsg,
-                      children: "Continue to app"
-                    })
-                  )
-                : h.div.class("flex flex-col gap-2").children(
-                    h.div.class("flex items-center justify-between rounded-lg border border-subtle px-3 py-2 text-xs text-secondary").children(
-                      h.span.children(`GitHub: @${cr.githubLogin ?? "connected"}`),
-                      h.span.class("font-mono text-primary").children(`$${STARTER_CREDIT_DOLLARS}.00 · ${STARTER_CREDIT_EXPIRY_DAYS}d`)
-                    ),
-                    Button(h, {
-                      color: "primary",
-                      variant: "solid",
-                      size: "lg",
-                      block: true,
-                      disabled: busy,
-                      className: "lw-primary",
-                      attrs: { "data-testid": "app-claim-submit-btn" },
-                      onClick: AppMsg.CreditsClickedClaim() as AppMsg,
-                      children: busy
-                        ? "Claiming credits…"
-                        : `Claim $${STARTER_CREDIT_DOLLARS} of credits`
-                    }),
-                    Button(h, {
-                      color: "secondary",
-                      variant: "ghost",
-                      size: "sm",
-                      block: true,
-                      attrs: { "data-testid": "app-claim-skip-btn" },
-                      onClick: AppMsg.CreditsClickedSkip() as AppMsg,
-                      children: "Skip for now"
-                    })
-                  )
+        ...actions,
+        // The terms of the grant, one press away.
+        !claimed
+          ? CollapsiblePanel(h, {
+              key: "app-claim-terms",
+              props: {
+                title: "Terms",
+                content: `One $${STARTER_CREDIT_DOLLARS} batch per GitHub account. The account must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old. Limited to the first ${cr.starterClaimsCap} open beta testers. Credits expire after ${STARTER_CREDIT_EXPIRY_DAYS} days.`,
+                testId: "app-claim-terms"
+              }
+            })
+          : null
       )
     )
 }
@@ -245,10 +177,7 @@ export const renderClaimCreditsGate = (h: Html.H<AppMsg>, model: AppModel) => {
 export const renderLoginGate = (h: Html.H<AppMsg>, model: AppModel) => {
   const pending = model.loginPendingAction
   const anyBusy = pending !== "none"
-  const subtitle =
-    model.loginScreen === "code"
-      ? "Enter the 6-digit code we sent to your email"
-      : "Log in or create an account"
+  const title = model.loginScreen === "code" ? "Enter code" : "Log in"
   const showLocalOnlyOption = isElectronLocalModelHost()
 
   return h.main
@@ -260,23 +189,19 @@ export const renderLoginGate = (h: Html.H<AppMsg>, model: AppModel) => {
           h.div
             .class("lw-brand")
             .attrs({ "data-testid": "login-brand" })
-            .children(OpenAgentsMark(h), h.span("OpenAgents")),
-          h.p.class("lw-sub").children(subtitle)
+            .children(OpenAgentsMark(h, { variant: "glyph", size: 28 })),
+          h.h1.class("oa-gate-title").attrs({ "data-testid": "login-title" }).children(title)
         ),
 
         model.loginError !== null
           ? Alert(h, {
               color: "danger",
-              variant: "soft",
-              title: "Could not log in",
               description: model.loginError,
               attrs: { "data-testid": "login-error" }
             })
           : model.loginInfo !== null
             ? Alert(h, {
                 color: "info",
-                variant: "soft",
-                title: "Code sent",
                 description: model.loginInfo,
                 attrs: { "data-testid": "login-info" }
               })
@@ -316,13 +241,11 @@ export const renderLoginGate = (h: Html.H<AppMsg>, model: AppModel) => {
                 size: "lg",
                 block: true,
                 disabled: anyBusy,
+                loading: pending === "verify",
                 className: "lw-primary",
                 attrs: { "data-testid": "login-submit-code" },
                 onClick: AppMsg.LoginSubmittedCode(),
-                children:
-                  pending === "verify"
-                    ? [LoadingIndicator(h, { size: 14 }), h.span("Verifying…")]
-                    : h.span("Verify code")
+                children: "Verify"
               }),
               h.div.class("lw-aux").children(
                 Button(h, {
@@ -333,7 +256,8 @@ export const renderLoginGate = (h: Html.H<AppMsg>, model: AppModel) => {
                   className: "lw-ghost-btn",
                   attrs: { "data-testid": "login-resend-btn" },
                   onClick: AppMsg.LoginClickedResend(),
-                  children: pending === "resend" ? "Sending…" : "Resend code"
+                  loading: pending === "resend",
+                  children: "Resend code"
                 }),
                 Button(h, {
                   color: "secondary",
@@ -358,10 +282,8 @@ export const renderLoginGate = (h: Html.H<AppMsg>, model: AppModel) => {
                   className: "lw-oauth-btn",
                   attrs: { "data-testid": "login-oauth-google" },
                   onClick: AppMsg.LoginClickedOAuth({ provider: "GoogleOAuth" }),
-                  children:
-                    pending === "google"
-                      ? [LoadingIndicator(h, { size: 14 }), h.span("Continue with Google")]
-                      : [GoogleMark(h), h.span("Continue with Google")]
+                  loading: pending === "google",
+                  children: [GoogleMark(h), h.span("Continue with Google")]
                 }),
                 Button(h, {
                   color: "secondary",
@@ -372,16 +294,14 @@ export const renderLoginGate = (h: Html.H<AppMsg>, model: AppModel) => {
                   className: "lw-oauth-btn",
                   attrs: { "data-testid": "login-oauth-apple" },
                   onClick: AppMsg.LoginClickedOAuth({ provider: "AppleOAuth" }),
-                  children:
-                    pending === "apple"
-                      ? [LoadingIndicator(h, { size: 14 }), h.span("Continue with Apple")]
-                      : [AppleMark(h), h.span("Continue with Apple")]
+                  loading: pending === "apple",
+                  children: [AppleMark(h), h.span("Continue with Apple")]
                 })
               ),
-              h.div.class("lw-or").children("OR"),
+              h.div.class("lw-or").children("or"),
               Input(h, {
                 value: model.loginEmail,
-                placeholder: "Email address",
+                placeholder: "Email",
                 type: "email",
                 name: "email",
                 variant: "outline",
@@ -407,13 +327,11 @@ export const renderLoginGate = (h: Html.H<AppMsg>, model: AppModel) => {
                 size: "lg",
                 block: true,
                 disabled: anyBusy,
+                loading: pending === "email",
                 className: "lw-primary",
                 attrs: { "data-testid": "login-submit-email" },
                 onClick: AppMsg.LoginSubmittedEmail(),
-                children:
-                  pending === "email"
-                    ? [LoadingIndicator(h, { size: 14 }), h.span("Sending code…")]
-                    : h.span("Continue")
+                children: "Continue"
               })
             ),
         showLocalOnlyOption
@@ -426,7 +344,7 @@ export const renderLoginGate = (h: Html.H<AppMsg>, model: AppModel) => {
                 className: "lw-local-only-link",
                 attrs: { "data-testid": "app-local-only-btn" },
                 onClick: AppMsg.LoginClickedUseLocally(),
-                children: "Skip login and use local only"
+                children: "Use local"
               })
             )
           : null
@@ -478,12 +396,7 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<AppMsg>, model: AppModel) =>
       : variantTotalBytes > 0
         ? Math.max(0, Math.min(100, Math.round((variantDownloadedBytes / variantTotalBytes) * 100)))
         : 0
-  const etaText = dlMatchesActive && lm !== null ? formatLocalEta(lm.download.etaSeconds) : ""
-  const progressMeta = isVerifying
-    ? `Checking SHA-256 integrity… ${progressPct}%`
-    : isPaused
-      ? `${formatLocalBytes(variantDownloadedBytes)} of ${formatLocalBytes(variantTotalBytes)} downloaded · resumable`
-      : `${formatLocalBytes(variantDownloadedBytes)} / ${formatLocalBytes(variantTotalBytes)}${lm && lm.download.bytesPerSec > 0 ? ` · ${formatLocalSpeed(lm.download.bytesPerSec)}` : ""}${etaText ? ` · ETA ${etaText}` : ""}`
+  const bytesText = `${formatLocalBytes(variantDownloadedBytes)} of ${formatLocalBytes(variantTotalBytes)}`
 
   const hwProbed = hw !== null && hw.probed
   const hwSupported = hwProbed && hw.supported
@@ -503,73 +416,136 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<AppMsg>, model: AppModel) =>
     dsparkBusy ||
     model.localModelActionBusy
 
-  const step1State: "done" | "active" | "pending" = hwSupported ? "done" : "active"
-  const step2State: "done" | "active" | "pending" = hwSupported ? "active" : "pending"
-  const step3State: "done" | "active" | "pending" = "pending"
-
-  const variantItems =
-    lm !== null
-      ? lm.variants.map((v) => {
-          const sizeText = v.expectedBytes > 0 ? formatLocalBytes(v.expectedBytes) : "Local file"
-          const floorText = `${v.minRamGB} GB Mac / ${v.minVramGB} GB CUDA`
-          const readySuffix = v.installed ? " · Ready" : ""
-          return {
-            value: v.id,
-            label: `${v.name} · ${sizeText} · ${floorText}${readySuffix}`
-          }
-        })
-      : []
-
-  const heading = !hwProbed
-    ? "Checking local hardware…"
+  const phase = !hwProbed
+    ? "probing"
     : !hwSupported
-      ? "Local model unavailable on this device"
+      ? "unsupported"
       : isVerifying
-        ? "Verifying model weights…"
+        ? "verifying"
         : isDownloading
-          ? "Downloading local weights"
+          ? "downloading"
           : isPaused
-            ? "Download paused"
-            : "Set up local Inkling 2 Mini"
+            ? "paused"
+            : "ready_to_download"
 
-  const subtitle = !hwProbed
-    ? "Detecting your GPU, memory, and available disk space."
-    : !hwSupported
-      ? "Local inference requires Apple Silicon with ≥ 12 GB unified memory or an NVIDIA GPU with ≥ 8 GB VRAM."
-      : isVerifying
-        ? "Confirming SHA-256 integrity before starting the local inference engine."
-        : isDownloading
-          ? "Weights are downloaded once and cached locally. You can pause and resume anytime."
-          : isPaused
-            ? "Progress is saved on disk. Resume whenever you're ready to finish setup."
-            : "Download the weights once to code privately and offline on your machine."
-
-  const freeDiskLabel =
-    hw !== null && hw.freeDiskBytes > 0 ? `${formatLocalBytes(hw.freeDiskBytes)} free` : null
-  const ctxLabel = lm !== null ? formatContextK(lm.effectiveContextTokens) : "32K ctx"
   const sizeLabel =
     activeVariant && activeVariant.expectedBytes > 0
       ? formatLocalBytes(activeVariant.expectedBytes)
       : null
-  const shortVariantName =
-    activeVariant !== null
-      ? activeVariant.name.replace(/\s*\([^)]*\)\s*$/, "").trim() || activeVariant.name
-      : "Inkling 2 Mini"
+  const shortName = (name: string) => name.replace(/\s*\([^)]*\)\s*$/, "").trim() || name
+  const variantName = activeVariant !== null ? shortName(activeVariant.name) : "Inkling 2 Mini"
+  const variantItems =
+    lm !== null
+      ? lm.variants.map((v) => ({
+          value: v.id,
+          label:
+            v.expectedBytes > 0
+              ? `${shortName(v.name)} · ${formatLocalBytes(v.expectedBytes)}`
+              : shortName(v.name)
+        }))
+      : []
 
-  const renderStep = (
-    num: string,
-    label: string,
-    state: "done" | "active" | "pending"
-  ) =>
-    h.div
-      .class("oa-app-local-setup-step")
-      .attrs({ "data-step-state": state })
-      .children(
-        h.span
-          .class("oa-app-local-setup-step-dot")
-          .children(state === "done" ? Icon(h, { name: "check", size: 11 }) : num),
-        h.span(label)
-      )
+  // The one ring carries the state. A screen reader hears it as a word.
+  const ring: RingGlyphOptions =
+    phase === "probing"
+      ? { state: "working", label: "Checking hardware" }
+      : phase === "unsupported"
+        ? { state: "semantic", tone: "warn", label: "Not supported" }
+        : phase === "downloading"
+          ? { state: "working", label: "Downloading" }
+          : phase === "verifying"
+            ? { state: "working", label: "Verifying" }
+            : phase === "paused"
+              ? { state: "semantic", tone: "warn", label: "Paused" }
+              : activeError !== null
+                ? { state: "semantic", tone: "alert", label: "Failed" }
+                : { state: "idle", label: "Ready to download" }
+
+  // One status line under the pair, and only when there is something to say.
+  const status =
+    phase === "unsupported"
+      ? Alert(h, {
+          color: "warning",
+          description:
+            hw?.reason && hw.reason.trim().length > 0
+              ? hw.reason
+              : "This device can't run local models.",
+          attrs: { "data-testid": "app-home-local-unsupported" }
+        })
+      : showProgress
+        ? h.p
+            .class("oa-local-setup-status")
+            .attrs({
+              role: "progressbar",
+              "aria-valuemin": "0",
+              "aria-valuemax": "100",
+              "aria-valuenow": String(progressPct),
+              "aria-label": isVerifying ? "Verification progress" : "Download progress",
+              "data-testid": "app-home-local-progress"
+            })
+            .children(
+              h.span
+                .class("oa-local-setup-pct")
+                .attrs({ "data-testid": "app-home-local-progress-pct" })
+                .children(`${progressPct}%`),
+              h.span
+                .attrs({ "data-testid": "app-home-local-progress-meta" })
+                .children(isVerifying ? "Verifying" : isPaused ? `Paused · ${bytesText}` : bytesText)
+            )
+        : hwSupported && hw !== null
+          ? h.p
+              .class("oa-local-setup-status")
+              .attrs({ "data-testid": "app-home-local-hardware" })
+              .children(formatLocalHardwareSummary(hw))
+          : null
+
+  const primary = (testId: string, label: string, onClick: AppMsg, disabled = false) =>
+    Button(h, {
+      color: "primary",
+      variant: "solid",
+      size: "md",
+      block: true,
+      disabled,
+      attrs: { "data-testid": testId },
+      onClick,
+      children: label
+    })
+  const action =
+    phase === "probing" || phase === "verifying"
+      ? null
+      : phase === "unsupported"
+        ? primary("app-home-local-signin-primary-btn", "Log in", AppMsg.RequestedSignInFromLocalOnly())
+        : phase === "downloading"
+          ? primary("app-home-local-pause-btn", "Pause", AppMsg.LocalModelClickedPause())
+          : phase === "paused"
+            ? primary(
+                "app-home-local-resume-btn",
+                "Resume",
+                AppMsg.LocalModelClickedResume({ variantId: activeVariant?.id }),
+                dsparkBusy || model.localModelActionBusy
+              )
+            : activeVariant?.isCustom
+              ? primary(
+                  "app-home-local-import-primary-btn",
+                  "Import model",
+                  AppMsg.LocalModelClickedImportGguf(),
+                  model.localModelActionBusy
+                )
+              : primary(
+                  "app-home-local-download-btn",
+                  sizeLabel !== null ? `Download ${sizeLabel}` : "Download",
+                  AppMsg.LocalModelClickedDownload({ variantId: activeVariant?.id }),
+                  downloadDisabled
+                )
+
+  // Every other action sits behind the More menu.
+  const moreItems = [
+    ...(showProgress
+      ? [{ value: "cancel", label: "Cancel download", disabled: dsparkBusy || model.localModelActionBusy }]
+      : [{ value: "import", label: "Import model", disabled: model.localModelActionBusy }]),
+    { value: "settings", label: "Local settings" },
+    { value: "login", label: "Log in" }
+  ]
 
   return h.div
     .key("app-home-local-stage")
@@ -577,229 +553,105 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<AppMsg>, model: AppModel) =>
     .attrs({ "data-testid": "app-home-local-stage" })
     .children(
       h.section
-        .class("oa-app-local-setup")
+        .class("oa-local-setup")
         .attrs({
+          "aria-label": "Local model",
           "data-testid": "app-home-local-setup",
-          "data-setup-phase": !hwProbed
-            ? "probing"
-            : !hwSupported
-              ? "unsupported"
-              : isVerifying
-                ? "verifying"
-                : isDownloading
-                  ? "downloading"
-                  : isPaused
-                    ? "paused"
-                    : "ready_to_download"
+          "data-setup-phase": phase
         })
         .children(
-          // Guided 3-step progress rail
-          h.div
-            .class("oa-app-local-setup-steps")
-            .attrs({ "data-testid": "app-home-local-steps", "aria-label": "Local setup steps" })
-            .children(
-              renderStep("1", "Hardware", step1State),
-              h.span
-                .class("oa-app-local-setup-step-line")
-                .attrs({ "data-done": step1State === "done" ? "true" : "false", "aria-hidden": "true" }),
-              renderStep("2", "Download", step2State),
-              h.span
-                .class("oa-app-local-setup-step-line")
-                .attrs({ "data-done": "false", "aria-hidden": "true" }),
-              renderStep("3", "Start coding", step3State)
-            ),
-
-          // Title + cost badge + concise guidance
-          h.div.class("oa-app-local-setup-head").children(
-            h.div.class("oa-app-local-setup-title-row").children(
-              h.h2
-                .class("oa-app-local-setup-title")
-                .attrs({ "data-testid": "app-home-local-title" })
-                .children(heading),
-              Badge(h, {
-                color: "secondary",
-                variant: "soft",
-                size: "sm",
-                pill: true,
-                attrs: { "data-testid": "app-home-local-cost-badge" },
-                children: "$0.00 Local"
-              })
-            ),
-            h.p.class("oa-app-local-setup-sub").children(subtitle)
-          ),
-
-          // Hardware summary row
-          !hwProbed
-            ? h.div
-                .class("oa-app-local-hw-row")
-                .attrs({ "data-testid": "app-home-local-hardware" })
-                .children(
-                  h.div.class("flex items-center gap-2 min-w-0").children(
-                    LoadingIndicator(h, { size: 13, label: "Checking hardware" }),
-                    h.span.class("text-xs text-secondary").children("Probing GPU and unified memory…")
-                  )
-                )
-            : hwSupported && hw !== null
-              ? h.div
-                  .class("oa-app-local-hw-row")
-                  .attrs({ "data-testid": "app-home-local-hardware" })
-                  .children(
-                    h.div.class("flex items-center gap-2 min-w-0").children(
-                      Icon(h, { name: "laptop", size: 14 }),
-                      h.span
-                        .class("text-xs text-primary truncate")
-                        .children(formatLocalHardwareSummary(hw))
-                    ),
-                    Badge(h, {
-                      color: "success",
-                      variant: "soft",
+          h.div.class("oa-local-setup-head").children(
+            RingGlyph(h, { size: 14, ...ring }),
+            // Several variants: the name is a value you can change.
+            hwSupported && lm !== null && variantItems.length > 1 && !showProgress
+              ? h.span.class("oa-local-setup-title").attrs({ "data-testid": "app-home-local-title" }).children(
+                  Select(h, {
+                    key: "app-home-local-variant-select",
+                    props: {
+                      value: lm.activeVariantId,
+                      items: variantItems,
                       size: "sm",
-                      pill: true,
-                      children: "Compatible"
-                    })
-                  )
-              : Alert(h, {
-                  color: "warning",
-                  variant: "soft",
-                  title: hw && hw.deviceName ? `Detected: ${hw.deviceName}` : "Hardware requirement not met",
-                  description:
-                    hw?.reason && hw.reason.trim().length > 0
-                      ? hw.reason
-                      : "Log in to use cloud models, or import a compatible local .gguf file.",
-                  attrs: { "data-testid": "app-home-local-unsupported" }
-                }),
-
-          // Active download / verify / paused progress panel OR model details & variant selector
-          hwSupported && showProgress
-            ? h.div
-                .class("oa-app-local-setup-panel")
-                .attrs({ "data-testid": "app-home-local-progress" })
-                .children(
-                  h.div.class("oa-app-local-setup-progress-head").children(
-                    h.div.class("flex items-center gap-2 text-xs font-medium text-primary").children(
-                      isPaused
-                        ? Icon(h, { name: "download", size: 13 })
-                        : LoadingIndicator(h, {
-                            size: 13,
-                            label: isVerifying ? "Verifying weights" : "Downloading weights"
-                          }),
-                      h.span(
-                        isVerifying
-                          ? "Verifying SHA-256"
-                          : isPaused
-                            ? "Paused"
-                            : activeVariant?.name ?? "Inkling 2 Mini"
-                      )
-                    ),
-                    h.span
-                      .class("oa-app-local-setup-progress-pct")
-                      .attrs({ "data-testid": "app-home-local-progress-pct" })
-                      .children(`${progressPct}%`)
-                  ),
-                  h.div
-                    .class("oa-app-local-setup-progress-track")
-                    .attrs({
-                      role: "progressbar",
-                      "aria-valuemin": "0",
-                      "aria-valuemax": "100",
-                      "aria-valuenow": String(progressPct),
-                      "aria-label": isVerifying ? "Verification progress" : "Download progress"
-                    })
-                    .children(
-                      h.div
-                        .class("oa-app-local-progress-fill")
-                        .style({ width: `${progressPct}%` })
-                    ),
-                  h.div
-                    .class("oa-app-local-progress-meta")
-                    .attrs({ "data-testid": "app-home-local-progress-meta" })
-                    .children(progressMeta)
+                      variant: "ghost",
+                      ariaLabel: "Local model",
+                      testId: "app-home-local-variant-select"
+                    },
+                    onEmit: {
+                      Picked: ({ value }) => AppMsg.LocalModelSelectedVariant({ variantId: value })
+                    }
+                  }),
+                  h.span.class("oa-local-setup-muted").children("Local $0")
                 )
-            : hwSupported && activeVariant !== null && lm !== null
-              ? h.div
-                  .class("oa-app-local-setup-panel")
-                  .attrs({ "data-testid": "app-home-local-model-card" })
-                  .children(
-                    h.div.class("oa-app-local-setup-meta-row").children(
-                      h.span.class("text-xs font-medium text-primary").children(activeVariant.name),
-                      sizeLabel !== null
-                        ? h.span.class("font-mono text-xs text-secondary tabular-nums").children(sizeLabel)
-                        : null
-                    ),
-                    h.div.class("oa-app-local-setup-specs").children(
-                      h.span(activeVariant.quantization || "GGUF"),
-                      h.span("·"),
-                      h.span(ctxLabel || "32K ctx"),
-                      ...(freeDiskLabel !== null ? [h.span("·"), h.span(freeDiskLabel)] : []),
-                      h.span("·"),
-                      h.span("SHA-256 verified")
-                    ),
-                    variantItems.length > 1
-                      ? Select(h, {
-                          key: "app-home-local-variant-select",
-                          props: {
-                            value: lm.activeVariantId,
-                            items: variantItems,
-                            size: "sm",
-                            variant: "outline",
-                            block: true,
-                            ariaLabel: "Choose local model variant",
-                            testId: "app-home-local-variant-select"
-                          },
-                          onEmit: {
-                            Picked: ({ value }) =>
-                              AppMsg.LocalModelSelectedVariant({ variantId: value })
-                          }
-                        })
-                      : null,
-                    !activeVariant.supportedOnHardware && activeVariant.hardwareReason.length > 0
-                      ? h.p.class("text-xs text-tertiary").children(activeVariant.hardwareReason)
-                      : null
-                  )
-              : null,
+              : InlinePair(h, {
+                  primary: variantName,
+                  muted: "Local $0",
+                  separator: "·",
+                  size: "body",
+                  className: "oa-local-setup-title",
+                  testId: "app-home-local-title"
+                }),
+            h.span.class("oa-local-setup-more").children(
+              MoreMenu(h, {
+                key: "app-home-local-more",
+                label: "More",
+                size: "md",
+                align: "end",
+                items: moreItems,
+                testId: "app-home-local-more",
+                onPick: (value) =>
+                  value === "cancel"
+                    ? AppMsg.LocalModelClickedCancel()
+                    : value === "import"
+                      ? AppMsg.LocalModelClickedImportGguf()
+                      : value === "settings"
+                        ? AppMsg.RequestedOpenLocalModelsSettings()
+                        : value === "login"
+                          ? AppMsg.RequestedSignInFromLocalOnly()
+                          : undefined
+              })
+            )
+          ),
+          status,
+          hwSupported &&
+          activeVariant !== null &&
+          !activeVariant.supportedOnHardware &&
+          activeVariant.hardwareReason.length > 0
+            ? h.p.class("oa-local-setup-status").children(activeVariant.hardwareReason)
+            : null,
 
-          // Inline Hugging Face token prompt if a gated variant is selected
+          // A gated variant needs a token before it can download.
           hwSupported && needsHfToken
             ? h.div
-                .class("oa-app-local-setup-hf")
+                .class("oa-local-setup-row")
                 .attrs({ "data-testid": "app-home-local-hf-prompt" })
                 .children(
-                  h.span
-                    .class("text-xs text-secondary")
-                    .children("This variant requires a Hugging Face read token:"),
-                  h.div.class("oa-app-local-setup-hf-row").children(
-                    h.div.class("flex-1 min-w-0").children(
-                      Input(h, {
-                        value: model.localModelHfTokenDraft,
-                        placeholder: "hf_…",
-                        type: "password",
-                        size: "sm",
-                        variant: "outline",
-                        ariaLabel: "Hugging Face read token",
-                        testId: "app-home-local-hf-input",
-                        onInput: (value) => AppMsg.LocalModelHfTokenDraftChanged({ value })
-                      })
-                    ),
-                    Button(h, {
-                      color: "primary",
-                      variant: "solid",
+                  h.div.class("flex-1 min-w-0").children(
+                    Input(h, {
+                      value: model.localModelHfTokenDraft,
+                      placeholder: "Hugging Face token",
+                      type: "password",
                       size: "sm",
-                      disabled:
-                        model.localModelActionBusy || model.localModelHfTokenDraft.trim().length === 0,
-                      attrs: { "data-testid": "app-home-local-hf-save" },
-                      onClick: AppMsg.LocalModelClickedSaveHfToken(),
-                      children: "Save token"
+                      variant: "outline",
+                      ariaLabel: "Hugging Face read token",
+                      testId: "app-home-local-hf-input",
+                      onInput: (value) => AppMsg.LocalModelHfTokenDraftChanged({ value })
                     })
-                  )
+                  ),
+                  Button(h, {
+                    color: "secondary",
+                    variant: "outline",
+                    size: "sm",
+                    disabled:
+                      model.localModelActionBusy || model.localModelHfTokenDraft.trim().length === 0,
+                    attrs: { "data-testid": "app-home-local-hf-save" },
+                    onClick: AppMsg.LocalModelClickedSaveHfToken(),
+                    children: "Save"
+                  })
                 )
             : null,
 
-          // Error notice if a download or verification failed
           activeError !== null
             ? Alert(h, {
                 color: "danger",
-                variant: "soft",
-                title: "Download interrupted",
                 description: activeError,
                 actions: Button(h, {
                   color: "secondary",
@@ -811,154 +663,7 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<AppMsg>, model: AppModel) =>
                 attrs: { "data-testid": "app-home-local-error" }
               })
             : null,
-
-          // Primary CTA row
-          !hwProbed
-            ? null
-            : !hwSupported
-              ? h.div.class("oa-app-local-setup-actions").children(
-                  Button(h, {
-                    color: "primary",
-                    variant: "solid",
-                    size: "md",
-                    block: true,
-                    attrs: { "data-testid": "app-home-local-signin-primary-btn" },
-                    onClick: AppMsg.RequestedSignInFromLocalOnly(),
-                    children: "Log in for cloud models"
-                  })
-                )
-              : isDownloading
-                ? h.div.class("oa-app-local-setup-actions").children(
-                    Button(h, {
-                      color: "secondary",
-                      variant: "outline",
-                      size: "md",
-                      attrs: { "data-testid": "app-home-local-pause-btn" },
-                      onClick: AppMsg.LocalModelClickedPause(),
-                      children: "Pause download"
-                    }),
-                    Button(h, {
-                      color: "danger",
-                      variant: "outline",
-                      size: "md",
-                      attrs: { "data-testid": "app-home-local-cancel-btn" },
-                      onClick: AppMsg.LocalModelClickedCancel(),
-                      children: "Cancel"
-                    })
-                  )
-                : isVerifying
-                  ? h.div.class("oa-app-local-setup-actions").children(
-                      Button(h, {
-                        color: "secondary",
-                        variant: "outline",
-                        size: "md",
-                        block: true,
-                        disabled: true,
-                        attrs: { "data-testid": "app-home-local-verifying-btn" },
-                        children: [
-                          LoadingIndicator(h, { size: 13, label: "Verifying weights" }),
-                          h.span("Verifying SHA-256…")
-                        ]
-                      })
-                    )
-                  : isPaused
-                    ? h.div.class("oa-app-local-setup-actions").children(
-                        Button(h, {
-                          color: "primary",
-                          variant: "solid",
-                          size: "md",
-                          disabled: dsparkBusy || model.localModelActionBusy,
-                          attrs: { "data-testid": "app-home-local-resume-btn" },
-                          onClick: AppMsg.LocalModelClickedResume({
-                            variantId: activeVariant?.id
-                          }),
-                          children: "Resume download"
-                        }),
-                        Button(h, {
-                          color: "danger",
-                          variant: "outline",
-                          size: "md",
-                          disabled: dsparkBusy || model.localModelActionBusy,
-                          attrs: { "data-testid": "app-home-local-cancel-btn" },
-                          onClick: AppMsg.LocalModelClickedCancel(),
-                          children: "Cancel"
-                        })
-                      )
-                    : activeVariant?.isCustom
-                      ? h.div.class("oa-app-local-setup-actions").children(
-                          Button(h, {
-                            color: "primary",
-                            variant: "solid",
-                            size: "md",
-                            block: true,
-                            disabled: model.localModelActionBusy,
-                            attrs: { "data-testid": "app-home-local-import-primary-btn" },
-                            onClick: AppMsg.LocalModelClickedImportGguf(),
-                            children: [
-                              Icon(h, { name: "upload", size: 14 }),
-                              h.span("Import local .gguf…")
-                            ]
-                          })
-                        )
-                      : h.div.class("oa-app-local-setup-actions").children(
-                          Button(h, {
-                            color: "primary",
-                            variant: "solid",
-                            size: "md",
-                            block: true,
-                            disabled: downloadDisabled,
-                            attrs: { "data-testid": "app-home-local-download-btn" },
-                            onClick: AppMsg.LocalModelClickedDownload({
-                              variantId: activeVariant?.id
-                            }),
-                            children: [
-                              Icon(h, { name: "download", size: 14 }),
-                              h.span(
-                                sizeLabel !== null
-                                  ? `Download ${shortVariantName} (${sizeLabel})`
-                                  : `Download ${shortVariantName}`
-                              )
-                            ]
-                          })
-                        ),
-
-          // Quiet footer text links
-          h.div.class("oa-app-local-setup-foot").children(
-            !showProgress
-              ? Button(h, {
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "xs",
-                  disabled: model.localModelActionBusy,
-                  className: "oa-app-local-setup-link",
-                  attrs: { "data-testid": "app-home-local-import-link" },
-                  onClick: AppMsg.LocalModelClickedImportGguf(),
-                  children: "Import .gguf"
-                })
-              : null,
-            !showProgress
-              ? h.span.class("oa-app-local-setup-sep").attrs({ "aria-hidden": "true" }).children("·")
-              : null,
-            Button(h, {
-              color: "secondary",
-              variant: "ghost",
-              size: "xs",
-              className: "oa-app-local-setup-link",
-              attrs: { "data-testid": "app-home-local-settings-link" },
-              onClick: AppMsg.RequestedOpenLocalModelsSettings(),
-              children: "Local settings"
-            }),
-            h.span.class("oa-app-local-setup-sep").attrs({ "aria-hidden": "true" }).children("·"),
-            Button(h, {
-              color: "secondary",
-              variant: "ghost",
-              size: "xs",
-              className: "oa-app-local-setup-link",
-              attrs: { "data-testid": "app-home-local-signin-link" },
-              onClick: AppMsg.RequestedSignInFromLocalOnly(),
-              children: "Log in instead"
-            })
-          )
+          action
         )
     )
 }

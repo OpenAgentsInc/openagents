@@ -3692,7 +3692,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* play.expect(Locator.testId("app-local-only-btn")).toExist()
           yield* play
             .expect(Locator.testId("app-local-only-btn"))
-            .toHaveText("Skip login and use local only")
+            .toHaveText("Use local")
 
           // Click bottom skip text link before base weights are installed -> lands on Home screen with centered guided download widget (NOT Settings)
           yield* play.click(Locator.testId("app-local-only-btn"))
@@ -3704,7 +3704,9 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* play
             .expect(Locator.testId("app-home-local-setup"))
             .toHaveAttribute("data-setup-phase", "ready_to_download")
-          yield* play.expect(Locator.testId("app-home-local-steps")).toExist()
+          // One pair, one ring, one button: no step rail and no description.
+          yield* play.expect(Locator.testId("app-home-local-steps")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-home-local-title")).toHaveText(/Local \$0/)
           yield* play
             .expect(Locator.testId("app-home-local-hardware"))
             .toHaveText(/Apple M5 Max/)
@@ -3744,7 +3746,10 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             .expect(Locator.testId("app-home-local-setup"))
             .toHaveAttribute("data-setup-phase", "paused")
           yield* play.expect(Locator.testId("app-home-local-resume-btn")).toExist()
-          yield* play.click(Locator.testId("app-home-local-cancel-btn"))
+          // Cancel sits behind the More menu.
+          yield* play.click(Locator.testId("app-home-local-more"))
+          yield* TestHost.settle
+          yield* play.click(Locator.text("Cancel download"))
           yield* TestHost.settle
           yield* play
             .expect(Locator.testId("app-home-local-setup"))
@@ -3772,7 +3777,9 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           // Restore supported snapshot and open Local settings via footer link
           emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
           yield* TestHost.settle
-          yield* play.click(Locator.testId("app-home-local-settings-link"))
+          yield* play.click(Locator.testId("app-home-local-more"))
+          yield* TestHost.settle
+          yield* play.click(Locator.text("Local settings"))
           yield* TestHost.settle
           yield* play.expect(Locator.testId("app-settings-view")).toExist()
           yield* play.expect(Locator.testId("app-settings-local-models")).toExist()
@@ -5016,6 +5023,85 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
       })
       yield* TestHost.settle
       yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$517.91")
+    }).pipe(Effect.provide(testLayer))
+  })
+
+  it.effect("claim gate is the mark, the amount, one status line and one button", () => {
+    const testLayer = makeAppTestLayer([])
+    return Effect.gen(function* () {
+      resetAppNativeBridgeForTests()
+      const win = window as unknown as Record<string, unknown>
+      const prevOverride = win["__oaDesktopPostMessage"]
+      const posted: Array<Record<string, unknown>> = []
+      win["__oaDesktopPostMessage"] = (payload: unknown) => {
+        if (typeof payload === "object" && payload !== null) {
+          posted.push(payload as Record<string, unknown>)
+        }
+      }
+      try {
+        const play = yield* HtmlPlay.make(OpenAgentsApp, {})
+        yield* TestHost.settle
+        dispatchAppWorkerEvent({
+          kind: "auth",
+          state: "signed_in",
+          accountId: "acct_claim_gate",
+          email: "chris@openagents.com",
+          label: "Christopher David"
+        })
+        yield* TestHost.settle
+
+        // No credits and nothing claimed yet -> the gate.
+        dispatchAppLiveCredits("acct_claim_gate", {
+          balanceUsdMicros: 0,
+          starterClaimed: false,
+          starterClaimsUsed: 38,
+          starterClaimsCap: 50,
+          starterClaimsRemaining: 12,
+          starterCapReached: false,
+          nearestExpiryMs: null,
+          expired: false,
+          githubLogin: null
+        })
+        yield* TestHost.settle
+        yield* play.expect(Locator.testId("app-claim-credits-gate")).toExist()
+        yield* play.expect(Locator.testId("app-claim-heading")).toHaveText("$100 credits")
+        yield* play.expect(Locator.testId("app-claim-spots-status")).toHaveText(/^12 of 50 left · expire in \d+ days$/)
+        yield* play.expect(Locator.testId("app-claim-connect-github-btn")).toHaveText("Connect GitHub")
+        // Refresh is an icon with a name. The terms are one press away.
+        yield* play
+          .expect(Locator.testId("app-claim-refresh-btn"))
+          .toHaveAttribute("aria-label", "Refresh")
+        yield* play.expect(Locator.testId("app-claim-terms")).toExist()
+        yield* play.expect(Locator.text("batch per GitHub account")).toBeAbsent()
+        yield* play.click(HtmlLocator.role("button", { name: "Terms" }))
+        yield* TestHost.settle
+        yield* play.expect(Locator.text("batch per GitHub account")).toExist()
+
+        // At most 16 words at rest, the terms closed.
+        yield* play.click(HtmlLocator.role("button", { name: "Terms" }))
+        yield* TestHost.settle
+        const leaves: Array<string> = []
+        const walk = (node: Locator.Node): void => {
+          if (node.tag === undefined && node.text !== undefined) leaves.push(node.text)
+          for (const child of node.children ?? []) walk(child)
+        }
+        walk(play.root.get(Locator.testId("app-claim-credits-gate")))
+        const words = leaves.join(" ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w))
+        assert.isAbove(words.length, 0)
+        assert.isAtMost(words.length, 16, words.join(" "))
+
+        yield* play.click(Locator.testId("app-claim-connect-github-btn"))
+        yield* TestHost.settle
+        assert.ok(posted.some((m) => String(m["method"] ?? "").toLowerCase().includes("github")))
+
+        // Skip closes the gate.
+        yield* play.click(Locator.testId("app-claim-skip-btn"))
+        yield* TestHost.settle
+        yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
+      } finally {
+        win["__oaDesktopPostMessage"] = prevOverride
+        resetAppNativeBridgeForTests()
+      }
     }).pipe(Effect.provide(testLayer))
   })
 

@@ -155,6 +155,118 @@
     width: 100%;
     max-width: none;
   }
+  .oa-voice-panel .oa-voice-action-card {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: none;
+  }
+
+  /* =============================================
+    Gates: the mark, a title, one status line, one button.
+  ============================================= */
+  .oa-gate-box {
+    gap: 16px;
+    text-align: center;
+  }
+  .oa-gate-mark {
+    align-self: center;
+    width: 28px;
+    height: 28px;
+    color: var(--oa-ink-primary);
+  }
+  .oa-gate-box > .oa-btn[data-variant="ghost"] {
+    align-self: center;
+  }
+  /* The terms: one quiet word that opens one paragraph. */
+  .oa-gate-box .oa-collapsible {
+    border: 0;
+    background: none;
+  }
+  .oa-gate-box .oa-collapsible-trigger {
+    justify-content: center;
+    gap: 4px;
+    width: auto;
+    margin: 0 auto;
+    padding: 4px 8px;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+  }
+  .oa-gate-box .oa-collapsible-panel {
+    padding: 8px 0 0;
+    border: 0;
+    text-align: left;
+  }
+  .oa-gate-title {
+    margin: 0;
+    color: var(--oa-ink-primary);
+    font-size: var(--text-title, 1.25rem);
+    font-weight: 500;
+    line-height: 26px;
+  }
+  .oa-gate-status {
+    margin: 0;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-ui);
+    font-variant-numeric: tabular-nums;
+    line-height: 18px;
+  }
+  .oa-gate-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .oa-gate-row > .oa-btn {
+    flex: 1 1 auto;
+  }
+
+  /* =============================================
+    Local-only setup: a pair, one ring, one button.
+  ============================================= */
+  .oa-local-setup {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 340px;
+    margin: 0 auto;
+    color: var(--oa-ink-body);
+    font-family: var(--font-sans);
+  }
+  .oa-local-setup-head,
+  .oa-local-setup-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .oa-local-setup-title {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .oa-local-setup-muted,
+  .oa-local-setup-status {
+    margin: 0;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-ui);
+    font-variant-numeric: tabular-nums;
+    line-height: 18px;
+  }
+  .oa-local-setup-status {
+    display: flex;
+    gap: 8px;
+  }
+  .oa-local-setup-pct {
+    color: var(--oa-ink-primary);
+  }
+  .oa-local-setup-more {
+    flex: none;
+    margin-left: auto;
+  }
 
   @keyframes oa-shell-panel-in {
     from {
