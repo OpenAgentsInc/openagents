@@ -23,35 +23,6 @@
   --oa-composer-popover-border: var(--oa-hairline);
 }
 
-/* ComposerSurface.Shell */
-.oa-composer-shell {
-  position: relative;
-  isolation: isolate;
-  z-index: 30;
-  margin-inline: auto;
-  width: 100%;
-  max-width: var(--oa-chat-content-max-width);
-}
-
-/* ComposerSurface.Host — crisp OpenCode-style monochrome card */
-.oa-composer-host {
-  position: relative;
-  z-index: 10;
-  width: 100%;
-  cursor: text;
-}
-
-.oa-composer-host::after {
-  pointer-events: none;
-  position: absolute;
-  inset: 0;
-  z-index: 1;
-  border-radius: inherit;
-  border: var(--oa-thin-pixel, 1px) solid var(--oa-composer-outline);
-  box-shadow: inset 0 1px 0 var(--oa-composer-highlight);
-  transition: border-color 140ms ease, box-shadow 140ms ease;
-}
-
 .oa-composer-host:focus-within::after {
   border-color: var(--oa-composer-outline-focus);
   box-shadow:
@@ -303,28 +274,6 @@
   border: 0;
 }
 
-/* ComposerSurface.Main */
-.oa-composer-main {
-  position: relative;
-  z-index: 10;
-}
-
-/* Prompt editor wrapper & quiet monochrome ghost-text prediction overlay */
-.oa-composer-editor-wrap {
-  position: relative;
-}
-
-.oa-composer-ghost-overlay {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  user-select: none;
-  font-family: var(--font-sans);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 /* Quiet monochrome inline URL attach chip (shown only when a public https:// URL is pasted) */
 .oa-url-ingest-strip {
   display: flex;
@@ -351,29 +300,6 @@
   cursor: progress;
 }
 
-/* Prompt textarea */
-.oa-composer-textarea {
-  position: relative;
-  display: block;
-  width: 100%;
-  resize: none;
-  overflow-x: hidden;
-  overflow-y: auto;
-  border: 0;
-  background: transparent;
-  outline: none;
-}
-
-/* Primary send / stop action */
-.oa-composer-send-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  outline: none;
-}
-
-.oa-composer-send-btn:focus-visible,
 .oa-composer-steer-btn:focus-visible {
   outline: 1px solid var(--color-ring);
   outline-offset: 2px;
@@ -412,18 +338,6 @@
 
 .oa-composer-steer-btn:active {
   transform: scale(0.97);
-}
-
-/* Floating popovers (model picker & permissions menu) */
-.oa-composer-popover {
-  position: absolute;
-  bottom: calc(100% + 0.5rem);
-  right: 0;
-  left: auto;
-  z-index: 50;
-  max-height: min(26rem, 60vh);
-  overflow-y: auto;
-  color: var(--color-text-primary);
 }
 
 .oa-composer-popover-search {
@@ -755,10 +669,6 @@
   box-shadow: inset 0 0 0 1.5px var(--color-ring);
 }
 
-.oa-composer-popover {
-  max-width: calc(100vw - 1.5rem);
-}
-
 /* Full-bleed floating composer dock over scrolling transcript */
 [data-slot="composer-dock"] {
   display: flex;
@@ -824,12 +734,10 @@
     font-size: 16px;
   }
 
-  .oa-composer-popover,
   .oa-model-picker-popover {
     max-height: min(22rem, calc(var(--oa-mobile-vh, 100dvh) - 8.5rem));
   }
 
-  .oa-composer-send-btn,
   .oa-composer-attach-btn,
   .oa-composer-voice-btn {
     width: 2rem;
@@ -1608,11 +1516,6 @@
    ========================================================================== */
 
 /* Retina hairline outline refinement + outer card focus delegation */
-@media (min-resolution: 2dppx) {
-  .oa-composer-host::after {
-    border-width: 0.5px;
-  }
-}
 
 .oa-composer-host:has([data-oa-editor]:focus-within)::after {
   border-color: var(--oa-composer-outline-focus);
@@ -1621,7 +1524,6 @@
     0 0 0 1px rgb(255 255 255 / 8%);
 }
 
-.oa-composer-popover,
 .oa-mention-popover {
   transition: opacity var(--oa-dur-fast) var(--oa-ease),
     transform var(--oa-dur-fast) var(--oa-ease);
@@ -1661,29 +1563,6 @@
 
 .oa-composer-pm-wrap:has([data-pm-mounted="true"]) .oa-composer-pm-fallback {
   display: none;
-}
-
-.oa-composer-pm-host {
-  position: relative;
-  width: 100%;
-  overflow-x: hidden;
-  overflow-y: auto;
-  cursor: text;
-}
-
-.oa-pm-editor,
-.oa-pm-editor.ProseMirror {
-  position: relative;
-  width: 100%;
-  white-space: break-spaces;
-  word-wrap: break-word;
-  font-feature-settings: inherit;
-  font-variant-ligatures: inherit;
-  -webkit-font-variant-ligatures: inherit;
-  app-region: no-drag;
-  -webkit-user-select: text;
-  user-select: text;
-  outline: none;
 }
 
 .oa-pm-editor:focus,
@@ -1733,17 +1612,6 @@
 /* Dynamic Placeholder with accessible alt-text suppression */
 .oa-pm-editor p.is-editor-empty:first-child {
   position: relative;
-}
-
-.oa-pm-editor p.is-editor-empty:first-child::before {
-  content: attr(data-placeholder);
-  content: attr(data-placeholder) / "";
-  position: absolute;
-  inset-inline: 0;
-  pointer-events: none;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* Inline Rich Typography inside Composer */

@@ -8,8 +8,8 @@
       "deadSelectors": 0
     },
     "packages/ui/styles/app-shell.css": {
-      "bytes": 36651,
-      "rules": 210,
+      "bytes": 36815,
+      "rules": 212,
       "deadRules": 0,
       "deadBytes": 0,
       "deadSelectors": 0
@@ -63,9 +63,16 @@
       "deadBytes": 0,
       "deadSelectors": 0
     },
+    "packages/ui/styles/darklit-showcase.css": {
+      "bytes": 6162,
+      "rules": 43,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
     "packages/ui/styles/darklit-thread.css": {
-      "bytes": 27502,
-      "rules": 159,
+      "bytes": 30732,
+      "rules": 177,
       "deadRules": 0,
       "deadBytes": 0,
       "deadSelectors": 0
@@ -106,7 +113,7 @@
       "deadSelectors": 0
     },
     "packages/ui/styles/index.css": {
-      "bytes": 1827,
+      "bytes": 1861,
       "rules": 0,
       "deadRules": 0,
       "deadBytes": 0,
@@ -134,8 +141,8 @@
       "deadSelectors": 0
     },
     "packages/ui/styles/oa-composer.css": {
-      "bytes": 45522,
-      "rules": 243,
+      "bytes": 42775,
+      "rules": 229,
       "deadRules": 0,
       "deadBytes": 0,
       "deadSelectors": 0
@@ -148,7 +155,7 @@
       "deadSelectors": 0
     },
     "packages/ui/styles/tailwind-utilities.css": {
-      "bytes": 34091,
+      "bytes": 34227,
       "rules": 0,
       "deadRules": 0,
       "deadBytes": 0,
@@ -176,7 +183,7 @@
       "deadSelectors": 0
     },
     "packages/ui/styles/variables-semantic.css": {
-      "bytes": 33362,
+      "bytes": 33408,
       "rules": 3,
       "deadRules": 0,
       "deadBytes": 0,
@@ -253,22 +260,7 @@
       "deadSelectors": 0
     }
   },
-  "overlap": [
-    ".oa-composer-editor-wrap",
-    ".oa-composer-ghost-overlay",
-    ".oa-composer-host",
-    ".oa-composer-host::after",
-    ".oa-composer-main",
-    ".oa-composer-pm-host",
-    ".oa-composer-popover",
-    ".oa-composer-send-btn",
-    ".oa-composer-send-btn:focus-visible",
-    ".oa-composer-shell",
-    ".oa-composer-textarea",
-    ".oa-pm-editor",
-    ".oa-pm-editor p.is-editor-empty:first-child::before",
-    ".oa-pm-editor.ProseMirror"
-  ],
+  "overlap": [],
   "tokenResets": [
     "packages/ui/styles/tailwind-utilities.css: --color-* in @theme"
   ],

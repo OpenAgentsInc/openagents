@@ -8,6 +8,139 @@
  * radii 8/12/18/9999, one curve at 140/220ms and a still form for all motion.
  */
 
+/* The composer's base layout, in the composer layer so its order against the
+   other composer rules is unchanged. Its Darklit look is in the layer below. */
+@layer oa.composer {
+  .oa-composer-shell {
+    position: relative;
+    isolation: isolate;
+    z-index: 30;
+    margin-inline: auto;
+    width: 100%;
+    max-width: var(--oa-chat-content-max-width);
+  }
+  .oa-composer-host {
+    position: relative;
+    z-index: 10;
+    width: 100%;
+    cursor: text;
+  }
+  .oa-composer-host::after {
+    pointer-events: none;
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border-radius: inherit;
+    border: var(--oa-thin-pixel, 1px) solid var(--oa-composer-outline);
+    box-shadow: inset 0 1px 0 var(--oa-composer-highlight);
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+  }
+  .oa-composer-main {
+    position: relative;
+    z-index: 10;
+  }
+  .oa-composer-editor-wrap {
+    position: relative;
+  }
+  .oa-composer-ghost-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    user-select: none;
+    font-family: var(--font-sans);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .oa-composer-textarea {
+    position: relative;
+    display: block;
+    width: 100%;
+    resize: none;
+    overflow-x: hidden;
+    overflow-y: auto;
+    border: 0;
+    background: transparent;
+    outline: none;
+  }
+  .oa-composer-send-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    outline: none;
+  }
+  .oa-composer-send-btn:focus-visible {
+    outline: 1px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+  .oa-composer-popover {
+    position: absolute;
+    bottom: calc(100% + 0.5rem);
+    right: 0;
+    left: auto;
+    z-index: 50;
+    max-height: min(26rem, 60vh);
+    overflow-y: auto;
+    color: var(--color-text-primary);
+  }
+  .oa-composer-popover {
+    max-width: calc(100vw - 1.5rem);
+  }
+  @media (max-width: 767px) {
+    .oa-composer-popover {
+      max-height: min(22rem, calc(var(--oa-mobile-vh, 100dvh) - 8.5rem));
+    }
+  }
+  @media (max-width: 767px) {
+    .oa-composer-send-btn {
+      width: 2rem;
+      height: 2rem;
+      flex-shrink: 0;
+    }
+  }
+  @media (min-resolution: 2dppx) {
+    .oa-composer-host::after {
+      border-width: 0.5px;
+    }
+  }
+  .oa-composer-popover {
+    transition: opacity var(--oa-dur-fast) var(--oa-ease),
+    transform var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-composer-pm-host {
+    position: relative;
+    width: 100%;
+    overflow-x: hidden;
+    overflow-y: auto;
+    cursor: text;
+  }
+  .oa-pm-editor,
+  .oa-pm-editor.ProseMirror {
+    position: relative;
+    width: 100%;
+    white-space: break-spaces;
+    word-wrap: break-word;
+    font-feature-settings: inherit;
+    font-variant-ligatures: inherit;
+    -webkit-font-variant-ligatures: inherit;
+    app-region: no-drag;
+    -webkit-user-select: text;
+    user-select: text;
+    outline: none;
+  }
+  .oa-pm-editor p.is-editor-empty:first-child::before {
+    content: attr(data-placeholder);
+    content: attr(data-placeholder) / "";
+    position: absolute;
+    inset-inline: 0;
+    pointer-events: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
 @layer oa.workbench {
   /* =============================================
     Composer: one box, with what a message will use under it
