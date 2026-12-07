@@ -20,7 +20,11 @@ export const formatMobileTargetChipLabel = (env: AppEnvironmentsState): string =
   }
   if (env.activeTargetKind === "desktop" && env.activeDesktopHostId) {
     const host = env.hosts.find((h) => h.id === env.activeDesktopHostId)
-    return `Pro · ${host ? host.label : "Machine"}`
+    const label = host ? host.label : "Machine"
+    const cwdBase = env.activeDesktopCwd
+      ? env.activeDesktopCwd.split("/").filter(Boolean).pop() ?? null
+      : null
+    return cwdBase ? `Pro · ${label} · ${cwdBase}` : `Pro · ${label}`
   }
   const activeEnv = env.environments.find((e) => e.id === env.activeEnvId)
   return activeEnv && !activeEnv.builtIn ? `Pro · ${activeEnv.name}` : "Pro · Cloud"
@@ -94,6 +98,16 @@ export const renderMobileTargetSheet = (
   const envs = ensureBuiltInEnvironments(env.environments, 0)
   const localOrigin = env.localPairedOrigin
   const cloudSelected = !localOrigin && env.activeTargetKind === "cloud"
+  const activeHost =
+    !localOrigin && env.activeTargetKind === "desktop" && env.activeDesktopHostId
+      ? (env.hosts.find((item) => item.id === env.activeDesktopHostId) ?? null)
+      : null
+  const activeHostCwd =
+    activeHost && activeHost.workspaceRoots.length > 0
+      ? (env.activeDesktopCwd && activeHost.workspaceRoots.includes(env.activeDesktopCwd)
+          ? env.activeDesktopCwd
+          : activeHost.workspaceRoots[0]!)
+      : null
   return Dialog(h, {
     key: "app-target-sheet",
     open: env.targetSheetOpen,
@@ -163,6 +177,31 @@ export const renderMobileTargetSheet = (
           })
         ]
       }),
+      activeHost && activeHost.workspaceRoots.length > 0
+        ? h.div.class("flex flex-col gap-1.5").children(
+            h.span.class("text-xs text-secondary").children("Folders"),
+            RowList(h, {
+              label: "Folders",
+              testId: "app-target-folder-list",
+              children: activeHost.workspaceRoots.map((root) => {
+                const selected = activeHostCwd === root
+                const name = root.split("/").filter(Boolean).pop() || root
+                return Row(h, {
+                  key: `target-cwd-${root}`,
+                  pair: { primary: name, muted: root },
+                  ring: {
+                    state: selected ? "semantic" : "idle",
+                    ...(selected ? { tone: "ok" as const } : {}),
+                    decorative: true
+                  },
+                  selected,
+                  testId: `app-target-cwd-${name}`,
+                  onSelect: AppMsg.EnvSelectedDesktopCwd({ hostId: activeHost.id, cwd: root })
+                })
+              })
+            })
+          )
+        : null,
       h.div.class("flex items-center justify-end gap-2").children(
         Button(h, {
           size: "sm",
@@ -179,6 +218,65 @@ export const renderMobileTargetSheet = (
           attrs: { "data-testid": "app-target-open-envs" },
           onClick: AppMsg.EnvOpenedEnvironments(),
           children: "Manage"
+        })
+      )
+    )
+  })
+}
+
+/** Darklit mid-conversation target handoff confirmation sheet (#14354). */
+export const renderMobileTargetHandoffSheet = (
+  h: Html.H<AppMsg>,
+  env: AppEnvironmentsState
+): UiSlot<AppMsg> => {
+  const pending = env.pendingTargetHandoff
+  return Dialog(h, {
+    key: "app-target-handoff-sheet",
+    open: pending !== null,
+    onClose: AppMsg.EnvDismissedTargetHandoff(),
+    title: pending ? `Switch to ${pending.label}` : "Switch target",
+    description: pending?.requiresPromoteConsent
+      ? "Syncs this local thread to Pro Cloud with your consent."
+      : "Move this chat or apply to new chats only.",
+    size: "sm",
+    testId: "app-target-handoff-sheet",
+    children: h.div.class("flex flex-col gap-3").children(
+      env.handoffError !== null
+        ? ComposerStatusBanner(h, {
+            key: "app-handoff-error",
+            testId: "app-handoff-error",
+            role: "alert",
+            ring: { state: "semantic", tone: "alert" },
+            title: "Handoff failed",
+            detail: env.handoffError
+          })
+        : null,
+      env.handoffBusy
+        ? ComposerStatusBanner(h, {
+            key: "app-handoff-progress",
+            testId: "app-handoff-progress",
+            ring: { state: "working" },
+            title: "Handing off chat"
+          })
+        : null,
+      h.div.class("flex items-center justify-end gap-2").children(
+        Button(h, {
+          size: "sm",
+          variant: "outline",
+          color: "secondary",
+          disabled: env.handoffBusy,
+          attrs: { "data-testid": "app-handoff-future-btn" },
+          onClick: AppMsg.EnvConfirmedTargetHandoff({ mode: "future_chats" }),
+          children: "New chats"
+        }),
+        Button(h, {
+          size: "sm",
+          variant: "solid",
+          color: "primary",
+          disabled: env.handoffBusy,
+          attrs: { "data-testid": "app-handoff-now-btn" },
+          onClick: AppMsg.EnvConfirmedTargetHandoff({ mode: "handoff_chat" }),
+          children: pending?.requiresPromoteConsent ? "Sync & hand off" : "Hand off chat"
         })
       )
     )

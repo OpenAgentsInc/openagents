@@ -84,6 +84,9 @@ class MobileCloudSessionBridge(
     @Volatile var activeDesktopHostId: String? =
         prefs.getString(KEY_ACTIVE_DESKTOP_HOST, null)?.takeIf { it.isNotBlank() }
         private set
+    @Volatile var activeDesktopCwd: String? =
+        prefs.getString(KEY_ACTIVE_DESKTOP_CWD, null)?.takeIf { it.isNotBlank() }
+        private set
 
     @Volatile private var authCheckInFlight: Boolean = false
     @Volatile private var activeTurnJob: Job? = null
@@ -175,7 +178,7 @@ class MobileCloudSessionBridge(
         return next
     }
 
-    fun setEnvironment(rawEnvId: String, rawTarget: String, rawHostId: String) {
+    fun setEnvironment(rawEnvId: String, rawTarget: String, rawHostId: String, rawCwd: String = "") {
         val trimmedEnv = rawEnvId.trim()
         val editor = prefs.edit()
         if (trimmedEnv.isNotEmpty()) {
@@ -184,16 +187,25 @@ class MobileCloudSessionBridge(
         }
         val trimmedTarget = rawTarget.trim().lowercase()
         val trimmedHost = rawHostId.trim()
+        val trimmedCwd = rawCwd.trim()
         if (trimmedTarget == "desktop" && trimmedHost.isNotEmpty()) {
             activeExecutionTarget = "desktop"
             activeDesktopHostId = trimmedHost
+            activeDesktopCwd = trimmedCwd.takeIf { it.isNotEmpty() }
             editor.putString(KEY_ACTIVE_EXECUTION_TARGET, "desktop")
             editor.putString(KEY_ACTIVE_DESKTOP_HOST, trimmedHost)
+            if (activeDesktopCwd != null) {
+                editor.putString(KEY_ACTIVE_DESKTOP_CWD, activeDesktopCwd)
+            } else {
+                editor.remove(KEY_ACTIVE_DESKTOP_CWD)
+            }
         } else {
             activeExecutionTarget = "cloud"
             activeDesktopHostId = null
+            activeDesktopCwd = null
             editor.putString(KEY_ACTIVE_EXECUTION_TARGET, "cloud")
             editor.remove(KEY_ACTIVE_DESKTOP_HOST)
+            editor.remove(KEY_ACTIVE_DESKTOP_CWD)
         }
         editor.apply()
     }
@@ -941,6 +953,10 @@ class MobileCloudSessionBridge(
         val hostId = activeDesktopHostId
         if (activeExecutionTarget == "desktop" && !hostId.isNullOrEmpty()) {
             payload.put("desktopHostId", hostId)
+            val cwd = activeDesktopCwd
+            if (!cwd.isNullOrEmpty()) {
+                payload.put("cwd", cwd)
+            }
         } else if (activeEnvironmentId.isNotEmpty()) {
             payload.put("environmentId", activeEnvironmentId)
         }
@@ -1321,6 +1337,7 @@ class MobileCloudSessionBridge(
         private const val KEY_ACTIVE_ENVIRONMENT = "OAMobileActiveEnvironment"
         private const val KEY_ACTIVE_EXECUTION_TARGET = "OAMobileActiveExecutionTarget"
         private const val KEY_ACTIVE_DESKTOP_HOST = "OAMobileActiveDesktopHost"
+        private const val KEY_ACTIVE_DESKTOP_CWD = "OAMobileActiveDesktopCwd"
         private const val KEY_LOCAL_PAIRED_ORIGIN = "OAMobileLocalPairedOrigin"
         private const val KEY_LOCAL_PAIRING_TOKEN = "OAMobileLocalPairingToken"
         private const val DEFAULT_CONVEX_URL = "https://convex.openagents.com"
@@ -1336,6 +1353,7 @@ class MobileCloudSessionBridge(
             "/api/desktop/token",
             "/api/desktop/pair",
             "/api/sessions",
+            "/api/sync/promote",
         )
 
         fun normalizeLocalPairedOrigin(rawOrigin: String): String? {

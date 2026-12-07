@@ -34,9 +34,33 @@ export const AppDesktopHostItem = Schema.Struct({
   workspaceRoots: Schema.Array(Schema.String),
   capabilities: Schema.Array(Schema.String),
   activeGrantsCount: Schema.Number,
+  drainState: Schema.optional(Schema.String),
+  activeRuns: Schema.optional(Schema.Number),
+  nearestGrantExpiresAtMs: Schema.optional(Schema.Number),
+  transportPath: Schema.optional(Schema.String),
+  directUdpRttMs: Schema.optional(Schema.Number),
+  kexMode: Schema.optional(Schema.String),
   swarmSummary: Schema.optional(DesktopHostSwarmSummary)
 })
 export type AppDesktopHostItem = typeof AppDesktopHostItem.Type
+
+export const AppHostControlAuditItem = Schema.Struct({
+  id: Schema.String,
+  action: Schema.String,
+  status: Schema.String,
+  createdAtMs: Schema.Number,
+  summary: Schema.optional(Schema.String)
+})
+export type AppHostControlAuditItem = typeof AppHostControlAuditItem.Type
+
+export const AppPendingTargetHandoff = Schema.Struct({
+  targetKind: AppExecutionTargetKind,
+  envId: Schema.String,
+  desktopHostId: Schema.NullOr(Schema.String),
+  label: Schema.String,
+  requiresPromoteConsent: Schema.Boolean
+})
+export type AppPendingTargetHandoff = typeof AppPendingTargetHandoff.Type
 
 export const AppEnvironmentsState = Schema.Struct({
   loaded: Schema.Boolean,
@@ -49,6 +73,7 @@ export const AppEnvironmentsState = Schema.Struct({
   activeEnvId: Schema.String,
   activeTargetKind: AppExecutionTargetKind,
   activeDesktopHostId: Schema.NullOr(Schema.String),
+  activeDesktopCwd: Schema.NullOr(Schema.String),
   environments: Schema.Array(SandboxEnvironment),
   hosts: Schema.Array(AppDesktopHostItem),
   cachedRepos: Schema.Array(Schema.String),
@@ -65,6 +90,16 @@ export const AppEnvironmentsState = Schema.Struct({
   localPairedReachable: Schema.NullOr(Schema.Boolean),
   targetSheetOpen: Schema.Boolean,
 
+  // Host Manage sheet (#14352 folder picker + #14355 grants/controls/audit)
+  manageHostId: Schema.NullOr(Schema.String),
+  manageAudit: Schema.Array(AppHostControlAuditItem),
+  manageBusy: Schema.Boolean,
+
+  // Mid-conversation target handoff (#14354)
+  pendingTargetHandoff: Schema.NullOr(AppPendingTargetHandoff),
+  handoffBusy: Schema.Boolean,
+  handoffError: Schema.NullOr(Schema.String),
+
   // Create / edit sandbox environment form
   formMode: Schema.Literals(["none", "create", "edit"]),
   editingId: Schema.NullOr(Schema.String),
@@ -80,6 +115,7 @@ export interface StoredAppEnvironmentPrefs {
   readonly activeEnvId: string
   readonly activeTargetKind: AppExecutionTargetKind
   readonly activeDesktopHostId: string | null
+  readonly activeDesktopCwd?: string | null | undefined
   readonly localPairedOrigin?: string | null | undefined
 }
 
@@ -88,6 +124,7 @@ export const readStoredAppEnvironmentPrefs = (): StoredAppEnvironmentPrefs => {
     activeEnvId: DEFAULT_ENV_ID,
     activeTargetKind: "cloud",
     activeDesktopHostId: null,
+    activeDesktopCwd: null,
     localPairedOrigin: null
   }
   try {
@@ -107,6 +144,10 @@ export const readStoredAppEnvironmentPrefs = (): StoredAppEnvironmentPrefs => {
       typeof rec["activeDesktopHostId"] === "string" && rec["activeDesktopHostId"].trim().length > 0
         ? rec["activeDesktopHostId"].trim()
         : null
+    const activeDesktopCwd =
+      typeof rec["activeDesktopCwd"] === "string" && rec["activeDesktopCwd"].trim().length > 0
+        ? rec["activeDesktopCwd"].trim()
+        : null
     const localPairedOrigin =
       typeof rec["localPairedOrigin"] === "string" &&
       (rec["localPairedOrigin"].trim().startsWith("http://") ||
@@ -117,6 +158,7 @@ export const readStoredAppEnvironmentPrefs = (): StoredAppEnvironmentPrefs => {
       activeEnvId,
       activeTargetKind: activeTargetKind === "desktop" && activeDesktopHostId ? "desktop" : "cloud",
       activeDesktopHostId,
+      activeDesktopCwd,
       localPairedOrigin
     }
   } catch {
@@ -145,6 +187,7 @@ export const makeInitialAppEnvironmentsState = (): AppEnvironmentsState => {
     activeEnvId: stored.activeEnvId,
     activeTargetKind: stored.activeTargetKind,
     activeDesktopHostId: stored.activeDesktopHostId,
+    activeDesktopCwd: stored.activeDesktopCwd ?? null,
     environments: [...builtInEnvironments(0)],
     hosts: [],
     cachedRepos: [],
@@ -158,6 +201,12 @@ export const makeInitialAppEnvironmentsState = (): AppEnvironmentsState => {
     localPairedOrigin: stored.localPairedOrigin ?? null,
     localPairedReachable: null,
     targetSheetOpen: false,
+    manageHostId: null,
+    manageAudit: [],
+    manageBusy: false,
+    pendingTargetHandoff: null,
+    handoffBusy: false,
+    handoffError: null,
     formMode: "none",
     editingId: null,
     draftName: "",
@@ -246,6 +295,23 @@ export const parseAppDesktopHostItem = (raw: unknown): AppDesktopHostItem | null
   const activeGrantsCount = Array.isArray(rawActiveGrants)
     ? rawActiveGrants.length
     : num(rec, "activeGrantsCount", 0)
+  let nearestGrantExpiresAtMs: number | undefined
+  if (Array.isArray(rawActiveGrants)) {
+    for (const g of rawActiveGrants) {
+      const gr = asRecord(g)
+      const exp = gr ? num(gr, "expiresAtMs", 0) : 0
+      if (exp > 0 && (nearestGrantExpiresAtMs === undefined || exp < nearestGrantExpiresAtMs)) {
+        nearestGrantExpiresAtMs = exp
+      }
+    }
+  }
+  const drainState = (str(outer, "drainState") || str(rec, "drainState")).trim() || undefined
+  const activeRunsRaw = nestedHost ? num(outer, "activeRuns", -1) : num(rec, "activeRuns", -1)
+  const activeRuns = activeRunsRaw >= 0 ? activeRunsRaw : undefined
+  const transportPath = (str(outer, "transportPath") || str(rec, "transportPath")).trim() || undefined
+  const directUdpRttMsRaw = nestedHost ? num(outer, "directUdpRttMs", -1) : num(rec, "directUdpRttMs", -1)
+  const directUdpRttMs = directUdpRttMsRaw >= 0 ? directUdpRttMsRaw : undefined
+  const kexMode = (str(outer, "kexMode") || str(rec, "kexMode")).trim() || undefined
   const online = nestedHost ? outer["online"] === true : rec["online"] === true
   const rawSwarm = asRecord(rec["swarmSummary"])
   const swarmSummary = rawSwarm
@@ -262,6 +328,12 @@ export const parseAppDesktopHostItem = (raw: unknown): AppDesktopHostItem | null
     workspaceRoots,
     capabilities,
     activeGrantsCount,
+    ...(drainState !== undefined ? { drainState } : {}),
+    ...(activeRuns !== undefined ? { activeRuns } : {}),
+    ...(nearestGrantExpiresAtMs !== undefined ? { nearestGrantExpiresAtMs } : {}),
+    ...(transportPath !== undefined ? { transportPath } : {}),
+    ...(directUdpRttMs !== undefined ? { directUdpRttMs } : {}),
+    ...(kexMode !== undefined ? { kexMode } : {}),
     ...(swarmSummary !== undefined ? { swarmSummary } : {})
   }
 }

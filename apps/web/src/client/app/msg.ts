@@ -19,7 +19,10 @@ import {
   AppTeamItem,
   TeamsMapState
 } from "./teamsProjectsState.ts"
-import { AppDesktopHostItem } from "./environmentsState.ts"
+import {
+  AppDesktopHostItem,
+  AppHostControlAuditItem
+} from "./environmentsState.ts"
 import { TopologyMapState } from "@openagentsinc/ui/workbench"
 import { SandboxEnvironment } from "@openagentsinc/shared/environments.ts"
 import {
@@ -416,7 +419,11 @@ export const AppMsg = UiSchema.TaggedEnum({
     error: Schema.NullOr(Schema.String)
   },
   EnvSharedConnectCommand: {},
-  EnvOpenedPairSheet: { mode: Schema.optional(Schema.Literals(["code", "local"])) },
+  EnvOpenedPairSheet: {
+    mode: Schema.optional(Schema.Literals(["code", "local"])),
+    code: Schema.optional(Schema.String),
+    localOrigin: Schema.optional(Schema.String)
+  },
   EnvClosedPairSheet: {},
   EnvPairDraftChanged: {
     field: Schema.Literals(["mode", "code", "origin", "token"]),
@@ -441,6 +448,35 @@ export const AppMsg = UiSchema.TaggedEnum({
   EnvLocalHostProbed: {
     origin: Schema.String,
     reachable: Schema.Boolean
+  },
+  EnvSelectedDesktopCwd: {
+    hostId: Schema.String,
+    cwd: Schema.String
+  },
+  EnvOpenedManageHost: { hostId: Schema.String },
+  EnvClosedManageHost: {},
+  EnvHostAuditLoaded: {
+    hostId: Schema.String,
+    entries: Schema.Array(AppHostControlAuditItem)
+  },
+  EnvRequestedRenewGrant: { hostId: Schema.String },
+  EnvRequestedHostControl: {
+    hostId: Schema.String,
+    action: Schema.Literals(["drain", "resume", "logs"])
+  },
+  EnvHostManageActionSettled: {
+    ok: Schema.Boolean,
+    notice: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String)
+  },
+  EnvConfirmedTargetHandoff: {
+    mode: Schema.Literals(["handoff_chat", "future_chats"])
+  },
+  EnvDismissedTargetHandoff: {},
+  EnvTargetHandoffSettled: {
+    ok: Schema.Boolean,
+    notice: Schema.NullOr(Schema.String),
+    error: Schema.NullOr(Schema.String)
   },
 
   // Cloud Voice (Sarah · Sulafat via @openagentsinc/voice)

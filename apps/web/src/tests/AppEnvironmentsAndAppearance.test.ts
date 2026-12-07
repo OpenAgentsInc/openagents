@@ -246,7 +246,8 @@ describe("OpenAgentsApp iOS & macOS parity: Environments & Machines, Appearance,
         method: "setEnvironment",
         environmentId: "env_repo_1",
         executionTarget: "cloud",
-        desktopHostId: ""
+        desktopHostId: "",
+        desktopCwd: ""
       })
       expect(window.localStorage.getItem(APP_ENV_PREFS_STORAGE_KEY)).toContain("env_repo_1")
 
@@ -265,7 +266,8 @@ describe("OpenAgentsApp iOS & macOS parity: Environments & Machines, Appearance,
         method: "setEnvironment",
         environmentId: "env_repo_1",
         executionTarget: "desktop",
-        desktopHostId: "host_mac_1"
+        desktopHostId: "host_mac_1",
+        desktopCwd: "/Users/chris/work/openagents"
       })
 
       const addBtn = document.querySelector<HTMLButtonElement>('[data-testid="app-env-add"]')

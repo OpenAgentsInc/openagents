@@ -296,3 +296,154 @@ export const probeAppLocalHostCmd = Command.make(
       }
     })
 )
+
+export const fetchAppHostControlAuditCmd = Command.make(
+  "openagents/FetchAppHostControlAudit",
+  { args: { hostId: Schema.String } },
+  ({ hostId }) =>
+    Effect.promise<AppMsg>(async () => {
+      const res = await callAppCloudApi(
+        invokeNativeRpc,
+        "GET",
+        `/api/desktop/hosts/${encodeURIComponent(hostId)}/control-audit`
+      )
+      const raw = Array.isArray(res.data?.["entries"])
+        ? (res.data["entries"] as ReadonlyArray<unknown>)
+        : Array.isArray(res.data?.["audit"])
+          ? (res.data["audit"] as ReadonlyArray<unknown>)
+          : []
+      const entries = raw
+        .map((item) => {
+          if (typeof item !== "object" || item === null || Array.isArray(item)) return null
+          const rec = item as Record<string, unknown>
+          const id = typeof rec["id"] === "string" ? rec["id"] : String(rec["commandId"] ?? "")
+          const action = typeof rec["action"] === "string" ? rec["action"] : "control"
+          const status = typeof rec["status"] === "string" ? rec["status"] : "ok"
+          const createdAtMs =
+            typeof rec["createdAtMs"] === "number"
+              ? rec["createdAtMs"]
+              : typeof rec["timestampMs"] === "number"
+                ? rec["timestampMs"]
+                : 0
+          const summary = typeof rec["summary"] === "string" ? rec["summary"] : undefined
+          if (!id) return null
+          return { id, action, status, createdAtMs, ...(summary ? { summary } : {}) }
+        })
+        .filter((e): e is NonNullable<typeof e> => e !== null)
+        .slice(0, 8)
+      return AppMsg.EnvHostAuditLoaded({ hostId, entries })
+    })
+)
+
+export const renewAppDesktopHostGrantCmd = Command.make(
+  "openagents/RenewAppDesktopHostGrant",
+  { args: { hostId: Schema.String } },
+  ({ hostId }) =>
+    Effect.promise<AppMsg>(async () => {
+      const res = await callAppCloudApi(
+        invokeNativeRpc,
+        "POST",
+        `/api/desktop/hosts/${encodeURIComponent(hostId)}/grants`,
+        {
+          rights: ["exec", "terminal", "git", "read", "write"],
+          ttlSeconds: 60 * 60 * 24 * 7
+        }
+      )
+      if (!res.ok) {
+        return AppMsg.EnvHostManageActionSettled({
+          ok: false,
+          notice: null,
+          error: res.error ?? "Could not renew grant."
+        })
+      }
+      return AppMsg.EnvHostManageActionSettled({
+        ok: true,
+        notice: "Grant renewed for 7 days.",
+        error: null
+      })
+    })
+)
+
+export const dispatchAppDesktopHostControlCmd = Command.make(
+  "openagents/DispatchAppDesktopHostControl",
+  {
+    args: {
+      hostId: Schema.String,
+      action: Schema.Literals(["drain", "resume", "logs"])
+    }
+  },
+  ({ action, hostId }) =>
+    Effect.promise<AppMsg>(async () => {
+      const res = await callAppCloudApi(
+        invokeNativeRpc,
+        "POST",
+        `/api/desktop/hosts/${encodeURIComponent(hostId)}/control`,
+        { action }
+      )
+      if (!res.ok) {
+        return AppMsg.EnvHostManageActionSettled({
+          ok: false,
+          notice: null,
+          error: res.error ?? `Control ${action} failed.`
+        })
+      }
+      return AppMsg.EnvHostManageActionSettled({
+        ok: true,
+        notice: `Sent ${action} to machine.`,
+        error: null
+      })
+    })
+)
+
+export const handoffAppSessionTargetCmd = Command.make(
+  "openagents/HandoffAppSessionTarget",
+  {
+    args: {
+      sessionId: Schema.String,
+      target: Schema.Literals(["cloud", "desktop"]),
+      desktopHostId: Schema.optional(Schema.String),
+      requiresPromoteConsent: Schema.Boolean
+    }
+  },
+  ({ desktopHostId, requiresPromoteConsent, sessionId, target }) =>
+    Effect.promise<AppMsg>(async () => {
+      if (requiresPromoteConsent) {
+        const promo = await callAppCloudApi(invokeNativeRpc, "POST", "/api/sync/promote", {
+          entityType: "transcript",
+          entityId: sessionId,
+          explicitUserConsent: true,
+          idempotencyKey: `handoff-${sessionId}-${Date.now()}`
+        })
+        if (!promo.ok) {
+          return AppMsg.EnvTargetHandoffSettled({
+            ok: false,
+            notice: null,
+            error: promo.error ?? "Local sync consent required before cloud handoff."
+          })
+        }
+      }
+      const res = await callAppCloudApi(
+        invokeNativeRpc,
+        "POST",
+        `/api/sessions/${encodeURIComponent(sessionId)}/handoff-target`,
+        {
+          target,
+          ...(target === "desktop" && desktopHostId && desktopHostId.trim().length > 0
+            ? { desktopHostId: desktopHostId.trim() }
+            : {})
+        }
+      )
+      if (!res.ok) {
+        return AppMsg.EnvTargetHandoffSettled({
+          ok: false,
+          notice: null,
+          error: res.error ?? "Target handoff failed."
+        })
+      }
+      return AppMsg.EnvTargetHandoffSettled({
+        ok: true,
+        notice: "Chat handed off.",
+        error: null
+      })
+    })
+)

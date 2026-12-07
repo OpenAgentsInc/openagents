@@ -219,6 +219,14 @@ export type ParsedOpenAgentsDeepLink =
   | { readonly kind: "project_thread"; readonly projectId: string; readonly conversationId: string }
   | { readonly kind: "project"; readonly projectId: string }
   | { readonly kind: "settings"; readonly section?: string | undefined }
+  | { readonly kind: "environments" }
+  | { readonly kind: "machine"; readonly hostId: string }
+  | {
+      readonly kind: "pair"
+      readonly code?: string | undefined
+      readonly localOrigin?: string | undefined
+      readonly endpointId?: string | undefined
+    }
   | { readonly kind: "unknown" }
 
 export const parseOpenAgentsDeepLink = (rawUrl: string): ParsedOpenAgentsDeepLink => {
@@ -264,6 +272,25 @@ export const parseOpenAgentsDeepLink = (rawUrl: string): ParsedOpenAgentsDeepLin
     return {
       kind: "settings",
       ...(segments[1] ? { section: decodeSeg(segments[1]) } : {})
+    }
+  }
+  if (segments[0] === "environments") {
+    return { kind: "environments" }
+  }
+  if (segments[0] === "machines" && segments.length >= 2) {
+    return { kind: "machine", hostId: decodeSeg(segments[1]!) }
+  }
+  if (segments[0] === "pair") {
+    const queryPart = normalized.includes("?") ? normalized.slice(normalized.indexOf("?") + 1).split("#")[0] ?? "" : ""
+    const params = new URLSearchParams(queryPart)
+    const code = params.get("code")?.trim() || undefined
+    const localOrigin = params.get("localOrigin")?.trim() || undefined
+    const endpointId = params.get("endpointId")?.trim() || undefined
+    return {
+      kind: "pair",
+      ...(code ? { code } : {}),
+      ...(localOrigin ? { localOrigin } : {}),
+      ...(endpointId ? { endpointId } : {})
     }
   }
   return { kind: "unknown" }

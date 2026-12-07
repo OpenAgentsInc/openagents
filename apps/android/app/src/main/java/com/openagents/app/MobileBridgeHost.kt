@@ -299,6 +299,7 @@ class MobileBridgeHost(
                     rawEnvId = msg.optString("environmentId", ""),
                     rawTarget = msg.optString("executionTarget", "cloud"),
                     rawHostId = msg.optString("desktopHostId", ""),
+                    rawCwd = msg.optString("desktopCwd", ""),
                 )
                 val id = msg.optString("id", "")
                 if (id.isNotEmpty()) {

@@ -27,6 +27,11 @@ import { Icon } from "@openagentsinc/ui/icons"
 import { isMobileHost } from "../services/MobileBridge.ts"
 import { renderMobilePairingSheet } from "../app/views/mobilePairingSheetView.ts"
 import {
+  formatGrantExpiryLabel,
+  formatHostTransportLabel,
+  renderMobileHostManageSheet
+} from "../app/views/mobileHostManageSheetView.ts"
+import {
   Alert,
   Button,
   CopyButton,
@@ -146,9 +151,10 @@ interface MachineItemOptions<Msg> {
   readonly details: ReadonlyArray<{ readonly label: string; readonly value: string }>
   readonly busy: boolean
   readonly onUse?: Msg | undefined
+  readonly onManage?: Msg | undefined
   readonly onSwarm?: Msg | undefined
   readonly onRevoke: Msg
-  readonly testIds: { readonly use: string; readonly swarm: string; readonly revoke: string }
+  readonly testIds: { readonly use: string; readonly manage?: string; readonly swarm: string; readonly revoke: string }
 }
 
 const machineItem = <Msg>(options: MachineItemOptions<Msg>): TopologyItem<Msg> => ({
@@ -170,6 +176,9 @@ const machineItem = <Msg>(options: MachineItemOptions<Msg>): TopologyItem<Msg> =
     ? { label: "Use", onPress: options.onUse, disabled: options.busy }
     : undefined,
   menu: [
+    ...(options.onManage !== undefined
+      ? [{ value: "manage", label: "Manage", testId: options.testIds.manage ?? `${options.id}-manage`, onPick: options.onManage }]
+      : []),
     ...(options.onSwarm !== undefined
       ? [{ value: "swarm", label: "Swarm", testId: options.testIds.swarm, onPick: options.onSwarm }]
       : []),
@@ -500,6 +509,11 @@ export interface AppEnvironmentsHandlers<Msg> {
   readonly onClearLocalPair?: (() => Msg) | undefined
   readonly onRevokeHost: (hostId: string) => Msg
   readonly onOpenHostSwarm?: ((hostId: string) => Msg) | undefined
+  readonly onManageHost?: ((hostId: string) => Msg) | undefined
+  readonly onCloseManageHost?: (() => Msg) | undefined
+  readonly onSelectDesktopCwd?: ((hostId: string, cwd: string) => Msg) | undefined
+  readonly onRenewHostGrant?: ((hostId: string) => Msg) | undefined
+  readonly onHostControl?: ((hostId: string, action: "drain" | "resume" | "logs") => Msg) | undefined
 }
 
 export const renderAppEnvironmentsPane = <Msg>(
@@ -519,14 +533,28 @@ export const renderAppEnvironmentsPane = <Msg>(
   const machineInUse = state.activeTargetKind === "desktop" && state.activeDesktopHostId !== null
   const busy = state.busy
   const items: ReadonlyArray<TopologyItem<Msg>> = [
-    ...state.hosts.map((host) =>
-      machineItem<Msg>({
+    ...state.hosts.map((host) => {
+      const telemetry = parseDesktopHostTelemetry(host.capabilities)
+      const transport = formatHostTransportLabel(host)
+      const grantExp = formatGrantExpiryLabel(host.nearestGrantExpiresAtMs)
+      const draining = host.drainState === "draining" || host.drainState === "drained"
+      const tasks = draining ? 0 : (host.activeRuns ?? 0)
+      const activeCwd =
+        machineInUse && state.activeDesktopHostId === host.id ? state.activeDesktopCwd : null
+      return machineItem<Msg>({
         id: host.id,
         label: host.label,
         online: host.online,
-        tasks: 0,
+        tasks,
         inUse: machineInUse && state.activeDesktopHostId === host.id,
         facts: [
+          telemetry.gpu
+            ? telemetry.gpu.vramGb !== undefined
+              ? `${telemetry.gpu.name}, ${Math.round(telemetry.gpu.vramGb)} GB`
+              : telemetry.gpu.name
+            : null,
+          transport,
+          draining ? "Draining" : null,
           host.workspaceRoots.length > 0 ? count(host.workspaceRoots.length, "folder", "folders") : null
         ],
         details: [
@@ -534,22 +562,28 @@ export const renderAppEnvironmentsPane = <Msg>(
           ...([host.platform, host.arch].some(Boolean)
             ? [{ label: "System", value: [host.platform, host.arch].filter(Boolean).join(", ") }]
             : []),
+          ...(transport ? [{ label: "Transport", value: transport }] : []),
+          ...(activeCwd ? [{ label: "Folder", value: activeCwd }] : []),
           ...(host.workspaceRoots.length > 0 ? [{ label: "Folders", value: host.workspaceRoots.join(", ") }] : []),
-          ...(host.activeGrantsCount > 0 ? [{ label: "Grants", value: String(host.activeGrantsCount) }] : [])
+          ...(host.activeGrantsCount > 0
+            ? [{ label: "Grants", value: grantExp ? `${host.activeGrantsCount} (${grantExp})` : String(host.activeGrantsCount) }]
+            : [])
         ],
         busy,
         onUse: handlers.onSelectDesktopHost(host.id),
+        onManage: handlers.onManageHost?.(host.id),
         onSwarm: host.swarmSummary !== undefined && handlers.onOpenHostSwarm
           ? handlers.onOpenHostSwarm(host.id)
           : undefined,
         onRevoke: handlers.onRevokeHost(host.id),
         testIds: {
           use: `app-host-select-${host.id}`,
+          manage: `app-host-manage-${host.id}`,
           swarm: `app-host-swarm-${host.id}`,
           revoke: `app-host-revoke-${host.id}`
         }
       })
-    ),
+    }),
     ...scopedEnvs.map((env) =>
       sandboxItem<Msg>({
         env,
@@ -668,6 +702,17 @@ export const renderAppEnvironmentsPane = <Msg>(
           onChangeLocalToken: handlers.onPairLocalTokenChanged,
           onSubmitLocalPair: handlers.onSubmitLocalPair,
           onClearLocalPair: handlers.onClearLocalPair
+        })
+        : null,
+      handlers.onCloseManageHost &&
+      handlers.onSelectDesktopCwd &&
+      handlers.onRenewHostGrant &&
+      handlers.onHostControl
+        ? renderMobileHostManageSheet(h, state, {
+          onClose: handlers.onCloseManageHost,
+          onSelectCwd: handlers.onSelectDesktopCwd,
+          onRenewGrant: handlers.onRenewHostGrant,
+          onControl: handlers.onHostControl
         })
         : null
     ]

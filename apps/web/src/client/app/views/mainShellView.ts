@@ -91,6 +91,7 @@ import { renderAppDocsPane } from "./docsView.ts"
 import {
   renderMobileOfflineTargetNotice,
   renderMobileTargetChip,
+  renderMobileTargetHandoffSheet,
   renderMobileTargetSheet
 } from "./mobileTargetStripView.ts"
 import { renderMobilePairingSheet } from "./mobilePairingSheetView.ts"
@@ -225,7 +226,12 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     onSubmitLocalPair: () => AppMsg.EnvSubmittedLocalPair(),
                     onClearLocalPair: () => AppMsg.EnvClearedLocalPair(),
                     onRevokeHost: (hostId) => AppMsg.EnvRevokedHost({ hostId }),
-                    onOpenHostSwarm: (hostId) => AppMsg.SwarmOpenedView({ hostId })
+                    onOpenHostSwarm: (hostId) => AppMsg.SwarmOpenedView({ hostId }),
+                    onManageHost: (hostId) => AppMsg.EnvOpenedManageHost({ hostId }),
+                    onCloseManageHost: () => AppMsg.EnvClosedManageHost(),
+                    onSelectDesktopCwd: (hostId, cwd) => AppMsg.EnvSelectedDesktopCwd({ hostId, cwd }),
+                    onRenewHostGrant: (hostId) => AppMsg.EnvRequestedRenewGrant({ hostId }),
+                    onHostControl: (hostId, action) => AppMsg.EnvRequestedHostControl({ hostId, action })
                   }
                 })
             : model.activeView === "docs"
@@ -1204,6 +1210,9 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                         contextStrip,
                         !isElectronLocalModelHost()
                           ? renderMobileTargetSheet(h, model.env)
+                          : null,
+                        !isElectronLocalModelHost()
+                          ? renderMobileTargetHandoffSheet(h, model.env)
                           : null,
                         !isElectronLocalModelHost()
                           ? renderMobilePairingSheet(h, model.env, {

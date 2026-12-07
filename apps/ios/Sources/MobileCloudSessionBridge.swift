@@ -635,6 +635,7 @@ final class MobileCloudSessionBridge {
     private(set) var activeEnvironmentId: String
     private(set) var activeExecutionTarget: String
     private(set) var activeDesktopHostId: String?
+    private(set) var activeDesktopCwd: String?
 
     private var authCheckInFlight: Bool = false
     #if DEBUG
@@ -661,6 +662,7 @@ final class MobileCloudSessionBridge {
     private static let activeEnvironmentDefaultsKey = "OAMobileActiveEnvironmentId"
     private static let activeExecutionTargetDefaultsKey = "OAMobileActiveExecutionTarget"
     private static let activeDesktopHostDefaultsKey = "OAMobileActiveDesktopHostId"
+    private static let activeDesktopCwdDefaultsKey = "OAMobileActiveDesktopCwd"
     private static let localPairedOriginDefaultsKey = "OAMobileLocalPairedOrigin"
     private static let localPairingTokenDefaultsKey = "OAMobileLocalPairingToken"
     static let allowedPermissionModes: Set<String> = ["default", "accept-edits", "auto", "plan"]
@@ -688,10 +690,12 @@ final class MobileCloudSessionBridge {
             UserDefaults.standard.removeObject(forKey: Self.activeEnvironmentDefaultsKey)
             UserDefaults.standard.removeObject(forKey: Self.activeExecutionTargetDefaultsKey)
             UserDefaults.standard.removeObject(forKey: Self.activeDesktopHostDefaultsKey)
+            UserDefaults.standard.removeObject(forKey: Self.activeDesktopCwdDefaultsKey)
             self.permissionMode = "default"
             self.activeEnvironmentId = "env_empty"
             self.activeExecutionTarget = "cloud"
             self.activeDesktopHostId = nil
+            self.activeDesktopCwd = nil
         } else {
             let storedPermMode = (UserDefaults.standard.string(forKey: Self.permissionModeDefaultsKey) ?? "default").trimmingCharacters(in: .whitespacesAndNewlines)
             self.permissionMode = Self.allowedPermissionModes.contains(storedPermMode) ? storedPermMode : "default"
@@ -699,12 +703,15 @@ final class MobileCloudSessionBridge {
             self.activeEnvironmentId = storedEnv.isEmpty ? "env_empty" : storedEnv
             let storedTarget = (UserDefaults.standard.string(forKey: Self.activeExecutionTargetDefaultsKey) ?? "cloud").trimmingCharacters(in: .whitespacesAndNewlines)
             let storedHost = (UserDefaults.standard.string(forKey: Self.activeDesktopHostDefaultsKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let storedCwd = (UserDefaults.standard.string(forKey: Self.activeDesktopCwdDefaultsKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if storedTarget == "desktop" && !storedHost.isEmpty {
                 self.activeExecutionTarget = "desktop"
                 self.activeDesktopHostId = storedHost
+                self.activeDesktopCwd = storedCwd.isEmpty ? nil : storedCwd
             } else {
                 self.activeExecutionTarget = "cloud"
                 self.activeDesktopHostId = nil
+                self.activeDesktopCwd = nil
             }
         }
     }
@@ -851,7 +858,12 @@ final class MobileCloudSessionBridge {
         )
     }
 
-    func setEnvironment(environmentId rawEnvId: String, executionTarget rawTarget: String, desktopHostId rawHostId: String) {
+    func setEnvironment(
+        environmentId rawEnvId: String,
+        executionTarget rawTarget: String,
+        desktopHostId rawHostId: String,
+        desktopCwd rawCwd: String = ""
+    ) {
         let trimmedEnv = rawEnvId.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedEnv.isEmpty {
             activeEnvironmentId = trimmedEnv
@@ -859,16 +871,25 @@ final class MobileCloudSessionBridge {
         }
         let trimmedTarget = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedHost = rawHostId.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedCwd = rawCwd.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedTarget == "desktop" && !trimmedHost.isEmpty {
             activeExecutionTarget = "desktop"
             activeDesktopHostId = trimmedHost
+            activeDesktopCwd = trimmedCwd.isEmpty ? nil : trimmedCwd
             UserDefaults.standard.set("desktop", forKey: Self.activeExecutionTargetDefaultsKey)
             UserDefaults.standard.set(trimmedHost, forKey: Self.activeDesktopHostDefaultsKey)
+            if let cwd = activeDesktopCwd {
+                UserDefaults.standard.set(cwd, forKey: Self.activeDesktopCwdDefaultsKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: Self.activeDesktopCwdDefaultsKey)
+            }
         } else {
             activeExecutionTarget = "cloud"
             activeDesktopHostId = nil
+            activeDesktopCwd = nil
             UserDefaults.standard.set("cloud", forKey: Self.activeExecutionTargetDefaultsKey)
             UserDefaults.standard.removeObject(forKey: Self.activeDesktopHostDefaultsKey)
+            UserDefaults.standard.removeObject(forKey: Self.activeDesktopCwdDefaultsKey)
         }
     }
 
@@ -1206,6 +1227,7 @@ final class MobileCloudSessionBridge {
         "/api/desktop/token",
         "/api/desktop/pair",
         "/api/sessions",
+        "/api/sync/promote",
     ]
 
     static func isAllowedCloudApiPath(_ rawPath: String) -> Bool {
@@ -1659,6 +1681,9 @@ final class MobileCloudSessionBridge {
         ]
         if activeExecutionTarget == "desktop", let hostId = activeDesktopHostId, !hostId.isEmpty {
             payload["desktopHostId"] = hostId
+            if let cwd = activeDesktopCwd, !cwd.isEmpty {
+                payload["cwd"] = cwd
+            }
         } else if !activeEnvironmentId.isEmpty {
             payload["environmentId"] = activeEnvironmentId
         }

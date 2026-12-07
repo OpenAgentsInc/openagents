@@ -655,14 +655,16 @@ final class MobileCoreTests: XCTestCase {
         let origEnv = bridge.activeEnvironmentId
         let origTarget = bridge.activeExecutionTarget
         let origHost = bridge.activeDesktopHostId ?? ""
+        let origCwd = bridge.activeDesktopCwd ?? ""
         defer {
-            bridge.setEnvironment(environmentId: origEnv, executionTarget: origTarget, desktopHostId: origHost)
+            bridge.setEnvironment(environmentId: origEnv, executionTarget: origTarget, desktopHostId: origHost, desktopCwd: origCwd)
         }
 
-        bridge.setEnvironment(environmentId: "env_custom_1", executionTarget: "cloud", desktopHostId: "")
+        bridge.setEnvironment(environmentId: "env_custom_1", executionTarget: "cloud", desktopHostId: "", desktopCwd: "")
         XCTAssertEqual(bridge.activeEnvironmentId, "env_custom_1")
         XCTAssertEqual(bridge.activeExecutionTarget, "cloud")
         XCTAssertNil(bridge.activeDesktopHostId)
+        XCTAssertNil(bridge.activeDesktopCwd)
 
         let cloudBody = bridge.buildCreateConversationBody()
         XCTAssertEqual(cloudBody["sourceDevice"] as? String, "ios")
@@ -670,9 +672,10 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertEqual(cloudBody["environmentId"] as? String, "env_custom_1")
         XCTAssertNil(cloudBody["desktopHostId"])
 
-        bridge.setEnvironment(environmentId: "env_custom_1", executionTarget: "desktop", desktopHostId: "host_mac_1")
+        bridge.setEnvironment(environmentId: "env_custom_1", executionTarget: "desktop", desktopHostId: "host_mac_1", desktopCwd: "/Users/chris/work/openagents")
         XCTAssertEqual(bridge.activeExecutionTarget, "desktop")
         XCTAssertEqual(bridge.activeDesktopHostId, "host_mac_1")
+        XCTAssertEqual(bridge.activeDesktopCwd, "/Users/chris/work/openagents")
 
         let desktopBody = bridge.buildCreateConversationBody()
         XCTAssertEqual(desktopBody["sourceDevice"] as? String, "ios")
@@ -680,9 +683,11 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertEqual(desktopBody["desktopHostId"] as? String, "host_mac_1")
         XCTAssertNil(desktopBody["environmentId"])
 
-        // Cloud API allowlist parity includes /api/chat/environments/v1 (#14349).
+        // Cloud API allowlist parity includes /api/chat/environments/v1 (#14349), /api/desktop/pair (#14351), /api/sync/promote (#14354).
         XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/chat/environments/v1"))
         XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/desktop/hosts"))
+        XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/desktop/pair/approve"))
+        XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/sync/promote"))
         XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/desktop/token"))
         XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/sessions/conv_1/handoff-target"))
         XCTAssertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/admin/secret"))

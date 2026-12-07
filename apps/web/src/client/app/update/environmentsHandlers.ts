@@ -12,9 +12,13 @@ import {
   approveAppDesktopPairCodeCmd,
   clearAppLocalPairedHostCmd,
   deleteAppEnvironmentCmd,
+  dispatchAppDesktopHostControlCmd,
   fetchAppEnvironmentsCmd,
+  fetchAppHostControlAuditCmd,
+  handoffAppSessionTargetCmd,
   mintAppDesktopTokenCmd,
   probeAppLocalHostCmd,
+  renewAppDesktopHostGrantCmd,
   revokeAppDesktopHostCmd,
   saveAppEnvironmentCmd,
   setAppLocalPairedHostCmd,
@@ -26,6 +30,7 @@ const syncNativeEnvironmentTarget = (opts: {
   readonly activeEnvId: string
   readonly activeTargetKind: "cloud" | "desktop"
   readonly activeDesktopHostId: string | null
+  readonly activeDesktopCwd?: string | null | undefined
   readonly localPairedOrigin?: string | null | undefined
 }): void => {
   persistAppEnvironmentPrefs(opts)
@@ -33,7 +38,8 @@ const syncNativeEnvironmentTarget = (opts: {
     method: "setEnvironment",
     environmentId: opts.activeEnvId,
     executionTarget: opts.activeTargetKind,
-    desktopHostId: opts.activeDesktopHostId ?? ""
+    desktopHostId: opts.activeDesktopHostId ?? "",
+    desktopCwd: opts.activeDesktopCwd ?? ""
   })
 }
 
@@ -136,19 +142,44 @@ export const environmentsHandlers = defineAppUpdateHandlers({
 
   EnvSelectedEnvironment: ($, { envId }) => {
     const nextId = envId.trim() || DEFAULT_ENV_ID
+    const envName =
+      $.model.env.environments.find((e) => e.id === nextId)?.name ?? "Cloud Sandbox"
+    const switchingLiveChat =
+      $.model.conversationId.length > 0 &&
+      $.model.messages.length > 0 &&
+      ($.model.env.activeTargetKind !== "cloud" ||
+        $.model.env.activeEnvId !== nextId ||
+        $.model.env.localPairedOrigin !== null)
+    if (switchingLiveChat) {
+      return $.evolve({
+        env: {
+          ...$.model.env,
+          targetSheetOpen: false,
+          handoffError: null,
+          pendingTargetHandoff: {
+            targetKind: "cloud" as const,
+            envId: nextId,
+            desktopHostId: null,
+            label: envName,
+            requiresPromoteConsent: $.model.env.localPairedOrigin !== null
+          }
+        }
+      })
+    }
     syncNativeEnvironmentTarget({
       activeEnvId: nextId,
       activeTargetKind: "cloud",
-      activeDesktopHostId: null
+      activeDesktopHostId: null,
+      activeDesktopCwd: null,
+      localPairedOrigin: $.model.env.localPairedOrigin
     })
-    const envName =
-      $.model.env.environments.find((e) => e.id === nextId)?.name ?? "Cloud Sandbox"
     return $.evolve({
       env: {
         ...$.model.env,
         activeEnvId: nextId,
         activeTargetKind: "cloud" as const,
         activeDesktopHostId: null,
+        activeDesktopCwd: null,
         targetSheetOpen: false,
         error: null,
         notice: `Active environment set to ${envName}.`
@@ -159,17 +190,45 @@ export const environmentsHandlers = defineAppUpdateHandlers({
   EnvSelectedDesktopHost: ($, { hostId }) => {
     const cleanId = hostId.trim()
     if (!cleanId) return $.model
+    const host = $.model.env.hosts.find((h) => h.id === cleanId)
+    const hostLabel = host?.label ?? cleanId
+    const switchingLiveChat =
+      $.model.conversationId.length > 0 &&
+      $.model.messages.length > 0 &&
+      ($.model.env.activeTargetKind !== "desktop" || $.model.env.activeDesktopHostId !== cleanId)
+    if (switchingLiveChat) {
+      return $.evolve({
+        env: {
+          ...$.model.env,
+          targetSheetOpen: false,
+          handoffError: null,
+          pendingTargetHandoff: {
+            targetKind: "desktop" as const,
+            envId: $.model.env.activeEnvId,
+            desktopHostId: cleanId,
+            label: hostLabel,
+            requiresPromoteConsent: false
+          }
+        }
+      })
+    }
+    const nextCwd =
+      $.model.env.activeDesktopHostId === cleanId
+        ? $.model.env.activeDesktopCwd
+        : (host?.workspaceRoots[0] ?? null)
     syncNativeEnvironmentTarget({
       activeEnvId: $.model.env.activeEnvId,
       activeTargetKind: "desktop",
-      activeDesktopHostId: cleanId
+      activeDesktopHostId: cleanId,
+      activeDesktopCwd: nextCwd,
+      localPairedOrigin: $.model.env.localPairedOrigin
     })
-    const hostLabel = $.model.env.hosts.find((h) => h.id === cleanId)?.label ?? cleanId
     return $.evolve({
       env: {
         ...$.model.env,
         activeTargetKind: "desktop" as const,
         activeDesktopHostId: cleanId,
+        activeDesktopCwd: nextCwd,
         targetSheetOpen: false,
         error: null,
         notice: `Cloud sessions will now execute on ${hostLabel}.`
@@ -405,13 +464,16 @@ export const environmentsHandlers = defineAppUpdateHandlers({
     return $.run(shareAppConnectCommandCmd.make({ text: command }))
   },
 
-  EnvOpenedPairSheet: ($, { mode }) =>
+  EnvOpenedPairSheet: ($, { mode, code, localOrigin }) =>
     $.evolve({
       env: {
         ...$.model.env,
         pairSheetOpen: true,
         targetSheetOpen: false,
         pairMode: mode ?? $.model.env.pairMode,
+        pairCodeInput: code !== undefined ? code : $.model.env.pairCodeInput,
+        pairLocalOriginInput:
+          localOrigin !== undefined ? localOrigin : $.model.env.pairLocalOriginInput,
         error: null,
         notice: null
       }
@@ -564,5 +626,149 @@ export const environmentsHandlers = defineAppUpdateHandlers({
     return $.evolve({
       env: { ...$.model.env, localPairedReachable: reachable }
     })
-  }
+  },
+
+  EnvSelectedDesktopCwd: ($, { cwd, hostId }) => {
+    const cleanHost = hostId.trim()
+    const cleanCwd = cwd.trim()
+    if (!cleanHost || !cleanCwd) return $.model
+    syncNativeEnvironmentTarget({
+      activeEnvId: $.model.env.activeEnvId,
+      activeTargetKind: "desktop",
+      activeDesktopHostId: cleanHost,
+      activeDesktopCwd: cleanCwd,
+      localPairedOrigin: $.model.env.localPairedOrigin
+    })
+    return $.evolve({
+      env: {
+        ...$.model.env,
+        activeTargetKind: "desktop" as const,
+        activeDesktopHostId: cleanHost,
+        activeDesktopCwd: cleanCwd,
+        error: null,
+        notice: `Workspace folder set to ${cleanCwd}.`
+      }
+    })
+  },
+
+  EnvOpenedManageHost: ($, { hostId }) =>
+    $.evolve({
+      env: {
+        ...$.model.env,
+        manageHostId: hostId,
+        manageAudit: [],
+        manageBusy: false,
+        error: null
+      }
+    }).run(fetchAppHostControlAuditCmd.make({ hostId })),
+
+  EnvClosedManageHost: ($) =>
+    $.evolve({
+      env: { ...$.model.env, manageHostId: null, manageBusy: false }
+    }),
+
+  EnvHostAuditLoaded: ($, { entries, hostId }) => {
+    if ($.model.env.manageHostId !== hostId) return $.model
+    return $.evolve({
+      env: { ...$.model.env, manageAudit: [...entries] }
+    })
+  },
+
+  EnvRequestedRenewGrant: ($, { hostId }) =>
+    $.evolve({
+      env: { ...$.model.env, manageBusy: true, error: null, notice: null }
+    }).run(renewAppDesktopHostGrantCmd.make({ hostId })),
+
+  EnvRequestedHostControl: ($, { action, hostId }) =>
+    $.evolve({
+      env: { ...$.model.env, manageBusy: true, error: null, notice: null }
+    }).run(dispatchAppDesktopHostControlCmd.make({ hostId, action })),
+
+  EnvHostManageActionSettled: ($, { error, notice, ok }) => {
+    if (!ok) {
+      return $.evolve({
+        env: { ...$.model.env, manageBusy: false, error: error ?? "Action failed.", notice: null }
+      })
+    }
+    const hostId = $.model.env.manageHostId
+    const base = $.evolve({
+      env: { ...$.model.env, manageBusy: false, loading: true, error: null, notice }
+    })
+    return hostId
+      ? base.run(fetchAppHostControlAuditCmd.make({ hostId }))
+      : base.run(fetchAppEnvironmentsCmd.make({}))
+  },
+
+  EnvConfirmedTargetHandoff: ($, { mode }) => {
+    const pending = $.model.env.pendingTargetHandoff
+    if (!pending) return $.model
+    const host = pending.desktopHostId
+      ? $.model.env.hosts.find((h) => h.id === pending.desktopHostId)
+      : undefined
+    const nextCwd =
+      pending.targetKind === "desktop"
+        ? ($.model.env.activeDesktopHostId === pending.desktopHostId
+            ? $.model.env.activeDesktopCwd
+            : (host?.workspaceRoots[0] ?? null))
+        : null
+    const nextLocalOrigin = pending.requiresPromoteConsent ? null : $.model.env.localPairedOrigin
+    syncNativeEnvironmentTarget({
+      activeEnvId: pending.envId,
+      activeTargetKind: pending.targetKind,
+      activeDesktopHostId: pending.desktopHostId,
+      activeDesktopCwd: nextCwd,
+      localPairedOrigin: nextLocalOrigin
+    })
+    if (mode === "future_chats") {
+      return $.evolve({
+        env: {
+          ...$.model.env,
+          activeEnvId: pending.envId,
+          activeTargetKind: pending.targetKind,
+          activeDesktopHostId: pending.desktopHostId,
+          activeDesktopCwd: nextCwd,
+          localPairedOrigin: nextLocalOrigin,
+          pendingTargetHandoff: null,
+          handoffBusy: false,
+          handoffError: null,
+          notice: `New chats will use ${pending.label}.`
+        }
+      })
+    }
+    return $.evolve({
+      env: {
+        ...$.model.env,
+        activeEnvId: pending.envId,
+        activeTargetKind: pending.targetKind,
+        activeDesktopHostId: pending.desktopHostId,
+        activeDesktopCwd: nextCwd,
+        localPairedOrigin: nextLocalOrigin,
+        handoffBusy: true,
+        handoffError: null
+      }
+    }).run(
+      handoffAppSessionTargetCmd.make({
+        sessionId: $.model.conversationId,
+        target: pending.targetKind,
+        ...(pending.desktopHostId ? { desktopHostId: pending.desktopHostId } : {}),
+        requiresPromoteConsent: pending.requiresPromoteConsent
+      })
+    )
+  },
+
+  EnvDismissedTargetHandoff: ($) =>
+    $.evolve({
+      env: { ...$.model.env, pendingTargetHandoff: null, handoffBusy: false, handoffError: null }
+    }),
+
+  EnvTargetHandoffSettled: ($, { error, notice, ok }) =>
+    $.evolve({
+      env: {
+        ...$.model.env,
+        handoffBusy: false,
+        pendingTargetHandoff: ok ? null : $.model.env.pendingTargetHandoff,
+        handoffError: ok ? null : (error ?? "Target handoff failed."),
+        notice: ok ? (notice ?? "Chat handed off.") : null
+      }
+    })
 })

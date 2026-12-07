@@ -420,10 +420,12 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             let envId = (msg["environmentId"] as? String) ?? ""
             let target = (msg["executionTarget"] as? String) ?? "cloud"
             let hostId = (msg["desktopHostId"] as? String) ?? ""
+            let desktopCwd = (msg["desktopCwd"] as? String) ?? ""
             sessionBridge.setEnvironment(
                 environmentId: envId,
                 executionTarget: target,
-                desktopHostId: hostId
+                desktopHostId: hostId,
+                desktopCwd: desktopCwd
             )
             if let id = msg["id"] as? String, !id.isEmpty {
                 sendAppRpcReply(id: id, payload: ["ok": true])

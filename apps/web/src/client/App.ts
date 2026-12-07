@@ -835,6 +835,12 @@ export const App = AppSpec.make({
           Command.map(Router.push(AppRoute, routeForSettingsSection(sec)), () => Component.noop)
         )
       }
+      if (parsed.kind === "environments" || parsed.kind === "machine" || parsed.kind === "pair") {
+        return $.evolve({
+          paletteOpen: false,
+          ...($.model.isMobile ? { sidebarOpen: false } : {})
+        }).run(Command.map(Router.push(AppRoute, AppRoute.Environments()), () => Component.noop))
+      }
       return $.model
     },
     ToggledProjectOverview: ($) =>

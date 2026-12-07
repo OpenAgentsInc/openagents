@@ -32,6 +32,12 @@ import {
   runDoctorSubcommand
 } from "./oa-desktop/doctor.ts"
 import {
+  pairCliUsageText,
+  parsePairArgs,
+  runPairSubcommand,
+  writePairedBridgeEnvFile
+} from "./oa-desktop/pair.ts"
+import {
   DESKTOP_CHATS_CAPABILITY,
   DESKTOP_CHATS_COMMAND_PREFIX,
   DESKTOP_WORKTREE_CAPABILITY,
@@ -73,12 +79,16 @@ export {
   resolveLocalDesktopControlEndpoint,
   runAgentQSubcommand,
   collectDesktopDoctorReport,
-  runDoctorSubcommand
+  runDoctorSubcommand,
+  parsePairArgs,
+  runPairSubcommand,
+  writePairedBridgeEnvFile
 }
 
 const usageText = (): string =>
   "Usage:\n" +
   doctorCliUsageText() +
+  pairCliUsageText() +
   "  oa-desktop hosts [--json] [--http-only]\n" +
   "  oa-desktop exec [--host LABEL_OR_ID] [--grant ID] [--epoch N] [--cwd PATH] [--timeout MS] [--json] [--http-only] -- <command>\n" +
   "  oa-desktop chats list [--host LABEL_OR_ID] [--source all|antigravity|openagents] [--limit N] [--json] [--http-only]\n" +
@@ -104,6 +114,10 @@ export const runCli = async (argv: ReadonlyArray<string>): Promise<number> => {
 
   if (sub === "doctor") {
     return await runDoctorSubcommand(argv.slice(1))
+  }
+
+  if (sub === "pair") {
+    return await runPairSubcommand(argv.slice(1))
   }
 
   if (sub === "agent-q") {
