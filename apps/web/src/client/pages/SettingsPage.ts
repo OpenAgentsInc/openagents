@@ -7,10 +7,8 @@ import { formatCompactTokens, formatResetCountdown, formatUsdSpend, type Provide
 import { normalizeCustomDictionary, parseCustomDictionaryInput } from "@openagentsinc/shared/voice.ts"
 import { ENABLE_TEAMS_AND_PROJECTS_UI, isWebExtendedWorkspaceUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
 import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@openagentsinc/ui/ai"
-import { UiColorThemeId, UiThemeMode } from "@openagentsinc/ui/contracts"
 import { Icon, type IconName } from "@openagentsinc/ui/icons"
 import { Alert, Badge, Button, ButtonLink, Input, SegmentedControl, Switch } from "@openagentsinc/ui/primitives"
-import { AppearanceThemeSection, applyColorTheme, DEFAULT_COLOR_THEME_ID, getActiveColorTheme, readStoredColorTheme } from "@openagentsinc/ui/tokens"
 import {
   DEFAULT_VOICE_DICTIONARY_SUGGESTIONS,
   KeybindingOverrideEntry,
@@ -70,7 +68,6 @@ type MicTestPhase = typeof MicTestPhase.Type
 
 export const SettingsPageProps = Schema.Struct({
   section: SettingsSection,
-  theme: UiThemeMode,
   executionMode: SettingsExecutionMode,
   sessionId: Schema.String,
   userLabel: Schema.String,
@@ -106,9 +103,6 @@ export type SettingsPageProps = typeof SettingsPageProps.Type
 
 const SettingsPageModel = Schema.Struct({
   navSearchQuery: Schema.String,
-  colorTheme: UiColorThemeId,
-  previewColorTheme: Schema.NullOr(UiColorThemeId),
-  pinnedPreviewColorTheme: Schema.Boolean,
   usageTab: UsageViewTab,
   usageEnvFilter: UsageEnvFilter,
   usageProviderFilter: UsageProviderFilter,
@@ -132,11 +126,6 @@ const SettingsPageMessage = UiSchema.TaggedEnum({
   ClearedNavSearch: {},
   SubmittedNavSearch: {},
   SelectedSection: { section: SettingsSection },
-  SelectedTheme: { theme: Schema.String },
-  SelectedColorTheme: { themeId: UiColorThemeId },
-  HoveredColorTheme: { themeId: Schema.NullOr(UiColorThemeId) },
-  ToggledPinPreviewColorTheme: { themeId: UiColorThemeId },
-  ClearedColorThemePreview: {},
   SelectedMode: { mode: Schema.String },
   SelectedActivityLogMode: { mode: Schema.String },
   ToggledMinimap: { enabled: Schema.Boolean },
@@ -188,7 +177,6 @@ type SettingsPageMessage = typeof SettingsPageMessage.Type
 
 export const SettingsPageEmit = UiSchema.TaggedEnum({
   SelectedSection: { section: SettingsSection },
-  SelectedTheme: { theme: UiThemeMode },
   SelectedMode: { mode: SettingsExecutionMode },
   ChangedActivityLogMode: { mode: ActivityLogDisplayMode },
   ChangedMinimapEnabled: { enabled: Schema.Boolean },
@@ -698,9 +686,6 @@ const formatExpiryDate = (ms: number): string => {
   }
 }
 
-const toThemeMode = (raw: string): UiThemeMode =>
-  raw === "light" || raw === "system" ? raw : "dark"
-
 const toExecutionMode = (raw: string): SettingsExecutionMode =>
   raw === "ask" || raw === "plan" ? raw : "auto"
 
@@ -744,19 +729,8 @@ const SETTINGS_NAV_ITEMS: ReadonlyArray<SettingsNavItem> = [
     icon: "settings",
     title: "General",
     description:
-      "Manage your account, workspace appearance, thread hygiene, timeline display, and connected GitHub integration.",
+      "Manage your account, thread hygiene, timeline display, and connected GitHub integration.",
     keywords: [
-      "appearance",
-      "theme",
-      "palette",
-      "institute",
-      "noir",
-      "midnight",
-      "high contrast",
-      "colorblind",
-      "system",
-      "dark",
-      "light",
       "execution",
       "auto",
       "activity",
@@ -1154,8 +1128,6 @@ export const SettingsPage = Html.component({
   events: SettingsPageEmit,
   restore: (model) => ({
     ...model,
-    previewColorTheme: null,
-    pinnedPreviewColorTheme: false,
     micEnumerating: false,
     micTestPhase: "idle" as const,
     micTestElapsedSec: 0,
@@ -1167,12 +1139,8 @@ export const SettingsPage = Html.component({
   })
 }).make({
   init: ($) => {
-    const initialColorTheme: UiColorThemeId = readStoredColorTheme() ?? getActiveColorTheme()
     return $.set({
       navSearchQuery: "",
-      colorTheme: initialColorTheme,
-      previewColorTheme: null,
-      pinnedPreviewColorTheme: false,
       usageTab: "cost" as const,
       usageEnvFilter: "all" as const,
       usageProviderFilter: "all" as const,
@@ -1214,75 +1182,10 @@ export const SettingsPage = Html.component({
     },
 
     SelectedSection: ($, { section }) => {
-      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
-        applyColorTheme($.model.colorTheme, { persist: false })
-      }
       return $.evolve({
         error: null,
-        notice: null,
-        previewColorTheme: null,
-        pinnedPreviewColorTheme: false
+        notice: null
       }).emit(SettingsPageEmit.SelectedSection({ section }))
-    },
-
-    SelectedTheme: ($, { theme }) => {
-      const mode = toThemeMode(theme)
-      // Darklit is the only theme, whatever mode an older caller sends.
-      const nextColorTheme: UiColorThemeId = DEFAULT_COLOR_THEME_ID
-      return $.evolve({
-        colorTheme: nextColorTheme,
-        previewColorTheme: null,
-        pinnedPreviewColorTheme: false
-      }).emit(SettingsPageEmit.SelectedTheme({ theme: mode }))
-    },
-
-    SelectedColorTheme: ($, { themeId }) => {
-      const spec = applyColorTheme(themeId, { persist: true })
-      return $.evolve({
-        colorTheme: themeId,
-        previewColorTheme: null,
-        pinnedPreviewColorTheme: false
-      }).emit(SettingsPageEmit.SelectedTheme({ theme: spec.polarity }))
-    },
-
-    HoveredColorTheme: ($, { themeId }) => {
-      if ($.model.pinnedPreviewColorTheme) return $.model
-      if (themeId !== null) {
-        applyColorTheme(themeId, { persist: false })
-        return $.evolve({
-          previewColorTheme: themeId === $.model.colorTheme ? null : themeId
-        })
-      }
-      if ($.model.previewColorTheme !== null) {
-        applyColorTheme($.model.colorTheme, { persist: false })
-        return $.evolve({ previewColorTheme: null })
-      }
-      return $.model
-    },
-
-    ToggledPinPreviewColorTheme: ($, { themeId }) => {
-      const alreadyPinned =
-        $.model.pinnedPreviewColorTheme && $.model.previewColorTheme === themeId
-      if (alreadyPinned || themeId === $.model.colorTheme) {
-        applyColorTheme($.model.colorTheme, { persist: false })
-        return $.evolve({
-          previewColorTheme: null,
-          pinnedPreviewColorTheme: false
-        })
-      }
-      applyColorTheme(themeId, { persist: false })
-      return $.evolve({
-        previewColorTheme: themeId,
-        pinnedPreviewColorTheme: true
-      })
-    },
-
-    ClearedColorThemePreview: ($) => {
-      applyColorTheme($.model.colorTheme, { persist: false })
-      return $.evolve({
-        previewColorTheme: null,
-        pinnedPreviewColorTheme: false
-      })
     },
 
     SelectedMode: ($, { mode }) =>
@@ -1555,18 +1458,6 @@ export const SettingsPage = Html.component({
             signOutIcon: "log-out",
             signOutTestId: "account-modal-signout-btn",
             onSignOut: SettingsPageMessage.ClickedSignOut()
-          }),
-
-          AppearanceThemeSection(h, {
-            testId: "settings-appearance-themes",
-            selectedTheme: model.colorTheme,
-            previewTheme: model.previewColorTheme,
-            pinnedPreview: model.pinnedPreviewColorTheme,
-            onSelectTheme: (themeId) => SettingsPageMessage.SelectedColorTheme({ themeId }),
-            onHoverPreviewTheme: (themeId) => SettingsPageMessage.HoveredColorTheme({ themeId }),
-            onTogglePinPreviewTheme: (themeId) =>
-              SettingsPageMessage.ToggledPinPreviewColorTheme({ themeId }),
-            onClearPreview: () => SettingsPageMessage.ClearedColorThemePreview()
           }),
 
           Item(h, { variant: "outline" }).children(

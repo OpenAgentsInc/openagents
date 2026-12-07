@@ -124,7 +124,6 @@ describe("Appearance (Darklit is the only theme)", () => {
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(SettingsPage, {
             section: "general",
-            theme: "light",
             executionMode: "auto",
             sessionId: "ses_theme_test",
             userLabel: "Christopher David",

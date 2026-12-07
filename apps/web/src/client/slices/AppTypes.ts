@@ -287,7 +287,6 @@ export const AppMessage = UiSchema.TaggedEnum({
     isUltrawide: Schema.optional(Schema.Boolean)
   },
   ToggledTheme: {},
-  SelectedTheme: { theme: UiThemeMode },
   SelectedModel: {
     model: Schema.String,
     providerAccountId: Schema.optional(Schema.String),

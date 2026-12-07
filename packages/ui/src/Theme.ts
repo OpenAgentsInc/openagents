@@ -281,23 +281,3 @@ export const ThemeProvider = <Msg>(
     .attr("data-theme-mode", "dark")
   return el
 }
-
-export interface AppearanceThemeSectionOptions<Msg> {
-  readonly selectedTheme: UiColorThemeId
-  readonly previewTheme: UiColorThemeId | null
-  readonly pinnedPreview?: boolean | undefined
-  readonly onSelectTheme: (themeId: UiColorThemeId) => Msg
-  readonly onHoverPreviewTheme: (themeId: UiColorThemeId | null) => Msg
-  readonly onTogglePinPreviewTheme: (themeId: UiColorThemeId) => Msg
-  readonly onClearPreview: () => Msg
-  readonly testId?: string | undefined
-}
-
-/**
- * Retired. Darklit is the only theme, so Settings has no theme picker and this
- * renders nothing. It stays exported until its call sites are removed.
- */
-export const AppearanceThemeSection = <Msg>(
-  _h: Html.H<Msg>,
-  _options: AppearanceThemeSectionOptions<Msg>
-): null => null

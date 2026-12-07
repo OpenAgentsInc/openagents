@@ -8,7 +8,7 @@ Apache-2.0 Design System & Agent UI component library for Effect v4 (`effect/ui`
 | --- | --- | --- |
 | `@openagentsinc/ui` | Root barrel (`contracts`, `tokens`, `icons`, `dom`, `primitives`, `ai`, `workbench`) | **Zero `.wasm`, zero ProseMirror** |
 | `@openagentsinc/ui/contracts` | Pure view schemas & UI types (`UiSlot`, `UiChild`, `UiColorThemeId`, wire/composer view types) | Zero DOM, zero WASM |
-| `@openagentsinc/ui/tokens` | All 8 workspace color themes (`institute-noir` default), `applyColorTheme`, `AppearanceThemeSection`, `buildThemedHtmlDocument`, `buildThemedBaseStyleTag` | Zero WASM |
+| `@openagentsinc/ui/tokens` | The one theme, Darklit (`DARKLIT_TOKENS`; old theme ids resolve to it), `applyColorTheme`, `buildThemedHtmlDocument`, `buildThemedBaseStyleTag` | Zero WASM |
 | `@openagentsinc/ui/icons` | Vector `Icon` component, `IconName` registry, and brand marks (`OpenAgentsMark`, `GoogleMark`, `AppleMark`) | Zero WASM |
 | `@openagentsinc/ui/dom` | `autoResizeTextarea`, `streamingMarkdown`, `outsidePressGuard`, `spinnerEpoch`, `scrollFadeMask`, `codeTokenizerPort`, `httpTransport`, `storageAdapter` | Zero WASM |
 | `@openagentsinc/ui/primitives` | 40 foundational controls (`Button`, `Input`, `Select`, `Dialog`, `Menu`, `Popover`, `Tabs`, `Toast`, `CodeBlock`, `ScrollArea`, etc.) | Zero WASM, zero ProseMirror |

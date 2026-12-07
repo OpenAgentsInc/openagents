@@ -6,13 +6,11 @@ import {
   toggleFavoriteModelId,
   writeStoredModelIds
 } from "@openagentsinc/ui/ai"
-import { applyColorTheme } from "@openagentsinc/ui/tokens"
 import {
   ASSISTANT_IDLE_FLUSH_MS,
   streamableAssistantPrefix
 } from "@openagentsinc/ui/dom"
 import {
-  previewDesktopIdeTheme,
   syncDesktopIdePreferences
 } from "../bridge.ts"
 import {
@@ -485,15 +483,10 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
 
     ToggledSettings: ($) => {
       const nextOpen = $.model.activeView !== "settings"
-      if (!nextOpen && ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme)) {
-        applyColorTheme($.model.colorTheme, { persist: false })
-        previewDesktopIdeTheme($.model.colorTheme)
-      }
       const closeAfter = nextOpen && isNarrowViewport()
       const tr = $.evolve({
         settingsOpen: nextOpen,
         activeView: nextOpen ? ("settings" as const) : ("chat" as const),
-        ...(!nextOpen ? { previewColorTheme: null, pinnedPreviewColorTheme: false } : {}),
         ...(nextOpen ? { modelPickerOpen: false } : {}),
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
@@ -508,29 +501,16 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
     },
 
     ClosedSettings: ($) => {
-      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
-        applyColorTheme($.model.colorTheme, { persist: false })
-        previewDesktopIdeTheme($.model.colorTheme)
-      }
       return $.evolve({
         settingsOpen: false,
         activeView: "chat" as const,
-        localModelHighlight: false,
-        previewColorTheme: null,
-        pinnedPreviewColorTheme: false
+        localModelHighlight: false
       })
     },
 
     OpenedModelPicker: ($) => {
       if (!isAppInteractiveAuth($.model.authState) || $.model.submitting || $.model.streaming) {
         return $.model
-      }
-      if (
-        $.model.activeView === "settings" &&
-        ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme)
-      ) {
-        applyColorTheme($.model.colorTheme, { persist: false })
-        previewDesktopIdeTheme($.model.colorTheme)
       }
       if (typeof document !== "undefined") {
         // Blur composer textarea before Dialog marks background main aria-hidden="true".
@@ -555,9 +535,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
         ...($.model.activeView === "settings"
           ? {
               settingsOpen: false,
-              activeView: "chat" as const,
-              previewColorTheme: null,
-              pinnedPreviewColorTheme: false
+              activeView: "chat" as const
             }
           : {})
       })
@@ -680,64 +658,6 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
     SettingsToggledApprovals: ($, { enabled }) => {
       syncDesktopIdePreferences({ interactiveApprovals: enabled })
       return $.evolve({ interactiveApprovals: enabled })
-    },
-
-    SettingsSelectedColorTheme: ($, { themeId }) => {
-      applyColorTheme(themeId, { persist: true })
-      syncDesktopIdePreferences({ colorTheme: themeId })
-      postNativeMessage({ method: "setColorTheme", colorTheme: themeId, id: `theme_${Date.now()}` })
-      return $.evolve({
-        colorTheme: themeId,
-        previewColorTheme: null,
-        pinnedPreviewColorTheme: false
-      })
-    },
-
-    SettingsHoveredColorTheme: ($, { themeId }) => {
-      if ($.model.pinnedPreviewColorTheme) {
-        return $.model
-      }
-      if (themeId !== null) {
-        applyColorTheme(themeId, { persist: false })
-        previewDesktopIdeTheme(themeId)
-        return $.evolve({
-          previewColorTheme: themeId === $.model.colorTheme ? null : themeId
-        })
-      }
-      if ($.model.previewColorTheme !== null) {
-        applyColorTheme($.model.colorTheme, { persist: false })
-        previewDesktopIdeTheme($.model.colorTheme)
-        return $.evolve({ previewColorTheme: null })
-      }
-      return $.model
-    },
-
-    SettingsToggledPinPreviewColorTheme: ($, { themeId }) => {
-      const alreadyPinnedToThis =
-        $.model.pinnedPreviewColorTheme && $.model.previewColorTheme === themeId
-      if (alreadyPinnedToThis || themeId === $.model.colorTheme) {
-        applyColorTheme($.model.colorTheme, { persist: false })
-        previewDesktopIdeTheme($.model.colorTheme)
-        return $.evolve({
-          previewColorTheme: null,
-          pinnedPreviewColorTheme: false
-        })
-      }
-      applyColorTheme(themeId, { persist: false })
-      previewDesktopIdeTheme(themeId)
-      return $.evolve({
-        previewColorTheme: themeId,
-        pinnedPreviewColorTheme: true
-      })
-    },
-
-    SettingsClearedColorThemePreview: ($) => {
-      applyColorTheme($.model.colorTheme, { persist: false })
-      previewDesktopIdeTheme($.model.colorTheme)
-      return $.evolve({
-        previewColorTheme: null,
-        pinnedPreviewColorTheme: false
-      })
     },
 
     IdePreferencesSynced: ($, msg) => {

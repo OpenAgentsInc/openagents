@@ -1,6 +1,6 @@
 # OpenAgents Desktop (Electron + `@effect/ui` + OpenCode v2 Effect SDK + Neon + WorkOS + Convex)
 
-Cross-platform Electron desktop coding agent modeled on OpenCode's Electron setup (`electron-vite`, `electron-builder`, `electron-updater`, window-first lazy boot, privileged custom `openagents://` protocol, and Electron security fuses), preserving OpenAgents' Institute Noir monochrome aesthetic (`#09090a`), logo/icon set, WorkOS authentication, and Convex live sync:
+Cross-platform Electron desktop coding agent modeled on OpenCode's Electron setup (`electron-vite`, `electron-builder`, `electron-updater`, window-first lazy boot, privileged custom `openagents://` protocol, and Electron security fuses), on the OpenAgents Darklit design system (`#000000` ground, no light mode), logo/icon set, WorkOS authentication, and Convex live sync:
 
 - **Unified Agent Backend (`@opencode/sdk/effect` + `@opencode/plugin/effect` in `web/src/opencode/`):** replaces `oa-worker` with OpenCode v2's Effect-native embedded engine (`OpenCode.layer`, durable SQLite event store via `node:sqlite`, `steer`/`queue` inbox, restart recovery, MCP, skills, subagents, worktrees, and OpenCode's native security/permission handling).
 - **Gemini 4 Neon Provider Plugin (`openagents.provider.neon`):** routes default inference (`google/gemini-4-neon`) to OpenAgents Cloud `POST /api/v1/inference` with live WorkOS Bearer auth (strictly refusing unauthenticated inference).

@@ -18,7 +18,6 @@ import { Icon } from "@openagentsinc/ui/icons"
 import { Input } from "@openagentsinc/ui/primitives"
 import { Select } from "@openagentsinc/ui/primitives"
 import { Switch } from "@openagentsinc/ui/primitives"
-import { AppearanceThemeSection } from "@openagentsinc/ui/tokens"
 import {
   SettingsAccountCard,
   SettingsCreditsSummaryCard,
@@ -161,19 +160,6 @@ export const renderAppSettingsPane = (
             signOutIcon: "log-out",
             signOutTestId: "app-settings-signout",
             onSignOut: AppMsg.RequestedLogout()
-          }),
-
-          // 2. Appearance (8 selectable, live-previewable workspace themes)
-          AppearanceThemeSection(h, {
-            testId: "app-settings-appearance",
-            selectedTheme: model.colorTheme,
-            previewTheme: model.previewColorTheme,
-            pinnedPreview: model.pinnedPreviewColorTheme,
-            onSelectTheme: (themeId) => AppMsg.SettingsSelectedColorTheme({ themeId }),
-            onHoverPreviewTheme: (themeId) => AppMsg.SettingsHoveredColorTheme({ themeId }),
-            onTogglePinPreviewTheme: (themeId) =>
-              AppMsg.SettingsToggledPinPreviewColorTheme({ themeId }),
-            onClearPreview: () => AppMsg.SettingsClearedColorThemePreview()
           }),
 
           // 2b. Workspace — Environments & Machines + Read-only Swarm Monitor + Teams (when signed in)

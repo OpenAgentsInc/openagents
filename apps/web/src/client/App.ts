@@ -481,8 +481,6 @@ export const App = AppSpec.make({
       const next = "dark" as const
       return $.evolve({ theme: next }).run(ApplyThemeCommand.make({ theme: next }))
     },
-    SelectedTheme: ($, { theme }) =>
-      $.evolve({ theme }).run(ApplyThemeCommand.make({ theme })),
     SelectedModel: ($, { model, providerAccountId, harness, runtimeId, hasMessages }) => {
       const nextModel = model === "local" ? "" : model
       const nextRuntimeId = runtimeId ?? null
@@ -1756,7 +1754,6 @@ export const App = AppSpec.make({
                   RequestedRefreshUsage: () => AppMessage.RefreshedBalance(),
                   RequestedReloadForWebUpdate: () => AppMessage.ReloadedForWebUpdate(),
                   RequestedRefreshIntrospect: () => AppMessage.RefreshedIntrospect(),
-                  RequestedToggleTheme: () => AppMessage.ToggledTheme(),
                   RequestedSignOut: () => AppMessage.RequestedSignOut(),
                   RequestedTalkToBriefing: ({ prompt }) =>
                     AppMessage.OpenedChatWithPrompt({ prompt }),

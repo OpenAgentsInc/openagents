@@ -255,8 +255,6 @@ export const OpenAgentsApp = Html.component({
       env: makeInitialAppEnvironmentsState(),
       voice: makeInitialAppVoiceState(),
       colorTheme: initialColorTheme,
-      previewColorTheme: null,
-      pinnedPreviewColorTheme: false,
       selectedModel: "google/gemini-4-neon",
       sessionModelExplicitlyChanged: false,
       interactiveApprovals: false,

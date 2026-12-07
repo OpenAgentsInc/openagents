@@ -4,11 +4,10 @@ import {
   ensureBuiltInEnvironments,
   parseRepoSpec
 } from "@openagentsinc/shared/environments.ts"
-import { applyColorTheme } from "@openagentsinc/ui/tokens"
 import { APP_PERSONAL_TEAM_VALUE } from "../../components/AppTeamsProjects.ts"
 import { persistAppEnvironmentPrefs } from "../../components/AppEnvironments.ts"
 import { isNarrowViewport } from "../helpers.ts"
-import { postNativeMessage, previewDesktopIdeTheme } from "../bridge.ts"
+import { postNativeMessage } from "../bridge.ts"
 import {
   deleteAppEnvironmentCmd,
   fetchAppEnvironmentsCmd,
@@ -34,16 +33,10 @@ const syncNativeEnvironmentTarget = (opts: {
 
 export const environmentsHandlers = defineAppUpdateHandlers({
   EnvOpenedEnvironments: ($) => {
-    if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
-      applyColorTheme($.model.colorTheme, { persist: false })
-      previewDesktopIdeTheme($.model.colorTheme)
-    }
     const closeAfter = isNarrowViewport()
     return $.evolve({
       settingsOpen: false,
       activeView: "environments" as const,
-      previewColorTheme: null,
-      pinnedPreviewColorTheme: false,
       env: {
         ...$.model.env,
         loading: true,

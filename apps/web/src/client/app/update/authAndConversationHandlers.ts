@@ -6,8 +6,7 @@ import {
   redactCloudTunnelInvitesInText
 } from "@openagentsinc/shared/composer.ts"
 import { OLDER_CHATS_PAGE_SIZE } from "@openagentsinc/shared/workspace-flags.ts"
-import { applyColorTheme } from "@openagentsinc/ui/tokens"
-import { previewDesktopIdeTheme, syncDesktopIdePreferences } from "../bridge.ts"
+import { syncDesktopIdePreferences } from "../bridge.ts"
 import {
   defaultImagePrompt,
   MAX_IMAGE_ATTACHMENTS,
@@ -932,10 +931,6 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       if (targetId.length === 0 || !isAppInteractiveAuth($.model.authState)) {
         return $.model
       }
-      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
-        applyColorTheme($.model.colorTheme, { persist: false })
-        previewDesktopIdeTheme($.model.colorTheme)
-      }
       const isSignedIn = $.model.authState === "signed_in"
       const closeAfter = isNarrowViewport()
       if (targetId === $.model.conversationId && $.model.loadingConversationId.length === 0) {
@@ -944,8 +939,6 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
           return $.evolve({
             settingsOpen: false,
             activeView: "chat" as const,
-            previewColorTheme: null,
-            pinnedPreviewColorTheme: false,
             ...(closeAfter ? { sidebarOpen: false } : {})
           })
         }
@@ -955,8 +948,6 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
         return $.evolve({
           settingsOpen: false,
           activeView: "chat" as const,
-          previewColorTheme: null,
-          pinnedPreviewColorTheme: false,
           conversationLoadGen: nextGen,
           ...(closeAfter ? { sidebarOpen: false } : {})
         }).run(
@@ -981,8 +972,6 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
         const next = $.evolve({
           settingsOpen: false,
           activeView: "chat" as const,
-          previewColorTheme: null,
-          pinnedPreviewColorTheme: false,
           conversationId: targetId,
           sessionModelExplicitlyChanged: false,
           activeTurnId: cached.activeTurnId,
@@ -1041,8 +1030,6 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
         return $.evolve({
           settingsOpen: false,
           activeView: "chat" as const,
-          previewColorTheme: null,
-          pinnedPreviewColorTheme: false,
           conversationId: targetId,
           sessionModelExplicitlyChanged: false,
           activeTurnId: "",
@@ -1084,8 +1071,6 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       return $.evolve({
         settingsOpen: false,
         activeView: "chat" as const,
-        previewColorTheme: null,
-        pinnedPreviewColorTheme: false,
         conversationId: targetId,
         sessionModelExplicitlyChanged: false,
         activeTurnId: "",
@@ -1214,10 +1199,6 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       if (!isAppInteractiveAuth($.model.authState)) {
         return $.model
       }
-      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
-        applyColorTheme($.model.colorTheme, { persist: false })
-        previewDesktopIdeTheme($.model.colorTheme)
-      }
       const closeAfter = isNarrowViewport()
       const stashed = stashForegroundIfBusy($.model)
       if (!$.model.streaming && !$.model.submitting && $.model.conversationId.length > 0) {
@@ -1227,8 +1208,6 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       return $.evolve({
         settingsOpen: false,
         activeView: "chat" as const,
-        previewColorTheme: null,
-        pinnedPreviewColorTheme: false,
         conversationId: "",
         activeTurnId: "",
         submitting: false,

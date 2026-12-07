@@ -559,7 +559,6 @@ describe("Stream D: Diagnostics auto-fetch, account dedupe, topology map, usage 
         })
         const HarnessMessage = UiSchema.TaggedEnum({
           SelectedSection: { section: Schema.String },
-          SelectedTheme: { theme: UiThemeMode },
           ChangedVoice: {
             autoSpeak: Schema.optional(Schema.Boolean),
             speechRate: Schema.optional(Schema.Number),
@@ -591,7 +590,6 @@ describe("Stream D: Diagnostics auto-fetch, account dedupe, topology map, usage 
           update: {
             SelectedSection: ($, { section }) =>
               $.evolve({ section: section as SettingsSection }),
-            SelectedTheme: ($, { theme }) => $.evolve({ theme }),
             ChangedVoice: ($, patch) => {
               void voiceService.saveSettings({
                 ...(patch.autoSpeak !== undefined ? { autoSpeak: patch.autoSpeak } : {}),
@@ -644,7 +642,6 @@ describe("Stream D: Diagnostics auto-fetch, account dedupe, topology map, usage 
                   key: "settings-page",
                   props: {
                     section: model.section,
-                    theme: model.theme,
                     executionMode: "auto",
                     sessionId: "ses_test",
                     userLabel: "Alice Dev",
@@ -675,7 +672,6 @@ describe("Stream D: Diagnostics auto-fetch, account dedupe, topology map, usage 
                   onEmit: {
                     SelectedSection: ({ section }) =>
                       HarnessMessage.SelectedSection({ section }),
-                    SelectedTheme: ({ theme }) => HarnessMessage.SelectedTheme({ theme }),
                     SelectedMode: () => undefined,
                     ChangedActivityLogMode: () => undefined,
                     ChangedMinimapEnabled: () => undefined,

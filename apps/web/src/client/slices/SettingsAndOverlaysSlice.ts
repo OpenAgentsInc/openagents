@@ -34,7 +34,7 @@ import {
   UiSidebarShowcase
 } from "@openagentsinc/ui/showcase"
 import { LibraryShell } from "@openagentsinc/ui/library"
-import { resolveTheme, ThemeProvider, ThemeToggle } from "@openagentsinc/ui/tokens"
+import { resolveTheme, ThemeProvider } from "@openagentsinc/ui/tokens"
 import {
   getAccountInitials,
   MruThreadSwitcher,
@@ -470,11 +470,6 @@ export const renderUiShowcaseOrNotFoundView = (
             pill: true,
             attrs: { "data-testid": "nav-chat-link" },
             children: [Icon(h, { name: "terminal", size: 13 }), h.span("Chat")]
-          }),
-          ThemeToggle(h, {
-            theme: model.theme,
-            size: "xs",
-            onToggle: AppMessage.ToggledTheme()
           })
         )
       ),
@@ -734,7 +729,6 @@ export const renderDomainWorkspaceScreen = (
       key: "settings-page",
       props: {
         section: ctx.settingsSection,
-        theme: model.theme,
         executionMode: model.executionMode,
         sessionId: model.sessionId,
         userLabel: ctx.authStatus?.label ?? "",
@@ -770,7 +764,6 @@ export const renderDomainWorkspaceScreen = (
       },
       onEmit: {
         SelectedSection: ({ section }) => AppMessage.OpenedSettings({ section }),
-        SelectedTheme: ({ theme }) => AppMessage.SelectedTheme({ theme }),
         SelectedMode: ({ mode }) => AppMessage.SelectedMode({ mode }),
         ChangedActivityLogMode: ({ mode }) => AppMessage.ChangedActivityLogMode({ mode }),
         ChangedMinimapEnabled: ({ enabled }) => AppMessage.ChangedMinimapEnabled({ enabled }),

@@ -6,7 +6,6 @@ import {
   FileAttachmentRef,
   ImageAttachment
 } from "@openagentsinc/shared/wire.ts"
-import { UiColorThemeId } from "@openagentsinc/ui/contracts"
 import {
   Qwen4FocusId,
   Qwen4InferenceTelemetryFrame,
@@ -198,10 +197,6 @@ export const AppMsg = UiSchema.TaggedEnum({
   ModelPickerRequestedDownloadLocal: { modelId: Schema.optional(Schema.String) },
   SettingsSelectedModel: { model: Schema.String },
   SettingsToggledApprovals: { enabled: Schema.Boolean },
-  SettingsSelectedColorTheme: { themeId: UiColorThemeId },
-  SettingsHoveredColorTheme: { themeId: Schema.NullOr(UiColorThemeId) },
-  SettingsToggledPinPreviewColorTheme: { themeId: UiColorThemeId },
-  SettingsClearedColorThemePreview: {},
   IdePreferencesSynced: {
     selectedModel: Schema.String,
     interactiveApprovals: Schema.Boolean,

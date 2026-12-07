@@ -116,7 +116,7 @@ final class OpenAgentsUITests: XCTestCase {
         composer.typeText("hello mobile")
         XCTAssertTrue(submitBtn.isEnabled, "Expected Submit button to enable after typing")
 
-        // Open Sidebar -> Account menu -> verify Environments & Machines + Settings -> Appearance theme switching -> Sign out.
+        // Open Sidebar -> Account menu -> verify Environments & Machines + Settings -> Log out.
         sidebarBtn.tap()
         let accountMenuBtn = app.descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", "Account menu for"))
@@ -141,26 +141,14 @@ final class OpenAgentsUITests: XCTestCase {
         XCTAssertTrue(settingsMenuItem.waitForExistence(timeout: 5), "Expected Settings item in account menu")
         settingsMenuItem.tap()
 
-        // Verify Appearance theme picker and live Light <-> Dark switching (cards use role="radio").
-        let appearanceHeading = app.staticTexts["Appearance"]
-        XCTAssertTrue(appearanceHeading.waitForExistence(timeout: 5), "Expected Appearance section in Settings")
-        let lightThemeOption = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", "Light"))
-            .firstMatch
-        XCTAssertTrue(lightThemeOption.waitForExistence(timeout: 5), "Expected Light theme card in Appearance")
-        lightThemeOption.tap()
-        let noirThemeOption = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label == %@", "Institute Noir"))
-            .firstMatch
-        XCTAssertTrue(noirThemeOption.waitForExistence(timeout: 5), "Expected Institute Noir theme card in Appearance")
-        noirThemeOption.tap()
+        // Darklit is the only theme: Settings has no Appearance theme picker.
+        let logOutBtn = app.buttons["Log out"]
+        XCTAssertTrue(logOutBtn.waitForExistence(timeout: 5), "Expected Log out button in Settings")
+        XCTAssertFalse(app.staticTexts["Appearance"].exists, "Settings must not show a theme picker")
+        logOutBtn.tap()
 
-        let signOutBtn = app.buttons["Sign out"]
-        XCTAssertTrue(signOutBtn.waitForExistence(timeout: 5), "Expected Sign out button in Settings")
-        signOutBtn.tap()
-
-        // Signing out returns immediately to the strict full-screen Login Gate.
-        XCTAssertTrue(app.buttons["Continue with Google"].waitForExistence(timeout: 8), "Expected Login Gate after sign out")
+        // Logging out returns immediately to the strict full-screen Login Gate.
+        XCTAssertTrue(app.buttons["Continue with Google"].waitForExistence(timeout: 8), "Expected Login Gate after log out")
         XCTAssertFalse(app.buttons["Show sidebar"].exists)
     }
 }

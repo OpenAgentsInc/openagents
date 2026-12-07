@@ -1333,8 +1333,6 @@ export const AppModel = Schema.Struct({
   env: AppEnvironmentsState,
   voice: AppVoiceState,
   colorTheme: UiColorThemeId,
-  previewColorTheme: Schema.NullOr(UiColorThemeId),
-  pinnedPreviewColorTheme: Schema.Boolean,
   selectedModel: Schema.String,
   sessionModelExplicitlyChanged: Schema.Boolean,
   interactiveApprovals: Schema.Boolean,

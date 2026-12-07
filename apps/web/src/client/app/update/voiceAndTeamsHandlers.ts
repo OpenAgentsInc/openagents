@@ -1,4 +1,3 @@
-import { applyColorTheme } from "@openagentsinc/ui/tokens"
 import { dispatchComposerPrefill } from "@openagentsinc/ui/composer"
 import type {
   CreateTeamRequest,
@@ -8,7 +7,6 @@ import type {
   UpdateTeamMemberRoleRequest,
   UpdateTeamRequest
 } from "@openagentsinc/shared/teams-projects.ts"
-import { previewDesktopIdeTheme } from "../bridge.ts"
 import { deriveAppTitle, detectAppSourceDevice } from "../../services/AppConvexSync.ts"
 import {
   APP_PERSONAL_TEAM_VALUE,
@@ -71,10 +69,6 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
     },
 
     TpOpenedTeams: ($) => {
-      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
-        applyColorTheme($.model.colorTheme, { persist: false })
-        previewDesktopIdeTheme($.model.colorTheme)
-      }
       const closeAfter = isNarrowViewport()
       const nextInspected =
         $.model.tp.inspectedTeamId ??
@@ -98,24 +92,16 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
       return $.evolve({
         settingsOpen: false,
         activeView: "teams" as const,
-        previewColorTheme: null,
-        pinnedPreviewColorTheme: false,
         tp: nextTp,
         ...(closeAfter ? { sidebarOpen: false } : {})
       }).run(...cmds)
     },
 
     TpOpenedProjects: ($) => {
-      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
-        applyColorTheme($.model.colorTheme, { persist: false })
-        previewDesktopIdeTheme($.model.colorTheme)
-      }
       const closeAfter = isNarrowViewport()
       return $.evolve({
         settingsOpen: false,
         activeView: "projects" as const,
-        previewColorTheme: null,
-        pinnedPreviewColorTheme: false,
         tp: {
           ...$.model.tp,
           loading: true,
@@ -134,18 +120,11 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
 
     TpOpenedProject: ($, { projectId }) => {
       const pid = projectId.trim()
-      if (pid.length === 0) return $.model
-      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
-        applyColorTheme($.model.colorTheme, { persist: false })
-        previewDesktopIdeTheme($.model.colorTheme)
-      }
       const closeAfter = isNarrowViewport()
       const proj = $.model.tp.projects.find((p) => p.id === pid) ?? null
       return $.evolve({
         settingsOpen: false,
         activeView: "project" as const,
-        previewColorTheme: null,
-        pinnedPreviewColorTheme: false,
         tp: {
           ...$.model.tp,
           activeProjectId: pid,
@@ -170,30 +149,18 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
     },
 
     TpBackToChat: ($) => {
-      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
-        applyColorTheme($.model.colorTheme, { persist: false })
-        previewDesktopIdeTheme($.model.colorTheme)
-      }
       return $.evolve({
         settingsOpen: false,
-        activeView: "chat" as const,
-        previewColorTheme: null,
-        pinnedPreviewColorTheme: false
+        activeView: "chat" as const
       })
     },
 
     ToggledVoiceView: ($) => {
       setLatestAppVoiceModel($.model)
-      if ($.model.previewColorTheme !== null || $.model.pinnedPreviewColorTheme) {
-        applyColorTheme($.model.colorTheme, { persist: false })
-        previewDesktopIdeTheme($.model.colorTheme)
-      }
       if ($.model.activeView === "voice") {
         return $.evolve({
           settingsOpen: false,
-          activeView: "chat" as const,
-          previewColorTheme: null,
-          pinnedPreviewColorTheme: false
+          activeView: "chat" as const
         })
       }
       const closeAfter = isNarrowViewport()
@@ -208,8 +175,6 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
       const evolved = $.evolve({
         settingsOpen: false,
         activeView: "voice" as const,
-        previewColorTheme: null,
-        pinnedPreviewColorTheme: false,
         voice: nextVoice,
         ...(closeAfter ? { sidebarOpen: false } : {})
       })

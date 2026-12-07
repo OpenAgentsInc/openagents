@@ -548,9 +548,7 @@ export const applyWorkerEvent = (
   }
 
   if (event.kind === "colorTheme") {
-    if (model.previewColorTheme === null && !model.pinnedPreviewColorTheme) {
-      applyColorTheme(event.colorTheme, { persist: true })
-    }
+    applyColorTheme(event.colorTheme, { persist: true })
     return {
       model: {
         ...model,

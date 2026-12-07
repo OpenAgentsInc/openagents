@@ -112,13 +112,6 @@ export const syncDesktopIdePreferences = (patch: DesktopIdeExternalPrefsPatch): 
   }
 }
 
-export const previewDesktopIdeTheme = (colorTheme: string): void => {
-  const bridge = getAppIdeBridge()
-  if (bridge?.invokeIde) {
-    void bridge.invokeIde("idePreviewTheme", { colorTheme }).catch(() => undefined)
-  }
-}
-
 export const focusAppInput = (force = true): void => {
   if (typeof document === "undefined") return
   const focusNow = () => {
