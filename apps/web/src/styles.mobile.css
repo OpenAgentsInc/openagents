@@ -44,12 +44,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-thread-inn
   gap: 18px;
 }
 
-html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-user-bubble {
-  max-width: 86%;
-  font-size: 15.5px;
-  line-height: 1.5;
-}
-
 html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-reply {
   font-size: 15.5px;
   line-height: 1.62;
@@ -62,24 +56,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-composer-w
   padding-bottom: max(10px, env(safe-area-inset-bottom));
   padding-left: max(12px, env(safe-area-inset-left));
   background-color: var(--color-surface);
-}
-
-html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-bar {
-  padding: 8px 8px 8px 14px;
-  border-radius: 20px;
-}
-
-/* 16px prevents iOS WKWebView automatic zoom when focusing the composer */
-html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-bar .oa-textarea {
-  font-size: 16px;
-  line-height: 22px;
-  min-height: 22px;
-  padding: 6px 2px;
-}
-
-html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-submit {
-  min-width: 34px;
-  min-height: 34px;
 }
 
 /* Unified WorkOS Login Gate ergonomics inside iOS WKWebView */
@@ -134,33 +110,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .lw-aux .oa-btn.lw
   font-size: 14px;
 }
 
-/* iOS Institute Noir IDE Workbench (Files, Review/Git, Terminal, Context, /btw, Settings) */
-html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-topbar {
-  position: fixed;
-  top: env(safe-area-inset-top);
-  right: max(10px, env(safe-area-inset-right));
-  height: var(--oa-app-header-height, 44px);
-  max-width: calc(100vw - 92px - env(safe-area-inset-left) - env(safe-area-inset-right));
-  z-index: 25;
-  display: inline-flex;
-  align-items: center;
-  padding: 0;
-  gap: 4px;
-  border-radius: 0;
-  background-color: transparent;
-  border: 0;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-topbar::-webkit-scrollbar {
-  display: none;
-}
-
-html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-topbar[data-panel-open="true"] {
-  display: none;
-}
-
 html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-dock {
   position: fixed;
   inset: 0;
@@ -185,22 +134,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-dock-heade
   padding: 0 10px;
 }
 
-html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-resize-handle {
-  display: none;
-}
-
-html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-approval-tray {
-  position: fixed;
-  left: 50%;
-  bottom: calc(88px + env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  z-index: 35;
-  width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right));
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
 html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-approval-card {
   display: flex;
   flex-direction: column;
@@ -220,9 +153,4 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) [data-testid="desk
   font-size: 16px;
 }
 
-@media (max-width: 768px) {
-  html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-ide-topbar-hide-narrow {
-    display: none;
-  }
-}
 }
