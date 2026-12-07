@@ -1,42 +1,92 @@
 import type { Html } from "effect/ui/html"
+import { MARK, outlinePaths, strokePaths } from "./openagents-mark.ts"
 
 export interface BrandMarkOptions {
   readonly className?: string | undefined
   readonly size?: number | undefined
 }
 
+export interface OpenAgentsMarkOptions extends BrandMarkOptions {
+  /**
+   * `tile` (default): the white symbol on the black rounded square.
+   * `glyph`: the symbol alone, in `currentColor`.
+   */
+  readonly variant?: "tile" | "glyph" | undefined
+  /** Draw filled paths instead of strokes. */
+  readonly outline?: boolean | undefined
+  /**
+   * Ink colour. The tile defaults to white, the glyph to `currentColor`. Use an
+   * ink token; the mark never takes a semantic colour (MARK.md §5).
+   */
+  readonly color?: string | undefined
+  /**
+   * Stroke width in the 64-unit square. Leave it unset above 24 px. For the
+   * icon weight at 14, 16 or 20 px pass `strokeForPx(1.5, size)`.
+   */
+  readonly stroke?: number | undefined
+}
+
+// The tile ink is MARK.ink in the lower case that favicon.svg and this
+// component have always emitted, so the default tile stays byte-identical.
+const TILE_INK = MARK.ink.toLowerCase()
+
+/**
+ * The OpenAgents mark: the power symbol. Geometry comes from
+ * `./openagents-mark.ts` (spec: docs/design/MARK.md). Never redraw it.
+ */
 export const OpenAgentsMark = <Msg>(
   h: Html.H<Msg>,
-  options?: BrandMarkOptions | undefined
+  options?: OpenAgentsMarkOptions | undefined
 ) => {
   const size = String(options?.size ?? 22)
-  return h.svg
-    .class(options?.className ?? "lw-mark")
-    .attrs({
-      viewBox: "0 0 64 64",
-      width: size,
-      height: size,
-      fill: "none",
-      "aria-hidden": "true",
-      "data-no-autosize": "true"
-    })
-    .children(
-      h.rect.attrs({ width: "64", height: "64", rx: "14", fill: "#000000" }),
-      h.path.attrs({
-        d: "M22 18a18 18 0 1 0 20 0",
-        fill: "none",
-        stroke: "#ffffff",
-        "stroke-width": "5",
-        "stroke-linecap": "round"
-      }),
-      h.path.attrs({
-        d: "M32 10v22",
-        fill: "none",
-        stroke: "#ffffff",
-        "stroke-width": "5",
-        "stroke-linecap": "round"
-      })
+  const variant = options?.variant ?? "tile"
+  const ink = options?.color ?? (variant === "tile" ? TILE_INK : "currentColor")
+  const strokeWidth = String(options?.stroke ?? MARK.stroke)
+  const box = String(MARK.box)
+  const svg = h.svg.class(options?.className ?? "lw-mark").attrs({
+    viewBox: `0 0 ${box} ${box}`,
+    width: size,
+    height: size,
+    fill: "none",
+    "aria-hidden": "true",
+    "data-no-autosize": "true"
+  })
+  const tile =
+    variant === "tile"
+      ? [
+          h.rect.attrs({
+            width: box,
+            height: box,
+            rx: String(MARK.tileRadius),
+            fill: MARK.tileFill
+          })
+        ]
+      : []
+  if (options?.outline) {
+    const outlined = outlinePaths(options?.stroke ?? MARK.stroke)
+    return svg.children(
+      ...tile,
+      h.path.attrs({ d: `${outlined.ring}${outlined.bar}`, fill: ink })
     )
+  }
+  const stroked = strokePaths()
+  return svg.children(
+    ...tile,
+    h.path.attrs({
+      d: stroked.ring,
+      fill: "none",
+      stroke: ink,
+      "stroke-width": strokeWidth,
+      "stroke-linecap": "round"
+    }),
+    h.path.attrs({
+      d: stroked.bar,
+      fill: "none",
+      stroke: ink,
+      "stroke-width": strokeWidth,
+      "stroke-linecap": "round"
+    })
+  )
 }
 
 export const GoogleMark = <Msg>(
