@@ -267,14 +267,11 @@ describe("Mobile & Web Read-Only Swarm Monitor (#14372)", () => {
             // Read-Only Swarm Monitor pane renders MacBook M5 Max with basename-stripped filename
             yield* play.expect(Locator.testId("app-swarm-readonly-view")).toExist()
             yield* play
-              .expect(Locator.testId("swarm-readonly-badge"))
-              .toHaveText(/Read-only · MacBook M5 Max/)
+              .expect(Locator.testId("swarm-readonly-monitor"))
+              .toHaveAttribute("aria-label", "MacBook M5 Max, read-only")
             yield* play
               .expect(Locator.testId(`swarm-readonly-name-${btmhQwen}`))
-              .toHaveText("Qwen4-35B-A3B-Q4_K_M.gguf")
-            yield* play
-              .expect(Locator.testId(`swarm-readonly-source-${btmhQwen}`))
-              .toHaveText("PirateFace Swarm")
+              .toHaveText(/Qwen4-35B-A3B-Q4_K_M\.gguf/)
 
             // Expand read-only details and verify Merkle status + Copy BTMH button
             yield* play.click(Locator.testId(`swarm-readonly-expand-${btmhQwen}`))
@@ -282,17 +279,20 @@ describe("Mobile & Web Read-Only Swarm Monitor (#14372)", () => {
             yield* play
               .expect(Locator.testId(`swarm-readonly-details-${btmhQwen}`))
               .toHaveText(/Pieces: 4768/)
+            yield* play
+              .expect(Locator.testId(`swarm-readonly-source-${btmhQwen}`))
+              .toHaveText("Source: PirateFace Swarm")
             yield* play.expect(Locator.testId(`swarm-readonly-copy-${btmhQwen}`)).toExist()
 
             // Switch host pill to coderos-4080 -> shows Host offline staleness indicator (lastSeenMs > 120_000)
-            yield* play.click(Locator.testId("swarm-readonly-host-pill-host_coderos_4080"))
+            yield* play.click(Locator.text("coderos-4080"))
             yield* TestHost.settle
             yield* play
-              .expect(Locator.testId("swarm-readonly-badge"))
-              .toHaveText(/Read-only · coderos-4080/)
+              .expect(Locator.testId("swarm-readonly-monitor"))
+              .toHaveAttribute("aria-label", "coderos-4080, read-only")
             yield* play
-              .expect(Locator.testId("swarm-readonly-staleness"))
-              .toHaveText("Host offline")
+              .expect(Locator.testId("swarm-readonly-host-pill-host_coderos_4080"))
+              .toHaveText(/Host offline/)
 
             // Verify zero lie action buttons and zero forbidden crypto strings
             const html = document.body.innerHTML
