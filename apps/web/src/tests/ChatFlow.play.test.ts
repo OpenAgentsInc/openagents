@@ -6,7 +6,7 @@ import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest"
 import { Effect, Layer, PubSub, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { App } from "../client/App.ts"
-import { HOME_FEATURES } from "../client/pages/HomePage.ts"
+import { HOME_FEATURES } from "@openagentsinc/shared/home-copy.ts"
 import {
   ApproveCommand,
   CommandAck,

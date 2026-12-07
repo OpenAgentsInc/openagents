@@ -4,10 +4,7 @@ import { Schema, Stream } from "effect"
 import { InlinePair } from "@openagentsinc/ui"
 import { OpenAgentsMark as KitOpenAgentsMark } from "@openagentsinc/ui/icons"
 import { Button, ButtonLink } from "@openagentsinc/ui/primitives"
-import {
-  STARTER_CREDIT_DOLLARS,
-  STARTER_MAX_CLAIMS
-} from "@openagentsinc/shared/credits.ts"
+import { HOME_FEATURES, HOME_HEADLINE, HOME_SUBTITLE } from "@openagentsinc/shared/home-copy.ts"
 
 // The launch time and countdown feed the page's WebMCP launch tool (services/WebMcp.ts).
 export const LAUNCH_TARGET_MS = Date.parse("2026-11-30T13:00:00-06:00")
@@ -117,23 +114,6 @@ const OTHER_PLATFORM_LINKS: ReadonlyArray<OtherPlatformLink> = [
     external: true,
     testId: "home-platform-releases"
   }
-]
-
-interface FeatureStatement {
-  /** The thing. Bright. */
-  readonly thing: string
-  /** Its value. Muted. */
-  readonly value: string
-}
-
-/** Two-tone statements: one line each, at most 12 words. */
-export const HOME_FEATURES: ReadonlyArray<FeatureStatement> = [
-  { thing: "Chat", value: "reasoning and tools, streamed live" },
-  { thing: "Every device", value: "one session, synced live" },
-  { thing: "Local or cloud", value: "your folders or cloud sandboxes" },
-  { thing: "Usage", value: "USD balance and per-model spend" },
-  { thing: "Credits", value: `$${STARTER_CREDIT_DOLLARS} for the first ${STARTER_MAX_CLAIMS} testers` },
-  { thing: "Open source", value: "Apache-2.0, on GitHub" }
 ]
 
 const detectBrowserPlatform = (): HomePlatform => {
@@ -309,10 +289,8 @@ export const HomePage = Html.component({
         h.main.class("oa-lp-main").children(
           h.section.attrs({ "aria-label": "Download OpenAgents" }).class("oa-lp-hero").children(
             h.div.attrs({ "aria-hidden": "true" }).class("oa-lp-mark").children(MarkGlyph(h, 32)),
-            h.h1.class("oa-lp-title").children("One coding agent. Every device."),
-            h.p.class("oa-lp-subtitle").children(
-              "A coding workspace for desktop, web, iOS and Android."
-            ),
+            h.h1.class("oa-lp-title").children(HOME_HEADLINE),
+            h.p.class("oa-lp-subtitle").children(HOME_SUBTITLE),
             h.div
               .attrs({ "data-testid": "home-download-row", "data-platform": download.id })
               .class("oa-lp-actions")

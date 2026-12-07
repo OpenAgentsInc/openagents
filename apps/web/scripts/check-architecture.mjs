@@ -869,7 +869,7 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/src/client/commands/SessionCommands.ts": 3643,
   "apps/web/src/server/ProviderAccountService.ts": 3574,
   "apps/web/confect/projectWorkspace.impl.ts": 3566,
-  "apps/web/src/server/AgentReadyData.ts": 3178,
+  "apps/web/src/server/AgentReadyData.ts": 2924,
   "apps/web/src/sandbox/workspace.ts": 3135,
   "apps/web/public/openagents-mcp.mjs": 2980,
   "apps/web/src/sandbox/providers.ts": 2965,

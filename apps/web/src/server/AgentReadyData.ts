@@ -1,4 +1,11 @@
 import { createHash } from "node:crypto"
+import {
+  STARTER_CREDIT_DOLLARS,
+  STARTER_CREDIT_EXPIRY_DAYS,
+  STARTER_MAX_CLAIMS
+} from "@openagentsinc/shared/credits.ts"
+import { HOME_FEATURES, HOME_HEADLINE, HOME_SUBTITLE } from "@openagentsinc/shared/home-copy.ts"
+import { escapeHtml, renderPublicPageHtml } from "./PublicPageHtml.ts"
 
 export const CANONICAL_ORIGIN = "https://openagents.com"
 export const LAST_UPDATED = "2026-12-07"
@@ -13,8 +20,15 @@ export interface PublicPageEntry {
   readonly description: string
   readonly schemaType: "WebPage" | "TechArticle" | "AboutPage" | "ContactPage" | "WebAPI" | "Offer"
   readonly keywords: ReadonlyArray<string>
+  /**
+   * `article` (default) is reading content. `statements` draws the page's
+   * `- **Thing** value` list as two-tone lines on a spline from the mark.
+   */
+  readonly layout?: "article" | "statements" | undefined
   readonly bodyMarkdown: (origin: string) => string
 }
+
+export { renderMarkdownToHtml } from "./PublicPageHtml.ts"
 
 const clean = (origin: string): string => origin.trim().replace(/\/+$/, "") || CANONICAL_ORIGIN
 
@@ -40,29 +54,27 @@ export const buildHomeMarkdown = (origin: string): string => {
   const o = clean(origin)
   return withFrontmatter(
     {
-      title: "OpenAgents — One agent workspace for web, mobile & desktop",
-      description:
-        "One agent workspace for web, mobile & desktop. Autonomous coding agents, isolated cloud sandboxes, multi-repo projects, desktop host delegation, and an MCP 2026-07-28 control plane.",
+      title: `OpenAgents — ${HOME_HEADLINE}`,
+      description: HOME_SUBTITLE,
       canonical: `${o}/`
     },
     `# OpenAgents
 
-Local-first coding agent workspace for desktop, web, and mobile.
+${HOME_HEADLINE} ${HOME_SUBTITLE}
 
-- **Agent setup:** Point your agent at [\`${o}/AGENTS.md\`](${o}/AGENTS.md) to detect, configure, and steer everything automatically.
-- **Local Agent Q (\`$0.00\`, zero auth):** Runs on local \`psionic-qwen4-serve\`, Tailscale GPUs, or zero-Tailscale E2EE Cloud GPUs with sovereign delegation to Antigravity and Claude.
-- **Team & Cloud:** Optional cloud sandboxes, Slack coding agent, multi-repo Projects v2, and Streamable HTTP MCP (\`2026-07-28\`).
+${HOME_FEATURES.map((feature) => `- **${feature.thing}** ${feature.value}`).join("\n")}
 
-## Resources
+## For agents
 
-- [**AGENTS.md**](${o}/AGENTS.md) — Canonical setup & steering manual for AI agents
-- [Docs](${o}/docs) ([Markdown](${o}/docs.md)) · [MCP](${o}/docs/mcp) ([Markdown](${o}/docs/mcp.md)) · [API](${o}/docs/api) ([Markdown](${o}/docs/api.md))
-- [Pricing](${o}/pricing) ([Markdown](${o}/pricing.md)) · [Agent Auth](${o}/auth.md) · [OpenAPI 3.1](${o}/openapi.json)
-- [llms.txt](${o}/llms.txt) · [Docs index](${o}/docs/llms.txt) · [Agent Skill](${o}/.well-known/agent-skills/openagents/SKILL.md)
-- [ARD Catalog](${o}/.well-known/ard.json) · [AI Catalog](${o}/.well-known/ai-catalog.json) · [MCP Card](${o}/mcp/server-card)
-- [About](${o}/about) · [Contact](${o}/contact) · [Privacy](${o}/privacy) · [Terms](${o}/terms) · [GitHub](https://github.com/OpenAgentsInc)
+- [AGENTS.md](${o}/AGENTS.md) sets up and steers OpenAgents
+- [Docs](${o}/docs.md), [MCP](${o}/docs/mcp.md), [API](${o}/docs/api.md), [OpenAPI](${o}/openapi.json)
+- [Pricing](${o}/pricing.md), [Agent auth](${o}/auth.md), [llms.txt](${o}/llms.txt)
+- [ARD catalog](${o}/.well-known/ard.json), [AI catalog](${o}/.well-known/ai-catalog.json), [MCP card](${o}/mcp/server-card)
+- [Agent skill](${o}/.well-known/agent-skills/openagents/SKILL.md), [Docs index](${o}/docs/llms.txt)
 
-© 2026 OpenAgents, Inc.`
+## Company
+
+[About](${o}/about), [Contact](${o}/contact), [Privacy](${o}/privacy), [Terms](${o}/terms), [GitHub](https://github.com/OpenAgentsInc/openagents)`
   )
 }
 
@@ -287,68 +299,36 @@ Error responses return structured JSON (\`application/problem+json\` or \`applic
     path: "/pricing",
     mdPath: "/pricing.md",
     title: "OpenAgents Pricing",
-    description:
-      "Transparent pricing for OpenAgents v1.0.0: $0 Apache-2.0 open-source local desktop & CLI (BYOK), pay-as-you-go USD cloud workspace credits, and team workspaces.",
+    description: "Local is $0 and Apache-2.0. Cloud and teams pay as they go in USD credits.",
     schemaType: "Offer",
     keywords: ["pricing", "plans", "free", "credits", "usd", "cost", "byok", "open source", "team"],
-    bodyMarkdown: (origin) => {
-      const o = clean(origin)
-      return `# OpenAgents Pricing
+    layout: "statements",
+    bodyMarkdown: () => `# Pricing
 
-OpenAgents has an open-source local tier and transparent pay-as-you-go USD cloud credits.
+- **Local** $0, Apache-2.0, your own model keys
+- **Cloud** pay-as-you-go USD credits
+- **Teams** usage-based USD credits, shared projects
+- **Starter credits** $${STARTER_CREDIT_DOLLARS} for the first ${STARTER_MAX_CLAIMS} testers, valid ${STARTER_CREDIT_EXPIRY_DAYS} days
+- **Usage** tokens and USD cost for every cloud turn
+- **Budgets** daily project limits in USD
 
-## Plans at a glance
-
-| Plan | Price | Best for | What is included |
-| --- | --- | --- | --- |
-| **Open-Source Local (BYOK)** | **$0 / month** | Solo developers running locally | Apache-2.0-licensed desktop & CLI workspace, bring your own model provider keys, local \`oa-worker\` execution, local MCP servers, unlimited local repos. |
-| **Cloud Workspace** | **$0 base + pay-as-you-go USD credits** | Developers running cloud sandboxes across web, mobile & desktop | Starter USD credit allowance, metered cloud Linux sandboxes, real-time web/mobile/desktop sync, Desktop Host Relay, and hosted MCP \`2026-07-28\` control plane. |
-| **Team Workspace** | **Usage-based USD credits** | Engineering teams coordinating multi-repo projects | Shared teams and Projects v2 workspaces, role-based access control, shared environments and routines, encrypted team MCP connector vault, and WorkOS SSO. |
-
-## Metering and billing principles
-
-- **USD credits only**: All hosted cloud balances, top-ups, and usage limits in OpenAgents v1.0.0 are denominated exclusively in USD credits.
-- **No seat tax on local open source**: Running OpenAgents locally with your own provider API keys is free and Apache-2.0-licensed.
-- **Per-turn visibility**: Every cloud turn records token usage, time-to-first-token (TTFT), throughput, and USD cost directly in your workspace usage dashboard (\`/settings/usage\`) and via the Control Plane API.
-- **Hard budget controls**: Configure workspace and project credit guardrails so autonomous runs pause cleanly before exceeding your budget.
-
-## Questions
-
-For volume team pricing, enterprise WorkOS SSO, or dedicated sandbox regions, email [support@openagents.com](mailto:support@openagents.com) or visit [Contact](${o}/contact).`
-    }
+Team pricing: [support@openagents.com](mailto:support@openagents.com)`
   },
   {
     path: "/about",
     mdPath: "/about.md",
     title: "About OpenAgents",
-    description:
-      "About OpenAgents, Inc. — building one open-source agent workspace for web, mobile, and desktop powered by Effect v4, Coax oa-worker, and Model Context Protocol.",
+    description: "OpenAgents, Inc. builds one open-source agent workspace for web, mobile and desktop.",
     schemaType: "AboutPage",
     keywords: ["about", "company", "openagents", "team", "mission", "open source", "austin"],
-    bodyMarkdown: (origin) => {
-      const o = clean(origin)
-      return `# About OpenAgents
+    layout: "statements",
+    bodyMarkdown: () => `# About
 
-OpenAgents, Inc. builds **OpenAgents** — one agent workspace for web, mobile, and desktop.
-
-## Mission
-
-Software engineering agents should not be trapped inside a single browser tab or tied to a single laptop session. OpenAgents gives developers and teams one continuous workspace where coding agents plan, edit, verify, open pull requests, and coordinate across both isolated cloud Linux sandboxes and personal workstations — with full real-time continuity from web, iOS, and macOS/Linux desktop.
-
-## How OpenAgents is built
-
-- **Single verified agent engine**: Agent execution, permission gating, prompt-cache boundaries, compaction, and repository isolation run in the compiled Coax \`oa-worker\` runtime from [OpenAgentsInc/openagents](https://github.com/OpenAgentsInc/openagents).
-- **Typed web & control plane**: \`openagents.com\` is built in open source ([OpenAgentsInc/openagents](https://github.com/OpenAgentsInc/openagents)) on Effect v4, \`@effect/ui\`, and reactive cloud sync.
-- **Open agent standards**: First-class support for Model Context Protocol (\`2026-07-28\`), OAuth 2.1 with RFC 9728 / RFC 8414 discovery, Progressive MCP tool gateways, Agent Skills, and WebMCP.
-
-## Company information
-
-- **Legal entity**: OpenAgents, Inc.
-- **Location**: Austin, Texas, United States
-- **Website**: [${o}/](${o}/)
-- **GitHub**: [github.com/OpenAgentsInc](https://github.com/OpenAgentsInc)
-- **Support**: [support@openagents.com](mailto:support@openagents.com) · [Contact page](${o}/contact)`
-    }
+- **OpenAgents** one agent workspace for web, mobile and desktop
+- **Mission** coding agents that follow you across cloud sandboxes and your machines
+- **Open source** Apache-2.0 at [OpenAgentsInc/openagents](https://github.com/OpenAgentsInc/openagents)
+- **Company** OpenAgents, Inc., Austin, Texas
+- **Support** [support@openagents.com](mailto:support@openagents.com)`
   },
   {
     path: "/contact",
@@ -372,8 +352,7 @@ We welcome bug reports, security disclosures, API/MCP integration questions, and
 
 ## Open-source repositories
 
-- **Web & Cloud Control Plane**: [github.com/OpenAgentsInc/openagents.com](https://github.com/OpenAgentsInc/openagents.com) (report web UI, API, and MCP issues directly via GitHub Issues)
-- **Core Agent Runtime & Desktop**: [github.com/OpenAgentsInc/openagents](https://github.com/OpenAgentsInc/openagents)
+- **Source and issues**: [github.com/OpenAgentsInc/openagents](https://github.com/OpenAgentsInc/openagents)
 - **npm Packages**: [npmjs.com/org/openagentsinc](https://www.npmjs.com/org/openagentsinc)
 - **Agent Skills**: [skills.sh/openagentsinc](https://skills.sh/openagentsinc)
 
@@ -484,231 +463,19 @@ export const buildPublicPageMarkdown = (page: PublicPageEntry, origin: string): 
   )
 }
 
-const escapeHtml = (input: string): string =>
-  input
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-
-const renderInlineMarkdown = (line: string): string => {
-  let out = escapeHtml(line)
-  out = out.replace(/`([^`]+)`/g, "<code>$1</code>")
-  out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-  out = out.replace(/\*([^*]+)\*/g, "<em>$1</em>")
-  out = out.replace(
-    /\[([^\]]+)\]\((https?:\/\/[^)\s]+|mailto:[^)\s]+|\/[^)\s]*)\)/g,
-    '<a href="$2">$1</a>'
-  )
-  return out
-}
-
-/**
- * Deterministic Markdown-to-semantic-HTML renderer for first-party static docs and trust pages.
- * Preserves sequential headings, language-tagged fenced code blocks, lists, and Markdown tables.
- */
-export const renderMarkdownToHtml = (markdown: string): string => {
-  const lines = markdown.replace(/\r\n/g, "\n").split("\n")
-  const html: Array<string> = []
-  let i = 0
-
-  while (i < lines.length) {
-    const raw = lines[i] ?? ""
-    const trimmed = raw.trim()
-
-    if (trimmed.length === 0) {
-      i += 1
-      continue
-    }
-
-    // Fenced code block
-    if (trimmed.startsWith("```")) {
-      const lang = trimmed.slice(3).trim().replace(/[^a-zA-Z0-9_-]/g, "")
-      const codeLines: Array<string> = []
-      i += 1
-      while (i < lines.length && !(lines[i] ?? "").trim().startsWith("```")) {
-        codeLines.push(lines[i] ?? "")
-        i += 1
-      }
-      i += 1
-      const langAttr = lang.length > 0 ? ` class="language-${lang}"` : ""
-      html.push(`<pre><code${langAttr}>${escapeHtml(codeLines.join("\n"))}</code></pre>`)
-      continue
-    }
-
-    // Headings
-    const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed)
-    if (headingMatch) {
-      const level = headingMatch[1]!.length
-      const text = headingMatch[2]!
-      const id = text
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-      html.push(`<h${level} id="${id}">${renderInlineMarkdown(text)}</h${level}>`)
-      i += 1
-      continue
-    }
-
-    // Pipe table
-    if (
-      trimmed.startsWith("|") &&
-      i + 1 < lines.length &&
-      /^\|[\s:|-]+\|$/.test((lines[i + 1] ?? "").trim())
-    ) {
-      const parseCells = (row: string) =>
-        row
-          .trim()
-          .replace(/^\|/, "")
-          .replace(/\|$/, "")
-          .split("|")
-          .map((c) => c.trim())
-      const headers = parseCells(raw)
-      i += 2
-      const rows: Array<ReadonlyArray<string>> = []
-      while (i < lines.length && (lines[i] ?? "").trim().startsWith("|")) {
-        rows.push(parseCells(lines[i] ?? ""))
-        i += 1
-      }
-      html.push(
-        `<table><thead><tr>${headers.map((h) => `<th>${renderInlineMarkdown(h)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${renderInlineMarkdown(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`
-      )
-      continue
-    }
-
-    // Unordered list
-    if (/^[-*]\s+/.test(trimmed)) {
-      const items: Array<string> = []
-      while (i < lines.length && /^[-*]\s+/.test((lines[i] ?? "").trim())) {
-        items.push(`<li>${renderInlineMarkdown((lines[i] ?? "").trim().replace(/^[-*]\s+/, ""))}</li>`)
-        i += 1
-      }
-      html.push(`<ul>${items.join("")}</ul>`)
-      continue
-    }
-
-    // Paragraph
-    const para: Array<string> = []
-    while (
-      i < lines.length &&
-      (lines[i] ?? "").trim().length > 0 &&
-      !(lines[i] ?? "").trim().startsWith("#") &&
-      !(lines[i] ?? "").trim().startsWith("```") &&
-      !/^[-*]\s+/.test((lines[i] ?? "").trim()) &&
-      !(lines[i] ?? "").trim().startsWith("|")
-    ) {
-      para.push((lines[i] ?? "").trim())
-      i += 1
-    }
-    html.push(`<p>${renderInlineMarkdown(para.join(" "))}</p>`)
-  }
-
-  return html.join("\n")
-}
-
 export const buildPublicPageHtml = (page: PublicPageEntry, origin: string): string => {
   const o = clean(origin)
-  const canonical = `${o}${page.path}`
-  const bodyHtml = renderMarkdownToHtml(page.bodyMarkdown(o))
-  const jsonLd = JSON.stringify({
-    "@context": "https://schema.org",
-    "@type": page.schemaType === "Offer" ? "WebPage" : page.schemaType,
-    name: page.title,
+  return renderPublicPageHtml({
+    path: page.path,
+    mdPath: page.mdPath,
+    title: page.title,
     description: page.description,
-    url: canonical,
-    dateModified: LAST_UPDATED,
-    publisher: {
-      "@type": "Organization",
-      name: "OpenAgents, Inc.",
-      url: `${o}/`,
-      email: "support@openagents.com"
-    }
+    schemaType: page.schemaType,
+    layout: page.layout,
+    bodyMarkdown: page.bodyMarkdown(o),
+    origin: o,
+    dateModified: LAST_UPDATED
   })
-
-  return `<!doctype html>
-<html lang="en" data-theme="dark">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>${escapeHtml(page.title)} — OpenAgents</title>
-    <meta name="description" content="${escapeHtml(page.description)}" />
-    <meta name="theme-color" content="#000000" />
-    <meta name="color-scheme" content="dark" />
-    <link rel="canonical" href="${escapeHtml(canonical)}" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <link rel="alternate" type="text/markdown" href="${escapeHtml(page.mdPath)}" />
-    <link rel="alternate" type="text/plain" href="/llms.txt" />
-    <link rel="sitemap" type="application/xml" href="/sitemap.xml" />
-    <link rel="ard" href="/.well-known/ard.json" />
-    <link rel="ai-catalog" href="/.well-known/ai-catalog.json" />
-    <link rel="api-catalog" href="/.well-known/api-catalog" />
-    <link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json" />
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="OpenAgents" />
-    <meta property="og:title" content="${escapeHtml(page.title)}" />
-    <meta property="og:description" content="${escapeHtml(page.description)}" />
-    <meta property="og:url" content="${escapeHtml(canonical)}" />
-    <meta property="og:image" content="${escapeHtml(o)}/og/home.jpg" />
-    <script type="application/ld+json">${jsonLd}</script>
-    <style>
-      :root { color-scheme: dark; }
-      * { box-sizing: border-box; }
-      /* Fixed viewport: the page never scrolls or bounces. The body is the one scroll container. */
-      html { height: 100%; overflow: hidden; overscroll-behavior: none; background: #000000; color-scheme: dark; }
-      body { position: fixed; inset: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: none; margin: 0; background: #000000; color: #f5f5f7; font-family: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1; line-height: 1.65; -webkit-font-smoothing: antialiased; }
-      .wrap { max-width: 820px; margin: 0 auto; min-height: 100dvh; display: flex; flex-direction: column; border-left: 1px solid rgba(255,255,255,0.09); border-right: 1px solid rgba(255,255,255,0.09); }
-      header, footer { padding: 16px 28px; border-bottom: 1px solid rgba(255,255,255,0.09); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
-      footer { border-bottom: 0; border-top: 1px solid rgba(255,255,255,0.09); color: #78787e; margin-top: auto; }
-      nav { display: flex; flex-wrap: wrap; gap: 16px; }
-      a { color: #f5f5f7; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(255,255,255,0.22); }
-      a:hover { text-decoration-color: #f5f5f7; }
-      header a, footer a { text-decoration: none; color: #a8a8ad; }
-      header a:hover, footer a:hover, .brand { color: #f5f5f7; }
-      .brand { font-weight: 500; letter-spacing: -0.02em; }
-      main { padding: 36px 28px 48px; }
-      h1 { margin: 0 0 18px; font-size: 32px; line-height: 1.15; letter-spacing: -0.03em; }
-      h2 { margin: 32px 0 12px; font-size: 20px; line-height: 1.3; letter-spacing: -0.02em; border-top: 1px solid rgba(255,255,255,0.09); padding-top: 20px; }
-      h3 { margin: 22px 0 8px; font-size: 16px; line-height: 1.35; }
-      p, ul { margin: 0 0 14px; color: #a8a8ad; }
-      ul { padding-left: 20px; }
-      li { margin-bottom: 6px; }
-      code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; background: #111113; border: 1px solid rgba(255,255,255,0.09); padding: 1px 5px; }
-      pre { margin: 0 0 18px; padding: 14px 16px; background: #09090b; border: 1px solid rgba(255,255,255,0.09); overflow-x: auto; }
-      pre code { background: transparent; border: 0; padding: 0; font-size: 13px; line-height: 1.55; }
-      table { width: 100%; border-collapse: collapse; margin: 0 0 18px; font-size: 14px; }
-      th, td { text-align: left; padding: 10px 12px; border: 1px solid rgba(255,255,255,0.09); vertical-align: top; }
-      th { background: #09090b; font-weight: 500; }
-    </style>
-  </head>
-  <body>
-    <div class="wrap">
-      <header>
-        <a class="brand" href="/">OpenAgents</a>
-        <nav aria-label="Primary">
-          <a href="/docs">Docs</a>
-          <a href="/docs/mcp">MCP</a>
-          <a href="/docs/api">API</a>
-          <a href="/pricing">Pricing</a>
-          <a href="/about">About</a>
-          <a href="/contact">Contact</a>
-        </nav>
-      </header>
-      <main>${bodyHtml}</main>
-      <footer>
-        <span>© 2026 OpenAgents, Inc.</span>
-        <nav aria-label="Resources">
-          <a href="/privacy">Privacy</a>
-          <a href="/terms">Terms</a>
-          <a href="/llms.txt">llms.txt</a>
-          <a href="/openapi.json">OpenAPI</a>
-          <a href="${escapeHtml(page.mdPath)}">Markdown</a>
-          <a href="https://github.com/OpenAgentsInc/openagents.com">GitHub</a>
-        </nav>
-      </footer>
-    </div>
-  </body>
-</html>
-`
 }
 
 export const buildLinkHeader = (origin: string, pagePath = "/"): string => {

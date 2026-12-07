@@ -89,9 +89,11 @@ describe("Canonical /AGENTS.md & /agents/*.md Zero-Drift Contract (#14422, #1442
     const dynamicAgents = buildAgentsMd("https://openagents.com")
     assert.strictEqual(staticAgents, dynamicAgents)
 
-    const staticIndex = fs.readFileSync(path.join(REPO_ROOT, "apps/web/public/index.md"), "utf8")
+    // `buildHomeMarkdown` is the one source. Run with UPDATE_AGENT_DOCS=1 to rewrite the static copy.
+    const indexPath = path.join(REPO_ROOT, "apps/web/public/index.md")
     const dynamicIndex = buildHomeMarkdown("https://openagents.com")
-    assert.strictEqual(staticIndex, dynamicIndex)
+    if (process.env["UPDATE_AGENT_DOCS"] === "1") fs.writeFileSync(indexPath, dynamicIndex)
+    assert.strictEqual(fs.readFileSync(indexPath, "utf8"), dynamicIndex)
   })
 
   it("verifies zero drift for every /agents/*.md link, oa-desktop subcommand, and /v1/* route referenced", () => {
