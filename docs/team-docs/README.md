@@ -1,5 +1,7 @@
 # Docs
 
+> **Note:** This was the initial v1 working spec for `#14466`. The comprehensive, up-to-date specification now lives in [docs/docs/README.md](../docs/README.md) (covering [data & schema](../docs/DATA-AND-SCHEMA.md), [live sync & APIs](../docs/SYNC-AND-API.md), [UI & surfaces](../docs/UI-AND-SURFACES.md), and [operations & known gaps](../docs/OPERATIONS-AND-GAPS.md)).
+
 A doc is a page a team writes together. It holds text and images, and everyone
 who has it open sees each change as it is made. Issue: #14466.
 
