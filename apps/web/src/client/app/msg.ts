@@ -692,6 +692,7 @@ export const AppMsg = UiSchema.TaggedEnum({
   SwarmClosedInspector: {},
   SwarmToggledDetails: { open: Schema.Boolean },
   SwarmToggledAdvanced: { open: Schema.Boolean },
+  SwarmToggledSheetAdvanced: { open: Schema.Boolean },
   SwarmInspectorTabSelected: { tab: AppSwarmInspectorTab },
   SwarmSelectedDownloadLimit: { value: Schema.String },
   SwarmCopiedValue: { key: Schema.String, text: Schema.String },

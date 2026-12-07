@@ -304,7 +304,8 @@ export const AppSwarmUiState = Schema.Struct({
   collapsedBundles: Schema.Array(Schema.String),
   inspectorOpen: Schema.Boolean,
   detailsOpen: Schema.Boolean,
-  advancedOpen: Schema.Boolean
+  advancedOpen: Schema.Boolean,
+  sheetAdvancedOpen: Schema.Boolean
 })
 export type AppSwarmUiState = typeof AppSwarmUiState.Type
 
@@ -346,7 +347,8 @@ export const INITIAL_APP_SWARM_UI_STATE: AppSwarmUiState = {
   collapsedBundles: [],
   inspectorOpen: false,
   detailsOpen: false,
-  advancedOpen: false
+  advancedOpen: false,
+  sheetAdvancedOpen: false
 }
 
 export const redactClientTrackerUrl = (rawUrl: string): string => {

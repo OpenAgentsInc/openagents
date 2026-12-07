@@ -833,7 +833,7 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
             yield* TestHost.settle
             yield* play.expect(Locator.testId("swarm-modal-search")).toExist()
             yield* play.expect(Locator.text("Qwen/Qwen3-14B-GGUF")).toExist()
-            yield* play.click(Locator.testId("swarm-pf-inspect-Qwen/Qwen3-14B-GGUF"))
+            yield* play.click(Locator.text("Qwen/Qwen3-14B-GGUF"))
             yield* TestHost.settle
             yield* play.expect(Locator.text("Qwen3-14B-Q4_K_M.gguf")).toExist()
             yield* play.click(Locator.testId("swarm-pf-download-file-btn"))
@@ -887,7 +887,7 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
                   c.method === "localModelSwarmSubmit" && c.params?.["dryRun"] === false
               )
             )
-            yield* play.click(Locator.testId("swarm-modal-close-btn"))
+            yield* play.click(HtmlLocator.role("button", { name: "Close" }))
             yield* TestHost.settle
 
             // 8. Zero Bitcoin / Lightning / sats / Wallet strings anywhere in v1 UI:

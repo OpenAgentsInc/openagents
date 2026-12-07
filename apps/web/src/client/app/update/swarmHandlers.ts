@@ -112,6 +112,9 @@ export const swarmHandlers = defineAppUpdateHandlers({
   SwarmToggledAdvanced: ($, { open }) =>
     $.evolve({ swarm: { ...$.model.swarm, advancedOpen: open } }),
 
+  SwarmToggledSheetAdvanced: ($, { open }) =>
+    $.evolve({ swarm: { ...$.model.swarm, sheetAdvancedOpen: open } }),
+
   SwarmInspectorTabSelected: ($, { tab }) =>
     $.evolve({ swarm: { ...$.model.swarm, inspectorTab: tab } }),
 
