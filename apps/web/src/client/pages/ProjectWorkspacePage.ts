@@ -5,14 +5,14 @@ import { AsyncResult } from "effect/reactivity"
 import { ProposedPlanTask } from "@openagentsinc/shared/coordinator-planning.ts"
 import { isWebExtendedWorkspaceUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
 import { MANAGED_PROVIDER_ACCOUNT_ID, providerDisplayName } from "@openagentsinc/shared/provider-accounts.ts"
-import type { ProjectLibraryItem, ProjectPullRequest } from "@openagentsinc/shared/teams-projects.ts"
+import type { ProjectLibraryItem } from "@openagentsinc/shared/teams-projects.ts"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 import { EMPTY_PROJECT_WORKFLOWS_SNAPSHOT } from "@openagentsinc/shared/workflows.ts"
 import { ErrorBanner, OfflineOutboxIndicator, renderTodosPanel, renderTranscript } from "@openagentsinc/ui/ai"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
-import { RingGlyph } from "@openagentsinc/ui"
+import { MoreMenu, PanelHeader, RingGlyph } from "@openagentsinc/ui"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Alert, Badge, Button, EmptyMessage, Input, LibraryFilePicker, LoadingIndicator, SegmentedControl, Switch, Tabs, Textarea } from "@openagentsinc/ui/primitives"
+import { Alert, Button, EmptyMessage, Input, LibraryFilePicker, LoadingIndicator, SegmentedControl, Switch, Tabs, Textarea } from "@openagentsinc/ui/primitives"
 import { CoordinatorPlanCard, IssuesInboxPane, ProjectArtifactViewer, ProjectConnectorsPanel, ProjectTriage, PullRequestReviewPane, renderWaitingWorkflowQuestionsSection, WorkflowRunsPanel } from "@openagentsinc/ui/workbench"
 import {
   AddPrCommentCommand, CommentIssueCommand, CreateIssueCommand, GeneratePrReviewGuideCommand,
@@ -88,6 +88,7 @@ import {
   toOverviewTab,
   toRuntimeMode
 } from "./projectWorkspaceSchemas.ts"
+import { renderNewThreadSheet, renderPullRows, renderTrackPullSheet } from "./projectWorkspaceParts.ts"
 
 export {
   OverviewTab,
@@ -265,6 +266,7 @@ export const ProjectWorkspacePage = Html.component({
     newPrNumber: "",
     newPrTitle: "",
     selectedPrId: null,
+    inspectedPrId: null,
     prDetailRefreshNonce: 0,
     prGuideGenerating: false,
     prGuideOverride: null,
@@ -751,6 +753,8 @@ export const ProjectWorkspacePage = Html.component({
         prGuideGenerating: false,
         error: null
       }),
+    ToggledInspectedPr: ($, { prId }) =>
+      $.evolve({ inspectedPrId: $.model.inspectedPrId === prId ? null : prId }),
     ClearedSelectedPr: ($) =>
       $.evolve({
         selectedPrId: null,
@@ -1669,14 +1673,6 @@ export const ProjectWorkspacePage = Html.component({
       ? workflowsRes.value
       : EMPTY_PROJECT_WORKFLOWS_SNAPSHOT(project.id)
     const openWorkflowQuestions = workflowsSnapshot.openQuestions
-    const activeWorkflowRunsCount = workflowsSnapshot.runs.filter(
-      (r) =>
-        r.openQuestions.length > 0 ||
-        r.status === "running" ||
-        r.status === "waiting" ||
-        r.status === "queued" ||
-        r.status === "paused"
-    ).length
 
     const waitingThreads = effectiveThreads.filter((t) => t.triageState === "waiting_on_user")
     const reviewThreads = effectiveThreads.filter((t) => t.triageState === "ready_for_review")
@@ -1707,10 +1703,6 @@ export const ProjectWorkspacePage = Html.component({
       ? mcpRes.value
       : { connectors: [], tools: [], authChallenges: [], error: null }
     const mcpLoadingTools = AsyncResult.isInitial(mcpRes)
-    const connectedConnectorBadgeCount = new Set([
-      ...workspace.connectors.filter((c) => c.enabled).map((c) => c.connectorSlug.toLowerCase()),
-      ...mcpState.connectors.filter((c) => c.enabled).map((c) => c.id.toLowerCase())
-    ]).size
 
     const suggestions = buildFirstRunSuggestions(workspace)
 
@@ -1742,84 +1734,62 @@ export const ProjectWorkspacePage = Html.component({
       }
     })
 
-    const renderPrCard = (pr: ProjectPullRequest) =>
-      h.div
-        .key(pr.id)
-        .attrs({ "data-testid": `overview-pr-card-${pr.id}` })
-        .class("flex flex-col gap-2.5 rounded-xl border border-subtle bg-surface p-3")
-        .children(
-          h.div.class("flex items-start justify-between gap-2").children(
-            h.div.class("flex min-w-0 flex-col gap-1").children(
-              h.div.class("flex flex-wrap items-center gap-1.5").children(
-                RingGlyph(
-                  h,
-                  pr.status === "merged"
-                    ? { state: "idle", settled: true, size: 12, label: "Merged" }
-                    : pr.status === "approved"
-                    ? { state: "semantic", tone: "ok", size: 12, label: "Approved" }
-                    : { state: "active", size: 12, label: "Open" }
-                ),
-                h.span.class("text-xs text-secondary").children(pr.status),
-                h.span.class("font-mono text-xs text-secondary").children(
-                  `${pr.repoSlug}#${pr.prNumber}`
-                ),
-                pr.additions > 0 || pr.deletions > 0
-                  ? h.span.class("text-xs text-tertiary").children(
-                    `+${pr.additions} -${pr.deletions}`
-                  )
-                  : null
-              ),
-              h.span.class("text-xs font-medium text-primary").children(pr.title)
-            ),
-            h.div.class("flex shrink-0 items-center gap-1.5").children(
-              Button(h, {
-                color: "secondary",
-                variant: "outline",
-                size: "2xs",
-                attrs: { "data-testid": `review-pr-btn-${pr.id}` },
-                onClick: ProjectWorkspacePageMessage.SelectedPrForReview({ prId: pr.id }),
-                children: "Review"
-              }),
-              pr.status !== "merged" && pr.status !== "closed"
-                ? Button(h, {
-                  color: "primary",
-                  variant: "solid",
-                  size: "2xs",
-                  attrs: { "data-testid": `merge-pr-btn-${pr.id}` },
-                  onClick: ProjectWorkspacePageMessage.ClickedMergePr({ prId: pr.id }),
-                  children: "Merge"
-                })
-                : null,
-              Button(h, {
-                color: "secondary",
-                variant: "ghost",
-                size: "2xs",
-                onClick: ProjectWorkspacePageMessage.SelectedThread({
-                  conversationId: pr.conversationId
+    const connectorsPanel = () =>
+        h.div.class("flex flex-col gap-4").children(
+          ScopedConnectorsHost(h, {
+            key: `project-scoped-connectors-${project.id}`,
+            props: {
+              scope: "project",
+              scopeId: project.id,
+              scopeLabel: project.name,
+              returnTo: `/projects/${encodeURIComponent(project.id)}?tab=connectors`
+            }
+          }),
+          ProjectConnectorsPanel(h, {
+            key: `project-connectors-panel-${project.id}`,
+            props: {
+              projectId: project.id,
+              legacyConnectors: [...workspace.connectors],
+              mcpConnectors: [...mcpState.connectors],
+              mcpTools: [...mcpState.tools],
+              authChallenges: [...mcpState.authChallenges],
+              loadingTools: mcpLoadingTools,
+              busyConnectorId: model.mcpBusyConnectorId,
+              error: mcpState.error,
+              notice: model.mcpNotice
+            },
+            onEmit: {
+              RequestedUpsertMcpConnector: (args) =>
+                ProjectWorkspacePageMessage.RequestedUpsertMcpConnector({
+                  ...(args.id !== undefined ? { id: args.id } : {}),
+                  name: args.name,
+                  url: args.url,
+                  enabled: args.enabled,
+                  authMode: args.authMode,
+                  ...(args.bearerToken !== undefined
+                    ? { bearerToken: args.bearerToken }
+                    : {}),
+                  ...(args.scopes !== undefined
+                    ? { scopes: [...args.scopes] }
+                    : {})
                 }),
-                children: "Thread"
-              })
-            )
-          ),
-          h.div.class("flex flex-wrap items-center justify-between gap-2 border-t border-subtle pt-2 text-[11px]").children(
-            h.span.class("text-tertiary").children(
-              `CI: ${pr.ciPassed} passed · ${pr.ciInProgress} running · ${pr.ciFailed} failed`
-            ),
-            h.div.class("flex flex-wrap items-center gap-3").children(
-              Switch(h, {
-                checked: pr.autoFixCi,
-                label: "Auto-fix CI",
-                onCheckedChange: (checked) =>
-                  ProjectWorkspacePageMessage.ToggledPrAutoFix({ prId: pr.id, checked })
-              }),
-              Switch(h, {
-                checked: pr.autoMerge,
-                label: "Auto-merge",
-                onCheckedChange: (checked) =>
-                  ProjectWorkspacePageMessage.ToggledPrAutoMerge({ prId: pr.id, checked })
-              })
-            )
-          )
+              RequestedDeleteMcpConnector: ({ connectorId }) =>
+                ProjectWorkspacePageMessage.RequestedDeleteMcpConnector({
+                  connectorId
+                }),
+              RequestedStartOAuth: ({ connectorId, scopes }) =>
+                ProjectWorkspacePageMessage.RequestedStartMcpOAuth({
+                  connectorId,
+                  ...(scopes !== undefined ? { scopes: [...scopes] } : {})
+                }),
+              RequestedRefreshTools: ({ connectorId }) =>
+                ProjectWorkspacePageMessage.RequestedRefreshMcpTools({
+                  ...(connectorId !== undefined ? { connectorId } : {})
+                }),
+              RequestedToggleLegacyConnector: (args) =>
+                ProjectWorkspacePageMessage.ClickedToggleConnector(args)
+            }
+          })
         )
 
     const isMobile = props.isMobile === true
@@ -1839,6 +1809,8 @@ export const ProjectWorkspacePage = Html.component({
       .attrs({ "data-testid": "project-workspace-page" })
       .class("flex min-h-0 flex-1 overflow-hidden")
       .children(
+        renderNewThreadSheet(h, model),
+        renderTrackPullSheet(h, model, defaultRepoSlug),
         // LEFT PANE: Persistent Project Coordinator Conversation (standard Chat components)
         showCoordinatorPane
           ? h.section
@@ -2098,7 +2070,10 @@ export const ProjectWorkspacePage = Html.component({
                           : []),
                         ...(isWebExtendedWorkspaceUiEnabled()
                           ? mergedPrs.slice(0, 2).map((pr) =>
-                              Badge(h, { color: "discovery", variant: "soft", size: "sm", pill: true, className: "shrink-0", children: `Merged #${pr.prNumber}` })
+                              h.span.key(`inline-pr-merged-${pr.id}`).class("flex shrink-0 items-center gap-1.5 text-xs text-tertiary").children(
+                                RingGlyph(h, { state: "idle", settled: true, size: 12, label: "Merged" }),
+                                `#${pr.prNumber}`
+                              )
                             )
                           : [])
                       )
@@ -2374,51 +2349,6 @@ export const ProjectWorkspacePage = Html.component({
                             })
                           }),
 
-                          model.newThreadOpen
-                            ? h.div
-                                .class("flex flex-col gap-2 rounded-xl border border-default bg-surface-elevated p-3")
-                                .children(
-                                  Input(h, {
-                                    value: model.newThreadTitle,
-                                    placeholder: "Thread title (e.g. Fix auth redirect)",
-                                    size: "sm",
-                                    ariaLabel: "Thread title",
-                                    testId: "new-thread-title-input",
-                                    onInput: (value) =>
-                                      ProjectWorkspacePageMessage.UpdatedNewThreadTitle({ value })
-                                  }),
-                                  Textarea(h, {
-                                    value: model.newThreadPrompt,
-                                    placeholder: "Task instructions for this isolated thread…",
-                                    rows: 2,
-                                    size: "sm",
-                                    attrs: {
-                                      "aria-label": "Thread prompt",
-                                      "data-testid": "new-thread-prompt-input"
-                                    },
-                                    onInput: (value) =>
-                                      ProjectWorkspacePageMessage.UpdatedNewThreadPrompt({ value })
-                                  }),
-                                  h.div.class("flex justify-end gap-1.5").children(
-                                    Button(h, {
-                                      color: "secondary",
-                                      variant: "ghost",
-                                      size: "xs",
-                                      onClick: ProjectWorkspacePageMessage.ToggledNewThreadForm(),
-                                      children: "Cancel"
-                                    }),
-                                    Button(h, {
-                                      color: "primary",
-                                      variant: "solid",
-                                      size: "xs",
-                                      attrs: { "data-testid": "new-thread-submit-btn" },
-                                      onClick: ProjectWorkspacePageMessage.SubmittedNewThread(),
-                                      children: "Spawn Thread"
-                                    })
-                                  )
-                                )
-                            : null,
-
                           // Active threads section
                           h.div.class("flex flex-col gap-1.5").children(
                             h.div.class("flex items-center justify-between").children(
@@ -2561,7 +2491,7 @@ export const ProjectWorkspacePage = Html.component({
                                                 h.div.class("h-1 w-6 rounded-full bg-secondary/25")
                                               ),
                                             h.span
-                                              .class("w-full truncate text-left text-[11px] text-secondary")
+                                              .class("w-full truncate text-left text-xs text-secondary")
                                               .children(item.title)
                                           ]
                                         })
@@ -2637,7 +2567,7 @@ export const ProjectWorkspacePage = Html.component({
                               h.div.class("oa-text-12 text-secondary").children(
                                 activeEnvObj?.name ?? "Default Sandbox"
                               ),
-                              h.div.class("oa-text-12 text-tertiary font-mono truncate").children(
+                              h.div.class("oa-text-12 text-tertiary truncate").children(
                                 project.repos.length > 0
                                   ? project.repos.map((r) => r.slug).join(", ")
                                   : project.githubRepo || "No linked repositories"
@@ -2684,17 +2614,34 @@ export const ProjectWorkspacePage = Html.component({
                 : "flex min-h-0 min-w-0 w-full max-w-[30rem] shrink-0 flex-col overflow-hidden overflow-x-hidden bg-surface-secondary lg:w-[28rem]"
             )
             .children(
-              h.div.class("flex min-w-0 items-center justify-between gap-2 border-b border-subtle px-3.5 py-2.5").children(
-                h.div.class("flex min-w-0 items-center gap-2").children(
-                  h.span.class("text-xs font-semibold text-primary").children("Overview"),
-                  attentionCount > 0
-                    ? h.span.class("flex items-center gap-1.5 text-xs text-secondary").children(
-                      RingGlyph(h, { state: "semantic", tone: "warn", size: 12, label: "Needs you" }),
-                      String(attentionCount)
-                    )
-                    : null
-                ),
+              h.div.class("flex min-w-0 items-center justify-between gap-2 border-b border-subtle px-3.5").children(
+                PanelHeader(h, {
+                  ...(attentionCount > 0
+                    ? { ring: { state: "semantic" as const, tone: "warn" as const, decorative: false, label: "Needs you" } }
+                    : { icon: "layers" as const }),
+                  title: "Overview",
+                  className: "min-w-0 flex-1",
+                  testId: "project-overview-header"
+                }),
                 h.div.class("flex shrink-0 items-center gap-1").children(
+                  MoreMenu(h, {
+                    key: "overview-more",
+                    label: "More",
+                    align: "end",
+                    testId: "overview-more",
+                    items: [
+                      ...(isWebExtendedWorkspaceUiEnabled()
+                        ? [{ value: "connectors", label: "Connectors", testId: "tab-connectors" }]
+                        : []),
+                      { value: "settings", label: "Settings", testId: "overview-settings-btn" }
+                    ],
+                    onPick: (action) =>
+                      action === "connectors"
+                        ? ProjectWorkspacePageMessage.SelectedOverviewTab({ tab: "connectors" })
+                        : action === "settings"
+                        ? ProjectWorkspacePageMessage.RequestedOpenSettings()
+                        : undefined
+                  }),
                   isMobile
                     ? renderMobileOverviewCloseBtn()
                     : Button(h, {
@@ -2706,7 +2653,7 @@ export const ProjectWorkspacePage = Html.component({
                           title: model.overviewExpanded ? "Restore split view" : "Expand Overview"
                         },
                         onClick: ProjectWorkspacePageMessage.ToggledOverviewExpanded(),
-                        children: model.overviewExpanded ? "Split View" : "Expand"
+                        children: model.overviewExpanded ? "Split" : "Expand"
                       })
                 )
               ),
@@ -2730,6 +2677,22 @@ export const ProjectWorkspacePage = Html.component({
                     ChangedWorkspace: () => ProjectWorkspacePageMessage.RefreshedWorkspace()
                   }
                 })
+                : isWebExtendedWorkspaceUiEnabled() && model.overviewTab === "connectors"
+                ? h.div
+                  .attrs({ "data-testid": "tabpanel-connectors" })
+                  .class("flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden px-3.5")
+                  .children(
+                    PanelHeader(h, {
+                      icon: "plug",
+                      title: "Connectors",
+                      level: 3,
+                      onClose: ProjectWorkspacePageMessage.SelectedOverviewTab({ tab: "threads" }),
+                      closeLabel: "Close connectors"
+                    }),
+                    h.div.class("flex min-h-0 flex-1 flex-col overflow-y-auto overflow-x-hidden pb-4 pt-1").children(
+                      connectorsPanel()
+                    )
+                  )
                 : h.div.class("flex min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden overflow-x-hidden px-3 pt-2").children(
                   Tabs(h, {
                     key: `overview-tabs-${project.id}`,
@@ -2745,7 +2708,6 @@ export const ProjectWorkspacePage = Html.component({
                       {
                         value: "threads",
                         label: "Threads",
-                        badge: attentionCount > 0 ? attentionCount : workspace.threads.length,
                         panel: () =>
                           h.div.class("flex min-w-0 w-full flex-col gap-3").children(
                             !model.outboxOnline || projectOutboxItems.length > 0
@@ -2761,58 +2723,16 @@ export const ProjectWorkspacePage = Html.component({
                                   ProjectWorkspacePageMessage.ClickedDiscardOutboxItem({ id })
                               })
                               : null,
-                            h.div.class("flex items-center justify-between gap-2").children(
-                              h.span.class("text-xs text-secondary").children(
-                                `${workspace.threads.length} thread${workspace.threads.length === 1 ? "" : "s"}`
-                              ),
+                            h.div.class("flex items-center justify-end gap-2").children(
                               Button(h, {
                                 color: "secondary",
                                 variant: "outline",
                                 size: "2xs",
                                 attrs: { "data-testid": "overview-new-thread-btn" },
                                 onClick: ProjectWorkspacePageMessage.ToggledNewThreadForm(),
-                                children: [Icon(h, { name: "plus", size: 12 }), h.span("New Thread")]
+                                children: [Icon(h, { name: "plus", size: 12 }), h.span("New")]
                               })
                             ),
-                            model.newThreadOpen
-                              ? h.div.class("flex flex-col gap-2 rounded-xl border border-default bg-surface p-3").children(
-                                Input(h, {
-                                  value: model.newThreadTitle,
-                                  placeholder: "Thread title (e.g. Fix auth redirect)",
-                                  size: "sm",
-                                  ariaLabel: "Thread title",
-                                  testId: "new-thread-title-input",
-                                  onInput: (value) =>
-                                    ProjectWorkspacePageMessage.UpdatedNewThreadTitle({ value })
-                                }),
-                                Textarea(h, {
-                                  value: model.newThreadPrompt,
-                                  placeholder: "Task instructions for this isolated thread…",
-                                  rows: 2,
-                                  size: "sm",
-                                  attrs: { "aria-label": "Thread prompt", "data-testid": "new-thread-prompt-input" },
-                                  onInput: (value) =>
-                                    ProjectWorkspacePageMessage.UpdatedNewThreadPrompt({ value })
-                                }),
-                                h.div.class("flex justify-end gap-1.5").children(
-                                  Button(h, {
-                                    color: "secondary",
-                                    variant: "ghost",
-                                    size: "xs",
-                                    onClick: ProjectWorkspacePageMessage.ToggledNewThreadForm(),
-                                    children: "Cancel"
-                                  }),
-                                  Button(h, {
-                                    color: "primary",
-                                    variant: "solid",
-                                    size: "xs",
-                                    attrs: { "data-testid": "new-thread-submit-btn" },
-                                    onClick: ProjectWorkspacePageMessage.SubmittedNewThread(),
-                                    children: "Spawn Thread"
-                                  })
-                                )
-                              )
-                              : null,
                             ProjectInteractionsHost(h, {
                               key: `project-interactions-host-${project.id}`,
                               props: {
@@ -2878,8 +2798,7 @@ export const ProjectWorkspacePage = Html.component({
                         ? [
                       {
                         value: "prs",
-                        label: "PRs",
-                        badge: workspace.pullRequests.length,
+                        label: "Pulls",
                         panel: () => {
                           const selectedPr = model.selectedPrId
                             ? (workspace.pullRequests.find((p) => p.id === model.selectedPrId) ?? null)
@@ -2957,10 +2876,7 @@ export const ProjectWorkspacePage = Html.component({
                             })
                           }
                           return h.div.class("flex min-w-0 w-full flex-col gap-3").children(
-                            h.div.class("flex items-center justify-between gap-2").children(
-                              h.span.class("text-xs text-secondary").children(
-                                `${openPrs.length} open · ${mergedPrs.length} merged`
-                              ),
+                            h.div.class("flex items-center justify-end gap-2").children(
                               h.div.class("flex items-center gap-1.5").children(
                                 openPrs.length > 0
                                   ? Button(h, {
@@ -2978,77 +2894,19 @@ export const ProjectWorkspacePage = Html.component({
                                   size: "2xs",
                                   attrs: { "data-testid": "overview-track-pr-btn" },
                                   onClick: ProjectWorkspacePageMessage.ToggledNewPrForm(),
-                                  children: [Icon(h, { name: "plus", size: 12 }), h.span("Track PR")]
+                                  children: [Icon(h, { name: "plus", size: 12 }), h.span("Track")]
                                 })
                               )
                             ),
-                            model.newPrOpen
-                              ? h.div.class("flex flex-col gap-2 rounded-xl border border-default bg-surface p-3").children(
-                                Input(h, {
-                                  value: model.newPrRepo,
-                                  placeholder: defaultRepoSlug || "owner/repo",
-                                  size: "sm",
-                                  ariaLabel: "PR repository",
-                                  onInput: (value) =>
-                                    ProjectWorkspacePageMessage.UpdatedNewPrRepo({ value })
-                                }),
-                                h.div.class("grid grid-cols-3 gap-2").children(
-                                  Input(h, {
-                                    value: model.newPrNumber,
-                                    placeholder: "PR #",
-                                    size: "sm",
-                                    ariaLabel: "PR number",
-                                    onInput: (value) =>
-                                      ProjectWorkspacePageMessage.UpdatedNewPrNumber({ value })
-                                  }),
-                                  h.div.class("col-span-2").children(
-                                    Input(h, {
-                                      value: model.newPrTitle,
-                                      placeholder: "PR title",
-                                      size: "sm",
-                                      ariaLabel: "PR title",
-                                      onInput: (value) =>
-                                        ProjectWorkspacePageMessage.UpdatedNewPrTitle({ value })
-                                    })
-                                  )
-                                ),
-                                h.div.class("flex justify-end gap-1.5").children(
-                                  Button(h, {
-                                    color: "secondary",
-                                    variant: "ghost",
-                                    size: "xs",
-                                    onClick: ProjectWorkspacePageMessage.ToggledNewPrForm(),
-                                    children: "Cancel"
-                                  }),
-                                  Button(h, {
-                                    color: "primary",
-                                    variant: "solid",
-                                    size: "xs",
-                                    onClick: ProjectWorkspacePageMessage.SubmittedNewPr(),
-                                    children: "Save PR"
-                                  })
-                                )
-                              )
-                              : null,
                             workspace.pullRequests.length === 0
-                              ? EmptyMessage(h, {
-                                icon: "git-diff",
-                                title: "No pull requests yet",
-                                description:
-                                  "Pull requests opened by threads across linked repositories appear here with CI monitoring and auto-merge controls."
-                              })
-                              : h.div.class("flex flex-col gap-2.5").children(
-                                ...workspace.pullRequests.map(renderPrCard)
-                              )
+                              ? EmptyMessage(h, { icon: "git-diff", title: "No pulls" })
+                              : renderPullRows(h, workspace.pullRequests, model.inspectedPrId)
                           )
                         }
                       },
                       {
                         value: "issues",
                         label: "Issues",
-                        ...(AsyncResult.isSuccess(issuesListRes) && issuesListRes.value.items.length > 0
-                          ? { badge: issuesListRes.value.items.length }
-                          : {}),
                         panel: () => {
                           const issuesData = AsyncResult.isSuccess(issuesListRes)
                             ? issuesListRes.value
@@ -3146,7 +3004,6 @@ export const ProjectWorkspacePage = Html.component({
                       {
                         value: "library",
                         label: "Library",
-                        badge: workspace.libraryItems.length,
                         panel: () =>
                           h.div.class("flex min-w-0 w-full flex-col gap-3").children(
                             h.div.class("flex flex-wrap items-center justify-between gap-2").children(
@@ -3256,12 +3113,7 @@ export const ProjectWorkspacePage = Html.component({
                                           h.span.class("truncate text-xs font-medium text-primary").children(
                                             item.title
                                           ),
-                                          Badge(h, {
-                                            color: item.kind === "artifact" ? "discovery" : "secondary",
-                                            variant: "soft",
-                                            size: "sm",
-                                            children: item.folder
-                                          })
+                                          h.span.class("shrink-0 text-xs text-tertiary").children(item.folder)
                                         ),
                                         h.div.class("flex shrink-0 items-center gap-1").children(
                                           Button(h, {
@@ -3306,7 +3158,7 @@ export const ProjectWorkspacePage = Html.component({
                                         item.summary
                                       ),
                                       item.comments.length > 0
-                                        ? h.span.class("text-[11px] text-tertiary").children(
+                                        ? h.span.class("text-xs text-tertiary").children(
                                           `${item.comments.length} comment${item.comments.length === 1 ? "" : "s"}`
                                         )
                                         : null
@@ -3318,24 +3170,16 @@ export const ProjectWorkspacePage = Html.component({
                       {
                         value: "routines",
                         label: "Workflows",
-                        badge:
-                          workspace.routines.filter((r) => r.enabled).length +
-                          activeWorkflowRunsCount,
                         panel: () =>
                           h.div.class("flex min-w-0 w-full flex-col gap-4").children(
                             h.div.class("flex flex-col gap-2").children(
                               h.div.class("flex items-center justify-between gap-2").children(
-                                h.span.class("text-[11px] font-semibold uppercase tracking-wide text-tertiary").children(
-                                  "Durable Workflows"
-                                ),
+                                h.span.class("text-xs font-medium text-primary").children("Runs"),
                                 workflowsSnapshot.openQuestions.length > 0
-                                  ? Badge(h, {
-                                      color: "info",
-                                      variant: "solid",
-                                      size: "sm",
-                                      pill: true,
-                                      children: `${workflowsSnapshot.openQuestions.length} needs you`
-                                    })
+                                  ? h.span.class("flex items-center gap-1.5 text-xs text-secondary").children(
+                                    RingGlyph(h, { state: "semantic", tone: "warn", size: 12, label: "Needs you" }),
+                                    String(workflowsSnapshot.openQuestions.length)
+                                  )
                                   : null
                               ),
                               WorkflowRunsPanel(h, {
@@ -3445,7 +3289,7 @@ export const ProjectWorkspacePage = Html.component({
                                       h.div.class("flex items-start justify-between gap-2").children(
                                         h.div.class("flex min-w-0 flex-col gap-0.5").children(
                                           h.span.class("text-xs font-medium text-primary").children(r.name),
-                                          h.span.class("text-[11px] text-secondary").children(r.scheduleLabel)
+                                          h.span.class("text-xs text-secondary").children(r.scheduleLabel)
                                         ),
                                         Switch(h, {
                                           checked: r.enabled,
@@ -3460,12 +3304,15 @@ export const ProjectWorkspacePage = Html.component({
                                       ),
                                       h.p.class("line-clamp-2 text-xs text-secondary").children(r.prompt),
                                       h.div.class("flex items-center justify-between gap-2 border-t border-subtle pt-2").children(
-                                        Badge(h, {
-                                          color: r.enabled ? "success" : "secondary",
-                                          variant: "soft",
-                                          size: "sm",
-                                          children: r.lastStatus
-                                        }),
+                                        h.span.class("flex items-center gap-1.5 text-xs text-secondary").children(
+                                          RingGlyph(
+                                            h,
+                                            r.enabled
+                                              ? { state: "semantic", tone: "ok", size: 12, label: "On" }
+                                              : { state: "idle", size: 12, label: "Off" }
+                                          ),
+                                          r.lastStatus
+                                        ),
                                         h.div.class("flex items-center gap-1.5").children(
                                           Button(h, {
                                             color: "primary",
@@ -3494,68 +3341,6 @@ export const ProjectWorkspacePage = Html.component({
                                 )
                               )
                             )
-                          )
-                      },
-                      {
-                        value: "connectors",
-                        label: "Connectors",
-                        badge: connectedConnectorBadgeCount,
-                        panel: () =>
-                          h.div.class("flex flex-col gap-4").children(
-                            ScopedConnectorsHost(h, {
-                              key: `project-scoped-connectors-${project.id}`,
-                              props: {
-                                scope: "project",
-                                scopeId: project.id,
-                                scopeLabel: project.name,
-                                returnTo: `/projects/${encodeURIComponent(project.id)}?tab=connectors`
-                              }
-                            }),
-                            ProjectConnectorsPanel(h, {
-                              key: `project-connectors-panel-${project.id}`,
-                              props: {
-                                projectId: project.id,
-                                legacyConnectors: [...workspace.connectors],
-                                mcpConnectors: [...mcpState.connectors],
-                                mcpTools: [...mcpState.tools],
-                                authChallenges: [...mcpState.authChallenges],
-                                loadingTools: mcpLoadingTools,
-                                busyConnectorId: model.mcpBusyConnectorId,
-                                error: mcpState.error,
-                                notice: model.mcpNotice
-                              },
-                              onEmit: {
-                                RequestedUpsertMcpConnector: (args) =>
-                                  ProjectWorkspacePageMessage.RequestedUpsertMcpConnector({
-                                    ...(args.id !== undefined ? { id: args.id } : {}),
-                                    name: args.name,
-                                    url: args.url,
-                                    enabled: args.enabled,
-                                    authMode: args.authMode,
-                                    ...(args.bearerToken !== undefined
-                                      ? { bearerToken: args.bearerToken }
-                                      : {}),
-                                    ...(args.scopes !== undefined
-                                      ? { scopes: [...args.scopes] }
-                                      : {})
-                                  }),
-                                RequestedDeleteMcpConnector: ({ connectorId }) =>
-                                  ProjectWorkspacePageMessage.RequestedDeleteMcpConnector({
-                                    connectorId
-                                  }),
-                                RequestedStartOAuth: ({ connectorId, scopes }) =>
-                                  ProjectWorkspacePageMessage.RequestedStartMcpOAuth({
-                                    connectorId,
-                                    ...(scopes !== undefined ? { scopes: [...scopes] } : {})
-                                  }),
-                                RequestedRefreshTools: ({ connectorId }) =>
-                                  ProjectWorkspacePageMessage.RequestedRefreshMcpTools({
-                                    ...(connectorId !== undefined ? { connectorId } : {})
-                                  }),
-                                RequestedToggleLegacyConnector: (args) =>
-                                  ProjectWorkspacePageMessage.ClickedToggleConnector(args)
-                              }
-                            })
                           )
                       }
                         ]

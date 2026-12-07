@@ -148,6 +148,8 @@ export const ProjectWorkspacePageModel = Schema.Struct({
   newPrNumber: Schema.String,
   newPrTitle: Schema.String,
   selectedPrId: Schema.NullOr(Schema.String),
+  /** The pull request whose inspector is open in the list. */
+  inspectedPrId: Schema.NullOr(Schema.String),
   prDetailRefreshNonce: Schema.Number,
   prGuideGenerating: Schema.Boolean,
   prGuideOverride: Schema.NullOr(PullRequestReviewGuideResult),
@@ -267,6 +269,7 @@ export const ProjectWorkspacePageMessage = UiSchema.TaggedEnum({
   ToggledPrAutoFix: { prId: Schema.String, checked: Schema.Boolean },
   ToggledPrAutoMerge: { prId: Schema.String, checked: Schema.Boolean },
   SelectedPrForReview: { prId: Schema.String },
+  ToggledInspectedPr: { prId: Schema.String },
   ClearedSelectedPr: {},
   RequestedWorkOnPr: { prId: Schema.String },
   SubmittedPrComment: { prId: Schema.String, body: Schema.String },

@@ -18,6 +18,7 @@ export interface InspectorCardAction<Msg> {
   readonly done?: boolean | undefined
   readonly onPress?: Msg | undefined
   readonly disabled?: boolean | undefined
+  readonly testId?: string | undefined
 }
 
 type UpTo4<T> =
@@ -76,6 +77,7 @@ export const InspectorCard = <Msg>(h: Html.H<Msg>, options: InspectorCardOptions
       .attrs({
         type: "button",
         "data-done": done ? "true" : undefined,
+        "data-testid": action.testId,
         disabled: action.disabled ? "" : undefined
       })
       .children(

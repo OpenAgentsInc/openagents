@@ -697,6 +697,8 @@ describe("Monochrome @effect/ui PullRequestReviewPane & IssuesInboxPane (Play + 
 
           // 1. Switch to Pull requests tab and click Review on PR #42
           yield* play.click(Locator.testId("tab-prs"))
+          // Review is the one action of the row's inspector.
+          yield* play.click(Locator.testId("overview-pr-row-pr_gl_42"))
           yield* play.click(Locator.testId("review-pr-btn-pr_gl_42"))
           yield* play.expect(Locator.testId("pr-review-pane")).toExist()
 

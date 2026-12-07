@@ -1091,6 +1091,9 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
           // Back from spawned thread detail to tabs, test Connectors
           yield* play.click(Locator.testId("thread-detail-back-btn"))
           yield* TestClock.adjust("20 millis")
+          // Connectors is behind the overview's `···`.
+          yield* play.click(Locator.testId("overview-more"))
+          yield* TestClock.adjust("20 millis")
           yield* play.click(Locator.testId("tab-connectors"))
           yield* TestClock.adjust("20 millis")
           yield* play.click(Locator.testId("connector-toggle-sentry"))
