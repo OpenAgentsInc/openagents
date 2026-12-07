@@ -35,7 +35,6 @@
   "DiffView",
   "Drawer",
   "DrawerProvider",
-  "EnvironmentsTopologyMap",
   "ErrorBanner",
   "FileDrop",
   "FileEditor",

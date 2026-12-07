@@ -20,7 +20,7 @@ import {
   AppTeamsProjectsState,
   AppWorkspaceView
 } from "../components/AppTeamsProjects.ts"
-import { AppEnvironmentsState } from "../components/AppEnvironments.ts"
+import { AppEnvironmentsState } from "./environmentsState.ts"
 import { AppVoiceState } from "../components/AppVoiceScreen.ts"
 import { AppAntigravityUiState, AppMcpUiState } from "./antigravityAndMcpSchemas.ts"
 import { AppLocalModelSnapshot } from "./localModelSchemas.ts"

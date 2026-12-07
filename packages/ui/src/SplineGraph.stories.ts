@@ -1,8 +1,7 @@
 import { Effect } from "effect"
 import { GlyphTile } from "./GlyphTile.ts"
-import { InspectorCard } from "./InspectorCard.ts"
 import { control, defineStories } from "./library/story.ts"
-import { SplineGraph, type SplineGraphState } from "./SplineGraph.ts"
+import { SplineGraph, SplineGraphInspector, splineGraphInspectorRing, type SplineGraphState } from "./SplineGraph.ts"
 import { splineGraphFixtures } from "./SplineGraph.fixtures.ts"
 import { WordSwitcher } from "./WordSwitcher.ts"
 
@@ -16,8 +15,13 @@ import { WordSwitcher } from "./WordSwitcher.ts"
  * - `edges`: `{ from, to }`
  * - `rootId`, `layout` (`radial` or `tree`), `running`, `compact` (phone)
  * - `state`, `onState`
- * - slots: `inspector` (an `InspectorCard`, drawn on selection only), `rail`
- *   (a `WordSwitcher` or `ConnectorTree`), `corner` (glyph tiles such as `+`)
+ * - slots: `inspector` (drawn on selection only), `rail` (a `WordSwitcher` or
+ *   `ConnectorTree`), `corner` (glyph tiles such as `+`)
+ * - `SplineGraphInspector`: the inspector to pass in. An `InspectorCard` (name,
+ *   ring, at most 4 facts, one state button), a `···` menu for every other
+ *   action and a closed `Details` block for IDs, paths and other internals.
+ * - `computeSplineGraphLayout`, `splineGraphKey`, `splineGraphList`: the pure
+ *   layout, keyboard and list functions, for tests and custom surfaces.
  */
 const read = (text: string): SplineGraphState => {
   const [view, selectedId, focusedId] = text.split("|")
@@ -33,6 +37,7 @@ const write = (state: SplineGraphState): string =>
 export default defineStories({
   group: "Patterns",
   title: "SplineGraph",
+  covers: ["SplineGraphInspector"],
   spec: "COMPONENT-LIBRARY.md#427-splinegraph",
   status: "stable",
   tokens: [
@@ -95,22 +100,21 @@ export default defineStories({
             testId: "graph-add"
           }),
           inspector: selected !== undefined
-            ? InspectorCard(h, {
-              name: selected.label,
-              ring: selected.kind === "person"
-                ? { state: "person" }
-                : selected.ring === "ok"
-                ? { state: "semantic", tone: "ok" }
-                : selected.ring === "alert"
-                ? { state: "semantic", tone: "alert" }
-                : selected.ring === "working"
-                ? { state: "working" }
-                : { state: "idle" },
-              bullets: selected.kind === "person" ? ["Member"] : ["2 projects", "Used today"],
-              action: selected.kind === "person"
-                ? undefined
-                : { label: running ? "Stop" : "Start", onPress: ctx.action(running ? "Stop" : "Start", selected.id) },
-              testId: "graph-inspector-card"
+            ? SplineGraphInspector(h, {
+              key: `${ctx.key}-inspector`,
+              card: {
+                name: selected.label,
+                ring: splineGraphInspectorRing(selected),
+                bullets: selected.kind === "person" ? ["Member"] : ["2 projects", "Used today"],
+                action: selected.kind === "person"
+                  ? undefined
+                  : { label: running ? "Stop" : "Start", onPress: ctx.action(running ? "Stop" : "Start", selected.id) }
+              },
+              menu: [{ value: "remove", label: "Remove", danger: true, onPick: ctx.action("Remove", selected.id) }],
+              details: [{ label: "Address", value: `${selected.id}.local` }],
+              detailsOpen: false,
+              onDetailsOpen: (open) => ctx.action("Details", String(open)),
+              testId: "graph-inspect"
             })
             : undefined,
           testId: "graph"
@@ -140,7 +144,7 @@ export default defineStories({
     },
     Selected: {
       args: { state: "graph|studio|studio" },
-      budget: { words: 20 },
+      budget: { words: 22 },
       play: ({ play, Locator }) =>
         Effect.gen(function*() {
           yield* play.expect(Locator.testId("graph-inspector")).toExist()

@@ -6,7 +6,7 @@ import {
   readStoredModelIds
 } from "@openagentsinc/ui/ai"
 import { INITIAL_APP_TEAMS_PROJECTS_STATE } from "./components/AppTeamsProjects.ts"
-import { makeInitialAppEnvironmentsState } from "./components/AppEnvironments.ts"
+import { makeInitialAppEnvironmentsState } from "./app/environmentsState.ts"
 import { makeInitialAppVoiceState } from "./components/AppVoiceScreen.ts"
 import {
   AppAuthRpcAck,

@@ -41,7 +41,7 @@ import {
   SubmitAppPrompt,
   VerifyAppMagicAuth
 } from "./OpenAgentsApp.ts"
-import { readStoredAppEnvironmentPrefs } from "./components/AppEnvironments.ts"
+import { readStoredAppEnvironmentPrefs } from "./app/environmentsState.ts"
 import {
   AppConvexSyncClient,
   type AppConvexSyncToken,

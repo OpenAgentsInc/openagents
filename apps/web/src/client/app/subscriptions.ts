@@ -9,7 +9,7 @@ import { VoiceThinkingLevel } from "@openagentsinc/voice"
 import {
   type AppDesktopHostItem,
   parseAppDesktopHostItem
-} from "../components/AppEnvironments.ts"
+} from "./environmentsState.ts"
 import {
   AppProjectItem,
   AppTeamInvitationItem,

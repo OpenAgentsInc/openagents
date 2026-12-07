@@ -19,10 +19,8 @@ import {
   AppTeamInvitationItem,
   AppTeamItem,
 } from "../components/AppTeamsProjects.ts"
-import {
-  AppDesktopHostItem,
-  AppEnvironmentsTab
-} from "../components/AppEnvironments.ts"
+import { AppDesktopHostItem } from "./environmentsState.ts"
+import { TopologyMapState } from "@openagentsinc/ui/workbench"
 import { SandboxEnvironment } from "@openagentsinc/shared/environments.ts"
 import {
   VoiceActionRecord,
@@ -367,7 +365,8 @@ export const AppMsg = UiSchema.TaggedEnum({
     accountId: Schema.String,
     hosts: Schema.Array(AppDesktopHostItem)
   },
-  EnvTabSelected: { tab: AppEnvironmentsTab },
+  EnvMapChanged: { map: TopologyMapState },
+  EnvConnectCommandDismissed: {},
   EnvSelectedEnvironment: { envId: Schema.String },
   EnvSelectedDesktopHost: { hostId: Schema.String },
   EnvStartedCreate: {},

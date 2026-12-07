@@ -409,95 +409,79 @@ describe("Stream D: Diagnostics auto-fetch, account dedupe, topology map, usage 
           })
           yield* TestClock.adjust("50 millis")
 
-          // Topology map renders by default with This browser + Cloud Run + 3 paired Desktop Hosts
+          // The map draws by default: you at the centre, machines and sandboxes as ring nodes.
           yield* play.expect(Locator.testId("environments-page")).toHaveAttribute(
             "data-view-mode",
             "map"
           )
-          yield* play.expect(Locator.testId("environments-topology-map")).toExist()
-          yield* play.expect(
-            Locator.inside(Locator.testId("topology-node-client"), Locator.text("This browser"))
-          ).toExist()
-          yield* play.expect(Locator.testId("topology-node-cloud-run")).toHaveAttribute(
-            "data-status",
-            "in_use"
+          yield* play.expect(Locator.testId("environments-map")).toExist()
+          yield* play.expect(Locator.testId("environments-map-node-you")).toHaveAttribute(
+            "aria-label",
+            "You, This device"
           )
+          // Hosting names stay off the surface.
+          yield* play.expect(Locator.text("OpenAgents Cloud Run")).toBeAbsent()
+          yield* play.expect(Locator.text("PTY")).toBeAbsent()
+          yield* play.expect(Locator.testId("environments-map-node-host:host_studio")).toHaveAttribute(
+            "aria-label",
+            "Mac Studio M4 Max, Running"
+          )
+          yield* play.expect(Locator.testId("environments-map-node-host:host_studio")).toHaveAttribute(
+            "data-ring",
+            "ok"
+          )
+          yield* play.expect(Locator.testId("environments-map-node-host:host_mini")).toHaveAttribute(
+            "data-ring",
+            "ok"
+          )
+          yield* play.expect(Locator.testId("environments-map-node-host:host_linux")).toHaveAttribute(
+            "data-ring",
+            "idle"
+          )
+          yield* play.expect(
+            Locator.testId(`environments-map-node-env:${DEFAULT_ENV_ID}`)
+          ).toHaveAttribute("data-ring", "current")
+          yield* play.expect(Locator.testId("environments-map-node-github")).toExist()
+
+          // The inspector is Layer 1: it opens on selection, with internals in Details.
+          yield* play.expect(Locator.testId("environments-map-inspector")).toBeAbsent()
+          yield* play.click(Locator.testId("environments-map-node-host:host_studio"))
+          yield* TestClock.adjust("20 millis")
+          yield* play.expect(Locator.testId("environments-map-inspector")).toExist()
+          yield* play.click(
+            Locator.inside(
+              Locator.testId("environments-map-inspector-details"),
+              Locator.className("oa-advanced-trigger")
+            )
+          )
+          yield* TestClock.adjust("20 millis")
+          yield* play.expect(
+            Locator.inside(Locator.testId("environments-map-inspector"), Locator.text("studio.local"))
+          ).toExist()
           yield* play.expect(
             Locator.inside(
-              Locator.testId("topology-node-cloud-run"),
-              Locator.text("OpenAgents Cloud Run")
+              Locator.testId("environments-map-inspector"),
+              Locator.text("Terminal, Preview, Git")
             )
           ).toExist()
-          yield* play.expect(Locator.testId("topology-node-host_studio")).toHaveAttribute(
-            "data-status",
-            "in_use"
-          )
-          yield* play.expect(Locator.testId("topology-node-host_mini")).toHaveAttribute(
-            "data-status",
-            "standby"
-          )
-          yield* play.expect(Locator.testId("topology-node-host_linux")).toHaveAttribute(
-            "data-status",
-            "offline"
-          )
-          yield* play.expect(
-            Locator.inside(Locator.testId("topology-legend"), Locator.text("In use"))
-          ).toExist()
-          yield* play.expect(
-            Locator.inside(Locator.testId("topology-legend"), Locator.text("Standby"))
-          ).toExist()
-          yield* play.expect(
-            Locator.inside(Locator.testId("topology-legend"), Locator.text("Offline"))
-          ).toExist()
 
-          // Click a Desktop Host node -> shows click-to-select details with hostname & capabilities
-          yield* play.click(Locator.testId("topology-node-host_studio"))
+          // Escape clears the selection.
+          yield* play.keydown(Locator.testId("environments-map-canvas"), "Escape")
+          yield* TestClock.adjust("20 millis")
+          yield* play.expect(Locator.testId("environments-map-inspector")).toBeAbsent()
+
+          // The mode rail narrows the map to machines and back.
+          yield* play.click(Locator.testId("environments-map-mode-machines"))
+          yield* TestClock.adjust("20 millis")
+          yield* play.expect(Locator.testId("environments-map-node-host:host_studio")).toExist()
+          yield* play.expect(
+            Locator.testId(`environments-map-node-env:${DEFAULT_ENV_ID}`)
+          ).toBeAbsent()
+          yield* play.click(Locator.testId("environments-map-mode-all"))
           yield* TestClock.adjust("20 millis")
           yield* play.expect(
-            Locator.inside(
-              Locator.testId("topology-selected-details"),
-              Locator.text("studio.local")
-            )
+            Locator.testId(`environments-map-node-env:${DEFAULT_ENV_ID}`)
           ).toExist()
-          yield* play.expect(
-            Locator.inside(Locator.testId("topology-selected-details"), Locator.text("PTY"))
-          ).toExist()
-          yield* play.expect(
-            Locator.inside(Locator.testId("topology-selected-details"), Locator.text("Preview"))
-          ).toExist()
-
-          // Zoom controls adjust zoom level cleanly
-          yield* play.expect(Locator.testId("topology-zoom-value")).toHaveText("100%")
-          yield* play.click(Locator.testId("topology-zoom-in-btn"))
-          yield* play.expect(Locator.testId("topology-zoom-value")).toHaveText("110%")
-          yield* play.click(Locator.testId("topology-zoom-reset-btn"))
-          yield* play.expect(Locator.testId("topology-zoom-value")).toHaveText("100%")
-          yield* play.click(Locator.testId("topology-zoom-out-btn"))
-          yield* play.expect(Locator.testId("topology-zoom-value")).toHaveText("90%")
-
-          // Search filter narrows visible nodes
-          yield* play.type(Locator.testId("topology-search-input"), "studio")
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("topology-node-host_studio")).toExist()
-          yield* play.expect(Locator.testId("topology-node-host_linux")).toBeAbsent()
-
-          // Map | List toggle switches to List view and back to Map view
-          yield* play.click(
-            Locator.inside(Locator.testId("environments-view-toggle"), Locator.text("List"))
-          )
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("environments-page")).toHaveAttribute(
-            "data-view-mode",
-            "list"
-          )
-          yield* play.expect(Locator.testId("environments-topology-map")).toBeAbsent()
-          yield* play.expect(Locator.testId("environments-list-search-input")).toExist()
-
-          yield* play.click(
-            Locator.inside(Locator.testId("environments-view-toggle"), Locator.text("Map"))
-          )
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("environments-topology-map")).toExist()
         }).pipe(Effect.provide(testLayer))
       })
   )

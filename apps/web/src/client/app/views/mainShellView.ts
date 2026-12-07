@@ -20,7 +20,7 @@ import {
   renderAppProjectWorkspacePane,
   renderAppTeamsPane
 } from "../../components/AppTeamsProjects.ts"
-import { renderAppEnvironmentsPane } from "../../components/AppEnvironments.ts"
+import { renderAppEnvironmentsPane } from "../../pages/EnvironmentsPage.ts"
 import { SplitRoutingBar } from "../../components/SplitRoutingBar.ts"
 import { renderAppVoiceScreen } from "../../components/AppVoiceScreen.ts"
 import {
@@ -202,7 +202,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                   teams: model.tp.teams,
                   handlers: {
                     onRefresh: () => AppMsg.EnvRefreshedAll(),
-                    onSelectTab: (tab) => AppMsg.EnvTabSelected({ tab }),
+                    onMapChanged: (map) => AppMsg.EnvMapChanged({ map }),
                     onSelectEnvironment: (envId) => AppMsg.EnvSelectedEnvironment({ envId }),
                     onSelectDesktopHost: (hostId) => AppMsg.EnvSelectedDesktopHost({ hostId }),
                     onStartCreate: () => AppMsg.EnvStartedCreate(),
@@ -222,6 +222,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     onSaveEnvironment: () => AppMsg.EnvSavedEnvironment(),
                     onDeleteEnvironment: (envId) => AppMsg.EnvDeletedEnvironment({ envId }),
                     onMintConnectCommand: () => AppMsg.EnvMintConnectCommand(),
+                    onDismissConnectCommand: () => AppMsg.EnvConnectCommandDismissed(),
                     onRevokeHost: (hostId) => AppMsg.EnvRevokedHost({ hostId }),
                     onOpenHostSwarm: (hostId) => AppMsg.SwarmOpenedView({ hostId })
                   }

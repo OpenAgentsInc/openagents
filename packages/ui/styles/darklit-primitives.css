@@ -2051,6 +2051,9 @@
     line-height: 16px;
     pointer-events: none;
   }
+  .oa-spline-graph[data-compact="true"] .oa-spline-graph-label {
+    max-width: 72px;
+  }
   .oa-spline-graph-node[data-label-side="right"] > .oa-spline-graph-label {
     left: calc(100% + 2px);
   }
@@ -2124,6 +2127,47 @@
     max-height: calc(100% - 80px);
     overflow-y: auto;
     scrollbar-width: none;
+  }
+  .oa-spline-graph-inspect {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .oa-spline-graph-more {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+  .oa-spline-graph-more > .oa-advanced {
+    flex: 1;
+    min-width: 0;
+  }
+  .oa-spline-graph-details {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin: 0;
+    padding: 4px 0 8px;
+    font-size: var(--_text-micro);
+    line-height: 16px;
+  }
+  .oa-spline-graph-details > div {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .oa-spline-graph-details dt {
+    color: var(--_ink-muted);
+  }
+  .oa-spline-graph-details dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    color: var(--_ink-body);
+    user-select: text;
   }
   @container (max-width: 560px) {
     .oa-spline-graph-rail {

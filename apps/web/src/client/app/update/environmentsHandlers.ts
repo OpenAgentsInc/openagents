@@ -5,7 +5,7 @@ import {
   parseRepoSpec
 } from "@openagentsinc/shared/environments.ts"
 import { APP_PERSONAL_TEAM_VALUE } from "../../components/AppTeamsProjects.ts"
-import { persistAppEnvironmentPrefs } from "../../components/AppEnvironments.ts"
+import { persistAppEnvironmentPrefs } from "../environmentsState.ts"
 import { isNarrowViewport } from "../helpers.ts"
 import { postNativeMessage } from "../bridge.ts"
 import {
@@ -123,14 +123,9 @@ export const environmentsHandlers = defineAppUpdateHandlers({
     })
   },
 
-  EnvTabSelected: ($, { tab }) =>
-    $.evolve({
-      env: {
-        ...$.model.env,
-        activeTab: tab,
-        error: null
-      }
-    }),
+  EnvMapChanged: ($, { map }) => $.evolve({ env: { ...$.model.env, map } }),
+
+  EnvConnectCommandDismissed: ($) => $.evolve({ env: { ...$.model.env, connectCommand: null } }),
 
   EnvSelectedEnvironment: ($, { envId }) => {
     const nextId = envId.trim() || DEFAULT_ENV_ID
@@ -177,7 +172,6 @@ export const environmentsHandlers = defineAppUpdateHandlers({
     $.evolve({
       env: {
         ...$.model.env,
-        activeTab: "sandboxes" as const,
         formMode: "create" as const,
         editingId: null,
         draftName: "",
@@ -196,7 +190,6 @@ export const environmentsHandlers = defineAppUpdateHandlers({
     return $.evolve({
       env: {
         ...$.model.env,
-        activeTab: "sandboxes" as const,
         formMode: "edit" as const,
         editingId: target.id,
         draftName: target.name,

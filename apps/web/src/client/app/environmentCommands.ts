@@ -11,7 +11,7 @@ import {
   type AppDesktopHostItem,
   parseAppDesktopHostItem,
   parseAppSandboxEnvironment
-} from "../components/AppEnvironments.ts"
+} from "./environmentsState.ts"
 import { invokeNativeRpc } from "./bridge.ts"
 import { AppMsg } from "./msg.ts"
 

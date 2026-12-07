@@ -28,7 +28,7 @@ import {
   SubmitAppPrompt,
   VerifyAppMagicAuth
 } from "../client/OpenAgentsApp.ts"
-import { APP_ENV_PREFS_STORAGE_KEY } from "../client/components/AppEnvironments.ts"
+import { APP_ENV_PREFS_STORAGE_KEY } from "../client/app/environmentsState.ts"
 
 
 const flushUi = async (ticks = 6) => {
@@ -222,16 +222,24 @@ describe("OpenAgentsApp iOS & macOS parity: Environments & Machines, Appearance,
       await flushUi(10)
 
       const envView = rootEl.querySelector('[data-testid="app-environments-view"]')
-      assert.ok(envView, "Expected Environments & Machines view to render")
-      expect(envView.textContent).toContain("Environments & Machines")
-      expect(envView.textContent).toContain("OpenAgents Core")
+      assert.ok(envView, "Expected the Environments map to render")
+      const nodeOf = (id: string) =>
+        document.querySelector<HTMLElement>(`[data-testid="app-env-map-node-${id}"]`)
+      const stateButton = () =>
+        document.querySelector<HTMLButtonElement>(
+          '[data-testid="app-env-map-inspector"] .oa-inspector-card-action'
+        )
+      expect(nodeOf("env:env_repo_1")?.getAttribute("aria-label")).toContain("OpenAgents Core")
 
-      // 2. Select custom Cloud Sandbox environment -> sends setEnvironment to native & persists
-      const selectEnvBtn = rootEl.querySelector<HTMLButtonElement>(
-        '[data-testid="app-env-select-env_repo_1"]'
-      )
-      assert.ok(selectEnvBtn, "Expected Select button for OpenAgents Core")
-      selectEnvBtn.click()
+      // 2. Select a sandbox on the map, then press its one state button -> setEnvironment & persists
+      const sandboxNode = nodeOf("env:env_repo_1")
+      assert.ok(sandboxNode, "Expected a map node for OpenAgents Core")
+      sandboxNode.click()
+      await flushUi()
+      const useSandboxBtn = stateButton()
+      assert.ok(useSandboxBtn, "Expected the Use button for OpenAgents Core")
+      expect(useSandboxBtn.textContent).toContain("Use")
+      useSandboxBtn.click()
       await flushUi()
 
       expect(nativeMessages).toContainEqual({
@@ -242,19 +250,14 @@ describe("OpenAgentsApp iOS & macOS parity: Environments & Machines, Appearance,
       })
       expect(window.localStorage.getItem(APP_ENV_PREFS_STORAGE_KEY)).toContain("env_repo_1")
 
-      // 3. Switch to Machines tab, mint connect command, select online machine, then revoke
-      const machinesTab = Array.from(rootEl.querySelectorAll<HTMLButtonElement>("button")).find(
-        (b) => (b.textContent ?? "").includes("Machines")
-      )
-      assert.ok(machinesTab, "Expected Machines tab")
-      machinesTab.click()
+      // 3. Select the online machine, use it, then ask for a connect command from `+`
+      const machineNode = nodeOf("host:host_mac_1")
+      assert.ok(machineNode, "Expected a map node for the machine")
+      expect(machineNode.getAttribute("aria-label")).toContain("Chris MacBook Pro")
+      machineNode.click()
       await flushUi()
-
-      expect(rootEl.textContent).toContain("Chris MacBook Pro")
-      const useMachineBtn = rootEl.querySelector<HTMLButtonElement>(
-        '[data-testid="app-host-select-host_mac_1"]'
-      )
-      assert.ok(useMachineBtn, "Expected Use Machine button for online host")
+      const useMachineBtn = stateButton()
+      assert.ok(useMachineBtn, "Expected the Use button for the online machine")
       useMachineBtn.click()
       await flushUi()
 
@@ -265,13 +268,17 @@ describe("OpenAgentsApp iOS & macOS parity: Environments & Machines, Appearance,
         desktopHostId: "host_mac_1"
       })
 
-      const mintBtn = rootEl.querySelector<HTMLButtonElement>(
+      const addBtn = document.querySelector<HTMLButtonElement>('[data-testid="app-env-add"]')
+      assert.ok(addBtn, "Expected the + menu")
+      addBtn.click()
+      await flushUi()
+      const mintBtn = document.querySelector<HTMLElement>(
         '[data-testid="app-env-mint-token-btn"]'
       )
-      assert.ok(mintBtn, "Expected Generate Command button")
+      assert.ok(mintBtn, "Expected the Machine item")
       mintBtn.click()
       await flushUi(8)
-      expect(rootEl.querySelector('[data-testid="app-env-connect-cmd"]')?.textContent).toContain(
+      expect(document.querySelector('[data-testid="app-env-connect-cmd"]')?.textContent).toContain(
         "https://openagents.com/bridge"
       )
 

@@ -1,6 +1,10 @@
 import { Schema } from "effect"
 import type { Html } from "effect/ui/html"
+import { Advanced } from "./Advanced.ts"
+import { ButtonLink } from "./Button.ts"
 import { GlyphTile } from "./GlyphTile.ts"
+import { InspectorCard, type InspectorCardOptions } from "./InspectorCard.ts"
+import { Menu } from "./Menu.ts"
 import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
 import { Row, RowList } from "./Row.ts"
 import type { UiSlot } from "./types.ts"
@@ -153,8 +157,14 @@ const TREE_COLUMN = 200
 const TREE_ROW = 28
 
 /** An estimate of a label's drawn width at 12px Inter. */
-export const splineGraphLabelWidth = (label: string): number =>
-  Math.min(SPLINE_GRAPH_LABEL_WIDTH, Math.ceil(label.length * 6.6) + 4)
+export const SPLINE_GRAPH_LABEL_WIDTH_COMPACT = 72
+
+/** The width a label takes. A compact graph cuts long labels short so a ring fits a phone. */
+export const splineGraphLabelWidth = (label: string, compact = false): number =>
+  Math.min(
+    compact ? SPLINE_GRAPH_LABEL_WIDTH_COMPACT : SPLINE_GRAPH_LABEL_WIDTH,
+    Math.ceil(label.length * 6.6) + 4
+  )
 
 interface TreeNode {
   readonly node: SplineGraphNode
@@ -348,7 +358,7 @@ const radialLayout = (tree: TreeNode, total: number, running: boolean, compact: 
   let halfWidth = compact ? 64 : 96
   let halfHeight = 72
   for (const { tree: node, x, y, side } of raw) {
-    const width = shown(node.node) ? splineGraphLabelWidth(node.node.label) : 0
+    const width = shown(node.node) ? splineGraphLabelWidth(node.node.label, compact) : 0
     const sideways = side === "left" || side === "right"
     halfWidth = Math.max(halfWidth, Math.abs(x) + (sideways ? LABEL_GAP + width : Math.max(12, width / 2)))
     halfHeight = Math.max(halfHeight, Math.abs(y) + (sideways || width === 0 ? 12 : LABEL_GAP + 20))
@@ -591,6 +601,14 @@ const ringOf = (node: SplineGraphNode, centre: boolean): RingGlyphOptions => {
   }
 }
 
+/** The ring a node's inspector shows: the node's own state, with a name. */
+export const splineGraphInspectorRing = (node: SplineGraphNode): RingGlyphOptions => ({
+  ...ringOf(node, false),
+  size: 10,
+  decorative: false,
+  label: splineGraphStateLabel(node)
+})
+
 export interface SplineGraphListItem {
   readonly id: string
   readonly name: string
@@ -620,7 +638,7 @@ export const splineGraphList = (layout: SplineGraphLayout): ReadonlyArray<Spline
 // View
 // ---------------------------------------------------------------------------
 
-export interface SplineGraphOptions<Msg> {
+export interface SplineGraphOptions<Msg, R = never> {
   /** The accessible name of the graph: `Machines`, `Teams`. */
   readonly label: string
   readonly nodes: ReadonlyArray<SplineGraphNode>
@@ -635,11 +653,11 @@ export interface SplineGraphOptions<Msg> {
   /** A tighter radial layout for a phone. */
   readonly compact?: boolean | undefined
   /** The `InspectorCard` of the selected node. Drawn only while a node is selected. */
-  readonly inspector?: UiSlot<Msg> | undefined
+  readonly inspector?: UiSlot<Msg, R> | undefined
   /** The mode rail at the left: a `WordSwitcher` or a `ConnectorTree` of at most 5 one-word modes. */
-  readonly rail?: UiSlot<Msg> | undefined
+  readonly rail?: UiSlot<Msg, R> | undefined
   /** Glyph tiles in the top right corner, such as `+`. */
-  readonly corner?: UiSlot<Msg> | undefined
+  readonly corner?: UiSlot<Msg, R> | undefined
   /** Draws the halo behind the centre. Defaults to true for a radial layout. */
   readonly halo?: boolean | undefined
   /**
@@ -651,7 +669,7 @@ export interface SplineGraphOptions<Msg> {
   readonly testId?: string | undefined
 }
 
-export const SplineGraph = <Msg>(h: Html.H<Msg>, options: SplineGraphOptions<Msg>) => {
+export const SplineGraph = <Msg, R = never>(h: Html.H<Msg>, options: SplineGraphOptions<Msg, R>) => {
   const layoutKind = options.layout ?? "radial"
   const layout = computeSplineGraphLayout({
     nodes: options.nodes,
@@ -773,6 +791,7 @@ export const SplineGraph = <Msg>(h: Html.H<Msg>, options: SplineGraphOptions<Msg
       )
     )
 
+  // `Row` and `GlyphTile` type their slots loosely. Nothing here needs a service.
   const list = RowList(h, {
     label: options.label,
     testId: `${prefix}-list`,
@@ -788,7 +807,15 @@ export const SplineGraph = <Msg>(h: Html.H<Msg>, options: SplineGraphOptions<Msg
         testId: `${prefix}-row-${placed.node.id}`
       })
     )
-  })
+  }) as unknown as UiSlot<Msg, never>
+
+  const viewToggle = GlyphTile(h, {
+    icon: view === "list" ? "rings" : "rows",
+    label: view === "list" ? "Graph" : "List",
+    size: "dock",
+    onPress: options.onState({ ...state, view: view === "list" ? "graph" : "list" }),
+    testId: `${prefix}-view`
+  }) as unknown as UiSlot<Msg, never>
 
   return h.div
     .class(options.className ? `oa-spline-graph ${options.className}` : "oa-spline-graph")
@@ -796,6 +823,7 @@ export const SplineGraph = <Msg>(h: Html.H<Msg>, options: SplineGraphOptions<Msg
       "data-layout": layoutKind,
       "data-view": view,
       "data-selected": selectedId !== null ? "true" : undefined,
+      "data-compact": options.compact === true ? "true" : undefined,
       "data-pans": options.pans === undefined ? undefined : options.pans ? "true" : "false",
       "data-nodes": String(layout.nodes.length),
       "data-testid": options.testId
@@ -822,15 +850,7 @@ export const SplineGraph = <Msg>(h: Html.H<Msg>, options: SplineGraphOptions<Msg
         listOffered || options.corner !== undefined
           ? h.div.class("oa-spline-graph-corner").children(
             options.corner ?? null,
-            listOffered
-              ? GlyphTile(h, {
-                icon: view === "list" ? "rings" : "rows",
-                label: view === "list" ? "Graph" : "List",
-                size: "dock",
-                onPress: options.onState({ ...state, view: view === "list" ? "graph" : "list" }),
-                testId: `${prefix}-view`
-              })
-              : null
+            listOffered ? viewToggle : null
           )
           : null,
         selectedId !== null && options.inspector !== undefined
@@ -840,5 +860,111 @@ export const SplineGraph = <Msg>(h: Html.H<Msg>, options: SplineGraphOptions<Msg
             .children(options.inspector)
           : null
       )
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Inspector
+// ---------------------------------------------------------------------------
+
+export interface SplineGraphInspectorMenuItem<Msg> {
+  readonly value: string
+  /** At most 3 words. */
+  readonly label: string
+  readonly danger?: boolean | undefined
+  readonly disabled?: boolean | undefined
+  readonly testId?: string | undefined
+  readonly onPick: Msg
+}
+
+export interface SplineGraphInspectorDetail {
+  readonly label: string
+  readonly value: string
+}
+
+export interface SplineGraphInspectorOptions<Msg> {
+  /** A prefix for the keys of the menu and the details block. */
+  readonly key: string
+  /** Layer 0 of the node: name, ring, at most 4 facts, one state button. */
+  readonly card: InspectorCardOptions<Msg>
+  /** The state button as a link, when the action leaves the page. */
+  readonly link?: { readonly label: string; readonly href: string; readonly testId?: string | undefined } | undefined
+  /** Every other action, behind `···`. */
+  readonly menu?: ReadonlyArray<SplineGraphInspectorMenuItem<Msg>> | undefined
+  /** IDs, paths and other internals. Closed until asked for. */
+  readonly details?: ReadonlyArray<SplineGraphInspectorDetail> | undefined
+  readonly detailsOpen?: boolean | undefined
+  readonly onDetailsOpen?: ((open: boolean) => Msg) | undefined
+  readonly testId?: string | undefined
+}
+
+/**
+ * The inspector of a graph node: an `InspectorCard`, then a `···` menu for the
+ * other actions and a closed `Details` block for internals. Pass it to
+ * `SplineGraph` as `inspector`.
+ */
+export const SplineGraphInspector = <Msg>(h: Html.H<Msg>, options: SplineGraphInspectorOptions<Msg>) => {
+  const menu = options.menu ?? []
+  const details = options.details ?? []
+  const prefix = options.testId ?? "inspector"
+  return h.div
+    .class("oa-spline-graph-inspect")
+    .attrs({ "data-testid": options.testId })
+    .children(
+      InspectorCard(h, { ...options.card, testId: options.card.testId ?? `${prefix}-card` }),
+      options.link !== undefined
+        ? ButtonLink(h, {
+          href: options.link.href,
+          color: "secondary",
+          variant: "outline",
+          size: "sm",
+          block: true,
+          attrs: { "data-testid": options.link.testId },
+          children: options.link.label
+        })
+        : null,
+      menu.length > 0 || details.length > 0
+        ? h.div.class("oa-spline-graph-more").children(
+          details.length > 0 && options.onDetailsOpen !== undefined
+            ? Advanced(h, {
+              key: `${options.key}-details`,
+              open: options.detailsOpen === true,
+              onOpenChange: options.onDetailsOpen,
+              label: "Details",
+              testId: `${prefix}-details`,
+              children: h.dl.class("oa-spline-graph-details").children(
+                ...details.map((detail, index) =>
+                  h.div.key(`detail-${index}`).children(h.dt(detail.label), h.dd(detail.value))
+                )
+              )
+            })
+            : h.span(),
+          menu.length > 0
+            ? Menu(h, {
+              key: `${options.key}-menu`,
+              props: {
+                triggerLabel: "More",
+                iconOnly: true,
+                triggerIcon: "more-horizontal",
+                triggerVariant: "ghost",
+                triggerSize: "sm",
+                side: "bottom",
+                align: "end",
+                testId: `${prefix}-more`,
+                items: menu.map((item) => ({
+                  value: item.value,
+                  label: item.label,
+                  ...(item.danger !== undefined ? { danger: item.danger } : {}),
+                  ...(item.disabled !== undefined ? { disabled: item.disabled } : {}),
+                  ...(item.testId !== undefined ? { testId: item.testId } : {})
+                }))
+              },
+              onEmit: {
+                Picked: ({ value }) => menu.find((item) => item.value === value)?.onPick
+              }
+            })
+            : null
+        )
+        : null
     )
 }
