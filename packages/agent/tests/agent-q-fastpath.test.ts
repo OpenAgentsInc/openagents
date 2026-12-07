@@ -516,23 +516,23 @@ describe("Agent Q Fast-Path & Reflex Response System (Waves F0–F5)", () => {
     // 1. Transcript miner extracts recurring phatic slow turns while ignoring coding/tool turns
     const candidates = router.mineCandidates(
       [
-        { prompt: "still alive?", reply: "Yep, ready.", ttftMs: 14_200, toolCallsCount: 0, outputTokens: 5 },
-        { prompt: "still alive?", reply: "Yep, ready.", ttftMs: 11_800, toolCallsCount: 0, outputTokens: 5 },
-        { prompt: "still alive?", reply: "Yep, ready.", ttftMs: 13_100, toolCallsCount: 0, outputTokens: 5 },
+        { prompt: "coffee break?", reply: "Take five — I'll be right here.", ttftMs: 14_200, toolCallsCount: 0, outputTokens: 5 },
+        { prompt: "coffee break?", reply: "Take five — I'll be right here.", ttftMs: 11_800, toolCallsCount: 0, outputTokens: 5 },
+        { prompt: "coffee break?", reply: "Take five — I'll be right here.", ttftMs: 13_100, toolCallsCount: 0, outputTokens: 5 },
         { prompt: "fix parser.ts", reply: "Fixed.", ttftMs: 15_000, toolCallsCount: 0, outputTokens: 4 },
         { prompt: "run tests", reply: "All green.", ttftMs: 12_000, toolCallsCount: 2, outputTokens: 6 }
       ],
       { minTtftMs: 1500, minCount: 3 }
     )
     expect(candidates.length).toBe(1)
-    expect(candidates[0]?.clusterKey).toBe("still alive")
+    expect(candidates[0]?.clusterKey).toBe("coffee break")
     expect(candidates[0]?.antiHijackPassed).toBe(true)
     expect(candidates[0]?.suggestedRule.mode).toBe("shadow")
 
     // 2. Shadow mode logs counterfactual without intercepting
     router.registry.registerRule(candidates[0]!.suggestedRule)
     const shadowOut = await router.evaluate({
-      prompt: "still alive?",
+      prompt: "coffee break?",
       lookupContext: { cwd: process.cwd(), modelId: "agent-q/agent-q", profileId: "q-desktop" }
     })
     expect(shadowOut.intercepted).toBe(false)
@@ -545,7 +545,7 @@ describe("Agent Q Fast-Path & Reflex Response System (Waves F0–F5)", () => {
     router.registry.setRuleMode(ruleId, "active")
     for (let i = 0; i < 10; i++) {
       const hit = await router.evaluate({
-        prompt: "still alive?",
+        prompt: "coffee break?",
         conversationId: `conv_demote_${i}`,
         lookupContext: { cwd: process.cwd(), modelId: "agent-q/agent-q", profileId: "q-desktop" }
       })

@@ -1,0 +1,14 @@
+# Agent Q Fast-Path — Empirical Lessons Log (`LAW-FP-*` & `DEAD-FP-*`)
+
+Distilled from `FastPathBench v1` (`evals/fastpath-bench/`), following the 3-tier scientific recording contract established in [`TERMINAL_BENCH_HILLCLIMBING_SPEC.md`](../TERMINAL_BENCH_HILLCLIMBING_SPEC.md).
+
+## Confirmed Laws (`LAW-FP-*`)
+
+- **`LAW-FP-001` (Live `ABBA` Turn-1 & 2-Turn Wall-Time Lift):** On local Apple M5 Max (`psionic-qwen4-serve`, `$0.00`), paired interleaved `ABBA` across `6` live Turn-1 → Turn-2 coding pairs (`fp_dev_canary`) proved Turn-1 TTFT drops from `10,650.5 ms` → **`13.34 ms`** (**`798.4×`**, 95% CI `[-11,608.9 ms, -9,640.6 ms]`) and total 2-turn wall time drops from `37,831.8 ms` → **`14,519.8 ms`** (**`-61.6%`**, 95% CI `[-32,058.5 ms, -16,891.9 ms]`) with `0` `Snapshot B` invalidations and `0` Turn-2 coding regressions (`4/6` vs `2/6`).
+- **`LAW-FP-002` (The Deferred `Snapshot A` Prefill Tax):** Live `ABBA` proved that a short synthetic prewarm request (`"You are Agent Q..."`) does **not** match OpenCode's real `~3,265`-token `Snapshot A` system + tool schema prefix in `psionic-qwen4-serve`'s KV cache. Turn 2 after an intercepted R0 turn still paid cold `Snapshot A` prefill (`~9.6–11.7 s` vs `~5.4–6.9 s` when Turn 1 already prefilled `Snapshot A`). Future background prewarm MUST warm the exact byte-identical `Snapshot A` prefix.
+- **`LAW-FP-003` (Disjoint Conjunction Groups Prevent `FP3_ACTIVE_SUBGOAL_HIJACK`):** Placing the same token (`"status"`) in both `allOfGroups[0]` and `allOfGroups[1]` of an `intent_bag` matcher collapses a 2-group conjunction into a single-word trigger and hijacks mid-task `"status?"` turns (`FP3`). Keeping `allOfGroups` strictly disjoint for ambiguous nouns eliminated the hijack (`1 → 0`) while preserving `100%` `git status` accuracy.
+- **`LAW-FP-004` (Direct `.git/HEAD` Reads Eliminate `FP6_R1_BUDGET_BREACH`):** Spawning 4 concurrent `git` subprocesses per R1 turn caused macOS `posix_spawn`/dyld contention spikes up to `182 ms`, breaching the `100 ms` `p95` / `150 ms` `p99` Ch 274 SLO and triggering premature fail-open on `workspace_stat`. Reading `.git/HEAD` directly via `fs.readFile` (supporting both `.git/` dirs and worktree `gitdir:` pointers in `~0.08 ms`) cut `R1 p99` from **`182.29 ms` → `33.68 ms` (`5.4×` faster)** and lifted blind `fp_confirm` recall from `48.57%` → **`88.57%`** (`McNemar p = 0.000061`, `0` hijacks).
+
+## Dead Ends & Pitfalls (`DEAD-FP-*`)
+
+- **`DEAD-FP-001` (Rigid `exact_phrases` on R1 Queries Overfits Dev and Collapses on Blind Splits):** Champion #0 scored `76.92%` on `fp_dev` but only `48.57%` (`40.0%` on R1) on unseen `fp_confirm` paraphrases. Replacing rigid `anchored_slots`/`exact_phrases` with tightly bounded `intent_bag` rules (`allowedExtraWords` + `#authority` action-verb veto) lifted blind `fp_confirm` R1 recall from **`40.0%` → `93.33%`** (`+53.33 pp`) with **`0` false-positive hijacks**.

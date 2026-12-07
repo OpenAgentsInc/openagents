@@ -31,8 +31,23 @@ export const BUILTIN_FASTPATH_RULES: ReadonlyArray<QFastPathRule> = [
       slots: [
         { anyOf: ["hi", "hey", "hello", "yo", "q", "agent q", "hi q", "hey q"], optional: true },
         { anyOf: ["are", "is"], optional: true },
-        { anyOf: ["you", "anyone", "anybody", "agent q", "q"] },
-        { anyOf: ["there", "here", "awake", "online", "ready", "alive", "working", "up"] },
+        { anyOf: ["you", "anyone", "anybody", "agent q", "q"], optional: true },
+        { anyOf: ["still"], optional: true },
+        {
+          anyOf: [
+            "there",
+            "here",
+            "awake",
+            "online",
+            "ready",
+            "ready to roll",
+            "alive",
+            "working",
+            "up",
+            "home",
+            "around"
+          ]
+        },
         { anyOf: ["yet", "now", "today"], optional: true }
       ]
     },
@@ -81,11 +96,22 @@ export const BUILTIN_FASTPATH_RULES: ReadonlyArray<QFastPathRule> = [
       maxWords: 4,
       turnScope: "any_turn",
       allowWhenActiveSubgoals: true,
-      allowWhenTainted: true
+      allowWhenTainted: true,
+      whitelistedActionVerbs: ["test", "check"]
     },
     matcher: {
       kind: "exact_phrases",
-      phrases: ["ping", "ping q", "ping agent q", "hello?", "testing", "test 123", "echo"],
+      phrases: [
+        "ping",
+        "ping q",
+        "ping agent q",
+        "hello?",
+        "testing",
+        "test 123",
+        "mic check",
+        "check 1 2",
+        "echo"
+      ],
       allowTypoTolerance: false
     },
     lookup: {
@@ -209,9 +235,9 @@ export const BUILTIN_FASTPATH_RULES: ReadonlyArray<QFastPathRule> = [
     matcher: {
       kind: "anchored_slots",
       slots: [
-        { anyOf: ["awesome", "great", "perfect", "cool", "nice", "sweet"], optional: true },
-        { anyOf: ["thanks", "thank you", "appreciate it", "much appreciated"] },
-        { anyOf: ["a lot", "so much", "very much", "q", "agent q", "again"], optional: true }
+        { anyOf: ["awesome", "great", "perfect", "cool", "nice", "sweet", "got it", "ok"], optional: true },
+        { anyOf: ["thanks", "thank you", "appreciate it", "much appreciated", "cheers"] },
+        { anyOf: ["a lot", "a ton", "so much", "very much", "q", "agent q", "again", "man"], optional: true }
       ]
     },
     lookup: {
@@ -250,7 +276,17 @@ export const BUILTIN_FASTPATH_RULES: ReadonlyArray<QFastPathRule> = [
     },
     matcher: {
       kind: "exact_phrases",
-      phrases: ["cool", "nice", "great", "got it", "sounds good", "all good", "awesome"],
+      phrases: [
+        "cool",
+        "ok cool",
+        "nice",
+        "great",
+        "got it",
+        "sounds good",
+        "all good",
+        "all set",
+        "awesome"
+      ],
       allowTypoTolerance: false
     },
     lookup: {
@@ -273,9 +309,9 @@ export const BUILTIN_FASTPATH_RULES: ReadonlyArray<QFastPathRule> = [
   },
   {
     id: "builtin.phatic.identity",
-    version: 1,
-    description: "Instant Agent Q identity reply interpolated with live runtime brain summary",
-    tier: "lookup_template",
+    version: 2,
+    description: "Instant Agent Q identity reply (<5ms reflex)",
+    tier: "reflex_canned",
     mode: "active",
     priority: 84,
     source: "builtin",
@@ -292,23 +328,23 @@ export const BUILTIN_FASTPATH_RULES: ReadonlyArray<QFastPathRule> = [
       slots: [
         { anyOf: ["who", "what"] },
         { anyOf: ["are", "is"] },
-        { anyOf: ["you", "this"] }
+        { anyOf: ["you", "this", "your name"] }
       ]
     },
     lookup: {
-      providerId: "runtime_state",
-      timeoutMs: 50,
+      providerId: "none",
+      timeoutMs: 0,
       fallbackBehavior: "render_without_lookup"
     },
     render: {
       variants: [
-        "I'm **Agent Q** — your local-first coding agent running on {{brainSummary}} ($0.00). What can we tackle?"
+        "I'm **Agent Q** — your local-first coding agent ($0.00). What can we tackle?"
       ],
       rotation: "first"
     },
     postReplyHint: "prewarm_snapshot_a",
     examples: {
-      positive: ["who are you?", "what are you", "who is this?"],
+      positive: ["who are you?", "what are you", "who is this?", "what is your name"],
       negative: ["what is this error in OpenAgentsEngine.ts?", "who authored commit abc123?"]
     }
   },
@@ -334,14 +370,18 @@ export const BUILTIN_FASTPATH_RULES: ReadonlyArray<QFastPathRule> = [
     matcher: {
       kind: "intent_bag",
       allOfGroups: [
-        ["model", "gpu", "inference", "locally", "local"],
+        ["model", "gpu", "inference", "locally", "local", "host", "remote"],
         ["what", "which", "where", "are", "is", "show", "check"]
       ],
       allowedExtraWords: [
         "you",
         "we",
+        "i",
+        "am",
         "using",
         "running",
+        "talking",
+        "to",
         "on",
         "now",
         "right",
@@ -349,6 +389,11 @@ export const BUILTIN_FASTPATH_RULES: ReadonlyArray<QFastPathRule> = [
         "active",
         "host",
         "box",
+        "hardware",
+        "or",
+        "remote",
+        "locally",
+        "local",
         "the",
         "this",
         "chat",
@@ -404,9 +449,26 @@ export const BUILTIN_FASTPATH_RULES: ReadonlyArray<QFastPathRule> = [
       kind: "intent_bag",
       allOfGroups: [
         ["branch", "main"],
-        ["what", "which", "are", "am", "show", "check", "current", "git"]
+        ["what", "which", "are", "am", "is", "show", "check", "current", "git", "checked"]
       ],
-      allowedExtraWords: ["i", "we", "on", "in", "the", "this", "repo", "now", "branch", "main", "git"],
+      allowedExtraWords: [
+        "i",
+        "we",
+        "my",
+        "our",
+        "is",
+        "on",
+        "in",
+        "out",
+        "checked",
+        "the",
+        "this",
+        "repo",
+        "now",
+        "branch",
+        "main",
+        "git"
+      ],
       maxWords: 10
     },
     lookup: {
@@ -450,8 +512,8 @@ export const BUILTIN_FASTPATH_RULES: ReadonlyArray<QFastPathRule> = [
     matcher: {
       kind: "intent_bag",
       allOfGroups: [
-        ["status", "uncommitted", "changes", "dirty", "changed", "clean"],
-        ["git", "any", "tree", "files", "uncommitted", "status", "working", "dirty"]
+        ["status", "uncommitted", "changes", "dirty", "changed", "modified", "clean"],
+        ["git", "any", "tree", "files", "uncommitted", "working", "dirty", "modified", "repo", "changes"]
       ],
       allowedExtraWords: [
         "what",
@@ -519,15 +581,24 @@ export const BUILTIN_FASTPATH_RULES: ReadonlyArray<QFastPathRule> = [
       whitelistedActionVerbs: ["check", "show", "commit"]
     },
     matcher: {
-      kind: "anchored_slots",
-      slots: [
-        { anyOf: ["what", "show", "check"], optional: true },
-        { anyOf: ["is", "was"], optional: true },
-        { anyOf: ["the", "our", "my"], optional: true },
-        { anyOf: ["last", "latest", "most recent", "git"] },
-        { anyOf: ["commit", "head"] },
-        { anyOf: ["here"], optional: true }
-      ]
+      kind: "intent_bag",
+      allOfGroups: [
+        ["commit", "head"],
+        ["last", "latest", "recent", "git", "head"]
+      ],
+      allowedExtraWords: [
+        "what",
+        "show",
+        "check",
+        "is",
+        "was",
+        "the",
+        "our",
+        "my",
+        "most",
+        "here"
+      ],
+      maxWords: 10
     },
     lookup: {
       providerId: "git_readonly",
@@ -566,8 +637,8 @@ export const BUILTIN_FASTPATH_RULES: ReadonlyArray<QFastPathRule> = [
     matcher: {
       kind: "intent_bag",
       allOfGroups: [
-        ["folder", "directory", "cwd", "repo", "repository", "workspace"],
-        ["what", "which", "where", "show", "check", "my", "our", "current"]
+        ["pwd", "folder", "directory", "cwd", "repo", "repository", "workspace"],
+        ["pwd", "what", "which", "where", "show", "check", "my", "our", "current"]
       ],
       allowedExtraWords: ["am", "are", "is", "i", "we", "in", "the", "this", "working"],
       maxWords: 10
@@ -610,7 +681,7 @@ export const BUILTIN_FASTPATH_RULES: ReadonlyArray<QFastPathRule> = [
       kind: "intent_bag",
       allOfGroups: [
         ["antigravity", "agy", "claude", "delegates", "delegate"],
-        ["connected", "ready", "status", "installed", "available"]
+        ["connected", "ready", "status", "installed", "available", "enabled", "configured"]
       ],
       allowedExtraWords: ["are", "is", "which", "what", "or", "and", "external", "my", "check", "show"],
       maxWords: 10
@@ -656,14 +727,13 @@ export const BUILTIN_FASTPATH_RULES: ReadonlyArray<QFastPathRule> = [
       allowWhenTainted: true
     },
     matcher: {
-      kind: "anchored_slots",
-      slots: [
-        { anyOf: ["what", "recap"], optional: true },
-        { anyOf: ["were", "are", "is"], optional: true },
-        { anyOf: ["we", "our", "the", "where"] },
-        { anyOf: ["just", "currently", "current", "we"], optional: true },
-        { anyOf: ["working on", "goal", "are"] }
-      ]
+      kind: "intent_bag",
+      allOfGroups: [
+        ["goal", "working", "recap"],
+        ["what", "our", "the", "we", "active", "current", "where"]
+      ],
+      allowedExtraWords: ["is", "are", "were", "on", "just", "currently", "task", "where", "session", "recap"],
+      maxWords: 10
     },
     lookup: {
       providerId: "ledger_readonly",
@@ -741,17 +811,13 @@ export const BUILTIN_FASTPATH_RULES: ReadonlyArray<QFastPathRule> = [
       allowWhenTainted: true
     },
     matcher: {
-      kind: "anchored_slots",
-      slots: [
-        { anyOf: ["what"] },
-        { anyOf: ["is", "the"], optional: true },
-        { anyOf: ["the", "today"], optional: true },
-        { anyOf: ["is"], optional: true },
-        { anyOf: ["current"], optional: true },
-        { anyOf: ["time", "date"] },
-        { anyOf: ["is", "right"], optional: true },
-        { anyOf: ["it", "now", "today"], optional: true }
-      ]
+      kind: "intent_bag",
+      allOfGroups: [
+        ["time", "date", "day"],
+        ["what", "current", "today", "now"]
+      ],
+      allowedExtraWords: ["is", "it", "the", "right", "today", "now"],
+      maxWords: 8
     },
     lookup: {
       providerId: "runtime_state",

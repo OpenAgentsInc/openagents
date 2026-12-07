@@ -165,6 +165,36 @@ export const createBuiltinFastPathLookupProviders = (): ReadonlyArray<QFastPathL
     }
   }
 
+async function readGitTopLevelAndHeadFast(
+  startCwd: string
+): Promise<{ readonly topLevel: string; readonly branch: string } | null> {
+  let dir = path.resolve(startCwd)
+  for (let depth = 0; depth < 16; depth += 1) {
+    const dotGit = path.join(dir, ".git")
+    try {
+      const st = await fs.stat(dotGit)
+      let gitDir = dotGit
+      if (st.isFile()) {
+        const ptr = (await fs.readFile(dotGit, "utf8")).trim()
+        const m = /^gitdir:\s*(.+)$/i.exec(ptr)
+        if (!m?.[1]) return null
+        gitDir = path.resolve(dir, m[1].trim())
+      } else if (!st.isDirectory()) {
+        return null
+      }
+      const headContent = (await fs.readFile(path.join(gitDir, "HEAD"), "utf8")).trim()
+      const refMatch = /^ref:\s*refs\/heads\/(.+)$/.exec(headContent)
+      const branch = refMatch?.[1]?.trim() || "HEAD"
+      return { topLevel: dir, branch }
+    } catch {
+      const parent = path.dirname(dir)
+      if (parent === dir) return null
+      dir = parent
+    }
+  }
+  return null
+}
+
   const gitReadonly: QFastPathLookupProvider = {
     id: "git_readonly",
     mutates: false,
@@ -176,14 +206,8 @@ export const createBuiltinFastPathLookupProviders = (): ReadonlyArray<QFastPathL
       if (!cwd) {
         return { ok: false, variables: {}, elapsedMs: 0, reason: "no_cwd" }
       }
-      const bounded = clampLookupTimeoutMs(timeoutMs)
-      const [branchRaw, headRaw, topLevelRaw, statusRaw] = await Promise.all([
-        runGitReadonly(cwd, ["rev-parse", "--abbrev-ref", "HEAD"], bounded),
-        runGitReadonly(cwd, ["log", "-1", "--format=%h%x1f%s%x1f%cr"], bounded),
-        runGitReadonly(cwd, ["rev-parse", "--show-toplevel"], bounded),
-        runGitReadonly(cwd, ["status", "--porcelain=v1", "-uno"], Math.max(40, bounded - 15))
-      ])
-      if (branchRaw === null) {
+      const fastMeta = await readGitTopLevelAndHeadFast(cwd)
+      if (!fastMeta) {
         return {
           ok: false,
           variables: {},
@@ -191,7 +215,12 @@ export const createBuiltinFastPathLookupProviders = (): ReadonlyArray<QFastPathL
           reason: "not_a_git_repo"
         }
       }
-      const branch = branchRaw.trim() || "HEAD"
+      const bounded = clampLookupTimeoutMs(timeoutMs)
+      const [headRaw, statusRaw] = await Promise.all([
+        runGitReadonly(cwd, ["log", "-1", "--format=%h%x1f%s%x1f%cr"], Math.max(40, bounded - 15)),
+        runGitReadonly(cwd, ["status", "--porcelain=v1", "-uno"], Math.max(40, bounded - 15))
+      ])
+      const branch = fastMeta.branch
       const [headShort = "", headSubject = "", headRelativeTime = ""] = (headRaw ?? "")
         .trim()
         .split("\x1f")
@@ -224,7 +253,7 @@ export const createBuiltinFastPathLookupProviders = (): ReadonlyArray<QFastPathL
       }
       const compactFileList =
         previewLines.length > 0 ? previewLines.join("\n") : "- Working tree is clean."
-      const repoName = path.basename((topLevelRaw ?? cwd).trim()) || path.basename(cwd)
+      const repoName = path.basename(fastMeta.topLevel) || path.basename(cwd)
 
       return {
         ok: true,
@@ -252,15 +281,17 @@ export const createBuiltinFastPathLookupProviders = (): ReadonlyArray<QFastPathL
     mutates: false,
     executesArbitraryShell: false,
     workspaceConfined: true,
-    execute: async (ctx, timeoutMs) => {
+    execute: async (ctx) => {
       const t0 = performance.now()
       const cwd = ctx.cwd
       if (!cwd) {
         return { ok: false, variables: {}, elapsedMs: 0, reason: "no_cwd" }
       }
-      const bounded = clampLookupTimeoutMs(timeoutMs)
       try {
-        const entries = await fs.readdir(cwd, { withFileTypes: true })
+        const [entries, fastMeta] = await Promise.all([
+          fs.readdir(cwd, { withFileTypes: true }),
+          readGitTopLevelAndHeadFast(cwd)
+        ])
         const visible = entries
           .filter((e) => !e.name.startsWith(".git"))
           .map((e) => (e.isDirectory() ? `${e.name}/` : e.name))
@@ -269,7 +300,6 @@ export const createBuiltinFastPathLookupProviders = (): ReadonlyArray<QFastPathL
           visible.length <= 12
             ? visible.join(", ")
             : `${visible.slice(0, 12).join(", ")} (+${visible.length - 12} more)`
-        const gitRes = await gitReadonly.execute(ctx, Math.min(60, bounded))
         return {
           ok: true,
           elapsedMs: Math.max(0.1, performance.now() - t0),
@@ -278,9 +308,9 @@ export const createBuiltinFastPathLookupProviders = (): ReadonlyArray<QFastPathL
             cwdBasename: path.basename(cwd) || cwd,
             entryCount: String(visible.length),
             topLevelSummary: topLevelSummary || "(empty directory)",
-            repoName: gitRes.ok ? (gitRes.variables["repoName"] ?? path.basename(cwd)) : path.basename(cwd),
-            branch: gitRes.ok ? (gitRes.variables["branch"] ?? "no git") : "no git",
-            dirtySummary: gitRes.ok ? (gitRes.variables["dirtySummary"] ?? "not a git repo") : "not a git repo"
+            repoName: fastMeta ? path.basename(fastMeta.topLevel) : path.basename(cwd),
+            branch: fastMeta ? fastMeta.branch : "no git",
+            dirtySummary: fastMeta ? "git repo active" : "not a git repo"
           })
         }
       } catch {
