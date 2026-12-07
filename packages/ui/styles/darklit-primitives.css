@@ -1171,4 +1171,141 @@
     color: var(--_ink-faint);
     cursor: default;
   }
+
+  /* =============================================
+    InspectorCard
+  ============================================= */
+  .oa-inspector-card {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    box-sizing: border-box;
+    width: 260px;
+    max-width: 100%;
+    padding: 16px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-card);
+    background: var(--_surface-1);
+    color: var(--_ink-body);
+    font-family: var(--_font);
+    font-size: var(--_text-micro);
+    line-height: 16px;
+    animation: oa-inspector-reveal var(--_dur-base) var(--_ease) both;
+  }
+  @keyframes oa-inspector-reveal {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+  .oa-inspector-card-header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--_hairline-subtle);
+  }
+  .oa-inspector-card-name {
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--_ink-primary);
+    font-size: var(--_text-ui);
+    line-height: 18px;
+    font-weight: 500;
+  }
+  .oa-inspector-card-bullets {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .oa-inspector-card-bullets > li {
+    position: relative;
+    padding-left: 14px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .oa-inspector-card-bullets > li::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 6px;
+    width: 4px;
+    height: 4px;
+    border-radius: var(--_radius-full);
+    background: var(--_ink-faint);
+  }
+  .oa-inspector-card-summary {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--_ink-muted);
+  }
+  .oa-inspector-card-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    width: 100%;
+    min-height: var(--_target);
+    margin: 0;
+    padding: 0 12px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-control);
+    background: transparent;
+    color: var(--_ink-primary);
+    font: inherit;
+    font-size: var(--_text-ui);
+    font-weight: 450;
+    cursor: pointer;
+    transition: border-color var(--_dur-fast) var(--_ease),
+      background-color var(--_dur-fast) var(--_ease),
+      transform var(--_dur-fast) var(--_ease);
+  }
+  @media (hover: hover) {
+    .oa-inspector-card-action:not(:disabled):hover {
+      border-color: var(--_hairline-strong);
+      background: var(--_surface-2);
+    }
+  }
+  .oa-inspector-card-action:focus-visible {
+    outline: 0;
+    border-color: var(--_hairline-strong);
+  }
+  .oa-inspector-card-action:not(:disabled):active {
+    transform: scale(0.98);
+  }
+  /* Done: a green check stroke and a quiet label. The colour is never a fill. */
+  .oa-inspector-card-action[data-done="true"] {
+    color: var(--_ink-body);
+  }
+  .oa-inspector-card-check {
+    flex: none;
+    color: var(--_sem-ok);
+  }
+  .oa-inspector-card-action:disabled {
+    color: var(--_ink-faint);
+    cursor: default;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .oa-inspector-card {
+      animation: none;
+    }
+    .oa-inspector-card-action {
+      transition: none;
+    }
+    .oa-inspector-card-action:not(:disabled):active {
+      transform: none;
+    }
+  }
 }
