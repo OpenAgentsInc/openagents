@@ -618,8 +618,7 @@ export const AppWorkerEvent = Schema.Union([
     colorTheme: UiColorThemeId
   }),
   Schema.Struct({
-    kind: Schema.Literal("creditsRefresh"),
-    autoClaim: Schema.Boolean
+    kind: Schema.Literal("creditsRefresh")
   }),
   Schema.Struct({
     kind: Schema.Literal("programmatic_prompt"),
@@ -845,10 +844,7 @@ export const parseAppWorkerEvent = (raw: unknown): AppWorkerEvent | null => {
       }
     }
     case "creditsRefresh":
-      return {
-        kind: "creditsRefresh",
-        autoClaim: asBool(obj["autoClaim"])
-      }
+      return { kind: "creditsRefresh" }
     case "programmatic_prompt": {
       const text = asString(obj["text"]).trim()
       if (convId.length === 0 || text.length === 0) return null
@@ -1311,11 +1307,9 @@ export const AppModel = Schema.Struct({
   loginError: Schema.NullOr(Schema.String),
   loginInfo: Schema.NullOr(Schema.String),
   credits: AppCreditsSnapshot,
-  creditsClaimBusy: Schema.Boolean,
-  creditsClaimError: Schema.NullOr(Schema.String),
-  creditsClaimInfo: Schema.NullOr(Schema.String),
-  creditsClaimDismissed: Schema.Boolean,
-  creditsClaimModalOpen: Schema.Boolean,
+  creditsBusy: Schema.Boolean,
+  creditsError: Schema.NullOr(Schema.String),
+  creditsInfo: Schema.NullOr(Schema.String),
   conversationId: Schema.String,
   activeTurnId: Schema.String,
   hydratedAccountId: Schema.String,

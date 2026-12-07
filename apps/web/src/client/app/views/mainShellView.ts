@@ -57,7 +57,6 @@ import { isElectronLocalModelHost } from "../bridge.ts"
 import { setLatestAppVoiceModel } from "../subscriptions.ts"
 import {
   getAppAccountInitials,
-  renderClaimCreditsGate,
   renderLocalOnlyHomeWidget,
   renderLoginGate
 } from "./authAndHomeViews.ts"
@@ -114,19 +113,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
       activeModelIsLocal || activeModelIsQwen4 || activeModelIsErgo || activeModelIsErgoLocal
     const activeModelBypassesCloudCredits =
       activeModelIsAgentQ || activeModelIsPsionic || activeModelIsSubq || activeModelIsFireworks
-    const shouldShowClaimGate =
-      !isLocalOnly &&
-      (model.creditsClaimModalOpen ||
-        (!activeModelBypassesCloudCredits &&
-          model.credits.loaded &&
-          !model.credits.starterClaimed &&
-          !model.credits.starterCapReached &&
-          model.credits.balanceUsdMicros <= 0 &&
-          !model.creditsClaimDismissed))
-    if (shouldShowClaimGate) {
-      return renderClaimCreditsGate(h, model)
-    }
-
     const accountLabel = isLocalOnly
       ? "Local Mode"
       : model.authLabel.trim() || model.authEmail.trim() || "Account"

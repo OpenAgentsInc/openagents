@@ -163,61 +163,14 @@
   }
 
   /* =============================================
-    Gates: the mark, a title, one status line, one button.
+    Gates: the mark and a title.
   ============================================= */
-  .oa-gate-box {
-    gap: 16px;
-    text-align: center;
-  }
-  .oa-gate-mark {
-    align-self: center;
-    width: 28px;
-    height: 28px;
-    color: var(--oa-ink-primary);
-  }
-  .oa-gate-box > .oa-btn[data-variant="ghost"] {
-    align-self: center;
-  }
-  /* The terms: one quiet word that opens one paragraph. */
-  .oa-gate-box .oa-collapsible {
-    border: 0;
-    background: none;
-  }
-  .oa-gate-box .oa-collapsible-trigger {
-    justify-content: center;
-    gap: 4px;
-    width: auto;
-    margin: 0 auto;
-    padding: 4px 8px;
-    color: var(--oa-ink-muted);
-    font-size: var(--text-micro);
-  }
-  .oa-gate-box .oa-collapsible-panel {
-    padding: 8px 0 0;
-    border: 0;
-    text-align: left;
-  }
   .oa-gate-title {
     margin: 0;
     color: var(--oa-ink-primary);
     font-size: var(--text-title, 1.25rem);
     font-weight: 500;
     line-height: 26px;
-  }
-  .oa-gate-status {
-    margin: 0;
-    color: var(--oa-ink-muted);
-    font-size: var(--text-ui);
-    font-variant-numeric: tabular-nums;
-    line-height: 18px;
-  }
-  .oa-gate-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-  }
-  .oa-gate-row > .oa-btn {
-    flex: 1 1 auto;
   }
 
   /* =============================================

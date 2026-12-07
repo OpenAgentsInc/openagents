@@ -2,8 +2,7 @@ import { Html } from "effect/ui/html"
 import { formatAppVersionLabel } from "@openagentsinc/shared/app-update.ts"
 import {
   formatCreditExpiryRemaining,
-  formatUsdCredits,
-  STARTER_CREDIT_DOLLARS
+  formatUsdCredits
 } from "@openagentsinc/shared/credits.ts"
 import { Button } from "@openagentsinc/ui/primitives"
 import { Select } from "@openagentsinc/ui/primitives"
@@ -92,13 +91,6 @@ export const renderAppSettingsPane = (
       : credits.loaded
         ? formatUsdCredits(credits.balanceUsdMicros)
         : "—"
-  const canClaim =
-    !isLocalOnly &&
-    !activeModelBypassesCloudCredits &&
-    credits.loaded &&
-    !credits.starterClaimed &&
-    !credits.starterCapReached &&
-    credits.balanceUsdMicros <= 0
   const expiryHint =
     hasBalance && credits.nearestExpiryMs !== null
       ? formatCreditExpiryRemaining(credits.nearestExpiryMs)
@@ -334,13 +326,27 @@ export const renderAppSettingsPane = (
                 GitHubRow(h, {
                   connected: credits.githubConnected,
                   login: credits.githubLogin,
-                  busy: model.creditsClaimBusy,
+                  busy: model.creditsBusy,
                   onConnect: AppMsg.CreditsClickedConnectGitHub(),
                   hintId: "app-settings-hint-github",
                   testId: "app-settings-github",
                   valueTestId: "app-settings-github-badge",
                   connectTestId: "app-settings-github-btn"
                 })
+              ],
+              after: [
+                model.creditsError !== null
+                  ? SettingsNote(h, {
+                      text: model.creditsError,
+                      tone: "alert",
+                      testId: "app-settings-github-error"
+                    })
+                  : model.creditsInfo !== null
+                    ? SettingsNote(h, {
+                        text: model.creditsInfo,
+                        testId: "app-settings-github-info"
+                      })
+                    : null
               ]
             })
       case "usage":
@@ -352,13 +358,6 @@ export const renderAppSettingsPane = (
               amount: creditsAmount,
               ...(creditsDetail !== undefined ? { detail: creditsDetail } : {}),
               amountTestId: "app-settings-credits-amount",
-              ...(canClaim
-                ? {
-                    onClaim: AppMsg.CreditsClickedOpenClaim(),
-                    claimLabel: `Claim $${STARTER_CREDIT_DOLLARS}`,
-                    claimTestId: "app-settings-claim-btn"
-                  }
-                : {}),
               ...(!isLocalOnly
                 ? {
                     onRefresh: AppMsg.CreditsClickedRefresh(),

@@ -7,7 +7,6 @@ import {
   ImageAttachment,
   sanitizeImageAttachments
 } from "@openagentsinc/shared/wire.ts"
-import { STARTER_CREDIT_DOLLARS } from "@openagentsinc/shared/credits.ts"
 import type {
   CoordinatorMessageRequest,
   SpawnProjectThreadRequest
@@ -536,39 +535,12 @@ export const runLocalModelActionCmd = Command.make(
 
 export const fetchAppCreditsCmd = Command.make(
   "openagents/FetchAppCredits",
-  { args: { autoClaim: Schema.Boolean } },
-  ({ autoClaim }) =>
-    Effect.promise<AppMsg>(async () => {
-      const res = await invokeNativeRpc<Record<string, unknown>>("creditsStatus", {}, 15_000)
-      const parsed = parseAppCreditsPayload(res)
-      return AppMsg.CreditsStatusLoaded({ credits: parsed, autoClaim })
-    })
-)
-
-export const claimAppCreditsCmd = Command.make(
-  "openagents/ClaimAppCredits",
   {},
   () =>
     Effect.promise<AppMsg>(async () => {
-      const res = await invokeNativeRpc<Record<string, unknown>>("creditsClaim", {}, 20_000)
-      if (!res) {
-        return AppMsg.CreditsClaimSettled({
-          ok: false,
-          error: "Could not reach OpenAgents credits service. Try again.",
-          credits: null
-        })
-      }
-      const credits = parseAppCreditsPayload(res)
-      const ok = res["ok"] === true
-      const error =
-        !ok && typeof res["error"] === "string" && res["error"].trim().length > 0
-          ? res["error"].trim()
-          : !ok && typeof res["message"] === "string" && res["message"].trim().length > 0
-            ? res["message"].trim()
-            : !ok
-              ? `Unable to claim $${STARTER_CREDIT_DOLLARS} starter credits.`
-              : null
-      return AppMsg.CreditsClaimSettled({ ok, error, credits })
+      const res = await invokeNativeRpc<Record<string, unknown>>("creditsStatus", {}, 15_000)
+      const parsed = parseAppCreditsPayload(res)
+      return AppMsg.CreditsStatusLoaded({ credits: parsed })
     })
 )
 
@@ -584,12 +556,12 @@ export const connectAppGitHubCmd = Command.make(
           message:
             typeof res?.["message"] === "string" && res["message"].trim().length > 0
               ? res["message"].trim()
-              : "Could not start GitHub connection. Try again or visit openagents.com/claim."
+              : "Could not start GitHub connection. Try again."
         })
       }
       return AppMsg.CreditsGitHubConnectSettled({
         ok: true,
-        message: "Finish connecting GitHub in your browser, then return here."
+        message: "Finish in your browser, then return here."
       })
     })
 )

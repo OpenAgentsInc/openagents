@@ -60,7 +60,6 @@ export interface SessionChatViewContext {
   readonly mentionThreadItems: ReadonlyArray<ComposerMentionThread>
   readonly promptHistory: ReadonlyArray<PromptHistoryEntry>
   readonly showZeroCreditsBanner: boolean
-  readonly canClaimStarterCredits: boolean
   readonly sessionTitle: string
 }
 
@@ -101,8 +100,7 @@ export const renderActiveSessionChatMain = (
     mentionPrs,
     mentionThreadItems,
     promptHistory,
-    showZeroCreditsBanner,
-    canClaimStarterCredits
+    showZeroCreditsBanner
   } = ctx
 
   const findMatches = model.findOpen
@@ -471,23 +469,14 @@ export const renderActiveSessionChatMain = (
                       testId: "zero-credits-banner",
                       ring: { state: "semantic", tone: "warn" },
                       title: "$0 credits",
-                      action: canClaimStarterCredits
-                        ? Button(h, {
-                            color: "primary",
-                            variant: "solid",
-                            size: "xs",
-                            attrs: { "data-testid": "zero-credits-claim-btn" },
-                            onClick: AppMessage.OpenedClaimCredits(),
-                            children: "Claim $100"
-                          })
-                        : Button(h, {
-                            color: "primary",
-                            variant: "solid",
-                            size: "xs",
-                            attrs: { "data-testid": "zero-credits-billing-btn" },
-                            onClick: AppMessage.OpenedSettings({ section: "usage" }),
-                            children: "Add credits"
-                          }),
+                      action: Button(h, {
+                        color: "primary",
+                        variant: "solid",
+                        size: "xs",
+                        attrs: { "data-testid": "zero-credits-billing-btn" },
+                        onClick: AppMessage.OpenedSettings({ section: "usage" }),
+                        children: "Add credits"
+                      }),
                       more: MoreMenu(h, {
                         key: "zero-credits-more",
                         label: "More",

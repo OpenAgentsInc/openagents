@@ -926,7 +926,7 @@ export const renderWorkspaceHeader = (
               href:
                 model.sessionId && model.sessionId !== "demo"
                   ? `/api/auth/github/connect?return_to=${encodeURIComponent(`/chat/${model.sessionId}`)}`
-                  : "/api/auth/github/connect",
+                  : `/api/auth/github/connect?return_to=${encodeURIComponent("/settings/accounts")}`,
               color: "primary",
               variant: "soft",
               size: "xs",

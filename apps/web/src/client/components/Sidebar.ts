@@ -150,8 +150,6 @@ export const SidebarProps = Schema.Struct({
   creditsMicros: Schema.optional(Schema.NullOr(Schema.Number)),
   creditsLoaded: Schema.optional(Schema.Boolean),
   creditsExpiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
-  starterClaimed: Schema.optional(Schema.Boolean),
-  starterCapReached: Schema.optional(Schema.Boolean),
   introspect: Schema.optional(Schema.NullOr(IntrospectListResponse)),
   activeExternalSessionId: Schema.optional(Schema.NullOr(Schema.String)),
   webUpdate: Schema.optional(Schema.NullOr(AppUpdateState))
@@ -259,7 +257,6 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ClickedLoadMoreOlder: {},
   PickedAccountMenuAction: { action: AccountMenuAction },
   ClickedOpenUsage: {},
-  ClickedOpenClaimCredits: {},
   ClickedRefreshUsage: {},
   ClickedReloadForWebUpdate: {},
   RequestedTalkToBriefing: { prompt: Schema.String },
@@ -283,7 +280,6 @@ export const SidebarEmit = UiSchema.TaggedEnum({
   RequestedDesktopSignIn: {},
   RequestedOpenSettings: {},
   RequestedOpenCredits: {},
-  RequestedOpenClaimCredits: {},
   RequestedRefreshUsage: {},
   RequestedReloadForWebUpdate: {},
   RequestedRefreshIntrospect: {},
@@ -715,7 +711,6 @@ export const Sidebar = Html.component({
       }
     },
     ClickedOpenUsage: ($) => $.emit(SidebarEmit.RequestedOpenCredits()),
-    ClickedOpenClaimCredits: ($) => $.emit(SidebarEmit.RequestedOpenClaimCredits()),
     ClickedRefreshUsage: ($) => $.emit(SidebarEmit.RequestedRefreshUsage()),
     ClickedReloadForWebUpdate: ($) => $.emit(SidebarEmit.RequestedReloadForWebUpdate()),
     RequestedTalkToBriefing: ($, { prompt }) =>
@@ -1514,8 +1509,6 @@ export const Sidebar = Html.component({
         creditsMicros: h.props.creditsMicros,
         creditsLoaded: h.props.creditsLoaded,
         usageSummary: h.props.usageSummary,
-        starterClaimed: h.props.starterClaimed,
-        starterCapReached: h.props.starterCapReached,
         signedIn: h.props.signedIn,
         workosEnabled: h.props.workosEnabled,
         authChecked: h.props.authChecked,
@@ -1534,7 +1527,6 @@ export const Sidebar = Html.component({
           : undefined,
         activeWorkspaceId: activeTeamId,
         onReloadForWebUpdate: SidebarMessage.ClickedReloadForWebUpdate(),
-        onOpenClaimCredits: SidebarMessage.ClickedOpenClaimCredits(),
         onPickedAccountAction: (action) => SidebarMessage.PickedAccountMenuAction({ action }),
         onPickedWorkspace: (workspaceId) =>
           SidebarMessage.PickedTeamContext({ value: workspaceId ?? PERSONAL_VALUE }),

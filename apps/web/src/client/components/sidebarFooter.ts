@@ -1,9 +1,7 @@
 import type { Html } from "effect/ui/html"
 import type { AppUpdateState } from "@openagentsinc/shared/app-update.ts"
-import { STARTER_CREDIT_DOLLARS } from "@openagentsinc/shared/credits.ts"
 import type { UsageSummary } from "@openagentsinc/shared/usage.ts"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Button } from "@openagentsinc/ui/primitives"
 import {
   type AccountMenuAction,
   getAccountInitials,
@@ -17,8 +15,6 @@ export interface RenderSidebarFooterOptions<Msg> {
   readonly creditsMicros?: number | null | undefined
   readonly creditsLoaded?: boolean | undefined
   readonly usageSummary?: UsageSummary | null | undefined
-  readonly starterClaimed?: boolean | undefined
-  readonly starterCapReached?: boolean | undefined
   readonly signedIn?: boolean | undefined
   readonly workosEnabled?: boolean | undefined
   readonly authChecked?: boolean | undefined
@@ -33,7 +29,6 @@ export interface RenderSidebarFooterOptions<Msg> {
   readonly workspaces?: ReadonlyArray<{ readonly id: string; readonly label: string }> | undefined
   readonly activeWorkspaceId?: string | null | undefined
   readonly onReloadForWebUpdate: Msg
-  readonly onOpenClaimCredits: Msg
   readonly onPickedAccountAction: (action: AccountMenuAction) => Msg
   readonly onPickedWorkspace?: ((workspaceId: string | null) => Msg) | undefined
   readonly onDesktopSignIn: Msg
@@ -43,19 +38,6 @@ export const renderSidebarFooter = <Msg>(
   h: Html.H<Msg>,
   opts: RenderSidebarFooterOptions<Msg>
 ) => {
-  const creditsMicros =
-    opts.creditsMicros !== undefined && opts.creditsMicros !== null
-      ? Math.max(0, opts.creditsMicros)
-      : Math.max(0, opts.usageSummary?.usdCreditsMicros ?? 0)
-  const starterClaimed = opts.starterClaimed ?? opts.usageSummary?.starterClaimed ?? false
-  const starterCapReached =
-    opts.starterCapReached ?? opts.usageSummary?.starterCapReached ?? false
-  const showClaimCta =
-    opts.signedIn === true &&
-    opts.creditsLoaded === true &&
-    creditsMicros <= 0 &&
-    !starterClaimed &&
-    !starterCapReached
   const displayName = opts.userLabel || opts.userEmail || "Account"
 
   return [
@@ -70,18 +52,6 @@ export const renderSidebarFooter = <Msg>(
           testId: "web-update-banner",
           actionTestId: "web-update-reload",
           onApply: opts.onReloadForWebUpdate
-        })
-      : null,
-    showClaimCta
-      ? Button(h, {
-          color: "primary",
-          variant: "solid",
-          size: "xs",
-          block: true,
-          className: "mb-1 justify-center font-medium",
-          attrs: { "data-testid": "usage-strip-claim-btn" },
-          onClick: opts.onOpenClaimCredits,
-          children: `Claim $${STARTER_CREDIT_DOLLARS} of credits`
         })
       : null,
     opts.workosEnabled && opts.authChecked

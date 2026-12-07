@@ -605,11 +605,6 @@ export const App = AppSpec.make({
         : $.evolve({
             announcerAssertive: result.message
           }),
-    OpenedClaimCredits: ($) =>
-      $.evolve({
-        paletteOpen: false,
-        ...($.model.isMobile ? { sidebarOpen: false } : {})
-      }).run(Command.map(Router.push(AppRoute, AppRoute.Claim()), () => Component.noop)),
     OpenedChat: ($) => {
       const minted = !($.model.sessionId && $.model.sessionId !== "demo")
       const nextSessionId = minted ? mintFreshSessionId() : $.model.sessionId
@@ -1310,8 +1305,6 @@ export const App = AppSpec.make({
     })
     const effectiveCreditsMicros = resolvedCredits.creditsMicros
     const creditsExpiresAtMs = resolvedCredits.expiresAtMs
-    const starterClaimed = usageSummary?.starterClaimed === true
-    const starterCapReached = usageSummary?.starterCapReached === true
     const usingManagedCloudCredits =
       !isDesktop &&
       activeRuntimeRecord === undefined &&
@@ -1333,8 +1326,6 @@ export const App = AppSpec.make({
       creditsBalanceLoaded &&
       effectiveCreditsMicros <= 0 &&
       paidMsat <= 0
-    const canClaimStarterCredits =
-      !starterClaimed && !starterCapReached && !(authStatus?.githubConnected ?? false)
     const creditsBadge =
       effectiveCreditsMicros > 0 ? formatUsdMicros(effectiveCreditsMicros) : null
 
@@ -1595,7 +1586,6 @@ export const App = AppSpec.make({
       mentionThreadItems,
       promptHistory,
       showZeroCreditsBanner,
-      canClaimStarterCredits,
       sessionTitle
     }
 
@@ -1697,8 +1687,6 @@ export const App = AppSpec.make({
                   creditsMicros: effectiveCreditsMicros,
                   creditsLoaded: creditsBalanceLoaded,
                   creditsExpiresAtMs,
-                  starterClaimed,
-                  starterCapReached,
                   introspect: introspectData,
                   activeExternalSessionId: model.activeExternalSession?.id ?? null,
                   isDesktop,
@@ -1745,7 +1733,6 @@ export const App = AppSpec.make({
                   RequestedDesktopSignIn: () => AppMessage.RequestedDesktopSignIn(),
                   RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "general" }),
                   RequestedOpenCredits: () => AppMessage.OpenedSettings({ section: "usage" }),
-                  RequestedOpenClaimCredits: () => AppMessage.OpenedClaimCredits(),
                   RequestedRefreshUsage: () => AppMessage.RefreshedBalance(),
                   RequestedReloadForWebUpdate: () => AppMessage.ReloadedForWebUpdate(),
                   RequestedRefreshIntrospect: () => AppMessage.RefreshedIntrospect(),

@@ -2946,10 +2946,10 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.expect(Locator.testId("app-local-model-download-callout")).toExist()
             yield* play.expect(Locator.testId("app-local-model-download-btn")).toExist()
 
-            // Simulate $0.00 unclaimed credits refresh while local model is selected:
-            // starter-credit claim gate MUST stay suppressed and Settings shows $0.00 (Local).
+            // Simulate a $0.00 credits refresh while local model is selected:
+            // nothing blocks the app and Settings shows $0.00 (Local).
             simulateZeroUnclaimedCredits = true
-            dispatchAppWorkerEvent({ kind: "creditsRefresh", autoClaim: false })
+            dispatchAppWorkerEvent({ kind: "creditsRefresh" })
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
             yield* play.expect(Locator.testId("app-settings-credits-amount")).toHaveText("$0.00")
@@ -3068,7 +3068,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             )
             yield* play.expect(Locator.testId("app-local-model-hf-saved-badge")).toExist()
 
-            // Return to Chat: $0.00 credits claim gate is suppressed, sidebar shows $0.00 (Local),
+            // Return to Chat: nothing blocks the app at $0.00, sidebar shows $0.00 (Local),
             // warmup banner renders above composer, and image attach is disabled with text-only tooltip!
             yield* play.click(Locator.testId("app-header-menu"))
             yield* TestHost.settle
@@ -3894,7 +3894,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           assert.ok(ideCalls.some((c) => c.method === "localModelDeleteDspark"))
           yield* play.expect(Locator.testId("app-local-model-dspark-install-btn")).toExist()
 
-          // Return to Chat in local_only mode -> installed weights clear the centered setup widget & chat works offline with zero cloud writes or $0 claim gate
+          // Return to Chat in local_only mode -> installed weights clear the centered setup widget & chat works offline with zero cloud writes and no gate at $0
           yield* play.click(Locator.testId("app-header-menu"))
           yield* TestHost.settle
           yield* play.click(Locator.testId("app-settings-back"))
@@ -5012,7 +5012,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
     }).pipe(Effect.provide(testLayer))
   })
 
-  it.effect("claim gate is the mark, the amount, one status line and one button", () => {
+  it.effect("no credits and no grant goes straight into the app, with no claim offer", () => {
     const testLayer = makeAppTestLayer([])
     return Effect.gen(function* () {
       resetAppNativeBridgeForTests()
@@ -5036,7 +5036,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
         })
         yield* TestHost.settle
 
-        // No credits and nothing claimed yet -> the gate.
+        // No credits and nothing claimed yet.
         dispatchAppLiveCredits("acct_claim_gate", {
           balanceUsdMicros: 0,
           starterClaimed: false,
@@ -5049,41 +5049,23 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           githubLogin: null
         })
         yield* TestHost.settle
-        yield* play.expect(Locator.testId("app-claim-credits-gate")).toExist()
-        yield* play.expect(Locator.testId("app-claim-heading")).toHaveText("$100 credits")
-        yield* play.expect(Locator.testId("app-claim-spots-status")).toHaveText(/^12 of 50 left · expire in \d+ days$/)
-        yield* play.expect(Locator.testId("app-claim-connect-github-btn")).toHaveText("Connect GitHub")
-        // Refresh is an icon with a name. The terms are one press away.
-        yield* play
-          .expect(Locator.testId("app-claim-refresh-btn"))
-          .toHaveAttribute("aria-label", "Refresh")
-        yield* play.expect(Locator.testId("app-claim-terms")).toExist()
-        yield* play.expect(Locator.text("batch per GitHub account")).toBeAbsent()
-        yield* play.click(HtmlLocator.role("button", { name: "Terms" }))
-        yield* TestHost.settle
-        yield* play.expect(Locator.text("batch per GitHub account")).toExist()
+        // The starter credits offer is over (#14431): no gate, no claim action.
+        yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
+        yield* play.expect(Locator.testId("app-sidebar-claim-btn")).toBeAbsent()
+        yield* play.expect(Locator.text("$100 credits")).toBeAbsent()
+        yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00")
 
-        // At most 16 words at rest, the terms closed.
-        yield* play.click(HtmlLocator.role("button", { name: "Terms" }))
+        // Credits open Settings, where the balance has no claim action.
+        yield* play.click(Locator.testId("app-sidebar-credits"))
         yield* TestHost.settle
-        const leaves: Array<string> = []
-        const walk = (node: Locator.Node): void => {
-          if (node.tag === undefined && node.text !== undefined) leaves.push(node.text)
-          for (const child of node.children ?? []) walk(child)
-        }
-        walk(play.root.get(Locator.testId("app-claim-credits-gate")))
-        const words = leaves.join(" ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w))
-        assert.isAbove(words.length, 0)
-        assert.isAtMost(words.length, 16, words.join(" "))
+        yield* play.expect(Locator.testId("app-settings-credits-amount")).toHaveText("$0.00")
+        yield* play.expect(Locator.testId("app-settings-claim-btn")).toBeAbsent()
 
-        yield* play.click(Locator.testId("app-claim-connect-github-btn"))
+        // GitHub still connects from Settings.
+        yield* play.click(Locator.testId("app-settings-github-btn"))
         yield* TestHost.settle
         assert.ok(posted.some((m) => String(m["method"] ?? "").toLowerCase().includes("github")))
-
-        // Skip closes the gate.
-        yield* play.click(Locator.testId("app-claim-skip-btn"))
-        yield* TestHost.settle
-        yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
+        assert.ok(!posted.some((m) => m["method"] === "creditsClaim"))
       } finally {
         win["__oaDesktopPostMessage"] = prevOverride
         resetAppNativeBridgeForTests()

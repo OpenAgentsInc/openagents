@@ -20,7 +20,7 @@ export const appNavTreeTarget = (id: string): AppMsg | null => {
     case "settings:profile":
       return AppMsg.RequestedOpenSettings()
     case "settings:credits":
-      return AppMsg.CreditsClickedOpenClaim()
+      return AppMsg.RequestedOpenSettings()
     case "settings:login":
       return AppMsg.RequestedSignInFromLocalOnly()
     case "settings:logout":

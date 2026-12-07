@@ -8,7 +8,7 @@ const fixtures = {
   key: { title: "Fireworks needs key", action: "Add key", more: [] },
   failed: { title: "Fireworks key failed", action: "Settings", more: ["Retry"] },
   download: { title: "Inkling 2 Mini 42%", action: "Pause", more: ["Local models"] },
-  credits: { title: "$0 credits", action: "Claim $100", more: ["API keys"] },
+  credits: { title: "$0 credits", action: "Add credits", more: ["API keys"] },
   archived: { title: "Archived", action: "Restore", more: [] }
 } as const
 

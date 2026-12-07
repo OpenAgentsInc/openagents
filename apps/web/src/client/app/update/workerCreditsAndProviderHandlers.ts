@@ -1,4 +1,3 @@
-import { STARTER_CREDIT_DOLLARS, STARTER_CREDIT_EXPIRY_DAYS } from "@openagentsinc/shared/credits.ts"
 import {
   MODEL_PICKER_FAVORITES_STORAGE_KEY,
   MODEL_PICKER_RECENT_STORAGE_KEY,
@@ -40,7 +39,6 @@ import {
 import {
   ApplyAppUpdate,
   CheckAppUpdate,
-  claimAppCreditsCmd,
   clearClaudeDelegateApiKeyCmd,
   clearFireworksApiKeyCmd,
   connectAppGitHubCmd,
@@ -73,9 +71,9 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       if (msg.event.kind === "creditsRefresh") {
         if ($.model.authState !== "signed_in") return $.model
         return $.evolve({
-          creditsClaimBusy: true,
-          creditsClaimError: null
-        }).run(fetchAppCreditsCmd.make({ autoClaim: msg.event.autoClaim }))
+          creditsBusy: true,
+          creditsError: null
+        }).run(fetchAppCreditsCmd.make())
       }
       const prevAuthState = $.model.authState
       const prevAccountId = $.model.authAccountId
@@ -94,7 +92,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       const nextCommands = [
         ...result.commands,
         ...(shouldFetchLocalModel ? [fetchLocalModelStateCmd.make()] : []),
-        ...(shouldFetchCredits ? [fetchAppCreditsCmd.make({ autoClaim: false })] : []),
+        ...(shouldFetchCredits ? [fetchAppCreditsCmd.make()] : []),
         ...(justSignedIn
           ? [
               fetchAppTeamsProjectsCmd.make({ teamId: null, initialAutoPick: true }),
@@ -107,26 +105,8 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
         : result.model
     },
 
-    CreditsStatusLoaded: ($, { autoClaim, credits }) => {
-      if (!credits) {
-        return $.evolve({ creditsClaimBusy: false })
-      }
-      if (autoClaim && credits.eligibleToClaim && !credits.starterClaimed) {
-        return $.evolve({
-          credits,
-          creditsClaimBusy: true,
-          creditsClaimError: null,
-          creditsClaimInfo: null
-        }).run(claimAppCreditsCmd.make())
-      }
-      return $.evolve({
-        credits,
-        creditsClaimBusy: false,
-        ...(credits.starterClaimed && credits.balanceUsdMicros > 0
-          ? { creditsClaimModalOpen: false }
-          : {})
-      })
-    },
+    CreditsStatusLoaded: ($, { credits }) =>
+      credits ? $.evolve({ credits, creditsBusy: false }) : $.evolve({ creditsBusy: false }),
 
     CreditsLiveSynced: ($, { accountId, credits }) => {
       if ($.model.authState !== "signed_in") return $.model
@@ -148,12 +128,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
         nearestExpiryMs: credits.nearestExpiryMs,
         expired: credits.expired
       }
-      return $.evolve({
-        credits: nextCredits,
-        ...(nextCredits.starterClaimed && nextCredits.balanceUsdMicros > 0
-          ? { creditsClaimModalOpen: false }
-          : {})
-      })
+      return $.evolve({ credits: nextCredits })
     },
 
     GitHubStatusLiveSynced: ($, { accountId, connected, login }) => {
@@ -169,7 +144,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       }
       const next = $.evolve({ credits: nextCredits })
       if (becameConnected && !nextCredits.starterClaimed) {
-        return next.run(fetchAppCreditsCmd.make({ autoClaim: false }))
+        return next.run(fetchAppCreditsCmd.make())
       }
       return next
     },
@@ -295,55 +270,23 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
 
     CreditsClickedConnectGitHub: ($) =>
       $.evolve({
-        creditsClaimBusy: true,
-        creditsClaimError: null,
-        creditsClaimInfo: null
+        creditsBusy: true,
+        creditsError: null,
+        creditsInfo: null
       }).run(connectAppGitHubCmd.make()),
 
     CreditsGitHubConnectSettled: ($, { message, ok }) =>
       $.evolve({
-        creditsClaimBusy: false,
-        creditsClaimError: ok ? null : message,
-        creditsClaimInfo: ok ? message : null
-      }),
-
-    CreditsClickedClaim: ($) =>
-      $.evolve({
-        creditsClaimBusy: true,
-        creditsClaimError: null,
-        creditsClaimInfo: null
-      }).run(claimAppCreditsCmd.make()),
-
-    CreditsClaimSettled: ($, { credits, error, ok }) =>
-      $.evolve({
-        ...(credits ? { credits } : {}),
-        creditsClaimBusy: false,
-        creditsClaimError: ok ? null : error,
-        creditsClaimInfo: ok
-          ? `$${STARTER_CREDIT_DOLLARS}.00 in credits added (valid for ${STARTER_CREDIT_EXPIRY_DAYS} days).`
-          : null,
-        ...(ok ? { creditsClaimModalOpen: false, creditsClaimDismissed: true } : {})
+        creditsBusy: false,
+        creditsError: ok ? null : message,
+        creditsInfo: ok ? message : null
       }),
 
     CreditsClickedRefresh: ($) =>
       $.evolve({
-        creditsClaimBusy: true,
-        creditsClaimError: null
-      }).run(fetchAppCreditsCmd.make({ autoClaim: false })),
-
-    CreditsClickedSkip: ($) =>
-      $.evolve({
-        creditsClaimDismissed: true,
-        creditsClaimModalOpen: false,
-        creditsClaimError: null
-      }),
-
-    CreditsClickedOpenClaim: ($) =>
-      $.evolve({
-        creditsClaimModalOpen: true,
-        creditsClaimError: null,
-        creditsClaimBusy: true
-      }).run(fetchAppCreditsCmd.make({ autoClaim: false })),
+        creditsBusy: true,
+        creditsError: null
+      }).run(fetchAppCreditsCmd.make()),
 
     IdleFlushElapsed: ($, msg) => {
       if (msg.gen !== $.model.flushGen) {
@@ -438,7 +381,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       const closeAfter = isNarrowViewport()
       const cmds = [
         ...($.model.authState === "signed_in"
-          ? [fetchAppCreditsCmd.make({ autoClaim: false })]
+          ? [fetchAppCreditsCmd.make()]
           : []),
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]
@@ -468,7 +411,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       }
       const cmds = [
         ...($.model.authState === "signed_in"
-          ? [fetchAppCreditsCmd.make({ autoClaim: false })]
+          ? [fetchAppCreditsCmd.make()]
           : []),
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]
@@ -494,7 +437,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       if (!nextOpen) return tr
       const cmds = [
         ...($.model.authState === "signed_in"
-          ? [fetchAppCreditsCmd.make({ autoClaim: false })]
+          ? [fetchAppCreditsCmd.make()]
           : []),
         ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
       ]

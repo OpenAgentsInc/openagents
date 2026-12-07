@@ -334,7 +334,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   ClosedPalette: {},
   ToggledPalette: {},
   OpenedChat: {},
-  OpenedClaimCredits: {},
   OpenedChatWithPrompt: { prompt: Schema.String },
   OpenedEnvironments: {},
   OpenedTeams: {},

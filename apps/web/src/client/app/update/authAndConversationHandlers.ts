@@ -656,7 +656,6 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
         loginInfo: null,
         loginCode: "",
         credits: EMPTY_APP_CREDITS,
-        creditsClaimModalOpen: false,
         conversationsLoading: false,
         selectedModel: localModelId,
         availableModels: nextModels,

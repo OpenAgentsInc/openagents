@@ -86,8 +86,7 @@ export const AppMsg = UiSchema.TaggedEnum({
   LoginAuthSettled: { result: AppAuthRpcAck },
   RequestedSignInFromLocalOnly: {},
   CreditsStatusLoaded: {
-    credits: Schema.NullOr(AppCreditsSnapshot),
-    autoClaim: Schema.Boolean
+    credits: Schema.NullOr(AppCreditsSnapshot)
   },
   CreditsLiveSynced: {
     accountId: Schema.String,
@@ -132,15 +131,7 @@ export const AppMsg = UiSchema.TaggedEnum({
     ok: Schema.Boolean,
     message: Schema.NullOr(Schema.String)
   },
-  CreditsClickedClaim: {},
-  CreditsClaimSettled: {
-    ok: Schema.Boolean,
-    error: Schema.NullOr(Schema.String),
-    credits: Schema.NullOr(AppCreditsSnapshot)
-  },
   CreditsClickedRefresh: {},
-  CreditsClickedSkip: {},
-  CreditsClickedOpenClaim: {},
   ConvexHydrated: { result: AppConvexHydrateResult },
   ConversationsSynced: {
     accountId: Schema.String,

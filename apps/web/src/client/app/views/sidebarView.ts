@@ -99,12 +99,6 @@ export const renderAppSidebar = (
         ]
       : [])
   ]
-  const canClaim =
-    !isLocalOnly &&
-    model.credits.loaded &&
-    model.credits.balanceUsdMicros <= 0 &&
-    !model.credits.starterClaimed &&
-    !model.credits.starterCapReached
   const activeTeams = model.tp.teams.filter((team) => team.status !== "archived")
 
   return Sidebar(h, {
@@ -185,7 +179,7 @@ export const renderAppSidebar = (
         Picked: ({ action }) => {
           if (action === "sign-out") return AppMsg.RequestedLogout()
           if (action === "sign-in") return AppMsg.RequestedSignInFromLocalOnly()
-          if (action === "credits") return AppMsg.CreditsClickedOpenClaim()
+          if (action === "credits") return AppMsg.RequestedOpenSettings()
           if (action === "settings") return AppMsg.RequestedOpenSettings()
           if (action === "environments") return AppMsg.EnvOpenedEnvironments()
           if (action === "teams") return AppMsg.TpOpenedTeams()
@@ -208,8 +202,8 @@ export const renderAppSidebar = (
               amount: model.credits.loaded
                 ? formatUsdCredits(Math.max(0, model.credits.balanceUsdMicros))
                 : "$0.00",
-              onSelect: AppMsg.CreditsClickedOpenClaim(),
-              testId: canClaim ? "app-sidebar-claim-btn" : "app-sidebar-credits",
+              onSelect: AppMsg.RequestedOpenSettings(),
+              testId: "app-sidebar-credits",
               amountTestId: "app-sidebar-credits-amount"
             }
           }

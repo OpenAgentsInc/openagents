@@ -385,16 +385,13 @@ export interface CreditsRowOptions<Msg> {
   /** A short second value: a local price or an expiry. */
   readonly detail?: string | undefined
   readonly onRefresh?: Msg | undefined
-  readonly onClaim?: Msg | undefined
-  readonly claimLabel?: string | undefined
   readonly onOpen?: Msg | undefined
   readonly testId?: string | undefined
   readonly amountTestId?: string | undefined
   readonly refreshTestId?: string | undefined
-  readonly claimTestId?: string | undefined
 }
 
-/** Credits in USD: the balance, then Refresh or the one claim action. */
+/** Credits in USD: the balance, then Refresh. */
 export const CreditsRow = <Msg>(h: Html.H<Msg>, options: CreditsRowOptions<Msg>) =>
   SettingsRow(h, {
     key: "settings-row-credits",
@@ -409,16 +406,6 @@ export const CreditsRow = <Msg>(h: Html.H<Msg>, options: CreditsRowOptions<Msg>)
         .children(options.amount),
       options.detail !== undefined
         ? h.span.class("oa-inline-pair-muted").children(options.detail)
-        : null,
-      options.onClaim !== undefined
-        ? Button(h, {
-          color: "secondary",
-          variant: "outline",
-          size: "xs",
-          attrs: { "data-testid": options.claimTestId },
-          onClick: options.onClaim,
-          children: options.claimLabel ?? "Claim"
-        })
         : null,
       options.onRefresh !== undefined
         ? ghost(h, {

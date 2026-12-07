@@ -422,7 +422,6 @@ export const applyWorkerEvent = (
           loginInfo: null,
           loginCode: "",
           credits: EMPTY_APP_CREDITS,
-          creditsClaimModalOpen: false,
           conversationsLoading: false
         },
         commands: []
@@ -462,11 +461,9 @@ export const applyWorkerEvent = (
         loginError: null,
         loginInfo: null,
         credits: EMPTY_APP_CREDITS,
-        creditsClaimBusy: false,
-        creditsClaimError: null,
-        creditsClaimInfo: null,
-        creditsClaimDismissed: false,
-        creditsClaimModalOpen: false,
+        creditsBusy: false,
+        creditsError: null,
+        creditsInfo: null,
         conversationId: "",
         activeTurnId: "",
         hydratedAccountId: "",

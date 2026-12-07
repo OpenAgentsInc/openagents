@@ -1,8 +1,5 @@
 import type { Html } from "effect/ui/html"
-import {
-  formatUsdCredits,
-  STARTER_CREDIT_DOLLARS
-} from "@openagentsinc/shared/credits.ts"
+import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import {
   formatCompactTokens,
   formatResetCountdown,
@@ -19,11 +16,8 @@ export interface UsageStripOptions<Msg> {
   readonly contextPct: number
   readonly creditsMicros?: number | null | undefined
   readonly creditsExpiresAtMs?: number | null | undefined
-  readonly starterClaimed?: boolean | undefined
-  readonly starterCapReached?: boolean | undefined
   readonly signedIn?: boolean | undefined
   readonly onOpenDetails: Msg
-  readonly onClaimCredits?: Msg | undefined
   readonly onRefresh?: Msg | undefined
 }
 
@@ -76,14 +70,6 @@ export const UsageStrip = <Msg>(
     options.creditsMicros !== undefined && options.creditsMicros !== null
       ? Math.max(0, options.creditsMicros)
       : Math.max(0, summary?.usdCreditsMicros ?? 0)
-  const starterClaimed = options.starterClaimed ?? summary?.starterClaimed ?? false
-  const starterCapReached = options.starterCapReached ?? summary?.starterCapReached ?? false
-  const showClaimCta =
-    options.signedIn === true &&
-    creditsMicros <= 0 &&
-    !starterClaimed &&
-    !starterCapReached &&
-    options.onClaimCredits !== undefined
   const todayUsdMicros = summary?.todayUsdMicros ?? 0
   const todayTokensRaw = summary?.todayTokens ?? 0
   const activeRuns = summary?.activeRuns ?? 0
@@ -103,18 +89,6 @@ export const UsageStrip = <Msg>(
     })
     .class("oa-usage-strip")
     .children(
-      showClaimCta
-        ? Button(h, {
-            color: "primary",
-            variant: "solid",
-            size: "xs",
-            block: true,
-            className: "mb-1.5 justify-center font-medium",
-            attrs: { "data-testid": "usage-strip-claim-btn" },
-            onClick: options.onClaimCredits!,
-            children: `Claim $${STARTER_CREDIT_DOLLARS} of credits`
-          })
-        : null,
       h.div.class("flex items-center justify-between gap-1").children(
         Button(h, {
           color: "secondary",
