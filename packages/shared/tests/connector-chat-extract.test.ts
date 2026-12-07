@@ -97,4 +97,78 @@ describe("extractMessageConnectorActions", () => {
     const extracted = extractMessageConnectorActions(msg)
     expect(extracted.actions).toHaveLength(0)
   })
+
+  it("ignores successful tool outputs (oa-chats read, library.add) and scopes mount metadata per provider", () => {
+    const msg = makeAssistantMsg(
+      [
+        "I checked your connected Google Drive mount (`Cakbam`, `mnt_72462c7412f5fac6313a`) and hit a live auth error:",
+        "`OAuth token refresh failed for Google Drive (HTTP 400).`",
+        "1. **Reconnect Google Drive** in OpenAgents settings (1-click OAuth refresh for `chris@openagents.com`)."
+      ].join("\n"),
+      [
+        {
+          id: "t-drive-err",
+          kind: "command",
+          command: `oa-mcp call openagents.drive.list_files '{"mount_id":"mnt_72462c7412f5fac6313a"}'`,
+          output:
+            '{\n  "results": [\n    {\n      "path": "openagents.drive.list_files",\n      "ok": false,\n      "error": {\n        "code": "tool_error",\n        "message": "OAuth token refresh failed for Google Drive (HTTP 400)."\n      }\n    }\n  ]\n}\n\nExit code: 1',
+          path: "",
+          found: true,
+          exit: 1,
+          timedOut: false
+        },
+        {
+          id: "t-chats-read",
+          kind: "command",
+          command: "oa-chats read 6fb62800-cb40-45ac-bde7-c4806f294775 --tail 20",
+          output: "Old chat mentioned Jira and OAuth token refresh failed for Google Drive (HTTP 400).",
+          path: "",
+          found: true,
+          exit: 0,
+          timedOut: false
+        },
+        {
+          id: "t-mail-err",
+          kind: "command",
+          command: `oa-mcp call openagents.mail.list_inbox '{"query":"kiki"}'`,
+          output:
+            '{\n  "results": [\n    {\n      "path": "openagents.mail.list_inbox",\n      "ok": false,\n      "error": {\n        "code": "tool_error",\n        "message": "not_connected: Google Workspace is not connected for this account. Ask the user to complete 1-click OAuth first."\n      }\n    }\n  ]\n}\n\nExit code: 1',
+          path: "",
+          found: true,
+          exit: 1,
+          timedOut: false
+        },
+        {
+          id: "t-lib-ok",
+          kind: "command",
+          command: `oa-mcp call openagents.library.add '{"title":"Draft"}'`,
+          output:
+            '{\n  "results": [\n    {\n      "path": "openagents.library.add",\n      "ok": true,\n      "value": { "content": "Google Workspace / Google Drive OAuth once reconnected" }\n    }\n  ]\n}',
+          path: "",
+          found: true,
+          exit: 0,
+          timedOut: false
+        }
+      ]
+    )
+
+    const extracted = extractMessageConnectorActions(msg, {
+      projectId: "7435540b-021d-4fd3-a4ee-073907892ad4"
+    })
+    expect(extracted.actions).toHaveLength(2)
+
+    const drive = extracted.actions.find((a) => a.provider === "google_drive")!
+    expect(drive.actionKind).toBe("reconnect")
+    expect(drive.mountId).toBe("mnt_72462c7412f5fac6313a")
+    expect(drive.mountLabel).toBe("Cakbam")
+    expect(drive.accountHint).toBe("chris@openagents.com")
+    expect(drive.detail).toBe("OAuth token refresh failed for Google Drive (HTTP 400).")
+
+    const workspace = extracted.actions.find((a) => a.provider === "google_workspace")!
+    expect(workspace.actionKind).toBe("connect")
+    expect(workspace.detail).toBe("Google Workspace is not connected for this account.")
+    expect(workspace.mountId).toBeUndefined()
+    expect(workspace.mountLabel).toBeUndefined()
+    expect(workspace.accountHint).toBeUndefined()
+  })
 })

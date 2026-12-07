@@ -173,15 +173,31 @@ const buildCard = (input: {
   }
 }
 
-const extractMountContext = (
-  text: string
+const extractMountContextForProvider = (
+  text: string,
+  provider: ScopedOAuthProviderKind,
+  preferredMountId?: string | undefined
 ): {
   readonly mountId?: string | undefined
   readonly mountLabel?: string | undefined
   readonly accountHint?: string | undefined
 } => {
-  const mountIdMatch = text.match(/\b(mnt_[a-zA-Z0-9_-]{6,})\b/)
-  const mountId = mountIdMatch?.[1]
+  const desc = SCOPED_OAUTH_PROVIDERS[provider]
+  const providerWord =
+    provider === "google_drive"
+      ? "(?:google\\s+drive|gdrive|drive)"
+      : desc.shortLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+  let mountId = preferredMountId
+  if (!mountId) {
+    // Only bind a mount ID from prose when it appears near this provider's name
+    const scopedMount = text.match(
+      new RegExp(`${providerWord}[^\\n]{0,100}?\\b(mnt_[a-zA-Z0-9_-]{6,})\\b`, "i")
+    )
+    if (scopedMount?.[1]) {
+      mountId = scopedMount[1]
+    }
+  }
 
   let mountLabel: string | undefined
   if (mountId) {
@@ -192,7 +208,7 @@ const extractMountContext = (
       mountLabel = labeledMatch[1].trim()
     } else {
       const mountBeforeMatch = text.match(
-        new RegExp(`\`?([A-Za-z0-9_.-]{2,40})\`?\\s+Google\\s+Drive\\s+mount\\s*\\(\`?${mountId}\`?\\)`, "i")
+        new RegExp(`\`?([A-Za-z0-9_.-]{2,40})\`?\\s+${providerWord}\\s+mount\\s*\\(\`?${mountId}\`?\\)`, "i")
       )
       if (mountBeforeMatch?.[1]) {
         mountLabel = mountBeforeMatch[1].trim()
@@ -201,11 +217,14 @@ const extractMountContext = (
   }
 
   let accountHint: string | undefined
-  const oauthEmailMatch = text.match(
-    /(?:oauth|reconnect|connect|refresh|drive|account)[^.\n]{0,80}?([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/i
+  const scopedEmailMatch = text.match(
+    new RegExp(
+      `${providerWord}[^\\n]{0,120}?([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,})`,
+      "i"
+    )
   )
-  if (oauthEmailMatch?.[1]) {
-    accountHint = oauthEmailMatch[1].trim()
+  if (scopedEmailMatch?.[1]) {
+    accountHint = scopedEmailMatch[1].trim()
   }
 
   return {
@@ -221,6 +240,13 @@ const extractRefreshDetailLine = (text: string, providerLabel: string): string =
   )
   if (exactRefresh?.[0]) {
     return exactRefresh[0].trim()
+  }
+  const notConnPrefixed = text.match(/not_connected:\s*([^\n]+)/i)
+  if (notConnPrefixed?.[1]) {
+    const cleaned = notConnPrefixed[1]
+      .replace(/\s*Ask the user to[^\n]*$/i, "")
+      .trim()
+    if (cleaned.length > 0) return cleaned
   }
   const notConn = text.match(/Connection ["'`]?[^"'`\n]+["'`]? is not connected(?:\s*\([^)]*\))?\.?/i)
   if (notConn?.[0]) {
@@ -243,21 +269,121 @@ const detectProvidersInText = (text: string): ReadonlyArray<ScopedOAuthProviderK
   return found
 }
 
-const collectToolOutputs = (msg: ChatMessage): ReadonlyArray<string> => {
-  const outputs: Array<string> = []
+const providerFromToolPath = (pathOrCmd: string): ScopedOAuthProviderKind | null => {
+  const lower = pathOrCmd.toLowerCase()
+  if (lower.includes("openagents.drive.")) return "google_drive"
+  if (lower.includes("openagents.mail.") || lower.includes("openagents.calendar.")) {
+    return "google_workspace"
+  }
+  if (lower.includes("openagents.slack.")) return "slack"
+  if (lower.includes("openagents.notion.")) return "notion"
+  if (lower.includes("openagents.linear.")) return "linear"
+  if (lower.includes("openagents.figma.")) return "figma"
+  if (lower.includes("openagents.jira.")) return "jira"
+  if (lower.includes("openagents.github.")) return "github"
+  return null
+}
+
+const NON_CONNECTOR_LOCAL_CMD_RE =
+  /^\s*(?:oa-chats\b|grep\b|glob\b|rg\b|git\b|ls\b|cat\b|head\b|tail\b|sed\b|awk\b|find\b|read\b)/i
+
+interface FailedToolErrorEntry {
+  readonly command: string
+  readonly toolPath?: string | undefined
+  readonly errorText: string
+}
+
+const parseLeadingJsonObject = (output: string): Record<string, unknown> | null => {
+  const trimmed = output.trimStart()
+  if (!trimmed.startsWith("{")) return null
+  // Strip common shell runner trailers like "\n\nExit code: 1..."
+  const exitIdx = trimmed.search(/\n\s*Exit code:\s*-?\d+/)
+  const candidate = (exitIdx >= 0 ? trimmed.slice(0, exitIdx) : trimmed).trim()
+  try {
+    const parsed: unknown = JSON.parse(candidate)
+    if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+  } catch {
+    // Not clean JSON; fall through
+  }
+  return null
+}
+
+const collectFailedToolErrors = (msg: ChatMessage): ReadonlyArray<FailedToolErrorEntry> => {
+  const entries: Array<FailedToolErrorEntry> = []
+  const seen = new Set<string>()
+
+  const pushEntry = (entry: FailedToolErrorEntry) => {
+    const sig = `${entry.toolPath ?? ""}|${entry.errorText}`
+    if (!seen.has(sig)) {
+      seen.add(sig)
+      entries.push(entry)
+    }
+  }
+
+  const inspectInvocation = (
+    command: string,
+    output: string,
+    exit: number | null | undefined
+  ) => {
+    if (output.trim().length === 0) return
+    if (NON_CONNECTOR_LOCAL_CMD_RE.test(command)) return
+
+    const json = parseLeadingJsonObject(output)
+    if (json && Array.isArray(json["results"])) {
+      // Structured oa-mcp call response: ONLY inspect failed results (ok === false)
+      for (const rawItem of json["results"]) {
+        if (rawItem === null || typeof rawItem !== "object") continue
+        const item = rawItem as Record<string, unknown>
+        if (item["ok"] !== false) continue
+        const toolPath = typeof item["path"] === "string" ? item["path"] : undefined
+        const err = item["error"]
+        const errMsg =
+          err !== null && typeof err === "object" && typeof (err as Record<string, unknown>)["message"] === "string"
+            ? ((err as Record<string, unknown>)["message"] as string)
+            : typeof err === "string"
+              ? err
+              : ""
+        if (errMsg.trim().length > 0) {
+          pushEntry({ command, toolPath, errorText: errMsg.trim() })
+        }
+      }
+      return
+    }
+
+    // Unstructured command output: only inspect failed invocations (non-zero exit, or explicit error JSON)
+    const isExplicitFailure =
+      (typeof exit === "number" && exit !== 0) ||
+      (json !== null && (json["ok"] === false || typeof json["error"] === "string"))
+    if (!isExplicitFailure) return
+
+    const errText =
+      json !== null && typeof json["error"] === "string" ? json["error"] : output
+    pushEntry({ command, errorText: errText })
+  }
+
   for (const tool of msg.tools) {
+    if (tool.kind !== "command") continue
     if (typeof tool.output === "string" && tool.output.trim().length > 0) {
-      outputs.push(tool.output)
+      inspectInvocation(tool.command ?? "", tool.output, tool.exit)
     }
   }
   if (Array.isArray(msg.activity)) {
     for (const item of msg.activity) {
       if (item.kind === "command" && typeof item.output === "string" && item.output.trim().length > 0) {
-        outputs.push(item.output)
+        inspectInvocation(item.command ?? "", item.output, item.exit)
       }
     }
   }
-  return outputs
+  return entries
+}
+
+const ACTION_KIND_PRIORITY: Record<ConnectorActionKind, number> = {
+  reconnect: 4,
+  enable_mount: 3,
+  configure: 2,
+  connect: 1
 }
 
 export const extractMessageConnectorActions = (
@@ -269,10 +395,46 @@ export const extractMessageConnectorActions = (
     return { actions: [], textWithoutBlocks: rawText }
   }
 
-  const actionsByKey = new Map<string, ConnectorActionCardData>()
+  const actionsBySlot = new Map<string, ConnectorActionCardData>()
   const addAction = (card: ConnectorActionCardData) => {
-    if (!actionsByKey.has(card.key)) {
-      actionsByKey.set(card.key, card)
+    const slot = card.mountId ? `${card.provider}:${card.mountId}` : card.provider
+    const existingSameProviderNoMount = card.mountId ? actionsBySlot.get(card.provider) : undefined
+    if (existingSameProviderNoMount && !existingSameProviderNoMount.mountId) {
+      actionsBySlot.delete(card.provider)
+    }
+    const existing = actionsBySlot.get(slot) ?? existingSameProviderNoMount
+    if (!existing) {
+      // Also avoid adding a mountless card if we already have a mounted card for the same provider
+      if (!card.mountId) {
+        for (const prev of actionsBySlot.values()) {
+          if (prev.provider === card.provider) {
+            if (ACTION_KIND_PRIORITY[card.actionKind] <= ACTION_KIND_PRIORITY[prev.actionKind]) {
+              return
+            }
+          }
+        }
+      }
+      actionsBySlot.set(slot, card)
+      return
+    }
+    if (ACTION_KIND_PRIORITY[card.actionKind] > ACTION_KIND_PRIORITY[existing.actionKind]) {
+      actionsBySlot.set(slot, {
+        ...card,
+        ...(card.mountId || existing.mountId ? { mountId: card.mountId ?? existing.mountId } : {}),
+        ...(card.mountLabel || existing.mountLabel
+          ? { mountLabel: card.mountLabel ?? existing.mountLabel }
+          : {}),
+        ...(card.accountHint || existing.accountHint
+          ? { accountHint: card.accountHint ?? existing.accountHint }
+          : {})
+      })
+    } else if (!existing.mountLabel && card.mountLabel) {
+      actionsBySlot.set(slot, {
+        ...existing,
+        ...(card.mountId ? { mountId: card.mountId } : {}),
+        mountLabel: card.mountLabel,
+        ...(card.accountHint && !existing.accountHint ? { accountHint: card.accountHint } : {})
+      })
     }
   }
 
@@ -325,25 +487,30 @@ export const extractMessageConnectorActions = (
     .replace(/\n{3,}/g, "\n\n")
     .trim()
 
-  // 2. Structured tool / activity error outputs
-  const toolOutputs = collectToolOutputs(msg)
-  const combinedTextContext = `${textWithoutBlocks}\n${toolOutputs.join("\n")}`
-  const ctxMeta = extractMountContext(combinedTextContext)
+  // 2. Structured failed tool / activity error outputs (never scan successful reads/writes)
+  const failedToolErrors = collectFailedToolErrors(msg)
 
-  for (const out of toolOutputs) {
+  for (const entry of failedToolErrors) {
+    const out = entry.errorText
     const isExpired = AUTH_EXPIRED_RE.test(out)
     const isAuthReq = AUTH_REQUIRED_RE.test(out)
     const isMountBlocked = MOUNT_BLOCKED_RE.test(out)
     if (!isExpired && !isAuthReq && !isMountBlocked) continue
 
-    const providers = detectProvidersInText(out)
+    const pathProvider = providerFromToolPath(`${entry.toolPath ?? ""} ${entry.command}`)
+    const textProviders = detectProvidersInText(out)
     const resolvedProviders: ReadonlyArray<ScopedOAuthProviderKind> =
-      providers.length > 0
-        ? providers
-        : out.includes("openagents.drive") || out.includes("mnt_")
-          ? ["google_drive"]
-          : []
-    const outMeta = extractMountContext(out)
+      textProviders.length > 0
+        ? textProviders
+        : pathProvider !== null
+          ? [pathProvider]
+          : out.includes("mnt_") || entry.command.includes("mnt_")
+            ? ["google_drive"]
+            : []
+
+    const cmdMountId =
+      entry.command.match(/\b(mnt_[a-zA-Z0-9_-]{6,})\b/)?.[1] ??
+      out.match(/\b(mnt_[a-zA-Z0-9_-]{6,})\b/)?.[1]
 
     for (const provider of resolvedProviders) {
       const actionKind: ConnectorActionKind = isExpired
@@ -353,14 +520,19 @@ export const extractMessageConnectorActions = (
             ? "configure"
             : "enable_mount"
           : "connect"
+      const scopedMeta = extractMountContextForProvider(
+        `${textWithoutBlocks}\n${out}`,
+        provider,
+        cmdMountId
+      )
       addAction(
         buildCard({
           provider,
           actionKind,
           detail: extractRefreshDetailLine(out, SCOPED_OAUTH_PROVIDERS[provider].shortLabel),
-          mountId: outMeta.mountId ?? ctxMeta.mountId,
-          mountLabel: outMeta.mountLabel ?? ctxMeta.mountLabel,
-          accountHint: outMeta.accountHint ?? ctxMeta.accountHint,
+          mountId: scopedMeta.mountId,
+          mountLabel: scopedMeta.mountLabel,
+          accountHint: scopedMeta.accountHint,
           accessMode: "read_write",
           projectId: options?.projectId
         })
@@ -369,7 +541,7 @@ export const extractMessageConnectorActions = (
   }
 
   // 3. Assistant prose fallback detection (so existing chats render inline cards immediately)
-  if (actionsByKey.size === 0 && textWithoutBlocks.length > 0) {
+  if (actionsBySlot.size === 0 && textWithoutBlocks.length > 0) {
     const isExpired = AUTH_EXPIRED_RE.test(textWithoutBlocks)
     const isAuthReq = AUTH_REQUIRED_RE.test(textWithoutBlocks)
     const isMountBlocked = MOUNT_BLOCKED_RE.test(textWithoutBlocks)
@@ -393,6 +565,7 @@ export const extractMessageConnectorActions = (
               ? "configure"
               : "enable_mount"
             : "connect"
+        const scopedMeta = extractMountContextForProvider(textWithoutBlocks, provider)
         addAction(
           buildCard({
             provider,
@@ -401,9 +574,9 @@ export const extractMessageConnectorActions = (
               textWithoutBlocks,
               SCOPED_OAUTH_PROVIDERS[provider].shortLabel
             ),
-            mountId: ctxMeta.mountId,
-            mountLabel: ctxMeta.mountLabel,
-            accountHint: ctxMeta.accountHint,
+            mountId: scopedMeta.mountId,
+            mountLabel: scopedMeta.mountLabel,
+            accountHint: scopedMeta.accountHint,
             accessMode: "read_write",
             projectId: options?.projectId
           })
@@ -413,7 +586,7 @@ export const extractMessageConnectorActions = (
   }
 
   return {
-    actions: Array.from(actionsByKey.values()),
+    actions: Array.from(actionsBySlot.values()),
     textWithoutBlocks
   }
 }
