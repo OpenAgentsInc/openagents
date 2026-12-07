@@ -203,7 +203,7 @@ describe("Iroh P2P Port Wave P2: Direct-UDP uTP Migration, Zero-Loss Failover & 
         return await waitForFile(inviteFile)
       }
 
-      // 3. Proof (d.1): Downgrade refusal! Strip `pq` from a --require-pqc invite -> host rejects v1 claim
+      // 3. Proof (d.1): Downgrade refusal on BOTH client (default requirePqc=true) AND host!
       const downgradeInviteRaw = await startShareHost("pqc-downgrade-check")
       const decodedForDowngrade = decodeCloudTunnelInvite(downgradeInviteRaw, { allowLoopbackRelay: true })
       expect(typeof decodedForDowngrade.pq).toBe("string")
@@ -212,8 +212,17 @@ describe("Iroh P2P Port Wave P2: Direct-UDP uTP Migration, Zero-Loss Failover & 
       delete strippedObj["pq"]
       delete strippedObj["pqRequired"]
       const downgradedInvite = `oat1_${Buffer.from(JSON.stringify(strippedObj), "utf8").toString("base64url")}`
+      // Client refuses classical v1 downgrade fail-closed by default
       await expect(
         connectRemoteTunnelInvite(downgradedInvite, { allowLoopbackRelay: true, handshakeTimeoutMs: 4_000 })
+      ).rejects.toThrow(/PQC_REQUIRED_DOWNGRADE_REFUSED/)
+      // Even if a client explicitly sets requirePqc: false, the host still refuses classical v1 claim
+      await expect(
+        connectRemoteTunnelInvite(downgradedInvite, {
+          allowLoopbackRelay: true,
+          requirePqc: false,
+          handshakeTimeoutMs: 4_000
+        })
       ).rejects.toThrow(/rejected|closed/i)
 
       // 4. Proof (d.2): Real cross-process hybrid X25519 + ML-KEM-768 handshake (Coax <-> Node 24)
@@ -253,6 +262,40 @@ describe("Iroh P2P Port Wave P2: Direct-UDP uTP Migration, Zero-Loss Failover & 
         expect(statsAfterDirect.directUdpTxFrames).toBeGreaterThan(0)
         expect(statsAfterDirect.directUdpRxFrames).toBeGreaterThan(0)
         expect(statsAfterDirect.relayDataFramesAfterUpgrade).toBe(0)
+
+        // 5b. Proof (a.2): Spoofed high-seq invalid-tag UDP frame MUST NOT advance udpLastRxSeq!
+        const decodedLiveInvite = decodeCloudTunnelInvite(inviteStr, { allowLoopbackRelay: true })
+        const spoofedFrame = Buffer.alloc(64, 0xaa)
+        spoofedFrame[0] = 0x21 // HTUN_MSG_DATA_UDP
+        spoofedFrame.writeBigUInt64BE(999_999_999n, 1) // forged huge seq with invalid Poly1305 tag
+        ;(
+          transport as unknown as {
+            handleEncryptedWireFrame: (
+              wire: Buffer,
+              invite: typeof decodedLiveInvite,
+              pathId: 0 | 1
+            ) => void
+          }
+        ).handleEncryptedWireFrame(spoofedFrame, decodedLiveInvite, 1)
+        const statsAfterSpoof = transport.getTransportStats()
+        expect(statsAfterSpoof.directUdpRxFrames).toBe(statsAfterDirect.directUdpRxFrames)
+        // Subsequent genuine direct-UDP stream MUST still decrypt cleanly!
+        const respAfterSpoof = await transport.fetchImpl(
+          `${transport.virtualOrigin}/v1/chat/completions`,
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ model: "qwen4", stream: true, prompt: "AFTER_SPOOF_PROBE" })
+          }
+        )
+        expect(respAfterSpoof.status).toBe(200)
+        const textAfterSpoof = await respAfterSpoof.text()
+        const toksAfterSpoof = [...textAfterSpoof.matchAll(/"tok":"(tok-\d+)"/g)].map((m) => m[1])
+        expect(toksAfterSpoof).toEqual(Array.from({ length: 20 }, (_, i) => `tok-${i}`))
+        expect(transport.getTransportStats().directUdpRxFrames).toBeGreaterThan(
+          statsAfterDirect.directUdpRxFrames
+        )
+        expect(transport.getTransportStats().relayDataFramesAfterUpgrade).toBe(0)
 
         // 6. Proof (b): Mid-stream UDP blackhole -> seamless WS relay failover with 0 lost / 0 duplicate tokens!
         const relayRxBeforeFailover = statsAfterDirect.relayRxFrames

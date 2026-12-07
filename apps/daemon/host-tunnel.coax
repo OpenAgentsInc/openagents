@@ -334,7 +334,7 @@ htun_confirm_mac :: (
   return hmac_sha256_checked(h2c_key[0..<32], msg[0..<n], out32[0..<32], false) == SHA_OK;
 }
 
-// Computes hardware TEE attestation report_data binding:
+// Computes hardware TEE attestation report_data binding (legacy classical v1):
 //   lower_hex(SHA-256(host_pk(32) || sid_hex(32)))
 htun_attestation_report_data_sha256 :: (host_pk: [] u8, sid_hex: [] u8, out64_hex: [] u8) -> bool {
   if host_pk.count < 32 || sid_hex.count != 32 || out64_hex.count < 64 { return false; }
@@ -344,6 +344,41 @@ htun_attestation_report_data_sha256 :: (host_pk: [] u8, sid_hex: [] u8, out64_he
   if sha256_hash_checked(msg[..], digest[..], false) != SHA_OK { return false; }
   hr := hex_encode_checked(cast(string) digest[..], out64_hex[0..<64], false);
   return hr.error == NC_OK;
+}
+
+// Computes v2 hybrid PQ hardware TEE attestation report_data binding:
+//   lower_hex(SHA-256("oa-infer-tunnel-v2:tee:" || host_pk(32) || sid_hex(32) || SHA-256(host_mlkem_ek)(32)))
+htun_attestation_report_data_pq_sha256 :: (host_pk: [] u8, sid_hex: [] u8, host_mlkem_ek: [] u8, out64_hex: [] u8) -> bool {
+  if host_pk.count < 32 || sid_hex.count != 32 || host_mlkem_ek.count != P2P_MLKEM768_EK_LEN || out64_hex.count < 64 {
+    return false;
+  }
+  ek_hash: [32] u8;
+  if sha256_hash_checked(host_mlkem_ek, ek_hash[..], false) != SHA_OK { return false; }
+  msg: [119] u8;
+  n := hs_cat(msg[..], 0, "oa-infer-tunnel-v2:tee:");
+  for i: 0..<32 { msg[n + i] = host_pk[i]; } n += 32;
+  for i: 0..<32 { msg[n + i] = sid_hex[i]; } n += 32;
+  for i: 0..<32 { msg[n + i] = ek_hash[i]; } n += 32;
+  digest: [32] u8;
+  if sha256_hash_checked(msg[0..<n], digest[..], false) != SHA_OK { return false; }
+  hr := hex_encode_checked(cast(string) digest[..], out64_hex[0..<64], false);
+  return hr.error == NC_OK;
+}
+
+// Resolves default-on hybrid PQC tunnel policy flags (fail-closed by default;
+// classical v1 fallback requires explicit --allow-classical-v1).
+htun_resolve_pqc_flags :: (
+  allow_classical_v1: bool,
+  no_pqc: bool,
+  explicit_require_pqc: bool,
+  explicit_pqc: bool,
+  out_require_pqc: [] bool,
+  out_pqc_enabled: [] bool
+) {
+  req := explicit_require_pqc || !allow_classical_v1;
+  en := req || explicit_pqc || !no_pqc;
+  if out_require_pqc.count >= 1 { out_require_pqc[0] = req; }
+  if out_pqc_enabled.count >= 1 { out_pqc_enabled[0] = en; }
 }
 
 // Computes authenticated P2P direct-UDP hole-punch probe MAC:
@@ -1259,8 +1294,18 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
   att_quote_file := args_value(args, "--attestation-quote-file", "");
   p2p_adv_ip := args_value(args, "--p2p-advertise-ip", "127.0.0.1");
   p2p_probe_addr := args_value(args, "--udp-probe-addr", "");
-  require_pqc := args_has(args, "--require-pqc");
-  pqc_enabled := require_pqc || args_has(args, "--pqc");
+  pqc_req_b: [1] bool;
+  pqc_en_b: [1] bool;
+  htun_resolve_pqc_flags(
+    args_has(args, "--allow-classical-v1"),
+    args_has(args, "--no-pqc"),
+    args_has(args, "--require-pqc"),
+    args_has(args, "--pqc"),
+    pqc_req_b[..],
+    pqc_en_b[..]
+  );
+  require_pqc := pqc_req_b[0];
+  pqc_enabled := pqc_en_b[0];
 
   h_b: [1] HsHost; h := h_b[..];
   _ = hs_key(h[0].secret[..], h[0].x[..], h[0].xhex[..]);
@@ -1347,8 +1392,14 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
     tool_errln("infer share: hex encode failed");
     return 1;
   }
-  if htun_attestation_report_data_sha256(sess[0].host_pk[..], sess[0].sid_hex[..], sess[0].att_report_data_hex[..]) {
-    sess[0].natt_report_data = 64;
+  if sess[0].pqc_enabled {
+    if htun_attestation_report_data_pq_sha256(sess[0].host_pk[..], sess[0].sid_hex[..], sess[0].host_mlkem_ek[..], sess[0].att_report_data_hex[..]) {
+      sess[0].natt_report_data = 64;
+    }
+  } else {
+    if htun_attestation_report_data_sha256(sess[0].host_pk[..], sess[0].sid_hex[..], sess[0].att_report_data_hex[..]) {
+      sess[0].natt_report_data = 64;
+    }
   }
 
   ws_url_b: [512] u8;
@@ -1475,16 +1526,16 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
           for i: 0..<32 { reply_pkt[4 + i] = sess[0].p2p_host_mac[i]; }
           _ = udp_send_ep(sess[0].p2p_udp_fd, rv.from, reply_pkt[..]);
         } else if sess[0].p2p_verified && sess[0].p2p_utp_ready && bt_udp_packet_kind(udp_rx[0..<rv.bytes]) == BT_UDP_KIND_UTP {
-          sess[0].p2p_peer_ep = rv.from;
-          sess[0].p2p_has_peer = true;
           got_u := p2p_utp_on_udp(sess[0].p2p_utp[..], utp_rx_ring[..], now_us, udp_rx[0..<rv.bytes]);
           if got_u >= 0 {
-            sess[0].last_activity_ms = now_ms;
             for fstep: 0..<16 {
               fn := p2p_utp_pop_frame(sess[0].p2p_utp[..], utp_frame_buf[..]);
               if fn <= 0 { break; }
               pf := htun_open_frame_path(sess[0].c2h_key[..], 1, sess[0].udp_last_rx_seq, utp_frame_buf[0..<fn], rx_plain[..]);
               if pf.ok {
+                sess[0].p2p_peer_ep = rv.from;
+                sess[0].p2p_has_peer = true;
+                sess[0].last_activity_ms = now_ms;
                 sess[0].udp_last_rx_seq = pf.seq;
                 payload_s := cast(string) rx_plain[10..<10 + pf.payload_len];
                 htun_handle_inner_frame(rc, h, gw, fl, sess, utp_tx_ring[..], pf, payload_s, plain_scratch[..], wire_scratch[..]);
@@ -1667,4 +1718,70 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
   #assert htun_parse_ipv4("127.0.0.1", ip4[..]) && ip4[0] == 127 && ip4[3] == 1;
   #assert htun_parse_ipv4("34.122.10.255", ip4[..]) && ip4[0] == 34 && ip4[3] == 255;
   #assert !htun_parse_ipv4("256.0.0.1", ip4[..]) && !htun_parse_ipv4("127.0.1", ip4[..]) && !htun_parse_ipv4("abc.0.0.1", ip4[..]);
+
+  // 6. Default-on PQC flag resolution, v2 downgrade refusal, hybrid claim, and TEE mlkem_ek binding
+  f_req: [1] bool; f_en: [1] bool;
+  // Default (no flags): require_pqc = true, pqc_enabled = true
+  htun_resolve_pqc_flags(false, false, false, false, f_req[..], f_en[..]);
+  #assert f_req[0] && f_en[0];
+  // --no-pqc without --allow-classical-v1 still keeps PQC required & enabled
+  htun_resolve_pqc_flags(false, true, false, false, f_req[..], f_en[..]);
+  #assert f_req[0] && f_en[0];
+  // --allow-classical-v1 allows fallback while keeping PQC enabled
+  htun_resolve_pqc_flags(true, false, false, false, f_req[..], f_en[..]);
+  #assert !f_req[0] && f_en[0];
+  // --allow-classical-v1 --no-pqc disables PQC explicitly
+  htun_resolve_pqc_flags(true, true, false, false, f_req[..], f_en[..]);
+  #assert !f_req[0] && !f_en[0];
+  // Explicit --require-pqc overrides --allow-classical-v1
+  htun_resolve_pqc_flags(true, true, true, false, f_req[..], f_en[..]);
+  #assert f_req[0] && f_en[0];
+
+  // Hybrid v2 session enforces downgrade refusal against classical 0x10 and binds mlkem_ek into TEE report_data
+  pq_sess: [1] HtunSession;
+  for i: 0..<32 { pq_sess[0].sid_hex[i] = sid_s[i]; }
+  for i: 0..<32 { pq_sess[0].host_sk[i] = cast(u8) (i + 19); pq_sess[0].claim_secret[i] = cast(u8) (i + 91); }
+  #assert x25519_public_from_secret(pq_sess[0].host_sk[..], pq_sess[0].host_pk[..]);
+  pq_sess[0].pqc_enabled = true;
+  pq_sess[0].require_pqc = true;
+  pq_sess[0].claim_deadline_ms = 5000;
+  pq_seed: [P2P_MLKEM768_SEED_LEN] u8;
+  for i: 0..<P2P_MLKEM768_SEED_LEN { pq_seed[i] = cast,trunc(u8) (i * 13 + 7); }
+  #assert p2p_hybrid_host_keygen(pq_seed[..], pq_sess[0].host_mlkem_ek[..], pq_sess[0].host_mlkem_dk[..]);
+
+  // TEE report_data v2 binds host_mlkem_ek and differs from v1 and from swapped ek
+  tee_v1: [64] u8; tee_v2_a: [64] u8; tee_v2_b: [64] u8;
+  #assert htun_attestation_report_data_sha256(pq_sess[0].host_pk[..], pq_sess[0].sid_hex[..], tee_v1[..]);
+  #assert htun_attestation_report_data_pq_sha256(pq_sess[0].host_pk[..], pq_sess[0].sid_hex[..], pq_sess[0].host_mlkem_ek[..], tee_v2_a[..]);
+  #assert cast(string) tee_v2_a[..] != cast(string) tee_v1[..];
+  swapped_ek := pq_sess[0].host_mlkem_ek;
+  swapped_ek[0] ^= 0x01;
+  #assert htun_attestation_report_data_pq_sha256(pq_sess[0].host_pk[..], pq_sess[0].sid_hex[..], swapped_ek[..], tee_v2_b[..]);
+  #assert cast(string) tee_v2_a[..] != cast(string) tee_v2_b[..];
+  #assert !htun_attestation_report_data_pq_sha256(pq_sess[0].host_pk[..], pq_sess[0].sid_hex[..], swapped_ek[0..<32], tee_v2_b[..]);
+
+  // Classical 0x10 claim is refused when require_pqc is true
+  v1_try: [97] u8;
+  v1_try[0] = HTUN_MSG_CLAIM_REQ;
+  for i: 0..<32 { v1_try[1 + i] = client_pk[i]; v1_try[33 + i] = client_eph_pk[i]; }
+  #assert htun_claim_mac(pq_sess[0].claim_secret[..], pq_sess[0].sid_hex[..], pq_sess[0].host_pk[..], client_pk[..], client_eph_pk[..], v1_try[65..<97]);
+  #assert htun_handle_claim_req(pq_sess[..], v1_try[..], 1000, rep[..]) == -1 && !pq_sess[0].claimed;
+
+  // Valid hybrid 0x13 claim succeeds, derives identical keys, and burns secrets including host_mlkem_dk
+  enc_rand: [32] u8; for i: 0..<32 { enc_rand[i] = cast,trunc(u8) (i * 23 + 3); }
+  mlkem_ct: [P2P_MLKEM768_CT_LEN] u8;
+  cli_pq_ss: [32] u8;
+  #assert p2p_hybrid_client_encaps(pq_sess[0].host_mlkem_ek[..], enc_rand[..], mlkem_ct[..], cli_pq_ss[..]);
+  claim_v2: [1185] u8;
+  claim_v2[0] = HTUN_MSG_CLAIM_REQ_V2;
+  for i: 0..<32 { claim_v2[1 + i] = client_pk[i]; claim_v2[33 + i] = client_eph_pk[i]; }
+  for i: 0..<P2P_MLKEM768_CT_LEN { claim_v2[65 + i] = mlkem_ct[i]; }
+  #assert p2p_hybrid_claim_mac(pq_sess[0].claim_secret[..], pq_sess[0].sid_hex[..], pq_sess[0].host_pk[..], client_pk[..], client_eph_pk[..], mlkem_ct[..], claim_v2[1153..<1185]);
+  cli_x_ss2: [32] u8; cli_c2h2: [32] u8; cli_h2c2: [32] u8;
+  #assert x25519_ecdh(client_eph_sk[..], pq_sess[0].host_pk[..], cli_x_ss2[..]);
+  #assert p2p_hybrid_derive_keys(pq_sess[0].claim_secret[..], cli_x_ss2[..], cli_pq_ss[..], pq_sess[0].sid_hex[..], pq_sess[0].host_pk[..], client_pk[..], client_eph_pk[..], cli_c2h2[..], cli_h2c2[..]);
+  #assert htun_handle_claim_req(pq_sess[..], claim_v2[..], 1000, rep[..]) == 33 && pq_sess[0].claimed && pq_sess[0].kex_mode == P2P_KEX_MODE_HYBRID_MLKEM768_V2;
+  #assert cb_ct_equal(pq_sess[0].c2h_key[..], cli_c2h2[..]) == CB_MAX64;
+  #assert cb_ct_equal(pq_sess[0].h2c_key[..], cli_h2c2[..]) == CB_MAX64;
+  #assert crypto_zeroed(pq_sess[0].claim_secret[..]) && crypto_zeroed(pq_sess[0].host_sk[..]) && crypto_zeroed(pq_sess[0].host_mlkem_dk[..]);
 }

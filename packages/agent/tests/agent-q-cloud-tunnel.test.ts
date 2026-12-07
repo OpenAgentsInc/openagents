@@ -18,6 +18,7 @@ import {
   type AgentQRouteTelemetryEvent
 } from "../src/index.ts"
 import { decodeCloudTunnelInvite } from "@openagentsinc/shared/agent-q-routing.ts"
+import { parseHostTelemetry } from "../src/q/remoteTunnelAttestation.ts"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "../../..")
@@ -235,8 +236,11 @@ describe("Agent Q Wave C2: Non-Tailscale Cloud GPU E2EE Tunnel & Pinned Direct H
       procs.push(shareProc)
       const inviteStr = await waitForFile(inviteFile)
       expect(inviteStr.startsWith("oat1_")).toBe(true)
+      const decodedDefaultInvite = decodeCloudTunnelInvite(inviteStr, { allowLoopbackRelay: true })
+      expect(typeof decodedDefaultInvite.pq).toBe("string")
+      expect(decodedDefaultInvite.pqRequired).toBe(true)
 
-      // 3. Claim invite with RemoteQwen4Client (Phase-1 Claim-and-Pin)
+      // 3. Claim invite with RemoteQwen4Client (Phase-1 Claim-and-Pin, default hybrid PQ v2)
       const remoteClient = new RemoteQwen4Client({ stateDir: null, deviceLabel: "Mac-C2-Test" })
       claimedSession = await remoteClient.claimTunnelInvite(inviteStr, {
         sessionId: "ses-c2-cloud",
@@ -245,6 +249,7 @@ describe("Agent Q Wave C2: Non-Tailscale Cloud GPU E2EE Tunnel & Pinned Direct H
         allowLoopbackRelay: true,
         keepaliveMs: 0
       })
+      expect(claimedSession.transport.getKexMode()).toBe("hybrid_x25519_mlkem768_v2")
       expect(claimedSession.route.kind).toBe("cloud_e2ee_tunnel")
       expect(claimedSession.route.trustTier).toBe("external_cloud")
       expect(claimedSession.route.secretEgressPolicy).toBe("scrub_secrets")
@@ -591,7 +596,36 @@ describe("Agent Q Wave C2: Non-Tailscale Cloud GPU E2EE Tunnel & Pinned Direct H
       procs.push(share1)
       const inv1Str = await waitForFile(invFile1, 10_000)
       const inv1Decoded = decodeCloudTunnelInvite(inv1Str, { allowLoopbackRelay: true })
-      const expectedReportData = computeAttestationReportDataSha256(inv1Decoded.h, inv1Decoded.s)
+      expect(typeof inv1Decoded.pq).toBe("string")
+      expect(inv1Decoded.pqRequired).toBe(true)
+      const expectedReportData = computeAttestationReportDataSha256(
+        inv1Decoded.h,
+        inv1Decoded.s,
+        inv1Decoded.pq
+      )
+      const legacyV1ReportData = computeAttestationReportDataSha256(inv1Decoded.h, inv1Decoded.s)
+      expect(expectedReportData).not.toBe(legacyV1ReportData)
+
+      // Swapped `invite.pq` MUST be rejected because TEE `report_data` binds SHA-256(host_mlkem_ek)
+      const swappedEkBuf = Buffer.from(inv1Decoded.pq!, "base64url")
+      swappedEkBuf[0] ^= 0x01
+      const swappedInvite = { ...inv1Decoded, pq: swappedEkBuf.toString("base64url") }
+      expect(() =>
+        parseHostTelemetry(
+          {
+            zdr: true,
+            attestationKind: "tdx",
+            attestation: {
+              kind: "tdx",
+              reportDataSha256: expectedReportData,
+              quoteBase64: quoteBytes.toString("base64")
+            }
+          },
+          swappedInvite,
+          () => true,
+          true
+        )
+      ).toThrow(/report_data mismatch/i)
 
       let verifiedClaimSeen = false
       transport1 = await connectRemoteTunnelInvite(inv1Str, {

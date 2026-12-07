@@ -753,6 +753,7 @@ export class RemoteQwen4Client {
       readonly executionCwd: string
       readonly failoverPolicy?: QSplitFailoverPolicy | undefined
       readonly allowLoopbackRelay?: boolean | undefined
+      readonly requirePqc?: boolean | undefined
       readonly handshakeTimeoutMs?: number | undefined
       readonly keepaliveMs?: number | undefined
       readonly autoUpgradeDirectUdp?: boolean | undefined
@@ -765,6 +766,7 @@ export class RemoteQwen4Client {
     const transport = await RemoteTunnelTransport.connect(oat1Invite, {
       devicePubkeyHex: this.devicePubkey,
       allowLoopbackRelay: opts.allowLoopbackRelay,
+      requirePqc: opts.requirePqc,
       handshakeTimeoutMs: opts.handshakeTimeoutMs,
       keepaliveMs: opts.keepaliveMs,
       onTelemetry: opts.onTelemetry,

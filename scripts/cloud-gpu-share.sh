@@ -189,6 +189,7 @@ fi
 # 5. Launch ephemeral 2-phase Claim-and-Pin E2EE tunnel & print /infer connect snippet
 echo "[openagents-gpu] Opening ephemeral E2EE tunnel to ${RELAY_URL} (Ctrl+C revokes immediately)..."
 "$HOST_BIN" infer share --ephemeral \
+  --require-pqc \
   --relay "$RELAY_URL" \
   --upstream-port "$UPSTREAM_PORT" \
   --claim-timeout "$CLAIM_TIMEOUT" \

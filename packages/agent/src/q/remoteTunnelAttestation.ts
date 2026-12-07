@@ -18,18 +18,43 @@ export type RemoteTunnelAttestationQuoteVerifier = (claim: {
 }) => boolean
 
 /**
- * Computes canonical Confidential Computing TEE `report_data` binding (#14414 Wave C4):
- *   `lower_hex(SHA-256(host_pk_bytes(32) || sid_ascii_bytes(32)))`
- * Byte-compatible with `apps/daemon/host-tunnel.coax::htun_attestation_report_data_sha256`.
+ * Computes canonical Confidential Computing TEE `report_data` binding (#14414 Wave C4, PQ v2):
+ *   - When `pqEkBase64Url` is present (default hybrid X25519 + ML-KEM-768):
+ *     `lower_hex(SHA-256("oa-infer-tunnel-v2:tee:" || host_pk_bytes(32) || sid_ascii_bytes(32) || SHA-256(host_mlkem_ek)(32)))`
+ *     Byte-compatible with `apps/daemon/host-tunnel.coax::htun_attestation_report_data_pq_sha256`.
+ *   - Legacy classical v1 (`--allow-classical-v1 --no-pqc`, no `pqEkBase64Url`):
+ *     `lower_hex(SHA-256(host_pk_bytes(32) || sid_ascii_bytes(32)))`
+ *     Byte-compatible with `apps/daemon/host-tunnel.coax::htun_attestation_report_data_sha256`.
  */
 export const computeAttestationReportDataSha256 = (
   hostPkHex: string,
-  sidHex: string
+  sidHex: string,
+  pqEkBase64Url?: string | undefined
 ): string => {
   const hostPk = Buffer.from(hostPkHex.trim().toLowerCase(), "hex")
   const sidBytes = Buffer.from(sidHex.trim().toLowerCase(), "ascii")
   if (hostPk.length !== 32 || sidBytes.length !== 32) {
     throw new Error("Invalid host_pk or sid length for attestation report_data computation.")
+  }
+  if (typeof pqEkBase64Url === "string" && pqEkBase64Url.trim().length > 0) {
+    const ekRaw = Buffer.from(pqEkBase64Url.trim(), "base64url")
+    if (ekRaw.length !== 1184) {
+      throw new Error(
+        `Invalid ML-KEM-768 encapsulation key length for attestation report_data (${ekRaw.length}).`
+      )
+    }
+    const ekSha256 = crypto.createHash("sha256").update(ekRaw).digest()
+    return crypto
+      .createHash("sha256")
+      .update(
+        Buffer.concat([
+          Buffer.from("oa-infer-tunnel-v2:tee:", "ascii"),
+          hostPk,
+          sidBytes,
+          ekSha256
+        ])
+      )
+      .digest("hex")
   }
   return crypto.createHash("sha256").update(Buffer.concat([hostPk, sidBytes])).digest("hex")
 }
@@ -99,7 +124,7 @@ export const parseHostTelemetry = (
         ? attObj["reportDataSha256"].trim().toLowerCase()
         : ""
     const quoteBytes = quoteB64.length > 0 ? Buffer.from(quoteB64, "base64") : Buffer.alloc(0)
-    const expectedReportData = computeAttestationReportDataSha256(invite.h, invite.s)
+    const expectedReportData = computeAttestationReportDataSha256(invite.h, invite.s, invite.pq)
     const reportDataBound =
       /^[0-9a-f]{64}$/.test(reportDataHex) &&
       crypto.timingSafeEqual(Buffer.from(reportDataHex, "hex"), Buffer.from(expectedReportData, "hex"))

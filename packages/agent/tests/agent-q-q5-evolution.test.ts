@@ -202,22 +202,90 @@ describe("Agent Q Phase Q5 — Post-Quantum Rollouts, Pylon DiLoCo, BEP 52, Micr
       published_at: 1_796_540_500
     }
     const digest = canonicalizeNipOptSigningDigest(baseFields)
+    const slhSigHex = digest.repeat(245) + digest.slice(0, 32) // 7856 bytes = 15712 hex chars
     const record: NipOptRecordV1 = {
       ...baseFields,
       schnorr_sig: digest.repeat(2),
-      pq_sig: digest.repeat(4)
+      pq_sig: slhSigHex
     }
 
     expect(
       verifyNipOptRecord(record, {
         exposureContaminated: false,
-        verifySignatures: (d, r) => r.schnorr_sig === d.repeat(2) && r.pq_sig === d.repeat(4)
+        verifySignatures: (d, r) => r.schnorr_sig === d.repeat(2) && r.pq_sig === slhSigHex
       })
     ).toEqual({ admitted: true, reason: "ok", digestHex: digest })
 
+    // Missing signature verifier MUST fail closed!
+    expect(
+      verifyNipOptRecord(
+        record,
+        {
+          exposureContaminated: false
+        } as unknown as Parameters<typeof verifyNipOptRecord>[1]
+      )
+    ).toEqual({ admitted: false, reason: "missing_signature_verifier", digestHex: digest })
+
+    // Invalid verifier result fails closed
     expect(
       verifyNipOptRecord(record, {
-        exposureContaminated: true
+        exposureContaminated: false,
+        verifySignatures: () => false
+      })
+    ).toEqual({ admitted: false, reason: "hybrid_signature_verification_failed", digestHex: digest })
+
+    // Short / non-hex / uppercase signatures or keys MUST be rejected
+    expect(
+      verifyNipOptRecord(
+        { ...record, pq_sig: digest.repeat(4) },
+        { exposureContaminated: false, verifySignatures: () => true }
+      )
+    ).toEqual({ admitted: false, reason: "malformed_hybrid_signature", digestHex: "" })
+
+    expect(
+      verifyNipOptRecord(
+        { ...record, schnorr_sig: record.schnorr_sig.toUpperCase() },
+        { exposureContaminated: false, verifySignatures: () => true }
+      )
+    ).toEqual({ admitted: false, reason: "malformed_hybrid_signature", digestHex: "" })
+
+    expect(
+      verifyNipOptRecord(
+        { ...record, pq_pubkey: `g${record.pq_pubkey.slice(1)}` },
+        { exposureContaminated: false, verifySignatures: () => true }
+      )
+    ).toEqual({ admitted: false, reason: "malformed_hybrid_signature", digestHex: "" })
+
+    // ML-DSA-65 exact FIPS 204 lengths: pubkey = 3904 hex (1952 B), sig = 6618 hex (3309 B)
+    const mldsaBase = {
+      ...baseFields,
+      pq_alg: "ml-dsa-65" as const,
+      pq_pubkey: "a".repeat(3904)
+    }
+    const mldsaDigest = canonicalizeNipOptSigningDigest(mldsaBase)
+    const mldsaSigHex = mldsaDigest.repeat(103) + mldsaDigest.slice(0, 26) // 6618 hex chars
+    const mldsaRecord: NipOptRecordV1 = {
+      ...mldsaBase,
+      schnorr_sig: mldsaDigest.repeat(2),
+      pq_sig: mldsaSigHex
+    }
+    expect(
+      verifyNipOptRecord(mldsaRecord, {
+        exposureContaminated: false,
+        verifySignatures: (d, r) => r.schnorr_sig === d.repeat(2) && r.pq_sig === mldsaSigHex
+      })
+    ).toEqual({ admitted: true, reason: "ok", digestHex: mldsaDigest })
+    expect(
+      verifyNipOptRecord(
+        { ...mldsaRecord, pq_sig: mldsaSigHex.slice(0, -2) },
+        { exposureContaminated: false, verifySignatures: () => true }
+      )
+    ).toEqual({ admitted: false, reason: "malformed_hybrid_signature", digestHex: "" })
+
+    expect(
+      verifyNipOptRecord(record, {
+        exposureContaminated: true,
+        verifySignatures: () => true
       }).admitted
     ).toBe(false)
 

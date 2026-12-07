@@ -28,9 +28,9 @@ ARC_FRESH :: 176;
 ARC_WRAP_WORK :: NIP59_WORK;
 ARC_PQ_SCHEMA_V2 :: "openagents.auth.recovery-notice.v2";
 ARC_PQ_ALG_V2 :: "hybrid-x25519-mlkem768-xchacha20poly1305";
-ARC_INNER_MAX :: 16384;
+ARC_INNER_MAX :: XCP_MAX_TEXT; // 4096 B ceiling enforced by pqc_envelope_seal_det / XChaCha20-Poly1305
 ARC_SEALED_MAX :: ARC_INNER_MAX + PQC_SEAL768_OVERHEAD;
-ARC_B64_MAX :: 24576;
+ARC_B64_MAX :: 8192;
 
 ARC_POLICY_READ_BOTH :: 0;
 ARC_POLICY_REQUIRE_PQ_V2 :: 1;
@@ -129,19 +129,23 @@ arc_wrap :: (author: [] u8, reader: [] u8, now: int, content: [] u8, fresh: [] u
   return w.written;
 }
 
+arc_pq_inner_fits :: (n: int) -> bool #effects(all) {
+  return n > 0 && n <= ARC_INNER_MAX;
+}
+
 // Wraps a NIP-59 recovery notice in an outer hybrid X25519 + ML-KEM-768 + XChaCha20-Poly1305 envelope.
 arc_wrap_pq :: (author: [] u8, reader_nostr32: [] u8, reader_pq_pub1216: [] u8, kid: int, now: int, content: [] u8, fresh176: [] u8, pq_rand88: [] u8, work: [] u8, out: [] u8) -> int #export_c #effects(all) {
   if reader_pq_pub1216.count != PQC_KEM768_PUB_BYTES || pq_rand88.count != PQC_SEAL768_RAND_BYTES || kid < 1 { return -1; }
   inner: [ARC_INNER_MAX] u8;
-  defer secure_zero(inner[..]);
+  defer { secure_zero(inner[..]); #assert crypto_zeroed(inner[..]); }
   in_n := arc_wrap(author, reader_nostr32, now, content, fresh176, work, inner[..]);
-  if in_n <= 0 { return -1; }
+  if !arc_pq_inner_fits(in_n) { return -1; }
 
   rx_hex: [64] u8;
   arc_hex64(reader_nostr32, rx_hex[..]);
   aad: [112] u8;
   aad_n := arc_pq_aad(rx_hex[..], aad[..]);
-  if aad_n <= 0 { return -1; }
+  if aad_n <= 0 { return -1; } // mutant: equivalent (rx_hex is [64] u8 and aad is [112] u8 so arc_pq_aad always returns 99)
 
   sealed: [ARC_SEALED_MAX] u8;
   sn := in_n + PQC_SEAL768_OVERHEAD;
@@ -150,7 +154,7 @@ arc_wrap_pq :: (author: [] u8, reader_nostr32: [] u8, reader_pq_pub1216: [] u8, 
   }
   cb64: [ARC_B64_MAX] u8;
   bn := b64_encode(cast(string) sealed[0..<sn], cb64[..]);
-  if bn <= 0 { return -1; }
+  if bn <= 0 { return -1; } // mutant: equivalent (sn <= ARC_SEALED_MAX = 5267 so base64 length <= 7024 <= ARC_B64_MAX = 8192)
 
   o: [1] Jo; jo_start(o[..], out);
   jo_obj(o[..]);
@@ -302,4 +306,90 @@ ARC_SEVEN_F :: "legal winner thank year wave sausage worth useful legal winner t
   v2_buf[cap_pos] = ifx orig == 'A' then cast(u8) 'B' else cast(u8) 'A';
   #assert arc_unwrap_pq(reader_sk[..], reader_x[..], pq_dk[..], 7, cast(string) v2_buf[0..<v2_n], ARC_POLICY_REQUIRE_PQ_V2, work[..], rumor_out[..]) == ARC_ERR_BAD;
   v2_buf[cap_pos] = orig;
+}
+
+#test "auth-recover-crypto: PQ v2 parameter guards and 4096 B ceiling predicate" {
+  #assert ARC_INNER_MAX == 4096;
+  #assert !arc_pq_inner_fits(0) && arc_pq_inner_fits(1) && arc_pq_inner_fits(ARC_INNER_MAX) && !arc_pq_inner_fits(ARC_INNER_MAX + 1);
+
+  author: [32] u8; reader_x: [32] u8;
+  pq_pub: [PQC_KEM768_PUB_BYTES] u8;
+  pq_rand: [PQC_SEAL768_RAND_BYTES] u8;
+  fresh: [ARC_FRESH] u8;
+  work: [ARC_WRAP_WORK] u8;
+  msg: [4] u8;
+  out: [64] u8;
+  for i: 0..<64 { out[i] = 0x5a; }
+  #assert arc_wrap_pq(author[..], reader_x[..], pq_pub[0..<10], 1, 1762900000, msg[..], fresh[..], pq_rand[..], work[..], out[..]) == -1;
+  #assert arc_wrap_pq(author[..], reader_x[..], pq_pub[..], 1, 1762900000, msg[..], fresh[..], pq_rand[0..<10], work[..], out[..]) == -1;
+  #assert arc_wrap_pq(author[..], reader_x[..], pq_pub[..], 0, 1762900000, msg[..], fresh[..], pq_rand[..], work[..], out[..]) == -1;
+  #assert out[0] == 0x5a && out[63] == 0x5a;
+}
+
+#test "auth-recover-crypto: PQ v2 exact 4096 B ceiling acceptance, 4097 B refusal, kid=1 & capacity bounds" #steps 800000000 {
+  author: [32] u8; for i: 0..<32 { author[i] = cast(u8) (i + 1); }
+  reader_sk: [32] u8; reader_sk[31] = 1;
+  reader_pub_hex: [64] u8;
+  #assert arc_public(reader_sk[..], reader_pub_hex[..]);
+  reader_x: [32] u8;
+  #assert hex_decode_checked(cast(string) reader_pub_hex[..], reader_x[..], false).error == NC_OK;
+
+  pq_seed: [96] u8; for i: 0..<96 { pq_seed[i] = cast,trunc(u8) (i * 19 + 5); }
+  pq_pub: [PQC_KEM768_PUB_BYTES] u8;
+  pq_dk: [PQC_KEM768_DK_BYTES] u8;
+  #assert pqc_kem768_keygen(pq_seed[..], pq_pub[..], pq_dk[..]);
+
+  fresh: [ARC_FRESH] u8; for i: 0..<ARC_FRESH { fresh[i] = cast(u8) ((7 * i + 13) % 251); }
+  pq_rand: [PQC_SEAL768_RAND_BYTES] u8; for i: 0..<PQC_SEAL768_RAND_BYTES { pq_rand[i] = cast,trunc(u8) (i * 29 + 11); }
+  work: [ARC_WRAP_WORK] u8;
+  msg_b: [16] u8; msg := arc_text("kid1 check", msg_b[..]);
+  v2_buf: [8192] u8;
+
+  // kid == 1 accepted; bad ML-KEM pubkey & tiny output buffer refused cleanly with -1
+  #assert arc_wrap_pq(author[..], reader_x[..], pq_pub[..], 1, 1762900000, msg, fresh[..], pq_rand[..], work[..], v2_buf[..]) > 0;
+  bad_pq_pub: [PQC_KEM768_PUB_BYTES] u8;
+  for i: 0..<PQC_KEM768_PUB_BYTES { bad_pq_pub[i] = 0xff; }
+  #assert arc_wrap_pq(author[..], reader_x[..], bad_pq_pub[..], 1, 1762900000, msg, fresh[..], pq_rand[..], work[..], v2_buf[..]) == -1;
+  tiny_out: [32] u8;
+  #assert arc_wrap_pq(author[..], reader_x[..], pq_pub[..], 1, 1762900000, msg, fresh[..], pq_rand[..], work[..], tiny_out[..]) == -1;
+
+  // Exact 4096 B accepted & round-trips; 4097 B refused before touching output
+  max_in: [ARC_INNER_MAX] u8;
+  for i: 0..<ARC_INNER_MAX { max_in[i] = cast,trunc(u8) (i * 7 + 3); }
+  max_aad: [112] u8;
+  max_aad_n := arc_pq_aad(reader_pub_hex[..], max_aad[..]);
+  #assert max_aad_n > 0;
+  max_sealed: [ARC_SEALED_MAX] u8;
+  max_opened: [ARC_INNER_MAX] u8;
+  #assert pqc_envelope_seal_det(pq_pub[..], 7, max_aad[0..<max_aad_n], max_in[..], pq_rand[..], max_sealed[..]);
+  #assert pqc_envelope_open(pq_dk[..], 7, max_aad[0..<max_aad_n], max_sealed[..], max_opened[..]);
+  #assert cb_ct_equal(max_opened[..], max_in[..]) == CB_MAX64;
+
+  over_in: [ARC_INNER_MAX + 1] u8;
+  for i: 0..<over_in.count { over_in[i] = cast(u8) 'X'; }
+  over_sealed: [ARC_SEALED_MAX + 1] u8;
+  for i: 0..<over_sealed.count { over_sealed[i] = 0x5a; }
+  #assert !pqc_envelope_seal_det(pq_pub[..], 7, max_aad[0..<max_aad_n], over_in[..], pq_rand[..], over_sealed[..]);
+  #assert over_sealed[0] == 0x5a && over_sealed[over_sealed.count - 1] == 0x5a;
+
+  guard_out: [256] u8;
+  for i: 0..<guard_out.count { guard_out[i] = 0x5a; }
+  #assert arc_wrap_pq(author[..], reader_x[..], pq_pub[..], 7, 1762900000, over_in[..], fresh[..], pq_rand[..], work[..], guard_out[..]) == -1;
+  #assert guard_out[0] == 0x5a && guard_out[255] == 0x5a;
+
+  over_b64: [ARC_B64_MAX] u8;
+  obn := b64_encode(cast(string) over_sealed[..], over_b64[..]);
+  #assert obn > 0;
+  over_env: [8192] u8;
+  oe: [1] Jo; jo_start(oe[..], over_env[..]);
+  jo_obj(oe[..]);
+  jo_key(oe[..], "alg"); jo_str(oe[..], ARC_PQ_ALG_V2);
+  jo_key(oe[..], "capsule"); jo_str(oe[..], cast(string) over_b64[0..<obn]);
+  jo_key(oe[..], "kid"); jo_int(oe[..], 7);
+  jo_key(oe[..], "recipient"); jo_str(oe[..], cast(string) reader_pub_hex[..]);
+  jo_key(oe[..], "schema"); jo_str(oe[..], ARC_PQ_SCHEMA_V2);
+  jo_end(oe[..]);
+  #assert !oe[0].bad;
+  #assert arc_unwrap_pq(reader_sk[..], reader_x[..], pq_dk[..], 7, cast(string) over_env[0..<oe[0].n], ARC_POLICY_REQUIRE_PQ_V2, work[..], guard_out[..]) == ARC_ERR_BAD;
+  #assert guard_out[0] == 0x5a && guard_out[255] == 0x5a;
 }

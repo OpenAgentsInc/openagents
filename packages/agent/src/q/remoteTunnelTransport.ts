@@ -84,6 +84,8 @@ export interface RemoteTunnelP2pResult {
 export interface ConnectRemoteTunnelOptions {
   readonly devicePubkeyHex?: string | undefined
   readonly allowLoopbackRelay?: boolean | undefined
+  /** Require hybrid X25519 + ML-KEM-768 PQC handshake (default: true). Never silently downgrade to classical v1. */
+  readonly requirePqc?: boolean | undefined
   readonly handshakeTimeoutMs?: number | undefined
   readonly keepaliveMs?: number | undefined
   /** Optional hardware root-CA quote verifier (Intel TDX / AMD SEV-SNP / NVIDIA CC). */
@@ -226,6 +228,24 @@ export class RemoteTunnelTransport {
     if (invite.exp <= Date.now()) {
       throw new Error("Cloud GPU tunnel invite has expired.")
     }
+    const requirePqc = opts.requirePqc !== false || invite.pqRequired === true
+    const hasPqInviteKey = typeof invite.pq === "string" && invite.pq.trim().length > 0
+    if (requirePqc && !hasPqInviteKey) {
+      throw new Error(
+        "PQC_REQUIRED_DOWNGRADE_REFUSED: Cloud GPU tunnel invite is missing required ML-KEM-768 encapsulation key (pq)."
+      )
+    }
+    let decodedPqEk: Buffer | null = null
+    if (hasPqInviteKey) {
+      const ekRaw = Buffer.from(invite.pq!.trim(), "base64url")
+      if (ekRaw.length !== MLKEM768_EK_BYTES) {
+        const prefix = requirePqc ? "PQC_REQUIRED_DOWNGRADE_REFUSED: " : ""
+        throw new Error(
+          `${prefix}Invalid ML-KEM-768 encapsulation key length in invite (${ekRaw.length}).`
+        )
+      }
+      decodedPqEk = ekRaw
+    }
     const devicePubkeyHex =
       opts.devicePubkeyHex && /^[0-9a-f]{64}$/i.test(opts.devicePubkeyHex)
         ? opts.devicePubkeyHex.toLowerCase()
@@ -316,13 +336,9 @@ export class RemoteTunnelTransport {
 
       let kexMode: RemoteTunnelKexMode = "x25519_v1"
       let mlkemShared: Buffer | null = null
-      if (typeof invite.pq === "string" && invite.pq.length > 0) {
-        const ekRaw = Buffer.from(invite.pq, "base64url")
-        if (ekRaw.length !== MLKEM768_EK_BYTES) {
-          throw new Error(`Invalid ML-KEM-768 encapsulation key length in invite (${ekRaw.length}).`)
-        }
+      if (decodedPqEk !== null) {
         const pqPubKey = crypto.createPublicKey({
-          key: Buffer.concat([MLKEM768_SPKI_PREFIX, ekRaw]),
+          key: Buffer.concat([MLKEM768_SPKI_PREFIX, decodedPqEk]),
           format: "der",
           type: "spki"
         })
@@ -919,15 +935,11 @@ export class RemoteTunnelTransport {
     const seq = wire.readBigUInt64BE(1)
     if (pathId === 1) {
       if (seq <= this.udpLastRxSeq) return
-      this.udpLastRxSeq = seq
-      this.directUdpRxFrames += 1
     } else {
       if (seq <= this.lastRxSeq) {
         this.handleTransportClosed("replay_seq_error")
         return
       }
-      this.lastRxSeq = seq
-      this.relayRxFrames += 1
     }
     let inner: Buffer
     try {
@@ -946,6 +958,13 @@ export class RemoteTunnelTransport {
     } catch {
       if (pathId === 0) this.handleTransportClosed("aead_auth_failed")
       return
+    }
+    if (pathId === 1) {
+      this.udpLastRxSeq = seq
+      this.directUdpRxFrames += 1
+    } else {
+      this.lastRxSeq = seq
+      this.relayRxFrames += 1
     }
     if (inner.length < 10) {
       if (pathId === 0) this.handleTransportClosed("truncated_frame")

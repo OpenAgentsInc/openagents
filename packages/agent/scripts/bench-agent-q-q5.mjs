@@ -271,13 +271,17 @@ async function main() {
     published_at: Math.floor(Date.now() / 1_000)
   }
   const nipOptDigest = canonicalizeNipOptSigningDigest(nipOptUnsigned)
+  const nipOptSlhSigHex = nipOptDigest.repeat(245) + nipOptDigest.slice(0, 32) // 7856 B = 15712 hex
   const nipOptCheck = verifyNipOptRecord(
     {
       ...nipOptUnsigned,
       schnorr_sig: nipOptDigest.repeat(2),
-      pq_sig: nipOptDigest.repeat(4)
+      pq_sig: nipOptSlhSigHex
     },
-    { exposureContaminated: false }
+    {
+      exposureContaminated: false,
+      verifySignatures: (d, r) => r.schnorr_sig === d.repeat(2) && r.pq_sig === nipOptSlhSigHex
+    }
   )
 
   // 3. Boot REAL arm64 Linux Micro-VM (`Virtualization.framework` + `VirtioFS` + `vsock`) via `world.macos-microvm`

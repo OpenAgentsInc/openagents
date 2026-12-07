@@ -497,11 +497,22 @@ export const canonicalizeNipOptSigningDigest = (
   return crypto.createHash("sha256").update(canonical, "utf8").digest("hex")
 }
 
+const LOWER_HEX_RE = /^[0-9a-f]+$/
+const isExactLowerHex = (value: string, expectedLen: number): boolean =>
+  typeof value === "string" && value.length === expectedLen && LOWER_HEX_RE.test(value)
+
+const NIP_OPT_PQ_HEX_LENGTHS: Readonly<
+  Record<PqSignatureAlg, { readonly pubkeyHexLen: number; readonly sigHexLen: number }>
+> = {
+  "ml-dsa-65": { pubkeyHexLen: 3904, sigHexLen: 6618 },
+  "slh-dsa-sha2-128s": { pubkeyHexLen: 64, sigHexLen: 15712 }
+}
+
 export const verifyNipOptRecord = (
   record: NipOptRecordV1,
   options: {
     readonly exposureContaminated: boolean
-    readonly verifySignatures?: ((digestHex: string, record: NipOptRecordV1) => boolean) | undefined
+    readonly verifySignatures: (digestHex: string, record: NipOptRecordV1) => boolean
   }
 ): { readonly admitted: boolean; readonly reason: string; readonly digestHex: string } => {
   if (record.schema !== Q_NIP_OPT_WIRE_SCHEMA) {
@@ -518,7 +529,7 @@ export const verifyNipOptRecord = (
     record.base_loss_units <= record.cand_loss_units ||
     record.pass_bps < 0 ||
     record.pass_bps > 10_000 ||
-    record.lora_sha256.length !== 64
+    !isExactLowerHex(record.lora_sha256, 64)
   ) {
     return { admitted: false, reason: "loss_not_improved_or_invalid_bounds", digestHex: "" }
   }
@@ -528,17 +539,21 @@ export const verifyNipOptRecord = (
   ) {
     return { admitted: false, reason: "unsupported_pq_alg", digestHex: "" }
   }
+  const expectedPqLens = NIP_OPT_PQ_HEX_LENGTHS[record.pq_alg]
   if (
-    record.schnorr_pubkey.length !== 64 ||
-    record.schnorr_sig.length !== 128 ||
-    record.pq_pubkey.length < 64 ||
-    record.pq_sig.length < 128
+    !isExactLowerHex(record.schnorr_pubkey, 64) ||
+    !isExactLowerHex(record.schnorr_sig, 128) ||
+    !isExactLowerHex(record.pq_pubkey, expectedPqLens.pubkeyHexLen) ||
+    !isExactLowerHex(record.pq_sig, expectedPqLens.sigHexLen)
   ) {
     return { admitted: false, reason: "malformed_hybrid_signature", digestHex: "" }
   }
 
   const digestHex = canonicalizeNipOptSigningDigest(record)
-  if (options.verifySignatures && !options.verifySignatures(digestHex, record)) {
+  if (typeof options.verifySignatures !== "function") {
+    return { admitted: false, reason: "missing_signature_verifier", digestHex }
+  }
+  if (!options.verifySignatures(digestHex, record)) {
     return { admitted: false, reason: "hybrid_signature_verification_failed", digestHex }
   }
   return { admitted: true, reason: "ok", digestHex }
