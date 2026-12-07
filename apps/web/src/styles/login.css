@@ -13,7 +13,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  /* `safe`: on a short screen the form starts at the top, not above it. */
+  justify-content: safe center;
   padding: 32px 24px 64px;
   overflow-x: hidden;
   overflow-y: auto;
