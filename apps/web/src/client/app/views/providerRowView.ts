@@ -1,13 +1,13 @@
 import { Html } from "effect/ui/html"
 import { RowList, type RingGlyphOptions, type RowHint, type UiSlot } from "@openagentsinc/ui"
 import { Button } from "@openagentsinc/ui/primitives"
-import { SettingsAdvanced, SettingsNote, SettingsRow } from "@openagentsinc/ui/workbench"
+import { SettingsFold, SettingsNote, SettingsRow } from "@openagentsinc/ui/workbench"
 import { AppMsg } from "../msg.ts"
 import type { AppModel } from "../schemas.ts"
 
 /**
- * One provider in the settings "Providers" section: one row at rest, its
- * `Advanced` fold directly under it, and one error line when it failed.
+ * One provider in the settings "Providers" section: one row. Clicking the row
+ * opens its fold. A failure shows as the row's ring and one muted reason.
  */
 
 export type ProviderRingState = "ok" | "warn" | "alert" | "idle" | "working"
@@ -99,13 +99,30 @@ export interface ProviderBlockOptions {
   readonly foldRows?: ReadonlyArray<UiSlot<AppMsg> | null> | undefined
   readonly foldChildren?: ReadonlyArray<UiSlot<AppMsg> | null> | undefined
   readonly error?: string | null | undefined
+  /**
+   * `reach` (default) names a provider we couldn't reach. `general` is for a
+   * local tool, where the failure isn't a connection.
+   */
+  readonly errorKind?: "reach" | "general" | undefined
   readonly errorTestId: string
 }
 
-export const ProviderBlock = (h: Html.H<AppMsg>, model: AppModel, options: ProviderBlockOptions) =>
-  h.div
+/**
+ * Why a provider failed, in plain words. The provider's own message stays in
+ * the fold.
+ */
+export const providerReason = (name: string, error: string): string =>
+  /\b40[13]\b|unauthor|forbidden|invalid[^.]*key/i.test(error)
+    ? "Key not accepted"
+    : `Can't reach ${name}`
+
+export const ProviderBlock = (h: Html.H<AppMsg>, model: AppModel, options: ProviderBlockOptions) => {
+  const open = model.settingsAdvancedOpen.includes(options.foldId)
+  const error = options.error ? options.error : null
+  const foldDomId = `settings-fold-${options.foldId}`
+  return h.div
     .key(options.key)
-    .class("oa-settings-provider")
+    .class("oa-settings-foldrow oa-settings-provider")
     .attrs({ "data-testid": options.testId })
     .children(
       RowList(h, {
@@ -114,8 +131,23 @@ export const ProviderBlock = (h: Html.H<AppMsg>, model: AppModel, options: Provi
           SettingsRow(h, {
             key: `${options.key}-row`,
             ring: options.ring,
-            label: options.name,
+            // A failure is the row's state: a coral ring and one muted reason.
+            pair:
+              error !== null
+                ? {
+                    primary: options.name,
+                    muted:
+                      options.errorKind === "general"
+                        ? "Not working"
+                        : providerReason(options.name, error),
+                    testId: options.errorTestId
+                  }
+                : { primary: options.name },
             hint: options.hint,
+            expanded: open,
+            controls: foldDomId,
+            onSelect: AppMsg.SettingsToggledAdvanced({ id: options.foldId, open: !open }),
+            mainTestId: `advanced-${options.foldId}`,
             control: h.span.class("oa-settings-value").children(
               options.value
                 ? h.span
@@ -128,17 +160,20 @@ export const ProviderBlock = (h: Html.H<AppMsg>, model: AppModel, options: Provi
           })
         ]
       }),
-      options.error
-        ? SettingsNote(h, { text: options.error, tone: "alert", testId: options.errorTestId })
-        : null,
-      SettingsAdvanced(h, {
-        id: options.foldId,
-        openIds: model.settingsAdvancedOpen,
-        onToggle: (id, open) => AppMsg.SettingsToggledAdvanced({ id, open }),
+      SettingsFold(h, {
+        id: foldDomId,
+        open,
+        label: options.name,
         rows: options.foldRows ?? [],
-        children: options.foldChildren ?? []
+        children: [
+          ...(options.foldChildren ?? []),
+          error !== null
+            ? SettingsNote(h, { text: error, testId: `${options.errorTestId}-detail` })
+            : null
+        ]
       })
     )
+}
 
 /** A full-width line in a fold: a field and its buttons. */
 export const providerFieldLine = (

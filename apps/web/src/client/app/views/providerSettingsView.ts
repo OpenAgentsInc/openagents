@@ -55,7 +55,7 @@ const renderFireworksProvider = (h: Html.H<AppMsg>, model: AppModel) => {
     hint: { id: "app-settings-hint-fireworks", sentence: "Run DeepSeek with your Fireworks key." },
     control: fw?.hasApiKey
       ? providerAction(h, {
-          label: "Test",
+          label: errLine ? "Retry" : "Test",
           onClick: AppMsg.FireworksClickedTest(),
           testId: "app-fireworks-test-btn",
           disabled: busy
@@ -136,7 +136,7 @@ const renderErgoProvider = (h: Html.H<AppMsg>, model: AppModel) => {
     hint: { id: "app-settings-hint-ergo", sentence: "Run Ergo on a server you host." },
     control: es?.configured
       ? providerAction(h, {
-          label: "Test",
+          label: errLine ? "Retry" : "Test",
           onClick: AppMsg.ErgoClickedTest(),
           testId: "app-ergo-test-btn",
           disabled: busy
@@ -208,7 +208,7 @@ const renderSubqProvider = (h: Html.H<AppMsg>, model: AppModel) => {
     hint: { id: "app-settings-hint-subq", sentence: "Run SubQ Savant with your own key." },
     control: sq?.configured
       ? providerAction(h, {
-          label: "Test",
+          label: errLine ? "Retry" : "Test",
           onClick: AppMsg.SubqClickedTest(),
           testId: "app-subq-test-btn",
           disabled: busy
@@ -443,6 +443,7 @@ const renderClaudeCodeProvider = (h: Html.H<AppMsg>, model: AppModel) => {
         : null
     ],
     error: errLine,
+    errorKind: "general",
     errorTestId: "app-claude-delegate-error"
   })
 }
@@ -458,11 +459,14 @@ export const renderProvidersSection = (h: Html.H<AppMsg>, model: AppModel) =>
     testId: "app-settings-providers",
     rows: [],
     after: [
-      renderFireworksProvider(h, model),
-      renderErgoProvider(h, model),
-      renderSubqProvider(h, model),
-      renderClaudeCodeProvider(h, model),
-      renderAntigravitySettingsCard(h, model),
-      renderCentralizedMcpSettingsCard(h, model)
+      // One list: a hairline between providers, no gap.
+      h.div.children(
+        renderFireworksProvider(h, model),
+        renderErgoProvider(h, model),
+        renderSubqProvider(h, model),
+        renderClaudeCodeProvider(h, model),
+        renderAntigravitySettingsCard(h, model),
+        renderCentralizedMcpSettingsCard(h, model)
+      )
     ]
   })

@@ -370,6 +370,7 @@ export const renderAntigravitySettingsCard = (h: Html.H<AppMsg>, model: AppModel
       )
     ],
     error: errLine,
+    errorKind: "general",
     errorTestId: "app-antigravity-error"
   })
 }
@@ -523,6 +524,7 @@ export const renderCentralizedMcpSettingsCard = (h: Html.H<AppMsg>, model: AppMo
       )
     ],
     error: mcp.error,
+    errorKind: "general",
     errorTestId: "app-mcp-error"
   })
 }

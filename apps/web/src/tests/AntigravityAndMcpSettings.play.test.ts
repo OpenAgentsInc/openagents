@@ -317,12 +317,7 @@ describe("Google Antigravity & Centralized MCP Settings UI (HtmlPlay, #14345)", 
             yield* play
               .expect(Locator.testId("app-antigravity-tier-badge"))
               .toHaveText("Google AI Ultra")
-            yield* play.click(
-              Locator.inside(
-                Locator.testId("advanced-provider-antigravity"),
-                Locator.className("oa-advanced-trigger")
-              )
-            )
+            yield* play.click(Locator.testId("advanced-provider-antigravity"))
             yield* TestHost.settle
             yield* play
               .expect(Locator.testId("app-antigravity-quota-list"))
