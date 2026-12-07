@@ -12,15 +12,20 @@ import {
   ScopedOAuthProviderKind,
   validateConnectorMountPolicy
 } from "@openagentsinc/shared/scoped-connectors.ts"
-import { Icon } from "../icons/index.ts"
 import {
-  Alert,
-  Badge,
   Button,
-  EmptyMessage,
   Input,
+  MoreMenu,
   SegmentedControl
 } from "../primitives/index.ts"
+import { RowList } from "../Row.ts"
+import {
+  SettingsAdvanced,
+  SettingsNote,
+  SettingsRow,
+  SettingsSection,
+  toggleSettingsAdvanced
+} from "./SettingsSection.ts"
 
 export const ScopedConnectorsSectionProps = Schema.Struct({
   scope: ConnectorScope,
@@ -52,7 +57,9 @@ export const ScopedConnectorsSectionModel = Schema.Struct({
   browseQuery: Schema.String,
   browseParentId: Schema.String,
   browseDriveId: Schema.String,
-  localError: Schema.NullOr(Schema.String)
+  localError: Schema.NullOr(Schema.String),
+  /** The open `Advanced` folds. */
+  advancedOpen: Schema.Array(Schema.String)
 })
 export type ScopedConnectorsSectionModel = typeof ScopedConnectorsSectionModel.Type
 
@@ -77,7 +84,8 @@ export const ScopedConnectorsSectionMessage = UiSchema.TaggedEnum({
   ClickedSyncMount: { mountId: Schema.String },
   ClickedUnmount: { mountId: Schema.String },
   ClickedToggleProjectOverride: { teamMountId: Schema.String, enabled: Schema.Boolean },
-  ClickedRefresh: {}
+  ClickedRefresh: {},
+  ToggledAdvanced: { id: Schema.String, open: Schema.Boolean }
 })
 export type ScopedConnectorsSectionMessage = typeof ScopedConnectorsSectionMessage.Type
 
@@ -120,25 +128,14 @@ export const ScopedConnectorsSectionEvents = UiSchema.TaggedEnum({
 })
 export type ScopedConnectorsSectionEvents = typeof ScopedConnectorsSectionEvents.Type
 
-const visibilityColor = (v: ConnectorVisibility): "secondary" | "info" | "success" => {
-  switch (v) {
-    case "private":
-      return "secondary"
-    case "team":
-      return "info"
-    case "public":
-      return "success"
-  }
-}
-
 const accessLabel = (mode: ConnectorAccessMode): string => {
   switch (mode) {
     case "read_write":
-      return "Read & Write"
+      return "Read and write"
     case "approval_gated_write":
-      return "Approval Write"
+      return "Writes need approval"
     case "read_only":
-      return "Read-only"
+      return "Read only"
   }
 }
 
@@ -163,7 +160,8 @@ export const ScopedConnectorsSection = Html.component({
     browseQuery: "",
     browseParentId: "",
     browseDriveId: "",
-    localError: null
+    localError: null,
+    advancedOpen: []
   }),
   update: {
     ClickedConnectProvider: ($, { provider }) =>
@@ -291,7 +289,7 @@ export const ScopedConnectorsSection = Html.component({
     SubmittedMountForm: ($) => {
       const cid = $.model.selectedConnectionId || $.props.connections[0]?.connectionId || ""
       if (!cid) {
-        return $.evolve({ localError: "Connect a Google Drive account first." })
+        return $.evolve({ localError: "Connect Google Drive first." })
       }
       const folderId = $.model.folderId.trim()
       const folderName = $.model.folderName.trim() || folderId
@@ -343,420 +341,371 @@ export const ScopedConnectorsSection = Html.component({
       ),
 
     ClickedRefresh: ($) =>
-      $.evolve({ localError: null }).emit(ScopedConnectorsSectionEvents.RequestedRefresh())
+      $.evolve({ localError: null }).emit(ScopedConnectorsSectionEvents.RequestedRefresh()),
+
+    ToggledAdvanced: ($, { id, open }) =>
+      $.evolve({ advancedOpen: toggleSettingsAdvanced($.model.advancedOpen, id, open) })
   },
   view: (h, model) => {
     const props = h.props
     const activeConnections = props.connections.filter((c) => c.status === "connected")
     const effectiveError = model.localError ?? props.error
+    const needsLogin = props.connections.some((c) => c.status === "expired" || c.status === "error")
+    const onToggleAdvanced = (id: string, open: boolean) =>
+      ScopedConnectorsSectionMessage.ToggledAdvanced({ id, open })
+    const sectionFold = `scoped-${props.scope}-${props.scopeId}`
+    const mountFold = `scoped-mount-${props.scope}-${props.scopeId}`
+    const scopeHint =
+      props.scope === "team"
+        ? "Every project in this team gets these folders."
+        : props.scope === "project"
+          ? "This project also gets its team's folders."
+          : "Connect once, then share folders with teams or projects."
 
-    const renderMountCard = (mount: ConnectorMountRecord, isInherited: boolean) => {
+    const mountRow = (mount: ConnectorMountRecord, isInherited: boolean) => {
       const busy = props.busyId === mount.mountId
       const folderLabel =
         mount.resourceFilter.kind === "google_drive"
           ? mount.resourceFilter.rootFolderName
           : mount.resourceFilter.resourceName ?? mount.alias
-      const syncModeLabel =
-        mount.resourceFilter.kind === "google_drive" ? mount.resourceFilter.syncMode : "mcp_only"
       const isDisabled = !mount.enabled || mount.overriddenDisabled === true
-
-      return h.div
-        .key(`mount-${mount.mountId}-${isInherited ? "inh" : "own"}`)
-        .attrs({
-          "data-testid": `scoped-mount-card-${mount.mountId}`,
-          "data-mount-alias": mount.alias,
-          "data-mount-inherited": String(isInherited)
-        })
-        .class("flex flex-wrap items-center justify-between gap-3 rounded-lg border border-default bg-surface p-3")
-        .children(
-          h.div.class("flex min-w-0 flex-1 flex-col gap-1").children(
-            h.div.class("flex flex-wrap items-center gap-2").children(
-              Icon(h, { name: "folder", size: 15, className: "text-secondary" }),
-              h.span.class("text-sm font-medium text-primary").children(mount.displayName),
-              Badge(h, {
-                color: visibilityColor(mount.visibility),
-                variant: "soft",
-                size: "sm",
-                children: mount.visibility
-              }),
-              Badge(h, {
-                color: mount.accessMode === "read_write" ? "info" : "secondary",
-                variant: "outline",
-                size: "sm",
-                children: accessLabel(mount.accessMode)
-              }),
-              isInherited && mount.inheritedFromTeamName
-                ? Badge(h, {
-                    color: "info",
-                    variant: "soft",
-                    size: "sm",
-                    children: `Inherited from ${mount.inheritedFromTeamName}`
-                  })
-                : null,
-              isDisabled
-                ? Badge(h, {
-                    color: "warning",
-                    variant: "soft",
-                    size: "sm",
-                    children: "Disabled"
-                  })
-                : null
-            ),
-            h.div.class("flex flex-wrap items-center gap-2 text-xs text-tertiary").children(
-              h.span(`Folder: ${folderLabel}`),
-              h.span("·"),
-              h.span(`Sync: ${syncModeLabel}`),
-              mount.syncedFileCount !== undefined
-                ? h.span(`· ${mount.syncedFileCount} synced files`)
-                : null,
-              mount.accountLabel ? h.span(`· ${mount.accountLabel}`) : null
-            )
-          ),
-          h.div.class("flex items-center gap-2").children(
-            Button(h, {
-              color: "secondary",
-              variant: "outline",
-              size: "xs",
-              disabled: busy || isDisabled,
-              loading: busy,
-              attrs: { "data-testid": `scoped-mount-sync-btn-${mount.mountId}` },
-              onClick: ScopedConnectorsSectionMessage.ClickedSyncMount({ mountId: mount.mountId }),
-              children: "Sync now"
-            }),
+      const files = mount.syncedFileCount !== undefined ? `, ${mount.syncedFileCount} files` : ""
+      return SettingsRow(h, {
+        key: `mount-${mount.mountId}-${isInherited ? "inh" : "own"}`,
+        testId: `scoped-mount-card-${mount.mountId}`,
+        ring: busy || mount.syncStatus === "syncing"
+          ? { state: "working" }
+          : mount.syncStatus === "error" || mount.syncError !== undefined
+            ? { state: "semantic", tone: "alert", label: "Sync failed" }
+            : isDisabled
+              ? { label: "Off" }
+              : { state: "semantic", tone: "ok", label: "On" },
+        pair: {
+          primary: mount.displayName,
+          muted: isInherited && mount.inheritedFromTeamName
+            ? mount.inheritedFromTeamName
+            : accessLabel(mount.accessMode)
+        },
+        hint: {
+          id: `scoped-mount-hint-${mount.mountId}`,
+          name: "Folder",
+          sentence: mount.syncStatus === "error" || mount.syncError !== undefined
+            ? `${folderLabel}: the last sync failed.`
+            : `${folderLabel}${files}.`
+        },
+        control: MoreMenu(h, {
+          key: `scoped-mount-more-${mount.mountId}`,
+          label: `${mount.displayName} actions`,
+          align: "end",
+          testId: `scoped-mount-more-${mount.mountId}`,
+          disabled: busy,
+          items: [
+            {
+              value: "sync",
+              label: "Sync",
+              icon: "refresh",
+              disabled: isDisabled,
+              testId: `scoped-mount-sync-btn-${mount.mountId}`
+            },
             isInherited
-              ? Button(h, {
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "xs",
-                  disabled: busy,
-                  attrs: { "data-testid": `scoped-mount-override-btn-${mount.mountId}` },
-                  onClick: ScopedConnectorsSectionMessage.ClickedToggleProjectOverride({
-                    teamMountId: mount.mountId,
-                    enabled: mount.overriddenDisabled === true
-                  }),
-                  children: mount.overriddenDisabled ? "Enable for project" : "Disable for project"
+              ? {
+                value: "override",
+                label: "Use here",
+                checked: mount.overriddenDisabled !== true,
+                testId: `scoped-mount-override-btn-${mount.mountId}`
+              }
+              : {
+                value: "unmount",
+                label: "Remove",
+                icon: "trash",
+                danger: true,
+                testId: `scoped-mount-unmount-btn-${mount.mountId}`
+              }
+          ],
+          onPick: (value) =>
+            value === "sync"
+              ? ScopedConnectorsSectionMessage.ClickedSyncMount({ mountId: mount.mountId })
+              : value === "override"
+                ? ScopedConnectorsSectionMessage.ClickedToggleProjectOverride({
+                  teamMountId: mount.mountId,
+                  enabled: mount.overriddenDisabled === true
                 })
-              : Button(h, {
-                  color: "danger",
-                  variant: "ghost",
-                  size: "xs",
-                  disabled: busy,
-                  attrs: { "data-testid": `scoped-mount-unmount-btn-${mount.mountId}` },
-                  onClick: ScopedConnectorsSectionMessage.ClickedUnmount({ mountId: mount.mountId }),
-                  children: "Unmount"
-                })
-          )
-        )
+                : value === "unmount"
+                  ? ScopedConnectorsSectionMessage.ClickedUnmount({ mountId: mount.mountId })
+                  : undefined
+        })
+      })
     }
 
-    return h.section
-      .attrs({
-        "data-testid": `scoped-connectors-section-${props.scope}`,
-        "data-scope": props.scope,
-        "data-scope-id": props.scopeId
-      })
-      .class("flex flex-col gap-3 rounded-xl border border-default bg-surface p-4")
-      .children(
-        // Header
-        h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-          h.div.class("flex flex-col gap-0.5").children(
-            h.h3.class("text-sm font-semibold text-primary").children(
-              props.scope === "team"
-                ? `Google Drive & OAuth Connectors (${props.scopeLabel})`
-                : props.scope === "project"
-                  ? "Google Drive & Scoped OAuth Mounts"
-                  : "Personal OAuth Connections & Mounts"
-            ),
-            h.p.class("text-xs text-secondary").children(
-              props.scope === "team"
-                ? "Connect a Google Drive folder to this team. Every project in this team automatically inherits read-write MCP access and synced files."
-                : props.scope === "project"
-                  ? "Mounts inherited from the parent team plus mounts attached directly to this project."
-                  : "Connect your third-party OAuth accounts once, then mount specific folders to teams or projects."
-            )
-          ),
-          h.div.class("flex flex-wrap items-center gap-2").children(
-            Button(h, {
-              color: "primary",
-              variant: "solid",
-              size: "xs",
-              attrs: { "data-testid": `connect-gdrive-btn-${props.scope}` },
-              onClick: ScopedConnectorsSectionMessage.ClickedConnectProvider({
-                provider: "google_drive"
-              }),
-              children: "Connect Google Drive"
+    const connectionRows = activeConnections.length > 0
+      ? activeConnections.map((conn, index) =>
+        SettingsRow(h, {
+          key: `conn-${conn.connectionId}`,
+          ring: { state: "semantic", tone: "ok" },
+          title: conn.accountLabel,
+          ...(index === 0 ? { hint: { id: `scoped-hint-${sectionFold}`, sentence: scopeHint } } : {}),
+          control: Button(h, {
+            color: "secondary",
+            variant: "ghost",
+            size: "xs",
+            attrs: index === 0 ? { "data-testid": `open-mount-folder-btn-${props.scope}` } : {},
+            onClick: ScopedConnectorsSectionMessage.ClickedOpenMountForm({
+              connectionId: conn.connectionId
             }),
-            activeConnections.length > 0
-              ? Button(h, {
-                  color: "secondary",
-                  variant: "outline",
-                  size: "xs",
-                  attrs: { "data-testid": `open-mount-folder-btn-${props.scope}` },
-                  onClick: ScopedConnectorsSectionMessage.ClickedOpenMountForm({}),
-                  children: "Mount Drive Folder"
-                })
-              : null,
+            children: "Add folder"
+          })
+        })
+      )
+      : [
+        SettingsRow(h, {
+          key: "conn-none",
+          ring: needsLogin ? { state: "semantic", tone: "warn", label: "Needs login" } : { label: "Off" },
+          label: "Google Drive",
+          hint: { id: `scoped-hint-${sectionFold}`, sentence: scopeHint },
+          control: Button(h, {
+            color: "secondary",
+            variant: "ghost",
+            size: "xs",
+            attrs: { "data-testid": `connect-gdrive-btn-${props.scope}` },
+            onClick: ScopedConnectorsSectionMessage.ClickedConnectProvider({
+              provider: "google_drive"
+            }),
+            children: needsLogin ? "Log in" : "Connect"
+          })
+        })
+      ]
+
+    const inheritedRows = props.scope === "project"
+      ? props.inheritedTeamMounts.map((m) => mountRow(m, true))
+      : []
+    const directRows = props.mounts.map((m) => mountRow(m, false))
+
+    const mountForm = model.mountFormOpen
+      ? h.div
+        .attrs({ "data-testid": "mount-gdrive-folder-form" })
+        .class("oa-settings-fields")
+        .children(
+          h.div.class("flex flex-wrap items-center gap-2").children(
+            h.div.class("min-w-0 flex-1").children(
+              Input(h, {
+                value: model.browseQuery,
+                placeholder: "Search folders",
+                size: "sm",
+                ariaLabel: "Search folders",
+                onInput: (value) => ScopedConnectorsSectionMessage.UpdatedBrowseQuery({ value })
+              })
+            ),
             Button(h, {
               color: "secondary",
               variant: "ghost",
               size: "xs",
-              disabled: props.loading,
-              onClick: ScopedConnectorsSectionMessage.ClickedRefresh(),
-              children: "Refresh"
+              loading: props.browsing,
+              onClick: ScopedConnectorsSectionMessage.ClickedBrowseSearch(),
+              children: "Search"
+            }),
+            Button(h, {
+              color: "secondary",
+              variant: "ghost",
+              size: "xs",
+              onClick: ScopedConnectorsSectionMessage.ClickedBrowseRoot(),
+              children: "Top level"
             })
-          )
-        ),
-
-        effectiveError
-          ? Alert(h, {
-              color: "danger",
-              variant: "soft",
-              description: effectiveError,
-              attrs: { "data-testid": "scoped-connectors-error" }
-            })
-          : null,
-
-        props.notice
-          ? Alert(h, {
-              color: "success",
-              variant: "soft",
-              description: props.notice,
-              attrs: { "data-testid": "scoped-connectors-notice" }
-            })
-          : null,
-
-        // Connected Google accounts summary
-        activeConnections.length > 0
-          ? h.div.class("flex flex-wrap items-center gap-2 rounded-lg border border-subtle bg-subtle/40 px-3 py-2").children(
-              h.span.class("text-xs font-medium text-secondary").children("Connected accounts:"),
-              ...activeConnections.map((conn) =>
-                h.div
-                  .key(`conn-${conn.connectionId}`)
-                  .class("inline-flex items-center gap-1.5 rounded-md border border-default bg-surface px-2 py-0.5 text-xs")
-                  .children(
-                    h.span.class("font-medium text-primary").children(conn.accountLabel),
-                    Badge(h, { color: "success", variant: "soft", size: "sm", children: conn.provider }),
-                    Button(h, {
+          ),
+          props.browsedItems.length > 0
+            ? h.div.class("flex max-h-44 flex-col overflow-y-auto").children(
+              RowList(h, {
+                label: "Folders",
+                children: props.browsedItems.map((item) =>
+                  SettingsRow(h, {
+                    key: `browse-${item.id}`,
+                    icon: item.kind === "drive" ? "database" : "folder",
+                    title: item.name,
+                    selected: model.folderId === item.id,
+                    onSelect: ScopedConnectorsSectionMessage.ClickedSelectFolder({ item }),
+                    control: Button(h, {
                       color: "secondary",
                       variant: "ghost",
                       size: "xs",
-                      onClick: ScopedConnectorsSectionMessage.ClickedOpenMountForm({
-                        connectionId: conn.connectionId
-                      }),
-                      children: "Pick folder"
-                    }),
-                    Button(h, {
-                      color: "danger",
-                      variant: "ghost",
-                      size: "xs",
-                      onClick: ScopedConnectorsSectionMessage.ClickedRevokeConnection({
-                        connectionId: conn.connectionId
-                      }),
-                      children: "Disconnect"
+                      onClick: ScopedConnectorsSectionMessage.ClickedEnterFolder({ item }),
+                      children: "Open"
                     })
-                  )
-              )
-            )
-          : null,
-
-        // Mount Folder Form + Inline Folder Browser
-        model.mountFormOpen
-          ? h.div
-              .attrs({ "data-testid": "mount-gdrive-folder-form" })
-              .class("flex flex-col gap-3 rounded-lg border border-default bg-subtle/30 p-3")
-              .children(
-                h.div.class("flex items-center justify-between").children(
-                  h.span.class("text-xs font-semibold text-primary").children(
-                    `Mount Google Drive Folder to ${props.scopeLabel}`
-                  ),
-                  Button(h, {
-                    color: "secondary",
-                    variant: "ghost",
-                    size: "xs",
-                    onClick: ScopedConnectorsSectionMessage.ClickedCloseMountForm(),
-                    children: "Cancel"
-                  })
-                ),
-
-                // Folder Browser
-                h.div.class("flex flex-col gap-2 rounded-md border border-subtle bg-surface p-2.5").children(
-                  h.div.class("flex flex-wrap items-center gap-2").children(
-                    Input(h, {
-                      value: model.browseQuery,
-                      placeholder: "Search Google Drive folders…",
-                      size: "sm",
-                      onInput: (value) => ScopedConnectorsSectionMessage.UpdatedBrowseQuery({ value })
-                    }),
-                    Button(h, {
-                      color: "secondary",
-                      variant: "outline",
-                      size: "xs",
-                      loading: props.browsing,
-                      onClick: ScopedConnectorsSectionMessage.ClickedBrowseSearch(),
-                      children: "Search"
-                    }),
-                    Button(h, {
-                      color: "secondary",
-                      variant: "ghost",
-                      size: "xs",
-                      onClick: ScopedConnectorsSectionMessage.ClickedBrowseRoot(),
-                      children: "Top level"
-                    })
-                  ),
-                  props.browsedItems.length > 0
-                    ? h.div.class("flex max-h-44 flex-col gap-1 overflow-y-auto").children(
-                        ...props.browsedItems.map((item) =>
-                          h.div
-                            .key(`browse-${item.id}`)
-                            .class("flex items-center justify-between gap-2 rounded px-2 py-1 text-xs hover:bg-subtle")
-                            .children(
-                              h.span.class("truncate text-primary").children(
-                                `${item.kind === "drive" ? "[Shared Drive] " : ""}${item.name}`
-                              ),
-                              h.div.class("flex items-center gap-1").children(
-                                Button(h, {
-                                  color: "secondary",
-                                  variant: "ghost",
-                                  size: "xs",
-                                  onClick: ScopedConnectorsSectionMessage.ClickedEnterFolder({ item }),
-                                  children: "Open"
-                                }),
-                                Button(h, {
-                                  color: "primary",
-                                  variant: "soft",
-                                  size: "xs",
-                                  onClick: ScopedConnectorsSectionMessage.ClickedSelectFolder({ item }),
-                                  children: "Select"
-                                })
-                              )
-                            )
-                        )
-                      )
-                    : h.span.class("text-xs text-tertiary").children(
-                        props.browsing
-                          ? "Loading Google Drive folders…"
-                          : "Browse above or paste a Google Drive folder ID below."
-                      )
-                ),
-
-                // Folder ID / Name / Alias inputs
-                h.div.class("grid grid-cols-1 gap-2 sm:grid-cols-3").children(
-                  Input(h, {
-                    value: model.folderId,
-                    placeholder: "Google Drive Folder ID (e.g. 1AbC...)",
-                    size: "sm",
-                    attrs: { "data-testid": "mount-folder-id-input" },
-                    onInput: (value) => ScopedConnectorsSectionMessage.UpdatedFolderId({ value })
-                  }),
-                  Input(h, {
-                    value: model.folderName,
-                    placeholder: "Folder Display Name",
-                    size: "sm",
-                    attrs: { "data-testid": "mount-folder-name-input" },
-                    onInput: (value) => ScopedConnectorsSectionMessage.UpdatedFolderName({ value })
-                  }),
-                  Input(h, {
-                    value: model.alias,
-                    placeholder: "Alias (e.g. team-docs)",
-                    size: "sm",
-                    attrs: { "data-testid": "mount-alias-input" },
-                    onInput: (value) => ScopedConnectorsSectionMessage.UpdatedAlias({ value })
-                  })
-                ),
-
-                // Visibility, Access Mode, Sync Mode selectors
-                h.div.class("flex flex-wrap items-center gap-3").children(
-                  props.scope !== "account"
-                    ? SegmentedControl(h, {
-                        key: `mount-visibility-${props.scope}-${props.scopeId}`,
-                        value: model.visibility,
-                        size: "sm",
-                        ariaLabel: "Mount visibility",
-                        options: [
-                          { value: "team", label: "Team" },
-                          { value: "private", label: "Private" },
-                          { value: "public", label: "Public (RO)" }
-                        ],
-                        onChange: (value) => ScopedConnectorsSectionMessage.PickedVisibility({ value })
-                      })
-                    : null,
-                  SegmentedControl(h, {
-                    key: `mount-access-mode-${props.scope}-${props.scopeId}`,
-                    value: model.accessMode,
-                    size: "sm",
-                    ariaLabel: "Mount access mode",
-                    options:
-                      model.visibility === "public"
-                        ? [{ value: "read_only", label: "Read-only" }]
-                        : [
-                            { value: "read_write", label: "Read & Write" },
-                            { value: "approval_gated_write", label: "Approval Write" },
-                            { value: "read_only", label: "Read-only" }
-                          ],
-                    onChange: (value) => ScopedConnectorsSectionMessage.PickedAccessMode({ value })
-                  }),
-                  SegmentedControl(h, {
-                    key: `mount-sync-mode-${props.scope}-${props.scopeId}`,
-                    value: model.syncMode,
-                    size: "sm",
-                    ariaLabel: "Mount sync mode",
-                    options: [
-                      { value: "bidirectional", label: "Live MCP + 2-Way Sync" },
-                      { value: "pull_only", label: "Pull Sync" },
-                      { value: "mcp_only", label: "MCP Only" }
-                    ],
-                    onChange: (value) => ScopedConnectorsSectionMessage.PickedSyncMode({ value })
-                  })
-                ),
-
-                h.div.class("flex justify-end gap-2").children(
-                  Button(h, {
-                    color: "primary",
-                    variant: "solid",
-                    size: "xs",
-                    attrs: { "data-testid": "submit-mount-folder-btn" },
-                    onClick: ScopedConnectorsSectionMessage.SubmittedMountForm(),
-                    children: "Mount Folder"
                   })
                 )
-              )
-          : null,
-
-        // Inherited Team Mounts (Project scope only)
-        props.scope === "project" && props.inheritedTeamMounts.length > 0
-          ? h.div
-              .attrs({ "data-testid": "inherited-team-mounts-list" })
-              .class("flex flex-col gap-2")
-              .children(
-                h.span.class("text-xs font-medium text-tertiary").children(
-                  "Inherited from Team"
-                ),
-                ...props.inheritedTeamMounts.map((m) => renderMountCard(m, true))
-              )
-          : null,
-
-        // Direct Mounts
-        props.mounts.length > 0
-          ? h.div
-              .attrs({ "data-testid": "direct-scoped-mounts-list" })
-              .class("flex flex-col gap-2")
-              .children(
-                props.scope === "project"
-                  ? h.span.class("text-xs font-medium text-tertiary").children(
-                      "Project Mounts"
-                    )
-                  : null,
-                ...props.mounts.map((m) => renderMountCard(m, false))
-              )
-          : props.inheritedTeamMounts.length === 0
-            ? EmptyMessage(h, {
-                title: "No Google Drive folders mounted yet",
-                description:
-                  props.scope === "team"
-                    ? "Click Connect Google Drive above, then pick a folder to share across every project in this team."
-                    : "Mount a Google Drive folder here or inherit one from your team."
               })
-            : null
-      )
+            )
+            : SettingsNote(h, {
+              text: props.browsing ? "Loading folders…" : "No folders found."
+            }),
+          Input(h, {
+            value: model.folderName,
+            placeholder: "Folder name",
+            size: "sm",
+            ariaLabel: "Folder name",
+            attrs: { "data-testid": "mount-folder-name-input" },
+            onInput: (value) => ScopedConnectorsSectionMessage.UpdatedFolderName({ value })
+          }),
+          SettingsAdvanced(h, {
+            id: mountFold,
+            openIds: model.advancedOpen,
+            onToggle: onToggleAdvanced,
+            children: [
+              Input(h, {
+                value: model.folderId,
+                placeholder: "Folder ID",
+                size: "sm",
+                ariaLabel: "Folder ID",
+                attrs: { "data-testid": "mount-folder-id-input" },
+                onInput: (value) => ScopedConnectorsSectionMessage.UpdatedFolderId({ value })
+              }),
+              Input(h, {
+                value: model.alias,
+                placeholder: "Alias, like team-docs",
+                size: "sm",
+                ariaLabel: "Alias",
+                attrs: { "data-testid": "mount-alias-input" },
+                onInput: (value) => ScopedConnectorsSectionMessage.UpdatedAlias({ value })
+              }),
+              props.scope !== "account"
+                ? SegmentedControl(h, {
+                  key: `mount-visibility-${props.scope}-${props.scopeId}`,
+                  value: model.visibility,
+                  size: "sm",
+                  ariaLabel: "Mount visibility",
+                  options: [
+                    { value: "team", label: "Team" },
+                    { value: "private", label: "Private" },
+                    { value: "public", label: "Public" }
+                  ],
+                  onChange: (value) => ScopedConnectorsSectionMessage.PickedVisibility({ value })
+                })
+                : null,
+              SegmentedControl(h, {
+                key: `mount-access-mode-${props.scope}-${props.scopeId}`,
+                value: model.accessMode,
+                size: "sm",
+                ariaLabel: "Mount access mode",
+                options:
+                  model.visibility === "public"
+                    ? [{ value: "read_only", label: "Read only" }]
+                    : [
+                      { value: "read_write", label: "Read and write" },
+                      { value: "approval_gated_write", label: "Ask to write" },
+                      { value: "read_only", label: "Read only" }
+                    ],
+                onChange: (value) => ScopedConnectorsSectionMessage.PickedAccessMode({ value })
+              }),
+              SegmentedControl(h, {
+                key: `mount-sync-mode-${props.scope}-${props.scopeId}`,
+                value: model.syncMode,
+                size: "sm",
+                ariaLabel: "Mount sync mode",
+                options: [
+                  { value: "bidirectional", label: "Two-way" },
+                  { value: "pull_only", label: "Pull" },
+                  { value: "mcp_only", label: "Live only" }
+                ],
+                onChange: (value) => ScopedConnectorsSectionMessage.PickedSyncMode({ value })
+              })
+            ]
+          }),
+          h.div.class("flex justify-end gap-2").children(
+            Button(h, {
+              color: "secondary",
+              variant: "ghost",
+              size: "xs",
+              onClick: ScopedConnectorsSectionMessage.ClickedCloseMountForm(),
+              children: "Cancel"
+            }),
+            Button(h, {
+              color: "primary",
+              variant: "solid",
+              size: "xs",
+              attrs: { "data-testid": "submit-mount-folder-btn" },
+              onClick: ScopedConnectorsSectionMessage.SubmittedMountForm(),
+              children: "Add folder"
+            })
+          )
+        )
+      : null
+
+    return SettingsSection(h, {
+      title: "Google Drive",
+      testId: `scoped-connectors-section-${props.scope}`,
+      attrs: { "data-scope": props.scope, "data-scope-id": props.scopeId },
+      rows: [
+        ...connectionRows,
+        ...inheritedRows,
+        ...directRows
+      ],
+      after: [
+        effectiveError
+          ? SettingsNote(h, {
+            text: effectiveError,
+            tone: "alert",
+            testId: "scoped-connectors-error"
+          })
+          : null,
+        props.notice
+          ? SettingsNote(h, { text: props.notice, testId: "scoped-connectors-notice" })
+          : null,
+        activeConnections.length > 0 && inheritedRows.length === 0 && directRows.length === 0 &&
+          !model.mountFormOpen
+          ? SettingsNote(h, { text: "No folders yet." })
+          : null,
+        mountForm,
+        SettingsAdvanced(h, {
+          id: sectionFold,
+          openIds: model.advancedOpen,
+          onToggle: onToggleAdvanced,
+          rows: [
+            ...activeConnections.map((conn) =>
+              SettingsRow(h, {
+                key: `conn-adv-${conn.connectionId}`,
+                pair: { primary: conn.accountLabel, muted: conn.provider.replace(/_/g, " ") },
+                control: Button(h, {
+                  color: "secondary",
+                  variant: "ghost",
+                  size: "xs",
+                  attrs: { "data-testid": `scoped-connection-revoke-${conn.connectionId}` },
+                  onClick: ScopedConnectorsSectionMessage.ClickedRevokeConnection({
+                    connectionId: conn.connectionId
+                  }),
+                  children: "Disconnect"
+                })
+              })
+            ),
+            activeConnections.length > 0
+              ? SettingsRow(h, {
+                key: "conn-adv-add",
+                label: "Another account",
+                control: Button(h, {
+                  color: "secondary",
+                  variant: "ghost",
+                  size: "xs",
+                  attrs: { "data-testid": `connect-gdrive-btn-${props.scope}` },
+                  onClick: ScopedConnectorsSectionMessage.ClickedConnectProvider({
+                    provider: "google_drive"
+                  }),
+                  children: "Connect"
+                })
+              })
+              : null,
+            SettingsRow(h, {
+              key: "conn-adv-refresh",
+              label: "Folders and accounts",
+              control: Button(h, {
+                color: "secondary",
+                variant: "ghost",
+                size: "xs",
+                disabled: props.loading,
+                attrs: { "data-testid": `scoped-connectors-refresh-${props.scope}` },
+                onClick: ScopedConnectorsSectionMessage.ClickedRefresh(),
+                children: "Refresh"
+              })
+            })
+          ]
+        })
+      ]
+    })
   }
 })

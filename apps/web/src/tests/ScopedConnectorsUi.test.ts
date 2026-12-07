@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
-import { HtmlScene } from "effect/ui/html/testing"
-import { Locator } from "effect/ui/testing"
-import { describe, it } from "@effect/vitest"
+import { HtmlPlay } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
+import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
+import { TestClock } from "effect/testing"
 import {
   ScopedConnectorsSection,
   ScopedConnectorsSectionEvents
@@ -11,7 +12,7 @@ import {
 describe("ScopedConnectorsSection UI", () => {
   it.effect("opens Mount Drive Folder form with 3 keyed ToggleGroups without duplicate-key errors", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(ScopedConnectorsSection, {
+      const play = yield* HtmlPlay.make(ScopedConnectorsSection, {
         scope: "team",
         scopeId: "team_graphene_grotto",
         scopeLabel: "Graphene Grotto",
@@ -49,18 +50,26 @@ describe("ScopedConnectorsSection UI", () => {
         notice: null
       })
 
-      s.click(Locator.testId("open-mount-folder-btn-team"))
-        .emitted(
-          ScopedConnectorsSectionEvents.RequestedBrowseResources({
-            connectionId: "conn_1"
-          })
+      yield* TestClock.adjust("10 millis")
+      yield* play.click(Locator.testId("open-mount-folder-btn-team"))
+      yield* TestClock.adjust("10 millis")
+      expect(play.root.emitted).toContainEqual(
+        ScopedConnectorsSectionEvents.RequestedBrowseResources({
+          connectionId: "conn_1"
+        })
+      )
+      yield* play.expect(Locator.testId("mount-gdrive-folder-form")).toExist()
+      // Folder ID, alias and the scope pickers sit in the form's Advanced fold
+      yield* play.expect(Locator.testId("mount-folder-id-input")).toBeAbsent()
+      yield* play.click(
+        Locator.inside(
+          Locator.testId("advanced-scoped-mount-team-team_graphene_grotto"),
+          Locator.className("oa-advanced-trigger")
         )
-        .expect(Locator.testId("mount-gdrive-folder-form"))
-        .toExist()
-        .expect(Locator.testId("mount-folder-id-input"))
-        .toExist()
-        .expect(Locator.testId("submit-mount-folder-btn"))
-        .toExist()
-    })
+      )
+      yield* TestClock.adjust("10 millis")
+      yield* play.expect(Locator.testId("mount-folder-id-input")).toExist()
+      yield* play.expect(Locator.testId("submit-mount-folder-btn")).toExist()
+    }).pipe(Effect.provide(TestHost.layer()))
   )
 })
