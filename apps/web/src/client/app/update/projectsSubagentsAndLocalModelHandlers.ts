@@ -4,7 +4,7 @@ import type {
   ProjectVisibility,
   UpsertProjectRequest
 } from "@openagentsinc/shared/teams-projects.ts"
-import { normalizeRepoSlug } from "../../pages/ProjectsPage.ts"
+import { normalizeRepoSlug } from "../../pages/appProjectData.ts"
 import {
   isPsionicQwen4Model,
   syncAvailableModelsWithLocalSnapshot,

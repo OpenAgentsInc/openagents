@@ -21,7 +21,7 @@ import {
   type AppProjectItem,
   type AppProjectWorkspaceData,
   parseAppProjectItem
-} from "../pages/ProjectsPage.ts"
+} from "../pages/appProjectData.ts"
 import { BrowserStorage } from "./BrowserStorage.ts"
 
 export const VOICE_PREFS_STORAGE_KEY = "oa_bare_voice_prefs_v1"

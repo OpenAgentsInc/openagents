@@ -22,7 +22,7 @@ import {
   AppProjectItem,
   parseAppProjectItem,
   parseAppProjectWorkspace
-} from "../pages/ProjectsPage.ts"
+} from "../pages/appProjectData.ts"
 import { bareVoiceRuntime } from "../components/AppVoiceScreen.ts"
 import {
   type VoiceAccountContextInput,
