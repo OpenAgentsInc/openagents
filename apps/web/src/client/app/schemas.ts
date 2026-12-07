@@ -976,8 +976,8 @@ export const EMPTY_APP_CREDITS: AppCreditsSnapshot = {
   eligibleToClaim: false,
   starterClaimsUsed: 0,
   starterClaimsCap: STARTER_MAX_CLAIMS,
-  starterClaimsRemaining: STARTER_MAX_CLAIMS,
-  starterCapReached: false,
+  starterClaimsRemaining: 0,
+  starterCapReached: true,
   githubConnected: false,
   githubLogin: null,
   githubAlreadyClaimedByOther: false,
@@ -1014,21 +1014,15 @@ export const parseAppCreditsPayload = (raw: unknown): AppCreditsSnapshot | null 
     typeof source["starterClaimsUsed"] === "number" && Number.isFinite(source["starterClaimsUsed"])
       ? Math.max(0, Math.trunc(source["starterClaimsUsed"]))
       : 0
-  const starterClaimsRemaining =
-    typeof source["starterClaimsRemaining"] === "number" &&
-    Number.isFinite(source["starterClaimsRemaining"])
-      ? Math.max(0, Math.trunc(source["starterClaimsRemaining"]))
-      : Math.max(0, starterClaimsCap - starterClaimsUsed)
-  const starterCapReached =
-    source["starterCapReached"] === true || starterClaimsUsed >= starterClaimsCap
+  const starterCapReached = true
   return {
     loaded: true,
     balanceUsdMicros: Math.max(0, Math.trunc(source["balanceUsdMicros"])),
     starterClaimed: source["starterClaimed"] === true,
-    eligibleToClaim: source["eligibleToClaim"] === true && !starterCapReached,
+    eligibleToClaim: false,
     starterClaimsUsed,
     starterClaimsCap,
-    starterClaimsRemaining,
+    starterClaimsRemaining: 0,
     starterCapReached,
     githubConnected: source["githubConnected"] === true,
     githubLogin:

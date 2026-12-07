@@ -996,20 +996,9 @@ export const ApiRouteSharedContextLive = Layer.effect(
         const identity = yield* resolveVerifiedGitHubIdentity(principal).pipe(
           Effect.catch(() => Effect.succeed(null))
         )
-        if (!identity || !identity.id || identity.createdAtMs === null || identity.createdAtMs <= 0) {
-          return { claimed: false, login: identity?.login ?? null }
-        }
-        const claimRes = yield* creditLedger
-          .claimGitHubStarter({
-            accountId: principal.accountId,
-            githubUserId: identity.id,
-            githubLogin: identity.login,
-            githubCreatedAtMs: identity.createdAtMs
-          })
-          .pipe(Effect.catch(() => Effect.succeed({ ok: false, alreadyClaimedBySelf: false })))
         return {
-          claimed: Boolean(claimRes.ok),
-          login: identity.login || null
+          claimed: false,
+          login: identity?.login || null
         }
       })
 

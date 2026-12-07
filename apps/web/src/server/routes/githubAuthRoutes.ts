@@ -4,7 +4,6 @@
 import { createHash, randomBytes } from "node:crypto"
 import { Effect, Layer } from "effect"
 import { HttpRouter, type HttpServerRequest } from "effect/http"
-import { STARTER_CREDIT_DOLLARS } from "@openagentsinc/shared/credits.ts"
 import { signOAuthState, verifyOAuthState } from "../Auth.ts"
 import {
   ApiRouteSharedContext,
@@ -84,7 +83,7 @@ const ROUTE_CREDITS_CLAIM: DeclaredRouteSpec = {
   method: "POST",
   path: "/api/credits/claim",
   authScope: "authenticated",
-  summary: "Claim starter USD credits after verifying connected GitHub account age and uniqueness"
+  summary: "Disabled endpoint: starter USD credits program has ended (returns 410 Gone)"
 }
 
 const ROUTE_GITHUB_DISCONNECT: DeclaredRouteSpec = {
@@ -113,9 +112,7 @@ export const GithubAuthRoutes = HttpRouter.addAll(
       auth,
       ghStore,
       workos,
-      creditLedger,
       authenticate,
-      resolveVerifiedGitHubIdentity,
       resolveCreditStatusForPrincipal,
       autoClaimStarterForNative
     } = yield* ApiRouteSharedContext
@@ -136,8 +133,8 @@ export const GithubAuthRoutes = HttpRouter.addAll(
             ? body["returnTo"]
             : typeof body["return_to"] === "string"
               ? body["return_to"]
-              : "/claim?auto_claim=1",
-          "/claim?auto_claim=1"
+              : "/settings",
+          "/settings"
         )
         const nativeRedirectUri = isAllowedNativeGitHubCallback(
           typeof body["nativeRedirectUri"] === "string"
@@ -408,7 +405,7 @@ export const GithubAuthRoutes = HttpRouter.addAll(
             }
             const origin = resolveRequestOrigin(req)
             const secure = isSecureCookieRequest(req)
-            const returnTo = sanitizeReturnTo(verified.returnTo, "/claim?auto_claim=1")
+            const returnTo = sanitizeReturnTo(verified.returnTo, "/settings")
             const configuredRedirectUri = (process.env["WORKOS_REDIRECT_URI"] ?? "").trim()
             let redirectUri = `${origin}/api/auth/workos/callback`
             if (configuredRedirectUri) {
@@ -484,10 +481,8 @@ export const GithubAuthRoutes = HttpRouter.addAll(
             if (!verified || !nativeTarget) {
               return redirectResponse("/login?error=github_link_failed")
             }
-            const returnTo = sanitizeReturnTo(verified.returnTo, "/claim?auto_claim=1")
-            let claimed = false
             let login: string | null = null
-            if (returnTo.includes("auto_claim=1") && verified.accountId && verified.workosUserId) {
+            if (verified.accountId && verified.workosUserId) {
               const res = yield* autoClaimStarterForNative({
                 accountId: verified.accountId,
                 workosUserId: verified.workosUserId,
@@ -495,12 +490,11 @@ export const GithubAuthRoutes = HttpRouter.addAll(
                 label: verified.label,
                 email: verified.email
               })
-              claimed = res.claimed
               login = res.login
             }
             return nativeGitHubDoneResponse(nativeTarget, {
               connected: true,
-              claimed,
+              claimed: false,
               login
             })
           }).pipe(Effect.catch(mapAnyError))
@@ -524,69 +518,15 @@ export const GithubAuthRoutes = HttpRouter.addAll(
         (req) =>
           Effect.gen(function*() {
             const principal = yield* authenticate(req)
-            const identity = yield* resolveVerifiedGitHubIdentity(principal)
-            if (identity === null || !identity.id) {
-              const status = yield* resolveCreditStatusForPrincipal(principal)
-              return yield* jsonResponse(
-                {
-                  ok: false,
-                  code: "github_required",
-                  error: `Connect your GitHub account to claim $${STARTER_CREDIT_DOLLARS} of credits.`,
-                  status
-                },
-                400,
-                { "cache-control": "no-store" }
-              )
-            }
-            if (identity.createdAtMs === null || identity.createdAtMs <= 0) {
-              const status = yield* resolveCreditStatusForPrincipal(principal)
-              return yield* jsonResponse(
-                {
-                  ok: false,
-                  code: "github_profile_unverified",
-                  error:
-                    "Unable to verify your GitHub account creation date. Please reconnect GitHub and try again.",
-                  status
-                },
-                400,
-                { "cache-control": "no-store" }
-              )
-            }
-            const claimRes = yield* creditLedger.claimGitHubStarter({
-              accountId: principal.accountId,
-              githubUserId: identity.id,
-              githubLogin: identity.login,
-              githubCreatedAtMs: identity.createdAtMs
-            })
             const status = yield* resolveCreditStatusForPrincipal(principal)
-            if (!claimRes.ok) {
-              const httpStatus =
-                claimRes.code === "github_already_claimed" ||
-                claimRes.code === "starter_cap_reached"
-                  ? 409
-                  : claimRes.code === "github_account_too_new"
-                    ? 403
-                    : 400
-              return yield* jsonResponse(
-                {
-                  ok: false,
-                  code: claimRes.code ?? "claim_failed",
-                  error:
-                    claimRes.message ??
-                    `Unable to claim $${STARTER_CREDIT_DOLLARS} starter credits.`,
-                  status
-                },
-                httpStatus,
-                { "cache-control": "no-store" }
-              )
-            }
             return yield* jsonResponse(
               {
-                ok: true,
-                alreadyClaimedBySelf: claimRes.alreadyClaimedBySelf,
+                ok: false,
+                code: "starter_credits_disabled",
+                error: "The free starter credits program has ended.",
                 status
               },
-              200,
+              410,
               { "cache-control": "no-store" }
             )
           }).pipe(Effect.catch(mapAnyError))

@@ -662,17 +662,10 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 const expired = Boolean(summary.starterGrant?.expired)
                 return yield* jsonResponse(
                   {
-                    error: summary.starterClaimed
-                      ? expired
-                        ? `Your $${STARTER_CREDIT_DOLLARS} starter credits have expired.`
-                        : "Your OpenAgents credit balance is $0.00."
+                    error: summary.starterClaimed && expired
+                      ? `Your $${STARTER_CREDIT_DOLLARS} starter credits have expired.`
                       : "Your OpenAgents credit balance is $0.00.",
-                    code: summary.starterClaimed
-                      ? "credits_exhausted_or_expired"
-                      : summary.starterCapReached
-                        ? "starter_cap_reached"
-                        : "credits_claim_required",
-                    claimUrl: "/claim",
+                    code: "credits_exhausted_or_expired",
                     balanceUsdMicros: 0
                   },
                   402

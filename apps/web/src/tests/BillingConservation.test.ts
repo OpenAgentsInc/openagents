@@ -262,19 +262,21 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
           trust: "L2"
         }
 
-        // 1. Claim $100 starter grant
-        const claim = yield* testConfect.mutation(
-          refs.internal.accounts.claimGitHubStarterCreditsInternal,
+        // 1. Seed $100 manual credit grant
+        const grant = yield* testConfect.mutation(
+          refs.internal.accounts.grantCreditsInternal,
           {
             accountId: identity.subject,
-            githubUserId: "7770123",
-            githubLogin: "alice_conserve",
-            githubCreatedAtMs: now - 180 * 86_400_000,
+            grantId: "manual:alice_conserve",
+            grantType: "manual_grant",
+            amountMicros: STARTER_CREDIT_MICROS,
+            expiresAtMs: now + 30 * 86_400_000,
+            reason: "test_conservation_seed",
             nowMs: now
           }
         )
-        expect(claim.ok).toBe(true)
-        expect(claim.status.balanceUsdMicros).toBe(STARTER_CREDIT_MICROS)
+        expect(grant.ok).toBe(true)
+        expect(grant.status.balanceUsdMicros).toBe(STARTER_CREDIT_MICROS)
 
         const asAlice = testConfect.withIdentity(identity)
         yield* asAlice.mutation(refs.public.conversations.ensure, {
@@ -511,16 +513,23 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
       encryptionKey: TEST_SECRET,
       fetchImpl: mockFetch
     })
-    const creditLedger = CreditLedgerService.makeMemory({ enforceBalance: true })
-    await Effect.runPromise(
-      creditLedger.claimGitHubStarter({
-        accountId: "wos_http_billing",
-        githubUserId: "881122",
-        githubLogin: "http_billing_dev",
-        githubCreatedAtMs: now - 200 * 86_400_000,
-        nowMs: now - 10_000
-      })
-    )
+    const creditLedger = CreditLedgerService.makeMemory({
+      enforceBalance: true,
+      initialGrants: [
+        {
+          grantId: "manual:http_billing",
+          grantType: "manual_grant",
+          accountId: "wos_http_billing",
+          githubUserId: "",
+          githubLogin: "",
+          initialMicros: STARTER_CREDIT_MICROS,
+          remainingMicros: STARTER_CREDIT_MICROS,
+          grantedAtMs: now - 10_000,
+          expiresAtMs: now + 30 * 86_400_000,
+          updatedMs: now - 10_000
+        }
+      ]
+    })
 
     const prevBridgeTok = process.env["OA_SANDBOX_BRIDGE_TOKEN"]
     process.env["OA_SANDBOX_BRIDGE_TOKEN"] = "sbx-billing-token"

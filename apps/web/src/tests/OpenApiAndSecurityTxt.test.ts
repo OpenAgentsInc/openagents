@@ -112,13 +112,13 @@ describe("Issue #14232: OpenAPI Contract Drift, /api/auth/refresh RFC 9457, secu
         "/api/v1/conversations",
         "/api/v1/usage/summary",
         "/api/credits/status",
-        "/api/credits/claim",
         "/api/workspace/tree",
         "/api/briefings",
         "/ask"
       ]) {
         assert.isDefined(spec.paths[requiredPath], `OpenAPI missing path ${requiredPath}`)
       }
+      assert.isUndefined(spec.paths["/api/credits/claim"], "OpenAPI must not advertise disabled /api/credits/claim")
       assert.isDefined(spec.paths["/ask"]?.["get"])
       assert.isDefined(spec.paths["/ask"]?.["post"])
 

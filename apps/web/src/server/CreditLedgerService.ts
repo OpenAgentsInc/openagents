@@ -10,12 +10,9 @@ import {
   type CreditStatusSnapshot,
   type RawAccountBalanceRecord,
   type RawCreditGrantRecord,
-  STARTER_CREDIT_DOLLARS,
   STARTER_CREDIT_EXPIRY_DAYS,
-  STARTER_CREDIT_EXPIRY_MS,
   STARTER_CREDIT_MICROS,
   STARTER_GITHUB_MIN_AGE_DAYS,
-  STARTER_GRANT_TYPE,
   STARTER_MAX_CLAIMS,
   type StarterCreditGrantSnapshot
 } from "@openagentsinc/shared/credits.ts"
@@ -152,9 +149,8 @@ export const buildPublicCreditStatus = (input: {
       ? Math.trunc(input.summary.starterClaimsCap)
       : STARTER_MAX_CLAIMS
   const starterClaimsUsed = Math.max(0, Math.trunc(input.summary.starterClaimsUsed ?? 0))
-  const starterClaimsRemaining = Math.max(0, starterClaimsCap - starterClaimsUsed)
-  const starterCapReached =
-    input.summary.starterCapReached === true || starterClaimsUsed >= starterClaimsCap
+  const starterClaimsRemaining = 0
+  const starterCapReached = true
   const claimedByOther = Boolean(
     input.githubClaimCheck?.claimed &&
       input.githubClaimCheck.claimedByAccountId &&
@@ -170,12 +166,7 @@ export const buildPublicCreditStatus = (input: {
       ageEval !== null &&
       !ageEval.eligible
   )
-  const eligibleToClaim =
-    !input.summary.starterClaimed &&
-    !starterCapReached &&
-    input.githubConnected &&
-    !claimedByOther &&
-    !githubAccountTooNew
+  const eligibleToClaim = false
 
   return {
     accountId: input.summary.accountId,
@@ -211,7 +202,7 @@ const emptySummary = (
   starterGrant: null,
   starterClaimsUsed: 0,
   starterClaimsCap: maxStarterClaims,
-  starterCapReached: false,
+  starterCapReached: true,
   nearestExpiryMs: null,
   updatedMs: 0
 })
@@ -304,7 +295,7 @@ export class CreditLedgerService extends Context.Service<
         starterGrant: computed.starterGrant,
         starterClaimsUsed,
         starterClaimsCap: maxStarterClaims,
-        starterCapReached: starterClaimsUsed >= maxStarterClaims,
+        starterCapReached: true,
         nearestExpiryMs: computed.nearestExpiryMs,
         updatedMs: computed.updatedMs
       }
@@ -345,199 +336,27 @@ export class CreditLedgerService extends Context.Service<
           }
         }),
 
-      claimGitHubStarter: ({ accountId, githubUserId, githubLogin, githubCreatedAtMs, nowMs }) =>
+      claimGitHubStarter: ({ accountId, nowMs }) =>
         Effect.sync(() => {
           const now = nowMs ?? Date.now()
           const cleanAccount = accountId.trim()
-          const cleanGhId = githubUserId.trim()
-          const cleanGhLogin = githubLogin.trim()
-          if (!cleanAccount || !cleanGhId) {
-            return {
-              ok: false,
-              alreadyClaimedBySelf: false,
-              code: "github_required",
-              message: `A verified GitHub account is required to claim $${STARTER_CREDIT_DOLLARS} of credits.`,
-              status: computeSummary(cleanAccount, now)
-            }
-          }
-
-          const byGithub = grantByGithubUserId.get(cleanGhId)
-          if (byGithub) {
-            if (byGithub.accountId === cleanAccount) {
-              return {
-                ok: true,
-                alreadyClaimedBySelf: true,
-                status: computeSummary(cleanAccount, now)
-              }
-            }
-            return {
-              ok: false,
-              alreadyClaimedBySelf: false,
-              code: "github_already_claimed",
-              message: `GitHub account @${cleanGhLogin || byGithub.githubLogin} has already claimed its $${STARTER_CREDIT_DOLLARS} credit batch.`,
-              status: computeSummary(cleanAccount, now)
-            }
-          }
-
-          const existingList = grantsByAccount.get(cleanAccount) ?? []
-          if (existingList.some((g) => isStarterGrantType(g.grantType))) {
-            return {
-              ok: true,
-              alreadyClaimedBySelf: true,
-              status: computeSummary(cleanAccount, now)
-            }
-          }
-
-          if (countStarterClaims() >= maxStarterClaims) {
-            return {
-              ok: false,
-              alreadyClaimedBySelf: false,
-              code: "starter_cap_reached",
-              message: `All ${maxStarterClaims} open beta $${STARTER_CREDIT_DOLLARS} starter credit spots have been claimed.`,
-              status: computeSummary(cleanAccount, now)
-            }
-          }
-
-          const ageEval = evaluateGitHubAccountAge(githubCreatedAtMs, now)
-          if (!ageEval.eligible) {
-            return {
-              ok: false,
-              alreadyClaimedBySelf: false,
-              code: "github_account_too_new",
-              message:
-                ageEval.ageDays !== null
-                  ? `GitHub account @${cleanGhLogin || cleanGhId} is ${ageEval.ageDays} day${ageEval.ageDays === 1 ? "" : "s"} old. Your GitHub account must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old to claim $${STARTER_CREDIT_DOLLARS} of credits.`
-                  : `Your GitHub account must be at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old to claim $${STARTER_CREDIT_DOLLARS} of credits.`,
-              status: computeSummary(cleanAccount, now)
-            }
-          }
-
-          const grant: RawCreditGrantRecord = {
-            grantId: `${STARTER_GRANT_TYPE}:${cleanGhId}`,
-            grantType: STARTER_GRANT_TYPE,
-            accountId: cleanAccount,
-            githubUserId: cleanGhId,
-            githubLogin: cleanGhLogin || cleanGhId,
-            initialMicros: STARTER_CREDIT_MICROS,
-            remainingMicros: STARTER_CREDIT_MICROS,
-            grantedAtMs: now,
-            expiresAtMs: now + STARTER_CREDIT_EXPIRY_MS,
-            updatedMs: now
-          }
-          grantsByAccount.set(cleanAccount, [...existingList, grant])
-          grantByGithubUserId.set(cleanGhId, grant)
-          const status = syncBalance(cleanAccount, now)
-          appendLedgerEntry({
-            entryId: `grant:${grant.grantId}`,
-            accountId: cleanAccount,
-            kind: "grant",
-            deltaMicros: STARTER_CREDIT_MICROS,
-            amountMicros: STARTER_CREDIT_MICROS,
-            balanceAfterMicros: status.balanceUsdMicros,
-            reason: STARTER_GRANT_TYPE,
-            model: null,
-            conversationId: null,
-            turnId: null,
-            grantId: grant.grantId,
-            stopReason: null,
-            inputTokens: 0,
-            outputTokens: 0,
-            cachedTokens: 0,
-            reasoningTokens: 0,
-            createdAtMs: now
-          })
-
           return {
-            ok: true,
+            ok: false,
             alreadyClaimedBySelf: false,
-            status
+            code: "starter_credits_disabled",
+            message: "The free starter credits program has ended.",
+            status: computeSummary(cleanAccount, now)
           }
         }),
 
       bumpStarterCreditsTo100: (input) =>
-        Effect.sync(() => {
-          const now = input?.nowMs ?? Date.now()
-          const isDryRun = input?.dryRun === true
-          let totalStarterGrants = 0
-          let upgradedCount = 0
-          let alreadyAtTargetCount = 0
-          let totalDeltaMicros = 0
-          const upgradedAccounts: Array<BumpStarterCreditsAccountResult> = []
-
-          for (const [accountId, list] of grantsByAccount.entries()) {
-            let accountChanged = false
-            const nextList = list.map((grant) => {
-              if (!isStarterGrantType(grant.grantType)) return grant
-              totalStarterGrants += 1
-              const prevInitial = Math.max(0, Math.trunc(grant.initialMicros))
-              const prevRemaining = Math.max(0, Math.trunc(grant.remainingMicros))
-              if (prevInitial >= STARTER_CREDIT_MICROS) {
-                alreadyAtTargetCount += 1
-                return grant
-              }
-              const deltaMicros = STARTER_CREDIT_MICROS - prevInitial
-              const nextRemaining = prevRemaining + deltaMicros
-              upgradedCount += 1
-              totalDeltaMicros += deltaMicros
-              upgradedAccounts.push({
-                accountId,
-                githubLogin: grant.githubLogin,
-                previousInitialMicros: prevInitial,
-                newInitialMicros: STARTER_CREDIT_MICROS,
-                previousRemainingMicros: prevRemaining,
-                newRemainingMicros: nextRemaining,
-                deltaMicros
-              })
-              if (isDryRun) return grant
-              accountChanged = true
-              const updated: RawCreditGrantRecord = {
-                ...grant,
-                grantType: STARTER_GRANT_TYPE,
-                initialMicros: STARTER_CREDIT_MICROS,
-                remainingMicros: nextRemaining,
-                updatedMs: now
-              }
-              if (grant.githubUserId.trim().length > 0) {
-                grantByGithubUserId.set(grant.githubUserId.trim(), updated)
-              }
-              return updated
-            })
-            if (accountChanged) {
-              grantsByAccount.set(accountId, nextList)
-              const status = syncBalance(accountId, now)
-              for (const up of upgradedAccounts) {
-                if (up.accountId !== accountId) continue
-                appendLedgerEntry({
-                  entryId: `grant_bump:${accountId}:${STARTER_CREDIT_MICROS}`,
-                  accountId,
-                  kind: "grant",
-                  deltaMicros: up.deltaMicros,
-                  amountMicros: up.deltaMicros,
-                  balanceAfterMicros: status.balanceUsdMicros,
-                  reason: "starter_upgrade_100",
-                  model: null,
-                  conversationId: null,
-                  turnId: null,
-                  grantId: `${STARTER_GRANT_TYPE}:${up.githubLogin}`,
-                  stopReason: null,
-                  inputTokens: 0,
-                  outputTokens: 0,
-                  cachedTokens: 0,
-                  reasoningTokens: 0,
-                  createdAtMs: now
-                })
-              }
-            }
-          }
-
-          return {
-            dryRun: isDryRun,
-            totalStarterGrants,
-            upgradedCount,
-            alreadyAtTargetCount,
-            totalDeltaMicros,
-            upgradedAccounts
-          }
+        Effect.succeed({
+          dryRun: input?.dryRun === true,
+          totalStarterGrants: 0,
+          upgradedCount: 0,
+          alreadyAtTargetCount: 0,
+          totalDeltaMicros: 0,
+          upgradedAccounts: []
         }),
 
       deduct: ({
@@ -717,44 +536,33 @@ export class CreditLedgerService extends Context.Service<
             }))
           ),
 
-      claimGitHubStarter: ({ accountId, githubUserId, githubLogin, githubCreatedAtMs, nowMs }) =>
+      claimGitHubStarter: ({ accountId, nowMs }) =>
         convex
-          .mutation<ClaimGitHubStarterResult>("accounts:claimGitHubStarterCreditsInternal", {
+          .query<AccountCreditSummary>("accounts:getCreditStatusInternal", {
             accountId,
-            githubUserId,
-            githubLogin,
-            githubCreatedAtMs,
             maxClaims: maxStarterClaims,
             ...(nowMs !== undefined ? { nowMs } : {})
           })
           .pipe(
-            Effect.catch((err) =>
-              Effect.succeed<ClaimGitHubStarterResult>({
-                ok: false,
-                alreadyClaimedBySelf: false,
-                code: "claim_failed",
-                message: err.message || "Failed to claim starter credits.",
-                status: emptySummary(accountId, maxStarterClaims)
-              })
-            )
+            Effect.orElseSucceed(() => emptySummary(accountId, maxStarterClaims)),
+            Effect.map((status): ClaimGitHubStarterResult => ({
+              ok: false,
+              alreadyClaimedBySelf: false,
+              code: "starter_credits_disabled",
+              message: "The free starter credits program has ended.",
+              status: { ...status, starterCapReached: true }
+            }))
           ),
 
       bumpStarterCreditsTo100: (input) =>
-        convex
-          .mutation<BumpStarterCreditsResult>("accounts:bumpStarterCreditsTo100Internal", {
-            ...(input?.dryRun !== undefined ? { dryRun: input.dryRun } : {}),
-            ...(input?.nowMs !== undefined ? { nowMs: input.nowMs } : {})
-          })
-          .pipe(
-            Effect.orElseSucceed(() => ({
-              dryRun: input?.dryRun === true,
-              totalStarterGrants: 0,
-              upgradedCount: 0,
-              alreadyAtTargetCount: 0,
-              totalDeltaMicros: 0,
-              upgradedAccounts: []
-            }))
-          ),
+        Effect.succeed({
+          dryRun: input?.dryRun === true,
+          totalStarterGrants: 0,
+          upgradedCount: 0,
+          alreadyAtTargetCount: 0,
+          totalDeltaMicros: 0,
+          upgradedAccounts: []
+        }),
 
       deduct: ({
         accountId,

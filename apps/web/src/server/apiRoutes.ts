@@ -145,12 +145,9 @@ const CoreApiRoutes = HttpRouter.addAll(
                     starterClaimed: creditSummary.starterClaimed,
                     starterClaimsUsed: creditSummary.starterClaimsUsed,
                     starterClaimsCap: creditSummary.starterClaimsCap,
-                    starterCapReached: creditSummary.starterCapReached,
+                    starterCapReached: true,
                     nearestExpiryMs: creditSummary.nearestExpiryMs,
-                    claimRequired:
-                      creditSummary.balanceUsdMicros <= 0 &&
-                      !creditSummary.starterClaimed &&
-                      !creditSummary.starterCapReached
+                    claimRequired: false
                   }
                 : null
             })
@@ -211,13 +208,8 @@ const CoreApiRoutes = HttpRouter.addAll(
               usd_credits_micros: creditSummary?.balanceUsdMicros ?? 0,
               credits_expires_at_ms: creditSummary?.nearestExpiryMs ?? null,
               starter_claimed: creditSummary?.starterClaimed ?? false,
-              starter_cap_reached: creditSummary?.starterCapReached ?? false,
-              credits_claim_required: Boolean(
-                creditSummary &&
-                  creditSummary.balanceUsdMicros <= 0 &&
-                  !creditSummary.starterClaimed &&
-                  !creditSummary.starterCapReached
-              ),
+              starter_cap_reached: true,
+              credits_claim_required: false,
               onboarding_required: false
             })
           }).pipe(Effect.catch(mapAnyError))

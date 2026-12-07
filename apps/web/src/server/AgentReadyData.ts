@@ -1657,29 +1657,6 @@ export const buildOpenApiSpec = (origin: string) => {
           }
         }
       },
-      "/api/credits/claim": {
-        post: {
-          operationId: "claimStarterCredits",
-          tags: ["Usage"],
-          summary: "Claim verified GitHub starter USD credits",
-          description: "Claims the time-limited USD starter credit grant for an authenticated account with a verified eligible GitHub identity.",
-          security: [{ BearerAuth: [] }],
-          responses: {
-            "200": {
-              description: "Starter credits claimed",
-              headers: standardRateHeaders,
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/CreditsClaimResponse" }
-                }
-              }
-            },
-            "400": problemResp("GitHub account required or profile unverified"),
-            "409": problemResp("Starter grant already claimed or cap reached"),
-            ...authErrors
-          }
-        }
-      },
       "/api/v1/credits/ledger": {
         get: {
           operationId: "listCreditsLedger",

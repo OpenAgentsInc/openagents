@@ -486,18 +486,9 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
             const secure = isSecureCookieRequest(req)
             let nextPath = sanitizeReturnTo(payload.next)
             const creditSummary = yield* creditLedger.getAccountSummary(principalData.accountId)
-            const creditsClaimRequired =
-              !creditSummary.starterClaimed &&
-              !creditSummary.starterCapReached &&
-              creditSummary.balanceUsdMicros <= 0
+            const creditsClaimRequired = false
             const isClaimTarget = nextPath === "/claim" || nextPath.startsWith("/claim?")
-            if (
-              creditLedger.enforceBalance &&
-              creditsClaimRequired &&
-              (nextPath === "/chat" || nextPath === "/")
-            ) {
-              nextPath = "/claim"
-            } else if (isClaimTarget && !creditsClaimRequired) {
+            if (isClaimTarget) {
               nextPath = "/chat"
             }
             const res = yield* jsonResponse(
@@ -973,20 +964,8 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
             let redirectTarget = sanitizeReturnTo(verifiedState.returnTo)
             const isClaimRedirect =
               redirectTarget === "/claim" || redirectTarget.startsWith("/claim?")
-            if (
-              creditLedger.enforceBalance &&
-              (redirectTarget === "/chat" || redirectTarget === "/" || isClaimRedirect)
-            ) {
-              const creditSummary = yield* creditLedger.getAccountSummary(accountId)
-              const creditsClaimRequired =
-                !creditSummary.starterClaimed &&
-                !creditSummary.starterCapReached &&
-                creditSummary.balanceUsdMicros <= 0
-              if (creditsClaimRequired) {
-                redirectTarget = "/claim"
-              } else if (isClaimRedirect) {
-                redirectTarget = "/chat"
-              }
+            if (isClaimRedirect) {
+              redirectTarget = "/chat"
             }
             yield* Effect.logInfo(`workos.callback ok userId=${user.id} next=${redirectTarget}`)
             return redirectResponse(redirectTarget, [
