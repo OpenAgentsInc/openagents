@@ -1,4 +1,5 @@
 // Firm reason: 6 (Approved @openagentsinc/ui Settings cards for Google Antigravity & Centralized Local MCP Server Manager #14345).
+import { Icon } from "@openagentsinc/ui/icons"
 import { Html } from "effect/ui/html"
 import { Badge, Button, Input, Switch } from "@openagentsinc/ui/primitives"
 import { AppMsg } from "../msg.ts"
@@ -495,7 +496,9 @@ export const renderCentralizedMcpSettingsCard = (h: Html.H<AppMsg>, model: AppMo
                     disabled: mcp.busy || added,
                     attrs: { "data-testid": `app-mcp-catalog-add-${c.catalogId}` },
                     onClick: AppMsg.McpClickedAddCatalog({ catalogId: c.catalogId }),
-                    children: added ? `${c.displayName} ✓` : `+ ${c.displayName}`
+                    children: added
+                      ? [Icon(h, { name: "check", size: 12 }), h.span(c.displayName)]
+                      : [Icon(h, { name: "plus", size: 12 }), h.span(c.displayName)]
                   })
                 })
               )

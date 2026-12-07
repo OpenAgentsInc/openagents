@@ -293,7 +293,7 @@ export const SarahRepoAuditView = <Msg>(
                 h.span.class("oa-sarah-arch-head-left").children(
                   h.span.class("oa-sarah-sq oa-sarah-sq-ok"),
                   h.span(
-                    `ACCOUNT VERIFIED · ${(props.accountEmail ?? props.accountLabel ?? "SIGNED IN").toUpperCase()}`
+                    `ACCOUNT VERIFIED · ${(props.accountEmail ?? props.accountLabel ?? "LOGGED IN").toUpperCase()}`
                   )
                 ),
                 props.githubConnected

@@ -910,7 +910,7 @@ describe("Desktop auth session-lost & recovery (#14332)", () => {
         logger.getRecentEntries().some((e) => e.message === "Session lost (refresh rejected)")
       ).toBe(false)
 
-      // Intentional performLogout must log "Signed out" and NOT "Session lost (refresh rejected)"
+      // Intentional performLogout must log "Logged out" and NOT "Session lost (refresh rejected)"
       writeSeedSession(authFile, origin, now)
       const authManager2 = new DesktopAuthManager({
         apiOrigin: origin,
@@ -940,7 +940,7 @@ describe("Desktop auth session-lost & recovery (#14332)", () => {
       await coord2.performLogout()
       expect(authManager2.currentSession).toBeNull()
       expect(rt2.authVerified).toBe(false)
-      expect(logger2.getRecentEntries().some((e) => e.message === "Signed out")).toBe(true)
+      expect(logger2.getRecentEntries().some((e) => e.message === "Logged out")).toBe(true)
       expect(
         logger2.getRecentEntries().some((e) => e.message === "Session lost (refresh rejected)")
       ).toBe(false)

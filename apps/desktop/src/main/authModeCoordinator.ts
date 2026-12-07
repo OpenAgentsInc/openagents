@@ -336,7 +336,7 @@ export function createAuthModeCoordinator(
       pushAuthStateToWeb(null)
       await rt.authManager.logout()
       pushAuthStateToWeb(null)
-      rt.logger.info("auth", "Signed out")
+      rt.logger.info("auth", "Logged out")
       windowBus.focusWebInput()
     } finally {
       logoutInFlight = false

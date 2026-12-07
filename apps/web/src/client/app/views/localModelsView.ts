@@ -1006,7 +1006,7 @@ export const renderLocalModelsSettingsCard = (
                           : ""
                       }${
                         activeQwen4Variant?.measuredTokPerSec !== undefined
-                          ? ` · Verified ${Math.round(activeQwen4Variant.measuredTokPerSec)} tok/s${activeQwen4Variant.verifiedTools ? " · Tools ✓" : ""}${activeQwen4Variant.verifiedVision ? " · Vision ✓" : ""}`
+                          ? ` · Verified ${Math.round(activeQwen4Variant.measuredTokPerSec)} tok/s${activeQwen4Variant.verifiedTools ? " · Tools" : ""}${activeQwen4Variant.verifiedVision ? " · Vision" : ""}`
                           : ""
                       }`
                     ),

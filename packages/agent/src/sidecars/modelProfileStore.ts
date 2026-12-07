@@ -72,17 +72,17 @@ export function formatQualificationBadgeSummary(params: {
   readonly capabilities: ModelQualificationCapabilities;
   readonly decodeTokPerSec: number;
 }): string {
-  const parts: string[] = [];
+  const parts: string[] = ["Verified"];
   if (params.capabilities.toolsVerified) {
-    parts.push("Tools ✓");
+    parts.push("Tools");
   }
   if (params.capabilities.visionVerified) {
-    parts.push("Vision ✓");
+    parts.push("Vision");
   }
   if (Number.isFinite(params.decodeTokPerSec) && params.decodeTokPerSec > 0) {
     parts.push(`${Math.round(params.decodeTokPerSec)} tok/s`);
   }
-  return parts.length > 0 ? parts.join(" · ") : "Verified";
+  return parts.join(" · ");
 }
 
 export function redactQualificationExcerpt(raw: string, maxLength = 240): string {

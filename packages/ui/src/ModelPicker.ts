@@ -194,7 +194,7 @@ export const formatPleMemorySplitSubtitle = (input: {
 
 /**
  * Formats a concise verified local capability & throughput pill
- * (e.g. `"Verified · Tools ✓ · 65 tok/s"`, `"Verified · Tools ✓ · Vision ✓ · 65 tok/s"`).
+ * (e.g. `"Verified · Tools · 65 tok/s"`, `"Verified · Tools · Vision · 65 tok/s"`).
  */
 export const formatVerifiedModelPill = (input: {
   readonly measuredTokPerSec?: number | undefined
@@ -211,8 +211,8 @@ export const formatVerifiedModelPill = (input: {
     return null
   }
   const parts: Array<string> = ["Verified"]
-  if (hasTools) parts.push("Tools ✓")
-  if (hasVision) parts.push("Vision ✓")
+  if (hasTools) parts.push("Tools")
+  if (hasVision) parts.push("Vision")
   if (hasTok) parts.push(`${Math.round(input.measuredTokPerSec!)} tok/s`)
   return parts.join(" · ")
 }

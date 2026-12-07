@@ -338,7 +338,7 @@ export function handleDesktopAuthMessage(
           if (id) replyRpc(id, { ok: true })
         })
         .catch((err: unknown) => {
-          const message = formatAsyncRpcError(err, "Sign-out failed.")
+          const message = formatAsyncRpcError(err, "Log out failed.")
           if (id) replyRpc(id, { ok: false, message, error: message })
         })
       return true

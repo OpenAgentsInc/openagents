@@ -638,7 +638,7 @@ export const createAcpSandboxDriver = (
               const approvalEv: CanonicalCloudEventInput = {
                 ...baseApproval,
                 ...(multiAllowQuestion ? { question: true } : {}),
-                ...(secWarn ? { text: `${baseApproval.text ?? "Permission requested"}\n⚠️ ${secWarn}` } : {})
+                ...(secWarn ? { text: `${baseApproval.text ?? "Permission requested"}\nWarning: ${secWarn}` } : {})
               }
               emitThroughSettler(settler, [approvalEv], opts.onEvent)
               return yield* Deferred.await(deferred).pipe(

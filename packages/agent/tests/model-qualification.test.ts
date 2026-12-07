@@ -259,7 +259,7 @@ describe("Post-Load P1–P6 Qualification Runner, Profile Store, & Chat-Template
       prefillTokPerSec: 3420.5,
       decodeTokPerSec: 184.2,
     });
-    expect(receipt.badgeSummary).toBe("Tools ✓ · Vision ✓ · 184 tok/s");
+    expect(receipt.badgeSummary).toBe("Verified · Tools · Vision · 184 tok/s");
     expect(receipt.probes.map((p) => [p.id, p.status])).toEqual([
       ["P1", "pass"],
       ["P2", "pass"],

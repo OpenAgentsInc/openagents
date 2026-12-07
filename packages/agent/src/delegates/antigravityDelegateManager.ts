@@ -854,7 +854,7 @@ export class AntigravityDelegateManager implements ExternalSubagentAdapter {
           }
           run.waitingPermission = true
           this.emitUpdate(run)
-          const warningSuffix = ev.prompt.securityWarning ? `\n⚠️ ${ev.prompt.securityWarning}` : ""
+          const warningSuffix = ev.prompt.securityWarning ? `\nWarning: ${ev.prompt.securityWarning}` : ""
           this.deps.emitEvent({
             kind: "permission_asked",
             id: externalId,

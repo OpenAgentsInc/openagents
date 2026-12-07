@@ -62,10 +62,10 @@ export const renderQwen4HeaderHudPill = (h: Html.H<AppMsg>, model: AppModel) => 
     frame.inferenceAttestationKind !== "none"
   const pillLabel = isCloudGpu
     ? isConfidentialCloud
-      ? "🛡️ Confidential Cloud GPU"
+      ? "Confidential Cloud GPU"
       : frame.inferenceLocation === "cloud_https_pinned"
-        ? "☁ Cloud GPU · Pinned HTTPS"
-        : "☁ Cloud GPU · E2EE Scrubbed"
+        ? "Cloud GPU · Pinned HTTPS"
+        : "Cloud GPU · E2EE Scrubbed"
     : "3D Qwen4"
   const readout =
     frame.metrics.decodeTokPerSec > 0
@@ -98,9 +98,13 @@ export const renderQwen4HeaderHudPill = (h: Html.H<AppMsg>, model: AppModel) => 
     },
     onClick: AppMsg.ToggledQwen4InferenceViz(),
     children: [
-      isStreaming
-        ? Icon(h, { name: "activity", size: 12 })
-        : Icon(h, { name: "box", size: 12 }),
+      isConfidentialCloud
+        ? Icon(h, { name: "shield", size: 12 })
+        : isCloudGpu
+          ? Icon(h, { name: "cloud", size: 12 })
+          : isStreaming
+            ? Icon(h, { name: "activity", size: 12 })
+            : Icon(h, { name: "box", size: 12 }),
       h.span(pillLabel),
       h.span
         .class("oa-qwen4-header-readout")

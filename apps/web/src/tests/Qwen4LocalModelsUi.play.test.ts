@@ -944,7 +944,7 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
             assert.ok(ideCalls.some((c) => c.method === "localModelQualify"))
             yield* play
               .expect(Locator.testId("app-local-model-qwen4-memory-split"))
-              .toHaveText(/Verified 88 tok\/s · Tools ✓ · Vision ✓/)
+              .toHaveText(/Verified 88 tok\/s · Tools · Vision/)
 
             yield* play.click(Locator.testId("app-settings-back"))
             yield* TestHost.settle
@@ -955,7 +955,7 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
               .toHaveText(/88 tok\/s/)
             yield* play
               .expect(Locator.testId("model-picker-details"))
-              .toHaveText(/Tools ✓/)
+              .toHaveText(/Tools/)
           }).pipe(Effect.provide(makeQwen4AppTestLayer(submitted)))
         } finally {
           if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]

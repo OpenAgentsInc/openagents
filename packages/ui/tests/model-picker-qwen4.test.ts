@@ -219,7 +219,7 @@ describe("Qwen4-35B-A3B ModelPicker helpers, PLE memory split, and honest compan
         verifiedTools: true,
         measuredTokPerSec: 65.2
       })
-    ).toBe("Verified · Tools ✓ · 65 tok/s")
+    ).toBe("Verified · Tools · 65 tok/s")
 
     expect(
       formatVerifiedModelPill({
@@ -227,7 +227,7 @@ describe("Qwen4-35B-A3B ModelPicker helpers, PLE memory split, and honest compan
         verifiedVision: true,
         measuredTokPerSec: 64.8
       })
-    ).toBe("Verified · Tools ✓ · Vision ✓ · 65 tok/s")
+    ).toBe("Verified · Tools · Vision · 65 tok/s")
 
     expect(formatVerifiedModelPill({})).toBeNull()
 
@@ -264,7 +264,7 @@ describe("Qwen4-35B-A3B ModelPicker helpers, PLE memory split, and honest compan
     )
 
     expect(rendered.html).toContain('data-testid="model-picker-verified-psionic/qwen4-35b-a3b"')
-    expect(rendered.html).toContain("Verified · Tools ✓ · 65 tok/s")
+    expect(rendered.html).toContain("Verified · Tools · 65 tok/s")
     expect(rendered.html).toContain('data-testid="model-picker-bootstrap-psionic/qwen4-35b-a3b"')
     expect(rendered.html).toContain("Upgrading to Q4_K_M in background (62%)")
     expect(rendered.html).toContain(
