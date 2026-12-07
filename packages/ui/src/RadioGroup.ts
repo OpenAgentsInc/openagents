@@ -1,10 +1,16 @@
 import { RadioGroup as KitRadioGroup } from "effect/ui/kit"
 import type { Html } from "effect/ui/html"
+import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
 
 export interface RadioGroupOption {
   readonly value: string
   readonly label: string
   readonly disabled?: boolean | undefined
+  /**
+   * A ring after the label that marks this option, such as the one an agent
+   * recommends. Give it a `label`: the ring is the only sign of the mark.
+   */
+  readonly ring?: RingGlyphOptions | undefined
 }
 
 export interface RadioGroupOptions<Msg> {
@@ -70,7 +76,8 @@ export const RadioGroup = <Msg>(h: Html.H<Msg>, options: RadioGroupOptions<Msg>)
                       value: opt.value
                     })
                   ),
-                h.span(opt.label)
+                h.span(opt.label),
+                opt.ring !== undefined ? RingGlyph(h, opt.ring) : null
               )
           )
         )

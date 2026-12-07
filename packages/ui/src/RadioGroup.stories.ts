@@ -12,7 +12,8 @@ export default defineStories({
   args: {
     value: control.select(values, "balanced"),
     direction: control.select(["row", "col"], "row"),
-    disabled: control.boolean(false)
+    disabled: control.boolean(false),
+    marked: control.boolean(false)
   },
   render: (h, args, ctx) =>
     RadioGroup(h, {
@@ -24,7 +25,11 @@ export default defineStories({
       testId: "story-radio",
       options: [
         { value: "fast", label: "Fast" },
-        { value: "balanced", label: "Balanced" },
+        {
+          value: "balanced",
+          label: "Balanced",
+          ...(args.marked ? { ring: { state: "semantic" as const, tone: "info" as const, label: "Recommended" } } : {})
+        },
         { value: "thorough", label: "Thorough" }
       ],
       onChange: (value) => {
@@ -36,6 +41,10 @@ export default defineStories({
     Default: {},
     Column: { args: { direction: "col" } },
     Disabled: { args: { disabled: true } },
+    Marked: {
+      args: { marked: true, value: "fast" },
+      play: ({ play, Locator }) => play.expect(Locator.attr("aria-label", "Recommended")).toExist()
+    },
     Matrix: { matrix: { value: "*", direction: "*" } }
   },
   budget: { words: 3 }
