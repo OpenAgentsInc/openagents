@@ -6,18 +6,30 @@ import { ActivityLogDisplayMode, AUTO_SETTLE_DEFAULT_INACTIVE_DAYS, ScreenReader
 import { formatCompactTokens, formatResetCountdown, formatUsdSpend, type ProviderQuotaSnapshot, quotaToneForPct, UsageSummary } from "@openagentsinc/shared/usage.ts"
 import { normalizeCustomDictionary, parseCustomDictionaryInput } from "@openagentsinc/shared/voice.ts"
 import { ENABLE_TEAMS_AND_PROJECTS_UI, isWebExtendedWorkspaceUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
-import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "@openagentsinc/ui/ai"
-import { Icon, type IconName } from "@openagentsinc/ui/icons"
-import { Alert, Badge, Button, ButtonLink, Input, SegmentedControl, Switch } from "@openagentsinc/ui/primitives"
+import { Item, ItemContent, ItemDescription, ItemTitle } from "@openagentsinc/ui/ai"
+import { Icon } from "@openagentsinc/ui/icons"
+import { Alert, Badge, Button, Input, SegmentedControl, Switch } from "@openagentsinc/ui/primitives"
 import {
   DEFAULT_VOICE_DICTIONARY_SUGGESTIONS,
   KeybindingOverrideEntry,
   KeybindingsEditor,
   renderVoiceSettingsPanel,
-  SettingsAccountCard,
+  SettingsAdvanced,
   SettingsCreditsSummaryCard,
-  SettingsSectionHeader
+  SettingsRow,
+  SettingsSection as SettingsSectionView,
+  SettingsShell,
+  toggleSettingsAdvanced
 } from "@openagentsinc/ui/workbench"
+import {
+  AccountRow,
+  filterSettingsSections,
+  GitHubRow,
+  LinkRow,
+  SETTINGS_SECTIONS,
+  type SettingsSectionEntry,
+  SettingsRowAction
+} from "../settings/settingsSections.ts"
 import { CommandAck, DisconnectGitHubCommand } from "../commands/SessionCommands.ts"
 import { ConnectedAccountsPanel } from "../components/ConnectedAccountsPanel.ts"
 import { ConnectedBrowserSessionsSection } from "../components/ConnectedBrowserSessionsSection.ts"
@@ -117,11 +129,13 @@ const SettingsPageModel = Schema.Struct({
   micTestStatus: Schema.NullOr(Schema.String),
   dictionaryDraft: Schema.String,
   disconnectingGitHub: Schema.Boolean,
+  advancedOpen: Schema.Array(Schema.String),
   error: Schema.NullOr(Schema.String),
   notice: Schema.NullOr(Schema.String)
 })
 
 const SettingsPageMessage = UiSchema.TaggedEnum({
+  ToggledAdvanced: { id: Schema.String, open: Schema.Boolean },
   UpdatedNavSearch: { value: Schema.String },
   ClearedNavSearch: {},
   SubmittedNavSearch: {},
@@ -713,173 +727,13 @@ const providerKeyForLabel = (
   return "openagents"
 }
 
-interface SettingsNavItem {
-  readonly section: SettingsSection
-  readonly label: string
-  readonly icon: IconName
-  readonly title: string
-  readonly description: string
-  readonly keywords: ReadonlyArray<string>
-}
+/** The shared sections this page has data for. `models` is desktop only. */
+const WEB_SECTIONS: ReadonlyArray<SettingsSectionEntry & { readonly id: SettingsSection }> =
+  SETTINGS_SECTIONS.filter(
+    (entry): entry is SettingsSectionEntry & { readonly id: SettingsSection } => entry.id !== "models"
+  )
 
-const SETTINGS_NAV_ITEMS: ReadonlyArray<SettingsNavItem> = [
-  {
-    section: "general",
-    label: "General",
-    icon: "settings",
-    title: "General",
-    description:
-      "Manage your account, thread hygiene, timeline display, and connected GitHub integration.",
-    keywords: [
-      "execution",
-      "auto",
-      "activity",
-      "minimap",
-      "auto-settle",
-      "screen reader",
-      "github",
-      "environments",
-      "teams",
-      "nostr",
-      "nip-98",
-      "sovereign",
-      "encrypted",
-      "atif",
-      "privacy",
-      "export"
-    ]
-  },
-  {
-    section: "keybindings",
-    label: "Keybindings",
-    icon: "keyboard",
-    title: "Keyboard Shortcuts & Keybindings",
-    description:
-      "Customize keyboard shortcuts, chord sequences, and F6 focus cycling across the workspace.",
-    keywords: ["shortcuts", "hotkeys", "chords", "keyboard", "f6", "focus"]
-  },
-  {
-    section: "accounts",
-    label: "Connected Accounts",
-    icon: "layers",
-    title: "Connected Accounts",
-    description:
-      "Connect your Claude, OpenAI / Codex, Google / Gemini, and GitHub accounts across cloud sandboxes and local workstations.",
-    keywords: [
-      "providers",
-      "claude",
-      "anthropic",
-      "openai",
-      "codex",
-      "gemini",
-      "google",
-      "api key",
-      "oauth",
-      "browser",
-      "sessions",
-      "cookies",
-      "gmail",
-      "calendar",
-      "slack",
-      "notion",
-      "bedrock",
-      "vertex",
-      "github",
-      "runtimes",
-      "acp",
-      "hermes",
-      "openclaw",
-      "devin",
-      "grok",
-      "muse"
-    ]
-  },
-  {
-    section: "notifications",
-    label: "Notifications",
-    icon: "bell",
-    title: "Notifications & Live Activities",
-    description:
-      "Manage mobile push alerts, iOS Live Activities, quiet hours, and registered devices.",
-    keywords: ["push", "mobile", "ios", "quiet hours", "live activities", "alerts", "devices"]
-  },
-  {
-    section: "voice",
-    label: "Voice",
-    icon: "mic",
-    title: "Voice & Live Duplex",
-    description:
-      "Configure microphone input, local loopback test, transcription cleanup, custom dictionary, and Live Voice playback.",
-    keywords: [
-      "microphone",
-      "mic",
-      "loopback",
-      "duplex",
-      "dictation",
-      "speech",
-      "auto-speak",
-      "silence",
-      "filler",
-      "dictionary",
-      "audio"
-    ]
-  },
-  {
-    section: "usage",
-    label: "Usage & Credits",
-    icon: "activity",
-    title: "Usage & Credits",
-    description:
-      "Review your OpenAgents USD credit balance, cost and token breakdowns, active context, and connected provider limits.",
-    keywords: [
-      "cost",
-      "tokens",
-      "limits",
-      "quotas",
-      "credits",
-      "balance",
-      "spend",
-      "billing",
-      "models",
-      "context"
-    ]
-  },
-  {
-    section: "diagnostics",
-    label: "Diagnostics",
-    icon: "sliders",
-    title: "Diagnostics & Policy",
-    description:
-      "Inspect Convex, Sandbox, and Desktop connection health, recent trace IDs, host CPU/RAM pressure, OTLP export, enterprise managed policy, and display language.",
-    keywords: [
-      "health",
-      "convex",
-      "sandbox",
-      "desktop",
-      "cpu",
-      "ram",
-      "memory",
-      "otlp",
-      "telemetry",
-      "traces",
-      "policy",
-      "language",
-      "locale",
-      "i18n"
-    ]
-  }
-]
-
-const filterSettingsNavItems = (query: string): ReadonlyArray<SettingsNavItem> => {
-  const q = query.trim().toLowerCase()
-  if (q.length === 0) return SETTINGS_NAV_ITEMS
-  return SETTINGS_NAV_ITEMS.filter((item) => {
-    const hay = [item.label, item.title, item.description, ...item.keywords]
-      .join(" ")
-      .toLowerCase()
-    return hay.includes(q)
-  })
-}
+const filterSettingsNavItems = (query: string) => filterSettingsSections(WEB_SECTIONS, query)
 
 interface ModelUsageRow {
   readonly id: string
@@ -1134,6 +988,7 @@ export const SettingsPage = Html.component({
     micTestLevel: 0,
     micTestPlaying: false,
     disconnectingGitHub: false,
+    advancedOpen: [],
     error: null,
     notice: null
   })
@@ -1155,6 +1010,7 @@ export const SettingsPage = Html.component({
       micTestStatus: null,
       dictionaryDraft: "",
       disconnectingGitHub: false,
+      advancedOpen: [],
       error: null,
       notice: null
     })
@@ -1168,6 +1024,9 @@ export const SettingsPage = Html.component({
       : [])
   ],
   update: {
+    ToggledAdvanced: ($, { id, open }) =>
+      $.evolve({ advancedOpen: toggleSettingsAdvanced($.model.advancedOpen, id, open) }),
+
     UpdatedNavSearch: ($, { value }) => $.evolve({ navSearchQuery: value }),
 
     ClearedNavSearch: ($) => $.evolve({ navSearchQuery: "" }),
@@ -1177,7 +1036,7 @@ export const SettingsPage = Html.component({
       const first = matches[0]
       if (!first) return $.model
       return $.evolve({ error: null, notice: null }).emit(
-        SettingsPageEmit.SelectedSection({ section: first.section })
+        SettingsPageEmit.SelectedSection({ section: first.id as SettingsSection })
       )
     },
 
@@ -1432,286 +1291,230 @@ export const SettingsPage = Html.component({
 
     const extendedUi = isWebExtendedWorkspaceUiEnabled()
     const teamsProjectsUi = ENABLE_TEAMS_AND_PROJECTS_UI || extendedUi
-    const filteredNavItems = filterSettingsNavItems(model.navSearchQuery).filter(
-      (item) => extendedUi || item.section === "general" || item.section === "usage"
+    const visibleSections = WEB_SECTIONS.filter(
+      (entry) => extendedUi || entry.id === "general" || entry.id === "usage"
     )
-    const activeSection =
+    const filteredNavItems = filterSettingsSections(visibleSections, model.navSearchQuery)
+    const activeSection: SettingsSection =
       extendedUi || props.section === "general" || props.section === "usage"
         ? props.section
-        : ("general" as const)
-    const activeNav =
-      SETTINGS_NAV_ITEMS.find((item) => item.section === activeSection) ?? SETTINGS_NAV_ITEMS[0]!
+        : "general"
+    const onToggleAdvanced = (id: string, open: boolean) =>
+      SettingsPageMessage.ToggledAdvanced({ id, open })
 
     const renderGeneralSection = () =>
       h.div
-        .class("flex flex-col gap-3")
+        .class("oa-settings-shell-section")
         .attrs({ "data-testid": "account-settings-panel" })
         .children(
-          SettingsAccountCard(h, {
-            initials: props.initials,
-            label: displayName,
-            description: props.userEmail,
-            signedIn: props.signedIn,
-            showSignInWhenSignedOut: props.workosEnabled && props.authChecked === true,
-            signInTestId: "settings-signin-btn",
-            onSignIn: SettingsPageMessage.ClickedSignIn(),
-            signOutIcon: "log-out",
-            signOutTestId: "account-modal-signout-btn",
-            onSignOut: SettingsPageMessage.ClickedSignOut()
-          }),
-
-          Item(h, { variant: "outline" }).children(
-            ItemContent(h, [
-              ItemTitle(h, "Execution mode"),
-              ItemDescription(h, "Control whether the agent asks before running commands.")
-            ]),
-            ItemActions(h, [
-              SegmentedControl(h, {
-                key: "account-mode-control",
-                value: props.executionMode,
-                size: "sm",
-                ariaLabel: "Execution mode",
-                testId: "account-mode-control",
-                options: [
-                  { value: "auto", label: "Full Auto" },
-                  { value: "ask", label: "Ask" },
-                  { value: "plan", label: "Plan" }
-                ],
-                onChange: (mode) => SettingsPageMessage.SelectedMode({ mode })
-              })
-            ])
-          ),
-
-          Item(h, { variant: "outline" }).children(
-            ItemContent(h, [
-              ItemTitle(h, "Advanced project view"),
-              ItemDescription(
-                h,
-                "Use the multiplayer room layout for projects with unified team stream, inline thread status pills, and compact Threads/Context overview."
-              )
-            ]),
-            ItemActions(h, [
-              Switch(h, {
-                checked: props.advancedProjectView === true,
-                ariaLabel: "Toggle advanced project view",
-                testId: "settings-advanced-project-view-toggle",
-                onCheckedChange: (enabled) =>
-                  SettingsPageMessage.ToggledAdvancedProjectView({ enabled })
-              })
-            ])
-          ),
-
-          extendedUi
-            ? Item(h, { variant: "outline" }).children(
-              ItemContent(h, [
-                ItemTitle(h, "Activity log display mode"),
-                ItemDescription(
-                  h,
-                  "Choose how tool calls and work logs appear in threads. Zen mode collapses side panels for focused reading."
-                )
-              ]),
-              ItemActions(h, [
-                SegmentedControl(h, {
-                  key: "settings-activity-log-mode",
-                  value: props.activityLogMode ?? "show_all",
+          SettingsSectionView(h, {
+            title: "General",
+            hideTitle: true,
+            rows: [
+              AccountRow(h, {
+                label: displayName,
+                email: props.userEmail,
+                signedIn: props.signedIn,
+                canSignIn: props.workosEnabled && props.authChecked === true,
+                onSignIn: SettingsPageMessage.ClickedSignIn(),
+                onSignOut: SettingsPageMessage.ClickedSignOut(),
+                signInTestId: "settings-signin-btn",
+                signOutTestId: "account-modal-signout-btn"
+              }),
+              // With no Accounts section, GitHub stays reachable here. It is the same row.
+              props.workosEnabled && !extendedUi
+                ? GitHubRow(h, {
+                  connected: props.githubConnected,
+                  needsReauth: props.githubNeedsReauth,
+                  login: props.githubLogin ?? null,
+                  busy: model.disconnectingGitHub,
+                  connectHref: githubConnectHref,
+                  onDisconnect: SettingsPageMessage.ClickedDisconnectGitHub(),
+                  hintId: "settings-hint-github",
+                  testId: "settings-github-row",
+                  connectTestId: "account-github-connect-btn",
+                  disconnectTestId: "account-github-disconnect-btn"
+                })
+                : null,
+              SettingsRow(h, {
+                key: "settings-row-mode",
+                icon: "shield",
+                label: "Mode",
+                hint: {
+                  id: "settings-hint-mode",
+                  sentence: "Ask before commands, plan first, or run without asking."
+                },
+                control: SegmentedControl(h, {
+                  key: "account-mode-control",
+                  value: props.executionMode,
                   size: "sm",
-                  ariaLabel: "Activity log display mode",
-                  testId: "settings-activity-log-mode",
+                  ariaLabel: "Mode",
+                  testId: "account-mode-control",
                   options: [
-                    { value: "show_all", label: "Show all" },
-                    { value: "hide_successful", label: "Errors only" },
-                    { value: "hide_all", label: "Hide all" },
-                    { value: "zen", label: "Zen" }
+                    { value: "auto", label: "Full Auto" },
+                    { value: "ask", label: "Ask" },
+                    { value: "plan", label: "Plan" }
                   ],
-                  onChange: (mode) => SettingsPageMessage.SelectedActivityLogMode({ mode })
+                  onChange: (mode) => SettingsPageMessage.SelectedMode({ mode })
                 })
-              ])
-            )
-            : null,
-
-          extendedUi
-            ? Item(h, { variant: "outline" }).children(
-              ItemContent(h, [
-                ItemTitle(h, "Timeline minimap"),
-                ItemDescription(
-                  h,
-                  "Show the vertical scroll minimap rail along conversation transcripts."
-                )
-              ]),
-              ItemActions(h, [
-                Switch(h, {
-                  checked: props.minimapEnabled !== false,
-                  ariaLabel: "Toggle timeline minimap",
-                  testId: "settings-minimap-toggle",
-                  onCheckedChange: (enabled) => SettingsPageMessage.ToggledMinimap({ enabled })
+              }),
+              SettingsRow(h, {
+                key: "settings-row-room",
+                icon: "users",
+                label: "Room layout",
+                hint: {
+                  id: "settings-hint-room",
+                  sentence: "Show a project as one shared room with a team stream."
+                },
+                control: Switch(h, {
+                  checked: props.advancedProjectView === true,
+                  ariaLabel: "Room layout",
+                  testId: "settings-advanced-project-view-toggle",
+                  onCheckedChange: (enabled) =>
+                    SettingsPageMessage.ToggledAdvancedProjectView({ enabled })
                 })
-              ])
-            )
-            : null,
-
-          extendedUi
-            ? Item(h, { variant: "outline" }).children(
-              ItemContent(h, [
-                ItemTitle(h, "Auto-settle inactive threads"),
-                ItemDescription(
-                  h,
-                  "Automatically settle inactive threads without opt-out after the chosen number of days (and when linked PRs merge)."
-                )
-              ]),
-              ItemActions(h, [
-                SegmentedControl(h, {
-                  key: "settings-auto-settle-days",
-                  value: String(
-                    props.autoSettleInactiveDays ?? AUTO_SETTLE_DEFAULT_INACTIVE_DAYS
-                  ),
-                  size: "sm",
-                  ariaLabel: "Auto-settle inactive days",
-                  testId: "settings-auto-settle-days",
-                  options: [
-                    { value: "3", label: "3d" },
-                    { value: "7", label: "7d" },
-                    { value: "14", label: "14d" },
-                    { value: "30", label: "30d" }
-                  ],
-                  onChange: (days) => SettingsPageMessage.SelectedAutoSettleDays({ days })
-                }),
-                Button(h, {
-                  color: "secondary",
-                  variant: "outline",
-                  size: "xs",
-                  attrs: { "data-testid": "settings-run-autosettle-btn" },
-                  onClick: SettingsPageMessage.ClickedRunAutoSettle(),
-                  children: "Run now"
-                })
-              ])
-            )
-            : null,
-
-          extendedUi
-            ? Item(h, { variant: "outline" }).children(
-              ItemContent(h, [
-                ItemTitle(h, "Screen reader announcements"),
-                ItemDescription(
-                  h,
-                  "Control aria-live verbosity for turn status, messages, and tool activity."
-                )
-              ]),
-              ItemActions(h, [
-                SegmentedControl(h, {
-                  key: "settings-announcer-level",
-                  value: props.announcerLevel ?? "status",
-                  size: "sm",
-                  ariaLabel: "Screen reader announcement level",
-                  testId: "settings-announcer-level",
-                  options: [
-                    { value: "status", label: "Status" },
-                    { value: "messages", label: "Messages" },
-                    { value: "everything", label: "Everything" }
-                  ],
-                  onChange: (level) => SettingsPageMessage.SelectedAnnouncerLevel({ level })
-                })
-              ])
-            )
-            : null,
-
-          props.workosEnabled
-            ? Item(h, { variant: "outline" }).children(
-              ItemMedia(h, { icon: "git-branch", size: 15 }),
-              ItemContent(h, [
-                ItemTitle(
-                  h,
-                  h.span.class("inline-flex flex-wrap items-center gap-2").children(
-                    h.span("GitHub"),
-                    Badge(h, {
-                      color: props.githubConnected
-                        ? props.githubNeedsReauth
-                          ? "warning"
-                          : "success"
-                        : "secondary",
-                      variant: "soft",
-                      size: "sm",
-                      children: props.githubConnected
-                        ? props.githubNeedsReauth
-                          ? "Needs reconnect"
-                          : "Connected"
-                        : "Not connected"
-                    })
-                  )
-                ),
-                ItemDescription(
-                  h,
-                  props.githubConnected
-                    ? "Used to clone private repositories into cloud sandboxes."
-                    : "Connect GitHub to clone private repositories and push branches."
-                )
-              ]),
-              ItemActions(h, [
-                props.githubConnected && !props.githubNeedsReauth
-                  ? Button(h, {
-                    color: "secondary",
-                    variant: "outline",
-                    size: "xs",
-                    disabled: model.disconnectingGitHub,
-                    attrs: { "data-testid": "account-github-disconnect-btn" },
-                    onClick: SettingsPageMessage.ClickedDisconnectGitHub(),
-                    children: model.disconnectingGitHub ? "Disconnecting…" : "Disconnect"
+              }),
+              extendedUi
+                ? SettingsRow(h, {
+                  key: "settings-row-activity",
+                  icon: "activity",
+                  label: "Activity log",
+                  hint: {
+                    id: "settings-hint-activity",
+                    sentence: "How much tool activity a thread shows. Zen hides the side panels."
+                  },
+                  control: SegmentedControl(h, {
+                    key: "settings-activity-log-mode",
+                    value: props.activityLogMode ?? "show_all",
+                    size: "sm",
+                    ariaLabel: "Activity log",
+                    testId: "settings-activity-log-mode",
+                    options: [
+                      { value: "show_all", label: "All" },
+                      { value: "hide_successful", label: "Errors" },
+                      { value: "hide_all", label: "None" },
+                      { value: "zen", label: "Zen" }
+                    ],
+                    onChange: (mode) => SettingsPageMessage.SelectedActivityLogMode({ mode })
                   })
-                  : ButtonLink(h, {
-                    href: githubConnectHref,
-                    color: "primary",
-                    variant: "soft",
-                    size: "xs",
-                    attrs: { "data-testid": "account-github-connect-btn" },
-                    children: props.githubNeedsReauth ? "Reconnect" : "Connect"
+                })
+                : null,
+              extendedUi
+                ? SettingsRow(h, {
+                  key: "settings-row-minimap",
+                  icon: "rows",
+                  label: "Minimap",
+                  hint: {
+                    id: "settings-hint-minimap",
+                    sentence: "Show a scroll map beside long threads."
+                  },
+                  control: Switch(h, {
+                    checked: props.minimapEnabled !== false,
+                    ariaLabel: "Minimap",
+                    testId: "settings-minimap-toggle",
+                    onCheckedChange: (enabled) => SettingsPageMessage.ToggledMinimap({ enabled })
                   })
-              ])
-            )
-            : null,
-
-          h.div.class("flex flex-col gap-2 pt-2").children(
-            h.span.class("oa-text-12 font-medium text-secondary").children("Workspace"),
-            h.div.class(teamsProjectsUi ? "grid grid-cols-1 gap-2 sm:grid-cols-2" : "grid grid-cols-1 gap-2").children(
-              Item(h, { variant: "muted" }).children(
-                ItemMedia(h, { icon: "git-branch", size: 15 }),
-                ItemContent(h, [
-                  ItemTitle(h, "Environments & Machines"),
-                  ItemDescription(
-                    h,
-                    "Manage sandbox repos, setup scripts, and connected machines."
-                  )
-                ]),
-                ItemActions(h, [
-                  Button(h, {
-                    color: "secondary",
-                    variant: "outline",
-                    size: "xs",
-                    attrs: { "data-testid": "account-open-environments-btn" },
-                    onClick: SettingsPageMessage.ClickedOpenEnvironments(),
-                    children: "Open"
+                })
+                : null,
+              extendedUi
+                ? SettingsRow(h, {
+                  key: "settings-row-settle",
+                  icon: "archive",
+                  label: "Settle idle threads",
+                  hint: {
+                    id: "settings-hint-settle",
+                    name: "Settle",
+                    sentence: "Settle a thread after this many idle days, or when its pull request merges."
+                  },
+                  control: SegmentedControl(h, {
+                    key: "settings-auto-settle-days",
+                    value: String(
+                      props.autoSettleInactiveDays ?? AUTO_SETTLE_DEFAULT_INACTIVE_DAYS
+                    ),
+                    size: "sm",
+                    ariaLabel: "Idle days before a thread settles",
+                    testId: "settings-auto-settle-days",
+                    options: [
+                      { value: "3", label: "3d" },
+                      { value: "7", label: "7d" },
+                      { value: "14", label: "14d" },
+                      { value: "30", label: "30d" }
+                    ],
+                    onChange: (days) => SettingsPageMessage.SelectedAutoSettleDays({ days })
                   })
-                ])
-              ),
+                })
+                : null,
+              extendedUi
+                ? SettingsRow(h, {
+                  key: "settings-row-announcer",
+                  icon: "info",
+                  label: "Screen reader",
+                  hint: {
+                    id: "settings-hint-announcer",
+                    sentence: "How much a screen reader announces while an agent works."
+                  },
+                  control: SegmentedControl(h, {
+                    key: "settings-announcer-level",
+                    value: props.announcerLevel ?? "status",
+                    size: "sm",
+                    ariaLabel: "Screen reader announcements",
+                    testId: "settings-announcer-level",
+                    options: [
+                      { value: "status", label: "Status" },
+                      { value: "messages", label: "Messages" },
+                      { value: "everything", label: "Everything" }
+                    ],
+                    onChange: (level) => SettingsPageMessage.SelectedAnnouncerLevel({ level })
+                  })
+                })
+                : null,
+              LinkRow(h, {
+                key: "settings-row-environments",
+                icon: "git-branch",
+                label: "Environments",
+                onOpen: SettingsPageMessage.ClickedOpenEnvironments(),
+                hint: {
+                  id: "settings-hint-environments",
+                  sentence: "Sandboxes and machines your agents run on."
+                },
+                openTestId: "account-open-environments-btn"
+              }),
               teamsProjectsUi
-                ? Item(h, { variant: "muted" }).children(
-                  ItemMedia(h, { icon: "users", size: 15 }),
-                  ItemContent(h, [
-                    ItemTitle(h, "Teams"),
-                    ItemDescription(h, "Manage shared teams & invitations.")
-                  ]),
-                  ItemActions(h, [
-                    Button(h, {
-                      color: "secondary",
-                      variant: "outline",
-                      size: "xs",
-                      attrs: { "data-testid": "account-open-teams-btn" },
-                      onClick: SettingsPageMessage.ClickedOpenTeams(),
-                      children: "Open"
-                    })
-                  ])
-                )
+                ? LinkRow(h, {
+                  key: "settings-row-teams",
+                  icon: "users",
+                  label: "Teams",
+                  onOpen: SettingsPageMessage.ClickedOpenTeams(),
+                  hint: {
+                    id: "settings-hint-teams",
+                    sentence: "Share projects and agents with other people."
+                  },
+                  openTestId: "account-open-teams-btn"
+                })
                 : null
-            )
-          ),
+            ],
+            after: [
+              extendedUi
+                ? SettingsAdvanced(h, {
+                  id: "general",
+                  openIds: model.advancedOpen,
+                  onToggle: onToggleAdvanced,
+                  testId: "settings-general-advanced",
+                  rows: [
+                    SettingsRow(h, {
+                      key: "settings-row-settle-now",
+                      label: "Settle idle threads now",
+                      control: SettingsRowAction(h, {
+                        label: "Run",
+                        onClick: SettingsPageMessage.ClickedRunAutoSettle(),
+                        testId: "settings-run-autosettle-btn"
+                      })
+                    })
+                  ]
+                })
+                : null
+            ]
+          }),
 
           extendedUi
             ? SovereignIdentitySection(h, {
@@ -2183,201 +1986,150 @@ export const SettingsPage = Html.component({
         )
     }
 
-    return h.main
-      .attrs({ "data-testid": "settings-page", "data-section": props.section })
-      .class("flex-1 overflow-y-auto px-4 py-6 sm:px-8 sm:py-8")
-      .children(
-        h.div
-          .class(
-            "mx-auto flex w-full max-w-5xl flex-col gap-6 md:flex-row md:items-start md:gap-8"
-          )
-          .children(
-            h.nav
-              .attrs({
-                "aria-label": "Settings pages",
-                "data-testid": "settings-nav"
+    const renderBody = () =>
+      activeSection === "keybindings"
+        ? KeybindingsEditor(h, {
+            key: "settings-keybindings-editor",
+            props: {
+              overrides: [...(props.keybindingOverrides ?? [])],
+              testId: "settings-keybindings-editor"
+            },
+            onEmit: {
+              UpdatedOverride: ({ command, key }) =>
+                SettingsPageMessage.UpdatedKeybindingOverride({ command, key }),
+              ResetCommand: ({ command }) =>
+                SettingsPageMessage.ResetKeybindingCommand({ command }),
+              ResetAll: () => SettingsPageMessage.ResetAllKeybindings()
+            }
+          })
+        : activeSection === "accounts"
+          ? h.div.class("flex flex-col gap-6").children(
+              ConnectedAccountsPanel(h, {
+                key: "connected-accounts",
+                props: {
+                  workosEnabled: props.workosEnabled,
+                  githubConnected: props.githubConnected,
+                  githubNeedsReauth: props.githubNeedsReauth,
+                  ...(props.githubLogin !== undefined
+                    ? { githubLogin: props.githubLogin }
+                    : {}),
+                  ...(props.githubScopes !== undefined
+                    ? { githubScopes: props.githubScopes }
+                    : {}),
+                  creditsDisplay: resolvedBalanceDisplay,
+                  signedIn: props.signedIn,
+                  ...(props.isDesktop !== undefined ? { isDesktop: props.isDesktop } : {}),
+                  ...(props.authChecked !== undefined
+                    ? { authChecked: props.authChecked }
+                    : {})
+                },
+                onEmit: {
+                  ChangedAuth: () => SettingsPageMessage.ChangedConnectedAccountsAuth(),
+                  RequestedOpenUsage: () =>
+                    SettingsPageMessage.SelectedSection({ section: "usage" })
+                }
+              }),
+              ConnectedRuntimesSection(h, {
+                key: "connected-runtimes",
+                props: {
+                  signedIn: props.signedIn
+                },
+                onEmit: {
+                  RequestedConnectRuntime: ({ prompt }) =>
+                    SettingsPageMessage.ClickedConnectRuntimeInChat({ prompt })
+                }
+              }),
+              ConnectedBrowserSessionsSection(h, {
+                key: "connected-browser-sessions",
+                props: {
+                  signedIn: props.signedIn
+                }
+              }),
+              ConnectedConsumerAppsSection(h, {
+                key: "connected-consumer-apps",
+                props: {
+                  signedIn: props.signedIn
+                }
               })
-              .class(
-                "flex w-full shrink-0 flex-col gap-2 pb-1 md:sticky md:top-0 md:w-56 md:pb-0"
-              )
-              .children(
-                h.div
-                  .class(
-                    "hidden px-2.5 text-[11px] font-medium uppercase tracking-wider text-tertiary md:block"
-                  )
-                  .children("Settings"),
-                extendedUi
-                  ? Input(h, {
-                      value: model.navSearchQuery,
-                      size: "xs",
-                      variant: "soft",
-                      placeholder: "Search settings…",
-                      ariaLabel: "Search settings",
-                      testId: "settings-nav-search",
-                      clearable: true,
-                      startAdornment: Icon(h, { name: "search", size: 12 }),
-                      onInput: (value) => SettingsPageMessage.UpdatedNavSearch({ value }),
-                      onClear: SettingsPageMessage.ClearedNavSearch(),
-                      onKeyDown: ({ key, composing }) => {
-                        if (composing) return undefined
-                        if (key === "Escape" && model.navSearchQuery.length > 0) {
-                          return SettingsPageMessage.ClearedNavSearch()
-                        }
-                        if (key === "Enter" && model.navSearchQuery.trim().length > 0) {
-                          return SettingsPageMessage.SubmittedNavSearch()
-                        }
-                        return undefined
+            )
+          : activeSection === "notifications"
+            ? NotificationsSettingsPanel(h, {
+                key: "notifications-settings",
+                props: {
+                  signedIn: props.signedIn,
+                  workosEnabled: props.workosEnabled,
+                  ...(props.authChecked !== undefined
+                    ? { authChecked: props.authChecked }
+                    : {})
+                }
+              })
+            : activeSection === "voice"
+              ? renderVoiceSection()
+              : activeSection === "usage"
+                ? renderUsageSection()
+                : activeSection === "diagnostics"
+                  ? DiagnosticsSettingsPanel(h, {
+                      key: "diagnostics-settings",
+                      props: {
+                        signedIn: props.signedIn,
+                        workosEnabled: props.workosEnabled,
+                        ...(props.authChecked !== undefined
+                          ? { authChecked: props.authChecked }
+                          : {})
                       }
                     })
-                  : null,
-                h.div
-                  .class(
-                    "flex flex-row gap-1 overflow-x-auto md:flex-col md:overflow-visible"
-                  )
-                  .children(
-                    filteredNavItems.length === 0
-                      ? h.div
-                          .attrs({ "data-testid": "settings-nav-empty" })
-                          .class("px-2.5 py-2 text-xs text-tertiary")
-                          .children("No matching sections")
-                      : null,
-                    ...filteredNavItems.map((item) => {
-                      const isActive = props.section === item.section
-                      return Button(h, {
-                        key: `settings-nav-${item.section}`,
-                        color: "secondary",
-                        variant: isActive ? "soft" : "ghost",
-                        size: "sm",
-                        className: "shrink-0 !justify-start whitespace-nowrap md:w-full",
-                        attrs: {
-                          "data-testid": `settings-nav-${item.section}`,
-                          ...(isActive ? { "aria-current": "page" } : {})
-                        },
-                        onClick: SettingsPageMessage.SelectedSection({ section: item.section }),
-                        children: [
-                          Icon(h, { name: item.icon, size: 14 }),
-                          h.span.class("truncate").children(item.label),
-                          item.section === "usage" && hasPromoUsd
-                            ? h.span
-                                .class(
-                                  "ml-auto font-mono text-[11px] text-secondary tabular-nums"
-                                )
-                                .children(formatUsdMicros(effectiveCreditsMicros))
-                            : null
-                        ]
-                      })
-                    })
-                  )
-              ),
+                  : renderGeneralSection()
 
-            h.div.class("flex min-w-0 flex-1 flex-col gap-5").children(
-              SettingsSectionHeader(h, {
-                title: activeNav.title,
-                description: activeNav.description
-              }),
-
-              model.error !== null
-                ? Alert(h, { color: "danger", variant: "soft", description: model.error })
-                : null,
-
-              model.notice !== null
-                ? Alert(h, { color: "success", variant: "soft", description: model.notice })
-                : null,
-
-              props.section === "keybindings"
-                ? KeybindingsEditor(h, {
-                    key: "settings-keybindings-editor",
-                    props: {
-                      overrides: [...(props.keybindingOverrides ?? [])],
-                      testId: "settings-keybindings-editor"
-                    },
-                    onEmit: {
-                      UpdatedOverride: ({ command, key }) =>
-                        SettingsPageMessage.UpdatedKeybindingOverride({ command, key }),
-                      ResetCommand: ({ command }) =>
-                        SettingsPageMessage.ResetKeybindingCommand({ command }),
-                      ResetAll: () => SettingsPageMessage.ResetAllKeybindings()
-                    }
-                  })
-                : props.section === "accounts"
-                  ? h.div.class("flex flex-col gap-6").children(
-                      ConnectedAccountsPanel(h, {
-                        key: "connected-accounts",
-                        props: {
-                          workosEnabled: props.workosEnabled,
-                          githubConnected: props.githubConnected,
-                          githubNeedsReauth: props.githubNeedsReauth,
-                          ...(props.githubLogin !== undefined
-                            ? { githubLogin: props.githubLogin }
-                            : {}),
-                          ...(props.githubScopes !== undefined
-                            ? { githubScopes: props.githubScopes }
-                            : {}),
-                          creditsDisplay: resolvedBalanceDisplay,
-                          signedIn: props.signedIn,
-                          ...(props.isDesktop !== undefined ? { isDesktop: props.isDesktop } : {}),
-                          ...(props.authChecked !== undefined
-                            ? { authChecked: props.authChecked }
-                            : {})
-                        },
-                        onEmit: {
-                          ChangedAuth: () => SettingsPageMessage.ChangedConnectedAccountsAuth(),
-                          RequestedOpenUsage: () =>
-                            SettingsPageMessage.SelectedSection({ section: "usage" })
-                        }
-                      }),
-                      ConnectedRuntimesSection(h, {
-                        key: "connected-runtimes",
-                        props: {
-                          signedIn: props.signedIn
-                        },
-                        onEmit: {
-                          RequestedConnectRuntime: ({ prompt }) =>
-                            SettingsPageMessage.ClickedConnectRuntimeInChat({ prompt })
-                        }
-                      }),
-                      ConnectedBrowserSessionsSection(h, {
-                        key: "connected-browser-sessions",
-                        props: {
-                          signedIn: props.signedIn
-                        }
-                      }),
-                      ConnectedConsumerAppsSection(h, {
-                        key: "connected-consumer-apps",
-                        props: {
-                          signedIn: props.signedIn
-                        }
-                      })
-                    )
-                  : props.section === "notifications"
-                    ? NotificationsSettingsPanel(h, {
-                        key: "notifications-settings",
-                        props: {
-                          signedIn: props.signedIn,
-                          workosEnabled: props.workosEnabled,
-                          ...(props.authChecked !== undefined
-                            ? { authChecked: props.authChecked }
-                            : {})
-                        }
-                      })
-                    : props.section === "voice"
-                      ? renderVoiceSection()
-                      : props.section === "usage"
-                        ? renderUsageSection()
-                        : props.section === "diagnostics"
-                          ? DiagnosticsSettingsPanel(h, {
-                              key: "diagnostics-settings",
-                              props: {
-                                signedIn: props.signedIn,
-                                workosEnabled: props.workosEnabled,
-                                ...(props.authChecked !== undefined
-                                  ? { authChecked: props.authChecked }
-                                  : {})
-                              }
-                            })
-                          : renderGeneralSection()
-            )
-          )
-      )
+    return SettingsShell(h, {
+      layout: "split",
+      sections: filteredNavItems.map((entry) =>
+        entry.id === "usage" && hasPromoUsd
+          ? { ...entry, value: formatUsdMicros(effectiveCreditsMicros) }
+          : entry
+      ),
+      activeId: activeSection,
+      onSelect: (id) => SettingsPageMessage.SelectedSection({ section: id as SettingsSection }),
+      navTestId: "settings-nav",
+      navItemTestId: (id) => `settings-nav-${id}`,
+      emptyLabel: "No match",
+      ...(extendedUi
+        ? {
+          search: Input(h, {
+            value: model.navSearchQuery,
+            size: "xs",
+            variant: "soft",
+            placeholder: "Search",
+            ariaLabel: "Search settings",
+            testId: "settings-nav-search",
+            clearable: true,
+            startAdornment: Icon(h, { name: "search", size: 12 }),
+            onInput: (value) => SettingsPageMessage.UpdatedNavSearch({ value }),
+            onClear: SettingsPageMessage.ClearedNavSearch(),
+            onKeyDown: ({ key, composing }) => {
+              if (composing) return undefined
+              if (key === "Escape" && model.navSearchQuery.length > 0) {
+                return SettingsPageMessage.ClearedNavSearch()
+              }
+              if (key === "Enter" && model.navSearchQuery.trim().length > 0) {
+                return SettingsPageMessage.SubmittedNavSearch()
+              }
+              return undefined
+            }
+          })
+        }
+        : {}),
+      notices: [
+        model.error !== null
+          ? Alert(h, { color: "danger", variant: "soft", description: model.error })
+          : null,
+        model.notice !== null
+          ? Alert(h, { color: "success", variant: "soft", description: model.notice })
+          : null
+      ],
+      // The active section stays on screen while a search hides its nav entry.
+      body: () => h.div.class("oa-settings-shell-section").children(renderBody()),
+      testId: "settings-page",
+      attrs: { "data-section": props.section }
+    })
   }
 })

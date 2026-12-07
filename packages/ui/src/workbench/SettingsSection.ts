@@ -12,25 +12,25 @@ import { checkWordBudget } from "../WordBudget.ts"
  * environment variables, limits, protocol names) go in the `Advanced` fold at
  * the end. Explanation is a hint on each row, never a description.
  */
-export interface SettingsSectionOptions<Msg> {
+export interface SettingsSectionOptions<Msg, R = never> {
   readonly key?: string | undefined
   /** At most 4 words. Also the accessible name of the row list. */
   readonly title: string
   /** Hides the title when the surface already shows it, such as a page header. */
   readonly hideTitle?: boolean | undefined
   /** Rows. `null` entries are dropped. */
-  readonly rows: ReadonlyArray<UiSlot<Msg> | null>
+  readonly rows: ReadonlyArray<UiSlot<Msg, R> | null>
   /** Content after the rows: a note, or an `Advanced` fold. */
-  readonly after?: ReadonlyArray<UiSlot<Msg> | null> | undefined
+  readonly after?: ReadonlyArray<UiSlot<Msg, NoInfer<R>> | null> | undefined
   readonly testId?: string | undefined
   readonly attrs?: Readonly<Record<string, string | undefined>> | undefined
 }
 
 export const SETTINGS_TITLE_WORDS = 4
 
-export const SettingsSection = <Msg>(
+export const SettingsSection = <Msg, R = never>(
   h: Html.H<Msg>,
-  options: SettingsSectionOptions<Msg>
+  options: SettingsSectionOptions<Msg, R>
 ) => {
   checkWordBudget("SettingsSection", "title", options.title, SETTINGS_TITLE_WORDS)
   const rows = options.rows.filter((row) => row !== null)
@@ -49,18 +49,18 @@ export const SettingsSection = <Msg>(
 }
 
 /** A 44px settings row: label or pair on the left, one control on the right. */
-export const SettingsRow = <Msg>(h: Html.H<Msg>, options: RowOptions<Msg>) =>
+export const SettingsRow = <Msg, R = never>(h: Html.H<Msg>, options: RowOptions<Msg, R>) =>
   Row(h, { size: "settings", ...options })
 
-export interface SettingsAdvancedOptions<Msg> {
+export interface SettingsAdvancedOptions<Msg, R = never> {
   /** A stable id. The host keeps the open ids. */
   readonly id: string
   readonly openIds: ReadonlyArray<string>
   readonly onToggle: (id: string, open: boolean) => Msg | undefined
   /** Rows shown when open. `null` entries are dropped. */
-  readonly rows?: ReadonlyArray<UiSlot<Msg> | null> | undefined
+  readonly rows?: ReadonlyArray<UiSlot<Msg, R> | null> | undefined
   /** Fields and other content shown when open, after the rows. */
-  readonly children?: ReadonlyArray<UiSlot<Msg> | null> | undefined
+  readonly children?: ReadonlyArray<UiSlot<Msg, R> | null> | undefined
   /** One word. Defaults to `Advanced`. */
   readonly label?: string | undefined
   readonly testId?: string | undefined
@@ -70,9 +70,9 @@ export interface SettingsAdvancedOptions<Msg> {
  * The `Advanced` fold of a settings section. The host holds which folds are
  * open as a list of ids, so one model field serves every fold on a surface.
  */
-export const SettingsAdvanced = <Msg>(
+export const SettingsAdvanced = <Msg, R = never>(
   h: Html.H<Msg>,
-  options: SettingsAdvancedOptions<Msg>
+  options: SettingsAdvancedOptions<Msg, R>
 ) => {
   const rows = (options.rows ?? []).filter((row) => row !== null)
   const children = (options.children ?? []).filter((node) => node !== null)
@@ -126,7 +126,7 @@ export interface SettingsShellSection {
   readonly value?: string | undefined
 }
 
-export interface SettingsShellOptions<Msg> {
+export interface SettingsShellOptions<Msg, R = never> {
   /**
    * `split` shows the section list beside one section. `stack` shows every
    * section in one column, for a narrow pane. The sections are the same.
@@ -137,13 +137,13 @@ export interface SettingsShellOptions<Msg> {
   readonly activeId?: string | undefined
   readonly onSelect?: ((id: string) => Msg) | undefined
   /** A search field above the section list. */
-  readonly search?: UiSlot<Msg> | undefined
+  readonly search?: UiSlot<Msg, NoInfer<R>> | undefined
   /** Shown in place of the list when a search has no match. Two words. */
   readonly emptyLabel?: string | undefined
   /** The body of a section. `stack` calls it for every section. */
-  readonly body: (section: SettingsShellSection) => UiSlot<Msg> | null
+  readonly body: (section: SettingsShellSection) => UiSlot<Msg, R> | null
   /** Notices above the body in `split`. */
-  readonly notices?: ReadonlyArray<UiSlot<Msg> | null> | undefined
+  readonly notices?: ReadonlyArray<UiSlot<Msg, NoInfer<R>> | null> | undefined
   readonly navTestId?: string | undefined
   readonly navItemTestId?: ((id: string) => string) | undefined
   readonly testId?: string | undefined
@@ -155,9 +155,9 @@ export interface SettingsShellOptions<Msg> {
  * Web, desktop and phone render the same section list through it. Only the
  * layout differs.
  */
-export const SettingsShell = <Msg>(
+export const SettingsShell = <Msg, R = never>(
   h: Html.H<Msg>,
-  options: SettingsShellOptions<Msg>
+  options: SettingsShellOptions<Msg, R>
 ) => {
   const root = h.main
     .class("oa-settings-shell oa-settings-section")
