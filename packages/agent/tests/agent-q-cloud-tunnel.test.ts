@@ -12,9 +12,12 @@ import {
   AGENT_Q_MODEL_OPTION_ID,
   OpenAgentsEngine,
   RemoteQwen4Client,
+  computeAttestationReportDataSha256,
   computeCertificateSpkiSha256,
+  connectRemoteTunnelInvite,
   type AgentQRouteTelemetryEvent
 } from "../src/index.ts"
+import { decodeCloudTunnelInvite } from "@openagentsinc/shared/agent-q-routing.ts"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "../../..")
@@ -35,25 +38,27 @@ const waitForFile = async (filePath: string, timeoutMs = 10_000): Promise<string
 
 const resolveCompiledHostBinary = (): string => {
   const toolsDir = path.join(REPO_ROOT, "vendor/coax/coax/web/build/tools")
-  const findBuilt = (): string | null => {
-    if (!fs.existsSync(toolsDir)) return null
-    for (const name of fs.readdirSync(toolsDir)) {
-      if (name.startsWith("host-") && !name.includes(".")) {
-        const full = path.join(toolsDir, name)
-        if (fs.statSync(full).isFile()) return full
-      }
-    }
-    return null
-  }
-  const existing = findBuilt()
-  if (existing) return existing
   const toolSh = path.join(REPO_ROOT, "vendor/coax/coax/web/tool.sh")
   execFileSync(toolSh, [path.join(REPO_ROOT, "apps/daemon/host.coax"), "version"], {
     cwd: REPO_ROOT,
     timeout: 90_000,
     stdio: "pipe"
   })
-  const built = findBuilt()
+  const findNewestBuilt = (): string | null => {
+    if (!fs.existsSync(toolsDir)) return null
+    let best: { readonly p: string; readonly mtimeMs: number } | null = null
+    for (const name of fs.readdirSync(toolsDir)) {
+      if (name.startsWith("host-") && !name.includes(".")) {
+        const full = path.join(toolsDir, name)
+        const st = fs.statSync(full)
+        if (st.isFile() && (!best || st.mtimeMs > best.mtimeMs)) {
+          best = { p: full, mtimeMs: st.mtimeMs }
+        }
+      }
+    }
+    return best?.p ?? null
+  }
+  const built = findNewestBuilt()
   if (!built) {
     throw new Error("Failed to locate compiled Coax openagents-host binary after tool.sh build")
   }
@@ -521,4 +526,159 @@ describe("Agent Q Wave C2: Non-Tailscale Cloud GPU E2EE Tunnel & Pinned Direct H
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   }, 20_000)
+
+  it("verifies Confidential Computing report_data binding and completes P2P direct-UDP signaling + relay fallback (#14414 Wave C4)", async () => {
+    const hostBin = resolveCompiledHostBinary()
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-c4-att-p2p-"))
+    const quoteFile = path.join(tmpDir, "tdx.quote")
+    const quoteBytes = Buffer.from("TDX_HW_QUOTE_PAYLOAD_BYTES_FOR_BINDING_TEST", "utf8")
+    fs.writeFileSync(quoteFile, quoteBytes)
+
+    const procs: Array<ChildProcess> = []
+    const relayPort = 39000 + Math.floor(Math.random() * 4000)
+    const relayHealthPort = relayPort + 1
+    let transport1: Awaited<ReturnType<typeof connectRemoteTunnelInvite>> | null = null
+
+    try {
+      const relayProc = spawn(
+        hostBin,
+        [
+          "infer-relay",
+          "--listen",
+          `127.0.0.1:${relayPort}`,
+          "--health-listen",
+          `127.0.0.1:${relayHealthPort}`
+        ],
+        { cwd: REPO_ROOT, stdio: "pipe" }
+      )
+      procs.push(relayProc)
+
+      for (let i = 0; i < 40; i++) {
+        try {
+          const r = await fetch(`http://127.0.0.1:${relayHealthPort}/healthz`)
+          if (r.ok) break
+        } catch {
+          // retry
+        }
+        await sleep(50)
+      }
+
+      // 1. Launch host-tunnel with TDX quote file and P2P IPv4 loopback advertisement
+      const invFile1 = path.join(tmpDir, "inv1.txt")
+      const share1 = spawn(
+        hostBin,
+        [
+          "infer",
+          "share",
+          "--ephemeral",
+          "--relay",
+          `http://127.0.0.1:${relayPort}`,
+          "--upstream-port",
+          "8093",
+          "--label",
+          "gcp-tdx-pro6000",
+          "--attestation-kind",
+          "tdx",
+          "--attestation-quote-file",
+          quoteFile,
+          "--p2p-advertise-ip",
+          "127.0.0.1",
+          "--invite-file",
+          invFile1
+        ],
+        { cwd: REPO_ROOT, stdio: "pipe" }
+      )
+      procs.push(share1)
+      const inv1Str = await waitForFile(invFile1, 10_000)
+      const inv1Decoded = decodeCloudTunnelInvite(inv1Str, { allowLoopbackRelay: true })
+      const expectedReportData = computeAttestationReportDataSha256(inv1Decoded.h, inv1Decoded.s)
+
+      let verifiedClaimSeen = false
+      transport1 = await connectRemoteTunnelInvite(inv1Str, {
+        allowLoopbackRelay: true,
+        handshakeTimeoutMs: 5_000,
+        keepaliveMs: 0,
+        requireHardwareAttestation: true,
+        verifyAttestationQuote: (claim) => {
+          verifiedClaimSeen =
+            claim.kind === "tdx" &&
+            claim.reportDataSha256 === expectedReportData &&
+            claim.quoteBytes.equals(quoteBytes)
+          return verifiedClaimSeen
+        }
+      })
+      expect(verifiedClaimSeen).toBe(true)
+      expect(transport1.getTelemetry().attestationKind).toBe("tdx")
+      expect(transport1.getTelemetry().attestationVerified).toBe(true)
+      expect(transport1.getTelemetry().attestationReportDataSha256).toBe(expectedReportData)
+
+      // 2. Real P2P_OFFER (0x09) -> P2P_ANSWER (0x0A) + authenticated UDP hole-punch!
+      const p2pOk = await transport1.attemptP2pDirectUdpUpgrade({
+        advertiseIp: "127.0.0.1",
+        timeoutMs: 1_500
+      })
+      expect(p2pOk.upgraded).toBe(true)
+      expect(p2pOk.status).toBe("direct_udp")
+      expect(p2pOk.peer?.ip).toBe("127.0.0.1")
+      expect(p2pOk.peer?.port).toBeGreaterThan(0)
+      expect(transport1.getP2pStatus()).toBe("direct_udp")
+
+      // 3. Simulated blocked UDP port -> graceful fallback to E2EE WebSocket relay with 0 dropped streams!
+      const p2pFallback = await transport1.attemptP2pDirectUdpUpgrade({
+        advertiseIp: "127.0.0.1",
+        timeoutMs: 250,
+        probeTargetPortOverride: 1
+      })
+      expect(p2pFallback.upgraded).toBe(false)
+      expect(p2pFallback.status).toBe("relay")
+      expect(transport1.getP2pStatus()).toBe("relay")
+      const infoResp = await transport1.fetchImpl(`${transport1.virtualOrigin}/v1/infer/info`)
+      expect(infoResp.status).toBe(200)
+      const infoJson = (await infoResp.json()) as Record<string, unknown>
+      expect(infoJson["attestationKind"]).toBe("tdx")
+
+      // 4. Fail-closed refusal when hardware root verifier rejects quote
+      const invFile2 = path.join(tmpDir, "inv2.txt")
+      const share2 = spawn(
+        hostBin,
+        [
+          "infer",
+          "share",
+          "--ephemeral",
+          "--relay",
+          `http://127.0.0.1:${relayPort}`,
+          "--upstream-port",
+          "8093",
+          "--attestation-kind",
+          "sev_snp",
+          "--attestation-quote-file",
+          quoteFile,
+          "--invite-file",
+          invFile2
+        ],
+        { cwd: REPO_ROOT, stdio: "pipe" }
+      )
+      procs.push(share2)
+      const inv2Str = await waitForFile(invFile2, 10_000)
+      await expect(
+        connectRemoteTunnelInvite(inv2Str, {
+          allowLoopbackRelay: true,
+          handshakeTimeoutMs: 5_000,
+          keepaliveMs: 0,
+          requireHardwareAttestation: true,
+          verifyAttestationQuote: () => false
+        })
+      ).rejects.toThrow(/attestation failed verification/i)
+    } finally {
+      transport1?.close()
+      for (const p of procs) {
+        try {
+          p.kill("SIGTERM")
+        } catch {
+          // ignore
+        }
+      }
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  }, 45_000)
 })

@@ -403,6 +403,43 @@ export const classifyInferenceBaseUrl = (
   return "deny"
 }
 
+export interface QCloudAttestationClaim {
+  readonly kind: QCloudAttestationKind
+  readonly reportDataSha256?: string | undefined
+  readonly quoteBase64?: string | undefined
+}
+
+export type QCloudTrustTierClassification = "deny" | "external_cloud" | "confidential_cloud"
+
+/**
+ * Mirrors `runtime/agent/q_split_routing.coax::q_split_admit_cloud_attestation` (#14414 Wave C4).
+ * Never silently downgrades a forged/unbound hardware attestation claim — strictly denies it.
+ */
+export const admitCloudAttestation = (input: {
+  readonly attKind: QCloudAttestationKind
+  readonly quotePresent: boolean
+  readonly reportDataBoundToHostSid: boolean
+  readonly hwSigVerified: boolean
+  readonly zdrVerified: boolean
+}): QCloudTrustTierClassification => {
+  if (input.attKind === "none") {
+    if (input.quotePresent) return "deny"
+    return "external_cloud"
+  }
+  if (input.attKind === "tdx" || input.attKind === "sev_snp" || input.attKind === "nvidia_cc") {
+    if (
+      !input.quotePresent ||
+      !input.reportDataBoundToHostSid ||
+      !input.hwSigVerified ||
+      !input.zdrVerified
+    ) {
+      return "deny"
+    }
+    return "confidential_cloud"
+  }
+  return "deny"
+}
+
 export const defaultTrustTierForTargetClass = (
   targetClass: QSplitTargetUrlClass
 ): QSplitTrustTier | null => {

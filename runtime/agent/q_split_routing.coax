@@ -156,6 +156,46 @@ q_split_default_trust_tier :: (target_class: int) -> int #effects() {
   return -1;
 }
 
+// Cloud GPU confidential attestation kinds & resulting trust classifications (#14414 Wave C4).
+QS_ATT_NONE      :: 0;
+QS_ATT_TDX       :: 1;
+QS_ATT_SEV_SNP   :: 2;
+QS_ATT_NVIDIA_CC :: 3;
+
+QS_CLOUD_TIER_DENY         :: 0;
+QS_CLOUD_TIER_EXTERNAL     :: 1;
+QS_CLOUD_TIER_CONFIDENTIAL :: 2;
+
+// 1d. Classifies Cloud GPU attestation claims and enforces cryptographic report_data binding:
+//     - `QS_ATT_NONE` without any quote admits as unattested `QS_CLOUD_TIER_EXTERNAL` (normal
+//       scrubbed E2EE cloud GPU). Attaching a quote to `QS_ATT_NONE` fails closed.
+//     - Hardware TEE kinds (`QS_ATT_TDX`, `QS_ATT_SEV_SNP`, `QS_ATT_NVIDIA_CC`) require ALL four:
+//       non-empty quote, `report_data == sha256(host_pk || sid)` binding, verified hardware root
+//       signature, and ZDR RAM-only mode. Any failure returns `QS_CLOUD_TIER_DENY` — NEVER
+//       silently downgrading a forged or unbound attestation claim.
+//     - Unknown attestation kinds fail closed (`QS_CLOUD_TIER_DENY`).
+q_split_admit_cloud_attestation :: (
+  att_kind: int,
+  quote_present: bool,
+  report_data_bound_to_host_sid: bool,
+  hw_sig_verified: bool,
+  zdr_verified: bool
+) -> int #effects() {
+  if att_kind == QS_ATT_NONE {
+    if quote_present {
+      return QS_CLOUD_TIER_DENY;
+    }
+    return QS_CLOUD_TIER_EXTERNAL;
+  }
+  if att_kind == QS_ATT_TDX || att_kind == QS_ATT_SEV_SNP || att_kind == QS_ATT_NVIDIA_CC {
+    if !quote_present || !report_data_bound_to_host_sid || !hw_sig_verified || !zdr_verified {
+      return QS_CLOUD_TIER_DENY;
+    }
+    return QS_CLOUD_TIER_CONFIDENTIAL;
+  }
+  return QS_CLOUD_TIER_DENY;
+}
+
 // 2. Gates prompt & workspace-context egress across split machines:
 //    - Local loopback allows raw payloads (same machine).
 //    - Owner tailnet stays local-first ($0.00):
@@ -438,5 +478,38 @@ q_split_decide_failover :: (
   }
   if (tc == QS_TARGET_E2EE_TUNNEL || tc == QS_TARGET_DIRECT_HTTPS_PINNED) && h && g && e && p && !z {
     #assert v == QS_DECISION_ASK;
+  }
+}
+
+#test "q_split_admit_cloud_attestation enforces report_data binding, hw root sig, and ZDR without silent downgrade" {
+  // Unattested external cloud GPU (no quote) -> QS_CLOUD_TIER_EXTERNAL
+  #assert q_split_admit_cloud_attestation(QS_ATT_NONE, false, false, false, false) == QS_CLOUD_TIER_EXTERNAL;
+  #assert q_split_admit_cloud_attestation(QS_ATT_NONE, false, true, true, true) == QS_CLOUD_TIER_EXTERNAL;
+  // Unexpected quote attached to QS_ATT_NONE fails closed
+  #assert q_split_admit_cloud_attestation(QS_ATT_NONE, true, true, true, true) == QS_CLOUD_TIER_DENY;
+  // Hardware TEE kinds require all four proofs
+  #assert q_split_admit_cloud_attestation(QS_ATT_TDX, true, true, true, true) == QS_CLOUD_TIER_CONFIDENTIAL;
+  #assert q_split_admit_cloud_attestation(QS_ATT_SEV_SNP, true, true, true, true) == QS_CLOUD_TIER_CONFIDENTIAL;
+  #assert q_split_admit_cloud_attestation(QS_ATT_NVIDIA_CC, true, true, true, true) == QS_CLOUD_TIER_CONFIDENTIAL;
+  // Missing quote, forged/unbound report_data, unverified hw sig, or non-ZDR -> strict DENY (never silent downgrade)
+  #assert q_split_admit_cloud_attestation(QS_ATT_TDX, false, true, true, true) == QS_CLOUD_TIER_DENY;
+  #assert q_split_admit_cloud_attestation(QS_ATT_TDX, true, false, true, true) == QS_CLOUD_TIER_DENY;
+  #assert q_split_admit_cloud_attestation(QS_ATT_TDX, true, true, false, true) == QS_CLOUD_TIER_DENY;
+  #assert q_split_admit_cloud_attestation(QS_ATT_TDX, true, true, true, false) == QS_CLOUD_TIER_DENY;
+  #assert q_split_admit_cloud_attestation(QS_ATT_SEV_SNP, true, false, true, true) == QS_CLOUD_TIER_DENY;
+  #assert q_split_admit_cloud_attestation(QS_ATT_NVIDIA_CC, true, true, false, true) == QS_CLOUD_TIER_DENY;
+  // Unknown attestation kinds fail closed
+  #assert q_split_admit_cloud_attestation(-1, true, true, true, true) == QS_CLOUD_TIER_DENY;
+  #assert q_split_admit_cloud_attestation(4, true, true, true, true) == QS_CLOUD_TIER_DENY;
+}
+
+#forall "cloud attestation never grants confidential tier without all four cryptographic proofs" ak: -1..<5, q: bool, b: bool, s: bool, z: bool {
+  v := q_split_admit_cloud_attestation(ak, q, b, s, z);
+  #assert v == QS_CLOUD_TIER_DENY || v == QS_CLOUD_TIER_EXTERNAL || v == QS_CLOUD_TIER_CONFIDENTIAL;
+  if v == QS_CLOUD_TIER_CONFIDENTIAL {
+    #assert (ak == QS_ATT_TDX || ak == QS_ATT_SEV_SNP || ak == QS_ATT_NVIDIA_CC) && q && b && s && z;
+  }
+  if ak != QS_ATT_NONE && (!q || !b || !s || !z) {
+    #assert v == QS_CLOUD_TIER_DENY;
   }
 }

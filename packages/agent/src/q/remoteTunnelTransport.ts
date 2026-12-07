@@ -17,9 +17,11 @@
  *     including `@opencode/sdk/effect` stream natively over the E2EE tunnel.
  */
 import crypto from "node:crypto"
+import dgram from "node:dgram"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
 import {
+  admitCloudAttestation,
   decodeCloudTunnelInvite,
   makeE2eeTunnelVirtualOrigin,
   type QCloudAttestationKind,
@@ -39,12 +41,39 @@ const HTUN_FT_CANCEL_STREAM = 0x05
 const HTUN_FT_PING = 0x06
 const HTUN_FT_PONG = 0x07
 const HTUN_FT_HOST_TELEMETRY = 0x08
+const HTUN_FT_P2P_OFFER = 0x09
+const HTUN_FT_P2P_ANSWER = 0x0a
 
 const HTUN_FLAG_END_STREAM = 0x01
 const HTUN_REQ_CHUNK_BYTES = 16_384
 const HTUN_KEEPALIVE_MS = 15_000
 
 const X25519_SPKI_PREFIX = Buffer.from("302a300506032b656e032100", "hex")
+
+/**
+ * Computes canonical Confidential Computing TEE `report_data` binding (#14414 Wave C4):
+ *   `lower_hex(SHA-256(host_pk_bytes(32) || sid_ascii_bytes(32)))`
+ * Byte-compatible with `apps/daemon/host-tunnel.coax::htun_attestation_report_data_sha256`.
+ */
+export const computeAttestationReportDataSha256 = (
+  hostPkHex: string,
+  sidHex: string
+): string => {
+  const hostPk = Buffer.from(hostPkHex.trim().toLowerCase(), "hex")
+  const sidBytes = Buffer.from(sidHex.trim().toLowerCase(), "ascii")
+  if (hostPk.length !== 32 || sidBytes.length !== 32) {
+    throw new Error("Invalid host_pk or sid length for attestation report_data computation.")
+  }
+  return crypto.createHash("sha256").update(Buffer.concat([hostPk, sidBytes])).digest("hex")
+}
+
+export interface RemoteTunnelP2pResult {
+  readonly upgraded: boolean
+  readonly status: "direct_udp" | "relay"
+  readonly rttMs?: number | undefined
+  readonly peer?: { readonly ip: string; readonly port: number } | undefined
+  readonly reason?: string | undefined
+}
 
 export interface RemoteTunnelHostTelemetry {
   readonly hostId: string
@@ -59,6 +88,9 @@ export interface RemoteTunnelHostTelemetry {
   readonly visionReady?: boolean | undefined
   readonly zdr: boolean
   readonly attestationKind: QCloudAttestationKind
+  readonly attestationVerified: boolean
+  readonly attestationClaimedKind?: QCloudAttestationKind | undefined
+  readonly attestationReportDataSha256?: string | undefined
   readonly raw: Record<string, unknown>
 }
 
@@ -67,6 +99,16 @@ export interface ConnectRemoteTunnelOptions {
   readonly allowLoopbackRelay?: boolean | undefined
   readonly handshakeTimeoutMs?: number | undefined
   readonly keepaliveMs?: number | undefined
+  /** Optional hardware root-CA quote verifier (Intel TDX / AMD SEV-SNP / NVIDIA CC). */
+  readonly verifyAttestationQuote?:
+    | ((claim: {
+        readonly kind: "tdx" | "sev_snp" | "nvidia_cc"
+        readonly reportDataSha256: string
+        readonly quoteBytes: Buffer
+      }) => boolean)
+    | undefined
+  /** If true, refuse connections unless hardware TEE attestation passes `verifyAttestationQuote`. */
+  readonly requireHardwareAttestation?: boolean | undefined
   readonly onTelemetry?: ((telemetry: RemoteTunnelHostTelemetry) => void) | undefined
   readonly onClose?: ((reason: string) => void) | undefined
 }
@@ -96,7 +138,9 @@ const toRelayWsUrl = (relayOrigin: string, sessionId: string): string => {
 
 const parseHostTelemetry = (
   rawJson: Record<string, unknown>,
-  invite: QCloudTunnelInvite
+  invite: QCloudTunnelInvite,
+  verifyAttestationQuote?: ConnectRemoteTunnelOptions["verifyAttestationQuote"],
+  requireHardwareAttestation?: boolean
 ): RemoteTunnelHostTelemetry => {
   const backendRaw = typeof rawJson["backend"] === "string" ? rawJson["backend"].toLowerCase() : ""
   const backend: "cuda" | "metal" | "unknown" =
@@ -106,12 +150,80 @@ const parseHostTelemetry = (
     models.length > 0 && typeof models[0] === "object" && models[0] !== null
       ? (models[0] as Record<string, unknown>)
       : null
-  const attRaw =
-    typeof rawJson["attestationKind"] === "string"
-      ? rawJson["attestationKind"]
-      : invite.att ?? "none"
-  const attestationKind: QCloudAttestationKind =
-    attRaw === "tdx" || attRaw === "sev_snp" || attRaw === "nvidia_cc" ? attRaw : "none"
+  const zdr = typeof rawJson["zdr"] === "boolean" ? rawJson["zdr"] : invite.zdr === true
+
+  // Strict Confidential Computing attestation report_data verification (#14414 Wave C4)
+  const attObj =
+    typeof rawJson["attestation"] === "object" && rawJson["attestation"] !== null
+      ? (rawJson["attestation"] as Record<string, unknown>)
+      : null
+  const rawAttKind =
+    typeof attObj?.["kind"] === "string"
+      ? attObj["kind"]
+      : typeof rawJson["attestationKind"] === "string"
+        ? rawJson["attestationKind"]
+        : invite.att ?? "none"
+  const claimedKind: QCloudAttestationKind =
+    rawAttKind === "tdx" || rawAttKind === "sev_snp" || rawAttKind === "nvidia_cc"
+      ? rawAttKind
+      : "none"
+
+  let attestationKind: QCloudAttestationKind = "none"
+  let attestationVerified = false
+  let attestationReportDataSha256: string | undefined = undefined
+
+  if (claimedKind !== "none" || attObj !== null) {
+    if (claimedKind === "none") {
+      throw new Error("Cloud GPU sent unexpected attestation quote with attestationKind=none.")
+    }
+    const quoteB64 = typeof attObj?.["quoteBase64"] === "string" ? attObj["quoteBase64"].trim() : ""
+    const reportDataHex =
+      typeof attObj?.["reportDataSha256"] === "string"
+        ? attObj["reportDataSha256"].trim().toLowerCase()
+        : ""
+    const quoteBytes = quoteB64.length > 0 ? Buffer.from(quoteB64, "base64") : Buffer.alloc(0)
+    const expectedReportData = computeAttestationReportDataSha256(invite.h, invite.s)
+    const reportDataBound =
+      /^[0-9a-f]{64}$/.test(reportDataHex) &&
+      crypto.timingSafeEqual(Buffer.from(reportDataHex, "hex"), Buffer.from(expectedReportData, "hex"))
+    if (quoteBytes.length === 0 || !reportDataBound) {
+      throw new Error(
+        `Cloud GPU ${claimedKind} attestation refused: missing quote or report_data mismatch (expected ${expectedReportData}).`
+      )
+    }
+    const hwSigVerified = verifyAttestationQuote
+      ? verifyAttestationQuote({
+          kind: claimedKind,
+          reportDataSha256: reportDataHex,
+          quoteBytes
+        }) === true
+      : false
+    const admitted = admitCloudAttestation({
+      attKind: claimedKind,
+      quotePresent: quoteBytes.length > 0,
+      reportDataBoundToHostSid: reportDataBound,
+      hwSigVerified,
+      zdrVerified: zdr
+    })
+    if (admitted === "confidential_cloud") {
+      attestationKind = claimedKind
+      attestationVerified = true
+      attestationReportDataSha256 = reportDataHex
+    } else if (verifyAttestationQuote || requireHardwareAttestation) {
+      throw new Error(
+        `Cloud GPU ${claimedKind} attestation failed verification (hwSigVerified=${String(hwSigVerified)}, zdr=${String(zdr)}).`
+      )
+    } else {
+      // Bound report_data verified, but no local hardware root verifier was supplied;
+      // never claim verified Confidential Cloud GPU without root-CA signature verification.
+      attestationKind = "none"
+      attestationVerified = false
+      attestationReportDataSha256 = reportDataHex
+    }
+  } else if (requireHardwareAttestation) {
+    throw new Error("Cloud GPU did not supply a required Confidential Computing attestation quote.")
+  }
+
   return {
     hostId: typeof rawJson["hostId"] === "string" && rawJson["hostId"].length > 0 ? rawJson["hostId"] : invite.h,
     label:
@@ -132,8 +244,11 @@ const parseHostTelemetry = (
     ...(typeof firstModel?.["visionReady"] === "boolean"
       ? { visionReady: firstModel["visionReady"] as boolean }
       : {}),
-    zdr: typeof rawJson["zdr"] === "boolean" ? rawJson["zdr"] : invite.zdr === true,
+    zdr,
     attestationKind,
+    attestationVerified,
+    ...(claimedKind !== "none" ? { attestationClaimedKind: claimedKind } : {}),
+    ...(attestationReportDataSha256 ? { attestationReportDataSha256 } : {}),
     raw: rawJson
   }
 }
@@ -149,11 +264,16 @@ export class RemoteTunnelTransport {
   private readonly h2cKey: Buffer
   private readonly onTelemetry?: ((telemetry: RemoteTunnelHostTelemetry) => void) | undefined
   private readonly onClose?: ((reason: string) => void) | undefined
+  private readonly verifyAttestationQuote?: ConnectRemoteTunnelOptions["verifyAttestationQuote"]
+  private readonly requireHardwareAttestation?: boolean | undefined
   private txSeq = 0n
   private lastRxSeq = 0n
   private nextStreamId = 1
   private closed = false
   private telemetry: RemoteTunnelHostTelemetry
+  private p2pStatus: "relay" | "direct_udp" = "relay"
+  private p2pPeer: { readonly ip: string; readonly port: number } | null = null
+  private p2pAnswerWaiter: ((answer: Record<string, unknown>) => void) | null = null
   private readonly streams = new Map<number, ActiveStreamState>()
   private readonly streamIdByRequestId = new Map<string, number>()
   private keepaliveTimer: ReturnType<typeof setInterval> | null = null
@@ -170,6 +290,8 @@ export class RemoteTunnelTransport {
     readonly h2cKey: Buffer
     readonly telemetry: RemoteTunnelHostTelemetry
     readonly keepaliveMs: number
+    readonly verifyAttestationQuote?: ConnectRemoteTunnelOptions["verifyAttestationQuote"]
+    readonly requireHardwareAttestation?: boolean | undefined
     readonly onTelemetry?: ((telemetry: RemoteTunnelHostTelemetry) => void) | undefined
     readonly onClose?: ((reason: string) => void) | undefined
   }) {
@@ -182,6 +304,8 @@ export class RemoteTunnelTransport {
     this.c2hKey = init.c2hKey
     this.h2cKey = init.h2cKey
     this.telemetry = init.telemetry
+    this.verifyAttestationQuote = init.verifyAttestationQuote
+    this.requireHardwareAttestation = init.requireHardwareAttestation
     this.onTelemetry = init.onTelemetry
     this.onClose = init.onClose
 
@@ -373,8 +497,9 @@ export class RemoteTunnelTransport {
       claimSecret.fill(0)
 
       // Wait briefly for initial encrypted HOST_TELEMETRY (0x08) frame
-      let initialTelemetry = parseHostTelemetry({}, invite)
+      let initialTelemetry: RemoteTunnelHostTelemetry | null = null
       let initialRxSeq = 0n
+      let attestationError: Error | null = null
       try {
         const firstData = await waitNextMessage(Math.min(3_000, timeoutMs))
         if (firstData.length >= 35 && firstData[0] === HTUN_MSG_DATA) {
@@ -395,11 +520,31 @@ export class RemoteTunnelTransport {
           const plen = inner.readUInt32BE(6)
           if (ft === HTUN_FT_HOST_TELEMETRY && plen === inner.length - 10) {
             const parsed = JSON.parse(inner.subarray(10).toString("utf8")) as Record<string, unknown>
-            initialTelemetry = parseHostTelemetry(parsed, invite)
+            try {
+              initialTelemetry = parseHostTelemetry(
+                parsed,
+                invite,
+                opts.verifyAttestationQuote,
+                opts.requireHardwareAttestation
+              )
+            } catch (attErr) {
+              attestationError = attErr instanceof Error ? attErr : new Error(String(attErr))
+            }
           }
         }
       } catch {
-        // Initial telemetry is best-effort if host only responds to /v1/infer/info
+        // Initial telemetry wait timeout is best-effort unless attestation is strictly required
+      }
+      if (attestationError) {
+        throw attestationError
+      }
+      if (initialTelemetry === null) {
+        initialTelemetry = parseHostTelemetry(
+          {},
+          invite,
+          opts.verifyAttestationQuote,
+          opts.requireHardwareAttestation
+        )
       }
 
       ws.removeEventListener("message", onHandshakeMessage)
@@ -413,6 +558,8 @@ export class RemoteTunnelTransport {
         h2cKey,
         telemetry: initialTelemetry,
         keepaliveMs: opts.keepaliveMs ?? HTUN_KEEPALIVE_MS,
+        verifyAttestationQuote: opts.verifyAttestationQuote,
+        requireHardwareAttestation: opts.requireHardwareAttestation,
         onTelemetry: opts.onTelemetry,
         onClose: opts.onClose
       })
@@ -443,6 +590,149 @@ export class RemoteTunnelTransport {
 
   getLastPongAtMs(): number {
     return this.lastPongAtMs
+  }
+
+  getP2pStatus(): "relay" | "direct_udp" {
+    return this.p2pStatus
+  }
+
+  getP2pPeer(): { readonly ip: string; readonly port: number } | null {
+    return this.p2pPeer
+  }
+
+  /**
+   * Accountless P2P Direct-UDP upgrade signaling (`P2P_OFFER 0x09` / `P2P_ANSWER 0x0A`, #14414 Wave C4).
+   * Exchanges ephemeral UDP endpoints inside the already-authenticated E2EE channel and verifies
+   * bidirectional direct UDP reachability via HMAC-SHA256 session-key probes, falling back cleanly
+   * to the E2EE WebSocket relay when symmetric NAT or cloud firewall blocks UDP.
+   */
+  async attemptP2pDirectUdpUpgrade(opts?: {
+    readonly advertiseIp?: string | undefined
+    readonly timeoutMs?: number | undefined
+    readonly probeTargetPortOverride?: number | undefined
+  }): Promise<RemoteTunnelP2pResult> {
+    if (this.closed) {
+      return { upgraded: false, status: "relay", reason: "tunnel_closed" }
+    }
+    const timeoutMs = Math.max(150, Math.min(5_000, opts?.timeoutMs ?? 1_200))
+    const clientNonceHex = crypto.randomBytes(16).toString("hex")
+    const sock = dgram.createSocket("udp4")
+    try {
+      await new Promise<void>((resolve, reject) => {
+        sock.once("error", reject)
+        sock.bind(0, "0.0.0.0", () => resolve())
+      })
+      const localAddr = sock.address()
+      const offerPayload = Buffer.from(
+        JSON.stringify({
+          ip: opts?.advertiseIp?.trim() || "127.0.0.1",
+          port: localAddr.port,
+          nonceHex: clientNonceHex
+        }),
+        "utf8"
+      )
+      const answerPromise = new Promise<Record<string, unknown>>((resolve, reject) => {
+        const t = setTimeout(() => {
+          this.p2pAnswerWaiter = null
+          reject(new Error("p2p_answer_timeout"))
+        }, timeoutMs)
+        this.p2pAnswerWaiter = (ans) => {
+          clearTimeout(t)
+          this.p2pAnswerWaiter = null
+          resolve(ans)
+        }
+      })
+      this.sendEncryptedFrame(0, HTUN_FT_P2P_OFFER, 0, offerPayload)
+      const answer = await answerPromise
+      if (
+        answer["ok"] !== true ||
+        typeof answer["ip"] !== "string" ||
+        typeof answer["port"] !== "number" ||
+        typeof answer["nonceHex"] !== "string" ||
+        !/^[0-9a-f]{32}$/i.test(answer["nonceHex"])
+      ) {
+        this.p2pStatus = "relay"
+        return { upgraded: false, status: "relay", reason: "host_declined_p2p" }
+      }
+      const hostIp = answer["ip"]
+      const hostPort = opts?.probeTargetPortOverride ?? Math.floor(answer["port"])
+      const hostNonceHex = answer["nonceHex"].toLowerCase()
+      const probeMsg = Buffer.concat([
+        Buffer.from("oa-infer-p2p-probe:", "ascii"),
+        Buffer.from(this.sessionId, "ascii"),
+        Buffer.from(clientNonceHex, "ascii"),
+        Buffer.from(hostNonceHex, "ascii")
+      ])
+      const clientMac = crypto.createHmac("sha256", this.c2hKey).update(probeMsg).digest()
+      const expectedHostMac = crypto.createHmac("sha256", this.h2cKey).update(probeMsg).digest()
+      const probePkt = Buffer.concat([Buffer.from("P2P1", "ascii"), clientMac])
+
+      const t0 = Date.now()
+      const verified = await new Promise<{ readonly ok: boolean; readonly rttMs: number }>((resolve) => {
+        let done = false
+        let retryTimer: ReturnType<typeof setInterval> | null = null
+        const finish = (ok: boolean) => {
+          if (done) return
+          done = true
+          if (retryTimer) clearInterval(retryTimer)
+          clearTimeout(deadlineTimer)
+          resolve({ ok, rttMs: Math.max(0, Date.now() - t0) })
+        }
+        const deadlineTimer = setTimeout(() => finish(false), timeoutMs)
+        sock.on("message", (msg) => {
+          if (
+            msg.length === 36 &&
+            msg[0] === 0x50 &&
+            msg[1] === 0x32 &&
+            msg[2] === 0x50 &&
+            msg[3] === 0x31 &&
+            crypto.timingSafeEqual(msg.subarray(4, 36), expectedHostMac)
+          ) {
+            finish(true)
+          }
+        })
+        const sendProbe = () => {
+          try {
+            sock.send(probePkt, hostPort, hostIp)
+          } catch {
+            // ignore transient send error
+          }
+        }
+        sendProbe()
+        retryTimer = setInterval(sendProbe, 120)
+      })
+      if (verified.ok) {
+        this.p2pStatus = "direct_udp"
+        this.p2pPeer = { ip: hostIp, port: hostPort }
+        return {
+          upgraded: true,
+          status: "direct_udp",
+          rttMs: verified.rttMs,
+          peer: this.p2pPeer
+        }
+      }
+      this.p2pStatus = "relay"
+      this.p2pPeer = null
+      return {
+        upgraded: false,
+        status: "relay",
+        reason: "udp_unreachable_fallback_relay"
+      }
+    } catch (err) {
+      this.p2pStatus = "relay"
+      this.p2pPeer = null
+      return {
+        upgraded: false,
+        status: "relay",
+        reason: err instanceof Error ? err.message : String(err)
+      }
+    } finally {
+      try {
+        sock.close()
+      } catch {
+        // ignore
+      }
+    }
   }
 
   private sendEncryptedFrame(
@@ -534,13 +824,30 @@ export class RemoteTunnelTransport {
       }
       return
     }
+    if (frameType === HTUN_FT_P2P_ANSWER) {
+      try {
+        const parsed = JSON.parse(payload.toString("utf8")) as Record<string, unknown>
+        this.p2pAnswerWaiter?.(parsed)
+      } catch {
+        this.p2pAnswerWaiter?.({ ok: false, code: "bad_p2p_answer_json" })
+      }
+      return
+    }
     if (frameType === HTUN_FT_HOST_TELEMETRY) {
       try {
         const parsed = JSON.parse(payload.toString("utf8")) as Record<string, unknown>
-        this.telemetry = parseHostTelemetry(parsed, invite)
+        this.telemetry = parseHostTelemetry(
+          parsed,
+          invite,
+          this.verifyAttestationQuote,
+          this.requireHardwareAttestation
+        )
         this.onTelemetry?.(this.telemetry)
-      } catch {
-        // ignore malformed telemetry
+      } catch (err) {
+        // Forged or unbound attestation in a subsequent telemetry push tears down the tunnel!
+        this.handleTransportClosed(
+          err instanceof Error ? err.message : "attestation_verification_failed"
+        )
       }
       return
     }

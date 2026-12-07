@@ -55,10 +55,12 @@ export {
   type SignRemoteInferRequestInput
 } from "./q/remoteQwen4Client.ts"
 export {
+  computeAttestationReportDataSha256,
   connectRemoteTunnelInvite,
   RemoteTunnelTransport,
   type ConnectRemoteTunnelOptions,
-  type RemoteTunnelHostTelemetry
+  type RemoteTunnelHostTelemetry,
+  type RemoteTunnelP2pResult
 } from "./q/remoteTunnelTransport.ts"
 export {
   makeRemoteHostExecutionWorld,

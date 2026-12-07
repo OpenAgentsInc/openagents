@@ -16,6 +16,7 @@
 #load "@coax/crypto/x25519.coax";
 #load "@coax/crypto/hkdf.coax";
 #load "@coax/crypto/chacha20_poly1305.coax";
+#load "@coax/net/udp_wan.coax";
 
 HTUN_MSG_CLAIM_REQ :: cast(u8) 0x10;
 HTUN_MSG_CLAIM_OK  :: cast(u8) 0x11;
@@ -75,6 +76,20 @@ HtunSession :: struct {
   last_activity_ms: int;
   upstream_port: int;
   label: [96] u8; nlabel: int;
+  // Optional Confidential Computing hardware attestation quote bound to sha256(host_pk || sid) (#14414 Wave C4)
+  att_kind: [16] u8; natt_kind: int;
+  att_report_data_hex: [64] u8; natt_report_data: int;
+  att_quote_b64: [8192] u8; natt_quote_b64: int;
+  // Optional accountless P2P direct-UDP hole-punch state (#14414 Wave C4)
+  p2p_udp_fd: int;
+  p2p_udp_port: int;
+  p2p_advertise_ip: [64] u8; np2p_advertise_ip: int;
+  p2p_client_nonce_hex: [32] u8; np2p_client_nonce: int;
+  p2p_host_nonce_hex: [32] u8; np2p_host_nonce: int;
+  p2p_expect_cli_mac: [32] u8;
+  p2p_host_mac: [32] u8;
+  p2p_active: bool;
+  p2p_verified: bool;
   streams: [HTUN_MAX_STREAMS] HtunStream;
 }
 
@@ -264,6 +279,65 @@ htun_confirm_mac :: (
   for i: 0..<32 { msg[n + i] = host_pk[i]; } n += 32;
   for i: 0..<32 { msg[n + i] = client_pk[i]; } n += 32;
   return hmac_sha256_checked(h2c_key[0..<32], msg[0..<n], out32[0..<32], false) == SHA_OK;
+}
+
+// Computes hardware TEE attestation report_data binding:
+//   lower_hex(SHA-256(host_pk(32) || sid_hex(32)))
+htun_attestation_report_data_sha256 :: (host_pk: [] u8, sid_hex: [] u8, out64_hex: [] u8) -> bool {
+  if host_pk.count < 32 || sid_hex.count != 32 || out64_hex.count < 64 { return false; }
+  msg: [64] u8;
+  for i: 0..<32 { msg[i] = host_pk[i]; msg[32 + i] = sid_hex[i]; }
+  digest: [32] u8;
+  if sha256_hash_checked(msg[..], digest[..], false) != SHA_OK { return false; }
+  hr := hex_encode_checked(cast(string) digest[..], out64_hex[0..<64], false);
+  return hr.error == NC_OK;
+}
+
+// Computes authenticated P2P direct-UDP hole-punch probe MAC:
+//   HMAC-SHA256(key32, "oa-infer-p2p-probe:" || sid_hex(32) || client_nonce_hex(32) || host_nonce_hex(32))
+htun_p2p_probe_mac :: (
+  key32: [] u8,
+  sid_hex: [] u8,
+  client_nonce_hex: [] u8,
+  host_nonce_hex: [] u8,
+  out32: [] u8
+) -> bool {
+  if key32.count < 32 || sid_hex.count != 32 || client_nonce_hex.count != 32 || host_nonce_hex.count != 32 || out32.count < 32 {
+    return false;
+  }
+  msg: [115] u8;
+  n := hs_cat(msg[..], 0, "oa-infer-p2p-probe:");
+  for i: 0..<32 { msg[n + i] = sid_hex[i]; } n += 32;
+  for i: 0..<32 { msg[n + i] = client_nonce_hex[i]; } n += 32;
+  for i: 0..<32 { msg[n + i] = host_nonce_hex[i]; } n += 32;
+  return hmac_sha256_checked(key32[0..<32], msg[0..<n], out32[0..<32], false) == SHA_OK;
+}
+
+// Parses dotted IPv4 string ("a.b.c.d") into 4 octets.
+htun_parse_ipv4 :: (s: string, out4: [] u8) -> bool {
+  if s.count < 7 || s.count > 15 || out4.count < 4 { return false; }
+  oct := 0;
+  val := 0;
+  digits := 0;
+  for i: 0..<s.count {
+    c := s[i];
+    if c >= '0' && c <= '9' {
+      val = val * 10 + cast(int) (c - '0');
+      digits += 1;
+      if val > 255 || digits > 3 { return false; }
+    } else if c == '.' {
+      if digits == 0 || oct >= 3 { return false; }
+      out4[oct] = cast(u8) val;
+      oct += 1;
+      val = 0;
+      digits = 0;
+    } else {
+      return false;
+    }
+  }
+  if oct != 3 || digits == 0 { return false; }
+  out4[3] = cast(u8) val;
+  return true;
 }
 
 // Processes a Phase-1 `CLAIM_REQ` (`0x10`, 97 bytes), derives session keys, BURNS `claim_secret` & `host_sk`,
@@ -509,6 +583,15 @@ htun_write_telemetry_json :: (h: [] HsHost, gw: [] HiGateway, fl: [] FlHost, ses
   jo_key(o[..], "queueDepth"); jo_int(o[..], 0);
   jo_key(o[..], "transport"); jo_str(o[..], "e2ee_tunnel");
   jo_key(o[..], "zdr"); jo_bool(o[..], sess[0].zdr);
+  att_s := ifx sess[0].natt_kind > 0 then cast(string) sess[0].att_kind[0..<sess[0].natt_kind] else "none";
+  jo_key(o[..], "attestationKind"); jo_str(o[..], att_s);
+  if sess[0].natt_kind > 0 && att_s != "none" && sess[0].natt_quote_b64 > 0 && sess[0].natt_report_data == 64 {
+    jo_key(o[..], "attestation"); jo_obj(o[..]);
+    jo_key(o[..], "kind"); jo_str(o[..], att_s);
+    jo_key(o[..], "reportDataSha256"); jo_str(o[..], cast(string) sess[0].att_report_data_hex[0..<64]);
+    jo_key(o[..], "quoteBase64"); jo_str(o[..], cast(string) sess[0].att_quote_b64[0..<sess[0].natt_quote_b64]);
+    jo_end(o[..]);
+  }
   jo_key(o[..], "models"); jo_arr(o[..]);
   jo_obj(o[..]);
   jo_key(o[..], "id"); jo_str(o[..], "qwen4-35b-a3b");
@@ -705,6 +788,9 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
   if ttl_s < 10 { ttl_s = 14400; }
   zdr := !args_has(args, "--no-zdr");
   lbl := args_value(args, "--label", "cloud-gpu");
+  att_kind_arg := args_value(args, "--attestation-kind", "none");
+  att_quote_file := args_value(args, "--attestation-quote-file", "");
+  p2p_adv_ip := args_value(args, "--p2p-advertise-ip", "127.0.0.1");
 
   h_b: [1] HsHost; h := h_b[..];
   _ = hs_key(h[0].secret[..], h[0].x[..], h[0].xhex[..]);
@@ -720,9 +806,36 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
 
   sess_b: [1] HtunSession; sess := sess_b[..];
   for i: 0..<HTUN_MAX_STREAMS { sess[0].streams[i].upstream_fd = -1; }
+  sess[0].p2p_udp_fd = -1;
   sess[0].upstream_port = up_port;
   sess[0].zdr = zdr;
   sess[0].nlabel = hs_set(sess[0].label[..], lbl);
+  sess[0].np2p_advertise_ip = hs_set(sess[0].p2p_advertise_ip[..], p2p_adv_ip);
+  sess[0].natt_kind = hs_set(sess[0].att_kind[..], "none");
+
+  if att_kind_arg != "none" && att_kind_arg.count > 0 {
+    if att_kind_arg != "tdx" && att_kind_arg != "sev_snp" && att_kind_arg != "nvidia_cc" {
+      tool_errln("infer share: invalid --attestation-kind (expected none|tdx|sev_snp|nvidia_cc)");
+      return 2;
+    }
+    if att_quote_file.count == 0 {
+      tool_errln("infer share: --attestation-quote-file is required when --attestation-kind is set (never fabricates synthetic quotes)");
+      return 2;
+    }
+    qraw: [4096] u8;
+    qr := fs_read(att_quote_file, qraw[..]);
+    if qr <= 0 {
+      tool_errln("infer share: failed to read non-empty hardware quote from --attestation-quote-file");
+      return 2;
+    }
+    qn := ws_b64(cast(string) qraw[0..<qr], sess[0].att_quote_b64[..]);
+    if qn <= 0 {
+      tool_errln("infer share: failed to base64-encode hardware attestation quote");
+      return 2;
+    }
+    sess[0].natt_quote_b64 = qn;
+    sess[0].natt_kind = hs_set(sess[0].att_kind[..], att_kind_arg);
+  }
 
   // Generate ephemeral 128-bit sid, 256-bit claim_secret, and X25519 keypair
   sid_raw: [16] u8;
@@ -740,6 +853,9 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
   if r_sid.error != NC_OK || r_pk.error != NC_OK || r_cs.error != NC_OK {
     tool_errln("infer share: hex encode failed");
     return 1;
+  }
+  if htun_attestation_report_data_sha256(sess[0].host_pk[..], sess[0].sid_hex[..], sess[0].att_report_data_hex[..]) {
+    sess[0].natt_report_data = 64;
   }
 
   ws_url_b: [512] u8;
@@ -790,11 +906,14 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
 
   defer {
     for i: 0..<HTUN_MAX_STREAMS { htun_close_stream(sess, i); }
+    if sess[0].p2p_udp_fd >= 0 { _ = cxudp2_close(sess[0].p2p_udp_fd); sess[0].p2p_udp_fd = -1; }
     secure_zero(sess[0].host_sk[..]);
     secure_zero(sess[0].claim_secret[..]);
     secure_zero(sess[0].claim_secret_hex[..]);
     secure_zero(sess[0].c2h_key[..]);
     secure_zero(sess[0].h2c_key[..]);
+    secure_zero(sess[0].p2p_expect_cli_mac[..]);
+    secure_zero(sess[0].p2p_host_mac[..]);
     _ = relay_conn_close(rc, WS_CLOSE_NORMAL);
   }
 
@@ -836,6 +955,58 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
 
         if pf.frame_type == HTUN_FT_PING {
           _ = htun_send_enc(rc, sess, 0, HTUN_FT_PONG, 0, payload_s, plain_scratch[..], wire_scratch[..]);
+        } else if pf.frame_type == HTUN_FT_P2P_OFFER {
+          // Accountless P2P Direct-UDP upgrade signaling (#14414 Wave C4)
+          pnodes: [64] JvNode; pdv: [1] Jv;
+          if jv_parse(pdv[..], payload_s, pnodes[..]) && jv_kind(pdv[0], 0) == JV_OBJECT {
+            cip_b: [64] u8; cnonce_b: [64] u8;
+            cip_n := hs_jstr(pdv[0], 0, "ip", cip_b[..]);
+            cnonce_n := hs_jstr(pdv[0], 0, "nonceHex", cnonce_b[..]);
+            cport_node := jv_get(pdv[0], 0, "port");
+            cport := ifx cport_node >= 0 then jv_int(pdv[0], cport_node, 0) else 0;
+            if cnonce_n == 32 && cport > 0 && cport <= 65535 {
+              if sess[0].p2p_udp_fd < 0 {
+                uh := cxudp2_bind(CXSOCK_IPV4, 0, 0);
+                if uh >= 0 {
+                  sess[0].p2p_udp_fd = uh;
+                  sess[0].p2p_udp_port = cxudp2_port(uh);
+                }
+              }
+              hnonce_raw: [16] u8;
+              if sess[0].p2p_udp_fd >= 0 && sess[0].p2p_udp_port > 0 && cxrand_draw(hnonce_raw[..], 16) == 0 {
+                r_hn := hex_encode_checked(cast(string) hnonce_raw[..], sess[0].p2p_host_nonce_hex[..], false);
+                if r_hn.error == NC_OK {
+                  for i: 0..<32 { sess[0].p2p_client_nonce_hex[i] = cnonce_b[i]; }
+                  sess[0].np2p_client_nonce = 32;
+                  sess[0].np2p_host_nonce = 32;
+                  ok_c := htun_p2p_probe_mac(sess[0].c2h_key[..], sess[0].sid_hex[..], sess[0].p2p_client_nonce_hex[..], sess[0].p2p_host_nonce_hex[..], sess[0].p2p_expect_cli_mac[..]);
+                  ok_h := htun_p2p_probe_mac(sess[0].h2c_key[..], sess[0].sid_hex[..], sess[0].p2p_client_nonce_hex[..], sess[0].p2p_host_nonce_hex[..], sess[0].p2p_host_mac[..]);
+                  if ok_c && ok_h {
+                    sess[0].p2p_active = true;
+                    sess[0].p2p_verified = false;
+                    // Proactively punch outbound UDP packet toward offered client IPv4:port
+                    ip4: [4] u8;
+                    if cip_n > 0 && htun_parse_ipv4(cast(string) cip_b[0..<cip_n], ip4[..]) {
+                      pkt: [36] u8;
+                      pkt[0] = 'P'; pkt[1] = '2'; pkt[2] = 'P'; pkt[3] = '1';
+                      for i: 0..<32 { pkt[4 + i] = sess[0].p2p_host_mac[i]; }
+                      _ = udp_send_ep(sess[0].p2p_udp_fd, udp_ep4(ip4[0], ip4[1], ip4[2], ip4[3], cport), pkt[..]);
+                    }
+                    ans_b: [256] u8; ao: [1] Jo; jo_start(ao[..], ans_b[..]);
+                    jo_obj(ao[..]);
+                    jo_key(ao[..], "ok"); jo_bool(ao[..], true);
+                    jo_key(ao[..], "ip"); jo_str(ao[..], cast(string) sess[0].p2p_advertise_ip[0..<sess[0].np2p_advertise_ip]);
+                    jo_key(ao[..], "port"); jo_int(ao[..], sess[0].p2p_udp_port);
+                    jo_key(ao[..], "nonceHex"); jo_str(ao[..], cast(string) sess[0].p2p_host_nonce_hex[..]);
+                    jo_end(ao[..]);
+                    _ = htun_send_enc(rc, sess, 0, HTUN_FT_P2P_ANSWER, 0, cast(string) ans_b[0..<ao[0].n], plain_scratch[..], wire_scratch[..]);
+                  }
+                }
+              } else {
+                _ = htun_send_enc(rc, sess, 0, HTUN_FT_P2P_ANSWER, 0, "{\"ok\":false,\"code\":\"udp_bind_failed\"}", plain_scratch[..], wire_scratch[..]);
+              }
+            }
+          }
         } else if pf.frame_type == HTUN_FT_CANCEL_STREAM {
           si := htun_find_stream(sess, pf.stream_id);
           if si >= 0 { htun_close_stream(sess, si); }
@@ -899,6 +1070,22 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
             }
           }
         }
+      }
+    }
+
+    // Pump incoming direct-UDP authenticated hole-punch probes
+    if sess[0].claimed && sess[0].p2p_active && sess[0].p2p_udp_fd >= 0 {
+      udp_rx: [128] u8;
+      rv := udp_recv_ep(sess[0].p2p_udp_fd, udp_rx[..]);
+      if rv.status == 0 && rv.bytes == 36 &&
+         udp_rx[0] == 'P' && udp_rx[1] == '2' && udp_rx[2] == 'P' && udp_rx[3] == '1' &&
+         cb_ct_equal(udp_rx[4..<36], sess[0].p2p_expect_cli_mac[..]) == CB_MAX64 {
+        sess[0].p2p_verified = true;
+        sess[0].last_activity_ms = now_ms;
+        reply_pkt: [36] u8;
+        reply_pkt[0] = 'P'; reply_pkt[1] = '2'; reply_pkt[2] = 'P'; reply_pkt[3] = '1';
+        for i: 0..<32 { reply_pkt[4 + i] = sess[0].p2p_host_mac[i]; }
+        _ = udp_send_ep(sess[0].p2p_udp_fd, rv.from, reply_pkt[..]);
       }
     }
 
@@ -1050,4 +1237,27 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
   // Flipped ciphertext bit fails Poly1305 tag check
   wire[wn - 1] ^= 0x40;
   #assert !htun_open_frame(sess[0].c2h_key[..], 0, wire[0..<wn], pout[..]).ok;
+
+  // 5. Wave C4: Attestation report_data binding + P2P probe MAC + IPv4 parser
+  att_hex1: [64] u8; att_hex2: [64] u8;
+  #assert htun_attestation_report_data_sha256(sess[0].host_pk[..], sess[0].sid_hex[..], att_hex1[..]);
+  #assert htun_attestation_report_data_sha256(sess[0].host_pk[..], sess[0].sid_hex[..], att_hex2[..]);
+  #assert cast(string) att_hex1[..] == cast(string) att_hex2[..];
+  alt_sid := sess[0].sid_hex; alt_sid[0] = 'f';
+  #assert htun_attestation_report_data_sha256(sess[0].host_pk[..], alt_sid[..], att_hex2[..]);
+  #assert cast(string) att_hex1[..] != cast(string) att_hex2[..];
+
+  cn := "11111111111111111111111111111111";
+  hn := "22222222222222222222222222222222";
+  cn_b: [32] u8; hn_b: [32] u8;
+  for i: 0..<32 { cn_b[i] = cn[i]; hn_b[i] = hn[i]; }
+  pmac1: [32] u8; pmac2: [32] u8;
+  #assert htun_p2p_probe_mac(sess[0].c2h_key[..], sess[0].sid_hex[..], cn_b[..], hn_b[..], pmac1[..]);
+  #assert htun_p2p_probe_mac(sess[0].h2c_key[..], sess[0].sid_hex[..], cn_b[..], hn_b[..], pmac2[..]);
+  #assert cb_ct_equal(pmac1[..], pmac2[..]) != CB_MAX64;
+
+  ip4: [4] u8;
+  #assert htun_parse_ipv4("127.0.0.1", ip4[..]) && ip4[0] == 127 && ip4[3] == 1;
+  #assert htun_parse_ipv4("34.122.10.255", ip4[..]) && ip4[0] == 34 && ip4[3] == 255;
+  #assert !htun_parse_ipv4("256.0.0.1", ip4[..]) && !htun_parse_ipv4("127.0.1", ip4[..]) && !htun_parse_ipv4("abc.0.0.1", ip4[..]);
 }

@@ -2,6 +2,7 @@ import { Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import {
   QSplitSessionBinding,
+  admitCloudAttestation,
   admitCloudSplitInferenceTarget,
   admitSplitEgress,
   admitSplitInferenceTarget,
@@ -409,5 +410,66 @@ describe("Agent Q split inference & execution routing contracts (#14389)", () =>
     const scrubbed = redactCloudTunnelInvitesInText(`Connecting with ${fakeInvite} now`)
     expect(scrubbed).toBe(`Connecting with ${REDACTED_CLOUD_INVITE_PLACEHOLDER} now`)
     expect(scrubbed).not.toContain("oat1_")
+  })
+
+  it("enforces fail-closed Confidential Computing attestation classification without silent downgrade (#14414 Wave C4)", () => {
+    expect(
+      admitCloudAttestation({
+        attKind: "none",
+        quotePresent: false,
+        reportDataBoundToHostSid: false,
+        hwSigVerified: false,
+        zdrVerified: false
+      })
+    ).toBe("external_cloud")
+    // Unexpected quote attached to attKind=none fails closed
+    expect(
+      admitCloudAttestation({
+        attKind: "none",
+        quotePresent: true,
+        reportDataBoundToHostSid: true,
+        hwSigVerified: true,
+        zdrVerified: true
+      })
+    ).toBe("deny")
+    // Hardware TEE kinds require all four proofs
+    for (const kind of ["tdx", "sev_snp", "nvidia_cc"] as const) {
+      expect(
+        admitCloudAttestation({
+          attKind: kind,
+          quotePresent: true,
+          reportDataBoundToHostSid: true,
+          hwSigVerified: true,
+          zdrVerified: true
+        })
+      ).toBe("confidential_cloud")
+      expect(
+        admitCloudAttestation({
+          attKind: kind,
+          quotePresent: true,
+          reportDataBoundToHostSid: false,
+          hwSigVerified: true,
+          zdrVerified: true
+        })
+      ).toBe("deny")
+      expect(
+        admitCloudAttestation({
+          attKind: kind,
+          quotePresent: true,
+          reportDataBoundToHostSid: true,
+          hwSigVerified: false,
+          zdrVerified: true
+        })
+      ).toBe("deny")
+      expect(
+        admitCloudAttestation({
+          attKind: kind,
+          quotePresent: true,
+          reportDataBoundToHostSid: true,
+          hwSigVerified: true,
+          zdrVerified: false
+        })
+      ).toBe("deny")
+    }
   })
 })
