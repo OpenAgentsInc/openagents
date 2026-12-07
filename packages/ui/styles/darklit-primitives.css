@@ -491,6 +491,26 @@
     height: 100%;
     background: var(--_ink-body);
   }
+  /* Dictionary words, each with its own remove button. */
+  .oa-voice-terms {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 0 8px;
+  }
+  .oa-row-control .oa-voice-terms {
+    padding: 0;
+  }
+  .oa-voice-term {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding-left: 8px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-control);
+    color: var(--_ink-primary);
+  }
   /* --- end set-keys-voice --- */
 
   /* The settings shell: one section list, two layouts. Only this container

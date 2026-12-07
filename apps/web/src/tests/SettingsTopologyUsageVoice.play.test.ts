@@ -753,6 +753,17 @@ describe("Stream D: Diagnostics auto-fetch, account dedupe, topology map, usage 
               "libghostty"
             ])
 
+            // Device ids and suggested words sit in the closed Advanced fold.
+            yield* play.expect(Locator.testId("voice-mic-device-id")).toBeAbsent()
+            yield* play.click(
+              Locator.inside(Locator.testId("advanced-voice"), Locator.className("oa-advanced-trigger"))
+            )
+            yield* TestClock.adjust("20 millis")
+            yield* play.expect(Locator.testId("voice-mic-device-id")).toExist()
+            yield* play.click(Locator.testId("voice-dictionary-suggest-oa-worker"))
+            yield* TestClock.adjust("20 millis")
+            yield* play.expect(Locator.testId("voice-dictionary-term-oa-worker")).toExist()
+
             // 4. Clear nav search and switch to Usage -> verify Cost | Tokens | Limits tabs
             yield* play.type(Locator.testId("settings-nav-search"), "")
             yield* play.click(Locator.testId("settings-nav-usage"))

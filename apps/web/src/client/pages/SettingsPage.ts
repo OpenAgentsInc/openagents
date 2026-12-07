@@ -1536,7 +1536,8 @@ export const SettingsPage = Html.component({
           suggestedTerms: SUGGESTED_DICTIONARY_TERMS,
           autoSpeak: Boolean(props.voiceAutoSpeak),
           speechRate: props.voiceSpeechRate ?? 1,
-          vadSilenceMs: props.voiceVadSilenceMs ?? 1200
+          vadSilenceMs: props.voiceVadSilenceMs ?? 1200,
+          advancedOpen: model.advancedOpen
         },
         {
           onSelectMicrophone: (deviceId) =>
@@ -1558,7 +1559,8 @@ export const SettingsPage = Html.component({
             SettingsPageMessage.ClickedRemoveDictionaryTerm({ term }),
           onToggleAutoSpeak: (enabled) => SettingsPageMessage.ToggledVoiceAutoSpeak({ enabled }),
           onSelectSpeechRate: (rate) => SettingsPageMessage.SelectedVoiceSpeechRate({ rate }),
-          onSelectVadSilence: (ms) => SettingsPageMessage.SelectedVoiceVadSilence({ ms })
+          onSelectVadSilence: (ms) => SettingsPageMessage.SelectedVoiceVadSilence({ ms }),
+          onToggleAdvanced
         }
       )
 
