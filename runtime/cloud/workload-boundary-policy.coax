@@ -1,0 +1,244 @@
+// OpenAgents Workload Governance — 4-Condition Non-Transitive Policy Gate, Protected Holdouts,
+// Short-Lived Workload / Accountless Collaborator Keys, and k-of-n Stored-Operation Approval Replay (#14468).
+#authority;
+
+WB_ALLOW                     :: 0;
+WB_DENY_FORBID               :: 1;
+WB_DENY_PRINCIPAL_BOUNDARY   :: 2;
+WB_DENY_CREDENTIAL_BOUNDARY  :: 3;
+WB_DENY_PROTECTED_VISIBILITY :: 4;
+WB_DENY_NO_PERMIT            :: 5;
+WB_APPROVAL_REQUIRED         :: 6;
+
+WB_STATE_PENDING   :: 0;
+WB_STATE_APPROVED  :: 1;
+WB_STATE_DENIED    :: 2;
+WB_STATE_CANCELLED :: 3;
+WB_STATE_EXPIRED   :: 4;
+WB_STATE_CONSUMED  :: 5;
+
+WB_VOTE_INVALID_STATE         :: -1;
+WB_VOTE_EXPIRED               :: -2;
+WB_VOTE_INELIGIBLE            :: -3;
+WB_VOTE_SELF_REVIEW_FORBIDDEN :: -4;
+WB_VOTE_DUPLICATE             :: -5;
+
+WB_MAX_WORKLOAD_TTL_SECONDS :: 300;
+WB_MIN_APPROVAL_TTL_SECONDS :: 60;
+WB_MAX_APPROVAL_TTL_SECONDS :: 604800;
+WB_MAX_REVIEWERS            :: 100;
+WB_MAX_RESUME_REQUESTS      :: 8;
+
+// Evaluate all four Cedar-equivalent authorization conditions plus owner-opaque protected
+// holdout visibility and approval-profile gating in fail-closed precedence order.
+wb_authorize_action :: (
+  has_permit: bool,
+  has_forbid_match: bool,
+  satisfies_principal_boundary: bool,
+  satisfies_credential_boundary: bool,
+  is_protected_resource: bool,
+  is_resource_owner: bool,
+  has_owner_explicit_grant: bool,
+  requires_approval: bool,
+  bypass_approval_on_resume: bool
+) -> int #export_c #effects(all) {
+  if has_forbid_match {
+    return WB_DENY_FORBID;
+  }
+  if !satisfies_principal_boundary {
+    return WB_DENY_PRINCIPAL_BOUNDARY;
+  }
+  if !satisfies_credential_boundary {
+    return WB_DENY_CREDENTIAL_BOUNDARY;
+  }
+  if is_protected_resource && !is_resource_owner && !has_owner_explicit_grant {
+    return WB_DENY_PROTECTED_VISIBILITY;
+  }
+  if !has_permit {
+    return WB_DENY_NO_PERMIT;
+  }
+  if requires_approval && !bypass_approval_on_resume {
+    return WB_APPROVAL_REQUIRED;
+  }
+  return WB_ALLOW;
+}
+
+wb_workload_token_ttl_valid :: (ttl_seconds: int) -> bool #export_c #effects(all) {
+  return ttl_seconds >= 1 && ttl_seconds <= WB_MAX_WORKLOAD_TTL_SECONDS;
+}
+
+wb_collab_credential_admit :: (
+  revoked: bool,
+  now_ms: int,
+  expires_at_ms: int,
+  has_scope_binding: bool,
+  allowed_action_count: int
+) -> bool #export_c #effects(all) {
+  return !revoked && now_ms > 0 && expires_at_ms > now_ms && has_scope_binding && allowed_action_count >= 1;
+}
+
+wb_approval_profile_valid :: (
+  reviewer_count: int,
+  approvals_required: int,
+  ttl_seconds: int
+) -> bool #export_c #effects(all) {
+  if reviewer_count < 1 || reviewer_count > WB_MAX_REVIEWERS {
+    return false;
+  }
+  if approvals_required < 1 || approvals_required > reviewer_count {
+    return false;
+  }
+  return ttl_seconds >= WB_MIN_APPROVAL_TTL_SECONDS && ttl_seconds <= WB_MAX_APPROVAL_TTL_SECONDS;
+}
+
+// Compute next state when a reviewer casts an immutable vote on an access_request.
+wb_review_vote_transition :: (
+  current_state: int,
+  now_ms: int,
+  expires_at_ms: int,
+  reviewer_eligible: bool,
+  is_self_review: bool,
+  allow_self_review: bool,
+  already_voted: bool,
+  is_approve_vote: bool,
+  reject_on_any_deny: bool,
+  prior_approve_votes: int,
+  approvals_required: int,
+  remaining_unvoted_reviewers_after: int
+) -> int #export_c #effects(all) {
+  if current_state != WB_STATE_PENDING {
+    return WB_VOTE_INVALID_STATE;
+  }
+  if now_ms >= expires_at_ms {
+    return WB_VOTE_EXPIRED;
+  }
+  if !reviewer_eligible {
+    return WB_VOTE_INELIGIBLE;
+  }
+  if is_self_review && !allow_self_review {
+    return WB_VOTE_SELF_REVIEW_FORBIDDEN;
+  }
+  if already_voted {
+    return WB_VOTE_DUPLICATE;
+  }
+  if is_approve_vote {
+    if prior_approve_votes + 1 >= approvals_required {
+      return WB_STATE_APPROVED;
+    }
+    return WB_STATE_PENDING;
+  }
+  if reject_on_any_deny {
+    return WB_STATE_DENIED;
+  }
+  if prior_approve_votes + remaining_unvoted_reviewers_after < approvals_required {
+    return WB_STATE_DENIED;
+  }
+  return WB_STATE_PENDING;
+}
+
+// Resume executes the stored operation once ONLY when all required requests are approved,
+// unconsumed, unexpired, presented by the exact requesting credential, and fresh live policy
+// re-evaluation (with bypass_approval_on_resume=true) returns WB_ALLOW.
+wb_resume_admit :: (
+  request_count: int,
+  required_profile_count: int,
+  all_approved: bool,
+  any_expired: bool,
+  same_requesting_credential: bool,
+  fresh_policy_decision: int
+) -> bool #export_c #effects(all) {
+  if request_count < 1 || request_count > WB_MAX_RESUME_REQUESTS {
+    return false;
+  }
+  if request_count != required_profile_count {
+    return false;
+  }
+  return all_approved && !any_expired && same_requesting_credential && fresh_policy_decision == WB_ALLOW;
+}
+
+#test "4-condition policy gate, protected holdout isolation, and approval_required precedence" {
+  // Normal workspace permit
+  #assert wb_authorize_action(true, false, true, true, false, false, false, false, false) == WB_ALLOW;
+
+  // Forbid overrides permit, resource ownership, and resume bypass
+  #assert wb_authorize_action(true, true, true, true, true, true, true, false, true) == WB_DENY_FORBID;
+
+  // Principal and credential boundaries fail closed
+  #assert wb_authorize_action(true, false, false, true, false, true, true, false, false) == WB_DENY_PRINCIPAL_BOUNDARY;
+  #assert wb_authorize_action(true, false, true, false, false, true, true, false, false) == WB_DENY_CREDENTIAL_BOUNDARY;
+
+  // Protected holdout visibility blocks workspace owners unless personal owner or owner-granted
+  #assert wb_authorize_action(true, false, true, true, true, false, false, false, false) == WB_DENY_PROTECTED_VISIBILITY;
+  #assert wb_authorize_action(true, false, true, true, true, true, false, false, false) == WB_ALLOW;
+  #assert wb_authorize_action(true, false, true, true, true, false, true, false, false) == WB_ALLOW;
+
+  // Missing permit denied before approval_required triggers
+  #assert wb_authorize_action(false, false, true, true, false, false, false, true, false) == WB_DENY_NO_PERMIT;
+
+  // Approval required pauses unless resuming with verified approval evidence
+  #assert wb_authorize_action(true, false, true, true, false, false, false, true, false) == WB_APPROVAL_REQUIRED;
+  #assert wb_authorize_action(true, false, true, true, false, false, false, true, true) == WB_ALLOW;
+}
+
+#test "short-lived workload tokens, accountless collaborator keys, and approval profile bounds" {
+  #assert WB_MAX_WORKLOAD_TTL_SECONDS == 300;
+  #assert !wb_workload_token_ttl_valid(0);
+  #assert !wb_workload_token_ttl_valid(-5);
+  #assert wb_workload_token_ttl_valid(1);
+  #assert wb_workload_token_ttl_valid(300);
+  #assert !wb_workload_token_ttl_valid(301);
+
+  #assert wb_collab_credential_admit(false, 1, 2, true, 1);
+  #assert wb_collab_credential_admit(false, 1000, 1001, true, 1);
+  #assert !wb_collab_credential_admit(true, 1000, 2000, true, 1);
+  #assert !wb_collab_credential_admit(false, 0, 2000, true, 1);
+  #assert !wb_collab_credential_admit(false, -1, 2000, true, 1);
+  #assert !wb_collab_credential_admit(false, 2000, 2000, true, 1);
+  #assert !wb_collab_credential_admit(false, 2001, 2000, true, 1);
+  #assert !wb_collab_credential_admit(false, 1000, 2000, false, 1);
+  #assert !wb_collab_credential_admit(false, 1000, 2000, true, 0);
+
+  #assert wb_approval_profile_valid(1, 1, 60);
+  #assert wb_approval_profile_valid(100, 100, 604800);
+  #assert wb_approval_profile_valid(5, 2, 3600);
+  #assert !wb_approval_profile_valid(0, 1, 3600);
+  #assert !wb_approval_profile_valid(101, 1, 3600);
+  #assert !wb_approval_profile_valid(3, 0, 3600);
+  #assert !wb_approval_profile_valid(3, 4, 3600);
+  #assert !wb_approval_profile_valid(3, 2, 59);
+  #assert !wb_approval_profile_valid(3, 2, 604801);
+}
+
+#test "k-of-n review vote transitions and credential-bound fresh-auth resume" {
+  // Refusal guards on vote
+  #assert wb_review_vote_transition(WB_STATE_APPROVED, 100, 500, true, false, false, false, true, true, 0, 1, 0) == WB_VOTE_INVALID_STATE;
+  #assert wb_review_vote_transition(WB_STATE_DENIED, 100, 500, true, false, false, false, true, true, 0, 1, 0) == WB_VOTE_INVALID_STATE;
+  #assert wb_review_vote_transition(-1, 100, 500, true, false, false, false, true, true, 0, 1, 0) == WB_VOTE_INVALID_STATE;
+  #assert wb_review_vote_transition(WB_STATE_PENDING, 500, 500, true, false, false, false, true, true, 0, 1, 0) == WB_VOTE_EXPIRED;
+  #assert wb_review_vote_transition(WB_STATE_PENDING, 501, 500, true, false, false, false, true, true, 0, 1, 0) == WB_VOTE_EXPIRED;
+  #assert wb_review_vote_transition(WB_STATE_PENDING, 499, 500, false, false, false, false, true, true, 0, 1, 0) == WB_VOTE_INELIGIBLE;
+  #assert wb_review_vote_transition(WB_STATE_PENDING, 100, 500, true, true, false, false, true, true, 0, 1, 0) == WB_VOTE_SELF_REVIEW_FORBIDDEN;
+  #assert wb_review_vote_transition(WB_STATE_PENDING, 100, 500, true, true, true, false, true, true, 0, 1, 0) == WB_STATE_APPROVED;
+  #assert wb_review_vote_transition(WB_STATE_PENDING, 100, 500, true, false, false, true, true, true, 0, 1, 0) == WB_VOTE_DUPLICATE;
+
+  // 2-of-3 quorum progression
+  #assert wb_review_vote_transition(WB_STATE_PENDING, 100, 500, true, false, false, false, true, true, 0, 2, 2) == WB_STATE_PENDING;
+  #assert wb_review_vote_transition(WB_STATE_PENDING, 100, 500, true, false, false, false, true, true, 1, 2, 1) == WB_STATE_APPROVED;
+
+  // Deny behavior with reject_on_any_deny vs quorum exhaustion
+  #assert wb_review_vote_transition(WB_STATE_PENDING, 100, 500, true, false, false, false, false, true, 1, 2, 5) == WB_STATE_DENIED;
+  #assert wb_review_vote_transition(WB_STATE_PENDING, 100, 500, true, false, false, false, false, false, 1, 2, 1) == WB_STATE_PENDING;
+  #assert wb_review_vote_transition(WB_STATE_PENDING, 100, 500, true, false, false, false, false, false, 1, 2, 0) == WB_STATE_DENIED;
+
+  // Resume requires 1..8 matching approved requests, same credential, unexpired, and live WB_ALLOW
+  #assert wb_resume_admit(1, 1, true, false, true, WB_ALLOW);
+  #assert wb_resume_admit(8, 8, true, false, true, WB_ALLOW);
+  #assert !wb_resume_admit(0, 0, true, false, true, WB_ALLOW);
+  #assert !wb_resume_admit(9, 9, true, false, true, WB_ALLOW);
+  #assert !wb_resume_admit(1, 2, true, false, true, WB_ALLOW);
+  #assert !wb_resume_admit(1, 1, false, false, true, WB_ALLOW);
+  #assert !wb_resume_admit(1, 1, true, true, true, WB_ALLOW);
+  #assert !wb_resume_admit(1, 1, true, false, false, WB_ALLOW);
+  #assert !wb_resume_admit(1, 1, true, false, true, WB_DENY_FORBID);
+  #assert !wb_resume_admit(1, 1, true, false, true, -1);
+}
