@@ -67,6 +67,7 @@ cxcli_read_stdin :: (out: [] u8) -> int #foreign #effects(all);
 cxcli_alive :: (pid: int) -> int #foreign #effects(all);
 cxcli_exe_path :: (out: [] u8) -> int #foreign #effects(all);
 cxproc_exec :: (h: int) -> int #foreign #effects(all);
+cxcli_keychain_available :: () -> int #foreign #effects(all);
 cxcli_keychain_set :: (account: [] u8, secret: [] u8) -> int #foreign #effects(all);
 cxcli_keychain_get :: (account: [] u8, out: [] u8) -> int #foreign #effects(all);
 cxcli_keychain_remove :: (account: [] u8) -> int #foreign #effects(all);

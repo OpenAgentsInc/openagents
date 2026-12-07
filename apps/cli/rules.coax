@@ -5,6 +5,25 @@
 //   coax/bin/coax mutate apps/cli/rules.coax
 #authority;
 
+// macOS Keychain is enabled by default on macOS unless explicitly disabled
+// (OPENAGENTS_KEYCHAIN=0) or running in a headless/CI/SSH environment.
+#test "keychain default policy" {
+  #assert cli_keychain_enabled("", true, false);
+  #assert !cli_keychain_enabled("", true, true);
+  #assert !cli_keychain_enabled("", false, false);
+  #assert !cli_keychain_enabled("0", true, false);
+  #assert !cli_keychain_enabled("0", true, true);
+  #assert cli_keychain_enabled("1", true, true);
+  #assert !cli_keychain_enabled("1", false, false);
+  #assert !cli_keychain_enabled("1", false, true);
+}
+cli_keychain_enabled :: (env_val: string, has_keychain: bool, headless: bool) -> bool #effects(all) {
+  if !has_keychain { return false; }
+  if env_val == "0" { return false; }
+  if env_val == "1" { return true; }
+  return !headless;
+}
+
 // Exit codes (docs/cli/2026-11-01-openagents-cli-v1.md, "Exit codes").
 EXIT_OK :: 0; EXIT_FAIL :: 1; EXIT_USAGE :: 2; EXIT_AUTH :: 3; EXIT_FORBIDDEN :: 4;
 EXIT_CONFLICT :: 5; EXIT_NOT_FOUND :: 6; EXIT_SLOW :: 7;

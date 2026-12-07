@@ -388,7 +388,7 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     store.dbPath === ":memory:"
       ? ":memory:"
       : path.join(path.dirname(store.dbPath), "mcp-and-reviews.sqlite")
-  const mcpStore = new DesktopMcpAndReviewStore({ dbPath: mcpDbPath })
+  const mcpStore = new DesktopMcpAndReviewStore({ dbPath: mcpDbPath, cipher: safeStorage })
   let sessionMcpHostRef: SessionMcpHost | null = null
 
   const antigravityDelegate = new AntigravityDelegateManager({

@@ -29,7 +29,7 @@ vi.mock("electron", () => ({
   Notification: { isSupported: () => false },
   powerMonitor: { on: () => {} },
   safeStorage: {
-    isEncryptionAvailable: () => false,
+    isEncryptionAvailable: () => true,
     encryptString: (s: string) => Buffer.from(s, "utf8"),
     decryptString: (b: Buffer) => b.toString("utf8")
   },

@@ -41,8 +41,7 @@ class MobileCloudSessionBridge(
     @Volatile var localPairedOrigin: String? =
         prefs.getString(KEY_LOCAL_PAIRED_ORIGIN, null)?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
         private set
-    @Volatile var localPairingToken: String? =
-        prefs.getString(KEY_LOCAL_PAIRING_TOKEN, null)?.trim()?.takeIf { it.isNotEmpty() }
+    @Volatile var localPairingToken: String? = loadLocalPairingToken()
         private set
 
     val isLocalDirectPaired: Boolean
@@ -115,6 +114,26 @@ class MobileCloudSessionBridge(
         prefs.edit().putString(KEY_SELECTED_MODEL, trimmed).apply()
     }
 
+    private fun loadLocalPairingToken(): String? {
+        val vaulted = auth.loadVaultSecret(VAULT_KEY_LOCAL_PAIRING_TOKEN)
+        if (!vaulted.isNullOrEmpty()) {
+            if (prefs.contains(KEY_LOCAL_PAIRING_TOKEN)) {
+                prefs.edit().remove(KEY_LOCAL_PAIRING_TOKEN).apply()
+            }
+            return vaulted
+        }
+        val legacy = prefs.getString(KEY_LOCAL_PAIRING_TOKEN, null)?.trim()?.takeIf { it.isNotEmpty() }
+        if (legacy != null) {
+            auth.saveVaultSecret(VAULT_KEY_LOCAL_PAIRING_TOKEN, legacy)
+            prefs.edit().remove(KEY_LOCAL_PAIRING_TOKEN).apply()
+            return legacy
+        }
+        if (prefs.contains(KEY_LOCAL_PAIRING_TOKEN)) {
+            prefs.edit().remove(KEY_LOCAL_PAIRING_TOKEN).apply()
+        }
+        return null
+    }
+
     /**
      * Pair directly to the user's Desktop host over LAN / Tailscale / @coax/p2p
      * so mobile enters Local track without requiring Pro Cloud login (#14462 Wave T4).
@@ -124,13 +143,16 @@ class MobileCloudSessionBridge(
         localPairedOrigin = trimmed
         localPairingToken = pairingToken?.trim()?.takeIf { it.isNotEmpty() }
         activeExecutionTarget = "desktop"
-        val editor = prefs.edit().putString(KEY_LOCAL_PAIRED_ORIGIN, trimmed)
-        if (localPairingToken != null) {
-            editor.putString(KEY_LOCAL_PAIRING_TOKEN, localPairingToken)
+        prefs.edit()
+            .putString(KEY_LOCAL_PAIRED_ORIGIN, trimmed)
+            .remove(KEY_LOCAL_PAIRING_TOKEN)
+            .apply()
+        val token = localPairingToken
+        if (token != null) {
+            auth.saveVaultSecret(VAULT_KEY_LOCAL_PAIRING_TOKEN, token)
         } else {
-            editor.remove(KEY_LOCAL_PAIRING_TOKEN)
+            auth.clearVaultSecret(VAULT_KEY_LOCAL_PAIRING_TOKEN)
         }
-        editor.apply()
         onAppEvent?.invoke(
             JSONObject()
                 .put("kind", "mode_state")
@@ -144,6 +166,7 @@ class MobileCloudSessionBridge(
     fun clearLocalPairedHost() {
         localPairedOrigin = null
         localPairingToken = null
+        auth.clearVaultSecret(VAULT_KEY_LOCAL_PAIRING_TOKEN)
         prefs.edit()
             .remove(KEY_LOCAL_PAIRED_ORIGIN)
             .remove(KEY_LOCAL_PAIRING_TOKEN)
@@ -1340,6 +1363,7 @@ class MobileCloudSessionBridge(
         private const val KEY_ACTIVE_DESKTOP_CWD = "OAMobileActiveDesktopCwd"
         private const val KEY_LOCAL_PAIRED_ORIGIN = "OAMobileLocalPairedOrigin"
         private const val KEY_LOCAL_PAIRING_TOKEN = "OAMobileLocalPairingToken"
+        private const val VAULT_KEY_LOCAL_PAIRING_TOKEN = "local_pairing_token_v1"
         private const val DEFAULT_CONVEX_URL = "https://convex.openagents.com"
         private const val OAUTH_REDIRECT_URI = "openagents://auth/callback"
         private const val DEFAULT_MODEL_ID = "agent-q/agent-q"

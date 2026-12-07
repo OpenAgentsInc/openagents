@@ -321,6 +321,65 @@ class MobileAuthManager(
         return keyGenerator.generateKey()
     }
 
+    internal fun encryptSecret(plainText: String): Pair<String, String> {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val iv = cipher.iv
+        val encrypted = cipher.doFinal(plainText.toByteArray(StandardCharsets.UTF_8))
+        return Pair(
+            Base64.encodeToString(iv, Base64.NO_WRAP),
+            Base64.encodeToString(encrypted, Base64.NO_WRAP),
+        )
+    }
+
+    internal fun decryptSecret(ivBase64: String, blobBase64: String): String {
+        val iv = Base64.decode(ivBase64, Base64.NO_WRAP)
+        val blob = Base64.decode(blobBase64, Base64.NO_WRAP)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
+        return String(cipher.doFinal(blob), StandardCharsets.UTF_8)
+    }
+
+    fun saveVaultSecret(name: String, value: String) {
+        val cleanName = name.trim()
+        val cleanValue = value.trim()
+        if (cleanName.isEmpty() || cleanValue.isEmpty()) {
+            clearVaultSecret(cleanName)
+            return
+        }
+        try {
+            val (ivB64, blobB64) = encryptSecret(cleanValue)
+            prefs.edit()
+                .putString("secret_${cleanName}_iv", ivB64)
+                .putString("secret_${cleanName}_blob", blobB64)
+                .apply()
+        } catch (_: Exception) {
+            // Do not silently fall back to plaintext storage if AndroidKeyStore is unavailable.
+        }
+    }
+
+    fun loadVaultSecret(name: String): String? {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return null
+        val ivStr = prefs.getString("secret_${cleanName}_iv", null) ?: return null
+        val blobStr = prefs.getString("secret_${cleanName}_blob", null) ?: return null
+        return try {
+            decryptSecret(ivStr, blobStr).trim().takeIf { it.isNotEmpty() }
+        } catch (_: Exception) {
+            clearVaultSecret(cleanName)
+            null
+        }
+    }
+
+    fun clearVaultSecret(name: String) {
+        val cleanName = name.trim()
+        if (cleanName.isEmpty()) return
+        prefs.edit()
+            .remove("secret_${cleanName}_iv")
+            .remove("secret_${cleanName}_blob")
+            .apply()
+    }
+
     private fun saveTokensToVault(tokens: StoredAuthTokens) {
         cachedTokens = tokens
         try {
@@ -332,13 +391,10 @@ class MobileAuthManager(
                 .put("email", tokens.email)
                 .put("label", tokens.label)
                 .toString()
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-            val iv = cipher.iv
-            val encrypted = cipher.doFinal(payload.toByteArray(StandardCharsets.UTF_8))
+            val (ivB64, blobB64) = encryptSecret(payload)
             prefs.edit()
-                .putString(KEY_IV, Base64.encodeToString(iv, Base64.NO_WRAP))
-                .putString(KEY_BLOB, Base64.encodeToString(encrypted, Base64.NO_WRAP))
+                .putString(KEY_IV, ivB64)
+                .putString(KEY_BLOB, blobB64)
                 .apply()
         } catch (_: Exception) {
             // Keep in-memory session even if keystore is temporarily unavailable.
@@ -349,11 +405,7 @@ class MobileAuthManager(
         val ivStr = prefs.getString(KEY_IV, null) ?: return null
         val blobStr = prefs.getString(KEY_BLOB, null) ?: return null
         return try {
-            val iv = Base64.decode(ivStr, Base64.NO_WRAP)
-            val blob = Base64.decode(blobStr, Base64.NO_WRAP)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-            val plain = String(cipher.doFinal(blob), StandardCharsets.UTF_8)
+            val plain = decryptSecret(ivStr, blobStr)
             val obj = JSONObject(plain)
             val access = obj.optString("accessToken", "")
             if (access.isEmpty()) return null

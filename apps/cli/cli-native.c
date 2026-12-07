@@ -126,6 +126,14 @@ static CFMutableDictionaryRef query(const char *account) {
 }
 #endif
 
+int64_t cxcli_keychain_available(void) {
+#if defined(__APPLE__)
+  return 1;
+#else
+  return 0;
+#endif
+}
+
 int64_t cxcli_keychain_set(coax_v_u8 account, coax_v_u8 secret) {
 #if defined(__APPLE__)
   char a[256];
@@ -148,7 +156,8 @@ int64_t cxcli_keychain_get(coax_v_u8 account, coax_v_u8 out) {
 #if defined(__APPLE__)
   char a[256];
   if (cstr(account, a, sizeof a)) return -1;
-  int64_t n=cxsecret_copy(SERVICE,a,0,out.data,out.count);
+  int no_ui = (!isatty(0) && !isatty(1)) ? 1 : 0;
+  int64_t n = cxsecret_copy(SERVICE, a, no_ui, out.data, out.count);
   return n < -1 ? -1 : n;
 #else
   (void)account; (void)out;

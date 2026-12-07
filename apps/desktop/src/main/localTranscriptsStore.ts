@@ -97,11 +97,29 @@ function rowToRecord(row: RawRow): AudioTranscriptRecord {
   }
 }
 
+function hardenSqlitePermissions(dbPath: string): void {
+  if (dbPath === ":memory:") return
+  try {
+    fs.chmodSync(path.dirname(dbPath), 0o700)
+  } catch {
+    // best-effort on platforms without POSIX chmod
+  }
+  for (const candidate of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+    try {
+      if (fs.existsSync(candidate)) {
+        fs.chmodSync(candidate, 0o600)
+      }
+    } catch {
+      // best-effort on platforms without POSIX chmod
+    }
+  }
+}
+
 export function createLocalTranscriptsStore(
   dbPath: string = defaultLocalTranscriptsDbPath()
 ): LocalTranscriptsStore {
   if (dbPath !== ":memory:") {
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 })
   }
   const db = new DatabaseSync(dbPath)
   db.exec(`
@@ -128,6 +146,7 @@ export function createLocalTranscriptsStore(
     CREATE INDEX IF NOT EXISTS idx_local_transcripts_sync
       ON local_transcripts (sync_state, created_ms DESC);
   `)
+  hardenSqlitePermissions(dbPath)
 
   const insertStmt = db.prepare(`
     INSERT OR REPLACE INTO local_transcripts (

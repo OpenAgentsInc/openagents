@@ -453,8 +453,9 @@ acct_key :: (profile: string, k: [] Key, made: [] bool) -> bool {
     if cxrand_draw(k[0].secret[..], 32) != 0 { return false; }
     pub: [33] u8;
     if bip32_public(k[0].secret[..], pub[..]) {
-      if store_key(profile, k[0].secret[..]) == "" { wipe(k[0].secret[..]); return false; }
-      k[0].ok = true; k[0].from = "new"; made[0] = true;
+      stored := store_key(profile, k[0].secret[..]);
+      if stored == "" { wipe(k[0].secret[..]); return false; }
+      k[0].ok = true; k[0].from = stored; made[0] = true;
       return true;
     }
   }
@@ -572,7 +573,13 @@ cli_login :: (a: [] Args, r: [] Rep, profile: string) -> int {
   }
   k: [1] Key; made: [1] bool;
   if !acct_key(profile, k[..], made[..]) { return fail(r, EXIT_FAIL, "could not make or keep a key for this profile"); }
-  if made[0] { tool_errln("openagents: made a new key for this computer (kept in ~/.openagents/cli/keys)"); }
+  if made[0] {
+    if k[0].from == "keychain" {
+      tool_errln("openagents: made a new key for this computer (kept in the macOS Keychain)");
+    } else {
+      tool_errln("openagents: made a new key for this computer (kept in ~/.openagents/cli/keys)");
+    }
+  }
   // Already joined to an account with another way in (an email or another key): say so and stop.
   st := acct_call(c[..], k[0].secret[..], origin, "GET", "/api/auth/ways?as=lines", "");
   hx: [64] u8; own := ifx pubkey_hex(k[0].secret[..], hx[..]) then cast(string) hx[..] else "";

@@ -24,21 +24,37 @@ const EXACT_MASKED_FILENAMES = new Set([
   ".netrc",
   ".pypirc",
   ".pgpass",
+  ".git-credentials",
+  ".vault-token",
+  ".terraformrc",
+  ".s3cfg",
+  ".boto",
   "credentials.json",
   "service-account.json",
+  "application_default_credentials.json",
   "id_rsa",
   "id_rsa.pub",
   "id_ed25519",
   "id_ed25519.pub",
   "id_ecdsa",
-  "id_dsa"
+  "id_ecdsa.pub",
+  "id_dsa",
+  "id_dsa.pub"
 ])
 
 const MASKED_DIRECTORY_SEGMENTS = new Set([
   ".aws",
   ".ssh",
-  ".gnupg"
+  ".gnupg",
+  ".gcloud",
+  ".openagents"
 ])
+
+const MASKED_RELATIVE_SUFFIXES: ReadonlyArray<string> = [
+  ".kube/config",
+  ".docker/config.json",
+  ".git/config"
+]
 
 const MASKED_EXTENSIONS = new Set([
   ".pem",
@@ -46,7 +62,11 @@ const MASKED_EXTENSIONS = new Set([
   ".p12",
   ".pfx",
   ".keystore",
-  ".jks"
+  ".jks",
+  ".tfstate",
+  ".tfvars",
+  ".ppk",
+  ".kdbx"
 ])
 
 const matchesSimpleGlob = (relPosix: string, baseLower: string, pattern: string): boolean => {
@@ -71,8 +91,15 @@ export const isMaskedWorkspaceSecretPath = (
   extraPatterns?: ReadonlyArray<string> | undefined
 ): boolean => {
   const normalized = relOrAbsPath.replace(/\\/g, "/").replace(/^\.\//, "")
+  const normalizedLower = normalized.toLowerCase()
   const segments = normalized.split("/").filter(Boolean)
   if (segments.length === 0) return false
+
+  for (const suffix of MASKED_RELATIVE_SUFFIXES) {
+    if (normalizedLower === suffix || normalizedLower.endsWith(`/${suffix}`)) {
+      return true
+    }
+  }
 
   for (const seg of segments.slice(0, -1)) {
     if (MASKED_DIRECTORY_SEGMENTS.has(seg.toLowerCase())) {
@@ -98,7 +125,12 @@ export const isMaskedWorkspaceSecretPath = (
   if (ext && MASKED_EXTENSIONS.has(ext)) {
     return true
   }
-  if (baseLower.startsWith("id_rsa.") || baseLower.startsWith("id_ed25519.")) {
+  if (
+    baseLower.startsWith("id_rsa.") ||
+    baseLower.startsWith("id_ed25519.") ||
+    baseLower.startsWith("id_ecdsa.") ||
+    baseLower.includes(".tfstate.")
+  ) {
     return true
   }
 
@@ -181,6 +213,43 @@ export interface MaskedVirtioFsMountView {
   readonly getCumulativeSyncedPaths: () => ReadonlyArray<string>
 }
 
+const isPathWithinRoot = (rootReal: string, candidateReal: string): boolean => {
+  const rel = path.relative(rootReal, candidateReal)
+  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))
+}
+
+const isSafeHostSyncTarget = (
+  absWorkspace: string,
+  absWorkspaceReal: string,
+  relPath: string
+): boolean => {
+  const normalized = relPath.replace(/\\/g, "/")
+  const segments = normalized.split("/").filter(Boolean)
+  if (segments.length === 0) return false
+  let cur = absWorkspace
+  for (const seg of segments) {
+    if (seg === "." || seg === "..") return false
+    cur = path.join(cur, seg)
+    try {
+      const lst = fs.lstatSync(cur)
+      if (lst.isSymbolicLink()) {
+        return false
+      }
+      const realCur = fs.realpathSync(cur)
+      if (!isPathWithinRoot(absWorkspaceReal, realCur)) {
+        return false
+      }
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code
+      if (code === "ENOENT") {
+        break
+      }
+      return false
+    }
+  }
+  return true
+}
+
 /**
  * Stages a selective `VirtioFS` directory share excluding all secret-masked files (`hideJson` pattern)
  * so the Linux micro-VM kernel never receives host credentials over `VirtioFS`.
@@ -192,6 +261,12 @@ export const createMaskedVirtioFsMountView = (options: {
   readonly extraPatterns?: ReadonlyArray<string> | undefined
 }): MaskedVirtioFsMountView => {
   const absWorkspace = path.resolve(options.workspaceRoot)
+  let absWorkspaceReal = absWorkspace
+  try {
+    absWorkspaceReal = fs.realpathSync(absWorkspace)
+  } catch {
+    absWorkspaceReal = absWorkspace
+  }
   const absStaging = path.resolve(options.stagingRoot)
   const mountPath = path.join(absStaging, "workspace")
   fs.rmSync(mountPath, { recursive: true, force: true })
@@ -203,6 +278,12 @@ export const createMaskedVirtioFsMountView = (options: {
     const srcDir = relDir ? path.join(absWorkspace, relDir) : absWorkspace
     for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
       const relPath = relDir ? `${relDir}/${entry.name}` : entry.name
+      if (entry.name === ".git") {
+        // Never leak `.git` (especially `.git/config` with embedded HTTPS credentials) into guest VMs
+        const gitConfigPath = path.join(absWorkspace, relPath, "config")
+        hiddenPaths.push(fs.existsSync(gitConfigPath) ? `${relPath}/config` : relPath)
+        continue
+      }
       if (isMaskedWorkspaceSecretPath(relPath, options.extraPatterns)) {
         hiddenPaths.push(relPath)
         continue
@@ -213,7 +294,7 @@ export const createMaskedVirtioFsMountView = (options: {
         // Refuse symlinks pointing outside workspace or targeting masked secret paths
         try {
           const realTarget = fs.realpathSync(srcPath)
-          const relFromWs = path.relative(absWorkspace, realTarget).replace(/\\/g, "/")
+          const relFromWs = path.relative(absWorkspaceReal, realTarget).replace(/\\/g, "/")
           if (
             relFromWs.startsWith("..") ||
             path.isAbsolute(relFromWs) ||
@@ -259,9 +340,16 @@ export const createMaskedVirtioFsMountView = (options: {
       const curMountDir = relDir ? path.join(mountPath, relDir) : mountPath
       if (!fs.existsSync(curMountDir)) return
       for (const entry of fs.readdirSync(curMountDir, { withFileTypes: true })) {
+        if (entry.isSymbolicLink() || entry.name === ".git") {
+          continue
+        }
         const relPath = relDir ? `${relDir}/${entry.name}` : entry.name
         if (isMaskedWorkspaceSecretPath(relPath, options.extraPatterns)) {
           // Never allow a guest write to overwrite or plant a masked credential file on the host
+          continue
+        }
+        if (!isSafeHostSyncTarget(absWorkspace, absWorkspaceReal, relPath)) {
+          // Refuse host symlink targets or any parent component traversing a symlink outside absWorkspace
           continue
         }
         const guestFile = path.join(mountPath, relPath)

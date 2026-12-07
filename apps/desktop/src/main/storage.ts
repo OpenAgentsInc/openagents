@@ -423,9 +423,27 @@ function canonicalDir(raw: string): string | null {
   }
 }
 
+function hardenSqlitePermissions(dbPath: string): void {
+  if (dbPath === ":memory:") return
+  try {
+    fs.chmodSync(path.dirname(dbPath), 0o700)
+  } catch {
+    // best-effort on platforms without POSIX chmod
+  }
+  for (const candidate of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+    try {
+      if (fs.existsSync(candidate)) {
+        fs.chmodSync(candidate, 0o600)
+      }
+    } catch {
+      // best-effort on platforms without POSIX chmod
+    }
+  }
+}
+
 export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): DesktopStore {
   if (dbPath !== ":memory:") {
-    fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 })
   }
 
   const db = new DatabaseSync(dbPath)
@@ -453,6 +471,7 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
 
   const insertMeta = db.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES (?, ?)")
   insertMeta.run("version", "1")
+  hardenSqlitePermissions(dbPath)
 
   const getKvStmt = db.prepare("SELECT value FROM kv WHERE key = ?")
   const setKvStmt = db.prepare("INSERT OR REPLACE INTO kv (key, value, updated_ms) VALUES (?, ?, ?)")
@@ -1311,10 +1330,18 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
 
   const secretKey = (key: string): string => `secret.${key.trim()}`
 
+  const allowInsecurePlaintextSecrets = (): boolean =>
+    process.env["OA_ALLOW_INSECURE_PLAINTEXT_SECRETS"] === "1"
+
   const setSecret = (key: string, value: string, cipher?: DesktopSecretCipher): void => {
     const cleanKey = key.trim()
     if (!cleanKey) return
     const useEncrypted = Boolean(cipher && cipher.isEncryptionAvailable())
+    if (!useEncrypted && !allowInsecurePlaintextSecrets()) {
+      throw new Error(
+        "Desktop secret encryption unavailable: OS keyring/safeStorage is not available"
+      )
+    }
     const payload = useEncrypted
       ? cipher!.encryptString(value).toString("base64")
       : Buffer.from(value, "utf8").toString("base64")
@@ -1323,6 +1350,7 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       mode: useEncrypted ? "encrypted" : "plain",
       payload
     })
+    hardenSqlitePermissions(dbPath)
   }
 
   const getSecret = (key: string, cipher?: DesktopSecretCipher): string | null => {
@@ -1341,7 +1369,20 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         return cipher.decryptString(raw)
       }
       if (envelope.mode === "plain") {
-        return raw.toString("utf8")
+        const plain = raw.toString("utf8")
+        if (cipher && cipher.isEncryptionAvailable()) {
+          try {
+            setJson(secretKey(cleanKey), {
+              v: 1,
+              mode: "encrypted",
+              payload: cipher.encryptString(plain).toString("base64")
+            })
+            hardenSqlitePermissions(dbPath)
+          } catch {
+            // Still return legacy plaintext secret if opportunistic re-encryption fails
+          }
+        }
+        return plain
       }
       return null
     } catch {

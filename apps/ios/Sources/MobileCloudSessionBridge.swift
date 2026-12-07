@@ -1,6 +1,7 @@
 // Firm reason: 6 (iOS WKWebView bare Cloud Session & WorkOS Auth bridge driving live openagents.com /api/v1/conversations + /api/sessions/:id/{turn,stream,stop,approve,snapshot} SSE streaming, strict zero-unauthed-inference enforcement, and Keychain WorkOS authentication).
 import AuthenticationServices
 import Foundation
+import Security
 import UIKit
 
 // MARK: - Live openagents.com SessionSnapshot Wire Models
@@ -588,6 +589,67 @@ private final class AppIOSWebAuthAnchor: NSObject, ASWebAuthenticationPresentati
     }
 }
 
+// MARK: - Local Pairing Token Keychain Store
+
+private enum LocalPairingTokenKeychainStore {
+    private static let baseQuery: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "com.openagents.app.auth",
+        kSecAttrAccount as String: "local-pairing-token-v1",
+        kSecAttrSynchronizable as String: false,
+    ]
+
+    static func load() -> String? {
+        var q = baseQuery
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+              let data = out as? Data,
+              let token = String(data: data, encoding: .utf8)?
+                .trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty else {
+            return nil
+        }
+        return token
+    }
+
+    static func save(_ token: String) {
+        guard let data = token.data(using: .utf8) else { return }
+        let update: [String: Any] = [kSecValueData as String: data]
+        if SecItemUpdate(baseQuery as CFDictionary, update as CFDictionary) == errSecItemNotFound {
+            var item = baseQuery
+            item[kSecValueData as String] = data
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            SecItemAdd(item as CFDictionary, nil)
+        }
+    }
+
+    static func clear() {
+        SecItemDelete(baseQuery as CFDictionary)
+    }
+
+    static func loadWithMigration(legacyDefaultsKey: String) -> String? {
+        if let stored = load() {
+            if UserDefaults.standard.object(forKey: legacyDefaultsKey) != nil {
+                UserDefaults.standard.removeObject(forKey: legacyDefaultsKey)
+            }
+            return stored
+        }
+        let legacy = (UserDefaults.standard.string(forKey: legacyDefaultsKey) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !legacy.isEmpty else {
+            if UserDefaults.standard.object(forKey: legacyDefaultsKey) != nil {
+                UserDefaults.standard.removeObject(forKey: legacyDefaultsKey)
+            }
+            return nil
+        }
+        save(legacy)
+        UserDefaults.standard.removeObject(forKey: legacyDefaultsKey)
+        return legacy
+    }
+}
+
 // MARK: - MobileCloudSessionBridge
 
 @MainActor
@@ -680,8 +742,7 @@ final class MobileCloudSessionBridge {
         self.cloudApiOrigin = apiOrigin.hasSuffix("/") ? String(apiOrigin.dropLast()) : apiOrigin
         let storedLocalOrigin = (UserDefaults.standard.string(forKey: Self.localPairedOriginDefaultsKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         self.localPairedOrigin = storedLocalOrigin.isEmpty ? nil : (storedLocalOrigin.hasSuffix("/") ? String(storedLocalOrigin.dropLast()) : storedLocalOrigin)
-        let storedLocalToken = (UserDefaults.standard.string(forKey: Self.localPairingTokenDefaultsKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        self.localPairingToken = storedLocalToken.isEmpty ? nil : storedLocalToken
+        self.localPairingToken = LocalPairingTokenKeychainStore.loadWithMigration(legacyDefaultsKey: Self.localPairingTokenDefaultsKey)
         let storedModel = UserDefaults.standard.string(forKey: Self.selectedModelDefaultsKey) ?? Self.defaultModelId
         self.selectedModel = Self.allowedNeonModels.contains(storedModel) ? storedModel : Self.defaultModelId
         self.interactiveApprovals = UserDefaults.standard.bool(forKey: Self.interactiveApprovalsDefaultsKey)
@@ -739,10 +800,11 @@ final class MobileCloudSessionBridge {
         localPairingToken = (cleanToken?.isEmpty == false) ? cleanToken : nil
         activeExecutionTarget = "desktop"
         UserDefaults.standard.set(cleanOrigin, forKey: Self.localPairedOriginDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: Self.localPairingTokenDefaultsKey)
         if let tok = localPairingToken {
-            UserDefaults.standard.set(tok, forKey: Self.localPairingTokenDefaultsKey)
+            LocalPairingTokenKeychainStore.save(tok)
         } else {
-            UserDefaults.standard.removeObject(forKey: Self.localPairingTokenDefaultsKey)
+            LocalPairingTokenKeychainStore.clear()
         }
         onAppEvent?([
             "kind": "mode_state",
@@ -755,6 +817,7 @@ final class MobileCloudSessionBridge {
     func clearLocalPairedHost() {
         localPairedOrigin = nil
         localPairingToken = nil
+        LocalPairingTokenKeychainStore.clear()
         UserDefaults.standard.removeObject(forKey: Self.localPairedOriginDefaultsKey)
         UserDefaults.standard.removeObject(forKey: Self.localPairingTokenDefaultsKey)
         onAppEvent?([

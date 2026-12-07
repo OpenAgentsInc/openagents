@@ -12,8 +12,8 @@ nostr_usage :: () {
   print("%\n", "  nostr auth URL [--method M] [--body FILE] [--os-signer]            print a NIP-98 Authorization header");
   print("%\n", "  nostr publish --content TEXT [--kind N] [--tags JSON] [--relay URL]   sign, publish, wait for OK");
   print("%\n", "  nostr req FILTER-JSON [--relay URL] [--limit N] [--timeout S]        verified events to EOSE");
-  print("%\n", "  Keys are kept in ~/.openagents/cli/keys/PROFILE, mode 0600.");
-  print("%\n", "  OPENAGENTS_KEYCHAIN=1 uses the macOS Keychain instead (it asks for your password after each rebuild).");
+  print("%\n", "  Keys are kept in the macOS Keychain by default on macOS (falls back to ~/.openagents/cli/keys/PROFILE, mode 0600).");
+  print("%\n", "  OPENAGENTS_KEYCHAIN=0 forces file storage (~/.openagents/cli/keys/PROFILE, mode 0600).");
   print("%\n", "  OPENAGENTS_NSEC=nsec1... uses that key for one run and stores nothing.");
   print("%\n", "");
 }
@@ -61,30 +61,52 @@ load_key :: (profile: string, k: [] Key) -> bool {
   if n <= 0 { return false; }
   k[0].ok = cli_key_parse(cast(string) text[0..<n], k[0].secret[..]); k[0].from = "file";
   wipe(text[..]);
+  if k[0].ok && keychain_on() {
+    canon: [CLI_KEY_TEXT] u8;
+    an := keychain_account(profile, acct[..]);
+    if an > 0 && cli_key_text(k[0].secret[..], canon[..]) == CLI_KEY_TEXT &&
+       cxcli_keychain_set(acct[0..<an], canon[..]) == 0 {
+      _ := fs_remove(path);
+      k[0].from = "keychain";
+    }
+    wipe(canon[..]);
+  }
   return k[0].ok;
 }
 
-// The Keychain is opt-in (OPENAGENTS_KEYCHAIN=1). macOS ties an item to the binary
-// that made it, so every rebuilt openagents asks for the login password to read
-// or delete it; agents rebuild and run the CLI all day, so by default it never
-// touches the Keychain and nothing ever prompts.
-keychain_on :: () -> bool {
-  v: [8] u8;
-  return proc_getenv("OPENAGENTS_KEYCHAIN", v[..]) == "1";
+// Headless environments (CI or SSH sessions) have no macOS GUI Keychain prompt;
+// fall back to 0600 key files unless OPENAGENTS_KEYCHAIN=1 is explicitly set.
+keychain_headless :: () -> bool {
+  ci: [8] u8; ssh_c: [8] u8; ssh_t: [8] u8;
+  if proc_getenv("CI", ci[..]).count > 0 { return true; }
+  if proc_getenv("SSH_CONNECTION", ssh_c[..]).count > 0 { return true; }
+  if proc_getenv("SSH_TTY", ssh_t[..]).count > 0 { return true; }
+  return false;
 }
 
-// Keeps the secret: a 0600 file in a 0700 directory (the Keychain only when opted in).
+// Enabled by default on macOS unless OPENAGENTS_KEYCHAIN=0 or headless/non-macOS.
+keychain_on :: () -> bool {
+  v: [8] u8;
+  return cli_keychain_enabled(proc_getenv("OPENAGENTS_KEYCHAIN", v[..]), cxcli_keychain_available() == 1, keychain_headless());
+}
+
+// Keeps the secret: macOS Keychain by default on macOS, falling back to a 0600 file in a 0700 directory.
 store_key :: (profile: string, secret: [] u8) -> string {
-  text: [CLI_KEY_TEXT] u8; acct: [64] u8;
+  text: [CLI_KEY_TEXT] u8; acct: [64] u8; p: [1024] u8;
   if cli_key_text(secret, text[..]) != CLI_KEY_TEXT { return ""; }
+  path := key_file(profile, p[..]);
   if keychain_on() {
     an := keychain_account(profile, acct[..]);
-    if cxcli_keychain_set(acct[0..<an], text[..]) == 0 { wipe(text[..]); return "keychain"; }
+    if an > 0 && cxcli_keychain_set(acct[0..<an], text[..]) == 0 {
+      if path.count > 0 && fs_kind(path) == FS_FILE { _ := fs_remove(path); }
+      wipe(text[..]);
+      return "keychain";
+    }
   }
-  d: [1024] u8; kd: [1024] u8; p: [1024] u8;
-  dir := fs_join(cli_dir(d[..]), "keys", kd[..]);
-  path := key_file(profile, p[..]);
-  ok := dir.count > 0 && path.count > 0 && fs_mkdir_private(dir) && fs_replace_durable(path, cast(string) text[..]);
+  d: [1024] u8; kd: [1024] u8;
+  base := cli_dir(d[..]);
+  dir := fs_join(base, "keys", kd[..]);
+  ok := base.count > 0 && dir.count > 0 && path.count > 0 && fs_mkdir_private(base) && fs_mkdir_private(dir) && fs_replace_durable(path, cast(string) text[..]);
   wipe(text[..]);
   return ifx ok then "file" else "";
 }

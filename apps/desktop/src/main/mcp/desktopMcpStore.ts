@@ -68,6 +68,58 @@ const canonicalRepoKey = (repoRoot: string): string => {
   }
 }
 
+function allowInsecurePlaintextSecrets(): boolean {
+  return (
+    process.env["OA_ALLOW_INSECURE_PLAINTEXT_SECRETS"] === "1" &&
+    process.env["NODE_ENV"] !== "production"
+  )
+}
+
+function hardenSqlitePermissions(dbPath: string): void {
+  if (dbPath === ":memory:") return
+  try {
+    fs.chmodSync(path.dirname(dbPath), 0o700)
+  } catch {
+    // ignore on platforms without POSIX chmod
+  }
+  for (const candidate of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+    try {
+      if (fs.existsSync(candidate)) {
+        fs.chmodSync(candidate, 0o600)
+      }
+    } catch {
+      // ignore on platforms without POSIX chmod
+    }
+  }
+}
+
+function securelyWipeAndUnlinkFile(filePath: string): void {
+  try {
+    if (!fs.existsSync(filePath)) return
+    const stat = fs.statSync(filePath)
+    const size = Math.max(32, stat.size)
+    try {
+      const fd = fs.openSync(filePath, "r+")
+      try {
+        const zeros = Buffer.alloc(size, 0)
+        fs.writeSync(fd, zeros, 0, zeros.byteLength, 0)
+        fs.fsyncSync(fd)
+      } finally {
+        fs.closeSync(fd)
+      }
+    } catch {
+      try {
+        fs.writeFileSync(filePath, Buffer.alloc(size, 0), { mode: 0o600 })
+      } catch {
+        // best-effort zero overwrite before unlink
+      }
+    }
+    fs.unlinkSync(filePath)
+  } catch {
+    // ignore if already removed
+  }
+}
+
 export class DesktopMcpAndReviewStore {
   readonly dbPath: string
   private readonly homeDir: string
@@ -88,23 +140,21 @@ export class DesktopMcpAndReviewStore {
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     }
     this.db = new DatabaseSync(this.dbPath)
-    if (this.dbPath !== ":memory:") {
-      try {
-        fs.chmodSync(this.dbPath, 0o600)
-      } catch {
-        // ignore on platforms without POSIX chmod
-      }
-    }
     this.initSchema()
+    hardenSqlitePermissions(this.dbPath)
+    if (this.defaultCipher && this.defaultCipher.isEncryptionAvailable()) {
+      this.migrateLegacyFallbackSecrets(this.defaultCipher)
+    }
   }
 
-  private getOrInitFallbackAesKey(): Buffer {
+  private fallbackKeyPath(): string | null {
+    return this.dbPath === ":memory:" ? null : `${this.dbPath}.vault.key`
+  }
+
+  private readExistingFallbackAesKey(): Buffer | null {
     if (this.fallbackAesKey) return this.fallbackAesKey
-    if (this.dbPath === ":memory:") {
-      this.fallbackAesKey = randomBytes(32)
-      return this.fallbackAesKey
-    }
-    const keyPath = `${this.dbPath}.vault.key`
+    const keyPath = this.fallbackKeyPath()
+    if (!keyPath) return null
     try {
       if (fs.existsSync(keyPath)) {
         const raw = fs.readFileSync(keyPath)
@@ -114,8 +164,19 @@ export class DesktopMcpAndReviewStore {
         }
       }
     } catch {
-      // regenerate below
+      return null
     }
+    return null
+  }
+
+  private getOrInitFallbackAesKey(): Buffer {
+    const existing = this.readExistingFallbackAesKey()
+    if (existing) return existing
+    if (this.dbPath === ":memory:") {
+      this.fallbackAesKey = randomBytes(32)
+      return this.fallbackAesKey
+    }
+    const keyPath = this.fallbackKeyPath()!
     const fresh = randomBytes(32)
     try {
       fs.writeFileSync(keyPath, fresh, { mode: 0o600 })
@@ -125,6 +186,87 @@ export class DesktopMcpAndReviewStore {
     }
     this.fallbackAesKey = fresh
     return fresh
+  }
+
+  /**
+   * When `safeStorage` is available and legacy `aes_256_gcm` secrets or a plaintext
+   * `.vault.key` sidecar exist on disk, transparently re-encrypt all fallback secrets
+   * under `safeStorage`, zero-fill the key in memory, and securely overwrite + unlink
+   * the `.vault.key` file.
+   */
+  migrateLegacyFallbackSecrets(cipher?: McpSecretCipher): number {
+    const activeCipher = cipher ?? this.defaultCipher
+    if (!activeCipher || !activeCipher.isEncryptionAvailable()) return 0
+
+    const legacyRows = this.db
+      .prepare(
+        `SELECT server_id, secret_kind, secret_key, ciphertext_b64, iv_b64, auth_tag_b64
+         FROM mcp_server_secrets
+         WHERE enc_mode = 'aes_256_gcm'`
+      )
+      .all() as Array<{
+      server_id: string
+      secret_kind: string
+      secret_key: string
+      ciphertext_b64: string
+      iv_b64: string | null
+      auth_tag_b64: string | null
+    }>
+
+    let migratedCount = 0
+    let failedCount = 0
+    if (legacyRows.length > 0) {
+      const aesKey = this.readExistingFallbackAesKey()
+      if (!aesKey) {
+        return 0
+      }
+      const updateStmt = this.db.prepare(
+        `UPDATE mcp_server_secrets
+         SET enc_mode = 'safe_storage',
+             ciphertext_b64 = ?,
+             iv_b64 = NULL,
+             auth_tag_b64 = NULL,
+             updated_at_ms = ?
+         WHERE server_id = ? AND secret_kind = ? AND secret_key = ?`
+      )
+      const now = Date.now()
+      for (const row of legacyRows) {
+        if (!row.iv_b64 || !row.auth_tag_b64 || !row.ciphertext_b64) {
+          failedCount += 1
+          continue
+        }
+        try {
+          const decipher = createDecipheriv(
+            "aes-256-gcm",
+            aesKey,
+            Buffer.from(row.iv_b64, "base64")
+          )
+          decipher.setAuthTag(Buffer.from(row.auth_tag_b64, "base64"))
+          const plain = Buffer.concat([
+            decipher.update(Buffer.from(row.ciphertext_b64, "base64")),
+            decipher.final()
+          ]).toString("utf8")
+          const reEncrypted = activeCipher.encryptString(plain).toString("base64")
+          updateStmt.run(reEncrypted, now, row.server_id, row.secret_kind, row.secret_key)
+          migratedCount += 1
+        } catch {
+          failedCount += 1
+        }
+      }
+    }
+
+    if (failedCount === 0) {
+      if (this.fallbackAesKey) {
+        this.fallbackAesKey.fill(0)
+        this.fallbackAesKey = null
+      }
+      const keyPath = this.fallbackKeyPath()
+      if (keyPath && fs.existsSync(keyPath)) {
+        securelyWipeAndUnlinkFile(keyPath)
+      }
+    }
+
+    return migratedCount
   }
 
   private initSchema(): void {
@@ -240,6 +382,7 @@ export class DesktopMcpAndReviewStore {
     const now = Date.now()
 
     if (cipher && cipher.isEncryptionAvailable()) {
+      this.migrateLegacyFallbackSecrets(cipher)
       const encrypted = cipher.encryptString(value).toString("base64")
       this.db
         .prepare(
@@ -254,7 +397,14 @@ export class DesktopMcpAndReviewStore {
             updated_at_ms = excluded.updated_at_ms`
         )
         .run(serverId, opts.kind, key, encrypted, now)
+      hardenSqlitePermissions(this.dbPath)
       return
+    }
+
+    if (!allowInsecurePlaintextSecrets()) {
+      throw new Error(
+        "Desktop MCP secret encryption unavailable: OS keyring/safeStorage is not available"
+      )
     }
 
     const aesKey = this.getOrInitFallbackAesKey()
@@ -283,6 +433,7 @@ export class DesktopMcpAndReviewStore {
         authTag.toString("base64"),
         now
       )
+    hardenSqlitePermissions(this.dbPath)
   }
 
   getServerSecret(opts: {
@@ -291,6 +442,11 @@ export class DesktopMcpAndReviewStore {
     readonly key: string
     readonly cipher?: McpSecretCipher | undefined
   }): string | null {
+    const cipher = opts.cipher ?? this.defaultCipher
+    if (cipher && cipher.isEncryptionAvailable()) {
+      this.migrateLegacyFallbackSecrets(cipher)
+    }
+
     const row = this.db
       .prepare(
         `SELECT enc_mode, ciphertext_b64, iv_b64, auth_tag_b64
@@ -309,12 +465,12 @@ export class DesktopMcpAndReviewStore {
 
     try {
       if (row.enc_mode === "safe_storage") {
-        const cipher = opts.cipher ?? this.defaultCipher
         if (!cipher || !cipher.isEncryptionAvailable()) return null
         return cipher.decryptString(Buffer.from(row.ciphertext_b64, "base64"))
       }
       if (row.enc_mode === "aes_256_gcm" && row.iv_b64 && row.auth_tag_b64) {
-        const aesKey = this.getOrInitFallbackAesKey()
+        const aesKey = this.readExistingFallbackAesKey()
+        if (!aesKey) return null
         const decipher = createDecipheriv(
           "aes-256-gcm",
           aesKey,

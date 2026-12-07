@@ -48,7 +48,7 @@ vi.mock("electron", () => ({
   powerMonitor: { on: () => {} },
   systemPreferences: { getColor: () => "#ffffff" },
   safeStorage: {
-    isEncryptionAvailable: () => false,
+    isEncryptionAvailable: () => true,
     encryptString: (s: string) => Buffer.from(s, "utf8"),
     decryptString: (b: Buffer) => b.toString("utf8")
   },
@@ -2464,14 +2464,19 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       expect(subqOpt?.contextLimit).toBe(4_000_000)
       expect(subqOpt?.outputLimit).toBe(128_000)
 
+      const mockCipher = {
+        isEncryptionAvailable: () => true,
+        encryptString: (plain: string) => Buffer.from(`enc:${plain}`, "utf8"),
+        decryptString: (buf: Buffer) => buf.toString("utf8").replace(/^enc:/, "")
+      }
       const dbPath = path.join(tmp, "desktop.sqlite")
       const store1 = createDesktopStore(dbPath)
-      store1.setSecret(SUBQ_API_KEY_SECRET_NAME, "subq-test-key")
+      store1.setSecret(SUBQ_API_KEY_SECRET_NAME, "subq-test-key", mockCipher)
       store1.savePrefs({ selectedModel: SUBQ_MODEL_OPTION_ID })
       store1.close()
 
       const store2 = createDesktopStore(dbPath)
-      expect(store2.getSecret(SUBQ_API_KEY_SECRET_NAME)).toBe("subq-test-key")
+      expect(store2.getSecret(SUBQ_API_KEY_SECRET_NAME, mockCipher)).toBe("subq-test-key")
       expect(store2.getPrefs().selectedModel).toBe("agent-q/agent-q")
       store2.close()
     } finally {
@@ -2542,14 +2547,19 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       expect(fwOpt?.contextLimit).toBe(1_048_576)
       expect(fwOpt?.outputLimit).toBe(16_000)
 
+      const mockCipher = {
+        isEncryptionAvailable: () => true,
+        encryptString: (plain: string) => Buffer.from(`enc:${plain}`, "utf8"),
+        decryptString: (buf: Buffer) => buf.toString("utf8").replace(/^enc:/, "")
+      }
       const dbPath = path.join(tmp, "desktop.sqlite")
       const store1 = createDesktopStore(dbPath)
-      store1.setSecret(FIREWORKS_API_KEY_SECRET_NAME, "fw_test_valid_key")
+      store1.setSecret(FIREWORKS_API_KEY_SECRET_NAME, "fw_test_valid_key", mockCipher)
       store1.savePrefs({ selectedModel: FIREWORKS_MODEL_OPTION_ID })
       store1.close()
 
       const store2 = createDesktopStore(dbPath)
-      const resolved = resolveFireworksApiKey(store2, undefined, {})
+      const resolved = resolveFireworksApiKey(store2, mockCipher, {})
       expect(resolved).toEqual({ apiKey: "fw_test_valid_key", source: "desktop_secret" })
       expect(store2.getPrefs().selectedModel).toBe("agent-q/agent-q")
       store2.close()

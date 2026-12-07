@@ -435,9 +435,14 @@ describe("ClaudeDelegateManager lifecycle, streaming, permissions, worktrees & r
       expect(updated.claudeDelegateMaxBudgetUsd).toBe(12.5)
       expect(updated.claudeDelegateWorktreeByDefault).toBe(true)
 
-      store.setSecret("claude_delegate.apiKey", "sk-ant-test-secret")
+      const mockCipher = {
+        isEncryptionAvailable: () => true,
+        encryptString: (plain: string) => Buffer.from(`enc:${plain}`, "utf8"),
+        decryptString: (buf: Buffer) => buf.toString("utf8").replace(/^enc:/, "")
+      }
+      store.setSecret("claude_delegate.apiKey", "sk-ant-test-secret", mockCipher)
       expect(store.hasSecret("claude_delegate.apiKey")).toBe(true)
-      expect(store.getSecret("claude_delegate.apiKey")).toBe("sk-ant-test-secret")
+      expect(store.getSecret("claude_delegate.apiKey", mockCipher)).toBe("sk-ant-test-secret")
       store.deleteSecret("claude_delegate.apiKey")
       expect(store.hasSecret("claude_delegate.apiKey")).toBe(false)
     } finally {

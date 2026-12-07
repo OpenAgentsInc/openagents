@@ -9,5 +9,7 @@
 		<string>webcredentials:openagents.com</string>
 		<string>webcredentials:staging.openagents.com</string>
 	</array>
+	<key>com.apple.developer.default-data-protection</key>
+	<string>NSFileProtectionCompleteUnlessOpen</string>
 </dict>
 </plist>
