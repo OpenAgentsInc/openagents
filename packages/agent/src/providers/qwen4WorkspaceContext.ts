@@ -1,5 +1,6 @@
 // Firm reason: 6 (Approved packages/ & apps/ TypeScript Effect v4 workspace exception #14357)
 import crypto from "node:crypto"
+import { classifyInferenceBaseUrl } from "@openagentsinc/shared/agent-q-routing.ts"
 
 export const MAX_QWEN4_WORKSPACE_CONTEXT_BYTES = 64 * 1024
 
@@ -10,68 +11,112 @@ export interface Qwen4WorkspaceContextSnippet {
   readonly updatedAtMs?: number | undefined
 }
 
+export interface ResolvePsionicQwen4EndpointOptions {
+  /** Allows verified Tailscale direct (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) and Tailscale HTTPS (`https://*.ts.net`) targets (#14389). Defaults to `false` (loopback-only). */
+  readonly allowRemote?: boolean | undefined
+}
+
+export interface ResolvedPsionicQwen4Endpoint {
+  readonly targetClass: "loopback" | "tailnet_direct" | "tailnet_https"
+  readonly origin: string
+  readonly chatCompletionsUrl: string
+  readonly prefixPrewarmUrl: string
+  readonly workspaceContextUrl: string
+  readonly cancelUrl: string
+  readonly propsUrl: string
+  readonly isRemote: boolean
+}
+
 /**
- * Validates that a resolved Psionic Qwen4 server URL targets loopback (`127.0.0.1` or `localhost`)
- * over plain HTTP and normalizes it into `/v1/chat/completions`.
+ * Policy-checked Psionic Qwen4 endpoint resolver mirroring `runtime/agent/q_split_routing.coax`.
+ *
+ * - Default (`allowRemote: false`): strictly loopback (`http://127.0.0.1:<p>` or `http://localhost:<p>`).
+ * - Split inference (`allowRemote: true`): additionally admits verified Tailscale direct CGNAT
+ *   (`http://100.64.0.0/10:<p>` / `http://[fd7a:115c:a1e0::/48]:<p>`) and Tailscale MagicDNS HTTPS
+ *   (`https://<node>.<tailnet>.ts.net[:<p>]`).
+ * - Always rejects userinfo credentials, link-local (`169.254.0.0/16`, `fe80::/10`), `0.0.0.0`,
+ *   RFC1918 LAN, public plaintext HTTP, and malformed URLs.
  */
-export const resolvePsionicQwen4ChatCompletionsUrl = (rawBaseUrl: string): string => {
+export const resolvePsionicQwen4Endpoint = (
+  rawBaseUrl: string,
+  opts?: ResolvePsionicQwen4EndpointOptions
+): ResolvedPsionicQwen4Endpoint => {
   const trimmed = rawBaseUrl.trim().replace(/\/+$/, "")
   if (trimmed.length === 0) {
-    throw new Error("Psionic Qwen4 provider requires a non-empty loopback base URL.")
+    throw new Error("Psionic Qwen4 provider requires a non-empty base URL.")
   }
   let parsed: URL
   try {
     parsed = new URL(trimmed)
   } catch {
-    throw new Error(`Invalid Psionic Qwen4 loopback base URL: ${rawBaseUrl}`)
+    throw new Error(`Invalid Psionic Qwen4 base URL: ${rawBaseUrl}`)
   }
-  if (parsed.protocol !== "http:") {
+  const targetClass = classifyInferenceBaseUrl(trimmed)
+  if (targetClass === "deny") {
+    const hostname = parsed.hostname.toLowerCase()
+    if ((hostname === "127.0.0.1" || hostname === "localhost") && parsed.protocol !== "http:") {
+      throw new Error(
+        `Psionic Qwen4 provider only allows http:// loopback URLs (got ${parsed.protocol}).`
+      )
+    }
     throw new Error(
-      `Psionic Qwen4 provider only allows http:// loopback URLs (got ${parsed.protocol}).`
+      `Psionic Qwen4 provider refused disallowed endpoint "${parsed.protocol}//${parsed.hostname}" (only http:// loopback or verified Tailscale endpoints are permitted).`
     )
   }
-  const hostname = parsed.hostname.toLowerCase()
-  if (hostname !== "127.0.0.1" && hostname !== "localhost") {
+  if (targetClass !== "loopback" && opts?.allowRemote !== true) {
     throw new Error(
       `Psionic Qwen4 provider only allows loopback hosts (127.0.0.1 or localhost), got "${parsed.hostname}".`
     )
   }
   const pathClean = parsed.pathname.replace(/\/+$/, "")
+  let chatCompletionsUrl: string
   if (pathClean.endsWith("/chat/completions")) {
-    return `${parsed.origin}${pathClean}`
+    chatCompletionsUrl = `${parsed.origin}${pathClean}`
+  } else if (pathClean.endsWith("/v1")) {
+    chatCompletionsUrl = `${parsed.origin}${pathClean}/chat/completions`
+  } else if (pathClean.length === 0) {
+    chatCompletionsUrl = `${parsed.origin}/v1/chat/completions`
+  } else {
+    chatCompletionsUrl = `${parsed.origin}${pathClean}/chat/completions`
   }
-  if (pathClean.endsWith("/v1")) {
-    return `${parsed.origin}${pathClean}/chat/completions`
+  const stripped = new URL(chatCompletionsUrl).pathname
+    .replace(/\/v1\/chat\/completions$/, "")
+    .replace(/\/chat\/completions$/, "")
+    .replace(/\/+$/, "")
+  const basePrefix = `${parsed.origin}${stripped}`
+  return {
+    targetClass,
+    origin: parsed.origin,
+    chatCompletionsUrl,
+    prefixPrewarmUrl: `${basePrefix}/v1/prefix-prewarm`,
+    workspaceContextUrl: `${basePrefix}/v1/workspace-context`,
+    cancelUrl: targetClass === "loopback" ? `${basePrefix}/v1/cancel` : `${basePrefix}/v1/infer/cancel`,
+    propsUrl: targetClass === "loopback" ? `${basePrefix}/props` : `${basePrefix}/v1/infer/props`,
+    isRemote: targetClass !== "loopback"
   }
-  if (pathClean.length === 0) {
-    return `${parsed.origin}/v1/chat/completions`
-  }
-  return `${parsed.origin}${pathClean}/chat/completions`
 }
 
 /**
- * Validates that a resolved Psionic Qwen4 server URL targets loopback (`127.0.0.1` or `localhost`)
- * over plain HTTP and normalizes it into `/v1/workspace-context`.
+ * Validates a Psionic Qwen4 server URL (loopback by default, or verified Tailscale when
+ * `opts.allowRemote === true`) and normalizes it into `/v1/chat/completions`.
  */
-export const resolvePsionicQwen4WorkspaceContextUrl = (rawBaseUrl: string): string => {
-  const chatUrl = resolvePsionicQwen4ChatCompletionsUrl(rawBaseUrl)
-  const parsed = new URL(chatUrl)
-  const stripped = parsed.pathname
-    .replace(/\/v1\/chat\/completions$/, "")
-    .replace(/\/chat\/completions$/, "")
-    .replace(/\/+$/, "")
-  return `${parsed.origin}${stripped}/v1/workspace-context`
-}
+export const resolvePsionicQwen4ChatCompletionsUrl = (
+  rawBaseUrl: string,
+  opts?: ResolvePsionicQwen4EndpointOptions
+): string => resolvePsionicQwen4Endpoint(rawBaseUrl, opts).chatCompletionsUrl
 
-export const resolvePsionicQwen4PrefixPrewarmUrl = (rawBaseUrl: string): string => {
-  const chatUrl = resolvePsionicQwen4ChatCompletionsUrl(rawBaseUrl)
-  const parsed = new URL(chatUrl)
-  const stripped = parsed.pathname
-    .replace(/\/v1\/chat\/completions$/, "")
-    .replace(/\/chat\/completions$/, "")
-    .replace(/\/+$/, "")
-  return `${parsed.origin}${stripped}/v1/prefix-prewarm`
-}
+/**
+ * Validates a Psionic Qwen4 server URL and normalizes it into `/v1/workspace-context`.
+ */
+export const resolvePsionicQwen4WorkspaceContextUrl = (
+  rawBaseUrl: string,
+  opts?: ResolvePsionicQwen4EndpointOptions
+): string => resolvePsionicQwen4Endpoint(rawBaseUrl, opts).workspaceContextUrl
+
+export const resolvePsionicQwen4PrefixPrewarmUrl = (
+  rawBaseUrl: string,
+  opts?: ResolvePsionicQwen4EndpointOptions
+): string => resolvePsionicQwen4Endpoint(rawBaseUrl, opts).prefixPrewarmUrl
 
 const READ_LINE_GUTTER_RE = /^\s*\d+\s*[|:\t]\s?/
 
@@ -235,11 +280,15 @@ export const forwardPsionicQwen4WorkspaceContext = async (
   opts?: {
     readonly fetchImpl?: typeof fetch | undefined
     readonly timeoutMs?: number | undefined
+    readonly allowRemote?: boolean | undefined
+    readonly extraHeaders?: Readonly<Record<string, string>> | undefined
   }
 ): Promise<Qwen4WorkspaceContextPushResult> => {
   let targetUrl: string
   try {
-    targetUrl = resolvePsionicQwen4WorkspaceContextUrl(rawBaseUrl)
+    targetUrl = resolvePsionicQwen4WorkspaceContextUrl(rawBaseUrl, {
+      allowRemote: opts?.allowRemote
+    })
   } catch {
     return { sent: false }
   }
@@ -257,7 +306,8 @@ export const forwardPsionicQwen4WorkspaceContext = async (
       method: "POST",
       headers: {
         "content-type": "application/json",
-        "x-openagents-client": "opencode-v2-effect"
+        "x-openagents-client": "opencode-v2-effect",
+        ...(opts?.extraHeaders ?? {})
       },
       body,
       signal: AbortSignal.timeout(timeoutMs)
@@ -413,25 +463,52 @@ export const createQwen4WorkspaceContextTracker = (opts?: {
       snippetsBySession.set(sessionID, filtered)
       return true
     },
-    schedulePush(rawBaseUrl: string, sessionID: string): void {
+    clearSession(sessionID: string): void {
+      if (!sessionID) return
+      snippetsBySession.delete(sessionID)
+      for (const k of [...lastDigestByTarget.keys()]) {
+        if (k.startsWith(`${sessionID}::`)) {
+          lastDigestByTarget.delete(k)
+        }
+      }
+    },
+    schedulePush(
+      rawBaseUrl: string,
+      sessionID: string,
+      pushOpts?: {
+        readonly allowRemote?: boolean | undefined
+        readonly extraHeaders?: Readonly<Record<string, string>> | undefined
+        readonly scrubText?: ((text: string) => string) | undefined
+      }
+    ): void {
       if (!sessionID) return
       const snippets = snippetsBySession.get(sessionID)
       if (!snippets || snippets.length === 0) return
       let targetCtxUrl: string
       try {
-        targetCtxUrl = resolvePsionicQwen4WorkspaceContextUrl(rawBaseUrl)
+        targetCtxUrl = resolvePsionicQwen4WorkspaceContextUrl(rawBaseUrl, {
+          allowRemote: pushOpts?.allowRemote
+        })
       } catch {
         return
       }
       if (unsupportedTargets.has(targetCtxUrl)) return
-      const payload = buildPsionicQwen4WorkspaceContextPayload(snippets)
+      const effectiveSnippets = pushOpts?.scrubText
+        ? snippets.map((s) => ({
+            ...s,
+            content: pushOpts.scrubText!(s.content)
+          }))
+        : snippets
+      const payload = buildPsionicQwen4WorkspaceContextPayload(effectiveSnippets)
       if (!payload) return
       const digest = crypto.createHash("sha256").update(payload).digest("hex").slice(0, 16)
       const key = `${sessionID}::${targetCtxUrl}`
       if (lastDigestByTarget.get(key) === digest) return
       lastDigestByTarget.set(key, digest)
       void forwardPsionicQwen4WorkspaceContext(rawBaseUrl, payload, {
-        fetchImpl: opts?.fetchImpl
+        fetchImpl: opts?.fetchImpl,
+        allowRemote: pushOpts?.allowRemote,
+        extraHeaders: pushOpts?.extraHeaders
       })
         .then((res) => {
           if (res.status === 404 || res.status === 405 || res.status === 501) {

@@ -13,7 +13,7 @@ export const NIP_TERM_DEFAULT_TIMEOUT_MS = 60_000
 export const NIP_TERM_MAX_TIMEOUT_MS = 180_000
 export const NIP_TERM_MAX_OUTPUT_BYTES = 262_144
 
-export const DesktopHostRight = Schema.Literals(["observe", "consult_read", "operate", "terminal"])
+export const DesktopHostRight = Schema.Literals(["observe", "consult_read", "operate", "terminal", "infer"])
 export type DesktopHostRight = typeof DesktopHostRight.Type
 
 export const DesktopRefusalCode = Schema.Literals([
@@ -337,6 +337,56 @@ export const sanitizeDesktopHostSwarmSummary = (
   }
 }
 
+export const DesktopHostTailnetInfo = Schema.Struct({
+  ipv4: Schema.optional(Schema.String),
+  ipv6: Schema.optional(Schema.String),
+  magicDnsName: Schema.optional(Schema.String),
+  rpcPort: Schema.Number,
+  inferPort: Schema.optional(Schema.Number),
+  httpsServeUrl: Schema.optional(Schema.String)
+})
+export type DesktopHostTailnetInfo = typeof DesktopHostTailnetInfo.Type
+
+export const DesktopHostInferenceState = Schema.Literals([
+  "stopped",
+  "starting",
+  "ready",
+  "busy",
+  "idle_unloaded",
+  "draining",
+  "error"
+])
+export type DesktopHostInferenceState = typeof DesktopHostInferenceState.Type
+
+export const DesktopHostInferenceBackend = Schema.Literals(["metal", "cuda", "none"])
+export type DesktopHostInferenceBackend = typeof DesktopHostInferenceBackend.Type
+
+export const DesktopHostInferenceModelSummary = Schema.Struct({
+  id: Schema.String,
+  variantId: Schema.optional(Schema.String),
+  displayName: Schema.String,
+  quantization: Schema.optional(Schema.String),
+  contextTokens: Schema.Number,
+  mtpReady: Schema.Boolean,
+  visionReady: Schema.Boolean,
+  measuredTokPerSec: Schema.optional(Schema.Number)
+})
+export type DesktopHostInferenceModelSummary = typeof DesktopHostInferenceModelSummary.Type
+
+export const DesktopHostInferenceSummary = Schema.Struct({
+  enabled: Schema.Boolean,
+  state: DesktopHostInferenceState,
+  backend: DesktopHostInferenceBackend,
+  gpuName: Schema.optional(Schema.String),
+  vramTotalGb: Schema.optional(Schema.Number),
+  vramFreeGb: Schema.optional(Schema.Number),
+  activeModelId: Schema.optional(Schema.String),
+  queueDepth: Schema.Number,
+  models: Schema.Array(DesktopHostInferenceModelSummary),
+  updatedAtMs: Schema.Number
+})
+export type DesktopHostInferenceSummary = typeof DesktopHostInferenceSummary.Type
+
 export const DesktopHostPresence = Schema.Struct({
   id: Schema.String,
   accountId: Schema.String,
@@ -362,7 +412,9 @@ export const DesktopHostPresence = Schema.Struct({
   updateStatus: Schema.optional(DesktopHostUpdateStatus),
   activeRuns: Schema.optional(Schema.Number),
   maxRuns: Schema.optional(Schema.Number),
-  swarmSummary: Schema.optional(DesktopHostSwarmSummary)
+  swarmSummary: Schema.optional(DesktopHostSwarmSummary),
+  tailnet: Schema.optional(DesktopHostTailnetInfo),
+  inference: Schema.optional(DesktopHostInferenceSummary)
 })
 export type DesktopHostPresence = typeof DesktopHostPresence.Type
 
@@ -431,7 +483,9 @@ export const RegisterDesktopHostRequest = Schema.Struct({
   updateStatus: Schema.optional(DesktopHostUpdateStatus),
   activeRuns: Schema.optional(Schema.Number),
   maxRuns: Schema.optional(Schema.Number),
-  swarmSummary: Schema.optional(DesktopHostSwarmSummary)
+  swarmSummary: Schema.optional(DesktopHostSwarmSummary),
+  tailnet: Schema.optional(DesktopHostTailnetInfo),
+  inference: Schema.optional(DesktopHostInferenceSummary)
 })
 export type RegisterDesktopHostRequest = typeof RegisterDesktopHostRequest.Type
 
@@ -454,7 +508,9 @@ export const HeartbeatDesktopHostRequest = Schema.Struct({
   updateStatus: Schema.optional(DesktopHostUpdateStatus),
   activeRuns: Schema.optional(Schema.Number),
   maxRuns: Schema.optional(Schema.Number),
-  swarmSummary: Schema.optional(DesktopHostSwarmSummary)
+  swarmSummary: Schema.optional(DesktopHostSwarmSummary),
+  tailnet: Schema.optional(DesktopHostTailnetInfo),
+  inference: Schema.optional(DesktopHostInferenceSummary)
 })
 export type HeartbeatDesktopHostRequest = typeof HeartbeatDesktopHostRequest.Type
 

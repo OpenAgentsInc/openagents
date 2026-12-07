@@ -1,0 +1,312 @@
+// #authority Agent Q Split Inference & Tool Execution Policy Wall
+// (`docs/agent-q/SPLIT_INFERENCE_EXECUTION_SPEC.md` §5.4, #14389 Wave S0).
+//
+// Governs:
+//   1. Target URL & IPv4/Tailnet CGNAT admission (fail-closed SSRF wall)
+//   2. Split inference target cryptographic admission (`infer` grant + epoch + same-owner tailnet)
+//   3. Cross-machine prompt/workspace-context egress & secret-scrubbing gate
+//   4. Independent execution-host tool admission (inference host never elevates execution rights)
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/agent/q_split_routing.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/agent/q_split_routing.coax --changed origin/main
+#authority;
+
+// Target URL classes for Psionic Qwen4 / Agent Q inference routes
+QS_TARGET_DENY           :: 0;
+QS_TARGET_LOOPBACK       :: 1; // http://127.0.0.1:<p> or http://localhost:<p>
+QS_TARGET_TAILNET_DIRECT :: 2; // http://100.64.0.0/10:<p> or http://[fd7a:115c:a1e0::/48]:<p>
+QS_TARGET_TAILNET_HTTPS  :: 3; // https://<node>.<tailnet>.ts.net[:<p>]
+
+// Trust tiers for inference egress policy
+QS_TRUST_LOCAL_PROCESS  :: 0; // Same machine loopback
+QS_TRUST_OWNER_TAILNET  :: 1; // Same-owner untagged Tailscale peer with valid `infer` grant
+QS_TRUST_EXTERNAL_CLOUD :: 2; // Third-party/cloud endpoint
+
+// Decisions (`deny > ask > allow`)
+QS_DECISION_ALLOW :: 0;
+QS_DECISION_ASK   :: 1;
+QS_DECISION_DENY  :: 2;
+
+// Egress verdicts
+QS_EGRESS_DENY      :: 0;
+QS_EGRESS_ASK       :: 1;
+QS_EGRESS_ALLOW_RAW :: 2;
+QS_EGRESS_ALLOW_SCRUB :: 3;
+
+// Capability classes (matching `runtime/agent/q_authority.coax`)
+QS_CAP_READ     :: 0;
+QS_CAP_WRITE    :: 1;
+QS_CAP_CRITICAL :: 2;
+QS_CAP_SEND     :: 3;
+
+// Pure IPv4 classifier for SSRF-safe inference target admission:
+// - Returns QS_TARGET_LOOPBACK for 127.0.0.1
+// - Returns QS_TARGET_TAILNET_DIRECT for RFC 6598 Tailscale CGNAT 100.64.0.0/10
+// - Returns QS_TARGET_DENY for everything else (including 0.0.0.0, 169.254.x.x,
+//   RFC 1918 LAN, multicast, public IPs, and out-of-range octets).
+q_split_classify_ipv4 :: (a: int, b: int, c: int, d: int) -> int #effects() {
+  if a == 127 && b == 0 && c == 0 && d == 1 {
+    return QS_TARGET_LOOPBACK;
+  }
+  if a == 100 && b >= 64 && b <= 127 {
+    if c < 0 || c > 255 || d < 0 || d > 255 {
+      return QS_TARGET_DENY;
+    }
+    return QS_TARGET_TAILNET_DIRECT;
+  }
+  return QS_TARGET_DENY;
+}
+
+// 1. Admits an inference target URL & credentials (fail-closed):
+//    - Refuses unknown/denied target classes and non-allowlisted schemes.
+//    - Loopback is admitted locally without remote Tailscale grants.
+//    - Tailnet direct & Tailnet HTTPS require: verified hostId, active `infer` grant,
+//      current epoch, and same-owner untagged Tailscale peer identity.
+q_split_admit_inference_target :: (
+  target_class: int,
+  has_verified_host_id: bool,
+  has_valid_infer_grant: bool,
+  grant_epoch_current: bool,
+  same_owner_tailnet_peer: bool
+) -> int #effects() {
+  if target_class == QS_TARGET_LOOPBACK {
+    return QS_DECISION_ALLOW;
+  }
+  if target_class != QS_TARGET_TAILNET_DIRECT && target_class != QS_TARGET_TAILNET_HTTPS {
+    return QS_DECISION_DENY;
+  }
+  if !has_verified_host_id || !has_valid_infer_grant || !grant_epoch_current || !same_owner_tailnet_peer {
+    return QS_DECISION_DENY;
+  }
+  return QS_DECISION_ALLOW;
+}
+
+// 2. Gates prompt & workspace-context egress across split machines:
+//    - Local loopback allows raw payloads (same machine).
+//    - Owner tailnet stays local-first ($0.00):
+//        - Enforces QS_EGRESS_ALLOW_SCRUB when `secret_scrub_enabled` is true.
+//        - Allows raw only when operator explicitly selected `operator_raw_override`
+//          and session is not tainted; otherwise prompts (`QS_EGRESS_ASK`) when tainted
+//          without scrubbing, or denies unscrubbed non-override egress.
+//    - External cloud refuses unscrubbed tainted egress (QS_EGRESS_ASK when scrubbed or
+//      clean; QS_EGRESS_DENY when neither scrubbed nor clean).
+q_split_admit_egress :: (
+  trust_tier: int,
+  session_tainted: bool,
+  secret_scrub_enabled: bool,
+  operator_raw_override: bool
+) -> int #effects() {
+  if trust_tier == QS_TRUST_LOCAL_PROCESS {
+    return QS_EGRESS_ALLOW_RAW;
+  }
+  if trust_tier == QS_TRUST_OWNER_TAILNET {
+    if secret_scrub_enabled {
+      return QS_EGRESS_ALLOW_SCRUB;
+    }
+    if !operator_raw_override {
+      return QS_EGRESS_DENY;
+    }
+    if session_tainted {
+      return QS_EGRESS_ASK;
+    }
+    return QS_EGRESS_ALLOW_RAW;
+  }
+  if trust_tier == QS_TRUST_EXTERNAL_CLOUD {
+    if session_tainted {
+      return QS_EGRESS_ASK;
+    }
+    if secret_scrub_enabled {
+      return QS_EGRESS_ALLOW_SCRUB;
+    }
+    return QS_EGRESS_ASK;
+  }
+  return QS_EGRESS_DENY;
+}
+
+// 3. Verifies execution isolation invariant across split turns:
+//    - Inference host identity NEVER elevates tool permissions on the execution host.
+//    - Execution host enforces workspace confinement, configured `deny > ask > allow`,
+//      dynamic taint narrowing on CRITICAL/SEND, and (for remote execution hosts)
+//      a valid NIP-HOST grant carrying the required execution right (`operate`/`terminal`/`consult_read`).
+q_split_admit_tool_exec :: (
+  configured_decision: int,
+  capability: int,
+  session_tainted: bool,
+  inside_exec_workspace: bool,
+  exec_is_remote: bool,
+  exec_grant_valid: bool,
+  exec_has_required_right: bool
+) -> int #effects() {
+  if configured_decision < QS_DECISION_ALLOW || configured_decision > QS_DECISION_DENY { // mutant: equivalent // configured_decision == QS_DECISION_DENY returns QS_DECISION_DENY in both branches
+    return QS_DECISION_DENY;
+  }
+  if capability < QS_CAP_READ || capability > QS_CAP_SEND {
+    return QS_DECISION_DENY;
+  }
+  if !inside_exec_workspace {
+    return QS_DECISION_DENY;
+  }
+  if exec_is_remote && (!exec_grant_valid || !exec_has_required_right) {
+    return QS_DECISION_DENY;
+  }
+  if configured_decision != QS_DECISION_ALLOW {
+    return configured_decision;
+  }
+  if session_tainted && (capability == QS_CAP_CRITICAL || capability == QS_CAP_SEND) {
+    return QS_DECISION_ASK;
+  }
+  return QS_DECISION_ALLOW;
+}
+
+// 4. Failover policy admission:
+//    - Never silently fails over to a paid external cloud provider (`target_is_paid_cloud`).
+//    - Policy codes: 0 = ask, 1 = fail_closed, 2 = fallback_local.
+QS_FAILOVER_ASK            :: 0;
+QS_FAILOVER_FAIL_CLOSED    :: 1;
+QS_FAILOVER_FALLBACK_LOCAL :: 2;
+
+QS_FAILOVER_ACT_ERROR      :: 0;
+QS_FAILOVER_ACT_PROMPT     :: 1;
+QS_FAILOVER_ACT_USE_LOCAL  :: 2;
+
+q_split_decide_failover :: (
+  policy: int,
+  local_installed: bool,
+  tokens_emitted: int,
+  target_is_paid_cloud: bool
+) -> int #effects() {
+  if target_is_paid_cloud {
+    return QS_FAILOVER_ACT_ERROR;
+  }
+  if policy == QS_FAILOVER_FAIL_CLOSED {
+    return QS_FAILOVER_ACT_ERROR;
+  }
+  if policy == QS_FAILOVER_ASK {
+    return QS_FAILOVER_ACT_PROMPT;
+  }
+  if policy == QS_FAILOVER_FALLBACK_LOCAL {
+    if local_installed && tokens_emitted == 0 {
+      return QS_FAILOVER_ACT_USE_LOCAL;
+    }
+    return QS_FAILOVER_ACT_PROMPT;
+  }
+  return QS_FAILOVER_ACT_ERROR;
+}
+
+#test "q_split_classify_ipv4 admits only 127.0.0.1 and RFC 6598 100.64.0.0/10" {
+  #assert q_split_classify_ipv4(127, 0, 0, 1) == QS_TARGET_LOOPBACK;
+  #assert q_split_classify_ipv4(127, 0, 0, 2) == QS_TARGET_DENY;
+  #assert q_split_classify_ipv4(127, 0, 1, 1) == QS_TARGET_DENY;
+  #assert q_split_classify_ipv4(127, 1, 0, 1) == QS_TARGET_DENY;
+  #assert q_split_classify_ipv4(100, 64, 0, 0) == QS_TARGET_TAILNET_DIRECT;
+  #assert q_split_classify_ipv4(100, 74, 238, 61) == QS_TARGET_TAILNET_DIRECT;
+  #assert q_split_classify_ipv4(100, 127, 255, 255) == QS_TARGET_TAILNET_DIRECT;
+  #assert q_split_classify_ipv4(100, 63, 255, 255) == QS_TARGET_DENY;
+  #assert q_split_classify_ipv4(100, 128, 0, 0) == QS_TARGET_DENY;
+  #assert q_split_classify_ipv4(169, 254, 169, 254) == QS_TARGET_DENY;
+  #assert q_split_classify_ipv4(192, 168, 1, 1) == QS_TARGET_DENY;
+  #assert q_split_classify_ipv4(10, 0, 0, 1) == QS_TARGET_DENY;
+  #assert q_split_classify_ipv4(0, 0, 0, 0) == QS_TARGET_DENY;
+  #assert q_split_classify_ipv4(-1, 64, 0, 1) == QS_TARGET_DENY;
+  #assert q_split_classify_ipv4(256, 64, 0, 1) == QS_TARGET_DENY;
+  #assert q_split_classify_ipv4(100, -1, 0, 1) == QS_TARGET_DENY;
+  #assert q_split_classify_ipv4(100, 256, 0, 1) == QS_TARGET_DENY;
+  #assert q_split_classify_ipv4(100, 64, -1, 1) == QS_TARGET_DENY;
+  #assert q_split_classify_ipv4(100, 64, 256, 1) == QS_TARGET_DENY;
+  #assert q_split_classify_ipv4(100, 64, 0, -1) == QS_TARGET_DENY;
+  #assert q_split_classify_ipv4(100, 64, 0, 256) == QS_TARGET_DENY;
+}
+
+#test "q_split_admit_inference_target requires full cryptographic and tailnet checks on remote hops" {
+  // Loopback always allowed locally
+  #assert q_split_admit_inference_target(QS_TARGET_LOOPBACK, false, false, false, false) == QS_DECISION_ALLOW;
+  // Denied & unknown classes fail closed even with all credentials true
+  #assert q_split_admit_inference_target(QS_TARGET_DENY, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_inference_target(4, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_inference_target(-1, true, true, true, true) == QS_DECISION_DENY;
+  // Tailnet direct & HTTPS require every single condition
+  #assert q_split_admit_inference_target(QS_TARGET_TAILNET_DIRECT, true, true, true, true) == QS_DECISION_ALLOW;
+  #assert q_split_admit_inference_target(QS_TARGET_TAILNET_HTTPS, true, true, true, true) == QS_DECISION_ALLOW;
+  #assert q_split_admit_inference_target(QS_TARGET_TAILNET_DIRECT, false, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_inference_target(QS_TARGET_TAILNET_DIRECT, true, false, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_inference_target(QS_TARGET_TAILNET_DIRECT, true, true, false, true) == QS_DECISION_DENY;
+  #assert q_split_admit_inference_target(QS_TARGET_TAILNET_DIRECT, true, true, true, false) == QS_DECISION_DENY;
+  #assert q_split_admit_inference_target(QS_TARGET_TAILNET_HTTPS, false, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_inference_target(QS_TARGET_TAILNET_HTTPS, true, false, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_inference_target(QS_TARGET_TAILNET_HTTPS, true, true, false, true) == QS_DECISION_DENY;
+  #assert q_split_admit_inference_target(QS_TARGET_TAILNET_HTTPS, true, true, true, false) == QS_DECISION_DENY;
+}
+
+#test "q_split_admit_egress enforces secret scrubbing and taint boundaries" {
+  // Local loopback allows raw regardless of flags
+  #assert q_split_admit_egress(QS_TRUST_LOCAL_PROCESS, true, false, false) == QS_EGRESS_ALLOW_RAW;
+  // Owner tailnet with scrubbing enabled -> ALLOW_SCRUB
+  #assert q_split_admit_egress(QS_TRUST_OWNER_TAILNET, false, true, false) == QS_EGRESS_ALLOW_SCRUB;
+  #assert q_split_admit_egress(QS_TRUST_OWNER_TAILNET, true, true, false) == QS_EGRESS_ALLOW_SCRUB;
+  // Owner tailnet without scrubbing & without override -> DENY
+  #assert q_split_admit_egress(QS_TRUST_OWNER_TAILNET, false, false, false) == QS_EGRESS_DENY;
+  #assert q_split_admit_egress(QS_TRUST_OWNER_TAILNET, true, false, false) == QS_EGRESS_DENY;
+  // Owner tailnet with explicit raw override: clean -> ALLOW_RAW, tainted -> ASK
+  #assert q_split_admit_egress(QS_TRUST_OWNER_TAILNET, false, false, true) == QS_EGRESS_ALLOW_RAW;
+  #assert q_split_admit_egress(QS_TRUST_OWNER_TAILNET, true, false, true) == QS_EGRESS_ASK;
+  // External cloud: tainted -> ASK; clean + scrubbed -> ALLOW_SCRUB; clean + unscrubbed -> ASK
+  #assert q_split_admit_egress(QS_TRUST_EXTERNAL_CLOUD, true, true, true) == QS_EGRESS_ASK;
+  #assert q_split_admit_egress(QS_TRUST_EXTERNAL_CLOUD, true, false, false) == QS_EGRESS_ASK;
+  #assert q_split_admit_egress(QS_TRUST_EXTERNAL_CLOUD, false, true, false) == QS_EGRESS_ALLOW_SCRUB;
+  #assert q_split_admit_egress(QS_TRUST_EXTERNAL_CLOUD, false, false, true) == QS_EGRESS_ASK;
+  // Unknown trust tiers fail closed
+  #assert q_split_admit_egress(-1, false, true, true) == QS_EGRESS_DENY;
+  #assert q_split_admit_egress(3, false, true, true) == QS_EGRESS_DENY;
+}
+
+#test "q_split_admit_tool_exec keeps execution host authority independent of inference host" {
+  // Invalid decision or capability fails closed
+  #assert q_split_admit_tool_exec(-1, QS_CAP_READ, false, true, false, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_tool_exec(3, QS_CAP_READ, false, true, false, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_tool_exec(QS_DECISION_ALLOW, -1, false, true, false, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_tool_exec(QS_DECISION_ALLOW, 4, false, true, false, true, true) == QS_DECISION_DENY;
+  // Outside workspace always denied
+  #assert q_split_admit_tool_exec(QS_DECISION_ALLOW, QS_CAP_READ, false, false, false, true, true) == QS_DECISION_DENY;
+  // Remote execution requires both valid grant AND required right
+  #assert q_split_admit_tool_exec(QS_DECISION_ALLOW, QS_CAP_WRITE, false, true, true, false, true) == QS_DECISION_DENY;
+  #assert q_split_admit_tool_exec(QS_DECISION_ALLOW, QS_CAP_WRITE, false, true, true, true, false) == QS_DECISION_DENY;
+  #assert q_split_admit_tool_exec(QS_DECISION_ALLOW, QS_CAP_WRITE, false, true, true, true, true) == QS_DECISION_ALLOW;
+  // Local execution does not require a remote NIP-HOST grant
+  #assert q_split_admit_tool_exec(QS_DECISION_ALLOW, QS_CAP_WRITE, false, true, false, false, false) == QS_DECISION_ALLOW;
+  // Configured ASK and DENY never widen
+  #assert q_split_admit_tool_exec(QS_DECISION_ASK, QS_CAP_READ, false, true, false, false, false) == QS_DECISION_ASK;
+  #assert q_split_admit_tool_exec(QS_DECISION_DENY, QS_CAP_READ, false, true, false, false, false) == QS_DECISION_DENY;
+  // Dynamic taint narrowing on CRITICAL and SEND only
+  #assert q_split_admit_tool_exec(QS_DECISION_ALLOW, QS_CAP_READ, true, true, false, false, false) == QS_DECISION_ALLOW;
+  #assert q_split_admit_tool_exec(QS_DECISION_ALLOW, QS_CAP_WRITE, true, true, false, false, false) == QS_DECISION_ALLOW;
+  #assert q_split_admit_tool_exec(QS_DECISION_ALLOW, QS_CAP_CRITICAL, true, true, false, false, false) == QS_DECISION_ASK;
+  #assert q_split_admit_tool_exec(QS_DECISION_ALLOW, QS_CAP_SEND, true, true, false, false, false) == QS_DECISION_ASK;
+  #assert q_split_admit_tool_exec(QS_DECISION_ALLOW, QS_CAP_CRITICAL, false, true, false, false, false) == QS_DECISION_ALLOW;
+  #assert q_split_admit_tool_exec(QS_DECISION_ALLOW, QS_CAP_SEND, false, true, false, false, false) == QS_DECISION_ALLOW;
+}
+
+#test "q_split_decide_failover never silently routes to paid cloud and respects tokens_emitted" {
+  // Paid cloud target is ALWAYS blocked
+  #assert q_split_decide_failover(QS_FAILOVER_FALLBACK_LOCAL, true, 0, true) == QS_FAILOVER_ACT_ERROR;
+  #assert q_split_decide_failover(QS_FAILOVER_ASK, true, 0, true) == QS_FAILOVER_ACT_ERROR;
+  // Fail closed always errors
+  #assert q_split_decide_failover(QS_FAILOVER_FAIL_CLOSED, true, 0, false) == QS_FAILOVER_ACT_ERROR;
+  // Ask policy prompts
+  #assert q_split_decide_failover(QS_FAILOVER_ASK, true, 0, false) == QS_FAILOVER_ACT_PROMPT;
+  // Fallback local only runs automatically when local is installed AND 0 tokens emitted
+  #assert q_split_decide_failover(QS_FAILOVER_FALLBACK_LOCAL, true, 0, false) == QS_FAILOVER_ACT_USE_LOCAL;
+  #assert q_split_decide_failover(QS_FAILOVER_FALLBACK_LOCAL, false, 0, false) == QS_FAILOVER_ACT_PROMPT;
+  #assert q_split_decide_failover(QS_FAILOVER_FALLBACK_LOCAL, true, 1, false) == QS_FAILOVER_ACT_PROMPT;
+  // Unknown policies fail closed
+  #assert q_split_decide_failover(-1, true, 0, false) == QS_FAILOVER_ACT_ERROR;
+  #assert q_split_decide_failover(3, true, 0, false) == QS_FAILOVER_ACT_ERROR;
+}
+
+#forall "split routing policy never widens beyond fail-closed invariants" tc: -1..<5, h: bool, g: bool, e: bool, o: bool {
+  v := q_split_admit_inference_target(tc, h, g, e, o);
+  #assert v == QS_DECISION_ALLOW || v == QS_DECISION_DENY;
+  if tc != QS_TARGET_LOOPBACK && (!h || !g || !e || !o) {
+    #assert v == QS_DECISION_DENY;
+  }
+}

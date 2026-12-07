@@ -110,6 +110,11 @@ export {
   type Qwen4WorkspaceContextSnippet
 } from "./psionicProviderPlugin.ts"
 export {
+  resolvePsionicQwen4Endpoint,
+  type ResolvedPsionicQwen4Endpoint,
+  type ResolvePsionicQwen4EndpointOptions
+} from "./providers/qwen4WorkspaceContext.ts"
+export {
   createSubqProviderPlugin,
   DEFAULT_SUBQ_BASE_URL,
   DEFAULT_SUBQ_MODEL_ID,

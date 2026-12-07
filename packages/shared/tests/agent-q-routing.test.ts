@@ -1,0 +1,216 @@
+import { Schema } from "effect"
+import { describe, expect, it } from "vitest"
+import {
+  QSplitSessionBinding,
+  admitSplitEgress,
+  admitSplitInferenceTarget,
+  classifyInferenceBaseUrl,
+  decideSplitFailover,
+  isTailscaleIpv4,
+  isTailscaleIpv6,
+  isTailscaleMagicDnsHostname,
+  makeDefaultSplitSessionBinding
+} from "../src/agent-q-routing.ts"
+import { DesktopHostPresence, DesktopHostRight } from "../src/desktop-host.ts"
+
+describe("Agent Q split inference & execution routing contracts (#14389)", () => {
+  it("classifies loopback, Tailscale CGNAT/ULA/MagicDNS, and rejects SSRF targets fail-closed", () => {
+    expect(classifyInferenceBaseUrl("http://127.0.0.1:8093")).toBe("loopback")
+    expect(classifyInferenceBaseUrl("http://localhost:8093/v1")).toBe("loopback")
+    expect(classifyInferenceBaseUrl("http://100.74.238.61:47110")).toBe("tailnet_direct")
+    expect(classifyInferenceBaseUrl("http://100.64.0.1:47110")).toBe("tailnet_direct")
+    expect(classifyInferenceBaseUrl("http://100.127.255.254:47110")).toBe("tailnet_direct")
+    expect(classifyInferenceBaseUrl("http://[fd7a:115c:a1e0::8a2a:ee3e]:47110")).toBe("tailnet_direct")
+    expect(classifyInferenceBaseUrl("https://coderos-4080.tail1234.ts.net")).toBe("tailnet_https")
+
+    // Disallowed SSRF / credential / non-tailnet targets
+    expect(classifyInferenceBaseUrl("")).toBe("deny")
+    expect(classifyInferenceBaseUrl("not-a-url")).toBe("deny")
+    expect(classifyInferenceBaseUrl("http://user:pass@100.74.238.61:47110")).toBe("deny")
+    expect(classifyInferenceBaseUrl("http://169.254.169.254/latest/meta-data")).toBe("deny")
+    expect(classifyInferenceBaseUrl("http://[fe80::1]:47110")).toBe("deny")
+    expect(classifyInferenceBaseUrl("http://0.0.0.0:8093")).toBe("deny")
+    expect(classifyInferenceBaseUrl("http://192.168.1.5:8093")).toBe("deny")
+    expect(classifyInferenceBaseUrl("http://10.0.0.5:8093")).toBe("deny")
+    expect(classifyInferenceBaseUrl("http://100.63.255.255:47110")).toBe("deny")
+    expect(classifyInferenceBaseUrl("http://100.128.0.1:47110")).toBe("deny")
+    expect(classifyInferenceBaseUrl("http://8.8.8.8:8093")).toBe("deny")
+    expect(classifyInferenceBaseUrl("https://example.com")).toBe("deny")
+    expect(classifyInferenceBaseUrl("https://ts.net")).toBe("deny")
+    expect(classifyInferenceBaseUrl("http://coderos-4080.tail1234.ts.net")).toBe("deny")
+    expect(classifyInferenceBaseUrl("file:///etc/passwd")).toBe("deny")
+
+    expect(isTailscaleIpv4("100.74.238.61")).toBe(true)
+    expect(isTailscaleIpv4("100.074.238.61")).toBe(false)
+    expect(isTailscaleIpv6("fd7a:115c:a1e0::8a2a:ee3e")).toBe(true)
+    expect(isTailscaleIpv6("fe80::1")).toBe(false)
+    expect(isTailscaleMagicDnsHostname("coderos-4080.tailnet.ts.net")).toBe(true)
+    expect(isTailscaleMagicDnsHostname("evil.ts.net.attacker.com")).toBe(false)
+  })
+
+  it("mirrors runtime/agent/q_split_routing.coax admission, egress, and failover rules", () => {
+    expect(
+      admitSplitInferenceTarget({
+        targetClass: "loopback",
+        hasVerifiedHostId: false,
+        hasValidInferGrant: false,
+        grantEpochCurrent: false,
+        sameOwnerTailnetPeer: false
+      })
+    ).toBe("allow")
+
+    expect(
+      admitSplitInferenceTarget({
+        targetClass: "tailnet_direct",
+        hasVerifiedHostId: true,
+        hasValidInferGrant: true,
+        grantEpochCurrent: true,
+        sameOwnerTailnetPeer: true
+      })
+    ).toBe("allow")
+
+    for (const missing of ["hasVerifiedHostId", "hasValidInferGrant", "grantEpochCurrent", "sameOwnerTailnetPeer"] as const) {
+      expect(
+        admitSplitInferenceTarget({
+          targetClass: "tailnet_direct",
+          hasVerifiedHostId: missing !== "hasVerifiedHostId",
+          hasValidInferGrant: missing !== "hasValidInferGrant",
+          grantEpochCurrent: missing !== "grantEpochCurrent",
+          sameOwnerTailnetPeer: missing !== "sameOwnerTailnetPeer"
+        })
+      ).toBe("deny")
+    }
+
+    expect(
+      admitSplitEgress({
+        trustTier: "owner_tailnet",
+        sessionTainted: true,
+        secretScrubEnabled: true,
+        operatorRawOverride: false
+      })
+    ).toBe("allow_scrub")
+
+    expect(
+      admitSplitEgress({
+        trustTier: "owner_tailnet",
+        sessionTainted: true,
+        secretScrubEnabled: false,
+        operatorRawOverride: true
+      })
+    ).toBe("ask")
+
+    expect(
+      decideSplitFailover({
+        policy: "fallback_local",
+        localInstalled: true,
+        tokensEmitted: 0,
+        targetIsPaidCloud: true
+      })
+    ).toBe("error")
+
+    expect(
+      decideSplitFailover({
+        policy: "fallback_local",
+        localInstalled: true,
+        tokensEmitted: 0,
+        targetIsPaidCloud: false
+      })
+    ).toBe("use_local")
+
+    expect(
+      decideSplitFailover({
+        policy: "fallback_local",
+        localInstalled: true,
+        tokensEmitted: 5,
+        targetIsPaidCloud: false
+      })
+    ).toBe("prompt")
+  })
+
+  it("decodes QSplitSessionBinding and additive DesktopHostPresence tailnet/inference + infer right", () => {
+    const binding = makeDefaultSplitSessionBinding("conv_1", "/Users/you/work/openagents", 1234)
+    expect(Schema.decodeUnknownSync(QSplitSessionBinding)(binding)).toEqual(binding)
+
+    const split = Schema.decodeUnknownSync(QSplitSessionBinding)({
+      version: 1,
+      conversationId: "conv_2",
+      inference: {
+        kind: "connected_host",
+        hostId: "host_linux_4080",
+        hostLabel: "coderos-4080",
+        preferredTransport: "tailscale_direct",
+        tailnetAddress: "100.74.238.61:47110",
+        grantId: "g_infer",
+        grantEpoch: 2
+      },
+      execution: {
+        kind: "local",
+        cwd: "/Users/you/work/openagents",
+        sandbox: "host"
+      },
+      failoverPolicy: "ask",
+      secretEgressPolicy: "scrub_secrets",
+      updatedAtMs: 5678
+    })
+    expect(split.inference.kind).toBe("connected_host")
+    expect(split.execution.kind).toBe("local")
+
+    expect(Schema.decodeUnknownSync(DesktopHostRight)("infer")).toBe("infer")
+
+    const presence = Schema.decodeUnknownSync(DesktopHostPresence)({
+      id: "host_linux_4080",
+      accountId: "acct_1",
+      label: "coderos-4080",
+      hostname: "coderos-4080",
+      platform: "linux",
+      arch: "x64",
+      generation: 1,
+      epoch: 1,
+      workspaceRoots: ["/home/christopherdavid/openagents"],
+      capabilities: ["term", "ws", "infer"],
+      online: true,
+      lastSeenMs: 1000,
+      updatedAtMs: 1000,
+      activeGrants: [
+        {
+          id: "g_1",
+          accountId: "acct_1",
+          hostId: "host_linux_4080",
+          rights: ["infer"],
+          workspaceRoots: [],
+          epoch: 1,
+          issuedAtMs: 900,
+          expiresAtMs: 999999,
+          revokedAtMs: null
+        }
+      ],
+      tailnet: {
+        ipv4: "100.74.238.61",
+        rpcPort: 47109,
+        inferPort: 47110
+      },
+      inference: {
+        enabled: true,
+        state: "ready",
+        backend: "cuda",
+        gpuName: "NVIDIA GeForce RTX 4080",
+        vramTotalGb: 16,
+        vramFreeGb: 2.6,
+        activeModelId: "qwen4-35b-a3b",
+        queueDepth: 0,
+        models: [
+          {
+            id: "qwen4-35b-a3b",
+            displayName: "Qwen4 35B-A3B",
+            contextTokens: 262144,
+            mtpReady: true,
+            visionReady: false
+          }
+        ],
+        updatedAtMs: 1000
+      }
+    })
+    expect(presence.inference?.backend).toBe("cuda")
+    expect(presence.tailnet?.inferPort).toBe(47110)
+  })
+})

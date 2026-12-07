@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.host.workspace-tool.v1",
+  "title": "openagents-host Path-Confined Workspace Tool RPC Contract",
+  "note": "Pinned profile for typed FsRead/FsWrite/FsEdit/FsGlob/FsGrep/StepZeroProbe RPCs across world.remote-host (docs/agent-q/SPLIT_INFERENCE_EXECUTION_SPEC.md §7.2, §9, #14389).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "requestId",
+    "hostId",
+    "grantId",
+    "epoch",
+    "op",
+    "cwd"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.host.workspace-tool.v1" },
+    "requestId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "hostId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "grantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "epoch": { "type": "integer", "minimum": 0 },
+    "op": { "enum": ["FsRead", "FsWrite", "FsEdit", "FsGlob", "FsGrep", "StepZeroProbe"] },
+    "cwd": { "type": "string", "minLength": 1, "maxLength": 1024 },
+    "path": { "type": "string", "maxLength": 1024 },
+    "offset": { "type": "integer", "minimum": 1 },
+    "limit": { "type": "integer", "minimum": 1, "maximum": 10000 },
+    "contentBase64": { "type": "string" },
+    "createDirs": { "type": "boolean" },
+    "edits": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["target", "replacement"],
+        "properties": {
+          "target": { "type": "string", "minLength": 1 },
+          "replacement": { "type": "string" }
+        }
+      }
+    },
+    "pattern": { "type": "string", "maxLength": 512 },
+    "query": { "type": "string", "maxLength": 512 },
+    "glob": { "type": "string", "maxLength": 256 },
+    "regex": { "type": "boolean" },
+    "maxEntries": { "type": "integer", "minimum": 1, "maximum": 5000 },
+    "maxMatches": { "type": "integer", "minimum": 1, "maximum": 5000 }
+  },
+  "golden": {
+    "schema": "openagents.host.workspace-tool.v1",
+    "requestId": "req_ws_001",
+    "hostId": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "grantId": "grant_op_01",
+    "epoch": 1,
+    "op": "StepZeroProbe",
+    "cwd": "/home/christopherdavid/openagents"
+  }
+}

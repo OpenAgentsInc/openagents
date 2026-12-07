@@ -52,6 +52,13 @@ export interface DesktopHostFleetTelemetryFields {
   readonly updateStatus?: DesktopHostUpdateStatus | undefined
   readonly activeRuns?: number | undefined
   readonly maxRuns?: number | undefined
+  readonly tailnetIpv4?: string | undefined
+  readonly tailnetInferPort?: number | undefined
+  readonly inferBackend?: "metal" | "cuda" | "none" | undefined
+  readonly inferModel?: string | undefined
+  readonly inferState?: string | undefined
+  readonly inferCtx?: number | undefined
+  readonly inferTokPerSec?: number | undefined
 }
 
 export interface DesktopHostTelemetry {
@@ -75,6 +82,13 @@ export interface DesktopHostTelemetry {
   readonly uptimeMs?: number | undefined
   readonly lastCrashSummary?: string | undefined
   readonly updateStatus?: DesktopHostUpdateStatus | undefined
+  readonly tailnetIpv4?: string | undefined
+  readonly tailnetInferPort?: number | undefined
+  readonly inferBackend?: "metal" | "cuda" | "none" | undefined
+  readonly inferModel?: string | undefined
+  readonly inferState?: string | undefined
+  readonly inferCtx?: number | undefined
+  readonly inferTokPerSec?: number | undefined
   readonly hasTelemetry: boolean
 }
 
@@ -99,6 +113,13 @@ export interface DesktopHostTelemetryInput {
   readonly uptimeMs?: number | undefined
   readonly lastCrashSummary?: string | undefined
   readonly updateStatus?: DesktopHostUpdateStatus | undefined
+  readonly tailnetIpv4?: string | undefined
+  readonly tailnetInferPort?: number | undefined
+  readonly inferBackend?: "metal" | "cuda" | "none" | undefined
+  readonly inferModel?: string | undefined
+  readonly inferState?: string | undefined
+  readonly inferCtx?: number | undefined
+  readonly inferTokPerSec?: number | undefined
 }
 
 const DEFAULT_FALLBACK_MAX_RUNS = 2
@@ -203,6 +224,8 @@ export const encodeDesktopHostTelemetry = (
       !t.startsWith("cli_auth:") &&
       !t.startsWith("harness:") &&
       !t.startsWith("llm:") &&
+      !t.startsWith("tailnet:v1:") &&
+      !t.startsWith("infer:v1:") &&
       !tags.includes(t)
     ) {
       tags.push(t)
@@ -329,6 +352,46 @@ export const encodeDesktopHostTelemetry = (
     if (seenCliAuth.size >= 12) break
   }
 
+  const tailnetParts: Array<string> = []
+  if (input.tailnetIpv4 && /^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(input.tailnetIpv4.trim())) {
+    tailnetParts.push(`ipv4=${input.tailnetIpv4.trim()}`)
+  }
+  if (
+    typeof input.tailnetInferPort === "number" &&
+    Number.isInteger(input.tailnetInferPort) &&
+    input.tailnetInferPort >= 1 &&
+    input.tailnetInferPort <= 65535
+  ) {
+    tailnetParts.push(`inferPort=${input.tailnetInferPort}`)
+  }
+  if (tailnetParts.length > 0) {
+    tags.push(`tailnet:v1:${tailnetParts.join(",")}`)
+  }
+
+  const inferParts: Array<string> = []
+  if (input.inferBackend === "cuda" || input.inferBackend === "metal" || input.inferBackend === "none") {
+    inferParts.push(`backend=${input.inferBackend}`)
+  }
+  if (input.inferModel && input.inferModel.trim().length > 0) {
+    inferParts.push(`model=${sanitizeFleetTokenValue(input.inferModel)}`)
+  }
+  if (input.inferState && input.inferState.trim().length > 0) {
+    inferParts.push(`state=${sanitizeFleetTokenValue(input.inferState)}`)
+  }
+  if (typeof input.inferCtx === "number" && Number.isFinite(input.inferCtx) && input.inferCtx > 0) {
+    inferParts.push(`ctx=${Math.floor(input.inferCtx)}`)
+  }
+  if (
+    typeof input.inferTokPerSec === "number" &&
+    Number.isFinite(input.inferTokPerSec) &&
+    input.inferTokPerSec > 0
+  ) {
+    inferParts.push(`tps=${roundOneDecimal(input.inferTokPerSec)}`)
+  }
+  if (inferParts.length > 0) {
+    tags.push(`infer:v1:${inferParts.join(",")}`)
+  }
+
   return tags
 }
 
@@ -358,6 +421,13 @@ export const parseDesktopHostTelemetry = (
   let uptimeMs: number | undefined
   let lastCrashSummary: string | undefined
   let updateStatus: DesktopHostUpdateStatus | undefined
+  let tailnetIpv4: string | undefined
+  let tailnetInferPort: number | undefined
+  let inferBackend: "metal" | "cuda" | "none" | undefined
+  let inferModel: string | undefined
+  let inferState: string | undefined
+  let inferCtx: number | undefined
+  let inferTokPerSec: number | undefined
   let hasTelemetry = false
   const tools: Array<string> = []
   const localRepos: Array<DesktopHostLocalRepo> = []
@@ -459,6 +529,43 @@ export const parseDesktopHostTelemetry = (
       ) {
         cliAuth.push({ cli, provider, status })
       }
+    } else if (tag.startsWith("tailnet:v1:")) {
+      hasTelemetry = true
+      const body = tag.slice("tailnet:v1:".length)
+      for (const pair of body.split(",")) {
+        const eq = pair.indexOf("=")
+        if (eq <= 0) continue
+        const k = pair.slice(0, eq).trim()
+        const v = pair.slice(eq + 1).trim()
+        if (k === "ipv4" && /^100\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(v)) {
+          tailnetIpv4 = v
+        } else if (k === "inferPort") {
+          const p = Number.parseInt(v, 10)
+          if (Number.isInteger(p) && p >= 1 && p <= 65535) tailnetInferPort = p
+        }
+      }
+    } else if (tag.startsWith("infer:v1:")) {
+      hasTelemetry = true
+      const body = tag.slice("infer:v1:".length)
+      for (const pair of body.split(",")) {
+        const eq = pair.indexOf("=")
+        if (eq <= 0) continue
+        const k = pair.slice(0, eq).trim()
+        const v = pair.slice(eq + 1).trim()
+        if (k === "backend" && (v === "cuda" || v === "metal" || v === "none")) {
+          inferBackend = v
+        } else if (k === "model" && v.length > 0) {
+          inferModel = v
+        } else if (k === "state" && v.length > 0) {
+          inferState = v
+        } else if (k === "ctx") {
+          const n = Number.parseInt(v, 10)
+          if (Number.isInteger(n) && n > 0) inferCtx = n
+        } else if (k === "tps") {
+          const n = Number(v)
+          if (Number.isFinite(n) && n > 0) inferTokPerSec = n
+        }
+      }
     }
   }
 
@@ -530,6 +637,13 @@ export const parseDesktopHostTelemetry = (
     ...(uptimeMs !== undefined ? { uptimeMs } : {}),
     ...(lastCrashSummary !== undefined ? { lastCrashSummary } : {}),
     ...(updateStatus !== undefined ? { updateStatus } : {}),
+    ...(tailnetIpv4 !== undefined ? { tailnetIpv4 } : {}),
+    ...(tailnetInferPort !== undefined ? { tailnetInferPort } : {}),
+    ...(inferBackend !== undefined ? { inferBackend } : {}),
+    ...(inferModel !== undefined ? { inferModel } : {}),
+    ...(inferState !== undefined ? { inferState } : {}),
+    ...(inferCtx !== undefined ? { inferCtx } : {}),
+    ...(inferTokPerSec !== undefined ? { inferTokPerSec } : {}),
     hasTelemetry
   }
 }

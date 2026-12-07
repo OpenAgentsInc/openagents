@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.agent-q.split-route.v1",
+  "title": "Agent Q Split Inference & Tool Execution Session Binding",
+  "note": "Pinned profile for runtime/agent/q_split_routing.coax and packages/shared/src/agent-q-routing.ts (docs/agent-q/SPLIT_INFERENCE_EXECUTION_SPEC.md, #14389).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "conversationId",
+    "inference",
+    "execution",
+    "failoverPolicy",
+    "secretEgressPolicy",
+    "updatedAtMs"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.agent-q.split-route.v1" },
+    "version": { "const": 1 },
+    "conversationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "inference": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["local", "connected_host"] },
+        "hostId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "hostLabel": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "modelId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "variantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "preferredTransport": {
+          "enum": ["local_loopback", "tailscale_direct", "tailscale_https", "host_relay"]
+        },
+        "tailnetAddress": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "grantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "grantEpoch": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "execution": {
+      "type": "object",
+      "required": ["kind", "cwd"],
+      "properties": {
+        "kind": { "enum": ["local", "connected_host"] },
+        "hostId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "hostLabel": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "cwd": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "grantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "grantEpoch": { "type": "integer", "minimum": 0 },
+        "sandbox": { "enum": ["host", "cowork_vm", "tbench_container"] }
+      }
+    },
+    "failoverPolicy": { "enum": ["ask", "fail_closed", "fallback_local"] },
+    "secretEgressPolicy": { "enum": ["scrub_secrets", "raw_owner_only"] },
+    "updatedAtMs": { "type": "integer", "minimum": 0 }
+  },
+  "golden": {
+    "schema": "openagents.agent-q.split-route.v1",
+    "version": 1,
+    "conversationId": "conv_split_01",
+    "inference": {
+      "kind": "connected_host",
+      "hostId": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "hostLabel": "coderos-4080",
+      "modelId": "qwen4-35b-a3b",
+      "preferredTransport": "tailscale_direct",
+      "tailnetAddress": "100.74.238.61:47110",
+      "grantId": "grant_infer_01",
+      "grantEpoch": 1
+    },
+    "execution": {
+      "kind": "local",
+      "cwd": "/Users/you/work/openagents",
+      "sandbox": "host"
+    },
+    "failoverPolicy": "ask",
+    "secretEgressPolicy": "scrub_secrets",
+    "updatedAtMs": 1796600000000
+  }
+}

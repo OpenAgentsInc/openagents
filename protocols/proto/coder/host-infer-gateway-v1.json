@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.host.infer-gateway.v1",
+  "title": "openagents-host Tailscale Authenticated Inference Gateway Contract",
+  "note": "Pinned profile for openagents-host inference gateway info, ensure, cancel, and DesktopHostInferenceSummary (docs/agent-q/SPLIT_INFERENCE_EXECUTION_SPEC.md §4, §9, #14389).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "protocolVersion",
+    "hostId",
+    "label",
+    "enabled",
+    "state",
+    "backend",
+    "queueDepth",
+    "models",
+    "updatedAtMs"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.host.infer-gateway.v1" },
+    "protocolVersion": { "const": 1 },
+    "hostId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "label": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "enabled": { "type": "boolean" },
+    "state": {
+      "enum": ["stopped", "starting", "ready", "busy", "idle_unloaded", "draining", "error"]
+    },
+    "backend": { "enum": ["metal", "cuda", "none"] },
+    "gpuName": { "type": "string", "maxLength": 128 },
+    "vramTotalGb": { "type": "number", "minimum": 0 },
+    "vramFreeGb": { "type": "number", "minimum": 0 },
+    "activeModelId": { "type": "string", "maxLength": 128 },
+    "queueDepth": { "type": "integer", "minimum": 0 },
+    "models": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "displayName", "contextTokens", "mtpReady", "visionReady"],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "variantId": { "type": "string", "maxLength": 128 },
+          "displayName": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "quantization": { "type": "string", "maxLength": 64 },
+          "contextTokens": { "type": "integer", "minimum": 1024 },
+          "mtpReady": { "type": "boolean" },
+          "visionReady": { "type": "boolean" },
+          "measuredTokPerSec": { "type": "number", "minimum": 0 }
+        }
+      }
+    },
+    "tailnet": {
+      "type": "object",
+      "required": ["rpcPort"],
+      "properties": {
+        "ipv4": { "type": "string", "maxLength": 64 },
+        "ipv6": { "type": "string", "maxLength": 128 },
+        "magicDnsName": { "type": "string", "maxLength": 256 },
+        "rpcPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "inferPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "httpsServeUrl": { "type": "string", "maxLength": 256 }
+      }
+    },
+    "updatedAtMs": { "type": "integer", "minimum": 0 }
+  },
+  "golden": {
+    "schema": "openagents.host.infer-gateway.v1",
+    "protocolVersion": 1,
+    "hostId": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "label": "coderos-4080",
+    "enabled": true,
+    "state": "ready",
+    "backend": "cuda",
+    "gpuName": "NVIDIA GeForce RTX 4080",
+    "vramTotalGb": 16,
+    "vramFreeGb": 2.6,
+    "activeModelId": "qwen4-35b-a3b",
+    "queueDepth": 0,
+    "models": [
+      {
+        "id": "qwen4-35b-a3b",
+        "variantId": "qwen4-35b-a3b-q4km",
+        "displayName": "Qwen4 35B-A3B",
+        "quantization": "Q4_K_M",
+        "contextTokens": 262144,
+        "mtpReady": true,
+        "visionReady": false,
+        "measuredTokPerSec": 92.4
+      }
+    ],
+    "tailnet": {
+      "ipv4": "100.74.238.61",
+      "rpcPort": 47109,
+      "inferPort": 47110
+    },
+    "updatedAtMs": 1796600000000
+  }
+}
