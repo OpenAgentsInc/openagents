@@ -69,7 +69,7 @@
   /* =============================================
     Font tracking
   ============================================= */
-  --tracking-*: initial;
+  /* The `--tracking-*` reset lives in variables-semantic.css, before the Darklit tokens. */
   --tracking-wide: var(--font-tracking-wide);
   --tracking-normal: var(--font-tracking-normal);
   --tracking-tight: var(--font-tracking-tight);
@@ -223,7 +223,7 @@
   /* =============================================
     Motion
   ============================================= */
-  --ease-*: initial;
+  /* The `--ease-*` reset lives in variables-semantic.css, before the Darklit tokens. */
   --duration-basic: var(--transition-duration-basic);
   --ease-basic: var(--transition-ease-basic);
   --ease-cubic-enter: var(--cubic-enter);

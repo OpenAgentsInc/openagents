@@ -24,6 +24,8 @@
   ============================================= */
   /* Clear Tailwind's default text sizes first, so the tokens below survive. */
   --text-*: initial;
+  --tracking-*: initial;
+  --ease-*: initial;
   --text-display: 2rem; /* 32px / 38px, 500 */
   --text-display--line-height: 2.375rem;
   --text-display--letter-spacing: -0.03em;
