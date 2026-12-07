@@ -87,6 +87,7 @@ import {
   AppSpec,
   ExecutionMode,
   FALLBACK_ENVIRONMENTS,
+  computeTeamSwitchReset,
   hydrateQueryInvalidations,
   INITIAL_QUERY_INVALIDATIONS,
   InvalidationDomain,
@@ -137,6 +138,7 @@ export {
   AppMessage,
   AppModel,
   ExecutionMode,
+  computeTeamSwitchReset,
   hydrateQueryInvalidations,
   INITIAL_QUERY_INVALIDATIONS,
   InvalidationDomain,
@@ -921,41 +923,45 @@ export const App = AppSpec.make({
     SelectedTeam: ($, { teamId }) => {
       const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
       const acctKey = auth?.accountId ?? auth?.email ?? null
-      return $.evolve({
+      const { patch, nextRoute } = computeTeamSwitchReset($.model, teamId)
+      const evolved = $.evolve({
         activeTeamId: teamId,
         activeProjectId: null,
         activeEnvId: null,
+        ...patch,
         invalidations: invalidateQueryDomains($.model.invalidations, ["projects", "sidebar"])
-      }).run(
-        PersistWorkspaceContextCommand.make({
-          activeTeamId: teamId,
-          activeProjectId: null,
-          activeEnvId: null,
-          accountId: acctKey
-        })
-      )
+      })
+      const persistCmd = PersistWorkspaceContextCommand.make({
+        activeTeamId: teamId,
+        activeProjectId: null,
+        activeEnvId: null,
+        accountId: acctKey
+      })
+      return nextRoute !== null
+        ? evolved.run(persistCmd, Command.map(Router.push(AppRoute, nextRoute), () => Component.noop))
+        : evolved.run(persistCmd)
     },
     RefreshedTeams: ($, { selectTeamId }) => {
       if (selectTeamId !== undefined) {
         const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
         const acctKey = auth?.accountId ?? auth?.email ?? null
-        return $.evolve({
+        const { patch, nextRoute } = computeTeamSwitchReset($.model, selectTeamId)
+        const evolved = $.evolve({
           activeTeamId: selectTeamId,
           activeProjectId: null,
           activeEnvId: null,
-          invalidations: invalidateQueryDomains($.model.invalidations, [
-            "teams",
-            "projects",
-            "sidebar"
-          ])
-        }).run(
-          PersistWorkspaceContextCommand.make({
-            activeTeamId: selectTeamId,
-            activeProjectId: null,
-            activeEnvId: null,
-            accountId: acctKey
-          })
-        )
+          ...patch,
+          invalidations: invalidateQueryDomains($.model.invalidations, ["teams", "projects", "sidebar"])
+        })
+        const persistCmd = PersistWorkspaceContextCommand.make({
+          activeTeamId: selectTeamId,
+          activeProjectId: null,
+          activeEnvId: null,
+          accountId: acctKey
+        })
+        return nextRoute !== null
+          ? evolved.run(persistCmd, Command.map(Router.push(AppRoute, nextRoute), () => Component.noop))
+          : evolved.run(persistCmd)
       }
       return $.evolve({
         invalidations: invalidateQueryDomains($.model.invalidations, ["teams"])
@@ -1669,6 +1675,10 @@ export const App = AppSpec.make({
                   activeSessionRunning,
                   activeSessionTitle: sessionTitle,
                   activeSessionHasMessages: !isEmptyChat,
+                  activeSessionTeamId:
+                    snapshot?.teamId && snapshot.teamId.trim().length > 0
+                      ? snapshot.teamId.trim()
+                      : (sessionProject?.teamId ?? null),
                   activeConversationArchived: model.activeConversationArchived,
                   activeRouteTag: model.route._tag,
                   refreshNonce: invalidationToken(model.invalidations, "sidebar"),

@@ -114,6 +114,7 @@ export const SidebarProps = Schema.Struct({
   activeSessionRunning: Schema.optional(Schema.NullOr(Schema.Boolean)),
   activeSessionTitle: Schema.optional(Schema.String),
   activeSessionHasMessages: Schema.optional(Schema.Boolean),
+  activeSessionTeamId: Schema.optional(Schema.NullOr(Schema.String)),
   activeConversationArchived: Schema.optional(Schema.Boolean),
   activeRouteTag: Schema.optional(Schema.String),
   refreshNonce: Schema.Number,
@@ -765,11 +766,17 @@ export const Sidebar = Html.component({
             c.archived !== true &&
             !archivedIdSet.has(c.id) &&
             isNonEmptyConversation(c) &&
-            c.isSideChat !== true
+            c.isSideChat !== true &&
+            (activeTeamId === null || !c.teamId || c.teamId === activeTeamId)
         )
       : []
+    const activeSessionMatchesTeam =
+      h.props.activeSessionTeamId === undefined
+        ? true
+        : (h.props.activeSessionTeamId ?? null) === activeTeamId
     const allConvs: Array<ConversationSummary> =
       activeId.length > 0 &&
+      activeSessionMatchesTeam &&
       h.props.activeSessionHasMessages === true &&
       h.props.activeConversationArchived !== true &&
       !archivedIdSet.has(activeId) &&

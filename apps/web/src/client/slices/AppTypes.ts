@@ -996,6 +996,38 @@ export type AppViewH = Parameters<AppViewFn>[0]
 export type AppUpdateCtx<T extends AppMessage["_tag"]> = Parameters<AppUpdateRecord[T]>[0]
 export type AppUpdateArg<T extends AppMessage["_tag"]> = Parameters<AppUpdateRecord[T]>[1]
 
+export const computeTeamSwitchReset = (
+  model: Pick<AppModel, "activeTeamId" | "sessionId" | "route">,
+  nextTeamId: string | null
+): {
+  readonly patch: Partial<AppModel>
+  readonly nextRoute: AppRoute | null
+} => {
+  if (nextTeamId === model.activeTeamId) {
+    return { patch: {}, nextRoute: null }
+  }
+  const nextSessionId = mintFreshSessionId()
+  const nextRoute: AppRoute | null = isChatRoute(model.route)
+    ? AppRoute.Conversation({ params: { id: nextSessionId } })
+    : model.route._tag === "ProjectWorkspace"
+      ? AppRoute.Projects()
+      : model.route._tag === "TeamDocs" || model.route._tag === "TeamDoc"
+        ? nextTeamId !== null
+          ? AppRoute.TeamDocs({ params: { teamId: nextTeamId } })
+          : AppRoute.Conversation({ params: { id: nextSessionId } })
+        : null
+  return {
+    patch: {
+      sessionId: nextSessionId,
+      unsavedDraftSessionId: nextSessionId,
+      pendingPrompt: null,
+      activeConversationArchived: false,
+      activeExternalSession: null
+    },
+    nextRoute
+  }
+}
+
 export const defineAppUpdateHandlers = <
   const H extends {
     readonly [K in keyof H]: K extends AppMessage["_tag"]

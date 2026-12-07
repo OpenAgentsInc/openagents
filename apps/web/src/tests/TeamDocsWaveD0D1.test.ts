@@ -13,7 +13,7 @@ import {
 import { parseLeadingSlashCommand } from "../../../../packages/ui/src/ai/composer/types.ts"
 import { LoginPage } from "../client/pages/LoginPage.ts"
 import { Sidebar } from "../client/components/Sidebar.ts"
-import { makeInitialAppModel } from "../client/slices/AppTypes.ts"
+import { computeTeamSwitchReset, makeInitialAppModel } from "../client/slices/AppTypes.ts"
 import { renderWorkspaceHeader } from "../client/slices/SessionViewSlice.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
@@ -134,6 +134,94 @@ describe("Docs Waves D0 & D1 (#14466)", () => {
       yield* withTeam.click(Locator.testId("sidebar-docs-btn"))
       yield* TestHost.settle
       yield* withTeam.expect(Locator.testId("opened-docs-count")).toHaveText("1")
+    }).pipe(Effect.provide(Layer.mergeAll(TestHost.layer(), WorkspaceQueriesSsr, SessionCommandsNoop)))
+  )
+
+  it.effect("does not leak another team's active chat into the sidebar and resets chat session on team switch", () =>
+    Effect.gen(function*() {
+      const HostMsg = UiSchema.TaggedEnum({ Noop: {} })
+      const CrossTeamSidebarHost = Html.component({
+        name: "CrossTeamSidebarHost",
+        props: Schema.Struct({
+          activeTeamId: Schema.NullOr(Schema.String),
+          activeSessionTeamId: Schema.NullOr(Schema.String)
+        }),
+        model: Schema.Struct({}),
+        message: HostMsg
+      }).make({
+        init: () => ({}),
+        update: { Noop: ($) => $.model },
+        view: (h) =>
+          Sidebar(h, {
+            key: `sb-cross-${h.props.activeTeamId ?? "personal"}`,
+            props: {
+              activeSessionId: "e4c1006e-4797-4b78-86c3-4060396a7db0",
+              activeSessionTitle: "Reply to Kiki's email",
+              activeSessionHasMessages: true,
+              activeSessionTeamId: h.props.activeSessionTeamId,
+              refreshNonce: 0,
+              activeTeamId: h.props.activeTeamId,
+              activeProjectId: null,
+              teams: [
+                {
+                  id: "team_graphene",
+                  name: "Graphene Grotto",
+                  slug: "graphene-grotto",
+                  role: "owner",
+                  memberCount: 2,
+                  projectCount: 1,
+                  createdAtMs: 1,
+                  updatedAtMs: 1,
+                  defaultModel: null,
+                  allowGuestAccess: false,
+                  ownerAccountId: "acct_owner"
+                },
+                {
+                  id: "team_arena",
+                  name: "Arena Hall",
+                  slug: "arena-hall",
+                  role: "owner",
+                  memberCount: 1,
+                  projectCount: 0,
+                  createdAtMs: 1,
+                  updatedAtMs: 1,
+                  defaultModel: null,
+                  allowGuestAccess: false,
+                  ownerAccountId: "acct_owner"
+                }
+              ]
+            }
+          })
+      })
+
+      // Active chat belongs to Graphene Grotto, but user switched sidebar to Arena Hall -> MUST NOT appear
+      const switchedToArena = yield* HtmlPlay.make(CrossTeamSidebarHost, {
+        activeTeamId: "team_arena",
+        activeSessionTeamId: "team_graphene"
+      })
+      yield* TestHost.settle
+      yield* switchedToArena.expect(Locator.text("Reply to Kiki's email")).toBeAbsent()
+
+      // Same chat when viewing Graphene Grotto -> DOES appear
+      const matchingTeam = yield* HtmlPlay.make(CrossTeamSidebarHost, {
+        activeTeamId: "team_graphene",
+        activeSessionTeamId: "team_graphene"
+      })
+      yield* TestHost.settle
+      yield* matchingTeam.expect(Locator.text("Reply to Kiki's email")).toExist()
+
+      // Team switch transition mints a fresh session and leaves the old team's active chat route
+      const reset = computeTeamSwitchReset(
+        {
+          activeTeamId: "team_graphene",
+          sessionId: "e4c1006e-4797-4b78-86c3-4060396a7db0",
+          route: AppRoute.Conversation({ params: { id: "e4c1006e-4797-4b78-86c3-4060396a7db0" } })
+        },
+        "team_arena"
+      )
+      expect(reset.patch.sessionId).toBeDefined()
+      expect(reset.patch.sessionId).not.toBe("e4c1006e-4797-4b78-86c3-4060396a7db0")
+      expect(reset.nextRoute?._tag).toBe("Conversation")
     }).pipe(Effect.provide(Layer.mergeAll(TestHost.layer(), WorkspaceQueriesSsr, SessionCommandsNoop)))
   )
 
