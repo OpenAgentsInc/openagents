@@ -489,7 +489,20 @@ export const extractMessageConnectorActions = (
 
   // 2. Structured failed tool / activity error outputs (never scan successful reads/writes)
   const failedToolErrors = collectFailedToolErrors(msg)
+  const proseProviders = detectProvidersInText(textWithoutBlocks)
+  const proseActionableProviders = proseProviders.filter((p) => {
+    const label = SCOPED_OAUTH_PROVIDERS[p].shortLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    const nearCue = new RegExp(
+      `(?:reconnect|connect|oauth|refresh|expired|revoked|mount|401|400|not\\s+connected|auth)[^\\n]{0,80}${label}|${label}[^\\n]{0,80}(?:oauth|refresh|expired|revoked|reconnect|connect|mount|401|400|not\\s+connected|auth)`,
+      "i"
+    )
+    return nearCue.test(textWithoutBlocks)
+  })
+  const preferredProseProviders = new Set(
+    proseActionableProviders.length > 0 ? proseActionableProviders : proseProviders
+  )
 
+  const toolCandidates: Array<ConnectorActionCardData> = []
   for (const entry of failedToolErrors) {
     const out = entry.errorText
     const isExpired = AUTH_EXPIRED_RE.test(out)
@@ -525,7 +538,7 @@ export const extractMessageConnectorActions = (
         provider,
         cmdMountId
       )
-      addAction(
+      toolCandidates.push(
         buildCard({
           provider,
           actionKind,
@@ -538,6 +551,18 @@ export const extractMessageConnectorActions = (
         })
       )
     }
+  }
+
+  // If the assistant's reply specifically calls out connector(s), suppress unrelated
+  // background tool probes that the assistant silently skipped and never asked the user to connect.
+  const matchingProseToolCandidates =
+    preferredProseProviders.size > 0
+      ? toolCandidates.filter((c) => preferredProseProviders.has(c.provider))
+      : []
+  const selectedToolCandidates =
+    matchingProseToolCandidates.length > 0 ? matchingProseToolCandidates : toolCandidates
+  for (const card of selectedToolCandidates) {
+    addAction(card)
   }
 
   // 3. Assistant prose fallback detection (so existing chats render inline cards immediately)

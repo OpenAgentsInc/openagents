@@ -155,16 +155,27 @@ describe("extractMessageConnectorActions", () => {
     const extracted = extractMessageConnectorActions(msg, {
       projectId: "7435540b-021d-4fd3-a4ee-073907892ad4"
     })
-    expect(extracted.actions).toHaveLength(2)
+    // Assistant reply only called out Google Drive; incidental unmentioned mail.list_inbox probe is suppressed
+    expect(extracted.actions).toHaveLength(1)
 
-    const drive = extracted.actions.find((a) => a.provider === "google_drive")!
+    const drive = extracted.actions[0]!
+    expect(drive.provider).toBe("google_drive")
     expect(drive.actionKind).toBe("reconnect")
     expect(drive.mountId).toBe("mnt_72462c7412f5fac6313a")
     expect(drive.mountLabel).toBe("Cakbam")
     expect(drive.accountHint).toBe("chris@openagents.com")
     expect(drive.detail).toBe("OAuth token refresh failed for Google Drive (HTTP 400).")
 
-    const workspace = extracted.actions.find((a) => a.provider === "google_workspace")!
+    // When the assistant reply DOES mention Google Workspace, it emits without leaking Drive mount metadata
+    const bothMsg: ChatMessage = {
+      ...msg,
+      text: `${msg.text}\nAlso connect Google Workspace to check your inbox.`
+    }
+    const bothExtracted = extractMessageConnectorActions(bothMsg, {
+      projectId: "7435540b-021d-4fd3-a4ee-073907892ad4"
+    })
+    expect(bothExtracted.actions).toHaveLength(2)
+    const workspace = bothExtracted.actions.find((a) => a.provider === "google_workspace")!
     expect(workspace.actionKind).toBe("connect")
     expect(workspace.detail).toBe("Google Workspace is not connected for this account.")
     expect(workspace.mountId).toBeUndefined()
