@@ -136,7 +136,11 @@ const makeSlackTestHarness = (defaultAccountId = "acct_owner") => {
     },
     postEphemeral: async () => undefined,
     setAssistantThreadStatus: async () => undefined,
-    setAssistantSuggestedPrompts: async () => undefined
+    setAssistantSuggestedPrompts: async () => undefined,
+    publishAppHomeView: async () => undefined,
+    unfurlSharedLinks: async () => undefined,
+    joinPublicChannel: async () => true,
+    getUserDndInfo: async () => ({ snoozeEnabled: false, dndEnabled: false })
   }
 
   const syncLayer = Layer.sync(SyncTokenService, () => SyncTokenService.makeEphemeral())

@@ -121,6 +121,7 @@ import { ProContextRoutes } from "./routes/proContextRoutes.ts"
 import { ProGovernanceRoutes } from "./routes/proGovernanceRoutes.ts"
 import { ProWorkAndSurfaceRoutes } from "./routes/proWorkAndSurfaceRoutes.ts"
 import { SlackAgentRoutes } from "./routes/slackAgentRoutes.ts"
+import { SlackAgentWavesRoutes } from "./routes/slackAgentWavesRoutes.ts"
 import { MemoryChatInternalRoutes } from "./routes/memoryChatInternalRoutes.ts"
 import { MobilePushRoutes } from "./routes/mobilePushRoutes.ts"
 import { NostrIdentityRoutes } from "./routes/nostrIdentityRoutes.ts"
@@ -561,6 +562,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     PlatformV1CoreRoutes,
     PlatformV1ManagedRoutes,
     SlackAgentRoutes,
+    SlackAgentWavesRoutes,
     ProjectAutomationRoutes,
     DesktopHostRoutes,
     MemoryChatInternalRoutes,

@@ -21,6 +21,12 @@ import {
   resolveConvexAdminEnv,
   type ConvexAdminClientApi
 } from "./ConvexAdminClient.ts"
+import {
+  shouldDeliverUserPushNotification,
+  type WorkingHoursSchedule
+} from "./slack/SlackObjectLinksAndAnalytics.ts"
+
+export { shouldDeliverUserPushNotification, type WorkingHoursSchedule }
 
 export class MobilePushError {
   readonly _tag = "MobilePushError"
@@ -834,3 +840,34 @@ export const createAcpSupervisionPushObserver = (
     return notifyRuntimeSupervisionEvent(opts.mobilePush, supervisionEvent).pipe(Effect.ignore)
   }
 }
+
+/**
+ * Evaluates Slack DND (`dnd:read`) + IANA working-hours schedule hygiene before
+ * dispatching a runtime supervision or inbox push notification.
+ */
+export const notifyRuntimeSupervisionWithSlackSchedule = (opts: {
+  readonly mobilePush: MobilePushServiceApi
+  readonly event: RuntimeSupervisionEvent
+  readonly isSlackThreadConversation: boolean
+  readonly notificationKind?: "reply" | "assigned_inbox_question" | "broadcast_notice" | undefined
+  readonly hasOpenQuestionWaitingOnUser?: boolean | undefined
+  readonly startedByProviderEvent?: boolean | undefined
+  readonly slackSnoozeActive?: boolean | undefined
+  readonly schedule?: WorkingHoursSchedule | undefined
+}): Effect.Effect<{ readonly delivered: boolean; readonly reason: string }> =>
+  Effect.gen(function* () {
+    const gate = shouldDeliverUserPushNotification({
+      isSlackThreadConversation: opts.isSlackThreadConversation,
+      notificationKind: opts.notificationKind ?? "assigned_inbox_question",
+      hasOpenQuestionWaitingOnUser: opts.hasOpenQuestionWaitingOnUser ?? false,
+      startedByProviderEvent: opts.startedByProviderEvent ?? false,
+      slackSnoozeActive: opts.slackSnoozeActive,
+      schedule: opts.schedule,
+      nowMs: opts.event.nowMs
+    })
+    if (!gate.deliver) {
+      return { delivered: false, reason: gate.reason }
+    }
+    yield* notifyRuntimeSupervisionEvent(opts.mobilePush, opts.event).pipe(Effect.ignore)
+    return { delivered: true, reason: gate.reason }
+  })

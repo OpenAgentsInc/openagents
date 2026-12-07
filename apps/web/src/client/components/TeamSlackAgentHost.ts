@@ -13,7 +13,9 @@ import {
 } from "@openagentsinc/shared/slack-agent.ts"
 import {
   SlackBindableProjectItem,
-  TeamSlackAgentPanel
+  TeamSlackAgentPanel,
+  TeamSlackOperationsSnapshot,
+  TeamSlackOperationsSubpanel
 } from "@openagentsinc/ui/workbench"
 import { isDesktopHost, openDesktopExternalUrl } from "../services/DesktopBridge.ts"
 import { invokeMobileRpc, isMobileHost } from "../services/MobileBridge.ts"
@@ -29,7 +31,8 @@ const LoadSlackBundleResult = UiSchema.TaggedEnum({
   Loaded: {
     overview: TeamSlackOverviewResponse,
     manifest: SlackManifestResponse,
-    projects: Schema.Array(SlackBindableProjectItem)
+    projects: Schema.Array(SlackBindableProjectItem),
+    operations: Schema.NullOr(TeamSlackOperationsSnapshot)
   },
   Failed: { message: Schema.String }
 })
@@ -53,6 +56,7 @@ const TeamSlackAgentHostModel = Schema.Struct({
   overview: Schema.NullOr(TeamSlackOverviewResponse),
   manifest: Schema.NullOr(SlackManifestResponse),
   projects: Schema.Array(SlackBindableProjectItem),
+  operations: Schema.NullOr(TeamSlackOperationsSnapshot),
   loading: Schema.Boolean,
   busy: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
@@ -91,7 +95,21 @@ const TeamSlackAgentHostMessage = UiSchema.TaggedEnum({
     monthlyBudgetUsdMicros: Schema.Number
   },
   RequestedRefresh: {},
-  RequestedExportCompliance: {}
+  RequestedExportCompliance: {},
+  RequestedCreateAutomation: {
+    title: Schema.String,
+    destinationChannelId: Schema.String,
+    cronOrOnceSpec: Schema.String,
+    instruction: Schema.String
+  },
+  RequestedDeleteAutomation: { automationId: Schema.String },
+  RequestedCancelWatch: { watchId: Schema.String },
+  RequestedConnectServiceAccount: { pluginName: Schema.String, accessToken: Schema.String },
+  RequestedDisconnectServiceAccount: { pluginName: Schema.String },
+  RequestedCreateWorkspaceRecipe: { name: Schema.String, repo: Schema.String, vcpus: Schema.Number },
+  RequestedStoreMemory: { subjectKey: Schema.String, text: Schema.String },
+  RequestedForgetMemory: { memoryId: Schema.String },
+  RequestedRestoreMemory: { memoryId: Schema.String }
 })
 type TeamSlackAgentHostMessage = typeof TeamSlackAgentHostMessage.Type
 
@@ -119,7 +137,7 @@ const openExternalLink = (url: string) => {
 
 const fetchSlackBundle = async (teamId: string): Promise<LoadSlackBundleResult> => {
   try {
-    const [ovRes, manRes, prjRes] = await Promise.all([
+    const [ovRes, manRes, prjRes, opsRes] = await Promise.all([
       fetch(`/api/teams/${encodeURIComponent(teamId)}/slack`, {
         credentials: "same-origin",
         cache: "no-store"
@@ -129,6 +147,10 @@ const fetchSlackBundle = async (teamId: string): Promise<LoadSlackBundleResult> 
         cache: "no-store"
       }),
       fetch(`/api/projects?teamId=${encodeURIComponent(teamId)}`, {
+        credentials: "same-origin",
+        cache: "no-store"
+      }),
+      fetch(`/api/teams/${encodeURIComponent(teamId)}/slack/operations`, {
         credentials: "same-origin",
         cache: "no-store"
       })
@@ -151,8 +173,11 @@ const fetchSlackBundle = async (teamId: string): Promise<LoadSlackBundleResult> 
     const projects: Array<SlackBindableProjectItem> = (prjJson.projects ?? [])
       .filter((p) => typeof p?.id === "string" && p.id.length > 0)
       .map((p) => ({ id: String(p.id), name: String(p.name || p.id) }))
+    const operations = opsRes.ok
+      ? ((await opsRes.json()) as TeamSlackOperationsSnapshot)
+      : null
 
-    return LoadSlackBundleResult.Loaded({ overview, manifest, projects })
+    return LoadSlackBundleResult.Loaded({ overview, manifest, projects, operations })
   } catch (err) {
     return LoadSlackBundleResult.Failed({
       message: err instanceof Error ? err.message : String(err)
@@ -245,6 +270,7 @@ export const TeamSlackAgentHost = Html.component({
     overview: null,
     manifest: null,
     projects: [],
+    operations: null,
     loading: false,
     busy: false,
     error: null,
@@ -281,6 +307,7 @@ export const TeamSlackAgentHost = Html.component({
             overview: result.overview,
             manifest: result.manifest,
             projects: [...result.projects],
+            operations: result.operations,
             loading: false,
             busy: false,
             error: null
@@ -384,43 +411,188 @@ export const TeamSlackAgentHost = Html.component({
     RequestedExportCompliance: ($) => {
       openExternalLink(`/api/teams/${encodeURIComponent($.props.teamId)}/slack/compliance/export`)
       return $.model
-    }
+    },
+
+    RequestedCreateAutomation: ($, payload) =>
+      $.evolve({ busy: true, error: null, notice: null }).run(
+        PostSlackJsonCmd.make({
+          method: "POST",
+          url: `/api/teams/${encodeURIComponent($.props.teamId)}/slack/automations`,
+          bodyJson: JSON.stringify({
+            title: payload.title,
+            triggerKind: "schedule",
+            cronOrOnceSpec: payload.cronOrOnceSpec,
+            instruction: payload.instruction,
+            destinationChannelId: payload.destinationChannelId,
+            destinationVisibility: "public"
+          }),
+          successNotice: `Saved scheduled automation "${payload.title}".`,
+          returnsOverview: false
+        })
+      ),
+
+    RequestedDeleteAutomation: ($, { automationId }) =>
+      $.evolve({ busy: true, error: null, notice: null }).run(
+        PostSlackJsonCmd.make({
+          method: "DELETE",
+          url: `/api/teams/${encodeURIComponent($.props.teamId)}/slack/automations/${encodeURIComponent(automationId)}`,
+          bodyJson: "{}",
+          successNotice: "Deleted automation.",
+          returnsOverview: false
+        })
+      ),
+
+    RequestedCancelWatch: ($, { watchId }) =>
+      $.evolve({ busy: true, error: null, notice: null }).run(
+        PostSlackJsonCmd.make({
+          method: "DELETE",
+          url: `/api/teams/${encodeURIComponent($.props.teamId)}/slack/watches/${encodeURIComponent(watchId)}`,
+          bodyJson: "{}",
+          successNotice: "Cancelled resource watch.",
+          returnsOverview: false
+        })
+      ),
+
+    RequestedConnectServiceAccount: ($, payload) =>
+      $.evolve({ busy: true, error: null, notice: null }).run(
+        PostSlackJsonCmd.make({
+          method: "POST",
+          url: `/api/teams/${encodeURIComponent($.props.teamId)}/slack/service-accounts`,
+          bodyJson: JSON.stringify(payload),
+          successNotice: `Connected shared service account for ${payload.pluginName}.`,
+          returnsOverview: false
+        })
+      ),
+
+    RequestedDisconnectServiceAccount: ($, { pluginName }) =>
+      $.evolve({ busy: true, error: null, notice: null }).run(
+        PostSlackJsonCmd.make({
+          method: "DELETE",
+          url: `/api/teams/${encodeURIComponent($.props.teamId)}/slack/service-accounts/${encodeURIComponent(pluginName)}`,
+          bodyJson: "{}",
+          successNotice: `Disconnected service account for ${pluginName}.`,
+          returnsOverview: false
+        })
+      ),
+
+    RequestedCreateWorkspaceRecipe: ($, payload) =>
+      $.evolve({ busy: true, error: null, notice: null }).run(
+        PostSlackJsonCmd.make({
+          method: "POST",
+          url: `/api/teams/${encodeURIComponent($.props.teamId)}/slack/workspaces`,
+          bodyJson: JSON.stringify({
+            name: payload.name,
+            repositories: [{ provider: "github", identifier: payload.repo }],
+            setupScript: "pnpm install --offline || pnpm install",
+            vcpus: payload.vcpus
+          }),
+          successNotice: `Warmed zero-secret Workspace snapshot recipe "${payload.name}".`,
+          returnsOverview: false
+        })
+      ),
+
+    RequestedStoreMemory: ($, payload) =>
+      $.evolve({ busy: true, error: null, notice: null }).run(
+        PostSlackJsonCmd.make({
+          method: "POST",
+          url: `/api/teams/${encodeURIComponent($.props.teamId)}/slack/memories`,
+          bodyJson: JSON.stringify({
+            subjectKey: payload.subjectKey,
+            text: payload.text,
+            contradictAndRetireExistingSubject: true
+          }),
+          successNotice: `Stored scoped memory for "${payload.subjectKey}".`,
+          returnsOverview: false
+        })
+      ),
+
+    RequestedForgetMemory: ($, { memoryId }) =>
+      $.evolve({ busy: true, error: null, notice: null }).run(
+        PostSlackJsonCmd.make({
+          method: "POST",
+          url: `/api/teams/${encodeURIComponent($.props.teamId)}/slack/memories/${encodeURIComponent(memoryId)}/forget`,
+          bodyJson: "{}",
+          successNotice: "Archived memory.",
+          returnsOverview: false
+        })
+      ),
+
+    RequestedRestoreMemory: ($, { memoryId }) =>
+      $.evolve({ busy: true, error: null, notice: null }).run(
+        PostSlackJsonCmd.make({
+          method: "POST",
+          url: `/api/teams/${encodeURIComponent($.props.teamId)}/slack/memories/${encodeURIComponent(memoryId)}/restore`,
+          bodyJson: "{}",
+          successNotice: "Restored archived memory.",
+          returnsOverview: false
+        })
+      )
   },
 
   view: (h, model) => {
     const props = h.props
-    return TeamSlackAgentPanel(h, {
-      key: `slack-agent-panel-${props.teamId}`,
-      props: {
-        teamId: props.teamId,
-        teamName: props.teamName,
-        canManage: props.canManage,
-        overview: model.overview,
-        manifest: model.manifest,
-        projects: model.projects,
-        loading: model.loading,
-        busy: model.busy,
-        error: model.error,
-        notice: model.notice
-      },
-      onEmit: {
-        RequestedOpenExternalUrl: ({ url }) =>
-          TeamSlackAgentHostMessage.RequestedOpenUrl({ url }),
-        RequestedConnectWorkspace: (req) =>
-          TeamSlackAgentHostMessage.RequestedConnectWorkspace(req),
-        RequestedSocketControl: ({ action }) =>
-          TeamSlackAgentHostMessage.RequestedSocketControl({ action }),
-        RequestedDisconnectWorkspace: () =>
-          TeamSlackAgentHostMessage.RequestedDisconnect(),
-        RequestedSendTestMessage: ({ channel, message }) =>
-          TeamSlackAgentHostMessage.RequestedSendTest({ channel, message }),
-        RequestedSyncChannels: () => TeamSlackAgentHostMessage.RequestedSyncChannels(),
-        RequestedUpsertChannel: (req) =>
-          TeamSlackAgentHostMessage.RequestedUpsertChannel(req),
-        RequestedRefresh: () => TeamSlackAgentHostMessage.RequestedRefresh(),
-        RequestedExportCompliance: () =>
-          TeamSlackAgentHostMessage.RequestedExportCompliance()
-      }
-    })
+    return h.div.class("flex flex-col gap-6").children(
+      TeamSlackAgentPanel(h, {
+        key: `slack-agent-panel-${props.teamId}`,
+        props: {
+          teamId: props.teamId,
+          teamName: props.teamName,
+          canManage: props.canManage,
+          overview: model.overview,
+          manifest: model.manifest,
+          projects: model.projects,
+          loading: model.loading,
+          busy: model.busy,
+          error: model.error,
+          notice: model.notice
+        },
+        onEmit: {
+          RequestedOpenExternalUrl: ({ url }) =>
+            TeamSlackAgentHostMessage.RequestedOpenUrl({ url }),
+          RequestedConnectWorkspace: (req) =>
+            TeamSlackAgentHostMessage.RequestedConnectWorkspace(req),
+          RequestedSocketControl: ({ action }) =>
+            TeamSlackAgentHostMessage.RequestedSocketControl({ action }),
+          RequestedDisconnectWorkspace: () =>
+            TeamSlackAgentHostMessage.RequestedDisconnect(),
+          RequestedSendTestMessage: ({ channel, message }) =>
+            TeamSlackAgentHostMessage.RequestedSendTest({ channel, message }),
+          RequestedSyncChannels: () => TeamSlackAgentHostMessage.RequestedSyncChannels(),
+          RequestedUpsertChannel: (req) =>
+            TeamSlackAgentHostMessage.RequestedUpsertChannel(req),
+          RequestedRefresh: () => TeamSlackAgentHostMessage.RequestedRefresh(),
+          RequestedExportCompliance: () =>
+            TeamSlackAgentHostMessage.RequestedExportCompliance()
+        }
+      }),
+      TeamSlackOperationsSubpanel(h, {
+        key: `slack-ops-subpanel-${props.teamId}`,
+        props: {
+          canManage: props.canManage,
+          busy: model.busy,
+          operations: model.operations
+        },
+        onEmit: {
+          RequestedCreateAutomation: (p) =>
+            TeamSlackAgentHostMessage.RequestedCreateAutomation(p),
+          RequestedDeleteAutomation: (p) =>
+            TeamSlackAgentHostMessage.RequestedDeleteAutomation(p),
+          RequestedCancelWatch: (p) =>
+            TeamSlackAgentHostMessage.RequestedCancelWatch(p),
+          RequestedConnectServiceAccount: (p) =>
+            TeamSlackAgentHostMessage.RequestedConnectServiceAccount(p),
+          RequestedDisconnectServiceAccount: (p) =>
+            TeamSlackAgentHostMessage.RequestedDisconnectServiceAccount(p),
+          RequestedCreateWorkspaceRecipe: (p) =>
+            TeamSlackAgentHostMessage.RequestedCreateWorkspaceRecipe(p),
+          RequestedStoreMemory: (p) =>
+            TeamSlackAgentHostMessage.RequestedStoreMemory(p),
+          RequestedForgetMemory: (p) =>
+            TeamSlackAgentHostMessage.RequestedForgetMemory(p),
+          RequestedRestoreMemory: (p) =>
+            TeamSlackAgentHostMessage.RequestedRestoreMemory(p)
+        }
+      })
+    )
   }
 })

@@ -57,6 +57,35 @@ import {
   makeSlackWebApiClient,
   type SlackWebApiClient
 } from "./SlackWebApiClient.ts"
+import {
+  makeSlackActionReviewer,
+  type SlackActionReviewer
+} from "./SlackActionReviewer.ts"
+import {
+  makeSlackCodeUpkeepService,
+  type SlackCodeUpkeepService
+} from "./SlackCodeUpkeepService.ts"
+import {
+  makeSlackWatchesAndAutomationsService,
+  type SlackWatchesAndAutomationsService
+} from "./SlackWatchesAndAutomations.ts"
+import {
+  makeSlackCredentialProxy,
+  type SlackCredentialProxy
+} from "./SlackCredentialProxy.ts"
+import {
+  makeSlackWorkspaceSnapshotsAndCacheService,
+  type SlackWorkspaceSnapshotsAndCacheService
+} from "./SlackWorkspaceSnapshotsAndCache.ts"
+import {
+  makeSlackMemoryLifecycleService,
+  type SlackMemoryLifecycleService
+} from "./SlackMemoryAndSurfaces.ts"
+import {
+  makeSlackObjectLinksAndAnalyticsService,
+  type SlackObjectLinksAndAnalyticsService
+} from "./SlackObjectLinksAndAnalytics.ts"
+import { SLACK_CURATED_PROVIDER_CATALOG } from "@openagentsinc/shared/slack-provider-catalog.ts"
 
 export { SlackAgentServiceError }
 
@@ -71,6 +100,9 @@ export interface SlackAgentServiceOptions {
   readonly publicOrigin?: string | undefined
   readonly oauthClientId?: string | undefined
   readonly oauthClientSecret?: string | undefined
+  readonly allowedDomains?: ReadonlyArray<string> | undefined
+  readonly allowedBotUserIds?: ReadonlyArray<string> | undefined
+  readonly autoJoinNewChannels?: boolean | undefined
 }
 
 export interface SlackAgentServiceApi {
@@ -152,6 +184,13 @@ export interface SlackAgentServiceApi {
   }) => Effect.Effect<Record<string, unknown>, SlackAgentServiceError>
   readonly flushPendingEvents: () => Promise<void>
   readonly shutdown: () => void
+  readonly actionReviewer: SlackActionReviewer
+  readonly codeUpkeep: SlackCodeUpkeepService
+  readonly watchesAndAutomations: SlackWatchesAndAutomationsService
+  readonly credentialProxy: SlackCredentialProxy
+  readonly snapshotsAndCache: SlackWorkspaceSnapshotsAndCacheService
+  readonly memoryLifecycle: SlackMemoryLifecycleService
+  readonly objectLinksAndAnalytics: SlackObjectLinksAndAnalyticsService
 }
 
 export const makeSlackAgentServiceImpl = (deps: {
@@ -184,6 +223,28 @@ export const makeSlackAgentServiceImpl = (deps: {
     inFlightTasks.add(tracked)
   }
 
+  const actionReviewer = makeSlackActionReviewer()
+  const codeUpkeep = makeSlackCodeUpkeepService({ eventWaitMs: 30_000 })
+  const watchesAndAutomations = makeSlackWatchesAndAutomationsService()
+  const credentialProxy = makeSlackCredentialProxy({
+    keyRing,
+    signingSecret: process.env["OA_SESSION_SECRET"] ?? "oa-slack-cred-proxy-signing-secret"
+  })
+  for (const prov of SLACK_CURATED_PROVIDER_CATALOG) {
+    if (prov.domains.length > 0) {
+      credentialProxy.registerProviderManifest({
+        pluginName: prov.pluginName,
+        domains: prov.domains,
+        userOAuthEnabled: prov.authModel !== "service_account_only"
+      })
+    }
+  }
+  const snapshotsAndCache = makeSlackWorkspaceSnapshotsAndCacheService()
+  const memoryLifecycle = makeSlackMemoryLifecycleService()
+  const objectLinksAndAnalytics = makeSlackObjectLinksAndAnalyticsService({
+    cursorSecret: process.env["OA_SESSION_SECRET"] ?? "oa-slack-cursor-secret"
+  })
+
   let socketManagerRef: SlackSocketModeManager | null = null
   const processor = makeSlackEventProcessor({
     store,
@@ -194,7 +255,15 @@ export const makeSlackAgentServiceImpl = (deps: {
     interactionService,
     getSocketStatus: (teamId) =>
       socketManagerRef ? socketManagerRef.getStatus(teamId) : { connected: false, lastError: null },
-    fetchImpl: fetchFn
+    fetchImpl: fetchFn,
+    actionReviewer,
+    watchesAndAutomations,
+    credentialProxy,
+    memoryLifecycle,
+    ...(options?.allowedDomains ? { allowedDomains: options.allowedDomains } : {}),
+    ...(options?.allowedBotUserIds ? { allowedBotUserIds: options.allowedBotUserIds } : {}),
+    ...(options?.autoJoinNewChannels !== undefined ? { autoJoinNewChannels: options.autoJoinNewChannels } : {}),
+    ...(options?.publicOrigin ? { publicOrigin: options.publicOrigin } : {})
   })
 
   const socketManager: SlackSocketModeManager = makeSlackSocketModeManager({
@@ -918,7 +987,15 @@ export const makeSlackAgentServiceImpl = (deps: {
 
     shutdown: () => {
       socketManager.stopAll()
-    }
+    },
+
+    actionReviewer,
+    codeUpkeep,
+    watchesAndAutomations,
+    credentialProxy,
+    snapshotsAndCache,
+    memoryLifecycle,
+    objectLinksAndAnalytics
   }
 }
 
