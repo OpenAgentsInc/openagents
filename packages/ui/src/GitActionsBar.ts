@@ -11,8 +11,8 @@ import {
   type WorkspaceGitStackedAction
 } from "@openagentsinc/shared/workspace.ts"
 import { Alert } from "./Alert.ts"
-import { Badge } from "./Badge.ts"
 import { Icon } from "./Icon.ts"
+import { RingGlyph } from "./RingGlyph.ts"
 
 export const GitActionsBarProps = Schema.Struct({
   status: Schema.NullOr(WorkspaceGitStatus),
@@ -219,7 +219,8 @@ export const GitActionsBar = Html.component({
       )
     },
     ToggledHookLog: ($) => $.evolve({ hookLogExpanded: !$.model.hookLogExpanded }),
-    ClickedRefresh: ($) => $.emit(GitActionsBarEvents.RequestedRefreshStatus())
+    ClickedRefresh: ($) =>
+      $.evolve({ actionMenuOpen: false }).emit(GitActionsBarEvents.RequestedRefreshStatus())
   },
   view: (h, model) => {
     const props = h.props
@@ -256,15 +257,15 @@ export const GitActionsBar = Html.component({
     const formatActionTitle = (a: WorkspaceGitStackedAction): string => {
       switch (a) {
         case "commit":
-          return "Commit changes"
+          return "Commit"
         case "push":
-          return "Push commits"
+          return "Push"
         case "create_pr":
-          return "Push & create pull request"
+          return "Open PR"
         case "commit_push":
-          return "Commit & push"
+          return "Commit and push"
         case "commit_push_pr":
-          return "Commit, push & create PR"
+          return "Commit and PR"
       }
     }
 
@@ -287,8 +288,7 @@ export const GitActionsBar = Html.component({
                 .prop("disabled", busy || !canMutate)
                 .on("click", () => GitActionsBarMessage.ToggledBranchMenu())
                 .children(
-                  Icon(h, { name: "git-branch", size: 12 }),
-                  h.span.class("max-w-28 truncate font-mono").children(status.branch || "HEAD"),
+                  h.span.class("oa-git-branch-name").children(status.branch || "HEAD"),
                   status.ahead > 0
                     ? h.span
                         .class("inline-flex items-center gap-0.5 text-tertiary")
@@ -301,7 +301,7 @@ export const GitActionsBar = Html.component({
                         .attr("aria-label", `${status.behind} behind`)
                         .children(Icon(h, { name: "arrow-down", size: 14 }), String(status.behind))
                     : null,
-                  Icon(h, { name: "chevron-down", size: 11 })
+                  Icon(h, { name: "chevron-down", size: 14 })
                 ),
 
               model.branchMenuOpen
@@ -313,7 +313,7 @@ export const GitActionsBar = Html.component({
                         .class("oa-diff-find-input")
                         .attrs({
                           type: "text",
-                          placeholder: "Filter branches…",
+                          placeholder: "Find branch",
                           "aria-label": "Filter branches",
                           "data-testid": "git-branch-search"
                         })
@@ -336,11 +336,11 @@ export const GitActionsBar = Html.component({
                               GitActionsBarMessage.SelectedBranch({ branch: br.name })
                             )
                             .children(
-                              h.span.class("truncate font-mono text-xs").children(br.name),
+                              h.span.class("truncate").children(br.name),
                               br.current
                                 ? Icon(h, { name: "check", size: 12, className: "shrink-0" })
                                 : br.isRemote
-                                  ? h.span.class("text-2xs text-tertiary").children("remote")
+                                  ? Icon(h, { name: "cloud", size: 12, className: "shrink-0 text-tertiary" })
                                   : null
                             )
                         )
@@ -350,7 +350,7 @@ export const GitActionsBar = Html.component({
                           .class("oa-diff-find-input flex-1")
                           .attrs({
                             type: "text",
-                            placeholder: "New branch name…",
+                            placeholder: "New branch",
                             "aria-label": "New branch name",
                             "data-testid": "git-create-branch-input"
                           })
@@ -367,33 +367,14 @@ export const GitActionsBar = Html.component({
                       )
                     )
                 : null
-            ),
-
-            // Isolated worktree toggle
-            h.button
-              .class("oa-diff-ctrl-btn")
-              .attrs({
-                type: "button",
-                "aria-pressed": status.isWorktree ? "true" : "false",
-                "data-active": status.isWorktree ? "true" : undefined,
-                "data-testid": "git-worktree-toggle",
-                title: status.isWorktree
-                  ? "Isolated git worktree active"
-                  : "Switch to isolated git worktree"
-              })
-              .prop("disabled", busy || !canMutate)
-              .on("click", () => GitActionsBarMessage.ToggledWorktree())
-              .children(
-                Icon(h, { name: "layers", size: 12 }),
-                h.span(status.isWorktree ? "Worktree" : "Local")
-              )
+            )
           ),
 
-          // Right: Stacked Git Action Split Button
+          // Right: the one action, then every other action behind `···`.
           canMutate
-            ? h.div.class("relative flex items-center").children(
+            ? h.div.class("relative flex items-center gap-1").children(
                 h.button
-                  .class("oa-diff-ctrl-btn oa-diff-ctrl-btn-primary oa-git-split-main")
+                  .class("oa-diff-ctrl-btn oa-diff-ctrl-btn-primary")
                   .attrs({
                     type: "button",
                     title: quick.hint ?? quick.label,
@@ -402,15 +383,11 @@ export const GitActionsBar = Html.component({
                   .prop("disabled", quick.disabled)
                   .on("click", () => GitActionsBarMessage.TriggeredQuickAction())
                   .children(
-                    Icon(h, {
-                      name: busy ? "loader" : quick.kind === "run_pull" ? "download" : "git-commit",
-                      size: 12,
-                      className: busy ? "animate-spin" : undefined
-                    }),
+                    busy ? RingGlyph(h, { state: "working", size: 12, decorative: true }) : null,
                     h.span(quick.label)
                   ),
                 h.button
-                  .class("oa-diff-ctrl-btn oa-git-split-caret")
+                  .class("oa-diff-ctrl-icon-btn")
                   .attrs({
                     type: "button",
                     "aria-label": "More git actions",
@@ -420,7 +397,7 @@ export const GitActionsBar = Html.component({
                   })
                   .prop("disabled", busy)
                   .on("click", () => GitActionsBarMessage.ToggledActionMenu())
-                  .children(Icon(h, { name: "chevron-down", size: 12 })),
+                  .children(Icon(h, { name: "more-horizontal", size: 14 })),
 
                 model.actionMenuOpen
                   ? h.div
@@ -441,19 +418,31 @@ export const GitActionsBar = Html.component({
                             .on("click", () =>
                               GitActionsBarMessage.OpenedActionForm({ action: item.id })
                             )
-                            .children(
-                              h.span.class("text-xs").children(item.label),
-                              item.disabledReason
-                                ? h.span.class("text-2xs text-tertiary truncate max-w-28").children(
-                                    item.disabledReason
-                                  )
-                                : null
-                            )
-                        )
+                            .children(h.span(item.label))
+                        ),
+                        h.button
+                          .class("oa-git-branch-item")
+                          .attrs({
+                            type: "button",
+                            role: "menuitemcheckbox",
+                            "aria-checked": status.isWorktree ? "true" : "false",
+                            "data-testid": "git-worktree-toggle"
+                          })
+                          .prop("disabled", busy)
+                          .on("click", () => GitActionsBarMessage.ToggledWorktree())
+                          .children(
+                            h.span("Worktree"),
+                            status.isWorktree ? Icon(h, { name: "check", size: 14 }) : null
+                          ),
+                        h.button
+                          .class("oa-git-branch-item")
+                          .attrs({ type: "button", role: "menuitem", "data-testid": "git-refresh" })
+                          .on("click", () => GitActionsBarMessage.ClickedRefresh())
+                          .children(h.span("Refresh"))
                       )
                   : null
               )
-            : Badge(h, { color: "secondary", variant: "soft", size: "sm", children: "Read-only" })
+            : h.span.class("oa-git-readonly").children("Read-only")
         ),
 
         // Stacked action confirmation / Commit & PR compose card
@@ -463,7 +452,7 @@ export const GitActionsBar = Html.component({
               .attrs({ "data-testid": "git-action-form" })
               .children(
                 h.div.class("flex items-center justify-between gap-2").children(
-                  h.span.class("text-xs font-medium text-primary").children(formatActionTitle(activeForm)),
+                  h.span.class("oa-git-form-title").children(formatActionTitle(activeForm)),
                   h.div.class("flex items-center gap-1").children(
                     h.button
                       .class("oa-diff-ctrl-btn")
@@ -471,8 +460,10 @@ export const GitActionsBar = Html.component({
                       .prop("disabled", Boolean(props.generatingText))
                       .on("click", () => GitActionsBarMessage.ClickedGenerateText())
                       .children(
-                        Icon(h, { name: "sparkles", size: 11 }),
-                        h.span(props.generatingText ? "Generating…" : "Generate")
+                        props.generatingText
+                          ? RingGlyph(h, { state: "working", size: 12, decorative: true })
+                          : null,
+                        h.span("Generate")
                       ),
                     h.button
                       .class("oa-diff-ctrl-icon-btn")
@@ -485,21 +476,21 @@ export const GitActionsBar = Html.component({
                 showDefaultBranchWarn
                   ? h.div.class("oa-git-default-warn").children(
                       h.span.class("text-xs text-secondary").children(
-                        `You are on default branch "${status.branch}". Create a feature branch before pushing?`
+                        `You are on ${status.branch}.`
                       ),
                       h.label.class("flex items-center gap-1.5 text-xs text-primary cursor-pointer").children(
                         h.input
                           .attrs({ type: "checkbox", "data-testid": "git-feature-branch-checkbox" })
                           .prop("checked", model.featureBranch)
                           .on("change", () => GitActionsBarMessage.ToggledFeatureBranch()),
-                        h.span("Create feature branch")
+                        h.span("New branch")
                       ),
                       model.featureBranch
                         ? h.input
                             .class("oa-diff-find-input")
                             .attrs({
                               type: "text",
-                              placeholder: "Optional feature branch name…",
+                              placeholder: "Branch name",
                               "data-testid": "git-feature-branch-input"
                             })
                             .value(model.featureBranchName)
@@ -515,7 +506,7 @@ export const GitActionsBar = Html.component({
                       .class("oa-diff-find-input")
                       .attrs({
                         type: "text",
-                        placeholder: "Commit message (leave blank to auto-generate)…",
+                        placeholder: "Commit message",
                         "aria-label": "Commit message",
                         "data-testid": "git-commit-message-input"
                       })
@@ -531,7 +522,7 @@ export const GitActionsBar = Html.component({
                         .class("oa-diff-find-input")
                         .attrs({
                           type: "text",
-                          placeholder: "Pull request title…",
+                          placeholder: "Title",
                           "aria-label": "Pull request title",
                           "data-testid": "git-pr-title-input"
                         })
@@ -543,7 +534,7 @@ export const GitActionsBar = Html.component({
                         .class("oa-diff-comment-input")
                         .attrs({
                           rows: "3",
-                          placeholder: "Pull request description…",
+                          placeholder: "Description",
                           "aria-label": "Pull request body",
                           "data-testid": "git-pr-body-input"
                         })
@@ -554,7 +545,7 @@ export const GitActionsBar = Html.component({
                           .attrs({ type: "checkbox", "data-testid": "git-pr-draft-checkbox" })
                           .prop("checked", model.draftPr)
                           .on("change", () => GitActionsBarMessage.ToggledDraftPr()),
-                        h.span("Open as draft PR")
+                        h.span("Draft")
                       )
                     )
                   : null,
@@ -572,7 +563,7 @@ export const GitActionsBar = Html.component({
                     .on("click", () =>
                       GitActionsBarMessage.SubmittedActionForm({ forceFeatureBranch: false })
                     )
-                    .children(busy ? "Running…" : "Run")
+                    .children("Run")
                 )
               )
           : null,
@@ -583,13 +574,11 @@ export const GitActionsBar = Html.component({
               .class("oa-git-pr-banner")
               .attrs({ "data-testid": "git-pr-created" })
               .children(
-                Icon(h, { name: "git-pull-request", size: 12 }),
+                Icon(h, { name: "git-pull-request", size: 14 }),
                 h.a
-                  .class("text-xs font-mono text-primary underline truncate")
+                  .class("text-primary underline truncate")
                   .attrs({ href: props.lastPrUrl, target: "_blank", rel: "noopener noreferrer" })
-                  .children(
-                    props.lastPrNumber ? `PR #${props.lastPrNumber} · ${props.lastPrUrl}` : props.lastPrUrl
-                  )
+                  .children(props.lastPrNumber ? `PR #${props.lastPrNumber}` : "Pull request")
               )
           : null,
 
@@ -598,8 +587,7 @@ export const GitActionsBar = Html.component({
           ? Alert(h, {
               color: "danger",
               variant: "soft",
-              title: "Git action failed",
-              description: props.lastError,
+              title: props.lastError,
               attrs: { "data-testid": "git-action-error" }
             })
           : null,
@@ -615,10 +603,7 @@ export const GitActionsBar = Html.component({
                   .attrs({ type: "button" })
                   .on("click", () => GitActionsBarMessage.ToggledHookLog())
                   .children(
-                    h.span.class("flex items-center gap-1.5 text-xs font-mono text-secondary").children(
-                      Icon(h, { name: "terminal", size: 11 }),
-                      h.span(`Git output (${hookLines.length} lines)`)
-                    ),
+                    h.span("Output"),
                     Icon(h, {
                       name: model.hookLogExpanded ? "chevron-up" : "chevron-down",
                       size: 11

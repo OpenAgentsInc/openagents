@@ -2871,20 +2871,20 @@
     Diff Viewer
   ============================================= */
   .oa-diff {
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-lg);
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-control);
     overflow: hidden;
-    background-color: var(--codeblock-background-color);
+    background-color: var(--oa-surface-0);
   }
 
   .oa-diff-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
-    padding: 5px 8px;
-    border-bottom: 1px solid var(--color-border);
-    background-color: var(--color-surface-tertiary);
+    gap: 8px;
+    min-height: 36px;
+    padding: 0 8px 0 12px;
+    border-bottom: 1px solid var(--oa-hairline-subtle);
   }
 
   .oa-diff-path {
@@ -2901,9 +2901,8 @@
     align-items: baseline;
     min-width: 0;
     overflow: hidden;
-    font-family: var(--font-mono);
-    font-size: var(--text-micro);
-    line-height: 1.3;
+    font-size: var(--text-ui);
+    line-height: 18px;
   }
 
   .oa-diff-path-dir {
@@ -2912,7 +2911,7 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    color: var(--color-text-secondary);
+    color: var(--oa-ink-muted);
   }
 
   .oa-diff-path-file {
@@ -2925,8 +2924,36 @@
   .oa-diff-stats {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 8px;
     flex-shrink: 0;
+  }
+
+  /* A change count: tabular `+N −N` text behind a 2px semantic bar. */
+  .oa-diff-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--oa-ink-body);
+    font-size: var(--text-micro);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .oa-diff-count::before {
+    content: "";
+    width: 2px;
+    height: 10px;
+    background: var(--oa-sem-ok);
+  }
+
+  .oa-diff-count[data-kind="del"]::before {
+    background: var(--oa-sem-alert);
+  }
+
+  .oa-diff-status {
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    line-height: 16px;
   }
 
   .oa-diff-body {
@@ -2937,26 +2964,28 @@
     line-height: 1.45;
   }
 
+  /* An added or removed line carries a 2px semantic bar. No row is filled. */
   .oa-diff-line {
     display: grid;
     grid-template-columns: 32px 32px minmax(0, 1fr);
     padding: 0 6px;
+    border-left: 2px solid transparent;
+    color: var(--oa-ink-body);
     white-space: pre;
   }
 
   .oa-diff-line[data-kind="add"] {
-    background-color: rgb(34 197 94 / 16%);
-    color: var(--color-text-success);
+    border-left-color: var(--oa-sem-ok);
+    color: var(--oa-ink-primary);
   }
 
   .oa-diff-line[data-kind="del"] {
-    background-color: rgb(239 68 68 / 16%);
-    color: var(--color-text-danger-soft);
+    border-left-color: var(--oa-sem-alert);
+    color: var(--oa-ink-muted);
   }
 
   .oa-diff-line[data-kind="hunk"] {
-    background-color: var(--color-background-info-surface);
-    color: var(--color-text-info-surface);
+    color: var(--oa-ink-muted);
     padding-top: 2px;
     padding-bottom: 2px;
   }
@@ -3421,7 +3450,9 @@
   .oa-diff-panel {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 8px;
+    min-width: 0;
+    font-size: var(--text-ui);
   }
 
   .oa-diff-toolbar {
@@ -3429,127 +3460,188 @@
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 4px;
+    gap: 8px;
   }
 
+  /* The source of the diff: quiet words. The open one is bright. */
   .oa-diff-source-tabs {
     display: inline-flex;
     align-items: center;
-    gap: 1px;
-    padding: 2px;
-    border-radius: var(--oa-radius-control);
-    border: 1px solid var(--color-border-default);
-    background: var(--color-surface-subtle);
+    gap: 16px;
   }
 
   .oa-diff-source-tab {
+    min-height: 28px;
+    padding: 0;
     border: 0;
-    background: transparent;
-    color: var(--color-text-secondary);
-    font-size: var(--text-micro);
-    font-weight: 500;
-    padding: 2px 6px;
     border-radius: var(--oa-radius-control);
+    background: transparent;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-ui);
     cursor: pointer;
     white-space: nowrap;
+    transition: color var(--oa-dur-fast) var(--oa-ease);
   }
 
-  .oa-diff-source-tab:hover {
-    color: var(--color-text-primary);
-  }
-
+  .oa-diff-source-tab:hover,
   .oa-diff-source-tab[data-active="true"] {
-    background: var(--color-surface);
-    color: var(--color-text-primary);
+    color: var(--oa-ink-primary);
+  }
+
+  .oa-diff-source-tab:focus-visible {
+    outline: 1px solid var(--oa-hairline-strong);
+    outline-offset: 4px;
   }
 
   .oa-diff-subbar {
     display: flex;
     align-items: center;
-    gap: 5px;
+    gap: 8px;
   }
 
   .oa-diff-select {
     min-width: 0;
-    height: 22px;
-    padding: 0 6px;
+    height: 28px;
+    padding: 0 8px;
     border-radius: var(--oa-radius-control);
-    border: 1px solid var(--color-border-default);
-    background: var(--color-surface);
-    color: var(--color-text-primary);
-    font-size: var(--text-micro);
+    border: 1px solid var(--oa-hairline);
+    background: transparent;
+    color: var(--oa-ink-body);
+    font-size: var(--text-ui);
   }
 
   .oa-diff-controls {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 4px;
+    gap: 8px;
+  }
+
+  .oa-diff-totals {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* The file list: flat rows on hairlines, no cards. */
+  .oa-diff-files {
+    display: flex;
+    flex-direction: column;
+    border-bottom: 1px solid var(--oa-hairline-subtle);
+  }
+
+  .oa-diff-files > .oa-diff {
+    border: 0;
+    border-top: 1px solid var(--oa-hairline-subtle);
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .oa-diff-files > .oa-diff > .oa-diff-header {
+    padding: 0;
+    border-bottom: 0;
+  }
+
+  .oa-diff-files > .oa-diff > .oa-diff-body {
+    margin-bottom: 8px;
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-control);
+    background: var(--oa-surface-0);
+  }
+
+  /* File actions wait for the pointer or the keyboard. Touch always shows them. */
+  @media (hover: hover) {
+    .oa-diff-files .oa-diff-stats > :is(button, .oa-btn) {
+      opacity: 0;
+      transition: opacity var(--oa-dur-fast) var(--oa-ease);
+    }
+
+    .oa-diff-files .oa-diff-header:is(:hover, :focus-within) .oa-diff-stats > :is(button, .oa-btn) {
+      opacity: 1;
+    }
+  }
+
+  .oa-diff-skeleton {
+    height: 96px;
+    border-radius: var(--oa-radius-control);
+    background: var(--oa-surface-2);
+  }
+
+  .oa-diff-comment-target {
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
   }
 
   .oa-diff-ctrl-btn {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
-    height: 22px;
-    padding: 0 6px;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
     border-radius: var(--oa-radius-control);
-    border: 1px solid var(--color-border-default);
-    background: var(--color-surface);
-    color: var(--color-text-secondary);
-    font-size: var(--text-micro);
-    font-weight: 500;
+    border: 1px solid var(--oa-hairline);
+    background: transparent;
+    color: var(--oa-ink-body);
+    font-size: var(--text-ui);
     cursor: pointer;
     white-space: nowrap;
+    transition: color var(--oa-dur-fast) var(--oa-ease), border-color var(--oa-dur-fast) var(--oa-ease);
   }
 
   .oa-diff-ctrl-btn:hover:not(:disabled) {
-    color: var(--color-text-primary);
-    border-color: var(--color-border-strong);
-    background: var(--color-surface-subtle);
+    color: var(--oa-ink-primary);
+    border-color: var(--oa-hairline-strong);
   }
 
   .oa-diff-ctrl-btn:disabled {
-    opacity: 0.45;
+    color: var(--oa-ink-faint);
     cursor: not-allowed;
   }
 
+  /* The one action of a bar: bright ink on a strong hairline. Never a fill. */
   .oa-diff-ctrl-btn[data-active="true"],
   .oa-diff-ctrl-btn-primary {
-    background: var(--color-text-primary);
-    color: var(--color-surface);
-    border-color: var(--color-text-primary);
-  }
-
-  .oa-diff-ctrl-btn[data-active="true"]:hover:not(:disabled),
-  .oa-diff-ctrl-btn-primary:hover:not(:disabled) {
-    opacity: 0.9;
-    background: var(--color-text-primary);
-    color: var(--color-surface);
+    color: var(--oa-ink-primary);
+    border-color: var(--oa-hairline-strong);
   }
 
   .oa-diff-ctrl-icon-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
-    height: 22px;
+    width: 28px;
+    height: 28px;
     border: 0;
     border-radius: var(--oa-radius-control);
     background: transparent;
-    color: var(--color-text-tertiary);
+    color: var(--oa-ink-muted);
     cursor: pointer;
+    transition: color var(--oa-dur-fast) var(--oa-ease);
   }
 
-  .oa-diff-ctrl-icon-btn:hover:not(:disabled) {
-    color: var(--color-text-primary);
-    background: var(--color-surface-subtle);
+  .oa-diff-ctrl-icon-btn:hover:not(:disabled),
+  .oa-diff-ctrl-icon-btn[aria-pressed="true"] {
+    color: var(--oa-ink-primary);
   }
 
   .oa-diff-ctrl-icon-btn:disabled {
-    opacity: 0.35;
+    color: var(--oa-ink-faint);
     cursor: not-allowed;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .oa-diff-source-tab,
+    .oa-diff-ctrl-btn,
+    .oa-diff-ctrl-icon-btn,
+    .oa-diff-files .oa-diff-stats > * {
+      transition: none;
+    }
   }
 
   .oa-diff-find-bar {
@@ -3565,13 +3657,13 @@
   .oa-diff-find-input {
     width: 100%;
     min-width: 0;
-    height: 24px;
-    padding: 0 7px;
+    height: 28px;
+    padding: 0 8px;
     border-radius: var(--oa-radius-control);
-    border: 1px solid var(--color-border-default);
-    background: var(--color-surface);
-    color: var(--color-text-primary);
-    font-size: 12px;
+    border: 1px solid var(--oa-hairline);
+    background: transparent;
+    color: var(--oa-ink-primary);
+    font-size: var(--text-ui);
   }
 
   .oa-diff-find-bar .oa-diff-find-input {
@@ -3628,18 +3720,19 @@
     line-height: 1.5;
   }
 
-  .oa-diff-split-cell + .oa-diff-split-cell {
-    border-left: 1px solid var(--color-border-default);
+  .oa-diff-split-cell {
+    border-left: 2px solid transparent;
+    color: var(--oa-ink-body);
   }
 
   .oa-diff-split-cell[data-kind="add"] {
-    background: var(--color-surface-subtle);
-    font-weight: 500;
+    border-left-color: var(--oa-sem-ok);
+    color: var(--oa-ink-primary);
   }
 
   .oa-diff-split-cell[data-kind="del"] {
-    background: var(--color-surface-subtle);
-    opacity: 0.78;
+    border-left-color: var(--oa-sem-alert);
+    color: var(--oa-ink-muted);
   }
 
   .oa-diff-comment-box {
@@ -3857,29 +3950,27 @@
   .oa-git-bar-wrap {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    padding-bottom: 5px;
-    border-bottom: 1px solid var(--color-border-subtle);
+    gap: 8px;
+    font-size: var(--text-ui);
   }
 
   .oa-git-bar {
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
-    gap: 4px;
+    gap: 8px;
   }
 
-  .oa-git-split-main {
-    border-top-right-radius: 0;
-    border-bottom-right-radius: 0;
+  .oa-git-branch-name {
+    max-width: 14rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
-  .oa-git-split-caret {
-    border-top-left-radius: 0;
-    border-bottom-left-radius: 0;
-    border-left: 0;
-    padding: 0 5px;
+  .oa-git-readonly {
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
   }
 
   .oa-git-popover {
@@ -3892,8 +3983,8 @@
     flex-direction: column;
     gap: 6px;
     padding: 8px;
-    border-radius: 8px;
-    border: 1px solid var(--color-border-strong);
+    border-radius: var(--oa-radius-card);
+    border: 1px solid var(--oa-hairline);
     background: var(--oa-surface-1);
   }
 
@@ -3916,21 +4007,26 @@
     justify-content: space-between;
     gap: 6px;
     width: 100%;
-    padding: 4px 6px;
+    min-height: 28px;
+    padding: 0 8px;
     border: 0;
     border-radius: var(--oa-radius-control);
     background: transparent;
-    color: var(--color-text-primary);
+    color: var(--oa-ink-body);
+    font-size: var(--text-ui);
     cursor: pointer;
     text-align: left;
   }
 
-  .oa-git-branch-item:hover:not(:disabled) {
-    background: var(--color-surface-subtle);
+  .oa-git-branch-item:hover:not(:disabled),
+  .oa-git-branch-item[data-current="true"],
+  .oa-git-branch-item[aria-checked="true"] {
+    color: var(--oa-ink-primary);
+    background: var(--oa-surface-2);
   }
 
   .oa-git-branch-item:disabled {
-    opacity: 0.45;
+    color: var(--oa-ink-faint);
     cursor: not-allowed;
   }
 
@@ -3946,36 +4042,35 @@
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 8px;
-    border-radius: 8px;
-    border: 1px solid var(--color-border-default);
-    background: var(--color-surface-subtle);
+    padding: 12px;
+    border-radius: var(--oa-radius-card);
+    background: var(--oa-surface-1);
+  }
+
+  .oa-git-form-title {
+    color: var(--oa-ink-primary);
+    font-size: var(--text-ui);
+    font-weight: 500;
   }
 
   .oa-git-default-warn {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    padding: 6px 8px;
-    border-radius: var(--oa-radius-control);
-    border: 1px solid var(--color-border-strong);
-    background: var(--color-surface);
+    gap: 6px;
+    color: var(--oa-ink-body);
   }
 
   .oa-git-pr-banner {
     display: flex;
     align-items: center;
-    gap: 6px;
-    padding: 5px 8px;
-    border-radius: var(--oa-radius-control);
-    border: 1px solid var(--color-border-default);
-    background: var(--color-surface-subtle);
+    gap: 8px;
+    color: var(--oa-ink-body);
   }
 
   .oa-git-hook-console {
-    border: 1px solid var(--color-border-default);
+    border: 1px solid var(--oa-hairline);
     border-radius: var(--oa-radius-control);
-    background: var(--color-surface);
+    background: var(--oa-surface-0);
     overflow: hidden;
   }
 
@@ -3984,10 +4079,12 @@
     align-items: center;
     justify-content: space-between;
     width: 100%;
-    padding: 5px 8px;
+    min-height: 28px;
+    padding: 0 8px;
     border: 0;
-    background: var(--color-surface-subtle);
-    color: var(--color-text-secondary);
+    background: transparent;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
     cursor: pointer;
   }
 

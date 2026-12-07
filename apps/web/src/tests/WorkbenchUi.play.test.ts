@@ -181,19 +181,23 @@ describe("Issue #32 Workbench UI Play Tests (DiffPanel, ContextChips, FileEditor
         yield* play.expect(Locator.testId("diff-repo-select")).toExist()
 
         // Hide test files toggle hides src/greet.test.ts
+        yield* play.click(Locator.testId("diff-more"))
         yield* play.click(Locator.testId("diff-hide-tests-toggle"))
         yield* play.expect(Locator.text("src/greet.ts")).toExist()
         yield* play.expect(Locator.text("src/greet.test.ts")).toBeAbsent()
 
         // Un-hide test files
+        yield* play.click(Locator.testId("diff-more"))
         yield* play.click(Locator.testId("diff-hide-tests-toggle"))
         yield* play.expect(Locator.text("src/greet.test.ts")).toExist()
 
         // Toggle Unified -> Split layout
+        yield* play.click(Locator.testId("diff-more"))
         yield* play.click(Locator.testId("diff-layout-toggle"))
         yield* play.expect(Locator.testId("diff-split-view")).toExist()
 
         // Toggle back to Unified
+        yield* play.click(Locator.testId("diff-more"))
         yield* play.click(Locator.testId("diff-layout-toggle"))
 
         // Find across diffs (open find bar + search targetNeedle across 2 files)
@@ -205,6 +209,7 @@ describe("Issue #32 Workbench UI Play Tests (DiffPanel, ContextChips, FileEditor
         yield* play.expect(Locator.text("2 / 2")).toExist()
 
         // Hide whitespace sends ignoreWhitespace: true
+        yield* play.click(Locator.testId("diff-more"))
         yield* play.click(Locator.testId("diff-whitespace-toggle"))
         yield* TestClock.adjust("50 millis")
         assert.isTrue(diffQueries.some((q) => q.ignoreWhitespace === true))
@@ -460,6 +465,7 @@ describe("Issue #32 Workbench UI Play Tests (DiffPanel, ContextChips, FileEditor
         })
 
         // Toggle isolated worktree
+        yield* play.click(Locator.testId("git-action-menu-trigger"))
         yield* play.click(Locator.testId("git-worktree-toggle"))
         assert.strictEqual(actions[1]!.action, "toggle_worktree")
 

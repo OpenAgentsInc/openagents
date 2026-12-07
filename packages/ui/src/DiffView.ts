@@ -11,7 +11,6 @@ import {
   WorkspaceTurnCheckpointSummary,
   type WorkspaceDiffSource
 } from "@openagentsinc/shared/workspace.ts"
-import { Badge } from "./Badge.ts"
 import { CopyButton } from "./Button.ts"
 import {
   buildSplitDiffRows,
@@ -21,6 +20,7 @@ import {
   type SplitDiffRow
 } from "./diffLines.ts"
 import { Icon } from "./Icon.ts"
+import { MoreMenu } from "./Menu.ts"
 import { computeVirtualizedDiffWindow } from "./workbench/virtualizedDiff.ts"
 
 export {
@@ -446,6 +446,25 @@ const renderHighlightedDiffLine = <Msg>(
   return renderHighlightedCodeLine(h, line.text, filePath)
 }
 
+/**
+ * A file's change as tabular `+N −N` text, each behind a 2px semantic bar.
+ * A status word shows only when the file is not simply modified.
+ */
+const renderDiffCounts = <Msg>(
+  h: Html.H<Msg>,
+  file: { readonly status?: string | undefined; readonly additions: number; readonly deletions: number }
+) => [
+  file.status !== undefined && file.status.length > 0 && file.status !== "modified"
+    ? h.span.class("oa-diff-status").children(file.status)
+    : null,
+  file.additions > 0
+    ? h.span.class("oa-diff-count").attrs({ "data-kind": "add" }).children(`+${file.additions}`)
+    : null,
+  file.deletions > 0
+    ? h.span.class("oa-diff-count").attrs({ "data-kind": "del" }).children(`−${file.deletions}`)
+    : null
+]
+
 export interface DiffViewOptions {
   readonly path: string
   readonly status?: string | undefined
@@ -476,37 +495,7 @@ export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions) => {
           renderMiddleTruncatedPath(h, options.path)
         ),
         h.div.class("oa-diff-stats").children(
-          options.status
-            ? Badge(h, {
-                color:
-                  options.status === "added"
-                    ? "success"
-                    : options.status === "deleted"
-                      ? "danger"
-                      : "info",
-                variant: "soft",
-                size: "sm",
-                children: options.status
-              })
-            : null,
-          options.additions > 0
-            ? Badge(h, {
-                color: "success",
-                variant: "soft",
-                size: "sm",
-                className: "tabular-nums",
-                children: `+${options.additions}`
-              })
-            : null,
-          options.deletions > 0
-            ? Badge(h, {
-                color: "danger",
-                variant: "soft",
-                size: "sm",
-                className: "tabular-nums",
-                children: `-${options.deletions}`
-              })
-            : null,
+          ...renderDiffCounts(h, options),
           CopyButton(h, {
             key: copyKey,
             props: {
@@ -526,7 +515,7 @@ export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions) => {
               h.div
                 .key("empty-hunks")
                 .class("px-2.5 py-2 text-xs text-tertiary")
-                .children("No line hunks (mode or metadata change only)")
+                .children("No line changes.")
             ]
           : [
               ...(windowed.virtualized
@@ -857,14 +846,13 @@ export const DiffPanel = Html.component({
         .attrs({ "data-testid": "diff-comment-draft" })
         .children(
           h.div.class("oa-diff-comment-header").children(
-            h.span.class("font-mono text-xs text-primary").children(`Comment on ${path}:${range}`),
-            h.span.class("text-xs text-tertiary").children("Shift+click another line for range")
+            h.span.class("oa-diff-comment-target").children(`${path}:${range}`)
           ),
           h.textarea
             .class("oa-diff-comment-input")
             .attrs({
               rows: "2",
-              placeholder: "Leave an inline review comment for the agent…",
+              placeholder: "Comment",
               "aria-label": "Inline diff review comment",
               "data-testid": "diff-comment-input"
             })
@@ -894,7 +882,7 @@ export const DiffPanel = Html.component({
               .attrs({ type: "button", "data-testid": "diff-comment-submit" })
               .prop("disabled", draft.text.trim().length === 0)
               .on("click", () => DiffPanelMessage.SubmittedDraft())
-              .children("Add to composer")
+              .children("Add")
           )
         )
     }
@@ -913,7 +901,7 @@ export const DiffPanel = Html.component({
           .children(
             h.div.class("flex min-w-0 flex-1 items-center gap-2").children(
               Icon(h, { name: "message-square", size: 12, className: "shrink-0 text-tertiary" }),
-              h.span.class("font-mono text-xs text-tertiary shrink-0").children(range),
+              h.span.class("oa-diff-comment-target shrink-0").children(range),
               h.span.class("text-xs text-primary truncate").children(c.comment)
             ),
             h.button
@@ -986,7 +974,6 @@ export const DiffPanel = Html.component({
         // Row 2: Source-specific selector (Turn / Base Ref / Commits)
         diffSource === "turn" && turns.length > 0
           ? h.div.class("oa-diff-subbar").children(
-              h.span.class("text-xs text-tertiary shrink-0").children("Turn:"),
               h.select
                 .class("oa-diff-select flex-1")
                 .attrs({ "aria-label": "Select turn checkpoint", "data-testid": "diff-turn-select" })
@@ -1005,8 +992,7 @@ export const DiffPanel = Html.component({
             )
           : diffSource === "branch" && baseRefs.length > 0
             ? h.div.class("oa-diff-subbar").children(
-                h.span.class("text-xs text-tertiary shrink-0").children("Base:"),
-                h.select
+                  h.select
                   .class("oa-diff-select flex-1")
                   .attrs({ "aria-label": "Select base branch", "data-testid": "diff-base-select" })
                   .value(props.baseRef ?? baseRefs[0] ?? "")
@@ -1017,8 +1003,7 @@ export const DiffPanel = Html.component({
               )
             : diffSource === "commit" && commits.length > 0
               ? h.div.class("oa-diff-subbar").children(
-                  h.span.class("text-xs text-tertiary shrink-0").children("Commit:"),
-                  h.select
+                      h.select
                     .class("oa-diff-select flex-1")
                     .attrs({ "aria-label": "Select commit", "data-testid": "diff-commit-select" })
                     .value(props.commitSha ?? commits[0]?.sha ?? "")
@@ -1034,81 +1019,74 @@ export const DiffPanel = Html.component({
                 )
               : null,
 
-        // Row 3: Compact View Controls (Unified/Split, Whitespace, Tests, Find, Collapse, Summary)
+        // Row 3: totals, find, and every view option behind `···`.
         h.div.class("oa-diff-controls").children(
-          h.div.class("flex flex-wrap items-center gap-1").children(
+          visibleFiles.length > 0
+            ? h.div.class("oa-diff-totals").attrs({ "data-testid": "diff-totals" }).children(
+                h.span(`${visibleFiles.length} ${visibleFiles.length === 1 ? "file" : "files"}`),
+                ...renderDiffCounts(h, { additions: totalAdds, deletions: totalDels })
+              )
+            : h.span(),
+          h.div.class("flex items-center gap-1").children(
             h.button
-              .class("oa-diff-ctrl-btn")
+              .class("oa-diff-ctrl-icon-btn")
               .attrs({
                 type: "button",
-                "aria-pressed": model.layout === "split" ? "true" : "false",
-                "data-active": model.layout === "split" ? "true" : undefined,
-                "data-testid": "diff-layout-toggle",
-                title: "Toggle unified or split diff layout"
-              })
-              .on("click", () => DiffPanelMessage.ToggledLayout())
-              .children(
-                Icon(h, { name: model.layout === "split" ? "columns" : "rows", size: 11 }),
-                h.span(model.layout === "split" ? "Split" : "Unified")
-              ),
-            h.button
-              .class("oa-diff-ctrl-btn")
-              .attrs({
-                type: "button",
-                "aria-label": "Hide whitespace",
-                "aria-pressed": ignoreWhitespace ? "true" : "false",
-                "data-active": ignoreWhitespace ? "true" : undefined,
-                "data-testid": "diff-whitespace-toggle",
-                title: "Hide whitespace-only changes (git diff -w)"
-              })
-              .on("click", () => DiffPanelMessage.ToggledWhitespace())
-              .children(h.span("Hide ws")),
-            h.button
-              .class("oa-diff-ctrl-btn")
-              .attrs({
-                type: "button",
-                "aria-pressed": model.hideTests ? "true" : "false",
-                "data-active": model.hideTests ? "true" : undefined,
-                "data-testid": "diff-hide-tests-toggle",
-                title: "Hide test files from diff"
-              })
-              .on("click", () => DiffPanelMessage.ToggledHideTests())
-              .children(
-                h.span(hiddenTestCount > 0 ? `Hide tests (${hiddenTestCount})` : "Hide tests")
-              ),
-            h.button
-              .class("oa-diff-ctrl-btn")
-              .attrs({
-                type: "button",
-                "data-active": model.findOpen ? "true" : undefined,
-                "data-testid": "diff-find-trigger",
-                title: "Find across diffs (⌘F / Ctrl+F)"
+                "aria-label": "Find",
+                "aria-pressed": model.findOpen ? "true" : "false",
+                "data-testid": "diff-find-trigger"
               })
               .on("click", () =>
                 model.findOpen ? DiffPanelMessage.ClosedFind() : DiffPanelMessage.OpenedFind()
               )
-              .children(Icon(h, { name: "search", size: 11 }), h.span("Find")),
-            visiblePaths.length > 1
-              ? h.button
-                  .class("oa-diff-ctrl-btn")
-                  .attrs({
-                    type: "button",
-                    "data-testid": "diff-collapse-all",
-                    title: allCollapsed ? "Expand all files" : "Collapse all files"
-                  })
-                  .on("click", () =>
-                    DiffPanelMessage.ToggledAllCollapse({ allPaths: [...visiblePaths] })
-                  )
-                  .children(allCollapsed ? "Expand" : "Collapse")
-              : null
-          ),
-          visibleFiles.length > 0
-            ? h.div.class("flex items-center gap-1 text-xs text-tertiary shrink-0").children(
-                h.span(`${visibleFiles.length}f`),
-                totalAdds > 0 ? h.span.class("text-primary").children(`+${totalAdds}`) : null,
-                totalDels > 0 ? h.span.class("text-secondary").children(`-${totalDels}`) : null
-              )
-            : null
+              .children(Icon(h, { name: "search", size: 14 })),
+            MoreMenu(h, {
+              key: "diff-more",
+              label: "View options",
+              align: "end",
+              testId: "diff-more",
+              items: [
+                {
+                  value: "layout",
+                  label: "Split",
+                  checked: model.layout === "split",
+                  testId: "diff-layout-toggle"
+                },
+                {
+                  value: "whitespace",
+                  label: "Hide whitespace",
+                  checked: ignoreWhitespace,
+                  testId: "diff-whitespace-toggle"
+                },
+                {
+                  value: "tests",
+                  label: "Hide tests",
+                  checked: model.hideTests,
+                  ...(hiddenTestCount > 0 ? { detail: String(hiddenTestCount) } : {}),
+                  testId: "diff-hide-tests-toggle"
+                },
+                ...(visiblePaths.length > 1
+                  ? [
+                      {
+                        value: "collapse",
+                        label: allCollapsed ? "Expand all" : "Collapse all",
+                        testId: "diff-collapse-all"
+                      }
+                    ]
+                  : [])
+              ],
+              onPick: (value) =>
+                value === "layout"
+                  ? DiffPanelMessage.ToggledLayout()
+                  : value === "whitespace"
+                    ? DiffPanelMessage.ToggledWhitespace()
+                    : value === "tests"
+                      ? DiffPanelMessage.ToggledHideTests()
+                      : value === "collapse"
+                        ? DiffPanelMessage.ToggledAllCollapse({ allPaths: [...visiblePaths] })
+                        : undefined
+            })
+          )
         ),
 
         // Inline Find Across Diffs bar (mod+f)
@@ -1122,7 +1100,7 @@ export const DiffPanel = Html.component({
                   .class("oa-diff-find-input")
                   .attrs({
                     type: "text",
-                    placeholder: "Find across diffs…",
+                    placeholder: "Find",
                     "aria-label": "Find across diffs",
                     "data-testid": "diff-find-input"
                   })
@@ -1173,25 +1151,19 @@ export const DiffPanel = Html.component({
 
         // Diff file cards
         props.loading
-          ? h.div.class("px-3 py-6 text-center text-xs text-tertiary").children("Loading diff…")
+          ? h.div.class("oa-diff-skeleton").attrs({ "aria-label": "Loading", role: "status" })
           : visibleFiles.length === 0
             ? h.div
                 .class("px-3 py-6 text-center text-xs text-tertiary")
                 .attrs({ "data-testid": "diff-panel-empty" })
                 .children(
                   props.unavailableReason === "sandbox_not_hydrated"
-                    ? "Send a prompt to hydrate the sandbox workspace."
+                    ? "Send a prompt first."
                     : model.hideTests && props.files.length > 0
-                      ? `All ${props.files.length} changed file(s) are hidden test files.`
-                      : diffSource === "turn"
-                        ? "No captured changes for this turn yet."
-                        : diffSource === "branch"
-                          ? "Branch matches base ref."
-                          : diffSource === "commit"
-                            ? "No commits found in repository."
-                            : "Working tree is clean."
+                      ? "Only tests changed."
+                      : "No changes."
                 )
-            : h.div.class("flex flex-col gap-2").children(
+            : h.div.class("oa-diff-files").children(
                 ...visibleFiles.map((file, fileIdx) => {
                   const collapsed = model.collapsedPaths.includes(file.path)
                   const draft = model.draftComment
@@ -1218,42 +1190,17 @@ export const DiffPanel = Html.component({
                           .children(
                             Icon(h, {
                               name: collapsed ? "chevron-right" : "chevron-down",
-                              size: 11,
+                              size: 14,
                               className: "shrink-0 text-tertiary"
                             }),
-                            Icon(h, { name: "file-text", size: 12, className: "shrink-0" }),
                             renderMiddleTruncatedPath(h, file.path)
                           ),
                         h.div.class("oa-diff-stats").children(
-                          Badge(h, {
-                            color: "secondary",
-                            variant: "soft",
-                            size: "sm",
-                            children: file.status
-                          }),
-                          file.additions > 0
-                            ? Badge(h, {
-                                color: "success",
-                                variant: "soft",
-                                size: "sm",
-                                className: "tabular-nums",
-                                children: `+${file.additions}`
-                              })
-                            : null,
-                          file.deletions > 0
-                            ? Badge(h, {
-                                color: "danger",
-                                variant: "soft",
-                                size: "sm",
-                                className: "tabular-nums",
-                                children: `-${file.deletions}`
-                              })
-                            : null,
+                          ...renderDiffCounts(h, file),
                           h.button
                             .class("oa-diff-ctrl-icon-btn")
                             .attrs({
                               type: "button",
-                              title: `Open ${file.path} in file viewer`,
                               "aria-label": `Open ${file.path}`,
                               "data-testid": "diff-open-file-btn"
                             })
@@ -1281,7 +1228,7 @@ export const DiffPanel = Html.component({
                                     h.div
                                       .key("empty-hunks")
                                       .class("px-2.5 py-2 text-xs text-tertiary")
-                                      .children("No line hunks (mode or metadata change only)")
+                                      .children("No line changes.")
                                   ]
                                 : lines.flatMap((line, idx) => {
                                     const lineNum = line.newNum ?? line.oldNum
@@ -1347,7 +1294,7 @@ export const DiffPanel = Html.component({
                                       h.div
                                         .key("empty-split-hunks")
                                         .class("px-2.5 py-2 text-xs text-tertiary")
-                                        .children("No line hunks (mode or metadata change only)")
+                                        .children("No line changes.")
                                     ]
                                   : splitRows.flatMap((row, rIdx) => {
                                       if (row.kind === "hunk" || row.kind === "meta") {
