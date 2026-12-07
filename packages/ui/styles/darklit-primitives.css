@@ -415,9 +415,10 @@
     line-height: 18px;
     color: var(--_ink-body);
   }
+  /* Every group has one heading: 32px above it, 12px below. */
   .oa-settings-title {
     margin: 0;
-    padding: 0 8px 4px;
+    padding: 0 8px 8px;
     color: var(--_ink-primary);
     font-size: var(--_text-heading);
     font-weight: 500;
@@ -535,9 +536,15 @@
     overscroll-behavior: contain;
     background: var(--_void);
   }
+  /* A column starts at the top. Centring it hides the first rows above the
+     scroll start once the sections are taller than the pane. */
   .oa-settings-shell[data-layout="stack"] {
     flex-direction: column;
     align-items: center;
+    justify-content: flex-start;
+  }
+  .oa-settings-shell[data-layout="stack"] > .oa-settings-shell-body {
+    flex: none;
   }
   .oa-settings-shell-nav {
     position: sticky;
@@ -552,7 +559,7 @@
     display: flex;
     flex: 0 1 640px;
     flex-direction: column;
-    gap: 24px;
+    gap: 32px;
     width: 100%;
     max-width: 640px;
     min-width: 0;
@@ -573,7 +580,7 @@
   .oa-settings-shell-section {
     display: flex;
     flex-direction: column;
-    gap: 24px;
+    gap: 32px;
     min-width: 0;
   }
   .oa-settings-shell-title {
