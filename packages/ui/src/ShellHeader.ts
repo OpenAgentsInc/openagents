@@ -80,7 +80,6 @@ export const ShellHeader = <Msg>(h: Html.H<Msg>, options: ShellHeaderOptions<Msg
               type: "button",
               "aria-label": options.sidebarToggle.open ? "Hide sidebar" : "Show sidebar",
               "aria-pressed": options.sidebarToggle.open ? "true" : "false",
-              title: "Sidebar",
               "data-testid": options.sidebarToggle.testId
             })
             .on("click", options.sidebarToggle.onToggle)

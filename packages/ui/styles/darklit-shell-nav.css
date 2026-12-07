@@ -415,6 +415,62 @@
   [data-focus-mode="true"] [data-slot="sidebar-resize-handle"] {
     display: none;
   }
+
+  /* Hover names for the header's icon buttons. The words are the button's
+     accessible name, so the two never drift. Pointer and keyboard only. */
+  .oa-shell-header button[aria-label]:not([aria-expanded="true"]) {
+    position: relative;
+  }
+  .oa-shell-header button[aria-label]:not(.oa-btn)::before,
+  .oa-shell-header button.oa-btn[aria-label]::after {
+    content: attr(aria-label);
+    position: absolute;
+    inset: auto;
+    width: max-content;
+    height: auto;
+    top: calc(100% + 8px);
+    left: 50%;
+    z-index: 60;
+    padding: 4px 8px;
+    border-radius: var(--radius-md);
+    background: var(--oa-surface-2);
+    box-shadow: 0 0 0 1px var(--oa-hairline);
+    color: var(--oa-ink-primary);
+    font-size: var(--font-text-xs-size);
+    font-weight: 400;
+    line-height: 1.45;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translate(-50%, -2px);
+    transition: opacity 120ms ease, transform 120ms ease;
+  }
+  .oa-shell-header-start button[aria-label]:not(.oa-btn)::before,
+  .oa-shell-header-start button.oa-btn[aria-label]::after {
+    left: 0;
+    transform: translate(0, -2px);
+  }
+  .oa-shell-header-end > :last-child button[aria-label]:not(.oa-btn)::before,
+  .oa-shell-header-end > :last-child button.oa-btn[aria-label]::after,
+  .oa-shell-header-end > button[aria-label]:not(.oa-btn):last-child::before,
+  .oa-shell-header-end > button.oa-btn[aria-label]:last-child::after {
+    right: 0;
+    left: auto;
+    transform: translate(0, -2px);
+  }
+  @media (hover: hover) {
+    .oa-shell-header button[aria-label]:not(.oa-btn):not([aria-expanded="true"]):hover::before,
+    .oa-shell-header button.oa-btn[aria-label]:not([aria-expanded="true"]):hover::after {
+      opacity: 1;
+      transition-delay: 350ms;
+      translate: 0 2px;
+    }
+  }
+  .oa-shell-header button[aria-label]:not(.oa-btn):not([aria-expanded="true"]):focus-visible::before,
+  .oa-shell-header button.oa-btn[aria-label]:not([aria-expanded="true"]):focus-visible::after {
+    opacity: 1;
+    translate: 0 2px;
+  }
 }
 
 /* macOS window buttons end near x = 72. The header content starts clear of
