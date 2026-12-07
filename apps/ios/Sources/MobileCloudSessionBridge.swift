@@ -921,7 +921,7 @@ final class MobileCloudSessionBridge {
         }
         guard cfg.enabled, !cfg.clientID.isEmpty else {
             let label = provider == "AppleOAuth" ? "Apple" : provider == "GoogleOAuth" ? "Google" : "OAuth"
-            return ["ok": false, "message": "\(label) sign-in is temporarily unavailable. Use email to log in."]
+            return ["ok": false, "message": "\(label) login is temporarily unavailable. Use email to log in."]
         }
 
         let pkce: AppAuth.WorkOSPKCE
@@ -974,7 +974,7 @@ final class MobileCloudSessionBridge {
                 nsErr.code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
                 return ["ok": false, "cancelled": true]
             }
-            return ["ok": false, "message": "Sign-in was cancelled or did not finish."]
+            return ["ok": false, "message": "Login was cancelled or did not finish."]
         }
 
         let code: String
@@ -1022,7 +1022,7 @@ final class MobileCloudSessionBridge {
         }
 
         guard authVerified, account.auth.loggedIn else {
-            return ["ok": false, "message": "Not signed in."]
+            return ["ok": false, "message": "Not logged in."]
         }
 
         guard let url = URL(string: apiOrigin + "/api/auth/sync-token") else {
@@ -1072,7 +1072,7 @@ final class MobileCloudSessionBridge {
 
     func getCreditsStatus() async -> [String: Any] {
         guard authVerified, account.auth.loggedIn else {
-            return ["ok": false, "error": "Not signed in."]
+            return ["ok": false, "error": "Not logged in."]
         }
         guard let url = URL(string: apiOrigin + "/api/credits/status") else {
             return ["ok": false, "error": "Invalid credits status URL."]
@@ -1101,7 +1101,7 @@ final class MobileCloudSessionBridge {
 
     func claimStarterCredits() async -> [String: Any] {
         guard authVerified, account.auth.loggedIn else {
-            return ["ok": false, "error": "Not signed in."]
+            return ["ok": false, "error": "Not logged in."]
         }
         guard let url = URL(string: apiOrigin + "/api/credits/claim") else {
             return ["ok": false, "error": "Invalid credits claim URL."]
@@ -1127,7 +1127,7 @@ final class MobileCloudSessionBridge {
 
     func connectGitHub() async -> [String: Any] {
         guard authVerified, account.auth.loggedIn else {
-            return ["ok": false, "message": "Not signed in."]
+            return ["ok": false, "message": "Not logged in."]
         }
         guard let url = URL(string: apiOrigin + "/api/auth/github/connect") else {
             return ["ok": false, "message": "Invalid GitHub connect URL."]
@@ -1164,7 +1164,7 @@ final class MobileCloudSessionBridge {
 
     func cloudApiRequest(method rawMethod: String, path rawPath: String, body: Any?) async -> [String: Any] {
         guard authVerified, account.auth.loggedIn else {
-            return ["ok": false, "status": 401, "error": "Not signed in."]
+            return ["ok": false, "status": 401, "error": "Not logged in."]
         }
         let method = rawMethod.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard ["GET", "POST", "PATCH", "PUT", "DELETE"].contains(method) else {

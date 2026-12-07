@@ -414,7 +414,7 @@ final class MobileAccountController: NSObject, ObservableObject, ASWebAuthentica
             }
         } catch {
             let msg = AppAccount.words(error)
-            if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin && msg != "Sign-in cancelled." {
+            if (error as? ASWebAuthenticationSessionError)?.code != .canceledLogin && msg != "Login cancelled." {
                 errorMessage = msg
             }
         }

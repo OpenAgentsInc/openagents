@@ -71,7 +71,7 @@ import Foundation
                     return .done
                 case .needOrg(let tok, let orgs):
                     if mine == attempt { pending = nil; pendingOrgToken = tok; pendingOrgs = orgs }
-                    return .said("Choose an organization to finish signing in.")
+                    return .said("Choose an organization to finish logging in.")
                 case .verifyEmail(let nextPending):
                     if mine == attempt { pending = nextPending; pendingWorkOS = true }
                     return .said("Enter the 6-digit verification code sent to your email.")
@@ -103,7 +103,7 @@ import Foundation
                 return .done
             case .needOrg(let tok, let orgs):
                 if mine == attempt { pendingOrgToken = tok; pendingOrgs = orgs }
-                return .said("Choose an organization to finish signing in.")
+                return .said("Choose an organization to finish logging in.")
             case .verifyEmail(let nextPending):
                 if mine == attempt { pending = nextPending; pendingWorkOS = true }
                 return .said("Enter the 6-digit verification code sent to your email.")
@@ -124,7 +124,7 @@ import Foundation
                 return .done
             case .needOrg(let tok, let orgs):
                 if mine == attempt { pendingOrgToken = tok; pendingOrgs = orgs }
-                return .said("Choose an organization to finish signing in.")
+                return .said("Choose an organization to finish logging in.")
             case .verifyEmail(let nextPending):
                 if mine == attempt { pending = nextPending; pendingWorkOS = true }
                 return .said("Enter the 6-digit verification code sent to your email.")

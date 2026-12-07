@@ -772,7 +772,7 @@ object PkceHelper {
         redirectUri: String = "openagents://auth/callback",
         workosOrigin: String = "https://api.workos.com",
     ): WorkOSPKCE {
-        require(clientId.isNotBlank() && redirectUri.isNotBlank()) { "WorkOS sign-in is not configured." }
+        require(clientId.isNotBlank() && redirectUri.isNotBlank()) { "Login is not configured." }
         val vBytes = ByteArray(32).also { rng.nextBytes(it) }
         val sBytes = ByteArray(32).also { rng.nextBytes(it) }
         val verifier = base64UrlEncode(vBytes)
@@ -817,7 +817,7 @@ object PkceHelper {
 
     fun extractCallbackCode(callbackUrl: String, expectedState: String): String {
         val uri = URI(callbackUrl)
-        val rawQuery = uri.rawQuery ?: throw IllegalArgumentException("Sign-in did not return an authorization code.")
+        val rawQuery = uri.rawQuery ?: throw IllegalArgumentException("Login did not return an authorization code.")
         val map = mutableMapOf<String, String>()
         for (pair in rawQuery.split("&")) {
             if (pair.isEmpty()) continue
@@ -828,15 +828,15 @@ object PkceHelper {
         }
         val err = map["error"]
         if (!err.isNullOrEmpty()) {
-            throw IllegalArgumentException(map["error_description"]?.ifEmpty { null } ?: "Sign-in was cancelled or denied.")
+            throw IllegalArgumentException(map["error_description"]?.ifEmpty { null } ?: "Login was cancelled or denied.")
         }
         val gotState = map["state"] ?: ""
         if (gotState.isEmpty() || !constantTimeEquals(gotState, expectedState)) {
-            throw IllegalArgumentException("Sign-in state did not match. Try again.")
+            throw IllegalArgumentException("Login state did not match. Try again.")
         }
         val code = map["code"] ?: ""
         if (code.isEmpty()) {
-            throw IllegalArgumentException("Sign-in did not return an authorization code.")
+            throw IllegalArgumentException("Login did not return an authorization code.")
         }
         return code
     }

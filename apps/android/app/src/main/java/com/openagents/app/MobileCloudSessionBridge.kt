@@ -259,7 +259,7 @@ class MobileCloudSessionBridge(
             pendingMagicEmail = clean
             JSONObject().put("ok", true)
         } catch (e: Exception) {
-            JSONObject().put("ok", false).put("message", e.message ?: "Could not send sign-in code.")
+            JSONObject().put("ok", false).put("message", e.message ?: "Could not send login code.")
         }
     }
 
@@ -309,7 +309,7 @@ class MobileCloudSessionBridge(
                     "GoogleOAuth" -> "Google"
                     else -> "OAuth"
                 }
-                onComplete(JSONObject().put("ok", false).put("message", "$label sign-in is temporarily unavailable. Use email to log in."))
+                onComplete(JSONObject().put("ok", false).put("message", "$label login is temporarily unavailable. Use email to log in."))
                 return@launch
             }
             val pkce = try {
@@ -320,7 +320,7 @@ class MobileCloudSessionBridge(
                     redirectUri = OAUTH_REDIRECT_URI,
                 )
             } catch (e: Exception) {
-                onComplete(JSONObject().put("ok", false).put("message", e.message ?: "Could not start sign-in."))
+                onComplete(JSONObject().put("ok", false).put("message", e.message ?: "Could not start login."))
                 return@launch
             }
             pendingOAuthPkce = pkce
@@ -330,7 +330,7 @@ class MobileCloudSessionBridge(
             if (launcher == null) {
                 pendingOAuthPkce = null
                 pendingOAuthReply = null
-                onComplete(JSONObject().put("ok", false).put("message", "Browser sign-in is unavailable."))
+                onComplete(JSONObject().put("ok", false).put("message", "Browser login is unavailable."))
                 return@launch
             }
             launcher(pkce.authorizeUrl)
@@ -349,7 +349,7 @@ class MobileCloudSessionBridge(
             val code = try {
                 PkceHelper.extractCallbackCode(callbackUrl, pkce.state)
             } catch (e: Exception) {
-                reply(JSONObject().put("ok", false).put("message", e.message ?: "Sign-in was cancelled or denied."))
+                reply(JSONObject().put("ok", false).put("message", e.message ?: "Login was cancelled or denied."))
                 return@launch
             }
             try {
@@ -371,7 +371,7 @@ class MobileCloudSessionBridge(
                         reply(JSONObject().put("ok", false).put("message", "Check your email to finish verification."))
                 }
             } catch (e: Exception) {
-                reply(JSONObject().put("ok", false).put("message", e.message ?: "Sign-in failed."))
+                reply(JSONObject().put("ok", false).put("message", e.message ?: "Login failed."))
             }
         }
         return true
@@ -397,7 +397,7 @@ class MobileCloudSessionBridge(
                 .put("convexUrl", cached.convexUrl)
         }
         if (!authVerified || !auth.isLoggedIn) {
-            return JSONObject().put("ok", false).put("message", "Not signed in.")
+            return JSONObject().put("ok", false).put("message", "Not logged in.")
         }
         return withContext(Dispatchers.IO) {
             for (attempt in 0 until 2) {
@@ -451,7 +451,7 @@ class MobileCloudSessionBridge(
 
     suspend fun getCreditsStatus(): JSONObject {
         if (!authVerified || !auth.isLoggedIn) {
-            return JSONObject().put("ok", false).put("error", "Not signed in.")
+            return JSONObject().put("ok", false).put("error", "Not logged in.")
         }
         return withContext(Dispatchers.IO) {
             try {
@@ -474,7 +474,7 @@ class MobileCloudSessionBridge(
 
     suspend fun claimStarterCredits(): JSONObject {
         if (!authVerified || !auth.isLoggedIn) {
-            return JSONObject().put("ok", false).put("error", "Not signed in.")
+            return JSONObject().put("ok", false).put("error", "Not logged in.")
         }
         return withContext(Dispatchers.IO) {
             try {
@@ -495,7 +495,7 @@ class MobileCloudSessionBridge(
 
     suspend fun requestGitHubConnectUrl(): JSONObject {
         if (!authVerified || !auth.isLoggedIn) {
-            return JSONObject().put("ok", false).put("message", "Not signed in.")
+            return JSONObject().put("ok", false).put("message", "Not logged in.")
         }
         return withContext(Dispatchers.IO) {
             try {
@@ -520,7 +520,7 @@ class MobileCloudSessionBridge(
 
     suspend fun cloudApiRequest(rawMethod: String, rawPath: String, rawBody: Any?): JSONObject {
         if (!authVerified || !auth.isLoggedIn) {
-            return JSONObject().put("ok", false).put("status", 401).put("error", "Not signed in.")
+            return JSONObject().put("ok", false).put("status", 401).put("error", "Not logged in.")
         }
         val method = rawMethod.trim().uppercase()
         if (method !in setOf("GET", "POST", "PATCH", "PUT", "DELETE")) {

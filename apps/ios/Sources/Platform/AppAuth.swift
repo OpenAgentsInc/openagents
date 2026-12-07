@@ -228,11 +228,11 @@ final class AppAuth: @unchecked Sendable {
         redirectURI: String = "openagents://auth/callback",
         workosOrigin: String = "https://api.workos.com"
     ) throws -> WorkOSPKCE {
-        guard !clientID.isEmpty, !redirectURI.isEmpty else { throw Failure.said("WorkOS sign-in is not configured.") }
+        guard !clientID.isEmpty, !redirectURI.isEmpty else { throw Failure.said("Login is not configured.") }
         var vBytes = Data(count: 32), sBytes = Data(count: 32)
         let r1 = vBytes.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
         let r2 = sBytes.withUnsafeMutableBytes { SecRandomCopyBytes(kSecRandomDefault, 32, $0.baseAddress!) }
-        guard r1 == errSecSuccess, r2 == errSecSuccess else { throw Failure.said("Could not generate sign-in randomness.") }
+        guard r1 == errSecSuccess, r2 == errSecSuccess else { throw Failure.said("Could not start login.") }
         let verifier = b64url(vBytes)
         let challenge = b64url(Data(SHA256.hash(data: Data(verifier.utf8))))
         let state = b64url(sBytes)
@@ -251,24 +251,24 @@ final class AppAuth: @unchecked Sendable {
         if let o = organizationID, !o.isEmpty { items.append(URLQueryItem(name: "organization_id", value: o)) }
         if let h = loginHint, !h.isEmpty { items.append(URLQueryItem(name: "login_hint", value: h)) }
         comps.queryItems = items
-        guard let url = comps.url else { throw Failure.said("Could not construct WorkOS sign-in URL.") }
+        guard let url = comps.url else { throw Failure.said("Could not start login.") }
         return WorkOSPKCE(verifier: verifier, challenge: challenge, state: state, redirectURI: redirectURI, authorizeURL: url)
     }
 
     /// Constant-time state verification and authorization code extraction from a native OAuth callback URL.
     static func workosCallbackCode(callbackURL: URL, expectedState: String) throws -> String {
         guard let items = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)?.queryItems else {
-            throw Failure.said("Sign-in did not return an authorization code.")
+            throw Failure.said("Login did not return an authorization code.")
         }
         let map = Dictionary(items.compactMap { item in item.value.map { (item.name, $0) } }, uniquingKeysWith: { first, _ in first })
         if let err = map["error"], !err.isEmpty {
-            throw Failure.said(map["error_description"] ?? "Sign-in was cancelled or denied.")
+            throw Failure.said(map["error_description"] ?? "Login was cancelled or denied.")
         }
         guard let gotState = map["state"], !gotState.isEmpty, constantTimeEqual(gotState, expectedState) else {
-            throw Failure.said("Sign-in state did not match. Try again.")
+            throw Failure.said("Login state did not match. Try again.")
         }
         guard let code = map["code"], !code.isEmpty else {
-            throw Failure.said("Sign-in did not return an authorization code.")
+            throw Failure.said("Login did not return an authorization code.")
         }
         return code
     }
@@ -325,15 +325,15 @@ final class AppAuth: @unchecked Sendable {
                     cont.resume(returning: url)
                 } else if let nsErr = error as NSError?, nsErr.domain == ASWebAuthenticationSessionErrorDomain,
                           nsErr.code == ASWebAuthenticationSessionError.canceledLogin.rawValue {
-                    cont.resume(throwing: Failure.said("Sign-in cancelled."))
+                    cont.resume(throwing: Failure.said("Login cancelled."))
                 } else {
-                    cont.resume(throwing: Failure.said(error?.localizedDescription ?? "Sign-in did not complete."))
+                    cont.resume(throwing: Failure.said(error?.localizedDescription ?? "Login did not complete."))
                 }
             }
             session.presentationContextProvider = provider
             session.prefersEphemeralWebBrowserSession = false
             if !session.start() {
-                cont.resume(throwing: Failure.said("Could not open the sign-in browser."))
+                cont.resume(throwing: Failure.said("Could not open the login browser."))
             }
         }
         return try workosCallbackCode(callbackURL: callbackURL, expectedState: pkce.state)
