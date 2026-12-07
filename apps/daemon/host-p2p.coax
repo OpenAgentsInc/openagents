@@ -21,6 +21,8 @@
 #load "@coax/p2p/blob_stream.coax";
 #load "@coax/p2p/relay_proto.coax";
 #load "@coax/p2p/transport_utp_e2ee.coax";
+#load "@coax/p2p/addr_lookup.coax";
+#load "@psionic/peer/link-p2p.coax";
 #load "../../runtime/cloud/sandbox-p2p-policy.coax";
 
 HP2P_MSG_HELLO  :: cast(u8) 0x01;
@@ -446,10 +448,12 @@ hp2p_cmd_recv_blob :: (args: [] Args) -> int #effects(all) {
     return 3;
   }
 
-  // Register `/openagents/blob/1` on #authority ALPN Router requiring bilateral permit
+  // Register `/openagents/blob/1`, `/openagents/git-sync/1`, and `/openagents/psionic-blob/1` on #authority ALPN Router
   rt: [1] P2pAlpnRouter;
   rt[0] = p2p_router_init();
   _ = p2p_router_register(rt[..], P2P_ALPN_BLOB, false, true, false);
+  _ = p2p_router_register(rt[..], P2P_ALPN_GIT_SYNC, false, true, false);
+  _ = p2p_router_register(rt[..], P2P_ALPN_PSIONIC_BLOB, false, true, false);
 
   // Bind UDP listener for direct P2P uTP
   udp_fd := cxudp2_bind(CXSOCK_IPV4, 0, 0);
@@ -623,13 +627,14 @@ hp2p_cmd_recv_blob :: (args: [] Args) -> int #effects(all) {
         cb_ct_equal(peer_p_arr[0].sender_id[..], lp.sender_id[..]) == CB_MAX64 &&
         cb_ct_equal(peer_p_arr[0].receiver_id[..], pk32[..]) == CB_MAX64;
       now_wall_ms := cxproc_wall_us() / 1000;
+      alpn_ok := alpn_s == P2P_ALPN_STR_BLOB || alpn_s == P2P_ALPN_STR_GIT_SYNC || alpn_s == P2P_ALPN_STR_PSIONIC_BLOB;
       admit := sp2p_admit_transfer_permit(
         brain_ok,
         same_proj,
         peer_matches,
         SP2P_ROLE_RECV,
         SP2P_ROLE_RECV,
-        alpn_s == P2P_ALPN_STR_BLOB,
+        alpn_ok && alpn_s == cast(string) lp.alpn[0..<lp.nalpn],
         same_root,
         1,
         lp.max_bytes,
@@ -841,16 +846,20 @@ hp2p_cmd_send_blob :: (args: [] Args) -> int #effects(all) {
                   cb_ct_equal(pk32[..], lp.sender_id[..]) == CB_MAX64;
     root_match := cb_ct_equal(root32[..], lp.merkle_root[..]) == CB_MAX64;
     now_wall_ms := cxproc_wall_us() / 1000;
+    lp_alpn_s := cast(string) lp.alpn[0..<lp.nalpn];
+    lp_alpn_ok := lp_alpn_s == P2P_ALPN_STR_BLOB || lp_alpn_s == P2P_ALPN_STR_GIT_SYNC || lp_alpn_s == P2P_ALPN_STR_PSIONIC_BLOB;
     admit := sp2p_admit_transfer_permit(
       brain_ok, true, peer_match, SP2P_ROLE_SEND, SP2P_ROLE_SEND,
-      cast(string) lp.alpn[0..<lp.nalpn] == P2P_ALPN_STR_BLOB,
+      lp_alpn_ok,
       root_match, ifx file_bytes > 0 then file_bytes else 1, lp.max_bytes,
       now_wall_ms, lp.issued_at_ms, lp.expires_at_ms,
       lp.session_tainted, lp.contains_secret_files, lp.taint_explicitly_approved
     );
     rt: [1] P2pAlpnRouter; rt[0] = p2p_router_init();
     _ = p2p_router_register(rt[..], P2P_ALPN_BLOB, false, true, false);
-    odec := p2p_router_admit_outbound(rt[0], cast(string) lp.alpn[0..<lp.nalpn], true, true, true, false);
+    _ = p2p_router_register(rt[..], P2P_ALPN_GIT_SYNC, false, true, false);
+    _ = p2p_router_register(rt[..], P2P_ALPN_PSIONIC_BLOB, false, true, false);
+    odec := p2p_router_admit_outbound(rt[0], lp_alpn_s, true, true, true, false);
     if admit != SP2P_DECISION_ALLOW || !odec.accepted {
       tool_errln("p2p send-blob: refused by #authority before_connect / TransferPermit gate");
       return 3;
@@ -1086,10 +1095,384 @@ hp2p_cmd_send_blob :: (args: [] Args) -> int #effects(all) {
   return 0;
 }
 
+hp2p_parse_csv_ints :: (s: string, out: [] int) -> int #effects(all) {
+  if s.count == 0 || out.count <= 0 { return 0; }
+  cnt := 0;
+  i := 0;
+  while i < s.count && cnt < out.count {
+    while i < s.count && (s[i] == ' ' || s[i] == ',') { i += 1; }
+    if i >= s.count { break; }
+    neg := false;
+    if s[i] == '-' { neg = true; i += 1; }
+    val := 0;
+    digits := 0;
+    while i < s.count && s[i] >= '0' && s[i] <= '9' {
+      val = val * 10 + cast(int) (s[i] - '0');
+      digits += 1;
+      i += 1;
+    }
+    if digits > 0 {
+      out[cnt] = ifx neg then -val else val;
+      cnt += 1;
+    } else {
+      i += 1;
+    }
+  }
+  return cnt;
+}
+
+// Live cross-process Psionic Ch 188 PpSession + Pylon W5 DiLoCo Mesh subcommand (Wave P4, #14444):
+//   openagents-host p2p psionic-mesh --role aggregator|worker --step N ...
+hp2p_cmd_psionic_mesh :: (args: [] Args) -> int #effects(all) {
+  role := args_value(args, "--role", "");
+  step := hs_atoi(args_value(args, "--step", "1"));
+  seed_hex := args_value(args, "--key-seed-hex", "");
+  relay_ws := args_value(args, "--relay", "");
+  relay_pub := args_value(args, "--relay-public-url", relay_ws);
+  timeout_s := hs_atoi(args_value(args, "--timeout-s", "20"));
+  if timeout_s < 2 { timeout_s = 20; }
+
+  sk64: [64] u8; pk32: [32] u8; pk_hex: [64] u8;
+  defer { secure_zero(sk64[..]); }
+  if !hp2p_load_or_gen_ed25519(seed_hex, sk64[..], pk32[..], pk_hex[..]) { return 1; }
+  pp_sk32: [32] u8; pp_pk32: [32] u8; pp_pk_hex: [64] u8;
+  defer { secure_zero(pp_sk32[..]); }
+  for i: 0..<32 { pp_sk32[i] = sk64[i]; }
+  if !pp_public(pp_sk32[..], pp_pk32[..]) || p2p_hex_encode(pp_pk32[..], pp_pk_hex[..]) != 64 { return 1; }
+
+  if role == "aggregator" {
+    want_peers := hs_atoi(args_value(args, "--peers", "3"));
+    if want_peers < 1 || want_peers > PP_DILOCO_MAX_PEERS { want_peers = 3; }
+    max_abs := hs_atoi(args_value(args, "--max-abs", "50000"));
+    addr_file := args_value(args, "--addr-file", "");
+
+    udp_fd := cxudp2_bind(CXSOCK_IPV4, 0, 0);
+    if udp_fd < 0 { return 1; }
+    defer { _ = cxudp2_close(udp_fd); }
+    udp_port := cxudp2_port(udp_fd);
+
+    rc_arr: [1] RelayConn; rc := rc_arr[..];
+    relay_ok := false;
+    if relay_ws.count > 0 {
+      relay_ok = hp2p_relay_v2_connect(rc, relay_ws, relay_pub, sk64[..], pk32[..]);
+    }
+    defer { if relay_ok { _ = relay_conn_close(rc, WS_CLOSE_NORMAL); } }
+
+    if addr_file.count > 0 {
+      ab: [1024] u8; ao: [1] Jo; jo_start(ao[..], ab[..]);
+      jo_obj(ao[..]);
+      jo_key(ao[..], "schema"); jo_str(ao[..], SP2P_SCHEMA_ENDPOINT_ADDR);
+      jo_key(ao[..], "version"); jo_int(ao[..], 1);
+      jo_key(ao[..], "endpointIdHex"); jo_str(ao[..], cast(string) pk_hex[..]);
+      jo_key(ao[..], "ppPubkeyHex"); jo_str(ao[..], cast(string) pp_pk_hex[..]);
+      jo_key(ao[..], "addrs"); jo_arr(ao[..]);
+      jo_obj(ao[..]);
+      jo_key(ao[..], "kind"); jo_str(ao[..], "ipv4");
+      jo_key(ao[..], "ip"); jo_str(ao[..], "127.0.0.1");
+      jo_key(ao[..], "port"); jo_int(ao[..], udp_port);
+      jo_end(ao[..]);
+      if relay_ok {
+        jo_obj(ao[..]);
+        jo_key(ao[..], "kind"); jo_str(ao[..], "relay");
+        jo_key(ao[..], "relayUrl"); jo_str(ao[..], relay_pub);
+        jo_end(ao[..]);
+      }
+      jo_end(ao[..]);
+      jo_end(ao[..]);
+      _ = fs_write(addr_file, cast(string) ab[0..<ao[0].n]);
+    }
+
+    // Track up to PP_DILOCO_MAX_PEERS direct UDP workers + relay workers
+    deltas: [PP_DILOCO_MAX_PEERS] PpDilocoDelta;
+    seen_pp: [PP_DILOCO_MAX_PEERS][32] u8;
+    got_peers := 0;
+    direct_frames := 0;
+    relay_frames := 0;
+
+    carrier: [1] P2pUtpCarrier;
+    _ = p2p_utp_carrier_init(carrier[..], 7000, 1, 25000, cxsock_now_ms() * 1000);
+    utp_tx_ring: [P2P_UTP_RING_LEN] u8;
+    utp_rx_ring: [P2P_UTP_RING_LEN] u8;
+    peer_ep := udp_ep4(127, 0, 0, 1, 0);
+    pkt_rx: [2048] u8; pkt_tx: [2048] u8;
+    frame_buf: [PP_FRAME_MAX + 64] u8;
+    plain_buf: [PP_TEXT_MAX] u8;
+    dl_ms := cxsock_now_ms() + timeout_s * 1000;
+    _ = cxterm_watch();
+
+    while cxterm_stopped() == 0 && cxsock_now_ms() < dl_ms && got_peers < want_peers {
+      now_us := cxsock_now_ms() * 1000;
+      got_len := 0;
+      from_relay := false;
+      relay_sender: [32] u8;
+
+      for _: 0..<32 {
+        rv := udp_recv_ep(udp_fd, pkt_rx[..]);
+        if rv.status != 0 || rv.bytes <= 0 { break; }
+        dec := bt_utp_decode_packet(pkt_rx[0..<rv.bytes]);
+        if dec.status == BT_UTP_OK && dec.hdr.pkt_type == BT_UTP_ST_SYN {
+          _ = p2p_utp_carrier_init(carrier[..], 7000, 1, 25000, now_us);
+        }
+        peer_ep = rv.from;
+        _ = p2p_utp_on_udp(carrier[..], utp_rx_ring[..], now_us, pkt_rx[0..<rv.bytes]);
+        for astep: 0..<8 {
+          an := bt_utp_poll_send(carrier[0].utp[..], utp_tx_ring[..], now_us, pkt_tx[..]);
+          if an <= 0 { break; }
+          _ = udp_send_ep(udp_fd, peer_ep, pkt_tx[0..<an]);
+        }
+      }
+      fn := p2p_utp_pop_frame(carrier[..], frame_buf[..]);
+      if fn > 0 { got_len = fn; from_relay = false; }
+
+      if got_len == 0 && relay_ok {
+        ev := relay_conn_poll(rc, 2);
+        if ev == RC_TEXT {
+          dg := p2p_relay_decode_datagrams(rc[0].text[0..<rc[0].text_n]);
+          if dg.ok && dg.tag == P2P_RF_RELAY_DATAGRAMS && dg.payload_len > 0 && dg.payload_len <= frame_buf.count {
+            for i: 0..<32 { relay_sender[i] = dg.peer_id[i]; }
+            for i: 0..<dg.payload_len { frame_buf[i] = rc[0].text[dg.payload_off + i]; }
+            got_len = dg.payload_len;
+            from_relay = true;
+          }
+        }
+      } else if got_len == 0 {
+        _ = cxproc_sleep_ms(2);
+      }
+
+      if got_len > 34 && frame_buf[0] == 'M' && frame_buf[1] == '1' {
+        w_pp := frame_buf[2..<34];
+        dup := false;
+        for k: 0..<got_peers {
+          if cb_ct_equal(seen_pp[k][..], w_pp) == CB_MAX64 { dup = true; break; }
+        }
+        if !dup {
+          ws: [1] PpSession;
+          ws[0] = pp_session(pp_sk32[..], w_pp);
+          if ws[0].ok {
+            op := pp_open(ws[..], frame_buf[34..<got_len], plain_buf[..]);
+            if op.code == PpOpenCode.ok {
+              d := pp_diloco_decode_delta(plain_buf[0..<op.n]);
+              if d.ok && d.step == step {
+                deltas[got_peers] = d;
+                for i: 0..<32 { seen_pp[got_peers][i] = w_pp[i]; }
+                got_peers += 1;
+                if from_relay { relay_frames += 1; } else { direct_frames += 1; }
+                // Reply with Ch 188 XChaCha20-Poly1305 encrypted "OK" ACK!
+                ok_txt := [2] u8.['O', 'K'];
+                ack_msg: [PP_FRAME_MAX + 4] u8;
+                ack_msg[0] = 'M'; ack_msg[1] = '2';
+                sn := pp_seal(ws[..], 0, ok_txt[..], ack_msg[2..<ack_msg.count]);
+                if sn > 0 {
+                  _ = hp2p_send_msg(from_relay, rc, relay_sender[..], udp_fd, peer_ep, carrier[..], utp_tx_ring[..], ack_msg[0..<2 + sn]);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if got_peers < want_peers {
+      tool_errln("p2p psionic-mesh aggregator: timed out waiting for workers");
+      return 7;
+    }
+    agg := pp_diloco_aggregate_robust(deltas[..], got_peers, step, max_abs);
+    if !agg.ok { tool_errln("p2p psionic-mesh aggregator: robust aggregation failed"); return 5; }
+    // Brief flush so final direct ACK reaches last worker
+    for _: 0..<4 {
+      _ = cxproc_sleep_ms(10);
+      t_us := cxsock_now_ms() * 1000;
+      for f2: 0..<8 {
+        pn3 := bt_utp_poll_send(carrier[0].utp[..], utp_tx_ring[..], t_us, pkt_tx[..]);
+        if pn3 <= 0 { break; }
+        _ = udp_send_ep(udp_fd, peer_ep, pkt_tx[0..<pn3]);
+      }
+    }
+    rb: [1024] u8; ro: [1] Jo; jo_start(ro[..], rb[..]);
+    jo_obj(ro[..]);
+    jo_key(ro[..], "ok"); jo_bool(ro[..], true);
+    jo_key(ro[..], "step"); jo_int(ro[..], agg.step);
+    jo_key(ro[..], "acceptedPeers"); jo_int(ro[..], agg.accepted_peers);
+    jo_key(ro[..], "rejectedPeers"); jo_int(ro[..], agg.rejected_peers);
+    jo_key(ro[..], "rejectedMask"); jo_int(ro[..], cast(int) agg.rejected_mask);
+    jo_key(ro[..], "directFrames"); jo_int(ro[..], direct_frames);
+    jo_key(ro[..], "relayFrames"); jo_int(ro[..], relay_frames);
+    jo_key(ro[..], "meanValues"); jo_arr(ro[..]);
+    for i: 0..<agg.count { jo_int(ro[..], agg.mean_values[i]); }
+    jo_end(ro[..]);
+    jo_end(ro[..]);
+    hs_outln(cast(string) rb[0..<ro[0].n]);
+    return 0;
+  }
+
+  if role == "worker" {
+    peer_addr_file := args_value(args, "--peer-addr", "");
+    deltas_csv := args_value(args, "--deltas", "100,-200,300,-400");
+    relay_only := args_has(args, "--relay-only");
+    if peer_addr_file.count == 0 { return 2; }
+
+    abuf: [2048] u8; an := fs_read(peer_addr_file, abuf[..]);
+    if an <= 0 { return 2; }
+    anodes: [64] JvNode; adv: [1] Jv;
+    if !jv_parse(adv[..], cast(string) abuf[0..<an], anodes[..]) || jv_kind(adv[0], 0) != JV_OBJECT { return 2; }
+    agg_id_hex: [64] u8; agg_id32: [32] u8;
+    agg_pp_hex: [64] u8; agg_pp32: [32] u8;
+    if hs_jstr(adv[0], 0, "endpointIdHex", agg_id_hex[..]) != 64 ||
+       !hp2p_hex_decode_exact(cast(string) agg_id_hex[..], agg_id32[..], 32) { return 2; }
+    if hs_jstr(adv[0], 0, "ppPubkeyHex", agg_pp_hex[..]) != 64 ||
+       !hp2p_hex_decode_exact(cast(string) agg_pp_hex[..], agg_pp32[..], 32) { return 2; }
+
+    peer_ip_b: [64] u8; np_ip := 0; peer_port := 0;
+    addrs_node := jv_get(adv[0], 0, "addrs");
+    if addrs_node >= 0 && jv_kind(adv[0], addrs_node) == JV_ARRAY {
+      for ai: 0..<jv_len(adv[0], addrs_node) {
+        item := jv_at(adv[0], addrs_node, ai);
+        if item < 0 || jv_kind(adv[0], item) != JV_OBJECT { continue; }
+        kb: [16] u8; kn := hs_jstr(adv[0], item, "kind", kb[..]);
+        if cast(string) kb[0..<kn] == "ipv4" {
+          np_ip = hs_jstr(adv[0], item, "ip", peer_ip_b[..]);
+          pnode := jv_get(adv[0], item, "port");
+          if pnode >= 0 { peer_port = jv_int(adv[0], pnode, 0); }
+          break;
+        }
+      }
+    }
+
+    // Build PpDilocoDelta + seal with Ch 188 PpSession (XChaCha20-Poly1305)
+    d := PpDilocoDelta.{ ok = true, step = step };
+    for i: 0..<32 { d.peer_id[i] = pk32[i]; }
+    d.count = hp2p_parse_csv_ints(deltas_csv, d.values[..]);
+    if d.count <= 0 { return 2; }
+    dbuf: [512] u8;
+    dn := pp_diloco_encode_delta(d, dbuf[..]);
+    if dn <= 0 { return 1; }
+
+    ws: [1] PpSession;
+    ws[0] = pp_session(pp_sk32[..], agg_pp32[..]);
+    if !ws[0].ok { return 1; }
+    m1: [PP_FRAME_MAX + 40] u8;
+    m1[0] = 'M'; m1[1] = '1';
+    for i: 0..<32 { m1[2 + i] = pp_pk32[i]; }
+    sn := pp_seal(ws[..], 0, dbuf[0..<dn], m1[34..<m1.count]);
+    if sn <= 0 { return 1; }
+    m1_len := 34 + sn;
+
+    use_relay := relay_only;
+    udp_fd := -1;
+    peer_ep := udp_ep4(127, 0, 0, 1, 0);
+    carrier: [1] P2pUtpCarrier;
+    utp_tx_ring: [P2P_UTP_RING_LEN] u8;
+    utp_rx_ring: [P2P_UTP_RING_LEN] u8;
+    pkt_rx: [2048] u8; pkt_tx: [2048] u8;
+
+    if !use_relay && np_ip > 0 && peer_port > 0 {
+      ip4: [4] u8;
+      if htun_parse_ipv4(cast(string) peer_ip_b[0..<np_ip], ip4[..]) {
+        udp_fd = cxudp2_bind(CXSOCK_IPV4, 0, 0);
+        if udp_fd >= 0 {
+          peer_ep = udp_ep4(ip4[0], ip4[1], ip4[2], ip4[3], peer_port);
+          _ = p2p_utp_carrier_init(carrier[..], 8000, 1, 25000, cxsock_now_ms() * 1000);
+          syn_n := bt_utp_start_connect(carrier[0].utp[..], cxsock_now_ms() * 1000, pkt_tx[..]);
+          if syn_n > 0 { _ = udp_send_ep(udp_fd, peer_ep, pkt_tx[0..<syn_n]); }
+          syn_dl := cxsock_now_ms() + 1500;
+          while cxsock_now_ms() < syn_dl && carrier[0].utp[0].state != BT_UTP_CONNECTED {
+            rv := udp_recv_ep(udp_fd, pkt_rx[..]);
+            if rv.status == 0 && rv.bytes > 0 {
+              _ = p2p_utp_on_udp(carrier[..], utp_rx_ring[..], cxsock_now_ms() * 1000, pkt_rx[0..<rv.bytes]);
+            } else {
+              rn := bt_utp_poll_send(carrier[0].utp[..], utp_tx_ring[..], cxsock_now_ms() * 1000, pkt_tx[..]);
+              if rn > 0 { _ = udp_send_ep(udp_fd, peer_ep, pkt_tx[0..<rn]); }
+              _ = cxproc_sleep_ms(5);
+            }
+          }
+          if carrier[0].utp[0].state != BT_UTP_CONNECTED {
+            _ = cxudp2_close(udp_fd);
+            udp_fd = -1;
+            use_relay = true;
+          }
+        }
+      }
+    }
+    defer { if udp_fd >= 0 { _ = cxudp2_close(udp_fd); } }
+
+    rc_arr: [1] RelayConn; rc := rc_arr[..];
+    relay_ok := false;
+    if use_relay {
+      if relay_ws.count == 0 || !hp2p_relay_v2_connect(rc, relay_ws, relay_pub, sk64[..], pk32[..]) { return 4; }
+      relay_ok = true;
+    }
+    defer { if relay_ok { _ = relay_conn_close(rc, WS_CLOSE_NORMAL); } }
+
+    if !hp2p_send_msg(use_relay, rc, agg_id32[..], udp_fd, peer_ep, carrier[..], utp_tx_ring[..], m1[0..<m1_len]) {
+      return 4;
+    }
+
+    // Wait for Ch 188 encrypted "M2" ACK
+    ack_dl := cxsock_now_ms() + 6000;
+    frame_buf: [PP_FRAME_MAX + 64] u8;
+    plain_ack: [PP_TEXT_MAX] u8;
+    got_ack := false;
+    while cxsock_now_ms() < ack_dl && !got_ack {
+      got_len := 0;
+      if !use_relay {
+        now_us := cxsock_now_ms() * 1000;
+        for ustep: 0..<16 {
+          rv := udp_recv_ep(udp_fd, pkt_rx[..]);
+          if rv.status != 0 || rv.bytes <= 0 { break; }
+          _ = p2p_utp_on_udp(carrier[..], utp_rx_ring[..], now_us, pkt_rx[0..<rv.bytes]);
+        }
+        for pstep: 0..<8 {
+          pn2 := bt_utp_poll_send(carrier[0].utp[..], utp_tx_ring[..], now_us, pkt_tx[..]);
+          if pn2 <= 0 { break; }
+          _ = udp_send_ep(udp_fd, peer_ep, pkt_tx[0..<pn2]);
+        }
+        got_len = p2p_utp_pop_frame(carrier[..], frame_buf[..]);
+        if got_len <= 0 { _ = cxproc_sleep_ms(3); continue; }
+      } else {
+        ev := relay_conn_poll(rc, 20);
+        if ev == RC_CLOSED || ev == RC_FAIL { return 4; }
+        if ev != RC_TEXT { continue; }
+        dg := p2p_relay_decode_datagrams(rc[0].text[0..<rc[0].text_n]);
+        if !dg.ok || dg.tag != P2P_RF_RELAY_DATAGRAMS || dg.payload_len <= 0 || dg.payload_len > frame_buf.count { continue; }
+        for i: 0..<dg.payload_len { frame_buf[i] = rc[0].text[dg.payload_off + i]; }
+        got_len = dg.payload_len;
+      }
+      if got_len > 2 && frame_buf[0] == 'M' && frame_buf[1] == '2' {
+        op := pp_open(ws[..], frame_buf[2..<got_len], plain_ack[..]);
+        if op.code == PpOpenCode.ok && op.n == 2 && plain_ack[0] == 'O' && plain_ack[1] == 'K' {
+          got_ack = true;
+        }
+      }
+    }
+    if !got_ack { return 4; }
+    rb: [256] u8; ro: [1] Jo; jo_start(ro[..], rb[..]);
+    jo_obj(ro[..]);
+    jo_key(ro[..], "ok"); jo_bool(ro[..], true);
+    jo_key(ro[..], "step"); jo_int(ro[..], step);
+    jo_key(ro[..], "transport"); jo_str(ro[..], ifx use_relay then "relay_v2" else "direct_udp");
+    jo_end(ro[..]);
+    hs_outln(cast(string) rb[0..<ro[0].n]);
+    return 0;
+  }
+
+  tool_errln("usage: openagents-host p2p psionic-mesh --role aggregator|worker ...");
+  return 2;
+}
+
+hp2p_cmd_sync_refs :: (args: [] Args) -> int #effects(all) {
+  mode := args_value(args, "--mode", "");
+  if mode == "recv" { return hp2p_cmd_recv_blob(args); }
+  if mode == "send" { return hp2p_cmd_send_blob(args); }
+  tool_errln("usage: openagents-host p2p sync-refs --mode send|recv ...");
+  return 2;
+}
+
 hp2p_cmd_p2p :: (args: [] Args, sub: string) -> int #effects(all) {
-  if sub == "recv-blob" { return hp2p_cmd_recv_blob(args); }
-  if sub == "send-blob" { return hp2p_cmd_send_blob(args); }
-  tool_errln("usage: openagents-host p2p recv-blob|send-blob ...");
+  if sub == "recv-blob"    { return hp2p_cmd_recv_blob(args); }
+  if sub == "send-blob"    { return hp2p_cmd_send_blob(args); }
+  if sub == "sync-refs"    { return hp2p_cmd_sync_refs(args); }
+  if sub == "psionic-mesh" { return hp2p_cmd_psionic_mesh(args); }
+  tool_errln("usage: openagents-host p2p recv-blob|send-blob|sync-refs|psionic-mesh ...");
   return 2;
 }
 
