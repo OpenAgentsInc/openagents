@@ -171,14 +171,22 @@ export const SecretRoutes = HttpRouter.addAll(
     return [
       declareRoute(SECRET_ROUTE_AUTH_SPECS.listProviders, (req) =>
         Effect.gen(function*() {
-          yield* authenticate(req)
-          return yield* jsonResponse({ providers: secrets.listSources() }, 200)
+          const principal = yield* authenticate(req)
+          return yield* jsonResponse(
+            {
+              providers: secrets.listSources({
+                accountId: principal.accountId,
+                authMode: auth.mode
+              })
+            },
+            200
+          )
         }).pipe(Effect.catch(mapSecretRouteError))
       ),
 
       declareRoute(SECRET_ROUTE_AUTH_SPECS.testProviderReference, (req) =>
         Effect.gen(function*() {
-          yield* authenticate(req)
+          const principal = yield* authenticate(req)
           const body = yield* readJsonObject(req)
           const providerId =
             typeof body["providerId"] === "string" ? body["providerId"].trim() : ""
@@ -196,7 +204,10 @@ export const SecretRoutes = HttpRouter.addAll(
               )
             )
           }
-          const resolved = yield* secrets.resolveReferences(providerId, refsRaw)
+          const resolved = yield* secrets.resolveReferences(providerId, refsRaw, {
+            accountId: principal.accountId,
+            authMode: auth.mode
+          })
           const resolvedCount = resolved.filter((v) => v !== undefined).length
           // Return strictly counts/status — NEVER raw secret values.
           return yield* jsonResponse(
@@ -274,7 +285,8 @@ export const SecretRoutes = HttpRouter.addAll(
             accountId: principal.accountId,
             sessionId,
             requestId,
-            answer
+            answer,
+            authMode: auth.mode
           })
           // Never expose secret values; return metadata + opaque one-time refs only.
           return yield* jsonResponse(

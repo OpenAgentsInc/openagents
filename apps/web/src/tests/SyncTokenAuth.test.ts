@@ -39,8 +39,11 @@ const makeLegacySessionCookie = (
   },
   secret: string
 ): string => {
-  const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url")
-  const sig = createHmac("sha256", secret).update(encoded).digest("base64url")
+  const encoded = Buffer.from(
+    JSON.stringify({ typ: "session", ...payload }),
+    "utf8"
+  ).toString("base64url")
+  const sig = createHmac("sha256", secret).update(`oa.session.v2:${encoded}`).digest("base64url")
   return `${encoded}.${sig}`
 }
 

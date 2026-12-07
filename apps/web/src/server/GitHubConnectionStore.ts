@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto"
 import { Context, Effect, Layer, Redacted } from "effect"
+import { isProductionEnvironment } from "./Auth.ts"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,
@@ -7,6 +8,13 @@ import {
   type ConvexAdminError,
   resolveConvexAdminEnv
 } from "./ConvexAdminClient.ts"
+import {
+  buildProviderVaultKeyRingFromEnv,
+  decryptAndLazyRotateProviderSecret,
+  encryptProviderSecret,
+  makeProviderVaultKeyRing,
+  type ProviderVaultKeyRing
+} from "./ProviderVaultCrypto.ts"
 
 export class GitHubConnectionError {
   readonly _tag = "GitHubConnectionError"
@@ -72,6 +80,15 @@ export interface GitHubConnectionStoreApi {
 }
 
 const DEFAULT_GITHUB_SCOPES: ReadonlyArray<string> = ["repo", "read:user", "user:email"]
+const DEV_FALLBACK_GITHUB_ENC_KEY = "oa-local-dev-github-enc-key-not-for-prod"
+const GITHUB_VAULT_ENVELOPE_PREFIX = "pv2:"
+const GITHUB_VAULT_PROVIDER_ACCOUNT_ID = "github"
+
+interface StoredGitHubEnvelope {
+  readonly token: string
+  readonly name: string
+  readonly email: string
+}
 
 const deriveAesKey = (secret: string): Buffer =>
   createHash("sha256").update(`openagents.github.v1:${secret}`).digest()
@@ -79,7 +96,7 @@ const deriveAesKey = (secret: string): Buffer =>
 export const encryptGitHubToken = (plaintext: string, secret: string): string => {
   const key = deriveAesKey(secret)
   const iv = randomBytes(12)
-  const cipher = createCipheriv("aes-256-gcm", key, iv)
+  const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 })
   const enc = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()])
   const tag = cipher.getAuthTag()
   return `v1:${iv.toString("base64url")}:${tag.toString("base64url")}:${enc.toString("base64url")}`
@@ -93,7 +110,8 @@ export const decryptGitHubToken = (ciphertext: string, secret: string): string |
     const iv = Buffer.from(parts[1]!, "base64url")
     const tag = Buffer.from(parts[2]!, "base64url")
     const data = Buffer.from(parts[3]!, "base64url")
-    const decipher = createDecipheriv("aes-256-gcm", key, iv)
+    if (iv.length !== 12 || tag.length !== 16) return null
+    const decipher = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: 16 })
     decipher.setAuthTag(tag)
     return Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8")
   } catch {
@@ -101,20 +119,184 @@ export const decryptGitHubToken = (ciphertext: string, secret: string): string |
   }
 }
 
-const parseGitHubEnvConfig = (): {
-  readonly clientId: string
-  readonly clientSecret: string
-  readonly encryptionKey: string
+const encryptGitHubEnvelope = (
+  keyRing: ProviderVaultKeyRing,
+  accountId: string,
+  envelope: StoredGitHubEnvelope
+): { readonly tokenEnc: string; readonly keyVersion: string } => {
+  const enc = encryptProviderSecret(
+    keyRing,
+    { accountId, providerAccountId: GITHUB_VAULT_PROVIDER_ACCOUNT_ID },
+    envelope
+  )
+  return {
+    tokenEnc: `${GITHUB_VAULT_ENVELOPE_PREFIX}${enc.secretEnc}`,
+    keyVersion: `${GITHUB_VAULT_ENVELOPE_PREFIX}${enc.keyVersion}`
+  }
+}
+
+const decryptGitHubEnvelope = (
+  keyRing: ProviderVaultKeyRing,
+  accountId: string,
+  tokenEnc: string,
+  keyVersion: string,
+  legacySecret?: string | undefined
+): {
+  readonly envelope: StoredGitHubEnvelope
+  readonly needsMigration: boolean
+} | null => {
+  if (tokenEnc.startsWith(GITHUB_VAULT_ENVELOPE_PREFIX)) {
+    try {
+      const { value, rotated } = decryptAndLazyRotateProviderSecret<Partial<StoredGitHubEnvelope>>(
+        keyRing,
+        { accountId, providerAccountId: GITHUB_VAULT_PROVIDER_ACCOUNT_ID },
+        tokenEnc.slice(GITHUB_VAULT_ENVELOPE_PREFIX.length)
+      )
+      if (typeof value?.token !== "string" || value.token.length === 0) return null
+      return {
+        envelope: {
+          token: value.token,
+          name: typeof value.name === "string" ? value.name : "",
+          email: typeof value.email === "string" ? value.email : ""
+        },
+        needsMigration: rotated !== undefined
+      }
+    } catch {
+      return null
+    }
+  }
+
+  // Backward-compatible legacy v1 read path (strictly enforces 12B IV + 16B GCM tag)
+  const cleanLegacy = (legacySecret ?? "").trim()
+  if (cleanLegacy.length === 0) return null
+  const decrypted = decryptGitHubToken(tokenEnc, cleanLegacy)
+  if (!decrypted) return null
+  if (keyVersion === "v2-json") {
+    try {
+      const parsed = JSON.parse(decrypted) as Partial<StoredGitHubEnvelope>
+      if (typeof parsed.token !== "string" || parsed.token.length === 0) return null
+      return {
+        envelope: {
+          token: parsed.token,
+          name: typeof parsed.name === "string" ? parsed.name : "",
+          email: typeof parsed.email === "string" ? parsed.email : ""
+        },
+        needsMigration: true
+      }
+    } catch {
+      return null
+    }
+  }
+  return {
+    envelope: {
+      token: decrypted,
+      name: "",
+      email: ""
+    },
+    needsMigration: true
+  }
+}
+
+export const resolveGitHubEncryptionConfig = (
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  explicit?: {
+    readonly keyRing?: ProviderVaultKeyRing | undefined
+    readonly encryptionKey?: string | undefined
+  }
+): {
+  readonly keyRing: ProviderVaultKeyRing
+  readonly legacyEncryptionKey: string
 } => {
-  let clientId = (process.env["GITHUB_OAUTH_CLIENT_ID"] ?? "").trim()
-  let clientSecret = (process.env["GITHUB_OAUTH_CLIENT_SECRET"] ?? "").trim()
-  let encryptionKey = (
-    process.env["GITHUB_TOKEN_ENCRYPTION_KEY"] ??
-    process.env["OA_SESSION_SECRET"] ??
+  let legacyKey = (
+    explicit?.encryptionKey ??
+    env["GITHUB_TOKEN_ENCRYPTION_KEY"] ??
+    env["OA_SESSION_SECRET"] ??
     ""
   ).trim()
 
-  const rawJson = (process.env["GITHUB_OAUTH_JSON"] ?? "").trim()
+  const rawJson = (env["GITHUB_OAUTH_JSON"] ?? "").trim()
+  if (!legacyKey && rawJson.length > 0) {
+    try {
+      const parsed = JSON.parse(rawJson) as Record<string, unknown>
+      if (typeof parsed["token_encryption_key"] === "string") {
+        legacyKey = parsed["token_encryption_key"].trim()
+      }
+    } catch {
+      // ignore invalid JSON
+    }
+  }
+
+  if (explicit?.keyRing) {
+    return {
+      keyRing: explicit.keyRing,
+      legacyEncryptionKey: legacyKey
+    }
+  }
+
+  const hasVaultEnv =
+    (env["OA_ENCRYPTION_KEYS"] ?? "").trim().length > 0 ||
+    (env["OA_PROVIDER_VAULT_KEY"] ?? "").trim().length > 0 ||
+    (env["OA_PROVIDER_VAULT_KEYS_JSON"] ?? "").trim().length > 0
+
+  if (explicit?.encryptionKey && explicit.encryptionKey.trim().length > 0) {
+    const clean = explicit.encryptionKey.trim()
+    return {
+      keyRing: makeProviderVaultKeyRing({
+        activeVersion: "v1",
+        keys: { v1: clean },
+        ephemeral: false
+      }),
+      legacyEncryptionKey: clean
+    }
+  }
+
+  if (hasVaultEnv) {
+    return {
+      keyRing: buildProviderVaultKeyRingFromEnv(env),
+      legacyEncryptionKey: legacyKey
+    }
+  }
+
+  if (legacyKey.length > 0) {
+    return {
+      keyRing: makeProviderVaultKeyRing({
+        activeVersion: "v1",
+        keys: { v1: legacyKey },
+        ephemeral: false
+      }),
+      legacyEncryptionKey: legacyKey
+    }
+  }
+
+  if (isProductionEnvironment(env)) {
+    throw new GitHubConnectionError(
+      "GitHub token encryption key is required in production (set OA_ENCRYPTION_KEYS, OA_PROVIDER_VAULT_KEY, GITHUB_TOKEN_ENCRYPTION_KEY, or OA_SESSION_SECRET).",
+      500
+    )
+  }
+
+  return {
+    keyRing: makeProviderVaultKeyRing({
+      activeVersion: "v1",
+      keys: { v1: DEV_FALLBACK_GITHUB_ENC_KEY },
+      ephemeral: true
+    }),
+    legacyEncryptionKey: DEV_FALLBACK_GITHUB_ENC_KEY
+  }
+}
+
+export const parseGitHubEnvConfig = (
+  env: Readonly<Record<string, string | undefined>> = process.env
+): {
+  readonly clientId: string
+  readonly clientSecret: string
+  readonly keyRing: ProviderVaultKeyRing
+  readonly legacyEncryptionKey: string
+} => {
+  let clientId = (env["GITHUB_OAUTH_CLIENT_ID"] ?? "").trim()
+  let clientSecret = (env["GITHUB_OAUTH_CLIENT_SECRET"] ?? "").trim()
+
+  const rawJson = (env["GITHUB_OAUTH_JSON"] ?? "").trim()
   if (rawJson.length > 0) {
     try {
       const parsed = JSON.parse(rawJson) as Record<string, unknown>
@@ -124,18 +306,18 @@ const parseGitHubEnvConfig = (): {
       if (!clientSecret && typeof parsed["client_secret"] === "string") {
         clientSecret = parsed["client_secret"].trim()
       }
-      if (!encryptionKey && typeof parsed["token_encryption_key"] === "string") {
-        encryptionKey = parsed["token_encryption_key"].trim()
-      }
     } catch {
       // ignore invalid JSON
     }
   }
 
+  const cryptoCfg = resolveGitHubEncryptionConfig(env)
+
   return {
     clientId,
     clientSecret,
-    encryptionKey: encryptionKey || "oa-local-dev-github-enc-key-not-for-prod"
+    keyRing: cryptoCfg.keyRing,
+    legacyEncryptionKey: cryptoCfg.legacyEncryptionKey
   }
 }
 
@@ -360,19 +542,29 @@ export class GitHubConnectionStore extends Context.Service<
     readonly clientId?: string | undefined
     readonly clientSecret?: string | undefined
     readonly encryptionKey?: string | undefined
+    readonly keyRing?: ProviderVaultKeyRing | undefined
+    readonly legacyEncryptionKey?: string | undefined
     readonly fetchImpl?: typeof fetch | undefined
   }): GitHubConnectionStoreApi => {
     const byAccount = new Map<
       string,
       {
         readonly tokenEnc: string
+        readonly keyVersion: string
         readonly login: string
         readonly name: string
         readonly email: string
         readonly scopes: ReadonlyArray<string>
       }
     >()
-    const encKey = opts?.encryptionKey || "oa-memory-github-enc-key"
+    const keyRing =
+      opts?.keyRing ??
+      makeProviderVaultKeyRing({
+        activeVersion: "v1",
+        keys: { v1: opts?.encryptionKey || "oa-memory-github-enc-key" },
+        ephemeral: !opts?.encryptionKey
+      })
+    const legacyKey = opts?.legacyEncryptionKey ?? opts?.encryptionKey ?? "oa-memory-github-enc-key"
     const helpers = makeOAuthHelpers({
       clientId: opts?.clientId ?? "",
       clientSecret: opts?.clientSecret ?? "",
@@ -384,8 +576,14 @@ export class GitHubConnectionStore extends Context.Service<
       ...helpers,
       save: (account, input) =>
         Effect.sync(() => {
+          const encrypted = encryptGitHubEnvelope(keyRing, account, {
+            token: input.token,
+            name: input.name,
+            email: input.email
+          })
           byAccount.set(account, {
-            tokenEnc: encryptGitHubToken(input.token, encKey),
+            tokenEnc: encrypted.tokenEnc,
+            keyVersion: encrypted.keyVersion,
             login: input.login,
             name: input.name,
             email: input.email,
@@ -396,13 +594,27 @@ export class GitHubConnectionStore extends Context.Service<
         Effect.sync(() => {
           const row = byAccount.get(account)
           if (!row) return null
-          const token = decryptGitHubToken(row.tokenEnc, encKey)
-          if (!token) return null
+          const decoded = decryptGitHubEnvelope(
+            keyRing,
+            account,
+            row.tokenEnc,
+            row.keyVersion,
+            legacyKey
+          )
+          if (!decoded) return null
+          if (decoded.needsMigration) {
+            const migrated = encryptGitHubEnvelope(keyRing, account, decoded.envelope)
+            byAccount.set(account, {
+              ...row,
+              tokenEnc: migrated.tokenEnc,
+              keyVersion: migrated.keyVersion
+            })
+          }
           return {
-            token: Redacted.make(token),
+            token: Redacted.make(decoded.envelope.token),
             login: row.login,
-            name: row.name,
-            email: row.email,
+            name: decoded.envelope.name || row.name,
+            email: decoded.envelope.email || row.email,
             scopes: [...row.scopes]
           }
         }),
@@ -422,7 +634,10 @@ export class GitHubConnectionStore extends Context.Service<
     readonly clientId?: string | undefined
     readonly clientSecret?: string | undefined
     readonly encryptionKey?: string | undefined
+    readonly keyRing?: ProviderVaultKeyRing | undefined
+    readonly legacyEncryptionKey?: string | undefined
     readonly fetchImpl?: typeof fetch | undefined
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
   }): GitHubConnectionStoreApi => {
     interface ConvexGitHubTokenDoc {
       readonly accountId: string
@@ -437,7 +652,12 @@ export class GitHubConnectionStore extends Context.Service<
       readonly needsReauth: boolean
     }
 
-    const encKey = config.encryptionKey || "oa-local-dev-github-enc-key-not-for-prod"
+    const cryptoCfg = resolveGitHubEncryptionConfig(config.env ?? process.env, {
+      keyRing: config.keyRing,
+      encryptionKey: config.encryptionKey
+    })
+    const keyRing = cryptoCfg.keyRing
+    const legacyKey = config.legacyEncryptionKey ?? cryptoCfg.legacyEncryptionKey
     const helpers = makeOAuthHelpers({
       clientId: config.clientId ?? "",
       clientSecret: config.clientSecret ?? "",
@@ -450,12 +670,11 @@ export class GitHubConnectionStore extends Context.Service<
       mode: "convex",
       ...helpers,
       save: (account, input) => {
-        const envelope = JSON.stringify({
+        const encrypted = encryptGitHubEnvelope(keyRing, account, {
           token: input.token,
           name: input.name,
           email: input.email
         })
-        const tokenEnc = encryptGitHubToken(envelope, encKey)
         return config.client
           .mutation("github:setConnectionInternal", {
             accountId: account,
@@ -463,8 +682,8 @@ export class GitHubConnectionStore extends Context.Service<
             ...(input.login.length > 0 ? { login: input.login } : {}),
             scopes: [...input.scopes],
             needsReauth: false,
-            tokenEnc,
-            keyVersion: "v2-json"
+            tokenEnc: encrypted.tokenEnc,
+            keyVersion: encrypted.keyVersion
           })
           .pipe(Effect.asVoid, Effect.mapError(mapConvexErr))
       },
@@ -478,40 +697,51 @@ export class GitHubConnectionStore extends Context.Service<
           })
         ]).pipe(
           Effect.mapError(mapConvexErr),
-          Effect.map(([tokenDoc, statusDoc]): StoredGitHubConnection | null => {
-            if (!tokenDoc) return null
-            const decrypted = decryptGitHubToken(tokenDoc.tokenEnc, encKey)
-            if (!decrypted) return null
+          Effect.flatMap(([tokenDoc, statusDoc]): Effect.Effect<StoredGitHubConnection | null> => {
+            if (!tokenDoc) return Effect.succeed(null)
+            const decoded = decryptGitHubEnvelope(
+              keyRing,
+              account,
+              tokenDoc.tokenEnc,
+              tokenDoc.keyVersion,
+              legacyKey
+            )
+            if (!decoded) return Effect.succeed(null)
             const login = statusDoc?.login ?? ""
             const scopes = statusDoc ? [...statusDoc.scopes] : []
-            if (tokenDoc.keyVersion === "v2-json") {
-              try {
-                const parsed = JSON.parse(decrypted) as {
-                  readonly token?: unknown
-                  readonly name?: unknown
-                  readonly email?: unknown
-                }
-                if (typeof parsed.token !== "string" || parsed.token.length === 0) {
-                  return null
-                }
-                return {
-                  token: Redacted.make(parsed.token),
-                  login,
-                  name: typeof parsed.name === "string" ? parsed.name : login,
-                  email: typeof parsed.email === "string" ? parsed.email : "",
-                  scopes
-                }
-              } catch {
-                return null
-              }
-            }
-            return {
-              token: Redacted.make(decrypted),
+            const resolvedName =
+              decoded.envelope.name || login || "OpenAgents User"
+            const resolvedEmail =
+              decoded.envelope.email || (login ? `${login}@users.noreply.github.com` : "")
+            const result: StoredGitHubConnection = {
+              token: Redacted.make(decoded.envelope.token),
               login,
-              name: login || "OpenAgents User",
-              email: login ? `${login}@users.noreply.github.com` : "",
+              name: resolvedName,
+              email: resolvedEmail,
               scopes
             }
+            if (!decoded.needsMigration) {
+              return Effect.succeed(result)
+            }
+            const migrated = encryptGitHubEnvelope(keyRing, account, {
+              token: decoded.envelope.token,
+              name: resolvedName,
+              email: resolvedEmail
+            })
+            return config.client
+              .mutation("github:setConnectionInternal", {
+                accountId: account,
+                connected: true,
+                ...(login.length > 0 ? { login } : {}),
+                scopes,
+                needsReauth: statusDoc?.needsReauth ?? false,
+                tokenEnc: migrated.tokenEnc,
+                keyVersion: migrated.keyVersion
+              })
+              .pipe(
+                Effect.as(result),
+                Effect.catch(() => Effect.succeed(result))
+              )
           })
         ),
       remove: (account) =>
@@ -526,6 +756,9 @@ export class GitHubConnectionStore extends Context.Service<
       readonly clientId?: string | undefined
       readonly clientSecret?: string | undefined
       readonly encryptionKey?: string | undefined
+      readonly keyRing?: ProviderVaultKeyRing | undefined
+      readonly legacyEncryptionKey?: string | undefined
+      readonly env?: Readonly<Record<string, string | undefined>> | undefined
     }
   ): Layer.Layer<GitHubConnectionStore> =>
     Layer.sync(GitHubConnectionStore, () =>
@@ -534,7 +767,10 @@ export class GitHubConnectionStore extends Context.Service<
         clientId: config.clientId,
         clientSecret: config.clientSecret,
         encryptionKey: config.encryptionKey,
-        fetchImpl: config.fetchImpl
+        keyRing: config.keyRing,
+        legacyEncryptionKey: config.legacyEncryptionKey,
+        fetchImpl: config.fetchImpl,
+        env: config.env
       })
     )
 

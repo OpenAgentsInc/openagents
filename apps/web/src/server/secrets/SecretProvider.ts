@@ -1,12 +1,14 @@
 import { randomBytes, randomUUID } from "node:crypto"
 import { Context, Effect, Layer, Redacted } from "effect"
-import type {
-  SecretProviderKind,
-  SecretRequestDelivery,
-  SecretRequestField,
-  SecretRequestItem,
-  SecretSourceSummary
+import {
+  parseOnePasswordReference,
+  type SecretProviderKind,
+  type SecretRequestDelivery,
+  type SecretRequestField,
+  type SecretRequestItem,
+  type SecretSourceSummary
 } from "@openagentsinc/shared/secrets.ts"
+import { isProductionEnvironment } from "../Auth.ts"
 
 export type SecretProviderErrorCode =
   | "provider_not_found"
@@ -91,16 +93,120 @@ interface EphemeralSecretEntry {
 const DEFAULT_SECRET_TTL_MS = 24 * 60 * 60 * 1_000
 const SECRET_REF_PREFIX = "oa-sec-ref:"
 
+export interface SecretProviderAccessContext {
+  readonly accountId: string
+  readonly authMode: "dev" | "required"
+}
+
+export interface OnePasswordAccessPolicy {
+  readonly allowedAccounts: ReadonlySet<string>
+  readonly allowedVaults: ReadonlySet<string>
+}
+
+const parseStrictAllowlist = (raw: string | undefined): ReadonlySet<string> => {
+  const out = new Set<string>()
+  if (!raw) return out
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim()
+    // Explicitly refuse empty entries and wildcards
+    if (trimmed.length === 0 || trimmed === "*") continue
+    out.add(trimmed)
+  }
+  return out
+}
+
+export const parseOnePasswordAccessPolicyFromEnv = (
+  env: Readonly<Record<string, string | undefined>> = process.env
+): OnePasswordAccessPolicy => ({
+  allowedAccounts: parseStrictAllowlist(env["OA_1PASSWORD_ALLOWED_ACCOUNTS"]),
+  allowedVaults: parseStrictAllowlist(env["OA_1PASSWORD_ALLOWED_VAULTS"])
+})
+
+const isOnePasswordKind = (kind: SecretProviderKind): boolean =>
+  kind === "one_password_cli" ||
+  kind === "one_password_service_account" ||
+  kind === "one_password_connect"
+
+const hasOnePasswordReference = (references: ReadonlyArray<string>): boolean =>
+  references.some((ref) => ref.trim().toLowerCase().startsWith("op://"))
+
+export const isAccountAllowedForOnePassword = (
+  access: SecretProviderAccessContext,
+  policy: OnePasswordAccessPolicy
+): boolean => {
+  if (access.authMode === "dev") return true
+  const acct = access.accountId.trim()
+  return (
+    acct.length > 0 &&
+    policy.allowedAccounts.size > 0 &&
+    policy.allowedVaults.size > 0 &&
+    policy.allowedAccounts.has(acct)
+  )
+}
+
+export const authorizeOnePasswordReferences = (
+  references: ReadonlyArray<string>,
+  access: SecretProviderAccessContext,
+  policy: OnePasswordAccessPolicy
+): Effect.Effect<void, SecretProviderError> => {
+  if (access.authMode === "dev") {
+    return Effect.void
+  }
+  const acct = access.accountId.trim()
+  if (acct.length === 0 || policy.allowedAccounts.size === 0 || !policy.allowedAccounts.has(acct)) {
+    return Effect.fail(
+      new SecretProviderError(
+        "unauthorized",
+        "Account is not authorized to resolve server-hosted 1Password references.",
+        403
+      )
+    )
+  }
+  if (policy.allowedVaults.size === 0) {
+    return Effect.fail(
+      new SecretProviderError(
+        "unauthorized",
+        "No 1Password vaults are allowlisted for server-hosted secret resolution.",
+        403
+      )
+    )
+  }
+  for (const ref of references) {
+    const parsed = parseOnePasswordReference(ref)
+    if (!parsed) {
+      return Effect.fail(
+        new SecretProviderError(
+          "invalid_reference",
+          "Use a valid 1Password secret reference like op://vault/item/field.",
+          400
+        )
+      )
+    }
+    if (parsed.vault === "*" || !policy.allowedVaults.has(parsed.vault)) {
+      return Effect.fail(
+        new SecretProviderError(
+          "unauthorized",
+          "Requested 1Password vault is not authorized for this deployment.",
+          403
+        )
+      )
+    }
+  }
+  return Effect.void
+}
+
 export interface SecretProviderRegistryApi {
-  readonly listSources: () => ReadonlyArray<SecretSourceSummary>
+  readonly listSources: (access?: SecretProviderAccessContext) => ReadonlyArray<SecretSourceSummary>
   readonly getDriver: (providerId: string) => SecretProviderDriver | undefined
   readonly resolveReference: (
     providerId: string,
-    reference: string
+    reference: string,
+    access?: SecretProviderAccessContext
   ) => Effect.Effect<Redacted.Redacted<string>, SecretProviderError>
   readonly resolveReferences: (
     providerId: string,
-    references: ReadonlyArray<string>
+    references: ReadonlyArray<string>,
+    access?: SecretProviderAccessContext
   ) => Effect.Effect<ReadonlyArray<Redacted.Redacted<string> | undefined>, SecretProviderError>
 
   /**
@@ -119,6 +225,7 @@ export interface SecretProviderRegistryApi {
     readonly sessionId: string
     readonly requestId: string
     readonly answer: AnswerSecretRequestPayload
+    readonly authMode?: "dev" | "required" | undefined
   }) => Effect.Effect<AnswerSecretRequestResult, SecretProviderError>
   /**
    * One-time consumption of an ephemeral secret ref by the loopback proxy or
@@ -139,6 +246,7 @@ export interface SecretProviderRegistryOptions {
   readonly drivers?: ReadonlyArray<SecretProviderDriver> | undefined
   readonly ttlMs?: number | undefined
   readonly now?: (() => number) | undefined
+  readonly onePasswordPolicy?: OnePasswordAccessPolicy | (() => OnePasswordAccessPolicy) | undefined
 }
 
 export const makeSecretProviderRegistry = (
@@ -150,6 +258,15 @@ export const makeSecretProviderRegistry = (
   }
   const ttlMs = opts?.ttlMs ?? DEFAULT_SECRET_TTL_MS
   const now = opts?.now ?? (() => Date.now())
+  const resolveOnePasswordPolicy = (): OnePasswordAccessPolicy => {
+    if (typeof opts?.onePasswordPolicy === "function") {
+      return opts.onePasswordPolicy()
+    }
+    if (opts?.onePasswordPolicy) {
+      return opts.onePasswordPolicy
+    }
+    return parseOnePasswordAccessPolicyFromEnv(process.env)
+  }
 
   const requestsById = new Map<string, StoredSecretRequest>()
   const secretsByRef = new Map<string, EphemeralSecretEntry>()
@@ -167,18 +284,26 @@ export const makeSecretProviderRegistry = (
     return removed
   }
 
-  const listSources = (): ReadonlyArray<SecretSourceSummary> =>
-    [...drivers.values()].map((d) => ({
-      id: d.id,
-      kind: d.kind,
-      label: d.label,
-      referencePlaceholder: d.referencePlaceholder,
-      invalidReferenceMessage: d.invalidReferenceMessage
-    }))
+  const listSources = (access?: SecretProviderAccessContext): ReadonlyArray<SecretSourceSummary> => {
+    const policy = access ? resolveOnePasswordPolicy() : null
+    return [...drivers.values()]
+      .filter((d) => {
+        if (!access || !isOnePasswordKind(d.kind)) return true
+        return isAccountAllowedForOnePassword(access, policy!)
+      })
+      .map((d) => ({
+        id: d.id,
+        kind: d.kind,
+        label: d.label,
+        referencePlaceholder: d.referencePlaceholder,
+        invalidReferenceMessage: d.invalidReferenceMessage
+      }))
+  }
 
   const resolveReferences = (
     providerId: string,
-    references: ReadonlyArray<string>
+    references: ReadonlyArray<string>,
+    access?: SecretProviderAccessContext
   ): Effect.Effect<ReadonlyArray<Redacted.Redacted<string> | undefined>, SecretProviderError> =>
     Effect.gen(function*() {
       const driver = drivers.get(providerId)
@@ -189,6 +314,17 @@ export const makeSecretProviderRegistry = (
             `Secret provider '${providerId}' is not configured.`,
             404
           )
+        )
+      }
+      if (isOnePasswordKind(driver.kind) || hasOnePasswordReference(references)) {
+        const effectiveAccess: SecretProviderAccessContext = access ?? {
+          accountId: "",
+          authMode: isProductionEnvironment() ? "required" : "dev"
+        }
+        yield* authorizeOnePasswordReferences(
+          references,
+          effectiveAccess,
+          resolveOnePasswordPolicy()
         )
       }
       for (const ref of references) {
@@ -203,10 +339,11 @@ export const makeSecretProviderRegistry = (
 
   const resolveReference = (
     providerId: string,
-    reference: string
+    reference: string,
+    access?: SecretProviderAccessContext
   ): Effect.Effect<Redacted.Redacted<string>, SecretProviderError> =>
     Effect.gen(function*() {
-      const [resolved] = yield* resolveReferences(providerId, [reference])
+      const [resolved] = yield* resolveReferences(providerId, [reference], access)
       if (resolved === undefined || Redacted.value(resolved).trim().length === 0) {
         return yield* Effect.fail(
           new SecretProviderError(
@@ -303,7 +440,14 @@ export const makeSecretProviderRegistry = (
             )
           )
         }
-        const secret = yield* resolveReference(input.answer.providerId, input.answer.reference)
+        const secret = yield* resolveReference(
+          input.answer.providerId,
+          input.answer.reference,
+          {
+            accountId: input.accountId,
+            authMode: input.authMode ?? (isProductionEnvironment() ? "required" : "dev")
+          }
+        )
         resolvedEntries.push(["default", secret])
       } else if ("values" in input.answer) {
         if (!fields || fields.length === 0) {

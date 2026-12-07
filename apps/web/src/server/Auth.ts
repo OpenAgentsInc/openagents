@@ -51,10 +51,25 @@ const b64urlEncode = (input: string | Buffer): string =>
 const b64urlDecode = (input: string): string =>
   Buffer.from(input, "base64url").toString("utf8")
 
+const SESSION_TOKEN_DOMAIN = "oa.session.v2:"
+const NATIVE_ACCESS_TOKEN_DOMAIN = "oa.at.v2:"
+const NATIVE_REFRESH_TOKEN_DOMAIN = "oa.rt.v2:"
+const OAUTH_STATE_DOMAIN = "oa.oauth_state.v2:"
+
+export const isProductionEnvironment = (
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean =>
+  (env["NODE_ENV"] ?? "").trim().toLowerCase() === "production" ||
+  (env["VERCEL_ENV"] ?? "").trim().toLowerCase() === "production" ||
+  (env["K_SERVICE"] ?? "").trim().length > 0
+
 const hmacSha256 = (data: string, secret: string): Buffer =>
   createHmac("sha256", secret).update(data).digest()
 
+export type SignedTokenType = "session" | "access" | "refresh"
+
 export interface SignedSessionPayload {
+  readonly typ?: SignedTokenType | undefined
   readonly sub: string
   readonly kind: "person" | "dev"
   readonly label: string
@@ -66,6 +81,109 @@ export interface SignedSessionPayload {
   readonly npk?: string | undefined
   readonly iat: number
   readonly exp: number
+}
+
+const signDomainToken = (
+  principal: Pick<
+    AuthPrincipal,
+    | "accountId"
+    | "kind"
+    | "label"
+    | "sessionId"
+    | "workosUserId"
+    | "email"
+    | "organizationId"
+    | "npub"
+    | "nostrPubkey"
+  >,
+  secret: string,
+  domain: string,
+  typ: SignedTokenType,
+  defaultTtlSeconds: number,
+  opts?: { readonly nowMs?: number | undefined; readonly ttlSeconds?: number | undefined }
+): string => {
+  const nowSec = Math.floor((opts?.nowMs ?? Date.now()) / 1000)
+  const ttl = opts?.ttlSeconds ?? defaultTtlSeconds
+  const sid =
+    typeof principal.sessionId === "string" && principal.sessionId.trim().length > 0
+      ? principal.sessionId.trim()
+      : generateSessionId()
+  const payload: SignedSessionPayload = {
+    typ,
+    sub: principal.accountId,
+    kind: principal.kind,
+    label: principal.label,
+    sid,
+    ...(principal.workosUserId ? { wos: principal.workosUserId } : {}),
+    ...(principal.email ? { email: principal.email } : {}),
+    ...(principal.organizationId ? { org: principal.organizationId } : {}),
+    ...(principal.npub ? { npub: principal.npub } : {}),
+    ...(principal.nostrPubkey ? { npk: principal.nostrPubkey } : {}),
+    iat: nowSec,
+    exp: nowSec + ttl
+  }
+  const encoded = b64urlEncode(JSON.stringify(payload))
+  const sig = hmacSha256(`${domain}${encoded}`, secret).toString("base64url")
+  return `${encoded}.${sig}`
+}
+
+const verifyDomainToken = (
+  rawToken: string,
+  secret: string,
+  domain: string,
+  expectedTyp: SignedTokenType,
+  nowMs: number,
+  fallbackSidMaterial: string
+): AuthPrincipal | null => {
+  if (secret.length === 0) return null
+  const dot = rawToken.indexOf(".")
+  if (dot <= 0 || dot >= rawToken.length - 1 || rawToken.indexOf(".", dot + 1) !== -1) {
+    return null
+  }
+  const encoded = rawToken.slice(0, dot)
+  const sigStr = rawToken.slice(dot + 1)
+  let actualSig: Buffer
+  try {
+    actualSig = Buffer.from(sigStr, "base64url")
+  } catch {
+    return null
+  }
+  const expectedSig = hmacSha256(`${domain}${encoded}`, secret)
+  if (actualSig.length !== expectedSig.length || !timingSafeEqual(actualSig, expectedSig)) {
+    return null
+  }
+  try {
+    const parsed = JSON.parse(b64urlDecode(encoded)) as Partial<SignedSessionPayload>
+    if (
+      parsed.typ !== expectedTyp ||
+      typeof parsed.sub !== "string" ||
+      parsed.sub.length === 0 ||
+      (parsed.kind !== "person" && parsed.kind !== "dev") ||
+      typeof parsed.exp !== "number"
+    ) {
+      return null
+    }
+    const nowSec = Math.floor(nowMs / 1000)
+    if (parsed.exp <= nowSec) return null
+    const sessionId =
+      typeof parsed.sid === "string" && parsed.sid.trim().length > 0
+        ? parsed.sid.trim()
+        : deriveFallbackSessionId(`cookie:${fallbackSidMaterial}`)
+    return {
+      accountId: parsed.sub,
+      kind: parsed.kind,
+      authMethod: "session_cookie",
+      label: typeof parsed.label === "string" ? parsed.label : parsed.sub,
+      sessionId,
+      ...(typeof parsed.wos === "string" && parsed.wos.length > 0 ? { workosUserId: parsed.wos } : {}),
+      ...(typeof parsed.email === "string" && parsed.email.length > 0 ? { email: parsed.email } : {}),
+      ...(typeof parsed.org === "string" && parsed.org.length > 0 ? { organizationId: parsed.org } : {}),
+      ...(typeof parsed.npub === "string" && parsed.npub.length > 0 ? { npub: parsed.npub } : {}),
+      ...(typeof parsed.npk === "string" && parsed.npk.length > 0 ? { nostrPubkey: parsed.npk } : {})
+    }
+  } catch {
+    return null
+  }
 }
 
 export const signSessionToken = (
@@ -83,30 +201,7 @@ export const signSessionToken = (
   >,
   secret: string,
   opts?: { readonly nowMs?: number | undefined; readonly ttlSeconds?: number | undefined }
-): string => {
-  const nowSec = Math.floor((opts?.nowMs ?? Date.now()) / 1000)
-  const ttl = opts?.ttlSeconds ?? 60 * 60 * 24 * 14 // 14 days
-  const sid =
-    typeof principal.sessionId === "string" && principal.sessionId.trim().length > 0
-      ? principal.sessionId.trim()
-      : generateSessionId()
-  const payload: SignedSessionPayload = {
-    sub: principal.accountId,
-    kind: principal.kind,
-    label: principal.label,
-    sid,
-    ...(principal.workosUserId ? { wos: principal.workosUserId } : {}),
-    ...(principal.email ? { email: principal.email } : {}),
-    ...(principal.organizationId ? { org: principal.organizationId } : {}),
-    ...(principal.npub ? { npub: principal.npub } : {}),
-    ...(principal.nostrPubkey ? { npk: principal.nostrPubkey } : {}),
-    iat: nowSec,
-    exp: nowSec + ttl
-  }
-  const encoded = b64urlEncode(JSON.stringify(payload))
-  const sig = hmacSha256(encoded, secret).toString("base64url")
-  return `${encoded}.${sig}`
-}
+): string => signDomainToken(principal, secret, SESSION_TOKEN_DOMAIN, "session", 60 * 60 * 24 * 14, opts)
 
 export const NATIVE_ACCESS_TOKEN_PREFIX = "oa_at_"
 export const NATIVE_REFRESH_TOKEN_PREFIX = "oa_rt_"
@@ -119,10 +214,7 @@ export const signNativeAccessToken = (
   secret: string,
   opts?: { readonly nowMs?: number | undefined; readonly ttlSeconds?: number | undefined }
 ): string =>
-  `${NATIVE_ACCESS_TOKEN_PREFIX}${signSessionToken(principal, secret, {
-    nowMs: opts?.nowMs,
-    ttlSeconds: opts?.ttlSeconds ?? 3600
-  })}`
+  `${NATIVE_ACCESS_TOKEN_PREFIX}${signDomainToken(principal, secret, NATIVE_ACCESS_TOKEN_DOMAIN, "access", 3600, opts)}`
 
 export const signNativeRefreshToken = (
   principal: Pick<
@@ -132,10 +224,7 @@ export const signNativeRefreshToken = (
   secret: string,
   opts?: { readonly nowMs?: number | undefined; readonly ttlSeconds?: number | undefined }
 ): string =>
-  `${NATIVE_REFRESH_TOKEN_PREFIX}${signSessionToken(principal, secret, {
-    nowMs: opts?.nowMs,
-    ttlSeconds: opts?.ttlSeconds ?? 60 * 60 * 24 * 30
-  })}`
+  `${NATIVE_REFRESH_TOKEN_PREFIX}${signDomainToken(principal, secret, NATIVE_REFRESH_TOKEN_DOMAIN, "refresh", 60 * 60 * 24 * 30, opts)}`
 
 export const verifyRefreshToken = (
   token: string,
@@ -143,10 +232,18 @@ export const verifyRefreshToken = (
   nowMs = Date.now()
 ): AuthPrincipal | null => {
   const trimmed = token.trim()
-  const raw = trimmed.startsWith(NATIVE_REFRESH_TOKEN_PREFIX)
-    ? trimmed.slice(NATIVE_REFRESH_TOKEN_PREFIX.length)
-    : trimmed
-  const verified = verifySessionToken(raw, secret, nowMs)
+  if (!trimmed.startsWith(NATIVE_REFRESH_TOKEN_PREFIX)) {
+    return null
+  }
+  const raw = trimmed.slice(NATIVE_REFRESH_TOKEN_PREFIX.length)
+  const verified = verifyDomainToken(
+    raw,
+    secret,
+    NATIVE_REFRESH_TOKEN_DOMAIN,
+    "refresh",
+    nowMs,
+    trimmed
+  )
   return verified !== null ? { ...verified, authMethod: "bearer" as const } : null
 }
 
@@ -198,56 +295,21 @@ export const verifySessionToken = (
   secret: string,
   nowMs = Date.now()
 ): AuthPrincipal | null => {
-  const normalized = token.startsWith(NATIVE_ACCESS_TOKEN_PREFIX)
-    ? token.slice(NATIVE_ACCESS_TOKEN_PREFIX.length)
-    : token
-  const dot = normalized.indexOf(".")
-  if (dot <= 0 || dot >= normalized.length - 1 || normalized.indexOf(".", dot + 1) !== -1) {
+  const trimmed = token.trim()
+  if (trimmed.length === 0 || trimmed.startsWith(NATIVE_REFRESH_TOKEN_PREFIX)) {
     return null
   }
-  const encoded = normalized.slice(0, dot)
-  const sigStr = normalized.slice(dot + 1)
-  let actualSig: Buffer
-  try {
-    actualSig = Buffer.from(sigStr, "base64url")
-  } catch {
-    return null
+  if (trimmed.startsWith(NATIVE_ACCESS_TOKEN_PREFIX)) {
+    return verifyDomainToken(
+      trimmed.slice(NATIVE_ACCESS_TOKEN_PREFIX.length),
+      secret,
+      NATIVE_ACCESS_TOKEN_DOMAIN,
+      "access",
+      nowMs,
+      trimmed
+    )
   }
-  const expectedSig = hmacSha256(encoded, secret)
-  if (actualSig.length !== expectedSig.length || !timingSafeEqual(actualSig, expectedSig)) {
-    return null
-  }
-  try {
-    const parsed = JSON.parse(b64urlDecode(encoded)) as Partial<SignedSessionPayload>
-    if (
-      typeof parsed.sub !== "string" ||
-      parsed.sub.length === 0 ||
-      (parsed.kind !== "person" && parsed.kind !== "dev") ||
-      typeof parsed.exp !== "number"
-    ) {
-      return null
-    }
-    const nowSec = Math.floor(nowMs / 1000)
-    if (parsed.exp <= nowSec) return null
-    const sessionId =
-      typeof parsed.sid === "string" && parsed.sid.trim().length > 0
-        ? parsed.sid.trim()
-        : deriveFallbackSessionId(`cookie:${token}`)
-    return {
-      accountId: parsed.sub,
-      kind: parsed.kind,
-      authMethod: "session_cookie",
-      label: typeof parsed.label === "string" ? parsed.label : parsed.sub,
-      sessionId,
-      ...(typeof parsed.wos === "string" && parsed.wos.length > 0 ? { workosUserId: parsed.wos } : {}),
-      ...(typeof parsed.email === "string" && parsed.email.length > 0 ? { email: parsed.email } : {}),
-      ...(typeof parsed.org === "string" && parsed.org.length > 0 ? { organizationId: parsed.org } : {}),
-      ...(typeof parsed.npub === "string" && parsed.npub.length > 0 ? { npub: parsed.npub } : {}),
-      ...(typeof parsed.npk === "string" && parsed.npk.length > 0 ? { nostrPubkey: parsed.npk } : {})
-    }
-  } catch {
-    return null
-  }
+  return verifyDomainToken(trimmed, secret, SESSION_TOKEN_DOMAIN, "session", nowMs, trimmed)
 }
 
 export const OAUTH_STATE_COOKIE_NAME = "oa_oauth_state"
@@ -269,6 +331,7 @@ export const signOAuthState = (
   nowMs = Date.now()
 ): string => {
   const payload = {
+    typ: "oauth_state" as const,
     nonce: data.nonce,
     returnTo: data.returnTo,
     ...(data.accountId ? { accountId: data.accountId } : {}),
@@ -280,7 +343,7 @@ export const signOAuthState = (
     exp: Math.floor(nowMs / 1000) + 600
   }
   const encoded = b64urlEncode(JSON.stringify(payload))
-  const sig = hmacSha256(encoded, secret).toString("base64url")
+  const sig = hmacSha256(`${OAUTH_STATE_DOMAIN}${encoded}`, secret).toString("base64url")
   return `${encoded}.${sig}`
 }
 
@@ -289,6 +352,7 @@ export const verifyOAuthState = (
   secret: string,
   nowMs = Date.now()
 ): OAuthStatePayload | null => {
+  if (secret.length === 0) return null
   const dot = token.indexOf(".")
   if (dot <= 0 || dot >= token.length - 1 || token.indexOf(".", dot + 1) !== -1) return null
   const encoded = token.slice(0, dot)
@@ -299,10 +363,11 @@ export const verifyOAuthState = (
   } catch {
     return null
   }
-  const expectedSig = hmacSha256(encoded, secret)
+  const expectedSig = hmacSha256(`${OAUTH_STATE_DOMAIN}${encoded}`, secret)
   if (actualSig.length !== expectedSig.length || !timingSafeEqual(actualSig, expectedSig)) return null
   try {
     const parsed = JSON.parse(b64urlDecode(encoded)) as {
+      typ?: unknown
       nonce?: unknown
       returnTo?: unknown
       accountId?: unknown
@@ -314,6 +379,7 @@ export const verifyOAuthState = (
       exp?: unknown
     }
     if (
+      parsed.typ !== "oauth_state" ||
       typeof parsed.nonce !== "string" ||
       typeof parsed.returnTo !== "string" ||
       typeof parsed.exp !== "number"
@@ -697,15 +763,17 @@ export class Auth extends Context.Service<Auth, {
     })
   }
 
-  static readonly layerFromEnv = Layer.sync(Auth, () => {
-    const explicitMode = (process.env["OA_AUTH_MODE"] ?? "").trim().toLowerCase()
-    const explicitRequired = (process.env["OA_AUTH_REQUIRED"] ?? "").trim().toLowerCase()
-    const workosFlag = (process.env["OA_WORKOS_ENABLED"] ?? "").trim().toLowerCase()
+  static readonly resolveConfigFromEnv = (
+    env: Readonly<Record<string, string | undefined>> = process.env
+  ): AuthConfig => {
+    const explicitMode = (env["OA_AUTH_MODE"] ?? "").trim().toLowerCase()
+    const explicitRequired = (env["OA_AUTH_REQUIRED"] ?? "").trim().toLowerCase()
+    const workosFlag = (env["OA_WORKOS_ENABLED"] ?? "").trim().toLowerCase()
     const workosDisabledByFlag = workosFlag === "0" || workosFlag === "false"
     const hasWorkOS =
       !workosDisabledByFlag &&
-      (process.env["WORKOS_API_KEY"] ?? process.env["OA_WORKOS_API_KEY"] ?? "").trim().length > 0 &&
-      (process.env["WORKOS_CLIENT_ID"] ?? process.env["OA_WORKOS_CLIENT_ID"] ?? "").trim().length > 0
+      (env["WORKOS_API_KEY"] ?? env["OA_WORKOS_API_KEY"] ?? "").trim().length > 0 &&
+      (env["WORKOS_CLIENT_ID"] ?? env["OA_WORKOS_CLIENT_ID"] ?? "").trim().length > 0
     const mode: "dev" | "required" =
       explicitMode === "dev" || explicitRequired === "0" || explicitRequired === "false"
         ? "dev"
@@ -715,13 +783,20 @@ export class Auth extends Context.Service<Auth, {
             hasWorkOS
           ? "required"
           : "dev"
-    const sessionSecret =
-      (process.env["OA_SESSION_SECRET"] ?? "").trim() ||
-      (process.env["WORKOS_API_KEY"] ?? "").trim().slice(0, 64)
-    const apiTokens = parseApiTokens(process.env["OA_API_TOKENS"])
-    const defaultDevAccount = process.env["OA_DEV_ACCOUNT"] || "acct_local_dev"
-    return Auth.make({ mode, sessionSecret, apiTokens, defaultDevAccount })
-  })
+    const sessionSecret = (env["OA_SESSION_SECRET"] ?? "").trim()
+    if (isProductionEnvironment(env) && sessionSecret.length === 0) {
+      throw new Error(
+        "OA_SESSION_SECRET is required in production (third-party API key fallbacks are disabled)."
+      )
+    }
+    const apiTokens = parseApiTokens(env["OA_API_TOKENS"])
+    const defaultDevAccount = env["OA_DEV_ACCOUNT"] || "acct_local_dev"
+    return { mode, sessionSecret, apiTokens, defaultDevAccount }
+  }
+
+  static readonly layerFromEnv = Layer.sync(Auth, () =>
+    Auth.make(Auth.resolveConfigFromEnv(process.env))
+  )
 
   static readonly layerDev = (accountId = "acct_local_dev") =>
     Layer.succeed(

@@ -1,4 +1,5 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto"
+import { isProductionEnvironment } from "./Auth.ts"
 
 /**
  * AES-256-GCM provider vault encryption helper with composite AAD binding
@@ -179,17 +180,18 @@ export const buildProviderVaultKeyRingFromEnv = (
   const hasJsonActiveKey = Boolean(keyMap[activeVersion])
   const hasConfiguredSecret = rawPrimary.length > 0 || rawSession.length > 0 || hasJsonActiveKey
 
-  if (env["VERCEL_ENV"] === "production" && !hasConfiguredSecret) {
+  const isProd = isProductionEnvironment(env)
+  if (isProd && !hasConfiguredSecret) {
     throw new ProviderVaultCryptoError(
       "invalid_config",
-      "Provider vault encryption key is required in production (set OA_PROVIDER_VAULT_KEY, OA_PROVIDER_VAULT_KEYS_JSON, or OA_SESSION_SECRET)."
+      "Provider vault encryption key is required in production (set OA_ENCRYPTION_KEYS, OA_PROVIDER_VAULT_KEY, OA_PROVIDER_VAULT_KEYS_JSON, or OA_SESSION_SECRET)."
     )
   }
 
   const primarySecret = rawPrimary || rawSession || DEV_FALLBACK_VAULT_KEY
   const ephemeral = rawPrimary.length === 0 && !hasJsonActiveKey
 
-  if (env["VERCEL_ENV"] === "production" && rawPrimary.length === 0 && !hasJsonActiveKey) {
+  if (isProd && rawPrimary.length === 0 && !hasJsonActiveKey) {
     console.warn(
       "[provider-vault] OA_PROVIDER_VAULT_KEY is not set in production; falling back to OA_SESSION_SECRET."
     )
@@ -225,7 +227,7 @@ export const encryptProviderSecret = (
   const aadBuf = buildCompositeAad(aad, keyVersion)
   try {
     const iv = randomBytes(12)
-    const cipher = createCipheriv("aes-256-gcm", aesKey, iv)
+    const cipher = createCipheriv("aes-256-gcm", aesKey, iv, { authTagLength: 16 })
     cipher.setAAD(aadBuf)
     const plaintext = Buffer.from(JSON.stringify(payload), "utf8")
     const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()])
@@ -282,7 +284,7 @@ export const decryptProviderSecret = <T>(
 
   const aadBuf = buildCompositeAad(aad, keyVersion)
   try {
-    const decipher = createDecipheriv("aes-256-gcm", aesKey, iv)
+    const decipher = createDecipheriv("aes-256-gcm", aesKey, iv, { authTagLength: 16 })
     decipher.setAAD(aadBuf)
     decipher.setAuthTag(tag)
     const plaintext = Buffer.concat([

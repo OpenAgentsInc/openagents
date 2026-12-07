@@ -404,7 +404,7 @@ export const makeConvexScopedConnectorBackend = (
   }
 }
 
-const buildAad = (row: {
+const buildAadV1 = (row: {
   readonly ownerScope: ConnectorScope
   readonly ownerId: string
   readonly provider: string
@@ -412,6 +412,20 @@ const buildAad = (row: {
 }): Buffer =>
   Buffer.from(
     `oa-oauth:v1:${row.ownerScope}:${row.ownerId}:${row.provider}:${row.connectionId}`,
+    "utf8"
+  )
+
+const buildAadV2 = (
+  row: {
+    readonly ownerScope: ConnectorScope
+    readonly ownerId: string
+    readonly provider: string
+    readonly connectionId: string
+  },
+  keyVersion: string
+): Buffer =>
+  Buffer.from(
+    `oa-oauth:v2:${row.ownerScope}\0${row.ownerId}\0${row.provider}\0${row.connectionId}\0${keyVersion}`,
     "utf8"
   )
 
@@ -430,13 +444,13 @@ export const encryptOAuthBundle = (
       const key = keyRing.keys.get(keyRing.activeVersion)
       if (!key) throw new Error("Missing active vault key")
       const iv = randomBytes(12)
-      const cipher = createCipheriv("aes-256-gcm", key, iv)
-      cipher.setAAD(buildAad(aadMeta))
+      const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 })
+      cipher.setAAD(buildAadV2(aadMeta, keyRing.activeVersion))
       const plaintext = Buffer.from(JSON.stringify(bundle), "utf8")
       const enc = Buffer.concat([cipher.update(plaintext), cipher.final()])
       const tag = cipher.getAuthTag()
       return {
-        tokenEnc: `v1:${keyRing.activeVersion}:${iv.toString("base64url")}:${tag.toString("base64url")}:${enc.toString("base64url")}`,
+        tokenEnc: `v2:${keyRing.activeVersion}:${iv.toString("base64url")}:${tag.toString("base64url")}:${enc.toString("base64url")}`,
         keyVersion: keyRing.activeVersion
       }
     },
@@ -461,7 +475,8 @@ export const decryptOAuthBundle = (
   Effect.try({
     try: () => {
       const parts = tokenEnc.split(":")
-      if (parts.length !== 5 || parts[0] !== "v1") {
+      const envelopeVer = parts[0]
+      if (parts.length !== 5 || (envelopeVer !== "v2" && envelopeVer !== "v1")) {
         throw new Error("Malformed encrypted OAuth envelope")
       }
       const keyVersion = parts[1]!
@@ -470,8 +485,11 @@ export const decryptOAuthBundle = (
       const iv = Buffer.from(parts[2]!, "base64url")
       const tag = Buffer.from(parts[3]!, "base64url")
       const data = Buffer.from(parts[4]!, "base64url")
-      const decipher = createDecipheriv("aes-256-gcm", key, iv)
-      decipher.setAAD(buildAad(aadMeta))
+      if (iv.length !== 12 || tag.length !== 16) {
+        throw new Error("Invalid GCM IV or authentication tag length")
+      }
+      const decipher = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: 16 })
+      decipher.setAAD(envelopeVer === "v2" ? buildAadV2(aadMeta, keyVersion) : buildAadV1(aadMeta))
       decipher.setAuthTag(tag)
       const plaintext = Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8")
       return JSON.parse(plaintext) as StoredTokenBundle
@@ -483,7 +501,9 @@ export const decryptOAuthBundle = (
 export const computePkceChallengeS256 = (verifier: string): string =>
   createHash("sha256").update(verifier, "utf8").digest("base64url")
 
-const OAUTH_STATE_AAD = Buffer.from("oa-scoped-oauth-state:v1", "utf8")
+const OAUTH_STATE_AAD_V1 = Buffer.from("oa-scoped-oauth-state:v1", "utf8")
+const buildOAuthStateAadV2 = (keyVersion: string): Buffer =>
+  Buffer.from(`oa-scoped-oauth-state:v2\0${keyVersion}`, "utf8")
 
 export const encryptOAuthStateEnvelope = (
   keyRing: ProviderVaultKeyRing,
@@ -493,12 +513,12 @@ export const encryptOAuthStateEnvelope = (
     const key = keyRing.keys.get(keyRing.activeVersion)
     if (!key) return null
     const iv = randomBytes(12)
-    const cipher = createCipheriv("aes-256-gcm", key, iv)
-    cipher.setAAD(OAUTH_STATE_AAD)
+    const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 })
+    cipher.setAAD(buildOAuthStateAadV2(keyRing.activeVersion))
     const plaintext = Buffer.from(JSON.stringify(payload), "utf8")
     const enc = Buffer.concat([cipher.update(plaintext), cipher.final()])
     const tag = cipher.getAuthTag()
-    return `oa_sc_v1.${keyRing.activeVersion}.${iv.toString("base64url")}.${tag.toString("base64url")}.${enc.toString("base64url")}`
+    return `oa_sc_v2.${keyRing.activeVersion}.${iv.toString("base64url")}.${tag.toString("base64url")}.${enc.toString("base64url")}`
   } catch {
     return null
   }
@@ -510,14 +530,21 @@ export const decryptOAuthStateEnvelope = <T>(
 ): T | null => {
   try {
     const parts = state.split(".")
-    if (parts.length !== 5 || parts[0] !== "oa_sc_v1") return null
-    const key = keyRing.keys.get(parts[1]!)
+    const envelopeVer = parts[0]
+    if (parts.length !== 5 || (envelopeVer !== "oa_sc_v2" && envelopeVer !== "oa_sc_v1")) {
+      return null
+    }
+    const keyVersion = parts[1]!
+    const key = keyRing.keys.get(keyVersion)
     if (!key) return null
     const iv = Buffer.from(parts[2]!, "base64url")
     const tag = Buffer.from(parts[3]!, "base64url")
     const data = Buffer.from(parts[4]!, "base64url")
-    const decipher = createDecipheriv("aes-256-gcm", key, iv)
-    decipher.setAAD(OAUTH_STATE_AAD)
+    if (iv.length !== 12 || tag.length !== 16) return null
+    const decipher = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: 16 })
+    decipher.setAAD(
+      envelopeVer === "oa_sc_v2" ? buildOAuthStateAadV2(keyVersion) : OAUTH_STATE_AAD_V1
+    )
     decipher.setAuthTag(tag)
     const plaintext = Buffer.concat([decipher.update(data), decipher.final()]).toString("utf8")
     return JSON.parse(plaintext) as T

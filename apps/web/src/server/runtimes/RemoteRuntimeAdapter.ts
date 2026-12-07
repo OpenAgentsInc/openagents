@@ -8,6 +8,7 @@ import {
 import type { CanonicalCloudUsage } from "@openagentsinc/shared/provider-adapter-core.ts"
 import { sanitizeProviderShortText } from "@openagentsinc/shared/provider-security.ts"
 import { AgentRuntimeStore, type AgentRuntimeStoreApi } from "../AgentRuntimeStore.ts"
+import { isProductionEnvironment } from "../Auth.ts"
 import { DesktopHostHub, type DesktopHostHubApi } from "../DesktopHostHub.ts"
 import {
   GitHubWebhookStateStore,
@@ -343,33 +344,22 @@ export const makeRemoteRuntimeAdapter = (
     )
   }
 
-  const resolveSecretRefValue = (
-    secretRef: string,
-    sessionId?: string
-  ): Effect.Effect<Redacted.Redacted<string> | undefined, RemoteRuntimeError> =>
+  const mapSecretErr = (err: { readonly message: string; readonly status: number }) =>
+    new RemoteRuntimeError(err.message, err.status, "auth_required")
+
+  const resolveSecretRefValue = (secretRef: string, accountId: string, sessionId?: string): Effect.Effect<Redacted.Redacted<string> | undefined, RemoteRuntimeError> =>
     Effect.gen(function*() {
       if (!deps.secretRegistry) return undefined
       const trimmed = secretRef.trim()
       if (trimmed.length === 0) return undefined
       if (trimmed.startsWith("oa-sec-ref:") && sessionId) {
-        return yield* deps.secretRegistry
-          .consumeSecretRef({ ref: trimmed, sessionId })
-          .pipe(
-            Effect.mapError(
-              (err) => new RemoteRuntimeError(err.message, err.status, "auth_required")
-            )
-          )
+        return yield* deps.secretRegistry.consumeSecretRef({ ref: trimmed, sessionId }).pipe(Effect.mapError(mapSecretErr))
       }
-      for (const source of deps.secretRegistry.listSources()) {
+      const access = { accountId, authMode: isProductionEnvironment() ? ("required" as const) : ("dev" as const) }
+      for (const source of deps.secretRegistry.listSources(access)) {
         const driver = deps.secretRegistry.getDriver(source.id)
         if (driver && driver.isReference(trimmed)) {
-          return yield* deps.secretRegistry
-            .resolveReference(source.id, trimmed)
-            .pipe(
-              Effect.mapError(
-                (err) => new RemoteRuntimeError(err.message, err.status, "auth_required")
-              )
-            )
+          return yield* deps.secretRegistry.resolveReference(source.id, trimmed, access).pipe(Effect.mapError(mapSecretErr))
         }
       }
       return undefined
@@ -395,34 +385,22 @@ export const makeRemoteRuntimeAdapter = (
       let resolved: ResolvedRemoteCredentials = {}
 
       if (deps.credentialResolver) {
-        resolved = yield* deps.credentialResolver({
-          accountId: input.accountId,
-          runtime: input.runtime,
-          sessionId: input.sessionId
-        })
+        resolved = yield* deps.credentialResolver({ accountId: input.accountId, runtime: input.runtime, sessionId: input.sessionId })
       }
 
       if (!resolved.bearerToken && !resolved.apiKey && input.secretRef) {
-        const fromRef = yield* resolveSecretRefValue(input.secretRef, input.sessionId)
-        if (fromRef) {
-          resolved = { ...resolved, bearerToken: fromRef }
-        }
+        const fromRef = yield* resolveSecretRefValue(input.secretRef, input.accountId, input.sessionId)
+        if (fromRef) resolved = { ...resolved, bearerToken: fromRef }
       }
 
       if (
         !resolved.bearerToken &&
         !resolved.apiKey &&
-        (input.runtime.transportConfig.kind === "acp_http" ||
-          input.runtime.transportConfig.kind === "acp_ws") &&
+        (input.runtime.transportConfig.kind === "acp_http" || input.runtime.transportConfig.kind === "acp_ws") &&
         input.runtime.transportConfig.authSecretRef
       ) {
-        const fromTransportRef = yield* resolveSecretRefValue(
-          input.runtime.transportConfig.authSecretRef,
-          input.sessionId
-        )
-        if (fromTransportRef) {
-          resolved = { ...resolved, bearerToken: fromTransportRef }
-        }
+        const fromTransportRef = yield* resolveSecretRefValue(input.runtime.transportConfig.authSecretRef, input.accountId, input.sessionId)
+        if (fromTransportRef) resolved = { ...resolved, bearerToken: fromTransportRef }
       }
 
       if (!resolved.bearerToken && !resolved.apiKey && input.runtime.providerAccountId && deps.providerAccounts) {
