@@ -11,7 +11,7 @@ OUT_DIR=""
 KEY_ID="openagents-desktop-2026-v1"
 KEY_HEX="${OA_UPDATE_SIGN_SEED_HEX:-}"
 MLDSA65_SEED_HEX="${OA_UPDATE_SIGN_MLDSA65_SEED_HEX:-}"
-USE_V2=0
+USE_V2=1
 EPHEMERAL=0
 BUILD_NUM=""
 NOTES=""
@@ -31,7 +31,8 @@ Options:
   --url URL                Download URL embedded in signed manifest (required)
   --out-dir DIR            Output directory for tarball + manifest JSON (required)
   --binary PATH            Package an already-compiled binary instead of rebuilding
-  --v2                     Dual-sign hybrid Ed25519 + ML-DSA-65 (openagents.desktop.update.v2)
+  --v2                     Dual-sign hybrid Ed25519 + ML-DSA-65 (openagents.desktop.update.v2, default)
+  --legacy-v1              Opt-in classical-only Ed25519 (openagents.desktop.update.v1)
   --key-id ID              Trusted key ID (default: openagents-desktop-2026-v1)
   --key-hex HEX64          64-hex Ed25519 seed (or OA_UPDATE_SIGN_SEED_HEX)
   --mldsa65-seed-hex HEX64 64-hex ML-DSA-65 seed for --v2 (or OA_UPDATE_SIGN_MLDSA65_SEED_HEX)
@@ -48,6 +49,7 @@ while [[ $# -gt 0 ]]; do
     --out-dir) OUT_DIR="$2"; shift 2 ;;
     --binary) PREBUILT_BIN="$2"; shift 2 ;;
     --v2) USE_V2=1; shift ;;
+    --legacy-v1) USE_V2=0; shift ;;
     --key-id) KEY_ID="$2"; shift 2 ;;
     --key-hex) KEY_HEX="$2"; shift 2 ;;
     --mldsa65-seed-hex) MLDSA65_SEED_HEX="$2"; USE_V2=1; shift 2 ;;

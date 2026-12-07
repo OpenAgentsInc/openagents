@@ -1107,6 +1107,10 @@ up_cmd_release_verify :: (args: [] Args) -> int {
   } else {
     nkeys = up_load_trusted_keys(keys[..]);
   }
+  if nkeys < 1 {
+    tool_errln("release-verify: rejected: no trusted update signing keys configured (supply --key-id/--key-hex/--mldsa65-key, OA_UPDATE_TRUSTED_KEY_*, or ~/.openagents/environment/trusted-keys.json)");
+    return 1;
+  }
   policy := ifx req_hybrid then DC_POLICY_REQUIRE_HYBRID_V2 else up_update_policy();
   m: [1] DcManifest;
   vc := dc_update_verify_daemon_policy(cast(string) eb[0..<en], keys[0..<nkeys], cur, 0, allow_local, policy, m[..]);

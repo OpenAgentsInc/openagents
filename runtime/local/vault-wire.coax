@@ -16,6 +16,8 @@ VT_FORMAT :: "openagents.sealed-file.v2";
 VT_ALG_PQ :: "hybrid-x25519-mlkem768-xchacha20poly1305";
 VT_KID_PQ :: 1;
 VT_PQ_SEED_BYTES :: 96;
+VT_PQ_KEY_TAG :: "vault-pq-seed-v1 ";
+VT_PQ_KEY_TEXT :: 210;      // 17-byte tag + 192 hex + '\n'
 VT_CHUNK :: XCP_MAX_TEXT;   // v2 pqc_envelope max chunk plaintext bytes (4,096 B)
 VT_CHUNK_V1 :: 65535;       // legacy v1 NIP-44 max chunk plaintext bytes
 VT_BIN_MAX :: VT_CHUNK + PQC_SEAL768_OVERHEAD;
@@ -40,6 +42,60 @@ vt_hex_encode :: (raw: [] u8, out: [] u8) -> bool {
   return true;
 }
 
+vt_hex_val :: (c: u8) -> int {
+  if c >= '0' && c <= '9' { return cast(int) (c - '0'); }
+  if c >= 'a' && c <= 'f' { return cast(int) (c - 'a') + 10; }
+  if c >= 'A' && c <= 'F' { return cast(int) (c - 'A') + 10; }
+  return -1;
+}
+
+vt_hex_decode :: (hex: string, out: [] u8) -> bool {
+  if hex.count != out.count * 2 { return false; }
+  for i: 0..<out.count {
+    hi := vt_hex_val(hex[2 * i]);
+    lo := vt_hex_val(hex[2 * i + 1]);
+    if hi < 0 || lo < 0 { return false; }
+    out[i] = cast(u8) ((hi << 4) | lo);
+  }
+  return true;
+}
+
+vt_bytes_nonzero :: (raw: [] u8) -> bool {
+  any := 0;
+  for i: 0..<raw.count { any = any | cast(int) raw[i]; }
+  return any != 0;
+}
+
+// Encodes an independent 96-byte OS-random PQ vault seed as `vault-pq-seed-v1 <192 hex>\n`.
+vt_pq_seed_text :: (seed96: [] u8, out: [] u8) -> int {
+  if seed96.count != VT_PQ_SEED_BYTES || out.count < VT_PQ_KEY_TEXT || !vt_bytes_nonzero(seed96) { return -1; }
+  for i: 0..<VT_PQ_KEY_TAG.count { out[i] = VT_PQ_KEY_TAG[i]; }
+  _ = vt_hex_encode(seed96, out[VT_PQ_KEY_TAG.count..<VT_PQ_KEY_TEXT - 1]); // mutant: equivalent (out.count >= 210, so 192 bytes always fit and out[209] is overwritten next)
+  out[VT_PQ_KEY_TEXT - 1] = '\n';
+  return VT_PQ_KEY_TEXT;
+}
+
+// Decodes a stored independent 96-byte PQ vault seed; refuses wrong tags, bad hex, and all-zero seeds.
+vt_pq_seed_parse :: (text: string, out96: [] u8) -> bool {
+  if out96.count != VT_PQ_SEED_BYTES || text.count < VT_PQ_KEY_TEXT - 1 || text.count > VT_PQ_KEY_TEXT { return false; }
+  if text.count == VT_PQ_KEY_TEXT && text[VT_PQ_KEY_TEXT - 1] != '\n' { return false; }
+  if text[0..<VT_PQ_KEY_TAG.count] != VT_PQ_KEY_TAG { return false; }
+  if !vt_hex_decode(text[VT_PQ_KEY_TAG.count..<VT_PQ_KEY_TEXT - 1], out96) || !vt_bytes_nonzero(out96) {
+    for i: 0..<out96.count { out96[i] = 0; }
+    return false;
+  }
+  return true;
+}
+
+// Decodes a raw 192-hex independent PQ vault seed (e.g. OPENAGENTS_VAULT_PQ_SEED); refuses all-zero seeds.
+vt_pq_seed_hex_parse :: (hex192: string, out96: [] u8) -> bool {
+  if out96.count != VT_PQ_SEED_BYTES || !vt_hex_decode(hex192, out96) || !vt_bytes_nonzero(out96) {
+    for i: 0..<out96.count { out96[i] = 0; }
+    return false;
+  }
+  return true;
+}
+
 vt_pq_id_from_pub :: (pq_pub1216: [] u8, out_hex64: [] u8) -> bool {
   if pq_pub1216.count != PQC_KEM768_PUB_BYTES || out_hex64.count < 64 { return false; }
   st: [SHA_STATE_BYTES] u8; dig: [32] u8;
@@ -53,6 +109,8 @@ vt_pq_id_from_pub :: (pq_pub1216: [] u8, out_hex64: [] u8) -> bool {
   return vt_hex_encode(dig[..], out_hex64);
 }
 
+// LEGACY MIGRATION ONLY: derives a 96-byte PQ seed from a classical 32-byte Nostr secret.
+// New CLI vault keys MUST be independent OS-random 96-byte seeds (never derived from secp256k1).
 vt_derive_pq_seed_from_secret :: (secret32: [] u8, out96: [] u8) -> bool {
   if secret32.count != 32 || out96.count != VT_PQ_SEED_BYTES { return false; }
   salt_s := "openagents.vault.pqc-kem768.s1";
@@ -187,11 +245,58 @@ vt_head_read :: (text: string) -> VtHead {
   return vt_head_read_chunk(text, VT_CHUNK);
 }
 
+#test "vault-wire independent 96-byte PQ seed codec round-trips and refuses malformed or all-zero seeds" {
+  // Exact hex digit boundary coverage (including uppercase A..F and neighbor bytes)
+  #assert vt_hex_val('0') == 0 && vt_hex_val('9') == 9 && vt_hex_val(':') == -1 && vt_hex_val('/') == -1;
+  #assert vt_hex_val('a') == 10 && vt_hex_val('f') == 15 && vt_hex_val('`') == -1 && vt_hex_val('g') == -1;
+  #assert vt_hex_val('A') == 10 && vt_hex_val('F') == 15 && vt_hex_val('@') == -1 && vt_hex_val('G') == -1;
+  up_out: [2] u8;
+  #assert vt_hex_decode("AF09", up_out[..]) && up_out[0] == 0xaf && up_out[1] == 0x09;
+
+  // Nonzero check detects byte 0 alone
+  only0: [VT_PQ_SEED_BYTES] u8;
+  only0[0] = 1;
+  #assert vt_bytes_nonzero(only0[..]);
+
+  seed: [VT_PQ_SEED_BYTES] u8;
+  for i: 0..<VT_PQ_SEED_BYTES { seed[i] = cast,trunc(u8) (i * 11 + 3); }
+  text: [VT_PQ_KEY_TEXT] u8;
+  #assert vt_pq_seed_text(seed[..], text[..]) == VT_PQ_KEY_TEXT && text[VT_PQ_KEY_TEXT - 1] == '\n';
+  #assert cast(string) text[0..<VT_PQ_KEY_TAG.count] == VT_PQ_KEY_TAG;
+  back: [VT_PQ_SEED_BYTES] u8;
+  #assert vt_pq_seed_parse(cast(string) text[..], back[..]);
+  for i: 0..<VT_PQ_SEED_BYTES { #assert back[i] == seed[i]; }
+  #assert vt_pq_seed_parse(cast(string) text[0..<VT_PQ_KEY_TEXT - 1], back[..]);
+  #assert !vt_pq_seed_parse(cast(string) text[0..<VT_PQ_KEY_TEXT - 2], back[..]);
+  long_text: [VT_PQ_KEY_TEXT + 1] u8;
+  for i: 0..<VT_PQ_KEY_TEXT { long_text[i] = text[i]; }
+  long_text[VT_PQ_KEY_TEXT] = '\n';
+  #assert !vt_pq_seed_parse(cast(string) long_text[..], back[..]);
+  #assert vt_pq_seed_hex_parse(cast(string) text[VT_PQ_KEY_TAG.count..<VT_PQ_KEY_TEXT - 1], back[..]);
+  for i: 0..<VT_PQ_SEED_BYTES { back[i] = 0xaa; }
+  #assert !vt_pq_seed_hex_parse("00", back[..]) && back[0] == 0 && back[VT_PQ_SEED_BYTES - 1] == 0;
+  bad := text; bad[0] = 'x';
+  #assert !vt_pq_seed_parse(cast(string) bad[..], back[..]);
+  bad = text; bad[VT_PQ_KEY_TEXT - 1] = ' ';
+  #assert !vt_pq_seed_parse(cast(string) bad[..], back[..]);
+  bad = text; bad[30] = 'g';
+  for i: 0..<VT_PQ_SEED_BYTES { back[i] = 0xbb; }
+  #assert !vt_pq_seed_parse(cast(string) bad[..], back[..]) && back[0] == 0 && back[VT_PQ_SEED_BYTES - 1] == 0;
+  zero: [VT_PQ_SEED_BYTES] u8;
+  #assert vt_pq_seed_text(zero[..], text[..]) == -1;
+  zero_hex: [192] u8; for i: 0..<192 { zero_hex[i] = '0'; }
+  #assert !vt_pq_seed_hex_parse(cast(string) zero_hex[..], back[..]);
+  zero_text: [VT_PQ_KEY_TEXT] u8;
+  for i: 0..<VT_PQ_KEY_TAG.count { zero_text[i] = VT_PQ_KEY_TAG[i]; }
+  for i: 0..<192 { zero_text[VT_PQ_KEY_TAG.count + i] = '0'; }
+  zero_text[VT_PQ_KEY_TEXT - 1] = '\n';
+  #assert !vt_pq_seed_parse(cast(string) zero_text[..], back[..]);
+  #assert vt_pq_seed_text(seed[0..<95], text[..]) == -1 && vt_pq_seed_text(seed[..], text[0..<209]) == -1;
+}
+
 #test "vault-wire v2 seals/opens pqc_envelope boxes, binds chunk AAD, and refuses v1 downgrades" #steps 250000000 {
-  sk: [32] u8;
-  for i: 0..<32 { sk[i] = cast(u8) (i + 17); }
   seed96: [VT_PQ_SEED_BYTES] u8;
-  #assert vt_derive_pq_seed_from_secret(sk[..], seed96[..]);
+  for i: 0..<VT_PQ_SEED_BYTES { seed96[i] = cast,trunc(u8) (i * 13 + 7); }
   pq_pub: [PQC_KEM768_PUB_BYTES] u8;
   pq_dk: [PQC_KEM768_DK_BYTES] u8;
   #assert pqc_kem768_keygen(seed96[..], pq_pub[..], pq_dk[..]);

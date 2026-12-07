@@ -688,11 +688,8 @@ traces_backup :: (a: [] Args, r: [] Rep, profile: string) -> int {
 
   me: [1] VtMe;
   if !dry_run {
-    k: [1] Key;
-    if !load_key(profile, k[..]) { return fail(r, EXIT_AUTH, "no Nostr key for this profile: run `openagents nostr new` or `openagents nostr import --words`"); }
-    if !vt_me(k[0].secret[..], me[..]) { wipe(k[0].secret[..]); return fail(r, EXIT_FAIL, "traces backup: this key can't make a NIP-44 key"); }
-    wipe(k[0].secret[..]);
-    if !fs_mkdir_all(fs_dir(lpath)) { wipe(me[0].ck[..]); return fail(r, EXIT_FAIL, "traces backup: can't create ledger directory"); }
+    if !vt_me_profile(profile, true, false, false, me[..]) { return fail(r, EXIT_FAIL, "traces backup: could not load or create PQ vault seed"); }
+    if !fs_mkdir_all(fs_dir(lpath)) { vt_wipe_me(me[..]); return fail(r, EXIT_FAIL, "traces backup: can't create ledger directory"); }
   }
 
   ledger: [1] TrLedger;
@@ -826,11 +823,15 @@ traces_backup :: (a: [] Args, r: [] Rep, profile: string) -> int {
 traces_restore :: (a: [] Args, r: [] Rep, profile: string) -> int {
   id := positional(a, 2);
   if id == "" { return fail(r, EXIT_USAGE, "traces restore ID [--out PATH] [--force]"); }
-  k: [1] Key;
-  if !load_key(profile, k[..]) { return fail(r, EXIT_AUTH, "no Nostr key for this profile: run `openagents nostr new` or `openagents nostr import --words`"); }
+  allow_legacy_nostr := args_has(a, "--allow-legacy-nostr-seed");
+  allow_v1 := args_has(a, "--allow-v1-legacy");
   me: [1] VtMe;
-  if !vt_me(k[0].secret[..], me[..]) { wipe(k[0].secret[..]); return fail(r, EXIT_FAIL, "traces restore: this key can't make a NIP-44 key"); }
-  wipe(k[0].secret[..]);
+  if !vt_me_profile(profile, false, allow_legacy_nostr, allow_v1, me[..]) {
+    if allow_legacy_nostr {
+      return fail(r, EXIT_AUTH, "traces restore: --allow-legacy-nostr-seed requires a Nostr key for this profile");
+    }
+    return fail(r, EXIT_AUTH, "traces restore: no PQ vault seed found for this profile (set OPENAGENTS_VAULT_PQ_SEED or pass --allow-legacy-nostr-seed for legacy backups)");
+  }
 
   code := EXIT_OK;
   if vt_id_ok(id) {

@@ -2,6 +2,10 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
+## Provision offline-generated production hybrid Ed25519 + ML-DSA-65 release signing public key pin (2026-12-07)
+
+- [ ] `runtime/agent/desktop/update.coax` (`dc_update_default_keys`) now fails closed (`0` default keys) after removing the placeholder RFC 8032 test vector seed. Generate an offline production hybrid **Ed25519 + ML-DSA-65** release signing keypair (keeping private seeds strictly offline / in HSM/secret manager, never committed), and pin the resulting public keys in `dc_update_default_keys` (`dc_key_hybrid_mldsa65`) so default production release verification accepts official hybrid v2 manifests out of the box. Until pinned, operators supply trusted keys explicitly via `--key-hex`/`--mldsa65-key`, `OA_UPDATE_TRUSTED_KEY_*`, or `~/.openagents/environment/trusted-keys.json`.
+
 ## Optional production Stripe credentials for self-serve Pro USD-credit top-up (`#14459`, 2026-12-07)
 
 - [ ] `POST /api/credits/checkout` and `POST /api/webhooks/stripe-credits` are implemented and fail closed (`503 stripe_not_configured`) until owner-provisioned Stripe keys are set on production Cloud Run (`OpenAgentsInc/openagents.com`):

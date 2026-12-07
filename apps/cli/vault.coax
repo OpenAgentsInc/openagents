@@ -25,11 +25,13 @@
 VT_BUCKET :: "openagentsgemini-openagents-vault";
 
 vault_usage :: () {
-  print("%\n", "Vault (files encrypted on this computer, then stored):");
+  print("%\n", "Vault (files encrypted on this computer with an independent PQ seed, then stored):");
   print("%\n", "  vault put FILE... [--name NAME] [--local] encrypt here (v2 PQ), store locally or upload; prints each id");
-  print("%\n", "  vault list [--local]                      your files: id, size, name");
-  print("%\n", "  vault get ID [--out PATH] [--force] [--local] decrypt to PATH (default ./NAME), mode 0600");
-  print("%\n", "  vault rm ID --yes [--local]               delete a stored file");
+  print("%\n", "  vault list [--local] [--allow-legacy-nostr-seed] [--allow-v1-legacy]  your files: id, size, name");
+  print("%\n", "  vault get ID [--out PATH] [--force] [--local] [--allow-legacy-nostr-seed] [--allow-v1-legacy]");
+  print("%\n", "  vault rm ID --yes [--local] [--allow-legacy-nostr-seed]               delete a stored file");
+  print("%\n", "  Independent 96-byte PQ vault seeds live in ~/.openagents/cli/vault-pq-keys/PROFILE (0600)");
+  print("%\n", "  or OPENAGENTS_VAULT_PQ_SEED (192 hex); zero Nostr secp256k1 key is required.");
   print("%\n", "");
 }
 
@@ -48,23 +50,150 @@ vt_is_local :: (a: [] Args) -> bool {
 vt_local_dir :: (me: [] VtMe, out: [] u8) -> string {
   hb: [1024] u8; b1: [1400] u8; b2: [1600] u8; b3: [1800] u8;
   d0 := fs_join(home(hb[..]), ".openagents", b1[..]);
-  _ = fs_mkdir(d0);
+  if !fs_mkdir_private(d0) { return ""; }
   d1 := fs_join(d0, "vault", b2[..]);
-  _ = fs_mkdir(d1);
+  if !fs_mkdir_private(d1) { return ""; }
   d2 := fs_join(d1, "v2", b3[..]);
-  _ = fs_mkdir(d2);
+  if !fs_mkdir_private(d2) { return ""; }
   d3 := fs_join(d2, vt_pub(me), out);
-  _ = fs_mkdir(d3);
+  if !fs_mkdir_private(d3) { return ""; }
   return d3;
+}
+
+vt_pq_key_dir :: (out: [] u8) -> string {
+  d: [1024] u8;
+  return fs_join(cli_dir(d[..]), "vault-pq-keys", out);
+}
+
+vt_pq_key_file :: (profile: string, out: [] u8) -> string {
+  d: [1024] u8;
+  return fs_join(vt_pq_key_dir(d[..]), profile, out);
+}
+
+vt_pq_keychain_account :: (profile: string, out: [] u8) -> int {
+  n := copy("vault-pq:", out);
+  m := copy(profile, out[n..<out.count]);
+  return ifx m < 0 then -1 else n + m;
+}
+
+vt_load_pq_seed :: (profile: string, seed96: [] u8) -> bool {
+  if seed96.count != VT_PQ_SEED_BYTES { return false; }
+  ebuf: [256] u8;
+  pq_env := proc_getenv("OPENAGENTS_VAULT_PQ_SEED", ebuf[..]);
+  if pq_env.count > 0 {
+    ok := vt_pq_seed_hex_parse(pq_env, seed96);
+    wipe(ebuf[..]);
+    return ok;
+  }
+  wipe(ebuf[..]);
+
+  text: [256] u8; acct: [64] u8;
+  n := 0;
+  if keychain_on() {
+    an := vt_pq_keychain_account(profile, acct[..]);
+    if an > 0 { n = cxcli_keychain_get(acct[0..<an], text[..]); }
+  }
+  if n > 0 {
+    ok := vt_pq_seed_parse(cast(string) text[0..<n], seed96);
+    wipe(text[..]);
+    return ok;
+  }
+  p: [1024] u8;
+  path := vt_pq_key_file(profile, p[..]);
+  if fs_kind(path) != FS_FILE { return false; }
+  n = fs_read(path, text[..]);
+  if n <= 0 { return false; }
+  ok := vt_pq_seed_parse(cast(string) text[0..<n], seed96);
+  wipe(text[..]);
+  return ok;
+}
+
+vt_store_pq_seed :: (profile: string, seed96: [] u8) -> bool {
+  text: [VT_PQ_KEY_TEXT] u8; acct: [64] u8;
+  if vt_pq_seed_text(seed96, text[..]) != VT_PQ_KEY_TEXT { return false; }
+  if keychain_on() {
+    an := vt_pq_keychain_account(profile, acct[..]);
+    if an > 0 && cxcli_keychain_set(acct[0..<an], text[..]) == 0 {
+      wipe(text[..]);
+      return true;
+    }
+  }
+  b: [1024] u8; d: [1024] u8; p: [1024] u8;
+  base := cli_dir(b[..]);
+  dir := vt_pq_key_dir(d[..]);
+  path := vt_pq_key_file(profile, p[..]);
+  ok := base.count > 0 && dir.count > 0 && path.count > 0 &&
+        fs_mkdir_private(base) && fs_mkdir_private(dir) &&
+        fs_replace_durable(path, cast(string) text[..]);
+  wipe(text[..]);
+  return ok;
+}
+
+vt_generate_pq_seed :: (seed96: [] u8) -> bool {
+  if seed96.count != VT_PQ_SEED_BYTES { return false; }
+  if cxrand_draw(seed96[0..<32], 32) != 0 ||
+     cxrand_draw(seed96[32..<64], 32) != 0 ||
+     cxrand_draw(seed96[64..<96], 32) != 0 ||
+     !vt_bytes_nonzero(seed96) {
+    wipe(seed96);
+    return false;
+  }
+  return true;
+}
+
+vt_load_or_create_pq_seed :: (profile: string, allow_create: bool, seed96: [] u8) -> bool {
+  if vt_load_pq_seed(profile, seed96) { return true; }
+  if !allow_create { return false; }
+  if !vt_generate_pq_seed(seed96) { return false; }
+  if !vt_store_pq_seed(profile, seed96) {
+    wipe(seed96);
+    return false;
+  }
+  return true;
+}
+
+vt_me_profile :: (profile: string, allow_create: bool, allow_legacy_nostr: bool, allow_v1: bool, me: [] VtMe) -> bool {
+  if me.count < 1 { return false; }
+  me[0] = VtMe.{};
+  if allow_legacy_nostr {
+    k: [1] Key;
+    if !load_key(profile, k[..]) { return false; }
+    ok := vt_me_legacy_nostr_secret(k[0].secret[..], me);
+    wipe(k[0].secret[..]);
+    return ok;
+  }
+  seed96: [VT_PQ_SEED_BYTES] u8;
+  if !vt_load_or_create_pq_seed(profile, allow_create, seed96[..]) {
+    wipe(seed96[..]);
+    return false;
+  }
+  ok := vt_me_from_pq_seed(seed96[..], me);
+  wipe(seed96[..]);
+  if !ok { return false; }
+  if allow_v1 {
+    k: [1] Key;
+    if load_key(profile, k[..]) {
+      vt_attach_v1_legacy(k[0].secret[..], me);
+      wipe(k[0].secret[..]);
+    }
+  }
+  return true;
 }
 
 vault_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
   if verb != "put" && verb != "list" && verb != "get" && verb != "rm" { return fail(r, EXIT_USAGE, "vault: put, list, get or rm (openagents help)"); }
-  k: [1] Key;
-  if !load_key(profile, k[..]) { return fail(r, EXIT_AUTH, "no Nostr key for this profile: run `openagents nostr new` or `openagents nostr import --words`"); }
+  allow_legacy_nostr := args_has(a, "--allow-legacy-nostr-seed");
+  allow_v1 := args_has(a, "--allow-v1-legacy");
+  if verb == "put" && allow_legacy_nostr {
+    return fail(r, EXIT_USAGE, "vault put: --allow-legacy-nostr-seed is for legacy get/list migration only and cannot be used for new uploads");
+  }
   me: [1] VtMe;
-  if !vt_me(k[0].secret[..], me[..]) { wipe(k[0].secret[..]); return fail(r, EXIT_FAIL, "vault: this key can't derive a PQ vault key"); }
-  wipe(k[0].secret[..]);
+  if !vt_me_profile(profile, verb == "put" || verb == "list", allow_legacy_nostr, allow_v1, me[..]) {
+    if allow_legacy_nostr {
+      return fail(r, EXIT_AUTH, "vault: --allow-legacy-nostr-seed requires a Nostr key for this profile");
+    }
+    return fail(r, EXIT_AUTH, "vault: no PQ vault seed found for this profile (run `vault put` to generate one, set OPENAGENTS_VAULT_PQ_SEED, or pass --allow-legacy-nostr-seed for migration)");
+  }
   code := EXIT_OK;
   if verb == "put" { code = vault_put(a, r, me[..]); }
   if verb == "list" { code = vault_list(a, r, me[..]); }
@@ -99,19 +228,8 @@ vt_me_from_pq_seed :: (pq_seed96: [] u8, me: [] VtMe) -> bool {
   return vt_pq_id_from_pub(me[0].pq_pub[..], me[0].pq_id[..]);
 }
 
-vt_me_secret :: (secret: [] u8, pq_env_hex: string, me: [] VtMe) -> bool {
-  seed96: [VT_PQ_SEED_BYTES] u8;
-  ok_pq := false;
-  if pq_env_hex.count > 0 {
-    ok_pq = pq_env_hex.count == 192 && cli_unhex(pq_env_hex, seed96[..]);
-  } else {
-    ok_pq = vt_derive_pq_seed_from_secret(secret, seed96[..]);
-  }
-  if !ok_pq || !vt_me_from_pq_seed(seed96[..], me) {
-    wipe(seed96[..]);
-    return false;
-  }
-  wipe(seed96[..]);
+vt_attach_v1_legacy :: (secret: [] u8, me: [] VtMe) {
+  if secret.count != 32 || me.count < 1 { return; }
   pub33: [33] u8; x: [32] u8; work: [1] EcdhScratch;
   if bip32_public(secret, pub33[..]) {
     for i: 0..<32 { x[i] = pub33[i + 1]; }
@@ -120,15 +238,38 @@ vt_me_secret :: (secret: [] u8, pq_env_hex: string, me: [] VtMe) -> bool {
       me[0].has_v1 = true;
     }
   }
+}
+
+// Explicit opt-in legacy migration helper: derives the old Nostr-linked PQ seed only when requested.
+vt_me_legacy_nostr_secret :: (secret: [] u8, me: [] VtMe) -> bool {
+  seed96: [VT_PQ_SEED_BYTES] u8;
+  if !vt_derive_pq_seed_from_secret(secret, seed96[..]) || !vt_me_from_pq_seed(seed96[..], me) {
+    wipe(seed96[..]);
+    return false;
+  }
+  wipe(seed96[..]);
+  vt_attach_v1_legacy(secret, me);
   return true;
 }
 
-vt_me :: (secret: [] u8, me: [] VtMe) -> bool {
-  ebuf: [256] u8;
-  pq_env := proc_getenv("OPENAGENTS_VAULT_PQ_SEED", ebuf[..]);
-  ok := vt_me_secret(secret, pq_env, me);
-  wipe(ebuf[..]);
-  return ok;
+// Initializes VtMe strictly from an explicit 192-hex PQ seed unless allow_legacy_nostr is true.
+vt_me_secret :: (secret: [] u8, pq_env_hex: string, allow_legacy_nostr: bool, me: [] VtMe) -> bool {
+  seed96: [VT_PQ_SEED_BYTES] u8;
+  ok_pq := false;
+  if pq_env_hex.count > 0 {
+    ok_pq = vt_pq_seed_hex_parse(pq_env_hex, seed96[..]);
+  } else if allow_legacy_nostr {
+    ok_pq = vt_derive_pq_seed_from_secret(secret, seed96[..]);
+  }
+  if !ok_pq || !vt_me_from_pq_seed(seed96[..], me) {
+    wipe(seed96[..]);
+    return false;
+  }
+  wipe(seed96[..]);
+  if secret.count == 32 {
+    vt_attach_v1_legacy(secret, me);
+  }
+  return true;
 }
 
 vt_pub :: (me: [] VtMe) -> string { return cast(string) me[0].pq_id[..]; }
@@ -293,9 +434,12 @@ vt_put_one :: (r: [] Rep, me: [] VtMe, path: string, name: string, dir: string, 
   while off < size {
     got := fs_read_at(path, off, b[0].plain[..]);
     if got <= 0 { wipe(b[0].plain[..]); return fail(r, EXIT_FAIL, "vault put: can't read the file"); }
-    if sha256_update_checked(st[..], b[0].plain[0..<got], false) != 0 { return fail(r, EXIT_FAIL, "vault put: sha256"); }
+    sha_rc := sha256_update_checked(st[..], b[0].plain[0..<got], false);
+    wipe(b[0].plain[0..<got]);
+    if sha_rc != 0 { wipe(b[0].plain[..]); return fail(r, EXIT_FAIL, "vault put: sha256"); }
     off += got;
   }
+  wipe(b[0].plain[..]);
   if sha256_final_checked(st[..], digest[..], false) != 0 || !cli_hex(digest[..], sha[..]) { return fail(r, EXIT_FAIL, "vault put: sha256"); }
   // The id.
   raw: [16] u8; idh: [32] u8;
@@ -503,11 +647,27 @@ vault_rm :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
   return rep_done(r, EXIT_OK);
 }
 
-#test "vault v2 pqc_envelope seals/opens headers and chunks, binds chunk AAD, and refuses v1 NIP-44 downgrades" #steps 500000000 {
+#test "vault v2 pqc_envelope uses independent PQ seed by default, binds chunk AAD, and refuses v1/nostr downgrades" #steps 500000000 {
   sk: [32] u8;
   for i: 0..<32 { sk[i] = cast(u8) (i + 11); }
+  // Without an explicit PQ seed and without legacy opt-in, vt_me_secret refuses to derive from secp256k1!
+  me_refused: [1] VtMe;
+  #assert !vt_me_secret(sk[..], "", false, me_refused[..]);
+
+  // Independent 96-byte PQ seed works with zero Nostr secp256k1 key!
+  ind_seed: [VT_PQ_SEED_BYTES] u8;
+  for i: 0..<VT_PQ_SEED_BYTES { ind_seed[i] = cast,trunc(u8) (i * 19 + 5); }
+  ind_hex: [192] u8;
+  #assert vt_hex_encode(ind_seed[..], ind_hex[..]);
+  me_ind: [1] VtMe;
+  empty_sk: [1] u8;
+  #assert vt_me_secret(empty_sk[0..<0], cast(string) ind_hex[..], false, me_ind[..]);
+  #assert !me_ind[0].has_v1;
+
+  // Explicit legacy Nostr opt-in derives distinct legacy key and attaches v1 for migration only
   me: [1] VtMe;
-  #assert vt_me_secret(sk[..], "", me[..]);
+  #assert vt_me_secret(sk[..], "", true, me[..]);
+  #assert vt_pub(me_ind[..]) != vt_pub(me[..]);
   // PQ vault ID is SHA-256(pq_pub1216), distinct from secp256k1 x-only pubkey!
   #assert vt_pub(me[..]) != vt_pub_v1(me[..]);
 
@@ -519,25 +679,27 @@ vault_rm :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
   for i: 0..<PQC_SEAL768_RAND_BYTES { rand88[i] = cast,trunc(u8) (i * 7 + 3); }
   work: [8192] u8; line_head: [4096] u8; line_c0: [4096] u8; plain_rt: [64] u8;
 
-  hn := vt_seal_pq_det(me[..], id, "head", hl[0].b[0..<hl[0].n], rand88[..], work[..], line_head[..]);
+  hn := vt_seal_pq_det(me_ind[..], id, "head", hl[0].b[0..<hl[0].n], rand88[..], work[..], line_head[..]);
   #assert hn > 0;
   msg := [5] u8.['h', 'e', 'l', 'l', 'o'];
-  cn := vt_seal_pq_det(me[..], id, "chunk:0", msg[..], rand88[..], work[..], line_c0[..]);
+  cn := vt_seal_pq_det(me_ind[..], id, "chunk:0", msg[..], rand88[..], work[..], line_c0[..]);
   #assert cn > 0;
 
-  // Valid v2 header + chunk:0 round-trip
+  // Valid v2 header + chunk:0 round-trip with independent PQ seed (no Nostr key!)
   top: [1] Ln;
-  ln_s(top[..], VT_FORMAT); ln_s(top[..], " "); ln_s(top[..], vt_pub(me[..])); ln_s(top[..], "\n");
+  ln_s(top[..], VT_FORMAT); ln_s(top[..], " "); ln_s(top[..], vt_pub(me_ind[..])); ln_s(top[..], "\n");
   ln_s(top[..], cast(string) line_head[0..<hn]); ln_s(top[..], "\n");
   hbuf: [1] VtHeadBuf;
-  parsed := vt_head_lines(me[..], id, ln_text(top[..]), hbuf[..], false);
+  parsed := vt_head_lines(me_ind[..], id, ln_text(top[..]), hbuf[..], false);
   #assert parsed.ok && !hbuf[0].is_v1 && parsed.name == "hello.txt" && parsed.bytes == 5;
-  m_rt := vt_open_pq(me[..], id, "chunk:0", cast(string) line_c0[0..<cn], work[..], plain_rt[..]);
+  m_rt := vt_open_pq(me_ind[..], id, "chunk:0", cast(string) line_c0[0..<cn], work[..], plain_rt[..]);
   #assert m_rt == 5 && cast(string) plain_rt[0..<5] == "hello";
+  // Independent PQ ciphertext cannot be opened with the Nostr-derived legacy key!
+  #assert vt_open_pq(me[..], id, "chunk:0", cast(string) line_c0[0..<cn], work[..], plain_rt[..]) == -1;
 
   // Swapped chunk index ("chunk:1" vs "chunk:0") or wrong file ID fails XChaCha20-Poly1305 AAD check!
-  #assert vt_open_pq(me[..], id, "chunk:1", cast(string) line_c0[0..<cn], work[..], plain_rt[..]) == -1;
-  #assert vt_open_pq(me[..], "fedcba9876543210fedcba9876543210", "chunk:0", cast(string) line_c0[0..<cn], work[..], plain_rt[..]) == -1;
+  #assert vt_open_pq(me_ind[..], id, "chunk:1", cast(string) line_c0[0..<cn], work[..], plain_rt[..]) == -1;
+  #assert vt_open_pq(me_ind[..], "fedcba9876543210fedcba9876543210", "chunk:0", cast(string) line_c0[0..<cn], work[..], plain_rt[..]) == -1;
 
   // Classical v1 NIP-44 object is refused by default (`allow_v1 = false`) and accepted only under explicit legacy flag!
   nonce32: [32] u8;
@@ -549,5 +711,6 @@ vault_rm :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
   ln_s(v1_top[..], cast(string) line_head[0..<v1_enc.written]); ln_s(v1_top[..], "\n");
   #assert !vt_head_lines(me[..], id, ln_text(v1_top[..]), hbuf[..], false).ok;
   #assert vt_head_lines(me[..], id, ln_text(v1_top[..]), hbuf[..], true).ok && hbuf[0].is_v1;
+  vt_wipe_me(me_ind[..]);
   vt_wipe_me(me[..]);
 }
