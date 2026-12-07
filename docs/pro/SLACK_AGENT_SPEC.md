@@ -380,3 +380,29 @@ In strict compliance with `AGENTS.md` (*Done means the real installed thing work
 | **S2 — Notification-Aware `Interactions`, Ambient Gate & `Deployments`** | Wire `Interaction` (`ixn_`) Slack Block Kit cards (`question`, `tool_approval`, `action_approval`, `disclosure_signoff`) with bidirectional Web/Mobile/Slack sync; wire `$0.00` `Olmicro` / `System One` ambient channel gate (`100`-message hibernate + `ambientMode` toggle); wire Slack-created `Deployment`s (`depl_` cron digests + PR/incident webhook watches) and 1-click `MCP App` (`/surface`) canvases. | Live E2E: trigger a `writeApprovalPolicy: "always"` action in Slack -> verify real Slack reply notification -> click `[Approve]` -> verify automatic fiber resume; verify `100`-message ambient window sleep; verify cron `DeploymentRun` delivery and live `MCP App` canvas vote round-trip. |
 | **S3 — Self-Hosted Enrolled Agent Q (`$0.00`), Personal Connectors & `@teammate` ACP** | Bind Slack channels to `envKind: "self_hosted"` Enrolled Hosts (`apps/desktop` / `openagents-host` + `psionic-qwen4-serve` + `world.macos-microvm` / `world.linux-seccomp`); wire `ephemeral_personal` personal `ConnectorMount`s in channels and `@teammate` read-only `@openagentsinc/effect-acp` consultation; ship Assistant split-view (`assistant_thread_*`). | Packaged `OpenAgents.app` + live `psionic-qwen4-serve` E2E: tag `@OpenAgents` in Slack -> execute locally on `Qwen4-35B-A3B` inside Micro-VM at `$0.00` `creditLedger` debit -> verify `QSymbolicStateLedger` persistence, Class-E `<exec_call>` receipt, and non-leakage of personal connector payloads into channel `MemoryStore`. |
 | **S4 — Slack Connect Taint Sandbox, Enterprise API & Compliance Export** | Ship opt-in Slack Connect & guest channel taint enforcement, federated AWS/GCP/OAuth workload token minting in Agent Proxy, Web **Team Slack Console** (pre-join channel table, `Skills View` run counts, Activity Log, chargeback CSV/UI), `/v1/workspaces/:ws/slack/*` config endpoints, and `/v1/workspaces/:ws/compliance/sessions` (full session + single-message JSONL export). | Full `pnpm verify` (`check:packages`, `test:packages`, `apps/web verify`, `apps/desktop typecheck && test`), adversarial SSRF/DNS-rebinding/Slack-Connect prompt-injection red-team suite, and live Enterprise/Compliance API round-trip check. |
+
+---
+
+## 9. Quickstart: Testing `@OpenAgents` in Your Slack Workspace Today
+
+OpenAgents in Slack ships with **both** zero-tunnel **Socket Mode** (works immediately from localhost or OpenAgents Desktop behind NAT) and signed **HTTPS Webhooks + OAuth v2** (for `openagents.com` or self-hosted servers).
+
+### Option A — Web / Desktop UI Setup (`Teams -> Slack Agent`, ~60 seconds)
+
+1. Start OpenAgents Web (`pnpm --dir apps/web dev`) or open **OpenAgents Desktop** (`OpenAgents.app`, which automatically exposes your local `$0.00` Agent Q sidecar at `~/.openagents/desktop-control.json`), then navigate to **Teams -> Slack Agent** (`/teams?tab=slack`).
+2. Click **1. Open Slack App Builder (From Manifest)** and **2. View & Copy Manifest YAML** (`Socket Mode (Instant)` tab), paste the YAML into Slack's *Create an app -> From a manifest* modal for your workspace, and click **Install to Workspace**.
+3. In Slack's app settings:
+   - Under **Basic Information -> App-Level Tokens**, generate a token with `connections:write` (`xapp-1-...`).
+   - Under **OAuth & Permissions**, copy the **Bot User OAuth Token** (`xoxb-...`).
+4. Paste `xoxb-...` and `xapp-...` into **Step 2** on **Teams -> Slack Agent** and click **Connect & Start Live Agent**.
+5. In Slack, invite the bot to a channel (`/invite @OpenAgents`), click **Send Test Ping** in Step 3 (or run `/openagents status` / `/openagents access`), and tag `@OpenAgents <task>`—then reply in the thread *without* re-tagging `@OpenAgents` to test multiplayer steering.
+
+### Option B — One-Command Terminal Runner (`oa:slack`)
+
+```sh
+# 1. Print the ready-to-import Slack App Manifest YAML
+pnpm --dir apps/web oa:slack manifest
+
+# 2. Connect live via outbound Socket Mode (auto-routes to local $0.00 Agent Q if Desktop is running)
+SLACK_BOT_TOKEN=xoxb-... SLACK_APP_TOKEN=xapp-... pnpm --dir apps/web oa:slack listen
+```

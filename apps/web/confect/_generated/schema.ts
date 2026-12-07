@@ -67,6 +67,10 @@ import revokedSessions from "./tables/revokedSessions";
 import routineRuns from "./tables/routineRuns";
 import skillVersions from "./tables/skillVersions";
 import skills from "./tables/skills";
+import slackActivityLogs from "./tables/slackActivityLogs";
+import slackChannelBindings from "./tables/slackChannelBindings";
+import slackThreadSessions from "./tables/slackThreadSessions";
+import slackWorkspaces from "./tables/slackWorkspaces";
 import streamDeltas from "./tables/streamDeltas";
 import syncOperations from "./tables/syncOperations";
 import teamInvitations from "./tables/teamInvitations";
@@ -153,6 +157,10 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly routineRuns: typeof routineRuns;
   readonly skillVersions: typeof skillVersions;
   readonly skills: typeof skills;
+  readonly slackActivityLogs: typeof slackActivityLogs;
+  readonly slackChannelBindings: typeof slackChannelBindings;
+  readonly slackThreadSessions: typeof slackThreadSessions;
+  readonly slackWorkspaces: typeof slackWorkspaces;
   readonly streamDeltas: typeof streamDeltas;
   readonly syncOperations: typeof syncOperations;
   readonly teamInvitations: typeof teamInvitations;
@@ -238,6 +246,10 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   routineRuns,
   skillVersions,
   skills,
+  slackActivityLogs,
+  slackChannelBindings,
+  slackThreadSessions,
+  slackWorkspaces,
   streamDeltas,
   syncOperations,
   teamInvitations,

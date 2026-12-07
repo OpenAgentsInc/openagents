@@ -68,6 +68,10 @@ export type RevokedSessionsDoc = Document.Document<typeof schemaDefinition, "rev
 export type RoutineRunsDoc = Document.Document<typeof schemaDefinition, "routineRuns">;
 export type SkillVersionsDoc = Document.Document<typeof schemaDefinition, "skillVersions">;
 export type SkillsDoc = Document.Document<typeof schemaDefinition, "skills">;
+export type SlackActivityLogsDoc = Document.Document<typeof schemaDefinition, "slackActivityLogs">;
+export type SlackChannelBindingsDoc = Document.Document<typeof schemaDefinition, "slackChannelBindings">;
+export type SlackThreadSessionsDoc = Document.Document<typeof schemaDefinition, "slackThreadSessions">;
+export type SlackWorkspacesDoc = Document.Document<typeof schemaDefinition, "slackWorkspaces">;
 export type StreamDeltasDoc = Document.Document<typeof schemaDefinition, "streamDeltas">;
 export type SyncOperationsDoc = Document.Document<typeof schemaDefinition, "syncOperations">;
 export type TeamInvitationsDoc = Document.Document<typeof schemaDefinition, "teamInvitations">;
@@ -154,6 +158,10 @@ export interface Docs {
   routineRuns: RoutineRunsDoc;
   skillVersions: SkillVersionsDoc;
   skills: SkillsDoc;
+  slackActivityLogs: SlackActivityLogsDoc;
+  slackChannelBindings: SlackChannelBindingsDoc;
+  slackThreadSessions: SlackThreadSessionsDoc;
+  slackWorkspaces: SlackWorkspacesDoc;
   streamDeltas: StreamDeltasDoc;
   syncOperations: SyncOperationsDoc;
   teamInvitations: TeamInvitationsDoc;

@@ -1,0 +1,14 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/slackAgent";
+
+export const deleteSlackWorkspaceByTeamInternal = registeredFunctions.deleteSlackWorkspaceByTeamInternal;
+export const getSlackChannelBindingInternal = registeredFunctions.getSlackChannelBindingInternal;
+export const getSlackThreadSessionInternal = registeredFunctions.getSlackThreadSessionInternal;
+export const getSlackWorkspaceBySlackTeamInternal = registeredFunctions.getSlackWorkspaceBySlackTeamInternal;
+export const getSlackWorkspaceByTeamInternal = registeredFunctions.getSlackWorkspaceByTeamInternal;
+export const listAllSlackWorkspacesInternal = registeredFunctions.listAllSlackWorkspacesInternal;
+export const listSlackActivityByTeamInternal = registeredFunctions.listSlackActivityByTeamInternal;
+export const listSlackChannelsByTeamInternal = registeredFunctions.listSlackChannelsByTeamInternal;
+export const upsertSlackActivityInternal = registeredFunctions.upsertSlackActivityInternal;
+export const upsertSlackChannelBindingInternal = registeredFunctions.upsertSlackChannelBindingInternal;
+export const upsertSlackThreadSessionInternal = registeredFunctions.upsertSlackThreadSessionInternal;
+export const upsertSlackWorkspaceInternal = registeredFunctions.upsertSlackWorkspaceInternal;

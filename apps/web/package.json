@@ -25,6 +25,7 @@
     "devtools": "effect-ui-devtools --dispatch",
     "mcp:stdio": "node --experimental-strip-types scripts/run-mcp-stdio.mjs",
     "oa:project": "node scripts/oa-project.mjs",
+    "oa:slack": "node --experimental-strip-types scripts/oa-slack.mjs",
     "generate:acp": "node scripts/generate-acp-schemas.mjs",
     "confect:codegen": "confect codegen",
     "check": "NODE_OPTIONS=--max-old-space-size=6144 tsc --noEmit && tsc --noEmit -p confect/tsconfig.json && tsc --noEmit -p convex/tsconfig.json",

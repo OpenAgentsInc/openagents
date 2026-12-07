@@ -68,6 +68,10 @@ import revokedSessions from "./tables/revokedSessions";
 import routineRuns from "./tables/routineRuns";
 import skillVersions from "./tables/skillVersions";
 import skills from "./tables/skills";
+import slackActivityLogs from "./tables/slackActivityLogs";
+import slackChannelBindings from "./tables/slackChannelBindings";
+import slackThreadSessions from "./tables/slackThreadSessions";
+import slackWorkspaces from "./tables/slackWorkspaces";
 import streamDeltas from "./tables/streamDeltas";
 import syncOperations from "./tables/syncOperations";
 import teamInvitations from "./tables/teamInvitations";
@@ -154,6 +158,10 @@ export default $defineSchema({
   routineRuns: $Table.tableDefinition(routineRuns),
   skillVersions: $Table.tableDefinition(skillVersions),
   skills: $Table.tableDefinition(skills),
+  slackActivityLogs: $Table.tableDefinition(slackActivityLogs),
+  slackChannelBindings: $Table.tableDefinition(slackChannelBindings),
+  slackThreadSessions: $Table.tableDefinition(slackThreadSessions),
+  slackWorkspaces: $Table.tableDefinition(slackWorkspaces),
   streamDeltas: $Table.tableDefinition(streamDeltas),
   syncOperations: $Table.tableDefinition(syncOperations),
   teamInvitations: $Table.tableDefinition(teamInvitations),

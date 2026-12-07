@@ -81,6 +81,7 @@ import { PlatformV1ManagedService } from "./PlatformV1ManagedService.ts"
 import { ProContextService } from "./ProContextService.ts"
 import { ProGovernanceService } from "./ProGovernanceService.ts"
 import { ProWorkAndSurfaceService } from "./ProWorkAndSurfaceService.ts"
+import { SlackAgentService } from "./slack/SlackAgentService.ts"
 import {
   IssueThreadLinkStore,
   IssueTrackerRegistry,
@@ -118,6 +119,7 @@ import { PlatformV1ManagedRoutes } from "./routes/platformV1ManagedRoutes.ts"
 import { ProContextRoutes } from "./routes/proContextRoutes.ts"
 import { ProGovernanceRoutes } from "./routes/proGovernanceRoutes.ts"
 import { ProWorkAndSurfaceRoutes } from "./routes/proWorkAndSurfaceRoutes.ts"
+import { SlackAgentRoutes } from "./routes/slackAgentRoutes.ts"
 import { MemoryChatInternalRoutes } from "./routes/memoryChatInternalRoutes.ts"
 import { MobilePushRoutes } from "./routes/mobilePushRoutes.ts"
 import { NostrIdentityRoutes } from "./routes/nostrIdentityRoutes.ts"
@@ -316,6 +318,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     ProWorkAndSurfaceServiceLive,
     PlatformV1CoreServiceLive,
     PlatformV1ManagedServiceLive,
+    SlackAgentService.layerFromEnv.pipe(Layer.provideMerge(InteractionServiceLive)),
     WorkflowService.layerFromControlPlane.pipe(
       Layer.provideMerge(WorkflowPersistence.layerFromEnv),
       Layer.provideMerge(CoreControlPlane),
@@ -555,6 +558,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     ProWorkAndSurfaceRoutes,
     PlatformV1CoreRoutes,
     PlatformV1ManagedRoutes,
+    SlackAgentRoutes,
     ProjectAutomationRoutes,
     DesktopHostRoutes,
     MemoryChatInternalRoutes,

@@ -24,6 +24,7 @@ import {
 } from "@openagentsinc/ui/ai"
 import { OA_DEFAULT_MODELS } from "@openagentsinc/ui/composer"
 import { ScopedConnectorsHost } from "../components/ScopedConnectorsHost.ts"
+import { TeamSlackAgentHost } from "../components/TeamSlackAgentHost.ts"
 import { Icon } from "@openagentsinc/ui/icons"
 import {
   Alert,
@@ -65,7 +66,7 @@ export const TeamsPageProps = Schema.Struct({
 })
 export type TeamsPageProps = typeof TeamsPageProps.Type
 
-const TeamsPageTab = Schema.Literals(["teams", "members", "connectors", "invitations"])
+const TeamsPageTab = Schema.Literals(["teams", "members", "slack", "connectors", "invitations"])
 
 export const TeamsPageModel = Schema.Struct({
   tab: TeamsPageTab,
@@ -197,11 +198,13 @@ const teamsLocationQuerySubscription = Subscription.make(
       const tab: typeof TeamsPageTab.Type | null =
         inviteId.length > 0 || rawTab === "invitations"
           ? "invitations"
-          : teamId.length > 0
-            ? "members"
-            : rawTab === "teams" || rawTab === "members" || rawTab === "connectors"
-              ? rawTab
-              : null
+          : rawTab === "slack"
+            ? "slack"
+            : teamId.length > 0
+              ? "members"
+              : rawTab === "teams" || rawTab === "members" || rawTab === "connectors"
+                ? rawTab
+                : null
       const returnPath = `/teams${search}`
       Queue.offerUnsafe(
         queue,
@@ -261,7 +264,11 @@ export const TeamsPage = Html.component({
       }),
 
     SelectedTab: ($, { tab }) =>
-      tab === "teams" || tab === "members" || tab === "connectors" || tab === "invitations"
+      tab === "teams" ||
+      tab === "members" ||
+      tab === "slack" ||
+      tab === "connectors" ||
+      tab === "invitations"
         ? $.evolve({ tab, userPickedTab: true, error: null, notice: null })
         : $.model,
 
@@ -1281,6 +1288,35 @@ export const TeamsPage = Html.component({
                   label: "Members",
                   icon: "user-plus",
                   panel: renderMembersTab
+                },
+                {
+                  value: "slack",
+                  label: "Slack Agent",
+                  icon: "bot",
+                  panel: () => {
+                    const targetTeam =
+                      props.teams.find((t) => t.id === inspectedId) ?? props.teams[0] ?? null
+                    if (!targetTeam) {
+                      return EmptyMessage(h, {
+                        icon: "bot",
+                        title: "Select or create a team first",
+                        description:
+                          "Create a team to pair @OpenAgents in your Slack workspace with multiplayer threads, Socket Mode, and $0.00 Agent Q or Cloud execution."
+                      })
+                    }
+                    const canManageSelected =
+                      details && details.team.id === targetTeam.id
+                        ? canManageTeamRole(details.currentUserRole)
+                        : canManageTeamRole(targetTeam.role)
+                    return TeamSlackAgentHost(h, {
+                      key: `team-slack-agent-${targetTeam.id}`,
+                      props: {
+                        teamId: targetTeam.id,
+                        teamName: targetTeam.name,
+                        canManage: canManageSelected
+                      }
+                    })
+                  }
                 },
                 {
                   value: "connectors",

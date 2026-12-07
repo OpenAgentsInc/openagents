@@ -750,6 +750,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "proWorkAndSurfaceRoutes",
   "platformV1CoreRoutes",
   "platformV1ManagedRoutes",
+  "slackAgentRoutes",
   "projectAutomationRoutes",
   "desktopHostRoutes",
   "memoryChatInternalRoutes",
