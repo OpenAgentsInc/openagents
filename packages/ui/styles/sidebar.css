@@ -662,20 +662,6 @@
   animation: oa-session-pulse 1.4s ease-in-out infinite;
 }
 
-/* ---- Quiet collapsible lifecycle bottom shelves above footer ---- */
-[data-slot="sidebar-lifecycle-shelves"] {
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  gap: 1px;
-  min-width: 0;
-  max-width: 100%;
-  overflow-x: hidden;
-  padding: 6px var(--oa-sidebar-pad);
-  border-top: 1px solid var(--oa-border-divider);
-  background-color: var(--oa-sidebar-bg);
-}
-
 [data-slot="sidebar-shelf-btn"] {
   display: flex;
   align-items: center;
