@@ -26,10 +26,10 @@ Every platform operation is defined once as a versioned **action** (`zo.<domain>
 | Interface | Invocation Shape | Naming & Envelope Details |
 | --- | --- | --- |
 | **HTTP API** | `POST /zo-system-api/v1/invoke` (or cacheable `GET` for side-effect-free reads, query `<= 8 KiB`) | Header `Zo-Workspace-Id: <wsp_id>`; body `{ action, input, options: { version, idempotency_key?, query? } }`; `20 MiB` max body, `1 MiB` max inline response, `210s` HTTP deadline. |
-| **Streamable HTTP MCP** | `POST /zo-system-api/v1/mcp?catalog=scoped` (`MCP-Protocol-Version: 2025-11-25`) | Dots map to `--` (`zo.workspace.get` -> `zo--workspace--get`). Returns `structuredContent.result` + image blocks for binary/generated media + built-in `read_zo_docs` tool (`zo-docs:///index.md`). |
-| **Zo CLI (`zo`)** | `zo <resource> <verb>` or `zo rpc <action> --json` | Auto-updating standalone binary (`zo.computer/install.sh`); supports device-code login, `--raw` passthrough exit codes (`2–5` reserved for Zo errors), and `zo machine enroll`. |
-| **TypeScript SDK** | `await client.call("zo.workspace.get", input, { version: 1 })` | Package `zo-cloud`; supports workspace-scoped codegen from `GET /zo-system-api/v1/catalog/export`. |
-| **Python SDK** | `client.call("zo.workspace.get", input, version=1)` | Sync and async clients with typed Postgres result decoding and workspace catalog codegen. |
+| **Streamable HTTP MCP** | `POST /zo-system-api/v1/mcp?catalog=scoped` (`MCP-Protocol-Version: 2025-11-25` or stateless `2026-07-28` `server/discover`) | Dots map to `--` (`zo.workspace.get` -> `zo--workspace--get`). Merges multi-workspace logins with a dynamically injected `workspace_id` enum, returns `structuredContent.result`, and exposes a built-in grant-free `read_zo_docs` tool (`zo-docs:///index.md`, `query=...`). |
+| **Zo CLI (`zo`)** | `zo <resource> <verb>` or `zo rpc <action> --json` | Auto-updating standalone binary (`zo.computer/install.sh`); supports RFC 8628 device-code login & `zo machine enroll`, `--preview`, `zo docs {index,search,read,list}`, `zo auth token --headers`, and typed exit codes (`0, 2, 3, 4, 5, 130`). |
+| **TypeScript SDK** | `await client.call("zo.workspace.get", input, { version: 1 })` | Package `zo-cloud`; supports `callJson` + `JsonNumber` (`> 2^53` precision safety), `ZO_MACHINE_TOKEN_SOCKET` auto-refresh, and offline CI `--check` codegen from `GET /zo-system-api/v1/catalog/export`. |
+| **Python SDK** | `client.call("zo.workspace.get", input, version=1)` | Sync and async clients with `call_json`, `decode_database_rows` (`numeric`/`bigint`/`timestamptz`), and workspace catalog codegen. |
 
 ### 1.2 Dual Versioning: Contract `version` vs. State `expected_revision`
 
@@ -56,9 +56,10 @@ Zo explicitly documents its sub-processor and compute substrate architecture (`S
 | **Managed GPU Machines** | **Modal** Sandboxes (**gVisor** containers) | Attached GPUs (up to H200/B200 class; up to 32 GPUs on Team), persistent `/mnt/zo/` weight volume across stops. |
 | **Serverless Functions** | **Google Cloud Run** (IAM-private services) | Dedicated customer-tenant GCP accounts; Python `3.12` (ASGI/callable) & Node.js `22` (`fetch`/callable), `min_instances: 0`, up to `29m` (`1,740s`). |
 | **Durable Workflows** | **Google Cloud Workflows** | JSON step compiler; zero-cost sleep on `wait` steps up to `28 days` default (`365 days` max); OIDC-only access to Zo Cloud API (no raw internet). |
-| **Knowledge Blob Store** | **Google Cloud Storage** + Hybrid Search Index | Signed `PUT`/`GET` URLs up to `5 GiB` per file, immutable file versions, version leases,Trash/purge lifecycle. |
-| **Managed SQL Databases** | **Neon** Serverless Postgres `18` | **One isolated Neon project per Zo Database**; scales `1–4 GiB` RAM and sleeps after `300s` idle (`scale_to_zero: true`); no raw connection strings exposed. |
-| **Cloud Browsers** | **Steel** Cloud Chromium | Isolated Steel project per tenant; managed residential/cloud egress proxies (Zo servers never fetch caller URLs directly); live WebRTC/stream takeover URLs. |
+| **Knowledge Blob Store & Search** | **Google Cloud Storage** + **Turbopuffer** + **Vercel AI Gateway** | Signed `PUT`/`GET` URLs (`X-Goog-Hash`, `<= 5 GiB`/file), immutable versions, `<= 1,740s` version leases, provenance artifacts; indexed in **Turbopuffer** (`protected` folders excluded by default) and reranked via **Vercel AI Gateway**. |
+| **Managed SQL Databases** | **Neon** Serverless Postgres `18` | **One isolated Neon project per Zo Database** (`vector`, `postgis`, `pg_trgm`, `pgcrypto`, `citext`); scales `1–4 GiB` RAM, sleeps after `300s` idle, and maps Cedar policies to `default_read` / `default_write` / `default_admin` roles with zero raw connection strings. |
+| **Model, Decision & Voice Routing** | **Vercel AI Gateway** + **TypeSafe AI** + **AssemblyAI** | Text/embed/rerank/image/speech/music/video routed via **Vercel AI Gateway**; `zo.model.decide` runs **`typesafe-ai/jev-1.14.0`**; `zo.model.transcribe` runs **AssemblyAI** (auto-deleting upstream audio on completion/cancellation). |
+| **Web Search, Fetch & Cloud Browsers** | **Exa** (`zo.web.*`) + **Steel** (`zo.browser.*`) | `zo.web.search` (`$0.007`/base) & `zo.web.fetch` (`$0.001`/ok page) run on **Exa**; Chromium sessions run on **Steel** with `live_view` takeover and sealed `browser_profile` cookies (note: Steel retains session video & visited URLs with no deletion API). |
 
 Cross-workspace enumeration is hardened: calling with an unauthorized workspace returns `insufficient_scope`, while probing another tenant's resource ID returns `resource_not_found` (indistinguishable from nonexistent IDs).
 
@@ -97,7 +98,9 @@ For high-risk human-in-the-loop gates, Zo also exposes first-class **Approval Pr
 
 ---
 
-## 4. Complete Catalog of Zo Cloud's 17 Service Families (`190+` Actions)
+## 4. Complete Catalog of Zo Cloud's 17 Service Families (`272` Published `v1` Actions · `31` Resources)
+
+*(For exact wire schemas, OAuth/CIMD flows, MCP `2025-11-25`/`2026-07-28` projection, `zo.access_request.resume`, `zo.model.decide`, and all `18` admission quota keys, see [06 — Wire Protocols, OAuth/CIMD, MCP, Approvals, Decisions & SDK Contracts](./06-wire-protocols-oauth-mcp-sdk-and-contracts.md).)*
 
 | # | Service Family | Key Actions (`v1`) | Architectural Highlights & Limits |
 | --- | --- | --- | --- |
