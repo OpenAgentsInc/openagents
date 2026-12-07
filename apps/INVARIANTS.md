@@ -134,3 +134,52 @@ invariants across local Inkling 2 Mini and Qwen4-35B-A3B inference (`#14358`, `#
 
 Checks: `pnpm --dir packages/agent test`, `pnpm --dir packages/ui test`, and
 `pnpm --dir apps/desktop test`.
+
+## Agent Q Split Inference & Execution Security & Isolation (`#14388`–`#14394`)
+
+OpenAgents Desktop (`apps/desktop/`), `@openagentsinc/agent` (`packages/agent/src/q/`),
+`@openagentsinc/shared`, `@openagentsinc/ui`, and `openagents-host` (`apps/daemon/host-infer.coax`,
+`apps/daemon/host-workspace.coax`, `apps/daemon/host_grants.coax`,
+`runtime/agent/q_split_routing.coax`, `runtime/agent/workspace/tools_policy.coax`) enforce
+strict orthogonal decoupling between **inference (`Brain`)** and **tool execution (`Tools`)**:
+
+- **Zero-exposure Tailscale-only inference gateway & least-privilege `HA_INFER` grant (`#14389`, `#14390`).**
+  `psionic-qwen4-serve` binds loopback (`127.0.0.1`) or explicit local Tailscale only, and the
+  `openagents-host` inference gateway (`:47110`) binds strictly to `100.64.0.0/10` /
+  `fd7a:115c:a1e0::/48` (never `0.0.0.0` or LAN interfaces), requiring same-owner untagged
+  `tailscale whois` admission, per-request `HMAC-SHA256` signatures with `±60 s` replay window,
+  and a dedicated `HA_INFER` `NIP-HOST` grant that NEVER confers filesystem, shell, or workspace
+  execution rights. `resolvePsionicQwen4Endpoint` rejects public, RFC1918 LAN, link-local, and
+  cloud-metadata URLs (SSRF fail-closed). Mid-stream grant revocation (`forget` / epoch bump)
+  aborts active remote SSE streams within `<= 150 ms` and returns HTTP `403`.
+- **Zero-cloud discovery, zero local GPU boot on remote inference, & never silent paid fallback (`#14391`, `#14394`).**
+  Connected inference hosts are discovered zero-cloud via Tier-1 `tailscale status --json`
+  (works signed out in `localOnlyMode: true`). When a conversation's inference target resolves to
+  a remote Tailscale host, Desktop bypasses the local `Qwen4LocalSupervisor` mutex completely
+  (`0 MB` local Mac GPU VRAM consumed), forwards scrubbed `/v1/workspace-context` (`<= 64 KiB`)
+  and session-isolated `X-OA-Session-Key` headers (preserving intra-epoch `Snapshot B` prompt
+  cache hits with `0` cross-session bleed), and sends `POST /v1/infer/cancel` on mid-turn `steer`.
+  If the remote Tailscale stream drops mid-turn, partial output never corrupts the local repo or
+  silently falls back to a paid cloud model (`failoverPolicy`: `ask` | `fail_closed` | `fallback_local`).
+- **Default secret egress scrubbing (`#14391`, `#14394`).**
+  Before any prompt, tool output, or `/v1/workspace-context` payload crosses Tailscale to a remote
+  inference host, `QSecretEgressPolicy = "scrub_secrets"` (default) masks `.env` credentials, API
+  keys, bearer tokens, and PEM private keys (`scrubSplitEgressText`), guaranteeing zero raw secret
+  bytes leave the execution host on the wire.
+- **Confined remote execution world (`#14392`).**
+  Remote `FsRead`/`FsWrite`/`FsEdit`/`FsGlob`/`FsGrep` and detached resumable `ExecStart`/`ExecPoll`
+  RPCs (`:47109`) reject `infer_only` grants, canonicalize paths via `fs_realpath` inside granted
+  `workspaceRoots` (failing closed with `path_refused` on symlink escapes and `..` traversal),
+  and emit `<context_delta kind="execution_host_changed">` + fresh `StepZeroProbe` when switching
+  execution hosts so system facts always reflect the execution machine's true OS and workspace.
+- **Zero single-host UI clutter & USD-only `$0.00` presentation (`#14393`).**
+  `@effect/ui` Composer Brain/Tools pills stay completely hidden when no connected Tailscale peer
+  exists and local routing is active, render `$0.00` only (zero Bitcoin/Lightning/sats/Wallet
+  branding leaks in v1.0 UI), and maintain full programmatic parity across `AgentQClient`,
+  `oa-desktop agent-q`, `/v1/*` REST+SSE, OpenAI `/v1/chat/completions`, and `/mcp/openagents`.
+
+Checks: `./vendor/coax/coax/bin/coax mutate runtime/agent/q_split_routing.coax`,
+`apps/daemon/host_grants.coax`, `runtime/agent/workspace/tools_policy.coax` (`0` surviving mutants),
+`pnpm check:packages && pnpm test:packages`, `pnpm --dir apps/desktop test`,
+`pnpm --dir apps/web verify`, and `OA_SMOKE_EXIT=1 OA_SMOKE_SPLIT_ROUTING=1` against packaged
+`OpenAgents.app`.

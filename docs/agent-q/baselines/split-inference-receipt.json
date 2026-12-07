@@ -1,0 +1,84 @@
+{
+  "schema": "openagents.agent-q.split-inference-receipt.v1",
+  "recordedAt": "2026-12-06T23:54:05-06:00",
+  "issues": {
+    "master": 14388,
+    "waves": { "S0": 14389, "S1": 14390, "S2": 14391, "S3": 14392, "S4": 14393, "S5": 14394 }
+  },
+  "hardware": {
+    "client": {
+      "os": "darwin/arm64",
+      "device": "Apple M5 Max (128 GB)",
+      "tailnetIpv4": "100.127.107.31",
+      "dockerRuntime": "colima oa-agent0 (29.5.2 linux/arm64)"
+    },
+    "remoteInferenceHost": {
+      "hostLabel": "coderos-4080",
+      "os": "linux/x86_64",
+      "tailnetIpv4": "100.74.238.61",
+      "backend": "cuda",
+      "gpuName": "NVIDIA GeForce RTX 4080",
+      "vramTotalGb": 15.9,
+      "model": "qwen4-35b-a3b",
+      "contextTokens": 262144,
+      "mtpReady": true,
+      "inferPort": 47110,
+      "tailnetRpcPort": 47119
+    }
+  },
+  "packagedDesktopE2E": {
+    "ok": true,
+    "isPackaged": true,
+    "version": "1.0.0-rc11",
+    "localOnlyMode": true,
+    "controlManifestMode0600": true,
+    "discoveredHost": "coderos-4080@http://100.74.238.61:47110",
+    "discoveryRttMs": 45.4,
+    "uiClicksPassed": true,
+    "provenanceStrip": "Inference: coderos-4080 (Tailscale · CUDA · 76.3 ms RTT) → Tools: This Computer (/Users/christopherdavid/work/openagents) · $0.00",
+    "bannedCryptoTermsPresent": false,
+    "cliSplitStreamTokenMatched": true,
+    "wireSecretRedacted": true,
+    "turn2CachedTokens": 3568,
+    "turn2PromptTokens": 3599,
+    "turn2CacheHitRatio": 0.9914,
+    "turn2PrefixInvalidations": 0,
+    "localQwen4Running": false,
+    "telemetryRouteLocation": "remote_tailnet",
+    "telemetryRttMs": 76.3,
+    "costUsd": "$0.00"
+  },
+  "failureMatrix": {
+    "F1": { "pass": true, "repoIntact": true, "hadErrorOrInterrupt": true, "cloudFallbackCount": 0 },
+    "F2": { "pass": true, "directP2p": true, "rttMs": 84.1 },
+    "F3": { "pass": true, "clientAElapsedMs": 397.5, "clientBElapsedMs": 578.0, "clientBHasQueueEvent": true },
+    "F4": { "pass": true, "ensureMs": 136.0, "state": "ready" },
+    "F5": { "pass": true, "localPlatform": "darwin/arm64", "remoteProbeOs": "Linux/x86_64" },
+    "F6": { "pass": true, "cancelMs": 53.4, "cancelled": true },
+    "F7": { "pass": true, "crossSessionBleed": false },
+    "F8": { "pass": true, "validReadOk": true, "symlinkRefused": true, "traversalRefused": true },
+    "F9": { "pass": true, "staleEpochStatus": 403, "revocationAbortMs": 108.9, "clientGrantInvalidated": true },
+    "F10": { "pass": true, "redactedCount": 5, "zeroSecretBytesOnWire": true },
+    "F11": { "pass": true, "unauthStatus": 403, "strictTailnetBind": "100.74.238.61:47110", "ssrfDeniedCount": 3 },
+    "F12": { "pass": true, "remotePsionicServeProcesses": 1, "doubleLoadPrevented": true }
+  },
+  "splitTBench": {
+    "task": "fix-git",
+    "suite": "TB 2.0",
+    "reward": 1,
+    "passed": true,
+    "testsPassed": 2,
+    "testsTotal": 2,
+    "remoteRouteResolutions": 17,
+    "localGpuBootCalls": 0,
+    "elapsedMs": 123721,
+    "verifierDurationMs": 28502,
+    "costUsd": "$0.00"
+  },
+  "authorityMutationProofs": {
+    "totalMutants": 626,
+    "killed": 622,
+    "survived": 0,
+    "equivalent": 4
+  }
+}
