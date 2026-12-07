@@ -1,0 +1,4533 @@
+{
+  "generatedAt": "2026-12-07T12:28:03.342Z",
+  "totals": {
+    "strings": 4423,
+    "a11yStrings": 712,
+    "a11yWords": 2185,
+    "totalWords": 17372,
+    "targetHalfWords": 8686,
+    "proseWords": 9535,
+    "proseSharePct": 54.9,
+    "bloatWords": 2102,
+    "bloatPct": 12.1,
+    "overBudgetCount": 550,
+    "overBudgetPct": 12.4,
+    "overHardCount": 218,
+    "wallCount": 175,
+    "fillerCount": 146,
+    "meanWords": 3.9,
+    "p90Words": 9,
+    "maxWords": 58,
+    "wordinessScore": 7199,
+    "bySlot": {
+      "action": {
+        "strings": 720,
+        "words": 1350,
+        "bloatWords": 90,
+        "overBudget": 51,
+        "meanWords": 1.9,
+        "budget": 3
+      },
+      "heading": {
+        "strings": 493,
+        "words": 1582,
+        "bloatWords": 205,
+        "overBudget": 95,
+        "meanWords": 3.2,
+        "budget": 4
+      },
+      "label": {
+        "strings": 1771,
+        "words": 3882,
+        "bloatWords": 184,
+        "overBudget": 113,
+        "meanWords": 2.2,
+        "budget": 4
+      },
+      "placeholder": {
+        "strings": 216,
+        "words": 1023,
+        "bloatWords": 229,
+        "overBudget": 75,
+        "meanWords": 4.7,
+        "budget": 5
+      },
+      "status": {
+        "strings": 271,
+        "words": 1477,
+        "bloatWords": 73,
+        "overBudget": 17,
+        "meanWords": 5.5,
+        "budget": 10
+      },
+      "description": {
+        "strings": 778,
+        "words": 5612,
+        "bloatWords": 728,
+        "overBudget": 138,
+        "meanWords": 7.2,
+        "budget": 12
+      },
+      "marketing": {
+        "strings": 174,
+        "words": 2446,
+        "bloatWords": 593,
+        "overBudget": 61,
+        "meanWords": 14.1,
+        "budget": 16
+      },
+      "a11y": {
+        "strings": 712,
+        "words": 2185,
+        "bloatWords": 21,
+        "overBudget": 5,
+        "meanWords": 3.1,
+        "budget": 10
+      }
+    }
+  },
+  "legalTotals": {
+    "strings": 34,
+    "a11yStrings": 0,
+    "a11yWords": 0,
+    "totalWords": 523,
+    "targetHalfWords": 261,
+    "proseWords": 470,
+    "proseSharePct": 89.9,
+    "bloatWords": 186,
+    "bloatPct": 35.6,
+    "overBudgetCount": 22,
+    "overBudgetPct": 64.7,
+    "overHardCount": 14,
+    "wallCount": 16,
+    "fillerCount": 1,
+    "meanWords": 15.4,
+    "p90Words": 31,
+    "maxWords": 36,
+    "wordinessScore": 578,
+    "bySlot": {
+      "heading": {
+        "strings": 14,
+        "words": 53,
+        "bloatWords": 9,
+        "overBudget": 5,
+        "meanWords": 3.8,
+        "budget": 4
+      },
+      "marketing": {
+        "strings": 20,
+        "words": 470,
+        "bloatWords": 177,
+        "overBudget": 17,
+        "meanWords": 23.5,
+        "budget": 16
+      }
+    }
+  },
+  "surfaces": {
+    "website-marketing": {
+      "strings": 467,
+      "a11yStrings": 37,
+      "a11yWords": 194,
+      "totalWords": 2694,
+      "targetHalfWords": 1347,
+      "proseWords": 1763,
+      "proseSharePct": 65.4,
+      "bloatWords": 458,
+      "bloatPct": 17,
+      "overBudgetCount": 86,
+      "overBudgetPct": 18.4,
+      "overHardCount": 39,
+      "wallCount": 48,
+      "fillerCount": 27,
+      "meanWords": 5.8,
+      "p90Words": 15,
+      "maxWords": 58,
+      "wordinessScore": 1613,
+      "bySlot": {
+        "action": {
+          "strings": 89,
+          "words": 203,
+          "bloatWords": 17,
+          "overBudget": 11,
+          "meanWords": 2.3,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 63,
+          "words": 207,
+          "bloatWords": 22,
+          "overBudget": 10,
+          "meanWords": 3.3,
+          "budget": 4
+        },
+        "label": {
+          "strings": 161,
+          "words": 463,
+          "bloatWords": 31,
+          "overBudget": 22,
+          "meanWords": 2.9,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 12,
+          "words": 58,
+          "bloatWords": 16,
+          "overBudget": 3,
+          "meanWords": 4.8,
+          "budget": 5
+        },
+        "status": {
+          "strings": 20,
+          "words": 151,
+          "bloatWords": 3,
+          "overBudget": 1,
+          "meanWords": 7.5,
+          "budget": 10
+        },
+        "marketing": {
+          "strings": 122,
+          "words": 1612,
+          "bloatWords": 369,
+          "overBudget": 39,
+          "meanWords": 13.2,
+          "budget": 16
+        },
+        "a11y": {
+          "strings": 37,
+          "words": 194,
+          "bloatWords": 16,
+          "overBudget": 4,
+          "meanWords": 5.2,
+          "budget": 10
+        }
+      }
+    },
+    "website-docs": {
+      "strings": 76,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 925,
+      "targetHalfWords": 462,
+      "proseWords": 834,
+      "proseSharePct": 90.2,
+      "bloatWords": 244,
+      "bloatPct": 26.4,
+      "overBudgetCount": 32,
+      "overBudgetPct": 42.1,
+      "overHardCount": 20,
+      "wallCount": 22,
+      "fillerCount": 13,
+      "meanWords": 12.2,
+      "p90Words": 27,
+      "maxWords": 45,
+      "wordinessScore": 804,
+      "bySlot": {
+        "heading": {
+          "strings": 24,
+          "words": 91,
+          "bloatWords": 20,
+          "overBudget": 10,
+          "meanWords": 3.8,
+          "budget": 4
+        },
+        "marketing": {
+          "strings": 52,
+          "words": 834,
+          "bloatWords": 224,
+          "overBudget": 22,
+          "meanWords": 16,
+          "budget": 16
+        }
+      }
+    },
+    "web-app": {
+      "strings": 2324,
+      "a11yStrings": 269,
+      "a11yWords": 817,
+      "totalWords": 8568,
+      "targetHalfWords": 4284,
+      "proseWords": 4460,
+      "proseSharePct": 52.1,
+      "bloatWords": 910,
+      "bloatPct": 10.6,
+      "overBudgetCount": 269,
+      "overBudgetPct": 11.6,
+      "overHardCount": 109,
+      "wallCount": 72,
+      "fillerCount": 68,
+      "meanWords": 3.7,
+      "p90Words": 8,
+      "maxWords": 39,
+      "wordinessScore": 3142,
+      "bySlot": {
+        "action": {
+          "strings": 330,
+          "words": 572,
+          "bloatWords": 30,
+          "overBudget": 16,
+          "meanWords": 1.7,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 283,
+          "words": 910,
+          "bloatWords": 130,
+          "overBudget": 57,
+          "meanWords": 3.2,
+          "budget": 4
+        },
+        "label": {
+          "strings": 975,
+          "words": 2101,
+          "bloatWords": 88,
+          "overBudget": 53,
+          "meanWords": 2.2,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 103,
+          "words": 525,
+          "bloatWords": 141,
+          "overBudget": 40,
+          "meanWords": 5.1,
+          "budget": 5
+        },
+        "status": {
+          "strings": 175,
+          "words": 916,
+          "bloatWords": 39,
+          "overBudget": 13,
+          "meanWords": 5.2,
+          "budget": 10
+        },
+        "description": {
+          "strings": 458,
+          "words": 3544,
+          "bloatWords": 482,
+          "overBudget": 90,
+          "meanWords": 7.7,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 269,
+          "words": 817,
+          "bloatWords": 5,
+          "overBudget": 1,
+          "meanWords": 3,
+          "budget": 10
+        }
+      }
+    },
+    "ui-kit": {
+      "strings": 1310,
+      "a11yStrings": 405,
+      "a11yWords": 1171,
+      "totalWords": 4081,
+      "targetHalfWords": 2040,
+      "proseWords": 1755,
+      "proseSharePct": 43,
+      "bloatWords": 364,
+      "bloatPct": 8.9,
+      "overBudgetCount": 124,
+      "overBudgetPct": 9.5,
+      "overHardCount": 34,
+      "wallCount": 21,
+      "fillerCount": 30,
+      "meanWords": 3.1,
+      "p90Words": 6,
+      "maxWords": 36,
+      "wordinessScore": 1197,
+      "bySlot": {
+        "action": {
+          "strings": 200,
+          "words": 344,
+          "bloatWords": 11,
+          "overBudget": 8,
+          "meanWords": 1.7,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 93,
+          "words": 281,
+          "bloatWords": 26,
+          "overBudget": 13,
+          "meanWords": 3,
+          "budget": 4
+        },
+        "label": {
+          "strings": 621,
+          "words": 1284,
+          "bloatWords": 65,
+          "overBudget": 38,
+          "meanWords": 2.1,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 94,
+          "words": 417,
+          "bloatWords": 72,
+          "overBudget": 32,
+          "meanWords": 4.4,
+          "budget": 5
+        },
+        "status": {
+          "strings": 22,
+          "words": 100,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4.5,
+          "budget": 10
+        },
+        "description": {
+          "strings": 280,
+          "words": 1655,
+          "bloatWords": 190,
+          "overBudget": 33,
+          "meanWords": 5.9,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 405,
+          "words": 1171,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.9,
+          "budget": 10
+        }
+      }
+    },
+    "desktop-native": {
+      "strings": 98,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 559,
+      "targetHalfWords": 279,
+      "proseWords": 460,
+      "proseSharePct": 82.3,
+      "bloatWords": 66,
+      "bloatPct": 11.8,
+      "overBudgetCount": 20,
+      "overBudgetPct": 20.4,
+      "overHardCount": 6,
+      "wallCount": 7,
+      "fillerCount": 5,
+      "meanWords": 5.7,
+      "p90Words": 13,
+      "maxWords": 24,
+      "wordinessScore": 241,
+      "bySlot": {
+        "action": {
+          "strings": 32,
+          "words": 66,
+          "bloatWords": 4,
+          "overBudget": 3,
+          "meanWords": 2.1,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 10,
+          "words": 33,
+          "bloatWords": 3,
+          "overBudget": 2,
+          "meanWords": 3.3,
+          "budget": 4
+        },
+        "status": {
+          "strings": 30,
+          "words": 189,
+          "bloatWords": 28,
+          "overBudget": 2,
+          "meanWords": 6.3,
+          "budget": 10
+        },
+        "description": {
+          "strings": 26,
+          "words": 271,
+          "bloatWords": 31,
+          "overBudget": 13,
+          "meanWords": 10.4,
+          "budget": 12
+        }
+      }
+    },
+    "mobile-native": {
+      "strings": 23,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 119,
+      "targetHalfWords": 59,
+      "proseWords": 117,
+      "proseSharePct": 98.3,
+      "bloatWords": 3,
+      "bloatPct": 2.5,
+      "overBudgetCount": 1,
+      "overBudgetPct": 4.3,
+      "overHardCount": 0,
+      "wallCount": 1,
+      "fillerCount": 0,
+      "meanWords": 5.2,
+      "p90Words": 8,
+      "maxWords": 13,
+      "wordinessScore": 23,
+      "bySlot": {
+        "heading": {
+          "strings": 2,
+          "words": 2,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1,
+          "budget": 4
+        },
+        "status": {
+          "strings": 21,
+          "words": 117,
+          "bloatWords": 3,
+          "overBudget": 1,
+          "meanWords": 5.6,
+          "budget": 10
+        }
+      }
+    },
+    "gamebuilder": {
+      "strings": 125,
+      "a11yStrings": 1,
+      "a11yWords": 3,
+      "totalWords": 426,
+      "targetHalfWords": 213,
+      "proseWords": 146,
+      "proseSharePct": 34.3,
+      "bloatWords": 57,
+      "bloatPct": 13.4,
+      "overBudgetCount": 18,
+      "overBudgetPct": 14.4,
+      "overHardCount": 10,
+      "wallCount": 4,
+      "fillerCount": 3,
+      "meanWords": 3.4,
+      "p90Words": 6,
+      "maxWords": 28,
+      "wordinessScore": 177,
+      "bySlot": {
+        "action": {
+          "strings": 69,
+          "words": 165,
+          "bloatWords": 28,
+          "overBudget": 13,
+          "meanWords": 2.4,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 18,
+          "words": 58,
+          "bloatWords": 4,
+          "overBudget": 3,
+          "meanWords": 3.2,
+          "budget": 4
+        },
+        "label": {
+          "strings": 14,
+          "words": 34,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.4,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 7,
+          "words": 23,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.3,
+          "budget": 5
+        },
+        "status": {
+          "strings": 3,
+          "words": 4,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.3,
+          "budget": 10
+        },
+        "description": {
+          "strings": 14,
+          "words": 142,
+          "bloatWords": 25,
+          "overBudget": 2,
+          "meanWords": 10.1,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 1,
+          "words": 3,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3,
+          "budget": 10
+        }
+      }
+    },
+    "website-legal": {
+      "strings": 34,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 523,
+      "targetHalfWords": 261,
+      "proseWords": 470,
+      "proseSharePct": 89.9,
+      "bloatWords": 186,
+      "bloatPct": 35.6,
+      "overBudgetCount": 22,
+      "overBudgetPct": 64.7,
+      "overHardCount": 14,
+      "wallCount": 16,
+      "fillerCount": 1,
+      "meanWords": 15.4,
+      "p90Words": 31,
+      "maxWords": 36,
+      "wordinessScore": 578,
+      "bySlot": {
+        "heading": {
+          "strings": 14,
+          "words": 53,
+          "bloatWords": 9,
+          "overBudget": 5,
+          "meanWords": 3.8,
+          "budget": 4
+        },
+        "marketing": {
+          "strings": 20,
+          "words": 470,
+          "bloatWords": 177,
+          "overBudget": 17,
+          "meanWords": 23.5,
+          "budget": 16
+        }
+      }
+    }
+  },
+  "fillerBreakdown": {
+    "buzzword-padding": 41,
+    "long-parenthetical": 51,
+    "middot-cram": 33,
+    "hedge-currently": 9,
+    "redundant-state": 7,
+    "throat-click": 4,
+    "conditional-lecture": 1
+  },
+  "fileCount": 187,
+  "files": [
+    {
+      "file": "apps/web/src/server/AgentReadyData.ts (/docs/api)",
+      "surface": "website-docs",
+      "strings": 28,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 409,
+      "targetHalfWords": 204,
+      "proseWords": 381,
+      "proseSharePct": 93.2,
+      "bloatWords": 118,
+      "bloatPct": 28.9,
+      "overBudgetCount": 14,
+      "overBudgetPct": 50,
+      "overHardCount": 10,
+      "wallCount": 11,
+      "fillerCount": 3,
+      "meanWords": 14.6,
+      "p90Words": 30,
+      "maxWords": 42,
+      "wordinessScore": 383,
+      "bySlot": {
+        "heading": {
+          "strings": 7,
+          "words": 28,
+          "bloatWords": 5,
+          "overBudget": 3,
+          "meanWords": 4,
+          "budget": 4
+        },
+        "marketing": {
+          "strings": 21,
+          "words": 381,
+          "bloatWords": 113,
+          "overBudget": 11,
+          "meanWords": 18.1,
+          "budget": 16
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/app/views/settingsPaneView.ts",
+      "surface": "web-app",
+      "strings": 99,
+      "a11yStrings": 8,
+      "a11yWords": 36,
+      "totalWords": 478,
+      "targetHalfWords": 239,
+      "proseWords": 332,
+      "proseSharePct": 69.5,
+      "bloatWords": 79,
+      "bloatPct": 16.5,
+      "overBudgetCount": 19,
+      "overBudgetPct": 19.2,
+      "overHardCount": 12,
+      "wallCount": 5,
+      "fillerCount": 13,
+      "meanWords": 4.8,
+      "p90Words": 13,
+      "maxWords": 23,
+      "wordinessScore": 294,
+      "bySlot": {
+        "action": {
+          "strings": 14,
+          "words": 28,
+          "bloatWords": 3,
+          "overBudget": 1,
+          "meanWords": 2,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 13,
+          "words": 37,
+          "bloatWords": 6,
+          "overBudget": 4,
+          "meanWords": 2.8,
+          "budget": 4
+        },
+        "label": {
+          "strings": 26,
+          "words": 38,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.5,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 9,
+          "words": 43,
+          "bloatWords": 12,
+          "overBudget": 3,
+          "meanWords": 4.8,
+          "budget": 5
+        },
+        "status": {
+          "strings": 7,
+          "words": 25,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.6,
+          "budget": 10
+        },
+        "description": {
+          "strings": 30,
+          "words": 307,
+          "bloatWords": 58,
+          "overBudget": 11,
+          "meanWords": 10.2,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 8,
+          "words": 36,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4.5,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/server/AgentReadyData.ts (/pricing)",
+      "surface": "website-marketing",
+      "strings": 15,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 263,
+      "targetHalfWords": 131,
+      "proseWords": 250,
+      "proseSharePct": 95.1,
+      "bloatWords": 90,
+      "bloatPct": 34.2,
+      "overBudgetCount": 9,
+      "overBudgetPct": 60,
+      "overHardCount": 7,
+      "wallCount": 9,
+      "fillerCount": 4,
+      "meanWords": 17.5,
+      "p90Words": 34,
+      "maxWords": 39,
+      "wordinessScore": 289,
+      "bySlot": {
+        "heading": {
+          "strings": 5,
+          "words": 13,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.6,
+          "budget": 4
+        },
+        "marketing": {
+          "strings": 10,
+          "words": 250,
+          "bloatWords": 90,
+          "overBudget": 9,
+          "meanWords": 25,
+          "budget": 16
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/app/views/authAndHomeViews.ts",
+      "surface": "web-app",
+      "strings": 99,
+      "a11yStrings": 7,
+      "a11yWords": 19,
+      "totalWords": 435,
+      "targetHalfWords": 217,
+      "proseWords": 217,
+      "proseSharePct": 49.9,
+      "bloatWords": 73,
+      "bloatPct": 16.8,
+      "overBudgetCount": 20,
+      "overBudgetPct": 20.2,
+      "overHardCount": 9,
+      "wallCount": 6,
+      "fillerCount": 4,
+      "meanWords": 4.4,
+      "p90Words": 11,
+      "maxWords": 39,
+      "wordinessScore": 247,
+      "bySlot": {
+        "action": {
+          "strings": 26,
+          "words": 70,
+          "bloatWords": 11,
+          "overBudget": 5,
+          "meanWords": 2.7,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 17,
+          "words": 63,
+          "bloatWords": 10,
+          "overBudget": 5,
+          "meanWords": 3.7,
+          "budget": 4
+        },
+        "label": {
+          "strings": 34,
+          "words": 80,
+          "bloatWords": 4,
+          "overBudget": 3,
+          "meanWords": 2.4,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 3,
+          "words": 5,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.7,
+          "budget": 5
+        },
+        "description": {
+          "strings": 19,
+          "words": 217,
+          "bloatWords": 48,
+          "overBudget": 7,
+          "meanWords": 11.4,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 7,
+          "words": 19,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.7,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/components/ConnectedAccountsPanel.ts",
+      "surface": "web-app",
+      "strings": 83,
+      "a11yStrings": 5,
+      "a11yWords": 13,
+      "totalWords": 374,
+      "targetHalfWords": 187,
+      "proseWords": 265,
+      "proseSharePct": 70.9,
+      "bloatWords": 61,
+      "bloatPct": 16.3,
+      "overBudgetCount": 11,
+      "overBudgetPct": 13.3,
+      "overHardCount": 7,
+      "wallCount": 10,
+      "fillerCount": 2,
+      "meanWords": 4.5,
+      "p90Words": 12,
+      "maxWords": 27,
+      "wordinessScore": 244,
+      "bySlot": {
+        "action": {
+          "strings": 9,
+          "words": 13,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.4,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 5,
+          "words": 10,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2,
+          "budget": 4
+        },
+        "label": {
+          "strings": 33,
+          "words": 78,
+          "bloatWords": 2,
+          "overBudget": 1,
+          "meanWords": 2.4,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 2,
+          "words": 8,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4,
+          "budget": 5
+        },
+        "status": {
+          "strings": 13,
+          "words": 73,
+          "bloatWords": 3,
+          "overBudget": 2,
+          "meanWords": 5.6,
+          "budget": 10
+        },
+        "description": {
+          "strings": 21,
+          "words": 192,
+          "bloatWords": 56,
+          "overBudget": 8,
+          "meanWords": 9.1,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 5,
+          "words": 13,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.6,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/server/AgentReadyData.ts (/docs/mcp)",
+      "surface": "website-docs",
+      "strings": 25,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 287,
+      "targetHalfWords": 143,
+      "proseWords": 252,
+      "proseSharePct": 87.8,
+      "bloatWords": 73,
+      "bloatPct": 25.4,
+      "overBudgetCount": 11,
+      "overBudgetPct": 44,
+      "overHardCount": 5,
+      "wallCount": 6,
+      "fillerCount": 7,
+      "meanWords": 11.5,
+      "p90Words": 23,
+      "maxWords": 45,
+      "wordinessScore": 240,
+      "bySlot": {
+        "heading": {
+          "strings": 9,
+          "words": 35,
+          "bloatWords": 8,
+          "overBudget": 5,
+          "meanWords": 3.9,
+          "budget": 4
+        },
+        "marketing": {
+          "strings": 16,
+          "words": 252,
+          "bloatWords": 65,
+          "overBudget": 6,
+          "meanWords": 15.8,
+          "budget": 16
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/server/AgentReadyData.ts (/about)",
+      "surface": "website-marketing",
+      "strings": 16,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 204,
+      "targetHalfWords": 102,
+      "proseWords": 193,
+      "proseSharePct": 94.6,
+      "bloatWords": 79,
+      "bloatPct": 38.7,
+      "overBudgetCount": 6,
+      "overBudgetPct": 37.5,
+      "overHardCount": 6,
+      "wallCount": 6,
+      "fillerCount": 2,
+      "meanWords": 12.8,
+      "p90Words": 26,
+      "maxWords": 58,
+      "wordinessScore": 237,
+      "bySlot": {
+        "heading": {
+          "strings": 5,
+          "words": 11,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.2,
+          "budget": 4
+        },
+        "marketing": {
+          "strings": 11,
+          "words": 193,
+          "bloatWords": 79,
+          "overBudget": 6,
+          "meanWords": 17.5,
+          "budget": 16
+        }
+      }
+    },
+    {
+      "file": "packages/ui/src/workbench/TeamSlackAgentPanel.ts",
+      "surface": "ui-kit",
+      "strings": 72,
+      "a11yStrings": 17,
+      "a11yWords": 54,
+      "totalWords": 360,
+      "targetHalfWords": 180,
+      "proseWords": 164,
+      "proseSharePct": 45.6,
+      "bloatWords": 78,
+      "bloatPct": 21.7,
+      "overBudgetCount": 22,
+      "overBudgetPct": 30.6,
+      "overHardCount": 7,
+      "wallCount": 5,
+      "fillerCount": 4,
+      "meanWords": 5,
+      "p90Words": 8,
+      "maxWords": 36,
+      "wordinessScore": 226,
+      "bySlot": {
+        "action": {
+          "strings": 8,
+          "words": 23,
+          "bloatWords": 2,
+          "overBudget": 1,
+          "meanWords": 2.9,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 1,
+          "words": 4,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4,
+          "budget": 4
+        },
+        "label": {
+          "strings": 36,
+          "words": 132,
+          "bloatWords": 22,
+          "overBudget": 13,
+          "meanWords": 3.7,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 10,
+          "words": 37,
+          "bloatWords": 5,
+          "overBudget": 3,
+          "meanWords": 3.7,
+          "budget": 5
+        },
+        "description": {
+          "strings": 17,
+          "words": 164,
+          "bloatWords": 49,
+          "overBudget": 5,
+          "meanWords": 9.6,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 17,
+          "words": 54,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.2,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/pages/LoginPage.ts",
+      "surface": "website-marketing",
+      "strings": 49,
+      "a11yStrings": 2,
+      "a11yWords": 4,
+      "totalWords": 268,
+      "targetHalfWords": 134,
+      "proseWords": 197,
+      "proseSharePct": 73.5,
+      "bloatWords": 53,
+      "bloatPct": 19.8,
+      "overBudgetCount": 4,
+      "overBudgetPct": 8.2,
+      "overHardCount": 3,
+      "wallCount": 9,
+      "fillerCount": 2,
+      "meanWords": 5.5,
+      "p90Words": 9,
+      "maxWords": 44,
+      "wordinessScore": 207,
+      "bySlot": {
+        "action": {
+          "strings": 12,
+          "words": 28,
+          "bloatWords": 2,
+          "overBudget": 1,
+          "meanWords": 2.3,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 2,
+          "words": 6,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3,
+          "budget": 4
+        },
+        "label": {
+          "strings": 13,
+          "words": 33,
+          "bloatWords": 2,
+          "overBudget": 1,
+          "meanWords": 2.5,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 2,
+          "words": 4,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2,
+          "budget": 5
+        },
+        "status": {
+          "strings": 12,
+          "words": 86,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 7.2,
+          "budget": 10
+        },
+        "marketing": {
+          "strings": 8,
+          "words": 111,
+          "bloatWords": 49,
+          "overBudget": 2,
+          "meanWords": 13.9,
+          "budget": 16
+        },
+        "a11y": {
+          "strings": 2,
+          "words": 4,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/pages/ClaimCreditsPage.ts",
+      "surface": "website-marketing",
+      "strings": 45,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 299,
+      "targetHalfWords": 149,
+      "proseWords": 193,
+      "proseSharePct": 64.5,
+      "bloatWords": 55,
+      "bloatPct": 18.4,
+      "overBudgetCount": 14,
+      "overBudgetPct": 31.1,
+      "overHardCount": 7,
+      "wallCount": 5,
+      "fillerCount": 2,
+      "meanWords": 6.6,
+      "p90Words": 13,
+      "maxWords": 40,
+      "wordinessScore": 195,
+      "bySlot": {
+        "action": {
+          "strings": 14,
+          "words": 47,
+          "bloatWords": 9,
+          "overBudget": 4,
+          "meanWords": 3.4,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 8,
+          "words": 35,
+          "bloatWords": 8,
+          "overBudget": 3,
+          "meanWords": 4.4,
+          "budget": 4
+        },
+        "label": {
+          "strings": 6,
+          "words": 24,
+          "bloatWords": 4,
+          "overBudget": 3,
+          "meanWords": 4,
+          "budget": 4
+        },
+        "status": {
+          "strings": 8,
+          "words": 65,
+          "bloatWords": 3,
+          "overBudget": 1,
+          "meanWords": 8.1,
+          "budget": 10
+        },
+        "marketing": {
+          "strings": 9,
+          "words": 128,
+          "bloatWords": 31,
+          "overBudget": 3,
+          "meanWords": 14.2,
+          "budget": 16
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/pages/HomePage.ts",
+      "surface": "website-marketing",
+      "strings": 64,
+      "a11yStrings": 20,
+      "a11yWords": 129,
+      "totalWords": 301,
+      "targetHalfWords": 150,
+      "proseWords": 217,
+      "proseSharePct": 72.1,
+      "bloatWords": 37,
+      "bloatPct": 12.3,
+      "overBudgetCount": 9,
+      "overBudgetPct": 14.1,
+      "overHardCount": 4,
+      "wallCount": 7,
+      "fillerCount": 5,
+      "meanWords": 4.7,
+      "p90Words": 17,
+      "maxWords": 23,
+      "wordinessScore": 188,
+      "bySlot": {
+        "action": {
+          "strings": 32,
+          "words": 54,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 1.7,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 7,
+          "words": 19,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 2.7,
+          "budget": 4
+        },
+        "label": {
+          "strings": 8,
+          "words": 11,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.4,
+          "budget": 4
+        },
+        "marketing": {
+          "strings": 17,
+          "words": 217,
+          "bloatWords": 35,
+          "overBudget": 7,
+          "meanWords": 12.8,
+          "budget": 16
+        },
+        "a11y": {
+          "strings": 20,
+          "words": 129,
+          "bloatWords": 16,
+          "overBudget": 4,
+          "meanWords": 6.5,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/public/index.md",
+      "surface": "website-marketing",
+      "strings": 26,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 289,
+      "targetHalfWords": 144,
+      "proseWords": 271,
+      "proseSharePct": 93.8,
+      "bloatWords": 45,
+      "bloatPct": 15.6,
+      "overBudgetCount": 8,
+      "overBudgetPct": 30.8,
+      "overHardCount": 4,
+      "wallCount": 5,
+      "fillerCount": 6,
+      "meanWords": 11.1,
+      "p90Words": 24,
+      "maxWords": 32,
+      "wordinessScore": 181,
+      "bySlot": {
+        "heading": {
+          "strings": 4,
+          "words": 18,
+          "bloatWords": 5,
+          "overBudget": 2,
+          "meanWords": 4.5,
+          "budget": 4
+        },
+        "marketing": {
+          "strings": 22,
+          "words": 271,
+          "bloatWords": 40,
+          "overBudget": 6,
+          "meanWords": 12.3,
+          "budget": 16
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/server/AgentReadyData.ts (/docs)",
+      "surface": "website-docs",
+      "strings": 23,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 229,
+      "targetHalfWords": 114,
+      "proseWords": 201,
+      "proseSharePct": 87.8,
+      "bloatWords": 53,
+      "bloatPct": 23.1,
+      "overBudgetCount": 7,
+      "overBudgetPct": 30.4,
+      "overHardCount": 5,
+      "wallCount": 5,
+      "fillerCount": 3,
+      "meanWords": 10,
+      "p90Words": 21,
+      "maxWords": 45,
+      "wordinessScore": 181,
+      "bySlot": {
+        "heading": {
+          "strings": 8,
+          "words": 28,
+          "bloatWords": 7,
+          "overBudget": 2,
+          "meanWords": 3.5,
+          "budget": 4
+        },
+        "marketing": {
+          "strings": 15,
+          "words": 201,
+          "bloatWords": 46,
+          "overBudget": 5,
+          "meanWords": 13.4,
+          "budget": 16
+        }
+      }
+    },
+    {
+      "file": "apps/gamebuilder/src/web/ui/HudApp.ts",
+      "surface": "gamebuilder",
+      "strings": 124,
+      "a11yStrings": 1,
+      "a11yWords": 3,
+      "totalWords": 422,
+      "targetHalfWords": 211,
+      "proseWords": 146,
+      "proseSharePct": 34.6,
+      "bloatWords": 57,
+      "bloatPct": 13.5,
+      "overBudgetCount": 18,
+      "overBudgetPct": 14.5,
+      "overHardCount": 10,
+      "wallCount": 4,
+      "fillerCount": 3,
+      "meanWords": 3.4,
+      "p90Words": 6,
+      "maxWords": 28,
+      "wordinessScore": 177,
+      "bySlot": {
+        "action": {
+          "strings": 69,
+          "words": 165,
+          "bloatWords": 28,
+          "overBudget": 13,
+          "meanWords": 2.4,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 17,
+          "words": 54,
+          "bloatWords": 4,
+          "overBudget": 3,
+          "meanWords": 3.2,
+          "budget": 4
+        },
+        "label": {
+          "strings": 14,
+          "words": 34,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.4,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 7,
+          "words": 23,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.3,
+          "budget": 5
+        },
+        "status": {
+          "strings": 3,
+          "words": 4,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.3,
+          "budget": 10
+        },
+        "description": {
+          "strings": 14,
+          "words": 142,
+          "bloatWords": 25,
+          "overBudget": 2,
+          "meanWords": 10.1,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 1,
+          "words": 3,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/pages/SettingsPage.ts",
+      "surface": "web-app",
+      "strings": 133,
+      "a11yStrings": 10,
+      "a11yWords": 28,
+      "totalWords": 517,
+      "targetHalfWords": 258,
+      "proseWords": 386,
+      "proseSharePct": 74.7,
+      "bloatWords": 40,
+      "bloatPct": 7.7,
+      "overBudgetCount": 8,
+      "overBudgetPct": 6,
+      "overHardCount": 6,
+      "wallCount": 4,
+      "fillerCount": 6,
+      "meanWords": 3.9,
+      "p90Words": 10,
+      "maxWords": 22,
+      "wordinessScore": 172,
+      "bySlot": {
+        "action": {
+          "strings": 7,
+          "words": 8,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.1,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 22,
+          "words": 53,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.4,
+          "budget": 4
+        },
+        "label": {
+          "strings": 47,
+          "words": 68,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.4,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 1,
+          "words": 2,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2,
+          "budget": 5
+        },
+        "status": {
+          "strings": 15,
+          "words": 58,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.9,
+          "budget": 10
+        },
+        "description": {
+          "strings": 41,
+          "words": 328,
+          "bloatWords": 40,
+          "overBudget": 8,
+          "meanWords": 8,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 10,
+          "words": 28,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.8,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/pages/TeamsPage.ts",
+      "surface": "web-app",
+      "strings": 86,
+      "a11yStrings": 10,
+      "a11yWords": 23,
+      "totalWords": 365,
+      "targetHalfWords": 182,
+      "proseWords": 252,
+      "proseSharePct": 69,
+      "bloatWords": 45,
+      "bloatPct": 12.3,
+      "overBudgetCount": 9,
+      "overBudgetPct": 10.5,
+      "overHardCount": 5,
+      "wallCount": 6,
+      "fillerCount": 1,
+      "meanWords": 4.2,
+      "p90Words": 10,
+      "maxWords": 22,
+      "wordinessScore": 172,
+      "bySlot": {
+        "action": {
+          "strings": 12,
+          "words": 17,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.4,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 7,
+          "words": 24,
+          "bloatWords": 4,
+          "overBudget": 2,
+          "meanWords": 3.4,
+          "budget": 4
+        },
+        "label": {
+          "strings": 27,
+          "words": 60,
+          "bloatWords": 2,
+          "overBudget": 1,
+          "meanWords": 2.2,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 3,
+          "words": 12,
+          "bloatWords": 3,
+          "overBudget": 1,
+          "meanWords": 4,
+          "budget": 5
+        },
+        "status": {
+          "strings": 17,
+          "words": 111,
+          "bloatWords": 15,
+          "overBudget": 2,
+          "meanWords": 6.5,
+          "budget": 10
+        },
+        "description": {
+          "strings": 20,
+          "words": 141,
+          "bloatWords": 21,
+          "overBudget": 3,
+          "meanWords": 7,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 10,
+          "words": 23,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.3,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/pages/ProjectWorkspacePage.ts",
+      "surface": "web-app",
+      "strings": 117,
+      "a11yStrings": 22,
+      "a11yWords": 47,
+      "totalWords": 413,
+      "targetHalfWords": 206,
+      "proseWords": 226,
+      "proseSharePct": 54.7,
+      "bloatWords": 41,
+      "bloatPct": 9.9,
+      "overBudgetCount": 15,
+      "overBudgetPct": 12.8,
+      "overHardCount": 4,
+      "wallCount": 6,
+      "fillerCount": 3,
+      "meanWords": 3.5,
+      "p90Words": 7,
+      "maxWords": 22,
+      "wordinessScore": 167,
+      "bySlot": {
+        "action": {
+          "strings": 19,
+          "words": 28,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.5,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 14,
+          "words": 43,
+          "bloatWords": 3,
+          "overBudget": 2,
+          "meanWords": 3.1,
+          "budget": 4
+        },
+        "label": {
+          "strings": 34,
+          "words": 49,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.4,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 14,
+          "words": 67,
+          "bloatWords": 11,
+          "overBudget": 8,
+          "meanWords": 4.8,
+          "budget": 5
+        },
+        "status": {
+          "strings": 15,
+          "words": 56,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.7,
+          "budget": 10
+        },
+        "description": {
+          "strings": 21,
+          "words": 170,
+          "bloatWords": 27,
+          "overBudget": 5,
+          "meanWords": 8.1,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 22,
+          "words": 47,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.1,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "packages/ui/src/voice/SarahRepoAuditView.ts",
+      "surface": "website-marketing",
+      "strings": 46,
+      "a11yStrings": 7,
+      "a11yWords": 31,
+      "totalWords": 263,
+      "targetHalfWords": 131,
+      "proseWords": 112,
+      "proseSharePct": 42.6,
+      "bloatWords": 59,
+      "bloatPct": 22.4,
+      "overBudgetCount": 13,
+      "overBudgetPct": 28.3,
+      "overHardCount": 5,
+      "wallCount": 3,
+      "fillerCount": 1,
+      "meanWords": 5.7,
+      "p90Words": 12,
+      "maxWords": 36,
+      "wordinessScore": 156,
+      "bySlot": {
+        "action": {
+          "strings": 2,
+          "words": 4,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 2,
+          "words": 6,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3,
+          "budget": 4
+        },
+        "label": {
+          "strings": 26,
+          "words": 100,
+          "bloatWords": 11,
+          "overBudget": 7,
+          "meanWords": 3.8,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 6,
+          "words": 41,
+          "bloatWords": 16,
+          "overBudget": 3,
+          "meanWords": 6.8,
+          "budget": 5
+        },
+        "marketing": {
+          "strings": 10,
+          "words": 112,
+          "bloatWords": 32,
+          "overBudget": 3,
+          "meanWords": 11.2,
+          "budget": 16
+        },
+        "a11y": {
+          "strings": 7,
+          "words": 31,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4.4,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/pages/ProjectsPage.ts",
+      "surface": "web-app",
+      "strings": 73,
+      "a11yStrings": 11,
+      "a11yWords": 22,
+      "totalWords": 316,
+      "targetHalfWords": 158,
+      "proseWords": 176,
+      "proseSharePct": 55.7,
+      "bloatWords": 47,
+      "bloatPct": 14.9,
+      "overBudgetCount": 10,
+      "overBudgetPct": 13.7,
+      "overHardCount": 5,
+      "wallCount": 4,
+      "fillerCount": 3,
+      "meanWords": 4.3,
+      "p90Words": 10,
+      "maxWords": 21,
+      "wordinessScore": 154,
+      "bySlot": {
+        "action": {
+          "strings": 10,
+          "words": 14,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.4,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 6,
+          "words": 23,
+          "bloatWords": 5,
+          "overBudget": 3,
+          "meanWords": 3.8,
+          "budget": 4
+        },
+        "label": {
+          "strings": 24,
+          "words": 54,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.3,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 6,
+          "words": 49,
+          "bloatWords": 22,
+          "overBudget": 3,
+          "meanWords": 8.2,
+          "budget": 5
+        },
+        "status": {
+          "strings": 9,
+          "words": 50,
+          "bloatWords": 3,
+          "overBudget": 1,
+          "meanWords": 5.6,
+          "budget": 10
+        },
+        "description": {
+          "strings": 18,
+          "words": 126,
+          "bloatWords": 17,
+          "overBudget": 3,
+          "meanWords": 7,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 11,
+          "words": 22,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/app/views/localModelsView.ts",
+      "surface": "web-app",
+      "strings": 129,
+      "a11yStrings": 14,
+      "a11yWords": 44,
+      "totalWords": 453,
+      "targetHalfWords": 226,
+      "proseWords": 210,
+      "proseSharePct": 46.4,
+      "bloatWords": 42,
+      "bloatPct": 9.3,
+      "overBudgetCount": 17,
+      "overBudgetPct": 13.2,
+      "overHardCount": 6,
+      "wallCount": 4,
+      "fillerCount": 2,
+      "meanWords": 3.5,
+      "p90Words": 10,
+      "maxWords": 20,
+      "wordinessScore": 143,
+      "bySlot": {
+        "action": {
+          "strings": 27,
+          "words": 36,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.3,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 14,
+          "words": 58,
+          "bloatWords": 9,
+          "overBudget": 4,
+          "meanWords": 4.1,
+          "budget": 4
+        },
+        "label": {
+          "strings": 65,
+          "words": 137,
+          "bloatWords": 9,
+          "overBudget": 7,
+          "meanWords": 2.1,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 2,
+          "words": 12,
+          "bloatWords": 2,
+          "overBudget": 1,
+          "meanWords": 6,
+          "budget": 5
+        },
+        "description": {
+          "strings": 21,
+          "words": 210,
+          "bloatWords": 22,
+          "overBudget": 5,
+          "meanWords": 10,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 14,
+          "words": 44,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.1,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/components/ProjectSettingsModal.ts",
+      "surface": "web-app",
+      "strings": 85,
+      "a11yStrings": 21,
+      "a11yWords": 51,
+      "totalWords": 314,
+      "targetHalfWords": 157,
+      "proseWords": 146,
+      "proseSharePct": 46.5,
+      "bloatWords": 49,
+      "bloatPct": 15.6,
+      "overBudgetCount": 8,
+      "overBudgetPct": 9.4,
+      "overHardCount": 5,
+      "wallCount": 2,
+      "fillerCount": 1,
+      "meanWords": 3.7,
+      "p90Words": 7,
+      "maxWords": 20,
+      "wordinessScore": 143,
+      "bySlot": {
+        "action": {
+          "strings": 8,
+          "words": 16,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 1,
+          "words": 3,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3,
+          "budget": 4
+        },
+        "label": {
+          "strings": 36,
+          "words": 94,
+          "bloatWords": 7,
+          "overBudget": 4,
+          "meanWords": 2.6,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 4,
+          "words": 55,
+          "bloatWords": 35,
+          "overBudget": 3,
+          "meanWords": 13.8,
+          "budget": 5
+        },
+        "status": {
+          "strings": 9,
+          "words": 40,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4.4,
+          "budget": 10
+        },
+        "description": {
+          "strings": 27,
+          "words": 106,
+          "bloatWords": 7,
+          "overBudget": 1,
+          "meanWords": 3.9,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 21,
+          "words": 51,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.4,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "packages/ui/src/workbench/SettingsViews.ts",
+      "surface": "ui-kit",
+      "strings": 62,
+      "a11yStrings": 12,
+      "a11yWords": 35,
+      "totalWords": 245,
+      "targetHalfWords": 122,
+      "proseWords": 152,
+      "proseSharePct": 62,
+      "bloatWords": 26,
+      "bloatPct": 10.6,
+      "overBudgetCount": 5,
+      "overBudgetPct": 8.1,
+      "overHardCount": 3,
+      "wallCount": 3,
+      "fillerCount": 2,
+      "meanWords": 4,
+      "p90Words": 11,
+      "maxWords": 21,
+      "wordinessScore": 103,
+      "bySlot": {
+        "action": {
+          "strings": 7,
+          "words": 11,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.6,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 11,
+          "words": 25,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.3,
+          "budget": 4
+        },
+        "label": {
+          "strings": 27,
+          "words": 53,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 1,
+          "words": 4,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4,
+          "budget": 5
+        },
+        "description": {
+          "strings": 16,
+          "words": 152,
+          "bloatWords": 26,
+          "overBudget": 5,
+          "meanWords": 9.5,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 12,
+          "words": 35,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.9,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/app/views/composerProviderBannersView.ts",
+      "surface": "web-app",
+      "strings": 21,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 102,
+      "targetHalfWords": 51,
+      "proseWords": 17,
+      "proseSharePct": 16.7,
+      "bloatWords": 44,
+      "bloatPct": 43.1,
+      "overBudgetCount": 8,
+      "overBudgetPct": 38.1,
+      "overHardCount": 6,
+      "wallCount": 0,
+      "fillerCount": 0,
+      "meanWords": 4.9,
+      "p90Words": 14,
+      "maxWords": 17,
+      "wordinessScore": 89,
+      "bySlot": {
+        "action": {
+          "strings": 14,
+          "words": 24,
+          "bloatWords": 2,
+          "overBudget": 1,
+          "meanWords": 1.7,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 6,
+          "words": 61,
+          "bloatWords": 37,
+          "overBudget": 6,
+          "meanWords": 10.2,
+          "budget": 4
+        },
+        "description": {
+          "strings": 1,
+          "words": 17,
+          "bloatWords": 5,
+          "overBudget": 1,
+          "meanWords": 17,
+          "budget": 12
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/app/views/localModelsSwarmView.ts",
+      "surface": "web-app",
+      "strings": 24,
+      "a11yStrings": 4,
+      "a11yWords": 20,
+      "totalWords": 123,
+      "targetHalfWords": 61,
+      "proseWords": 61,
+      "proseSharePct": 49.6,
+      "bloatWords": 22,
+      "bloatPct": 17.9,
+      "overBudgetCount": 5,
+      "overBudgetPct": 20.8,
+      "overHardCount": 2,
+      "wallCount": 2,
+      "fillerCount": 3,
+      "meanWords": 5.1,
+      "p90Words": 10,
+      "maxWords": 22,
+      "wordinessScore": 87,
+      "bySlot": {
+        "action": {
+          "strings": 3,
+          "words": 5,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.7,
+          "budget": 3
+        },
+        "label": {
+          "strings": 15,
+          "words": 43,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 2.9,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 2,
+          "words": 14,
+          "bloatWords": 4,
+          "overBudget": 2,
+          "meanWords": 7,
+          "budget": 5
+        },
+        "description": {
+          "strings": 4,
+          "words": 61,
+          "bloatWords": 17,
+          "overBudget": 2,
+          "meanWords": 15.3,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 4,
+          "words": 20,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 5,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "packages/ui/src/ai/BrowserSignInCard.ts",
+      "surface": "ui-kit",
+      "strings": 11,
+      "a11yStrings": 1,
+      "a11yWords": 9,
+      "totalWords": 83,
+      "targetHalfWords": 41,
+      "proseWords": 70,
+      "proseSharePct": 84.3,
+      "bloatWords": 25,
+      "bloatPct": 30.1,
+      "overBudgetCount": 3,
+      "overBudgetPct": 27.3,
+      "overHardCount": 2,
+      "wallCount": 2,
+      "fillerCount": 0,
+      "meanWords": 7.5,
+      "p90Words": 23,
+      "maxWords": 25,
+      "wordinessScore": 85,
+      "bySlot": {
+        "action": {
+          "strings": 1,
+          "words": 1,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1,
+          "budget": 3
+        },
+        "label": {
+          "strings": 4,
+          "words": 12,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 3,
+          "budget": 4
+        },
+        "description": {
+          "strings": 6,
+          "words": 70,
+          "bloatWords": 24,
+          "overBudget": 2,
+          "meanWords": 11.7,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 1,
+          "words": 9,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 9,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/components/NotificationsSettingsPanel.ts",
+      "surface": "web-app",
+      "strings": 34,
+      "a11yStrings": 9,
+      "a11yWords": 31,
+      "totalWords": 189,
+      "targetHalfWords": 94,
+      "proseWords": 144,
+      "proseSharePct": 76.2,
+      "bloatWords": 23,
+      "bloatPct": 12.2,
+      "overBudgetCount": 5,
+      "overBudgetPct": 14.7,
+      "overHardCount": 2,
+      "wallCount": 3,
+      "fillerCount": 0,
+      "meanWords": 5.6,
+      "p90Words": 14,
+      "maxWords": 21,
+      "wordinessScore": 82,
+      "bySlot": {
+        "action": {
+          "strings": 1,
+          "words": 1,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 8,
+          "words": 23,
+          "bloatWords": 2,
+          "overBudget": 1,
+          "meanWords": 2.9,
+          "budget": 4
+        },
+        "label": {
+          "strings": 9,
+          "words": 21,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.3,
+          "budget": 4
+        },
+        "status": {
+          "strings": 2,
+          "words": 6,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3,
+          "budget": 10
+        },
+        "description": {
+          "strings": 14,
+          "words": 138,
+          "bloatWords": 21,
+          "overBudget": 4,
+          "meanWords": 9.9,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 9,
+          "words": 31,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.4,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/app/views/antigravityAndMcpSettingsView.ts",
+      "surface": "web-app",
+      "strings": 48,
+      "a11yStrings": 14,
+      "a11yWords": 64,
+      "totalWords": 177,
+      "targetHalfWords": 88,
+      "proseWords": 76,
+      "proseSharePct": 42.9,
+      "bloatWords": 28,
+      "bloatPct": 15.8,
+      "overBudgetCount": 8,
+      "overBudgetPct": 16.7,
+      "overHardCount": 4,
+      "wallCount": 2,
+      "fillerCount": 1,
+      "meanWords": 3.7,
+      "p90Words": 9,
+      "maxWords": 19,
+      "wordinessScore": 82,
+      "bySlot": {
+        "action": {
+          "strings": 15,
+          "words": 31,
+          "bloatWords": 2,
+          "overBudget": 2,
+          "meanWords": 2.1,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 2,
+          "words": 9,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 4.5,
+          "budget": 4
+        },
+        "label": {
+          "strings": 12,
+          "words": 23,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.9,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 8,
+          "words": 38,
+          "bloatWords": 11,
+          "overBudget": 3,
+          "meanWords": 4.8,
+          "budget": 5
+        },
+        "description": {
+          "strings": 11,
+          "words": 76,
+          "bloatWords": 14,
+          "overBudget": 2,
+          "meanWords": 6.9,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 14,
+          "words": 64,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4.6,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/desktop/src/main/ipc/desktopMessageRouter.ts",
+      "surface": "desktop-native",
+      "strings": 2,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 48,
+      "targetHalfWords": 24,
+      "proseWords": 48,
+      "proseSharePct": 100,
+      "bloatWords": 28,
+      "bloatPct": 58.3,
+      "overBudgetCount": 2,
+      "overBudgetPct": 100,
+      "overHardCount": 2,
+      "wallCount": 2,
+      "fillerCount": 2,
+      "meanWords": 24,
+      "p90Words": 24,
+      "maxWords": 24,
+      "wordinessScore": 82,
+      "bySlot": {
+        "status": {
+          "strings": 2,
+          "words": 48,
+          "bloatWords": 28,
+          "overBudget": 2,
+          "meanWords": 24,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "packages/shared/src/i18n.ts",
+      "surface": "web-app",
+      "strings": 83,
+      "a11yStrings": 1,
+      "a11yWords": 4,
+      "totalWords": 290,
+      "targetHalfWords": 145,
+      "proseWords": 166,
+      "proseSharePct": 57.2,
+      "bloatWords": 12,
+      "bloatPct": 4.1,
+      "overBudgetCount": 5,
+      "overBudgetPct": 6,
+      "overHardCount": 1,
+      "wallCount": 4,
+      "fillerCount": 4,
+      "meanWords": 3.5,
+      "p90Words": 10,
+      "maxWords": 19,
+      "wordinessScore": 78,
+      "bySlot": {
+        "action": {
+          "strings": 9,
+          "words": 13,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.4,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 8,
+          "words": 23,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 2.9,
+          "budget": 4
+        },
+        "label": {
+          "strings": 47,
+          "words": 85,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.8,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 1,
+          "words": 3,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3,
+          "budget": 5
+        },
+        "status": {
+          "strings": 6,
+          "words": 28,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4.7,
+          "budget": 10
+        },
+        "description": {
+          "strings": 12,
+          "words": 138,
+          "bloatWords": 11,
+          "overBudget": 4,
+          "meanWords": 11.5,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 1,
+          "words": 4,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "packages/ui/src/PullRequestReviewPane.ts",
+      "surface": "ui-kit",
+      "strings": 105,
+      "a11yStrings": 2,
+      "a11yWords": 9,
+      "totalWords": 297,
+      "targetHalfWords": 148,
+      "proseWords": 102,
+      "proseSharePct": 34.3,
+      "bloatWords": 24,
+      "bloatPct": 8.1,
+      "overBudgetCount": 9,
+      "overBudgetPct": 8.6,
+      "overHardCount": 2,
+      "wallCount": 1,
+      "fillerCount": 3,
+      "meanWords": 2.8,
+      "p90Words": 5,
+      "maxWords": 20,
+      "wordinessScore": 75,
+      "bySlot": {
+        "action": {
+          "strings": 31,
+          "words": 52,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 1.7,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 6,
+          "words": 22,
+          "bloatWords": 4,
+          "overBudget": 3,
+          "meanWords": 3.7,
+          "budget": 4
+        },
+        "label": {
+          "strings": 37,
+          "words": 81,
+          "bloatWords": 2,
+          "overBudget": 1,
+          "meanWords": 2.2,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 9,
+          "words": 40,
+          "bloatWords": 9,
+          "overBudget": 3,
+          "meanWords": 4.4,
+          "budget": 5
+        },
+        "description": {
+          "strings": 22,
+          "words": 102,
+          "bloatWords": 8,
+          "overBudget": 1,
+          "meanWords": 4.6,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 2,
+          "words": 9,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4.5,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "packages/ui/src/workbench/ScopedConnectorsSection.ts",
+      "surface": "ui-kit",
+      "strings": 49,
+      "a11yStrings": 3,
+      "a11yWords": 8,
+      "totalWords": 198,
+      "targetHalfWords": 99,
+      "proseWords": 98,
+      "proseSharePct": 49.5,
+      "bloatWords": 24,
+      "bloatPct": 12.1,
+      "overBudgetCount": 9,
+      "overBudgetPct": 18.4,
+      "overHardCount": 2,
+      "wallCount": 1,
+      "fillerCount": 1,
+      "meanWords": 4,
+      "p90Words": 12,
+      "maxWords": 21,
+      "wordinessScore": 74,
+      "bySlot": {
+        "action": {
+          "strings": 15,
+          "words": 27,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.8,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 4,
+          "words": 20,
+          "bloatWords": 4,
+          "overBudget": 3,
+          "meanWords": 5,
+          "budget": 4
+        },
+        "label": {
+          "strings": 16,
+          "words": 37,
+          "bloatWords": 2,
+          "overBudget": 1,
+          "meanWords": 2.3,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 4,
+          "words": 16,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 4,
+          "budget": 5
+        },
+        "description": {
+          "strings": 10,
+          "words": 98,
+          "bloatWords": 17,
+          "overBudget": 4,
+          "meanWords": 9.8,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 3,
+          "words": 8,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.7,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "packages/ui/src/workbench/GlobalAttentionInboxPanel.ts",
+      "surface": "ui-kit",
+      "strings": 38,
+      "a11yStrings": 4,
+      "a11yWords": 10,
+      "totalWords": 155,
+      "targetHalfWords": 77,
+      "proseWords": 60,
+      "proseSharePct": 38.7,
+      "bloatWords": 26,
+      "bloatPct": 16.8,
+      "overBudgetCount": 8,
+      "overBudgetPct": 21.1,
+      "overHardCount": 3,
+      "wallCount": 2,
+      "fillerCount": 0,
+      "meanWords": 4.1,
+      "p90Words": 9,
+      "maxWords": 20,
+      "wordinessScore": 74,
+      "bySlot": {
+        "action": {
+          "strings": 9,
+          "words": 21,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 2.3,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 3,
+          "words": 10,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 3.3,
+          "budget": 4
+        },
+        "label": {
+          "strings": 15,
+          "words": 39,
+          "bloatWords": 3,
+          "overBudget": 2,
+          "meanWords": 2.6,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 5,
+          "words": 25,
+          "bloatWords": 6,
+          "overBudget": 2,
+          "meanWords": 5,
+          "budget": 5
+        },
+        "description": {
+          "strings": 6,
+          "words": 60,
+          "bloatWords": 15,
+          "overBudget": 2,
+          "meanWords": 10,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 4,
+          "words": 10,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.5,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/app/views/swarmModalsView.ts",
+      "surface": "web-app",
+      "strings": 70,
+      "a11yStrings": 11,
+      "a11yWords": 38,
+      "totalWords": 285,
+      "targetHalfWords": 142,
+      "proseWords": 111,
+      "proseSharePct": 38.9,
+      "bloatWords": 28,
+      "bloatPct": 9.8,
+      "overBudgetCount": 10,
+      "overBudgetPct": 14.3,
+      "overHardCount": 4,
+      "wallCount": 0,
+      "fillerCount": 2,
+      "meanWords": 4.1,
+      "p90Words": 9,
+      "maxWords": 16,
+      "wordinessScore": 73,
+      "bySlot": {
+        "action": {
+          "strings": 9,
+          "words": 15,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.7,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 9,
+          "words": 33,
+          "bloatWords": 5,
+          "overBudget": 3,
+          "meanWords": 3.7,
+          "budget": 4
+        },
+        "label": {
+          "strings": 32,
+          "words": 100,
+          "bloatWords": 9,
+          "overBudget": 3,
+          "meanWords": 3.1,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 6,
+          "words": 26,
+          "bloatWords": 3,
+          "overBudget": 1,
+          "meanWords": 4.3,
+          "budget": 5
+        },
+        "description": {
+          "strings": 14,
+          "words": 111,
+          "bloatWords": 11,
+          "overBudget": 3,
+          "meanWords": 7.9,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 11,
+          "words": 38,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.5,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/slices/SessionChatViewSlice.ts",
+      "surface": "web-app",
+      "strings": 25,
+      "a11yStrings": 5,
+      "a11yWords": 17,
+      "totalWords": 106,
+      "targetHalfWords": 53,
+      "proseWords": 66,
+      "proseSharePct": 62.3,
+      "bloatWords": 17,
+      "bloatPct": 16,
+      "overBudgetCount": 5,
+      "overBudgetPct": 20,
+      "overHardCount": 2,
+      "wallCount": 3,
+      "fillerCount": 0,
+      "meanWords": 4.2,
+      "p90Words": 8,
+      "maxWords": 21,
+      "wordinessScore": 66,
+      "bySlot": {
+        "action": {
+          "strings": 5,
+          "words": 10,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 2,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 4,
+          "words": 13,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 3.3,
+          "budget": 4
+        },
+        "label": {
+          "strings": 6,
+          "words": 17,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 2.8,
+          "budget": 4
+        },
+        "description": {
+          "strings": 10,
+          "words": 66,
+          "bloatWords": 14,
+          "overBudget": 2,
+          "meanWords": 6.6,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 5,
+          "words": 17,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.4,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/app/views/qwen4VizPaneView.ts",
+      "surface": "web-app",
+      "strings": 42,
+      "a11yStrings": 6,
+      "a11yWords": 28,
+      "totalWords": 158,
+      "targetHalfWords": 79,
+      "proseWords": 10,
+      "proseSharePct": 6.3,
+      "bloatWords": 27,
+      "bloatPct": 17.1,
+      "overBudgetCount": 13,
+      "overBudgetPct": 31,
+      "overHardCount": 3,
+      "wallCount": 0,
+      "fillerCount": 3,
+      "meanWords": 3.8,
+      "p90Words": 6,
+      "maxWords": 9,
+      "wordinessScore": 64,
+      "bySlot": {
+        "heading": {
+          "strings": 8,
+          "words": 40,
+          "bloatWords": 11,
+          "overBudget": 5,
+          "meanWords": 5,
+          "budget": 4
+        },
+        "label": {
+          "strings": 32,
+          "words": 108,
+          "bloatWords": 16,
+          "overBudget": 8,
+          "meanWords": 3.4,
+          "budget": 4
+        },
+        "status": {
+          "strings": 1,
+          "words": 1,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1,
+          "budget": 10
+        },
+        "description": {
+          "strings": 1,
+          "words": 9,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 9,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 6,
+          "words": 28,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4.7,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/components/AppTeamsProjects.ts",
+      "surface": "web-app",
+      "strings": 129,
+      "a11yStrings": 5,
+      "a11yWords": 11,
+      "totalWords": 350,
+      "targetHalfWords": 175,
+      "proseWords": 141,
+      "proseSharePct": 40.3,
+      "bloatWords": 21,
+      "bloatPct": 6,
+      "overBudgetCount": 10,
+      "overBudgetPct": 7.8,
+      "overHardCount": 1,
+      "wallCount": 0,
+      "fillerCount": 1,
+      "meanWords": 2.7,
+      "p90Words": 7,
+      "maxWords": 13,
+      "wordinessScore": 59,
+      "bySlot": {
+        "action": {
+          "strings": 31,
+          "words": 43,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.4,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 16,
+          "words": 41,
+          "bloatWords": 2,
+          "overBudget": 1,
+          "meanWords": 2.6,
+          "budget": 4
+        },
+        "label": {
+          "strings": 42,
+          "words": 61,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.5,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 11,
+          "words": 64,
+          "bloatWords": 17,
+          "overBudget": 7,
+          "meanWords": 5.8,
+          "budget": 5
+        },
+        "status": {
+          "strings": 2,
+          "words": 7,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.5,
+          "budget": 10
+        },
+        "description": {
+          "strings": 27,
+          "words": 134,
+          "bloatWords": 2,
+          "overBudget": 2,
+          "meanWords": 5,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 5,
+          "words": 11,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.2,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/pages/PublicProjectsPage.ts",
+      "surface": "website-marketing",
+      "strings": 89,
+      "a11yStrings": 1,
+      "a11yWords": 3,
+      "totalWords": 327,
+      "targetHalfWords": 163,
+      "proseWords": 113,
+      "proseSharePct": 34.6,
+      "bloatWords": 17,
+      "bloatPct": 5.2,
+      "overBudgetCount": 6,
+      "overBudgetPct": 6.7,
+      "overHardCount": 3,
+      "wallCount": 1,
+      "fillerCount": 2,
+      "meanWords": 3.7,
+      "p90Words": 7,
+      "maxWords": 24,
+      "wordinessScore": 59,
+      "bySlot": {
+        "action": {
+          "strings": 20,
+          "words": 47,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 2.4,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 14,
+          "words": 57,
+          "bloatWords": 7,
+          "overBudget": 3,
+          "meanWords": 4.1,
+          "budget": 4
+        },
+        "label": {
+          "strings": 46,
+          "words": 110,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 2.4,
+          "budget": 4
+        },
+        "marketing": {
+          "strings": 9,
+          "words": 113,
+          "bloatWords": 8,
+          "overBudget": 1,
+          "meanWords": 12.6,
+          "budget": 16
+        },
+        "a11y": {
+          "strings": 1,
+          "words": 3,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "packages/ui/src/ai/McpElicitationCard.ts",
+      "surface": "ui-kit",
+      "strings": 26,
+      "a11yStrings": 3,
+      "a11yWords": 11,
+      "totalWords": 91,
+      "targetHalfWords": 45,
+      "proseWords": 37,
+      "proseSharePct": 40.7,
+      "bloatWords": 19,
+      "bloatPct": 20.9,
+      "overBudgetCount": 3,
+      "overBudgetPct": 11.5,
+      "overHardCount": 3,
+      "wallCount": 1,
+      "fillerCount": 1,
+      "meanWords": 3.5,
+      "p90Words": 7,
+      "maxWords": 24,
+      "wordinessScore": 58,
+      "bySlot": {
+        "action": {
+          "strings": 6,
+          "words": 7,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.2,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 3,
+          "words": 10,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.3,
+          "budget": 4
+        },
+        "label": {
+          "strings": 11,
+          "words": 26,
+          "bloatWords": 3,
+          "overBudget": 1,
+          "meanWords": 2.4,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 2,
+          "words": 11,
+          "bloatWords": 4,
+          "overBudget": 1,
+          "meanWords": 5.5,
+          "budget": 5
+        },
+        "description": {
+          "strings": 4,
+          "words": 37,
+          "bloatWords": 12,
+          "overBudget": 1,
+          "meanWords": 9.3,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 3,
+          "words": 11,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.7,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/app/views/swarmInspectorView.ts",
+      "surface": "web-app",
+      "strings": 60,
+      "a11yStrings": 2,
+      "a11yWords": 19,
+      "totalWords": 194,
+      "targetHalfWords": 97,
+      "proseWords": 66,
+      "proseSharePct": 34,
+      "bloatWords": 18,
+      "bloatPct": 9.3,
+      "overBudgetCount": 7,
+      "overBudgetPct": 11.7,
+      "overHardCount": 3,
+      "wallCount": 0,
+      "fillerCount": 5,
+      "meanWords": 3.2,
+      "p90Words": 8,
+      "maxWords": 17,
+      "wordinessScore": 57,
+      "bySlot": {
+        "heading": {
+          "strings": 1,
+          "words": 8,
+          "bloatWords": 4,
+          "overBudget": 1,
+          "meanWords": 8,
+          "budget": 4
+        },
+        "label": {
+          "strings": 53,
+          "words": 120,
+          "bloatWords": 9,
+          "overBudget": 5,
+          "meanWords": 2.3,
+          "budget": 4
+        },
+        "description": {
+          "strings": 6,
+          "words": 66,
+          "bloatWords": 5,
+          "overBudget": 1,
+          "meanWords": 11,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 2,
+          "words": 19,
+          "bloatWords": 5,
+          "overBudget": 1,
+          "meanWords": 9.5,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/desktop/src/main/computer-use/computerUseGate.ts",
+      "surface": "desktop-native",
+      "strings": 11,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 144,
+      "targetHalfWords": 72,
+      "proseWords": 144,
+      "proseSharePct": 100,
+      "bloatWords": 17,
+      "bloatPct": 11.8,
+      "overBudgetCount": 8,
+      "overBudgetPct": 72.7,
+      "overHardCount": 1,
+      "wallCount": 0,
+      "fillerCount": 1,
+      "meanWords": 13.1,
+      "p90Words": 15,
+      "maxWords": 16,
+      "wordinessScore": 51,
+      "bySlot": {
+        "description": {
+          "strings": 11,
+          "words": 144,
+          "bloatWords": 17,
+          "overBudget": 8,
+          "meanWords": 13.1,
+          "budget": 12
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/app/views/swarmClientView.ts",
+      "surface": "web-app",
+      "strings": 60,
+      "a11yStrings": 7,
+      "a11yWords": 23,
+      "totalWords": 175,
+      "targetHalfWords": 87,
+      "proseWords": 30,
+      "proseSharePct": 17.1,
+      "bloatWords": 19,
+      "bloatPct": 10.9,
+      "overBudgetCount": 7,
+      "overBudgetPct": 11.7,
+      "overHardCount": 3,
+      "wallCount": 1,
+      "fillerCount": 0,
+      "meanWords": 2.9,
+      "p90Words": 6,
+      "maxWords": 17,
+      "wordinessScore": 47,
+      "bySlot": {
+        "action": {
+          "strings": 5,
+          "words": 7,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.4,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 8,
+          "words": 40,
+          "bloatWords": 13,
+          "overBudget": 5,
+          "meanWords": 5,
+          "budget": 4
+        },
+        "label": {
+          "strings": 41,
+          "words": 92,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.2,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 1,
+          "words": 6,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 6,
+          "budget": 5
+        },
+        "description": {
+          "strings": 5,
+          "words": 30,
+          "bloatWords": 5,
+          "overBudget": 1,
+          "meanWords": 6,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 7,
+          "words": 23,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.3,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "packages/ui/src/Theme.ts",
+      "surface": "ui-kit",
+      "strings": 38,
+      "a11yStrings": 3,
+      "a11yWords": 5,
+      "totalWords": 174,
+      "targetHalfWords": 87,
+      "proseWords": 125,
+      "proseSharePct": 71.8,
+      "bloatWords": 9,
+      "bloatPct": 5.2,
+      "overBudgetCount": 2,
+      "overBudgetPct": 5.3,
+      "overHardCount": 1,
+      "wallCount": 1,
+      "fillerCount": 1,
+      "meanWords": 4.6,
+      "p90Words": 11,
+      "maxWords": 18,
+      "wordinessScore": 47,
+      "bySlot": {
+        "action": {
+          "strings": 2,
+          "words": 3,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.5,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 1,
+          "words": 1,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1,
+          "budget": 4
+        },
+        "label": {
+          "strings": 22,
+          "words": 45,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2,
+          "budget": 4
+        },
+        "description": {
+          "strings": 13,
+          "words": 125,
+          "bloatWords": 9,
+          "overBudget": 2,
+          "meanWords": 9.6,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 3,
+          "words": 5,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.7,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "packages/ui/src/PreviewPane.ts",
+      "surface": "ui-kit",
+      "strings": 43,
+      "a11yStrings": 17,
+      "a11yWords": 44,
+      "totalWords": 143,
+      "targetHalfWords": 71,
+      "proseWords": 47,
+      "proseSharePct": 32.9,
+      "bloatWords": 17,
+      "bloatPct": 11.9,
+      "overBudgetCount": 8,
+      "overBudgetPct": 18.6,
+      "overHardCount": 2,
+      "wallCount": 1,
+      "fillerCount": 1,
+      "meanWords": 3.3,
+      "p90Words": 5,
+      "maxWords": 13,
+      "wordinessScore": 47,
+      "bySlot": {
+        "action": {
+          "strings": 6,
+          "words": 10,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.7,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 8,
+          "words": 40,
+          "bloatWords": 12,
+          "overBudget": 3,
+          "meanWords": 5,
+          "budget": 4
+        },
+        "label": {
+          "strings": 16,
+          "words": 40,
+          "bloatWords": 3,
+          "overBudget": 3,
+          "meanWords": 2.5,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 1,
+          "words": 6,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 6,
+          "budget": 5
+        },
+        "status": {
+          "strings": 3,
+          "words": 12,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4,
+          "budget": 10
+        },
+        "description": {
+          "strings": 9,
+          "words": 35,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 3.9,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 17,
+          "words": 44,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.6,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/components/AppEnvironments.ts",
+      "surface": "web-app",
+      "strings": 55,
+      "a11yStrings": 5,
+      "a11yWords": 12,
+      "totalWords": 161,
+      "targetHalfWords": 80,
+      "proseWords": 86,
+      "proseSharePct": 53.4,
+      "bloatWords": 12,
+      "bloatPct": 7.5,
+      "overBudgetCount": 2,
+      "overBudgetPct": 3.6,
+      "overHardCount": 2,
+      "wallCount": 1,
+      "fillerCount": 2,
+      "meanWords": 2.9,
+      "p90Words": 7,
+      "maxWords": 19,
+      "wordinessScore": 46,
+      "bySlot": {
+        "action": {
+          "strings": 13,
+          "words": 17,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.3,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 7,
+          "words": 20,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.9,
+          "budget": 4
+        },
+        "label": {
+          "strings": 18,
+          "words": 27,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.5,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 3,
+          "words": 11,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.7,
+          "budget": 5
+        },
+        "description": {
+          "strings": 14,
+          "words": 86,
+          "bloatWords": 12,
+          "overBudget": 2,
+          "meanWords": 6.1,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 5,
+          "words": 12,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.4,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "packages/ui/src/IssuesInboxPane.ts",
+      "surface": "ui-kit",
+      "strings": 47,
+      "a11yStrings": 4,
+      "a11yWords": 10,
+      "totalWords": 135,
+      "targetHalfWords": 67,
+      "proseWords": 50,
+      "proseSharePct": 37,
+      "bloatWords": 13,
+      "bloatPct": 9.6,
+      "overBudgetCount": 4,
+      "overBudgetPct": 8.5,
+      "overHardCount": 2,
+      "wallCount": 1,
+      "fillerCount": 3,
+      "meanWords": 2.9,
+      "p90Words": 8,
+      "maxWords": 16,
+      "wordinessScore": 46,
+      "bySlot": {
+        "action": {
+          "strings": 8,
+          "words": 15,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.9,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 1,
+          "words": 3,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3,
+          "budget": 4
+        },
+        "label": {
+          "strings": 22,
+          "words": 33,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.5,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 7,
+          "words": 34,
+          "bloatWords": 9,
+          "overBudget": 3,
+          "meanWords": 4.9,
+          "budget": 5
+        },
+        "description": {
+          "strings": 9,
+          "words": 50,
+          "bloatWords": 4,
+          "overBudget": 1,
+          "meanWords": 5.6,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 4,
+          "words": 10,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.5,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/app/views/swarmReadOnlyView.ts",
+      "surface": "web-app",
+      "strings": 28,
+      "a11yStrings": 5,
+      "a11yWords": 13,
+      "totalWords": 119,
+      "targetHalfWords": 59,
+      "proseWords": 57,
+      "proseSharePct": 47.9,
+      "bloatWords": 15,
+      "bloatPct": 12.6,
+      "overBudgetCount": 7,
+      "overBudgetPct": 25,
+      "overHardCount": 1,
+      "wallCount": 1,
+      "fillerCount": 0,
+      "meanWords": 4.3,
+      "p90Words": 11,
+      "maxWords": 21,
+      "wordinessScore": 43,
+      "bySlot": {
+        "heading": {
+          "strings": 4,
+          "words": 17,
+          "bloatWords": 3,
+          "overBudget": 3,
+          "meanWords": 4.3,
+          "budget": 4
+        },
+        "label": {
+          "strings": 19,
+          "words": 45,
+          "bloatWords": 2,
+          "overBudget": 2,
+          "meanWords": 2.4,
+          "budget": 4
+        },
+        "description": {
+          "strings": 5,
+          "words": 57,
+          "bloatWords": 10,
+          "overBudget": 2,
+          "meanWords": 11.4,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 5,
+          "words": 13,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.6,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/components/ConnectedRuntimesSection.ts",
+      "surface": "web-app",
+      "strings": 28,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 72,
+      "targetHalfWords": 36,
+      "proseWords": 25,
+      "proseSharePct": 34.7,
+      "bloatWords": 12,
+      "bloatPct": 16.7,
+      "overBudgetCount": 2,
+      "overBudgetPct": 7.1,
+      "overHardCount": 2,
+      "wallCount": 1,
+      "fillerCount": 1,
+      "meanWords": 2.6,
+      "p90Words": 4,
+      "maxWords": 21,
+      "wordinessScore": 43,
+      "bySlot": {
+        "action": {
+          "strings": 4,
+          "words": 11,
+          "bloatWords": 3,
+          "overBudget": 1,
+          "meanWords": 2.8,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 1,
+          "words": 4,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4,
+          "budget": 4
+        },
+        "label": {
+          "strings": 20,
+          "words": 32,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.6,
+          "budget": 4
+        },
+        "status": {
+          "strings": 1,
+          "words": 2,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2,
+          "budget": 10
+        },
+        "description": {
+          "strings": 2,
+          "words": 23,
+          "bloatWords": 9,
+          "overBudget": 1,
+          "meanWords": 11.5,
+          "budget": 12
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/components/ConnectedConsumerAppsSection.ts",
+      "surface": "web-app",
+      "strings": 15,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 71,
+      "targetHalfWords": 35,
+      "proseWords": 58,
+      "proseSharePct": 81.7,
+      "bloatWords": 9,
+      "bloatPct": 12.7,
+      "overBudgetCount": 2,
+      "overBudgetPct": 13.3,
+      "overHardCount": 1,
+      "wallCount": 1,
+      "fillerCount": 2,
+      "meanWords": 4.7,
+      "p90Words": 11,
+      "maxWords": 20,
+      "wordinessScore": 43,
+      "bySlot": {
+        "action": {
+          "strings": 3,
+          "words": 5,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.7,
+          "budget": 3
+        },
+        "label": {
+          "strings": 5,
+          "words": 8,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.6,
+          "budget": 4
+        },
+        "status": {
+          "strings": 5,
+          "words": 35,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 7,
+          "budget": 10
+        },
+        "description": {
+          "strings": 2,
+          "words": 23,
+          "bloatWords": 8,
+          "overBudget": 1,
+          "meanWords": 11.5,
+          "budget": 12
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/components/ConnectedBrowserSessionsSection.ts",
+      "surface": "web-app",
+      "strings": 13,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 50,
+      "targetHalfWords": 25,
+      "proseWords": 39,
+      "proseSharePct": 78,
+      "bloatWords": 13,
+      "bloatPct": 26,
+      "overBudgetCount": 1,
+      "overBudgetPct": 7.7,
+      "overHardCount": 1,
+      "wallCount": 1,
+      "fillerCount": 0,
+      "meanWords": 3.8,
+      "p90Words": 4,
+      "maxWords": 25,
+      "wordinessScore": 43,
+      "bySlot": {
+        "label": {
+          "strings": 7,
+          "words": 11,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.6,
+          "budget": 4
+        },
+        "status": {
+          "strings": 1,
+          "words": 4,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4,
+          "budget": 10
+        },
+        "description": {
+          "strings": 5,
+          "words": 35,
+          "bloatWords": 13,
+          "overBudget": 1,
+          "meanWords": 7,
+          "budget": 12
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/pages/SarahPage.ts",
+      "surface": "website-marketing",
+      "strings": 37,
+      "a11yStrings": 3,
+      "a11yWords": 13,
+      "totalWords": 165,
+      "targetHalfWords": 82,
+      "proseWords": 75,
+      "proseSharePct": 45.5,
+      "bloatWords": 11,
+      "bloatPct": 6.7,
+      "overBudgetCount": 8,
+      "overBudgetPct": 21.6,
+      "overHardCount": 0,
+      "wallCount": 1,
+      "fillerCount": 0,
+      "meanWords": 4.5,
+      "p90Words": 9,
+      "maxWords": 19,
+      "wordinessScore": 37,
+      "bySlot": {
+        "action": {
+          "strings": 5,
+          "words": 19,
+          "bloatWords": 4,
+          "overBudget": 4,
+          "meanWords": 3.8,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 6,
+          "words": 18,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 3,
+          "budget": 4
+        },
+        "label": {
+          "strings": 19,
+          "words": 53,
+          "bloatWords": 3,
+          "overBudget": 2,
+          "meanWords": 2.8,
+          "budget": 4
+        },
+        "marketing": {
+          "strings": 7,
+          "words": 75,
+          "bloatWords": 3,
+          "overBudget": 1,
+          "meanWords": 10.7,
+          "budget": 16
+        },
+        "a11y": {
+          "strings": 3,
+          "words": 13,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4.3,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "packages/ui/src/ai/SideChatPane.ts",
+      "surface": "ui-kit",
+      "strings": 9,
+      "a11yStrings": 5,
+      "a11yWords": 22,
+      "totalWords": 45,
+      "targetHalfWords": 22,
+      "proseWords": 30,
+      "proseSharePct": 66.7,
+      "bloatWords": 10,
+      "bloatPct": 22.2,
+      "overBudgetCount": 2,
+      "overBudgetPct": 22.2,
+      "overHardCount": 1,
+      "wallCount": 1,
+      "fillerCount": 0,
+      "meanWords": 5,
+      "p90Words": 20,
+      "maxWords": 20,
+      "wordinessScore": 37,
+      "bySlot": {
+        "label": {
+          "strings": 4,
+          "words": 8,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 1,
+          "words": 7,
+          "bloatWords": 2,
+          "overBudget": 1,
+          "meanWords": 7,
+          "budget": 5
+        },
+        "description": {
+          "strings": 4,
+          "words": 30,
+          "bloatWords": 8,
+          "overBudget": 1,
+          "meanWords": 7.5,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 5,
+          "words": 22,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4.4,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/app/views/mainShellView.ts",
+      "surface": "web-app",
+      "strings": 51,
+      "a11yStrings": 3,
+      "a11yWords": 6,
+      "totalWords": 175,
+      "targetHalfWords": 87,
+      "proseWords": 55,
+      "proseSharePct": 31.4,
+      "bloatWords": 15,
+      "bloatPct": 8.6,
+      "overBudgetCount": 6,
+      "overBudgetPct": 11.8,
+      "overHardCount": 3,
+      "wallCount": 0,
+      "fillerCount": 0,
+      "meanWords": 3.4,
+      "p90Words": 7,
+      "maxWords": 14,
+      "wordinessScore": 35,
+      "bySlot": {
+        "action": {
+          "strings": 10,
+          "words": 17,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.7,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 7,
+          "words": 29,
+          "bloatWords": 5,
+          "overBudget": 3,
+          "meanWords": 4.1,
+          "budget": 4
+        },
+        "label": {
+          "strings": 24,
+          "words": 54,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.3,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 3,
+          "words": 20,
+          "bloatWords": 8,
+          "overBudget": 2,
+          "meanWords": 6.7,
+          "budget": 5
+        },
+        "description": {
+          "strings": 7,
+          "words": 55,
+          "bloatWords": 2,
+          "overBudget": 1,
+          "meanWords": 7.9,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 3,
+          "words": 6,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/components/ProjectThreadDetail.ts",
+      "surface": "web-app",
+      "strings": 32,
+      "a11yStrings": 7,
+      "a11yWords": 25,
+      "totalWords": 103,
+      "targetHalfWords": 51,
+      "proseWords": 50,
+      "proseSharePct": 48.5,
+      "bloatWords": 7,
+      "bloatPct": 6.8,
+      "overBudgetCount": 2,
+      "overBudgetPct": 6.3,
+      "overHardCount": 1,
+      "wallCount": 2,
+      "fillerCount": 1,
+      "meanWords": 3.2,
+      "p90Words": 6,
+      "maxWords": 16,
+      "wordinessScore": 34,
+      "bySlot": {
+        "action": {
+          "strings": 3,
+          "words": 5,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.7,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 2,
+          "words": 6,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3,
+          "budget": 4
+        },
+        "label": {
+          "strings": 19,
+          "words": 34,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.8,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 3,
+          "words": 8,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.7,
+          "budget": 5
+        },
+        "status": {
+          "strings": 2,
+          "words": 19,
+          "bloatWords": 3,
+          "overBudget": 1,
+          "meanWords": 9.5,
+          "budget": 10
+        },
+        "description": {
+          "strings": 3,
+          "words": 31,
+          "bloatWords": 4,
+          "overBudget": 1,
+          "meanWords": 10.3,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 7,
+          "words": 25,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.6,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/desktop/src/main/auth.ts",
+      "surface": "desktop-native",
+      "strings": 15,
+      "a11yStrings": 0,
+      "a11yWords": 0,
+      "totalWords": 90,
+      "targetHalfWords": 45,
+      "proseWords": 86,
+      "proseSharePct": 95.6,
+      "bloatWords": 0,
+      "bloatPct": 0,
+      "overBudgetCount": 0,
+      "overBudgetPct": 0,
+      "overHardCount": 0,
+      "wallCount": 4,
+      "fillerCount": 0,
+      "meanWords": 6,
+      "p90Words": 10,
+      "maxWords": 10,
+      "wordinessScore": 32,
+      "bySlot": {
+        "heading": {
+          "strings": 1,
+          "words": 4,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4,
+          "budget": 4
+        },
+        "status": {
+          "strings": 14,
+          "words": 86,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 6.1,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/components/AppVoiceScreen.ts",
+      "surface": "web-app",
+      "strings": 48,
+      "a11yStrings": 6,
+      "a11yWords": 14,
+      "totalWords": 192,
+      "targetHalfWords": 96,
+      "proseWords": 112,
+      "proseSharePct": 58.3,
+      "bloatWords": 10,
+      "bloatPct": 5.2,
+      "overBudgetCount": 4,
+      "overBudgetPct": 8.3,
+      "overHardCount": 1,
+      "wallCount": 0,
+      "fillerCount": 0,
+      "meanWords": 4,
+      "p90Words": 9,
+      "maxWords": 15,
+      "wordinessScore": 31,
+      "bySlot": {
+        "action": {
+          "strings": 2,
+          "words": 3,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.5,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 9,
+          "words": 27,
+          "bloatWords": 4,
+          "overBudget": 2,
+          "meanWords": 3,
+          "budget": 4
+        },
+        "label": {
+          "strings": 23,
+          "words": 45,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 1,
+          "words": 5,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 5,
+          "budget": 5
+        },
+        "status": {
+          "strings": 2,
+          "words": 20,
+          "bloatWords": 3,
+          "overBudget": 1,
+          "meanWords": 10,
+          "budget": 10
+        },
+        "description": {
+          "strings": 11,
+          "words": 92,
+          "bloatWords": 3,
+          "overBudget": 1,
+          "meanWords": 8.4,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 6,
+          "words": 14,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.3,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/components/CommandPalette.ts",
+      "surface": "web-app",
+      "strings": 59,
+      "a11yStrings": 1,
+      "a11yWords": 3,
+      "totalWords": 190,
+      "targetHalfWords": 95,
+      "proseWords": 24,
+      "proseSharePct": 12.6,
+      "bloatWords": 12,
+      "bloatPct": 6.3,
+      "overBudgetCount": 9,
+      "overBudgetPct": 15.3,
+      "overHardCount": 0,
+      "wallCount": 0,
+      "fillerCount": 1,
+      "meanWords": 3.2,
+      "p90Words": 5,
+      "maxWords": 14,
+      "wordinessScore": 29,
+      "bySlot": {
+        "heading": {
+          "strings": 2,
+          "words": 5,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.5,
+          "budget": 4
+        },
+        "label": {
+          "strings": 53,
+          "words": 153,
+          "bloatWords": 7,
+          "overBudget": 7,
+          "meanWords": 2.9,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 1,
+          "words": 8,
+          "bloatWords": 3,
+          "overBudget": 1,
+          "meanWords": 8,
+          "budget": 5
+        },
+        "description": {
+          "strings": 3,
+          "words": 24,
+          "bloatWords": 2,
+          "overBudget": 1,
+          "meanWords": 8,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 1,
+          "words": 3,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "packages/ui/src/WorkflowRunsPanel.ts",
+      "surface": "ui-kit",
+      "strings": 66,
+      "a11yStrings": 3,
+      "a11yWords": 7,
+      "totalWords": 199,
+      "targetHalfWords": 99,
+      "proseWords": 108,
+      "proseSharePct": 54.3,
+      "bloatWords": 9,
+      "bloatPct": 4.5,
+      "overBudgetCount": 4,
+      "overBudgetPct": 6.1,
+      "overHardCount": 1,
+      "wallCount": 0,
+      "fillerCount": 0,
+      "meanWords": 3,
+      "p90Words": 6,
+      "maxWords": 16,
+      "wordinessScore": 28,
+      "bySlot": {
+        "action": {
+          "strings": 7,
+          "words": 14,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 4,
+          "words": 15,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.8,
+          "budget": 4
+        },
+        "label": {
+          "strings": 36,
+          "words": 55,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.5,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 1,
+          "words": 7,
+          "bloatWords": 2,
+          "overBudget": 1,
+          "meanWords": 7,
+          "budget": 5
+        },
+        "description": {
+          "strings": 18,
+          "words": 108,
+          "bloatWords": 7,
+          "overBudget": 3,
+          "meanWords": 6,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 3,
+          "words": 7,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.3,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "apps/web/src/client/components/ProviderCredentialForm.ts",
+      "surface": "web-app",
+      "strings": 29,
+      "a11yStrings": 6,
+      "a11yWords": 15,
+      "totalWords": 122,
+      "targetHalfWords": 61,
+      "proseWords": 79,
+      "proseSharePct": 64.8,
+      "bloatWords": 9,
+      "bloatPct": 7.4,
+      "overBudgetCount": 4,
+      "overBudgetPct": 13.8,
+      "overHardCount": 1,
+      "wallCount": 0,
+      "fillerCount": 1,
+      "meanWords": 4.2,
+      "p90Words": 10,
+      "maxWords": 14,
+      "wordinessScore": 28,
+      "bySlot": {
+        "action": {
+          "strings": 1,
+          "words": 1,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1,
+          "budget": 3
+        },
+        "label": {
+          "strings": 8,
+          "words": 28,
+          "bloatWords": 6,
+          "overBudget": 2,
+          "meanWords": 3.5,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 7,
+          "words": 14,
+          "bloatWords": 1,
+          "overBudget": 1,
+          "meanWords": 2,
+          "budget": 5
+        },
+        "status": {
+          "strings": 6,
+          "words": 43,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 7.2,
+          "budget": 10
+        },
+        "description": {
+          "strings": 7,
+          "words": 36,
+          "bloatWords": 2,
+          "overBudget": 1,
+          "meanWords": 5.1,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 6,
+          "words": 15,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 2.5,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "packages/ui/src/voice/SarahFunnelComponents.ts",
+      "surface": "website-marketing",
+      "strings": 58,
+      "a11yStrings": 4,
+      "a11yWords": 14,
+      "totalWords": 203,
+      "targetHalfWords": 101,
+      "proseWords": 42,
+      "proseSharePct": 20.7,
+      "bloatWords": 10,
+      "bloatPct": 4.9,
+      "overBudgetCount": 8,
+      "overBudgetPct": 13.8,
+      "overHardCount": 0,
+      "wallCount": 0,
+      "fillerCount": 1,
+      "meanWords": 3.5,
+      "p90Words": 6,
+      "maxWords": 16,
+      "wordinessScore": 27,
+      "bySlot": {
+        "action": {
+          "strings": 4,
+          "words": 4,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1,
+          "budget": 3
+        },
+        "heading": {
+          "strings": 3,
+          "words": 12,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 4,
+          "budget": 4
+        },
+        "label": {
+          "strings": 43,
+          "words": 132,
+          "bloatWords": 10,
+          "overBudget": 8,
+          "meanWords": 3.1,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 4,
+          "words": 13,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.3,
+          "budget": 5
+        },
+        "marketing": {
+          "strings": 4,
+          "words": 42,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 10.5,
+          "budget": 16
+        },
+        "a11y": {
+          "strings": 4,
+          "words": 14,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.5,
+          "budget": 10
+        }
+      }
+    },
+    {
+      "file": "packages/ui/src/DiffView.ts",
+      "surface": "ui-kit",
+      "strings": 34,
+      "a11yStrings": 19,
+      "a11yWords": 65,
+      "totalWords": 121,
+      "targetHalfWords": 60,
+      "proseWords": 80,
+      "proseSharePct": 66.1,
+      "bloatWords": 3,
+      "bloatPct": 2.5,
+      "overBudgetCount": 1,
+      "overBudgetPct": 2.9,
+      "overHardCount": 0,
+      "wallCount": 0,
+      "fillerCount": 4,
+      "meanWords": 3.6,
+      "p90Words": 8,
+      "maxWords": 9,
+      "wordinessScore": 26,
+      "bySlot": {
+        "action": {
+          "strings": 4,
+          "words": 6,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.5,
+          "budget": 3
+        },
+        "label": {
+          "strings": 13,
+          "words": 24,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 1.8,
+          "budget": 4
+        },
+        "placeholder": {
+          "strings": 2,
+          "words": 11,
+          "bloatWords": 3,
+          "overBudget": 1,
+          "meanWords": 5.5,
+          "budget": 5
+        },
+        "description": {
+          "strings": 15,
+          "words": 80,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 5.3,
+          "budget": 12
+        },
+        "a11y": {
+          "strings": 19,
+          "words": 65,
+          "bloatWords": 0,
+          "overBudget": 0,
+          "meanWords": 3.4,
+          "budget": 10
+        }
+      }
+    }
+  ]
+}

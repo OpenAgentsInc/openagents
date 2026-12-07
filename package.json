@@ -27,6 +27,7 @@
     "lint:fix": "vp lint --fix",
     "doctest": "vitest run --config vitest.docs.ts",
     "effect:diagnostics": "effect-language-service diagnostics",
+    "audit:wordiness": "node scripts/wordiness-audit.mjs",
     "verify": "pnpm check:packages && pnpm test:packages && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test"
   },
   "devDependencies": {
