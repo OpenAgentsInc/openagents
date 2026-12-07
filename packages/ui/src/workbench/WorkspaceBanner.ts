@@ -1,17 +1,27 @@
 import type { Html } from "effect/ui/html"
+import { RingGlyph, type RingGlyphOptions } from "../RingGlyph.ts"
 import type { UiSlot } from "../types.ts"
 
 export interface ComposerStatusBannerOptions<Msg, R = never> {
   readonly key: string
   readonly testId: string
+  /** The status ring. Idle by default. Its label is read with the line, so keep it decorative. */
+  readonly ring?: RingGlyphOptions | undefined
+  /** One line, four words or fewer. */
   readonly title: string
-  readonly subtitle?: UiSlot<Msg, R> | undefined
-  readonly actions: UiSlot<Msg, R>
+  /** The longer detail, such as an error. It shows on hover and is read by screen readers. */
+  readonly detail?: string | undefined
+  /** The one button. */
+  readonly action?: UiSlot<Msg, R> | undefined
+  /** Every other action, as a `MoreMenu`. */
+  readonly more?: UiSlot<Msg, R> | undefined
   readonly role?: "status" | "alert" | undefined
 }
 
 /**
- * Compact status/setup banner docked directly above the workspace composer.
+ * The banner docked above the composer: a ring, one line and one button
+ * (docs/design/2026-12-07-TRANSITION-ROADMAP.md, 4.9). It has no box and no
+ * fill. Other actions go in `more`.
  */
 export const ComposerStatusBanner = <Msg, R = never>(
   h: Html.H<Msg>,
@@ -19,17 +29,26 @@ export const ComposerStatusBanner = <Msg, R = never>(
 ) =>
   h.div
     .key(options.key)
-    .class("oa-app-local-composer-banner")
+    .class("oa-composer-banner")
     .attrs({
       role: options.role ?? "status",
       "data-testid": options.testId
     })
     .children(
-      h.div.class("oa-app-local-composer-banner-copy").children(
-        h.div.class("oa-app-local-composer-banner-title").children(options.title),
-        options.subtitle !== undefined
-          ? h.div.class("oa-app-local-composer-banner-sub").children(options.subtitle)
-          : null
-      ),
-      h.div.class("oa-app-local-composer-banner-actions").children(options.actions)
+      RingGlyph(h, { ...(options.ring ?? { state: "idle" }), decorative: true }),
+      h.span
+        .class("oa-composer-banner-title")
+        .attrs({ title: options.detail })
+        .children(
+          options.title,
+          options.detail !== undefined
+            ? h.span.class("oa-sr-only").children(`. ${options.detail}`)
+            : null
+        ),
+      options.action !== undefined && options.action !== null
+        ? h.div.class("oa-composer-banner-action").children(options.action)
+        : null,
+      options.more !== undefined && options.more !== null
+        ? h.div.class("oa-composer-banner-more").children(options.more)
+        : null
     )

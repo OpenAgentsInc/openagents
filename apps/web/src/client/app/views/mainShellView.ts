@@ -12,8 +12,8 @@ import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { isMobileHost } from "../../services/MobileBridge.ts"
 import type { OAModelOption } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Button, LoadingIndicator, MarkdownView } from "@openagentsinc/ui/primitives"
-import { SidebarBackdrop } from "@openagentsinc/ui/workbench"
+import { Button, LoadingIndicator, MarkdownView, MoreMenu } from "@openagentsinc/ui/primitives"
+import { ComposerStatusBanner, SidebarBackdrop } from "@openagentsinc/ui/workbench"
 import {
   APP_PERSONAL_TEAM_VALUE,
   renderAppProjectsPane,
@@ -686,72 +686,63 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                       const etaText = formatLocalEta(dl.etaSeconds)
                       const detail =
                         dl.phase === "verifying"
-                          ? `Verifying ${dlLabel} SHA-256… ${pct}%`
+                          ? `Verifying ${dlLabel}`
                           : dl.phase === "paused"
-                            ? `${dlLabel} paused at ${pct}% (${formatLocalBytes(dl.downloadedBytes)} / ${formatLocalBytes(dl.totalBytes)})`
-                            : `Downloading ${dlLabel}… ${pct}% · ${formatLocalSpeed(dl.bytesPerSec)}${etaText ? ` · ${etaText} left` : ""}`
-                      return h.div
-                        .key("app-local-download-banner")
-                        .class("oa-app-local-composer-banner")
-                        .attrs({
-                          role: "status",
-                          "data-testid": "app-local-download-banner"
+                            ? `${dlLabel} · ${formatLocalBytes(dl.downloadedBytes)} of ${formatLocalBytes(dl.totalBytes)}`
+                            : `${formatLocalSpeed(dl.bytesPerSec)}${etaText ? ` · ${etaText} left` : ""}`
+                      return ComposerStatusBanner(h, {
+                        key: "app-local-download-banner",
+                        testId: "app-local-download-banner",
+                        ring: dl.phase === "paused" ? { state: "idle" } : { state: "working" },
+                        title:
+                          dl.phase === "verifying"
+                            ? `Verifying ${pct}%`
+                            : dl.phase === "paused"
+                              ? `Paused ${pct}%`
+                              : `${dlLabel} ${pct}%`,
+                        detail,
+                        action:
+                          dl.phase === "downloading"
+                            ? isCompanionDl
+                              ? Button(h, {
+                                  color: "primary",
+                                  variant: "solid",
+                                  size: "xs",
+                                  attrs: { "data-testid": "app-local-composer-cancel-btn" },
+                                  onClick: AppMsg.LocalModelClickedCancel(),
+                                  children: "Cancel"
+                                })
+                              : Button(h, {
+                                  color: "primary",
+                                  variant: "solid",
+                                  size: "xs",
+                                  attrs: { "data-testid": "app-local-composer-pause-btn" },
+                                  onClick: AppMsg.LocalModelClickedPause(),
+                                  children: "Pause"
+                                })
+                            : dl.phase === "paused"
+                              ? Button(h, {
+                                  color: "primary",
+                                  variant: "solid",
+                                  size: "xs",
+                                  attrs: { "data-testid": "app-local-composer-resume-btn" },
+                                  onClick: AppMsg.LocalModelClickedResume({
+                                    variantId: dl.variantId || activeVariant?.id
+                                  }),
+                                  children: "Resume"
+                                })
+                              : undefined,
+                        more: MoreMenu(h, {
+                          key: "app-local-composer-more",
+                          label: "More",
+                          align: "end",
+                          side: "top",
+                          testId: "app-local-composer-more",
+                          items: [{ value: "settings", label: "Local models" }],
+                          onPick: (value) =>
+                            value === "settings" ? AppMsg.RequestedOpenLocalModelsSettings() : undefined
                         })
-                        .children(
-                          h.div.class("oa-app-local-composer-banner-copy").children(
-                            h.div.class("oa-app-local-composer-banner-title").children(
-                              dl.phase === "paused"
-                                ? Icon(h, { name: "download", size: 13 })
-                                : LoadingIndicator(h, { size: 12, label: `Downloading ${dlLabel}` }),
-                              h.span(detail)
-                            ),
-                            h.div.class("oa-app-local-progress-track").children(
-                              h.div
-                                .class("oa-app-local-progress-fill")
-                                .attrs({ style: `width: ${pct}%` })
-                            )
-                          ),
-                          h.div.class("oa-app-local-composer-banner-actions").children(
-                            dl.phase === "downloading"
-                              ? isCompanionDl
-                                ? Button(h, {
-                                    color: "secondary",
-                                    variant: "outline",
-                                    size: "xs",
-                                    attrs: { "data-testid": "app-local-composer-cancel-btn" },
-                                    onClick: AppMsg.LocalModelClickedCancel(),
-                                    children: "Cancel"
-                                  })
-                                : Button(h, {
-                                    color: "secondary",
-                                    variant: "outline",
-                                    size: "xs",
-                                    attrs: { "data-testid": "app-local-composer-pause-btn" },
-                                    onClick: AppMsg.LocalModelClickedPause(),
-                                    children: "Pause"
-                                  })
-                              : dl.phase === "paused"
-                                ? Button(h, {
-                                    color: "primary",
-                                    variant: "solid",
-                                    size: "xs",
-                                    attrs: { "data-testid": "app-local-composer-resume-btn" },
-                                    onClick: AppMsg.LocalModelClickedResume({
-                                      variantId: dl.variantId || activeVariant?.id
-                                    }),
-                                    children: "Resume"
-                                  })
-                                : null,
-                            Button(h, {
-                              color: "secondary",
-                              variant: "ghost",
-                              size: "xs",
-                              attrs: { "data-testid": "app-local-composer-settings-btn" },
-                              onClick: AppMsg.RequestedOpenLocalModelsSettings(),
-                              children: "Local Models"
-                            })
-                          )
-                        )
+                      })
                     }
                     const variantInstalled = activeModelIsQwen4
                       ? Boolean(lm.qwen4?.installed ?? activeVariant?.installed)
@@ -761,52 +752,48 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                       const supported = activeModelIsQwen4
                         ? Boolean(lm.qwen4?.supported ?? lm.hardware.supported)
                         : lm.hardware.supported
-                      return h.div
-                        .key("app-local-download-banner")
-                        .class("oa-app-local-composer-banner")
-                        .attrs({
-                          role: "status",
-                          "data-testid": "app-local-download-banner"
-                        })
-                        .children(
-                          h.div.class("oa-app-local-composer-banner-copy").children(
-                            h.div.class("oa-app-local-composer-banner-title").children(
-                              Icon(h, { name: supported ? "download" : "warning", size: 13 }),
-                              h.span(
-                                supported
-                                  ? `Download ${activeVariant.name} (${formatLocalBytes(activeVariant.expectedBytes)}) to run locally at $0.00.`
-                                  : activeVariant.hardwareReason ||
-                                    "Local inference requires Apple Silicon ≥ 12 GB RAM or NVIDIA GPU ≥ 8 GB VRAM."
-                              )
-                            )
-                          ),
-                          h.div.class("oa-app-local-composer-banner-actions").children(
-                            supported
-                              ? Button(h, {
-                                  color: "primary",
-                                  variant: "solid",
-                                  size: "xs",
-                                  disabled: model.localModelActionBusy,
-                                  attrs: { "data-testid": "app-local-composer-download-btn" },
-                                  onClick: AppMsg.LocalModelClickedDownload({
-                                    variantId: activeVariant.id
-                                  }),
-                                  children: [
-                                    Icon(h, { name: "download", size: 12 }),
-                                    h.span("Download")
-                                  ]
-                                })
-                              : null,
-                            Button(h, {
+                      return ComposerStatusBanner(h, {
+                        key: "app-local-download-banner",
+                        testId: "app-local-download-banner",
+                        ring: supported ? { state: "idle" } : { state: "semantic", tone: "alert" },
+                        title: supported
+                          ? `${activeVariant.name} · ${formatLocalBytes(activeVariant.expectedBytes)}`
+                          : "No local hardware",
+                        detail: supported
+                          ? undefined
+                          : activeVariant.hardwareReason ||
+                            "Local inference requires Apple Silicon ≥ 12 GB RAM or NVIDIA GPU ≥ 8 GB VRAM.",
+                        action: supported
+                          ? Button(h, {
+                              color: "primary",
+                              variant: "solid",
+                              size: "xs",
+                              disabled: model.localModelActionBusy,
+                              attrs: { "data-testid": "app-local-composer-download-btn" },
+                              onClick: AppMsg.LocalModelClickedDownload({
+                                variantId: activeVariant.id
+                              }),
+                              children: "Download"
+                            })
+                          : Button(h, {
                               color: "secondary",
                               variant: "outline",
                               size: "xs",
                               attrs: { "data-testid": "app-local-composer-settings-btn" },
                               onClick: AppMsg.RequestedOpenLocalModelsSettings(),
-                              children: "Local Models"
-                            })
-                          )
-                        )
+                              children: "Local models"
+                            }),
+                        more: supported ? MoreMenu(h, {
+                          key: "app-local-composer-more",
+                          label: "More",
+                          align: "end",
+                          side: "top",
+                          testId: "app-local-composer-more",
+                          items: [{ value: "settings", label: "Local models" }],
+                          onPick: (value) =>
+                            value === "settings" ? AppMsg.RequestedOpenLocalModelsSettings() : undefined
+                        }) : undefined
+                      })
                     }
                     return null
                   })(),

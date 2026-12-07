@@ -13,7 +13,8 @@ import type { DesktopHostState } from "@openagentsinc/shared/desktop-bridge.ts"
 import { ErrorBanner, OfflineOutboxIndicator, renderEmptyHero, renderTodosPanel, renderTranscript, ThreadDetailsCard, ThreadFindBar } from "@openagentsinc/ui/ai"
 import type { OAComposerRuntimeOption } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Alert, Button, EmptyMessage, LoadingIndicator, Select } from "@openagentsinc/ui/primitives"
+import { Alert, Button, EmptyMessage, LoadingIndicator, MoreMenu, Select } from "@openagentsinc/ui/primitives"
+import { ComposerStatusBanner } from "@openagentsinc/ui/workbench"
 import { LazyTerminalWorkspace } from "@openagentsinc/ui/terminal"
 import { resolveTheme } from "@openagentsinc/ui/tokens"
 import { generateFallbackPromptSuggestions } from "../../acp/normalizer.ts"
@@ -248,28 +249,21 @@ export const renderActiveSessionChatMain = (
         : null,
 
       model.activeConversationArchived
-        ? h.div
-            .class(
-              "mx-auto mt-2 flex w-full max-w-3xl items-center justify-between gap-2 rounded-lg border border-default bg-surface-secondary px-3 py-2 text-xs text-secondary"
-            )
-            .attrs({
-              role: "status",
-              "data-testid": "archived-thread-banner"
-            })
-            .children(
-              h.span.class("inline-flex items-center gap-1.5").children(
-                Icon(h, { name: "archive", size: 13 }),
-                "Archived thread (read-only). Restore to resume messaging."
-              ),
-              Button(h, {
+        ? h.div.class("mx-auto mt-2 w-full max-w-3xl px-3").children(
+            ComposerStatusBanner(h, {
+              key: "archived-thread-banner",
+              testId: "archived-thread-banner",
+              title: "Archived",
+              action: Button(h, {
                 color: "primary",
                 variant: "solid",
-                size: "2xs",
+                size: "xs",
                 attrs: { "data-testid": "archived-thread-restore-btn" },
                 onClick: AppMessage.RestoredActiveArchivedThread(),
-                children: [Icon(h, { name: "rotate-ccw", size: 12 }), "Restore"]
+                children: "Restore"
               })
-            )
+            })
+          )
         : null,
 
       (streamError !== null && streamError !== model.dismissedStreamError) ||
@@ -471,49 +465,43 @@ export const renderActiveSessionChatMain = (
               })(),
 
               showZeroCreditsBanner
-                ? h.div
-                    .class(
-                      "mx-auto mb-2.5 flex w-full max-w-3xl flex-wrap items-center justify-between gap-2.5 rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-2.5 text-xs text-primary"
-                    )
-                    .attrs({
-                      role: "status",
-                      "data-testid": "zero-credits-banner"
+                ? h.div.class("mx-auto mb-2 w-full max-w-3xl px-3").children(
+                    ComposerStatusBanner(h, {
+                      key: "zero-credits-banner",
+                      testId: "zero-credits-banner",
+                      ring: { state: "semantic", tone: "warn" },
+                      title: "$0 credits",
+                      action: canClaimStarterCredits
+                        ? Button(h, {
+                            color: "primary",
+                            variant: "solid",
+                            size: "xs",
+                            attrs: { "data-testid": "zero-credits-claim-btn" },
+                            onClick: AppMessage.OpenedClaimCredits(),
+                            children: "Claim $100"
+                          })
+                        : Button(h, {
+                            color: "primary",
+                            variant: "solid",
+                            size: "xs",
+                            attrs: { "data-testid": "zero-credits-billing-btn" },
+                            onClick: AppMessage.OpenedSettings({ section: "usage" }),
+                            children: "Add credits"
+                          }),
+                      more: MoreMenu(h, {
+                        key: "zero-credits-more",
+                        label: "More",
+                        align: "end",
+                        side: "top",
+                        testId: "zero-credits-more",
+                        items: [{ value: "keys", label: "API keys" }],
+                        onPick: (value) =>
+                          value === "keys"
+                            ? AppMessage.OpenedSettings({ section: "accounts" })
+                            : undefined
+                      })
                     })
-                    .children(
-                      h.span.class("inline-flex items-center gap-2").children(
-                        Icon(h, { name: "warning", size: 14 }),
-                        canClaimStarterCredits
-                          ? "You have $0.00 in cloud credits. Connect GitHub to claim $100 in free starter credits, or connect your own API key."
-                          : "You have $0.00 in cloud credits remaining. Add credits or connect your own API key before sending."
-                      ),
-                      h.div.class("flex flex-wrap items-center gap-1.5").children(
-                        canClaimStarterCredits
-                          ? Button(h, {
-                              color: "primary",
-                              variant: "solid",
-                              size: "2xs",
-                              attrs: { "data-testid": "zero-credits-claim-btn" },
-                              onClick: AppMessage.OpenedClaimCredits(),
-                              children: "Claim $100 Free Credits"
-                            })
-                          : Button(h, {
-                              color: "primary",
-                              variant: "solid",
-                              size: "2xs",
-                              attrs: { "data-testid": "zero-credits-billing-btn" },
-                              onClick: AppMessage.OpenedSettings({ section: "usage" }),
-                              children: "Billing & Credits"
-                            }),
-                        Button(h, {
-                          color: "secondary",
-                          variant: "outline",
-                          size: "2xs",
-                          attrs: { "data-testid": "zero-credits-keys-btn" },
-                          onClick: AppMessage.OpenedSettings({ section: "accounts" }),
-                          children: "API Keys"
-                        })
-                      )
-                    )
+                  )
                 : null,
 
               Composer(h, {

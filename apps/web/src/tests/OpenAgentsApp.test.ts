@@ -3856,9 +3856,11 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* TestHost.settle
           yield* play
             .expect(Locator.testId("app-local-download-banner"))
-            .toHaveText(/Downloading Fast Decode \(DSpark\)…/)
+            .toHaveText(/^Fast Decode \(DSpark\) \d+%/)
           // Return to Settings and restore idle snapshot before 1-click Install DSpark
-          yield* play.click(Locator.testId("app-local-composer-settings-btn"))
+          yield* play.click(Locator.testId("app-local-composer-more"))
+          yield* TestHost.settle
+          yield* play.click(Locator.text("Local models"))
           yield* TestHost.settle
           emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
           yield* TestHost.settle
@@ -3951,11 +3953,13 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* play.expect(Locator.testId("app-local-cloud-auth-banner")).toExist()
           yield* play
             .expect(Locator.testId("app-local-cloud-auth-banner"))
-            .toHaveText(/Log in to run Gemini 4 Neon on OpenAgents Cloud/)
+            .toHaveText(/^Gemini 4 Neon needs login/)
           yield* play.type(Locator.testId("app-input"), "Refactor foo.ts locally")
           yield* play.expect(Locator.testId("app-submit")).toHaveAttribute("aria-disabled", "true")
-          // Clicking "Use Inkling 2 Mini ($0)" switches back to local and preserves the user's draft
-          yield* play.click(Locator.testId("app-local-cloud-switch-local-btn"))
+          // More -> "Use Inkling 2 Mini" switches back to local and preserves the user's draft
+          yield* play.click(Locator.testId("app-local-cloud-more"))
+          yield* TestHost.settle
+          yield* play.click(Locator.text("Use Inkling 2 Mini"))
           yield* TestHost.settle
           yield* play.expect(Locator.testId("app-local-cloud-auth-banner")).toBeAbsent()
           yield* play.click(Locator.testId("app-submit"))
