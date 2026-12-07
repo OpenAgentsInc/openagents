@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect"
 import { McpServer } from "effect/ai"
+import { DARKLIT, DARKLIT_FRAME_BACKDROP_CSS } from "./darklit.ts"
 
 /**
  * Pure Effect implementation of MCP Apps (`io.modelcontextprotocol/ui`):
@@ -108,13 +109,17 @@ const escapeHtmlAttr = (value: string): string =>
 /**
  * Injects the strict MCP Apps CSP `<meta>` tag into guest HTML before mounting inside
  * `<iframe sandbox="allow-scripts" srcdoc="...">`.
+ *
+ * The guest document is not ours, so it keeps its own layout and scrolling. It
+ * gets a `#000000` backdrop and no overscroll bounce, placed first so the
+ * guest's own styles win.
  */
 export const prepareSandboxedMcpAppHtml = (
   rawHtml: string,
   csp?: McpAppCspConfig | undefined
 ): string => {
   const cspHeader = buildMcpAppCsp(csp)
-  const metaTag = `<meta http-equiv="Content-Security-Policy" content="${escapeHtmlAttr(cspHeader)}">`
+  const metaTag = `<meta http-equiv="Content-Security-Policy" content="${escapeHtmlAttr(cspHeader)}"><style id="oa-frame-backdrop">${DARKLIT_FRAME_BACKDROP_CSS}</style>`
   const headMatch = /<head(\s[^>]*)?>/i.exec(rawHtml)
   if (headMatch) {
     const insertAt = headMatch.index + headMatch[0].length
@@ -167,7 +172,8 @@ export const buildMcpAppInitializeResponse = (
   options?: {
     readonly hostName?: string | undefined
     readonly hostVersion?: string | undefined
-    readonly theme?: "dark" | "light" | undefined
+    /** Accepted for older callers and ignored: the host theme is always Darklit (dark). */
+    readonly theme?: string | undefined
   }
 ) => ({
   jsonrpc: "2.0" as const,
@@ -184,7 +190,7 @@ export const buildMcpAppInitializeResponse = (
       logging: {}
     },
     hostContext: {
-      theme: options?.theme ?? "dark",
+      theme: "dark",
       displayMode: "inline"
     }
   }
@@ -202,16 +208,19 @@ export const buildMcpAppToolResultNotification = (toolResult: unknown) => ({
 export const OPENAGENTS_STATUS_APP_URI = "ui://openagents/control-plane-status" as const
 
 const CONTROL_PLANE_STATUS_APP_HTML = `<!doctype html>
-<html lang="en" data-theme="dark" data-color-theme="institute-noir">
+<html lang="en" data-theme="dark" data-color-theme="darklit">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#09090a" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="${DARKLIT.void}" />
   <title>OpenAgents Control Plane</title>
   <style>
-    :root { color-scheme: dark light; --color-surface: #09090a; --color-surface-secondary: #0b0b0c; --color-text: #f3f2ee; --color-text-secondary: #ffffff8f; --color-border: #222222; font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif; }
+    :root { color-scheme: dark; --color-surface: ${DARKLIT.void}; --color-surface-secondary: ${DARKLIT.surface0}; --color-text: ${DARKLIT.inkPrimary}; --color-text-secondary: ${DARKLIT.inkBody}; --color-border: ${DARKLIT.hairline}; font-family: ${DARKLIT.fontSans}; -webkit-font-smoothing: antialiased; }
+    /* The host sizes this inline frame to the document, so the document keeps its own height. It never bounces. */
+    ${DARKLIT_FRAME_BACKDROP_CSS}
     body { margin: 0; padding: 14px; background: var(--color-surface); color: var(--color-text); }
-    .card { border: 1px solid var(--color-border); background: var(--color-surface-secondary); border-radius: 10px; padding: 12px 14px; }
+    .card { border: 1px solid var(--color-border); background: var(--color-surface-secondary); border-radius: ${DARKLIT.radiusCard}; padding: 12px 14px; }
     .title { font-size: 13px; font-weight: 600; margin: 0 0 6px 0; }
     .meta { font-size: 12px; color: var(--color-text-secondary); margin: 0; white-space: pre-wrap; }
   </style>

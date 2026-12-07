@@ -10,10 +10,24 @@
   box-sizing: border-box;
 }
 
+/* Fixed viewport, no page bounce: the page never scrolls, #root is the one scroll container. */
+html,
 body {
+  height: 100%;
   margin: 0;
-  background: var(--color-surface);
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--oa-void);
   color: var(--color-text);
+}
+
+#root {
+  position: fixed;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: none;
+  background: var(--oa-void);
 }
 
 .oa-shell {

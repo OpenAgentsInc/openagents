@@ -4,6 +4,7 @@ import { Schema } from "effect"
 import { ProjectLibraryItem } from "@openagentsinc/shared/teams-projects.ts"
 import { McpAppFrame } from "../ai/index.ts"
 import { Icon } from "../icons/index.ts"
+import { DARKLIT_TOKENS } from "../tokens/index.ts"
 import {
   Button,
   ButtonLink,
@@ -35,9 +36,9 @@ const wrapSvgInHtmlShell = (svgContent: string, title: string): string =>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtmlText(title)}</title>
   <style>
-    :root { color-scheme: dark light; }
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: transparent; }
-    body { display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
+    :root { color-scheme: dark; }
+    html { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: ${DARKLIT_TOKENS.void}; }
+    body { margin: 0; position: fixed; inset: 0; overflow: auto; overscroll-behavior: none; background: ${DARKLIT_TOKENS.void}; display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; }
     svg { max-width: 100%; max-height: 100%; height: auto; display: block; }
   </style>
 </head>
@@ -245,7 +246,7 @@ export const ProjectArtifactViewer = Html.component({
               title: item.title,
               "data-testid": "artifact-viewer-pdf"
             })
-            .class("h-[56vh] w-full rounded-lg border border-subtle bg-white")
+            .class("h-[56vh] w-full rounded-lg border border-subtle bg-surface")
           : isImage
             ? h.div.class("flex flex-col items-center gap-3").children(
               Image(h, {

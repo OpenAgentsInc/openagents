@@ -1,5 +1,6 @@
 // Firm reason: 1 (Shared Effect Schemas, capacity rollup math, /surface MCP App HTML synthesizer, and revisioned library bridge contracts for Wave 4).
 import * as Schema from "effect/Schema"
+import { DARKLIT, DARKLIT_FIXED_VIEWPORT_CSS } from "./darklit.ts"
 import { MCP_APP_MIME_TYPE } from "./mcp-apps.ts"
 
 export const WorkItemKindSchema = Schema.Literals([
@@ -402,23 +403,25 @@ export const renderInteractiveDecisionSurfaceHtml = (input: {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
   <title>${escapeHtml(input.title)}</title>
   <style>
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
+    ${DARKLIT_FIXED_VIEWPORT_CSS}
     body {
       margin: 0;
       padding: 16px;
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
-      background: #09090b;
-      color: #fafafa;
+      font-family: ${DARKLIT.fontSans};
+      -webkit-font-smoothing: antialiased;
+      color: ${DARKLIT.inkPrimary};
     }
     .surface {
       max-width: 720px;
       margin: 0 auto;
-      border: 1px solid #27272a;
-      border-radius: 10px;
-      background: #121215;
+      border: 1px solid ${DARKLIT.hairline};
+      border-radius: ${DARKLIT.radiusCard};
+      background: ${DARKLIT.surface0};
       padding: 18px;
     }
     .eyebrow {
@@ -427,28 +430,28 @@ export const renderInteractiveDecisionSurfaceHtml = (input: {
       font-size: 11px;
       letter-spacing: 0.06em;
       text-transform: uppercase;
-      color: #a1a1aa;
+      color: ${DARKLIT.inkMuted};
       margin-bottom: 8px;
     }
-    h1 { font-size: 16px; font-weight: 600; margin: 0 0 6px; color: #fafafa; }
-    p { font-size: 13px; line-height: 1.5; color: #d4d4d8; margin: 0 0 14px; }
+    h1 { font-size: 16px; font-weight: 600; margin: 0 0 6px; color: ${DARKLIT.inkPrimary}; }
+    p { font-size: 13px; line-height: 1.5; color: ${DARKLIT.inkBody}; margin: 0 0 14px; }
     .banner {
       padding: 9px 12px;
       border-radius: 8px;
-      background: #18181b;
-      border: 1px solid #3f3f46;
+      background: ${DARKLIT.surface1};
+      border: 1px solid ${DARKLIT.hairlineStrong};
       font-size: 12px;
-      color: #e4e4e7;
+      color: ${DARKLIT.inkPrimary};
       margin-bottom: 12px;
     }
-    .sec { margin-top: 14px; border-top: 1px solid #27272a; padding-top: 12px; display: flex; flex-direction: column; gap: 6px; }
-    .sec-hd { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: #a1a1aa; margin-bottom: 2px; }
-    .work-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: 7px; border: 1px solid #27272a; background: #18181b; }
-    .work-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #f4f4f5; }
-    .days { font-family: ui-monospace, monospace; font-size: 11px; color: #a1a1aa; }
+    .sec { margin-top: 14px; border-top: 1px solid ${DARKLIT.hairlineSubtle}; padding-top: 12px; display: flex; flex-direction: column; gap: 6px; }
+    .sec-hd { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: ${DARKLIT.inkMuted}; margin-bottom: 2px; }
+    .work-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-radius: ${DARKLIT.radiusControl}; border: 1px solid ${DARKLIT.hairline}; background: ${DARKLIT.surface1}; }
+    .work-meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: ${DARKLIT.inkPrimary}; }
+    .days { font-family: ${DARKLIT.fontMono}; font-size: 11px; color: ${DARKLIT.inkMuted}; }
     .work-actions { display: flex; gap: 4px; flex-wrap: wrap; }
-    .disp-btn { padding: 4px 8px; border-radius: 6px; border: 1px solid #27272a; background: #121215; color: #d4d4d8; font-size: 11px; cursor: pointer; }
-    .disp-btn.active, .disp-btn:hover { border-color: #71717a; background: #27272a; color: #fafafa; }
+    .disp-btn { padding: 4px 8px; border-radius: ${DARKLIT.radiusControl}; border: 1px solid ${DARKLIT.hairline}; background: ${DARKLIT.surface0}; color: ${DARKLIT.inkBody}; font-size: 11px; cursor: pointer; }
+    .disp-btn.active, .disp-btn:hover { border-color: ${DARKLIT.hairlineStrong}; background: ${DARKLIT.surface2}; color: ${DARKLIT.inkPrimary}; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; }
     .opt-btn {
       display: flex;
@@ -456,15 +459,15 @@ export const renderInteractiveDecisionSurfaceHtml = (input: {
       gap: 8px;
       padding: 9px 11px;
       border-radius: 8px;
-      border: 1px solid #27272a;
-      background: #18181b;
-      color: #f4f4f5;
+      border: 1px solid ${DARKLIT.hairline};
+      background: ${DARKLIT.surface1};
+      color: ${DARKLIT.inkPrimary};
       font-size: 12px;
       font-weight: 500;
       cursor: pointer;
       text-align: left;
     }
-    .opt-btn:hover { border-color: #71717a; background: #27272a; }
+    .opt-btn:hover { border-color: ${DARKLIT.hairlineStrong}; background: ${DARKLIT.surface2}; }
     .idx {
       display: inline-flex;
       width: 18px;
@@ -472,11 +475,11 @@ export const renderInteractiveDecisionSurfaceHtml = (input: {
       align-items: center;
       justify-content: center;
       border-radius: 4px;
-      background: #27272a;
+      background: ${DARKLIT.surface3};
       font-size: 11px;
-      color: #a1a1aa;
+      color: ${DARKLIT.inkMuted};
     }
-    .status { margin-top: 12px; font-size: 11px; color: #a1a1aa; min-height: 16px; }
+    .status { margin-top: 12px; font-size: 11px; color: ${DARKLIT.inkMuted}; min-height: 16px; }
   </style>
 </head>
 <body>

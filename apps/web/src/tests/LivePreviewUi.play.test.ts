@@ -369,7 +369,7 @@ describe("WP-4.1 Monochrome PreviewPane, Element Picker -> Composer ContextChip 
       assert.include(rendered.html, 'referrerpolicy="no-referrer"')
       assert.include(rendered.html, "default-src")
       assert.include(rendered.html, "connect-src")
-      assert.include(rendered.html, "--bg-surface:#09090a")
+      assert.include(rendered.html, "--bg-surface:#000000")
       assert.include(rendered.html, "Gateway")
       assert.notInclude(rendered.html, "openagents-html-render")
 
@@ -391,13 +391,15 @@ describe("WP-4.1 Monochrome PreviewPane, Element Picker -> Composer ContextChip 
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("html-render-zoom-reset")).toHaveText("100%")
 
-      // 3. Standalone HtmlRenderFrame light theme check
+      // 3. There is no light mode: an old "light" value still renders Darklit
       const lightRendered = yield* ssr(HtmlRenderFrame, {
         artifact,
         theme: "light",
         testId: "html-render-light"
       })
-      assert.include(lightRendered.html, "--bg-surface:#ffffff")
+      assert.include(lightRendered.html, "--bg-surface:#000000")
+      assert.notInclude(lightRendered.html, "#ffffff")
+      assert.include(lightRendered.html, "color-scheme:dark")
       assert.include(lightRendered.html, 'sandbox="allow-scripts"')
     }).pipe(Effect.provide(TestHost.layer()))
   )

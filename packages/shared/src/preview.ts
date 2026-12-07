@@ -8,6 +8,7 @@
  * `node --experimental-strip-types` (where only `convex` is installed).
  */
 
+import { DARKLIT } from "./darklit.ts"
 import type { ImageAttachmentWire } from "./wire-encode.ts"
 
 // ---- Constants & Error Codes ----
@@ -1418,59 +1419,34 @@ export const buildHtmlRenderCsp = (): string =>
   ].join("; ")
 
 /**
- * OpenAgents monochrome black-and-white CSS theme variables injected into every
- * inline `html_render` reply so visual diagrams/charts match Institute Noir & Light mode.
+ * Darklit CSS variables injected into every inline `html_render` reply so
+ * diagrams and charts match the app. Darklit is the only theme: there is no
+ * light variant.
  */
 export const MONOCHROME_HTML_RENDER_THEME_DARK: Readonly<Record<string, string>> = {
-  "--bg-surface": "#09090a",
-  "--bg-surface-secondary": "#111113",
-  "--bg-surface-elevated": "#18181b",
-  "--text-primary": "#f3f2ee",
-  "--text-secondary": "rgba(255, 255, 255, 0.64)",
-  "--text-tertiary": "rgba(255, 255, 255, 0.42)",
-  "--border-default": "rgba(255, 255, 255, 0.14)",
-  "--border-subtle": "rgba(255, 255, 255, 0.08)",
-  "--border-strong": "rgba(255, 255, 255, 0.24)",
-  "--background": "#09090a",
-  "--foreground": "#f3f2ee",
-  "--card": "#111113",
-  "--card-foreground": "#f3f2ee",
-  "--muted": "#161618",
-  "--muted-foreground": "rgba(255, 255, 255, 0.58)",
-  "--border": "rgba(255, 255, 255, 0.14)",
-  "--primary": "#f3f2ee",
-  "--primary-foreground": "#09090a",
-  "--accent": "#242427",
-  "--accent-foreground": "#f3f2ee",
-  "--radius": "0.5rem",
-  "--font-sans": 'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
-  "--font-mono": 'ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, monospace'
-}
-
-export const MONOCHROME_HTML_RENDER_THEME_LIGHT: Readonly<Record<string, string>> = {
-  "--bg-surface": "#ffffff",
-  "--bg-surface-secondary": "#f6f6f7",
-  "--bg-surface-elevated": "#ffffff",
-  "--text-primary": "#0a0a0b",
-  "--text-secondary": "rgba(10, 10, 11, 0.64)",
-  "--text-tertiary": "rgba(10, 10, 11, 0.42)",
-  "--border-default": "rgba(10, 10, 11, 0.14)",
-  "--border-subtle": "rgba(10, 10, 11, 0.08)",
-  "--border-strong": "rgba(10, 10, 11, 0.24)",
-  "--background": "#ffffff",
-  "--foreground": "#0a0a0b",
-  "--card": "#f6f6f7",
-  "--card-foreground": "#0a0a0b",
-  "--muted": "#f0f0f2",
-  "--muted-foreground": "rgba(10, 10, 11, 0.58)",
-  "--border": "rgba(10, 10, 11, 0.14)",
-  "--primary": "#0a0a0b",
-  "--primary-foreground": "#ffffff",
-  "--accent": "#e9e9ec",
-  "--accent-foreground": "#0a0a0b",
-  "--radius": "0.5rem",
-  "--font-sans": 'ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif',
-  "--font-mono": 'ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Consolas, monospace'
+  "--bg-surface": DARKLIT.void,
+  "--bg-surface-secondary": DARKLIT.surface0,
+  "--bg-surface-elevated": DARKLIT.surface1,
+  "--text-primary": DARKLIT.inkPrimary,
+  "--text-secondary": DARKLIT.inkBody,
+  "--text-tertiary": DARKLIT.inkMuted,
+  "--border-default": DARKLIT.hairline,
+  "--border-subtle": DARKLIT.hairlineSubtle,
+  "--border-strong": DARKLIT.hairlineStrong,
+  "--background": DARKLIT.void,
+  "--foreground": DARKLIT.inkPrimary,
+  "--card": DARKLIT.surface0,
+  "--card-foreground": DARKLIT.inkPrimary,
+  "--muted": DARKLIT.surface2,
+  "--muted-foreground": DARKLIT.inkMuted,
+  "--border": DARKLIT.hairline,
+  "--primary": DARKLIT.inkPrimary,
+  "--primary-foreground": DARKLIT.inkInverse,
+  "--accent": DARKLIT.surface3,
+  "--accent-foreground": DARKLIT.inkPrimary,
+  "--radius": DARKLIT.radiusControl,
+  "--font-sans": DARKLIT.fontSans,
+  "--font-mono": DARKLIT.fontMono
 }
 
 const VIEWPORT_HEIGHT_UNIT_RE =
@@ -1533,19 +1509,21 @@ const HTML_RENDER_RESIZE_BOOTSTRAP = `<script>(function(){if(window.parent===win
 /**
  * Wraps raw HTML with:
  *  1. Strict default-deny CSP `<meta>` (always prepended first in `<head>`),
- *  2. OpenAgents monochrome B&W CSS variables (dark + light media/theme support),
+ *  2. Darklit CSS variables on a `#000000` ground,
  *  3. Safe resize & link `postMessage` bootstrap.
+ *
+ * The content is not ours and the host sizes the frame to the document's
+ * height, so the document keeps its own scrolling. It never bounces.
+ *
+ * `opts.theme` is accepted for older callers and ignored: the result is always Darklit.
  */
 export const prepareMonochromeHtmlRenderDocument = (
   rawHtml: string,
-  opts?: { readonly theme?: "dark" | "light" | undefined }
+  _opts?: { readonly theme?: string | undefined }
 ): string => {
   const csp = buildHtmlRenderCsp()
   const cspMeta = `<meta http-equiv="Content-Security-Policy" content="${escapeHtmlAttr(csp)}">`
-  const theme = opts?.theme ?? "dark"
-  const activeVars =
-    theme === "light" ? MONOCHROME_HTML_RENDER_THEME_LIGHT : MONOCHROME_HTML_RENDER_THEME_DARK
-  const styleBlock = `<style id="oa-html-render-theme">:root{color-scheme:${theme};${cssVarsBlock(activeVars)}}html{box-sizing:border-box;background:var(--bg-surface);color:var(--text-primary);font-family:var(--font-sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}*,*::before,*::after{box-sizing:inherit}body{margin:0;padding:12px;background:transparent;color:var(--text-primary)}code,pre,kbd{font-family:var(--font-mono)}</style>`
+  const styleBlock = `<style id="oa-html-render-theme">:root{color-scheme:dark;${cssVarsBlock(MONOCHROME_HTML_RENDER_THEME_DARK)}}html{box-sizing:border-box;overscroll-behavior:none;background:var(--bg-surface);color:var(--text-primary);font-family:var(--font-sans);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}*,*::before,*::after{box-sizing:inherit}body{margin:0;padding:12px;background:transparent;color:var(--text-primary)}code,pre,kbd{font-family:var(--font-mono)}</style>`
   const headInjection = `${cspMeta}<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">${styleBlock}${HTML_RENDER_RESIZE_BOOTSTRAP}`
 
   // Remove any author-provided CSP meta tags so only our strict policy governs the document

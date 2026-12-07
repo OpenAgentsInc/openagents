@@ -8,7 +8,7 @@
  * - Zero access to `window.electron`, `window.OpenAgentsDesktop`, or main-renderer cookies/storage
  * - Versioned `v1..vN` snapshots and `Preview | Code` source inspection
  */
-import { buildThemedBaseStyleTag } from "@openagentsinc/ui/tokens"
+import { buildThemedBaseStyleTag, DARKLIT_TOKENS } from "@openagentsinc/ui/tokens"
 import { protocol } from "electron"
 import fs from "node:fs"
 import { Worker } from "node:worker_threads"
@@ -105,8 +105,8 @@ function renderOfflineMermaidSvg(source) {
     const y = 24 + idx * rowH;
     pos.set(id, { x: width / 2, y: y + 22 });
     svgNodes += '<g class="oa-mmd-node" data-node-id="' + escapeHtml(id) + '">' +
-      '<rect x="170" y="' + y + '" width="300" height="44" rx="6" fill="#141416" stroke="#3f3f46" stroke-width="1.25" />' +
-      '<text x="320" y="' + (y + 27) + '" text-anchor="middle" fill="#f4f4f5" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">' +
+      '<rect x="170" y="' + y + '" width="300" height="44" rx="8" fill="${DARKLIT_TOKENS.surface2}" stroke="${DARKLIT_TOKENS.hairlineStrong}" stroke-width="1" />' +
+      '<text x="320" y="' + (y + 27) + '" text-anchor="middle" fill="${DARKLIT_TOKENS.inkPrimary}" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="13">' +
       escapeHtml(label) + "</text></g>";
   });
   let svgEdges = "";
@@ -115,12 +115,12 @@ function renderOfflineMermaidSvg(source) {
     const b = pos.get(e.to);
     if (!a || !b) return;
     svgEdges += '<line x1="' + a.x + '" y1="' + (a.y + 22) + '" x2="' + b.x + '" y2="' + (b.y - 22) +
-      '" stroke="#a1a1aa" stroke-width="1.5" marker-end="url(#oa-arrow)" />';
+      '" stroke="${DARKLIT_TOKENS.inkMuted}" stroke-width="1.25" marker-end="url(#oa-arrow)" />';
   });
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + width + " " + height +
     '" width="100%" height="' + height + '" role="img" aria-label="Mermaid diagram">' +
     '<defs><marker id="oa-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">' +
-    '<path d="M 0 0 L 10 5 L 0 10 z" fill="#a1a1aa"/></marker></defs>' +
+    '<path d="M 0 0 L 10 5 L 0 10 z" fill="${DARKLIT_TOKENS.inkMuted}"/></marker></defs>' +
     svgEdges + svgNodes + "</svg>";
 }
 
@@ -141,30 +141,35 @@ function rewritePayload({ kind, title, rawSource, cspMeta }) {
   const safeTitle = escapeHtml(title || "Artifact Preview");
   const metaTag = '<meta charset="utf-8" /><meta http-equiv="Content-Security-Policy" content="' + escapeHtml(cspMeta) + '" />';
   const lockBootstrap = '<script>(function(){try{Object.defineProperty(window,"electron",{value:undefined,configurable:false,writable:false});Object.defineProperty(window,"OpenAgentsDesktop",{value:undefined,configurable:false,writable:false});}catch(_){}})();<\\/script>';
+  // Documents we write in full (SVG, Mermaid, source views): the page never scrolls or bounces, body is the one scroller.
+  const chromeStyle = ${JSON.stringify(buildThemedBaseStyleTag({ bodyPadding: "16px", fixedViewport: true }))};
+  // A fragment we wrap may carry its own scripts, so it keeps document scrolling. Black ground, no bounce.
   const baseStyle = ${JSON.stringify(buildThemedBaseStyleTag({ bodyPadding: "16px" }))};
+  // A complete third-party document keeps its own styles. It gets a black backdrop and no bounce, placed first so its styles win.
+  const frameBackdrop = ${JSON.stringify(`<style id="oa-frame-backdrop">html{overscroll-behavior:none;background:${DARKLIT_TOKENS.void};}</style>`)};
 
   if (kind === "svg") {
     const cleanedSvg = stripDangerousConstructsStreaming(rawSource).replace(/<script\\b[\\s\\S]*?<\\/script>/gi, "");
-    return "<!DOCTYPE html><html><head>" + metaTag + "<title>" + safeTitle + "</title>" + baseStyle + lockBootstrap + "</head><body>" + cleanedSvg + "</body></html>";
+    return "<!DOCTYPE html><html><head>" + metaTag + "<title>" + safeTitle + "</title>" + chromeStyle + lockBootstrap + "</head><body>" + cleanedSvg + "</body></html>";
   }
   if (kind === "mermaid") {
     const svg = renderOfflineMermaidSvg(rawSource);
-    return "<!DOCTYPE html><html><head>" + metaTag + "<title>" + safeTitle + "</title>" + baseStyle + lockBootstrap + "</head><body>" + svg + "</body></html>";
+    return "<!DOCTYPE html><html><head>" + metaTag + "<title>" + safeTitle + "</title>" + chromeStyle + lockBootstrap + "</head><body>" + svg + "</body></html>";
   }
   if (kind === "markdown" || kind === "code") {
-    return "<!DOCTYPE html><html><head>" + metaTag + "<title>" + safeTitle + "</title>" + baseStyle + lockBootstrap + "</head><body><pre><code>" + escapeHtml(rawSource) + "</code></pre></body></html>";
+    return "<!DOCTYPE html><html><head>" + metaTag + "<title>" + safeTitle + "</title>" + chromeStyle + lockBootstrap + "</head><body><pre><code>" + escapeHtml(rawSource) + "</code></pre></body></html>";
   }
 
   // Interactive HTML artifact
   const sanitized = stripDangerousConstructsStreaming(rawSource);
-  const headInjection = metaTag + lockBootstrap;
+  const headInjection = metaTag + frameBackdrop + lockBootstrap;
   if (/<head\\b[^>]*>/i.test(sanitized)) {
     return sanitized.replace(/<head\\b[^>]*>/i, (m) => m + headInjection);
   }
   if (/<html\\b[^>]*>/i.test(sanitized)) {
     return sanitized.replace(/<html\\b[^>]*>/i, (m) => m + "<head>" + headInjection + "</head>");
   }
-  return "<!DOCTYPE html><html><head>" + headInjection + "<title>" + safeTitle + "</title>" + baseStyle + "</head><body>" + sanitized + "</body></html>";
+  return "<!DOCTYPE html><html><head>" + metaTag + lockBootstrap + "<title>" + safeTitle + "</title>" + baseStyle + "</head><body>" + sanitized + "</body></html>";
 }
 
 parentPort.on("message", (msg) => {

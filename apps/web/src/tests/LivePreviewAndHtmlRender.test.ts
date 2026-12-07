@@ -330,8 +330,11 @@ describe("WP-4.1 Live App Previews, Loopback SSRF Guard, Local Preview Tunnel & 
     )
     assert.notInclude(prepared, "default-src *")
     assert.include(prepared, "default-src &#39;none&#39;".replace(/&#39;/g, "'"))
-    assert.include(prepared, "--bg-surface:#09090a")
-    assert.include(prepared, "--text-primary:#f3f2ee")
+    assert.include(prepared, "--bg-surface:#000000")
+    assert.include(prepared, "--text-primary:#f5f5f7")
+    assert.include(prepared, "overscroll-behavior:none")
+    // There is no light mode: an old "light" value still gives Darklit.
+    assert.strictEqual(prepareMonochromeHtmlRenderDocument("<p>x</p>", { theme: "light" }).includes("#ffffff"), false)
 
     // Image magic-byte verification blocks disguised secrets
     assert.isTrue(isImageMagicBytes(ONE_PIXEL_PNG))
