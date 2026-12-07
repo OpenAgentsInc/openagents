@@ -491,16 +491,15 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
         // Stream thought, running tool call, completed tool output, file view, and final reply
         dispatchAppWorkerEvent({ kind: "thought", text: "Checking repository status." }, 1000)
         yield* play.expect(Locator.testId("ai-activity-group")).toExist()
-        // The thought is a step on the rail. Its text shows when the step opens.
-        yield* play.expect(Locator.text("Checking repository status.")).toBeAbsent()
+        // The thought is a step on the rail with its 1-line summary visible.
+        yield* play.expect(Locator.text("Checking repository status.")).toExist()
 
         dispatchAppWorkerEvent({ kind: "ask", command: "git status --short", ticket: 1 }, 1010)
-        // The running step is a ring and a 2-word title. Its command shows when it opens.
-        yield* play.expect(Locator.text("Run command")).toExist()
-        yield* play.expect(Locator.text("git status --short")).toBeAbsent()
-        yield* play.click(Locator.text("Run command"))
-        yield* play.expect(Locator.text("Running")).toExist()
+        // The running step shows a ring, count/verb title, and 1-line summary; full output shows when opened.
+        yield* play.expect(Locator.text("Running command")).toExist()
         yield* play.expect(Locator.text("git status --short")).toExist()
+        yield* play.click(Locator.text("Running command"))
+        yield* play.expect(Locator.text("Running")).toExist()
 
         dispatchAppWorkerEvent(
           {
@@ -512,13 +511,14 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           },
           2200
         )
-        yield* play.expect(Locator.text("Ran")).toExist()
+        yield* play.expect(Locator.text("Ran command")).toExist()
 
         // The open step shows the command's output
         yield* play.expect(Locator.text("M apps/desktop/main.swift")).toExist()
 
         dispatchAppWorkerEvent({ kind: "view", path: "apps/desktop/core.coax", found: true }, 2300)
-        yield* play.expect(Locator.text("Read core")).toExist()
+        yield* play.expect(Locator.text("Read file")).toExist()
+        yield* play.expect(Locator.text("core.coax")).toExist()
 
         dispatchAppWorkerEvent({ kind: "reply", text: "One modified file: `main.swift`." }, 2400)
         dispatchAppWorkerEvent({ kind: "ended", ending: "finished", text: "" }, 4000)

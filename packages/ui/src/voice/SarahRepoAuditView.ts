@@ -121,7 +121,7 @@ export const SarahRepoAuditView = <Msg>(
     .class("oa-sarah-repo-pane")
     .attrs({ "data-testid": "sarah-repo-audit-pane" })
     .children(
-      // Stepper strip showing exact guided flow on the same page
+      // Stepper strip
       h.div.class("oa-sarah-stepper").children(
         h.div
           .class(
@@ -129,7 +129,7 @@ export const SarahRepoAuditView = <Msg>(
           )
           .children(
             h.span.class(props.accountSignedIn ? "oa-sarah-sq oa-sarah-sq-ok" : "oa-sarah-sq oa-sarah-sq-ivory"),
-            h.span("01 · ACCOUNT GATE")
+            h.span("Account")
           ),
         h.div
           .class(
@@ -143,7 +143,7 @@ export const SarahRepoAuditView = <Msg>(
                   ? "oa-sarah-sq oa-sarah-sq-ivory"
                   : "oa-sarah-sq"
             ),
-            h.span("02 · ATTACH REPO")
+            h.span("Repo")
           ),
         h.div
           .class(`oa-sarah-step-cell${props.linkedConversationId ? " oa-sarah-step-active" : ""}`)
@@ -151,11 +151,11 @@ export const SarahRepoAuditView = <Msg>(
             h.span.class(
               props.linkedConversationId ? "oa-sarah-sq oa-sarah-sq-ok" : "oa-sarah-sq"
             ),
-            h.span("03 · SYNCED WEB UI CHAT")
+            h.span("Chat")
           )
       ),
 
-      // STEP 01: Guided In-Page Account Creation / Sign-In (never leaves /sarah)
+      // Account gate
       !props.accountSignedIn
         ? h.div
             .class("oa-sarah-arch-card")
@@ -164,24 +164,18 @@ export const SarahRepoAuditView = <Msg>(
               h.div.class("oa-sarah-arch-head").children(
                 h.span.class("oa-sarah-arch-head-left").children(
                   h.span.class("oa-sarah-sq oa-sarah-sq-ivory"),
-                  h.span("STEP 01 · CREATE OR LOG INTO YOUR OPENAGENTS ACCOUNT")
-                ),
-                h.span.class("oa-sarah-arch-meta").children("STAYS ON /SARAH")
+                  h.span("Account")
+                )
               ),
               h.div.class("oa-sarah-arch-body").children(
                 h.h3
                   .class("oa-sarah-arch-title")
-                  .children("Create your free OpenAgents account to attach a repository"),
-                h.p
-                  .class("oa-sarah-arch-copy")
-                  .children(
-                    "Repository PQC scans and follow-up engineering threads are saved directly to your OpenAgents workspace (/chat) so you never lose findings or your voice conversation."
-                  ),
+                  .children("Log in to scan a repo"),
                 props.authError
                   ? Alert(h, {
                       color: "danger",
                       variant: "soft",
-                      title: "Account verification notice",
+                      title: "Verification failed",
                       description: props.authError
                     })
                   : null,
@@ -194,8 +188,8 @@ export const SarahRepoAuditView = <Msg>(
                     attrs: { "data-testid": "sarah-auth-github-popup-btn" },
                     onClick: () => props.onOpenOAuthPopup("GitHubOAuth"),
                     children: [
-                      Icon(h, { name: "git-branch", size: 13 }),
-                      h.span("Continue with GitHub (Popup)")
+                      Icon(h, { name: "git-branch", size: 14 }),
+                      h.span("GitHub")
                     ]
                   }),
                   Button(h, {
@@ -206,12 +200,12 @@ export const SarahRepoAuditView = <Msg>(
                     attrs: { "data-testid": "sarah-auth-google-popup-btn" },
                     onClick: () => props.onOpenOAuthPopup("GoogleOAuth"),
                     children: [
-                      Icon(h, { name: "globe", size: 13 }),
-                      h.span("Continue with Google (Popup)")
+                      Icon(h, { name: "globe", size: 14 }),
+                      h.span("Google")
                     ]
                   })
                 ),
-                h.div.class("oa-sarah-divider-label").children("OR VERIFY WITH INSTANT EMAIL CODE"),
+                h.div.class("oa-sarah-divider-label").children("Or email code"),
                 !props.authCodeSent
                   ? h.div.class("oa-sarah-probe-input-row").children(
                       h.div.class("min-w-0 flex-1").children(
@@ -219,7 +213,7 @@ export const SarahRepoAuditView = <Msg>(
                           size: "sm",
                           type: "email",
                           value: props.authEmailDraft,
-                          placeholder: "you@company.com",
+                          placeholder: "Email",
                           ariaLabel: "Email address to create or log into OpenAgents",
                           testId: "sarah-auth-email-input",
                           disabled: props.authBusy,
@@ -238,21 +232,21 @@ export const SarahRepoAuditView = <Msg>(
                         disabled: !canSendMagic,
                         attrs: { "data-testid": "sarah-auth-send-code-btn" },
                         onClick: props.onStartMagicAuth,
-                        children: [h.span("Send 6-Digit Code")]
+                        children: [h.span("Send code")]
                       })
                     )
                   : h.div.class("oa-sarah-magic-verify").children(
                       h.p
                         .class("oa-sarah-arch-copy")
                         .children(
-                          `Enter the 6-digit verification code sent to ${props.authEmailDraft.trim()}${props.authDevCodeHint ? ` (local test code: ${props.authDevCodeHint})` : ""}:`
+                          `Code sent to ${props.authEmailDraft.trim()}${props.authDevCodeHint ? ` (${props.authDevCodeHint})` : ""}`
                         ),
                       h.div.class("oa-sarah-probe-input-row").children(
                         h.div.class("min-w-0 flex-1").children(
                           Input(h, {
                             size: "sm",
                             value: props.authCodeDraft,
-                            placeholder: "6-digit code (e.g. 123456)",
+                            placeholder: "6-digit code",
                             ariaLabel: "6-digit verification code",
                             testId: "sarah-auth-code-input",
                             disabled: props.authBusy,
@@ -271,7 +265,7 @@ export const SarahRepoAuditView = <Msg>(
                           disabled: !canVerifyCode,
                           attrs: { "data-testid": "sarah-auth-verify-code-btn" },
                           onClick: props.onVerifyMagicAuth,
-                          children: [h.span("Verify & Unlock Repo Audit")]
+                          children: [h.span("Verify")]
                         }),
                         Button(h, {
                           size: "sm",
@@ -279,7 +273,7 @@ export const SarahRepoAuditView = <Msg>(
                           variant: "ghost",
                           disabled: props.authBusy,
                           onClick: props.onResetMagicAuth,
-                          children: "Change Email"
+                          children: "Change"
                         })
                       )
                     )
@@ -292,14 +286,12 @@ export const SarahRepoAuditView = <Msg>(
               h.div.class("oa-sarah-arch-head").children(
                 h.span.class("oa-sarah-arch-head-left").children(
                   h.span.class("oa-sarah-sq oa-sarah-sq-ok"),
-                  h.span(
-                    `ACCOUNT VERIFIED · ${(props.accountEmail ?? props.accountLabel ?? "LOGGED IN").toUpperCase()}`
-                  )
+                  h.span(props.accountEmail ?? props.accountLabel ?? "Logged in")
                 ),
                 props.githubConnected
                   ? h.span
                       .class("oa-sarah-arch-meta")
-                      .children(`GITHUB LINKED${props.githubLogin ? ` · @${props.githubLogin}` : ""}`)
+                      .children(props.githubLogin ? `@${props.githubLogin}` : "GitHub")
                   : Button(h, {
                       size: "xs",
                       color: "secondary",
@@ -307,8 +299,8 @@ export const SarahRepoAuditView = <Msg>(
                       attrs: { "data-testid": "sarah-connect-github-btn" },
                       onClick: props.onConnectGitHub,
                       children: [
-                        Icon(h, { name: "git-branch", size: 11 }),
-                        h.span("Connect Private GitHub Repos")
+                        Icon(h, { name: "git-branch", size: 14 }),
+                        h.span("Connect GitHub")
                       ]
                     })
               ),
@@ -317,25 +309,25 @@ export const SarahRepoAuditView = <Msg>(
                   ? Alert(h, {
                       color: "danger",
                       variant: "soft",
-                      title: "Repository scan error",
+                      title: "Scan error",
                       description: props.repoError
                     })
                   : null,
                 props.repos.length > 0
                   ? h.div.class("oa-sarah-repo-picker-row").children(
-                      h.span.class("oa-sarah-field-label").children("CONNECTED REPOSITORIES"),
+                      h.span.class("oa-sarah-field-label").children("Repositories"),
                       Select(h, {
                         key: "sarah-connected-repo-select",
                         props: {
                           value: props.repoSlugDraft,
                           size: "sm",
                           variant: "outline",
-                          placeholder: "Choose a connected GitHub repository...",
+                          placeholder: "Pick a repository",
                           ariaLabel: "Connected GitHub repositories",
                           testId: "sarah-connected-repo-select",
                           items: props.repos.map((r) => ({
                             value: r.fullName,
-                            label: `${r.fullName} (${r.private ? "private" : "public"} · ${r.defaultBranch})`
+                            label: `${r.fullName} · ${r.defaultBranch}`
                           }))
                         },
                         onEmit: {
@@ -346,11 +338,11 @@ export const SarahRepoAuditView = <Msg>(
                   : null,
                 h.div.class("oa-sarah-repo-inputs-grid").children(
                   h.div.class("oa-sarah-field-col").children(
-                    h.span.class("oa-sarah-field-label").children("GITHUB REPOSITORY (OWNER/REPO)"),
+                    h.span.class("oa-sarah-field-label").children("Repository"),
                     Input(h, {
                       size: "sm",
                       value: props.repoSlugDraft,
-                      placeholder: "e.g. OpenAgentsInc/pqc or acme/payments-api",
+                      placeholder: "owner/repo",
                       ariaLabel: "GitHub repository owner/repo",
                       testId: "sarah-repo-slug-input",
                       disabled: props.repoScanBusy,
@@ -358,7 +350,7 @@ export const SarahRepoAuditView = <Msg>(
                     })
                   ),
                   h.div.class("oa-sarah-field-col oa-sarah-field-branch").children(
-                    h.span.class("oa-sarah-field-label").children("BRANCH"),
+                    h.span.class("oa-sarah-field-label").children("Branch"),
                     Input(h, {
                       size: "sm",
                       value: props.repoBranchDraft,
@@ -373,12 +365,11 @@ export const SarahRepoAuditView = <Msg>(
                 h.div.class("oa-sarah-field-col").children(
                   h.span
                     .class("oa-sarah-field-label")
-                    .children("CONTEXT & FOCUS NOTES FOR SARAH (OPTIONAL)"),
+                    .children("Notes"),
                   Input(h, {
                     size: "sm",
                     value: props.repoNotesDraft,
-                    placeholder:
-                      "e.g. Check auth/jwt.ts cookies, Postgres key columns, and Envoy TLS config",
+                    placeholder: "Focus area",
                     ariaLabel: "Focus notes for Sarah repository analysis",
                     testId: "sarah-repo-notes-input",
                     disabled: props.repoScanBusy,
@@ -399,12 +390,8 @@ export const SarahRepoAuditView = <Msg>(
                     attrs: { "data-testid": "sarah-run-repo-audit-btn" },
                     onClick: props.onRunRepoAudit,
                     children: [
-                      Icon(h, { name: "search", size: 13 }),
-                      h.span(
-                        props.repoAudit
-                          ? "Re-Scan Repo & Sync to Account"
-                          : "Attach Repo & Run Sarah PQC Analysis"
-                      )
+                      Icon(h, { name: "search", size: 14 }),
+                      h.span(props.repoAudit ? "Re-scan repo" : "Scan repo")
                     ]
                   }),
                   props.linkedConversationId
@@ -418,8 +405,8 @@ export const SarahRepoAuditView = <Msg>(
                           "data-testid": "sarah-open-webui-chat-link"
                         },
                         children: [
-                          h.span("Open in OpenAgents Web UI"),
-                          Icon(h, { name: "arrow-up-right", size: 12 })
+                          h.span("Open chat"),
+                          Icon(h, { name: "arrow-up-right", size: 14 })
                         ]
                       })
                     : null
@@ -427,7 +414,7 @@ export const SarahRepoAuditView = <Msg>(
               )
             ),
 
-      // STEP 03: Repo Audit Receipt + Synced OpenAgents Web UI Chat Thread
+      // Repo findings + synced chat
       props.repoAudit
         ? h.div
             .class("oa-sarah-arch-card")
@@ -436,13 +423,11 @@ export const SarahRepoAuditView = <Msg>(
               h.div.class("oa-sarah-arch-head").children(
                 h.span.class("oa-sarah-arch-head-left").children(
                   h.span.class("oa-sarah-sq oa-sarah-sq-ok"),
-                  h.span(`PQC REPO RECEIPT · ${props.repoAudit.repoSlug.toUpperCase()}`)
+                  h.span(props.repoAudit.repoSlug)
                 ),
                 h.span
                   .class("oa-sarah-arch-meta")
-                  .children(
-                    `${props.repoAudit.filesInspected.length} FILES INSPECTED / ${props.repoAudit.totalTreeFiles} TRACKED`
-                  )
+                  .children(`${props.repoAudit.filesInspected.length} / ${props.repoAudit.totalTreeFiles} files`)
               ),
               h.div.class("oa-sarah-arch-body").children(
                 ...props.repoAudit.findings.map((finding, idx) =>
@@ -459,7 +444,7 @@ export const SarahRepoAuditView = <Msg>(
                         h.code.class("oa-sarah-finding-file").children(finding.file)
                       ),
                       h.p.class("oa-sarah-finding-detail").children(finding.detail),
-                      h.p.class("oa-sarah-finding-fix").children(`FIX: ${finding.remediation}`)
+                      h.p.class("oa-sarah-finding-fix").children(finding.remediation)
                     )
                 )
               )
@@ -474,7 +459,7 @@ export const SarahRepoAuditView = <Msg>(
               h.div.class("oa-sarah-arch-head").children(
                 h.span.class("oa-sarah-arch-head-left").children(
                   h.span.class("oa-sarah-sq oa-sarah-sq-ok"),
-                  h.span("SYNCED OPENAGENTS WORKSPACE CHAT")
+                  h.span("Workspace chat")
                 ),
                 props.linkedConversationId
                   ? h.a
@@ -485,10 +470,10 @@ export const SarahRepoAuditView = <Msg>(
                         "data-testid": "sarah-synced-chat-header-link"
                       })
                       .children(
-                        `/chat/${props.linkedConversationId.slice(0, 8)}… `,
+                        "Open ",
                         Icon(h, { name: "arrow-up-right", size: 14, className: "inline-block align-[-0.125em]" })
                       )
-                  : h.span.class("oa-sarah-arch-meta").children("ATTACHES TO YOUR ACCOUNT")
+                  : null
               ),
               h.div.class("oa-sarah-arch-body").children(
                 h.div
@@ -496,14 +481,7 @@ export const SarahRepoAuditView = <Msg>(
                   .attrs({ "data-testid": "sarah-workspace-chat-thread" })
                   .children(
                     ...(props.workspaceMessages.length === 0
-                      ? [
-                          h.p
-                            .key("empty")
-                            .class("oa-sarah-arch-copy")
-                            .children(
-                              "Attach a repository above or send a message below — every turn syncs directly to your OpenAgents Web UI conversation list."
-                            )
-                        ]
+                      ? []
                       : props.workspaceMessages.map((msg) =>
                           h.div
                             .key(msg.id)
@@ -511,10 +489,10 @@ export const SarahRepoAuditView = <Msg>(
                             .children(
                               h.div.class("oa-sarah-ws-msg-role").children(
                                 msg.role === "user"
-                                  ? "YOU"
+                                  ? "You"
                                   : msg.role === "tool"
-                                    ? `TOOL · ${(msg.toolName ?? "SCAN").toUpperCase()}`
-                                    : "SARAH · SYNCED WORKSPACE"
+                                    ? (msg.toolName ?? "Tool")
+                                    : "Sarah"
                               ),
                               h.div.class("oa-sarah-ws-msg-text").children(msg.text)
                             )
@@ -525,8 +503,7 @@ export const SarahRepoAuditView = <Msg>(
                     Input(h, {
                       size: "sm",
                       value: props.workspaceChatDraft,
-                      placeholder:
-                        "Ask Sarah about a file, cookie sizing, or remediation PRs (synced to /chat)...",
+                      placeholder: "Ask anything",
                       ariaLabel: "Message synced OpenAgents workspace chat",
                       testId: "sarah-workspace-chat-input",
                       disabled: props.workspaceChatBusy,
@@ -548,14 +525,14 @@ export const SarahRepoAuditView = <Msg>(
                     disabled: props.workspaceChatDraft.trim().length === 0,
                     attrs: { "data-testid": "sarah-workspace-chat-send-btn" },
                     onClick: props.onSendWorkspaceChat,
-                    children: [h.span("Send"), Icon(h, { name: "arrow-up", size: 12 })]
+                    children: [h.span("Send"), Icon(h, { name: "arrow-up", size: 14 })]
                   })
                 )
               )
             )
         : null,
 
-      // Saved Text + WAV Audio Recording Ledger
+      // Saved archive
       h.div
         .class("oa-sarah-arch-card")
         .attrs({ "data-testid": "sarah-archive-ledger-card" })
@@ -563,20 +540,15 @@ export const SarahRepoAuditView = <Msg>(
           h.div.class("oa-sarah-arch-head").children(
             h.span.class("oa-sarah-arch-head-left").children(
               h.span.class("oa-sarah-sq oa-sarah-sq-ivory"),
-              h.span("PERSISTED CONVERSATION ARCHIVE (TEXT + RIFF WAV AUDIO)")
+              h.span("Archive")
             ),
             h.span
               .class("oa-sarah-arch-meta")
-              .children(`${props.textTurnCount} TEXT · ${props.audioRecordings.length} WAV`)
+              .children(`${props.textTurnCount} text · ${props.audioRecordings.length} audio`)
           ),
-          h.div.class("oa-sarah-arch-body").children(
-            h.p
-              .class("oa-sarah-arch-copy")
-              .children(
-                "Every voice and text turn on /sarah is persisted durably as structured text events (SessionEventStore / JSONL) and raw playable PCM16 RIFF .wav audio recordings (16 kHz user mic + 24 kHz Sarah voice in Convex File Storage)."
-              ),
-            props.audioRecordings.length > 0
-              ? h.div.class("oa-sarah-audio-list").children(
+          props.audioRecordings.length > 0
+            ? h.div.class("oa-sarah-arch-body").children(
+                h.div.class("oa-sarah-audio-list").children(
                   ...props.audioRecordings.map((rec) =>
                     h.div
                       .key(rec.audioId)
@@ -587,7 +559,7 @@ export const SarahRepoAuditView = <Msg>(
                           h.span
                             .class("oa-sarah-ws-msg-role")
                             .children(
-                              `${rec.role === "user" ? "VISITOR MIC (16 KHZ WAV)" : "SARAH VOICE (24 KHZ WAV)"} · ${Math.max(1, Math.round(rec.byteLength / 1024))} KB`
+                              `${rec.role === "user" ? "You" : "Sarah"} · ${Math.max(1, Math.round(rec.byteLength / 1024))} KB`
                             ),
                           rec.transcriptText
                             ? h.span.class("oa-sarah-audio-caption").children(rec.transcriptText)
@@ -603,8 +575,8 @@ export const SarahRepoAuditView = <Msg>(
                       )
                   )
                 )
-              : null
-          )
+              )
+            : null
         )
     )
 }

@@ -79,20 +79,18 @@ export const PUBLIC_PAGES: ReadonlyArray<PublicPageEntry> = [
     mdPath: "/docs.md",
     title: "OpenAgents Documentation",
     description:
-      "First-party documentation for OpenAgents v1.0.0: cloud workspace, MCP 2026-07-28 control plane, REST API v1, desktop host delegation, and CLI/SDK integration.",
+      "Documentation for OpenAgents: cloud workspace, MCP 2026-07-28, REST API v1, desktop hosts, and CLI.",
     schemaType: "TechArticle",
     keywords: ["docs", "documentation", "quickstart", "guide", "sdk", "cli", "workspace", "mcp", "api"],
     bodyMarkdown: (origin) => {
       const o = clean(origin)
       return `# OpenAgents Documentation
 
-OpenAgents is a unified agent workspace across web, mobile, and desktop. Every coding session runs in an isolated Linux cloud sandbox or a user-authorized desktop workstation, persists durable turn events in real time, and exposes a first-party Model Context Protocol (\`2026-07-28\`) and REST control plane.
+One agent workspace across web, mobile, and desktop. Sessions run in Linux sandboxes or your Mac with live sync, MCP \`2026-07-28\`, and REST \`v1\`.
 
 ## Quickstart
 
-### 1. Discover machine-readable surfaces
-
-Agents and developer tools can inspect OpenAgents capabilities without scraping HTML:
+### Discover
 
 \`\`\`sh
 curl -sS ${o}/.well-known/ard.json | jq .
@@ -100,9 +98,9 @@ curl -sS ${o}/.well-known/api-catalog | jq .
 curl -sS -H "Accept: text/markdown" ${o}/docs
 \`\`\`
 
-### 2. Connect to the Control Plane MCP Server
+### Connect MCP
 
-Add OpenAgents to any MCP \`2026-07-28\` Streamable HTTP host using OAuth 2.1 (RFC 9728 + RFC 8414 + PKCE \`S256\`):
+Use OAuth 2.1 (RFC 9728, RFC 8414, PKCE \`S256\`):
 
 \`\`\`json
 {
@@ -119,56 +117,56 @@ Add OpenAgents to any MCP \`2026-07-28\` Streamable HTTP host using OAuth 2.1 (R
 }
 \`\`\`
 
-### 3. Install the Sandbox SDK or CLI
+### Install SDK or CLI
 
 \`\`\`sh
 npm install @openagentsinc/ai-sdk-sandbox-openagents
 npx @openagentsinc/product-spec --help
 \`\`\`
 
-## Architecture overview
+## Architecture
 
-- **Web, Mobile & Desktop UI**: Built on Effect v4 and \`@effect/ui\` with live reactive conversation sync.
-- **Agent Execution (\`oa-worker\`)**: Compiled Coax worker running inside isolated cloud sandboxes with ephemeral \`0600\` credentials unlinked before commands run.
-- **Projects v2**: Multi-repository workspaces with coordinator routing, parallel branch threads, PR rollups, scheduled routines, encrypted MCP connectors, and a SHA-256 hash-chained Memory Ledger.
-- **Desktop Host Delegation**: Connect personal macOS or Linux GPU workstations with revocable, workspace-scoped host grants.
+- **Clients**: Web, Desktop, iOS, Android with live conversation sync.
+- **Worker**: Sandboxed execution with ephemeral credentials.
+- **Projects**: Multi-repo threads, coordinator routing, routines, connectors, memory ledger.
+- **Desktop host**: Scoped, revocable commands on your machine.
 
-## Reference guides
+## Guides
 
-- [MCP 2026-07-28 Control Plane & Progressive Gateway](${o}/docs/mcp)
-- [Control Plane REST API v1 Reference](${o}/docs/api)
-- [OpenAPI 3.1 Contract (JSON)](${o}/openapi.json)
-- [Agent Authentication Walkthrough (auth.md)](${o}/auth.md)
-- [Pricing & USD Credits Model](${o}/pricing)
-- [Autopilot Desktop & CLI Knowledge Base](${DOCS_ORIGIN}/)
-- [Modular Docs Index (llms.txt)](${o}/docs/llms.txt)`
+- [MCP Reference](${o}/docs/mcp)
+- [REST API v1](${o}/docs/api)
+- [OpenAPI 3.1](${o}/openapi.json)
+- [Agent auth](${o}/auth.md)
+- [Pricing](${o}/pricing)
+- [Knowledge base](${DOCS_ORIGIN}/)
+- [Docs index](${o}/docs/llms.txt)`
     }
   },
   {
     path: "/docs/mcp",
     mdPath: "/docs/mcp.md",
-    title: "OpenAgents MCP 2026-07-28 Server Reference",
+    title: "OpenAgents MCP Reference",
     description:
-      "Connect AI hosts and coding agents to OpenAgents via Streamable HTTP MCP 2026-07-28, Progressive MCP Gateway, and OAuth 2.1 with RFC 9728 discovery.",
+      "Streamable HTTP MCP 2026-07-28, Progressive Gateway, and OAuth 2.1 discovery.",
     schemaType: "TechArticle",
     keywords: ["mcp", "model context protocol", "oauth", "scopes", "gateway", "tools", "streamable http"],
     bodyMarkdown: (origin) => {
       const o = clean(origin)
-      return `# OpenAgents MCP 2026-07-28 Server Reference
+      return `# OpenAgents MCP Reference
 
-OpenAgents exposes two production Streamable HTTP Model Context Protocol (\`2026-07-28\`) endpoints on \`${o}\`, plus a public documentation MCP server on \`${DOCS_ORIGIN}/mcp\`.
+Streamable HTTP MCP \`2026-07-28\` endpoints on \`${o}\` and public docs MCP on \`${DOCS_ORIGIN}/mcp\`.
 
 ## Endpoints
 
-| Surface | Endpoint | Auth | Server Card |
+| Surface | Endpoint | Auth | Card |
 | --- | --- | --- | --- |
-| **Control Plane MCP** | \`POST ${o}/mcp\` | OAuth 2.1 / Bearer | [${o}/mcp/server-card](${o}/mcp/server-card) |
-| **Progressive MCP Gateway** | \`POST ${o}/mcp/gateway\` | OAuth 2.1 / Bearer | [${o}/mcp/gateway/server-card](${o}/mcp/gateway/server-card) |
-| **Documentation MCP** | \`POST ${DOCS_ORIGIN}/mcp\` | Public (none) | [${DOCS_ORIGIN}/.well-known/mcp/server-card.json](${DOCS_ORIGIN}/.well-known/mcp/server-card.json) |
+| **Control Plane** | \`POST ${o}/mcp\` | OAuth 2.1 | [${o}/mcp/server-card](${o}/mcp/server-card) |
+| **Gateway** | \`POST ${o}/mcp/gateway\` | OAuth 2.1 | [${o}/mcp/gateway/server-card](${o}/mcp/gateway/server-card) |
+| **Docs** | \`POST ${DOCS_ORIGIN}/mcp\` | None | [${DOCS_ORIGIN}/.well-known/mcp/server-card.json](${DOCS_ORIGIN}/.well-known/mcp/server-card.json) |
 
-## OAuth 2.1 & RFC 9728 discovery
+## OAuth 2.1 discovery
 
-Unauthenticated requests to \`POST ${o}/mcp\` return \`401 Unauthorized\` with a \`WWW-Authenticate\` header pointing to Protected Resource Metadata:
+Unauthenticated calls return \`401\` with \`WWW-Authenticate\` pointing to RFC 9728 metadata:
 
 \`\`\`sh
 curl -i -X POST ${o}/mcp \\
@@ -176,30 +174,28 @@ curl -i -X POST ${o}/mcp \\
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"agent","version":"1.0"}}}'
 \`\`\`
 
-Discovery documents:
-
-- Protected Resource Metadata (RFC 9728): [\`/.well-known/oauth-protected-resource/mcp\`](${o}/.well-known/oauth-protected-resource/mcp)
-- Authorization Server Metadata (RFC 8414): [\`/.well-known/oauth-authorization-server\`](${o}/.well-known/oauth-authorization-server)
-- Client ID Metadata Document (CIMD): [\`/.well-known/oauth-client.json\`](${o}/.well-known/oauth-client.json)
-- Step-by-step agent auth walkthrough: [\`/auth.md\`](${o}/auth.md)
+- Protected Resource (RFC 9728): [\`/.well-known/oauth-protected-resource/mcp\`](${o}/.well-known/oauth-protected-resource/mcp)
+- Authorization Server (RFC 8414): [\`/.well-known/oauth-authorization-server\`](${o}/.well-known/oauth-authorization-server)
+- Client Metadata: [\`/.well-known/oauth-client.json\`](${o}/.well-known/oauth-client.json)
+- Auth guide: [\`/auth.md\`](${o}/auth.md)
 
 ## Scopes
 
-- \`mcp:read\` — Read conversations, projects, desktop hosts, memory facts, and mounted connector schemas.
-- \`mcp:write\` — Create conversations, send prompts, steer/stop turns, manage projects, upsert/forget memory facts, and invoke mounted connector tools.
-- \`mcp:desktop\` — Delegate scoped shell commands (\`desktop_exec\`) and revoke grants on connected personal workstations.
+- \`mcp:read\` — Read chats, projects, hosts, memory, connector schemas.
+- \`mcp:write\` — Send messages, manage projects, edit memory, run connector tools.
+- \`mcp:desktop\` — Run \`desktop_exec\` and revoke workstation grants.
 
-## Tool surfaces
+## Tools
 
-### Direct Control Plane (\`POST ${o}/mcp\`)
+### Control Plane (\`POST ${o}/mcp\`)
 
-Exposes typed tools for conversations (\`list_conversations\`, \`create_conversation\`, \`send_message\`, \`get_conversation\`, \`steer_or_stop\`), desktop hosts (\`list_desktop_hosts\`, \`desktop_exec\`, \`revoke_desktop_host\`), projects v2 (\`list_projects\`, \`create_project\`, \`update_project\`), verifiable memory ledger (\`list_memory_facts\`, \`upsert_memory_fact\`, \`delete_memory_fact\`, \`verify_memory_ledger\`), and project MCP connectors (\`list_project_connectors\`, \`list_project_connector_tools\`, \`call_project_connector_tool\`), plus durable \`io.modelcontextprotocol/tasks\` RPCs (\`tasks/get\`, \`tasks/update\`, \`tasks/cancel\`).
+Typed tools for conversations, desktop hosts, projects, memory ledger, connectors, and \`io.modelcontextprotocol/tasks\`.
 
-### Progressive MCP Gateway (\`POST ${o}/mcp/gateway\`)
+### Gateway (\`POST ${o}/mcp/gateway\`)
 
-Exposes a constant 5-tool progressive disclosure surface (\`skills\`, \`search\`, \`describe\`, \`call\`, \`execute\`) over the control plane and all project-mounted external MCP connectors so agents never blow their context window with hundreds of tool definitions.
+Five tools (\`skills\`, \`search\`, \`describe\`, \`call\`, \`execute\`) across the control plane and mounted connectors.
 
-## Example authenticated call
+## Example
 
 \`\`\`sh
 curl -sS -X POST ${o}/mcp \\
@@ -213,40 +209,40 @@ curl -sS -X POST ${o}/mcp \\
   {
     path: "/docs/api",
     mdPath: "/docs/api.md",
-    title: "OpenAgents Control Plane REST API Reference",
+    title: "OpenAgents REST API v1",
     description:
-      "REST API v1 reference for OpenAgents: versioning, deprecation policy, RFC 9457 error model, IETF RateLimit headers, idempotency, pagination, and OpenAPI 3.1.",
+      "REST API v1 reference: versioning, RFC 9457 errors, IETF rate limits, pagination, and OpenAPI 3.1.",
     schemaType: "WebAPI",
     keywords: ["api", "rest", "openapi", "versioning", "rate limits", "errors", "problem+json", "v1"],
     bodyMarkdown: (origin) => {
       const o = clean(origin)
-      return `# OpenAgents Control Plane REST API Reference
+      return `# OpenAgents REST API v1
 
-The OpenAgents Control Plane REST API provides programmatic access to workspace health, authentication state, versioned conversations, sync, inference, and traces (\`/api/v1/*\`), projects, teams, environments, desktop hosts, memory ledger, and the progressive MCP gateway.
+Programmatic access to conversations, sync, inference, traces (\`/api/v1/*\`), projects, teams, environments, hosts, and memory.
 
-- Machine-readable OpenAPI 3.1 contract: [\`/openapi.json\`](${o}/openapi.json)
-- RFC 9727 API Catalog: [\`/.well-known/api-catalog\`](${o}/.well-known/api-catalog)
-- Agent auth guide: [\`/auth.md\`](${o}/auth.md)
+- OpenAPI 3.1: [\`/openapi.json\`](${o}/openapi.json)
+- API Catalog: [\`/.well-known/api-catalog\`](${o}/.well-known/api-catalog)
+- Auth guide: [\`/auth.md\`](${o}/auth.md)
 
-## Versioning and deprecation policy
+## Versioning
 
-- **URL path versioning**: Conversation, sync, inference, and trace APIs are explicitly versioned under \`/api/v1/\`. All API responses also carry an \`API-Version: ${API_VERSION}\` header.
-- **Deprecation guarantee**: Breaking changes are introduced under a new major path prefix (\`/api/v2/\`). Deprecated endpoints remain operational for at least **90 days** after announcement and emit standard RFC 8594 \`Deprecation: true\` and \`Sunset\` HTTP headers alongside a \`Link: <...>; rel="successor-version"\` header.
+- Versioned under \`/api/v1/\` with \`API-Version: ${API_VERSION}\`.
+- Breaking changes use a new major prefix. Deprecated routes stay live 90 days with RFC 8594 \`Deprecation\` and \`Sunset\` headers.
 
 ## Authentication
 
-Pass a scoped Bearer token obtained via OAuth 2.1 or your workspace session:
+Pass a Bearer token from OAuth 2.1 or your session:
 
 \`\`\`sh
 curl -sS ${o}/api/v1/conversations \\
   -H "Authorization: Bearer $OPENAGENTS_TOKEN"
 \`\`\`
 
-Unauthenticated requests to protected \`/api/v1/*\` endpoints return \`401 Unauthorized\` with a \`WWW-Authenticate: Bearer realm="openagents-api", resource_metadata="${o}/.well-known/oauth-protected-resource/api/v1"\` header and an RFC 9457 \`application/problem+json\` body.
+Protected routes return \`401\` with \`WWW-Authenticate\` and \`application/problem+json\`.
 
 ## Rate limits
 
-All \`/api/*\` responses include live IETF RateLimit headers computed from active per-client quota buckets so agents can throttle proactively:
+Responses carry IETF \`RateLimit\` headers:
 
 \`\`\`http
 RateLimit-Policy: "default";q=120;w=60
@@ -256,19 +252,15 @@ RateLimit-Remaining: 119
 RateLimit-Reset: 60
 \`\`\`
 
-Sensitive authentication endpoints enforce tighter per-client (and per-email) buckets:
+- \`POST /api/auth/workos/magic/verify\`: 10 / 600s per IP (5 / 600s, 15 / 3600s per email)
+- \`POST /api/auth/workos/magic/start\`: 5 / 600s per IP and email
+- \`/api/auth/*\`: 20 / 60s per IP
+- \`/ask\`: 60 / 60s per IP
+- \`/api/*\`: 120 / 60s per IP
 
-- \`POST /api/auth/workos/magic/verify\`: \`"auth-magic-verify";q=10;w=600\` per IP (plus durable per-email caps of 5 failed attempts / 600s and 15 failed attempts / 3600s persisted in Convex)
-- \`POST /api/auth/workos/magic/start\`: \`"auth-magic-start";q=5;w=600\` per IP (plus durable per-email cap of 5 requests / 600s persisted in Convex)
-- Other \`/api/auth/*\` token/OAuth endpoints: \`"auth";q=20;w=60\` per IP
-- Public NLWeb \`GET /ask\` & \`POST /ask\`: \`"public-ask";q=60;w=60\` per IP
-- General \`/api/*\` endpoints: \`"default";q=120;w=60\` per IP
+Exceeding a bucket returns \`429\` with \`Retry-After\`.
 
-When a client exceeds its quota, the API returns HTTP \`429 Too Many Requests\` with a \`Retry-After\` header (in seconds) and an RFC 9457 \`application/problem+json\` body.
-
-## Error model (RFC 9457)
-
-Error responses return structured JSON (\`application/problem+json\` or \`application/json\`) with a machine-readable \`code\`, human-readable \`title\` / \`detail\`, \`status\`, and \`resolution\` guidance:
+## Errors (RFC 9457)
 
 \`\`\`json
 {
@@ -278,16 +270,16 @@ Error responses return structured JSON (\`application/problem+json\` or \`applic
   "code": "api_route_not_found",
   "detail": "The requested OpenAgents API route does not exist.",
   "instance": "${o}/api/v1/unknown",
-  "resolution": "Inspect available operations at ${o}/openapi.json or ${o}/.well-known/api-catalog.",
+  "resolution": "Inspect ${o}/openapi.json or ${o}/.well-known/api-catalog.",
   "documentation_url": "${o}/docs/api"
 }
 \`\`\`
 
-## Pagination, idempotency, and async turns
+## Pagination and streaming
 
-- **Pagination**: List endpoints accept \`limit\` and \`after_event_id\` / cursor parameters and return deterministic ordering.
-- **Idempotency**: Mutating turn and sync operations accept client-generated event/request identifiers and deduplicate retries safely.
-- **Async execution**: Long-running agent turns execute asynchronously inside cloud sandboxes and stream progress over Server-Sent Events at \`GET /api/v1/conversations/{id}/stream\`.`
+- **Pagination**: \`limit\` and \`after_event_id\` cursors.
+- **Idempotency**: Client event IDs deduplicate retries.
+- **Streaming**: SSE at \`GET /api/v1/conversations/{id}/stream\`.`
     }
   },
   {

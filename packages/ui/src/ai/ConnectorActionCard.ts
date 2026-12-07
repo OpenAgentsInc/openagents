@@ -313,7 +313,7 @@ export const ConnectorActionCard = Html.component({
           ),
           h.span
             .attrs({ "data-testid": "connector-action-status" })
-            .class("shrink-0 font-mono text-[11px] text-secondary")
+            .class("shrink-0 text-xs text-secondary")
             .children(badgeText)
         ),
 
@@ -329,7 +329,7 @@ export const ConnectorActionCard = Html.component({
                 h.span
                   .key(`meta-${idx}`)
                   .class(
-                    "inline-flex items-center rounded border border-subtle px-1.5 py-0.5 font-mono text-[11px] text-secondary"
+                    "inline-flex items-center rounded border border-subtle px-1.5 py-0.5 text-xs text-secondary"
                   )
                   .children(bit)
               )
@@ -372,7 +372,7 @@ export const ConnectorActionCard = Html.component({
                     children: h.span.class("inline-flex items-center gap-1.5").children(
                       Icon(h, {
                         name: action.actionKind === "reconnect" ? "refresh" : "external-link",
-                        size: 13
+                        size: 14
                       }),
                       primaryLabel
                     )
@@ -391,7 +391,7 @@ export const ConnectorActionCard = Html.component({
                     "data-testid": `connector-action-oauth-link-${action.provider}`
                   },
                   children: h.span.class("inline-flex items-center gap-1.5").children(
-                    Icon(h, { name: "external-link", size: 13 }),
+                    Icon(h, { name: "external-link", size: 14 }),
                     `Open ${action.providerLabel} OAuth`
                   )
                 })
@@ -404,16 +404,16 @@ export const ConnectorActionCard = Html.component({
               size: "sm",
               attrs: { "data-testid": `connector-action-nav-${action.provider}` },
               children: h.span.class("inline-flex items-center gap-1.5").children(
-                Icon(h, { name: "settings", size: 13 }),
+                Icon(h, { name: "settings", size: 14 }),
                 action.destinationLabel,
-                Icon(h, { name: "arrow-up-right", size: 12 })
+                Icon(h, { name: "arrow-up-right", size: 14 })
               )
             })
           ),
 
           h.span
             .attrs({ "data-testid": "connector-action-path-hint" })
-            .class("font-mono text-[11px] text-tertiary")
+            .class("text-xs text-tertiary")
             .children(action.destinationPathHint)
         )
       )
