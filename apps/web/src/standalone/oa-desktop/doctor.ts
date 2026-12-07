@@ -28,6 +28,12 @@ export interface DesktopDoctorReport {
   readonly ok: boolean
   readonly desktopRunning: boolean
   readonly platform: string
+  readonly mode: {
+    readonly track: "local" | "pro"
+    readonly egressPolicy: "strict_local" | "local_with_byo" | "pro_cloud"
+    readonly localReady: boolean
+    readonly proReady: boolean
+  }
   readonly control: {
     readonly found: boolean
     readonly source: string | null
@@ -183,6 +189,12 @@ export const collectDesktopDoctorReport = async (
       ok: false,
       desktopRunning: false,
       platform: `${os.platform()}/${os.arch()}`,
+      mode: {
+        track: "local",
+        egressPolicy: "local_with_byo",
+        localReady: false,
+        proReady: false
+      },
       control: {
         found: false,
         source: fs.existsSync(defaultControlPath) ? defaultControlPath : null,
@@ -275,10 +287,28 @@ export const collectDesktopDoctorReport = async (
     })
   }
 
+  const rawTrack = strOrNull(statusBody?.["runtimeTrack"] ?? statusBody?.["track"])
+  const track: "local" | "pro" = rawTrack === "pro" ? "pro" : "local"
+  const rawEgress = strOrNull(statusBody?.["egressPolicy"])
+  const egressPolicy: "strict_local" | "local_with_byo" | "pro_cloud" =
+    rawEgress === "strict_local"
+      ? "strict_local"
+      : rawEgress === "pro_cloud" && track === "pro"
+        ? "pro_cloud"
+        : track === "pro"
+          ? "pro_cloud"
+          : "local_with_byo"
+
   return {
     ok: statusRes.ok,
     desktopRunning: statusRes.ok,
     platform: `${os.platform()}/${os.arch()}`,
+    mode: {
+      track,
+      egressPolicy,
+      localReady: statusRes.ok,
+      proReady: statusRes.ok && track === "pro"
+    },
     control: {
       found: true,
       source: endpoint.source,

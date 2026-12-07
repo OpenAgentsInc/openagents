@@ -1,3 +1,6 @@
+> [!NOTE]
+> **Superseded (2026-12-07):** Multi-device sync is now implemented via Confect/Convex + `OfflineOutbox` + consent-gated `POST /api/sync/promote` under the **Two-Track Local vs. Pro Architecture**. See [docs/audits/2026-12-07-local-vs-pro-two-track-architecture-audit.md](../audits/2026-12-07-local-vs-pro-two-track-architecture-audit.md) for the canonical Local vs. Pro sync contract.
+
 # Sync across devices
 
 Status: spec, 2026-11-11. Nothing here is built yet, except where a line

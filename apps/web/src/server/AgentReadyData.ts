@@ -294,16 +294,16 @@ Error responses return structured JSON (\`application/problem+json\` or \`applic
     path: "/pricing",
     mdPath: "/pricing.md",
     title: "OpenAgents Pricing",
-    description: "Local is $0 and Apache-2.0. Cloud and teams pay as they go in USD credits.",
+    description: "Two tracks: Local is $0 and Apache-2.0 on your hardware; Pro is pay-as-you-go USD credits for cloud sync, sandboxes, and audio.",
     schemaType: "Offer",
-    keywords: ["pricing", "plans", "free", "credits", "usd", "cost", "byok", "open source", "team"],
+    keywords: ["pricing", "plans", "local", "pro", "enterprise", "free", "credits", "usd", "cost", "byok", "open source", "team"],
     layout: "statements",
     bodyMarkdown: () => `# Pricing
 
-- **Local** $0, Apache-2.0, your own model keys
-- **Cloud** pay-as-you-go USD credits
-- **Teams** usage-based USD credits, shared projects
-- **Usage** tokens and USD cost for every cloud turn
+- **Local** $0, Apache-2.0, offline on your hardware
+- **Pro** pay-as-you-go USD credits, cloud sync, sandboxes and audio
+- **Enterprise** dedicated teams, SSO, audit trails and SLAs
+- **Usage** tokens and USD cost for every Pro turn
 - **Budgets** daily project limits in USD`
   },
   {
@@ -532,7 +532,7 @@ Local Desktop & Agent Q require zero account; cloud sandboxes and hosted MCP/RES
 - [Documentation](${o}/docs) ([Markdown](${o}/docs.md)) — Quickstart, architecture, CLI/SDK, and guides
 - [MCP 2026-07-28 Reference](${o}/docs/mcp) ([Markdown](${o}/docs/mcp.md)) — Control Plane MCP, Progressive Gateway, OAuth 2.1
 - [Control Plane REST API](${o}/docs/api) ([Markdown](${o}/docs/api.md)) — \`/api/v1/\`, RFC 9457 errors, rate limits
-- [Pricing](${o}/pricing) ([Markdown](${o}/pricing.md)) — \$0 open-source local tier and pay-as-you-go cloud USD credits
+- [Pricing](${o}/pricing) ([Markdown](${o}/pricing.md)) — \$0 open-source Local track and pay-as-you-go Pro USD credits
 - [About](${o}/about) · [Privacy](${o}/privacy) · [Terms](${o}/terms)
 
 ## Modular documentation indexes
@@ -1620,7 +1620,7 @@ export const buildOpenApiSpec = (origin: string) => {
           operationId: "getUsageSummaryV1",
           tags: ["Usage"],
           summary: "Get account usage and USD credits summary",
-          description: "Returns daily/monthly token and USD spend metrics, active USD credit balance, nearest credit expiry, starter credit claim state, and active run count.",
+          description: "Returns daily/monthly token and USD spend metrics, active USD credit balance, nearest credit expiry, plan status, and active run count.",
           security: [{ BearerAuth: [] }],
           responses: {
             "200": {
@@ -1640,8 +1640,8 @@ export const buildOpenApiSpec = (origin: string) => {
         get: {
           operationId: "getCreditsStatus",
           tags: ["Usage"],
-          summary: "Get account USD credit balance and starter grant status",
-          description: "Returns the authenticated account's active expiring USD credit balance, starter grant claim status, and GitHub verification eligibility.",
+          summary: "Get account USD credit balance and Pro plan status",
+          description: "Returns the authenticated account's active USD credit balance, plan tier, and credit grant status.",
           security: [{ BearerAuth: [] }],
           responses: {
             "200": {

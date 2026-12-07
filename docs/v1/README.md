@@ -1,3 +1,6 @@
+> [!NOTE]
+> **Superseded (2026-12-07):** This November 2026 launch snapshot ("100% Cloud Mode / Zero Tailscale / Spark Wallet") has been superseded by the **Two-Track Local vs. Pro Architecture** ([docs/audits/2026-12-07-local-vs-pro-two-track-architecture-audit.md](../audits/2026-12-07-local-vs-pro-two-track-architecture-audit.md)). OpenAgents v1.0 defaults to offline Local mode (`$0.00`), offers opt-in Pro USD cloud credits (zero Bitcoin/Lightning/Wallet UI in v1.0), and supports direct local pairing.
+
 # OpenAgents v1.0.0 — Definitive Launch Specification
 
 **Target Launch Date:** Monday, November 30, 2026  

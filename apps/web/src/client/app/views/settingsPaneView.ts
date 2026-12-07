@@ -239,21 +239,19 @@ export const renderAppSettingsPane = (
               signInTestId: "app-settings-signin-btn",
               signOutTestId: "app-settings-signout"
             }),
-            !isLocalOnly
-              ? LinkRow(h, {
-                  key: "settings-row-environments",
-                  icon: "git-branch",
-                  label: "Environments",
-                  ...(environmentValue !== undefined ? { value: environmentValue } : {}),
-                  onOpen: AppMsg.EnvOpenedEnvironments(),
-                  hint: {
-                    id: "app-settings-hint-environments",
-                    sentence: "Sandboxes and machines your agents run on."
-                  },
-                  testId: "app-settings-environments",
-                  openTestId: "app-settings-environments-btn"
-                })
-              : null,
+            LinkRow(h, {
+              key: "settings-row-environments",
+              icon: "git-branch",
+              label: "Environments",
+              ...(environmentValue !== undefined ? { value: environmentValue } : {}),
+              onOpen: AppMsg.EnvOpenedEnvironments(),
+              hint: {
+                id: "app-settings-hint-environments",
+                sentence: "Sandboxes and machines your agents run on."
+              },
+              testId: "app-settings-environments",
+              openTestId: "app-settings-environments-btn"
+            }),
             swarmRow,
             !isLocalOnly
               ? LinkRow(h, {

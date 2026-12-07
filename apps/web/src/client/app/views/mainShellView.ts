@@ -120,22 +120,10 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     const activeModelBypassesCloudCredits =
       activeModelIsAgentQ || activeModelIsPsionic || activeModelIsSubq || activeModelIsFireworks
     const accountLabel = isLocalOnly
-      ? "Local mode"
+      ? "Local"
       : model.authLabel.trim() || model.authEmail.trim() || "Account"
     const accountEmail = isLocalOnly
-      ? activeModelIsAgentQ
-        ? "Offline · Agent Q ($0.00)"
-        : activeModelIsSubq
-          ? "SubQ Savant · 4M Context (BYOK)"
-          : activeModelIsFireworks
-            ? "Fireworks AI · DeepSeek V4.1 Flash Ultra-fast"
-            : activeModelIsQwen4
-              ? "Offline · Qwen4 35B-A3B ($0.00)"
-              : activeModelIsErgoLocal
-                ? "Offline · Ergo E32 Maya-S ($0.00)"
-                : activeModelIsErgo
-                  ? "Psionic · Amazon Ergo 1.1T ($0.00)"
-                  : "Offline · Inkling 2 Mini ($0.00)"
+      ? "$0.00 · Offline"
       : model.authEmail.trim() || null
     const accountInitials = isLocalOnly ? "LO" : getAppAccountInitials(accountLabel)
     const hasMessages = model.messages.length > 0
