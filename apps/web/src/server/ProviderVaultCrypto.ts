@@ -106,6 +106,52 @@ export const makeProviderVaultKeyRing = (opts: {
 export const buildProviderVaultKeyRingFromEnv = (
   env: Readonly<Record<string, string | undefined>> = process.env
 ): ProviderVaultKeyRing => {
+  const rawCompactKeys = (env["OA_ENCRYPTION_KEYS"] ?? "").trim()
+  const rawCompactActive = (env["OA_ENCRYPTION_KEY_ID"] ?? "").trim()
+  if (rawCompactKeys.length > 0) {
+    const compactMap: Record<string, string> = {}
+    const entries = rawCompactKeys.split(",").map((e) => e.trim()).filter(Boolean)
+    let firstId = ""
+    for (const entry of entries) {
+      const idx = entry.indexOf(":")
+      if (idx <= 0) {
+        throw new ProviderVaultCryptoError(
+          "invalid_config",
+          "Malformed OA_ENCRYPTION_KEYS entry; expected <keyId>:<base64url-32B>."
+        )
+      }
+      const kid = entry.slice(0, idx).trim()
+      const kB64 = entry.slice(idx + 1).trim()
+      if (!KEY_VERSION_RE.test(kid)) {
+        throw new ProviderVaultCryptoError("invalid_config", `Invalid encryption keyId "${kid}".`)
+      }
+      if (compactMap[kid]) {
+        throw new ProviderVaultCryptoError("invalid_config", `Duplicate encryption keyId "${kid}".`)
+      }
+      const rawBytes = Buffer.from(kB64, "base64url")
+      if (rawBytes.length !== 32) {
+        throw new ProviderVaultCryptoError(
+          "invalid_config",
+          `Encryption key "${kid}" must decode to exactly 32 bytes.`
+        )
+      }
+      compactMap[kid] = kB64
+      if (!firstId) firstId = kid
+    }
+    if (entries.length > 1 && rawCompactActive.length === 0) {
+      throw new ProviderVaultCryptoError(
+        "invalid_config",
+        "OA_ENCRYPTION_KEY_ID is required when OA_ENCRYPTION_KEYS contains multiple keys."
+      )
+    }
+    const chosenActive = rawCompactActive || firstId
+    return makeProviderVaultKeyRing({
+      activeVersion: chosenActive,
+      keys: compactMap,
+      ephemeral: false
+    })
+  }
+
   const rawVersion = (env["OA_PROVIDER_VAULT_KEY_VERSION"] ?? "v1").trim()
   const activeVersion = KEY_VERSION_RE.test(rawVersion) ? rawVersion : "v1"
 
@@ -250,4 +296,23 @@ export const decryptProviderSecret = <T>(
       "Failed to decrypt or authenticate provider vault credential."
     )
   }
+}
+
+export const decryptAndLazyRotateProviderSecret = <T>(
+  ring: ProviderVaultKeyRing,
+  aad: ProviderVaultAad,
+  secretEnc: string
+): {
+  readonly value: T
+  readonly rotated?: EncryptedProviderSecret | undefined
+} => {
+  const value = decryptProviderSecret<T>(ring, aad, secretEnc)
+  const keyVersion = secretEnc.split(":")[0] ?? ""
+  if (keyVersion !== ring.activeVersion) {
+    return {
+      value,
+      rotated: encryptProviderSecret(ring, aad, value)
+    }
+  }
+  return { value }
 }

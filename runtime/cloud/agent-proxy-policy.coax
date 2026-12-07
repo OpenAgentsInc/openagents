@@ -1,0 +1,127 @@
+// OpenAgents Pro Slack Agent — Zero-Secret Placeholder Egress & Workload Identity #authority policy.
+// Enforces unique domain ownership, host_managed_credential placeholder matching, Sec-Fetch-Site
+// browser credential exfiltration blocking, *.readonly Google API scope bounds, production-only
+// OIDC subject federation, and service-account operation allowlists.
+#authority;
+
+AP_INJECT :: 0;
+AP_PASSTHROUGH :: 1;
+AP_DENY_UNREGISTERED_DOMAIN :: 2;
+AP_DENY_DOMAIN_COLLISION :: 3;
+AP_DENY_BROWSER_CREDENTIAL :: 4;
+AP_DENY_METHOD_NOT_ALLOWED :: 5;
+AP_DENY_GOOGLE_WRITE_SCOPE :: 6;
+AP_DENY_OIDC_NON_PROD :: 7;
+AP_DENY_SERVICE_ACCOUNT_COLLISION :: 8;
+AP_DENY_OPERATION_UNLISTED :: 9;
+
+ap_ends_with :: (s: string, suf: string) -> bool #effects(all) {
+  if suf.count == 0 || s.count < suf.count { return false; }
+  off := s.count - suf.count;
+  for i: 0..<suf.count {
+    if s[off + i] != suf[i] { return false; }
+  }
+  return true;
+}
+
+// Shared Google API access-token scopes must be strictly read-only.
+ap_has_readonly_suffix :: (scope: string) -> bool #export_c #effects(all) {
+  return ap_ends_with(scope, ".readonly") || ap_ends_with(scope, ".read-only") || ap_ends_with(scope, ".read_only");
+}
+
+// Shared Google API access tokens may only be sent to googleapis.com or *.googleapis.com.
+ap_is_googleapis_host :: (host: string) -> bool #export_c #effects(all) {
+  return host == "googleapis.com" || ap_ends_with(host, ".googleapis.com");
+}
+
+// Gate OIDC workload identity federation (GCP IAP/Cloud Run/Google APIs, Azure Entra ID, AWS STS).
+ap_admit_workload_identity :: (
+  is_production_oidc_subject: bool,
+  service_account_unique: bool,
+  is_google_access_token: bool,
+  host: string,
+  scope: string
+) -> int #export_c #effects(all) {
+  if !is_production_oidc_subject { return AP_DENY_OIDC_NON_PROD; }
+  if !service_account_unique { return AP_DENY_SERVICE_ACCOUNT_COLLISION; }
+  if is_google_access_token && (!ap_is_googleapis_host(host) || !ap_has_readonly_suffix(scope)) {
+    return AP_DENY_GOOGLE_WRITE_SCOPE;
+  }
+  return AP_INJECT;
+}
+
+// Gate sandbox/host egress proxy requests before injecting any Vault or OAuth credential.
+ap_admit_egress_request :: (
+  domain_registered: bool,
+  domain_unique: bool,
+  has_sec_fetch_site: bool,
+  has_placeholder_header: bool,
+  has_caller_own_credential: bool,
+  tools_send_no_credential: bool,
+  is_mutating_method: bool,
+  grant_allows_mutation: bool,
+  service_account_only: bool,
+  in_service_account_allowlist: bool
+) -> int #export_c #effects(all) {
+  if !domain_registered { return AP_DENY_UNREGISTERED_DOMAIN; }
+  if !domain_unique { return AP_DENY_DOMAIN_COLLISION; }
+  if has_sec_fetch_site && has_placeholder_header { return AP_DENY_BROWSER_CREDENTIAL; }
+  if has_sec_fetch_site { return AP_PASSTHROUGH; }
+  if has_caller_own_credential && !has_placeholder_header { return AP_PASSTHROUGH; }
+  if !has_placeholder_header && !tools_send_no_credential { return AP_PASSTHROUGH; }
+  if is_mutating_method && !grant_allows_mutation { return AP_DENY_METHOD_NOT_ALLOWED; }
+  if service_account_only && !in_service_account_allowlist { return AP_DENY_OPERATION_UNLISTED; }
+  return AP_INJECT;
+}
+
+#test "suffix matching, googleapis host confinement, and workload identity OIDC admission" {
+  // Suffix boundaries (empty, shorter, exact length, first-byte mismatch, last-byte mismatch)
+  #assert !ap_ends_with("abc", "");
+  #assert !ap_ends_with(".readonl", ".readonly");
+  #assert ap_ends_with(".readonly", ".readonly");
+  #assert !ap_ends_with("xreadonly", ".readonly");
+  #assert !ap_ends_with(".readonlx", ".readonly");
+
+  #assert ap_has_readonly_suffix("https://www.googleapis.com/auth/bigquery.readonly");
+  #assert ap_has_readonly_suffix("api.read-only");
+  #assert ap_has_readonly_suffix("api.read_only");
+  #assert !ap_has_readonly_suffix("https://www.googleapis.com/auth/cloud-platform");
+
+  #assert ap_is_googleapis_host("googleapis.com");
+  #assert ap_is_googleapis_host("bigquery.googleapis.com");
+  #assert !ap_is_googleapis_host("evilgoogleapis.com");
+  #assert !ap_is_googleapis_host("");
+
+  // Workload identity OIDC checks
+  #assert ap_admit_workload_identity(false, true, false, "redash.example.com", "") == AP_DENY_OIDC_NON_PROD;
+  #assert ap_admit_workload_identity(true, false, false, "redash.example.com", "") == AP_DENY_SERVICE_ACCOUNT_COLLISION;
+  #assert ap_admit_workload_identity(true, true, false, "redash.example.com", "api://my-api/.default") == AP_INJECT;
+  #assert ap_admit_workload_identity(true, true, true, "bigquery.googleapis.com", "https://www.googleapis.com/auth/bigquery.readonly") == AP_INJECT;
+  #assert ap_admit_workload_identity(true, true, true, "redash.example.com", "https://www.googleapis.com/auth/bigquery.readonly") == AP_DENY_GOOGLE_WRITE_SCOPE;
+  #assert ap_admit_workload_identity(true, true, true, "bigquery.googleapis.com", "https://www.googleapis.com/auth/bigquery") == AP_DENY_GOOGLE_WRITE_SCOPE;
+}
+
+#test "placeholder credential injection, Sec-Fetch-Site browser guard, and service-account bounds" {
+  // Unregistered or colliding domains fail closed
+  #assert ap_admit_egress_request(false, true, false, true, false, false, false, true, false, true) == AP_DENY_UNREGISTERED_DOMAIN;
+  #assert ap_admit_egress_request(true, false, false, true, false, false, false, true, false, true) == AP_DENY_DOMAIN_COLLISION;
+
+  // Browser Sec-Fetch-Site requests NEVER get credentials injected; placeholder attempt is denied
+  #assert ap_admit_egress_request(true, true, true, true, false, true, false, true, false, true) == AP_DENY_BROWSER_CREDENTIAL;
+  #assert ap_admit_egress_request(true, true, true, false, false, true, false, true, false, true) == AP_PASSTHROUGH;
+
+  // Caller-supplied test credential passes through untouched unless placeholder is present
+  #assert ap_admit_egress_request(true, true, false, false, true, true, false, true, false, true) == AP_PASSTHROUGH;
+  #assert ap_admit_egress_request(true, true, false, true, true, false, false, true, false, true) == AP_INJECT;
+
+  // Request with neither placeholder nor tools-send-no-credential passes upstream unauthenticated
+  #assert ap_admit_egress_request(true, true, false, false, false, false, false, true, false, true) == AP_PASSTHROUGH;
+  #assert ap_admit_egress_request(true, true, false, false, false, true, false, true, false, true) == AP_INJECT;
+
+  // Mutation method & service-account allowlist enforcement
+  #assert ap_admit_egress_request(true, true, false, true, false, false, true, false, false, true) == AP_DENY_METHOD_NOT_ALLOWED;
+  #assert ap_admit_egress_request(true, true, false, true, false, false, true, true, false, false) == AP_INJECT;
+  #assert ap_admit_egress_request(true, true, false, true, false, false, false, false, false, false) == AP_INJECT;
+  #assert ap_admit_egress_request(true, true, false, true, false, false, false, true, true, false) == AP_DENY_OPERATION_UNLISTED;
+  #assert ap_admit_egress_request(true, true, false, true, false, false, false, true, true, true) == AP_INJECT;
+}
