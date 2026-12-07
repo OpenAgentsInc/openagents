@@ -1340,6 +1340,9 @@ export const AppThreadViewCaps = Schema.Struct({
 })
 export type AppThreadViewCaps = typeof AppThreadViewCaps.Type
 
+import { AppLocalDictationState, INITIAL_LOCAL_DICTATION_STATE } from "./dictationSchemas.ts"
+export { AppLocalDictationState, INITIAL_LOCAL_DICTATION_STATE }
+
 export const AppModel = Schema.Struct({
   authState: AppAuthState,
   authAccountId: Schema.String,
@@ -1381,6 +1384,7 @@ export const AppModel = Schema.Struct({
   tp: AppTeamsProjectsState,
   env: AppEnvironmentsState,
   voice: AppVoiceState,
+  dictation: AppLocalDictationState,
   colorTheme: UiColorThemeId,
   selectedModel: Schema.String,
   sessionModelExplicitlyChanged: Schema.Boolean,

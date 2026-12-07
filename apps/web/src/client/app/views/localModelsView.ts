@@ -1041,12 +1041,124 @@ export const renderLocalModelsSettingsCard = (
     ]
   })
 
+  const dict = model.dictation
+  const dictSelectedInstalled =
+    dict.modelId === "cohere-transcribe-2-2b" ? dict.bigInstalled : dict.nanoInstalled
+  const dictDownloading = dict.status === "downloading"
+  const dictationRow = SettingsRow(h, {
+    key: "app-local-dictation-row",
+    testId: "app-local-dictation-row",
+    ring: dictDownloading
+      ? namedRing("working", "Downloading", "app-local-dictation-badge")
+      : dict.status === "error"
+        ? namedRing("alert", "Error", "app-local-dictation-badge")
+        : dictSelectedInstalled
+          ? namedRing("ok", "Ready", "app-local-dictation-badge")
+          : namedRing("idle", "Not downloaded", "app-local-dictation-badge"),
+    pair: {
+      primary: "Cohere Transcribe 2",
+      muted: dictDownloading
+        ? `${dict.downloadPercent ?? 0}%`
+        : dictSelectedInstalled
+          ? `${dict.modelId === "cohere-transcribe-2-2b" ? "2B" : "Nano 450M"} · ${dict.mode === "clean" ? "Clean" : "Verbatim"} · ${dict.language === "auto" ? "Auto" : dict.language.toUpperCase()}`
+          : dict.modelId === "cohere-transcribe-2-2b"
+            ? "4.29 GB"
+            : "912 MB"
+    },
+    control: h.div.class("flex flex-wrap items-center gap-1.5").children(
+      Select(h, {
+        key: "app-dictation-model-select",
+        props: {
+          size: "xs",
+          variant: "outline",
+          ariaLabel: "Dictation model",
+          testId: "app-dictation-model-select",
+          value: dict.modelId,
+          items: [
+            {
+              value: "cohere-transcribe-2-nano",
+              label: dict.nanoInstalled ? "Nano · 450M (Installed)" : "Nano · 450M (912 MB)"
+            },
+            {
+              value: "cohere-transcribe-2-2b",
+              label: dict.bigInstalled ? "2B · High Accuracy (Installed)" : "2B · High Accuracy (4.29 GB)"
+            }
+          ]
+        },
+        onEmit: {
+          Picked: ({ value }) => AppMsg.LocalDictationConfigChanged({ modelId: value })
+        }
+      }),
+      Select(h, {
+        key: "app-dictation-mode-select",
+        props: {
+          size: "xs",
+          variant: "outline",
+          ariaLabel: "Dictation mode",
+          testId: "app-dictation-mode-select",
+          value: dict.mode,
+          items: [
+            { value: "clean", label: "Clean" },
+            { value: "verbatim", label: "Verbatim" }
+          ]
+        },
+        onEmit: {
+          Picked: ({ value }) =>
+            AppMsg.LocalDictationConfigChanged({
+              mode: value === "verbatim" ? "verbatim" : "clean"
+            })
+        }
+      }),
+      Select(h, {
+        key: "app-dictation-lang-select",
+        props: {
+          size: "xs",
+          variant: "outline",
+          ariaLabel: "Dictation language",
+          testId: "app-dictation-lang-select",
+          value: dict.language,
+          items: [
+            { value: "auto", label: "Auto" },
+            { value: "en", label: "English" },
+            { value: "es", label: "Spanish" },
+            { value: "fr", label: "French" },
+            { value: "de", label: "German" },
+            { value: "it", label: "Italian" },
+            { value: "pt", label: "Portuguese" },
+            { value: "nl", label: "Dutch" },
+            { value: "pl", label: "Polish" },
+            { value: "el", label: "Greek" },
+            { value: "zh", label: "Chinese" },
+            { value: "ja", label: "Japanese" },
+            { value: "ko", label: "Korean" },
+            { value: "vi", label: "Vietnamese" },
+            { value: "ar", label: "Arabic" }
+          ]
+        },
+        onEmit: {
+          Picked: ({ value }) => AppMsg.LocalDictationConfigChanged({ language: value })
+        }
+      }),
+      !dictSelectedInstalled
+        ? Button(h, {
+            color: "primary",
+            variant: "solid",
+            size: "xs",
+            disabled: dictDownloading,
+            attrs: { "data-testid": "app-dictation-download-btn" },
+            onClick: AppMsg.LocalDictationDownloadRequested({ modelId: dict.modelId }),
+            children: dictDownloading ? `${dict.downloadPercent ?? 0}%` : "Download"
+          })
+        : null
+    )
+  })
+
   return SettingsSection(h, {
     key: "app-settings-local-models",
     title: "Local models",
     testId: "app-settings-local-models",
     attrs: { "data-highlighted": model.localModelHighlight ? "true" : "false" },
-    rows: [hardwareRow, inklingRow, qwen4Row],
+    rows: [hardwareRow, inklingRow, qwen4Row, dictationRow],
     after: [slots.afterRows ?? null, ...notes, advanced]
   })
 }

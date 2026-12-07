@@ -34,6 +34,7 @@ import {
   AppWorkerEvent,
   DEFAULT_APP_MODELS,
   EMPTY_APP_CREDITS,
+  INITIAL_LOCAL_DICTATION_STATE,
   parseAppWorkerEvent
 } from "./app/schemas.ts"
 import {
@@ -260,6 +261,7 @@ export const OpenAgentsApp = Html.component({
       tp: INITIAL_APP_TEAMS_PROJECTS_STATE,
       env: makeInitialAppEnvironmentsState(),
       voice: makeInitialAppVoiceState(),
+      dictation: INITIAL_LOCAL_DICTATION_STATE,
       colorTheme: initialColorTheme,
       selectedModel: "agent-q/agent-q",
       sessionModelExplicitlyChanged: false,

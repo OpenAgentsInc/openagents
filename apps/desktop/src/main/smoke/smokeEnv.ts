@@ -11,6 +11,7 @@ export interface DesktopSmokeEnv {
   readonly swarmScreenshotDir: string | undefined
   readonly voice: boolean
   readonly voiceCoding: boolean
+  readonly dictation: boolean
   readonly isolation: boolean
   readonly agentQ: boolean
   readonly fastPath: boolean
@@ -40,6 +41,7 @@ function readSmokeEnvFrom(env: NodeJS.ProcessEnv): DesktopSmokeEnv {
     swarmScreenshotDir: rawSwarmDir && rawSwarmDir.length > 0 ? rawSwarmDir : undefined,
     voice: env["OA_SMOKE_VOICE"] === "1",
     voiceCoding: env["OA_SMOKE_VOICE_CODING"] === "1",
+    dictation: env["OA_SMOKE_DICTATION"] === "1",
     isolation: env["OA_SMOKE_ISOLATION"] === "1",
     agentQ: env["OA_SMOKE_AGENT_Q"] === "1",
     fastPath: env["OA_SMOKE_FASTPATH"] === "1",

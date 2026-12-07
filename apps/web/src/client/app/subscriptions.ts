@@ -25,6 +25,11 @@ import {
 } from "../pages/appProjectData.ts"
 import { bareVoiceRuntime } from "../components/AppVoiceScreen.ts"
 import {
+  mapDictationIdeEventToMsg,
+  parseDictationStatusPayload,
+  setLocalDictationLevelSink
+} from "./dictationCommands.ts"
+import {
   type VoiceAccountContextInput,
   voiceActionsToActivityItems
 } from "../services/AppVoiceTools.ts"
@@ -1273,6 +1278,10 @@ export const bareLocalModelSubscription = Subscription.make(
               const prefs = parseQwen4ViewerPrefs(ev["qwen4Viewer"])
               Queue.offerUnsafe(queue, AppMsg.Qwen4VizPrefsSynced(prefs))
             }
+            if (ev["kind"] === "dictation_event") {
+              const dm = mapDictationIdeEventToMsg(ev)
+              if (dm) Queue.offerUnsafe(queue, dm)
+            }
             if (ev["kind"] === "question_asked") {
               const parsedQuestion = parseAppPendingQuestion(ev["request"] ?? ev)
               if (parsedQuestion) {
@@ -1290,8 +1299,14 @@ export const bareLocalModelSubscription = Subscription.make(
               }
             }
           })
+          setLocalDictationLevelSink((level) => {
+            if (!disposed) {
+              Queue.offerUnsafe(queue, AppMsg.LocalDictationLevelChanged({ level }))
+            }
+          })
           return () => {
             disposed = true
+            setLocalDictationLevelSink(null)
             unsub?.()
           }
         }),
@@ -1303,11 +1318,16 @@ export const bareLocalModelSubscription = Subscription.make(
         yield* Effect.forkScoped(
           Effect.promise(async () => {
             try {
-              const [res, ideRes] = await Promise.all([
+              const [res, ideRes, dictRes] = await Promise.all([
                 invokeIde<Record<string, unknown>>("localModelGetState").catch(() => null),
-                invokeIde<Record<string, unknown>>("ideGetState").catch(() => null)
+                invokeIde<Record<string, unknown>>("ideGetState").catch(() => null),
+                invokeIde<Record<string, unknown>>("dictationGetStatus").catch(() => null)
               ])
               if (disposed) return
+              const parsedDict = parseDictationStatusPayload(dictRes?.["status"])
+              if (parsedDict) {
+                Queue.offerUnsafe(queue, AppMsg.LocalDictationStatusReceived(parsedDict))
+              }
               const parsed =
                 parseLocalModelSnapshot(res) ?? parseLocalModelSnapshot(ideRes?.["localModel"])
               if (parsed) {

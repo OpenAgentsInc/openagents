@@ -357,6 +357,14 @@ export type DesktopProviderIdeMethod =
   | "voiceMintSessionToken"
   | "voiceSetApiKey"
   | "voiceClearApiKey"
+  | "dictationGetStatus"
+  | "dictationSetConfig"
+  | "dictationDownloadModel"
+  | "dictationStart"
+  | "dictationChunk"
+  | "dictationStop"
+  | "dictationCancel"
+  | "dictationTranscribeWav"
 
 export type DesktopGitIdeMethod =
   | "ideGitStatus"

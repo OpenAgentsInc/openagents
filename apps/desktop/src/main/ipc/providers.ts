@@ -51,7 +51,15 @@ const PROVIDER_METHODS = new Set<DesktopProviderIdeMethod>([
   "voiceGetConfig",
   "voiceMintSessionToken",
   "voiceSetApiKey",
-  "voiceClearApiKey"
+  "voiceClearApiKey",
+  "dictationGetStatus",
+  "dictationSetConfig",
+  "dictationDownloadModel",
+  "dictationStart",
+  "dictationChunk",
+  "dictationStop",
+  "dictationCancel",
+  "dictationTranscribeWav"
 ])
 
 export function isProviderIdeMethod(method: string): method is DesktopProviderIdeMethod {
@@ -290,6 +298,85 @@ export async function handleProviderIdeInvoke(
       rt.store.deleteSecret(VOICE_GEMINI_API_KEY_SECRET_NAME)
       const config = await getDesktopVoiceConfig(rt.store)
       return { ok: true, ...config }
+    }
+
+    case "dictationGetStatus": {
+      if (!rt.dictation) return { ok: false, error: "Local dictation controller unavailable" }
+      return { ok: true, status: rt.dictation.getStatus() }
+    }
+
+    case "dictationSetConfig": {
+      if (!rt.dictation) return { ok: false, error: "Local dictation controller unavailable" }
+      const status = rt.dictation.setConfig({
+        ...(params["modelId"] === "cohere-transcribe-2-nano" ||
+        params["modelId"] === "cohere-transcribe-2-2b"
+          ? { modelId: params["modelId"] }
+          : {}),
+        ...(params["mode"] === "clean" || params["mode"] === "verbatim"
+          ? { mode: params["mode"] }
+          : {}),
+        ...(typeof params["language"] === "string" ? { language: params["language"] } : {}),
+        ...(params["quant"] === "bf16" || params["quant"] === "q8_0"
+          ? { quant: params["quant"] }
+          : {})
+      })
+      return { ok: true, status }
+    }
+
+    case "dictationDownloadModel": {
+      if (!rt.dictation) return { ok: false, error: "Local dictation controller unavailable" }
+      const modelId =
+        params["modelId"] === "cohere-transcribe-2-2b"
+          ? "cohere-transcribe-2-2b"
+          : params["modelId"] === "cohere-transcribe-2-nano"
+            ? "cohere-transcribe-2-nano"
+            : undefined
+      try {
+        const status = await rt.dictation.downloadModel(modelId)
+        return { ok: true, status }
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : String(err),
+          status: rt.dictation.getStatus()
+        }
+      }
+    }
+
+    case "dictationStart": {
+      if (!rt.dictation) return { ok: false, error: "Local dictation controller unavailable" }
+      const requestMicPermission = params["requestMicPermission"] !== false
+      return await rt.dictation.startSession({ requestMicPermission })
+    }
+
+    case "dictationChunk": {
+      if (!rt.dictation) return { ok: false, error: "Local dictation controller unavailable" }
+      const sessionId = typeof params["sessionId"] === "string" ? params["sessionId"] : ""
+      const pcmBase64 = typeof params["pcmBase64"] === "string" ? params["pcmBase64"] : ""
+      const requestPartial = params["requestPartial"] === true
+      return await rt.dictation.pushChunk({ sessionId, pcmBase64, requestPartial })
+    }
+
+    case "dictationStop": {
+      if (!rt.dictation) return { ok: false, error: "Local dictation controller unavailable" }
+      const sessionId = typeof params["sessionId"] === "string" ? params["sessionId"] : undefined
+      return await rt.dictation.stopSession(sessionId)
+    }
+
+    case "dictationCancel": {
+      if (!rt.dictation) return { ok: false, error: "Local dictation controller unavailable" }
+      const sessionId = typeof params["sessionId"] === "string" ? params["sessionId"] : undefined
+      return rt.dictation.cancelSession(sessionId)
+    }
+
+    case "dictationTranscribeWav": {
+      if (!rt.dictation) return { ok: false, error: "Local dictation controller unavailable" }
+      const wavBase64 = typeof params["wavBase64"] === "string" ? params["wavBase64"] : ""
+      const mode =
+        params["mode"] === "clean" || params["mode"] === "verbatim" ? params["mode"] : undefined
+      const language = typeof params["language"] === "string" ? params["language"] : undefined
+      const timestamps = params["timestamps"] === true
+      return await rt.dictation.transcribeWav({ wavBase64, mode, language, timestamps })
     }
 
     case "subqGetStatus": {

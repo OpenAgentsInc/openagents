@@ -37,6 +37,8 @@ import {
 import { createLocalModelController } from "./psionic/localModelController.ts"
 import { DesktopHostSwarmSync } from "./psionic/desktopHostSwarmSync.ts"
 import { Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
+import { TranscribeLocalSupervisor } from "./psionic/transcribe-local.ts"
+import { DesktopDictationController } from "./dictation.ts"
 import { Qwen4TelemetryHub } from "./psionic/qwen4-telemetry-hub.ts"
 import { canonicalExistingDirectory, loadPersistedCwdState } from "./state.ts"
 import {
@@ -158,6 +160,22 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     repoRoot,
     logInfo: (msg) => logger.info("psionic", msg),
     logWarn: (msg) => logger.warn("psionic", msg)
+  })
+
+  const transcribeLocal = new TranscribeLocalSupervisor({
+    resourcesPath: process.resourcesPath,
+    appPath: app.getAppPath(),
+    isPackaged: app.isPackaged,
+    repoRoot,
+    logInfo: (msg) => logger.info("psionic", msg),
+    logWarn: (msg) => logger.warn("psionic", msg)
+  })
+
+  const dictation = new DesktopDictationController({
+    supervisor: transcribeLocal,
+    pushEvent: (event) => {
+      windowBus.pushIdeEventToWeb({ kind: "dictation_event", event })
+    }
   })
 
   const templateOverrideIndex = new ChatTemplateOverrideIndex()
@@ -502,6 +520,8 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     desktopHostSwarmSync,
     ergoLocal,
     qwen4Local,
+    transcribeLocal,
+    dictation,
     qwen4TelemetryHub,
     qwen4Popout,
     terminalManager,

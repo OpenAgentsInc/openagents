@@ -474,6 +474,41 @@ export const AppMsg = UiSchema.TaggedEnum({
     prompt: Schema.String,
     openOnScreen: Schema.Boolean
   },
+  // Local Dictation (Psionic Cohere Transcribe 2 #14455)
+  LocalDictationToggled: {},
+  LocalDictationStopped: {},
+  LocalDictationCancelled: {},
+  LocalDictationLevelChanged: { level: Schema.Number },
+  LocalDictationPartialReceived: { text: Schema.String },
+  LocalDictationDownloadProgress: { percent: Schema.Number },
+  LocalDictationStatusReceived: {
+    binaryReady: Schema.Boolean,
+    nanoInstalled: Schema.Boolean,
+    bigInstalled: Schema.Boolean,
+    mode: Schema.Literals(["clean", "verbatim"]),
+    language: Schema.String,
+    modelId: Schema.String
+  },
+  LocalDictationStarted: {
+    ok: Schema.Boolean,
+    needsDownload: Schema.Boolean,
+    error: Schema.NullOr(Schema.String)
+  },
+  LocalDictationSettled: {
+    ok: Schema.Boolean,
+    text: Schema.String,
+    error: Schema.NullOr(Schema.String)
+  },
+  LocalDictationDownloadRequested: { modelId: Schema.String },
+  LocalDictationDownloadSettled: {
+    ok: Schema.Boolean,
+    error: Schema.NullOr(Schema.String)
+  },
+  LocalDictationConfigChanged: {
+    mode: Schema.optional(Schema.Literals(["clean", "verbatim"])),
+    language: Schema.optional(Schema.String),
+    modelId: Schema.optional(Schema.String)
+  },
   TpToggledProjectsGroup: {},
   TpPickedTeamContext: { value: Schema.String },
   TpRefreshedAll: {},

@@ -983,16 +983,32 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                         readonly slashCommand: "claude" | "agy"
                         readonly detail: string
                       }> = []
-                      const oaVoiceState =
-                        model.voice.status === "error"
+                      const localDictating =
+                        model.dictation.status === "starting" ||
+                        model.dictation.status === "dictating" ||
+                        model.dictation.status === "transcribing" ||
+                        model.dictation.status === "downloading"
+                      const oaVoiceState = localDictating
+                        ? ("dictating" as const)
+                        : model.dictation.status === "error"
                           ? ("error" as const)
-                          : model.voice.status === "connected"
-                            ? model.voice.activity === "speaking"
-                              ? ("speaking" as const)
-                              : model.voice.activity === "thinking"
-                                ? ("thinking" as const)
-                                : ("listening" as const)
-                            : ("off" as const)
+                          : model.voice.status === "error"
+                            ? ("error" as const)
+                            : model.voice.status === "connected"
+                              ? model.voice.activity === "speaking"
+                                ? ("speaking" as const)
+                                : model.voice.activity === "thinking"
+                                  ? ("thinking" as const)
+                                  : ("listening" as const)
+                              : ("off" as const)
+                      const composerVoicePartial =
+                        model.dictation.status === "downloading"
+                          ? `Downloading Cohere Transcribe 2 (${model.dictation.downloadPercent ?? 0}%)…`
+                          : model.dictation.status === "starting"
+                            ? "Starting local dictation…"
+                            : model.dictation.status === "transcribing"
+                              ? model.dictation.partial || "Transcribing…"
+                              : model.dictation.partial
 
                       return h.div.class("oa-app-form").children(
                         model.attachmentError !== null
@@ -1085,8 +1101,11 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               : {}),
                             voiceState: oaVoiceState,
                             voiceDuplexActive: model.voice.status === "connected",
-                            voiceLevel: Math.max(model.voice.inputLevel, model.voice.outputLevel),
-                            voiceError: model.voice.error
+                            voiceLevel: localDictating
+                              ? model.dictation.level
+                              : Math.max(model.voice.inputLevel, model.voice.outputLevel),
+                            voicePartial: composerVoicePartial,
+                            voiceError: model.dictation.error ?? model.voice.error
                           },
                           onEmit: {
                             Submitted: ({
@@ -1154,9 +1173,12 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                 ? AppMsg.RequestedPickCwd()
                                 : AppMsg.EnvOpenedEnvironments(),
                             RequestedIngestUrl: () => undefined,
-                            ToggledDictation: () => AppMsg.ToggledVoiceView(),
+                            ToggledDictation: () => AppMsg.LocalDictationToggled(),
                             ToggledLiveVoice: () => AppMsg.ToggledVoiceView(),
-                            StoppedVoice: () => AppMsg.ToggledVoiceView()
+                            StoppedVoice: () =>
+                              localDictating
+                                ? AppMsg.LocalDictationStopped()
+                                : AppMsg.ToggledVoiceView()
                           }
                         }),
                         contextStrip

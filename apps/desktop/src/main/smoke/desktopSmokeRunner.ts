@@ -32,6 +32,7 @@ import { runAgentQPackagedSplitE2E } from "./agentQSplitSmokeE2E.ts"
 import { runAgentQTBenchPackagedE2E } from "./agentQTBenchSmokeE2E.ts"
 import { getDesktopSmokeEnv } from "./smokeEnv.ts"
 import { runSwarmPackagedLiveE2E } from "./swarmSmokeE2E.ts"
+import { runDictationPackagedLiveE2E } from "./dictationSmokeE2E.ts"
 
 export function isQwen4SmokeTargetSupported(platform: NodeJS.Platform, arch: string): boolean {
   return (
@@ -963,6 +964,11 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
     )
     const harnessDiag = rt.engine.getHarnessDiagnostics()
 
+    const dictationLiveE2E = smokeEnv.dictation
+      ? await runDictationPackagedLiveE2E(win, rt)
+      : null
+    const dictationSmokeOk = !smokeEnv.dictation || Boolean(dictationLiveE2E?.ok)
+
     const ok =
       domCheck.hostAttr === "electron" &&
       domCheck.hasBridge &&
@@ -982,6 +988,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       ergoSmokeOk &&
       qwen4SmokeOk &&
       swarmSmokeOk &&
+      dictationSmokeOk &&
       agentQSmokeOk &&
       fastPathSmokeOk &&
       splitRoutingSmokeOk &&
@@ -1028,6 +1035,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         qwen4Installed: qwen4ResolvedPaths.installed,
         qwen4LocalE2E: qwen4LiveE2E ?? domCheck.qwen4LocalE2E,
         swarmUiE2E: swarmLiveE2E,
+        dictationE2E: dictationLiveE2E,
         agentQProgrammaticE2E: agentQLiveE2E,
         agentQFastPathE2E: fastPathLiveE2E,
         agentQSplitRoutingE2E: splitRoutingLiveE2E,
@@ -1071,6 +1079,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
     await rt.localModels.dispose().catch(() => undefined)
     await rt.ergoLocal.dispose().catch(() => undefined)
     await rt.qwen4Local.dispose().catch(() => undefined)
+    await rt.dictation?.dispose().catch(() => undefined)
     await rt.sessionMcpHost.close().catch(() => undefined)
     await rt.engine.close()
     rt.store.close()
@@ -1081,6 +1090,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
     await rt.localModels.dispose().catch(() => undefined)
     await rt.ergoLocal.dispose().catch(() => undefined)
     await rt.qwen4Local.dispose().catch(() => undefined)
+    await rt.dictation?.dispose().catch(() => undefined)
     await rt.sessionMcpHost.close().catch(() => undefined)
     await rt.engine.close().catch(() => undefined)
     rt.store.close()

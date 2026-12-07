@@ -26,6 +26,8 @@ import type { DesktopHostSwarmSync } from "./psionic/desktopHostSwarmSync.ts"
 import type { PsionicLocalModelManager } from "./psionic/index.ts"
 import type { LocalModelController } from "./psionic/localModelController.ts"
 import type { Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
+import type { TranscribeLocalSupervisor } from "./psionic/transcribe-local.ts"
+import type { DesktopDictationController } from "./dictation.ts"
 import type { Qwen4TelemetryHub } from "./psionic/qwen4-telemetry-hub.ts"
 import type { AgentQSplitRouter } from "./psionic/agentQSplitRouter.ts"
 import type { DesktopPrefs, getSharedDesktopStore } from "./storage.ts"
@@ -127,6 +129,8 @@ export interface DesktopRuntime {
   readonly psionic: PsionicLocalModelManager
   readonly ergoLocal: ErgoLocalSupervisor
   readonly qwen4Local: Qwen4LocalSupervisor
+  readonly transcribeLocal?: TranscribeLocalSupervisor | undefined
+  readonly dictation?: DesktopDictationController | undefined
   readonly qwen4TelemetryHub: Qwen4TelemetryHub
   readonly agentQSplitRouter?: AgentQSplitRouter | undefined
   readonly qwen4Popout: Qwen4InferencePopoutController

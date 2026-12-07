@@ -30,6 +30,7 @@ import {
 } from "../helpers.ts"
 import {
   focusAppInput,
+  isElectronLocalModelHost,
   scrollThreadToBottom,
   requestAppLiveRefresh
 } from "../bridge.ts"
@@ -45,6 +46,13 @@ import {
   persistAppTeamId,
   runAppTeamMutationCmd
 } from "../commands.ts"
+import {
+  localDictationCancelCmd,
+  localDictationDownloadCmd,
+  localDictationSetConfigCmd,
+  localDictationStartCmd,
+  localDictationStopCmd
+} from "../dictationCommands.ts"
 import {
   setLatestAppVoiceModel,
   voiceClearApiKeyCmd,
@@ -1162,6 +1170,185 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
     },
+
+    LocalDictationToggled: ($) => {
+      if (!isElectronLocalModelHost()) {
+        // Non-Desktop web host falls back to Cloud Voice screen
+        const closeAfter = isNarrowViewport()
+        return $.evolve({
+          settingsOpen: false,
+          activeView: "voice" as const,
+          ...(closeAfter ? { sidebarOpen: false } : {})
+        })
+      }
+      const st = $.model.dictation.status
+      if (st === "dictating" || st === "starting") {
+        return $.evolve({
+          dictation: {
+            ...$.model.dictation,
+            status: "transcribing" as const,
+            level: 0
+          }
+        }).run(localDictationStopCmd.make())
+      }
+      if (st === "downloading" || st === "transcribing") {
+        return $.model
+      }
+      return $.evolve({
+        dictation: {
+          ...$.model.dictation,
+          status: "starting" as const,
+          partial: "",
+          level: 0,
+          error: null
+        }
+      }).run(localDictationStartCmd.make())
+    },
+
+    LocalDictationStopped: ($) =>
+      $.evolve({
+        dictation: {
+          ...$.model.dictation,
+          status: "transcribing" as const,
+          level: 0
+        }
+      }).run(localDictationStopCmd.make()),
+
+    LocalDictationCancelled: ($) =>
+      $.evolve({
+        dictation: {
+          ...$.model.dictation,
+          status: "idle" as const,
+          partial: "",
+          level: 0,
+          error: null
+        }
+      }).run(localDictationCancelCmd.make()),
+
+    LocalDictationLevelChanged: ($, { level }) =>
+      $.model.dictation.status === "dictating"
+        ? $.evolve({ dictation: { ...$.model.dictation, level } })
+        : $.model,
+
+    LocalDictationPartialReceived: ($, { text }) =>
+      $.model.dictation.status === "dictating" || $.model.dictation.status === "transcribing"
+        ? $.evolve({ dictation: { ...$.model.dictation, partial: text } })
+        : $.model,
+
+    LocalDictationDownloadProgress: ($, { percent }) =>
+      $.evolve({
+        dictation: {
+          ...$.model.dictation,
+          status: "downloading" as const,
+          downloadPercent: percent
+        }
+      }),
+
+    LocalDictationStatusReceived: ($, msg) =>
+      $.evolve({
+        dictation: {
+          ...$.model.dictation,
+          binaryReady: msg.binaryReady,
+          nanoInstalled: msg.nanoInstalled,
+          bigInstalled: msg.bigInstalled,
+          mode: msg.mode,
+          language: msg.language,
+          modelId: msg.modelId
+        }
+      }),
+
+    LocalDictationStarted: ($, msg) => {
+      if (msg.ok) {
+        return $.evolve({
+          dictation: {
+            ...$.model.dictation,
+            status: "dictating" as const,
+            error: null
+          }
+        })
+      }
+      if (msg.needsDownload) {
+        return $.evolve({
+          dictation: {
+            ...$.model.dictation,
+            status: "downloading" as const,
+            downloadPercent: 0,
+            error: null
+          }
+        }).run(localDictationDownloadCmd.make({ modelId: $.model.dictation.modelId }))
+      }
+      return $.evolve({
+        dictation: {
+          ...$.model.dictation,
+          status: "error" as const,
+          level: 0,
+          partial: "",
+          error: msg.error ?? "Local dictation failed to start."
+        }
+      })
+    },
+
+    LocalDictationSettled: ($, msg) => {
+      const trimmed = msg.text.trim()
+      if (msg.ok && trimmed.length > 0) {
+        const current = $.model.draft
+        const sep =
+          current.length > 0 && !current.endsWith(" ") && !current.endsWith("\n") ? " " : ""
+        queueMicrotask(() => {
+          dispatchComposerPrefill(`${sep}${trimmed}`, true)
+          focusAppInput(true)
+        })
+        return $.evolve({
+          draft: `${current}${sep}${trimmed}`,
+          dictation: {
+            ...$.model.dictation,
+            status: "idle" as const,
+            partial: "",
+            level: 0,
+            error: null
+          }
+        })
+      }
+      return $.evolve({
+        dictation: {
+          ...$.model.dictation,
+          status: msg.ok ? ("idle" as const) : ("error" as const),
+          partial: "",
+          level: 0,
+          error: msg.ok ? null : (msg.error ?? "Local dictation failed.")
+        }
+      })
+    },
+
+    LocalDictationDownloadRequested: ($, { modelId }) =>
+      $.evolve({
+        dictation: {
+          ...$.model.dictation,
+          status: "downloading" as const,
+          downloadPercent: 0,
+          error: null
+        }
+      }).run(localDictationDownloadCmd.make({ modelId })),
+
+    LocalDictationDownloadSettled: ($, msg) =>
+      $.evolve({
+        dictation: {
+          ...$.model.dictation,
+          status: msg.ok ? ("idle" as const) : ("error" as const),
+          downloadPercent: null,
+          error: msg.ok ? null : (msg.error ?? "Model download failed.")
+        }
+      }),
+
+    LocalDictationConfigChanged: ($, patch) =>
+      $.evolve({
+        dictation: {
+          ...$.model.dictation,
+          ...(patch.mode !== undefined ? { mode: patch.mode } : {}),
+          ...(patch.language !== undefined ? { language: patch.language } : {}),
+          ...(patch.modelId !== undefined ? { modelId: patch.modelId } : {})
+        }
+      }).run(localDictationSetConfigCmd.make(patch)),
 
     TpStartedEditProject: ($, { projectId }) => {
       const proj = $.model.tp.projects.find((p) => p.id === projectId)
