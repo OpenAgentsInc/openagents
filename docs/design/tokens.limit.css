@@ -1,0 +1,204 @@
+/* ==========================================================================
+   OpenAgents Design System v2 — Obsidian & Inter Limit-State Token Spec
+   Reference stylesheet for packages/ui/styles/ adoption.
+   Visual canon: OA-Device.png & OpenAgents-Deck.pdf (Slides 1-8).
+   ========================================================================== */
+
+@layer oa.tokens {
+  :root,
+  :root[data-theme="dark"] {
+    /* Typography — Inter Variable base; monospace strictly for code & tabular data */
+    --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", "Commit Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    --text-display: 2rem;         /* 32px / 38px */
+    --text-title: 1.25rem;        /* 20px / 26px */
+    --text-heading: 0.9375rem;    /* 15px / 21px */
+    --text-body: 0.875rem;        /* 14px / 22px */
+    --text-ui: 0.8125rem;         /* 13px / 18px */
+    --text-micro: 0.75rem;        /* 12px / 16px */
+    --text-code: 0.78125rem;      /* 12.5px / 20px */
+
+    /* Obsidian Surface Ladder */
+    --oa-void: #000000;
+    --oa-surface-0: #09090b;
+    --oa-surface-1: #0e0e11;
+    --oa-surface-2: #141418;
+    --oa-surface-3: #1c1c21;
+
+    /* Specular Hairline Borders */
+    --oa-hairline-subtle: rgba(255, 255, 255, 0.05);
+    --oa-hairline: rgba(255, 255, 255, 0.08);
+    --oa-hairline-strong: rgba(255, 255, 255, 0.16);
+    --oa-specular-rim: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.12) 0%,
+      rgba(255, 255, 255, 0.03) 100%
+    );
+
+    /* Calibrated Ink Ladder (Two-Tone Hierarchy) */
+    --oa-ink-primary: #f5f5f7;
+    --oa-ink-body: #a1a1a6;
+    --oa-ink-muted: #6e6e73;
+    --oa-ink-faint: #48484d;
+    --oa-ink-inverse: #09090b;
+
+    /* Ring-Only Semantic Strokes (never loud filled pills) */
+    --oa-sem-ok: #4ade80;
+    --oa-sem-alert: #f06458;
+    --oa-sem-info: #7aa2c4;
+    --oa-sem-warn: #f59e0b;
+
+    /* Geometry & Radii */
+    --oa-radius-control: 8px;
+    --oa-radius-card: 12px;
+    --oa-radius-composer: 18px;
+    --oa-radius-shell: 24px;
+    --oa-radius-full: 9999px;
+
+    /* Iconography */
+    --oa-icon-stroke: 1.25px;
+    --oa-icon-sm: 14px;
+    --oa-icon-md: 16px;
+    --oa-icon-lg: 20px;
+
+    /* Critically Damped Motion (bounce: 0) */
+    --oa-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --oa-dur-fast: 140ms;
+    --oa-dur-base: 220ms;
+    --oa-dur-ring: 1100ms;
+
+    /* Bridge into existing @openagentsinc/ui semantic variables */
+    --color-surface: var(--oa-void);
+    --color-surface-secondary: var(--oa-surface-0);
+    --color-surface-tertiary: var(--oa-surface-1);
+    --color-surface-elevated: var(--oa-surface-1);
+    --color-text: var(--oa-ink-primary);
+    --color-text-secondary: var(--oa-ink-body);
+    --color-text-tertiary: var(--oa-ink-muted);
+    --color-border-subtle: var(--oa-hairline-subtle);
+    --color-border: var(--oa-hairline);
+    --color-border-strong: var(--oa-hairline-strong);
+  }
+
+  :root[data-theme="light"] {
+    --oa-void: #ffffff;
+    --oa-surface-0: #fafafb;
+    --oa-surface-1: #f4f4f6;
+    --oa-surface-2: #ececef;
+    --oa-surface-3: #e2e2e7;
+    --oa-hairline-subtle: rgba(0, 0, 0, 0.05);
+    --oa-hairline: rgba(0, 0, 0, 0.09);
+    --oa-hairline-strong: rgba(0, 0, 0, 0.18);
+    --oa-ink-primary: #09090b;
+    --oa-ink-body: #3f3f46;
+    --oa-ink-muted: #71717a;
+    --oa-ink-faint: #a1a1aa;
+    --oa-ink-inverse: #ffffff;
+  }
+}
+
+/* ==========================================================================
+   Reference Limit-State Primitives
+   ========================================================================== */
+
+.oa-limit-root {
+  background: var(--oa-void);
+  color: var(--oa-ink-body);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  line-height: 1.55;
+  font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Two-tone inline pair (Deck Slides 5-6) */
+.oa-inline-pair {
+  font-size: var(--text-body);
+  line-height: 1.5;
+  margin: 0;
+}
+.oa-inline-pair .oa-ink-primary {
+  color: var(--oa-ink-primary);
+  font-weight: 450;
+}
+.oa-inline-pair .oa-ink-muted {
+  color: var(--oa-ink-muted);
+  font-weight: 400;
+}
+
+/* Universal Ring Glyph (OA-Device.png & Deck Slides 3-6) */
+.oa-ring {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: var(--oa-radius-full);
+  border: 1.25px solid var(--oa-ink-faint);
+  flex-shrink: 0;
+}
+.oa-ring[data-state="working"] {
+  border-color: var(--oa-ink-primary);
+  border-top-color: transparent;
+  animation: oa-ring-spin var(--oa-dur-ring) linear infinite;
+}
+.oa-ring[data-state="ok"] { border-color: var(--oa-sem-ok); }
+.oa-ring[data-state="alert"] { border-color: var(--oa-sem-alert); }
+.oa-ring[data-state="info"] { border-color: var(--oa-sem-info); }
+.oa-ring[data-state="warn"] { border-color: var(--oa-sem-warn); }
+
+@keyframes oa-ring-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Hairline Execution Timeline Rail (OA-Device.png right) */
+.oa-rail {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding-left: 22px;
+}
+.oa-rail::before {
+  content: "";
+  position: absolute;
+  left: 4.5px;
+  top: 12px;
+  bottom: 12px;
+  width: 1px;
+  background: var(--oa-hairline);
+}
+
+/* Minimal 3-Element Composer Pill (OA-Device.png bottom) */
+.oa-composer-pill {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 46px;
+  padding: 0 12px 0 14px;
+  background: var(--oa-surface-1);
+  border: 1px solid var(--oa-hairline);
+  border-radius: var(--oa-radius-composer);
+  transition: border-color var(--oa-dur-fast) var(--oa-ease);
+}
+.oa-composer-pill:focus-within {
+  border-color: var(--oa-hairline-strong);
+}
+
+/* Layer-1 On-Demand Inspector Card (Deck Slide 4) */
+.oa-inspector-card {
+  background: var(--oa-surface-1);
+  border: 1px solid var(--oa-hairline);
+  border-radius: var(--oa-radius-card);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oa-ring[data-state="working"] {
+    animation: none;
+    border-top-color: var(--oa-ink-primary);
+  }
+}
