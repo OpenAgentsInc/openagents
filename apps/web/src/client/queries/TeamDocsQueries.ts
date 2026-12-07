@@ -122,7 +122,7 @@ export class TeamDocStepsQuery extends Query.StreamService<TeamDocStepsQuery>()(
 export class TeamDocsTeamQuery extends Query.Service<TeamDocsTeamQuery>()(
   "openagents/TeamDocsTeamQuery",
   {
-    args: { teamId: Schema.String },
+    args: { teamId: Schema.String, refresh: Schema.Number },
     success: TeamDocsTeamResult,
     error: TeamDocsQueryError,
     staleTime: "30 seconds"

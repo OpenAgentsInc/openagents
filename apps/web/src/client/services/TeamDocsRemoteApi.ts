@@ -180,7 +180,11 @@ const errorText = (data: unknown, fallback: string): string => {
   return error !== null && error.trim().length > 0 ? error : fallback
 }
 
-/** Calls `read` now and every `pollMs`, and `emit` when the answer changes. */
+/**
+ * Calls `read` now and every `pollMs`, and `emit` when the answer changes.
+ * While `read` fails or has no answer (the server is busy or unreachable), the
+ * wait doubles, up to four times `pollMs`.
+ */
 const poll = <A>(
   pollMs: number,
   read: () => Promise<A | null>,
@@ -191,18 +195,21 @@ const poll = <A>(
   let stopped = false
   let last: A | null = null
   let timer: ReturnType<typeof setTimeout> | null = null
+  let wait = pollMs
   const tick = async (): Promise<void> => {
     try {
       const value = await read()
       if (stopped) return
+      wait = value === null ? Math.min(wait * 2, pollMs * 4) : pollMs
       if (value !== null && (last === null || !same(last, value))) {
         last = value
         emit(value)
       }
     } catch (error) {
+      wait = Math.min(wait * 2, pollMs * 4)
       if (!stopped) onError?.(error)
     }
-    if (!stopped) timer = setTimeout(() => void tick(), pollMs)
+    if (!stopped) timer = setTimeout(() => void tick(), wait)
   }
   void tick()
   return () => {

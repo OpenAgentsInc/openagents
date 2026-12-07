@@ -402,8 +402,10 @@
     overscroll-behavior: none;
     font-family: var(--font-sans);
   }
+  /* 688px: the doc column's 672px of text plus the rows' 8px inset each side, so a
+     row's title starts where a doc's title does. */
   .oa-docs-list > * {
-    max-width: 720px;
+    max-width: 688px;
     margin-right: auto;
     margin-left: auto;
   }
@@ -412,7 +414,8 @@
     align-items: center;
     justify-content: space-between;
     min-height: 44px;
-    padding: 0 6px 0 8px;
+    /* The + is a 28px button around a 16px icon: 2px puts the icon's edge on the rows' right edge. */
+    padding: 0 2px 0 8px;
   }
   .oa-docs-list-empty {
     color: var(--oa-ink-muted);
@@ -424,7 +427,6 @@
     flex: 0 0 auto;
     align-items: center;
     gap: 12px;
-    padding-right: 8px;
     color: var(--oa-ink-muted);
     font-size: var(--text-ui);
     line-height: 18px;

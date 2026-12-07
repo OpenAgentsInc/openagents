@@ -6,9 +6,9 @@
 // hands the editor the steps that arrive, and sends the editor's unsent steps
 // one push at a time. Text typed while a push fails stays in the editor and
 // is sent again.
-import { Command, UiSchema } from "effect/ui"
+import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Effect, Schema } from "effect"
+import { Effect, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { TEAM_DOC_TITLE_MAX } from "@openagentsinc/shared/team-docs.ts"
 import {
@@ -62,6 +62,8 @@ const Sendable = Schema.Struct({
 })
 
 export const TeamDocsPageModel = Schema.Struct({
+  /** False in a server render, whose results are placeholders: the browser asks again. */
+  hydrated: Schema.Boolean,
   creating: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
   /** The snapshot the editor started from, or was last reloaded with. */
@@ -93,6 +95,7 @@ export const TeamDocsPageModel = Schema.Struct({
 export type TeamDocsPageModel = typeof TeamDocsPageModel.Type
 
 export const TeamDocsPageMessage = UiSchema.TaggedEnum({
+  Hydrated: {},
   ClickedCreate: {},
   SettledCreate: { result: CreateTeamDocAck },
   ClickedOpen: { docId: Schema.String },
@@ -102,6 +105,7 @@ export const TeamDocsPageMessage = UiSchema.TaggedEnum({
   EditorSaid: { event: Schema.Unknown },
   SettledPush: { result: PushTeamDocStepsAck },
   RetriedPush: {},
+  RetriedLoad: {},
   SettledUpload: { result: UploadTeamDocImageAck },
   TypedTitle: { value: Schema.String },
   CommittedTitle: {},
@@ -124,6 +128,22 @@ const RetryPushLater = Command.make(
   "openagents/TeamDocsRetryPush",
   { mode: "switch" },
   () => Effect.sleep(`${RETRY_MS} millis`).pipe(Effect.as(TeamDocsPageMessage.RetriedPush()))
+)
+
+/** Fires once in a browser. A server render never runs it. */
+const hydratedSubscription = Subscription.make(
+  "openagents/TeamDocsHydrated",
+  Stream.callback<typeof TeamDocsPageMessage.Type>((queue) =>
+    Effect.sync(() => {
+      if (typeof window !== "undefined") Queue.offerUnsafe(queue, TeamDocsPageMessage.Hydrated())
+    })
+  )
+)
+
+const RetryLoadLater = Command.make(
+  "openagents/TeamDocsRetryLoad",
+  { mode: "switch" },
+  () => Effect.sleep(`${RETRY_MS} millis`).pipe(Effect.as(TeamDocsPageMessage.RetriedLoad()))
 )
 
 const shownTitle = (model: TeamDocsPageModel): string => model.titleDraft ?? model.docTitle
@@ -156,7 +176,7 @@ export const TeamDocsPage = Html.component({
     },
     team: {
       query: TeamDocsTeamQuery,
-      args: ({ props }) => ({ teamId: props.teamId })
+      args: ({ props, model }) => ({ teamId: props.teamId, refresh: model.hydrated ? 1 : 0 })
     },
     doc: {
       query: TeamDocQuery,
@@ -176,6 +196,7 @@ export const TeamDocsPage = Html.component({
   }
 }).make({
   init: () => ({
+    hydrated: false,
     creating: false,
     error: null,
     loaded: null,
@@ -194,7 +215,10 @@ export const TeamDocsPage = Html.component({
     uploads: [],
     uploadedImages: []
   }),
+  subscriptions: () => [hydratedSubscription],
   update: {
+    Hydrated: ($) => ($.model.hydrated ? $.model : $.evolve({ hydrated: true, refresh: $.model.refresh + 1 })),
+
     ClickedCreate: ($) =>
       $.model.creating
         ? $.model
@@ -219,6 +243,10 @@ export const TeamDocsPage = Html.component({
 
     ChangedDoc: ($, { result }) => {
       const opened = result as AsyncResult.AsyncResult<typeof TeamDocResult.Type, unknown>
+      // The server could not be reached: say so, and ask again shortly.
+      if (AsyncResult.isFailure(opened) && !opened.waiting) {
+        return $.evolve({ sync: "offline" }).run(RetryLoadLater.make({}))
+      }
       if (!AsyncResult.isSuccess(opened) || opened.waiting) return $.model
       const doc = opened.value.doc
       if (doc === null) return $.model
@@ -239,8 +267,12 @@ export const TeamDocsPage = Html.component({
         }
         return $.evolve(next).emit(header(next))
       }
-      const next = { ...$.model, ...meta }
-      return $.evolve(meta).emit(header(next))
+      // A load that failed earlier said Offline; this one reached the server.
+      const reached = $.model.sync === "offline" && $.model.pending === null
+        ? { ...meta, sync: "idle" as const }
+        : meta
+      const next = { ...$.model, ...reached }
+      return $.evolve(reached).emit(header(next))
     },
 
     ChangedSteps: ($, { version }) =>
@@ -315,6 +347,8 @@ export const TeamDocsPage = Html.component({
       }
       return $.evolve({ pushing: false, sync }).emit(header(next))
     },
+
+    RetriedLoad: ($) => $.evolve({ refresh: $.model.refresh + 1 }),
 
     RetriedPush: ($) => {
       const docId = $.props.docId
@@ -432,13 +466,15 @@ export const TeamDocsPage = Html.component({
     const doc = AsyncResult.isSuccess(opened) ? opened.value.doc : null
     const loaded = model.loaded
     if (doc === null || loaded === null) {
-      const missing = AsyncResult.isSuccess(opened) && !opened.waiting
+      // Not found only once the browser has asked and the server said so.
+      const missing = model.hydrated && AsyncResult.isSuccess(opened) && !opened.waiting
       return h.div.class("oa-docs-screen").attrs({ "data-testid": "team-docs-page", "data-view": "doc" }).children(
         h.div.class("oa-doc-column").children(
-          missing || AsyncResult.isFailure(opened)
+          missing
             ? h.p.class("oa-docs-list-empty").attrs({ "data-testid": "doc-missing" }).children("Doc not found")
             : RingGlyph(h, { state: "working", size: 12, label: "Loading the doc" })
-        )
+        ),
+        note
       )
     }
 
