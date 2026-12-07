@@ -1,16 +1,24 @@
-// Firm reason: 6 (First-class Desktop BitTorrent v1+v2 BEP 52 Swarm & Torrent Client main view: Top HUD, Transfer Table, 4-tab Inspector, and Modals #14371).
+// Firm reason: 6 (Desktop swarm client: a panel header, flat transfer rows with rings, an on-demand inspector, and Advanced settings #14371, Darklit #14433).
 import { Html } from "effect/ui/html"
-import { SwarmThroughputSparkline } from "@openagentsinc/ui/desktop-kit"
-import { Icon } from "@openagentsinc/ui/icons"
 import {
-  Alert,
-  Badge,
-  Button,
-  EmptyMessage,
-  Input,
-  Select,
-  Switch
-} from "@openagentsinc/ui/primitives"
+  Advanced,
+  type MenuActionItem,
+  MoreMenu,
+  PanelHeader,
+  RingGlyph,
+  type RingGlyphOptions,
+  Row,
+  RowList,
+  type RowOptions
+} from "@openagentsinc/ui"
+import {
+  SwarmEmpty,
+  SwarmThroughputSparkline,
+  SwarmTransferList,
+  type SwarmTransferItem
+} from "@openagentsinc/ui/desktop-kit"
+import { Icon } from "@openagentsinc/ui/icons"
+import { Button, Input, Select, Switch } from "@openagentsinc/ui/primitives"
 import { formatLocalBytes, formatLocalSpeed } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
 import type {
@@ -21,38 +29,49 @@ import type {
 } from "../schemas.ts"
 import { renderSwarmDetailInspector } from "./swarmInspectorView.ts"
 import { renderSwarmActiveModal } from "./swarmModalsView.ts"
-import {
-  groupSwarmTorrentRows,
-  type SwarmShardBundle,
-  type SwarmShardInfo
-} from "./swarmShardGrouping.ts"
+import { groupSwarmTorrentRows } from "./swarmShardGrouping.ts"
 
 const UPLOAD_LIMIT_ITEMS = [
-  { value: "2", label: "Up: 2 MB/s" },
-  { value: "10", label: "Up: 10 MB/s" },
-  { value: "50", label: "Up: 50 MB/s" },
-  { value: "0", label: "Up: Unlimited" }
+  { value: "2", label: "2 MB/s" },
+  { value: "10", label: "10 MB/s" },
+  { value: "50", label: "50 MB/s" },
+  { value: "0", label: "No limit" }
 ]
 
 const DOWNLOAD_LIMIT_ITEMS = [
-  { value: "5", label: "Down: 5 MB/s" },
-  { value: "25", label: "Down: 25 MB/s" },
-  { value: "100", label: "Down: 100 MB/s" },
-  { value: "0", label: "Down: Unlimited" }
+  { value: "5", label: "5 MB/s" },
+  { value: "25", label: "25 MB/s" },
+  { value: "100", label: "100 MB/s" },
+  { value: "0", label: "No limit" }
 ]
 
-const FILTER_TABS: ReadonlyArray<{
-  readonly id: AppSwarmFilterTab
-  readonly label: string
-}> = [
-  { id: "all", label: "All" },
-  { id: "downloading", label: "Downloading" },
-  { id: "seeding", label: "Seeding" },
-  { id: "paused", label: "Paused" },
-  { id: "completed", label: "Completed" }
+const FILTER_ITEMS: ReadonlyArray<{ readonly value: AppSwarmFilterTab; readonly label: string }> = [
+  { value: "all", label: "All" },
+  { value: "downloading", label: "Downloading" },
+  { value: "seeding", label: "Seeding" },
+  { value: "paused", label: "Paused" },
+  { value: "completed", label: "Completed" }
 ]
 
-const computeProgressRatio = (row: AppSwarmTorrentRow): number => {
+const SORT_ITEMS: ReadonlyArray<{ readonly value: AppSwarmSortColumn; readonly label: string }> = [
+  { value: "name", label: "Name" },
+  { value: "size", label: "Size" },
+  { value: "progress", label: "Progress" },
+  { value: "downSpeed", label: "Download speed" },
+  { value: "upSpeed", label: "Upload speed" },
+  { value: "peers", label: "Peers" },
+  { value: "uploaded", label: "Uploaded" },
+  { value: "ratio", label: "Share ratio" }
+]
+
+const PANE_MENU_ITEMS: ReadonlyArray<MenuActionItem> = [
+  { value: "search", label: "Find models" },
+  { value: "publish", label: "Publish model" },
+  { value: "pauseAll", label: "Pause all", separatorBefore: true },
+  { value: "resumeAll", label: "Resume all" }
+]
+
+export const computeSwarmProgressRatio = (row: AppSwarmTorrentRow): number => {
   if (row.totalBytes <= 0) return row.state === "seeding" ? 1 : 0
   return Math.min(1, Math.max(0, row.verifiedBytes / row.totalBytes))
 }
@@ -60,24 +79,6 @@ const computeProgressRatio = (row: AppSwarmTorrentRow): number => {
 const computeShareRatio = (row: AppSwarmTorrentRow): number => {
   const denom = Math.max(1, row.verifiedBytes || row.totalBytes)
   return row.uploadedBytes / denom
-}
-
-const formatSourceMixBadge = (
-  row: AppSwarmTorrentRow
-): {
-  readonly label: string
-  readonly color: "success" | "info" | "secondary"
-} => {
-  if (row.lanBytes > 0 && row.lanBytes >= row.swarmBytes / 2) {
-    return { label: "LAN", color: "success" }
-  }
-  if (row.swarmBytes > 0 && row.hfBytes > 0) {
-    return { label: "Swarm + HF", color: "info" }
-  }
-  if (row.hfBytes > 0 && row.swarmBytes === 0) {
-    return { label: "HF", color: "secondary" }
-  }
-  return { label: "PirateFace Swarm", color: "success" }
 }
 
 const matchesFilterTab = (row: AppSwarmTorrentRow, tab: AppSwarmFilterTab): boolean => {
@@ -114,7 +115,7 @@ const sortTorrentRows = (
         cmp = a.totalBytes - b.totalBytes
         break
       case "progress":
-        cmp = computeProgressRatio(a) - computeProgressRatio(b)
+        cmp = computeSwarmProgressRatio(a) - computeSwarmProgressRatio(b)
         break
       case "downSpeed":
         cmp = a.downloadBytesPerSec - b.downloadBytesPerSec
@@ -136,38 +137,61 @@ const sortTorrentRows = (
   })
 }
 
-const renderSortHeader = (
-  h: Html.H<AppMsg>,
-  model: AppModel,
-  col: AppSwarmSortColumn,
-  label: string
-) => {
-  const active = model.swarm.sortColumn === col
-  return h.th.children(
-    Button(h, {
-      size: "xs",
-      variant: "ghost",
-      color: "secondary",
-      className: "oa-swarm-sort-btn",
-      attrs: {
-        "data-testid": `swarm-sort-${col}`,
-        "aria-label": `Sort by ${label}`
-      },
-      onClick: () => AppMsg.SwarmSortColumnClicked({ column: col }),
-      children: [
-        h.span(label),
-        Icon(h, {
-          name: active
-            ? model.swarm.sortDir === "asc"
-              ? "chevron-up"
-              : "chevron-down"
-            : "chevrons-up-down",
-          size: 11
-        })
-      ]
-    })
-  )
+/** One muted value for a row: progress while it moves, otherwise its size. */
+export const swarmRowValue = (row: AppSwarmTorrentRow): string => {
+  if (row.state === "error") return "Failed"
+  const pct = Math.round(computeSwarmProgressRatio(row) * 100)
+  return pct >= 100 ? formatLocalBytes(row.totalBytes) : `${pct}%`
 }
+
+/** The `···` actions of a transfer. The primary one is also the inspector's button. */
+export const swarmRowActions = (row: AppSwarmTorrentRow): ReadonlyArray<MenuActionItem> => [
+  row.state === "paused" ? { value: "resume", label: "Resume" } : { value: "pause", label: "Pause" },
+  ...(row.state === "seeding" || row.state === "paused"
+    ? [{ value: "verify", label: "Check file" }]
+    : []),
+  { value: "reannounce", label: "Ask peers" },
+  { value: "revealInFinder", label: "Open folder" },
+  { value: "detach", label: "Stop seeding", separatorBefore: true }
+]
+
+const SWARM_ACTIONS = ["pause", "resume", "verify", "reannounce", "detach", "revealInFinder"] as const
+type SwarmRowAction = typeof SWARM_ACTIONS[number]
+const isSwarmRowAction = (value: string): value is SwarmRowAction =>
+  (SWARM_ACTIONS as ReadonlyArray<string>).includes(value)
+
+export const swarmRowActionMsg = (row: AppSwarmTorrentRow, action: string) =>
+  isSwarmRowAction(action)
+    ? AppMsg.SwarmClickedAction({
+        action,
+        torrentId: row.id,
+        ...(action === "verify" || action === "reannounce" ? {} : { filePath: row.filePath })
+      })
+    : undefined
+
+const pickPaneMenu = (value: string) => {
+  switch (value) {
+    case "search":
+    case "publish":
+      return AppMsg.SwarmOpenedModal({ modal: value })
+    case "pauseAll":
+    case "resumeAll":
+      return AppMsg.SwarmClickedAction({ action: value })
+    default:
+      return undefined
+  }
+}
+
+const advancedRow = (
+  h: Html.H<AppMsg>,
+  key: string,
+  label: string,
+  control: RowOptions<AppMsg>["control"],
+  ring?: RingGlyphOptions
+) => Row(h, { key, label, control, ring, size: "settings" })
+
+const rawValue = (h: Html.H<AppMsg>, value: string, testId?: string) =>
+  h.span.class("oa-swarm-raw font-mono").attrs({ "data-testid": testId, title: value }).children(value)
 
 export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
   const swarm = model.localModel?.swarmSeeding
@@ -178,9 +202,6 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
     swarm?.downloadBytesPerSec ??
     allTorrents.reduce((acc, r) => acc + r.downloadBytesPerSec, 0)
   const upBps = swarm?.uploadBytesPerSec ?? 0
-  const activeCount = swarm?.activeTorrents ?? allTorrents.length
-  const totalPeers = swarm?.connectedPeers ?? 0
-  const lanPeers = swarm?.lanPeers ?? 0
   const listenPort = swarm?.listenPort ?? 0
   const okTrackers = trackers.filter((t) => t.status === "ok" || t.status === "announcing").length
   const uploadLimitValue = String(
@@ -208,633 +229,331 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
             r.btmh.toLowerCase().includes(query) ||
             r.btih.toLowerCase().includes(query)
         )
-  const sortedRows = sortTorrentRows(
-    textFiltered,
-    model.swarm.sortColumn,
-    model.swarm.sortDir
-  )
+  const sortedRows = sortTorrentRows(textFiltered, model.swarm.sortColumn, model.swarm.sortDir)
   const groupedItems = groupSwarmTorrentRows(sortedRows)
-  const selectedTorrent =
-    allTorrents.find((t) => t.id === model.swarm.selectedTorrentId) ??
-    sortedRows[0] ??
-    allTorrents[0] ??
-    null
+  const selectedTorrent = model.swarm.inspectorOpen
+    ? (allTorrents.find((t) => t.id === model.swarm.selectedTorrentId) ?? null)
+    : null
+  const rowsById = new Map(allTorrents.map((row) => [row.id, row]))
 
-  const renderTorrentTableRow = (
-    row: AppSwarmTorrentRow,
-    shardInfo: SwarmShardInfo | null,
-    indented: boolean
-  ) => {
-    const pct = Math.round(computeProgressRatio(row) * 100)
-    const ratio = computeShareRatio(row)
-    const mix = formatSourceMixBadge(row)
-    const isSelected = selectedTorrent?.id === row.id
-    const isPaused = row.state === "paused"
-    const stateColor:
-      | "success"
-      | "info"
-      | "warning"
-      | "danger"
-      | "secondary" =
-      row.state === "seeding"
-        ? "success"
-        : row.state === "downloading" || row.state === "verifying"
-          ? "info"
-          : row.state === "paused"
-            ? "warning"
-            : row.state === "error"
-              ? "danger"
-              : "secondary"
+  const transferItem = (row: AppSwarmTorrentRow, nested: boolean): SwarmTransferItem => ({
+    id: row.id,
+    kind: "transfer",
+    name: row.displayName,
+    state: row.state,
+    value: swarmRowValue(row),
+    selected: selectedTorrent?.id === row.id,
+    nested,
+    actions: swarmRowActions(row)
+  })
 
-    const selectRow = () =>
-      AppMsg.SwarmSelectedTorrent({ torrentId: row.id })
-
-    return h.tr
-      .key(row.id)
-      .attrs({
-        "data-selected": isSelected ? "true" : "false",
-        "data-testid": "swarm-transfer-row",
-        "data-torrent-id": row.id
-      })
-      .children(
-        h.td.on("click", selectRow).children(
-          h.div.class(`flex items-center gap-2 min-w-0${indented ? " pl-5" : ""}`).children(
-            shardInfo
-              ? Badge(h, {
-                  size: "sm",
-                  variant: "outline",
-                  color: "secondary",
-                  pill: true,
-                  attrs: { "data-testid": `swarm-row-shard-badge-${row.id}` },
-                  children: `Shard ${shardInfo.shardIndex}/${shardInfo.expectedShards}`
-                })
-              : null,
-            h.span
-              .class("font-medium text-primary truncate max-w-[260px]")
-              .attrs({ title: row.filePath })
-              .children(row.displayName),
-            Badge(h, {
-              size: "sm",
-              variant: "soft",
-              color: stateColor,
-              pill: true,
-              children: row.state
-            })
-          )
-        ),
-        h.td
-          .class("font-mono tabular-nums text-secondary whitespace-nowrap")
-          .on("click", selectRow)
-          .children(formatLocalBytes(row.totalBytes)),
-        h.td.on("click", selectRow).children(
-          h.div.class("flex items-center gap-2 min-w-[120px]").children(
-            h.div.class("oa-swarm-progress-track").children(
-              h.div
-                .class(
-                  `oa-swarm-progress-fill${
-                    row.state === "downloading"
-                      ? " oa-swarm-progress-fill--downloading"
-                      : row.state === "paused"
-                        ? " oa-swarm-progress-fill--paused"
-                        : row.state === "error"
-                          ? " oa-swarm-progress-fill--error"
-                          : ""
-                  }`
-                )
-                .style({ width: `${pct}%` })
-            ),
-            h.span
-              .class("font-mono tabular-nums text-xs text-tertiary w-9 text-right")
-              .children(`${pct}%`)
-          )
-        ),
-        h.td.on("click", selectRow).children(
-          Badge(h, {
-            size: "sm",
-            variant: "soft",
-            color: mix.color,
-            pill: true,
-            children: mix.label
-          })
-        ),
-        h.td
-          .class("font-mono tabular-nums text-secondary whitespace-nowrap")
-          .on("click", selectRow)
-          .children(formatLocalSpeed(row.downloadBytesPerSec)),
-        h.td
-          .class("font-mono tabular-nums text-secondary whitespace-nowrap")
-          .on("click", selectRow)
-          .children(formatLocalSpeed(row.uploadBytesPerSec)),
-        h.td
-          .class("font-mono tabular-nums text-secondary whitespace-nowrap")
-          .on("click", selectRow)
-          .children(`${row.connectedPeers} (${row.seeders})`),
-        h.td
-          .class("font-mono tabular-nums text-tertiary whitespace-nowrap")
-          .on("click", selectRow)
-          .children(
-            `${formatLocalBytes(row.uploadedBytes)} · ${ratio.toFixed(2)}x`
-          ),
-        h.td.children(
-          h.div.class("flex items-center gap-1").children(
-            Button(h, {
-              size: "xs",
-              variant: "outline",
-              color: "secondary",
-              attrs: {
-                "data-testid": `swarm-row-${isPaused ? "resume" : "pause"}-${row.id}`
-              },
-              onClick: AppMsg.SwarmClickedAction({
-                action: isPaused ? "resume" : "pause",
-                torrentId: row.id,
-                filePath: row.filePath
-              }),
-              children: isPaused ? "Resume" : "Pause"
-            }),
-            row.state === "seeding" || row.state === "paused"
-              ? Button(h, {
-                  size: "xs",
-                  variant: "ghost",
-                  color: "secondary",
-                  attrs: {
-                    title: "Re-verify BEP 52 Merkle roots on disk (O_RDONLY)",
-                    "data-testid": `swarm-row-verify-${row.id}`
-                  },
-                  onClick: AppMsg.SwarmClickedAction({
-                    action: "verify",
-                    torrentId: row.id
-                  }),
-                  children: Icon(h, { name: "shield", size: 12 })
-                })
-              : null,
-            Button(h, {
-              size: "xs",
-              variant: "ghost",
-              color: "secondary",
-              attrs: {
-                title: "Re-announce to trackers, LAN LSD & NIP-PYLON",
-                "data-testid": `swarm-row-reannounce-${row.id}`
-              },
-              onClick: AppMsg.SwarmClickedAction({
-                action: "reannounce",
-                torrentId: row.id
-              }),
-              children: Icon(h, { name: "refresh", size: 12 })
-            }),
-            Button(h, {
-              size: "xs",
-              variant: "ghost",
-              color: "secondary",
-              attrs: {
-                title: "Reveal in Finder",
-                "data-testid": `swarm-row-reveal-${row.id}`
-              },
-              onClick: AppMsg.SwarmClickedAction({
-                action: "revealInFinder",
-                torrentId: row.id,
-                filePath: row.filePath
-              }),
-              children: Icon(h, { name: "folder", size: 12 })
-            }),
-            Button(h, {
-              size: "xs",
-              variant: "ghost",
-              color: "secondary",
-              attrs: {
-                title: "Detach from seeding (keeps weights on disk)",
-                "data-testid": `swarm-row-detach-${row.id}`
-              },
-              onClick: AppMsg.SwarmClickedAction({
-                action: "detach",
-                torrentId: row.id,
-                filePath: row.filePath
-              }),
-              children: Icon(h, { name: "x", size: 12 })
-            })
-          )
-        )
-      )
-  }
-
-  const renderBundleHeaderRow = (bundle: SwarmShardBundle) => {
-    const collapsed = model.swarm.collapsedBundles.includes(bundle.bundleKey)
+  const items: ReadonlyArray<SwarmTransferItem> = groupedItems.flatMap((item) => {
+    if (item.kind === "single") return [transferItem(item.row, false)]
+    const bundle = item.bundle
+    const open = !model.swarm.collapsedBundles.includes(bundle.bundleKey)
     const pct = Math.round(bundle.progressRatio * 100)
-    const ratio = bundle.uploadedBytes / Math.max(1, bundle.verifiedBytes || bundle.totalBytes)
-    const toggle = () => AppMsg.SwarmToggledBundle({ bundleKey: bundle.bundleKey })
-    return h.tr
-      .key(`bundle-${bundle.bundleKey}`)
-      .class("bg-surface-secondary/50")
-      .attrs({
-        "data-testid": "swarm-bundle-row",
-        "data-bundle-key": bundle.bundleKey,
-        "data-collapsed": collapsed ? "true" : "false"
-      })
-      .children(
-        h.td.children(
-          h.div.class("flex items-center gap-2 min-w-0").children(
-            Button(h, {
-              size: "xs",
-              variant: "ghost",
-              color: "secondary",
-              attrs: {
-                "aria-expanded": collapsed ? "false" : "true",
-                "aria-label": `${collapsed ? "Expand" : "Collapse"} ${bundle.bundleLabel} shards`,
-                "data-testid": `swarm-bundle-toggle-${bundle.bundleKey}`
-              },
-              onClick: toggle,
-              children: Icon(h, {
-                name: collapsed ? "chevron-right" : "chevron-down",
-                size: 12
-              })
-            }),
-            h.span
-              .class("font-semibold text-primary truncate max-w-[240px]")
-              .children(bundle.bundleLabel),
-            Badge(h, {
-              size: "sm",
-              variant: "soft",
-              color: "info",
-              pill: true,
-              attrs: { "data-testid": `swarm-bundle-shard-badge-${bundle.bundleKey}` },
-              children: `${bundle.presentShards}/${bundle.expectedShards} shards`
-            })
-          )
-        ),
-        h.td
-          .class("font-mono tabular-nums font-medium text-primary whitespace-nowrap")
-          .attrs({ "data-testid": `swarm-bundle-size-${bundle.bundleKey}` })
-          .children(formatLocalBytes(bundle.totalBytes)),
-        h.td.children(
-          h.div.class("flex items-center gap-2 min-w-[120px]").children(
-            h.div.class("oa-swarm-progress-track").children(
-              h.div
-                .class(
-                  `oa-swarm-progress-fill${
-                    bundle.state === "downloading" ? " oa-swarm-progress-fill--downloading" : ""
-                  }`
-                )
-                .style({ width: `${pct}%` })
-            ),
-            h.span
-              .class("font-mono tabular-nums text-xs font-medium text-secondary w-9 text-right")
-              .attrs({ "data-testid": `swarm-bundle-pct-${bundle.bundleKey}` })
-              .children(`${pct}%`)
-          )
-        ),
-        h.td.children(
-          Badge(h, {
-            size: "sm",
-            variant: "outline",
-            color: "secondary",
-            pill: true,
-            children: "Multi-Shard GGUF"
-          })
-        ),
-        h.td
-          .class("font-mono tabular-nums text-secondary whitespace-nowrap")
-          .children(formatLocalSpeed(bundle.downloadBytesPerSec)),
-        h.td
-          .class("font-mono tabular-nums text-secondary whitespace-nowrap")
-          .children(formatLocalSpeed(bundle.uploadBytesPerSec)),
-        h.td
-          .class("font-mono tabular-nums text-secondary whitespace-nowrap")
-          .children(`${bundle.connectedPeers} (${bundle.maxSeeders})`),
-        h.td
-          .class("font-mono tabular-nums text-tertiary whitespace-nowrap")
-          .children(`${formatLocalBytes(bundle.uploadedBytes)} · ${ratio.toFixed(2)}x`),
-        h.td.children(
-          h.span.class("text-xs text-tertiary font-mono").children("Per-shard Merkle")
-        )
-      )
-  }
+    return [
+      {
+        id: bundle.bundleKey,
+        kind: "group" as const,
+        name: bundle.bundleLabel,
+        state: bundle.state,
+        value: pct >= 100 ? formatLocalBytes(bundle.totalBytes) : `${pct}%`,
+        open
+      },
+      ...(open ? bundle.shards.map((member) => transferItem(member.row, true)) : [])
+    ]
+  })
+
+  const notice = model.swarm.error ?? model.swarm.notice
 
   return h.div
     .class("oa-swarm-pane")
     .attrs({ "data-testid": "app-swarm-client-pane" })
     .children(
-      // 1. Top Transfer Bar & Throughput HUD:
       h.header
-        .class("oa-swarm-hud")
+        .class("oa-swarm-head")
         .attrs({ "data-testid": "swarm-client-hud" })
         .children(
-          h.div.class("oa-swarm-hud-top").children(
-            h.div.class("oa-swarm-hud-rates").children(
-              h.div.class("flex items-center gap-2").children(
-                Icon(h, { name: "globe", size: 16 }),
-                h.span.class("text-sm font-semibold text-primary").children("Swarm & Torrents"),
-                Badge(h, {
-                  size: "sm",
-                  variant: "soft",
-                  color: "info",
-                  pill: true,
-                  children: "BEP 52 v1+v2"
-                })
-              ),
-              h.div
-                .class("oa-swarm-rate-card")
-                .attrs({ "data-testid": "swarm-hud-down-speed" })
-                .children(
-                  h.span.class("text-[11px] uppercase text-tertiary").children("Down"),
-                  h.span
-                    .class("font-mono text-xs font-semibold text-primary tabular-nums")
-                    .children(formatLocalSpeed(downBps))
-                ),
-              h.div
-                .class("oa-swarm-rate-card")
-                .attrs({ "data-testid": "swarm-hud-up-speed" })
-                .children(
-                  h.span.class("text-[11px] uppercase text-tertiary").children("Up"),
-                  h.span
-                    .class("font-mono text-xs font-semibold text-primary tabular-nums")
-                    .children(formatLocalSpeed(upBps))
-                ),
-              SwarmThroughputSparkline(h, {
-                samples: model.swarm.throughputHistory,
-                testId: "swarm-hud-sparkline"
-              }),
-              h.div
-                .class("flex items-center gap-2 flex-wrap text-xs font-mono text-secondary")
-                .attrs({ "data-testid": "swarm-hud-counters" })
-                .children(
-                  h.span(`${activeCount} swarms`),
-                  h.span("·"),
-                  h.span(`${totalPeers} peers (${lanPeers} LAN)`),
-                  h.span("·"),
-                  h.span(`↑ ${formatLocalBytes(swarm?.uploadedBytesTotal ?? 0)}`)
-                )
-            ),
-            h.div
-              .class("flex items-center gap-1.5 flex-wrap")
-              .attrs({ "data-testid": "swarm-hud-discovery-pills" })
-              .children(
-                Badge(h, {
-                  size: "sm",
-                  variant: "outline",
-                  color: listenPort > 0 ? "success" : "secondary",
-                  pill: true,
-                  attrs: { "data-testid": "swarm-pill-port" },
-                  children: listenPort > 0 ? `TCP :${listenPort}` : "TCP idle"
-                }),
-                Badge(h, {
-                  size: "sm",
-                  variant: "soft",
-                  color: discovery?.lsdEnabled ? "success" : "secondary",
-                  pill: true,
-                  attrs: { "data-testid": "swarm-pill-lsd" },
-                  children: discovery?.lsdEnabled
-                    ? `LSD (${discovery.lsdPeerHits})`
-                    : "LSD off"
-                }),
-                Badge(h, {
-                  size: "sm",
-                  variant: "soft",
-                  color: discovery?.dhtEnabled ? "success" : "secondary",
-                  pill: true,
-                  attrs: { "data-testid": "swarm-pill-dht" },
-                  children: discovery?.dhtEnabled
-                    ? `DHT (${discovery.dhtNodes})`
-                    : "DHT off"
-                }),
-                Badge(h, {
-                  size: "sm",
-                  variant: "soft",
-                  color: okTrackers > 0 ? "success" : "secondary",
-                  pill: true,
-                  attrs: { "data-testid": "swarm-pill-trackers" },
-                  children: `Trackers (${okTrackers}/${trackers.length})`
-                }),
-                Badge(h, {
-                  size: "sm",
-                  variant: "soft",
-                  color: discovery?.pylonEnabled ? "success" : "secondary",
-                  pill: true,
-                  attrs: { "data-testid": "swarm-pill-pylon" },
-                  children: discovery?.pylonEnabled
-                    ? `NIP-PYLON (${discovery.pylonPeerHits ?? 0})`
-                    : "NIP-PYLON off"
-                }),
-                Badge(h, {
-                  size: "sm",
-                  variant: "soft",
-                  color: swarm?.pausedOnBattery ? "warning" : "secondary",
-                  pill: true,
-                  attrs: { "data-testid": "swarm-pill-power" },
-                  children: swarm?.pausedOnBattery ? "Battery (Paused)" : "AC Power"
-                })
-              )
-          ),
-          h.div.class("oa-swarm-hud-controls").children(
-            h.div.class("flex items-center gap-2 flex-wrap").children(
-              Select(h, {
-                key: "swarm-hud-upload-limit",
-                props: {
-                  value: uploadLimitValue,
-                  items: UPLOAD_LIMIT_ITEMS,
-                  size: "xs",
-                  variant: "outline",
-                  ariaLabel: "Global upload speed limit",
-                  testId: "swarm-hud-upload-limit"
-                },
-                onEmit: {
-                  Picked: ({ value }) => AppMsg.LocalModelSelectedSwarmUploadLimit({ value })
-                }
-              }),
-              Select(h, {
-                key: "swarm-hud-download-limit",
-                props: {
-                  value: downloadLimitValue,
-                  items: DOWNLOAD_LIMIT_ITEMS,
-                  size: "xs",
-                  variant: "outline",
-                  ariaLabel: "Global download speed limit",
-                  testId: "swarm-hud-download-limit"
-                },
-                onEmit: {
-                  Picked: ({ value }) => AppMsg.SwarmSelectedDownloadLimit({ value })
-                }
-              }),
-              h.div.class("flex items-center gap-1.5 text-xs text-secondary px-1").children(
-                Switch(h, {
-                  checked: swarm?.enabled !== false,
-                  ariaLabel: "Enable read-only background seeding",
-                  testId: "swarm-hud-seed-switch",
-                  onCheckedChange: (checked) =>
-                    AppMsg.LocalModelToggledSwarmSeed({ enabled: checked })
-                }),
-                h.span("Seed")
-              ),
-              Button(h, {
+          PanelHeader(h, { icon: "globe", title: "Swarm" }),
+          h.div.class("oa-swarm-head-tools").children(
+            h.span
+              .class("oa-swarm-rate")
+              .attrs({ "data-testid": "swarm-hud-rate", "aria-label": "Download and upload speed" })
+              .children(`↓ ${formatLocalSpeed(downBps)}  ↑ ${formatLocalSpeed(upBps)}`),
+            h.div.class("oa-swarm-filter").children(
+              Input(h, {
                 size: "xs",
-                variant: "outline",
-                color: "secondary",
-                disabled: model.swarm.busy,
-                attrs: { "data-testid": "swarm-hud-pause-all-btn" },
-                onClick: AppMsg.SwarmClickedAction({ action: "pauseAll" }),
-                children: "Pause All"
-              }),
-              Button(h, {
-                size: "xs",
-                variant: "outline",
-                color: "secondary",
-                disabled: model.swarm.busy,
-                attrs: { "data-testid": "swarm-hud-resume-all-btn" },
-                onClick: AppMsg.SwarmClickedAction({ action: "resumeAll" }),
-                children: "Resume All"
+                value: model.swarm.searchFilter,
+                placeholder: "Filter",
+                ariaLabel: "Filter transfers",
+                testId: "swarm-table-filter-input",
+                onInput: (value) => AppMsg.SwarmSearchFilterChanged({ value })
               })
             ),
-            h.div.class("flex items-center gap-2 flex-wrap").children(
-              Button(h, {
+            Select(h, {
+              key: "swarm-filter-select",
+              props: {
+                value: model.swarm.filterTab,
+                items: FILTER_ITEMS,
                 size: "xs",
-                variant: "solid",
-                color: "primary",
-                attrs: { "data-testid": "swarm-open-search-btn" },
-                onClick: AppMsg.SwarmOpenedModal({ modal: "search" }),
-                children: [
-                  Icon(h, { name: "search", size: 12 }),
-                  h.span("Search PirateFace")
-                ]
-              }),
-              Button(h, {
-                size: "xs",
-                variant: "outline",
-                color: "primary",
-                attrs: { "data-testid": "swarm-open-add-btn" },
-                onClick: AppMsg.SwarmOpenedModal({ modal: "add" }),
-                children: [
-                  Icon(h, { name: "plus", size: 12 }),
-                  h.span("Add Magnet / .torrent")
-                ]
-              }),
-              Button(h, {
-                size: "xs",
-                variant: "outline",
-                color: "secondary",
-                attrs: { "data-testid": "swarm-open-publish-btn" },
-                onClick: AppMsg.SwarmOpenedModal({ modal: "publish" }),
-                children: [
-                  Icon(h, { name: "upload", size: 12 }),
-                  h.span("Publish Local Model")
-                ]
-              })
-            )
-          ),
-          model.swarm.notice || model.swarm.error
-            ? Alert(h, {
-                color: model.swarm.error ? "danger" : "success",
-                variant: "soft",
-                attrs: { "data-testid": "swarm-status-banner" },
-                title: model.swarm.error ? "Swarm Error" : "Swarm Updated",
-                description: model.swarm.error ?? model.swarm.notice ?? "",
-                actions: Button(h, {
-                  size: "xs",
-                  variant: "ghost",
-                  color: "secondary",
-                  onClick: AppMsg.SwarmDismissedBanner(),
-                  children: "Dismiss"
-                })
-              })
-            : null
+                variant: "ghost",
+                ariaLabel: "Show",
+                testId: "swarm-filter-select"
+              },
+              onEmit: {
+                Picked: ({ value }) => {
+                  const tab = FILTER_ITEMS.find((item) => item.value === value)?.value
+                  return tab ? AppMsg.SwarmFilterTabSelected({ tab }) : undefined
+                }
+              }
+            }),
+            Button(h, {
+              size: "xs",
+              variant: "solid",
+              color: "primary",
+              attrs: { "data-testid": "swarm-open-add-btn" },
+              onClick: AppMsg.SwarmOpenedModal({ modal: "add" }),
+              children: [Icon(h, { name: "plus", size: 14 }), h.span("Add")]
+            }),
+            MoreMenu(h, {
+              key: "swarm-pane-more",
+              label: "More swarm actions",
+              items: PANE_MENU_ITEMS.map((item) =>
+                item.value === "pauseAll" || item.value === "resumeAll"
+                  ? { ...item, disabled: model.swarm.busy }
+                  : item
+              ),
+              onPick: pickPaneMenu,
+              testId: "swarm-pane-more"
+            })
+          )
         ),
-
-      // 2. Filter Tabs + Search Input:
-      h.div.class("oa-swarm-toolbar").children(
+      h.div.class("oa-swarm-body").children(
         h.div
-          .class("flex items-center gap-1 flex-wrap")
-          .attrs({ role: "tablist", "aria-label": "Filter torrents" })
+          .class("oa-swarm-main")
+          .attrs({ "data-testid": "swarm-transfer-table-wrap" })
           .children(
-            ...FILTER_TABS.map((tab) => {
-              const cnt = allTorrents.filter((r) => matchesFilterTab(r, tab.id)).length
-              const active = model.swarm.filterTab === tab.id
-              return Button(h, {
-                key: `flt-${tab.id}`,
-                size: "xs",
-                variant: active ? "solid" : "ghost",
-                color: active ? "primary" : "secondary",
-                attrs: { "data-testid": `swarm-filter-${tab.id}` },
-                onClick: AppMsg.SwarmFilterTabSelected({ tab: tab.id }),
-                children: `${tab.label} (${cnt})`
+            notice
+              ? h.div
+                  .class("oa-swarm-notice")
+                  .attrs({ role: "status", "data-testid": "swarm-status-banner" })
+                  .children(
+                    RingGlyph(h, {
+                      state: "semantic",
+                      tone: model.swarm.error ? "alert" : "ok",
+                      label: model.swarm.error ? "Failed" : "Done"
+                    }),
+                    h.span(notice),
+                    Button(h, {
+                      size: "xs",
+                      variant: "ghost",
+                      color: "secondary",
+                      attrs: { "data-testid": "swarm-status-dismiss" },
+                      onClick: AppMsg.SwarmDismissedBanner(),
+                      children: "Dismiss"
+                    })
+                  )
+              : null,
+            items.length === 0
+              ? SwarmEmpty(h, {
+                  words: allTorrents.length === 0 ? "No transfers" : "No matches",
+                  ...(allTorrents.length === 0
+                    ? { action: { label: "Add", onPress: AppMsg.SwarmOpenedModal({ modal: "add" }) } }
+                    : {}),
+                  testId: "swarm-empty"
+                })
+              : SwarmTransferList(h, {
+                  items,
+                  onSelect: (id) => AppMsg.SwarmSelectedTorrent({ torrentId: id }),
+                  onToggle: (id) => AppMsg.SwarmToggledBundle({ bundleKey: id }),
+                  onPick: (id, action) => {
+                    const row = rowsById.get(id)
+                    return row ? swarmRowActionMsg(row, action) : undefined
+                  },
+                  testId: "swarm-transfer-table"
+                }),
+            Advanced(h, {
+              key: "swarm-advanced",
+              open: model.swarm.advancedOpen,
+              onOpenChange: (open) => AppMsg.SwarmToggledAdvanced({ open }),
+              testId: "swarm-advanced",
+              children: RowList(h, {
+                label: "Swarm settings",
+                testId: "swarm-advanced-rows",
+                children: [
+                  advancedRow(
+                    h,
+                    "seed",
+                    "Seed",
+                    Switch(h, {
+                      checked: swarm?.enabled !== false,
+                      ariaLabel: "Seed",
+                      testId: "swarm-hud-seed-switch",
+                      onCheckedChange: (checked) =>
+                        AppMsg.LocalModelToggledSwarmSeed({ enabled: checked })
+                    })
+                  ),
+                  advancedRow(
+                    h,
+                    "upload",
+                    "Upload limit",
+                    Select(h, {
+                      key: "swarm-hud-upload-limit",
+                      props: {
+                        value: uploadLimitValue,
+                        items: UPLOAD_LIMIT_ITEMS,
+                        size: "xs",
+                        variant: "ghost",
+                        ariaLabel: "Upload limit",
+                        testId: "swarm-hud-upload-limit"
+                      },
+                      onEmit: {
+                        Picked: ({ value }) => AppMsg.LocalModelSelectedSwarmUploadLimit({ value })
+                      }
+                    })
+                  ),
+                  advancedRow(
+                    h,
+                    "download",
+                    "Download limit",
+                    Select(h, {
+                      key: "swarm-hud-download-limit",
+                      props: {
+                        value: downloadLimitValue,
+                        items: DOWNLOAD_LIMIT_ITEMS,
+                        size: "xs",
+                        variant: "ghost",
+                        ariaLabel: "Download limit",
+                        testId: "swarm-hud-download-limit"
+                      },
+                      onEmit: {
+                        Picked: ({ value }) => AppMsg.SwarmSelectedDownloadLimit({ value })
+                      }
+                    })
+                  ),
+                  advancedRow(
+                    h,
+                    "sort",
+                    "Sort",
+                    h.div.class("oa-swarm-control-row").children(
+                      Select(h, {
+                        key: "swarm-sort-select",
+                        props: {
+                          value: model.swarm.sortColumn,
+                          items: SORT_ITEMS,
+                          size: "xs",
+                          variant: "ghost",
+                          ariaLabel: "Sort by",
+                          testId: "swarm-sort-select"
+                        },
+                        onEmit: {
+                          Picked: ({ value }) => {
+                            const column = SORT_ITEMS.find((item) => item.value === value)?.value
+                            return column ? AppMsg.SwarmSortColumnClicked({ column }) : undefined
+                          }
+                        }
+                      }),
+                      Button(h, {
+                        size: "xs",
+                        variant: "ghost",
+                        color: "secondary",
+                        uniform: true,
+                        attrs: {
+                          "aria-label": model.swarm.sortDir === "asc" ? "Ascending" : "Descending",
+                          "data-testid": "swarm-sort-dir"
+                        },
+                        onClick: AppMsg.SwarmSortColumnClicked({ column: model.swarm.sortColumn }),
+                        children: Icon(h, {
+                          name: model.swarm.sortDir === "asc" ? "arrow-up" : "arrow-down",
+                          size: 14
+                        })
+                      })
+                    )
+                  ),
+                  advancedRow(
+                    h,
+                    "throughput",
+                    "Throughput",
+                    SwarmThroughputSparkline(h, {
+                      samples: model.swarm.throughputHistory,
+                      width: 120,
+                      height: 24,
+                      testId: "swarm-hud-sparkline"
+                    })
+                  ),
+                  advancedRow(
+                    h,
+                    "uploaded",
+                    "Uploaded",
+                    rawValue(h, formatLocalBytes(swarm?.uploadedBytesTotal ?? 0), "swarm-hud-uploaded")
+                  ),
+                  advancedRow(
+                    h,
+                    "port",
+                    "Port",
+                    rawValue(h, listenPort > 0 ? `TCP :${listenPort}` : "TCP idle", "swarm-pill-port"),
+                    listenPort > 0 ? { state: "semantic", tone: "ok" } : { state: "idle" }
+                  ),
+                  advancedRow(
+                    h,
+                    "lsd",
+                    "Local network",
+                    rawValue(
+                      h,
+                      discovery?.lsdEnabled ? `LSD (${discovery.lsdPeerHits})` : "LSD off",
+                      "swarm-pill-lsd"
+                    ),
+                    discovery?.lsdEnabled ? { state: "semantic", tone: "ok" } : { state: "idle" }
+                  ),
+                  advancedRow(
+                    h,
+                    "dht",
+                    "Peer table",
+                    rawValue(
+                      h,
+                      discovery?.dhtEnabled ? `DHT (${discovery.dhtNodes})` : "DHT off",
+                      "swarm-pill-dht"
+                    ),
+                    discovery?.dhtEnabled ? { state: "semantic", tone: "ok" } : { state: "idle" }
+                  ),
+                  advancedRow(
+                    h,
+                    "trackers",
+                    "Trackers",
+                    rawValue(h, `Trackers (${okTrackers}/${trackers.length})`, "swarm-pill-trackers"),
+                    okTrackers > 0 ? { state: "semantic", tone: "ok" } : { state: "idle" }
+                  ),
+                  advancedRow(
+                    h,
+                    "relays",
+                    "Relays",
+                    rawValue(
+                      h,
+                      discovery?.pylonEnabled
+                        ? `NIP-PYLON (${discovery.pylonPeerHits ?? 0})`
+                        : "NIP-PYLON off",
+                      "swarm-pill-pylon"
+                    ),
+                    discovery?.pylonEnabled ? { state: "semantic", tone: "ok" } : { state: "idle" }
+                  ),
+                  advancedRow(
+                    h,
+                    "power",
+                    "Power",
+                    rawValue(h, swarm?.pausedOnBattery ? "Battery (Paused)" : "AC Power", "swarm-pill-power"),
+                    swarm?.pausedOnBattery ? { state: "semantic", tone: "warn" } : { state: "idle" }
+                  )
+                ]
               })
             })
           ),
-        h.div.class("w-64 max-w-full").children(
-          Input(h, {
-            size: "xs",
-            value: model.swarm.searchFilter,
-            placeholder: "Filter by name, pieces_root, btmh, btih…",
-            ariaLabel: "Filter transfer table",
-            testId: "swarm-table-filter-input",
-            onInput: (value) => AppMsg.SwarmSearchFilterChanged({ value })
-          })
-        )
-      ),
-
-      // 3. Split Transfer Table + 4-Tab Detail Inspector:
-      h.div.class("oa-swarm-split").children(
-        h.div
-          .class("oa-swarm-table-wrap")
-          .attrs({ "data-testid": "swarm-transfer-table-wrap" })
-          .children(
-            sortedRows.length === 0
-              ? h.div.class("p-6").children(
-                  EmptyMessage(h, {
-                    icon: "globe",
-                    title:
-                      allTorrents.length === 0
-                        ? "No active local model swarms yet"
-                        : "No torrents match the current filter",
-                    description:
-                      allTorrents.length === 0
-                        ? "Search PirateFace, add a magnet:? / .torrent, or install a local model to begin zero-copy BEP 52 seeding."
-                        : "Switch filter tabs or clear the search box above."
-                  })
-                )
-              : h.table
-                  .class("oa-swarm-table")
-                  .attrs({ "data-testid": "swarm-transfer-table" })
-                  .children(
-                    h.thead.children(
-                      h.tr.children(
-                        renderSortHeader(h, model, "name", "Name"),
-                        renderSortHeader(h, model, "size", "Size"),
-                        renderSortHeader(h, model, "progress", "Progress"),
-                        h.th("Source"),
-                        renderSortHeader(h, model, "downSpeed", "Down"),
-                        renderSortHeader(h, model, "upSpeed", "Up"),
-                        renderSortHeader(h, model, "peers", "Peers (Seeds)"),
-                        renderSortHeader(h, model, "uploaded", "Uploaded / Ratio"),
-                        h.th("Actions")
-                      )
-                    ),
-                    h.tbody.children(
-                      ...groupedItems.flatMap((item) => {
-                        if (item.kind === "single") {
-                          return [renderTorrentTableRow(item.row, item.shardInfo, false)]
-                        }
-                        const collapsed = model.swarm.collapsedBundles.includes(
-                          item.bundle.bundleKey
-                        )
-                        return [
-                          renderBundleHeaderRow(item.bundle),
-                          ...(collapsed
-                            ? []
-                            : item.bundle.shards.map((member) =>
-                                renderTorrentTableRow(
-                                  member.row,
-                                  {
-                                    bundleKey: item.bundle.bundleKey,
-                                    bundleLabel: item.bundle.bundleLabel,
-                                    shardIndex: member.shardIndex,
-                                    expectedShards: member.expectedShards
-                                  },
-                                  true
-                                )
-                              ))
-                        ]
-                      })
-                    )
-                  )
-          ),
-        renderSwarmDetailInspector(h, model, selectedTorrent)
+        selectedTorrent !== null
+          ? h.aside
+              .class("oa-swarm-side")
+              .attrs({ "data-testid": "swarm-inspector-side" })
+              .children(renderSwarmDetailInspector(h, model, selectedTorrent))
+          : null
       ),
       renderSwarmActiveModal(h, model)
     )

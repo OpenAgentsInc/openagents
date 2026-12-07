@@ -96,8 +96,21 @@ export const swarmHandlers = defineAppUpdateHandlers({
     })
   },
 
-  SwarmSelectedTorrent: ($, { torrentId }) =>
-    $.evolve({ swarm: { ...$.model.swarm, selectedTorrentId: torrentId } }),
+  SwarmSelectedTorrent: ($, { torrentId }) => {
+    const same = $.model.swarm.inspectorOpen && $.model.swarm.selectedTorrentId === torrentId
+    return $.evolve({
+      swarm: { ...$.model.swarm, selectedTorrentId: torrentId, inspectorOpen: !same }
+    })
+  },
+
+  SwarmClosedInspector: ($) =>
+    $.evolve({ swarm: { ...$.model.swarm, inspectorOpen: false } }),
+
+  SwarmToggledDetails: ($, { open }) =>
+    $.evolve({ swarm: { ...$.model.swarm, detailsOpen: open } }),
+
+  SwarmToggledAdvanced: ($, { open }) =>
+    $.evolve({ swarm: { ...$.model.swarm, advancedOpen: open } }),
 
   SwarmInspectorTabSelected: ($, { tab }) =>
     $.evolve({ swarm: { ...$.model.swarm, inspectorTab: tab } }),
@@ -125,10 +138,10 @@ export const swarmHandlers = defineAppUpdateHandlers({
 
   SwarmClickedAction: ($, { action, filePath, torrentId }) => {
     const noticeByAction: Record<string, string> = {
-      verify: "Re-verifying BEP 52 Merkle piece tree on disk (O_RDONLY)…",
-      reannounce: "Sent announce to trackers & LAN LSD.",
-      reannounceAll: "Sent announce to all active trackers & LAN LSD.",
-      detach: "Detached torrent from background seeding (model weights kept on disk)."
+      verify: "Checking the file on disk.",
+      reannounce: "Asked peers again.",
+      reannounceAll: "Asked peers again.",
+      detach: "Stopped seeding. The file stays on disk."
     }
     return $.evolve({
       swarm: { ...$.model.swarm, busy: true, error: null, notice: null }
@@ -360,7 +373,7 @@ export const swarmHandlers = defineAppUpdateHandlers({
               addDisplayNameDraft: "",
               addInspectedTorrent: null,
               addSelectedFilePath: "",
-              notice: "Swarm download started into ~/.openagents/models/swarm/."
+              notice: "Download started."
             }
           : {}),
         error
@@ -469,7 +482,7 @@ export const swarmHandlers = defineAppUpdateHandlers({
               publishResult: result,
               ...(result?.ok
                 ? {
-                    notice: `Published ${result.repo} (${result.listingStatus}) and attached local weights to seeding.`
+                    notice: `Published ${result.repo}.`
                   }
                 : {})
             }),

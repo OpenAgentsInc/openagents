@@ -301,7 +301,10 @@ export const AppSwarmUiState = Schema.Struct({
   publishResult: Schema.NullOr(AppSwarmSubmitResult),
   readOnlyHostId: Schema.NullOr(Schema.String),
   readOnlyExpandedIds: Schema.Array(Schema.String),
-  collapsedBundles: Schema.Array(Schema.String)
+  collapsedBundles: Schema.Array(Schema.String),
+  inspectorOpen: Schema.Boolean,
+  detailsOpen: Schema.Boolean,
+  advancedOpen: Schema.Boolean
 })
 export type AppSwarmUiState = typeof AppSwarmUiState.Type
 
@@ -340,7 +343,10 @@ export const INITIAL_APP_SWARM_UI_STATE: AppSwarmUiState = {
   publishResult: null,
   readOnlyHostId: null,
   readOnlyExpandedIds: [],
-  collapsedBundles: []
+  collapsedBundles: [],
+  inspectorOpen: false,
+  detailsOpen: false,
+  advancedOpen: false
 }
 
 export const redactClientTrackerUrl = (rawUrl: string): string => {

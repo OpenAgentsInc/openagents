@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // Firm reason: 6 (HtmlPlay & parser verification suite for the first-class Desktop BEP 52 Swarm Client UI, 4-tab inspector, PirateFace search/add/publish modals, snapshot parser preservation, and secret/crypto confinement #14371).
-import { HtmlPlay } from "effect/ui/html/testing"
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
@@ -696,8 +696,12 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
             yield* play.click(Locator.testId("app-local-model-open-swarm-client"))
             yield* TestHost.settle
 
-            // 2. Top Transfer Bar & Throughput HUD:
+            // 2. Panel header; transfer settings and discovery live behind Advanced:
             yield* play.expect(Locator.testId("app-swarm-client-pane")).toExist()
+            yield* play.expect(Locator.testId("swarm-hud-rate")).toHaveText(/42\.0 MB\/s/)
+            yield* play.expect(Locator.testId("swarm-pill-port")).toBeAbsent()
+            yield* play.click(HtmlLocator.role("button", { name: "Advanced" }))
+            yield* TestHost.settle
             yield* play.expect(Locator.testId("swarm-hud-sparkline")).toExist()
             yield* play.expect(Locator.testId("swarm-pill-port")).toHaveText("TCP :51413")
             yield* play.expect(Locator.testId("swarm-pill-lsd")).toHaveText("LSD (2)")
@@ -705,36 +709,41 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
             yield* play.expect(Locator.testId("swarm-pill-trackers")).toHaveText("Trackers (2/2)")
             yield* play.expect(Locator.testId("swarm-pill-pylon")).toHaveText("NIP-PYLON (4)")
             yield* play.expect(Locator.testId("swarm-pill-power")).toHaveText("AC Power")
+            yield* play.expect(Locator.testId("swarm-hud-seed-switch")).toExist()
+            yield* play.expect(Locator.testId("swarm-hud-upload-limit")).toExist()
+            yield* play.expect(Locator.testId("swarm-hud-download-limit")).toExist()
+            yield* play.click(Locator.testId("swarm-sort-dir"))
+            yield* TestHost.settle
+            yield* play.click(Locator.testId("swarm-sort-dir"))
+            yield* TestHost.settle
 
-            // 2b. Multi-shard GGUF bundle header + collapsible shards + per-shard Merkle selection:
+            // 2b. Multi-shard GGUF group row opens and closes its shard rows:
             const qwen4BundleKey = "qwen4-35b-a3b-ud-iq2_xs:2:gguf"
-            yield* play
-              .expect(Locator.testId(`swarm-bundle-shard-badge-${qwen4BundleKey}`))
-              .toHaveText("2/2 shards")
-            yield* play
-              .expect(Locator.testId(`swarm-bundle-pct-${qwen4BundleKey}`))
-              .toHaveText("75%")
-            yield* play
-              .expect(Locator.testId("swarm-row-shard-badge-shard-qwen4-1"))
-              .toHaveText("Shard 1/2")
-            yield* play
-              .expect(Locator.testId("swarm-row-shard-badge-shard-qwen4-2"))
-              .toHaveText("Shard 2/2")
-            yield* play.click(Locator.testId(`swarm-bundle-toggle-${qwen4BundleKey}`))
+            yield* play.expect(Locator.testId(`swarm-group-${qwen4BundleKey}`)).toHaveText(/75%/)
+            yield* play.expect(Locator.testId("swarm-row-shard-qwen4-1")).toExist()
+            yield* play.expect(Locator.testId("swarm-row-shard-qwen4-2")).toExist()
+            yield* play.click(Locator.testId(`swarm-group-toggle-${qwen4BundleKey}`))
             yield* TestHost.settle
-            assert.isNull(document.querySelector('[data-testid="swarm-row-shard-badge-shard-qwen4-1"]'))
-            yield* play.click(Locator.testId(`swarm-bundle-toggle-${qwen4BundleKey}`))
+            assert.isNull(document.querySelector('[data-testid="swarm-row-shard-qwen4-1"]'))
+            yield* play.click(Locator.testId(`swarm-group-toggle-${qwen4BundleKey}`))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("swarm-row-shard-badge-shard-qwen4-2")).toExist()
+            yield* play.expect(Locator.testId("swarm-row-shard-qwen4-2")).toExist()
 
-            // 3. Transfer Table filter tabs + per-row Pause + Pause All / Resume All:
-            yield* play.click(Locator.testId("swarm-filter-downloading"))
+            // 3. Filter, per-row Pause from the row's ··· menu, and Pause all / Resume all:
+            yield* play.click(Locator.testId("swarm-filter-select"))
+            yield* TestHost.settle
+            yield* play.click(HtmlLocator.role("option", { name: "Downloading" }))
             yield* TestHost.settle
             yield* play.expect(Locator.text("Qwen3-8B-Q4_K_M.gguf")).toExist()
-
-            yield* play.click(Locator.testId("swarm-filter-all"))
+            assert.isNull(document.querySelector('[data-testid="swarm-row-btmh-inkling-v2"]'))
+            yield* play.click(Locator.testId("swarm-filter-select"))
             yield* TestHost.settle
-            yield* play.click(Locator.testId("swarm-row-pause-btmh-inkling-v2"))
+            yield* play.click(HtmlLocator.role("option", { name: "All" }))
+            yield* TestHost.settle
+
+            yield* play.click(Locator.testId("swarm-row-more-btmh-inkling-v2"))
+            yield* TestHost.settle
+            yield* play.click(HtmlLocator.role("menuitem", { name: "Pause" }))
             yield* TestHost.settle
             assert.ok(
               ideCalls.some(
@@ -745,47 +754,82 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
               )
             )
 
-            yield* play.click(Locator.testId("swarm-hud-pause-all-btn"))
+            yield* play.click(Locator.testId("swarm-pane-more"))
             yield* TestHost.settle
-            yield* play.click(Locator.testId("swarm-hud-resume-all-btn"))
+            yield* play.click(HtmlLocator.role("menuitem", { name: "Pause all" }))
             yield* TestHost.settle
+            yield* play.click(Locator.testId("swarm-pane-more"))
+            yield* TestHost.settle
+            yield* play.click(HtmlLocator.role("menuitem", { name: "Resume all" }))
+            yield* TestHost.settle
+            assert.ok(ideCalls.some((c) => c.params?.["action"] === "pauseAll"))
+            assert.ok(ideCalls.some((c) => c.params?.["action"] === "resumeAll"))
 
-            // 4. Select downloading torrent & inspect all 4 Detail Inspector tabs:
+            // 4. The inspector appears only on selection; raw detail is behind Details:
+            yield* play.expect(Locator.testId("swarm-inspector-card")).toBeAbsent()
             yield* play.click(Locator.text("Qwen3-8B-Q4_K_M.gguf"))
+            yield* TestHost.settle
+            yield* play
+              .expect(Locator.testId("swarm-inspector-card"))
+              .toHaveText(/Downloading from 1 peer\./)
+            yield* play.expect(Locator.testId("swarm-inspector-piece-map")).toBeAbsent()
+            yield* play.click(HtmlLocator.role("button", { name: "Details" }))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("swarm-inspector-piece-map")).toExist()
             yield* play
               .expect(Locator.testId("swarm-header-gate-badge"))
-              .toHaveText(/Piece-0 GGUF\/Safetensors Gate: Admitted/)
+              .toHaveText(/Piece-0 GGUF\/Safetensors gate: admitted/)
             yield* play.expect(Locator.testId("swarm-inspector-source-bar")).toExist()
             yield* play.click(Locator.testId("swarm-copy-btmh-copy"))
             yield* TestHost.settle
 
-            // Tab 2: Peers
-            yield* play.click(Locator.testId("swarm-inspector-tab-peers"))
-            yield* TestHost.settle
+            // Peers
             yield* play.expect(Locator.text("qBittorrent")).toExist()
             yield* play.expect(Locator.text("203.0.113.19:6881")).toExist()
 
-            // Tab 3: Trackers & Discovery (proving :6970/<redacted>/announce & 4-source NIP-PYLON summary!)
-            yield* play.click(Locator.testId("swarm-inspector-tab-trackers"))
-            yield* TestHost.settle
+            // Trackers and discovery (redacted :6970 passkey and the relay summary)
             yield* play
               .expect(Locator.testId("swarm-inspector-pylon-summary"))
-              .toHaveText(/NIP-PYLON Nostr: kind 30200\/30210 \(2 relays · 3 beacons · 4 btmh hits\)/)
+              .toHaveText(/NIP-PYLON: kind 30200\/30210 \(2 relays · 3 beacons · 4 btmh hits\)/)
             yield* play
               .expect(Locator.text("http://tracker.pirateface.co:6970/<redacted>/announce"))
               .toExist()
-            yield* play.click(Locator.testId("swarm-inspector-reannounce-btn"))
-            yield* TestHost.settle
 
-            // Tab 4: Files
-            yield* play.click(Locator.testId("swarm-inspector-tab-files"))
-            yield* TestHost.settle
+            // Files
             yield* play.expect(Locator.testId("swarm-file-reveal-btn")).toExist()
+            yield* play.click(Locator.testId("swarm-file-reveal-btn"))
+            yield* TestHost.settle
+            assert.ok(ideCalls.some((c) => c.params?.["action"] === "revealInFinder"))
+
+            // Ask peers again from the inspector's ··· menu
+            yield* play.click(Locator.testId("swarm-inspector-more"))
+            yield* TestHost.settle
+            yield* play.click(HtmlLocator.role("menuitem", { name: "Ask peers" }))
+            yield* TestHost.settle
+            assert.ok(
+              ideCalls.some(
+                (c) => c.params?.["action"] === "reannounce" && c.params?.["torrentId"] === "dl:qwen3-8b"
+              )
+            )
+
+            // The one state button pauses the selected transfer
+            yield* play.click(HtmlLocator.role("button", { name: "Pause" }))
+            yield* TestHost.settle
+            assert.ok(
+              ideCalls.some(
+                (c) => c.params?.["action"] === "pause" && c.params?.["torrentId"] === "dl:qwen3-8b"
+              )
+            )
+
+            // Close the inspector
+            yield* play.click(Locator.testId("swarm-inspector-close"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("swarm-inspector-card")).toBeAbsent()
 
             // 5. PirateFace Search modal -> inspect files -> one-click Swarm Download:
-            yield* play.click(Locator.testId("swarm-open-search-btn"))
+            yield* play.click(Locator.testId("swarm-pane-more"))
+            yield* TestHost.settle
+            yield* play.click(HtmlLocator.role("menuitem", { name: "Find models" }))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("swarm-modal-search")).toExist()
             yield* play.expect(Locator.text("Qwen/Qwen3-14B-GGUF")).toExist()
@@ -820,7 +864,9 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
             )
 
             // 7. Publish Local Model wizard (Dry-Run Preview -> Live Publish):
-            yield* play.click(Locator.testId("swarm-open-publish-btn"))
+            yield* play.click(Locator.testId("swarm-pane-more"))
+            yield* TestHost.settle
+            yield* play.click(HtmlLocator.role("menuitem", { name: "Publish model" }))
             yield* TestHost.settle
             yield* play.type(
               Locator.testId("swarm-publish-repo-input"),

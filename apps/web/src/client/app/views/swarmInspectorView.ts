@@ -1,22 +1,26 @@
-// Firm reason: 6 (4-tab BEP 52 Swarm Client detail inspector: General & Piece Map, Connected Peers, Trackers & Discovery, and Files #14371).
+// Firm reason: 6 (Swarm transfer inspector: a 260px on-demand card with one state button, and raw pieces, hashes, peers, trackers and files under Details #14371, Darklit #14433).
 import { Html } from "effect/ui/html"
+import { Advanced, InspectorCard, MoreMenu, Row, RowList } from "@openagentsinc/ui"
 import {
   SwarmPieceMapGrid,
-  SwarmSourceBreakdownBar
+  SwarmSourceBreakdownBar,
+  swarmTransferRing
 } from "@openagentsinc/ui/desktop-kit"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Badge, Button, EmptyMessage } from "@openagentsinc/ui/primitives"
+import { Button } from "@openagentsinc/ui/primitives"
 import { formatLocalBytes, formatLocalSpeed } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
 import {
   type AppModel,
-  type AppSwarmDiscovery,
-  type AppSwarmInspectorTab,
   type AppSwarmPeer,
   type AppSwarmTorrentRow,
-  type AppSwarmTracker,
   redactClientTrackerUrl
 } from "../schemas.ts"
+import {
+  computeSwarmProgressRatio,
+  swarmRowActionMsg,
+  swarmRowActions
+} from "./swarmClientView.ts"
 
 const truncateHash = (value: string, head = 12, tail = 8): string => {
   if (!value) return "—"
@@ -47,7 +51,25 @@ const formatPeerFlags = (peer: AppSwarmPeer): string => {
   return `${d}${u}${v2}${lan}`
 }
 
-const renderCopyFieldCard = (
+const EDITION_RAW: Readonly<Record<string, string>> = {
+  hybrid: "BEP 52 hybrid v1+v2",
+  v2: "BEP 52 v2",
+  v1: "BitTorrent v1"
+}
+
+const HEADER_GATE_RAW: Readonly<Record<string, string>> = {
+  admitted: "Piece-0 GGUF/Safetensors gate: admitted",
+  pending: "Piece-0 header gate: awaiting piece 0",
+  rejected: "Piece-0 header gate: rejected"
+}
+
+const raw = (h: Html.H<AppMsg>, value: string, testId?: string) =>
+  h.span.class("oa-swarm-raw font-mono").attrs({ "data-testid": testId, title: value }).children(value)
+
+const heading = (h: Html.H<AppMsg>, word: string) =>
+  h.h4.class("oa-swarm-details-heading").children(word)
+
+const copyRow = (
   h: Html.H<AppMsg>,
   opts: {
     readonly keyId: string
@@ -58,481 +80,311 @@ const renderCopyFieldCard = (
   }
 ) => {
   const hasVal = opts.value.trim().length > 0
-  const isCopied = opts.copiedKey === opts.keyId
+  const copied = opts.copiedKey === opts.keyId
   return h.div
     .key(opts.keyId)
-    .class("oa-swarm-kv-card")
+    .class("oa-swarm-raw-block")
     .attrs({ "data-testid": opts.testId })
     .children(
-      h.div.class("flex flex-col gap-0.5 min-w-0").children(
-        h.span.class("text-[11px] uppercase tracking-wide text-tertiary").children(opts.label),
-        h.span
-          .class("font-mono text-xs text-primary truncate")
-          .attrs({ title: hasVal ? opts.value : undefined })
-          .children(hasVal ? truncateHash(opts.value, 14, 10) : "Unavailable")
-      ),
-      Button(h, {
-        size: "xs",
-        variant: "outline",
-        color: isCopied ? "success" : "secondary",
-        disabled: !hasVal,
-        attrs: { "data-testid": `${opts.testId}-copy` },
-        onClick: AppMsg.SwarmCopiedValue({ key: opts.keyId, text: opts.value }),
-        children: [
-          Icon(h, { name: isCopied ? "check" : "copy", size: 12 }),
-          h.span(isCopied ? "Copied" : "Copy")
-        ]
-      })
+      Row(h, {
+        label: opts.label,
+        control: Button(h, {
+          size: "xs",
+          variant: "ghost",
+          color: "secondary",
+          uniform: true,
+          disabled: !hasVal,
+          attrs: {
+            "aria-label": copied ? "Copied" : `Copy ${opts.label}`,
+            "data-testid": `${opts.testId}-copy`
+          },
+          onClick: AppMsg.SwarmCopiedValue({ key: opts.keyId, text: opts.value }),
+          children: Icon(h, { name: copied ? "check" : "copy", size: 14 })
+        })
+      }),
+      raw(h, hasVal ? truncateHash(opts.value, 14, 10) : "—")
     )
 }
 
-const renderGeneralTab = (
-  h: Html.H<AppMsg>,
-  torrent: AppSwarmTorrentRow,
-  copiedKey: string | null
-) => {
-  const gateBadge: {
-    readonly label: string
-    readonly color: "success" | "warning" | "danger" | "secondary"
-  } =
-    torrent.headerGate === "admitted"
-      ? { label: "Piece-0 GGUF/Safetensors Gate: Admitted", color: "success" }
-      : torrent.headerGate === "pending"
-        ? { label: "Piece-0 Header Gate: Awaiting Piece 0", color: "warning" }
-        : torrent.headerGate === "rejected"
-          ? { label: "Piece-0 Header Gate: Rejected", color: "danger" }
-          : { label: "Piece-0 Gate: Raw Checkpoint", color: "secondary" }
+/** The summary line: at most 12 words, always true for the state. */
+const summaryFor = (torrent: AppSwarmTorrentRow): string => {
+  const peers = torrent.connectedPeers
+  const peerWord = peers === 1 ? "peer" : "peers"
+  switch (torrent.state) {
+    case "downloading":
+      return `Downloading from ${peers} ${peerWord}.`
+    case "verifying":
+      return "Checking pieces on disk."
+    case "seeding":
+      return `Sharing with ${peers} ${peerWord}.`
+    case "paused":
+      return "Paused."
+    case "error":
+      return "This transfer stopped with an error."
+    default:
+      return "Waiting for peers."
+  }
+}
 
-  return h.div
-    .class("flex flex-col gap-3")
-    .attrs({ "data-testid": "swarm-inspector-general" })
-    .children(
-      h.div.class("flex items-center justify-between gap-2 flex-wrap").children(
-        h.div.class("flex items-center gap-2 flex-wrap").children(
-          h.span.class("text-xs font-semibold text-primary").children("BEP 52 Merkle Piece Map"),
-          Badge(h, {
-            size: "sm",
-            variant: "soft",
-            color: gateBadge.color,
-            pill: true,
-            attrs: { "data-testid": "swarm-header-gate-badge" },
-            children: gateBadge.label
-          }),
-          torrent.pieceLength > 0
-            ? h.span
-                .class("text-xs font-mono text-tertiary")
-                .children(
-                  `${torrent.pieceCount} pieces × ${formatLocalBytes(torrent.pieceLength)} (16 KiB SHA-256 leaves)`
-                )
-            : null
-        ),
-        torrent.error
-          ? Badge(h, {
-              size: "sm",
-              variant: "soft",
-              color: "danger",
-              children: torrent.error
-            })
-          : null
-      ),
+const renderDetails = (
+  h: Html.H<AppMsg>,
+  model: AppModel,
+  torrent: AppSwarmTorrentRow
+) => {
+  const swarm = model.localModel?.swarmSeeding
+  const peers = (swarm?.peers ?? []).filter((p) => !p.torrentId || p.torrentId === torrent.id)
+  const trackers = swarm?.trackers ?? []
+  const discovery = swarm?.discovery
+  const okTrackers = trackers.filter((t) => t.status === "ok" || t.status === "announcing").length
+  const copiedKey = model.swarm.copiedKey
+
+  return h.div.class("oa-swarm-details").children(
+    // Pieces and sources
+    h.section.class("oa-swarm-raw-block").attrs({ "data-testid": "swarm-inspector-general" }).children(
+      heading(h, "Pieces"),
       SwarmPieceMapGrid(h, {
         pieceCount: torrent.pieceCount,
         bitfieldHex: torrent.bitfieldHex,
         activePieces: torrent.activePieces,
         testId: "swarm-inspector-piece-map"
       }),
-      h.div.class("flex flex-col gap-1").children(
-        h.span.class("text-xs font-semibold text-primary").children("Byte Source Breakdown"),
-        SwarmSourceBreakdownBar(h, {
-          swarmBytes: torrent.swarmBytes,
-          lanBytes: torrent.lanBytes,
-          hfBytes: torrent.hfBytes,
-          formatBytes: formatLocalBytes,
-          testId: "swarm-inspector-source-bar"
-        })
+      raw(
+        h,
+        HEADER_GATE_RAW[torrent.headerGate] ?? "Piece-0 gate: raw checkpoint",
+        "swarm-header-gate-badge"
       ),
-      h.div.class("oa-swarm-kv-grid").children(
-        renderCopyFieldCard(h, {
-          keyId: `root-${torrent.id}`,
-          label: "BEP 52 pieces_root",
-          value: torrent.piecesRoot,
-          copiedKey,
-          testId: "swarm-copy-pieces-root"
-        }),
-        renderCopyFieldCard(h, {
-          keyId: `btmh-${torrent.id}`,
-          label: "Infohash v2 (btmh)",
-          value: torrent.btmh,
-          copiedKey,
-          testId: "swarm-copy-btmh"
-        }),
-        renderCopyFieldCard(h, {
-          keyId: `btih-${torrent.id}`,
-          label: "Infohash v1 (btih)",
-          value: torrent.btih,
-          copiedKey,
-          testId: "swarm-copy-btih"
-        }),
-        renderCopyFieldCard(h, {
-          keyId: `magnet-${torrent.id}`,
-          label: "Public Magnet URI",
-          value: torrent.magnet,
-          copiedKey,
-          testId: "swarm-copy-magnet"
-        })
-      )
-    )
-}
-
-const renderPeersTab = (
-  h: Html.H<AppMsg>,
-  torrent: AppSwarmTorrentRow,
-  allPeers: ReadonlyArray<AppSwarmPeer>
-) => {
-  const peers = allPeers.filter((p) => !p.torrentId || p.torrentId === torrent.id)
-  if (peers.length === 0) {
-    return h.div
-      .class("py-4")
-      .attrs({ "data-testid": "swarm-inspector-peers-empty" })
-      .children(
-        EmptyMessage(h, {
-          icon: "users",
-          title: "No active peer wire connections for this swarm",
-          description:
-            "Listening on TCP & LAN LSD multicast; peers connect on demand when leechers request 16 KiB Merkle blocks."
-        })
-      )
-  }
-
-  return h.div
-    .attrs({ "data-testid": "swarm-inspector-peers" })
-    .children(
-      h.table.class("oa-swarm-table").children(
-        h.thead.children(
-          h.tr.children(
-            h.th("Endpoint"),
-            h.th("Scope"),
-            h.th("Client"),
-            h.th("Protocol"),
-            h.th("Flags"),
-            h.th("Pipeline"),
-            h.th("Down"),
-            h.th("Up"),
-            h.th("Transferred")
+      torrent.pieceLength > 0
+        ? raw(
+            h,
+            `${torrent.pieceCount} pieces × ${formatLocalBytes(torrent.pieceLength)} (16 KiB SHA-256 leaves)`
           )
+        : null,
+      raw(h, EDITION_RAW[torrent.edition] ?? torrent.edition),
+      torrent.error ? raw(h, torrent.error, "swarm-inspector-error") : null
+    ),
+    h.section.class("oa-swarm-raw-block").children(
+      heading(h, "Sources"),
+      SwarmSourceBreakdownBar(h, {
+        swarmBytes: torrent.swarmBytes,
+        lanBytes: torrent.lanBytes,
+        hfBytes: torrent.hfBytes,
+        formatBytes: formatLocalBytes,
+        testId: "swarm-inspector-source-bar"
+      }),
+      raw(
+        h,
+        `↓ ${formatLocalSpeed(torrent.downloadBytesPerSec)} ↑ ${formatLocalSpeed(torrent.uploadBytesPerSec)} · ${torrent.connectedPeers} (${torrent.seeders}) · ${formatLocalBytes(torrent.uploadedBytes)}`
+      )
+    ),
+    // Hashes
+    h.section.class("oa-swarm-raw-block").children(
+      heading(h, "Hashes"),
+      copyRow(h, {
+        keyId: `root-${torrent.id}`,
+        label: "pieces_root",
+        value: torrent.piecesRoot,
+        copiedKey,
+        testId: "swarm-copy-pieces-root"
+      }),
+      copyRow(h, {
+        keyId: `btmh-${torrent.id}`,
+        label: "btmh",
+        value: torrent.btmh,
+        copiedKey,
+        testId: "swarm-copy-btmh"
+      }),
+      copyRow(h, {
+        keyId: `btih-${torrent.id}`,
+        label: "btih",
+        value: torrent.btih,
+        copiedKey,
+        testId: "swarm-copy-btih"
+      }),
+      copyRow(h, {
+        keyId: `magnet-${torrent.id}`,
+        label: "Magnet",
+        value: torrent.magnet,
+        copiedKey,
+        testId: "swarm-copy-magnet"
+      })
+    ),
+    // Peers
+    h.section.class("oa-swarm-raw-block").attrs({ "data-testid": "swarm-inspector-peers" }).children(
+      heading(h, "Peers"),
+      peers.length === 0
+        ? h.span.class("oa-swarm-raw font-mono").attrs({ "data-testid": "swarm-inspector-peers-empty" }).children("—")
+        : RowList(h, {
+            label: "Peers",
+            children: peers.map((peer) =>
+              h.div
+                .key(peer.id)
+                .class("oa-swarm-raw-block")
+                .attrs({ "data-testid": "swarm-peer-row" })
+                .children(
+                  Row(h, {
+                    label: peer.client,
+                    ring: peer.isLan
+                      ? { state: "semantic", tone: "ok", label: "LAN" }
+                      : { state: "idle", label: "WAN" }
+                  }),
+                  raw(h, peer.endpoint),
+                  raw(
+                    h,
+                    `${peer.protocol} ${formatPeerFlags(peer)} ${peer.pipelineDepth} blks ↓ ${formatLocalSpeed(peer.downloadBytesPerSec)} ↑ ${formatLocalSpeed(peer.uploadBytesPerSec)} · ${formatLocalBytes(peer.downloadedBytes)} / ${formatLocalBytes(peer.uploadedBytes)}`
+                  )
+                )
+            )
+          })
+    ),
+    // Trackers and discovery
+    h.section.class("oa-swarm-raw-block").attrs({ "data-testid": "swarm-inspector-trackers" }).children(
+      heading(h, "Trackers"),
+      h.div.class("oa-swarm-raw-block").attrs({ "data-testid": "swarm-inspector-discovery-sources" }).children(
+        raw(h, `Trackers: ${okTrackers}/${trackers.length} active`),
+        raw(
+          h,
+          discovery?.lsdEnabled
+            ? `BEP 14 LSD: port ${discovery.lsdPort} · ${discovery.lsdAnnounces} announces · ${discovery.lsdPeerHits} hits`
+            : "BEP 14 LSD: off"
         ),
-        h.tbody.children(
-          ...peers.map((peer) =>
-            h.tr
-              .key(peer.id)
-              .attrs({ "data-testid": "swarm-peer-row" })
-              .children(
-                h.td.class("font-mono text-xs text-primary").children(peer.endpoint),
-                h.td.children(
-                  Badge(h, {
-                    size: "sm",
-                    variant: "soft",
-                    color: peer.isLan ? "success" : "info",
-                    pill: true,
-                    children: peer.isLan ? "LAN" : "WAN"
-                  })
-                ),
-                h.td.class("text-xs text-primary").children(peer.client),
-                h.td.class("font-mono text-xs text-secondary").children(peer.protocol),
-                h.td
-                  .class("font-mono text-xs text-tertiary")
-                  .attrs({ title: "d/D=interested/unchoked down, u/U=peer interested/unchoked up, 2/1=BEP52/v1, L/W=LAN/WAN" })
-                  .children(formatPeerFlags(peer)),
-                h.td.class("font-mono text-xs tabular-nums").children(`${peer.pipelineDepth} blks`),
-                h.td
-                  .class("font-mono text-xs tabular-nums text-secondary")
-                  .children(formatLocalSpeed(peer.downloadBytesPerSec)),
-                h.td
-                  .class("font-mono text-xs tabular-nums text-secondary")
-                  .children(formatLocalSpeed(peer.uploadBytesPerSec)),
-                h.td
-                  .class("font-mono text-xs tabular-nums text-tertiary")
-                  .children(
-                    `↓ ${formatLocalBytes(peer.downloadedBytes)} / ↑ ${formatLocalBytes(peer.uploadedBytes)}`
-                  )
-              )
-          )
+        raw(
+          h,
+          discovery?.dhtEnabled
+            ? `DHT: ${discovery.dhtStatus} · ${discovery.dhtNodes} nodes · ${discovery.dhtPeerHits} hits`
+            : "DHT: off"
+        ),
+        raw(
+          h,
+          discovery?.pylonEnabled
+            ? `NIP-PYLON: kind 30200/30210 (${discovery.pylonRelays ?? 1} relays · ${discovery.pylonBeacons ?? 0} beacons · ${discovery.pylonPeerHits ?? 0} btmh hits)`
+            : "NIP-PYLON: off",
+          "swarm-inspector-pylon-summary"
         )
-      )
-    )
-}
-
-const renderTrackersTab = (
-  h: Html.H<AppMsg>,
-  torrent: AppSwarmTorrentRow,
-  trackers: ReadonlyArray<AppSwarmTracker>,
-  discovery: AppSwarmDiscovery | undefined,
-  busy: boolean
-) => {
-  const okTrackers = trackers.filter((t) => t.status === "ok" || t.status === "announcing").length
-  return h.div
-    .class("flex flex-col gap-3")
-    .attrs({ "data-testid": "swarm-inspector-trackers" })
-    .children(
-      h.div.class("flex items-center justify-between gap-2 flex-wrap").children(
-        h.div
-          .class("flex items-center gap-3 flex-wrap text-xs font-mono text-secondary")
-          .attrs({ "data-testid": "swarm-inspector-discovery-sources" })
-          .children(
-            h.span(`Trackers: ${okTrackers}/${trackers.length} active`),
-            h.span("·"),
-            h.span(
-              discovery?.lsdEnabled
-                ? `BEP 14 LAN LSD: port ${discovery.lsdPort} · ${discovery.lsdAnnounces} announces · ${discovery.lsdPeerHits} hits`
-                : "BEP 14 LAN LSD: disabled"
-            ),
-            h.span("·"),
-            h.span(
-              discovery?.dhtEnabled
-                ? `Mainline DHT: ${discovery.dhtStatus} (${discovery.dhtNodes} bootstrap nodes · ${discovery.dhtPeerHits} hits)`
-                : "Mainline DHT: disabled"
-            ),
-            h.span("·"),
-            h.span
-              .attrs({ "data-testid": "swarm-inspector-pylon-summary" })
-              .children(
-                discovery?.pylonEnabled
-                  ? `NIP-PYLON Nostr: kind 30200/30210 (${discovery.pylonRelays ?? 1} relays · ${discovery.pylonBeacons ?? 0} beacons · ${discovery.pylonPeerHits ?? 0} btmh hits)`
-                  : "NIP-PYLON Nostr: disabled"
-              )
-          ),
-        Button(h, {
-          size: "xs",
-          variant: "outline",
-          color: "primary",
-          disabled: busy,
-          attrs: { "data-testid": "swarm-inspector-reannounce-btn" },
-          onClick: AppMsg.SwarmClickedAction({
-            action: "reannounce",
-            torrentId: torrent.id
-          }),
-          children: [
-            Icon(h, { name: "refresh", size: 12 }),
-            h.span("Re-announce")
-          ]
-        })
       ),
-      trackers.length === 0
-        ? h.div
-            .class("text-xs text-tertiary py-3")
-            .children("No trackers configured (running in local-only / explicit-peer mode).")
-        : h.table.class("oa-swarm-table").children(
-            h.thead.children(
-              h.tr.children(
-                h.th("Tier"),
-                h.th("Tracker URL (Redacted)"),
-                h.th("Proto"),
-                h.th("Status"),
-                h.th("Seeds"),
-                h.th("Leechers"),
-                h.th("Interval"),
-                h.th("Last Announce"),
-                h.th("Next Announce")
-              )
-            ),
-            h.tbody.children(
-              ...trackers.map((tr, idx) => {
-                const safeUrl = redactClientTrackerUrl(tr.url)
-                const statusColor: "success" | "info" | "danger" | "secondary" =
-                  tr.status === "ok"
-                    ? "success"
-                    : tr.status === "announcing"
-                      ? "info"
-                      : tr.status === "error"
-                        ? "danger"
-                        : "secondary"
-                return h.tr
-                  .key(`${safeUrl}-${idx}`)
-                  .attrs({ "data-testid": "swarm-tracker-row" })
-                  .children(
-                    h.td.class("font-mono text-xs text-tertiary").children(`#${tr.tier}`),
-                    h.td
-                      .class("font-mono text-xs text-primary")
-                      .attrs({ "data-testid": "swarm-tracker-url" })
-                      .children(safeUrl),
-                    h.td.class("font-mono text-xs uppercase text-secondary").children(tr.protocol),
-                    h.td.children(
-                      Badge(h, {
-                        size: "sm",
-                        variant: "soft",
-                        color: statusColor,
-                        pill: true,
-                        children: tr.status
-                      })
-                    ),
-                    h.td.class("font-mono text-xs tabular-nums").children(String(tr.seeders)),
-                    h.td.class("font-mono text-xs tabular-nums").children(String(tr.leechers)),
-                    h.td
-                      .class("font-mono text-xs tabular-nums text-tertiary")
-                      .children(tr.intervalSec > 0 ? `${tr.intervalSec}s` : "—"),
-                    h.td
-                      .class("font-mono text-xs text-tertiary")
-                      .children(formatRelativeTimer(tr.lastAnnounceMs)),
-                    h.td
-                      .class("font-mono text-xs text-tertiary")
-                      .children(formatRelativeTimer(tr.nextAnnounceMs))
-                  )
-              })
+      ...trackers.map((tr, idx) => {
+        const safeUrl = redactClientTrackerUrl(tr.url)
+        return h.div
+          .key(`${safeUrl}-${idx}`)
+          .class("oa-swarm-raw-block")
+          .attrs({ "data-testid": "swarm-tracker-row" })
+          .children(
+            Row(h, {
+              label: `Tier ${tr.tier}`,
+              ring:
+                tr.status === "ok"
+                  ? { state: "semantic", tone: "ok", label: "Connected" }
+                  : tr.status === "announcing"
+                    ? { state: "working", label: "Announcing" }
+                    : tr.status === "error"
+                      ? { state: "semantic", tone: "alert", label: "Failed" }
+                      : { state: "idle" }
+            }),
+            raw(h, safeUrl, "swarm-tracker-url"),
+            raw(
+              h,
+              `${tr.protocol} ${tr.status} · ${tr.seeders}/${tr.leechers} · ${tr.intervalSec > 0 ? `${tr.intervalSec}s` : "—"} · ${formatRelativeTimer(tr.lastAnnounceMs)} · ${formatRelativeTimer(tr.nextAnnounceMs)}`
             )
           )
-    )
-}
-
-const renderFilesTab = (h: Html.H<AppMsg>, torrent: AppSwarmTorrentRow) =>
-  h.div
-    .attrs({ "data-testid": "swarm-inspector-files" })
-    .children(
-      h.table.class("oa-swarm-table").children(
-        h.thead.children(
-          h.tr.children(
-            h.th("File"),
-            h.th("Size"),
-            h.th("SHA-256"),
-            h.th("BEP 52 pieces_root"),
-            h.th("Integrity"),
-            h.th("Action")
+      })
+    ),
+    // Files
+    h.section.class("oa-swarm-raw-block").attrs({ "data-testid": "swarm-inspector-files" }).children(
+      heading(h, "Files"),
+      ...torrent.files.map((f) =>
+        h.div
+          .key(f.path)
+          .class("oa-swarm-raw-block")
+          .attrs({ "data-testid": "swarm-file-row" })
+          .children(
+            Row(h, {
+              label: formatLocalBytes(f.bytes),
+              ring: f.verified
+                ? { state: "semantic", tone: "ok", label: "Verified" }
+                : { state: "working", label: "Checking" },
+              control: Button(h, {
+                size: "xs",
+                variant: "ghost",
+                color: "secondary",
+                attrs: { "data-testid": "swarm-file-reveal-btn" },
+                onClick: AppMsg.SwarmClickedAction({
+                  action: "revealInFinder",
+                  torrentId: torrent.id,
+                  filePath: f.path
+                }),
+                children: "Open folder"
+              })
+            }),
+            raw(h, f.relativePath || f.path),
+            raw(h, `sha256 ${f.sha256 ? truncateHash(f.sha256, 10, 8) : "—"}`),
+            raw(h, `pieces_root ${f.piecesRoot ? truncateHash(f.piecesRoot, 10, 8) : "—"}`)
           )
-        ),
-        h.tbody.children(
-          ...torrent.files.map((f) =>
-            h.tr
-              .key(f.path)
-              .attrs({ "data-testid": "swarm-file-row" })
-              .children(
-                h.td.class("font-mono text-xs text-primary").children(f.relativePath || f.path),
-                h.td
-                  .class("font-mono text-xs tabular-nums text-secondary")
-                  .children(formatLocalBytes(f.bytes)),
-                h.td
-                  .class("font-mono text-xs text-tertiary")
-                  .attrs({ title: f.sha256 || undefined })
-                  .children(f.sha256 ? truncateHash(f.sha256, 10, 8) : "—"),
-                h.td
-                  .class("font-mono text-xs text-tertiary")
-                  .attrs({ title: f.piecesRoot || undefined })
-                  .children(f.piecesRoot ? truncateHash(f.piecesRoot, 10, 8) : "—"),
-                h.td.children(
-                  Badge(h, {
-                    size: "sm",
-                    variant: "soft",
-                    color: f.verified ? "success" : "warning",
-                    pill: true,
-                    children: f.verified ? "Merkle Verified" : "In Progress"
-                  })
-                ),
-                h.td.children(
-                  Button(h, {
-                    size: "xs",
-                    variant: "outline",
-                    color: "secondary",
-                    attrs: { "data-testid": "swarm-file-reveal-btn" },
-                    onClick: AppMsg.SwarmClickedAction({
-                      action: "revealInFinder",
-                      torrentId: torrent.id,
-                      filePath: f.path
-                    }),
-                    children: [
-                      Icon(h, { name: "folder", size: 12 }),
-                      h.span("Reveal in Finder")
-                    ]
-                  })
-                )
-              )
-          )
-        )
       )
     )
-
-const INSPECTOR_TABS: ReadonlyArray<{
-  readonly id: AppSwarmInspectorTab
-  readonly label: string
-}> = [
-  { id: "general", label: "General & Piece Map" },
-  { id: "peers", label: "Peers" },
-  { id: "trackers", label: "Trackers & Discovery" },
-  { id: "files", label: "Files" }
-]
+  )
+}
 
 export const renderSwarmDetailInspector = (
   h: Html.H<AppMsg>,
   model: AppModel,
-  selected: AppSwarmTorrentRow | null
+  torrent: AppSwarmTorrentRow
 ) => {
-  const swarm = model.localModel?.swarmSeeding
-  const peers = swarm?.peers ?? []
-  const trackers = swarm?.trackers ?? []
-  const discovery = swarm?.discovery
-  const activeTab = model.swarm.inspectorTab
-  const peerCountForSelected = selected
-    ? peers.filter((p) => !p.torrentId || p.torrentId === selected.id).length
-    : 0
-
-  return h.section
-    .class("oa-swarm-inspector")
-    .attrs({
-      "aria-label": "Selected torrent detail inspector",
-      "data-testid": "swarm-detail-inspector"
-    })
+  const pct = Math.round(computeSwarmProgressRatio(torrent) * 100)
+  const paused = torrent.state === "paused"
+  const speed =
+    torrent.downloadBytesPerSec > 0
+      ? `${formatLocalSpeed(torrent.downloadBytesPerSec)} down`
+      : `${formatLocalSpeed(torrent.uploadBytesPerSec)} up`
+  const actions = swarmRowActions(torrent).slice(1)
+  return h.div
+    .class("oa-swarm-raw-block")
+    .attrs({ "data-testid": "swarm-detail-inspector" })
     .children(
-      h.div.class("oa-swarm-inspector-header").children(
-        h.div.class("flex items-center gap-1.5 flex-wrap").children(
-          ...INSPECTOR_TABS.map((t) => {
-            const countSuffix =
-              t.id === "peers" && selected
-                ? ` (${peerCountForSelected})`
-                : t.id === "trackers"
-                  ? ` (${trackers.length})`
-                  : t.id === "files" && selected
-                    ? ` (${selected.files.length})`
-                    : ""
-            return Button(h, {
-              key: `insp-tab-${t.id}`,
-              size: "xs",
-              variant: activeTab === t.id ? "solid" : "ghost",
-              color: activeTab === t.id ? "primary" : "secondary",
-              attrs: { "data-testid": `swarm-inspector-tab-${t.id}` },
-              onClick: AppMsg.SwarmInspectorTabSelected({ tab: t.id }),
-              children: `${t.label}${countSuffix}`
-            })
+      InspectorCard(h, {
+        name: torrent.displayName,
+        ring: swarmTransferRing(torrent.state),
+        bullets: [
+          formatLocalBytes(torrent.totalBytes),
+          `${pct}% verified`,
+          speed,
+          `${torrent.connectedPeers} ${torrent.connectedPeers === 1 ? "peer" : "peers"}`
+        ],
+        summary: summaryFor(torrent),
+        action: {
+          label: paused ? "Resume" : "Pause",
+          disabled: model.swarm.busy,
+          onPress: AppMsg.SwarmClickedAction({
+            action: paused ? "resume" : "pause",
+            torrentId: torrent.id,
+            filePath: torrent.filePath
           })
-        ),
-        selected
-          ? h.div.class("flex items-center gap-2 text-xs text-tertiary font-mono truncate").children(
-              h.span.class("text-primary font-medium truncate").children(selected.displayName),
-              Badge(h, {
-                size: "sm",
-                variant: "soft",
-                color: selected.edition === "hybrid" ? "info" : "success",
-                pill: true,
-                children:
-                  selected.edition === "hybrid"
-                    ? "BEP 52 Hybrid v1+v2"
-                    : selected.edition === "v2"
-                      ? "BEP 52 Pure v2"
-                      : "BitTorrent v1"
-              })
-            )
-          : null
+        },
+        testId: "swarm-inspector-card"
+      }),
+      h.div.class("oa-swarm-control-row").children(
+        MoreMenu(h, {
+          key: `swarm-inspector-more-${torrent.id}`,
+          label: `More for ${torrent.displayName}`,
+          items: actions,
+          onPick: (action) => swarmRowActionMsg(torrent, action),
+          testId: "swarm-inspector-more"
+        }),
+        Button(h, {
+          size: "xs",
+          variant: "ghost",
+          color: "secondary",
+          uniform: true,
+          attrs: { "aria-label": "Close", "data-testid": "swarm-inspector-close" },
+          onClick: AppMsg.SwarmClosedInspector(),
+          children: Icon(h, { name: "x", size: 14 })
+        })
       ),
-      h.div.class("oa-swarm-inspector-body").children(
-        selected === null
-          ? EmptyMessage(h, {
-              icon: "layers",
-              title: "Select a torrent above to inspect its BEP 52 Merkle piece map, peers, trackers, and files",
-              description: "Every downloaded and seeded checkpoint is verified in 16 KiB SHA-256 leaves."
-            })
-          : activeTab === "general"
-            ? renderGeneralTab(h, selected, model.swarm.copiedKey)
-            : activeTab === "peers"
-              ? renderPeersTab(h, selected, peers)
-              : activeTab === "trackers"
-                ? renderTrackersTab(h, selected, trackers, discovery, model.swarm.busy)
-                : renderFilesTab(h, selected)
-      )
+      Advanced(h, {
+        key: `swarm-details-${torrent.id}`,
+        label: "Details",
+        open: model.swarm.detailsOpen,
+        onOpenChange: (open) => AppMsg.SwarmToggledDetails({ open }),
+        testId: "swarm-inspector-details",
+        children: renderDetails(h, model, torrent)
+      })
     )
 }

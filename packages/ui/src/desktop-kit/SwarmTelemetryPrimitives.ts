@@ -1,5 +1,9 @@
-// Firm reason: 6 (Reusable @effect/ui BEP 52 Swarm telemetry primitives: dual-rate rolling sparkline, bounded Merkle piece-map grid, and byte-source breakdown bar #14371).
+// Firm reason: 6 (Swarm primitives: transfer rows, empty state, and the monochrome throughput, piece-map and source details #14371, #14433).
 import type { Html } from "effect/ui/html"
+import { Icon } from "../Icon.ts"
+import { type MenuActionItem, MoreMenu } from "../Menu.ts"
+import { RingGlyph, type RingGlyphOptions } from "../RingGlyph.ts"
+import { Row, RowList } from "../Row.ts"
 
 export interface SwarmSparklineSample {
   readonly downBps: number
@@ -74,39 +78,25 @@ export const SwarmThroughputSparkline = <Msg>(
       width: String(width),
       height: String(height),
       role: "img",
-      "aria-label": "Rolling download and upload throughput sparkline",
+      "aria-label": "Throughput",
       "data-testid": options.testId ?? "swarm-throughput-sparkline"
     })
     .children(
-      downPaths.area
-        ? h.path.attrs({
-            d: downPaths.area,
-            fill: "rgba(16, 185, 129, 0.16)",
-            stroke: "none"
-          })
-        : null,
-      upPaths.area
-        ? h.path.attrs({
-            d: upPaths.area,
-            fill: "rgba(56, 189, 248, 0.14)",
-            stroke: "none"
-          })
-        : null,
       downPaths.line
         ? h.path.attrs({
+            class: "oa-swarm-sparkline-down",
             d: downPaths.line,
             fill: "none",
-            stroke: "#10b981",
-            "stroke-width": "1.6",
+            "stroke-width": "1.5",
             "stroke-linecap": "round",
             "stroke-linejoin": "round"
           })
         : null,
       upPaths.line
         ? h.path.attrs({
+            class: "oa-swarm-sparkline-up",
             d: upPaths.line,
             fill: "none",
-            stroke: "#38bdf8",
             "stroke-width": "1.5",
             "stroke-linecap": "round",
             "stroke-linejoin": "round"
@@ -203,12 +193,12 @@ export const SwarmPieceMapGrid = <Msg>(
         : `Pieces #${startPiece}–${endPiece - 1}`
     const stateLabel =
       state === "verified"
-        ? "Verified BEP 52 Merkle"
+        ? "Verified"
         : state === "swarm"
-          ? `In-flight BitTorrent Swarm${detailSuffix}`
+          ? `From peers${detailSuffix}`
           : state === "hf"
-            ? "In-flight Hugging Face HTTPS Range"
-            : "Pending"
+            ? "From mirror"
+            : "Missing"
 
     return h.span
       .key(`pm-${cellIdx}`)
@@ -230,24 +220,24 @@ export const SwarmPieceMapGrid = <Msg>(
       cellCount > 0
         ? h.div.class("oa-swarm-piece-grid").children(...cells)
         : h.div
-            .class("text-xs text-tertiary py-2")
-            .children("Awaiting BEP 52 Merkle piece tree metadata…"),
+            .class("oa-swarm-piece-empty")
+            .children("No pieces yet"),
       h.div.class("oa-swarm-piece-legend").children(
         h.span.class("oa-swarm-piece-legend-item").children(
           h.span.class("oa-swarm-piece-dot oa-swarm-piece-cell--verified"),
-          h.span(`Verified (${verifiedPiecesCount}/${totalPieces})`)
+          h.span(`Verified ${verifiedPiecesCount}/${totalPieces}`)
         ),
         h.span.class("oa-swarm-piece-legend-item").children(
           h.span.class("oa-swarm-piece-dot oa-swarm-piece-cell--swarm"),
-          h.span("In-flight Swarm")
+          h.span("Peers")
         ),
         h.span.class("oa-swarm-piece-legend-item").children(
           h.span.class("oa-swarm-piece-dot oa-swarm-piece-cell--hf"),
-          h.span("In-flight HF Range")
+          h.span("Mirror")
         ),
         h.span.class("oa-swarm-piece-legend-item").children(
           h.span.class("oa-swarm-piece-dot oa-swarm-piece-cell--missing"),
-          h.span("Remaining")
+          h.span("Missing")
         )
       )
     )
@@ -274,7 +264,7 @@ export const SwarmSourceBreakdownBar = <Msg>(
   const hfPct = Number(((hf / total) * 100).toFixed(1))
 
   return h.div
-    .class("flex flex-col gap-1.5")
+    .class("oa-swarm-breakdown")
     .attrs({ "data-testid": options.testId ?? "swarm-source-breakdown" })
     .children(
       h.div.class("oa-swarm-breakdown-track").children(
@@ -294,10 +284,148 @@ export const SwarmSourceBreakdownBar = <Msg>(
               .style({ width: `${hfPct}%` })
           : null
       ),
-      h.div.class("flex items-center gap-4 flex-wrap text-xs text-secondary").children(
-        h.span(`Swarm (WAN): ${options.formatBytes(wanSwarm)}`),
-        h.span(`LAN LSD: ${options.formatBytes(lan)}`),
-        h.span(`Hugging Face: ${options.formatBytes(hf)}`)
+      h.div.class("oa-swarm-breakdown-legend").children(
+        h.span(`Peers ${options.formatBytes(wanSwarm)}`),
+        h.span(`LAN ${options.formatBytes(lan)}`),
+        h.span(`Mirror ${options.formatBytes(hf)}`)
       )
     )
 }
+
+/** The states a transfer can be in. */
+export type SwarmTransferState =
+  | "downloading"
+  | "verifying"
+  | "seeding"
+  | "paused"
+  | "error"
+  | "idle"
+  | (string & {})
+
+/**
+ * The ring for a transfer (docs/design/DESIGN-BIBLE.md §3.5): working while
+ * bytes move, green when complete or seeding, amber when paused, coral on
+ * error, and idle otherwise.
+ */
+export const swarmTransferRing = (state: SwarmTransferState): RingGlyphOptions => {
+  switch (state) {
+    case "downloading":
+      return { state: "working", label: "Downloading" }
+    case "verifying":
+      return { state: "working", label: "Checking" }
+    case "seeding":
+      return { state: "semantic", tone: "ok", label: "Seeding" }
+    case "paused":
+      return { state: "semantic", tone: "warn", label: "Paused" }
+    case "error":
+      return { state: "semantic", tone: "alert", label: "Failed" }
+    default:
+      return { state: "idle" }
+  }
+}
+
+export interface SwarmTransferItem {
+  readonly id: string
+  /** `group` is a bundle of shards. It opens and closes instead of selecting. */
+  readonly kind: "transfer" | "group"
+  readonly name: string
+  readonly state: SwarmTransferState
+  /** One muted value: progress or size. */
+  readonly value: string
+  readonly selected?: boolean | undefined
+  /** A shard inside an open group. */
+  readonly nested?: boolean | undefined
+  /** Whether a group is open. */
+  readonly open?: boolean | undefined
+  /** The row's `···` actions. Destructive items go last. */
+  readonly actions?: ReadonlyArray<MenuActionItem> | undefined
+}
+
+export interface SwarmTransferListOptions<Msg> {
+  readonly label?: string | undefined
+  readonly items: ReadonlyArray<SwarmTransferItem>
+  /** A transfer row was pressed. */
+  readonly onSelect: (id: string) => Msg
+  /** A group row was pressed. */
+  readonly onToggle: (id: string) => Msg
+  /** A `···` item was picked. */
+  readonly onPick: (id: string, action: string) => Msg | undefined
+  readonly testId?: string | undefined
+}
+
+/**
+ * The transfer list: flat rows with a ring, a name and one muted value, and
+ * every other action behind `···` (docs/design/COMPONENT-LIBRARY.md §4.3).
+ */
+export const SwarmTransferList = <Msg>(h: Html.H<Msg>, options: SwarmTransferListOptions<Msg>) =>
+  RowList(h, {
+    label: options.label ?? "Transfers",
+    className: "oa-swarm-list",
+    testId: options.testId,
+    children: options.items.map((item) =>
+      item.kind === "group"
+        ? Row(h, {
+          key: `group-${item.id}`,
+          ring: swarmTransferRing(item.state),
+          pair: { primary: item.name, muted: item.value },
+          size: "settings",
+          className: "oa-swarm-row oa-swarm-row-group",
+          onSelect: options.onToggle(item.id),
+          testId: `swarm-group-${item.id}`,
+          control: h.button
+            .class("oa-swarm-row-toggle")
+            .attrs({
+              type: "button",
+              "aria-expanded": item.open ? "true" : "false",
+              "aria-label": item.open ? "Hide shards" : "Show shards",
+              "data-testid": `swarm-group-toggle-${item.id}`
+            })
+            .on("click", options.onToggle(item.id))
+            .children(Icon(h, { name: item.open ? "chevron-down" : "chevron-right", size: 14 }))
+        })
+        : Row(h, {
+          key: `transfer-${item.id}`,
+          ring: swarmTransferRing(item.state),
+          pair: { primary: item.name, muted: item.value },
+          size: "settings",
+          selected: item.selected === true,
+          className: item.nested ? "oa-swarm-row oa-swarm-row-nested" : "oa-swarm-row",
+          onSelect: options.onSelect(item.id),
+          testId: `swarm-row-${item.id}`,
+          control: item.actions !== undefined && item.actions.length > 0
+            ? MoreMenu(h, {
+              key: `swarm-row-more-${item.id}`,
+              label: `More for ${item.name}`,
+              items: item.actions,
+              onPick: (action) => options.onPick(item.id, action),
+              testId: `swarm-row-more-${item.id}`
+            })
+            : undefined
+        })
+    )
+  })
+
+export interface SwarmEmptyOptions<Msg> {
+  /** Two words: `No transfers`. */
+  readonly words: string
+  /** At most one button, such as `+` to add. */
+  readonly action?: { readonly label: string; readonly onPress: Msg } | undefined
+  readonly testId?: string | undefined
+}
+
+/** The empty state (DESIGN-BIBLE Part 5): an idle ring, two words, and at most one button. */
+export const SwarmEmpty = <Msg>(h: Html.H<Msg>, options: SwarmEmptyOptions<Msg>) =>
+  h.div
+    .class("oa-swarm-empty")
+    .attrs({ "data-testid": options.testId })
+    .children(
+      RingGlyph(h, { decorative: true, size: 14 }),
+      h.span.class("oa-swarm-empty-words").children(options.words),
+      options.action !== undefined
+        ? h.button
+          .class("oa-swarm-empty-action")
+          .attrs({ type: "button", "aria-label": options.action.label })
+          .on("click", options.action.onPress)
+          .children(Icon(h, { name: "plus", size: 14 }))
+        : null
+    )

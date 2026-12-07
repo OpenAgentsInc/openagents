@@ -1,4 +1,6 @@
-/* BitTorrent v1+v2 (BEP 52) Desktop Swarm Client UI (#14371) */
+/* Swarm client, inspector, sheets and monitor (#14371, Darklit #14433).
+ * Tokens only: monochrome ink on the void, flat hairline rows, radii 8/12,
+ * no shadows, no blur, no filled colour. Status is a ring. */
 
 .oa-swarm-pane {
   display: flex;
@@ -7,267 +9,276 @@
   min-height: 0;
   width: 100%;
   overflow: hidden;
-  background: var(--surface-base, #0b0d10);
-  color: var(--text-primary, #f3f4f6);
+  background: var(--oa-void);
+  color: var(--oa-ink-body);
 }
 
-.oa-swarm-hud {
+.oa-swarm-head {
   display: flex;
-  flex-direction: column;
-  gap: 0.65rem;
-  padding: 0.85rem 1.15rem;
-  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-  background: var(--surface-raised, rgba(255, 255, 255, 0.02));
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 16px 32px 12px;
   flex-shrink: 0;
 }
 
-.oa-swarm-hud-top {
+.oa-swarm-head-tools {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
-.oa-swarm-hud-rates {
-  display: flex;
-  align-items: center;
-  gap: 0.9rem;
-  flex-wrap: wrap;
+.oa-swarm-filter {
+  width: 160px;
+  max-width: 40vw;
 }
 
-.oa-swarm-rate-card {
+.oa-swarm-body {
   display: flex;
-  align-items: baseline;
-  gap: 0.45rem;
-  padding: 0.3rem 0.6rem;
-  border-radius: 0.45rem;
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-  background: rgba(255, 255, 255, 0.02);
-}
-
-.oa-swarm-sparkline {
-  border-radius: 0.375rem;
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-  background: rgba(0, 0, 0, 0.18);
-}
-
-.oa-swarm-hud-controls {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.6rem;
-  flex-wrap: wrap;
-}
-
-.oa-swarm-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.55rem 1.15rem;
-  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-  flex-shrink: 0;
-  flex-wrap: wrap;
-}
-
-.oa-swarm-split {
-  display: flex;
-  flex-direction: column;
   flex: 1 1 0%;
   min-height: 0;
+  gap: 24px;
+  padding: 0 32px 24px;
   overflow: hidden;
 }
 
-.oa-swarm-table-wrap {
-  flex: 1 1 52%;
-  min-height: 150px;
+.oa-swarm-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: auto;
 }
 
-.oa-swarm-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.75rem;
+.oa-swarm-side {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex: 0 0 260px;
+  width: 260px;
+  overflow: auto;
 }
 
-.oa-swarm-table thead th {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  text-align: left;
-  font-weight: 600;
-  font-size: 0.6875rem;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  color: var(--text-tertiary, #9ca3af);
-  background: var(--surface-raised, #11141a);
-  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.09));
-  padding: 0.45rem 0.65rem;
-  white-space: nowrap;
-  user-select: none;
+@media (max-width: 720px) {
+  .oa-swarm-head {
+    padding: 12px 24px 8px;
+  }
+  .oa-swarm-body {
+    flex-direction: column;
+    padding: 0 24px 24px;
+    overflow: auto;
+  }
+  .oa-swarm-main,
+  .oa-swarm-side {
+    flex: none;
+    width: auto;
+    overflow: visible;
+  }
 }
 
-.oa-swarm-sort-btn {
+.oa-swarm-rate {
+  color: var(--oa-ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.oa-swarm-row-nested .oa-row-main {
+  padding-left: 32px;
+}
+
+.oa-swarm-row .oa-inline-pair-muted {
+  font-variant-numeric: tabular-nums;
+}
+
+.oa-swarm-row-toggle,
+.oa-swarm-empty-action {
   display: inline-flex;
   align-items: center;
-  gap: 0.25rem;
-  background: transparent;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
   border: 0;
-  padding: 0;
-  color: inherit;
-  font: inherit;
-  text-transform: inherit;
-  letter-spacing: inherit;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--oa-ink-muted);
   cursor: pointer;
 }
 
-.oa-swarm-sort-btn:hover {
-  color: var(--text-primary, #f3f4f6);
+.oa-swarm-row-toggle:hover,
+.oa-swarm-empty-action:hover {
+  background: var(--oa-surface-1);
+  color: var(--oa-ink-primary);
 }
 
-.oa-swarm-table tbody tr {
-  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.05));
-  cursor: pointer;
-  transition: background-color 100ms ease;
+.oa-swarm-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 8px;
+  color: var(--oa-ink-muted);
+  font-size: 13px;
 }
 
-.oa-swarm-table tbody tr:hover {
-  background: rgba(255, 255, 255, 0.03);
+.oa-swarm-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  padding: 0 8px;
+  color: var(--oa-ink-body);
+  font-size: 13px;
 }
 
-.oa-swarm-table tbody tr[data-selected="true"] {
-  background: rgba(56, 189, 248, 0.09);
+.oa-swarm-notice > span {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
-.oa-swarm-table td {
-  padding: 0.5rem 0.65rem;
-  vertical-align: middle;
+.oa-swarm-details {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 8px;
 }
 
+.oa-swarm-details-heading {
+  margin: 0;
+  color: var(--oa-ink-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.oa-swarm-raw {
+  overflow: hidden;
+  max-width: 100%;
+  color: var(--oa-ink-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oa-swarm-raw-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.oa-swarm-control-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Throughput sparkline: two monochrome strokes, no fill. */
+.oa-swarm-sparkline {
+  border-radius: 8px;
+}
+
+.oa-swarm-sparkline-down {
+  stroke: var(--oa-ink-primary);
+}
+
+.oa-swarm-sparkline-up {
+  stroke: var(--oa-ink-muted);
+}
+
+/* Progress bar on the read-only monitor. */
 .oa-swarm-progress-track {
   width: 100%;
-  min-width: 96px;
-  height: 6px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.09);
+  height: 2px;
+  border-radius: 9999px;
+  background: var(--oa-hairline);
   overflow: hidden;
 }
 
 .oa-swarm-progress-fill {
   height: 100%;
-  border-radius: 999px;
-  background: #10b981;
-  transition: width 160ms ease;
+  border-radius: 9999px;
+  background: var(--oa-ink-body);
+  transition: width 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.oa-swarm-progress-fill--downloading {
-  background: #38bdf8;
-}
-
-.oa-swarm-progress-fill--paused {
-  background: #f59e0b;
-}
-
-.oa-swarm-progress-fill--error {
-  background: #ef4444;
-}
-
-.oa-swarm-inspector {
-  flex: 0 0 44%;
-  min-height: 220px;
-  max-height: 52%;
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
-  background: var(--surface-raised, rgba(255, 255, 255, 0.015));
-}
-
-.oa-swarm-inspector-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.45rem 1.15rem;
-  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-  flex-shrink: 0;
-  flex-wrap: wrap;
-}
-
-.oa-swarm-inspector-body {
-  flex: 1 1 0%;
-  min-height: 0;
-  overflow: auto;
-  padding: 0.75rem 1.15rem;
-}
-
+/* Piece map: ink steps only. */
 .oa-swarm-piece-map-wrap {
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
+  gap: 8px;
 }
 
 .oa-swarm-piece-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(8px, 1fr));
   gap: 2px;
-  padding: 0.45rem;
-  border-radius: 0.45rem;
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-  background: rgba(0, 0, 0, 0.22);
 }
 
 .oa-swarm-piece-cell {
   display: block;
-  height: 9px;
-  border-radius: 2px;
+  height: 8px;
+  border-radius: 0;
 }
 
 .oa-swarm-piece-cell--verified {
-  background: #10b981;
+  background: var(--oa-ink-body);
 }
 
 .oa-swarm-piece-cell--swarm {
-  background: #38bdf8;
+  background: var(--oa-ink-primary);
 }
 
 .oa-swarm-piece-cell--hf {
-  background: #f59e0b;
+  background: var(--oa-ink-faint);
 }
 
 .oa-swarm-piece-cell--missing {
-  background: rgba(255, 255, 255, 0.1);
+  background: var(--oa-surface-2);
 }
 
-.oa-swarm-piece-legend {
+.oa-swarm-piece-empty {
+  color: var(--oa-ink-muted);
+  font-size: 12px;
+}
+
+.oa-swarm-piece-legend,
+.oa-swarm-breakdown-legend {
   display: flex;
   align-items: center;
-  gap: 0.85rem;
+  gap: 12px;
   flex-wrap: wrap;
-  font-size: 0.6875rem;
-  color: var(--text-tertiary, #9ca3af);
+  color: var(--oa-ink-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .oa-swarm-piece-legend-item {
   display: inline-flex;
   align-items: center;
-  gap: 0.35rem;
+  gap: 6px;
 }
 
 .oa-swarm-piece-dot {
+  display: inline-block;
   width: 8px;
   height: 8px;
-  border-radius: 2px;
-  display: inline-block;
+  border-radius: 0;
+}
+
+/* Byte sources: ink steps only. */
+.oa-swarm-breakdown {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .oa-swarm-breakdown-track {
   display: flex;
   width: 100%;
-  height: 8px;
-  border-radius: 999px;
+  height: 2px;
+  border-radius: 9999px;
   overflow: hidden;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--oa-surface-2);
 }
 
 .oa-swarm-breakdown-seg {
@@ -275,34 +286,18 @@
 }
 
 .oa-swarm-breakdown-seg--lan {
-  background: #10b981;
+  background: var(--oa-ink-primary);
 }
 
 .oa-swarm-breakdown-seg--swarm {
-  background: #38bdf8;
+  background: var(--oa-ink-body);
 }
 
 .oa-swarm-breakdown-seg--hf {
-  background: #a855f7;
+  background: var(--oa-ink-faint);
 }
 
-.oa-swarm-kv-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 0.5rem;
-}
-
-.oa-swarm-kv-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  padding: 0.4rem 0.6rem;
-  border-radius: 0.4rem;
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-  background: rgba(255, 255, 255, 0.02);
-}
-
+/* Sheets: shadowless 12px, no blur. The content behind dims. */
 .oa-swarm-modal-backdrop {
   position: fixed;
   inset: 0;
@@ -310,48 +305,73 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 1.25rem;
-  background: rgba(0, 0, 0, 0.62);
-  backdrop-filter: blur(4px);
+  padding: 24px;
+  background: color-mix(in srgb, var(--oa-void) 85%, transparent);
 }
 
 .oa-swarm-modal-card {
-  width: min(760px, 96vw);
-  max-height: min(84vh, 760px);
+  position: relative;
+  z-index: 1;
   display: flex;
   flex-direction: column;
-  border-radius: 0.75rem;
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.14));
-  background: var(--surface-overlay, #12151c);
-  color: var(--text-primary, #f3f4f6);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  width: min(520px, 96vw);
+  max-height: min(84vh, 720px);
   overflow: hidden;
+  border: 1px solid var(--oa-hairline);
+  border-radius: 12px;
+  background: var(--oa-surface-1);
+  color: var(--oa-ink-body);
 }
 
-.oa-swarm-modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.85rem 1.1rem;
-  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.09));
+.oa-swarm-modal-card > .oa-panel-header {
+  padding: 12px 16px;
 }
 
 .oa-swarm-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
-  padding: 1rem 1.1rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.85rem;
+  padding: 4px 16px 16px;
 }
 
 .oa-swarm-modal-footer {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 0.5rem;
-  padding: 0.75rem 1.1rem;
-  border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.09));
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--oa-hairline-subtle);
+}
+
+.oa-swarm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.oa-swarm-field-label {
+  color: var(--oa-ink-muted);
+  font-size: 12px;
+}
+
+/* Read-only monitor. */
+.oa-swarm-monitor {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.oa-swarm-monitor-item {
+  display: flex;
+  flex-direction: column;
+}
+
+.oa-swarm-monitor-details {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 8px 12px 30px;
 }
