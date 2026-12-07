@@ -386,7 +386,7 @@ export const IssuesInboxPane = Html.component({
                   size: "sm",
                   children: trackerDisplayLabel(selectedIssue.tracker)
                 }),
-                h.span.class("font-mono text-xs text-tertiary").children(
+                h.span.class("text-xs text-tertiary").children(
                   `${selectedIssue.scope} · ${selectedIssue.displayKey}`
                 ),
                 Badge(h, {
@@ -851,7 +851,7 @@ export const IssuesInboxPane = Html.component({
                             size: "sm",
                             children: trackerDisplayLabel(issue.tracker)
                           }),
-                          h.span.class("font-mono text-xs text-tertiary").children(issue.displayKey),
+                          h.span.class("text-xs text-tertiary").children(issue.displayKey),
                           Badge(h, {
                             color: issue.state.category === "closed" ? "secondary" : "info",
                             variant: "soft",
@@ -881,7 +881,7 @@ export const IssuesInboxPane = Html.component({
                           children: issue.title
                         }),
                         h.div.class("flex flex-wrap items-center gap-1.5 text-[11px] text-tertiary").children(
-                          h.span.class("font-mono").children(issue.scope),
+                          h.span.class("tabular-nums").children(issue.scope),
                           ...issue.labels.map((l) =>
                             Badge(h, {
                               color: "secondary",

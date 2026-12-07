@@ -56,7 +56,7 @@ export const CollapsiblePanel = Html.component({
             collapsible
               .trigger(
                 h.button.class(
-                  props.mono ? "oa-collapsible-trigger font-mono" : "oa-collapsible-trigger"
+                  props.mono ? "oa-collapsible-trigger" : "oa-collapsible-trigger"
                 )
               )
               .children(
@@ -116,7 +116,7 @@ export const Collapsible = <Msg, R = never>(
           collapsible
             .trigger(
               h.button.class(
-                options.mono ? "oa-collapsible-trigger font-mono" : "oa-collapsible-trigger"
+                options.mono ? "oa-collapsible-trigger" : "oa-collapsible-trigger"
               )
             )
             .children(

@@ -130,12 +130,12 @@ export const UsageStrip = <Msg>(
             h.span.class("inline-flex min-w-0 items-center gap-1.5 truncate").children(
               Icon(h, { name: "activity", size: 11, className: "shrink-0 text-secondary" }),
               h.span
-                .class("truncate font-mono text-[11px] font-medium text-primary tabular-nums")
+                .class("truncate text-[11px] font-medium text-primary tabular-nums")
                 .attrs({ "data-testid": "usage-strip-credits" })
                 .children(primaryLabel)
             ),
             h.span
-              .class("oa-usage-ctx-chip font-mono tabular-nums")
+              .class("oa-usage-ctx-chip tabular-nums")
               .attrs({
                 "data-testid": "usage-strip-ctx",
                 "data-tone": ctxTone
@@ -171,7 +171,7 @@ export const UsageStrip = <Msg>(
                 : `${todaySpend} spent`
             ),
             activeRuns > 0
-              ? h.span.class("shrink-0 font-mono text-primary").children(`${activeRuns} live`)
+              ? h.span.class("shrink-0 text-primary").children(`${activeRuns} live`)
               : null
           )
         : null,
@@ -190,7 +190,7 @@ export const UsageStrip = <Msg>(
                 .children(
                   h.div.class("flex items-center justify-between gap-1 text-[10px] leading-none text-secondary").children(
                     h.span.class("truncate").children(q.label),
-                    h.span.class("shrink-0 font-mono tabular-nums").children(
+                    h.span.class("shrink-0 tabular-nums").children(
                       q.resetText ? `${q.usedPct}% · ${q.resetText}` : `${q.usedPct}%`
                     )
                   ),

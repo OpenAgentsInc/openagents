@@ -699,7 +699,7 @@ export const WorkflowRunsPanel = Html.component({
                               color: "secondary",
                               variant: "outline",
                               size: "sm",
-                              className: "font-mono",
+                              className: "tabular-nums",
                               children:
                                 trig.kind === "webhook"
                                   ? `HMAC webhook: ${trig.webhookName ?? trig.id}`
@@ -748,7 +748,7 @@ export const WorkflowRunsPanel = Html.component({
                       .class("flex flex-col gap-1 rounded-lg border border-subtle bg-surface p-2.5")
                       .children(
                         h.div.class("flex items-center justify-between gap-2").children(
-                          h.span.class("truncate font-mono text-[11px] text-primary").children(
+                          h.span.class("truncate text-[11px] text-primary").children(
                             `${del.workflowName} / ${del.triggerName}`
                           ),
                           Badge(h, {

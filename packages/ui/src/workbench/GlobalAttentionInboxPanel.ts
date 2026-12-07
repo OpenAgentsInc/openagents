@@ -612,7 +612,7 @@ export const GlobalAttentionInboxPanel = Html.component({
                                 .children(`· ${ixn.recipientRef}`)
                             : null,
                           h.span
-                            .class("font-mono text-[11px] text-tertiary")
+                            .class("text-[11px] text-tertiary")
                             .children(`· resume:${ixn.resumeMode}`)
                         ),
                         h.div.class("flex items-center gap-1.5").children(

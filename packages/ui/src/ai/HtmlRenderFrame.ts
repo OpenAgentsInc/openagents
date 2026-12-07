@@ -177,13 +177,13 @@ export const HtmlRenderFrame = Html.component({
                 .children(artifact.title),
               h.span
                 .class(
-                  "shrink-0 rounded border border-subtle px-1.5 py-0.5 font-mono text-[10px] text-tertiary"
+                  "shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[10px] text-tertiary"
                 )
                 .attrs({ "data-testid": "html-render-status" })
                 .children(artifact.verifiedBy === "chromium" ? "verified" : "sandboxed"),
               artifact.consoleErrors.length > 0
                 ? h.span
-                  .class("shrink-0 font-mono text-[10px] text-secondary")
+                  .class("shrink-0 text-[10px] text-secondary")
                   .attrs({ "data-testid": "html-render-console-errors" })
                   .children(`${artifact.consoleErrors.length} err`)
                 : null
@@ -229,7 +229,7 @@ export const HtmlRenderFrame = Html.component({
                 "flex items-center justify-between gap-2 border-b border-subtle pb-2"
               )
               .children(
-                h.span.class("font-mono text-xs text-tertiary").children(
+                h.span.class("text-xs text-tertiary").children(
                   `${artifact.verifiedBy === "chromium" ? "Verified visual reply" : "Sandboxed visual reply"} · CSP isolated`
                 ),
                 h.div.class("flex items-center gap-1").children(
@@ -256,7 +256,7 @@ export const HtmlRenderFrame = Html.component({
                     },
                     onClick: HtmlRenderFrameMessage.ResetZoom(),
                     children: h.span
-                      .class("font-mono text-xs")
+                      .class("text-xs")
                       .children(`${model.zoomPercent}%`)
                   }),
                   Button(h, {

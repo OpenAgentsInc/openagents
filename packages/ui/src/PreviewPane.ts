@@ -1183,7 +1183,7 @@ export const PreviewPane = Html.component({
                       })
                       .children(
                         h.div.class("flex items-center justify-between gap-2 px-1.5 py-0.5").children(
-                          h.div.class("flex items-center gap-1.5 font-mono text-[11px] font-medium text-secondary").children(
+                          h.div.class("flex items-center gap-1.5 text-[11px] font-medium text-secondary").children(
                             h.span("Dev Servers"),
                             Badge(h, {
                               color: "secondary",
@@ -1219,7 +1219,7 @@ export const PreviewPane = Html.component({
                           ? h.div.class("pt-1 mt-0.5 border-t border-subtle flex flex-col gap-1").children(
                               h.button
                                 .class(
-                                  "w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md text-left font-mono text-[11px] text-tertiary hover:text-secondary hover:bg-surface-secondary cursor-pointer"
+                                  "w-full flex items-center justify-between gap-2 px-2 py-1 rounded-md text-left text-[11px] text-tertiary hover:text-secondary hover:bg-surface-secondary cursor-pointer"
                                 )
                                 .attrs({
                                   type: "button",
@@ -1385,7 +1385,7 @@ export const PreviewPane = Html.component({
                 children: Icon(h, { name: "rotate-cw", size: 11 })
               }),
               h.span
-                .class("ml-1 font-mono text-[11px] text-tertiary")
+                .class("ml-1 text-[11px] text-tertiary")
                 .attrs({ "data-testid": "preview-viewport-dims" })
                 .children(`${viewport.width} × ${viewport.height}`)
             ),
@@ -1393,7 +1393,7 @@ export const PreviewPane = Html.component({
             session !== null
               ? h.div.class("flex items-center gap-1.5").children(
                 h.span
-                  .class("font-mono text-[11px] text-secondary")
+                  .class("text-[11px] text-secondary")
                   .attrs({ "data-testid": "preview-control-status" })
                   .children(humanControl ? "You have control" : "Agent controlling"),
                 Button(h, {
@@ -1435,7 +1435,7 @@ export const PreviewPane = Html.component({
         model.lastAttachedSummary !== null
           ? h.div
             .class(
-              "flex items-center gap-1.5 rounded-lg border border-subtle bg-surface-secondary px-2.5 py-1 font-mono text-[11px] text-secondary"
+              "flex items-center gap-1.5 rounded-lg border border-subtle bg-surface-secondary px-2.5 py-1 text-[11px] text-secondary"
             )
             .attrs({ role: "status", "data-testid": "preview-attached-status" })
             .children(
@@ -1626,7 +1626,7 @@ export const PreviewPane = Html.component({
                         h.span.class("font-mono text-xs text-primary").children(
                           session.title || session.url
                         ),
-                        h.span.class("font-mono text-[11px] text-tertiary").children(
+                        h.span.class("text-[11px] text-tertiary").children(
                           `${session.backend} · ${session.status}`
                         )
                       ),
@@ -1647,7 +1647,7 @@ export const PreviewPane = Html.component({
                       .children(
                         h.span
                           .class(
-                            "absolute -top-5 left-0 whitespace-nowrap rounded border border-default bg-surface px-1 py-0.5 font-mono text-[10px] text-primary"
+                            "absolute -top-5 left-0 whitespace-nowrap rounded border border-default bg-surface px-1 py-0.5 text-[10px] text-primary"
                           )
                           .children(model.pickedElement.selector)
                       )
@@ -1718,7 +1718,7 @@ export const PreviewPane = Html.component({
                           .children(Icon(h, { name: "mouse-pointer", size: 11 })),
                         h.span
                           .class(
-                            "whitespace-nowrap rounded border border-default bg-surface px-1.5 py-0.5 font-mono text-[10px] text-primary shadow"
+                            "whitespace-nowrap rounded border border-default bg-surface px-1.5 py-0.5 text-[10px] text-primary shadow"
                           )
                           .children(session.agentCursor.label || `Agent · ${session.agentCursor.phase}`)
                       )
@@ -1743,7 +1743,7 @@ export const PreviewPane = Html.component({
                     children: [
                       h.span(`Console (${consoleLogs.length})`),
                       consoleErrorCount > 0
-                        ? h.span.class("ml-1 font-mono text-[10px]").children(`${consoleErrorCount} err`)
+                        ? h.span.class("ml-1 text-[10px]").children(`${consoleErrorCount} err`)
                         : null
                     ]
                   }),
@@ -1756,7 +1756,7 @@ export const PreviewPane = Html.component({
                     children: `Network (${networkLogs.length})`
                   })
                 ),
-                h.span.class("font-mono text-[10px] text-tertiary").children(session.backend)
+                h.span.class("text-[10px] text-tertiary").children(session.backend)
               ),
               model.drawerTab === "console"
                 ? h.div
@@ -1925,7 +1925,7 @@ export const PreviewMiniPlayer = Html.component({
             "flex items-center justify-between gap-2 border-t border-subtle bg-surface-secondary px-2.5 py-1.5"
           )
           .children(
-            h.span.class("font-mono text-[10px] text-secondary").children(
+            h.span.class("text-[10px] text-secondary").children(
               humanControl ? "You have control" : "Agent controlling"
             ),
             Button(h, {

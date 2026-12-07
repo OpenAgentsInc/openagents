@@ -291,13 +291,13 @@ export const GitActionsBar = Html.component({
                   h.span.class("max-w-28 truncate font-mono").children(status.branch || "HEAD"),
                   status.ahead > 0
                     ? h.span
-                        .class("inline-flex items-center gap-0.5 text-tertiary font-mono")
+                        .class("inline-flex items-center gap-0.5 text-tertiary")
                         .attr("aria-label", `${status.ahead} ahead`)
                         .children(Icon(h, { name: "arrow-up", size: 14 }), String(status.ahead))
                     : null,
                   status.behind > 0
                     ? h.span
-                        .class("inline-flex items-center gap-0.5 text-tertiary font-mono")
+                        .class("inline-flex items-center gap-0.5 text-tertiary")
                         .attr("aria-label", `${status.behind} behind`)
                         .children(Icon(h, { name: "arrow-down", size: 14 }), String(status.behind))
                     : null,

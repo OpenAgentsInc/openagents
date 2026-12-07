@@ -86,7 +86,7 @@ export const renderTimelineGapRow = <Msg>(
           children: [
             !isLoading ? Icon(h, { name: "chevron-up", size: 12 }) : null,
             h.span.class("font-medium text-primary").children(label),
-            h.span.class("font-mono text-[11px] text-tertiary").children(rangeLabel)
+            h.span.class("text-[11px] text-tertiary").children(rangeLabel)
           ]
         }),
         h.div.attrs({ "aria-hidden": "true" }).class("h-px flex-1 bg-border-subtle")

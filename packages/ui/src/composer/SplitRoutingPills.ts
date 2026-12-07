@@ -180,7 +180,7 @@ export function renderSplitRoutingPillsBar<Msg>(
           isSplit
             ? h.span
                 .attrs({ "data-testid": "split-provenance-strip" })
-                .class("truncate font-mono text-[10px] text-tertiary")
+                .class("truncate text-[10px] text-tertiary")
                 .children(
                   formatSplitProvenanceStrip({
                     inferenceTarget: props.inferenceTarget,

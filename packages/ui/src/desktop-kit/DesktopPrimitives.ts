@@ -176,7 +176,7 @@ export const DesktopUsageMeter = <Msg>(
   return h.div.class("flex flex-col gap-1.5").attrs({ "data-testid": options.testId }).children(
     h.div.class("flex items-center justify-between gap-2 text-xs").children(
       h.span.class("font-medium").children(options.label),
-      h.span.class("font-mono opacity-75").children(options.valueLabel)
+      h.span.class("opacity-75").children(options.valueLabel)
     ),
     h.div
       .class("dk-meter-track")

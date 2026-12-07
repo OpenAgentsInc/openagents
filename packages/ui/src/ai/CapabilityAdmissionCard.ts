@@ -284,7 +284,7 @@ export const CapabilityAdmissionCard = Html.component({
         scopeParts.length > 0
           ? h.p
               .attrs({ "data-testid": "capability-scope-summary" })
-              .class("font-mono text-[11px] text-tertiary break-words")
+              .class("text-[11px] text-tertiary break-words")
               .children(`Scope · ${scopeParts.join(" · ")}`)
           : null,
 

@@ -1064,10 +1064,10 @@ export const PullRequestReviewPane = Html.component({
                         children: file.status
                       }),
                       file.additions > 0
-                        ? Badge(h, { color: "success", variant: "soft", size: "sm", className: "font-mono", children: `+${file.additions}` })
+                        ? Badge(h, { color: "success", variant: "soft", size: "sm", className: "tabular-nums", children: `+${file.additions}` })
                         : null,
                       file.deletions > 0
-                        ? Badge(h, { color: "danger", variant: "soft", size: "sm", className: "font-mono", children: `-${file.deletions}` })
+                        ? Badge(h, { color: "danger", variant: "soft", size: "sm", className: "tabular-nums", children: `-${file.deletions}` })
                         : null
                     )
                   ),
@@ -1341,7 +1341,7 @@ export const PullRequestReviewPane = Html.component({
                 onClick: PullRequestReviewPaneMessage.SelectedGuideStop({ index: idx }),
                 children: h.div.class("flex w-full items-center justify-between gap-2").children(
                   h.div.class("min-w-0 flex items-center gap-2").children(
-                    h.span.class("font-mono text-[11px] text-tertiary").children(`${idx + 1}.`),
+                    h.span.class("text-[11px] text-tertiary").children(`${idx + 1}.`),
                     h.span.class("truncate text-xs").children(stop.title)
                   ),
                   h.div.class("flex items-center gap-1 shrink-0").children(
@@ -1360,7 +1360,7 @@ export const PullRequestReviewPane = Html.component({
             activeStop
               ? h.div.class("rounded-lg border border-subtle bg-surface p-4 space-y-3").children(
                   h.div.class("flex items-center justify-between gap-2").children(
-                    h.span.class("text-[11px] font-mono uppercase tracking-wide text-tertiary").children(
+                    h.span.class("text-[11px] uppercase tracking-wide text-tertiary").children(
                       `Stop ${clampedIdx + 1} of ${stops.length}`
                     ),
                     h.div.class("flex items-center gap-1.5").children(
@@ -1548,7 +1548,7 @@ export const PullRequestReviewPane = Html.component({
               }),
               Badge(h, { color: "secondary", variant: "outline", size: "sm", children: forgeLabel }),
               Badge(h, { color: prStatusBadgeColor(detail.status), variant: "soft", size: "sm", children: detail.status }),
-              h.span.class("font-mono text-xs text-tertiary").children(
+              h.span.class("text-xs text-tertiary").children(
                 `${detail.repoSlug}${refPrefix}${detail.prNumber}`
               )
             ),
@@ -1756,7 +1756,7 @@ export const PullRequestReviewPane = Html.component({
                   detail.baseBranch
                 ),
               h.span("·"),
-              h.span.class("font-mono").children(`+${detail.additions} / -${detail.deletions}`),
+              h.span.class("tabular-nums").children(`+${detail.additions} / -${detail.deletions}`),
               detail.url
                 ? h.a
                     .class("inline-flex items-center gap-1 text-secondary hover:text-primary")

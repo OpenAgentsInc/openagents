@@ -1051,9 +1051,9 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                   h.div.class("rounded-xl border border-subtle bg-surface-elevated/50 p-2.5 flex flex-col gap-1.5 oa-text-12").children(
                                     h.div.class("flex items-center justify-between text-primary").children(
                                       h.span("Cloud Sandbox"),
-                                      h.span.class("font-mono text-tertiary").children("main")
+                                      h.span.class("text-tertiary").children("main")
                                     ),
-                                    h.div.class("font-mono text-tertiary truncate").children("OpenAgentsInc/openagents")
+                                    h.div.class("text-tertiary truncate").children("OpenAgentsInc/openagents")
                                   )
                                 ),
                                 h.div.class("flex flex-col gap-1.5").children(

@@ -1038,7 +1038,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   border-radius: 4px;
   border: 1px solid var(--color-border-subtle);
   background: var(--color-surface-secondary);
-  font-family: var(--font-mono);
   font-size: 10.5px;
   line-height: 1.45;
   color: var(--color-text-tertiary);
@@ -1059,7 +1058,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-family: var(--font-mono);
   font-size: 11px;
 }
 
@@ -1186,7 +1184,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   padding: 0 8px;
   border-radius: 5px;
   border: 1px solid transparent;
-  font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.02em;
@@ -1204,7 +1201,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.04em;
@@ -1406,7 +1402,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   border-radius: 5px;
   border: 1px solid var(--color-border-subtle);
   background: var(--color-surface-secondary);
-  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--color-text-secondary);
 }
@@ -1497,7 +1492,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
 
 /* Background Jobs live strip & split-pane log viewer */
 .oa-job-card-name {
-  font-family: var(--font-mono);
   font-size: 12px;
 }
 
@@ -1588,7 +1582,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   border-radius: 6px;
   border: 1px solid var(--color-border-subtle);
   background: var(--color-surface-secondary);
-  font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--color-text-tertiary);
 }
@@ -1615,7 +1608,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
 }
 
 .oa-job-output-empty {
-  font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--color-text-tertiary);
 }
@@ -1629,7 +1621,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   padding: 7px 14px;
   border-top: 1px solid var(--color-border-subtle);
   background: var(--color-surface);
-  font-family: var(--font-mono);
   font-size: 10.5px;
   color: var(--color-text-tertiary);
 }
@@ -1759,7 +1750,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
 }
 
 .oa-app-local-progress-meta {
-  font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
@@ -1816,7 +1806,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
 }
 
 .oa-app-local-telemetry {
-  font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
@@ -1888,7 +1877,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  font-family: var(--font-mono);
   font-size: 10.5px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1973,7 +1961,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   align-items: center;
   flex-wrap: wrap;
   gap: 6px;
-  font-family: var(--font-mono);
   font-size: 11.5px;
   color: var(--color-text-tertiary);
   font-variant-numeric: tabular-nums;
@@ -1987,7 +1974,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
 }
 
 .oa-app-local-setup-progress-pct {
-  font-family: var(--font-mono);
   font-size: 18px;
   font-weight: 600;
   line-height: 1.1;
@@ -2444,7 +2430,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
 }
 
 .oa-model-dialog-ctx {
-  font-family: var(--font-mono);
   font-size: 11px;
   color: var(--color-text-tertiary);
   font-variant-numeric: tabular-nums;

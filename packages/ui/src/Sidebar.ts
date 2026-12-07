@@ -244,7 +244,7 @@ export const SidebarGroup = <Msg>(
         options.count !== undefined
           ? h.span
             .attrs({ "data-slot": "sidebar-group-count" })
-            .class("oa-text-12 font-mono tabular-nums text-tertiary shrink-0")
+            .class("oa-text-12 tabular-nums text-tertiary shrink-0")
             .children(String(options.count))
           : null
       ),
@@ -349,12 +349,12 @@ export const SidebarSessionRow = <Msg>(
                   h.span.class("truncate").children(options.meta),
                   options.statusTag
                     ? h.span
-                        .class("font-mono text-[10px] text-tertiary border border-subtle rounded px-1 leading-4 shrink-0")
+                        .class("text-[10px] text-tertiary border border-subtle rounded px-1 leading-4 shrink-0")
                         .attrs({ "data-slot": "sidebar-row-status-tag" })
                         .children(options.statusTag)
                     : null,
                   options.badge
-                    ? h.span.class("font-mono opacity-80 shrink-0").children(options.badge)
+                    ? h.span.class("opacity-80 shrink-0").children(options.badge)
                     : null
                 )
             )
@@ -417,7 +417,7 @@ export const SidebarLifecycleShelf = <Msg>(
             ),
             h.span.class("inline-flex shrink-0 items-center gap-1 text-tertiary").children(
               h.span
-                .class("font-mono tabular-nums text-[11px]")
+                .class("tabular-nums text-[11px]")
                 .attrs({ "data-testid": `${item.testId}-count` })
                 .children(String(item.count)),
               Icon(h, {
@@ -801,7 +801,7 @@ export const SidebarAccountMenu = Html.component({
                       ),
                       item.trailing
                         ? h.span
-                          .class("oa-text-12 font-mono text-secondary shrink-0")
+                          .class("oa-text-12 text-secondary shrink-0")
                           .children(item.trailing)
                         : null
                     )

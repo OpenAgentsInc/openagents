@@ -703,7 +703,6 @@
   border-radius: 0.25rem;
   border: 1px solid var(--oa-composer-popover-border);
   background-color: var(--oa-composer-input-bg);
-  font-family: var(--font-mono);
   font-size: 0.625rem;
   line-height: 1;
   color: var(--color-text-tertiary);
@@ -2118,13 +2117,11 @@
 }
 
 .oa-inline-chip--skill {
-  font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 0.78125rem;
 }
 
 .oa-inline-chip-glyph {
   opacity: 0.6;
-  font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 0.75rem;
 }
 

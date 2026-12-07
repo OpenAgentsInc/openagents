@@ -294,7 +294,7 @@ export const SwarmSourceBreakdownBar = <Msg>(
               .style({ width: `${hfPct}%` })
           : null
       ),
-      h.div.class("flex items-center gap-4 flex-wrap text-xs text-secondary font-mono").children(
+      h.div.class("flex items-center gap-4 flex-wrap text-xs text-secondary").children(
         h.span(`Swarm (WAN): ${options.formatBytes(wanSwarm)}`),
         h.span(`LAN LSD: ${options.formatBytes(lan)}`),
         h.span(`Hugging Face: ${options.formatBytes(hf)}`)

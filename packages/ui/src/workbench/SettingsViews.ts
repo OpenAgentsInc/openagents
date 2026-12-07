@@ -165,7 +165,7 @@ export const SettingsCreditsSummaryCard = <Msg>(
       isHero
         ? h.div
             .class(
-              "mt-1 font-mono text-2xl font-semibold tracking-tight text-primary tabular-nums"
+              "mt-1 text-2xl font-semibold tracking-tight text-primary tabular-nums"
             )
             .attrs({ "data-testid": options.amountTestId })
             .children(options.amountDisplay)
@@ -175,7 +175,7 @@ export const SettingsCreditsSummaryCard = <Msg>(
     ItemActions(h, [
       !isHero
         ? h.span
-            .class("font-mono text-sm font-semibold text-primary tabular-nums")
+            .class("text-sm font-semibold text-primary tabular-nums")
             .attrs({ "data-testid": options.amountTestId })
             .children(options.amountDisplay)
         : null,
@@ -491,7 +491,7 @@ export const renderVoiceSettingsPanel = <Msg>(
                       ),
                     props.micTestPhase === "recording"
                       ? h.span
-                          .class("font-mono text-[11px] text-primary tabular-nums")
+                          .class("text-[11px] text-primary tabular-nums")
                           .children(`${props.micTestElapsedSec}s / ${maxSec}s`)
                       : null
                   ),
@@ -655,7 +655,7 @@ export const renderVoiceSettingsPanel = <Msg>(
                       .key(`dict-${term}`)
                       .attrs({ "data-testid": `voice-dictionary-term-${term}` })
                       .class(
-                        "inline-flex items-center gap-1 rounded-md border border-default bg-surface-secondary py-0.5 pr-1 pl-2 font-mono text-xs text-primary"
+                        "inline-flex items-center gap-1 rounded-md border border-default bg-surface-secondary py-0.5 pr-1 pl-2 text-xs text-primary"
                       )
                       .children(
                         h.span(term),
@@ -1095,7 +1095,7 @@ export const SettingsLocalHardwareCard = <Msg>(
                   ]),
                   ItemActions(h, [
                     h.span
-                      .class("font-mono text-xs text-primary tabular-nums")
+                      .class("text-xs text-primary tabular-nums")
                       .attrs({ "data-testid": `local-hw-device-vram-${dev.index}` })
                       .children(vramText)
                   ])

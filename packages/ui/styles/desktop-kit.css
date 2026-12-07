@@ -729,7 +729,6 @@
   background: var(--dk-bg-neutral);
   box-shadow: inset 0 0 0 var(--dk-ring-hairline) var(--dk-border-line);
   color: var(--dk-text-muted);
-  font-family: var(--dk-font-mono);
   font-size: 10.5px;
   font-weight: 500;
   line-height: 1;
@@ -787,7 +786,6 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-family: var(--dk-font-mono);
   font-size: var(--dk-font-size-caption);
   font-weight: 500;
   line-height: inherit;
@@ -1480,7 +1478,6 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-family: var(--dk-font-mono);
   font-size: var(--dk-font-size-caption);
   color: var(--dk-text-muted);
 }
@@ -1613,7 +1610,6 @@
   background: var(--dk-fill-secondary);
   box-shadow: inset 0 0 0 var(--dk-ring-hairline) var(--dk-border-line);
   color: var(--dk-text-primary);
-  font-family: var(--dk-font-mono);
   font-size: var(--dk-font-size-caption);
   cursor: pointer;
 }
@@ -1625,7 +1621,6 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-family: var(--dk-font-mono);
   font-size: var(--dk-font-size-caption);
   color: var(--dk-text-secondary);
 }
@@ -1941,7 +1936,6 @@
   background: var(--dk-surface-code);
   box-shadow: inset 0 0 0 var(--dk-ring-hairline) var(--dk-border-line-muted);
   color: var(--dk-text-secondary);
-  font-family: var(--dk-font-mono);
   font-size: 11px;
 }
 

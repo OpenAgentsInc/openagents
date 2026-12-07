@@ -244,12 +244,12 @@ const renderVerificationReceiptsDrawer = <Msg>(
               stageB.citedReceipts.length > 0
                 ? h.div
                     .attrs({ "data-testid": "verification-cited-receipts" })
-                    .class("font-mono text-tertiary")
+                    .class("text-tertiary")
                     .children(`Cited receipts: ${stageB.citedReceipts.join(", ")}`)
                 : null,
               stageB.failClosedReason
                 ? h.div
-                    .class("font-mono text-danger")
+                    .class("text-danger")
                     .children(`Fail-closed: ${stageB.failClosedReason}`)
                 : null
             )

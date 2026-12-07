@@ -352,7 +352,7 @@ export const EnvironmentsTopologyMap = Html.component({
               h.span
                 .attrs({ "data-testid": "topology-zoom-value" })
                 .class(
-                  "min-w-11 text-center font-mono text-[11px] font-medium text-secondary tabular-nums"
+                  "min-w-11 text-center text-[11px] font-medium text-secondary tabular-nums"
                 )
                 .children(`${model.zoomPct}%`),
               Button(h, {
@@ -499,10 +499,10 @@ export const EnvironmentsTopologyMap = Html.component({
                             .attrs({ "data-route-status": edge.status })
                             .class(
                               edge.status === "in_use"
-                                ? "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-strong bg-surface px-2 py-0.5 font-mono text-[10px] font-medium text-primary"
+                                ? "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-strong bg-surface px-2 py-0.5 text-[10px] font-medium text-primary"
                                 : edge.status === "offline"
-                                  ? "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-default bg-surface px-2 py-0.5 font-mono text-[10px] text-tertiary"
-                                  : "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-default bg-surface px-2 py-0.5 font-mono text-[10px] text-secondary"
+                                  ? "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-default bg-surface px-2 py-0.5 text-[10px] text-tertiary"
+                                  : "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-default bg-surface px-2 py-0.5 text-[10px] text-secondary"
                             )
                             .style({
                               left: `${edge.midX}px`,
@@ -549,7 +549,7 @@ export const EnvironmentsTopologyMap = Html.component({
                                 .class("truncate text-xs font-semibold text-primary")
                                 .children(props.clientLabel),
                               h.span
-                                .class("truncate font-mono text-[11px] text-tertiary tabular-nums")
+                                .class("truncate text-[11px] text-tertiary tabular-nums")
                                 .children(`${inUseCount} active · ${props.targets.length} targets`)
                             )
                           ),
@@ -606,12 +606,12 @@ export const EnvironmentsTopologyMap = Html.component({
                                 ),
                                 h.div.class("flex items-center justify-between gap-2").children(
                                   h.span
-                                    .class("truncate font-mono text-[11px] text-tertiary")
+                                    .class("truncate text-[11px] text-tertiary")
                                     .children(target.subtitle),
                                   target.capabilities.length > 0
                                     ? h.span
                                         .class(
-                                          "shrink-0 font-mono text-[10px] text-secondary"
+                                          "shrink-0 text-[10px] text-secondary"
                                         )
                                         .children(target.capabilities.slice(0, 3).join(" · "))
                                     : null
@@ -674,7 +674,7 @@ export const EnvironmentsTopologyMap = Html.component({
                 h.span(`Offline (${offlineCount})`)
               )
             ),
-            h.span.class("font-mono tabular-nums").children(
+            h.span.class("tabular-nums").children(
               `${visibleTargets.length} of ${props.targets.length} shown · click a node for details`
             )
           ),
@@ -737,7 +737,7 @@ export const EnvironmentsTopologyMap = Html.component({
                     selectedTarget.activeEnvName
                       ? h.div.class("flex items-center justify-between gap-2").children(
                           h.dt.class("text-tertiary").children("Active environment"),
-                          h.dd.class("truncate font-mono text-primary").children(
+                          h.dd.class("truncate text-primary").children(
                             selectedTarget.activeEnvName
                           )
                         )
@@ -745,7 +745,7 @@ export const EnvironmentsTopologyMap = Html.component({
                     selectedTarget.environmentCount !== undefined
                       ? h.div.class("flex items-center justify-between gap-2").children(
                           h.dt.class("text-tertiary").children("Sandbox environments"),
-                          h.dd.class("font-mono text-primary tabular-nums").children(
+                          h.dd.class("text-primary tabular-nums").children(
                             `${selectedTarget.environmentCount} envs · ${selectedTarget.repoCount ?? 0} repos`
                           )
                         )
@@ -753,7 +753,7 @@ export const EnvironmentsTopologyMap = Html.component({
                     selectedTarget.platform
                       ? h.div.class("flex items-center justify-between gap-2").children(
                           h.dt.class("text-tertiary").children("Platform"),
-                          h.dd.class("font-mono text-primary").children(
+                          h.dd.class("text-primary").children(
                             selectedTarget.arch
                               ? `${selectedTarget.platform}/${selectedTarget.arch}`
                               : selectedTarget.platform
@@ -781,7 +781,7 @@ export const EnvironmentsTopologyMap = Html.component({
                         h.code
                           .key(`root-${root}`)
                           .class(
-                            "rounded border border-subtle bg-surface px-1.5 py-0.5 font-mono text-[11px] text-secondary"
+                            "rounded border border-subtle bg-surface px-1.5 py-0.5 text-[11px] text-secondary"
                           )
                           .children(root)
                       )

@@ -494,7 +494,7 @@ export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions) => {
                 color: "success",
                 variant: "soft",
                 size: "sm",
-                className: "font-mono",
+                className: "tabular-nums",
                 children: `+${options.additions}`
               })
             : null,
@@ -503,7 +503,7 @@ export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions) => {
                 color: "danger",
                 variant: "soft",
                 size: "sm",
-                className: "font-mono",
+                className: "tabular-nums",
                 children: `-${options.deletions}`
               })
             : null,
@@ -525,7 +525,7 @@ export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions) => {
           ? [
               h.div
                 .key("empty-hunks")
-                .class("px-2.5 py-2 text-xs text-tertiary font-mono")
+                .class("px-2.5 py-2 text-xs text-tertiary")
                 .children("No line hunks (mode or metadata change only)")
             ]
           : [
@@ -533,7 +533,7 @@ export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions) => {
                 ? [
                     h.div
                       .key("virt-banner")
-                      .class("px-2.5 py-1 text-xs text-secondary font-mono")
+                      .class("px-2.5 py-1 text-xs text-secondary")
                       .attrs({ "data-testid": "diff-virtualized-banner" })
                       .children(
                         `Virtualized large diff: showing lines ${windowed.startIndex + 1}–${windowed.endIndex} of ${windowed.totalRows}`
@@ -1103,7 +1103,7 @@ export const DiffPanel = Html.component({
               : null
           ),
           visibleFiles.length > 0
-            ? h.div.class("flex items-center gap-1 text-[11px] font-mono text-tertiary shrink-0").children(
+            ? h.div.class("flex items-center gap-1 text-[11px] text-tertiary shrink-0").children(
                 h.span(`${visibleFiles.length}f`),
                 totalAdds > 0 ? h.span.class("text-primary").children(`+${totalAdds}`) : null,
                 totalDels > 0 ? h.span.class("text-secondary").children(`-${totalDels}`) : null
@@ -1142,7 +1142,7 @@ export const DiffPanel = Html.component({
                     { preventDefault: true }
                   ),
                 h.span
-                  .class("text-xs font-mono text-tertiary shrink-0")
+                  .class("text-xs text-tertiary shrink-0")
                   .attrs({ "data-testid": "diff-find-count" })
                   .children(
                     model.findQuery.trim().length > 0
@@ -1236,7 +1236,7 @@ export const DiffPanel = Html.component({
                                 color: "success",
                                 variant: "soft",
                                 size: "sm",
-                                className: "font-mono",
+                                className: "tabular-nums",
                                 children: `+${file.additions}`
                               })
                             : null,
@@ -1245,7 +1245,7 @@ export const DiffPanel = Html.component({
                                 color: "danger",
                                 variant: "soft",
                                 size: "sm",
-                                className: "font-mono",
+                                className: "tabular-nums",
                                 children: `-${file.deletions}`
                               })
                             : null,
@@ -1280,7 +1280,7 @@ export const DiffPanel = Html.component({
                                 ? [
                                     h.div
                                       .key("empty-hunks")
-                                      .class("px-2.5 py-2 text-xs text-tertiary font-mono")
+                                      .class("px-2.5 py-2 text-xs text-tertiary")
                                       .children("No line hunks (mode or metadata change only)")
                                   ]
                                 : lines.flatMap((line, idx) => {
@@ -1346,7 +1346,7 @@ export const DiffPanel = Html.component({
                                   ? [
                                       h.div
                                         .key("empty-split-hunks")
-                                        .class("px-2.5 py-2 text-xs text-tertiary font-mono")
+                                        .class("px-2.5 py-2 text-xs text-tertiary")
                                         .children("No line hunks (mode or metadata change only)")
                                     ]
                                   : splitRows.flatMap((row, rIdx) => {

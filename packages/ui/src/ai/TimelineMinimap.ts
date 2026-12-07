@@ -177,7 +177,7 @@ export const TimelineMinimap = Html.component({
               .class("pointer-events-none absolute right-9 top-1/2 -translate-y-1/2 z-30 w-52 rounded-lg border border-default bg-surface-elevated px-2.5 py-1.5 text-[11px] text-primary")
               .attrs({ "data-testid": "minimap-preview" })
               .children(
-                h.div.class("font-mono uppercase text-[10px] text-tertiary mb-0.5").children(
+                h.div.class("uppercase text-[10px] text-tertiary mb-0.5").children(
                   hovered.kind
                 ),
                 h.div.class("line-clamp-2 text-primary").children(hovered.label)

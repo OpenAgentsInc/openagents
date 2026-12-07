@@ -175,7 +175,7 @@ export const DesktopFrame = <Msg>(
             return h.div.key(`repo-${repo}`).class("flex flex-col").children(
               h.div.class("dk-sidebar-group-label flex items-center gap-1.5").children(
                 Icon(h, { name: "folder", size: 12 }),
-                h.span.class("font-mono").children(repo)
+                h.span.class("tabular-nums").children(repo)
               ),
               ...items.map(renderThreadRow)
             )
@@ -353,7 +353,7 @@ export const DesktopFrame = <Msg>(
                         ? "dk-status-dot dk-status-dot--ok"
                         : "dk-status-dot dk-status-dot--off"
                     ),
-                    h.span.class("dk-fade-truncate font-mono").children(options.workspaceLabel)
+                    h.span.class("dk-fade-truncate").children(options.workspaceLabel)
                   ),
                   h.span.class("dk-badge").children(`${options.mcpCount} MCP`)
                 )

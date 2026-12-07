@@ -554,7 +554,7 @@ export const UiSidebarShowcase = Html.component({
                         })
                         : null
                     ),
-                    h.span.class("oa-text-12 font-mono text-tertiary").children(
+                    h.span.class("oa-text-12 text-tertiary").children(
                       activeSession ? activeSession.meta : ""
                     )
                   ),

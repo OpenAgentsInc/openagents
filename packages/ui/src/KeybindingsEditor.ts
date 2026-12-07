@@ -184,7 +184,7 @@ export const KeybindingsEditor = Html.component({
                 .on("input", ({ value }) => KeybindingsEditorMessage.UpdatedSearch({ value }))
             ),
             h.span
-              .class("text-xs text-tertiary font-mono tabular-nums")
+              .class("text-xs text-tertiary tabular-nums")
               .children(`${filtered.length} / ${DEFAULT_KEYBINDING_DESCRIPTORS.length}`)
           ),
           h.button
@@ -257,7 +257,7 @@ export const KeybindingsEditor = Html.component({
                     h.span.class("font-mono text-[10px] text-tertiary").children(desc.command),
                     isOverridden
                       ? h.span
-                          .class("font-mono text-[10px] border border-default rounded px-1 text-secondary")
+                          .class("text-[10px] border border-default rounded px-1 text-secondary")
                           .children("Modified")
                       : null
                   ),
@@ -265,7 +265,7 @@ export const KeybindingsEditor = Html.component({
                     h.span.class("truncate").children(desc.description),
                     desc.defaultWhen
                       ? h.span
-                          .class("font-mono text-[10px] text-tertiary bg-surface-secondary px-1 rounded shrink-0")
+                          .class("text-[10px] text-tertiary bg-surface-secondary px-1 rounded shrink-0")
                           .children(`when: ${desc.defaultWhen}`)
                       : null
                   )

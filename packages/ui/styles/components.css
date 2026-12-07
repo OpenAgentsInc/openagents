@@ -890,7 +890,6 @@
     gap: calc(var(--spacing) * 2);
     padding: calc(var(--spacing) * 2) calc(var(--spacing) * 3);
     border-bottom: 1px solid var(--color-border-subtle);
-    font-family: var(--font-mono);
     font-size: var(--font-text-xs-size);
     color: var(--color-text-secondary);
   }
@@ -1796,7 +1795,6 @@
   }
 
   .oa-account-menu-version {
-    font-family: var(--font-mono);
     font-size: 0.6875rem;
     line-height: 1rem;
     color: var(--color-text-tertiary);
@@ -2854,14 +2852,7 @@
     height: 32px;
     gap: calc(var(--spacing) * 1);
     padding: 0 calc(var(--spacing) * 1.5);
-    font-size: 11.5px;
-  }
-
-  .oa-tabs[data-size="xs"] .oa-tabs-badge {
-    min-width: 14px;
-    height: 14px;
-    padding: 0 3px;
-    font-size: 9.5px;
+    font-size: var(--text-micro);
   }
 
   @media (hover: hover) and (pointer: fine) {
@@ -2880,7 +2871,7 @@
     left: 0;
     right: 0;
     bottom: -1px;
-    height: 2px;
+    height: 1px;
     background-color: var(--color-text);
   }
 
@@ -2889,18 +2880,11 @@
     outline-offset: -2px;
   }
 
+  /* A count is plain muted text beside the label, not a pill. */
   .oa-tabs-badge {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 16px;
-    height: 16px;
-    padding: 0 4px;
-    border-radius: var(--radius-full);
-    background-color: var(--color-background-secondary-soft-alpha);
-    color: var(--color-text-secondary);
-    font-family: var(--font-mono);
-    font-size: 10px;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    font-variant-numeric: tabular-nums;
     line-height: 1;
   }
 
@@ -3205,7 +3189,6 @@
     border-radius: var(--radius-xs);
     background-color: var(--color-background-primary-soft-alpha);
     color: var(--color-text-secondary);
-    font-family: var(--font-mono);
     font-size: 11px;
     line-height: 1;
     white-space: nowrap;
@@ -3622,7 +3605,6 @@
     border: 1px solid var(--color-border-default);
     background: var(--color-surface);
     color: var(--color-text-primary);
-    font-family: var(--font-mono);
     font-size: 11px;
   }
 

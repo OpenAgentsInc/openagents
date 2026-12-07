@@ -335,7 +335,7 @@ export const ThreadDetailsCard = Html.component({
                   ),
                   changedFilesCount > 0
                     ? h.span
-                        .class("font-mono tabular-nums text-[11px] text-tertiary shrink-0")
+                        .class("tabular-nums text-[11px] text-tertiary shrink-0")
                         .children(String(changedFilesCount))
                     : Icon(h, { name: "chevron-right", size: 12, className: "shrink-0 text-tertiary" })
                 )

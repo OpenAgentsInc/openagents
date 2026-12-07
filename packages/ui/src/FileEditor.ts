@@ -214,7 +214,7 @@ export const FileEditor = Html.component({
               })
               .value(model.tableFilter)
               .on("input", ({ value }) => FileEditorMessage.UpdatedTableFilter({ value })),
-            h.span.class("text-xs font-mono text-tertiary shrink-0").children(
+            h.span.class("text-xs text-tertiary shrink-0").children(
               `${table.headers.length} cols · ${filteredRows.length} rows${table.truncated ? "+" : ""}`
             )
           ),
@@ -250,7 +250,7 @@ export const FileEditor = Html.component({
                   .prop("disabled", page <= 0)
                   .on("click", () => FileEditorMessage.ChangedTablePage({ page: page - 1 }))
                   .children("Prev"),
-                h.span.class("text-xs font-mono text-tertiary").children(
+                h.span.class("text-xs text-tertiary").children(
                   `Page ${page + 1} / ${totalPages}`
                 ),
                 h.button
@@ -355,7 +355,7 @@ export const FileEditor = Html.component({
 
         props.saveNotice
           ? h.div
-              .class("px-2 py-1 text-xs text-secondary font-mono border border-default rounded-md bg-surface-subtle")
+              .class("px-2 py-1 text-xs text-secondary border border-default rounded-md bg-surface-subtle")
               .attrs({ role: "status", "data-testid": "file-save-notice" })
               .children(props.saveNotice)
           : null,
@@ -383,7 +383,7 @@ export const FileEditor = Html.component({
                   { preventDefault: true }
                 ),
               h.div.class("oa-file-edit-footer").children(
-                h.span.class("text-xs font-mono text-tertiary").children("⌘S / Ctrl+S to save"),
+                h.span.class("text-xs text-tertiary").children("⌘S / Ctrl+S to save"),
                 h.div.class("flex items-center gap-1.5").children(
                   h.button
                     .class("oa-diff-ctrl-btn")
@@ -448,7 +448,7 @@ export const FileEditor = Html.component({
                           .on("input", ({ value }) => FileEditorMessage.UpdatedCodeFind({ value })),
                         findLower.length > 0
                           ? h.span
-                              .class("text-[11px] font-mono text-tertiary shrink-0")
+                              .class("text-[11px] text-tertiary shrink-0")
                               .attrs({ "data-testid": "file-code-find-count" })
                               .children(`${matchCount}`)
                           : null,

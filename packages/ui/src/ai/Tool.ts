@@ -46,7 +46,7 @@ export const TerminalBlock = <Msg>(
                 color: options.timedOut ? "warning" : "secondary",
                 variant: "soft",
                 size: "sm",
-                className: "font-mono",
+                className: "tabular-nums",
                 children: options.timedOut ? "timeout" : `exit ${options.exit ?? "?"}`
               })
               : null,
