@@ -1141,6 +1141,19 @@
     white-space: nowrap;
     transition: color var(--_dur-fast) var(--_ease);
   }
+  .oa-rail-title-label {
+    flex: none;
+  }
+  .oa-rail-summary {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--_ink-ghost, var(--_ink-muted));
+    font-size: var(--_text-ui, 13px);
+    transition: color var(--_dur-fast) var(--_ease);
+  }
   .oa-rail-step[data-state="pending"] .oa-rail-title,
   .oa-rail-step[data-state="done"] .oa-rail-title {
     color: var(--_ink-muted);
@@ -1148,10 +1161,16 @@
   .oa-rail-step[data-state="running"] .oa-rail-title {
     color: var(--_ink-primary);
   }
+  .oa-rail-step[data-state="running"] .oa-rail-summary {
+    color: var(--_ink-muted);
+  }
   @media (hover: hover) {
     button.oa-rail-head:hover .oa-rail-title,
     button.oa-rail-head:hover .oa-rail-chevron {
       color: var(--_ink-primary);
+    }
+    button.oa-rail-head:hover .oa-rail-summary {
+      color: var(--_ink-body);
     }
   }
 

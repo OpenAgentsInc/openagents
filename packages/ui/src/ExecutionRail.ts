@@ -41,6 +41,8 @@ export interface RailStep<Msg> {
   readonly icon?: IconName | undefined
   /** Typed form: one line of content. It truncates. */
   readonly content?: string | undefined
+  /** Linear form: optional one-line summary shown beside the title. It truncates. */
+  readonly summary?: string | undefined
   /** The step is a subagent's work. Its ring is ice blue unless it failed or waits on you. */
   readonly agent?: boolean | undefined
   /** Layer 1: tool output, a diff or a log. Mono is allowed inside it only. */
@@ -148,8 +150,9 @@ export const ExecutionRail = <Msg>(
       )
 
   const step = (item: RailStep<Msg>, beforeGap: boolean) => {
+    const hasSummary = !typed && item.summary !== undefined && item.summary.trim().length > 0
     if (typed) checkWordBudget("ExecutionRail", "type", item.type, 1)
-    else checkWordBudget("ExecutionRail", "title", item.title, RAIL_TITLE_WORDS)
+    else if (!hasSummary) checkWordBudget("ExecutionRail", "title", item.title, RAIL_TITLE_WORDS)
     const expandable = item.expanded !== undefined || item.details !== undefined
     const expanded = item.expanded === true && item.details !== undefined
     const detailsId = `${prefix}-details-${item.id}`
@@ -166,7 +169,16 @@ export const ExecutionRail = <Msg>(
       ]
       : [
         h.span.class("oa-rail-node").children(RingGlyph(h, stepRing(item))),
-        h.span.class("oa-rail-title").children(item.title)
+        h.span
+          .class(hasSummary ? "oa-rail-title oa-rail-title-label" : "oa-rail-title")
+          .attrs(hasSummary ? { "data-testid": `${prefix}-title-${item.id}` } : {})
+          .children(item.title),
+        hasSummary
+          ? h.span
+            .class("oa-rail-summary")
+            .attrs({ "data-testid": `${prefix}-summary-${item.id}` })
+            .children(item.summary!.trim())
+          : null
       ]
     const toggle = options.onToggle
     return h.li

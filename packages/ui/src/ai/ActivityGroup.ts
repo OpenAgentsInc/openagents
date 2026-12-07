@@ -1031,105 +1031,6 @@ const formatBatchSummary = (
   return { icon, verb, target, preview, diffAdded, diffRemoved }
 }
 
-const ActivityToolBatchProps = Schema.Struct({
-  id: Schema.String,
-  bucket: Schema.Literals(["read", "edit", "search", "exec", "web"]),
-  items: Schema.Array(ActivityItem),
-  hasBelow: Schema.Boolean
-})
-
-const ActivityToolBatchModel = Schema.Struct({
-  open: Schema.Boolean
-})
-
-const ActivityToolBatchMessage = UiSchema.TaggedEnum({
-  Toggled: {}
-})
-
-const ActivityToolBatchRow = Html.component({
-  name: "ActivityToolBatchRow",
-  props: ActivityToolBatchProps,
-  model: ActivityToolBatchModel,
-  message: ActivityToolBatchMessage
-}).make({
-  init: () => ({ open: false }),
-  update: {
-    Toggled: ($) => $.evolve({ open: !$.model.open })
-  },
-  view: (h, model) => {
-    const { id, bucket, items, hasBelow } = h.props
-    const summary = formatBatchSummary(bucket, items)
-
-    return h.div
-      .attrs({
-        "data-slot": "act-row",
-        "data-kind": bucket,
-        "data-batch": "true",
-        "data-has-below": hasBelow ? "true" : "false",
-        "data-testid": `act-batch-${id}`
-      })
-      .children(
-        h.span
-          .attrs({ "data-slot": "act-glyph", "aria-hidden": "true" })
-          .children(Icon(h, { name: summary.icon, size: 13 })),
-        h.div.attrs({ "data-slot": "act-tool-body" }).children(
-          primitiveButton(h)
-            .attrs({
-              type: "button",
-              "data-slot": "act-row-trigger",
-              "aria-expanded": model.open ? "true" : "false",
-              "data-testid": `act-batch-trigger-${id}`
-            })
-            .on("click", ActivityToolBatchMessage.Toggled())
-            .children(
-              h.span.attrs({ "data-slot": "act-verb" }).children(summary.verb),
-              h.span.attrs({ "data-slot": "act-target" }).children(summary.target),
-              summary.preview.length > 0
-                ? h.span.attrs({ "data-slot": "act-batch-preview" }).children(summary.preview)
-                : null,
-              h.span.attrs({ "data-slot": "act-meta" }).children(
-                summary.diffAdded > 0 || summary.diffRemoved > 0
-                  ? h.span.attrs({ "data-slot": "act-diff-counts" }).children(
-                    summary.diffAdded > 0
-                      ? h.span.attrs({ "data-slot": "act-diff-add" }).children(`+${summary.diffAdded}`)
-                      : null,
-                    summary.diffRemoved > 0
-                      ? h.span.attrs({ "data-slot": "act-diff-del" }).children(`−${summary.diffRemoved}`)
-                      : null
-                  )
-                  : null,
-                h.span
-                  .attrs({
-                    "data-slot": "act-chevron",
-                    "data-open": model.open ? "true" : undefined,
-                    "aria-hidden": "true"
-                  })
-                  .children(Icon(h, { name: "chevron-right", size: 12 }))
-              )
-            ),
-          model.open
-            ? h.div
-              .attrs({
-                "data-slot": "act-batch-children",
-                "data-testid": `act-batch-children-${id}`
-              })
-              .children(
-                ...items.map((child, idx) =>
-                  ActivityToolRow(h, {
-                    key: `act-tl-${child.id}`,
-                    props: {
-                      item: child,
-                      hasBelow: idx + 1 < items.length
-                    }
-                  })
-                )
-              )
-            : null
-        )
-      )
-  }
-})
-
 // ---- Subagent row component (mirrors Desktop `cp_act_agent`) ----
 
 const ActivitySubagentRowEvents = UiSchema.TaggedEnum({
@@ -1329,26 +1230,143 @@ const ActivityGroupMessage = UiSchema.TaggedEnum({
   SubagentStopped: { id: Schema.String }
 })
 
-const batchTitles: Record<ActivityBatchBucket, string> = {
-  read: "Read files",
-  edit: "Edit files",
-  search: "Search code",
-  exec: "Run commands",
-  web: "Browse web"
-}
-
-/** `src/auth/Guard.test.ts` reads `Guard`: one word, no extension. */
-const fileWord = (filePath: string): string => {
-  const stem = pathBasename(filePath).replace(/\.[^.]*$/g, "").replace(/\.[^.]*$/g, "")
-  return /^[A-Za-z][A-Za-z0-9_-]{0,17}$/.test(stem) ? stem : "file"
-}
-
 const isTestCommand = (command: string): boolean =>
   /\b(test|tests|vitest|jest|pytest|check)\b/i.test(command)
 
-/** The 2-word title of a step: `Read Guard`, `Edit auth`, `Run tests`. */
+const MCP_ACTION_LABELS: Readonly<Record<string, string>> = {
+  "openagents.drive.list_files": "List Drive files",
+  "openagents.drive.read_file": "Read Drive file",
+  "openagents.drive.export_file": "Read Drive doc",
+  "openagents.drive.get_file": "Inspect Drive file",
+  "openagents.drive.create_or_update_file": "Update Drive file",
+  "openagents.drive.update_file": "Update Drive file",
+  "openagents.drive.create_folder": "Create Drive folder",
+  "openagents.drive.list_mounts": "List Drive mounts",
+  "openagents.drive.search_files": "Search Drive files",
+  "openagents.projects.list": "List projects",
+  "openagents.projects.get": "Read project",
+  "openagents.library.add": "Save to library",
+  "openagents.library.list": "List library",
+  "openagents.library.read": "Read library doc",
+  "openagents.library.get": "Read library doc",
+  "openagents.docs.create": "Create doc",
+  "openagents.docs.update": "Update doc",
+  "openagents.docs.read": "Read doc",
+  "openagents.docs.list": "List docs",
+  "openagents.mail.list_inbox": "Check inbox",
+  "openagents.mail.search": "Search email",
+  "openagents.mail.read": "Read email",
+  "openagents.mail.create_draft": "Draft email",
+  "openagents.calendar.list_events": "Check calendar",
+  "openagents.connectors.list": "List connectors"
+}
+
+const capitalizeFirst = (text: string): string =>
+  text.length > 0 ? text.charAt(0).toUpperCase() + text.slice(1) : text
+
+/** Converts raw CLI / MCP commands into concise human-readable action phrases. */
+export const humanizeToolCommand = (rawCommand: string): string => {
+  const cmd = singleLine(rawCommand)
+  if (cmd.length === 0) return ""
+
+  // `oa-mcp call openagents.<ns>.<action> '...'`
+  const mcpCall = cmd.match(/^oa-mcp\s+call\s+([a-zA-Z0-9_.-]+)/)
+  if (mcpCall?.[1]) {
+    const toolPath = mcpCall[1]
+    const known = MCP_ACTION_LABELS[toolPath]
+    if (known) return known
+    const parts = toolPath.split(".")
+    const action = (parts[parts.length - 1] ?? toolPath).replace(/_/g, " ")
+    const ns = parts.length >= 2 ? parts[parts.length - 2]! : ""
+    const phrase = ns && ns !== "openagents" && !action.includes(ns)
+      ? `${action} (${ns})`
+      : action
+    return capitalizeFirst(phrase)
+  }
+
+  // `oa-mcp search --namespace <ns>`
+  const mcpSearchNs = cmd.match(/^oa-mcp\s+search\b.*?--namespace\s+([a-zA-Z0-9_.-]+)/)
+  if (mcpSearchNs?.[1]) {
+    const ns = mcpSearchNs[1].replace(/^openagents\./, "")
+    return `Search ${ns} tools`
+  }
+  if (/^oa-mcp\s+search\b/.test(cmd)) return "Search tools"
+
+  // `oa-chats read/list ...`
+  if (/^oa-chats\s+read\b/.test(cmd)) return "Read chat thread"
+  if (/^oa-chats\s+list\b/.test(cmd)) return "List chats"
+
+  return cmd.length > 52 ? `${cmd.slice(0, 51)}…` : cmd
+}
+
+/** Extracts a concise single-line summary from an assistant thought block. */
+export const summarizeThoughtLine = (rawText: string): string => {
+  const text = rawText.trim()
+  if (text.length === 0) return ""
+  // Prefer bold section heading (`**Checking Google Drive**`)
+  const boldHeading = text.match(/\*\*([^*\n]{3,90})\*\*/)
+  if (boldHeading?.[1]) {
+    return singleLine(boldHeading[1]).replace(/[:.]+$/, "")
+  }
+  const firstLine = text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[\s#>*`-]+/, "").trim())
+    .find((line) => line.length > 0)
+  if (!firstLine) return ""
+  const firstSentence = firstLine.match(/^(.{8,84}?[.!?])(?:\s|$)/)?.[1] ?? firstLine
+  const clean = singleLine(firstSentence).replace(/[*`]+/g, "")
+  return clean.length > 84 ? `${clean.slice(0, 83)}…` : clean
+}
+
+const summarizeSingleItem = (item: ActivityItem): string => {
+  if (item.kind === "thought" || item.kind === "said") {
+    return summarizeThoughtLine(item.text ?? "")
+  }
+  const row = classifyActivityItem(item)
+  switch (row.category) {
+    case "subagent": {
+      const snippet = singleLine(item.currentAction || item.description || "")
+      return snippet.length > 64 ? `${snippet.slice(0, 63)}…` : snippet
+    }
+    case "read":
+    case "edit":
+    case "write": {
+      const target = row.target || pathBasename(row.path || row.fullTarget)
+      const diffSuffix =
+        row.diffAdded > 0 || row.diffRemoved > 0
+          ? ` (+${row.diffAdded} −${row.diffRemoved})`
+          : ""
+      return `${target}${diffSuffix}`.trim()
+    }
+    case "search":
+    case "glob":
+    case "web":
+      return row.target.length > 56 ? `${row.target.slice(0, 55)}…` : row.target
+    default: {
+      return humanizeToolCommand(item.command ?? row.target)
+    }
+  }
+}
+
+/** Concise action + count label for an execution rail step (e.g. `Ran 4 commands`, `Read 3 files`, `Thinking`). */
 export const activityStepTitle = (entry: GroupedActivityEntry): string => {
-  if (entry.kind === "batch") return batchTitles[entry.bucket]
+  if (entry.kind === "batch") {
+    const n = entry.items.length
+    const running = entry.items.some((it) => it.running === true)
+    switch (entry.bucket) {
+      case "read":
+        return running ? `Reading ${n} files` : `Read ${n} files`
+      case "edit":
+        return running ? `Editing ${n} files` : `Edited ${n} files`
+      case "search":
+        return running ? `Running ${n} searches` : `Ran ${n} searches`
+      case "web":
+        return running ? `Fetching ${n} pages` : `Fetched ${n} pages`
+      case "exec":
+      default:
+        return running ? `Running ${n} commands` : `Ran ${n} commands`
+    }
+  }
   const item = entry.item
   if (item.kind === "thought") return item.running === true ? "Thinking" : "Thought"
   if (item.kind === "said") return "Note"
@@ -1357,25 +1375,58 @@ export const activityStepTitle = (entry: GroupedActivityEntry): string => {
     case "subagent":
       return railTitleWords(singleLine(item.description || item.agent || ""), "Subagent")
     case "read":
-      return `Read ${fileWord(row.path || row.fullTarget)}`
+      return row.running ? "Reading file" : "Read file"
     case "edit":
-      return `Edit ${fileWord(row.path || row.fullTarget)}`
+      return row.running ? "Editing file" : "Edited file"
     case "write":
-      return `Write ${fileWord(row.path || row.fullTarget)}`
+      return row.running ? "Writing file" : "Wrote file"
     case "search":
-      return "Search code"
+      return row.running ? "Searching code" : "Searched code"
     case "glob":
-      return "Find files"
+      return row.running ? "Finding files" : "Found files"
     case "web":
-      return "Browse web"
+      return row.running ? "Fetching page" : "Fetched page"
     default:
-      return isTestCommand(item.command ?? "") ? "Run tests" : "Run command"
+      if (isTestCommand(item.command ?? "")) {
+        return row.running ? "Running tests" : "Ran tests"
+      }
+      return row.running ? "Running command" : "Ran command"
   }
+}
+
+/** Single-line description of what a rail step is actually doing, shown inline beside the title. */
+export const activityStepSummary = (entry: GroupedActivityEntry): string => {
+  if (entry.kind === "single") {
+    return summarizeSingleItem(entry.item)
+  }
+  if (entry.bucket === "read" || entry.bucket === "edit") {
+    const summary = formatBatchSummary(entry.bucket, entry.items)
+    return summary.preview.length > 0 ? summary.preview : summary.target
+  }
+  const uniqueActions: Array<string> = []
+  const seen = new Set<string>()
+  for (const item of entry.items) {
+    const label =
+      entry.bucket === "exec"
+        ? humanizeToolCommand(item.command ?? "")
+        : classifyActivityItem(item).target.trim()
+    if (label.length > 0 && !seen.has(label.toLowerCase())) {
+      seen.add(label.toLowerCase())
+      uniqueActions.push(label)
+    }
+  }
+  if (uniqueActions.length === 0) return ""
+  const shown = uniqueActions.slice(0, 2)
+  const rest = uniqueActions.length - shown.length
+  return shown.join(", ") + (rest > 0 ? `, +${rest} more` : "")
 }
 
 /** The ring state of a step. Waiting on the person comes before running. */
 export const activityStepState = (entry: GroupedActivityEntry): RailStepState => {
-  if (entry.kind === "batch") return "done"
+  if (entry.kind === "batch") {
+    if (entry.items.some((it) => it.running === true)) return "running"
+    return "done"
+  }
   const item = entry.item
   if (item.waitingPermission === true) return "waiting"
   if (item.kind === "thought" || item.kind === "said") return item.running === true ? "running" : "done"
@@ -1384,10 +1435,9 @@ export const activityStepState = (entry: GroupedActivityEntry): RailStepState =>
 }
 
 /**
- * The steps a turn took, drawn as an `ExecutionRail`: a ring and a 2-word
- * title per step. A step opens in place to show its command, output, diff,
- * timing and counts. A subagent's ring is ice blue. A step that waits on the
- * person is amber.
+ * The steps a turn took, drawn as an `ExecutionRail`: a ring, concise action/count
+ * label, and one-line summary of what is actually being done. Clicking any step
+ * expands in place to show its commands, outputs, diffs, or full thought text.
  */
 export const ActivityGroup = Html.component({
   name: "ActivityGroup",
@@ -1420,10 +1470,23 @@ export const ActivityGroup = Html.component({
 
     const details = (entry: GroupedActivityEntry) => {
       if (entry.kind === "batch") {
-        return ActivityToolBatchRow(h, {
-          key: `act-batch-${entry.id}`,
-          props: { id: entry.id, bucket: entry.bucket, items: entry.items, hasBelow: false }
-        })
+        // Expand directly into the batch's individual tool rows (no redundant double-nested header)
+        return h.div
+          .attrs({
+            "data-slot": "act-batch-children",
+            "data-testid": `act-batch-children-${entry.id}`
+          })
+          .children(
+            ...entry.items.map((child, idx) =>
+              ActivityToolRow(h, {
+                key: `act-tl-${child.id}`,
+                props: {
+                  item: child,
+                  hasBelow: idx + 1 < entry.items.length
+                }
+              })
+            )
+          )
       }
       const item = entry.item
       if (item.kind === "thought" || item.kind === "said") {
@@ -1457,9 +1520,16 @@ export const ActivityGroup = Html.component({
     const steps = groupActivityItems(props.items).map((entry) => {
       const id = entry.kind === "batch" ? entry.id : entry.item.id
       const agent = entry.kind === "single" && classifyActivityItem(entry.item).category === "subagent"
+      const title = activityStepTitle(entry)
+      const rawSummary = activityStepSummary(entry)
+      const summary =
+        rawSummary.length > 0 && rawSummary.toLowerCase() !== title.toLowerCase()
+          ? rawSummary
+          : ""
       return {
         id,
-        title: activityStepTitle(entry),
+        title,
+        ...(summary.length > 0 ? { summary } : {}),
         state: activityStepState(entry),
         agent,
         details: details(entry),

@@ -73,7 +73,8 @@ export default defineStories({
     Default: {
       play: ({ play, Locator }) =>
         Effect.gen(function* () {
-          yield* play.expect(Locator.testId("act-rail-step-check")).toHaveText("Run tests")
+          yield* play.expect(Locator.testId("act-rail-title-check")).toHaveText("Ran tests")
+          yield* play.expect(Locator.testId("act-rail-summary-check")).toHaveText("pnpm test")
           yield* play.expect(Locator.testId("act-rail-step-sub")).toHaveAttribute("data-agent", "true")
           yield* play.expect(Locator.testId("act-tool-check")).toBeAbsent()
           yield* play.click(Locator.testId("act-rail-head-check"))

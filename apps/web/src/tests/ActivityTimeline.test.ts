@@ -18,10 +18,14 @@ import {
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { parseWorkerLine, type ActivityItem, type SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
+  activityStepSummary,
+  activityStepTitle,
   classifyActivityItem,
   formatActivitySummary,
   formatElapsedSeconds,
-  groupActivityItems
+  groupActivityItems,
+  humanizeToolCommand,
+  summarizeThoughtLine
 } from "@openagentsinc/ui/ai"
 import { formatTurnInfoText } from "@openagentsinc/ui/ai"
 
@@ -383,7 +387,8 @@ describe("Desktop Activity Timeline Folding & Formatting", () => {
           "act-rail-step-cmd-2"
         ])
         // Each step is a ring and a 2-word title. Details stay closed until asked for.
-        yield* play.expect(Locator.testId("act-rail-step-ed-1")).toHaveText("Edit wire")
+        yield* play.expect(Locator.testId("act-rail-title-ed-1")).toHaveText("Edited file")
+        yield* play.expect(Locator.testId("act-rail-summary-ed-1")).toHaveText("wire.ts (+2 −1)")
         yield* play.expect(Locator.testId("act-thought-th-1")).toBeAbsent()
         yield* play.expect(Locator.testId("act-tool-ed-1")).toBeAbsent()
 
@@ -790,7 +795,8 @@ describe("Desktop Activity Timeline Folding & Formatting", () => {
         )
         yield* TestClock.adjust("50 millis")
         // The running thought is a step on the rail, so the working row steps back.
-        yield* play.expect(Locator.testId("act-rail-step-t1")).toHaveText("Thinking")
+        yield* play.expect(Locator.testId("act-rail-title-t1")).toHaveText("Thinking")
+        yield* play.expect(Locator.testId("act-rail-summary-t1")).toHaveText("Inspecting logs now.")
         yield* play.expect(Locator.testId("act-rail-step-t1")).toHaveAttribute("data-state", "running")
         yield* play.expect(Locator.testId("working-row")).toBeAbsent()
         yield* play.expect(Locator.text("Syncing")).toBeAbsent()
@@ -870,9 +876,12 @@ describe("Desktop Activity Timeline Folding & Formatting", () => {
         yield* TestClock.adjust("50 millis")
 
         // Thought, failed command and running read keep their own steps; read & edit runs compact
-        yield* play.expect(Locator.testId("act-rail-step-th-1")).toHaveText("Thought")
-        yield* play.expect(Locator.testId("act-rail-step-r-1")).toHaveText("Read files")
-        yield* play.expect(Locator.testId("act-rail-step-e-1")).toHaveText("Edit files")
+        // with counts + inline 1-line summaries right on the collapsed rail row
+        yield* play.expect(Locator.testId("act-rail-title-th-1")).toHaveText("Thought")
+        yield* play.expect(Locator.testId("act-rail-summary-th-1")).toHaveText("Checking layout files.")
+        yield* play.expect(Locator.testId("act-rail-title-r-1")).toHaveText("Read 3 files")
+        yield* play.expect(Locator.testId("act-rail-summary-r-1")).toHaveText("BareApp.ts, bare.css (3×)")
+        yield* play.expect(Locator.testId("act-rail-title-e-1")).toHaveText("Edited 2 files")
         yield* play
           .expect(Locator.testId("act-rail-step-c-fail"))
           .toHaveAttribute("data-state", "failed")
@@ -880,16 +889,59 @@ describe("Desktop Activity Timeline Folding & Formatting", () => {
           .expect(Locator.testId("act-rail-step-r-live"))
           .toHaveAttribute("data-state", "running")
 
-        // Opening the compacted read step shows its count line, then every read row
-        yield* play.click(Locator.testId("act-rail-head-r-1"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("act-batch-r-1")).toExist()
-        yield* play.expect(Locator.text("BareApp.ts, bare.css (3×)")).toExist()
+        // Clicking the compacted read step once expands directly into every read row (no double-nesting)
         yield* play.expect(Locator.testId("act-tool-r-2")).toBeAbsent()
-        yield* play.click(Locator.testId("act-batch-trigger-r-1"))
+        yield* play.click(Locator.testId("act-rail-head-r-1"))
         yield* TestClock.adjust("20 millis")
         yield* play.expect(Locator.testId("act-batch-children-r-1")).toExist()
         yield* play.expect(Locator.testId("act-tool-r-2")).toExist()
+
+        // Verify 4-command batch title & human-readable summary ("Ran 4 commands" + what it did)
+        const fourCmds: ReadonlyArray<ActivityItem> = [
+          {
+            id: "mc-1",
+            kind: "command",
+            command: `oa-mcp call openagents.drive.list_files '{"mount_id":"mnt_123"}'`,
+            exit: 0,
+            running: false
+          },
+          {
+            id: "mc-2",
+            kind: "command",
+            command: `oa-mcp call openagents.drive.read_file '{"file_id":"f1"}'`,
+            exit: 0,
+            running: false
+          },
+          {
+            id: "mc-3",
+            kind: "command",
+            command: `oa-mcp call openagents.projects.list '{}'`,
+            exit: 0,
+            running: false
+          },
+          {
+            id: "mc-4",
+            kind: "command",
+            command: `oa-mcp call openagents.library.add '{"title":"Summary"}'`,
+            exit: 0,
+            running: false
+          }
+        ]
+        const groupedFour = groupActivityItems(fourCmds)
+        assert.strictEqual(groupedFour.length, 1)
+        assert.strictEqual(activityStepTitle(groupedFour[0]!), "Ran 4 commands")
+        assert.strictEqual(
+          activityStepSummary(groupedFour[0]!),
+          "List Drive files, Read Drive file, +2 more"
+        )
+        assert.strictEqual(
+          humanizeToolCommand(`oa-mcp call openagents.drive.list_files '{"mount_id":"mnt_1"}'`),
+          "List Drive files"
+        )
+        assert.strictEqual(
+          summarizeThoughtLine("**Checking Drive mount**\n\nListing files in Tech Requests."),
+          "Checking Drive mount"
+        )
       }).pipe(Effect.provide(testLayer))
     }))
 
