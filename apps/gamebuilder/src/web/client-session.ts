@@ -222,7 +222,7 @@ export class GameBuilderClientSession {
       await saveWorldLocal(toWorldSnapshot(initialWorld))
     }
 
-    document.title = `${contentPack.brandTitle} — Effect-3D`
+    document.title = contentPack.brandTitle
 
     this.state = {
       contentPack,
@@ -285,7 +285,7 @@ export class GameBuilderClientSession {
     } else {
       Effect.runSync(this.audio.startAmbientLoop())
       this.patch({ musicPlaying: true })
-      this.notify("Playing OpenAgents copyright-safe procedural synth stem")
+      this.notify("Music on")
     }
   }
 
@@ -295,8 +295,8 @@ export class GameBuilderClientSession {
     this.patch({ streamerSafeMode: next })
     this.notify(
       next
-        ? "Streamer Safe Mode ON — unverified mod audio blocked"
-        : "Streamer Safe Mode OFF — all audio buses unrestricted",
+        ? "Safe audio on. Unverified mod audio is blocked."
+        : "Safe audio off",
       next ? "info" : "warn"
     )
   }
@@ -311,9 +311,9 @@ export class GameBuilderClientSession {
       })
     )
     if (!res.played) {
-      this.notify("Blocked unverified mod track (Streamer Safe Mode active!)", "warn")
+      this.notify("Safe audio blocked this mod track", "warn")
     } else {
-      this.notify("Unverified mod audio played (Streamer Safe Mode is OFF)", "info")
+      this.notify("Mod audio played. Safe audio is off.", "info")
     }
   }
 
@@ -359,8 +359,8 @@ export class GameBuilderClientSession {
     this.playCue("unlock_chime")
     this.notify(
       starterTemplateId
-        ? `Cloned Starter World "${world.manifest.name}"`
-        : `Created offline world with seed "${world.manifest.seed}"`
+        ? `Started ${world.manifest.name}`
+        : `Created ${world.manifest.name}`
     )
   }
 
@@ -378,12 +378,12 @@ export class GameBuilderClientSession {
       inviteQrSvg: null,
       kickedReason: null
     })
-    this.notify(`Loaded offline world "${world.manifest.name}"`)
+    this.notify(`Opened ${world.manifest.name}`)
   }
 
   downloadCurrentWorldZip(): void {
     downloadE3dWorldZip(toWorldSnapshot(this.state.world))
-    this.notify(`Downloaded ${this.state.world.manifest.name}.e3dworld.zip`)
+    this.notify(`Downloaded ${this.state.world.manifest.name}`)
   }
 
   async importZipFile(file: File): Promise<void> {
@@ -402,10 +402,10 @@ export class GameBuilderClientSession {
         dragActive: false
       })
       this.playCue("unlock_chime")
-      this.notify(`Imported "${world.manifest.name}" from .e3dworld.zip (playing offline!)`)
+      this.notify(`Imported ${world.manifest.name}`)
     } catch (err) {
       this.notify(
-        `Zip import failed: ${err instanceof Error ? err.message : String(err)}`,
+        `Import failed: ${err instanceof Error ? err.message : String(err)}`,
         "error"
       )
     }
@@ -444,10 +444,10 @@ export class GameBuilderClientSession {
         openPanel: "share"
       })
       await this.connectCloudWorld(data.worldId)
-      this.notify(`World live on Cloud Run! Share /j/${data.inviteCode}`)
+      this.notify("World is live. Copy the link to invite friends.")
     } catch {
       this.patch({ mode: "outage_offline" })
-      this.notify("Cloud unreachable — playing local offline mirror cleanly!", "warn")
+      this.notify("Can't reach the server. You're playing offline.", "warn")
     }
   }
 
@@ -457,7 +457,7 @@ export class GameBuilderClientSession {
         signal: AbortSignal.timeout(6000)
       })
       if (!res.ok) {
-        this.notify(`Invite code "${code}" not found`, "error")
+        this.notify("Invite not found", "error")
         return
       }
       const data = (await res.json()) as { world: PendingInviteInfo }
@@ -466,7 +466,7 @@ export class GameBuilderClientSession {
         kickedReason: null
       })
     } catch {
-      this.notify("Could not reach Cloud Run server — staying offline", "warn")
+      this.notify("Can't reach the server. You're still offline.", "warn")
     }
   }
 
@@ -522,9 +522,9 @@ export class GameBuilderClientSession {
       const inviteUrl = `${window.location.origin}/j/${invite.code}`
       this.patch({ inviteUrl, inviteQrSvg: renderQrSvg(inviteUrl, 176) })
       this.playCue("unlock_chime")
-      this.notify(`Joined "${invite.name}" as ${identity.displayName}!`)
+      this.notify(`Joined ${invite.name}`)
     } catch {
-      this.notify("Cloud unreachable — unable to join invite right now", "error")
+      this.notify("Can't reach the server. Try again.", "error")
     }
   }
 
@@ -544,7 +544,7 @@ export class GameBuilderClientSession {
           sse.close()
           this.sse = null
           this.playCue("unlock_chime")
-          this.notify("Parent approved! Joining world now...")
+          this.notify("Parent approved. Joining now.")
           this.patch({ waitingParentRequest: null, pendingInvite: null })
           window.history.replaceState({}, "", "/")
           void this.connectCloudWorld(resolved.worldId)
@@ -552,7 +552,7 @@ export class GameBuilderClientSession {
           sse.close()
           this.sse = null
           this.patch({ waitingParentRequest: null })
-          this.notify("Parent declined this world request.", "error")
+          this.notify("Parent declined", "error")
         }
       } catch {
         // ignore
@@ -590,8 +590,8 @@ export class GameBuilderClientSession {
         parentReviewRequest: data.request,
         parentReviewDone:
           decision === "approved"
-            ? `Approved! ${req.childName}'s screen unlocked immediately.`
-            : `Denied request for ${req.childName}.`
+            ? `Approved. ${req.childName} can join now.`
+            : `Declined ${req.childName}'s request.`
       })
     }
   }
@@ -677,7 +677,7 @@ export class GameBuilderClientSession {
 
   simulateDropAndRejoin(): void {
     if (!this.ws) return
-    this.notify("Simulating network drop — auto-rejoining with ResumeToken...", "warn")
+    this.notify("Connection dropped for a test. Rejoining.", "warn")
     this.ws.close(4000, "simulated drop")
   }
 
@@ -698,7 +698,7 @@ export class GameBuilderClientSession {
           lockBanner: null
         })
         if (msg.resumed) {
-          this.notify("Rejoined seamlessly without host restart!", "info")
+          this.notify("Rejoined", "info")
         }
         break
       }
@@ -732,7 +732,7 @@ export class GameBuilderClientSession {
           this.playCue(msg.audioCue ?? "protected_buzz")
           this.notify(msg.reason, "error")
         } else if (msg.undoCount && msg.undoCount > 0) {
-          this.notify(`Rolled back ${msg.undoCount} actions cleanly!`)
+          this.notify(`Undid ${msg.undoCount} actions`)
         }
         break
       }
@@ -903,7 +903,7 @@ export class GameBuilderClientSession {
       this.patch({ activeChestId: firstChest, openPanel: "chest" })
       return
     }
-    this.notify("No chest in this world yet — press 3 + Place to build one!", "warn")
+    this.notify("No chest yet. Press 3, then Place.", "warn")
   }
 
   async inspectTarget(targetId?: string | null): Promise<void> {
@@ -1126,7 +1126,7 @@ export class GameBuilderClientSession {
 
   async connectTwitch(channel: string): Promise<void> {
     if (this.state.mode !== "online") {
-      this.notify("Share the world online first to connect live Twitch IRC!", "warn")
+      this.notify("Share the world first to link Twitch", "warn")
       return
     }
     const res = await fetch(
@@ -1142,8 +1142,8 @@ export class GameBuilderClientSession {
       this.patch({ twitchChannel: data.channel })
       this.notify(
         data.connected
-          ? `Connected to live Twitch chat #${data.channel}!`
-          : "Disconnected Twitch IRC bridge"
+          ? `Linked Twitch channel ${data.channel}`
+          : "Twitch unlinked"
       )
     }
   }

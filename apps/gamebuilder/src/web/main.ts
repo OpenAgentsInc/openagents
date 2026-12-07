@@ -1,4 +1,8 @@
+import "@openagentsinc/ui/styles/layers.css"
+import "@openagentsinc/ui/styles/fonts.css"
 import "@openagentsinc/ui/styles/tokens-standalone.css"
+// The kit does not export its primitives sheet on its own yet, so this reads it by path.
+import "../../../../packages/ui/styles/darklit-primitives.css"
 import "./styles.css"
 import { Effect, Scope } from "effect"
 import { UnifiedControls } from "./controls.ts"
@@ -148,6 +152,17 @@ void boot().catch((err) => {
   console.error("[openagents-gamebuilder] boot failed:", err)
   const root = document.getElementById("hud-root")
   if (root) {
-    root.innerHTML = `<div style="padding:20px;color:#ff6b6b;font-family:monospace;">Boot Error: ${String(err)}</div>`
+    const ring = document.createElement("span")
+    ring.className = "oa-ring"
+    ring.dataset.state = "semantic"
+    ring.dataset.tone = "alert"
+    ring.setAttribute("aria-hidden", "true")
+    const text = document.createElement("span")
+    text.textContent = "GameBuilder could not start. Reload the page."
+    const box = document.createElement("div")
+    box.className = "gb-boot-error"
+    box.setAttribute("role", "alert")
+    box.append(ring, text)
+    root.replaceChildren(box)
   }
 })
