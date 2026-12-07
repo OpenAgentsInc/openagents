@@ -74,6 +74,13 @@
 - **Measured Outcome:** Wrapping an external model in a chatty step-by-step outer RPC orchestrator ran **`2.29×` slower (95% CI `1.89–2.55×`)** with slightly lower reliability (`17/18` vs `18/18`) due to per-step serialization and prefix-cache churn.
 - **Do Instead:** Keep Agent Q inside the native `OpenAgentsEngine` + warm `Snapshot B` `psionic-qwen4-serve` loop with direct `containerToolRouter` execution.
 
+### `DEAD-TB-006` — Container FS Tool Routing (`L3`) in Isolation Without Wall-Clock Exploration Checkpoint Under Tight Time Budgets
+- **Date & Commit:** `2026-12-07` (`ee9aa98589` baseline, `exp-20261207-0854-cycle1-l3-container-router-isolated`, rolled back at Rung 1)
+- **Layer & Surface:** `L3` (`packages/agent/src/{sandbox/containerToolRouter.ts,plugin/{toolRegistration,toolHooks,promptAndContextHooks}.ts}`)
+- **Split & Paired Scorecard:** `tb41_dev_canary8` (`8 x 1` paired `ABBA`): `Pass@1` `0.0% -> 0.0%` (`rescues=0, regressions=0, McNemar p=1.0`), `Turns` `34.25 -> 33.13` (`-3.3%`), `promptTokens` `6.20M -> 5.74M` (`-7.4%`), `T_agent` `213.24s -> 240.76s`, `L(pi)` `1,010,650 -> 1,012,050` (`hardwareTier=rtx4080-16gb-cuda-iq2xs-mtp4`)
+- **Causal Mechanism / Why It Failed to Promote Alone:** Delegating `read`/`write`/`edit`/`glob`/`grep` into the container via `editor.update` (unwrapping OpenCode's `tool.output` schema) and binding `Workspace: /app` completely eliminated host-vs-container split-brain (`vf2-speedup-networkx` jumped from `0/60` to `59/60` pytest checks passed; `freecad-impeller` applied `13` clean container edits with `0` tool errors and `0` `Snapshot B` invalidations). However, on **`6/8` (`75%`)** `tb41_dev_canary8` tasks (`payments-pipeline-fix`, `gsea-proteomics`, `production-planning`, `vllm-deepseek-streaming`, `interleaved-vigenere`, `layout-config-recreation`), Agent Q had zero visibility into the `240s` (`~33`-turn) container deadline, distracted itself with external `webfetch` calls (`gsea-proteomics` `seq 35–37`), and spent `27–37` consecutive unedited inspection steps until `240s` killed the session with `0` target writes (`F7_DEAD_END_THRASH`).
+- **Rule for Subsequent Agents:** Container tool routing (`F4`) MUST be paired in `L3` with deterministic container wall-clock deadline & unedited-probe checkpoint telemetry (`SessionContainerBinding.deadlineAtMs` -> `38%` zero-write implementation trigger + `72%` final-verify trigger) and stripping external `webfetch`/`websearch` on self-contained container benchmarks so unlocked tool capability converts into pre-deadline target writes.
+
 ---
 
 ## 3. Entry Template for Future Hillclimbing Agents
