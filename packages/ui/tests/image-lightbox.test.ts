@@ -106,4 +106,32 @@ describe("ImageViewer lightbox & DocEditor image zoom/pan", () => {
     expect(document.querySelector('[data-testid="image-viewer"]')).toBeNull()
     editor.destroy()
   })
+
+  it("sizes zoomed HD images via layout width/height instead of CSS transform scale() to avoid compositor blur", () => {
+    const handle = openImageLightbox({
+      items: [{ src: "data:image/png;base64,AA==", alt: "Retina shot" }]
+    })
+    const stage = document.querySelector<HTMLElement>('[data-testid="image-viewer-stage"]')!
+    const img = document.querySelector<HTMLImageElement>('[data-testid="image-viewer-img"]')!
+    Object.defineProperty(stage, "getBoundingClientRect", {
+      value: () => ({ left: 0, top: 0, width: 1200, height: 800, right: 1200, bottom: 800 })
+    })
+    Object.defineProperty(img, "naturalWidth", { value: 2880, configurable: true })
+    Object.defineProperty(img, "naturalHeight", { value: 1800, configurable: true })
+    img.dispatchEvent(new Event("load"))
+
+    // Fitted 1x size inside 1152x656 available stage box -> height-constrained: 1050x656
+    expect(img.dataset["sized"]).toBe("true")
+    expect(img.style.width).toBe("1050px")
+    expect(img.style.height).toBe("656px")
+    expect(img.style.transform).toBe("")
+
+    // Zoom to 2.5x -> native layout width/height grows, transform has NO scale()
+    handle.setScale(2.5)
+    expect(img.style.width).toBe("2624px")
+    expect(img.style.height).toBe("1640px")
+    expect(img.style.transform).not.toContain("scale(")
+
+    handle.close()
+  })
 })

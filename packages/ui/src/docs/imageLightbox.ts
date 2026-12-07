@@ -34,10 +34,13 @@ export interface ImageLightboxHandle {
 }
 
 const MIN_SCALE = 0.5
-const MAX_SCALE = 6
+const MAX_SCALE = 8
 const CLICK_ZOOM_SCALE = 2.5
 const STEP_ZOOM_FACTOR = 1.35
 const DRAG_THRESHOLD_PX = 5
+const STAGE_PAD_X = 48
+const STAGE_PAD_TOP = 48
+const STAGE_PAD_BOTTOM = 96
 
 const clamp = (value: number, min: number, max: number): number =>
   Math.min(max, Math.max(min, value))
@@ -83,6 +86,8 @@ export const openImageLightbox = (options: ImageLightboxOptions): ImageLightboxH
   let scale = 1
   let tx = 0
   let ty = 0
+  let baseWidth = 0
+  let baseHeight = 0
   let closed = false
 
   const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -219,9 +224,46 @@ export const openImageLightbox = (options: ImageLightboxOptions): ImageLightboxH
   footer.append(captionEl, bar)
   root.append(stage, closeBtn, footer)
 
+  const measureBaseSize = (): void => {
+    const natW = img.naturalWidth
+    const natH = img.naturalHeight
+    if (natW <= 0 || natH <= 0) {
+      baseWidth = 0
+      baseHeight = 0
+      return
+    }
+    const stageRect = stage.getBoundingClientRect()
+    const availW = stageRect.width - STAGE_PAD_X
+    const availH = stageRect.height - STAGE_PAD_TOP - STAGE_PAD_BOTTOM
+    if (availW <= 0 || availH <= 0) {
+      baseWidth = 0
+      baseHeight = 0
+      return
+    }
+    const fit = Math.min(availW / natW, availH / natH, 1)
+    baseWidth = Math.max(1, natW * fit)
+    baseHeight = Math.max(1, natH * fit)
+  }
+
   const applyTransform = (animate = false): void => {
     img.dataset["animate"] = animate ? "true" : "false"
-    img.style.transform = `translate3d(${Math.round(tx)}px, ${Math.round(ty)}px, 0) scale(${scale})`
+    const roundedTx = Math.round(tx)
+    const roundedTy = Math.round(ty)
+    if (baseWidth > 0 && baseHeight > 0) {
+      // Size via layout width/height instead of CSS transform: scale() so
+      // browsers rasterize directly from full-resolution source pixels at
+      // native display DPR rather than stretching a cached 1x texture.
+      img.dataset["sized"] = "true"
+      img.style.width = `${Math.round(baseWidth * scale)}px`
+      img.style.height = `${Math.round(baseHeight * scale)}px`
+      img.style.transform =
+        roundedTx === 0 && roundedTy === 0 ? "" : `translate(${roundedTx}px, ${roundedTy}px)`
+    } else {
+      delete img.dataset["sized"]
+      img.style.width = ""
+      img.style.height = ""
+      img.style.transform = `translate(${roundedTx}px, ${roundedTy}px) scale(${scale})`
+    }
     scaleBtn.textContent = `${Math.round(scale * 100)}%`
     root.dataset["zoomed"] = scale > 1.01 ? "true" : "false"
     zoomOutBtn.disabled = scale <= MIN_SCALE + 0.001
@@ -235,10 +277,10 @@ export const openImageLightbox = (options: ImageLightboxOptions): ImageLightboxH
       return
     }
     const stageRect = stage.getBoundingClientRect()
-    const baseWidth = img.offsetWidth || stageRect.width * 0.8
-    const baseHeight = img.offsetHeight || stageRect.height * 0.8
-    const maxX = Math.max(0, (baseWidth * scale - stageRect.width) / 2 + 80)
-    const maxY = Math.max(0, (baseHeight * scale - stageRect.height) / 2 + 80)
+    const scaledW = baseWidth > 0 ? baseWidth * scale : (img.offsetWidth || stageRect.width * 0.8) * scale
+    const scaledH = baseHeight > 0 ? baseHeight * scale : (img.offsetHeight || stageRect.height * 0.8) * scale
+    const maxX = Math.max(0, (scaledW - stageRect.width) / 2 + 80)
+    const maxY = Math.max(0, (scaledH - stageRect.height) / 2 + 80)
     tx = clamp(tx, -maxX, maxX)
     ty = clamp(ty, -maxY, maxY)
   }
@@ -262,7 +304,7 @@ export const openImageLightbox = (options: ImageLightboxOptions): ImageLightboxH
     if (clientX !== undefined && clientY !== undefined) {
       const rect = stage.getBoundingClientRect()
       const cx = rect.left + rect.width / 2
-      const cy = rect.top + rect.height / 2
+      const cy = rect.top + STAGE_PAD_TOP + Math.max(0, rect.height - STAGE_PAD_TOP - STAGE_PAD_BOTTOM) / 2
       const dx = clientX - cx
       const dy = clientY - cy
       const ratio = nextScale / scale
@@ -284,9 +326,9 @@ export const openImageLightbox = (options: ImageLightboxOptions): ImageLightboxH
 
   const zoomToActualSize = (): void => {
     const naturalW = img.naturalWidth
-    const baseW = img.offsetWidth
-    if (naturalW > 0 && baseW > 0) {
-      const ratio = naturalW / baseW
+    const fittedW = baseWidth > 0 ? baseWidth : img.offsetWidth
+    if (naturalW > 0 && fittedW > 0) {
+      const ratio = naturalW / fittedW
       const target = ratio > 1.05 ? clamp(ratio, 1, MAX_SCALE) : CLICK_ZOOM_SCALE
       setScaleAt(Math.abs(scale - target) < 0.08 ? 1 : target, undefined, undefined, true)
       return
@@ -296,6 +338,8 @@ export const openImageLightbox = (options: ImageLightboxOptions): ImageLightboxH
 
   const syncItem = (): void => {
     const current = items[index]!
+    baseWidth = 0
+    baseHeight = 0
     img.src = current.src
     const alt = current.alt?.trim() ?? ""
     const caption = current.caption?.trim() ?? ""
@@ -311,6 +355,9 @@ export const openImageLightbox = (options: ImageLightboxOptions): ImageLightboxH
     }
     if (countEl !== null) {
       countEl.textContent = `${index + 1} / ${items.length}`
+    }
+    if (img.complete && img.naturalWidth > 0) {
+      measureBaseSize()
     }
     resetTransform(false)
   }
@@ -463,10 +510,26 @@ export const openImageLightbox = (options: ImageLightboxOptions): ImageLightboxH
     }
   }
 
+  const onImageLoad = (): void => {
+    if (closed) return
+    measureBaseSize()
+    clampTranslation()
+    applyTransform(false)
+  }
+
+  const onResize = (): void => {
+    if (closed) return
+    measureBaseSize()
+    clampTranslation()
+    applyTransform(false)
+  }
+
   const close = (): void => {
     if (closed) return
     closed = true
     window.removeEventListener("keydown", onKeyDown, true)
+    window.removeEventListener("resize", onResize)
+    img.removeEventListener("load", onImageLoad)
     stage.removeEventListener("wheel", onWheel)
     root.remove()
     document.body.style.overflow = prevOverflow
@@ -479,11 +542,13 @@ export const openImageLightbox = (options: ImageLightboxOptions): ImageLightboxH
     event.stopPropagation()
     close()
   })
+  img.addEventListener("load", onImageLoad)
   stage.addEventListener("pointerdown", onPointerDown)
   stage.addEventListener("pointermove", onPointerMove)
   stage.addEventListener("pointerup", onPointerUp)
   stage.addEventListener("pointercancel", onPointerUp)
   stage.addEventListener("wheel", onWheel, { passive: false })
+  window.addEventListener("resize", onResize)
   window.addEventListener("keydown", onKeyDown, true)
 
   const handle: ImageLightboxHandle = {

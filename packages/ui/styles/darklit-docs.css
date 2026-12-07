@@ -574,11 +574,14 @@
     border-radius: var(--oa-radius-card);
     background: var(--oa-surface-1);
     cursor: zoom-in;
-    transform-origin: center center;
-    will-change: transform;
+  }
+  .oa-image-viewer-img[data-sized="true"] {
+    max-width: none;
+    max-height: none;
+    flex: 0 0 auto;
   }
   .oa-image-viewer-img[data-animate="true"] {
-    transition: transform var(--oa-dur-fast) var(--oa-ease);
+    transition: width var(--oa-dur-fast) var(--oa-ease), height var(--oa-dur-fast) var(--oa-ease), transform var(--oa-dur-fast) var(--oa-ease);
   }
   .oa-image-viewer[data-zoomed="true"] .oa-image-viewer-img {
     cursor: grab;
