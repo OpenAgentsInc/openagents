@@ -30,7 +30,7 @@ export interface ShellHeaderOptions<Msg> {
   readonly ring?: RingGlyphOptions | undefined
   /** The view dock of a thread, before `···`. Hidden in focus mode. */
   readonly dock?: UiSlot<Msg> | undefined
-  /** Shows or hides the sidebar. Sits beside `···`, never in the sidebar. */
+  /** Shows or hides the sidebar. Sits at the top left, before the title, never in the sidebar. */
   readonly sidebarToggle?:
     | { readonly open: boolean; readonly onToggle: Msg; readonly testId?: string | undefined }
     | undefined
@@ -73,28 +73,28 @@ export const ShellHeader = <Msg>(h: Html.H<Msg>, options: ShellHeaderOptions<Msg
     .children(
       h.div.class("oa-shell-header-start").children(
         leadingButton,
+        options.sidebarToggle !== undefined
+          ? h.button
+            .class("oa-shell-header-toggle")
+            .attrs({
+              type: "button",
+              "aria-label": options.sidebarToggle.open ? "Hide sidebar" : "Show sidebar",
+              "aria-pressed": options.sidebarToggle.open ? "true" : "false",
+              title: "Sidebar",
+              "data-testid": options.sidebarToggle.testId
+            })
+            .on("click", options.sidebarToggle.onToggle)
+            .children(Icon(h, { name: "panel-left", size: 16 }))
+          : null,
         options.ring !== undefined ? RingGlyph(h, options.ring) : null,
         h.h1
           .class(options.titleHidden === true ? "oa-shell-header-title oa-sr-only" : "oa-shell-header-title")
           .attrs({ "data-testid": options.titleTestId, title: options.titleHidden === true ? undefined : options.title })
           .children(options.title)
       ),
-      !focus && (options.menu !== undefined || options.dock !== undefined || options.sidebarToggle !== undefined)
+      !focus && (options.menu !== undefined || options.dock !== undefined)
         ? h.div.class("oa-shell-header-end").children(
           options.dock ?? null,
-          options.sidebarToggle !== undefined
-            ? h.button
-              .class("oa-shell-header-toggle")
-              .attrs({
-                type: "button",
-                "aria-label": options.sidebarToggle.open ? "Hide sidebar" : "Show sidebar",
-                "aria-pressed": options.sidebarToggle.open ? "true" : "false",
-                title: "Sidebar",
-                "data-testid": options.sidebarToggle.testId
-              })
-              .on("click", options.sidebarToggle.onToggle)
-              .children(Icon(h, { name: "panel-left", size: 16 }))
-            : null,
           options.menu ?? null
         )
         : null

@@ -674,4 +674,8 @@
       transition: none;
     }
   }
+  /* An empty status slot above the composer takes no space. */
+  .oa-app-composer-col > :empty {
+    display: none;
+  }
 }

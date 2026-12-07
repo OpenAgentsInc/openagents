@@ -270,7 +270,7 @@
     line-height: 18px;
   }
 
-  /* The sidebar switch sits in the header beside `···`. */
+  /* The sidebar switch sits at the top left, before the title. */
   .oa-shell-header-toggle {
     display: inline-flex;
     flex: none;
@@ -287,6 +287,7 @@
     background: transparent;
     color: var(--oa-ink-muted);
     cursor: pointer;
+    margin-inline: -6px 2px;
     -webkit-app-region: no-drag;
     transition: color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease);
   }
