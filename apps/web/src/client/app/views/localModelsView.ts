@@ -1,21 +1,24 @@
 import { Html } from "effect/ui/html"
 import { formatContextCompact } from "@openagentsinc/ui/ai"
-import { Alert } from "@openagentsinc/ui/primitives"
-import { Badge } from "@openagentsinc/ui/primitives"
 import { Button } from "@openagentsinc/ui/primitives"
-import { Icon } from "@openagentsinc/ui/icons"
 import { Input } from "@openagentsinc/ui/primitives"
-import { LoadingIndicator } from "@openagentsinc/ui/primitives"
 import { Select } from "@openagentsinc/ui/primitives"
 import { Switch } from "@openagentsinc/ui/primitives"
 import {
+  SettingsAdvanced,
+  SettingsNote,
+  SettingsRow,
+  SettingsSection
+} from "@openagentsinc/ui/workbench"
+import { SettingsRowAction } from "../../settings/settingsSections.ts"
+import {
+  type AppLocalModelHardware,
   type AppLocalModelSnapshot,
   type AppLocalModelVariant,
   type AppModel
 } from "../schemas.ts"
 import {
   formatContextK,
-  formatDecimalGb,
   formatLocalBytes,
   formatLocalEta,
   formatLocalHardwareSummary,
@@ -27,15 +30,121 @@ import {
 import { AppMsg } from "../msg.ts"
 import {
   buildQwen4ContextSelectItems,
-  renderQwen4CompanionRow
+  namedRing,
+  renderQwen4CompanionRows
 } from "./localModelsCompanions.ts"
 import {
-  formatDownloadSourceBadge,
-  renderLocalModelSwarmAdvancedControls,
-  renderLocalModelSwarmSection
+  formatDownloadSource,
+  renderLocalModelSwarmKeyField,
+  renderLocalModelSwarmRows
 } from "./localModelsSwarmView.ts"
 
 export { buildQwen4ContextSelectItems }
+
+/** The id of the Local models Advanced fold in `settingsAdvancedOpen`. */
+export const LOCAL_MODELS_ADVANCED_ID = "local-models"
+
+/** `This Mac` on Apple silicon, else the GPU's short name. */
+const hardwareShortName = (hw: AppLocalModelHardware): string => {
+  if (hw.backend === "metal") return "This Mac"
+  if (hw.backend === "cuda") {
+    const short = hw.deviceName
+      .replace(/^NVIDIA\s+/i, "")
+      .replace(/^GeForce\s+/i, "")
+      .trim()
+    return short.length > 0 ? short : "This GPU"
+  }
+  return "This device"
+}
+
+/** Free GPU memory when the probe reports it, else the memory size. */
+const hardwareMemoryLabel = (hw: AppLocalModelHardware): string | undefined => {
+  const parts: Array<string> = []
+  if (hw.devices && hw.devices.length > 1) parts.push(`${hw.devices.length} GPUs`)
+  if (hw.gpuVramFreeMB !== undefined && hw.gpuVramFreeMB > 0) {
+    parts.push(`${Math.round(hw.gpuVramFreeMB / 1024)} GB free`)
+  } else if (hw.backend === "metal" && hw.systemRamGB > 0) {
+    parts.push(`${hw.systemRamGB} GB memory`)
+  } else if (hw.gpuVramTotalGB > 0) {
+    parts.push(`${hw.gpuVramTotalGB} GB memory`)
+  }
+  return parts.length > 0 ? parts.join(" · ") : undefined
+}
+
+interface DownloadView {
+  readonly downloading: boolean
+  readonly verifying: boolean
+  readonly paused: boolean
+  readonly pct: number
+  readonly label: string
+}
+
+/** Download state of one variant, from the variant and the shared download slot. */
+const downloadView = (
+  lm: AppLocalModelSnapshot,
+  variant: AppLocalModelVariant | null,
+  verifyingPrefix: string
+): DownloadView => {
+  const matches = variant !== null && lm.download.variantId === variant.id
+  const downloading =
+    variant?.state === "downloading" || (matches && lm.download.phase === "downloading")
+  const verifying =
+    variant?.state === "verifying" || (matches && lm.download.phase === "verifying")
+  const paused =
+    !downloading &&
+    !verifying &&
+    (variant?.state === "paused" || (matches && lm.download.phase === "paused"))
+  const done = matches ? lm.download.downloadedBytes : (variant?.downloadedBytes ?? 0)
+  const total = matches ? lm.download.totalBytes : (variant?.expectedBytes ?? 0)
+  const pct = matches
+    ? verifying
+      ? lm.download.verifyPct
+      : lm.download.pct
+    : total > 0
+      ? Math.min(100, Math.round((done / total) * 100))
+      : 0
+  const eta = matches ? formatLocalEta(lm.download.etaSeconds) : ""
+  const label = verifying
+    ? `${verifyingPrefix}… ${pct}%`
+    : paused
+      ? `Paused · ${formatLocalBytes(done)} / ${formatLocalBytes(total)} (${pct}%)`
+      : `${formatLocalBytes(done)} / ${formatLocalBytes(total)} · ${formatLocalSpeed(lm.download.bytesPerSec)}${eta ? ` · ETA ${eta}` : ""}`
+  return { downloading, verifying, paused, pct, label }
+}
+
+const ghostButton = (
+  h: Html.H<AppMsg>,
+  label: string,
+  testId: string,
+  onClick: AppMsg,
+  disabled = false
+) =>
+  Button(h, {
+    color: "secondary",
+    variant: "ghost",
+    size: "xs",
+    disabled,
+    attrs: { "data-testid": testId },
+    onClick,
+    children: label
+  })
+
+const outlineButton = (
+  h: Html.H<AppMsg>,
+  label: string,
+  testId: string,
+  onClick: AppMsg,
+  disabled = false
+) =>
+  Button(h, {
+    color: "secondary",
+    variant: "outline",
+    size: "xs",
+    disabled,
+    attrs: { "data-testid": testId },
+    onClick,
+    children: label
+  })
 
 export const renderLocalModelsSettingsCard = (
   h: Html.H<AppMsg>,
@@ -43,6 +152,7 @@ export const renderLocalModelsSettingsCard = (
   lm: AppLocalModelSnapshot
 ) => {
   const hw = lm.hardware
+  const busy = model.localModelActionBusy
   const inklingVariants: ReadonlyArray<AppLocalModelVariant> = lm.variants.filter(
     (v) => v.modelFamily !== "qwen4-35b-a3b"
   )
@@ -58,104 +168,18 @@ export const renderLocalModelsSettingsCard = (
       ? (qwen4Variants.find((v) => v.id === q4.activeVariantId) ?? qwen4Variants[0] ?? null)
       : (qwen4Variants[0] ?? null)
 
-  const dlMatchesActive = activeVariant !== null && lm.download.variantId === activeVariant.id
-  const isDownloading =
-    activeVariant?.state === "downloading" ||
-    (dlMatchesActive && lm.download.phase === "downloading")
-  const isVerifying =
-    activeVariant?.state === "verifying" ||
-    (dlMatchesActive && lm.download.phase === "verifying")
-  const isPaused =
-    !isDownloading &&
-    !isVerifying &&
-    (activeVariant?.state === "paused" || (dlMatchesActive && lm.download.phase === "paused"))
-  const showProgress = isDownloading || isVerifying || isPaused
-  const variantDownloadedBytes = dlMatchesActive
-    ? lm.download.downloadedBytes
-    : activeVariant?.downloadedBytes ?? 0
-  const variantTotalBytes = dlMatchesActive
-    ? lm.download.totalBytes
-    : activeVariant?.expectedBytes ?? 0
-  const progressPct = dlMatchesActive
-    ? isVerifying
-      ? lm.download.verifyPct
-      : lm.download.pct
-    : variantTotalBytes > 0
-      ? Math.min(100, Math.round((variantDownloadedBytes / variantTotalBytes) * 100))
-      : 0
-  const etaText = dlMatchesActive ? formatLocalEta(lm.download.etaSeconds) : ""
-  const progressLabel = isVerifying
-    ? `Verifying SHA-256… ${progressPct}%`
-    : isPaused
-      ? `Paused · ${formatLocalBytes(variantDownloadedBytes)} / ${formatLocalBytes(variantTotalBytes)} (${progressPct}%)`
-      : `${formatLocalBytes(variantDownloadedBytes)} / ${formatLocalBytes(variantTotalBytes)} · ${formatLocalSpeed(lm.download.bytesPerSec)}${etaText ? ` · ETA ${etaText}` : ""}`
-
-  const variantItems = inklingVariants.map((v) => {
-    const sizeText = v.expectedBytes > 0 ? formatLocalBytes(v.expectedBytes) : "Local file"
-    const floorText = `${v.minRamGB} GB Mac / ${v.minVramGB} GB CUDA`
-    const readySuffix = v.installed ? " · Ready" : ""
-    return {
-      value: v.id,
-      label: `${v.name} · ${sizeText} · ${floorText}${readySuffix}`
-    }
-  })
-
-  const variantBadge: {
-    readonly label: string
-    readonly color: "secondary" | "success" | "warning" | "danger" | "info"
-  } =
-    activeVariant === null
-      ? { label: "Unavailable", color: "secondary" }
-      : activeVariant.state === "ready" || activeVariant.installed
-        ? { label: "Ready", color: "success" }
-        : activeVariant.state === "downloading"
-          ? { label: "Downloading", color: "info" }
-          : activeVariant.state === "verifying"
-            ? { label: "Verifying", color: "info" }
-            : activeVariant.state === "paused"
-              ? { label: "Paused", color: "warning" }
-              : activeVariant.state === "error"
-                ? { label: "Error", color: "danger" }
-                : { label: "Not downloaded", color: "secondary" }
-
-  const engineLabel = formatServerEngineLabel(lm.server.engine, hw.backend)
-  const ctxLabel = formatContextK(lm.server.ctx ?? lm.effectiveContextTokens)
-  const portSuffix = lm.server.port !== null ? ` · :${lm.server.port}` : ""
-  const serverBadge: {
-    readonly label: string
-    readonly color: "secondary" | "success" | "danger" | "info"
-  } =
-    lm.server.state === "ready"
-      ? {
-          label: `Running · ${engineLabel}${ctxLabel ? ` · ${ctxLabel}` : ""}${portSuffix}`,
-          color: "success"
-        }
-      : lm.server.state === "starting"
-        ? { label: "Loading model…", color: "info" }
-        : lm.server.state === "failed"
-          ? { label: "Error", color: "danger" }
-          : { label: "Idle", color: "secondary" }
-
-  const activeError =
-    model.localModelError ??
-    activeVariant?.error ??
-    activeQwen4Variant?.error ??
-    lm.dspark.error ??
-    q4?.mtp.error ??
-    q4?.mmproj.error ??
-    null
+  const ink = downloadView(lm, activeVariant, "Verifying SHA-256")
+  const anyStoreDownloadActive =
+    lm.download.phase === "downloading" || lm.download.phase === "verifying"
 
   const dsparkState = lm.dspark.state ?? (lm.dspark.installed ? "ready" : "not_installed")
+  const dsparkDlActive = lm.download.variantId === "dspark-mtp"
   const dsparkDownloading =
-    dsparkState === "downloading" ||
-    (lm.download.variantId === "dspark-mtp" && lm.download.phase === "downloading")
+    dsparkState === "downloading" || (dsparkDlActive && lm.download.phase === "downloading")
   const dsparkVerifying =
-    dsparkState === "verifying" ||
-    (lm.download.variantId === "dspark-mtp" && lm.download.phase === "verifying")
+    dsparkState === "verifying" || (dsparkDlActive && lm.download.phase === "verifying")
   const dsparkBusy = dsparkDownloading || dsparkVerifying
   const dsparkActive = lm.dspark.active === true || lm.server.dsparkActive === true
-  const dsparkSizeLabel = formatLocalBytes(lm.dspark.expectedBytes ?? 635_801_416)
-  const dsparkDlActive = lm.download.variantId === "dspark-mtp"
   const dsparkDownloadedBytes = dsparkDlActive
     ? lm.download.downloadedBytes
     : (lm.dspark.downloadedBytes ?? 0)
@@ -179,29 +203,16 @@ export const renderLocalModelsSettingsCard = (
   const dsparkProgressLabel = dsparkVerifying
     ? `Verifying DSpark SHA-256… ${dsparkProgressPct}%`
     : `${formatLocalBytes(dsparkDownloadedBytes)} / ${formatLocalBytes(dsparkTotalBytes)}${dsparkDlActive && lm.download.bytesPerSec > 0 ? ` · ${formatLocalSpeed(lm.download.bytesPerSec)}` : ""}${dsparkEtaText ? ` · ETA ${dsparkEtaText}` : ""}`
-  const dsparkBadge: {
-    readonly label: string
-    readonly color: "secondary" | "success" | "warning" | "danger" | "info"
-  } = dsparkDownloading
-    ? { label: "Downloading", color: "info" }
-    : dsparkVerifying
-      ? { label: "Verifying", color: "info" }
-      : dsparkActive
-        ? { label: "Active", color: "success" }
-        : lm.dspark.installed
-          ? lm.dspark.enabled
-            ? { label: "Installed", color: "success" }
-            : { label: "Installed (Off)", color: "secondary" }
-          : { label: "Not installed", color: "secondary" }
 
-  const anyStoreDownloadActive =
-    lm.download.phase === "downloading" || lm.download.phase === "verifying"
+  const activeError =
+    model.localModelError ??
+    activeVariant?.error ??
+    activeQwen4Variant?.error ??
+    lm.dspark.error ??
+    q4?.mtp.error ??
+    q4?.mmproj.error ??
+    null
 
-  const telemetry = lm.telemetry ?? null
-  const telemetryLine =
-    telemetry !== null
-      ? `Last turn: ${telemetry.decodeTokPerSec.toFixed(1)} tok/s · ${Math.round(telemetry.cacheHitRate * 100)}% prefix cache hit · $0.00${telemetry.dsparkActive ? " · DSpark" : ""}`
-      : null
   const downloadDisabled =
     !hw.supported ||
     !activeVariant ||
@@ -209,13 +220,631 @@ export const renderLocalModelsSettingsCard = (
     activeVariant.isCustom ||
     anyStoreDownloadActive ||
     dsparkBusy ||
-    model.localModelActionBusy
+    busy
   const serverStartDisabled =
     !hw.supported ||
     !activeVariant ||
     !activeVariant.installed ||
     !activeVariant.supportedOnHardware ||
-    model.localModelActionBusy
+    busy
+
+  const selectedIsQwen4 = isPsionicQwen4Model(model.selectedModel)
+  const calloutVariant = selectedIsQwen4 ? activeQwen4Variant : activeVariant
+  const calloutInstalled = selectedIsQwen4
+    ? Boolean(q4?.installed ?? activeQwen4Variant?.installed)
+    : Boolean(activeVariant?.installed)
+  const calloutModelTitle = selectedIsQwen4 ? "Qwen4 35B-A3B" : "Inkling 2 Mini"
+
+  const contention = hw.verdict === "LM_HW_VRAM_CONTENTION" || hw.temporarilyBlocked === true
+  const downloadSource = formatDownloadSource(lm.download)
+
+  // ---------------------------------------------------------------------------
+  // At rest: the hardware, then one row per model.
+  // ---------------------------------------------------------------------------
+
+  const hardwareRow = !hw.probed
+    ? SettingsRow(h, {
+        key: "app-local-model-hardware",
+        ring: { state: "working" },
+        label: "Checking hardware",
+        testId: "app-local-model-hardware"
+      })
+    : SettingsRow(h, {
+        key: "app-local-model-hardware",
+        ring: hw.supported && !contention
+          ? { state: "semantic", tone: "ok" }
+          : contention || hw.verdict === "LM_HW_DRIVER_TOO_OLD"
+            ? { state: "semantic", tone: "warn" }
+            : {},
+        pair: { primary: hardwareShortName(hw), muted: hardwareMemoryLabel(hw) },
+        testId: "app-local-model-hardware",
+        control: SettingsRowAction(h, {
+          label: "Re-probe",
+          onClick: AppMsg.LocalModelClickedReprobeHardware(),
+          testId: "app-local-model-reprobe-btn",
+          disabled: busy
+        })
+      })
+
+  const serverRunning = lm.server.state === "ready" || lm.server.state === "starting"
+  const inklingRow =
+    inklingVariants.length > 0
+      ? SettingsRow(h, {
+          key: "app-local-model-variant-row",
+          ring:
+            activeVariant === null
+              ? namedRing("idle", "Unavailable", "app-local-model-variant-badge")
+              : activeVariant.state === "error" || lm.server.state === "failed"
+                ? namedRing("alert", "Error", "app-local-model-variant-badge")
+                : ink.downloading
+                  ? namedRing("working", "Downloading", "app-local-model-variant-badge")
+                  : ink.verifying
+                    ? namedRing("working", "Verifying", "app-local-model-variant-badge")
+                    : ink.paused
+                      ? namedRing("warn", "Paused", "app-local-model-variant-badge")
+                      : lm.server.state === "starting"
+                        ? namedRing("working", "Loading", "app-local-model-variant-badge")
+                        : activeVariant.state === "ready" || activeVariant.installed
+                          ? namedRing("ok", "Ready", "app-local-model-variant-badge")
+                          : hw.probed && !activeVariant.supportedOnHardware
+                            ? namedRing("warn", "Low memory", "app-local-model-variant-badge")
+                            : namedRing("idle", "Not downloaded", "app-local-model-variant-badge"),
+          pair: {
+            primary: "Inkling 2 Mini",
+            muted: ink.downloading || ink.verifying || ink.paused
+              ? `${ink.pct}%`
+              : activeVariant?.installed
+                ? "$0"
+                : activeVariant !== null && activeVariant.expectedBytes > 0
+                  ? formatLocalBytes(activeVariant.expectedBytes)
+                  : undefined,
+            testId: "app-local-model-cost-badge"
+          },
+          testId: "app-local-model-variant-row",
+          control: ink.downloading
+            ? ghostButton(h, "Pause", "app-local-model-pause-btn", AppMsg.LocalModelClickedPause())
+            : ink.verifying
+              ? undefined
+              : ink.paused
+                ? outlineButton(
+                    h,
+                    "Resume",
+                    "app-local-model-resume-btn",
+                    AppMsg.LocalModelClickedResume({ variantId: activeVariant?.id }),
+                    anyStoreDownloadActive || dsparkBusy || busy
+                  )
+                : activeVariant?.installed
+                  ? serverRunning
+                    ? outlineButton(
+                        h,
+                        "Stop",
+                        "app-local-model-server-stop",
+                        AppMsg.LocalModelClickedServerStop(),
+                        busy
+                      )
+                    : lm.server.state === "failed"
+                      ? outlineButton(
+                          h,
+                          "Retry",
+                          "app-local-model-server-retry",
+                          AppMsg.LocalModelClickedServerRestart(),
+                          serverStartDisabled
+                        )
+                      : outlineButton(
+                          h,
+                          "Start",
+                          "app-local-model-server-start",
+                          AppMsg.LocalModelClickedServerStart(),
+                          serverStartDisabled
+                        )
+                  : activeVariant?.isCustom
+                    ? outlineButton(
+                        h,
+                        "Import",
+                        "app-local-model-import-primary-btn",
+                        AppMsg.LocalModelClickedImportGguf(),
+                        !hw.supported || busy
+                      )
+                    : outlineButton(
+                        h,
+                        "Download",
+                        "app-local-model-download-btn",
+                        AppMsg.LocalModelClickedDownload({ variantId: activeVariant?.id }),
+                        downloadDisabled
+                      )
+        })
+      : null
+
+  const q4View = downloadView(lm, activeQwen4Variant, "Verifying Qwen4 SHA-256")
+  const q4DownloadDisabled =
+    !hw.supported ||
+    !activeQwen4Variant ||
+    !activeQwen4Variant.supportedOnHardware ||
+    activeQwen4Variant.isCustom ||
+    anyStoreDownloadActive ||
+    busy
+  const showQwen4 = q4 !== null && qwen4Variants.length > 0
+  const qwen4Row = showQwen4
+    ? SettingsRow(h, {
+        key: "app-local-model-qwen4-section",
+        ring:
+          activeQwen4Variant === null
+            ? namedRing("idle", "Unavailable", "app-local-model-qwen4-badge")
+            : q4View.downloading
+              ? namedRing("working", "Downloading", "app-local-model-qwen4-badge")
+              : q4View.verifying
+                ? namedRing("working", "Verifying", "app-local-model-qwen4-badge")
+                : q4View.paused
+                  ? namedRing("warn", "Paused", "app-local-model-qwen4-badge")
+                  : activeQwen4Variant.state === "error"
+                    ? namedRing("alert", "Error", "app-local-model-qwen4-badge")
+                    : activeQwen4Variant.installed
+                      ? q4.binaryAvailable
+                        ? namedRing("ok", "Ready", "app-local-model-qwen4-badge")
+                        : namedRing("warn", "Needs server", "app-local-model-qwen4-badge")
+                      : !activeQwen4Variant.supportedOnHardware && hw.probed
+                        ? namedRing("warn", "Low memory", "app-local-model-qwen4-badge")
+                        : namedRing("idle", "Not downloaded", "app-local-model-qwen4-badge"),
+        pair: {
+          primary: "Qwen4 35B-A3B",
+          muted: q4View.downloading || q4View.verifying || q4View.paused
+            ? `${q4View.pct}%`
+            : activeQwen4Variant?.installed
+              ? "$0"
+              : activeQwen4Variant !== null && activeQwen4Variant.expectedBytes > 0
+                ? formatLocalBytes(activeQwen4Variant.expectedBytes)
+                : undefined,
+          testId: "app-local-model-qwen4-cost-badge"
+        },
+        testId: "app-local-model-qwen4-section",
+        control: q4View.downloading
+          ? ghostButton(h, "Pause", "app-local-model-qwen4-pause-btn", AppMsg.LocalModelClickedPause())
+          : q4View.verifying
+            ? undefined
+            : q4View.paused
+              ? outlineButton(
+                  h,
+                  "Resume",
+                  "app-local-model-qwen4-resume-btn",
+                  AppMsg.LocalModelClickedResume({ variantId: activeQwen4Variant?.id }),
+                  anyStoreDownloadActive || busy
+                )
+              : activeQwen4Variant?.installed
+                ? ghostButton(
+                    h,
+                    "Remove",
+                    "app-local-model-qwen4-delete-btn",
+                    AppMsg.LocalModelClickedDelete({ variantId: activeQwen4Variant.id }),
+                    busy
+                  )
+                : activeQwen4Variant?.isCustom
+                  ? outlineButton(
+                      h,
+                      "Import",
+                      "app-local-model-qwen4-import-btn",
+                      AppMsg.LocalModelClickedImportCustomVariant({
+                        customVariantId: activeQwen4Variant.id
+                      }),
+                      !hw.supported || busy
+                    )
+                  : outlineButton(
+                      h,
+                      "Download",
+                      "app-local-model-qwen4-download-btn",
+                      AppMsg.LocalModelClickedDownload({ variantId: activeQwen4Variant?.id }),
+                      q4DownloadDisabled
+                    )
+      })
+    : null
+
+  // ---------------------------------------------------------------------------
+  // Notes under the rows: one sentence each, only when true.
+  // ---------------------------------------------------------------------------
+
+  const hardwareNote = !hw.probed
+    ? null
+    : contention
+      ? SettingsNote(h, {
+          text: "Low free GPU memory. Close GPU apps and retry.",
+          testId: "app-local-model-vram-contention"
+        })
+      : !hw.supported
+        ? SettingsNote(h, {
+            text:
+              hw.verdict === "LM_HW_DRIVER_TOO_OLD"
+                ? "Update your GPU driver, then re-probe."
+                : hw.reason || "This device can't run local models.",
+            testId: "app-local-model-unsupported"
+          })
+        : null
+
+  const notes = [
+    hardwareNote,
+    lm.rollbackNotice
+      ? SettingsNote(h, {
+          text: "The update failed, so we kept your previous model.",
+          tone: "alert",
+          testId: "app-local-model-rollback-alert"
+        })
+      : null,
+    lm.bootstrap &&
+    lm.bootstrap.phase !== "idle" &&
+    lm.bootstrap.phase !== "ready" &&
+    lm.bootstrap.statusText
+      ? SettingsNote(h, {
+          text: lm.bootstrap.statusText,
+          tone: lm.bootstrap.phase === "failed" ? "alert" : "muted",
+          testId: "app-local-model-bootstrap-banner"
+        })
+      : null,
+    model.localModelHighlight && calloutVariant && !calloutInstalled && hw.supported
+      ? SettingsNote(h, {
+          text: `Download ${calloutModelTitle} to run it here.`,
+          testId: "app-local-model-download-callout"
+        })
+      : null,
+    activeVariant && activeVariant.requiresHFToken && !lm.hfTokenConfigured && !activeVariant.installed
+      ? SettingsNote(h, {
+          text: "This model needs a Hugging Face token.",
+          testId: "app-local-model-hf-notice"
+        })
+      : null,
+    activeError !== null
+      ? h.div
+          .class("oa-settings-value")
+          .attrs({ "data-testid": "app-local-model-error" })
+          .children(
+            SettingsNote(h, { text: activeError, tone: "alert" }),
+            SettingsRowAction(h, {
+              label: "Dismiss",
+              onClick: AppMsg.LocalModelDismissedError()
+            })
+          )
+      : null
+  ]
+
+  // ---------------------------------------------------------------------------
+  // Advanced: every technical field, setting and secondary action.
+  // ---------------------------------------------------------------------------
+
+  const engineLabel = formatServerEngineLabel(lm.server.engine, hw.backend)
+  const ctxLabel = formatContextK(lm.server.ctx ?? lm.effectiveContextTokens)
+  const portSuffix = lm.server.port !== null ? ` · :${lm.server.port}` : ""
+  const serverLabel =
+    lm.server.state === "ready"
+      ? `Running · ${engineLabel}${ctxLabel ? ` · ${ctxLabel}` : ""}${portSuffix}`
+      : lm.server.state === "starting"
+        ? "Loading model…"
+        : lm.server.state === "failed"
+          ? "Error"
+          : "Idle"
+  const telemetry = lm.telemetry ?? null
+  const telemetryLine =
+    telemetry !== null
+      ? `Last turn: ${telemetry.decodeTokPerSec.toFixed(1)} tok/s · ${Math.round(telemetry.cacheHitRate * 100)}% prefix cache hit · $0.00${telemetry.dsparkActive ? " · DSpark" : ""}`
+      : null
+  const freeDisk = hw.freeDiskBytes > 0 ? ` · ${formatLocalBytes(hw.freeDiskBytes)} disk free` : ""
+
+  // The picker shows the file and its size. The row says the memory it needs.
+  const fileItem = (v: AppLocalModelVariant) => {
+    const sizeText = v.expectedBytes > 0 ? formatLocalBytes(v.expectedBytes) : "Local file"
+    const readySuffix = v.installed ? " · Ready" : ""
+    return { value: v.id, label: `${v.quantization || v.name} · ${sizeText}${readySuffix}` }
+  }
+  const variantItems = inklingVariants.map(fileItem)
+
+  const progressRows = (
+    view: DownloadView,
+    prefix: string,
+    sourceTestId: string,
+    matches: boolean
+  ) => [
+    view.downloading || view.verifying || view.paused
+      ? SettingsRow(h, {
+          key: `${prefix}-progress`,
+          ring: view.paused ? { state: "semantic", tone: "warn" } : { state: "working" },
+          title: view.label,
+          testId: `${prefix}-progress`,
+          mainTestId: `${prefix}-progress-text`
+        })
+      : null,
+    matches && downloadSource !== null
+      ? SettingsRow(h, {
+          key: sourceTestId,
+          icon: "globe",
+          title: downloadSource,
+          mainTestId: sourceTestId
+        })
+      : null
+  ]
+
+  const inklingFoldRows =
+    inklingVariants.length > 0
+      ? [
+          SettingsRow(h, {
+            key: "app-local-model-variant",
+            pair: {
+              primary: "Inkling file",
+              muted: activeVariant !== null
+                ? `${activeVariant.minRamGB} GB Mac / ${activeVariant.minVramGB} GB CUDA`
+                : undefined
+            },
+            control: Select(h, {
+              key: "app-local-model-variant-select",
+              props: {
+                value: activeVariant?.id ?? lm.activeVariantId,
+                items: variantItems,
+                size: "xs",
+                variant: "outline",
+                disabled: ink.downloading || ink.verifying,
+                ariaLabel: "Local model variant",
+                testId: "app-local-model-variant-select"
+              },
+              onEmit: {
+                Picked: ({ value }) => AppMsg.LocalModelSelectedVariant({ variantId: value })
+              }
+            })
+          }),
+          ...progressRows(
+            ink,
+            "app-local-model",
+            "app-local-model-download-source-badge",
+            activeVariant !== null && lm.download.variantId === activeVariant.id
+          ),
+          activeVariant &&
+          hw.supported &&
+          !activeVariant.supportedOnHardware &&
+          activeVariant.hardwareReason.length > 0
+            ? SettingsRow(h, {
+                key: "app-local-model-hw-reason",
+                ring: { state: "semantic", tone: "warn" },
+                title: activeVariant.hardwareReason
+              })
+            : null,
+          ink.downloading || ink.paused
+            ? SettingsRow(h, {
+                key: "app-local-model-cancel",
+                label: "Inkling download",
+                control: ghostButton(
+                  h,
+                  "Cancel",
+                  "app-local-model-cancel-btn",
+                  AppMsg.LocalModelClickedCancel(),
+                  ink.paused && (anyStoreDownloadActive || dsparkBusy || busy)
+                )
+              })
+            : null,
+          activeVariant?.installed
+            ? SettingsRow(h, {
+                key: "app-local-model-files",
+                label: "Inkling files",
+                control: h.span.class("oa-settings-value").children(
+                  ghostButton(
+                    h,
+                    "Verify",
+                    "app-local-model-verify-btn",
+                    AppMsg.LocalModelClickedVerify({ variantId: activeVariant.id }),
+                    busy
+                  ),
+                  ghostButton(
+                    h,
+                    "Delete",
+                    "app-local-model-delete-btn",
+                    AppMsg.LocalModelClickedDelete({ variantId: activeVariant.id }),
+                    busy
+                  )
+                )
+              })
+            : null,
+          SettingsRow(h, {
+            key: "app-local-model-dspark",
+            ring: dsparkDownloading
+              ? namedRing("working", "Downloading", "app-local-model-dspark-badge")
+              : dsparkVerifying
+                ? namedRing("working", "Verifying", "app-local-model-dspark-badge")
+                : dsparkActive
+                  ? namedRing("ok", "Active", "app-local-model-dspark-badge")
+                  : lm.dspark.installed
+                    ? lm.dspark.enabled
+                      ? namedRing("ok", "Installed", "app-local-model-dspark-badge")
+                      : namedRing("idle", "Installed (Off)", "app-local-model-dspark-badge")
+                    : namedRing("idle", "Not installed", "app-local-model-dspark-badge"),
+            pair: {
+              primary: "DSpark fast decode",
+              muted: formatLocalBytes(lm.dspark.expectedBytes ?? 635_801_416)
+            },
+            testId: "app-local-model-dspark",
+            control: h.span.class("oa-settings-value").children(
+              dsparkBusy
+                ? ghostButton(
+                    h,
+                    "Cancel",
+                    "app-local-model-dspark-cancel-btn",
+                    AppMsg.LocalModelClickedCancel()
+                  )
+                : lm.dspark.installed
+                  ? ghostButton(
+                      h,
+                      "Remove",
+                      "app-local-model-dspark-remove-btn",
+                      AppMsg.LocalModelClickedRemoveDspark(),
+                      busy
+                    )
+                  : ghostButton(
+                      h,
+                      "Install",
+                      "app-local-model-dspark-install-btn",
+                      AppMsg.LocalModelClickedInstallDspark(),
+                      !hw.supported || anyStoreDownloadActive || busy
+                    ),
+              Switch(h, {
+                checked: lm.dspark.installed && lm.dspark.enabled,
+                disabled: !hw.supported || busy || lm.server.state === "starting",
+                ariaLabel: "Enable Fast Decode (DSpark)",
+                testId: "app-local-model-dspark-switch",
+                onCheckedChange: (checked) => AppMsg.LocalModelToggledDspark({ enabled: checked })
+              })
+            )
+          }),
+          dsparkBusy
+            ? SettingsRow(h, {
+                key: "app-local-model-dspark-progress",
+                ring: { state: "working" },
+                title: dsparkProgressLabel,
+                testId: "app-local-model-dspark-progress",
+                mainTestId: "app-local-model-dspark-progress-text"
+              })
+            : null
+        ]
+      : []
+
+  const qwen4FoldRows = (() => {
+    if (!showQwen4 || q4 === null) return []
+    const q4VariantItems = qwen4Variants.map(fileItem)
+    const activePleSplit = activeQwen4Variant
+      ? formatPleMemorySplitSubtitle(activeQwen4Variant)
+      : null
+    const shardSuffix =
+      activeQwen4Variant?.shardCount && activeQwen4Variant.shardCount > 1
+        ? ` (${activeQwen4Variant.shardCount} shards)`
+        : ""
+    const pleSubtitleText = activePleSplit
+      ? `Memory split: ${activePleSplit}${shardSuffix} · ${activeQwen4Variant!.minRamGB} GB+ Mac / ${activeQwen4Variant!.minVramGB} GB CUDA`
+      : "Memory split: GPU-resident MoE + QSA weights + disk-mapped Per-Layer Embedding (PLE) n-gram table"
+    const memorySplit = `${pleSubtitleText}${
+      activeQwen4Variant?.estimatedDeviceGiB !== undefined
+        ? ` · Est. ${activeQwen4Variant.estimatedDeviceGiB.toFixed(1)} GiB GPU / ${(activeQwen4Variant.estimatedHostGiB ?? 0).toFixed(1)} GiB Host`
+        : ""
+    }${
+      activeQwen4Variant?.measuredTokPerSec !== undefined
+        ? ` · Verified ${Math.round(activeQwen4Variant.measuredTokPerSec)} tok/s${activeQwen4Variant.verifiedTools ? " · Tools" : ""}${activeQwen4Variant.verifiedVision ? " · Vision" : ""}`
+        : ""
+    }`
+    const companionCommon = {
+      lm,
+      hwSupported: hw.supported,
+      otherDownloadBusy: anyStoreDownloadActive,
+      actionBusy: busy,
+      qwen4ServerStarting: q4.server.state === "starting"
+    }
+    return [
+      SettingsRow(h, {
+        key: "app-local-model-qwen4-variant",
+        label: "Qwen4 file",
+        control: Select(h, {
+          key: "app-local-model-qwen4-variant-select",
+          props: {
+            value: activeQwen4Variant?.id ?? q4.activeVariantId,
+            items: q4VariantItems,
+            size: "xs",
+            variant: "outline",
+            disabled: q4View.downloading || q4View.verifying,
+            ariaLabel: "Qwen4 35B-A3B local model variant",
+            testId: "app-local-model-qwen4-variant-select"
+          },
+          onEmit: {
+            Picked: ({ value }) => AppMsg.LocalModelSelectedVariant({ variantId: value })
+          }
+        })
+      }),
+      SettingsRow(h, {
+        key: "app-local-model-qwen4-memory-split",
+        icon: "cpu",
+        title: memorySplit,
+        mainTestId: "app-local-model-qwen4-memory-split"
+      }),
+      activeQwen4Variant &&
+      hw.supported &&
+      !activeQwen4Variant.supportedOnHardware &&
+      activeQwen4Variant.hardwareReason.length > 0
+        ? SettingsRow(h, {
+            key: "app-local-model-qwen4-hw-reason",
+            ring: { state: "semantic", tone: "warn" },
+            title: activeQwen4Variant.hardwareReason,
+            mainTestId: "app-local-model-qwen4-hw-reason"
+          })
+        : null,
+      ...progressRows(
+        q4View,
+        "app-local-model-qwen4",
+        "app-local-model-qwen4-download-source-badge",
+        activeQwen4Variant !== null && lm.download.variantId === activeQwen4Variant.id
+      ),
+      q4View.downloading || q4View.paused
+        ? SettingsRow(h, {
+            key: "app-local-model-qwen4-cancel",
+            label: "Qwen4 download",
+            control: ghostButton(
+              h,
+              "Cancel",
+              "app-local-model-qwen4-cancel-btn",
+              AppMsg.LocalModelClickedCancel(),
+              q4View.paused && (anyStoreDownloadActive || busy)
+            )
+          })
+        : null,
+      activeQwen4Variant?.installed
+        ? SettingsRow(h, {
+            key: "app-local-model-qwen4-files",
+            label: "Qwen4 files",
+            control: h.span.class("oa-settings-value").children(
+              ghostButton(
+                h,
+                "Test",
+                "app-local-model-qwen4-qualify-btn",
+                AppMsg.LocalModelClickedQualify({ variantId: activeQwen4Variant.id }),
+                busy
+              ),
+              ghostButton(
+                h,
+                "Verify",
+                "app-local-model-qwen4-verify-btn",
+                AppMsg.LocalModelClickedVerify({ variantId: activeQwen4Variant.id }),
+                busy
+              )
+            )
+          })
+        : null,
+      ...renderQwen4CompanionRows(h, {
+        ...companionCommon,
+        companion: q4.mtp,
+        companionId: "qwen4-mtp-q4km",
+        testIdPrefix: "app-local-model-qwen4-mtp",
+        label: "MTP turbo decode",
+        switchAriaLabel: "Enable Qwen4 Turbo Decode (MTP)"
+      }),
+      ...renderQwen4CompanionRows(h, {
+        ...companionCommon,
+        companion: q4.mmproj,
+        companionId: "qwen4-mmproj-bf16",
+        testIdPrefix: "app-local-model-qwen4-mmproj",
+        label: "Vision encoder",
+        switchAriaLabel: "Enable Qwen4 Vision Encoder"
+      }),
+      SettingsRow(h, {
+        key: "app-local-model-qwen4-ctx-row",
+        pair: {
+          primary: "Qwen4 context",
+          muted: `max ${formatContextCompact(q4.maxContextTokens)}`
+        },
+        testId: "app-local-model-qwen4-ctx-row",
+        control: Select(h, {
+          key: "app-local-model-qwen4-ctx-select",
+          props: {
+            value: String(q4.contextTokens),
+            items: buildQwen4ContextSelectItems(q4),
+            size: "xs",
+            variant: "outline",
+            ariaLabel: "Qwen4 context window",
+            testId: "app-local-model-qwen4-ctx-select"
+          },
+          onEmit: {
+            Picked: ({ value }) => AppMsg.LocalModelSelectedQwen4Context({ value })
+          }
+        })
+      })
+    ]
+  })()
 
   const ctxItems = [
     { value: "0", label: `Auto (${Math.round(hw.recommendedCtx / 1024)}K)` },
@@ -229,1188 +858,185 @@ export const renderLocalModelsSettingsCard = (
     { value: "high", label: "High" }
   ]
   const swarm = lm.swarmSeeding ?? null
-  const activeSourceBadge = dlMatchesActive ? formatDownloadSourceBadge(lm.download) : null
-  const q4SourceBadge =
-    q4 !== null && activeQwen4Variant !== null && lm.download.variantId === activeQwen4Variant.id
-      ? formatDownloadSourceBadge(lm.download)
-      : null
 
-  const freeDiskHint =
-    hw.freeDiskBytes > 0 ? ` · ${formatLocalBytes(hw.freeDiskBytes)} free` : ""
-
-  const selectedIsQwen4 = isPsionicQwen4Model(model.selectedModel)
-  const calloutVariant = selectedIsQwen4 ? activeQwen4Variant : activeVariant
-  const calloutInstalled = selectedIsQwen4
-    ? Boolean(q4?.installed ?? activeQwen4Variant?.installed)
-    : Boolean(activeVariant?.installed)
-  const calloutModelTitle = selectedIsQwen4 ? "Qwen4 35B-A3B" : "Inkling 2 Mini"
-
-  return h.section
-    .key("app-settings-local-models")
-    .class("oa-app-local-card")
-    .attrs({
-      "data-testid": "app-settings-local-models",
-      "data-highlighted": model.localModelHighlight ? "true" : "false"
-    })
-    .children(
-      // Header
-      h.div.class("oa-app-local-header").children(
-        h.div.class("flex flex-col gap-0.5 min-w-0").children(
-          h.div.class("flex items-center gap-2").children(
-            h.h3.class("text-sm font-semibold text-primary").children("Local Models (Psionic)"),
-            Badge(h, {
-              color: "secondary",
-              variant: "soft",
-              size: "sm",
-              pill: true,
-              attrs: { "data-testid": "app-local-model-cost-badge" },
-              children: "$0.00 (Local)"
-            })
-          ),
-          h.p
-            .class("text-xs text-secondary")
-            .children(
-              q4 !== null
-                ? "Run Inkling 2 Mini and Qwen4 35B-A3B locally on your GPU with zero cloud inference cost ($0.00)."
-                : "Run Inkling 2 Mini locally on your GPU with zero cloud inference cost."
-            )
+  const advanced = SettingsAdvanced(h, {
+    id: LOCAL_MODELS_ADVANCED_ID,
+    openIds: model.settingsAdvancedOpen,
+    onToggle: (id, open) => AppMsg.SettingsToggledAdvanced({ id, open }),
+    testId: "app-local-model-advanced",
+    rows: [
+      hw.probed
+        ? SettingsRow(h, {
+            key: "app-local-model-hardware-detail",
+            icon: "laptop",
+            title: `${formatLocalHardwareSummary(hw)}${hw.driverVersion ? ` · Driver ${hw.driverVersion}` : ""}${freeDisk}`,
+            mainTestId: "app-local-model-hardware-detail"
+          })
+        : null,
+      hw.probed && (contention || !hw.supported) && hw.reason
+        ? SettingsRow(h, {
+            key: "app-local-model-hardware-reason",
+            ring: { state: "semantic", tone: "warn" },
+            title: hw.reason
+          })
+        : null,
+      SettingsRow(h, {
+        key: "app-local-model-server",
+        ring: lm.server.state === "ready"
+          ? { state: "semantic", tone: "ok" }
+          : lm.server.state === "starting"
+            ? { state: "working" }
+            : lm.server.state === "failed"
+              ? { state: "semantic", tone: "alert" }
+              : {},
+        pair: { primary: "Server", muted: serverLabel, testId: "app-local-model-server-badge" },
+        testId: "app-local-model-server",
+        control: h.span.class("oa-settings-value").children(
+          serverRunning
+            ? ghostButton(
+                h,
+                "Restart",
+                "app-local-model-server-restart",
+                AppMsg.LocalModelClickedServerRestart(),
+                busy
+              )
+            : null,
+          ghostButton(h, "Open log", "app-local-model-open-log", AppMsg.LocalModelClickedOpenLog())
         )
-      ),
-
-      // Hardware row + live re-probe + VRAM contention / driver diagnostics (#14358)
-      !hw.probed
-        ? h.div
-            .class("oa-app-local-hw-row")
-            .attrs({ "data-testid": "app-local-model-hardware" })
-            .children(
-              LoadingIndicator(h, { size: 12, label: "Probing hardware" }),
-              h.span.class("text-xs text-secondary").children("Checking local GPU and memory…")
-            )
-        : hw.supported && !hw.temporarilyBlocked
-          ? h.div
-              .class("oa-app-local-hw-row")
-              .attrs({ "data-testid": "app-local-model-hardware" })
-              .children(
-                h.div.class("flex items-center gap-2 min-w-0").children(
-                  Icon(h, { name: "laptop", size: 14 }),
-                  h.span
-                    .class("text-xs text-primary truncate")
-                    .children(
-                      `${formatLocalHardwareSummary(hw)}${hw.driverVersion ? ` · Driver ${hw.driverVersion}` : ""}${freeDiskHint}`
-                    )
-                ),
-                h.div.class("flex items-center gap-1.5 shrink-0").children(
-                  Badge(h, {
-                    color: "success",
-                    variant: "soft",
-                    size: "sm",
-                    pill: true,
-                    children:
-                      hw.devices && hw.devices.length > 1
-                        ? `Supported (${hw.devices.length} GPUs)`
-                        : "Supported"
-                  }),
-                  Button(h, {
-                    color: "secondary",
-                    variant: "ghost",
-                    size: "xs",
-                    disabled: model.localModelActionBusy,
-                    attrs: { "data-testid": "app-local-model-reprobe-btn" },
-                    onClick: AppMsg.LocalModelClickedReprobeHardware(),
-                    children: "Re-probe"
-                  })
-                )
-              )
-          : hw.verdict === "LM_HW_VRAM_CONTENTION" || hw.temporarilyBlocked
-            ? h.div.class("flex flex-col gap-2").children(
-                Alert(h, {
-                  color: "warning",
-                  variant: "soft",
-                  title: "GPU memory temporarily occupied by another process",
-                  description:
-                    hw.reason ||
-                    "Your GPU has enough total capacity, but free VRAM is currently occupied. Close other GPU apps and click Re-probe Hardware.",
-                  attrs: { "data-testid": "app-local-model-vram-contention" }
-                }),
-                h.div.class("flex items-center justify-end").children(
-                  Button(h, {
-                    color: "secondary",
-                    variant: "outline",
-                    size: "xs",
-                    disabled: model.localModelActionBusy,
-                    attrs: { "data-testid": "app-local-model-reprobe-btn" },
-                    onClick: AppMsg.LocalModelClickedReprobeHardware(),
-                    children: "Re-probe Hardware"
-                  })
-                )
-              )
-            : h.div.class("flex flex-col gap-2").children(
-                Alert(h, {
-                  color: "warning",
-                  variant: "soft",
-                  title:
-                    hw.verdict === "LM_HW_DRIVER_TOO_OLD"
-                      ? "GPU driver update required for local inference"
-                      : "Local inference unavailable on this device",
-                  description:
-                    hw.reason ||
-                    "Requires Apple Silicon ≥ 12 GB RAM or NVIDIA GPU ≥ 8 GB VRAM. OpenAgents Cloud remains available.",
-                  attrs: { "data-testid": "app-local-model-unsupported" }
-                }),
-                h.div.class("flex items-center justify-end").children(
-                  Button(h, {
-                    color: "secondary",
-                    variant: "outline",
-                    size: "xs",
-                    disabled: model.localModelActionBusy,
-                    attrs: { "data-testid": "app-local-model-reprobe-btn" },
-                    onClick: AppMsg.LocalModelClickedReprobeHardware(),
-                    children: "Re-probe Hardware"
-                  })
-                )
-              ),
-
-      // Transactional rollback notice (#14360)
-      lm.rollbackNotice
-        ? Alert(h, {
-            color: "warning",
-            variant: "soft",
-            title: `Rolled back to ${lm.rollbackNotice.restoredVariantId}`,
-            description: `Activating ${lm.rollbackNotice.failedVariantId} failed (${lm.rollbackNotice.reason}). Your previous verified local model remains active.`,
-            attrs: { "data-testid": "app-local-model-rollback-alert" }
+      }),
+      lm.server.state === "failed" && lm.server.error
+        ? SettingsRow(h, {
+            key: "app-local-model-server-error",
+            ring: { state: "semantic", tone: "alert" },
+            title: lm.server.error,
+            mainTestId: "app-local-model-server-error"
           })
         : null,
-
-      // Instant-start bootstrap status banner (#14360)
-      lm.bootstrap &&
-      lm.bootstrap.phase !== "idle" &&
-      lm.bootstrap.phase !== "ready" &&
-      lm.bootstrap.statusText
-        ? Alert(h, {
-            color: lm.bootstrap.phase === "failed" ? "danger" : "info",
-            variant: "soft",
-            title:
-              lm.bootstrap.phase === "failed"
-                ? "Starter-to-Qwen4 upgrade failed"
-                : "Instant-Start Local Upgrade",
-            description: lm.bootstrap.statusText,
-            attrs: { "data-testid": "app-local-model-bootstrap-banner" }
+      telemetryLine !== null
+        ? SettingsRow(h, {
+            key: "app-local-model-telemetry",
+            icon: "zap",
+            title: telemetryLine,
+            mainTestId: "app-local-model-telemetry"
           })
         : null,
-
-      // Highlight callout when user picks local model before weights are downloaded
-      model.localModelHighlight && calloutVariant && !calloutInstalled && hw.supported
-        ? Alert(h, {
-            color: "info",
-            variant: "soft",
-            title: "Download required for local inference",
-            description: `Download ${calloutVariant.name} (${formatLocalBytes(calloutVariant.expectedBytes)}) below to run ${calloutModelTitle} locally at $0.00.`,
-            attrs: { "data-testid": "app-local-model-download-callout" }
-          })
-        : null,
-
-      // Inkling 2 Mini variant selector + primary action buttons
-      inklingVariants.length > 0
-        ? h.div
-            .class("oa-app-local-section")
-            .attrs({ "data-testid": "app-local-model-variant-row" })
-            .children(
-              h.div.class("flex items-center justify-between gap-2").children(
-                h.span.class("text-xs font-medium text-secondary").children(
-                  q4 !== null ? "Inkling 2 Mini — Model Variant" : "Model Variant"
-                ),
-                Badge(h, {
-                  color: variantBadge.color,
-                  variant: "soft",
-                  size: "sm",
-                  pill: true,
-                  attrs: { "data-testid": "app-local-model-variant-badge" },
-                  children: variantBadge.label
-                })
-              ),
-              h.div.class("oa-app-local-controls").children(
-                h.div.class("min-w-0 flex-1").children(
-                  Select(h, {
-                    key: "app-local-model-variant-select",
-                    props: {
-                      value: activeVariant?.id ?? lm.activeVariantId,
-                      items: variantItems,
-                      size: "sm",
-                      variant: "outline",
-                      block: true,
-                      disabled: isDownloading || isVerifying,
-                      ariaLabel: "Local model variant",
-                      testId: "app-local-model-variant-select"
-                    },
-                    onEmit: {
-                      Picked: ({ value }) => AppMsg.LocalModelSelectedVariant({ variantId: value })
-                    }
-                  })
-                ),
-                h.div.class("flex items-center gap-1.5 shrink-0").children(
-                  isDownloading
-                    ? [
-                        Button(h, {
-                          color: "secondary",
-                          variant: "outline",
-                          size: "xs",
-                          attrs: { "data-testid": "app-local-model-pause-btn" },
-                          onClick: AppMsg.LocalModelClickedPause(),
-                          children: "Pause"
-                        }),
-                        Button(h, {
-                          color: "danger",
-                          variant: "ghost",
-                          size: "xs",
-                          attrs: { "data-testid": "app-local-model-cancel-btn" },
-                          onClick: AppMsg.LocalModelClickedCancel(),
-                          children: "Cancel"
-                        })
-                      ]
-                    : isVerifying
-                      ? [
-                          Button(h, {
-                            color: "secondary",
-                            variant: "outline",
-                            size: "xs",
-                            disabled: true,
-                            attrs: { "data-testid": "app-local-model-verifying-btn" },
-                            children: [
-                              LoadingIndicator(h, { size: 12, label: "Verifying" }),
-                              h.span("Verifying…")
-                            ]
-                          })
-                        ]
-                      : isPaused
-                        ? [
-                            Button(h, {
-                              color: "primary",
-                              variant: "solid",
-                              size: "xs",
-                              disabled: anyStoreDownloadActive || dsparkBusy || model.localModelActionBusy,
-                              attrs: { "data-testid": "app-local-model-resume-btn" },
-                              onClick: AppMsg.LocalModelClickedResume({
-                                variantId: activeVariant?.id
-                              }),
-                              children: "Resume"
-                            }),
-                            Button(h, {
-                              color: "danger",
-                              variant: "ghost",
-                              size: "xs",
-                              disabled: anyStoreDownloadActive || dsparkBusy || model.localModelActionBusy,
-                              attrs: { "data-testid": "app-local-model-cancel-btn" },
-                              onClick: AppMsg.LocalModelClickedCancel(),
-                              children: "Cancel"
-                            })
-                          ]
-                        : activeVariant?.installed
-                          ? [
-                              Button(h, {
-                                color: "secondary",
-                                variant: "outline",
-                                size: "xs",
-                                disabled: model.localModelActionBusy,
-                                attrs: { "data-testid": "app-local-model-verify-btn" },
-                                onClick: AppMsg.LocalModelClickedVerify({
-                                  variantId: activeVariant.id
-                                }),
-                                children: "Verify SHA-256"
-                              }),
-                              Button(h, {
-                                color: "danger",
-                                variant: "ghost",
-                                size: "xs",
-                                disabled: model.localModelActionBusy,
-                                attrs: { "data-testid": "app-local-model-delete-btn" },
-                                onClick: AppMsg.LocalModelClickedDelete({
-                                  variantId: activeVariant.id
-                                }),
-                                children: "Delete"
-                              })
-                            ]
-                          : activeVariant?.isCustom
-                            ? [
-                                Button(h, {
-                                  color: "primary",
-                                  variant: "solid",
-                                  size: "xs",
-                                  disabled: !hw.supported || model.localModelActionBusy,
-                                  attrs: { "data-testid": "app-local-model-import-primary-btn" },
-                                  onClick: AppMsg.LocalModelClickedImportGguf(),
-                                  children: "Import .gguf…"
-                                })
-                              ]
-                            : [
-                                Button(h, {
-                                  color: "primary",
-                                  variant: "solid",
-                                  size: "xs",
-                                  disabled: downloadDisabled,
-                                  attrs: { "data-testid": "app-local-model-download-btn" },
-                                  onClick: AppMsg.LocalModelClickedDownload({
-                                    variantId: activeVariant?.id
-                                  }),
-                                  children: [
-                                    Icon(h, { name: "download", size: 12 }),
-                                    h.span(
-                                      activeVariant && activeVariant.expectedBytes > 0
-                                        ? `Download (${formatLocalBytes(activeVariant.expectedBytes)})`
-                                        : "Download"
-                                    )
-                                  ]
-                                })
-                              ]
-                )
-              ),
-
-              activeVariant &&
-              hw.supported &&
-              !activeVariant.supportedOnHardware &&
-              activeVariant.hardwareReason.length > 0
-                ? h.p.class("text-xs text-tertiary").children(activeVariant.hardwareReason)
-                : null,
-
-              activeVariant && activeVariant.requiresHFToken && !lm.hfTokenConfigured && !activeVariant.installed
-                ? Alert(h, {
-                    color: "info",
-                    variant: "soft",
-                    title: "Hugging Face token required",
-                    description:
-                      "This gated variant requires a Hugging Face read token. Open Advanced below to save your token.",
-                    attrs: { "data-testid": "app-local-model-hf-notice" }
-                  })
-                : null,
-
-              // Live download / verify progress bar
-              showProgress
-                ? h.div
-                    .class("oa-app-local-progress")
-                    .attrs({ "data-testid": "app-local-model-progress" })
-                    .children(
-                      h.div
-                        .class("oa-app-local-progress-track")
-                        .attrs({
-                          role: "progressbar",
-                          "aria-valuemin": "0",
-                          "aria-valuemax": "100",
-                          "aria-valuenow": String(progressPct),
-                          "aria-label": isVerifying ? "Verification progress" : "Download progress"
-                        })
-                        .children(
-                          h.div
-                            .class("oa-app-local-progress-fill")
-                            .style({ width: `${progressPct}%` })
-                        ),
-                      h.div.class("flex items-center justify-between gap-2 flex-wrap").children(
-                        h.div
-                          .class("oa-app-local-progress-meta")
-                          .attrs({ "data-testid": "app-local-model-progress-text" })
-                          .children(progressLabel),
-                        activeSourceBadge
-                          ? Badge(h, {
-                              color: activeSourceBadge.color,
-                              variant: "soft",
-                              size: "sm",
-                              pill: true,
-                              attrs: { "data-testid": "app-local-model-download-source-badge" },
-                              children: activeSourceBadge.label
-                            })
-                          : null
-                      )
-                    )
-                : null
-            )
-        : null,
-
-      // Fast Decode (DSpark, +640 MB) 1-click companion control row for Inkling 2 Mini
-      inklingVariants.length > 0
-        ? h.div
-            .class("oa-app-local-dspark-row")
-            .attrs({ "data-testid": "app-local-model-dspark" })
-            .children(
-              h.div.class("flex flex-col gap-1 min-w-0 flex-1").children(
-                h.div.class("flex items-center gap-2 flex-wrap").children(
-                  Icon(h, { name: "zap", size: 13 }),
-                  h.span
-                    .class("text-xs font-medium text-primary")
-                    .children("Fast Decode (DSpark, +640 MB)"),
-                  Badge(h, {
-                    color: dsparkBadge.color,
-                    variant: "soft",
-                    size: "sm",
-                    pill: true,
-                    attrs: { "data-testid": "app-local-model-dspark-badge" },
-                    children: dsparkBadge.label
-                  })
-                ),
-                h.span.class("text-xs text-tertiary").children(
-                  dsparkActive
-                    ? `${lm.dspark.fileName} active for bit-exact speculative code decoding.`
-                    : lm.dspark.installed
-                      ? lm.dspark.enabled
-                        ? `${lm.dspark.fileName} (${dsparkSizeLabel}) verified alongside base weights.`
-                        : `${lm.dspark.fileName} installed on disk (disabled via INK_DSPARK=0).`
-                      : `Downloads ${lm.dspark.fileName} (${dsparkSizeLabel}) with SHA-256 verification for 1.5–2.6× faster decode.`
-                ),
-                dsparkBusy
-                  ? h.div
-                      .class("oa-app-local-progress")
-                      .attrs({ "data-testid": "app-local-model-dspark-progress" })
-                      .children(
-                        h.div
-                          .class("oa-app-local-progress-track")
-                          .attrs({
-                            role: "progressbar",
-                            "aria-valuemin": "0",
-                            "aria-valuemax": "100",
-                            "aria-valuenow": String(dsparkProgressPct),
-                            "aria-label": dsparkVerifying
-                              ? "DSpark verification progress"
-                              : "DSpark download progress"
-                          })
-                          .children(
-                            h.div
-                              .class("oa-app-local-progress-fill")
-                              .style({ width: `${dsparkProgressPct}%` })
-                          ),
-                        h.div
-                          .class("oa-app-local-progress-meta")
-                          .attrs({ "data-testid": "app-local-model-dspark-progress-text" })
-                          .children(dsparkProgressLabel)
-                      )
-                  : null
-              ),
-              h.div.class("flex items-center gap-2 shrink-0").children(
-                dsparkBusy
-                  ? Button(h, {
-                      color: "danger",
-                      variant: "ghost",
-                      size: "xs",
-                      attrs: { "data-testid": "app-local-model-dspark-cancel-btn" },
-                      onClick: AppMsg.LocalModelClickedCancel(),
-                      children: "Cancel"
-                    })
-                  : lm.dspark.installed
-                    ? Button(h, {
-                        color: "danger",
-                        variant: "ghost",
-                        size: "xs",
-                        disabled: model.localModelActionBusy,
-                        attrs: { "data-testid": "app-local-model-dspark-remove-btn" },
-                        onClick: AppMsg.LocalModelClickedRemoveDspark(),
-                        children: "Remove DSpark"
-                      })
-                    : Button(h, {
-                        color: "secondary",
-                        variant: "outline",
-                        size: "xs",
-                        disabled:
-                          !hw.supported || anyStoreDownloadActive || model.localModelActionBusy,
-                        attrs: { "data-testid": "app-local-model-dspark-install-btn" },
-                        onClick: AppMsg.LocalModelClickedInstallDspark(),
-                        children: [Icon(h, { name: "download", size: 12 }), h.span("Install DSpark")]
-                      }),
-                Switch(h, {
-                  checked: lm.dspark.installed && lm.dspark.enabled,
-                  disabled: !hw.supported || model.localModelActionBusy || lm.server.state === "starting",
-                  ariaLabel: "Enable Fast Decode (DSpark)",
-                  testId: "app-local-model-dspark-switch",
-                  onCheckedChange: (checked) => AppMsg.LocalModelToggledDspark({ enabled: checked })
-                })
-              )
-            )
-        : null,
-
-      // Qwen4 35B-A3B (MoE + QSA + PLE) section with variants, PLE memory split, MTP & Vision companions, and 256K/1M context
-      q4 !== null && qwen4Variants.length > 0
-        ? (() => {
-            const q4DlMatches =
-              activeQwen4Variant !== null && lm.download.variantId === activeQwen4Variant.id
-            const q4Downloading =
-              activeQwen4Variant?.state === "downloading" ||
-              (q4DlMatches && lm.download.phase === "downloading")
-            const q4Verifying =
-              activeQwen4Variant?.state === "verifying" ||
-              (q4DlMatches && lm.download.phase === "verifying")
-            const q4Paused =
-              !q4Downloading &&
-              !q4Verifying &&
-              (activeQwen4Variant?.state === "paused" ||
-                (q4DlMatches && lm.download.phase === "paused"))
-            const q4ShowProgress = q4Downloading || q4Verifying || q4Paused
-            const q4DlBytes = q4DlMatches
-              ? lm.download.downloadedBytes
-              : (activeQwen4Variant?.downloadedBytes ?? 0)
-            const q4TotalBytes = q4DlMatches
-              ? lm.download.totalBytes
-              : (activeQwen4Variant?.expectedBytes ?? 0)
-            const q4Pct = q4DlMatches
-              ? q4Verifying
-                ? lm.download.verifyPct
-                : lm.download.pct
-              : q4TotalBytes > 0
-                ? Math.min(100, Math.round((q4DlBytes / q4TotalBytes) * 100))
-                : 0
-            const q4EtaText = q4DlMatches ? formatLocalEta(lm.download.etaSeconds) : ""
-            const q4ProgressLabel = q4Verifying
-              ? `Verifying Qwen4 SHA-256… ${q4Pct}%`
-              : q4Paused
-                ? `Paused · ${formatLocalBytes(q4DlBytes)} / ${formatLocalBytes(q4TotalBytes)} (${q4Pct}%)`
-                : `${formatLocalBytes(q4DlBytes)} / ${formatLocalBytes(q4TotalBytes)} · ${formatLocalSpeed(lm.download.bytesPerSec)}${q4EtaText ? ` · ETA ${q4EtaText}` : ""}`
-
-            const q4VariantItems = qwen4Variants.map((v) => {
-              const sizeText = v.expectedBytes > 0 ? formatLocalBytes(v.expectedBytes) : "Local .gguf"
-              const pleText = formatPleMemorySplitSubtitle(v)
-              const floorText = `${v.minRamGB} GB Mac / ${v.minVramGB} GB CUDA`
-              const readySuffix = v.installed ? " · Ready" : ""
-              return {
-                value: v.id,
-                label: pleText
-                  ? `${v.name} · ${pleText} · ${floorText}${readySuffix}`
-                  : `${v.name} · ${sizeText} · ${floorText}${readySuffix}`
-              }
-            })
-
-            const q4Badge: {
-              readonly label: string
-              readonly color: "secondary" | "success" | "warning" | "danger" | "info"
-            } =
-              activeQwen4Variant === null
-                ? { label: "Unavailable", color: "secondary" }
-                : q4Downloading
-                  ? { label: "Downloading", color: "info" }
-                  : q4Verifying
-                    ? { label: "Verifying", color: "info" }
-                    : q4Paused
-                      ? { label: "Paused", color: "warning" }
-                      : activeQwen4Variant.state === "error"
-                        ? { label: "Error", color: "danger" }
-                        : activeQwen4Variant.installed
-                          ? q4.binaryAvailable
-                            ? { label: "Ready", color: "success" }
-                            : { label: "Weights ready (sidecar missing)", color: "warning" }
-                          : !activeQwen4Variant.supportedOnHardware && hw.probed
-                            ? { label: "Unsupported", color: "warning" }
-                            : { label: "Not downloaded", color: "secondary" }
-
-            const activePleSplit = activeQwen4Variant
-              ? formatPleMemorySplitSubtitle(activeQwen4Variant)
-              : null
-            const shardSuffix =
-              activeQwen4Variant?.shardCount && activeQwen4Variant.shardCount > 1
-                ? ` (${activeQwen4Variant.shardCount} shards)`
-                : ""
-            const pleSubtitleText = activePleSplit
-              ? `Memory split: ${activePleSplit}${shardSuffix} · ${activeQwen4Variant!.minRamGB} GB+ Mac / ${activeQwen4Variant!.minVramGB} GB CUDA`
-              : "Memory split: GPU-resident MoE + QSA weights + disk-mapped Per-Layer Embedding (PLE) n-gram table"
-
-            const q4DownloadDisabled =
-              !hw.supported ||
-              !activeQwen4Variant ||
-              !activeQwen4Variant.supportedOnHardware ||
-              activeQwen4Variant.isCustom ||
-              anyStoreDownloadActive ||
-              model.localModelActionBusy
-
-            const mtpSizeLabel = formatDecimalGb(q4.mtp.expectedBytes || 1_288_913_120)
-            const mmprojSizeLabel = formatDecimalGb(q4.mmproj.expectedBytes || 902_822_368)
-            const q4CtxItems = buildQwen4ContextSelectItems(q4)
-
-            return h.div
-              .key("app-local-model-qwen4-section")
-              .class("flex flex-col gap-2.5 pt-2 border-t border-subtle")
-              .attrs({ "data-testid": "app-local-model-qwen4-section" })
-              .children(
-                // Qwen4 variant selector + PLE memory split
-                h.div.class("oa-app-local-section").children(
-                  h.div.class("flex items-center justify-between gap-2 flex-wrap").children(
-                    h.div.class("flex items-center gap-2 flex-wrap").children(
-                      h.span
-                        .class("text-xs font-semibold text-primary")
-                        .children("Qwen4 35B-A3B (Local)"),
-                      Badge(h, {
-                        color: "secondary",
-                        variant: "soft",
-                        size: "sm",
-                        pill: true,
-                        attrs: { "data-testid": "app-local-model-qwen4-cost-badge" },
-                        children: "Local · Free ($0.00)"
-                      })
-                    ),
-                    Badge(h, {
-                      color: q4Badge.color,
-                      variant: "soft",
-                      size: "sm",
-                      pill: true,
-                      attrs: { "data-testid": "app-local-model-qwen4-badge" },
-                      children: q4Badge.label
-                    })
-                  ),
-                  h.div.class("oa-app-local-controls").children(
-                    h.div.class("min-w-0 flex-1").children(
-                      Select(h, {
-                        key: "app-local-model-qwen4-variant-select",
-                        props: {
-                          value: activeQwen4Variant?.id ?? q4.activeVariantId,
-                          items: q4VariantItems,
-                          size: "sm",
-                          variant: "outline",
-                          block: true,
-                          disabled: q4Downloading || q4Verifying,
-                          ariaLabel: "Qwen4 35B-A3B local model variant",
-                          testId: "app-local-model-qwen4-variant-select"
-                        },
-                        onEmit: {
-                          Picked: ({ value }) =>
-                            AppMsg.LocalModelSelectedVariant({ variantId: value })
-                        }
-                      })
-                    ),
-                    h.div.class("flex items-center gap-1.5 shrink-0").children(
-                      q4Downloading
-                        ? [
-                            Button(h, {
-                              color: "secondary",
-                              variant: "outline",
-                              size: "xs",
-                              attrs: { "data-testid": "app-local-model-qwen4-pause-btn" },
-                              onClick: AppMsg.LocalModelClickedPause(),
-                              children: "Pause"
-                            }),
-                            Button(h, {
-                              color: "danger",
-                              variant: "ghost",
-                              size: "xs",
-                              attrs: { "data-testid": "app-local-model-qwen4-cancel-btn" },
-                              onClick: AppMsg.LocalModelClickedCancel(),
-                              children: "Cancel"
-                            })
-                          ]
-                        : q4Verifying
-                          ? [
-                              Button(h, {
-                                color: "secondary",
-                                variant: "outline",
-                                size: "xs",
-                                disabled: true,
-                                attrs: { "data-testid": "app-local-model-qwen4-verifying-btn" },
-                                children: [
-                                  LoadingIndicator(h, { size: 12, label: "Verifying Qwen4" }),
-                                  h.span("Verifying…")
-                                ]
-                              })
-                            ]
-                          : q4Paused
-                            ? [
-                                Button(h, {
-                                  color: "primary",
-                                  variant: "solid",
-                                  size: "xs",
-                                  disabled: anyStoreDownloadActive || model.localModelActionBusy,
-                                  attrs: { "data-testid": "app-local-model-qwen4-resume-btn" },
-                                  onClick: AppMsg.LocalModelClickedResume({
-                                    variantId: activeQwen4Variant?.id
-                                  }),
-                                  children: "Resume"
-                                }),
-                                Button(h, {
-                                  color: "danger",
-                                  variant: "ghost",
-                                  size: "xs",
-                                  disabled: anyStoreDownloadActive || model.localModelActionBusy,
-                                  attrs: { "data-testid": "app-local-model-qwen4-cancel-btn" },
-                                  onClick: AppMsg.LocalModelClickedCancel(),
-                                  children: "Cancel"
-                                })
-                              ]
-                            : activeQwen4Variant?.installed
-                              ? [
-                                  Button(h, {
-                                    color: "secondary",
-                                    variant: "outline",
-                                    size: "xs",
-                                    disabled: model.localModelActionBusy,
-                                    attrs: { "data-testid": "app-local-model-qwen4-qualify-btn" },
-                                    onClick: AppMsg.LocalModelClickedQualify({
-                                      variantId: activeQwen4Variant.id
-                                    }),
-                                    children: "Verify Capabilities"
-                                  }),
-                                  Button(h, {
-                                    color: "secondary",
-                                    variant: "outline",
-                                    size: "xs",
-                                    disabled: model.localModelActionBusy,
-                                    attrs: { "data-testid": "app-local-model-qwen4-verify-btn" },
-                                    onClick: AppMsg.LocalModelClickedVerify({
-                                      variantId: activeQwen4Variant.id
-                                    }),
-                                    children: "Verify SHA-256"
-                                  }),
-                                  Button(h, {
-                                    color: "danger",
-                                    variant: "ghost",
-                                    size: "xs",
-                                    disabled: model.localModelActionBusy,
-                                    attrs: { "data-testid": "app-local-model-qwen4-delete-btn" },
-                                    onClick: AppMsg.LocalModelClickedDelete({
-                                      variantId: activeQwen4Variant.id
-                                    }),
-                                    children: "Delete"
-                                  })
-                                ]
-                              : activeQwen4Variant?.isCustom
-                                ? [
-                                    Button(h, {
-                                      color: "primary",
-                                      variant: "solid",
-                                      size: "xs",
-                                      disabled: !hw.supported || model.localModelActionBusy,
-                                      attrs: { "data-testid": "app-local-model-qwen4-import-btn" },
-                                      onClick: AppMsg.LocalModelClickedImportCustomVariant({
-                                        customVariantId: activeQwen4Variant.id
-                                      }),
-                                      children: "Import .gguf…"
-                                    })
-                                  ]
-                                : [
-                                    Button(h, {
-                                      color: "primary",
-                                      variant: "solid",
-                                      size: "xs",
-                                      disabled: q4DownloadDisabled,
-                                      attrs: { "data-testid": "app-local-model-qwen4-download-btn" },
-                                      onClick: AppMsg.LocalModelClickedDownload({
-                                        variantId: activeQwen4Variant?.id
-                                      }),
-                                      children: [
-                                        Icon(h, { name: "download", size: 12 }),
-                                        h.span(
-                                          activeQwen4Variant && activeQwen4Variant.expectedBytes > 0
-                                            ? `Download (${formatLocalBytes(activeQwen4Variant.expectedBytes)})`
-                                            : "Download"
-                                        )
-                                      ]
-                                    })
-                                  ]
-                    )
-                  ),
-                  h.p
-                    .class("text-xs text-tertiary")
-                    .attrs({ "data-testid": "app-local-model-qwen4-memory-split" })
-                    .children(
-                      `${pleSubtitleText}${
-                        activeQwen4Variant?.estimatedDeviceGiB !== undefined
-                          ? ` · Est. ${activeQwen4Variant.estimatedDeviceGiB.toFixed(1)} GiB GPU / ${(activeQwen4Variant.estimatedHostGiB ?? 0).toFixed(1)} GiB Host`
-                          : ""
-                      }${
-                        activeQwen4Variant?.measuredTokPerSec !== undefined
-                          ? ` · Verified ${Math.round(activeQwen4Variant.measuredTokPerSec)} tok/s${activeQwen4Variant.verifiedTools ? " · Tools" : ""}${activeQwen4Variant.verifiedVision ? " · Vision" : ""}`
-                          : ""
-                      }`
-                    ),
-                  activeQwen4Variant &&
-                  hw.supported &&
-                  !activeQwen4Variant.supportedOnHardware &&
-                  activeQwen4Variant.hardwareReason.length > 0
-                    ? h.p
-                        .class("text-xs text-tertiary")
-                        .attrs({ "data-testid": "app-local-model-qwen4-hw-reason" })
-                        .children(activeQwen4Variant.hardwareReason)
-                    : null,
-                  q4ShowProgress
-                    ? h.div
-                        .class("oa-app-local-progress")
-                        .attrs({ "data-testid": "app-local-model-qwen4-progress" })
-                        .children(
-                          h.div
-                            .class("oa-app-local-progress-track")
-                            .attrs({
-                              role: "progressbar",
-                              "aria-valuemin": "0",
-                              "aria-valuemax": "100",
-                              "aria-valuenow": String(q4Pct),
-                              "aria-label": q4Verifying
-                                ? "Qwen4 verification progress"
-                                : "Qwen4 download progress"
-                            })
-                            .children(
-                              h.div
-                                .class("oa-app-local-progress-fill")
-                                .style({ width: `${q4Pct}%` })
-                            ),
-                          h.div.class("flex items-center justify-between gap-2 flex-wrap").children(
-                            h.div
-                              .class("oa-app-local-progress-meta")
-                              .attrs({ "data-testid": "app-local-model-qwen4-progress-text" })
-                              .children(q4ProgressLabel),
-                            q4SourceBadge
-                              ? Badge(h, {
-                                  color: q4SourceBadge.color,
-                                  variant: "soft",
-                                  size: "sm",
-                                  pill: true,
-                                  attrs: {
-                                    "data-testid": "app-local-model-qwen4-download-source-badge"
-                                  },
-                                  children: q4SourceBadge.label
-                                })
-                              : null
-                          )
-                        )
-                    : null
-                ),
-
-                // Companion 1: Qwen4 MTP Turbo Decode (1.29 GB)
-                renderQwen4CompanionRow(h, {
-                  companion: q4.mtp,
-                  companionId: "qwen4-mtp-q4km",
-                  testIdPrefix: "app-local-model-qwen4-mtp",
-                  icon: "zap",
-                  title: `Turbo Decode (MTP, +${mtpSizeLabel})`,
-                  installLabel: "Install MTP",
-                  removeLabel: "Remove MTP",
-                  switchAriaLabel: "Enable Qwen4 Turbo Decode (MTP)",
-                  activeCopy: `${q4.mtp.fileName} (${mtpSizeLabel}) active for Multi-Token Prediction speculative decoding.`,
-                  installedCopy: `${q4.mtp.fileName} (${mtpSizeLabel}) verified on disk (activates when Qwen4 35B-A3B runs).`,
-                  installedOffCopy: `${q4.mtp.fileName} installed on disk (disabled).`,
-                  notInstalledCopy: `Optional ${q4.mtp.fileName} (${mtpSizeLabel}) SHA-256 verified speculative draft head.`,
-                  lm,
-                  hwSupported: hw.supported,
-                  otherDownloadBusy: anyStoreDownloadActive,
-                  actionBusy: model.localModelActionBusy,
-                  qwen4ServerStarting: q4.server.state === "starting"
-                }),
-
-                // Companion 2: Qwen4 BF16 Vision Encoder (0.90 GB)
-                renderQwen4CompanionRow(h, {
-                  companion: q4.mmproj,
-                  companionId: "qwen4-mmproj-bf16",
-                  testIdPrefix: "app-local-model-qwen4-mmproj",
-                  icon: "eye",
-                  title: `Vision Encoder (BF16, +${mmprojSizeLabel})`,
-                  installLabel: "Install Vision",
-                  removeLabel: "Remove Vision",
-                  switchAriaLabel: "Enable Qwen4 Vision Encoder",
-                  activeCopy: `${q4.mmproj.fileName} (${mmprojSizeLabel}) active — multimodal image attachments enabled.`,
-                  installedCopy: `${q4.mmproj.fileName} (${mmprojSizeLabel}) verified on disk (enables Vision when Qwen4 35B-A3B is installed).`,
-                  installedOffCopy: `${q4.mmproj.fileName} installed on disk (vision disabled).`,
-                  notInstalledCopy: `Optional ${q4.mmproj.fileName} (${mmprojSizeLabel}) BF16 multimodal vision projector for image input.`,
-                  lm,
-                  hwSupported: hw.supported,
-                  otherDownloadBusy: anyStoreDownloadActive,
-                  actionBusy: model.localModelActionBusy,
-                  qwen4ServerStarting: q4.server.state === "starting"
-                }),
-
-                // Hardware-gated Qwen4 Context Window selector (up to 256K / 1M)
-                h.div
-                  .class("oa-app-local-adv-row")
-                  .attrs({ "data-testid": "app-local-model-qwen4-ctx-row" })
-                  .children(
-                    h.div.class("flex flex-col gap-0.5 min-w-0").children(
-                      h.span
-                        .class("text-xs font-medium text-primary")
-                        .children("Qwen4 Context Window"),
-                      h.span
-                        .class("text-xs text-tertiary")
-                        .children(
-                          `QSA compressed KV cache up to ${formatContextCompact(q4.maxContextTokens)} (${q4.maxContextTokens.toLocaleString()} tokens) on this hardware.`
-                        )
-                    ),
-                    Select(h, {
-                      key: "app-local-model-qwen4-ctx-select",
-                      props: {
-                        value: String(q4.contextTokens),
-                        items: q4CtxItems,
-                        size: "xs",
-                        variant: "outline",
-                        ariaLabel: "Qwen4 context window",
-                        testId: "app-local-model-qwen4-ctx-select"
-                      },
-                      onEmit: {
-                        Picked: ({ value }) => AppMsg.LocalModelSelectedQwen4Context({ value })
-                      }
-                    })
-                  )
-              )
-          })()
-        : null,
-
-      activeError !== null
-        ? Alert(h, {
-            color: "danger",
-            variant: "soft",
-            title: "Local model notice",
-            description: activeError,
-            actions: Button(h, {
-              color: "secondary",
-              variant: "ghost",
-              size: "xs",
-              onClick: AppMsg.LocalModelDismissedError(),
-              children: "Dismiss"
-            }),
-            attrs: { "data-testid": "app-local-model-error" }
-          })
-        : null,
-
-      // Server status row
-      h.div
-        .class("oa-app-local-server-row")
-        .attrs({ "data-testid": "app-local-model-server" })
-        .children(
-          h.div.class("flex flex-col gap-1 min-w-0").children(
-            h.div.class("flex items-center gap-2 flex-wrap").children(
-              h.span.class("text-xs font-medium text-primary").children("Inference Server"),
-              Badge(h, {
-                color: serverBadge.color,
-                variant: "soft",
-                size: "sm",
-                pill: true,
-                attrs: { "data-testid": "app-local-model-server-badge" },
-                children: serverBadge.label
-              })
-            ),
-            telemetryLine !== null
-              ? h.span
-                  .class("oa-app-local-telemetry")
-                  .attrs({ "data-testid": "app-local-model-telemetry" })
-                  .children(telemetryLine)
-              : null,
-            lm.server.state === "failed" && lm.server.error
-              ? h.span
-                  .class("text-xs text-tertiary break-words")
-                  .attrs({ "data-testid": "app-local-model-server-error" })
-                  .children(lm.server.error)
-              : null
+      ...inklingFoldRows,
+      ...qwen4FoldRows,
+      SettingsRow(h, {
+        key: "app-local-model-ctx",
+        label: "Inkling context",
+        control: Select(h, {
+          key: "app-local-model-ctx-select",
+          props: {
+            value: String(lm.contextTokens),
+            items: ctxItems,
+            size: "xs",
+            variant: "outline",
+            ariaLabel: "Local context window",
+            testId: "app-local-model-ctx-select"
+          },
+          onEmit: {
+            Picked: ({ value }) => AppMsg.LocalModelSelectedContext({ value })
+          }
+        })
+      }),
+      SettingsRow(h, {
+        key: "app-local-model-effort",
+        label: "Reasoning effort",
+        control: Select(h, {
+          key: "app-local-model-effort-select",
+          props: {
+            value: lm.reasoningEffort,
+            items: effortItems,
+            size: "xs",
+            variant: "outline",
+            ariaLabel: "Local reasoning effort",
+            testId: "app-local-model-effort-select"
+          },
+          onEmit: {
+            Picked: ({ value }) => AppMsg.LocalModelSelectedReasoningEffort({ value })
+          }
+        })
+      }),
+      SettingsRow(h, {
+        key: "app-local-model-prewarm",
+        label: "Start with the app",
+        hint: {
+          id: "app-local-model-prewarm-hint",
+          sentence: "Loads Inkling in the background when you pick a local model."
+        },
+        control: Switch(h, {
+          checked: lm.prewarm,
+          ariaLabel: "Prewarm local model server",
+          testId: "app-local-model-prewarm-switch",
+          onCheckedChange: (checked) => AppMsg.LocalModelToggledPrewarm({ enabled: checked })
+        })
+      }),
+      ...renderLocalModelSwarmRows(h, swarm),
+      SettingsRow(h, {
+        key: "app-local-model-files-actions",
+        label: "Model files",
+        control: h.span.class("oa-settings-value").children(
+          ghostButton(
+            h,
+            "Import .gguf",
+            "app-local-model-import-btn",
+            AppMsg.LocalModelClickedImportGguf(),
+            busy
           ),
-          h.div.class("flex items-center gap-1.5 shrink-0").children(
-            lm.server.state === "ready" || lm.server.state === "starting"
-              ? [
-                  Button(h, {
-                    color: "secondary",
-                    variant: "outline",
-                    size: "xs",
-                    disabled: model.localModelActionBusy,
-                    attrs: { "data-testid": "app-local-model-server-stop" },
-                    onClick: AppMsg.LocalModelClickedServerStop(),
-                    children: "Stop"
-                  }),
-                  Button(h, {
-                    color: "secondary",
-                    variant: "ghost",
-                    size: "xs",
-                    disabled: model.localModelActionBusy,
-                    attrs: { "data-testid": "app-local-model-server-restart" },
-                    onClick: AppMsg.LocalModelClickedServerRestart(),
-                    children: "Restart"
-                  })
-                ]
-              : lm.server.state === "failed"
-                ? [
-                    Button(h, {
-                      color: "primary",
-                      variant: "solid",
-                      size: "xs",
-                      disabled: serverStartDisabled,
-                      attrs: { "data-testid": "app-local-model-server-retry" },
-                      onClick: AppMsg.LocalModelClickedServerRestart(),
-                      children: "Retry"
-                    })
-                  ]
-                : [
-                    Button(h, {
-                      color: "secondary",
-                      variant: "outline",
-                      size: "xs",
-                      disabled: serverStartDisabled,
-                      attrs: { "data-testid": "app-local-model-server-start" },
-                      onClick: AppMsg.LocalModelClickedServerStart(),
-                      children: "Start"
-                    })
-                  ],
-            Button(h, {
-              color: "secondary",
-              variant: "ghost",
-              size: "xs",
-              attrs: { "data-testid": "app-local-model-open-log" },
-              onClick: AppMsg.LocalModelClickedOpenLog(),
-              children: "Open Log"
-            })
-          )
+          ghostButton(h, "Show folder", "app-local-model-reveal-btn", AppMsg.LocalModelClickedRevealDir())
+        )
+      })
+    ],
+    children: [
+      h.div.class("oa-settings-value").children(
+        h.div.class("min-w-0 flex-1").children(
+          Input(h, {
+            type: "password",
+            size: "xs",
+            value: model.localModelHfTokenDraft,
+            placeholder: lm.hfTokenConfigured ? "Token saved" : "Hugging Face token",
+            ariaLabel: "Hugging Face token",
+            testId: "app-local-model-hf-input",
+            onInput: (value) => AppMsg.LocalModelHfTokenDraftChanged({ value })
+          })
         ),
-
-      // PirateFace BitTorrent v2 Swarm Seeding & Bandwidth Controls (#14369)
-      renderLocalModelSwarmSection(h, swarm),
-
-      // Collapsible Advanced drawer
-      h.div.class("oa-app-local-advanced-wrap").children(
+        lm.hfTokenConfigured
+          ? h.span
+              .class("oa-settings-note")
+              .attrs({ "data-testid": "app-local-model-hf-saved-badge" })
+              .children("Configured")
+          : null,
+        Button(h, {
+          color: "secondary",
+          variant: "outline",
+          size: "xs",
+          disabled: model.localModelHfTokenDraft.trim().length === 0 || busy,
+          attrs: { "data-testid": "app-local-model-hf-save" },
+          onClick: AppMsg.LocalModelClickedSaveHfToken(),
+          children: "Save"
+        }),
         Button(h, {
           color: "secondary",
           variant: "ghost",
           size: "xs",
-          attrs: {
-            "data-testid": "app-local-model-advanced-toggle",
-            "aria-expanded": model.localModelAdvancedOpen ? "true" : "false"
-          },
-          onClick: AppMsg.LocalModelToggledAdvanced(),
-          children: [
-            Icon(h, {
-              name: model.localModelAdvancedOpen ? "chevron-up" : "chevron-down",
-              size: 13
-            }),
-            h.span("Advanced")
-          ]
-        }),
-        model.localModelAdvancedOpen
-          ? h.div
-              .class("oa-app-local-advanced")
-              .attrs({ "data-testid": "app-local-model-advanced" })
-              .children(
-                // Context window (Inkling 2 Mini)
-                h.div.class("oa-app-local-adv-row").children(
-                  h.div.class("flex flex-col gap-0.5 min-w-0").children(
-                    h.span.class("text-xs font-medium text-primary").children("Context Window"),
-                    h.span
-                      .class("text-xs text-tertiary")
-                      .children("Tokens allocated to KV cache for local Inkling 2 Mini.")
-                  ),
-                  Select(h, {
-                    key: "app-local-model-ctx-select",
-                    props: {
-                      value: String(lm.contextTokens),
-                      items: ctxItems,
-                      size: "xs",
-                      variant: "outline",
-                      ariaLabel: "Local context window",
-                      testId: "app-local-model-ctx-select"
-                    },
-                    onEmit: {
-                      Picked: ({ value }) => AppMsg.LocalModelSelectedContext({ value })
-                    }
-                  })
-                ),
+          disabled: !lm.hfTokenConfigured || busy,
+          attrs: { "data-testid": "app-local-model-hf-clear" },
+          onClick: AppMsg.LocalModelClickedClearHfToken(),
+          children: "Clear"
+        })
+      ),
+      renderLocalModelSwarmKeyField(h, model, swarm)
+    ]
+  })
 
-                // Reasoning effort
-                h.div.class("oa-app-local-adv-row").children(
-                  h.div.class("flex flex-col gap-0.5 min-w-0").children(
-                    h.span.class("text-xs font-medium text-primary").children("Reasoning Effort"),
-                    h.span
-                      .class("text-xs text-tertiary")
-                      .children("Controls thinking depth on local turns.")
-                  ),
-                  Select(h, {
-                    key: "app-local-model-effort-select",
-                    props: {
-                      value: lm.reasoningEffort,
-                      items: effortItems,
-                      size: "xs",
-                      variant: "outline",
-                      ariaLabel: "Local reasoning effort",
-                      testId: "app-local-model-effort-select"
-                    },
-                    onEmit: {
-                      Picked: ({ value }) => AppMsg.LocalModelSelectedReasoningEffort({ value })
-                    }
-                  })
-                ),
-
-                // Prewarm on startup
-                h.div.class("oa-app-local-adv-row").children(
-                  h.div.class("flex flex-col gap-0.5 min-w-0").children(
-                    h.span.class("text-xs font-medium text-primary").children("Prewarm Server"),
-                    h.span
-                      .class("text-xs text-tertiary")
-                      .children("Warm Inkling 2 Mini in the background when local mode is selected.")
-                  ),
-                  Switch(h, {
-                    checked: lm.prewarm,
-                    ariaLabel: "Prewarm local model server",
-                    testId: "app-local-model-prewarm-switch",
-                    onCheckedChange: (checked) =>
-                      AppMsg.LocalModelToggledPrewarm({ enabled: checked })
-                  })
-                ),
-
-                ...renderLocalModelSwarmAdvancedControls(h, model, swarm),
-
-                // Hugging Face token
-                h.div.class("flex flex-col gap-1.5").children(
-                  h.div.class("flex items-center justify-between gap-2").children(
-                    h.span
-                      .class("text-xs font-medium text-primary")
-                      .children("Hugging Face Token"),
-                    lm.hfTokenConfigured
-                      ? Badge(h, {
-                          color: "success",
-                          variant: "soft",
-                          size: "sm",
-                          pill: true,
-                          attrs: { "data-testid": "app-local-model-hf-saved-badge" },
-                          children: "Configured"
-                        })
-                      : null
-                  ),
-                  h.div.class("flex items-center gap-1.5").children(
-                    h.div.class("min-w-0 flex-1").children(
-                      Input(h, {
-                        type: "password",
-                        size: "xs",
-                        value: model.localModelHfTokenDraft,
-                        placeholder: lm.hfTokenConfigured
-                          ? "Token configured (paste new token to replace)"
-                          : "hf_… (optional, for gated variants)",
-                        ariaLabel: "Hugging Face token",
-                        testId: "app-local-model-hf-input",
-                        onInput: (value) => AppMsg.LocalModelHfTokenDraftChanged({ value })
-                      })
-                    ),
-                    Button(h, {
-                      color: "primary",
-                      variant: "solid",
-                      size: "xs",
-                      disabled:
-                        model.localModelHfTokenDraft.trim().length === 0 ||
-                        model.localModelActionBusy,
-                      attrs: { "data-testid": "app-local-model-hf-save" },
-                      onClick: AppMsg.LocalModelClickedSaveHfToken(),
-                      children: "Save"
-                    }),
-                    Button(h, {
-                      color: "secondary",
-                      variant: "outline",
-                      size: "xs",
-                      disabled: !lm.hfTokenConfigured || model.localModelActionBusy,
-                      attrs: { "data-testid": "app-local-model-hf-clear" },
-                      onClick: AppMsg.LocalModelClickedClearHfToken(),
-                      children: "Clear"
-                    })
-                  )
-                ),
-
-                // Import & Folder actions
-                h.div.class("flex items-center gap-2 flex-wrap pt-1").children(
-                  Button(h, {
-                    color: "secondary",
-                    variant: "outline",
-                    size: "xs",
-                    disabled: model.localModelActionBusy,
-                    attrs: { "data-testid": "app-local-model-import-btn" },
-                    onClick: AppMsg.LocalModelClickedImportGguf(),
-                    children: [Icon(h, { name: "upload", size: 12 }), h.span("Import Local .gguf…")]
-                  }),
-                  Button(h, {
-                    color: "secondary",
-                    variant: "outline",
-                    size: "xs",
-                    attrs: { "data-testid": "app-local-model-reveal-btn" },
-                    onClick: AppMsg.LocalModelClickedRevealDir(),
-                    children: [Icon(h, { name: "folder", size: 12 }), h.span("Reveal Models Folder")]
-                  })
-                )
-              )
-          : null
-      )
-    )
+  return SettingsSection(h, {
+    key: "app-settings-local-models",
+    title: "Local models",
+    testId: "app-settings-local-models",
+    attrs: { "data-highlighted": model.localModelHighlight ? "true" : "false" },
+    rows: [hardwareRow, inklingRow, qwen4Row],
+    after: [...notes, advanced]
+  })
 }
+

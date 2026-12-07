@@ -2916,12 +2916,23 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.click(Locator.testId("account-menu-item-settings"))
             yield* TestHost.settle
 
-            // Local Models (Psionic) card renders with Apple Silicon hardware row and $0.00 (Local) badge
+            // Local models: the hardware row at rest; the server status sits under Advanced
             yield* play.expect(Locator.testId("app-settings-local-models")).toExist()
             yield* play.expect(Locator.testId("app-local-model-hardware")).toHaveText(
-              "Apple M5 Max · 128 GB unified · Psionic Metal · 250.00 GB freeSupportedRe-probe"
+              /^This Mac\s*128 GB memory\s*Re-probe$/
             )
-            yield* play.expect(Locator.testId("app-local-model-server-badge")).toHaveText("Idle")
+            yield* play.expect(Locator.testId("app-local-model-server-badge")).toBeAbsent()
+            yield* play.click(
+              Locator.inside(
+                Locator.testId("app-local-model-advanced"),
+                Locator.className("oa-advanced-trigger")
+              )
+            )
+            yield* TestHost.settle
+            yield* play
+              .expect(Locator.testId("app-local-model-hardware-detail"))
+              .toHaveText("Apple M5 Max · 128 GB unified · Psionic Metal · 250.00 GB disk free")
+            yield* play.expect(Locator.testId("app-local-model-server-badge")).toHaveText(/Idle$/)
 
             // Pick Inkling 2 Mini (Local · $0) in Default Model before weights are downloaded -> highlights card
             yield* play.click(Locator.testId("app-settings-model-select"))
@@ -3038,11 +3049,9 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
               .toHaveAttribute("data-highlighted", "false")
             yield* play.expect(Locator.testId("app-local-model-verify-btn")).toExist()
             yield* play.expect(Locator.testId("app-local-model-delete-btn")).toExist()
-            yield* play.expect(Locator.testId("app-local-model-server-badge")).toHaveText("Loading model…")
+            yield* play.expect(Locator.testId("app-local-model-server-badge")).toHaveText(/Loading model…$/)
 
-            // Open collapsible Advanced drawer and save HF token
-            yield* play.click(Locator.testId("app-local-model-advanced-toggle"))
-            yield* TestHost.settle
+            // The Advanced fold is still open: settings and the HF token
             yield* play.expect(Locator.testId("app-local-model-advanced")).toExist()
             yield* play.expect(Locator.testId("app-local-model-ctx-select")).toExist()
             yield* play.expect(Locator.testId("app-local-model-effort-select")).toExist()
@@ -3733,6 +3742,13 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* TestHost.settle
           yield* play.expect(Locator.testId("app-settings-view")).toExist()
           yield* play.expect(Locator.testId("app-settings-local-models")).toExist()
+          yield* play.click(
+            Locator.inside(
+              Locator.testId("app-local-model-advanced"),
+              Locator.className("oa-advanced-trigger")
+            )
+          )
+          yield* TestHost.settle
 
           // Settings -> Account shows "Sign in for Cloud Models & Sync" button in local_only mode
           yield* play.expect(Locator.testId("app-settings-signin-btn")).toExist()
@@ -3807,7 +3823,9 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* play.click(Locator.testId("app-local-model-dspark-install-btn"))
           yield* TestHost.settle
           assert.ok(ideCalls.some((c) => c.method === "localModelDownloadDspark"))
-          yield* play.expect(Locator.testId("app-local-model-dspark-badge")).toHaveText("Active")
+          yield* play
+            .expect(Locator.testId("app-local-model-dspark-badge"))
+            .toHaveAttribute("aria-label", "Active")
           yield* play.expect(Locator.testId("app-local-model-dspark-remove-btn")).toExist()
 
           // Push live Psionic turn telemetry via IDE_EVENT -> verify formatted readout
@@ -3851,7 +3869,9 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
               (c) => c.method === "localModelToggleDspark" && c.params?.["enabled"] === false
             )
           )
-          yield* play.expect(Locator.testId("app-local-model-dspark-badge")).toHaveText("Installed (Off)")
+          yield* play
+            .expect(Locator.testId("app-local-model-dspark-badge"))
+            .toHaveAttribute("aria-label", "Installed (Off)")
 
           // While server is restarting (starting), DSpark switch is disabled to avoid dropped toggles
           emitIdeEvent({

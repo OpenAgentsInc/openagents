@@ -585,7 +585,15 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
             yield* play.expect(Locator.testId("app-local-model-qwen4-section")).toExist()
             yield* play
               .expect(Locator.testId("app-local-model-qwen4-cost-badge"))
-              .toHaveText("Local · Free ($0.00)")
+              .toHaveText("Qwen4 35B-A3B38.66 GB")
+            // Memory split, companions and context sit under Advanced
+            yield* play.click(
+              Locator.inside(
+                Locator.testId("app-local-model-advanced"),
+                Locator.className("oa-advanced-trigger")
+              )
+            )
+            yield* TestHost.settle
             yield* play
               .expect(Locator.testId("app-local-model-qwen4-memory-split"))
               .toHaveText(/~23 GB GPU \+ 13 GB disk-mapped n-gram table/)
@@ -929,6 +937,13 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
             yield* play.expect(Locator.testId("app-local-model-vram-contention")).toExist()
             yield* play.expect(Locator.testId("app-local-model-bootstrap-banner")).toExist()
             yield* play.expect(Locator.testId("app-local-model-rollback-alert")).toExist()
+            yield* play.click(
+              Locator.inside(
+                Locator.testId("app-local-model-advanced"),
+                Locator.className("oa-advanced-trigger")
+              )
+            )
+            yield* TestHost.settle
             yield* play
               .expect(Locator.testId("app-local-model-qwen4-memory-split"))
               .toHaveText(/Est\. 24\.5 GiB GPU \/ 13\.5 GiB Host/)
@@ -940,7 +955,7 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
             yield* play.expect(Locator.testId("app-local-model-vram-contention")).toBeAbsent()
             yield* play
               .expect(Locator.testId("app-local-model-hardware"))
-              .toHaveText(/Supported \(2 GPUs\)/)
+              .toHaveText(/^RTX 5090\s*2 GPUs · 48 GB memory\s*Re-probe$/)
 
             // 3. Click Verify Capabilities (`app-local-model-qwen4-qualify-btn`) -> renders verified tok/s & badges in Settings + ModelPicker
             yield* play.click(Locator.testId("app-local-model-qwen4-qualify-btn"))

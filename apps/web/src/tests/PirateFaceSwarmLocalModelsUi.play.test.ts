@@ -324,6 +324,14 @@ describe("PirateFace Swarm Distribution Local Models UI & IPC Controls (HtmlPlay
             yield* TestHost.settle
             yield* play.click(Locator.testId("model-picker-manage-btn"))
             yield* TestHost.settle
+            // Download source, swarm and key controls sit under Advanced
+            yield* play.click(
+              Locator.inside(
+                Locator.testId("app-local-model-advanced"),
+                Locator.className("oa-advanced-trigger")
+              )
+            )
+            yield* TestHost.settle
 
             // 1. Live download source badge transitions: LAN Peer -> PirateFace Swarm -> Swarm + HF Fallback -> Hugging Face Fallback
             yield* play
@@ -396,9 +404,7 @@ describe("PirateFace Swarm Distribution Local Models UI & IPC Controls (HtmlPlay
               .expect(Locator.testId("app-local-model-swarm-status-badge"))
               .toHaveText("Seeding off")
 
-            // 3. Expand Advanced drawer -> toggle Prefer Hugging Face Direct & save/clear PirateFace Attribution Key
-            yield* play.click(Locator.testId("app-local-model-advanced-toggle"))
-            yield* TestHost.settle
+            // 3. Toggle direct download & save/clear PirateFace Attribution Key (the fold is still open)
 
             yield* play.click(Locator.testId("app-local-model-swarm-hffirst-switch"))
             yield* TestHost.settle

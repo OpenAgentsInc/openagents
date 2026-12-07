@@ -690,6 +690,13 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
             yield* TestHost.settle
             yield* play.click(Locator.testId("model-picker-manage-btn"))
             yield* TestHost.settle
+            yield* play.click(
+              Locator.inside(
+                Locator.testId("app-local-model-advanced"),
+                Locator.className("oa-advanced-trigger")
+              )
+            )
+            yield* TestHost.settle
             yield* play.expect(Locator.testId("app-local-model-open-swarm-client")).toExist()
             yield* play.click(Locator.testId("app-local-model-open-swarm-client"))
             yield* TestHost.settle

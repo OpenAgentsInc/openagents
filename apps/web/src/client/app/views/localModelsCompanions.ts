@@ -1,10 +1,9 @@
 // Firm reason: 6 (Extracted Qwen4 companion row and context tier helpers for Local Models view #14360).
 import { Html } from "effect/ui/html"
 import { formatContextCompact } from "@openagentsinc/ui/ai"
-import { Badge } from "@openagentsinc/ui/primitives"
-import { Button } from "@openagentsinc/ui/primitives"
-import { Icon, type IconName } from "@openagentsinc/ui/icons"
+import { Button, type RingGlyphOptions } from "@openagentsinc/ui/primitives"
 import { Switch } from "@openagentsinc/ui/primitives"
+import { SettingsRow } from "@openagentsinc/ui/workbench"
 import {
   type AppLocalModelCompanion,
   type AppLocalModelQwen4,
@@ -41,21 +40,35 @@ export const buildQwen4ContextSelectItems = (
   return items
 }
 
-export const renderQwen4CompanionRow = (
+/** A status ring that names its state, so a test or a screen reader can read it. */
+export const namedRing = (
+  state: "ok" | "working" | "warn" | "alert" | "idle",
+  label: string,
+  testId?: string
+): RingGlyphOptions => ({
+  ...(state === "working"
+    ? { state: "working" as const }
+    : state === "idle"
+      ? {}
+      : { state: "semantic" as const, tone: state }),
+  label,
+  decorative: false,
+  ...(testId !== undefined ? { testId } : {})
+})
+
+/**
+ * A companion file of Qwen4 (turbo decode, vision) as fold rows: the row with
+ * its ring, Install or Remove and its switch, then a progress line while busy.
+ */
+export const renderQwen4CompanionRows = (
   h: Html.H<AppMsg>,
   opts: {
     readonly companion: AppLocalModelCompanion
     readonly companionId: AppQwen4CompanionId
     readonly testIdPrefix: string
-    readonly icon: IconName
-    readonly title: string
-    readonly installLabel: string
-    readonly removeLabel: string
+    /** At most 4 words. */
+    readonly label: string
     readonly switchAriaLabel: string
-    readonly activeCopy: string
-    readonly installedCopy: string
-    readonly installedOffCopy: string
-    readonly notInstalledCopy: string
     readonly lm: AppLocalModelSnapshot
     readonly hwSupported: boolean
     readonly otherDownloadBusy: boolean
@@ -86,82 +99,30 @@ export const renderQwen4CompanionRow = (
     ? `Verifying ${companion.fileName} SHA-256… ${progressPct}%`
     : `${formatLocalBytes(downloadedBytes)} / ${formatLocalBytes(totalBytes)}${dlMatches && lm.download.bytesPerSec > 0 ? ` · ${formatLocalSpeed(lm.download.bytesPerSec)}` : ""}${etaText ? ` · ETA ${etaText}` : ""}`
 
-  const badge: {
-    readonly label: string
-    readonly color: "secondary" | "success" | "warning" | "danger" | "info"
-  } = isDownloading
-    ? { label: "Downloading", color: "info" }
+  const ring = isDownloading
+    ? namedRing("working", "Downloading", `${testIdPrefix}-badge`)
     : isVerifying
-      ? { label: "Verifying", color: "info" }
+      ? namedRing("working", "Verifying", `${testIdPrefix}-badge`)
       : companion.active
-        ? { label: "Active", color: "success" }
+        ? namedRing("ok", "Active", `${testIdPrefix}-badge`)
         : companion.installed
           ? companion.enabled
-            ? { label: "Installed", color: "success" }
-            : { label: "Installed (Off)", color: "secondary" }
+            ? namedRing("ok", "Installed", `${testIdPrefix}-badge`)
+            : namedRing("idle", "Installed (Off)", `${testIdPrefix}-badge`)
           : companion.state === "error"
-            ? { label: "Error", color: "danger" }
-            : { label: "Not installed", color: "secondary" }
+            ? namedRing("alert", "Error", `${testIdPrefix}-badge`)
+            : namedRing("idle", "Not installed", `${testIdPrefix}-badge`)
 
-  return h.div
-    .key(testIdPrefix)
-    .class("oa-app-local-dspark-row")
-    .attrs({ "data-testid": testIdPrefix })
-    .children(
-      h.div.class("flex flex-col gap-1 min-w-0 flex-1").children(
-        h.div.class("flex items-center gap-2 flex-wrap").children(
-          Icon(h, { name: opts.icon, size: 13 }),
-          h.span.class("text-xs font-medium text-primary").children(opts.title),
-          Badge(h, {
-            color: badge.color,
-            variant: "soft",
-            size: "sm",
-            pill: true,
-            attrs: { "data-testid": `${testIdPrefix}-badge` },
-            children: badge.label
-          })
-        ),
-        h.span.class("text-xs text-tertiary").children(
-          companion.active
-            ? opts.activeCopy
-            : companion.installed
-              ? companion.enabled
-                ? opts.installedCopy
-                : opts.installedOffCopy
-              : opts.notInstalledCopy
-        ),
-        isBusy
-          ? h.div
-              .class("oa-app-local-progress")
-              .attrs({ "data-testid": `${testIdPrefix}-progress` })
-              .children(
-                h.div
-                  .class("oa-app-local-progress-track")
-                  .attrs({
-                    role: "progressbar",
-                    "aria-valuemin": "0",
-                    "aria-valuemax": "100",
-                    "aria-valuenow": String(progressPct),
-                    "aria-label": isVerifying
-                      ? `${opts.title} verification progress`
-                      : `${opts.title} download progress`
-                  })
-                  .children(
-                    h.div
-                      .class("oa-app-local-progress-fill")
-                      .style({ width: `${progressPct}%` })
-                  ),
-                h.div
-                  .class("oa-app-local-progress-meta")
-                  .attrs({ "data-testid": `${testIdPrefix}-progress-text` })
-                  .children(progressLabel)
-              )
-          : null
-      ),
-      h.div.class("flex items-center gap-2 shrink-0").children(
+  return [
+    SettingsRow(h, {
+      key: testIdPrefix,
+      ring,
+      pair: { primary: opts.label, muted: formatLocalBytes(companion.expectedBytes) },
+      testId: testIdPrefix,
+      control: h.span.class("oa-settings-value").children(
         isBusy
           ? Button(h, {
-              color: "danger",
+              color: "secondary",
               variant: "ghost",
               size: "xs",
               attrs: { "data-testid": `${testIdPrefix}-cancel-btn` },
@@ -170,22 +131,22 @@ export const renderQwen4CompanionRow = (
             })
           : companion.installed
             ? Button(h, {
-                color: "danger",
+                color: "secondary",
                 variant: "ghost",
                 size: "xs",
                 disabled: opts.actionBusy,
                 attrs: { "data-testid": `${testIdPrefix}-remove-btn` },
                 onClick: AppMsg.LocalModelClickedRemoveQwen4Companion({ companionId }),
-                children: opts.removeLabel
+                children: "Remove"
               })
             : Button(h, {
                 color: "secondary",
-                variant: "outline",
+                variant: "ghost",
                 size: "xs",
                 disabled: !opts.hwSupported || opts.otherDownloadBusy || opts.actionBusy,
                 attrs: { "data-testid": `${testIdPrefix}-install-btn` },
                 onClick: AppMsg.LocalModelClickedInstallQwen4Companion({ companionId }),
-                children: [Icon(h, { name: "download", size: 12 }), h.span(opts.installLabel)]
+                children: "Install"
               }),
         Switch(h, {
           checked: companion.installed && companion.enabled,
@@ -196,5 +157,15 @@ export const renderQwen4CompanionRow = (
             AppMsg.LocalModelToggledQwen4Companion({ companionId, enabled: checked })
         })
       )
-    )
+    }),
+    isBusy
+      ? SettingsRow(h, {
+          key: `${testIdPrefix}-progress`,
+          ring: { state: "working" },
+          title: progressLabel,
+          testId: `${testIdPrefix}-progress`,
+          mainTestId: `${testIdPrefix}-progress-text`
+        })
+      : null
+  ]
 }

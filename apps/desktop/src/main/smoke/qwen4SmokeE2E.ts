@@ -308,6 +308,12 @@ export async function runQwen4PackagedLiveE2E(
         q4Section.scrollIntoView({ block: "center" });
         await sleep(150);
       }
+      // Memory split, companions and context sit in the Local models Advanced fold.
+      const advanced = document.querySelector('[data-testid="app-local-model-advanced"]');
+      if (advanced && !advanced.querySelector(".oa-advanced-panel")) {
+        advanced.querySelector(".oa-advanced-trigger")?.click();
+        await waitFor(() => advanced.querySelector(".oa-advanced-panel"), 2000);
+      }
       const costBadgeText =
         document.querySelector('[data-testid="app-local-model-qwen4-cost-badge"]')?.textContent?.trim() ||
         null;
@@ -315,10 +321,10 @@ export async function runQwen4PackagedLiveE2E(
         document.querySelector('[data-testid="app-local-model-qwen4-memory-split"]')?.textContent?.trim() ||
         null;
       const mtpBadgeText =
-        document.querySelector('[data-testid="app-local-model-qwen4-mtp-badge"]')?.textContent?.trim() ||
+        document.querySelector('[data-testid="app-local-model-qwen4-mtp-badge"]')?.getAttribute("aria-label") ||
         null;
       const mmprojBadgeText =
-        document.querySelector('[data-testid="app-local-model-qwen4-mmproj-badge"]')?.textContent?.trim() ||
+        document.querySelector('[data-testid="app-local-model-qwen4-mmproj-badge"]')?.getAttribute("aria-label") ||
         null;
       const ctxRowText =
         document.querySelector('[data-testid="app-local-model-qwen4-ctx-row"]')?.textContent?.trim() ||
