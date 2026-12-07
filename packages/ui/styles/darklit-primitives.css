@@ -1451,8 +1451,13 @@
     outline-offset: 2px;
   }
 
-  /* Dim, don't cover: lower what sits behind an open tree or menu. */
-  [data-oa-dim-behind],
+  /* Dim, don't cover: lower what sits behind an open tree or menu. A menu
+     takes half as much light away as a full-screen tree (--oa-dim), so the
+     page stays readable behind it. */
+  [data-oa-dim-behind] {
+    opacity: var(--oa-dim-menu, 0.575);
+    transition: opacity var(--oa-dur-base, 220ms) var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1));
+  }
   .oa-dimmed {
     opacity: var(--oa-dim, 0.15);
     transition: opacity var(--oa-dur-base, 220ms) var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1));

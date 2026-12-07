@@ -92,12 +92,12 @@ describe("Dim, don't cover: menus and popovers dim what is behind them (#14429)"
     }
   })
 
-  it("lowers opacity to --oa-dim with no colour or blur, and honours reduced motion", () => {
+  it("lowers opacity to --oa-dim-menu with no colour or blur, and honours reduced motion", () => {
     const css = darklitCss()
-    const start = css.indexOf("  [data-oa-dim-behind],\n  .oa-dimmed {")
+    const start = css.indexOf("  [data-oa-dim-behind] {\n    opacity")
     expect(start).toBeGreaterThan(0)
     const rule = cssRule(css.slice(start), "[data-oa-dim-behind]")
-    expect(rule).toContain("opacity: var(--oa-dim, 0.15)")
+    expect(rule).toContain("opacity: var(--oa-dim-menu, 0.575)")
     expect(rule).toContain("transition: opacity var(--oa-dur-base, 220ms)")
     expect(rule).not.toMatch(/background|backdrop-filter|filter|box-shadow/)
     const reduced = css.slice(start, css.indexOf("ViewDock", start))
