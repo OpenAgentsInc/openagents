@@ -149,12 +149,12 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        shell.activeColorTheme.isDark ? .lightContent : .darkContent
+        .lightContent
     }
 
     private func applyNativeThemeChrome(_ spec: MobileColorThemeSpec) {
         let bg = spec.uiColor
-        overrideUserInterfaceStyle = spec.isDark ? .dark : .light
+        overrideUserInterfaceStyle = .dark
         view.backgroundColor = bg
         webView?.backgroundColor = bg
         webView?.scrollView.backgroundColor = bg
@@ -163,7 +163,7 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        overrideUserInterfaceStyle = shell.activeColorTheme.isDark ? .dark : .light
+        overrideUserInterfaceStyle = .dark
         view.backgroundColor = shell.activeColorTheme.uiColor
         view.accessibilityIdentifier = "mobile.webui.root"
 

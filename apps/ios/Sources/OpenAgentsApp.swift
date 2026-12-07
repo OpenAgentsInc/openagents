@@ -21,47 +21,25 @@ struct MobileColorThemeSpec: Equatable, Sendable {
 
     static let defaultsKey = "OAMobileColorTheme"
 
-    static let instituteNoir = MobileColorThemeSpec(
-        id: "institute-noir", isDark: true, red: 9.0 / 255.0, green: 9.0 / 255.0, blue: 10.0 / 255.0
+    /// Darklit is the only theme. Ground is `#000000` (DESIGN-BIBLE §3.1). There is no light mode.
+    static let darklit = MobileColorThemeSpec(
+        id: "darklit", isDark: true, red: 0.0, green: 0.0, blue: 0.0
     )
 
-    static let all: [String: MobileColorThemeSpec] = [
-        "institute-noir": instituteNoir,
-        "dark": MobileColorThemeSpec(
-            id: "dark", isDark: true, red: 25.0 / 255.0, green: 25.0 / 255.0, blue: 25.0 / 255.0
-        ),
-        "dark-midnight": MobileColorThemeSpec(
-            id: "dark-midnight", isDark: true, red: 30.0 / 255.0, green: 33.0 / 255.0, blue: 39.0 / 255.0
-        ),
-        "dark-high-contrast": MobileColorThemeSpec(
-            id: "dark-high-contrast", isDark: true, red: 10.0 / 255.0, green: 10.0 / 255.0, blue: 10.0 / 255.0
-        ),
-        "dark-colorblind": MobileColorThemeSpec(
-            id: "dark-colorblind", isDark: true, red: 25.0 / 255.0, green: 25.0 / 255.0, blue: 25.0 / 255.0
-        ),
-        "light": MobileColorThemeSpec(
-            id: "light", isDark: false, red: 1.0, green: 1.0, blue: 1.0
-        ),
-        "light-high-contrast": MobileColorThemeSpec(
-            id: "light-high-contrast", isDark: false, red: 252.0 / 255.0, green: 252.0 / 255.0, blue: 252.0 / 255.0
-        ),
-        "light-colorblind": MobileColorThemeSpec(
-            id: "light-colorblind", isDark: false, red: 1.0, green: 1.0, blue: 1.0
-        ),
+    /// Theme names older builds and the WebUI may still send. Every one maps to Darklit.
+    static let legacyIds: Set<String> = [
+        "institute-noir", "dark", "dark-midnight", "dark-high-contrast", "dark-colorblind",
+        "light", "light-high-contrast", "light-colorblind",
     ]
 
     static func resolve(_ rawId: String?) -> MobileColorThemeSpec {
-        guard let trimmed = rawId?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let found = all[trimmed] else {
-            return instituteNoir
-        }
-        return found
+        darklit
     }
 
     static func loadPersisted() -> MobileColorThemeSpec {
         if ProcessInfo.processInfo.arguments.contains("-OAResetStateForTests") {
             UserDefaults.standard.removeObject(forKey: defaultsKey)
-            return instituteNoir
+            return darklit
         }
         return resolve(UserDefaults.standard.string(forKey: defaultsKey))
     }
@@ -106,8 +84,8 @@ struct OpenAgentsApp: App {
                 account: account,
                 shell: shell
             )
-            .preferredColorScheme(shell.activeColorTheme.isDark ? .dark : .light)
-            .tint(shell.activeColorTheme.isDark ? .white : .black)
+            .preferredColorScheme(.dark)
+            .tint(.white)
             .onAppear {
                 account.onAuthChanged = { loggedIn in
                     if !loggedIn {

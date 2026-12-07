@@ -43,12 +43,12 @@ targets:
         CODE_SIGN_ENTITLEMENTS: OpenAgents/OpenAgents.entitlements
         INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_CFBundleDisplayName: OpenAgents
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: "OpenAgents uses the microphone when you tap Voice Dictation or Live Voice to speak prompts to OpenAgents."
-        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "OpenAgents transcribes spoken prompts into the OpenAgents composer when you use Voice Dictation."
-        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "OpenAgents uses your photo library so you can attach images and screenshots to your conversations."
-        INFOPLIST_KEY_NSCameraUsageDescription: "OpenAgents uses your camera so you can take photos and attach them to your conversations."
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Lets you speak your prompts."
+        INFOPLIST_KEY_NSSpeechRecognitionUsageDescription: "Turns your speech into text."
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: "Lets you attach photos and screenshots."
+        INFOPLIST_KEY_NSCameraUsageDescription: "Lets you take photos to attach."
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
-        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        # The launch screen is declared in OpenAgents/Info.plist (UILaunchScreen): #000000, no white flash.
         INFOPLIST_KEY_UISupportedInterfaceOrientations: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         SWIFT_OBJC_BRIDGING_HEADER: Bridge.h
         HEADER_SEARCH_PATHS: ["$(SRCROOT)/Generated"]

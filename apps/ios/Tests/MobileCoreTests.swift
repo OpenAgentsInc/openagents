@@ -621,29 +621,26 @@ final class MobileCoreTests: XCTestCase {
         let origTheme = MobileColorThemeSpec.loadPersisted()
         defer { MobileColorThemeSpec.savePersisted(origTheme) }
 
-        XCTAssertEqual(MobileColorThemeSpec.all.count, 8)
-        let light = MobileColorThemeSpec.resolve("light")
-        XCTAssertFalse(light.isDark)
-        XCTAssertEqual(light.polarity, "light")
-
-        let highContrast = MobileColorThemeSpec.resolve("light-high-contrast")
-        XCTAssertFalse(highContrast.isDark)
-        XCTAssertEqual(highContrast.id, "light-high-contrast")
-
-        let unknown = MobileColorThemeSpec.resolve("does-not-exist")
-        XCTAssertEqual(unknown.id, "institute-noir")
-        XCTAssertTrue(unknown.isDark)
+        // Darklit is the only theme: every old name maps to the #000000 ground, always dark.
+        for legacy in MobileColorThemeSpec.legacyIds.union(["darklit", "does-not-exist", ""]) {
+            let spec = MobileColorThemeSpec.resolve(legacy)
+            XCTAssertEqual(spec.id, "darklit")
+            XCTAssertTrue(spec.isDark)
+            XCTAssertEqual(spec.polarity, "dark")
+            XCTAssertEqual(spec.red, 0.0)
+            XCTAssertEqual(spec.green, 0.0)
+            XCTAssertEqual(spec.blue, 0.0)
+        }
+        XCTAssertEqual(MobileColorThemeSpec.resolve(nil), MobileColorThemeSpec.darklit)
 
         let shell = MobileShellState()
         shell.setColorTheme("light")
-        XCTAssertEqual(shell.activeColorTheme.id, "light")
-        XCTAssertFalse(shell.activeColorTheme.isDark)
-        XCTAssertEqual(MobileColorThemeSpec.loadPersisted().id, "light")
+        XCTAssertEqual(shell.activeColorTheme.id, "darklit")
+        XCTAssertTrue(shell.activeColorTheme.isDark)
+        XCTAssertEqual(MobileColorThemeSpec.loadPersisted().id, "darklit")
 
-        // Preview updates activeColorTheme live without overwriting persisted UserDefaults.
         shell.previewColorTheme("dark-midnight")
-        XCTAssertEqual(shell.activeColorTheme.id, "dark-midnight")
-        XCTAssertEqual(MobileColorThemeSpec.loadPersisted().id, "light")
+        XCTAssertEqual(shell.activeColorTheme, MobileColorThemeSpec.darklit)
 
         // Environment & desktop target selection persists cleanly on MobileCloudSessionBridge.
         let unauthedAuth = AppAuth(
