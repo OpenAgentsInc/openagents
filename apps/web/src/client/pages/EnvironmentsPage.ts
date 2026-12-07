@@ -61,19 +61,14 @@ import {
   selectSwarmMonitorHosts
 } from "../app/views/swarmReadOnlyView.ts"
 import { APP_PERSONAL_TEAM_VALUE, type AppTeamItem } from "../components/AppTeamsProjects.ts"
+import { count, mapPage, narrowViewport } from "../components/graphPage.ts"
 
 // ---------------------------------------------------------------------------
 // Shared pieces
 // ---------------------------------------------------------------------------
 
-const count = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`
-
 const repoLabel = (repo: EnvironmentRepo): string =>
   repo.ref && repo.ref !== "main" ? `${repo.slug}@${repo.ref}` : repo.slug
-
-/** A phone-sized window gets the tighter map. */
-const narrowViewport = (): boolean =>
-  typeof window !== "undefined" && typeof window.innerWidth === "number" && window.innerWidth <= 560
 
 const sandboxNodeId = (id: string): string => `env:${id}`
 const machineNodeId = (id: string): string => `host:${id}`
@@ -443,27 +438,6 @@ const connectSheet = <Msg>(
         : null
     )
   })
-
-/** The page: at most one line of status above the map, and the sheets. */
-const mapPage = <Msg>(
-  h: Html.H<Msg>,
-  options: {
-    readonly testId: string
-    readonly view: "graph" | "list"
-    readonly status: ReadonlyArray<UiSlot<Msg> | null>
-    readonly map: UiSlot<Msg>
-    readonly sheets: ReadonlyArray<UiSlot<Msg> | null>
-  }
-) =>
-  h.main
-    .key(options.testId)
-    .attrs({ "data-testid": options.testId, "data-view-mode": options.view === "list" ? "list" : "map" })
-    .class("relative flex min-h-0 min-w-0 flex-1 flex-col")
-    .children(
-      h.div.class("flex flex-col gap-2 px-4 empty:hidden sm:px-6").children(...options.status),
-      h.div.class("min-h-0 flex-1").children(options.map),
-      ...options.sheets
-    )
 
 // ---------------------------------------------------------------------------
 // The app pane (desktop and mobile shells)

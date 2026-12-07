@@ -17,6 +17,7 @@ import {
   AppTeamDetails,
   AppTeamInvitationItem,
   AppTeamItem,
+  TeamsMapState
 } from "../components/AppTeamsProjects.ts"
 import { AppDesktopHostItem } from "./environmentsState.ts"
 import { TopologyMapState } from "@openagentsinc/ui/workbench"
@@ -478,7 +479,8 @@ export const AppMsg = UiSchema.TaggedEnum({
     activeTeamId: Schema.NullOr(Schema.String),
     error: Schema.NullOr(Schema.String)
   },
-  TpTeamsTabSelected: { tab: Schema.Literals(["teams", "members", "invitations"]) },
+  TpTeamsMapChanged: { map: TeamsMapState },
+  TpStartedInvite: { teamId: Schema.String },
   TpInspectedTeam: { teamId: Schema.String },
   TpTeamDetailsLoaded: {
     details: Schema.NullOr(AppTeamDetails),

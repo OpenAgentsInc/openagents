@@ -18,9 +18,9 @@ import { Icon } from "@openagentsinc/ui/icons"
 import { Button, LoadingIndicator, MarkdownView, MoreMenu } from "@openagentsinc/ui/primitives"
 import { ComposerStatusBanner, SidebarBackdrop } from "@openagentsinc/ui/workbench"
 import {
-  APP_PERSONAL_TEAM_VALUE,
-  renderAppTeamsPane
+  APP_PERSONAL_TEAM_VALUE
 } from "../../components/AppTeamsProjects.ts"
+import { renderAppTeamsPane } from "../../pages/TeamsPage.ts"
 import { renderAppEnvironmentsPane } from "../../pages/EnvironmentsPage.ts"
 import {
   renderAppProjectsPane,
@@ -235,7 +235,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
             : model.activeView === "teams"
               ? renderAppTeamsPane(h, model.tp, {
                   onRefresh: () => AppMsg.TpRefreshedAll(),
-                  onSelectTab: (tab) => AppMsg.TpTeamsTabSelected({ tab }),
+                  onMapChanged: (map) => AppMsg.TpTeamsMapChanged({ map }),
                   onSelectActiveTeam: (teamId) =>
                     AppMsg.TpPickedTeamContext({
                       value: teamId ?? APP_PERSONAL_TEAM_VALUE
@@ -252,6 +252,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     AppMsg.TpTeamDraftChanged({ field: "plan", value }),
                   onSubmitTeamForm: () => AppMsg.TpSubmittedTeamForm(),
                   onArchiveTeam: (teamId) => AppMsg.TpArchivedTeam({ teamId }),
+                  onStartInvite: (teamId) => AppMsg.TpStartedInvite({ teamId }),
                   onChangeInviteEmail: (value) =>
                     AppMsg.TpInviteFieldChanged({ field: "email", value }),
                   onChangeInviteRole: (value) =>

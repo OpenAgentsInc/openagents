@@ -337,7 +337,14 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* play.expect(Locator.testId("teams-page")).toExist()
           yield* play.expect(Locator.testId("team-modal")).toBeAbsent()
           yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Teams")
-          yield* play.click(Locator.testId("team-use-team_alpha"))
+          yield* play.click(Locator.testId("team-map-node-team:team_alpha"))
+          yield* TestClock.adjust("20 millis")
+          yield* play.click(
+            Locator.inside(
+              Locator.testId("team-map-inspector"),
+              Locator.className("oa-inspector-card-action")
+            )
+          )
           yield* TestClock.adjust("50 millis")
 
           // Return to chat: Alpha Tri-Repo env (3 repos) & Alpha Labs' project are active
@@ -357,6 +364,8 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* play.click(Locator.testId("sidebar-team-switcher"))
           yield* TestClock.adjust("40 millis")
           yield* play.expect(Locator.testId("teams-page")).toExist()
+          yield* play.click(Locator.testId("team-add"))
+          yield* TestClock.adjust("20 millis")
           yield* play.click(Locator.testId("team-new-btn"))
           yield* TestClock.adjust("20 millis")
           yield* play.type(Locator.testId("team-name-input"), "Design Systems")
@@ -664,7 +673,14 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* TestClock.adjust("30 millis")
           yield* play.click(Locator.testId("account-menu-item-teams"))
           yield* TestClock.adjust("40 millis")
-          yield* play.click(Locator.testId("team-use-team_graphene"))
+          yield* play.click(Locator.testId("team-map-node-team:team_graphene"))
+          yield* TestClock.adjust("20 millis")
+          yield* play.click(
+            Locator.inside(
+              Locator.testId("team-map-inspector"),
+              Locator.className("oa-inspector-card-action")
+            )
+          )
           yield* TestClock.adjust("50 millis")
           yield* play.expect(Locator.testId("back-to-chat-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("rail-home-btn")).toHaveAttribute("href", "/")
@@ -713,7 +729,14 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* TestClock.adjust("30 millis")
           yield* play.click(Locator.testId("account-menu-item-teams"))
           yield* TestClock.adjust("40 millis")
-          yield* play.click(Locator.testId("team-use-personal"))
+          yield* play.click(Locator.testId("team-map-node-personal"))
+          yield* TestClock.adjust("20 millis")
+          yield* play.click(
+            Locator.inside(
+              Locator.testId("team-map-inspector"),
+              Locator.className("oa-inspector-card-action")
+            )
+          )
           yield* TestClock.adjust("50 millis")
           yield* play.expect(Locator.testId("back-to-chat-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("rail-home-btn")).toHaveAttribute("href", "/")

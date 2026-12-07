@@ -1,3 +1,10 @@
+// The Teams map (docs/design/DESIGN-SYSTEM.md §5.4, roadmap 3.4 and 6.3).
+//
+// One view for the web page (`TeamsPage`) and the app pane
+// (`renderAppTeamsPane`): Personal at the centre, teams as ring nodes, the
+// people of the open team as dots. Every action is in a node's inspector: one
+// state button, the rest behind `···`. Creating a team and inviting someone
+// open from `+` as sheets.
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
@@ -14,30 +21,37 @@ import {
   TeamSummary,
   TeamVisibility
 } from "@openagentsinc/shared/teams-projects.ts"
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemMedia,
-  ItemTitle
-} from "@openagentsinc/ui/ai"
 import { OA_DEFAULT_MODELS } from "@openagentsinc/ui/composer"
+import {
+  Advanced,
+  SplineGraph,
+  type SplineGraphEdge,
+  SplineGraphInspector,
+  type SplineGraphInspectorDetail,
+  type SplineGraphInspectorMenuItem,
+  splineGraphInspectorRing,
+  type SplineGraphNode,
+  type SplineGraphState,
+  type UiSlot
+} from "@openagentsinc/ui"
+import { Alert, Button, Dialog, Input, Menu } from "@openagentsinc/ui/primitives"
+import {
+  type AppTeamsProjectsState,
+  teamIdOfNode,
+  TEAMS_MAP_INITIAL_STATE,
+  TeamsMapState
+} from "../components/AppTeamsProjects.ts"
+import {
+  count,
+  mapPage,
+  narrowViewport,
+  type SheetSelect,
+  sheetError,
+  sheetSelect,
+  statusAlert
+} from "../components/graphPage.ts"
 import { ScopedConnectorsHost } from "../components/ScopedConnectorsHost.ts"
 import { TeamSlackAgentHost } from "../components/TeamSlackAgentHost.ts"
-import { Icon } from "@openagentsinc/ui/icons"
-import {
-  Alert,
-  Avatar,
-  Badge,
-  Button,
-  ButtonLink,
-  EmptyMessage,
-  Input,
-  LoadingIndicator,
-  Select,
-  Tabs
-} from "@openagentsinc/ui/primitives"
 import {
   AcceptTeamInvitationCommand,
   CommandAck,
@@ -53,6 +67,646 @@ import {
 } from "../commands/SessionCommands.ts"
 import { CloudAccessState, TeamDetailsQuery } from "../queries/WorkspaceQueries.ts"
 
+// ---------------------------------------------------------------------------
+// Shared pieces
+// ---------------------------------------------------------------------------
+
+export const TEAMS_PERSONAL_NODE_ID = "personal"
+const teamNodeId = (id: string): string => `team:${id}`
+const memberNodeId = (id: string): string => `member:${id}`
+const sentNodeId = (id: string): string => `sent:${id}`
+const invitedNodeId = (id: string): string => `invited:${id}`
+
+export const canManageAppTeamRole = (role: string): boolean => role === "owner" || role === "admin"
+
+const roleLabel = (role: string): string =>
+  role === "owner" ? "Owner" : role === "admin" ? "Admin" : role === "viewer" ? "Viewer" : "Member"
+
+const ROLE_ITEMS = [
+  { value: "member", label: "Member" },
+  { value: "admin", label: "Admin" },
+  { value: "viewer", label: "Viewer" }
+] as const
+
+const PLAN_ITEMS = [
+  { value: "free", label: "Free" },
+  { value: "pro", label: "Pro" },
+  { value: "enterprise", label: "Enterprise" }
+] as const
+
+interface MapTeam<Msg> {
+  readonly id: string
+  readonly name: string
+  readonly role: string
+  readonly memberCount: number
+  readonly projectCount: number
+  readonly description: string
+  readonly plan: string
+  readonly isPublic: boolean
+  /** The team's public page, when it has one. */
+  readonly publicHref?: string | undefined
+  /** More `···` items: panels only this surface has. */
+  readonly more?: ReadonlyArray<SplineGraphInspectorMenuItem<Msg>> | undefined
+}
+
+interface MapMember {
+  readonly accountId: string
+  readonly name: string
+  readonly email: string | null
+  readonly role: string
+}
+
+interface MapInvite {
+  readonly id: string
+  readonly teamName: string
+  readonly email: string
+  readonly role: string
+}
+
+interface TeamsMapOptions<Msg> {
+  readonly key: string
+  readonly prefix: string
+  readonly activeTeamId: string | null
+  readonly teams: ReadonlyArray<MapTeam<Msg>>
+  /** The open team: the one whose people are drawn. */
+  readonly openTeamId: string | null
+  readonly members: ReadonlyArray<MapMember>
+  /** Invitations the open team sent that nobody has answered. */
+  readonly sent: ReadonlyArray<MapInvite>
+  /** Invitations to you. */
+  readonly invited: ReadonlyArray<MapInvite>
+  /** Your role in the open team. */
+  readonly openTeamRole: string | null
+  readonly state: TeamsMapState
+  readonly busy: boolean
+  readonly onState: (state: TeamsMapState) => Msg
+  readonly onUse: (teamId: string | null) => Msg
+  readonly onEdit: (teamId: string) => Msg
+  readonly onArchive: (teamId: string) => Msg
+  readonly onInvite: (teamId: string) => Msg
+  readonly onMemberRole: (accountId: string, role: string) => Msg
+  readonly onRemoveMember: (accountId: string) => Msg
+  readonly onRevoke: (inviteId: string) => Msg
+  readonly onAccept: (inviteId: string) => Msg
+  readonly corner: UiSlot<Msg>
+}
+
+interface Inspected<Msg> {
+  readonly name: string
+  readonly facts: ReadonlyArray<string | null>
+  readonly summary?: string | undefined
+  readonly action?: { readonly label: string; readonly done?: boolean; readonly disabled?: boolean; readonly onPress?: Msg } | undefined
+  readonly link?: { readonly label: string; readonly href: string; readonly testId?: string } | undefined
+  readonly menu?: ReadonlyArray<SplineGraphInspectorMenuItem<Msg>> | undefined
+  readonly details?: ReadonlyArray<SplineGraphInspectorDetail> | undefined
+}
+
+/** The Teams graph and the inspector of its selected node. */
+const teamsMap = <Msg>(h: Html.H<Msg>, options: TeamsMapOptions<Msg>): UiSlot<Msg> => {
+  const p = options.prefix
+  const state = options.state
+  const openTeam = options.teams.find((team) => team.id === options.openTeamId)
+  const canManageOpen = options.openTeamRole !== null && canManageAppTeamRole(options.openTeamRole)
+  const inspected = new Map<string, Inspected<Msg>>()
+  const nodes: Array<SplineGraphNode> = []
+  const edges: Array<SplineGraphEdge> = []
+  const use = (active: boolean, teamId: string | null) =>
+    active
+      ? { label: "In use", done: true, disabled: true }
+      : { label: "Use", onPress: options.onUse(teamId), disabled: options.busy }
+
+  const personalActive = options.activeTeamId === null
+  nodes.push({
+    id: TEAMS_PERSONAL_NODE_ID,
+    label: "Personal",
+    kind: "person",
+    ring: personalActive ? "current" : "idle",
+    stateLabel: personalActive ? "In use" : "Just you"
+  })
+  inspected.set(TEAMS_PERSONAL_NODE_ID, {
+    name: "Personal",
+    facts: ["Just you"],
+    action: use(personalActive, null)
+  })
+
+  for (const team of options.teams) {
+    const id = teamNodeId(team.id)
+    const active = options.activeTeamId === team.id
+    const manage = canManageAppTeamRole(team.role)
+    nodes.push({
+      id,
+      label: team.name,
+      kind: "thing",
+      ring: active ? "current" : "idle",
+      stateLabel: active ? "In use" : roleLabel(team.role)
+    })
+    edges.push({ from: TEAMS_PERSONAL_NODE_ID, to: id })
+    inspected.set(id, {
+      name: team.name,
+      facts: [
+        count(team.memberCount, "member", "members"),
+        roleLabel(team.role),
+        count(team.projectCount, "project", "projects"),
+        team.isPublic ? "Public" : null
+      ],
+      action: use(active, team.id),
+      link: team.publicHref !== undefined
+        ? { label: "Open page", href: team.publicHref, testId: `${p}-public-link-${team.id}` }
+        : undefined,
+      menu: [
+        ...(manage
+          ? [
+            { value: "invite", label: "Invite", testId: `${p}-invite-${team.id}`, onPick: options.onInvite(team.id) },
+            { value: "edit", label: "Edit", testId: `${p}-edit-${team.id}`, onPick: options.onEdit(team.id) }
+          ]
+          : []),
+        ...(team.more ?? []),
+        ...(manage
+          ? [{
+            value: "archive",
+            label: "Archive",
+            danger: true,
+            disabled: options.busy,
+            testId: `${p}-archive-${team.id}`,
+            onPick: options.onArchive(team.id)
+          }]
+          : [])
+      ],
+      details: [
+        ...(team.description.trim().length > 0 ? [{ label: "About", value: team.description.trim() }] : []),
+        { label: "Plan", value: PLAN_ITEMS.find((plan) => plan.value === team.plan)?.label ?? team.plan }
+      ]
+    })
+  }
+
+  if (openTeam !== undefined) {
+    const from = teamNodeId(openTeam.id)
+    for (const member of options.members) {
+      const id = memberNodeId(member.accountId)
+      // An owner changes anyone. An admin changes everyone but owners.
+      const canEdit = canManageOpen && (options.openTeamRole === "owner" || member.role !== "owner")
+      const roles = options.openTeamRole === "owner"
+        ? [{ value: "owner", label: "Owner" }, ...ROLE_ITEMS]
+        : ROLE_ITEMS
+      nodes.push({
+        id,
+        label: member.name,
+        kind: "person",
+        quiet: true,
+        group: openTeam.id,
+        stateLabel: roleLabel(member.role)
+      })
+      edges.push({ from, to: id })
+      inspected.set(id, {
+        name: member.name,
+        facts: [roleLabel(member.role), member.email !== member.name ? member.email : null, openTeam.name],
+        menu: canEdit
+          ? [
+            ...roles
+              .filter((role) => role.value !== member.role)
+              .map((role) => ({
+                value: `role-${role.value}`,
+                label: `Make ${role.label.toLowerCase()}`,
+                disabled: options.busy,
+                testId: `${p}-member-role-${role.value}-${member.accountId}`,
+                onPick: options.onMemberRole(member.accountId, role.value)
+              })),
+            {
+              value: "remove",
+              label: "Remove",
+              danger: true,
+              disabled: options.busy,
+              testId: `${p}-member-remove-${member.accountId}`,
+              onPick: options.onRemoveMember(member.accountId)
+            }
+          ]
+          : []
+      })
+    }
+    for (const invite of options.sent) {
+      const id = sentNodeId(invite.id)
+      nodes.push({
+        id,
+        label: invite.email,
+        kind: "person",
+        quiet: true,
+        ring: "warn",
+        group: openTeam.id,
+        stateLabel: "Invited"
+      })
+      edges.push({ from, to: id })
+      inspected.set(id, {
+        name: invite.email,
+        facts: [roleLabel(invite.role), openTeam.name],
+        summary: "Invited",
+        action: canManageOpen
+          ? { label: "Revoke", onPress: options.onRevoke(invite.id), disabled: options.busy }
+          : undefined
+      })
+    }
+  }
+
+  for (const invite of options.invited) {
+    const id = invitedNodeId(invite.id)
+    nodes.push({ id, label: invite.teamName, kind: "thing", ring: "warn", stateLabel: "Invited" })
+    edges.push({ from: TEAMS_PERSONAL_NODE_ID, to: id })
+    inspected.set(id, {
+      name: invite.teamName,
+      facts: [roleLabel(invite.role)],
+      summary: "Invited",
+      action: { label: "Join", onPress: options.onAccept(invite.id), disabled: options.busy }
+    })
+  }
+
+  const selectedNode = nodes.find((node) => node.id === state.graph.selectedId)
+  const selected = selectedNode !== undefined ? inspected.get(selectedNode.id) : undefined
+  const facts = (selected?.facts ?? []).filter((fact): fact is string => fact !== null).slice(0, 4)
+  return SplineGraph(h, {
+    label: "Teams",
+    nodes,
+    edges,
+    rootId: TEAMS_PERSONAL_NODE_ID,
+    compact: narrowViewport(),
+    state: state.graph,
+    // A new selection starts with its details closed.
+    onState: (graph: SplineGraphState) =>
+      options.onState({
+        ...state,
+        graph,
+        detailsOpen: graph.selectedId === state.graph.selectedId ? state.detailsOpen : false
+      }),
+    corner: options.corner,
+    inspector: selected !== undefined && selectedNode !== undefined
+      ? SplineGraphInspector(h, {
+        key: `${options.key}-inspector-${selectedNode.id}`,
+        card: {
+          name: selected.name,
+          ring: splineGraphInspectorRing(selectedNode),
+          bullets: facts as unknown as readonly [string],
+          summary: selected.summary,
+          action: selected.action
+        },
+        link: selected.link,
+        menu: selected.menu,
+        details: selected.details,
+        detailsOpen: state.detailsOpen,
+        onDetailsOpen: (open) => options.onState({ ...state, detailsOpen: open }),
+        testId: `${p}-map-inspector`
+      })
+      : undefined,
+    testId: `${p}-map`
+  })
+}
+
+/** The `+` in the corner of the map. */
+const addMenu = <Msg>(
+  h: Html.H<Msg>,
+  options: {
+    readonly key: string
+    readonly prefix: string
+    readonly busy: boolean
+    /** Null when you can invite to no team. */
+    readonly onInvite: Msg | null
+    readonly onNewTeam: Msg
+    readonly onRefresh: Msg | null
+  }
+): UiSlot<Msg> =>
+  Menu(h, {
+    key: options.key,
+    props: {
+      triggerLabel: "Add",
+      iconOnly: true,
+      triggerIcon: "plus",
+      triggerVariant: "outline",
+      triggerSize: "sm",
+      align: "end",
+      disabled: options.busy,
+      testId: `${options.prefix}-add`,
+      items: [
+        ...(options.onInvite !== null
+          ? [{ value: "invite", label: "Invite", icon: "user-plus" as const, testId: `${options.prefix}-invite-btn` }]
+          : []),
+        { value: "team", label: "Team", icon: "users" as const, testId: `${options.prefix}-new-btn` },
+        ...(options.onRefresh !== null
+          ? [{
+            value: "refresh",
+            label: "Refresh",
+            icon: "refresh" as const,
+            separatorBefore: true,
+            testId: `${options.prefix}-refresh-btn`
+          }]
+          : [])
+      ]
+    },
+    onEmit: {
+      Picked: ({ value }) =>
+        value === "invite"
+          ? (options.onInvite ?? undefined)
+          : value === "refresh"
+          ? (options.onRefresh ?? undefined)
+          : options.onNewTeam
+    }
+  })
+
+interface TeamSheetOptions<Msg> {
+  readonly key: string
+  readonly prefix: string
+  readonly open: boolean
+  readonly isNew: boolean
+  readonly name: string
+  readonly description: string
+  /** Plan, visibility and defaults, behind `Advanced`. */
+  readonly advanced: ReadonlyArray<SheetSelect<Msg>>
+  readonly advancedOpen: boolean
+  readonly onAdvancedOpen: (open: boolean) => Msg
+  readonly saving: boolean
+  readonly error: string | null
+  readonly onClose: Msg
+  readonly onName: (value: string) => Msg
+  readonly onDescription: (value: string) => Msg
+  readonly onSave: Msg
+}
+
+/** The sheet that creates or edits a team: a name and a line about it, then `Advanced`. */
+const teamSheet = <Msg>(h: Html.H<Msg>, options: TeamSheetOptions<Msg>): UiSlot<Msg> => {
+  const p = options.prefix
+  return Dialog(h, {
+    key: options.key,
+    open: options.open,
+    onClose: options.onClose,
+    title: options.isNew ? "New team" : "Edit team",
+    size: "sm",
+    testId: `${p}-form`,
+    children: h.div.class("flex flex-col gap-4").children(
+      sheetError(h, options.error, `${p}-form-error`),
+      h.label.class("flex flex-col gap-1.5").children(
+        h.span.class("text-xs text-secondary").children("Name"),
+        Input(h, {
+          value: options.name,
+          placeholder: "Design",
+          size: "sm",
+          ariaLabel: "Name",
+          testId: `${p}-name-input`,
+          onInput: options.onName
+        })
+      ),
+      h.label.class("flex flex-col gap-1.5").children(
+        h.span.class("text-xs text-secondary").children("About"),
+        Input(h, {
+          value: options.description,
+          placeholder: "What the team makes",
+          size: "sm",
+          ariaLabel: "About",
+          testId: `${p}-description-input`,
+          onInput: options.onDescription
+        })
+      ),
+      Advanced(h, {
+        key: `${options.key}-advanced`,
+        open: options.advancedOpen,
+        onOpenChange: options.onAdvancedOpen,
+        testId: `${p}-advanced`,
+        children: h.div.class("flex flex-col gap-4 pt-2").children(
+          ...options.advanced.map((field) => sheetSelect(h, `${options.key}-${field.testId}`, field))
+        )
+      }),
+      Button(h, {
+        color: "primary",
+        variant: "solid",
+        size: "sm",
+        block: true,
+        loading: options.saving,
+        disabled: options.saving || options.name.trim().length === 0,
+        attrs: { "data-testid": `${p}-save-btn` },
+        onClick: options.onSave,
+        children: "Save"
+      })
+    )
+  })
+}
+
+interface InviteSheetOptions<Msg> {
+  readonly key: string
+  readonly prefix: string
+  readonly open: boolean
+  /** The teams you can invite to. One team hides the choice. */
+  readonly teams: ReadonlyArray<{ readonly value: string; readonly label: string }>
+  readonly teamId: string | null
+  readonly email: string
+  readonly role: string
+  readonly sending: boolean
+  readonly error: string | null
+  readonly onClose: Msg
+  readonly onTeam: (teamId: string) => Msg
+  readonly onEmail: (value: string) => Msg
+  readonly onRole: (value: string) => Msg
+  readonly onSend: Msg
+  readonly testIds: { readonly email: string; readonly role: string; readonly send: string }
+}
+
+/** The invite sheet: a team, an email and a role. */
+const inviteSheet = <Msg>(h: Html.H<Msg>, options: InviteSheetOptions<Msg>): UiSlot<Msg> =>
+  Dialog(h, {
+    key: options.key,
+    open: options.open,
+    onClose: options.onClose,
+    title: "Invite",
+    size: "sm",
+    testId: `${options.prefix}-invite-form`,
+    children: h.div.class("flex flex-col gap-4").children(
+      sheetError(h, options.error, `${options.prefix}-invite-error`),
+      options.teams.length > 1 && options.teamId !== null
+        ? sheetSelect(h, `${options.key}-team`, {
+          label: "Team",
+          value: options.teamId,
+          items: options.teams,
+          onPick: options.onTeam,
+          testId: `${options.prefix}-invite-team-select`
+        })
+        : null,
+      h.label.class("flex flex-col gap-1.5").children(
+        h.span.class("text-xs text-secondary").children("Email"),
+        Input(h, {
+          value: options.email,
+          type: "email",
+          placeholder: "name@company.com",
+          size: "sm",
+          ariaLabel: "Email",
+          testId: options.testIds.email,
+          onInput: options.onEmail,
+          onKeyDown: ({ key }) => (key === "Enter" ? options.onSend : undefined)
+        })
+      ),
+      sheetSelect(h, `${options.key}-role`, {
+        label: "Role",
+        value: options.role,
+        items: ROLE_ITEMS,
+        onPick: options.onRole,
+        testId: options.testIds.role
+      }),
+      Button(h, {
+        color: "primary",
+        variant: "solid",
+        size: "sm",
+        block: true,
+        loading: options.sending,
+        disabled: options.sending || !options.email.includes("@"),
+        attrs: { "data-testid": options.testIds.send },
+        onClick: options.onSend,
+        children: "Invite"
+      })
+    )
+  })
+
+// ---------------------------------------------------------------------------
+// The app pane (desktop and mobile shells)
+// ---------------------------------------------------------------------------
+
+export interface AppTeamsCallbacks<Msg> {
+  readonly onRefresh: () => Msg
+  readonly onMapChanged: (map: TeamsMapState) => Msg
+  readonly onSelectActiveTeam: (teamId: string | null) => Msg
+  readonly onInspectTeam: (teamId: string) => Msg
+  readonly onStartCreateTeam: () => Msg
+  readonly onStartEditTeam: (teamId: string) => Msg
+  readonly onCancelTeamForm: () => Msg
+  readonly onChangeTeamName: (value: string) => Msg
+  readonly onChangeTeamDescription: (value: string) => Msg
+  readonly onChangeTeamPlan: (value: string) => Msg
+  readonly onSubmitTeamForm: () => Msg
+  readonly onArchiveTeam: (teamId: string) => Msg
+  readonly onStartInvite: (teamId: string) => Msg
+  readonly onChangeInviteEmail: (value: string) => Msg
+  readonly onChangeInviteRole: (value: string) => Msg
+  readonly onSendInvite: () => Msg
+  readonly onChangeMemberRole: (memberAccountId: string, role: string) => Msg
+  readonly onRemoveMember: (memberAccountId: string) => Msg
+  readonly onAcceptInvite: (inviteId: string) => Msg
+  readonly onRevokeInvite: (inviteId: string) => Msg
+}
+
+export const renderAppTeamsPane = <Msg>(
+  h: Html.H<Msg>,
+  state: AppTeamsProjectsState,
+  cb: AppTeamsCallbacks<Msg>
+): UiSlot<Msg> => {
+  const p = "app-team"
+  const map = state.teamsMap
+  const activeTeams = state.teams.filter((team) => team.status !== "archived")
+  const openTeam = activeTeams.find((team) => team.id === state.inspectedTeamId) ??
+    activeTeams.find((team) => team.id === state.activeTeamId) ??
+    activeTeams[0] ??
+    null
+  const details = openTeam !== null && state.teamDetails?.teamId === openTeam.id ? state.teamDetails : null
+  const manageable = activeTeams.filter((team) => canManageAppTeamRole(team.role))
+  const inviteTeam = manageable.find((team) => team.id === openTeam?.id) ?? manageable[0] ?? null
+  return mapPage(h, {
+    testId: "app-teams-view",
+    view: map.graph.view,
+    status: [
+      statusAlert(h, "danger", state.teamFormMode === "none" && !map.inviteOpen ? state.error : null, "app-teams-error"),
+      statusAlert(h, "success", state.notice, "app-teams-notice")
+    ],
+    map: teamsMap(h, {
+      key: "app-teams-map",
+      prefix: p,
+      activeTeamId: state.activeTeamId,
+      teams: activeTeams.map((team) => ({
+        id: team.id,
+        name: team.name,
+        role: team.role,
+        memberCount: team.memberCount,
+        projectCount: team.projectCount,
+        description: team.description,
+        plan: team.plan,
+        isPublic: false
+      })),
+      openTeamId: openTeam?.id ?? null,
+      members: (details?.members ?? []).map((member) => ({
+        accountId: member.accountId,
+        name: member.displayName || member.email || "Member",
+        email: member.email,
+        role: member.role
+      })),
+      sent: (details?.invitations ?? [])
+        .filter((invite) => invite.status === "pending")
+        .map((invite) => ({ id: invite.id, teamName: invite.teamName, email: invite.email, role: invite.role })),
+      invited: state.pendingInvitations.map((invite) => ({
+        id: invite.id,
+        teamName: invite.teamName || "Team",
+        email: invite.email,
+        role: invite.role
+      })),
+      openTeamRole: openTeam?.role ?? null,
+      state: map,
+      busy: state.busy,
+      onState: cb.onMapChanged,
+      onUse: cb.onSelectActiveTeam,
+      onEdit: cb.onStartEditTeam,
+      onArchive: cb.onArchiveTeam,
+      onInvite: cb.onStartInvite,
+      onMemberRole: cb.onChangeMemberRole,
+      onRemoveMember: cb.onRemoveMember,
+      onRevoke: cb.onRevokeInvite,
+      onAccept: cb.onAcceptInvite,
+      corner: addMenu(h, {
+        key: "app-teams-add",
+        prefix: "app-teams",
+        busy: state.busy,
+        onInvite: inviteTeam !== null ? cb.onStartInvite(inviteTeam.id) : null,
+        onNewTeam: cb.onStartCreateTeam(),
+        onRefresh: cb.onRefresh()
+      })
+    }),
+    sheets: [
+      teamSheet(h, {
+        key: "app-team-form",
+        prefix: p,
+        open: state.teamFormMode !== "none",
+        isNew: state.teamFormMode !== "edit",
+        name: state.teamDraftName,
+        description: state.teamDraftDescription,
+        advanced: [{
+          label: "Plan",
+          value: state.teamDraftPlan,
+          items: PLAN_ITEMS,
+          onPick: cb.onChangeTeamPlan,
+          testId: "app-team-plan-select"
+        }],
+        advancedOpen: map.advancedOpen,
+        onAdvancedOpen: (open) => cb.onMapChanged({ ...map, advancedOpen: open }),
+        saving: state.busy,
+        error: state.error,
+        onClose: cb.onCancelTeamForm(),
+        onName: cb.onChangeTeamName,
+        onDescription: cb.onChangeTeamDescription,
+        onSave: cb.onSubmitTeamForm()
+      }),
+      inviteSheet(h, {
+        key: "app-team-invite",
+        prefix: p,
+        open: map.inviteOpen && inviteTeam !== null,
+        teams: manageable.map((team) => ({ value: team.id, label: team.name })),
+        teamId: inviteTeam?.id ?? null,
+        email: state.teamInviteEmail,
+        role: state.teamInviteRole,
+        sending: state.busy,
+        error: state.error,
+        onClose: cb.onMapChanged({ ...map, inviteOpen: false }),
+        onTeam: cb.onInspectTeam,
+        onEmail: cb.onChangeInviteEmail,
+        onRole: cb.onChangeInviteRole,
+        onSend: cb.onSendInvite(),
+        testIds: { email: "app-team-invite-email", role: "app-team-invite-role", send: "app-team-invite-send" }
+      })
+    ]
+  })
+}
+
+// ---------------------------------------------------------------------------
+// The web page
+// ---------------------------------------------------------------------------
+
 export const TeamsPageProps = Schema.Struct({
   activeTeamId: Schema.NullOr(Schema.String),
   teams: Schema.Array(TeamSummary),
@@ -66,11 +720,11 @@ export const TeamsPageProps = Schema.Struct({
 })
 export type TeamsPageProps = typeof TeamsPageProps.Type
 
-const TeamsPageTab = Schema.Literals(["teams", "members", "slack", "connectors", "invitations"])
+const TeamsPagePanel = Schema.Literals(["none", "slack", "connectors"])
 
 export const TeamsPageModel = Schema.Struct({
-  tab: TeamsPageTab,
-  userPickedTab: Schema.Boolean,
+  map: TeamsMapState,
+  panel: TeamsPagePanel,
   returnPath: Schema.String,
   inspectedTeamId: Schema.NullOr(Schema.String),
   creating: Schema.Boolean,
@@ -92,11 +746,14 @@ export type TeamsPageModel = typeof TeamsPageModel.Type
 
 export const TeamsPageMessage = UiSchema.TaggedEnum({
   InitializedLocation: {
-    tab: Schema.NullOr(TeamsPageTab),
+    panel: TeamsPagePanel,
     teamId: Schema.NullOr(Schema.String),
     returnPath: Schema.String
   },
-  SelectedTab: { tab: Schema.String },
+  ChangedMap: { map: TeamsMapState },
+  OpenedPanel: { panel: TeamsPagePanel, teamId: Schema.String },
+  ClosedPanel: {},
+  OpenedInvite: { teamId: Schema.String },
   PickedActiveTeam: { teamId: Schema.NullOr(Schema.String) },
   InspectedTeam: { teamId: Schema.String },
   StartedCreate: {},
@@ -136,38 +793,18 @@ export const TeamsPageEmit = UiSchema.TaggedEnum({
 })
 export type TeamsPageEmit = typeof TeamsPageEmit.Type
 
-const PLAN_ITEMS = [
-  { value: "free", label: "Free" },
-  { value: "pro", label: "Pro" },
-  { value: "enterprise", label: "Enterprise" }
-] as const
-
-const TEAM_VISIBILITY_ITEMS = [
-  { value: "private", label: "Private (team members only)" },
-  { value: "public", label: "Public (read-only showcase for public projects)" }
+const VISIBILITY_ITEMS = [
+  { value: "private", label: "Private" },
+  { value: "public", label: "Public" }
 ] as const
 
 const toTeamVisibility = (raw: string): TeamVisibility =>
   raw === "public" ? "public" : "private"
 
-const ROLE_ITEMS = [
-  { value: "member", label: "Member (read & write)" },
-  { value: "admin", label: "Admin (manage team)" },
-  { value: "viewer", label: "Viewer (read-only)" }
-] as const
-
-const OWNER_ROLE_ITEMS = [
-  { value: "owner", label: "Owner (full control)" },
-  ...ROLE_ITEMS
-] as const
-
 const MODEL_ITEMS = [
-  { value: "__default__", label: "Use member default" },
+  { value: "__default__", label: "Member default" },
   ...OA_DEFAULT_MODELS.map((m) => ({ value: m.id, label: m.label }))
 ] as const
-
-const roleBadgeColor = (role: TeamRole): "info" | "discovery" | "secondary" =>
-  role === "owner" ? "discovery" : role === "admin" ? "info" : "secondary"
 
 const toPlan = (raw: string): TeamPlan =>
   raw === "pro" || raw === "enterprise" || raw === "personal" ? raw : "free"
@@ -185,6 +822,12 @@ const resolveInspectedTeamId = (props: TeamsPageProps, model: TeamsPageModel): s
   return props.teams[0]?.id ?? null
 }
 
+const selectNode = (map: TeamsMapState, nodeId: string | null): TeamsMapState => ({
+  ...map,
+  graph: { ...map.graph, selectedId: nodeId, focusedId: nodeId },
+  detailsOpen: false
+})
+
 const teamsLocationQuerySubscription = Subscription.make(
   "openagents/TeamsPageLocationQuery",
   Stream.callback<typeof TeamsPageMessage.Type>((queue) =>
@@ -193,23 +836,15 @@ const teamsLocationQuerySubscription = Subscription.make(
       const search = window.location.search || ""
       const params = new URLSearchParams(search)
       const rawTab = (params.get("tab") ?? "").trim()
-      const inviteId = (params.get("invite") ?? "").trim()
       const teamId = (params.get("team") ?? "").trim()
-      const tab: typeof TeamsPageTab.Type | null =
-        inviteId.length > 0 || rawTab === "invitations"
-          ? "invitations"
-          : rawTab === "slack"
-            ? "slack"
-            : teamId.length > 0
-              ? "members"
-              : rawTab === "teams" || rawTab === "members" || rawTab === "connectors"
-                ? rawTab
-                : null
+      // `?tab=slack` and `?tab=connectors` open that panel. Invitations are on the map.
+      const panel: typeof TeamsPagePanel.Type =
+        rawTab === "slack" ? "slack" : rawTab === "connectors" ? "connectors" : "none"
       const returnPath = `/teams${search}`
       Queue.offerUnsafe(
         queue,
         TeamsPageMessage.InitializedLocation({
-          tab,
+          panel,
           teamId: teamId.length > 0 ? teamId : null,
           returnPath
         })
@@ -235,8 +870,8 @@ export const TeamsPage = Html.component({
   }
 }).make({
   init: () => ({
-    tab: "teams" as const,
-    userPickedTab: false,
+    map: TEAMS_MAP_INITIAL_STATE,
+    panel: "none" as const,
     returnPath: "/teams",
     inspectedTeamId: null,
     creating: false,
@@ -256,21 +891,35 @@ export const TeamsPage = Html.component({
   }),
   subscriptions: () => [teamsLocationQuerySubscription],
   update: {
-    InitializedLocation: ($, { returnPath, tab, teamId }) =>
+    InitializedLocation: ($, { panel, returnPath, teamId }) =>
       $.evolve({
         returnPath,
-        ...(tab !== null ? { tab, userPickedTab: true } : {}),
-        ...(teamId !== null ? { inspectedTeamId: teamId } : {})
+        panel,
+        ...(teamId !== null
+          ? { inspectedTeamId: teamId, map: selectNode($.model.map, teamNodeId(teamId)) }
+          : {})
       }),
 
-    SelectedTab: ($, { tab }) =>
-      tab === "teams" ||
-      tab === "members" ||
-      tab === "slack" ||
-      tab === "connectors" ||
-      tab === "invitations"
-        ? $.evolve({ tab, userPickedTab: true, error: null, notice: null })
-        : $.model,
+    // Selecting a team opens it: its people are drawn around it.
+    ChangedMap: ($, { map }) => {
+      const teamId = teamIdOfNode(map.graph.selectedId)
+      return $.evolve({
+        map,
+        ...(teamId !== null && teamId !== $.model.inspectedTeamId ? { inspectedTeamId: teamId } : {})
+      })
+    },
+
+    OpenedPanel: ($, { panel, teamId }) => $.evolve({ panel, inspectedTeamId: teamId }),
+
+    ClosedPanel: ($) => $.evolve({ panel: "none" }),
+
+    OpenedInvite: ($, { teamId }) =>
+      $.evolve({
+        inspectedTeamId: teamId,
+        map: { ...$.model.map, inviteOpen: true },
+        error: null,
+        notice: null
+      }),
 
     ClickedSignIn: ($) =>
       $.props.isDesktop === true
@@ -293,13 +942,12 @@ export const TeamsPage = Html.component({
       $.evolve({
         inspectedTeamId: teamId,
         error: null,
-        notice: teamId === null ? "Switched to Personal workspace." : "Switched active team."
+        notice: null
       }).emit(TeamsPageEmit.SelectedTeam({ teamId })),
 
     InspectedTeam: ($, { teamId }) =>
       $.evolve({
         inspectedTeamId: teamId,
-        tab: "members",
         creating: false,
         editingTeamId: null,
         detailsRefresh: $.model.detailsRefresh + 1,
@@ -309,7 +957,6 @@ export const TeamsPage = Html.component({
 
     StartedCreate: ($) =>
       $.evolve({
-        tab: "teams",
         creating: true,
         editingTeamId: null,
         draftName: "",
@@ -326,7 +973,6 @@ export const TeamsPage = Html.component({
       const target = $.props.teams.find((t) => t.id === teamId)
       if (!target) return $.model
       return $.evolve({
-        tab: "teams",
         creating: false,
         editingTeamId: target.id,
         draftName: target.name,
@@ -359,7 +1005,7 @@ export const TeamsPage = Html.component({
     SubmittedTeamForm: ($) => {
       const name = $.model.draftName.trim()
       if (name.length === 0) {
-        return $.evolve({ error: "Team name is required." })
+        return $.evolve({ error: "Add a name." })
       }
       if ($.model.creating) {
         return $.evolve({ busy: true, error: null, notice: null }).run(
@@ -406,9 +1052,10 @@ export const TeamsPage = Html.component({
         creating: false,
         editingTeamId: null,
         inspectedTeamId: result.team.id,
+        map: selectNode($.model.map, teamNodeId(result.team.id)),
         detailsRefresh: $.model.detailsRefresh + 1,
         error: null,
-        notice: `Saved team "${result.team.name}".`
+        notice: `Saved ${result.team.name}.`
       }).emit(TeamsPageEmit.ChangedTeams({ selectTeamId: result.team.id }))
     },
 
@@ -429,8 +1076,9 @@ export const TeamsPage = Html.component({
         busy: false,
         editingTeamId: null,
         inspectedTeamId: null,
+        map: selectNode($.model.map, null),
         error: null,
-        notice: `Archived team "${result.team.name}".`
+        notice: `Archived ${result.team.name}.`
       }).emit(
         TeamsPageEmit.ChangedTeams({
           ...(resetToPersonal ? { selectTeamId: null } : {})
@@ -445,10 +1093,10 @@ export const TeamsPage = Html.component({
       const teamId = resolveInspectedTeamId($.props, $.model)
       const email = $.model.inviteEmail.trim()
       if (!teamId) {
-        return $.evolve({ error: "Select a team first." })
+        return $.evolve({ error: "Pick a team first." })
       }
       if (email.length === 0 || !email.includes("@")) {
-        return $.evolve({ error: "Enter a valid member email address." })
+        return $.evolve({ error: "Add an email." })
       }
       return $.evolve({ busy: true, error: null, notice: null }).run(
         Command.map(
@@ -466,23 +1114,17 @@ export const TeamsPage = Html.component({
       if (result._tag === "Failed") {
         return $.evolve({ busy: false, error: result.message })
       }
-      const notice =
-        result.kind === "added"
-          ? result.emailDelivered === true
-            ? `Added ${result.email} to the team and sent a notification email.`
-            : result.emailDelivered === false && result.emailError
-              ? `Added ${result.email} directly to the team (email notification failed: ${result.emailError}).`
-              : `Added ${result.email} directly to the team.`
-          : result.emailDelivered === true
-            ? `Sent invitation email to ${result.email} (valid 7 days).`
-            : result.emailDelivered === false && result.emailError
-              ? `Created pending invitation for ${result.email} (valid 7 days), but email delivery failed (${result.emailError}). They can accept at /teams?tab=invitations.`
-              : result.emailDelivered === false
-                ? `Created pending invitation for ${result.email} (valid 7 days). Share /teams?tab=invitations so they can log in and accept.`
-                : `Sent invitation to ${result.email} (valid 7 days).`
+      // The email can fail after the invitation is saved. Say so, and where to accept.
+      const sent = result.emailDelivered !== false
+      const notice = result.kind === "added"
+        ? sent ? `Added ${result.email}.` : `Added ${result.email}. The email did not send.`
+        : sent
+        ? `Invited ${result.email}.`
+        : `Invited ${result.email}. The email did not send. They can join at openagents.com/teams.`
       return $.evolve({
         busy: false,
         inviteEmail: "",
+        map: { ...$.model.map, inviteOpen: false },
         detailsRefresh: $.model.detailsRefresh + 1,
         error: null,
         notice
@@ -502,7 +1144,7 @@ export const TeamsPage = Html.component({
           (result) =>
             TeamsPageMessage.SettledMemberAction({
               result,
-              message: "Updated member role."
+              message: "Role changed."
             })
         )
       )
@@ -517,7 +1159,7 @@ export const TeamsPage = Html.component({
           (result) =>
             TeamsPageMessage.SettledMemberAction({
               result,
-              message: "Removed member from team."
+              message: "Member removed."
             })
         )
       )
@@ -549,11 +1191,11 @@ export const TeamsPage = Html.component({
       }
       return $.evolve({
         busy: false,
-        tab: "teams",
         inspectedTeamId: result.team.id,
+        map: selectNode($.model.map, teamNodeId(result.team.id)),
         detailsRefresh: $.model.detailsRefresh + 1,
         error: null,
-        notice: `Joined team "${result.team.name}".`
+        notice: `Joined ${result.team.name}.`
       }).emit(TeamsPageEmit.ChangedTeams({ selectTeamId: result.team.id }))
     },
 
@@ -573,790 +1215,258 @@ export const TeamsPage = Html.component({
         busy: false,
         detailsRefresh: $.model.detailsRefresh + 1,
         error: null,
+        map: selectNode($.model.map, null),
         notice: "Invitation revoked."
       }).emit(TeamsPageEmit.ChangedTeams({}))
     }
   },
   view: (h, model) => {
     const props = h.props
+    const p = "team"
+    const map = model.map
     const isFormOpen = model.creating || model.editingTeamId !== null
-    const inspectedId = resolveInspectedTeamId(props, model)
+    const openTeamId = resolveInspectedTeamId(props, model)
+    const openTeam = props.teams.find((team) => team.id === openTeamId) ?? null
     const detailsRes = h.queries.details
-    const details = AsyncResult.isSuccess(detailsRes) ? detailsRes.value : null
-    const canManageInspected = details !== null && canManageTeamRole(details.currentUserRole)
+    const details = AsyncResult.isSuccess(detailsRes) && detailsRes.value?.team.id === openTeamId
+      ? detailsRes.value
+      : null
+    const openTeamRole = details?.currentUserRole ?? openTeam?.role ?? null
+    const manageable = props.teams.filter((team) => canManageTeamRole(team.role))
+    const inviteTeam = manageable.find((team) => team.id === openTeamId) ?? manageable[0] ?? null
+    const editingTeam = model.editingTeamId
+      ? props.teams.find((team) => team.id === model.editingTeamId) ?? null
+      : null
+    const needsLogin = props.cloudState === "unauthenticated" && props.teams.length === 0
+    const sheetOpen = isFormOpen || map.inviteOpen
+    const teamEnvs = editingTeam !== null
+      ? filterEnvironmentsForContext({
+        environments: props.environments ?? [],
+        activeTeamId: editingTeam.id,
+        teams: props.teams,
+        includeEnvId: editingTeam.defaultEnvironmentId ?? null
+      })
+      : []
 
-    const renderTeamsTab = () => {
-      if (isFormOpen) {
-        return h.div
-          .class("flex flex-col gap-3.5 rounded-xl border border-default bg-surface p-5")
-          .children(
-            h.div.class("flex items-center justify-between gap-2").children(
-              h.span.class("text-sm font-medium text-primary").children(
-                model.creating ? "Create Team" : "Edit Team Settings"
-              ),
-              Button(h, {
-                color: "secondary",
-                variant: "ghost",
-                size: "xs",
-                onClick: TeamsPageMessage.CancelledForm(),
-                children: "Back to list"
-              })
-            ),
-            h.div.class("flex flex-col gap-1.5").children(
-              h.span.class("text-xs font-medium text-secondary").children("Team Name"),
-              Input(h, {
-                value: model.draftName,
-                placeholder: "e.g. Core Engineering",
-                size: "sm",
-                ariaLabel: "Team name",
-                testId: "team-name-input",
-                onInput: (value) => TeamsPageMessage.UpdatedName({ value })
-              })
-            ),
-            h.div.class("flex flex-col gap-1.5").children(
-              h.span.class("text-xs font-medium text-secondary").children("Description"),
-              Input(h, {
-                value: model.draftDescription,
-                placeholder: "Shared projects, repos, and sessions for this team",
-                size: "sm",
-                ariaLabel: "Team description",
-                testId: "team-description-input",
-                onInput: (value) => TeamsPageMessage.UpdatedDescription({ value })
-              })
-            ),
-            h.div.class("grid grid-cols-1 gap-3 sm:grid-cols-2").children(
-              h.div.class("flex flex-col gap-1.5").children(
-                h.span.class("text-xs font-medium text-secondary").children("Plan"),
-                Select(h, {
-                  key: "team-plan-select",
-                  props: {
-                    value: model.draftPlan,
-                    items: [...PLAN_ITEMS],
-                    size: "sm",
-                    block: true,
-                    ariaLabel: "Team plan",
-                    testId: "team-plan-select"
-                  },
-                  onEmit: {
-                    Picked: ({ value }) => TeamsPageMessage.UpdatedPlan({ value })
-                  }
-                })
-              ),
-              h.div.class("flex flex-col gap-1.5").children(
-                h.span.class("text-xs font-medium text-secondary").children("Visibility"),
-                Select(h, {
-                  key: "team-visibility-select",
-                  props: {
-                    value: model.draftVisibility,
-                    items: [...TEAM_VISIBILITY_ITEMS],
-                    size: "sm",
-                    block: true,
-                    ariaLabel: "Team visibility",
-                    testId: "team-visibility-select"
-                  },
-                  onEmit: {
-                    Picked: ({ value }) => TeamsPageMessage.UpdatedVisibility({ value })
-                  }
-                })
-              ),
-              !model.creating
-                ? h.div.class("flex flex-col gap-1.5").children(
-                  h.span.class("text-xs font-medium text-secondary").children("Default Model"),
-                  Select(h, {
-                    key: "team-default-model-select",
-                    props: {
-                      value: model.draftDefaultModel,
-                      items: [...MODEL_ITEMS],
-                      size: "sm",
-                      block: true,
-                      ariaLabel: "Team default model",
-                      testId: "team-model-select"
-                    },
-                    onEmit: {
-                      Picked: ({ value }) => TeamsPageMessage.UpdatedDefaultModel({ value })
-                    }
-                  })
-                )
-                : null
-            ),
-            !model.creating && (props.environments ?? []).length > 0
-              ? (() => {
-                const editingTeam = model.editingTeamId
-                  ? props.teams.find((t) => t.id === model.editingTeamId) ?? null
-                  : null
-                const scopedTeamEnvs = filterEnvironmentsForContext({
-                  environments: props.environments ?? [],
-                  activeTeamId: model.editingTeamId,
-                  teams: props.teams,
-                  includeEnvId: editingTeam?.defaultEnvironmentId ?? null
-                })
-                return h.div.class("flex flex-col gap-1.5").children(
-                  h.span.class("text-xs font-medium text-secondary").children("Default Environment"),
-                  Select(h, {
-                    key: `team-default-env-select-${model.editingTeamId ?? "none"}`,
-                    props: {
-                      value: model.draftDefaultEnvId,
-                      items: [
-                        { value: "__default__", label: "Use member default" },
-                        ...scopedTeamEnvs.map((env) => ({
-                          value: env.id,
-                          label: `${env.name} (${env.repos.length} ${env.repos.length === 1 ? "repo" : "repos"})`
-                        }))
-                      ],
-                      size: "sm",
-                      block: true,
-                      ariaLabel: "Team default environment",
-                      testId: "team-env-select"
-                    },
-                    onEmit: {
-                      Picked: ({ value }) => TeamsPageMessage.UpdatedDefaultEnvId({ value })
-                    }
-                  })
-                )
-              })()
-              : null,
-            h.div.class("flex flex-wrap items-center justify-between gap-2 pt-2").children(
-              model.editingTeamId !== null
-                ? Button(h, {
-                  color: "danger",
-                  variant: "ghost",
-                  size: "sm",
-                  loading: model.busy,
-                  attrs: { "data-testid": "team-archive-btn" },
-                  onClick: TeamsPageMessage.ClickedArchiveTeam({ teamId: model.editingTeamId }),
-                  children: [Icon(h, { name: "archive", size: 13 }), h.span("Archive Team")]
-                })
-                : h.span(""),
-              h.div.class("flex items-center gap-2").children(
-                Button(h, {
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "sm",
-                  onClick: TeamsPageMessage.CancelledForm(),
-                  children: "Cancel"
-                }),
-                Button(h, {
-                  color: "primary",
-                  variant: "solid",
-                  size: "sm",
-                  loading: model.busy,
-                  attrs: { "data-testid": "team-save-btn" },
-                  onClick: TeamsPageMessage.SubmittedTeamForm(),
-                  children: model.creating ? "Create Team" : "Save Changes"
-                })
-              )
-            )
-          )
-      }
-
-      const personalActive = props.activeTeamId === null
-      return h.div.class("flex flex-col gap-2.5").children(
-        Item(h, {
-          variant: personalActive ? "outline" : "default",
-          attrs: { "data-testid": "team-card-personal" }
-        }).children(
-          ItemMedia(h, { icon: "user", size: 15 }),
-          ItemContent(h, [
-            ItemTitle(
-              h,
-              h.div.class("flex flex-wrap items-center gap-2").children(
-                h.span("Personal Workspace"),
-                personalActive
-                  ? Badge(h, {
-                    color: "success",
-                    variant: "soft",
-                    size: "sm",
-                    pill: true,
-                    children: "Active"
-                  })
-                  : null
-              )
-            ),
-            ItemDescription(
-              h,
-              "Private personal projects and sessions visible only to your account."
-            )
-          ]),
-          ItemActions(h, [
-            !personalActive
-              ? Button(h, {
-                color: "primary",
-                variant: "soft",
-                size: "xs",
-                attrs: { "data-testid": "team-use-personal" },
-                onClick: TeamsPageMessage.PickedActiveTeam({ teamId: null }),
-                children: "Use"
-              })
-              : null
-          ])
-        ),
-
-        ...props.teams.map((team) => {
-          const isActive = props.activeTeamId === team.id
-          const canManage = canManageTeamRole(team.role)
-          return Item(h, {
-            variant: isActive ? "outline" : "default",
-            attrs: { "data-testid": `team-card-${team.id}` }
-          }).key(team.id).children(
-            ItemMedia(h, { icon: "users", size: 15 }),
-            ItemContent(h, [
-              ItemTitle(
-                h,
-                h.div.class("flex flex-wrap items-center gap-2").children(
-                  h.span(team.name),
-                  isActive
-                    ? Badge(h, {
-                      color: "success",
-                      variant: "soft",
-                      size: "sm",
-                      pill: true,
-                      children: "Active"
-                    })
-                    : null,
-                  Badge(h, {
-                    color: roleBadgeColor(team.role),
-                    variant: "soft",
-                    size: "sm",
-                    children: team.role
-                  }),
-                  team.visibility === "public"
-                    ? Badge(h, {
-                      color: "info",
-                      variant: "soft",
-                      size: "sm",
-                      children: "public"
-                    })
-                    : null,
-                  Badge(h, {
-                    color: "secondary",
-                    variant: "outline",
-                    size: "sm",
-                    className: "font-mono",
-                    children: `${team.memberCount} ${team.memberCount === 1 ? "member" : "members"} · ${team.projectCount} ${team.projectCount === 1 ? "project" : "projects"}`
-                  })
-                )
-              ),
-              ItemDescription(
-                h,
-                team.description.length > 0
-                  ? team.description
-                  : `Shared workspace · /${team.slug} — all team members can access shared projects and sessions.`
-              )
-            ]),
-            ItemActions(h, [
-              !isActive
-                ? Button(h, {
-                  color: "primary",
-                  variant: "soft",
-                  size: "xs",
-                  attrs: { "data-testid": `team-use-${team.id}` },
-                  onClick: TeamsPageMessage.PickedActiveTeam({ teamId: team.id }),
-                  children: "Use"
-                })
-                : null,
-              team.visibility === "public"
-                ? ButtonLink(h, {
-                  href: team.slug === "openagents" ? "/openagents" : `/p/${encodeURIComponent(team.slug)}`,
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "xs",
-                  attrs: { "data-testid": `team-public-link-${team.id}` },
-                  children: [Icon(h, { name: "globe", size: 12 }), "Public"]
-                })
-                : null,
-              Button(h, {
-                color: "secondary",
-                variant: "ghost",
-                size: "xs",
-                attrs: { "data-testid": `team-members-${team.id}` },
-                onClick: TeamsPageMessage.InspectedTeam({ teamId: team.id }),
-                children: "Members"
-              }),
-              canManage
-                ? Button(h, {
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "xs",
-                  attrs: { "data-testid": `team-edit-${team.id}` },
-                  onClick: TeamsPageMessage.StartedEdit({ teamId: team.id }),
-                  children: "Edit"
-                })
-                : null
-            ])
-          )
-        })
-      )
-    }
-
-    const renderMembersTab = () => {
-      if (props.teams.length === 0) {
-        if (props.loading === true) {
-          return h.div
-            .attrs({ "data-testid": "teams-loading-state" })
-            .class("flex items-center justify-center py-12")
-            .children(LoadingIndicator(h, { size: 18, label: "Loading teams" }))
-        }
-        return EmptyMessage(h, {
-          icon: "users",
-          title: "No teams yet",
-          description: "Create a team to invite teammates and share projects and sessions.",
-          actions: Button(h, {
-            color: "primary",
-            variant: "solid",
-            size: "sm",
-            onClick: TeamsPageMessage.StartedCreate(),
-            children: [Icon(h, { name: "plus", size: 14 }), h.span("Create Team")]
+    return mapPage(h, {
+      testId: "teams-page",
+      view: map.graph.view,
+      status: [
+        statusAlert(h, "danger", sheetOpen ? null : model.error, "teams-error"),
+        statusAlert(h, "success", model.notice, "teams-notice"),
+        props.cloudState === "offline"
+          ? Alert(h, {
+            color: "warning",
+            variant: "soft",
+            description: props.cloudError || "Can't reach OpenAgents. Local chats still work.",
+            actions: Button(h, {
+              color: "secondary",
+              variant: "outline",
+              size: "xs",
+              attrs: { "data-testid": "teams-retry-btn" },
+              onClick: TeamsPageMessage.ClickedRetry(),
+              children: "Retry"
+            }),
+            attrs: { "data-testid": "teams-offline-alert" }
           })
+          : null,
+        needsLogin
+          ? Alert(h, {
+            color: "info",
+            variant: "soft",
+            description: "Log in to see your teams.",
+            actions: Button(h, {
+              color: "primary",
+              variant: "solid",
+              size: "xs",
+              attrs: { "data-testid": "teams-signin-btn" },
+              onClick: TeamsPageMessage.ClickedSignIn(),
+              children: "Log in"
+            }),
+            attrs: { "data-testid": "teams-signin-state" }
+          })
+          : null
+      ],
+      map: teamsMap<TeamsPageMessage>(h, {
+        key: "teams-map",
+        prefix: p,
+        activeTeamId: props.activeTeamId,
+        teams: props.teams.map((team) => ({
+          id: team.id,
+          name: team.name,
+          role: team.role,
+          memberCount: team.memberCount,
+          projectCount: team.projectCount,
+          description: team.description,
+          plan: team.plan,
+          isPublic: team.visibility === "public",
+          publicHref: team.visibility === "public"
+            ? (team.slug === "openagents" ? "/openagents" : `/p/${encodeURIComponent(team.slug)}`)
+            : undefined,
+          more: [
+            {
+              value: "slack",
+              label: "Slack",
+              testId: `team-slack-${team.id}`,
+              onPick: TeamsPageMessage.OpenedPanel({ panel: "slack", teamId: team.id })
+            },
+            {
+              value: "connectors",
+              label: "Connectors",
+              testId: `team-connectors-${team.id}`,
+              onPick: TeamsPageMessage.OpenedPanel({ panel: "connectors", teamId: team.id })
+            }
+          ]
+        })),
+        openTeamId,
+        members: (details?.members ?? []).map((member) => ({
+          accountId: member.accountId,
+          name: member.displayName || member.email || "Member",
+          email: member.email,
+          role: member.role
+        })),
+        sent: (details?.invitations ?? [])
+          .filter((invite) => invite.status === "pending")
+          .map((invite) => ({
+            id: invite.id,
+            teamName: invite.teamName ?? openTeam?.name ?? "Team",
+            email: invite.email,
+            role: invite.role
+          })),
+        invited: needsLogin ? [] : props.pendingInvitations.map((invite) => ({
+          id: invite.id,
+          teamName: invite.teamName || "Team",
+          email: invite.email,
+          role: invite.role
+        })),
+        openTeamRole,
+        state: map,
+        busy: model.busy,
+        onState: (next) => TeamsPageMessage.ChangedMap({ map: next }),
+        onUse: (teamId) => TeamsPageMessage.PickedActiveTeam({ teamId }),
+        onEdit: (teamId) => TeamsPageMessage.StartedEdit({ teamId }),
+        onArchive: (teamId) => TeamsPageMessage.ClickedArchiveTeam({ teamId }),
+        onInvite: (teamId) => TeamsPageMessage.OpenedInvite({ teamId }),
+        onMemberRole: (memberAccountId, role) =>
+          TeamsPageMessage.ChangedMemberRole({ memberAccountId, role }),
+        onRemoveMember: (memberAccountId) => TeamsPageMessage.ClickedRemoveMember({ memberAccountId }),
+        onRevoke: (inviteId) => TeamsPageMessage.ClickedRevokeInvite({ inviteId }),
+        onAccept: (inviteId) => TeamsPageMessage.ClickedAcceptInvite({ inviteId }),
+        corner: addMenu(h, {
+          key: "teams-add",
+          prefix: p,
+          busy: model.busy || needsLogin,
+          onInvite: inviteTeam !== null ? TeamsPageMessage.OpenedInvite({ teamId: inviteTeam.id }) : null,
+          onNewTeam: TeamsPageMessage.StartedCreate(),
+          onRefresh: null
         })
-      }
-
-      return h.div.class("flex flex-col gap-3.5").children(
-        h.div.class("flex items-center justify-between gap-2").children(
-          h.span.class("text-xs font-medium text-secondary").children("Team"),
-          h.div.class("w-60").children(
-            Select(h, {
-              key: "members-team-select",
+      }),
+      sheets: [
+        teamSheet(h, {
+          key: `team-sheet-${model.editingTeamId ?? "new"}`,
+          prefix: p,
+          open: isFormOpen,
+          isNew: model.creating,
+          name: model.draftName,
+          description: model.draftDescription,
+          advanced: [
+            {
+              label: "Plan",
+              value: model.draftPlan,
+              items: PLAN_ITEMS,
+              onPick: (value) => TeamsPageMessage.UpdatedPlan({ value }),
+              testId: "team-plan-select"
+            },
+            {
+              label: "Who can see it",
+              value: model.draftVisibility,
+              items: VISIBILITY_ITEMS,
+              onPick: (value) => TeamsPageMessage.UpdatedVisibility({ value }),
+              testId: "team-visibility-select"
+            },
+            ...(editingTeam !== null
+              ? [{
+                label: "Model",
+                value: model.draftDefaultModel,
+                items: MODEL_ITEMS,
+                onPick: (value: string) => TeamsPageMessage.UpdatedDefaultModel({ value }),
+                testId: "team-model-select"
+              }]
+              : []),
+            ...(editingTeam !== null && teamEnvs.length > 0
+              ? [{
+                label: "Sandbox",
+                value: model.draftDefaultEnvId,
+                items: [
+                  { value: "__default__", label: "Member default" },
+                  ...teamEnvs.map((env) => ({ value: env.id, label: env.name }))
+                ],
+                onPick: (value: string) => TeamsPageMessage.UpdatedDefaultEnvId({ value }),
+                testId: "team-env-select"
+              }]
+              : [])
+          ],
+          advancedOpen: map.advancedOpen,
+          onAdvancedOpen: (open) => TeamsPageMessage.ChangedMap({ map: { ...map, advancedOpen: open } }),
+          saving: model.busy,
+          error: model.error,
+          onClose: TeamsPageMessage.CancelledForm(),
+          onName: (value) => TeamsPageMessage.UpdatedName({ value }),
+          onDescription: (value) => TeamsPageMessage.UpdatedDescription({ value }),
+          onSave: TeamsPageMessage.SubmittedTeamForm()
+        }),
+        inviteSheet(h, {
+          key: "team-invite",
+          prefix: p,
+          open: map.inviteOpen && inviteTeam !== null,
+          teams: manageable.map((team) => ({ value: team.id, label: team.name })),
+          teamId: inviteTeam?.id ?? null,
+          email: model.inviteEmail,
+          role: model.inviteRole,
+          sending: model.busy,
+          error: model.error,
+          onClose: TeamsPageMessage.ChangedMap({ map: { ...map, inviteOpen: false } }),
+          onTeam: (teamId) => TeamsPageMessage.InspectedTeam({ teamId }),
+          onEmail: (value) => TeamsPageMessage.UpdatedInviteEmail({ value }),
+          onRole: (value) => TeamsPageMessage.UpdatedInviteRole({ value }),
+          onSend: TeamsPageMessage.ClickedInvite(),
+          testIds: {
+            email: "team-invite-email-input",
+            role: "team-invite-role-select",
+            send: "team-invite-submit-btn"
+          }
+        }),
+        Dialog(h, {
+          key: "team-panel",
+          open: model.panel !== "none" && openTeam !== null,
+          onClose: TeamsPageMessage.ClosedPanel(),
+          title: model.panel === "slack" ? "Slack" : "Connectors",
+          size: "lg",
+          testId: "team-panel",
+          children: openTeam === null
+            ? h.div
+            : model.panel === "slack"
+            ? TeamSlackAgentHost(h, {
+              key: `team-slack-agent-${openTeam.id}`,
               props: {
-                value: inspectedId,
-                items: props.teams.map((t) => ({ value: t.id, label: t.name })),
-                size: "xs",
-                block: true,
-                ariaLabel: "Select team to manage members",
-                testId: "members-team-select"
-              },
-              onEmit: {
-                Picked: ({ value }) => TeamsPageMessage.InspectedTeam({ teamId: value })
+                teamId: openTeam.id,
+                teamName: openTeam.name,
+                canManage: openTeamRole !== null && canManageTeamRole(toRole(openTeamRole))
               }
             })
-          )
-        ),
-
-        AsyncResult.isInitial(detailsRes)
-          ? h.div.class("flex items-center justify-center py-8").children(
-            LoadingIndicator(h, { size: 16, label: "Loading team members" })
-          )
-          : details === null
-            ? EmptyMessage(h, {
-              icon: "users",
-              title: "Team details unavailable",
-              description: "Select one of your teams to manage its members."
+            : model.panel === "connectors"
+            ? ScopedConnectorsHost(h, {
+              key: `team-scoped-connectors-${openTeam.id}`,
+              props: {
+                scope: "team",
+                scopeId: openTeam.id,
+                scopeLabel: openTeam.name,
+                returnTo: "/teams"
+              }
             })
-            : h.div.class("flex flex-col gap-3").children(
-              canManageInspected
-                ? h.div
-                  .class(
-                    "flex flex-col gap-2 rounded-xl border border-subtle bg-surface-secondary p-4"
-                  )
-                  .children(
-                    h.span.class("text-xs font-medium text-primary").children(
-                      "Invite Member by Email"
-                    ),
-                    h.div.class("flex flex-wrap items-center gap-2").children(
-                      h.div.class("min-w-[12rem] flex-1").children(
-                        Input(h, {
-                          value: model.inviteEmail,
-                          placeholder: "teammate@company.com",
-                          size: "sm",
-                          ariaLabel: "Member email",
-                          testId: "team-invite-email-input",
-                          onInput: (value) => TeamsPageMessage.UpdatedInviteEmail({ value }),
-                          onKeyDown: ({ key }) =>
-                            key === "Enter" ? TeamsPageMessage.ClickedInvite() : undefined
-                        })
-                      ),
-                      h.div.class("w-44").children(
-                        Select(h, {
-                          key: "team-invite-role-select",
-                          props: {
-                            value: model.inviteRole,
-                            items:
-                              details.currentUserRole === "owner"
-                                ? [...OWNER_ROLE_ITEMS]
-                                : [...ROLE_ITEMS],
-                            size: "sm",
-                            block: true,
-                            ariaLabel: "Member role",
-                            testId: "team-invite-role-select"
-                          },
-                          onEmit: {
-                            Picked: ({ value }) => TeamsPageMessage.UpdatedInviteRole({ value })
-                          }
-                        })
-                      ),
-                      Button(h, {
-                        color: "primary",
-                        variant: "solid",
-                        size: "sm",
-                        loading: model.busy,
-                        attrs: { "data-testid": "team-invite-submit-btn" },
-                        onClick: TeamsPageMessage.ClickedInvite(),
-                        children: [Icon(h, { name: "user-plus", size: 13 }), h.span("Invite")]
-                      })
-                    ),
-                    h.p.class("text-xs text-tertiary").children(
-                      "Existing OpenAgents users are added immediately; others receive a 7-day pending invite."
-                    )
-                  )
-                : null,
-
-              h.div.class("flex flex-col gap-2").children(
-                h.span.class("text-xs font-medium text-secondary").children(
-                  `Members (${details.members.length})`
-                ),
-                ...details.members.map((m) => {
-                  const display = m.displayName || m.email || m.accountId
-                  const canEditThisRole =
-                    canManageInspected &&
-                    (details.currentUserRole === "owner" || m.role !== "owner")
-                  return Item(h, {
-                    variant: "default",
-                    attrs: { "data-testid": `team-member-${m.accountId}` }
-                  }).key(m.accountId).children(
-                    Avatar(h, { name: display, size: 28 }),
-                    ItemContent(h, [
-                      ItemTitle(
-                        h,
-                        h.div.class("flex flex-wrap items-center gap-2").children(
-                          h.span(display),
-                          Badge(h, {
-                            color: roleBadgeColor(m.role),
-                            variant: "soft",
-                            size: "sm",
-                            children: m.role
-                          })
-                        )
-                      ),
-                      ItemDescription(
-                        h,
-                        m.email && m.displayName ? m.email : m.accountId
-                      )
-                    ]),
-                    ItemActions(h, [
-                      canEditThisRole
-                        ? h.div.class("w-36").children(
-                          Select(h, {
-                            key: `member-role-${m.accountId}`,
-                            props: {
-                              value: m.role,
-                              items:
-                                details.currentUserRole === "owner"
-                                  ? [...OWNER_ROLE_ITEMS]
-                                  : [...ROLE_ITEMS],
-                              size: "xs",
-                              block: true,
-                              ariaLabel: `Role for ${display}`,
-                              testId: `member-role-${m.accountId}`
-                            },
-                            onEmit: {
-                              Picked: ({ value }) =>
-                                TeamsPageMessage.ChangedMemberRole({
-                                  memberAccountId: m.accountId,
-                                  role: value
-                                })
-                            }
-                          })
-                        )
-                        : null,
-                      canEditThisRole
-                        ? Button(h, {
-                          color: "danger",
-                          variant: "ghost",
-                          size: "xs",
-                          uniform: true,
-                          loading: model.busy,
-                          attrs: {
-                            "aria-label": `Remove ${display}`,
-                            "data-testid": `member-remove-${m.accountId}`
-                          },
-                          onClick: TeamsPageMessage.ClickedRemoveMember({
-                            memberAccountId: m.accountId
-                          }),
-                          children: Icon(h, { name: "trash", size: 12 })
-                        })
-                        : null
-                    ])
-                  )
-                })
-              ),
-
-              details.invitations.length > 0
-                ? h.div.class("flex flex-col gap-2 pt-1").children(
-                  h.span.class("text-xs font-medium text-secondary").children(
-                    `Pending Outbound Invitations (${details.invitations.length})`
-                  ),
-                  ...details.invitations.map((inv) =>
-                    Item(h, {
-                      variant: "default",
-                      attrs: { "data-testid": `team-outbound-invite-${inv.id}` }
-                    }).key(inv.id).children(
-                      ItemMedia(h, { icon: "clock", size: 14 }),
-                      ItemContent(h, [
-                        ItemTitle(
-                          h,
-                          h.div.class("flex items-center gap-2").children(
-                            h.span(inv.email),
-                            Badge(h, {
-                              color: "secondary",
-                              variant: "soft",
-                              size: "sm",
-                              children: inv.role
-                            })
-                          )
-                        ),
-                        ItemDescription(h, "Pending acceptance")
-                      ]),
-                      ItemActions(h, [
-                        canManageInspected
-                          ? Button(h, {
-                            color: "danger",
-                            variant: "ghost",
-                            size: "xs",
-                            loading: model.busy,
-                            attrs: { "data-testid": `revoke-invite-${inv.id}` },
-                            onClick: TeamsPageMessage.ClickedRevokeInvite({ inviteId: inv.id }),
-                            children: "Revoke"
-                          })
-                          : null
-                      ])
-                    )
-                  )
-                )
-                : null
-            )
-      )
-    }
-
-    const renderInvitationsTab = () => {
-      if (props.pendingInvitations.length === 0) {
-        return EmptyMessage(h, {
-          icon: "inbox",
-          title: "No pending invitations",
-          description: props.currentAccountEmail
-            ? `Invitations sent to ${props.currentAccountEmail} will appear here.`
-            : "Team invitations addressed to your account email will appear here."
+            : h.div
         })
-      }
-      return h.div.class("flex flex-col gap-2").children(
-        ...props.pendingInvitations.map((inv) =>
-          Item(h, {
-            variant: "outline",
-            attrs: { "data-testid": `incoming-invite-${inv.id}` }
-          }).key(inv.id).children(
-            ItemMedia(h, { icon: "users", size: 15 }),
-            ItemContent(h, [
-              ItemTitle(
-                h,
-                h.div.class("flex items-center gap-2").children(
-                  h.span(inv.teamName || inv.teamId),
-                  Badge(h, {
-                    color: roleBadgeColor(inv.role),
-                    variant: "soft",
-                    size: "sm",
-                    children: inv.role
-                  })
-                )
-              ),
-              ItemDescription(h, `Invited as ${inv.role} (${inv.email})`)
-            ]),
-            ItemActions(h, [
-              Button(h, {
-                color: "primary",
-                variant: "solid",
-                size: "xs",
-                loading: model.busy,
-                attrs: { "data-testid": `accept-invite-${inv.id}` },
-                onClick: TeamsPageMessage.ClickedAcceptInvite({ inviteId: inv.id }),
-                children: "Accept & Join"
-              })
-            ])
-          )
-        )
-      )
-    }
-
-    const showSignInState = props.cloudState === "unauthenticated" && props.teams.length === 0
-
-    return h.main
-      .attrs({ "data-testid": "teams-page" })
-      .class("flex-1 overflow-y-auto px-4 py-6 sm:px-8 sm:py-8")
-      .children(
-        h.div.class("mx-auto flex w-full max-w-4xl flex-col gap-5").children(
-          h.div.class("flex flex-wrap items-start justify-between gap-3").children(
-            h.div.class("flex flex-col gap-1").children(
-              h.h2.class("text-lg font-semibold text-primary").children("Teams & Collaboration"),
-              h.p.class("text-xs text-secondary").children(
-                "Switch between your Personal workspace and shared Teams. Team members share projects and sessions creator-agnostically."
-              )
-            ),
-            isFormOpen
-              ? Button(h, {
-                color: "secondary",
-                variant: "outline",
-                size: "sm",
-                onClick: TeamsPageMessage.CancelledForm(),
-                children: [Icon(h, { name: "arrow-left", size: 13 }), h.span("Back to Teams")]
-              })
-              : showSignInState
-                ? null
-                : Button(h, {
-                  color: "primary",
-                  variant: "solid",
-                  size: "sm",
-                  attrs: { "data-testid": "team-new-btn" },
-                  onClick: TeamsPageMessage.StartedCreate(),
-                  children: [Icon(h, { name: "plus", size: 14 }), h.span("New Team")]
-                })
-          ),
-
-          model.error !== null
-            ? Alert(h, {
-              color: "danger",
-              variant: "soft",
-              description: model.error
-            })
-            : null,
-
-          model.notice !== null
-            ? Alert(h, {
-              color: "success",
-              variant: "soft",
-              description: model.notice
-            })
-            : null,
-
-          props.cloudState === "offline"
-            ? Alert(h, {
-              color: "warning",
-              variant: "soft",
-              title: "Offline",
-              description:
-                props.cloudError ||
-                "Unable to reach OpenAgents Cloud. Local workspace chats remain available offline.",
-              actions: Button(h, {
-                color: "secondary",
-                variant: "outline",
-                size: "xs",
-                attrs: { "data-testid": "teams-retry-btn" },
-                onClick: TeamsPageMessage.ClickedRetry(),
-                children: "Retry"
-              }),
-              attrs: { "data-testid": "teams-offline-alert" }
-            })
-            : null,
-
-          showSignInState
-            ? EmptyMessage(h, {
-              icon: model.tab === "invitations" ? "inbox" : "users",
-              title:
-                model.tab === "invitations"
-                  ? "Log in to accept your team invitation"
-                  : "Log in to manage Teams",
-              description:
-                model.tab === "invitations"
-                  ? "Log in or create an OpenAgents account with the invited email address to accept your team invitation and collaborate on shared projects."
-                  : "Log in to OpenAgents Cloud to create shared teams, invite collaborators, and sync team projects. Local chat stays available offline.",
-              actions: Button(h, {
-                color: "primary",
-                variant: "solid",
-                size: "sm",
-                attrs: { "data-testid": "teams-signin-btn" },
-                onClick: TeamsPageMessage.ClickedSignIn(),
-                children: "Log in"
-              }),
-              attrs: { "data-testid": "teams-signin-state" }
-            })
-            : Tabs(h, {
-              key: "teams-page-tabs",
-              value:
-                !model.userPickedTab &&
-                model.tab === "teams" &&
-                props.teams.length === 0 &&
-                props.pendingInvitations.length > 0
-                  ? "invitations"
-                  : model.tab,
-              onSelect: (tab) => TeamsPageMessage.SelectedTab({ tab }),
-              tabs: [
-                {
-                  value: "teams",
-                  label: "Teams",
-                  icon: "users",
-                  badge: props.teams.length > 0 ? props.teams.length : undefined,
-                  panel: renderTeamsTab
-                },
-                {
-                  value: "members",
-                  label: "Members",
-                  icon: "user-plus",
-                  panel: renderMembersTab
-                },
-                {
-                  value: "slack",
-                  label: "Slack Agent",
-                  icon: "bot",
-                  panel: () => {
-                    const targetTeam =
-                      props.teams.find((t) => t.id === inspectedId) ?? props.teams[0] ?? null
-                    if (!targetTeam) {
-                      return EmptyMessage(h, {
-                        icon: "bot",
-                        title: "Select or create a team first",
-                        description:
-                          "Create a team to pair @OpenAgents in your Slack workspace with multiplayer threads, Socket Mode, and $0.00 Agent Q or Cloud execution."
-                      })
-                    }
-                    const canManageSelected =
-                      details && details.team.id === targetTeam.id
-                        ? canManageTeamRole(details.currentUserRole)
-                        : canManageTeamRole(targetTeam.role)
-                    return TeamSlackAgentHost(h, {
-                      key: `team-slack-agent-${targetTeam.id}`,
-                      props: {
-                        teamId: targetTeam.id,
-                        teamName: targetTeam.name,
-                        canManage: canManageSelected
-                      }
-                    })
-                  }
-                },
-                {
-                  value: "connectors",
-                  label: "Connectors",
-                  icon: "folder",
-                  panel: () => {
-                    const targetTeam =
-                      props.teams.find((t) => t.id === inspectedId) ?? props.teams[0] ?? null
-                    if (!targetTeam) {
-                      return EmptyMessage(h, {
-                        icon: "folder",
-                        title: "Select or create a team first",
-                        description:
-                          "Create a team to mount shared Google Drive folders and third-party OAuth connectors inherited by all projects in that team."
-                      })
-                    }
-                    return ScopedConnectorsHost(h, {
-                      key: `team-scoped-connectors-${targetTeam.id}`,
-                      props: {
-                        scope: "team",
-                        scopeId: targetTeam.id,
-                        scopeLabel: targetTeam.name,
-                        returnTo: "/teams"
-                      }
-                    })
-                  }
-                },
-                {
-                  value: "invitations",
-                  label: "Invitations",
-                  icon: "inbox",
-                  badge:
-                    props.pendingInvitations.length > 0
-                      ? props.pendingInvitations.length
-                      : undefined,
-                  panel: renderInvitationsTab
-                }
-              ]
-            })
-        )
-      )
+      ]
+    })
   }
 })

@@ -11,6 +11,7 @@ import { deriveAppTitle, detectAppSourceDevice } from "../../services/AppConvexS
 import {
   APP_PERSONAL_TEAM_VALUE,
   type AppTeamsProjectsState,
+  teamIdOfNode
 } from "../../components/AppTeamsProjects.ts"
 import {
   bareVoiceRuntime,
@@ -846,30 +847,37 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
       })
     },
 
-    TpTeamsTabSelected: ($, { tab }) => {
-      const activeTeams = $.model.tp.teams.filter((t) => t.status !== "archived")
-      const targetTeamId =
-        $.model.tp.inspectedTeamId ?? $.model.tp.activeTeamId ?? activeTeams[0]?.id ?? null
-      const tr = $.evolve({
+    // Selecting a team on the map opens it: its people load and are drawn around it.
+    TpTeamsMapChanged: ($, { map }) => {
+      const teamId = teamIdOfNode(map.graph.selectedId)
+      if (teamId === null || teamId === $.model.tp.inspectedTeamId) {
+        return $.evolve({ tp: { ...$.model.tp, teamsMap: map } })
+      }
+      return $.evolve({
         tp: {
           ...$.model.tp,
-          teamsTab: tab,
-          inspectedTeamId: targetTeamId,
+          teamsMap: map,
+          inspectedTeamId: teamId,
+          teamDetails: $.model.tp.teamDetails?.teamId === teamId ? $.model.tp.teamDetails : null
+        }
+      }).run(fetchAppTeamDetailsCmd.make({ teamId }))
+    },
+
+    TpStartedInvite: ($, { teamId }) =>
+      $.evolve({
+        tp: {
+          ...$.model.tp,
+          teamsMap: { ...$.model.tp.teamsMap, inviteOpen: true },
+          inspectedTeamId: teamId,
           error: null,
           notice: null
         }
-      })
-      if (tab === "members" && targetTeamId) {
-        return tr.run(fetchAppTeamDetailsCmd.make({ teamId: targetTeamId }))
-      }
-      return tr
-    },
+      }).run(fetchAppTeamDetailsCmd.make({ teamId })),
 
     TpInspectedTeam: ($, { teamId }) =>
       $.evolve({
         tp: {
           ...$.model.tp,
-          teamsTab: "members" as const,
           inspectedTeamId: teamId,
           teamDetails: $.model.tp.teamDetails?.teamId === teamId ? $.model.tp.teamDetails : null,
           error: null,
@@ -1110,6 +1118,7 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
               teamFormMode: "none" as const,
               teamEditingId: null,
               teamInviteEmail: "",
+              teamsMap: { ...$.model.tp.teamsMap, inviteOpen: false },
               activeTeamId: nextTeamId
             }
           : {})

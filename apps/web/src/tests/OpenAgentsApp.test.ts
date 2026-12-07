@@ -2379,7 +2379,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.click(Locator.testId("account-menu-item-teams"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-teams-view")).toExist()
-            yield* play.expect(Locator.testId("app-team-row-team_oa")).toExist()
+            yield* play.expect(Locator.testId("app-team-map-node-team:team_oa")).toExist()
 
             // 3. Open Projects view and create a new project ("Psionic").
             yield* play.click(Locator.testId("app-sidebar-projects-btn"))
