@@ -31,3 +31,13 @@ issues, still name the paths below.
 | [Electron Psionic Inkling 2 Mini spec](../desktop/2026-11-30-electron-psionic-inkling-2-mini-spec.md) | Local Inkling 2 Mini sidecar lifecycle, supervision, and Desktop integration. |
 | [Effect 3D Inference HUD spec](../desktop/2026-11-30-effect-3d-inference-hud-spec.md) | Live 3D inference telemetry visualization in OpenAgents Desktop & Web. |
 | [Qwen4-35B-A3B local acceleration spec](../desktop/2026-12-04-qwen4-psionic-acceleration-spec.md) | Approved 5-phase Qwen4-35B-A3B Desktop, `@openagentsinc/agent`, & Psionic acceleration architecture (`#14357`, `OpenAgentsInc/psionic#1178`, `OpenAgentsInc/coax#4`). |
+
+## Agentic Pre-Training, Evaluation & Swarm Research
+
+| Document | Purpose |
+| --- | --- |
+| [SWE-PreTrain, AgenticPPL & Pumpkin overview](../research/swe-pretrain/README.md) | Executive synthesis, repo/dataset provenance, and OpenAgents / Psionic / Agent Q takeaways (`22.8M`–`905M` from-scratch `Inkling 2` scaling on 32K coding-agent traces). |
+| [01 — AgenticPPL](../research/swe-pretrain/01-agentic-ppl.md) | Why full-trajectory perplexity inverts `Terminal-Bench 2.1` rankings and how 2-bit-capped observation-gain command tokens (`0.30%` of bytes) reach $\rho = +0.92$ dev / $+0.79$ held-out. |
+| [02 — SWE-PreTrain benchmark, corpus & metrics](../research/swe-pretrain/02-swe-pretrain-benchmark-data-and-metrics.md) | `1.76M`-session (`254.97 GB`, `64.65B` tok) 21-source corpus, decontamination, `judge.py` anti-cheat checks, 40 open-weight model zero-shot table, and closing-token (`"}}`) logit-shift repair. |
+| [03 — Architectures, swarm recipe & kernels](../research/swe-pretrain/03-architectures-recipes-and-kernels.md) | 32-entry `22.8M` architecture shootout (`Inkling 2` vs `GAU++` vs `Qwen3` vs `Olmicro`), `DualSurface` lexical slice sharing, 32K `modded-nanogpt`/`slowrun` transfers, and `1.90×` exact-math Triton/Gluon kernels. |
+| [04 — FrontierCS/Pumpkin & the 72-agent git swarm](../research/swe-pretrain/04-pumpkin-and-72-agent-git-swarm.md) | Rust + Starlark capability-confined sandbox orchestrator (`agy`, `claude_code`, `codex` harnesses) and how 72 `Neon`/`Carbon`/`Opus`/`Astra` agents collaborated via Git branches and `git-bug`. |
