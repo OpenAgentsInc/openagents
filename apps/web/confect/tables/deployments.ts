@@ -30,6 +30,8 @@ export default Table.make(() =>
     triggerKind: DeploymentTriggerKindSchema,
     cronExpression: Schema.optional(Schema.String),
     timezone: Schema.optional(Schema.String),
+    concurrencyPoolKey: Schema.optional(Schema.String),
+    maxConcurrentRuns: Schema.optional(Schema.Number),
     budgetUsdMicros: Schema.optional(Schema.Number),
     status: DeploymentStatusSchema,
     pausedReasonJson: Schema.optional(Schema.String),

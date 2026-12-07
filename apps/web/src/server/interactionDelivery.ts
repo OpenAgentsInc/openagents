@@ -2,26 +2,74 @@
 import { randomBytes } from "node:crypto"
 import { Effect } from "effect"
 import {
+  buildInteractionConstraintRule,
+  formatInteractionResumePrompt,
+  formatInteractionWithdrawnPrompt,
   parseInteractionDraftPayload,
   parseInteractionResolution,
+  type AckInteractionResumeResponse,
   type CreateInteractionResponse,
   type InteractionChoice,
+  type InteractionContextLink,
+  type InteractionDraftPayload,
   type InteractionExternalBinding,
   type InteractionKind,
   type InteractionRecord,
+  type InteractionResumeDeliveryMode,
   type InteractionResumeMode,
+  type InteractionResumeQueueItem,
+  type InteractionResumeQueueResponse,
   type InteractionState,
-  type InteractionTargetKind
+  type InteractionTargetKind,
+  type LocalSessionHarness
 } from "@openagentsinc/shared/interactions.ts"
 import type { ConvexAdminClientApi } from "./ConvexAdminClient.ts"
+
+export const HS_REPLY_ALLOW = 0 as const
+export const HS_REPLY_DENY_UNKNOWN_CHOICE = 1 as const
+export const HS_REPLY_DENY_FREEFORM_FORBIDDEN = 2 as const
+export const HS_REPLY_DENY_REASON_REQUIRED = 3 as const
+export type HsReplyVerdict =
+  | typeof HS_REPLY_ALLOW
+  | typeof HS_REPLY_DENY_UNKNOWN_CHOICE
+  | typeof HS_REPLY_DENY_FREEFORM_FORBIDDEN
+  | typeof HS_REPLY_DENY_REASON_REQUIRED
+
+/**
+ * Exact TypeScript mirror of `hs_auth_validate_interaction_reply` in
+ * `runtime/agent/host-safety-policy.coax` (`#authority`, 0 surviving mutants).
+ */
+export const validateInteractionReplyPolicy = (input: {
+  readonly choiceKnown: boolean
+  readonly allowFreeform: boolean
+  readonly isFreeform: boolean
+  readonly requireReason: boolean
+  readonly reasonLen: number
+}): HsReplyVerdict => {
+  if (input.isFreeform) {
+    if (!input.allowFreeform) {
+      return HS_REPLY_DENY_FREEFORM_FORBIDDEN
+    }
+  } else if (!input.choiceKnown) {
+    return HS_REPLY_DENY_UNKNOWN_CHOICE
+  }
+  if (input.requireReason && input.reasonLen <= 0) {
+    return HS_REPLY_DENY_REASON_REQUIRED
+  }
+  return HS_REPLY_ALLOW
+}
 
 export class InteractionServiceError {
   readonly _tag = "InteractionServiceError"
   readonly status: number
   readonly message: string
-  constructor(message: string, status = 500) {
+  readonly code?: string | undefined
+  constructor(message: string, status = 500, code?: string | undefined) {
     this.message = message
     this.status = status
+    if (code !== undefined) {
+      this.code = code
+    }
   }
 }
 
@@ -58,6 +106,8 @@ export interface StoredInteractionDoc {
   readonly prompt: string
   readonly choices: ReadonlyArray<InteractionChoice>
   readonly allowFreeform: boolean
+  readonly requireReason?: boolean | undefined
+  readonly contextLinks?: ReadonlyArray<InteractionContextLink> | undefined
   readonly draftPayloadJson?: string | undefined
   readonly contextArtifactId?: string | undefined
   readonly resumeMode: InteractionResumeMode
@@ -152,6 +202,16 @@ export const toInteractionRecord = (doc: StoredInteractionDoc): InteractionRecor
     ...(draft?.supportingContext ? { supportingContext: draft.supportingContext } : {}),
     choices: [...doc.choices],
     allowFreeform: doc.allowFreeform,
+    ...(doc.requireReason !== undefined
+      ? { requireReason: doc.requireReason }
+      : draft?.requireReason !== undefined
+        ? { requireReason: draft.requireReason }
+        : {}),
+    ...(doc.contextLinks !== undefined
+      ? { contextLinks: [...doc.contextLinks] }
+      : draft?.contextLinks !== undefined
+        ? { contextLinks: [...draft.contextLinks] }
+        : {}),
     ...(doc.draftPayloadJson !== undefined ? { draftPayloadJson: doc.draftPayloadJson } : {}),
     ...(doc.contextArtifactId !== undefined ? { contextArtifactId: doc.contextArtifactId } : {}),
     resumeMode: doc.resumeMode,
@@ -383,4 +443,204 @@ export const makeInteractionDeliveryTransport = (options?: InteractionServiceOpt
     })
 
   return { sendResendEmail, sendSlackAsk }
+}
+
+export const buildKindFilterSet = (opts?: {
+  readonly kind?: InteractionKind | undefined
+  readonly kinds?: ReadonlyArray<InteractionKind> | undefined
+}): ReadonlySet<InteractionKind> | null => {
+  const out = new Set<InteractionKind>()
+  if (opts?.kind) out.add(opts.kind)
+  if (opts?.kinds) {
+    for (const k of opts.kinds) out.add(k)
+  }
+  return out.size > 0 ? out : null
+}
+
+export const buildResumeQueueResponseForAccountDocs = (
+  docs: Iterable<StoredInteractionDoc>,
+  accountId: string,
+  opts?: {
+    readonly harness?: LocalSessionHarness | undefined
+    readonly localSessionId?: string | undefined
+    readonly cwd?: string | undefined
+    readonly includeConfirm?: boolean | undefined
+    readonly limit?: number | undefined
+  }
+): InteractionResumeQueueResponse => {
+  const cap = Math.max(1, Math.min(100, Math.floor(opts?.limit ?? 50)))
+  const includeConfirm = opts?.includeConfirm ?? true
+  const items: Array<InteractionResumeQueueItem> = []
+  const sortedDocs = [...docs]
+    .filter((d) => d.accountId === accountId)
+    .sort((a, b) => b.updatedMs - a.updatedMs)
+
+  for (const doc of sortedDocs) {
+    const rec = toInteractionRecord(doc)
+    const draft = parseInteractionDraftPayload(doc.draftPayloadJson)
+    const binding = rec.localSessionBinding
+
+    if (rec.state === "withdrawn" && rec.resolution?.outcome === "withdrawn") {
+      if (binding) {
+        if (binding.resumeAckedAtMs !== undefined) continue
+        if (opts?.harness && binding.harness !== opts.harness) continue
+        if (opts?.localSessionId && binding.localSessionId !== opts.localSessionId) continue
+        if (opts?.cwd && binding.cwd && binding.cwd !== opts.cwd) continue
+      } else if (draft?.withdrawResumePending && draft.withdrawResumeAckedAtMs === undefined) {
+        if (opts?.harness) continue
+        if (opts?.localSessionId && opts.localSessionId !== rec.targetId) continue
+        if (opts?.cwd) continue
+      } else {
+        continue
+      }
+      const resumePrompt = formatInteractionWithdrawnPrompt(doc, {
+        respondentLabel: rec.resolution.respondentLabel,
+        ...(rec.resolution.reason ? { reason: rec.resolution.reason } : {})
+      })
+      items.push({
+        interaction: rec,
+        deliveryMode: "auto_inject",
+        outcome: "withdrawn",
+        ...(rec.resolution.reason ? { withdrawReason: rec.resolution.reason } : {}),
+        resumePrompt,
+        appliedConstraintRule:
+          rec.resolution.appliedConstraintRule ??
+          `[Withdrawn ${doc.interactionId}] ${doc.title} (outcome=withdrawn)`,
+        respondentLabel: rec.resolution.respondentLabel
+      })
+      if (items.length >= cap) break
+      continue
+    }
+
+    if (!binding || binding.resumeAckedAtMs !== undefined) continue
+    if (opts?.harness && binding.harness !== opts.harness) continue
+    if (opts?.localSessionId && binding.localSessionId !== opts.localSessionId) continue
+    if (opts?.cwd && binding.cwd && binding.cwd !== opts.cwd) continue
+
+    if (rec.state === "resolved" && rec.resolution) {
+      const deliveryMode: InteractionResumeDeliveryMode =
+        rec.resumeMode === "auto" ? "auto_inject" : "confirm_ready"
+      if (deliveryMode === "confirm_ready" && !includeConfirm) continue
+      const resumePrompt = formatInteractionResumePrompt(doc, {
+        channel: rec.resolution.channel,
+        respondentLabel: rec.resolution.respondentLabel,
+        ...(rec.resolution.choiceLabel ? { choiceLabel: rec.resolution.choiceLabel } : {}),
+        ...(rec.resolution.freeformText ? { freeformText: rec.resolution.freeformText } : {})
+      })
+      items.push({
+        interaction: rec,
+        deliveryMode,
+        outcome: "resolved",
+        resumePrompt,
+        appliedConstraintRule:
+          rec.resolution.appliedConstraintRule ??
+          buildInteractionConstraintRule(doc, {
+            channel: rec.resolution.channel,
+            respondentLabel: rec.resolution.respondentLabel,
+            ...(rec.resolution.choiceLabel ? { choiceLabel: rec.resolution.choiceLabel } : {}),
+            ...(rec.resolution.freeformText ? { freeformText: rec.resolution.freeformText } : {})
+          }),
+        respondentLabel: rec.resolution.respondentLabel
+      })
+    } else if (includeConfirm && rec.hasPendingExternalReply && rec.pendingExternalReply) {
+      const pending = rec.pendingExternalReply
+      const resumePrompt = formatInteractionResumePrompt(doc, {
+        channel: pending.channel,
+        respondentLabel: pending.respondentLabel,
+        ...(pending.choiceLabel ? { choiceLabel: pending.choiceLabel } : {}),
+        ...(pending.freeformText ? { freeformText: pending.freeformText } : {})
+      })
+      const appliedConstraintRule = buildInteractionConstraintRule(doc, {
+        channel: pending.channel,
+        respondentLabel: pending.respondentLabel,
+        ...(pending.choiceLabel ? { choiceLabel: pending.choiceLabel } : {}),
+        ...(pending.freeformText ? { freeformText: pending.freeformText } : {})
+      })
+      items.push({
+        interaction: rec,
+        deliveryMode: "confirm_ready",
+        resumePrompt,
+        appliedConstraintRule,
+        respondentLabel: pending.respondentLabel
+      })
+    }
+
+    if (items.length >= cap) break
+  }
+
+  let autoInjectCount = 0
+  let confirmReadyCount = 0
+  for (const item of items) {
+    if (item.deliveryMode === "auto_inject") autoInjectCount += 1
+    else confirmReadyCount += 1
+  }
+  return { items, autoInjectCount, confirmReadyCount }
+}
+
+export const buildAckedInteractionUpdate = (
+  existing: StoredInteractionDoc,
+  accountId: string,
+  isWithdrawnResume: boolean,
+  nowMs: number
+): {
+  readonly updatedDoc: StoredInteractionDoc
+  readonly buildResponse: (savedDoc: StoredInteractionDoc) => AckInteractionResumeResponse
+} => {
+  const draft = parseInteractionDraftPayload(existing.draftPayloadJson) ?? {}
+  const prevBinding = draft.localSessionBinding
+  const nextDraft: InteractionDraftPayload = {
+    ...draft,
+    ...(isWithdrawnResume ? { withdrawResumeAckedAtMs: nowMs } : {}),
+    ...(prevBinding
+      ? {
+          localSessionBinding: {
+            ...prevBinding,
+            resumeAckedAtMs: nowMs
+          }
+        }
+      : {})
+  }
+  const nextBindings = existing.externalBindings.map((b) =>
+    b.channel === "mcp_push"
+      ? { ...b, deliveryStatus: "sent" as const, deliveredAtMs: nowMs }
+      : b
+  )
+  const updatedDoc: StoredInteractionDoc = {
+    ...existing,
+    draftPayloadJson: JSON.stringify(nextDraft),
+    externalBindings: nextBindings,
+    updatedMs: nowMs
+  }
+  const buildResponse = (savedDoc: StoredInteractionDoc): AckInteractionResumeResponse => {
+    const finalRec = toInteractionRecord(savedDoc)
+    const resInfo = finalRec.resolution
+    const respondentLabel = resInfo?.respondentLabel ?? accountId
+    const resumePrompt =
+      resInfo?.outcome === "withdrawn"
+        ? formatInteractionWithdrawnPrompt(savedDoc, {
+            respondentLabel,
+            ...(resInfo.reason ? { reason: resInfo.reason } : {})
+          })
+        : formatInteractionResumePrompt(savedDoc, {
+            channel: resInfo?.channel ?? "in_app",
+            respondentLabel,
+            ...(resInfo?.choiceLabel ? { choiceLabel: resInfo.choiceLabel } : {}),
+            ...(resInfo?.freeformText ? { freeformText: resInfo.freeformText } : {})
+          })
+    const appliedConstraintRule =
+      resInfo?.appliedConstraintRule ??
+      buildInteractionConstraintRule(savedDoc, {
+        channel: resInfo?.channel ?? "in_app",
+        respondentLabel,
+        ...(resInfo?.choiceLabel ? { choiceLabel: resInfo.choiceLabel } : {}),
+        ...(resInfo?.freeformText ? { freeformText: resInfo.freeformText } : {})
+      })
+    return {
+      interaction: finalRec,
+      ackedAtMs: nowMs,
+      resumePrompt,
+      appliedConstraintRule
+    }
+  }
+  return { updatedDoc, buildResponse }
 }

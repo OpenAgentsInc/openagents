@@ -1,0 +1,206 @@
+// #authority Host Safety, Question Validation, Worktree Setup Script Gate,
+// Kernel Process Identity Signal Guard, and Host Resource Backpressure
+// (`docs/t3/2026-12-06-next-wave-borrowing-plan.md` Wave T3-N5, #14420).
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/agent/host-safety-policy.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/agent/host-safety-policy.coax --changed origin/main
+#authority;
+
+// Interaction reply validation verdicts (#50333, #42515)
+HS_REPLY_ALLOW                   :: 0;
+HS_REPLY_DENY_UNKNOWN_CHOICE     :: 1;
+HS_REPLY_DENY_FREEFORM_FORBIDDEN :: 2;
+HS_REPLY_DENY_REASON_REQUIRED    :: 3;
+
+// Worktree setup script admission verdicts (#42386)
+HS_SCRIPT_NONE         :: 0;
+HS_SCRIPT_ALLOW        :: 1;
+HS_SCRIPT_ASK_APPROVAL :: 2;
+
+// Host resource backpressure thresholds & subagent concurrency bounds (#44713)
+HS_CRITICAL_RAM_MB  :: 1024;
+HS_CRITICAL_DISK_MB :: 1024;
+HS_ELEVATED_RAM_MB  :: 3072;
+HS_ELEVATED_DISK_MB :: 4096;
+HS_ELEVATED_VRAM_MB :: 1536;
+HS_SUBAGENT_BLOCKED :: 0;
+HS_SUBAGENT_MIN     :: 1;
+HS_SUBAGENT_MAX     :: 8;
+
+// 1. Interaction reply validation (#50333, #42515):
+//    - When `is_freeform` is true, refuses (`HS_REPLY_DENY_FREEFORM_FORBIDDEN`) if `!allow_freeform`.
+//    - When `is_freeform` is false, refuses (`HS_REPLY_DENY_UNKNOWN_CHOICE`) if `!choice_known`.
+//    - When `require_reason` is true, refuses (`HS_REPLY_DENY_REASON_REQUIRED`) if trimmed `reason_len <= 0`.
+hs_auth_validate_interaction_reply :: (
+  choice_known: bool,
+  allow_freeform: bool,
+  is_freeform: bool,
+  require_reason: bool,
+  reason_len: int
+) -> int #effects(all) {
+  if is_freeform {
+    if !allow_freeform {
+      return HS_REPLY_DENY_FREEFORM_FORBIDDEN;
+    }
+  } else if !choice_known {
+    return HS_REPLY_DENY_UNKNOWN_CHOICE;
+  }
+  if require_reason && reason_len <= 0 {
+    return HS_REPLY_DENY_REASON_REQUIRED;
+  }
+  return HS_REPLY_ALLOW;
+}
+
+// 2. Repo worktree setup script admission (#42386):
+//    - Returns `HS_SCRIPT_NONE` when `!has_script`.
+//    - Returns `HS_SCRIPT_ALLOW` ONLY when `grant_exists && grant_repo_matches && grant_sha256_matches`.
+//    - Returns `HS_SCRIPT_ASK_APPROVAL` otherwise (any byte edit to script invalidates sha256).
+hs_auth_admit_worktree_script :: (
+  has_script: bool,
+  grant_exists: bool,
+  grant_repo_matches: bool,
+  grant_sha256_matches: bool
+) -> int #effects(all) {
+  if !has_script {
+    return HS_SCRIPT_NONE;
+  }
+  if grant_exists && grant_repo_matches && grant_sha256_matches {
+    return HS_SCRIPT_ALLOW;
+  }
+  return HS_SCRIPT_ASK_APPROVAL;
+}
+
+// 3. Kernel process identity verification before SIGTERM/SIGKILL:
+//    - Returns `true` ONLY when `expected_pid > 1 && expected_pid == actual_pid &&
+//      expected_start_hash != 0 && expected_start_hash == actual_start_hash`.
+//    - Prevents PID-0 (process group), PID-1 (init/launchd), and PID-reuse kills.
+hs_auth_verify_process_signal :: (
+  expected_pid: int,
+  actual_pid: int,
+  expected_start_hash: int,
+  actual_start_hash: int
+) -> bool #effects(all) {
+  if expected_pid <= 1 {
+    return false;
+  }
+  if expected_pid != actual_pid {
+    return false;
+  }
+  if expected_start_hash == 0 {
+    return false;
+  }
+  return expected_start_hash == actual_start_hash;
+}
+
+// 4. Deterministic host overload backpressure for subagent concurrency (#44713):
+//    - Critical overload (`free_ram_mb < 1024 || free_disk_mb < 1024`): returns `0` (block new subagents).
+//    - Elevated pressure (`free_ram_mb < 3072 || free_disk_mb < 4096 || (free_vram_mb >= 0 && free_vram_mb < 1536)`):
+//      caps at `1` (`HS_SUBAGENT_MIN`). Negative `free_vram_mb` denotes unknown/unified-only telemetry.
+//    - Normal load: clamps `requested_max` into `1..8`.
+hs_auth_compute_subagent_cap :: (
+  requested_max: int,
+  free_ram_mb: int,
+  free_vram_mb: int,
+  free_disk_mb: int
+) -> int #effects(all) {
+  if free_ram_mb < HS_CRITICAL_RAM_MB || free_disk_mb < HS_CRITICAL_DISK_MB {
+    return HS_SUBAGENT_BLOCKED;
+  }
+  if free_ram_mb < HS_ELEVATED_RAM_MB || free_disk_mb < HS_ELEVATED_DISK_MB || (free_vram_mb >= 0 && free_vram_mb < HS_ELEVATED_VRAM_MB) {
+    return HS_SUBAGENT_MIN;
+  }
+  if requested_max < HS_SUBAGENT_MIN { // mutant: equivalent — requested_max == HS_SUBAGENT_MIN returns HS_SUBAGENT_MIN in both branches
+    return HS_SUBAGENT_MIN;
+  }
+  if requested_max > HS_SUBAGENT_MAX { // mutant: equivalent — requested_max == HS_SUBAGENT_MAX returns HS_SUBAGENT_MAX in both branches
+    return HS_SUBAGENT_MAX;
+  }
+  return requested_max;
+}
+
+#test "host_safety_policy: interaction reply validation (#50333, #42515)" {
+  // Known choice without reason requirement
+  #assert hs_auth_validate_interaction_reply(true, false, false, false, 0) == HS_REPLY_ALLOW;
+  #assert hs_auth_validate_interaction_reply(true, true, false, false, 0) == HS_REPLY_ALLOW;
+
+  // Unknown choiceId/questionId is refused whether freeform is allowed or not
+  #assert hs_auth_validate_interaction_reply(false, false, false, false, 10) == HS_REPLY_DENY_UNKNOWN_CHOICE;
+  #assert hs_auth_validate_interaction_reply(false, true, false, false, 10) == HS_REPLY_DENY_UNKNOWN_CHOICE;
+
+  // Freeform allowed vs forbidden
+  #assert hs_auth_validate_interaction_reply(false, true, true, false, 5) == HS_REPLY_ALLOW;
+  #assert hs_auth_validate_interaction_reply(false, false, true, false, 5) == HS_REPLY_DENY_FREEFORM_FORBIDDEN;
+  #assert hs_auth_validate_interaction_reply(true, false, true, false, 5) == HS_REPLY_DENY_FREEFORM_FORBIDDEN;
+
+  // Mandatory reason / rationale enforcement (exact boundary at reason_len == 0 / -1 / 1)
+  #assert hs_auth_validate_interaction_reply(true, false, false, true, 0) == HS_REPLY_DENY_REASON_REQUIRED;
+  #assert hs_auth_validate_interaction_reply(true, false, false, true, -1) == HS_REPLY_DENY_REASON_REQUIRED;
+  #assert hs_auth_validate_interaction_reply(true, false, false, true, 1) == HS_REPLY_ALLOW;
+  #assert hs_auth_validate_interaction_reply(false, true, true, true, 0) == HS_REPLY_DENY_REASON_REQUIRED;
+  #assert hs_auth_validate_interaction_reply(false, true, true, true, 1) == HS_REPLY_ALLOW;
+}
+
+#test "host_safety_policy: worktree setup script sha256 & repo grant gate (#42386)" {
+  // No setup script -> HS_SCRIPT_NONE regardless of stale grants
+  #assert hs_auth_admit_worktree_script(false, false, false, false) == HS_SCRIPT_NONE;
+  #assert hs_auth_admit_worktree_script(false, true, true, true) == HS_SCRIPT_NONE;
+
+  // Exact match on all 3 grant dimensions -> HS_SCRIPT_ALLOW
+  #assert hs_auth_admit_worktree_script(true, true, true, true) == HS_SCRIPT_ALLOW;
+
+  // Missing grant, wrong repo, or mutated script sha256 -> HS_SCRIPT_ASK_APPROVAL
+  #assert hs_auth_admit_worktree_script(true, false, true, true) == HS_SCRIPT_ASK_APPROVAL;
+  #assert hs_auth_admit_worktree_script(true, true, false, true) == HS_SCRIPT_ASK_APPROVAL;
+  #assert hs_auth_admit_worktree_script(true, true, true, false) == HS_SCRIPT_ASK_APPROVAL;
+  #assert hs_auth_admit_worktree_script(true, false, false, false) == HS_SCRIPT_ASK_APPROVAL;
+}
+
+#test "host_safety_policy: kernel process identity signal guard (PID > 1 & start hash match)" {
+  // Rejects PID <= 1 (negative, 0 process-group, 1 init/launchd) even when hashes match
+  #assert !hs_auth_verify_process_signal(-1, -1, 777, 777);
+  #assert !hs_auth_verify_process_signal(0, 0, 777, 777);
+  #assert !hs_auth_verify_process_signal(1, 1, 777, 777);
+
+  // Accepts PID >= 2 when both positive and negative non-zero start hashes match
+  #assert hs_auth_verify_process_signal(2, 2, 1, 1);
+  #assert hs_auth_verify_process_signal(2, 2, -1, -1);
+  #assert hs_auth_verify_process_signal(48219, 48219, 987654321, 987654321);
+
+  // Rejects zero start hash, PID mismatch, or recycled PID with different start hash
+  #assert !hs_auth_verify_process_signal(2, 2, 0, 0);
+  #assert !hs_auth_verify_process_signal(2, 3, 777, 777);
+  #assert !hs_auth_verify_process_signal(3, 2, 777, 777);
+  #assert !hs_auth_verify_process_signal(48219, 48219, 987654321, 987654322);
+  #assert !hs_auth_verify_process_signal(48219, 48219, 987654322, 987654321);
+}
+
+#test "host_safety_policy: deterministic host RAM/VRAM/disk subagent backpressure (#44713)" {
+  // Critical RAM (< 1024) or Disk (< 1024) -> 0 subagents
+  #assert hs_auth_compute_subagent_cap(4, 1023, 8192, 20000) == 0;
+  #assert hs_auth_compute_subagent_cap(4, 0, 8192, 20000) == 0;
+  #assert hs_auth_compute_subagent_cap(4, 16384, 8192, 1023) == 0;
+  #assert hs_auth_compute_subagent_cap(4, 16384, 8192, 0) == 0;
+
+  // Exact critical floor (1024) transitions to elevated cap (1), not critical (0)
+  #assert hs_auth_compute_subagent_cap(4, 1024, 8192, 20000) == 1;
+  #assert hs_auth_compute_subagent_cap(4, 16384, 8192, 1024) == 1;
+
+  // Elevated RAM (< 3072), Disk (< 4096), or VRAM (0..1535) -> capped at 1
+  #assert hs_auth_compute_subagent_cap(6, 3071, 8192, 20000) == 1;
+  #assert hs_auth_compute_subagent_cap(6, 16384, 8192, 4095) == 1;
+  #assert hs_auth_compute_subagent_cap(6, 16384, 0, 20000) == 1;
+  #assert hs_auth_compute_subagent_cap(6, 16384, 1535, 20000) == 1;
+
+  // Negative VRAM (unknown/N/A) does NOT trigger elevated VRAM pressure when RAM & Disk are healthy
+  #assert hs_auth_compute_subagent_cap(6, 3072, -1, 4096) == 6;
+
+  // Healthy exact floors (RAM == 3072, VRAM == 1536, Disk == 4096) allow normal clamping 1..8
+  #assert hs_auth_compute_subagent_cap(6, 3072, 1536, 4096) == 6;
+  #assert hs_auth_compute_subagent_cap(0, 8192, 4096, 20000) == 1;
+  #assert hs_auth_compute_subagent_cap(-3, 8192, 4096, 20000) == 1;
+  #assert hs_auth_compute_subagent_cap(1, 8192, 4096, 20000) == 1;
+  #assert hs_auth_compute_subagent_cap(8, 8192, 4096, 20000) == 8;
+  #assert hs_auth_compute_subagent_cap(9, 8192, 4096, 20000) == 8;
+  #assert hs_auth_compute_subagent_cap(32, 8192, 4096, 20000) == 8;
+}

@@ -6,8 +6,10 @@ import { makeTurnId } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   buildInteractionConstraintRule,
   formatInteractionResumePrompt,
+  formatInteractionWithdrawnPrompt,
   parseInboundInteractionReply,
   parseInteractionDraftPayload,
+  parseInteractionResolution,
   parseInteractionSlashCommand,
   redactInteractionSecrets,
   renderInteractionEmailDigest,
@@ -21,15 +23,15 @@ import {
   type InboundInteractionWebhookRequest,
   type InboundInteractionWebhookResponse,
   type InteractionChoice,
+  type InteractionContextLink,
   type InteractionDeliveryChannel,
   type InteractionDeliveryReceipt,
   type InteractionDraftPayload,
   type InteractionExternalBinding,
+  type InteractionKind,
   type InteractionRecord,
   type InteractionResolution,
-  type InteractionResumeDeliveryMode,
   type InteractionResumeMode,
-  type InteractionResumeQueueItem,
   type InteractionResumeQueueResponse,
   type InteractionState,
   type InteractionTargetKind,
@@ -47,14 +49,21 @@ import type { CoordinatorMessageResponse } from "@openagentsinc/shared/teams-pro
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { ConvexAdminClient, resolveConvexAdminEnv } from "./ConvexAdminClient.ts"
 import {
+  buildAckedInteractionUpdate,
+  buildKindFilterSet,
+  buildResumeQueueResponseForAccountDocs,
   countOpenAndReplyReady,
   formatAskDispatchSummary,
+  HS_REPLY_DENY_FREEFORM_FORBIDDEN,
+  HS_REPLY_DENY_REASON_REQUIRED,
+  HS_REPLY_DENY_UNKNOWN_CHOICE,
   InteractionServiceError,
   isOpenLikeState,
   makeInteractionDeliveryTransport,
   resolveCleanOrigin,
   resolveProcessReplySecret,
   toInteractionRecord,
+  validateInteractionReplyPolicy,
   type InteractionServiceOptions,
   type RecordedAskEmail,
   type RecordedAskSlack,
@@ -78,6 +87,8 @@ export interface InteractionServiceApi {
     projectId: string,
     opts?: {
       readonly state?: InteractionState | undefined
+      readonly kind?: InteractionKind | undefined
+      readonly kinds?: ReadonlyArray<InteractionKind> | undefined
       readonly limit?: number | undefined
     }
   ) => Effect.Effect<ProjectInteractionsListResponse, InteractionServiceError>
@@ -85,6 +96,8 @@ export interface InteractionServiceApi {
     accountId: string,
     opts?: {
       readonly state?: InteractionState | undefined
+      readonly kind?: InteractionKind | undefined
+      readonly kinds?: ReadonlyArray<InteractionKind> | undefined
       readonly limit?: number | undefined
     }
   ) => Effect.Effect<AttentionInboxResponse, InteractionServiceError>
@@ -362,6 +375,7 @@ export const makeInteractionServiceImpl = (deps: {
     Effect.gen(function*() {
       yield* ensureWorkspaceAccess(accountId, projectId)
       const cap = Math.max(1, Math.min(250, Math.floor(opts?.limit ?? 100)))
+      const allowedKinds = buildKindFilterSet(opts)
       if (convex) {
         const docs = yield* convex
           .query<ReadonlyArray<StoredInteractionDoc>>(
@@ -377,11 +391,19 @@ export const makeInteractionServiceImpl = (deps: {
             Effect.mapError((err) => new InteractionServiceError(err.message, err.status || 502))
           )
         for (const d of docs) cacheDoc(d)
-        const interactions = docs.map(toInteractionRecord)
+        const interactions = docs
+          .filter((d) => (allowedKinds ? allowedKinds.has(d.kind) : true))
+          .slice(0, cap)
+          .map(toInteractionRecord)
         return { projectId, interactions, ...countOpenAndReplyReady(interactions) }
       }
       const filtered = [...memoryDocs.values()]
-        .filter((d) => d.projectId === projectId && (opts?.state === undefined || d.state === opts.state))
+        .filter(
+          (d) =>
+            d.projectId === projectId &&
+            (opts?.state === undefined || d.state === opts.state) &&
+            (allowedKinds === null || allowedKinds.has(d.kind))
+        )
         .sort((a, b) => b.updatedMs - a.updatedMs)
         .slice(0, cap)
         .map(toInteractionRecord)
@@ -391,6 +413,7 @@ export const makeInteractionServiceImpl = (deps: {
   const listAttentionInboxImpl: InteractionServiceApi["listAttentionInbox"] = (accountId, opts) =>
     Effect.gen(function*() {
       const cap = Math.max(1, Math.min(250, Math.floor(opts?.limit ?? 100)))
+      const allowedKinds = buildKindFilterSet(opts)
       if (convex) {
         const statesToQuery: ReadonlyArray<InteractionState> =
           opts?.state !== undefined ? [opts.state] : ["open", "viewed", "draft"]
@@ -412,6 +435,7 @@ export const makeInteractionServiceImpl = (deps: {
             if (seen.has(d.interactionId)) continue
             seen.add(d.interactionId)
             cacheDoc(d)
+            if (allowedKinds && !allowedKinds.has(d.kind)) continue
             merged.push(d)
           }
         }
@@ -423,6 +447,7 @@ export const makeInteractionServiceImpl = (deps: {
         .filter((d) => {
           const matches = d.accountId === accountId || d.recipientAccountId === accountId
           if (!matches) return false
+          if (allowedKinds && !allowedKinds.has(d.kind)) return false
           return opts?.state !== undefined ? d.state === opts.state : isOpenLikeState(d.state)
         })
         .sort((a, b) => b.updatedMs - a.updatedMs)
@@ -618,8 +643,22 @@ export const makeInteractionServiceImpl = (deps: {
         })
       }
 
+      const sanitizedContextLinks: ReadonlyArray<InteractionContextLink> | undefined =
+        req.contextLinks && req.contextLinks.length > 0
+          ? req.contextLinks
+              .map((link) => ({
+                label: redactInteractionSecrets(link.label.trim()),
+                url: redactInteractionSecrets(link.url.trim())
+              }))
+              .filter((link) => link.label.length > 0 && link.url.length > 0)
+          : undefined
+
       const draftPayload: InteractionDraftPayload = {
         ...(supportingContext.length > 0 ? { supportingContext } : {}),
+        ...(req.requireReason !== undefined ? { requireReason: req.requireReason } : {}),
+        ...(sanitizedContextLinks && sanitizedContextLinks.length > 0
+          ? { contextLinks: [...sanitizedContextLinks] }
+          : {}),
         ...(req.sessionTainted !== undefined ? { sessionTainted: req.sessionTainted } : {}),
         ...(req.taintSources !== undefined ? { taintSources: [...req.taintSources] } : {}),
         ...(req.localSessionBinding !== undefined
@@ -645,6 +684,10 @@ export const makeInteractionServiceImpl = (deps: {
         prompt: finalPrompt,
         choices: finalChoices,
         allowFreeform: req.allowFreeform ?? true,
+        ...(req.requireReason !== undefined ? { requireReason: req.requireReason } : {}),
+        ...(sanitizedContextLinks && sanitizedContextLinks.length > 0
+          ? { contextLinks: sanitizedContextLinks }
+          : {}),
         ...(Object.keys(draftPayload).length > 0
           ? { draftPayloadJson: JSON.stringify(draftPayload) }
           : {}),
@@ -718,13 +761,60 @@ export const makeInteractionServiceImpl = (deps: {
       const chosenId = (req.choiceId ?? pendingReply?.choiceId ?? "").trim() || undefined
       const matchedChoice = chosenId ? existing.choices.find((c) => c.id === chosenId) : undefined
       const choiceLabel = matchedChoice?.label ?? pendingReply?.choiceLabel
-      const freeformText = (req.freeformText ?? pendingReply?.freeformText ?? "").trim() || undefined
+      const rawReason = (
+        req.reason ??
+        req.note ??
+        req.freeformText ??
+        pendingReply?.freeformText ??
+        ""
+      ).trim()
+      const freeformText = rawReason.length > 0 ? rawReason : undefined
 
-      if (!choiceLabel && !freeformText) {
+      if (!chosenId && !choiceLabel && !freeformText) {
         return yield* Effect.fail(
           new InteractionServiceError(
             "Provide a choiceId, freeformText, or confirm a pending external reply",
             400
+          )
+        )
+      }
+
+      const isFreeform = !chosenId && !choiceLabel
+      const choiceKnown = existing.choices.length === 0 || Boolean(matchedChoice)
+      const requireReason = Boolean(
+        existing.requireReason ?? existingDraft?.requireReason ?? matchedChoice?.requireReason
+      )
+      const policyVerdict = validateInteractionReplyPolicy({
+        choiceKnown,
+        allowFreeform: existing.allowFreeform,
+        isFreeform,
+        requireReason,
+        reasonLen: rawReason.length
+      })
+      if (policyVerdict === HS_REPLY_DENY_UNKNOWN_CHOICE) {
+        return yield* Effect.fail(
+          new InteractionServiceError(
+            `unknown_interaction_choice: Choice "${chosenId ?? ""}" does not match any option on interaction ${interactionId}`,
+            400,
+            "unknown_interaction_choice"
+          )
+        )
+      }
+      if (policyVerdict === HS_REPLY_DENY_FREEFORM_FORBIDDEN) {
+        return yield* Effect.fail(
+          new InteractionServiceError(
+            "freeform_reply_forbidden: Freeform replies are disabled for this interaction",
+            400,
+            "freeform_reply_forbidden"
+          )
+        )
+      }
+      if (policyVerdict === HS_REPLY_DENY_REASON_REQUIRED) {
+        return yield* Effect.fail(
+          new InteractionServiceError(
+            "interaction_reason_required: A non-empty reason or note is required to resolve this interaction",
+            400,
+            "interaction_reason_required"
           )
         )
       }
@@ -767,11 +857,12 @@ export const makeInteractionServiceImpl = (deps: {
 
       const resolution: InteractionResolution = {
         channel: resolutionChannel,
+        outcome: "resolved",
         respondentAccountId: accountId,
         respondentLabel,
         ...(chosenId ? { choiceId: chosenId } : {}),
         ...(choiceLabel ? { choiceLabel } : {}),
-        ...(freeformText ? { freeformText } : {}),
+        ...(freeformText ? { freeformText, reason: freeformText } : {}),
         resolvedAtMs: nowMs,
         resumedSession,
         ...(resumedConversationId ? { resumedConversationId } : {}),
@@ -782,6 +873,12 @@ export const makeInteractionServiceImpl = (deps: {
         ? {
             ...(existingDraft.supportingContext
               ? { supportingContext: existingDraft.supportingContext }
+              : {}),
+            ...(existingDraft.requireReason !== undefined
+              ? { requireReason: existingDraft.requireReason }
+              : {}),
+            ...(existingDraft.contextLinks !== undefined
+              ? { contextLinks: existingDraft.contextLinks }
               : {}),
             ...(existingDraft.sessionTainted !== undefined
               ? { sessionTainted: existingDraft.sessionTainted }
@@ -824,14 +921,81 @@ export const makeInteractionServiceImpl = (deps: {
     Effect.gen(function*() {
       const existing = yield* lookupProjectInteractionDoc(accountId, projectId, interactionId)
       const nowMs = Date.now()
-      const saved = yield* persistResolution({
+      const cleanReason = (req?.reason ?? "").trim() || undefined
+      const defaultResumeOnWithdraw =
+        (existing.targetKind === "managed_session" ||
+          existing.targetKind === "workflow_run" ||
+          existing.targetKind === "conversation") &&
+        existing.resumeMode !== "manual"
+      const shouldResume = req?.resumeOnWithdraw ?? defaultResumeOnWithdraw
+
+      let resumedSession = false
+      let resumedConversationId: string | undefined
+      let resolutionJson = existing.resolutionJson
+      const existingDraft = parseInteractionDraftPayload(existing.draftPayloadJson)
+      let nextDraftJson = existing.draftPayloadJson
+
+      if (shouldResume) {
+        const appliedConstraintRule = redactInteractionSecrets(
+          `[Withdrawn ${existing.interactionId} by ${accountId}] ${existing.title}${
+            cleanReason ? `: ${cleanReason}` : ""
+          } (outcome=withdrawn, run continues)`
+        ).slice(0, 220)
+        const resumePrompt = formatInteractionWithdrawnPrompt(existing, {
+          respondentLabel: accountId,
+          ...(cleanReason ? { reason: cleanReason } : {})
+        })
+
+        if (existing.targetKind === "conversation") {
+          resumedSession = yield* resumeBoundConversation({
+            ownerAccountId: existing.accountId,
+            projectId,
+            conversationId: existing.targetId,
+            resumePrompt,
+            appliedConstraintRule,
+            respondentLabel: accountId
+          })
+          if (resumedSession) resumedConversationId = existing.targetId
+        } else if (
+          existing.targetKind === "managed_session" ||
+          existing.targetKind === "workflow_run"
+        ) {
+          resumedSession = true
+        }
+
+        const withdrawnResolution: InteractionResolution = {
+          channel: "in_app",
+          outcome: "withdrawn",
+          respondentAccountId: accountId,
+          respondentLabel: accountId,
+          ...(cleanReason ? { freeformText: cleanReason, reason: cleanReason } : {}),
+          resolvedAtMs: nowMs,
+          resumedSession,
+          ...(resumedConversationId ? { resumedConversationId } : {}),
+          appliedConstraintRule
+        }
+        resolutionJson = JSON.stringify(withdrawnResolution)
+        const nextDraft: InteractionDraftPayload = {
+          ...(existingDraft ?? {}),
+          withdrawResumePending: true
+        }
+        nextDraftJson = JSON.stringify(nextDraft)
+      }
+
+      const updatedDoc: StoredInteractionDoc = {
         ...existing,
         state: "withdrawn",
+        ...(nextDraftJson !== undefined ? { draftPayloadJson: nextDraftJson } : {}),
+        ...(resolutionJson !== undefined ? { resolutionJson } : {}),
         resolvedByAccountId: accountId,
-        ...(req?.reason ? { resolvedByLabel: req.reason.trim().slice(0, 120) } : {}),
+        resolvedByLabel: cleanReason ? cleanReason.slice(0, 120) : accountId,
         updatedMs: nowMs,
         resolvedMs: nowMs
-      })
+      }
+      if (nextDraftJson !== existing.draftPayloadJson) {
+        yield* persistDoc(updatedDoc)
+      }
+      const saved = yield* persistResolution(updatedDoc)
       return toInteractionRecord(saved)
     })
 
@@ -1021,9 +1185,8 @@ export const makeInteractionServiceImpl = (deps: {
   const listResumeQueueImpl: InteractionServiceApi["listResumeQueue"] = (accountId, opts) =>
     Effect.gen(function*() {
       const cap = Math.max(1, Math.min(100, Math.floor(opts?.limit ?? 50)))
-      const includeConfirm = opts?.includeConfirm ?? true
       if (convex) {
-        const states: ReadonlyArray<InteractionState> = ["resolved", "viewed", "open"]
+        const states: ReadonlyArray<InteractionState> = ["resolved", "withdrawn", "viewed", "open"]
         const batches = yield* Effect.all(
           states.map((st) =>
             convex
@@ -1039,77 +1202,7 @@ export const makeInteractionServiceImpl = (deps: {
           for (const d of batch) cacheDoc(d)
         }
       }
-
-      const items: Array<InteractionResumeQueueItem> = []
-      const sortedDocs = [...memoryDocs.values()]
-        .filter((d) => d.accountId === accountId)
-        .sort((a, b) => b.updatedMs - a.updatedMs)
-
-      for (const doc of sortedDocs) {
-        const rec = toInteractionRecord(doc)
-        const binding = rec.localSessionBinding
-        if (!binding || binding.resumeAckedAtMs !== undefined) continue
-        if (opts?.harness && binding.harness !== opts.harness) continue
-        if (opts?.localSessionId && binding.localSessionId !== opts.localSessionId) continue
-        if (opts?.cwd && binding.cwd && binding.cwd !== opts.cwd) continue
-
-        if (rec.state === "resolved" && rec.resolution) {
-          const deliveryMode: InteractionResumeDeliveryMode =
-            rec.resumeMode === "auto" ? "auto_inject" : "confirm_ready"
-          if (deliveryMode === "confirm_ready" && !includeConfirm) continue
-          const resumePrompt = formatInteractionResumePrompt(doc, {
-            channel: rec.resolution.channel,
-            respondentLabel: rec.resolution.respondentLabel,
-            ...(rec.resolution.choiceLabel ? { choiceLabel: rec.resolution.choiceLabel } : {}),
-            ...(rec.resolution.freeformText ? { freeformText: rec.resolution.freeformText } : {})
-          })
-          items.push({
-            interaction: rec,
-            deliveryMode,
-            resumePrompt,
-            appliedConstraintRule:
-              rec.resolution.appliedConstraintRule ??
-              buildInteractionConstraintRule(doc, {
-                channel: rec.resolution.channel,
-                respondentLabel: rec.resolution.respondentLabel,
-                ...(rec.resolution.choiceLabel ? { choiceLabel: rec.resolution.choiceLabel } : {}),
-                ...(rec.resolution.freeformText ? { freeformText: rec.resolution.freeformText } : {})
-              }),
-            respondentLabel: rec.resolution.respondentLabel
-          })
-        } else if (includeConfirm && rec.hasPendingExternalReply && rec.pendingExternalReply) {
-          const pending = rec.pendingExternalReply
-          const resumePrompt = formatInteractionResumePrompt(doc, {
-            channel: pending.channel,
-            respondentLabel: pending.respondentLabel,
-            ...(pending.choiceLabel ? { choiceLabel: pending.choiceLabel } : {}),
-            ...(pending.freeformText ? { freeformText: pending.freeformText } : {})
-          })
-          const appliedConstraintRule = buildInteractionConstraintRule(doc, {
-            channel: pending.channel,
-            respondentLabel: pending.respondentLabel,
-            ...(pending.choiceLabel ? { choiceLabel: pending.choiceLabel } : {}),
-            ...(pending.freeformText ? { freeformText: pending.freeformText } : {})
-          })
-          items.push({
-            interaction: rec,
-            deliveryMode: "confirm_ready",
-            resumePrompt,
-            appliedConstraintRule,
-            respondentLabel: pending.respondentLabel
-          })
-        }
-
-        if (items.length >= cap) break
-      }
-
-      let autoInjectCount = 0
-      let confirmReadyCount = 0
-      for (const item of items) {
-        if (item.deliveryMode === "auto_inject") autoInjectCount += 1
-        else confirmReadyCount += 1
-      }
-      return { items, autoInjectCount, confirmReadyCount }
+      return buildResumeQueueResponseForAccountDocs(memoryDocs.values(), accountId, opts)
     })
 
   const ackResumeDeliveryImpl: InteractionServiceApi["ackResumeDelivery"] = (
@@ -1128,7 +1221,11 @@ export const makeInteractionServiceImpl = (deps: {
         return yield* Effect.fail(new InteractionServiceError("Interaction not found", 404))
       }
 
-      if (existing.state !== "resolved") {
+      const existingRes = parseInteractionResolution(existing.resolutionJson)
+      const isWithdrawnResume =
+        existing.state === "withdrawn" && existingRes?.outcome === "withdrawn"
+
+      if (existing.state !== "resolved" && !isWithdrawnResume) {
         if (!req?.confirmPending) {
           return yield* Effect.fail(
             new InteractionServiceError(
@@ -1157,61 +1254,17 @@ export const makeInteractionServiceImpl = (deps: {
         existing = memoryDocs.get(interactionId) ?? existing
       }
 
-      const nowMs = Date.now()
-      const draft = parseInteractionDraftPayload(existing.draftPayloadJson) ?? {}
-      const prevBinding = draft.localSessionBinding
-      const nextDraft: InteractionDraftPayload = {
-        ...draft,
-        ...(prevBinding
-          ? {
-              localSessionBinding: {
-                ...prevBinding,
-                resumeAckedAtMs: nowMs
-              }
-            }
-          : {})
-      }
-      const nextBindings = existing.externalBindings.map((b) =>
-        b.channel === "mcp_push"
-          ? { ...b, deliveryStatus: "sent" as const, deliveredAtMs: nowMs }
-          : b
+      const { updatedDoc, buildResponse } = buildAckedInteractionUpdate(
+        existing,
+        accountId,
+        isWithdrawnResume,
+        Date.now()
       )
-
-      const updatedDoc: StoredInteractionDoc = {
-        ...existing,
-        draftPayloadJson: JSON.stringify(nextDraft),
-        externalBindings: nextBindings,
-        updatedMs: nowMs
-      }
       yield* persistDoc(updatedDoc)
       if (updatedDoc.resolutionJson) {
         yield* persistResolution(updatedDoc)
       }
-
-      const finalRec = toInteractionRecord(updatedDoc)
-      const resInfo = finalRec.resolution
-      const respondentLabel = resInfo?.respondentLabel ?? accountId
-      const resumePrompt = formatInteractionResumePrompt(updatedDoc, {
-        channel: resInfo?.channel ?? "in_app",
-        respondentLabel,
-        ...(resInfo?.choiceLabel ? { choiceLabel: resInfo.choiceLabel } : {}),
-        ...(resInfo?.freeformText ? { freeformText: resInfo.freeformText } : {})
-      })
-      const appliedConstraintRule =
-        resInfo?.appliedConstraintRule ??
-        buildInteractionConstraintRule(updatedDoc, {
-          channel: resInfo?.channel ?? "in_app",
-          respondentLabel,
-          ...(resInfo?.choiceLabel ? { choiceLabel: resInfo.choiceLabel } : {}),
-          ...(resInfo?.freeformText ? { freeformText: resInfo.freeformText } : {})
-        })
-
-      return {
-        interaction: finalRec,
-        ackedAtMs: nowMs,
-        resumePrompt,
-        appliedConstraintRule
-      }
+      return buildResponse(updatedDoc)
     })
 
   const appendAskTranscriptExchange = (input: {

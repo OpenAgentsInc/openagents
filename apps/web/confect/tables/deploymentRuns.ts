@@ -2,6 +2,7 @@ import { Table } from "@confect/core";
 import * as Schema from "effect/Schema";
 import {
   DeploymentRunErrorTypeSchema,
+  DeploymentRunPoolPositionSchema,
   DeploymentTriggerKindSchema,
   ResourceOwnerScopeSchema,
 } from "../shared/protocolPrimitives";
@@ -19,6 +20,8 @@ export default Table.make(() =>
     projectId: Schema.optional(Schema.String),
     triggerType: DeploymentTriggerKindSchema,
     scheduledAtMs: Schema.optional(Schema.Number),
+    subjectKey: Schema.optional(Schema.String),
+    poolPosition: Schema.optional(DeploymentRunPoolPositionSchema),
     sessionId: Schema.optional(Schema.String),
     agentSnapshotJson: Schema.String,
     hasError: Schema.Boolean,
@@ -31,4 +34,5 @@ export default Table.make(() =>
   .index("by_deploymentRunId", ["deploymentRunId"])
   .index("by_deployment_created", ["deploymentId", "createdMs"])
   .index("by_deployment_error", ["deploymentId", "hasError", "createdMs"])
-  .index("by_owner_created", ["ownerScope", "ownerId", "createdMs"]);
+  .index("by_owner_created", ["ownerScope", "ownerId", "createdMs"])
+  .index("by_subjectKey", ["ownerScope", "ownerId", "subjectKey", "createdMs"]);

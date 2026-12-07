@@ -2,6 +2,7 @@ import { Table } from "@confect/core";
 import * as Schema from "effect/Schema";
 import {
   InteractionChoiceSchema,
+  InteractionContextLinkSchema,
   InteractionExternalBindingSchema,
   InteractionKindSchema,
   InteractionResumeModeSchema,
@@ -30,6 +31,8 @@ export default Table.make(() =>
     prompt: Schema.String,
     choices: Schema.Array(InteractionChoiceSchema),
     allowFreeform: Schema.Boolean,
+    requireReason: Schema.optional(Schema.Boolean),
+    contextLinks: Schema.optional(Schema.Array(InteractionContextLinkSchema)),
     draftPayloadJson: Schema.optional(Schema.String),
     contextArtifactId: Schema.optional(Schema.String),
     resumeMode: InteractionResumeModeSchema,

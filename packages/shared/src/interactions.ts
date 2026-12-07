@@ -23,6 +23,10 @@ export type InteractionTargetKind = typeof InteractionTargetKind.Type
 export const InteractionKind = Schema.Literals([
   "question",
   "approval",
+  "tool_approval",
+  "action_approval",
+  "disclosure_signoff",
+  "custom_tool",
   "elicitation",
   "secret_request",
   "review"
@@ -74,6 +78,12 @@ export const InteractionChoice = Schema.Struct({
 })
 export type InteractionChoice = typeof InteractionChoice.Type
 
+export const InteractionContextLink = Schema.Struct({
+  label: Schema.String,
+  url: Schema.String
+})
+export type InteractionContextLink = typeof InteractionContextLink.Type
+
 export const InteractionExternalBinding = Schema.Struct({
   channel: InteractionDeliveryChannel,
   recipient: Schema.String,
@@ -106,9 +116,13 @@ export type LocalSessionBinding = typeof LocalSessionBinding.Type
 
 export const InteractionDraftPayload = Schema.Struct({
   supportingContext: Schema.optional(Schema.String),
+  requireReason: Schema.optional(Schema.Boolean),
+  contextLinks: Schema.optional(Schema.Array(InteractionContextLink)),
   sessionTainted: Schema.optional(Schema.Boolean),
   taintSources: Schema.optional(Schema.Array(Schema.String)),
   localSessionBinding: Schema.optional(LocalSessionBinding),
+  withdrawResumePending: Schema.optional(Schema.Boolean),
+  withdrawResumeAckedAtMs: Schema.optional(Schema.Number),
   pendingExternalReply: Schema.optional(
     Schema.Struct({
       channel: InteractionDeliveryChannel,
@@ -126,11 +140,13 @@ export type InteractionDraftPayload = typeof InteractionDraftPayload.Type
 
 export const InteractionResolution = Schema.Struct({
   channel: InteractionDeliveryChannel,
+  outcome: Schema.optional(Schema.Literals(["resolved", "withdrawn"])),
   respondentAccountId: Schema.optional(Schema.String),
   respondentLabel: Schema.String,
   choiceId: Schema.optional(Schema.String),
   choiceLabel: Schema.optional(Schema.String),
   freeformText: Schema.optional(Schema.String),
+  reason: Schema.optional(Schema.String),
   resolvedAtMs: Schema.Number,
   resumedSession: Schema.Boolean,
   resumedConversationId: Schema.optional(Schema.String),
@@ -155,6 +171,8 @@ export const InteractionRecord = Schema.Struct({
   supportingContext: Schema.optional(Schema.String),
   choices: Schema.Array(InteractionChoice),
   allowFreeform: Schema.Boolean,
+  requireReason: Schema.optional(Schema.Boolean),
+  contextLinks: Schema.optional(Schema.Array(InteractionContextLink)),
   draftPayloadJson: Schema.optional(Schema.String),
   contextArtifactId: Schema.optional(Schema.String),
   resumeMode: InteractionResumeMode,
@@ -237,6 +255,8 @@ export const CreateInteractionRequest = Schema.Struct({
   supportingContext: Schema.optional(Schema.String),
   choices: Schema.optional(Schema.Array(InteractionChoice)),
   allowFreeform: Schema.optional(Schema.Boolean),
+  requireReason: Schema.optional(Schema.Boolean),
+  contextLinks: Schema.optional(Schema.Array(InteractionContextLink)),
   resumeMode: Schema.optional(InteractionResumeMode),
   channel: Schema.optional(InteractionDeliveryChannel),
   recipientRef: Schema.optional(Schema.String),
@@ -274,6 +294,8 @@ export type CreateInteractionResponse = typeof CreateInteractionResponse.Type
 export const ResolveInteractionRequest = Schema.Struct({
   choiceId: Schema.optional(Schema.String),
   freeformText: Schema.optional(Schema.String),
+  reason: Schema.optional(Schema.String),
+  note: Schema.optional(Schema.String),
   respondentLabel: Schema.optional(Schema.String),
   injectIntoSession: Schema.optional(Schema.Boolean)
 })
@@ -288,7 +310,8 @@ export const ResolveInteractionResponse = Schema.Struct({
 export type ResolveInteractionResponse = typeof ResolveInteractionResponse.Type
 
 export const WithdrawInteractionRequest = Schema.Struct({
-  reason: Schema.optional(Schema.String)
+  reason: Schema.optional(Schema.String),
+  resumeOnWithdraw: Schema.optional(Schema.Boolean)
 })
 export type WithdrawInteractionRequest = typeof WithdrawInteractionRequest.Type
 
@@ -335,6 +358,8 @@ export type InteractionResumeDeliveryMode = typeof InteractionResumeDeliveryMode
 export const InteractionResumeQueueItem = Schema.Struct({
   interaction: InteractionRecord,
   deliveryMode: InteractionResumeDeliveryMode,
+  outcome: Schema.optional(Schema.Literals(["resolved", "withdrawn"])),
+  withdrawReason: Schema.optional(Schema.String),
   resumePrompt: Schema.String,
   appliedConstraintRule: Schema.String,
   respondentLabel: Schema.String
@@ -868,6 +893,26 @@ export const formatInteractionResumePrompt = (
     lines.push(`Details: ${resolution.freeformText}`)
   }
   lines.push("Apply this decision as a locked constraint and continue execution.")
+  return lines.join("\n")
+}
+
+export const formatInteractionWithdrawnPrompt = (
+  interaction: Pick<InteractionRecord, "interactionId" | "title" | "prompt">,
+  info: {
+    readonly respondentLabel: string
+    readonly reason?: string | undefined
+  }
+): string => {
+  const lines: Array<string> = [
+    `[Withdrawn Ask ${interaction.interactionId} · outcome="withdrawn" · by ${info.respondentLabel}]`,
+    `Question: ${interaction.prompt}`
+  ]
+  if (info.reason && info.reason.trim().length > 0) {
+    lines.push(`Withdrawal Reason: ${redactInteractionSecrets(info.reason.trim())}`)
+  }
+  lines.push(
+    "Interaction was withdrawn ({ outcome: \"withdrawn\" }) without cancelling the active run. Continue execution."
+  )
   return lines.join("\n")
 }
 

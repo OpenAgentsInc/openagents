@@ -45,6 +45,7 @@ export const InteractionTargetKindSchema = Schema.Literals([
   "conversation",
   "managed_session",
   "workflow_run",
+  "work_item",
   "capability_call",
   "acp_delegation",
 ]);
@@ -52,10 +53,14 @@ export type InteractionTargetKind = typeof InteractionTargetKindSchema.Type;
 
 export const InteractionKindSchema = Schema.Literals([
   "question",
+  "approval",
   "tool_approval",
   "custom_tool",
   "disclosure_signoff",
   "action_approval",
+  "elicitation",
+  "secret_request",
+  "review",
 ]);
 export type InteractionKind = typeof InteractionKindSchema.Type;
 
@@ -91,6 +96,12 @@ export const InteractionChoiceSchema = Schema.Struct({
   requireReason: Schema.optional(Schema.Boolean),
 });
 export type InteractionChoice = typeof InteractionChoiceSchema.Type;
+
+export const InteractionContextLinkSchema = Schema.Struct({
+  label: Schema.String,
+  url: Schema.String,
+});
+export type InteractionContextLink = typeof InteractionContextLinkSchema.Type;
 
 export const InteractionExternalBindingSchema = Schema.Struct({
   channel: InteractionChannelSchema,
@@ -411,6 +422,13 @@ export const DeploymentStatusSchema = Schema.Literals([
   "archived",
 ]);
 export type DeploymentStatus = typeof DeploymentStatusSchema.Type;
+
+export const DeploymentRunPoolPositionSchema = Schema.Literals([
+  "running",
+  "queued",
+]);
+export type DeploymentRunPoolPosition =
+  typeof DeploymentRunPoolPositionSchema.Type;
 
 export const DeploymentRunErrorTypeSchema = Schema.Literals([
   "environment_archived",

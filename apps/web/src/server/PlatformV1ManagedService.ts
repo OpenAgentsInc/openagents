@@ -1,15 +1,6 @@
 // Firm reason: 1 (Effect v4 control-plane service for Wave 5 Managed Agents, Managed Sessions, Events/SSE, Threads, Session Resources, Environments, and Deployments/Runs).
-import { randomBytes } from "node:crypto"
 import { Context, Effect, Layer } from "effect"
-import type {
-  V1AppendManagedEventsRequest,
-  V1CreateManagedSessionRequest,
-  V1UpdateManagedSessionRequest,
-  V1UpsertAgentRequest,
-  V1UpsertDeploymentRequest,
-  V1UpsertEnvironmentRequest,
-  V1UpsertSessionResourceRequest
-} from "@openagentsinc/shared/platform-v1.ts"
+import type { V1UpsertAgentRequest } from "@openagentsinc/shared/platform-v1.ts"
 import type { ProResourceOwnerScope } from "@openagentsinc/shared/pro-context.ts"
 import {
   ConvexAdminClient,
@@ -18,351 +9,45 @@ import {
 } from "./ConvexAdminClient.ts"
 import { InteractionService, type InteractionServiceApi } from "./InteractionService.ts"
 import { PlatformV1Error } from "./PlatformV1CoreService.ts"
+import {
+  makePrefixedId,
+  parsePoolSettings,
+  resolveEffectivePoolKey,
+  toAgentVersionWire,
+  toAgentWire,
+  toDeploymentRunWire,
+  toDeploymentWire,
+  toEnvironmentWire,
+  toEventWire,
+  toIso,
+  toResourceWire,
+  toSessionWire,
+  toThreadWire,
+  type DeploymentRunPoolPosition,
+  type DeploymentRunStatus,
+  type ListDeploymentRunsFilter,
+  type PlatformV1ManagedServiceApi,
+  type StoredAgentDoc,
+  type StoredAgentVersionDoc,
+  type StoredDeploymentDoc,
+  type StoredDeploymentRunDoc,
+  type StoredEnvironmentDoc,
+  type StoredManagedEventDoc,
+  type StoredManagedSessionDoc,
+  type StoredManagedThreadDoc,
+  type StoredSessionResourceDoc,
+  type TriggerDeploymentRunOptions,
+  type UpsertDeploymentWithPoolInput
+} from "./platformV1ManagedTypes.ts"
 import { hydrateAgentsFromConvex } from "./proConvexReadThrough.ts"
 
-const makePrefixedId = (prefix: string): string =>
-  `${prefix}_${randomBytes(10).toString("hex")}`
-
-const toIso = (ms: number): string => new Date(ms).toISOString()
-
-interface StoredAgentVersionDoc {
-  readonly agentVersionId: string
-  readonly agentId: string
-  readonly version: number
-  readonly name: string
-  readonly description?: string | undefined
-  readonly model: string
-  readonly effort?: string | undefined
-  readonly inferenceGeo?: string | undefined
-  readonly system?: string | undefined
-  readonly tools: ReadonlyArray<unknown>
-  readonly skills: ReadonlyArray<unknown>
-  readonly mcpServers: ReadonlyArray<unknown>
-  readonly multiagent?: Record<string, unknown> | undefined
-  readonly autonomy?: Record<string, unknown> | undefined
-  readonly createdMs: number
-}
-
-interface StoredAgentDoc {
-  readonly agentId: string
-  readonly ownerScope: ProResourceOwnerScope
-  readonly ownerId: string
-  readonly projectId?: string | undefined
-  readonly teamId?: string | undefined
-  readonly version: number
-  readonly name: string
-  readonly description?: string | undefined
-  readonly model: string
-  readonly effort?: string | undefined
-  readonly inferenceGeo?: string | undefined
-  readonly system?: string | undefined
-  readonly tools: ReadonlyArray<unknown>
-  readonly skills: ReadonlyArray<unknown>
-  readonly mcpServers: ReadonlyArray<unknown>
-  readonly multiagent?: Record<string, unknown> | undefined
-  readonly autonomy?: Record<string, unknown> | undefined
-  readonly status: "active" | "archived"
-  readonly metadata: Record<string, string>
-  readonly createdMs: number
-  readonly updatedMs: number
-  readonly archivedMs?: number | undefined
-}
-
-interface StoredManagedThreadDoc {
-  readonly threadId: string
-  readonly sessionId: string
-  readonly parentThreadId?: string | undefined
-  readonly role: "coordinator" | "subagent" | "evaluator"
-  readonly status: "running" | "idle" | "rescheduling" | "archived" | "terminated"
-  readonly createdMs: number
-  readonly updatedMs: number
-}
-
-interface StoredManagedEventDoc {
-  readonly eventId: string
-  readonly sessionId: string
-  readonly threadId: string
-  readonly seq: number
-  readonly type: string
-  readonly data: Record<string, unknown>
-  readonly interactionId?: string | undefined
-  readonly createdMs: number
-}
-
-interface StoredSessionResourceDoc {
-  readonly resourceId: string
-  readonly sessionId: string
-  readonly kind: V1UpsertSessionResourceRequest["kind"]
-  readonly sourceRefId: string
-  readonly mountPath: string
-  readonly accessMode: "read_only" | "read_write"
-  readonly repoRef?: string | undefined
-  readonly createdMs: number
-  readonly updatedMs: number
-}
-
-interface StoredManagedSessionDoc {
-  readonly sessionId: string
-  readonly primaryThreadId: string
-  readonly ownerScope: ProResourceOwnerScope
-  readonly ownerId: string
-  readonly projectId?: string | undefined
-  readonly teamId?: string | undefined
-  readonly title: string
-  readonly agentId?: string | undefined
-  readonly agentVersion?: number | undefined
-  readonly agentSnapshot: Record<string, unknown>
-  readonly environmentId?: string | undefined
-  readonly desktopHostId?: string | undefined
-  readonly vaultIds: ReadonlyArray<string>
-  readonly memoryStoreIds: ReadonlyArray<string>
-  readonly status: "running" | "idle" | "rescheduling" | "archived" | "terminated"
-  readonly budgetUsdMicros?: number | undefined
-  readonly costUsdMicros: number
-  readonly metadata: Record<string, string>
-  readonly createdMs: number
-  readonly updatedMs: number
-  readonly archivedMs?: number | undefined
-}
-
-interface StoredEnvironmentDoc {
-  readonly environmentId: string
-  readonly accountId: string
-  readonly projectId?: string | undefined
-  readonly teamId?: string | undefined
-  readonly name: string
-  readonly description: string
-  readonly kind: "cloud" | "self_hosted"
-  readonly networkingType: "unrestricted" | "limited" | "none"
-  readonly allowedHosts: ReadonlyArray<string>
-  readonly packages: ReadonlyArray<string>
-  readonly desktopHostId?: string | undefined
-  readonly status: "active" | "archived"
-  readonly metadata: Record<string, string>
-  readonly workItems: Array<{
-    readonly workId: string
-    readonly sessionId?: string | undefined
-    status: "running" | "stopped" | "completed"
-    readonly startedMs: number
-    stoppedMs?: number | undefined
-  }>
-  readonly createdMs: number
-  readonly updatedMs: number
-  readonly archivedMs?: number | undefined
-}
-
-interface StoredDeploymentDoc {
-  readonly deploymentId: string
-  readonly ownerScope: ProResourceOwnerScope
-  readonly ownerId: string
-  readonly projectId?: string | undefined
-  readonly teamId?: string | undefined
-  readonly name: string
-  readonly agentId: string
-  readonly agentVersion?: number | undefined
-  readonly environmentId: string
-  readonly vaultIds: ReadonlyArray<string>
-  readonly memoryStoreIds: ReadonlyArray<string>
-  readonly triggerKind: "cron" | "webhook" | "manual"
-  readonly cronExpression?: string | undefined
-  readonly timezone?: string | undefined
-  readonly budgetUsdMicros?: number | undefined
-  readonly status: "active" | "paused" | "archived"
-  readonly metadata: Record<string, string>
-  readonly createdMs: number
-  readonly updatedMs: number
-  readonly archivedMs?: number | undefined
-}
-
-interface StoredDeploymentRunDoc {
-  readonly deploymentRunId: string
-  readonly deploymentId: string
-  readonly ownerScope: ProResourceOwnerScope
-  readonly ownerId: string
-  readonly projectId?: string | undefined
-  readonly triggerType: "cron" | "webhook" | "manual"
-  readonly sessionId: string
-  readonly createdMs: number
-  readonly endedMs?: number | undefined
-}
-
-export interface PlatformV1ManagedServiceApi {
-  // Agents
-  readonly createAgent: (
-    accountId: string,
-    req: V1UpsertAgentRequest
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly listAgents: (
-    accountId: string,
-    includeArchived?: boolean
-  ) => Effect.Effect<ReadonlyArray<Record<string, unknown>>>
-  readonly getAgent: (
-    accountId: string,
-    agentId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly updateAgent: (
-    accountId: string,
-    agentId: string,
-    req: V1UpsertAgentRequest
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly archiveAgent: (
-    accountId: string,
-    agentId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly listAgentVersions: (
-    accountId: string,
-    agentId: string
-  ) => Effect.Effect<ReadonlyArray<Record<string, unknown>>, PlatformV1Error>
-  // Managed Sessions
-  readonly createSession: (
-    accountId: string,
-    req: V1CreateManagedSessionRequest
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly listSessions: (
-    accountId: string,
-    includeArchived?: boolean
-  ) => Effect.Effect<ReadonlyArray<Record<string, unknown>>>
-  readonly getSession: (
-    accountId: string,
-    sessionId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly updateSession: (
-    accountId: string,
-    sessionId: string,
-    req: V1UpdateManagedSessionRequest
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly archiveSession: (
-    accountId: string,
-    sessionId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly deleteSession: (
-    accountId: string,
-    sessionId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  // Session Events & Threads & Resources
-  readonly appendSessionEvents: (
-    accountId: string,
-    sessionId: string,
-    req: V1AppendManagedEventsRequest
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly listSessionEvents: (
-    accountId: string,
-    sessionId: string,
-    threadId?: string | undefined
-  ) => Effect.Effect<ReadonlyArray<Record<string, unknown>>, PlatformV1Error>
-  readonly formatSessionEventsSse: (
-    accountId: string,
-    sessionId: string,
-    threadId?: string | undefined
-  ) => Effect.Effect<string, PlatformV1Error>
-  readonly listSessionThreads: (
-    accountId: string,
-    sessionId: string
-  ) => Effect.Effect<ReadonlyArray<Record<string, unknown>>, PlatformV1Error>
-  readonly getSessionThread: (
-    accountId: string,
-    sessionId: string,
-    threadId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly archiveSessionThread: (
-    accountId: string,
-    sessionId: string,
-    threadId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly upsertSessionResource: (
-    accountId: string,
-    sessionId: string,
-    req: V1UpsertSessionResourceRequest,
-    resourceId?: string | undefined
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly listSessionResources: (
-    accountId: string,
-    sessionId: string
-  ) => Effect.Effect<ReadonlyArray<Record<string, unknown>>, PlatformV1Error>
-  readonly getSessionResource: (
-    accountId: string,
-    sessionId: string,
-    resourceId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly deleteSessionResource: (
-    accountId: string,
-    sessionId: string,
-    resourceId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  // Environments
-  readonly createEnvironment: (
-    accountId: string,
-    req: V1UpsertEnvironmentRequest
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly listEnvironments: (
-    accountId: string,
-    includeArchived?: boolean
-  ) => Effect.Effect<ReadonlyArray<Record<string, unknown>>>
-  readonly getEnvironment: (
-    accountId: string,
-    envId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly updateEnvironment: (
-    accountId: string,
-    envId: string,
-    req: V1UpsertEnvironmentRequest
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly archiveEnvironment: (
-    accountId: string,
-    envId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly deleteEnvironment: (
-    accountId: string,
-    envId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly listEnvironmentWork: (
-    accountId: string,
-    envId: string
-  ) => Effect.Effect<ReadonlyArray<Record<string, unknown>>, PlatformV1Error>
-  readonly getEnvironmentWorkStats: (
-    accountId: string,
-    envId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly stopEnvironmentWork: (
-    accountId: string,
-    envId: string,
-    workId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  // Deployments & Runs
-  readonly createDeployment: (
-    accountId: string,
-    req: V1UpsertDeploymentRequest
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly listDeployments: (
-    accountId: string,
-    includeArchived?: boolean
-  ) => Effect.Effect<ReadonlyArray<Record<string, unknown>>>
-  readonly getDeployment: (
-    accountId: string,
-    deploymentId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly updateDeployment: (
-    accountId: string,
-    deploymentId: string,
-    req: V1UpsertDeploymentRequest
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly setDeploymentStatus: (
-    accountId: string,
-    deploymentId: string,
-    status: "active" | "paused" | "archived"
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly triggerDeploymentRun: (
-    accountId: string,
-    deploymentId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
-  readonly listDeploymentRuns: (
-    accountId: string,
-    deploymentId?: string | undefined
-  ) => Effect.Effect<ReadonlyArray<Record<string, unknown>>>
-  readonly getDeploymentRun: (
-    accountId: string,
-    runId: string
-  ) => Effect.Effect<Record<string, unknown>, PlatformV1Error>
+export type {
+  DeploymentRunPoolPosition,
+  DeploymentRunStatus,
+  ListDeploymentRunsFilter,
+  PlatformV1ManagedServiceApi,
+  TriggerDeploymentRunOptions,
+  UpsertDeploymentWithPoolInput
 }
 
 const makePlatformV1ManagedServiceImpl = (deps: {
@@ -380,149 +65,61 @@ const makePlatformV1ManagedServiceImpl = (deps: {
   const environments = new Map<string, StoredEnvironmentDoc>()
   const deployments = new Map<string, StoredDeploymentDoc>()
   const deploymentRuns = new Map<string, StoredDeploymentRunDoc>()
+  let deploymentRunSeq = 0
 
-  const toAgentWire = (a: StoredAgentDoc): Record<string, unknown> => ({
-    id: a.agentId,
-    type: "agent",
-    version: a.version,
-    name: a.name,
-    description: a.description ?? null,
-    model: a.model,
-    effort: a.effort ?? null,
-    inference_geo: a.inferenceGeo ?? null,
-    system: a.system ?? null,
-    tools: [...a.tools],
-    skills: [...a.skills],
-    mcp_servers: [...a.mcpServers],
-    status: a.status,
-    metadata: { ...a.metadata },
-    created_at: toIso(a.createdMs),
-    updated_at: toIso(a.updatedMs),
-    archived_at: a.archivedMs !== undefined ? toIso(a.archivedMs) : null
-  })
+  const promotePoolQueue = (
+    ownerScope: ProResourceOwnerScope,
+    ownerId: string,
+    poolKey: string | undefined,
+    nowMs: number
+  ): void => {
+    if (!poolKey) return
+    const queuedInPool = Array.from(deploymentRuns.values())
+      .filter(
+        (r) =>
+          r.ownerScope === ownerScope &&
+          r.ownerId === ownerId &&
+          r.concurrencyPoolKey === poolKey &&
+          r.status === "queued"
+      )
+      .sort((a, b) => a.createdMs - b.createdMs || a.seq - b.seq)
 
-  const toAgentVersionWire = (v: StoredAgentVersionDoc): Record<string, unknown> => ({
-    id: v.agentVersionId,
-    type: "agent_version",
-    agent_id: v.agentId,
-    version: v.version,
-    name: v.name,
-    description: v.description ?? null,
-    model: v.model,
-    system: v.system ?? null,
-    tools: [...v.tools],
-    skills: [...v.skills],
-    mcp_servers: [...v.mcpServers],
-    created_at: toIso(v.createdMs)
-  })
+    for (const candidate of queuedInPool) {
+      const candDepl = deployments.get(candidate.deploymentId)
+      const cap = candDepl?.maxConcurrentRuns
+      const runningCount = Array.from(deploymentRuns.values()).filter(
+        (r) =>
+          r.ownerScope === ownerScope &&
+          r.ownerId === ownerId &&
+          r.concurrencyPoolKey === poolKey &&
+          r.status === "running"
+      ).length
+      if (cap !== undefined && runningCount >= cap) {
+        break
+      }
+      candidate.status = "running"
+      candidate.poolPosition = "running"
+      const sess = sessions.get(candidate.sessionId)
+      if (sess && sess.status !== "archived" && sess.status !== "terminated") {
+        sessions.set(sess.sessionId, { ...sess, status: "running", updatedMs: nowMs })
+      }
+    }
+  }
 
-  const toSessionWire = (s: StoredManagedSessionDoc): Record<string, unknown> => ({
-    id: s.sessionId,
-    type: "session",
-    primary_thread_id: s.primaryThreadId,
-    project_id: s.projectId ?? null,
-    team_id: s.teamId ?? null,
-    title: s.title,
-    agent_id: s.agentId ?? null,
-    agent_version: s.agentVersion ?? null,
-    environment_id: s.environmentId ?? null,
-    desktop_host_id: s.desktopHostId ?? null,
-    vault_ids: [...s.vaultIds],
-    memory_store_ids: [...s.memoryStoreIds],
-    status: s.status,
-    budget_usd_micros: s.budgetUsdMicros ?? null,
-    cost_usd_micros: s.costUsdMicros,
-    metadata: { ...s.metadata },
-    created_at: toIso(s.createdMs),
-    updated_at: toIso(s.updatedMs),
-    archived_at: s.archivedMs !== undefined ? toIso(s.archivedMs) : null
-  })
-
-  const toThreadWire = (t: StoredManagedThreadDoc): Record<string, unknown> => ({
-    id: t.threadId,
-    type: "session_thread",
-    session_id: t.sessionId,
-    parent_thread_id: t.parentThreadId ?? null,
-    role: t.role,
-    status: t.status,
-    created_at: toIso(t.createdMs),
-    updated_at: toIso(t.updatedMs)
-  })
-
-  const toEventWire = (e: StoredManagedEventDoc): Record<string, unknown> => ({
-    id: e.eventId,
-    type: e.type,
-    session_id: e.sessionId,
-    thread_id: e.threadId,
-    sequence: e.seq,
-    data: e.data,
-    ...(e.interactionId ? { interaction_id: e.interactionId } : {}),
-    processed_at: toIso(e.createdMs)
-  })
-
-  const toResourceWire = (r: StoredSessionResourceDoc): Record<string, unknown> => ({
-    id: r.resourceId,
-    type: "session_resource",
-    session_id: r.sessionId,
-    kind: r.kind,
-    source_ref_id: r.sourceRefId,
-    mount_path: r.mountPath,
-    access_mode: r.accessMode,
-    repo_ref: r.repoRef ?? null,
-    created_at: toIso(r.createdMs),
-    updated_at: toIso(r.updatedMs)
-  })
-
-  const toEnvironmentWire = (e: StoredEnvironmentDoc): Record<string, unknown> => ({
-    id: e.environmentId,
-    type: "environment",
-    name: e.name,
-    description: e.description,
-    kind: e.kind,
-    networking: {
-      type: e.networkingType,
-      allowed_hosts: [...e.allowedHosts]
-    },
-    packages: [...e.packages],
-    desktop_host_id: e.desktopHostId ?? null,
-    status: e.status,
-    metadata: { ...e.metadata },
-    created_at: toIso(e.createdMs),
-    updated_at: toIso(e.updatedMs),
-    archived_at: e.archivedMs !== undefined ? toIso(e.archivedMs) : null
-  })
-
-  const toDeploymentWire = (d: StoredDeploymentDoc): Record<string, unknown> => ({
-    id: d.deploymentId,
-    type: "deployment",
-    name: d.name,
-    agent_id: d.agentId,
-    agent_version: d.agentVersion ?? null,
-    environment_id: d.environmentId,
-    vault_ids: [...d.vaultIds],
-    memory_store_ids: [...d.memoryStoreIds],
-    trigger: {
-      kind: d.triggerKind,
-      cron_expression: d.cronExpression ?? null,
-      timezone: d.timezone ?? "UTC"
-    },
-    budget_usd_micros: d.budgetUsdMicros ?? null,
-    status: d.status,
-    metadata: { ...d.metadata },
-    created_at: toIso(d.createdMs),
-    updated_at: toIso(d.updatedMs),
-    archived_at: d.archivedMs !== undefined ? toIso(d.archivedMs) : null
-  })
-
-  const toDeploymentRunWire = (r: StoredDeploymentRunDoc): Record<string, unknown> => ({
-    id: r.deploymentRunId,
-    type: "deployment_run",
-    deployment_id: r.deploymentId,
-    trigger_type: r.triggerType,
-    session_id: r.sessionId,
-    created_at: toIso(r.createdMs),
-    ended_at: r.endedMs !== undefined ? toIso(r.endedMs) : null
-  })
+  const settleDeploymentRunsBySession = (
+    sessionId: string,
+    terminalStatus: "completed" | "stopped" | "failed"
+  ): void => {
+    const nowMs = Date.now()
+    for (const r of deploymentRuns.values()) {
+      if (r.sessionId === sessionId && (r.status === "running" || r.status === "queued")) {
+        r.status = terminalStatus
+        r.poolPosition = undefined
+        r.endedMs = nowMs
+        promotePoolQueue(r.ownerScope, r.ownerId, r.concurrencyPoolKey, nowMs)
+      }
+    }
+  }
 
   const requireAgent = (accountId: string, agentId: string): Effect.Effect<StoredAgentDoc, PlatformV1Error> =>
     Effect.gen(function*() {
@@ -846,12 +443,14 @@ const makePlatformV1ManagedServiceImpl = (deps: {
           archivedMs: existing.archivedMs ?? nowMs
         }
         sessions.set(existing.sessionId, updated)
+        settleDeploymentRunsBySession(existing.sessionId, "completed")
         return toSessionWire(updated)
       }),
     deleteSession: (accountId, sessionId) =>
       Effect.gen(function*() {
         const existing = yield* requireSession(accountId, sessionId)
         sessions.delete(existing.sessionId)
+        settleDeploymentRunsBySession(existing.sessionId, "stopped")
         return { id: existing.sessionId, type: "session_deleted", deleted: true }
       }),
 
@@ -914,12 +513,24 @@ const makePlatformV1ManagedServiceImpl = (deps: {
         }
 
         sessionEvents.set(sess.sessionId, list)
+        const hasTerminalEvent = req.events.some(
+          (ev) =>
+            ev.type === "session.completed" ||
+            ev.type === "session.stopped" ||
+            ev.type === "session.terminated"
+        )
+        const nextStatus: StoredManagedSessionDoc["status"] = hasTerminalEvent
+          ? "terminated"
+          : "running"
         const updatedSess: StoredManagedSessionDoc = {
           ...sess,
-          status: "running",
+          status: nextStatus,
           updatedMs: Date.now()
         }
         sessions.set(sess.sessionId, updatedSess)
+        if (hasTerminalEvent) {
+          settleDeploymentRunsBySession(sess.sessionId, "completed")
+        }
 
         if (convexClient) {
           yield* convexClient
@@ -1231,6 +842,9 @@ const makePlatformV1ManagedServiceImpl = (deps: {
         }
         w.status = "stopped"
         w.stoppedMs = Date.now()
+        if (w.sessionId) {
+          settleDeploymentRunsBySession(w.sessionId, "stopped")
+        }
         return {
           id: w.workId,
           type: "environment_work",
@@ -1247,6 +861,7 @@ const makePlatformV1ManagedServiceImpl = (deps: {
         const ownerScope =
           req.owner_scope ?? (req.project_id ? "project" : req.team_id ? "team" : "account")
         const ownerId = req.owner_id ?? req.project_id ?? req.team_id ?? accountId
+        const poolSettings = parsePoolSettings(req)
         const doc: StoredDeploymentDoc = {
           deploymentId,
           ownerScope,
@@ -1262,6 +877,7 @@ const makePlatformV1ManagedServiceImpl = (deps: {
           triggerKind: req.trigger_kind ?? "manual",
           ...(req.cron_expression ? { cronExpression: req.cron_expression } : {}),
           ...(req.timezone ? { timezone: req.timezone } : {}),
+          ...poolSettings,
           ...(req.budget_usd_micros !== undefined ? { budgetUsdMicros: req.budget_usd_micros } : {}),
           status: "active",
           metadata: req.metadata ? { ...req.metadata } : {},
@@ -1329,6 +945,10 @@ const makePlatformV1ManagedServiceImpl = (deps: {
             new PlatformV1Error(`Deployment "${deploymentId}" not found.`, 404, "not_found_error")
           )
         }
+        const poolSettings = parsePoolSettings(req, {
+          concurrencyPoolKey: d.concurrencyPoolKey,
+          maxConcurrentRuns: d.maxConcurrentRuns
+        })
         const updated: StoredDeploymentDoc = {
           ...d,
           name: req.name.trim() || d.name,
@@ -1336,6 +956,7 @@ const makePlatformV1ManagedServiceImpl = (deps: {
           environmentId: req.environment_id.trim() || d.environmentId,
           vaultIds: req.vault_ids ? [...req.vault_ids] : d.vaultIds,
           memoryStoreIds: req.memory_store_ids ? [...req.memory_store_ids] : d.memoryStoreIds,
+          ...poolSettings,
           updatedMs: Date.now()
         }
         deployments.set(d.deploymentId, updated)
@@ -1361,7 +982,7 @@ const makePlatformV1ManagedServiceImpl = (deps: {
         return toDeploymentWire(updated)
       }),
 
-    triggerDeploymentRun: (accountId, deploymentId) =>
+    triggerDeploymentRun: (accountId, deploymentId, opts) =>
       Effect.gen(function*() {
         const d = deployments.get(deploymentId.trim())
         if (!d || (d.ownerScope === "account" && d.ownerId !== accountId)) {
@@ -1374,6 +995,39 @@ const makePlatformV1ManagedServiceImpl = (deps: {
             new PlatformV1Error(`Deployment "${deploymentId}" is ${d.status}.`, 409, "deployment_not_active")
           )
         }
+
+        const subjectKey = (opts?.subjectKey ?? opts?.subject_key ?? "").trim() || undefined
+        const shouldDedupe = opts?.dedupeActiveSubject ?? true
+        if (subjectKey && shouldDedupe) {
+          const existingActive = Array.from(deploymentRuns.values()).find(
+            (r) =>
+              r.ownerScope === d.ownerScope &&
+              r.ownerId === d.ownerId &&
+              r.subjectKey === subjectKey &&
+              (r.status === "running" || r.status === "queued")
+          )
+          if (existingActive) {
+            return { ...toDeploymentRunWire(existingActive), deduped: true }
+          }
+        }
+
+        const poolKey = resolveEffectivePoolKey(d)
+        const maxConcurrent = d.maxConcurrentRuns
+        const runningInPool =
+          poolKey !== undefined
+            ? Array.from(deploymentRuns.values()).filter(
+                (r) =>
+                  r.ownerScope === d.ownerScope &&
+                  r.ownerId === d.ownerId &&
+                  r.concurrencyPoolKey === poolKey &&
+                  r.status === "running"
+              ).length
+            : 0
+        const isQueued =
+          poolKey !== undefined && maxConcurrent !== undefined && runningInPool >= maxConcurrent
+        const initialStatus: DeploymentRunStatus = isQueued ? "queued" : "running"
+        const poolPosition: DeploymentRunPoolPosition = isQueued ? "queued" : "running"
+
         const createdSession = yield* createSessionImpl(accountId, {
           title: `${d.name} Run`,
           agent_id: d.agentId,
@@ -1387,15 +1041,31 @@ const makePlatformV1ManagedServiceImpl = (deps: {
         })
         const sessionId = String(createdSession["id"])
         const nowMs = Date.now()
+        const savedSession = sessions.get(sessionId)
+        if (savedSession) {
+          sessions.set(sessionId, {
+            ...savedSession,
+            status: isQueued ? "rescheduling" : "running",
+            updatedMs: nowMs
+          })
+        }
+
         const deploymentRunId = makePrefixedId("drun")
+        deploymentRunSeq += 1
+        const triggerType = opts?.triggerType ?? "manual"
         const runDoc: StoredDeploymentRunDoc = {
           deploymentRunId,
           deploymentId: d.deploymentId,
           ownerScope: d.ownerScope,
           ownerId: d.ownerId,
           ...(d.projectId ? { projectId: d.projectId } : {}),
-          triggerType: "manual",
+          triggerType,
+          ...(subjectKey ? { subjectKey } : {}),
+          ...(poolKey ? { concurrencyPoolKey: poolKey } : {}),
+          status: initialStatus,
+          poolPosition,
           sessionId,
+          seq: deploymentRunSeq,
           createdMs: nowMs
         }
         deploymentRuns.set(deploymentRunId, runDoc)
@@ -1408,27 +1078,59 @@ const makePlatformV1ManagedServiceImpl = (deps: {
               ownerScope: d.ownerScope,
               ownerId: d.ownerId,
               ...(d.projectId ? { projectId: d.projectId } : {}),
-              triggerType: "manual",
+              triggerType,
               sessionId,
               agentSnapshotJson: JSON.stringify({ agentId: d.agentId }),
               createdMs: nowMs
             })
             .pipe(Effect.catch(() => Effect.void))
         }
-        return toDeploymentRunWire(runDoc)
+        return { ...toDeploymentRunWire(runDoc), deduped: false }
       }),
 
-    listDeploymentRuns: (accountId, deploymentId) =>
-      Effect.sync(() =>
-        Array.from(deploymentRuns.values())
+    completeDeploymentRun: (accountId, runId, opts) =>
+      Effect.gen(function*() {
+        const r = deploymentRuns.get(runId.trim())
+        if (!r || (r.ownerScope === "account" && r.ownerId !== accountId)) {
+          return yield* Effect.fail(
+            new PlatformV1Error(`Deployment run "${runId}" not found.`, 404, "not_found_error")
+          )
+        }
+        const nowMs = Date.now()
+        const terminalStatus = opts?.status ?? "completed"
+        r.status = terminalStatus
+        r.poolPosition = undefined
+        r.endedMs = nowMs
+        const sess = sessions.get(r.sessionId)
+        if (sess && sess.status !== "archived" && sess.status !== "terminated") {
+          sessions.set(sess.sessionId, { ...sess, status: "terminated", updatedMs: nowMs })
+        }
+        promotePoolQueue(r.ownerScope, r.ownerId, r.concurrencyPoolKey, nowMs)
+        return toDeploymentRunWire(r)
+      }),
+
+    listDeploymentRuns: (accountId, deploymentIdOrFilter, opts) =>
+      Effect.sync(() => {
+        const filterObj: ListDeploymentRunsFilter =
+          typeof deploymentIdOrFilter === "string"
+            ? { deploymentId: deploymentIdOrFilter, ...(opts ?? {}) }
+            : { ...(deploymentIdOrFilter ?? {}), ...(opts ?? {}) }
+        const cleanDeplId = (filterObj.deploymentId ?? "").trim() || undefined
+        const cleanSubject = (filterObj.subjectKey ?? "").trim() || undefined
+        const cleanPool = (filterObj.concurrencyPoolKey ?? "").trim() || undefined
+
+        return Array.from(deploymentRuns.values())
           .filter(
             (r) =>
               (r.ownerId === accountId || r.ownerScope !== "account") &&
-              (!deploymentId || r.deploymentId === deploymentId.trim())
+              (!cleanDeplId || r.deploymentId === cleanDeplId) &&
+              (!cleanSubject || r.subjectKey === cleanSubject) &&
+              (!filterObj.status || r.status === filterObj.status) &&
+              (!cleanPool || r.concurrencyPoolKey === cleanPool)
           )
-          .sort((a, b) => b.createdMs - a.createdMs)
+          .sort((a, b) => b.createdMs - a.createdMs || b.seq - a.seq)
           .map(toDeploymentRunWire)
-      ),
+      }),
 
     getDeploymentRun: (accountId, runId) =>
       Effect.gen(function*() {
