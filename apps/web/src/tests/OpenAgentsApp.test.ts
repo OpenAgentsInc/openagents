@@ -4890,7 +4890,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
   )
 
   it.effect(
-    "defaults to Institute Noir across all 8 Appearance themes without Cursor branding, supports live preview + revert + auto-revert on close, and persists selections",
+    "boots on Darklit, the only theme, and shows no Appearance picker in Settings",
     () =>
       Effect.gen(function* () {
         const submitted: Array<string> = []
@@ -4927,10 +4927,10 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             signInTestAccount()
             yield* TestHost.settle
 
-            // Cold boot with empty storage defaults to Institute Noir
+            // Cold boot with empty storage applies Darklit, the only theme
             assert.strictEqual(
               document.documentElement.getAttribute("data-color-theme"),
-              "institute-noir"
+              "darklit"
             )
             assert.strictEqual(document.documentElement.getAttribute("data-theme"), "dark")
 
@@ -4940,110 +4940,17 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.click(Locator.testId("account-menu-item-settings"))
             yield* TestHost.settle
 
+            // Settings has no theme picker, so nothing can preview or select another theme
             yield* play.expect(Locator.testId("app-settings-view")).toExist()
-            yield* play.expect(Locator.testId("app-settings-appearance")).toExist()
-            yield* play
-              .expect(Locator.testId("appearance-theme-select-institute-noir"))
-              .toHaveAttribute("aria-checked", "true")
-            yield* play.expect(Locator.testId("appearance-theme-active-institute-noir")).toExist()
-
-            // Verify exact 8 theme names (Institute Noir + 7 themes) and zero "Cursor" branding leaks
-            const expectedThemes: ReadonlyArray<{
-              readonly id: string
-              readonly label: string
-              readonly polarity: "dark" | "light"
-            }> = [
-              { id: "institute-noir", label: "Institute Noir", polarity: "dark" },
-              { id: "dark", label: "Dark", polarity: "dark" },
-              { id: "dark-midnight", label: "Dark Midnight", polarity: "dark" },
-              { id: "dark-high-contrast", label: "Dark High Contrast", polarity: "dark" },
-              { id: "dark-colorblind", label: "Dark v2 Colorblind (Beta)", polarity: "dark" },
-              { id: "light", label: "Light", polarity: "light" },
-              { id: "light-high-contrast", label: "Light High Contrast", polarity: "light" },
-              { id: "light-colorblind", label: "Light Colorblind", polarity: "light" }
-            ]
-
-            for (const entry of expectedThemes) {
-              yield* play.expect(Locator.testId(`appearance-theme-card-${entry.id}`)).toExist()
-              yield* play
-                .expect(Locator.testId(`appearance-theme-label-${entry.id}`))
-                .toHaveText(entry.label)
-            }
-            yield* play.expect(Locator.text("Cursor")).toBeAbsent()
-            yield* play.expect(Locator.text("Cursor Dark")).toBeAbsent()
-
-            // 1. Live Preview without persisting: pin preview on Dark Midnight -> Light Colorblind -> Revert
-            yield* play.click(Locator.testId("appearance-theme-preview-dark-midnight"))
-            yield* TestHost.settle
+            yield* play.expect(Locator.testId("app-settings-appearance")).toBeAbsent()
+            yield* play.expect(Locator.testId("appearance-theme-grid")).toBeAbsent()
+            assert.deepStrictEqual(idePreviewCalls, [])
             assert.strictEqual(
-              document.documentElement.getAttribute("data-color-theme"),
-              "dark-midnight"
+              idePrefsCalls.some(
+                (p) => typeof p["colorTheme"] === "string" && p["colorTheme"] !== "darklit"
+              ),
+              false
             )
-            assert.strictEqual(document.documentElement.getAttribute("data-theme"), "dark")
-            assert.strictEqual(window.localStorage.getItem("oa.color.theme.v1"), null)
-            yield* play.expect(Locator.testId("appearance-preview-banner")).toExist()
-            assert.ok(idePreviewCalls.includes("dark-midnight"))
-
-            yield* play.click(Locator.testId("appearance-theme-preview-light-colorblind"))
-            yield* TestHost.settle
-            assert.strictEqual(
-              document.documentElement.getAttribute("data-color-theme"),
-              "light-colorblind"
-            )
-            assert.strictEqual(document.documentElement.getAttribute("data-theme"), "light")
-            assert.strictEqual(window.localStorage.getItem("oa.color.theme.v1"), null)
-
-            // Revert button restores saved default theme ("institute-noir")
-            yield* play.click(Locator.testId("appearance-preview-reset-btn"))
-            yield* TestHost.settle
-            assert.strictEqual(
-              document.documentElement.getAttribute("data-color-theme"),
-              "institute-noir"
-            )
-            assert.strictEqual(document.documentElement.getAttribute("data-theme"), "dark")
-            yield* play.expect(Locator.testId("appearance-preview-banner")).toBeAbsent()
-
-            // 2. Closing Settings while previewing auto-reverts to saved default theme ("institute-noir")
-            yield* play.click(Locator.testId("appearance-theme-preview-light-high-contrast"))
-            yield* TestHost.settle
-            assert.strictEqual(
-              document.documentElement.getAttribute("data-color-theme"),
-              "light-high-contrast"
-            )
-            yield* play.click(Locator.testId("app-settings-back"))
-            yield* TestHost.settle
-            assert.strictEqual(
-              document.documentElement.getAttribute("data-color-theme"),
-              "institute-noir"
-            )
-            assert.strictEqual(document.documentElement.getAttribute("data-theme"), "dark")
-
-            // Re-open Settings and select each of the 8 themes, verifying persistence + IPC sync
-            yield* play.click(Locator.testId("app-account-menu-trigger"))
-            yield* TestHost.settle
-            yield* play.click(Locator.testId("account-menu-item-settings"))
-            yield* TestHost.settle
-
-            for (const entry of expectedThemes) {
-              yield* play.click(Locator.testId(`appearance-theme-select-${entry.id}`))
-              yield* TestHost.settle
-              assert.strictEqual(
-                document.documentElement.getAttribute("data-color-theme"),
-                entry.id
-              )
-              assert.strictEqual(
-                document.documentElement.getAttribute("data-theme"),
-                entry.polarity
-              )
-              assert.strictEqual(window.localStorage.getItem("oa.color.theme.v1"), entry.id)
-              yield* play
-                .expect(Locator.testId(`appearance-theme-select-${entry.id}`))
-                .toHaveAttribute("aria-checked", "true")
-              assert.ok(
-                idePrefsCalls.some((p) => p["colorTheme"] === entry.id),
-                `Expected ideSetPreferences({ colorTheme: "${entry.id}" })`
-              )
-            }
           }).pipe(Effect.provide(testLayer))
         } finally {
           if (prevBridge === undefined) {
@@ -5054,7 +4961,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           window.localStorage.removeItem("oa.color.theme.v1")
           window.localStorage.removeItem("oa.theme.mode.v1")
           document.documentElement.setAttribute("data-theme", "dark")
-          document.documentElement.setAttribute("data-color-theme", "institute-noir")
+          document.documentElement.setAttribute("data-color-theme", "darklit")
         }
       })
   )

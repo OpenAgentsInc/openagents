@@ -1,0 +1,160 @@
+import { readdirSync, readFileSync } from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { describe, expect, it } from "vitest"
+import {
+  applyColorTheme,
+  applyTheme,
+  DARKLIT_TOKENS,
+  getColorThemeSpec,
+  isUiColorThemeId,
+  normalizeColorThemeId,
+  resolveTheme
+} from "../src/tokens/index.ts"
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const stylesDir = path.resolve(here, "../styles")
+const readStyle = (name: string): string => readFileSync(path.join(stylesDir, name), "utf8")
+const referenceCss = readFileSync(
+  path.resolve(here, "../../../docs/design/tokens.limit.css"),
+  "utf8"
+)
+
+const normalise = (value: string): string => value.replace(/\s+/g, " ").trim().toLowerCase()
+
+/** Every `--oa-*` declaration in a stylesheet, last one wins. */
+const oaTokens = (css: string): Map<string, string> => {
+  const out = new Map<string, string>()
+  for (const match of css.matchAll(/(--oa-[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+    out.set(match[1]!, normalise(match[2]!))
+  }
+  return out
+}
+
+/** Decided on 2026-12-07: muted ink is raised from the reference value for contrast. */
+const DECIDED_OVERRIDES: Record<string, string> = { "--oa-ink-muted": "#78787e" }
+
+const RETIRED_THEME_IDS = [
+  "institute-noir",
+  "dark",
+  "dark-midnight",
+  "dark-high-contrast",
+  "dark-colorblind",
+  "light",
+  "light-high-contrast",
+  "light-colorblind",
+  "system",
+  "",
+  null,
+  undefined,
+  42
+]
+
+describe("Darklit tokens", () => {
+  const reference = oaTokens(referenceCss)
+  const semantic = oaTokens(readStyle("variables-semantic.css"))
+  const standalone = oaTokens(readStyle("tokens-standalone.css"))
+
+  it("defines every --oa-* token from docs/design/tokens.limit.css in the kit", () => {
+    expect(reference.size).toBeGreaterThan(40)
+    for (const [name, referenceValue] of reference) {
+      const expected = DECIDED_OVERRIDES[name] ?? referenceValue
+      expect(semantic.get(name), `${name} in variables-semantic.css`).toBe(expected)
+      expect(standalone.get(name), `${name} in tokens-standalone.css`).toBe(expected)
+    }
+  })
+
+  it("mirrors the colour tokens in DARKLIT_TOKENS for native shells", () => {
+    const pairs: ReadonlyArray<readonly [string, string]> = [
+      ["--oa-void", DARKLIT_TOKENS.void],
+      ["--oa-surface-0", DARKLIT_TOKENS.surface0],
+      ["--oa-surface-1", DARKLIT_TOKENS.surface1],
+      ["--oa-surface-2", DARKLIT_TOKENS.surface2],
+      ["--oa-surface-3", DARKLIT_TOKENS.surface3],
+      ["--oa-hairline-subtle", DARKLIT_TOKENS.hairlineSubtle],
+      ["--oa-hairline", DARKLIT_TOKENS.hairline],
+      ["--oa-hairline-strong", DARKLIT_TOKENS.hairlineStrong],
+      ["--oa-ink-primary", DARKLIT_TOKENS.inkPrimary],
+      ["--oa-ink-body", DARKLIT_TOKENS.inkBody],
+      ["--oa-ink-muted", DARKLIT_TOKENS.inkMuted],
+      ["--oa-ink-faint", DARKLIT_TOKENS.inkFaint],
+      ["--oa-ink-inverse", DARKLIT_TOKENS.inkInverse],
+      ["--oa-sem-ok", DARKLIT_TOKENS.semOk],
+      ["--oa-sem-alert", DARKLIT_TOKENS.semAlert],
+      ["--oa-sem-info", DARKLIT_TOKENS.semInfo],
+      ["--oa-sem-warn", DARKLIT_TOKENS.semWarn],
+      ["--oa-ease", DARKLIT_TOKENS.ease],
+      ["--oa-dur-fast", `${DARKLIT_TOKENS.durFastMs}ms`],
+      ["--oa-dur-base", `${DARKLIT_TOKENS.durBaseMs}ms`],
+      ["--oa-dur-ring", `${DARKLIT_TOKENS.durRingMs}ms`]
+    ]
+    for (const [name, value] of pairs) {
+      expect(semantic.get(name), name).toBe(normalise(value))
+    }
+  })
+
+  it("maps the old --color-* names and the focus ring onto the tokens", () => {
+    const css = readStyle("variables-semantic.css")
+    for (const line of [
+      "--color-surface: var(--oa-void);",
+      "--color-surface-secondary: var(--oa-surface-0);",
+      "--color-text: var(--oa-ink-primary);",
+      "--color-text-secondary: var(--oa-ink-body);",
+      "--color-text-tertiary: var(--oa-ink-muted);",
+      "--color-border: var(--oa-hairline);",
+      "--color-ring: var(--oa-hairline-strong);",
+      "--color-text-success: var(--oa-sem-ok);",
+      "--color-text-danger: var(--oa-sem-alert);",
+      "--color-text-info: var(--oa-sem-info);",
+      "--color-text-warning: var(--oa-sem-warn);",
+      "--oa-ring: var(--oa-hairline-strong);",
+      "--oa-border: var(--oa-hairline);",
+      "--transition-duration-basic: var(--oa-dur-fast);",
+      "--transition-ease-basic: var(--oa-ease);",
+      "--control-font-size-md: var(--text-ui);"
+    ]) {
+      expect(css, line).toContain(line)
+    }
+    expect(css).not.toMatch(/--font-heading-[a-z0-9]+-weight: var\(--font-weight-semibold\)/)
+    expect(readStyle("globals.css")).toContain("outline: 1px solid var(--color-ring);")
+  })
+
+  it("puts Inter Variable first, with the four alternates on html", () => {
+    const css = readStyle("variables-semantic.css")
+    expect(css).toContain('--font-sans: "Inter Variable", "Inter",')
+    expect(css).toContain('--font-mono: "JetBrains Mono", "Commit Mono", ui-monospace,')
+    expect(readStyle("globals.css")).toContain(
+      'font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1;'
+    )
+    expect(readStyle("fonts.css")).toContain('@import "@fontsource-variable/inter/wght.css";')
+    for (const entry of ["index.css", "app.css", "mobile.css"]) {
+      expect(readStyle(entry), entry).toContain('@import "./fonts.css";')
+    }
+    for (const step of ["display", "title", "heading", "body", "ui", "micro", "code"]) {
+      expect(css, step).toMatch(new RegExp(`--text-${step}: [0-9.]+rem;`))
+      expect(css, step).toMatch(new RegExp(`--tracking-${step}: -?[0-9.]+em;`))
+    }
+  })
+
+  it("has no light theme, system mode or retired theme selector in any kit stylesheet", () => {
+    for (const name of readdirSync(stylesDir).filter((file) => file.endsWith(".css"))) {
+      const css = readStyle(name).replace(/\/\*[\s\S]*?\*\//g, "")
+      expect(css, name).not.toMatch(/prefers-color-scheme/)
+      expect(css, name).not.toMatch(/data-theme=["']?light/)
+      expect(css, name).not.toMatch(/color-scheme:\s*light/)
+      expect(css, name).not.toMatch(/data-color-theme[\^$*~|]?=/)
+    }
+  })
+
+  it("resolves every stored or retired theme value to Darklit without throwing", () => {
+    for (const raw of RETIRED_THEME_IDS) {
+      expect(normalizeColorThemeId(raw)).toBe("darklit")
+      expect(getColorThemeSpec(raw).id).toBe("darklit")
+      expect(resolveTheme(raw)).toBe("dark")
+      expect(applyColorTheme(raw, { persist: false }).windowBackgroundHex).toBe("#000000")
+      expect(() => applyTheme(raw)).not.toThrow()
+      expect(isUiColorThemeId(raw)).toBe(false)
+    }
+    expect(isUiColorThemeId("darklit")).toBe(true)
+  })
+})

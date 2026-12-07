@@ -222,53 +222,10 @@
   }
 
   /* =============================================
-    Light theme primitives
+    Darklit neutral ladder (the only theme — #000000 ground, cool-neutral ink)
   ============================================= */
-  :where(:root),
-  :where([data-theme="light"]) {
-    --gray-0: #ffffff;
-    --gray-25: #fcfcfc;
-    --gray-50: #f9f9f9;
-    --gray-75: #f3f3f3;
-    --gray-100: #ededed;
-    --gray-150: #dfdfdf;
-    --gray-200: #cdcdcd;
-    --gray-250: #b9b9b9;
-    --gray-300: #afafaf;
-    --gray-350: #9f9f9f;
-    --gray-400: #8f8f8f;
-    --gray-450: #767676;
-    --gray-550: #4f4f4f;
-    --gray-600: #414141;
-    --gray-650: #393939;
-    --gray-700: #303030;
-    --gray-750: #282828;
-    --gray-800: #212121;
-    --gray-850: #1c1c1c;
-    --gray-900: #181818;
-    --gray-925: #161616;
-    --gray-950: #131313;
-    --gray-975: #101010;
-    --gray-1000: #0d0d0d;
-    --alpha-base: #0d0d0d;
-
-    --shadow-alpha-100: 0.08;
-    --shadow-alpha-200: 0.08;
-    --shadow-alpha-300: 0.1;
-    --shadow-alpha-400: 0.12;
-    --shadow-hairline-width: 1px;
-    --shadow-hairline-color: rgb(0 0 0 / 8%);
-
-    @media (resolution >= 150dpi), (resolution >= 1.5dppx) {
-      --shadow-hairline-width: 0.5px;
-      --shadow-hairline-color: rgb(0 0 0 / 10%);
-    }
-  }
-
-  /* =============================================
-    Dark theme primitives (Institute Noir — #000000 OLED ground)
-  ============================================= */
-  :where([data-theme="dark"]) {
+  :root,
+  :where([data-theme]) {
     --gray-0: #000000;
     --gray-25: #040404;
     --gray-50: #080808;
@@ -287,12 +244,12 @@
     --gray-700: #999999;
     --gray-750: #b3b3b3;
     --gray-800: #cccccc;
-    --gray-850: #dedcd4;
-    --gray-900: #e8e6de;
-    --gray-925: #edece5;
-    --gray-950: #f1efe8;
-    --gray-975: #f7f6f2;
-    --gray-1000: #f1efe8;
+    --gray-850: #d9d9de;
+    --gray-900: #e4e4e8;
+    --gray-925: #ebebee;
+    --gray-950: #f5f5f7;
+    --gray-975: #fafafb;
+    --gray-1000: #f5f5f7;
     --alpha-base: #ffffff;
 
     --shadow-alpha-100: 0.35;
@@ -300,15 +257,15 @@
     --shadow-alpha-300: 0.5;
     --shadow-alpha-400: 0.6;
     --shadow-hairline-width: 1px;
-    --shadow-hairline-color: #222222;
+    --shadow-hairline-color: var(--oa-hairline);
 
     @media (resolution >= 150dpi), (resolution >= 1.5dppx) {
       --shadow-hairline-width: 1px;
-      --shadow-hairline-color: #222222;
+      --shadow-hairline-color: var(--oa-hairline);
     }
 
     [data-surface="elevated"] {
-      --shadow-hairline: 0 0 0 1px #222222;
+      --shadow-hairline: 0 0 0 1px var(--oa-hairline);
     }
   }
 }

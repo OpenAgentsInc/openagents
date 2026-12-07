@@ -1,0 +1,7 @@
+/* Inter Variable, self-hosted from the @fontsource-variable/inter package (OFL-1.1).
+ * The bundler copies the woff2 subsets next to the stylesheet, so no font comes
+ * from a third-party host. Each face is `font-display: swap` and loads only when
+ * its unicode-range is used. The family name is "Inter Variable", first in --font-sans.
+ * Monospace (JetBrains Mono, Commit Mono) isn't bundled: code falls back to
+ * ui-monospace until those are installed. */
+@import "@fontsource-variable/inter/wght.css";

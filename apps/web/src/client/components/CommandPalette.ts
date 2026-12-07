@@ -56,8 +56,7 @@ export const PaletteActionId = Schema.Literals([
   "model-carbon",
   "model-hydrogen",
   "toggle-dictation",
-  "toggle-live-voice",
-  "toggle-theme"
+  "toggle-live-voice"
 ])
 export type PaletteActionId = typeof PaletteActionId.Type
 
@@ -256,14 +255,7 @@ const buildItems = (props: CommandPaletteProps): ReadonlyArray<PaletteActionItem
       ...(props.executionMode === "auto" ? { badge: "active" } : {})
     },
     { kind: "action", id: "toggle-dictation", label: "Toggle Voice Dictation", group: "Voice", icon: "mic", shortcut: "⌥Space" },
-    { kind: "action", id: "toggle-live-voice", label: "Toggle Live Voice Duplex Conversation", group: "Voice", icon: "radio", shortcut: "⌥⇧Space" },
-    {
-      kind: "action",
-      id: "toggle-theme",
-      label: props.theme === "dark" ? "Switch to Light Theme" : "Switch to Dark Theme",
-      group: "Appearance",
-      icon: props.theme === "dark" ? "sun" : "moon"
-    }
+    { kind: "action", id: "toggle-live-voice", label: "Toggle Live Voice Duplex Conversation", group: "Voice", icon: "radio", shortcut: "⌥⇧Space" }
   ]
 }
 

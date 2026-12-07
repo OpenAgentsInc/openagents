@@ -69,8 +69,7 @@ export const KEYBINDING_COMMANDS = [
   "composer.stash",
   "composer.toggleDispatchMode",
   "voice.toggleDictation",
-  "voice.toggleLive",
-  "theme.toggle"
+  "voice.toggleLive"
 ] as const
 
 export const KeybindingCommand = Schema.Literals(KEYBINDING_COMMANDS)
@@ -561,15 +560,6 @@ export const DEFAULT_KEYBINDING_DESCRIPTORS: ReadonlyArray<KeybindingCommandDesc
     defaultKey: "alt+shift+space",
     defaultWhen: "threadOpen && !modalOpen",
     description: "Start or stop full-duplex live voice conversation."
-  },
-  // Appearance
-  {
-    command: "theme.toggle",
-    label: "Toggle Dark / Light Theme",
-    category: "Appearance",
-    defaultKey: "mod+alt+t",
-    defaultWhen: "!modalOpen",
-    description: "Switch between Institute Noir dark mode and light mode."
   }
 ]
 

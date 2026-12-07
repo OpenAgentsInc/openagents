@@ -10,7 +10,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle }
 import { UiColorThemeId, UiThemeMode } from "@openagentsinc/ui/contracts"
 import { Icon, type IconName } from "@openagentsinc/ui/icons"
 import { Alert, Badge, Button, ButtonLink, Input, SegmentedControl, Switch } from "@openagentsinc/ui/primitives"
-import { AppearanceThemeSection, applyColorTheme, DEFAULT_COLOR_THEME_ID, getActiveColorTheme, getColorThemeSpec, readStoredColorTheme } from "@openagentsinc/ui/tokens"
+import { AppearanceThemeSection, applyColorTheme, DEFAULT_COLOR_THEME_ID, getActiveColorTheme, readStoredColorTheme } from "@openagentsinc/ui/tokens"
 import {
   DEFAULT_VOICE_DICTIONARY_SUGGESTIONS,
   KeybindingOverrideEntry,
@@ -1167,8 +1167,7 @@ export const SettingsPage = Html.component({
   })
 }).make({
   init: ($) => {
-    const initialColorTheme: UiColorThemeId =
-      readStoredColorTheme() ?? ($.props.theme === "light" ? "light" : getActiveColorTheme())
+    const initialColorTheme: UiColorThemeId = readStoredColorTheme() ?? getActiveColorTheme()
     return $.set({
       navSearchQuery: "",
       colorTheme: initialColorTheme,
@@ -1228,16 +1227,8 @@ export const SettingsPage = Html.component({
 
     SelectedTheme: ($, { theme }) => {
       const mode = toThemeMode(theme)
-      const nextColorTheme: UiColorThemeId =
-        mode === "light"
-          ? getColorThemeSpec($.model.colorTheme).polarity === "light"
-            ? $.model.colorTheme
-            : "light"
-          : mode === "dark"
-            ? getColorThemeSpec($.model.colorTheme).polarity === "dark"
-              ? $.model.colorTheme
-              : DEFAULT_COLOR_THEME_ID
-            : $.model.colorTheme
+      // Darklit is the only theme, whatever mode an older caller sends.
+      const nextColorTheme: UiColorThemeId = DEFAULT_COLOR_THEME_ID
       return $.evolve({
         colorTheme: nextColorTheme,
         previewColorTheme: null,
@@ -1565,28 +1556,6 @@ export const SettingsPage = Html.component({
             signOutTestId: "account-modal-signout-btn",
             onSignOut: SettingsPageMessage.ClickedSignOut()
           }),
-
-          Item(h, { variant: "outline" }).children(
-            ItemContent(h, [
-              ItemTitle(h, "Theme mode"),
-              ItemDescription(h, "Follow system dark/light preference or lock polarity.")
-            ]),
-            ItemActions(h, [
-              SegmentedControl(h, {
-                key: "account-theme-control",
-                value: props.theme,
-                size: "sm",
-                ariaLabel: "Workspace theme",
-                testId: "account-theme-control",
-                options: [
-                  { value: "system", label: "System" },
-                  { value: "dark", label: "Dark" },
-                  { value: "light", label: "Light" }
-                ],
-                onChange: (theme) => SettingsPageMessage.SelectedTheme({ theme })
-              })
-            ])
-          ),
 
           AppearanceThemeSection(h, {
             testId: "settings-appearance-themes",

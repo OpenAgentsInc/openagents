@@ -29,7 +29,7 @@ import {
   VerifyAppMagicAuth
 } from "../client/OpenAgentsApp.ts"
 import { APP_ENV_PREFS_STORAGE_KEY } from "../client/components/AppEnvironments.ts"
-import { COLOR_THEME_STORAGE_KEY } from "@openagentsinc/ui/tokens"
+
 
 const flushUi = async (ticks = 6) => {
   // arch-allow-timer: bounded 15ms happy-dom macrotask drain for OpenAgentsApp fiber dispatch
@@ -78,7 +78,7 @@ const makeAppTestLayer = () =>
   )
 
 describe("OpenAgentsApp iOS & macOS parity: Environments & Machines, Appearance, and Settings", () => {
-  it("renders Environments & Machines, supports CRUD & machine connect/select, and persists Appearance themes", async () => {
+  it("renders Environments & Machines, supports CRUD & machine connect/select, and applies Darklit with no theme picker", async () => {
     resetAppNativeBridgeForTests()
     window.localStorage.clear()
     document.documentElement.removeAttribute("data-color-theme")
@@ -281,9 +281,10 @@ describe("OpenAgentsApp iOS & macOS parity: Environments & Machines, Appearance,
 
       const settingsView = rootEl.querySelector('[data-testid="app-settings-view"]')
       assert.ok(settingsView, "Expected Settings view to render")
-      assert.ok(
+      assert.strictEqual(
         rootEl.querySelector('[data-testid="app-settings-appearance"]'),
-        "Expected Appearance section in Settings"
+        null,
+        "Darklit is the only theme: Settings has no Appearance picker"
       )
       assert.ok(
         rootEl.querySelector('[data-testid="app-settings-environments-btn"]'),
@@ -298,22 +299,13 @@ describe("OpenAgentsApp iOS & macOS parity: Environments & Machines, Appearance,
         "Expected About OpenAgents card in Settings"
       )
 
-      // 5. Select Light theme in Appearance -> updates document attrs, localStorage, and posts setColorTheme
-      const lightCardBtn = rootEl.querySelector<HTMLButtonElement>(
-        '[data-testid="appearance-theme-card-light"] .oa-theme-card-select'
-      )
-      assert.ok(lightCardBtn, "Expected Light theme card button")
-      lightCardBtn.click()
-      await flushUi()
-
-      expect(document.documentElement.getAttribute("data-color-theme")).toBe("light")
-      expect(document.documentElement.getAttribute("data-theme")).toBe("light")
-      expect(window.localStorage.getItem(COLOR_THEME_STORAGE_KEY)).toBe("light")
+      // 5. Darklit is applied on boot and there is no theme card to pick
+      expect(rootEl.querySelector('[data-testid^="appearance-theme-card-"]')).toBeNull()
+      expect(document.documentElement.getAttribute("data-color-theme")).toBe("darklit")
+      expect(document.documentElement.getAttribute("data-theme")).toBe("dark")
       expect(
-        nativeMessages.some(
-          (m) => m["method"] === "setColorTheme" && m["colorTheme"] === "light"
-        )
-      ).toBe(true)
+        nativeMessages.some((m) => m["method"] === "setColorTheme" && m["colorTheme"] !== "darklit")
+      ).toBe(false)
     } finally {
       Effect.runFork(Fiber.interrupt(fiber))
       rootEl.remove()

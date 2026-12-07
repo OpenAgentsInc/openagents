@@ -503,7 +503,7 @@ describe("Stream D: Diagnostics auto-fetch, account dedupe, topology map, usage 
   )
 
   it.effect(
-    "supports System appearance, Settings nav search, Usage Cost|Tokens|Limits tabs, and Voice preferences persistence",
+    "shows no theme control, supports Settings nav search, Usage Cost|Tokens|Limits tabs, and Voice preferences persistence",
     () =>
       Effect.gen(function*() {
         // Pure unit tests for VoiceSettings normalization & transcript cleanup
@@ -718,14 +718,8 @@ describe("Stream D: Diagnostics auto-fetch, account dedupe, topology map, usage 
             const play = yield* HtmlPlay.make(SettingsHarness, {})
             yield* TestClock.adjust("20 millis")
 
-            // 1. Appearance: System | Dark | Light
-            yield* play.expect(Locator.testId("account-theme-control")).toExist()
-            yield* play.click(Locator.text("System"))
-            yield* TestClock.adjust("20 millis")
-            yield* play.expect(Locator.testId("harness-root")).toHaveAttribute(
-              "data-theme-selected",
-              "system"
-            )
+            // 1. Appearance: Darklit is the only theme, so Settings has no theme mode control
+            yield* play.expect(Locator.testId("account-theme-control")).toBeAbsent()
 
             // 2. Settings rail search filters sections cleanly
             yield* play.type(Locator.testId("settings-nav-search"), "dictionary")

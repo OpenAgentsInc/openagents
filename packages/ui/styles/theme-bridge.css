@@ -4,7 +4,7 @@
    Bridges OpenAgents `@layer oa.tokens` / `color-themes.css` semantic variables
    into Tailwind v4 `@theme inline` utilities (`bg-background`, `text-foreground`,
    `border-border`, `bg-card`, `text-brand`, etc.) with clean standalone
-   fallbacks for both Institute Noir (default dark) and OpenAgents Light.
+   fallbacks for Darklit, the only theme.
 
    Also provides shared unlayered `.prose-oa` typography tokens, `.blog-article`
    editorial rules, `.table-scroll`, `.heading-permalink`, and `docs-tabs`
@@ -53,51 +53,53 @@
 }
 
 /* ----------------------------------------------------------------------------
-   2. Underlying semantic variables
-      - `:root` defaults to OpenAgents Light when no dark selector is active.
-      - Dark / Institute Noir selectors activate OpenAgents Institute Noir.
-      - Explicit light selectors override dark ancestors cleanly.
-      - When `styles/color-themes.css` is loaded, every bridged variable tracks
-        the active workspace color theme automatically.
+   2. Underlying semantic variables: Darklit, the only theme.
+      There is no light branch and no prefers-color-scheme branch.
+      When the kit's token sheets are loaded, every bridged variable tracks
+      them. The fallbacks are the same Darklit values, for standalone use.
+      --oa-ring and --oa-border are the kit's focus-ring and border colours:
+      a strong hairline and a hairline. No emerald, no blue.
    ---------------------------------------------------------------------------- */
-:root {
-  color-scheme: light;
+:root,
+.dark,
+[data-theme] {
+  color-scheme: dark;
 
-  --oa-bg: var(--color-surface, #ffffff);
-  --oa-fg: var(--color-text, #1c1c1c);
-  --oa-prose-fg: #3b3b3b;
-  --oa-nav-fg: var(--color-text-secondary, #1c1c1cbd);
-  --oa-nav-heading: var(--color-text, #1c1c1c);
+  --oa-bg: var(--color-surface, #000000);
+  --oa-fg: var(--color-text, #f5f5f7);
+  --oa-prose-fg: var(--color-text-secondary, #a1a1a6);
+  --oa-nav-fg: var(--color-text-secondary, #a1a1a6);
+  --oa-nav-heading: var(--color-text, #f5f5f7);
 
-  --oa-card: var(--color-surface-secondary, #fcfcfc);
-  --oa-card-fg: var(--color-text, #1c1c1c);
-  --oa-popover: var(--color-surface-elevated, #ffffff);
-  --oa-popover-fg: var(--color-text, #1c1c1c);
+  --oa-card: var(--color-surface-tertiary, #0e0e11);
+  --oa-card-fg: var(--color-text, #f5f5f7);
+  --oa-popover: var(--color-surface-tertiary, #0e0e11);
+  --oa-popover-fg: var(--color-text, #f5f5f7);
 
-  --oa-muted: var(--color-surface-tertiary, #f2f2f2);
-  --oa-muted-fg: var(--color-text-secondary, #1c1c1cbd);
-  --oa-subtle-fg: var(--color-text-tertiary, #1c1c1c99);
+  --oa-muted: var(--color-background-primary-soft, #141418);
+  --oa-muted-fg: var(--color-text-secondary, #a1a1a6);
+  --oa-subtle-fg: var(--color-text-tertiary, #78787e);
 
-  --oa-accent: var(--color-background-primary-soft-hover, #e8e8e8);
-  --oa-accent-fg: var(--color-text, #1c1c1c);
+  --oa-accent: var(--color-background-primary-soft-hover, #1c1c21);
+  --oa-accent-fg: var(--color-text, #f5f5f7);
 
-  --oa-secondary: var(--color-surface-secondary, #fcfcfc);
-  --oa-secondary-fg: var(--color-text, #1c1c1c);
+  --oa-secondary: var(--color-surface-secondary, #09090b);
+  --oa-secondary-fg: var(--color-text, #f5f5f7);
 
-  --oa-primary: var(--color-background-primary-solid, #1c1c1c);
-  --oa-primary-fg: var(--color-text-primary-solid, #ffffff);
+  --oa-primary: var(--color-background-primary-solid, #f5f5f7);
+  --oa-primary-fg: var(--color-text-primary-solid, #09090b);
 
-  --oa-destructive: var(--color-text-danger, #ad1f2a);
-  --oa-destructive-fg: #ffffff;
+  --oa-destructive: var(--color-text-danger, #f06458);
+  --oa-destructive-fg: var(--color-text-inverse, #09090b);
 
-  --oa-border: var(--color-border, #1c1c1c1f);
-  --oa-border-strong: var(--color-border-strong, #1c1c1c33);
-  --oa-input: var(--input-outline-border-color, var(--color-border-strong, #1c1c1c33));
-  --oa-ring: #10b981;
-  --oa-brand: #10b981;
+  --oa-border: var(--color-border, rgba(255, 255, 255, 0.08));
+  --oa-border-strong: var(--color-border-strong, rgba(255, 255, 255, 0.16));
+  --oa-input: var(--input-outline-border-color-hover, var(--color-border-strong, rgba(255, 255, 255, 0.16)));
+  --oa-ring: var(--color-border-strong, rgba(255, 255, 255, 0.16));
+  --oa-brand: var(--color-text, #f5f5f7);
 
-  --oa-featured: #f7f7f8;
-  --oa-featured-hover: #f2f2f2;
+  --oa-featured: var(--color-surface-tertiary, #0e0e11);
+  --oa-featured-hover: var(--color-surface-elevated-secondary, #141418);
 
   /* Compatibility aliases matching `--background` / `--foreground` convention */
   --background: var(--oa-bg);
@@ -129,97 +131,10 @@
   --featured-hover: var(--oa-featured-hover);
 }
 
-:root[data-theme="dark"],
-:root[data-color-theme="institute-noir"],
-:root[data-color-theme^="dark"],
-.dark,
-[data-theme="dark"] {
-  color-scheme: dark;
-
-  --oa-bg: var(--color-surface, #09090a);
-  --oa-fg: var(--color-text, #f3f2ee);
-  --oa-prose-fg: #d4d3ce;
-  --oa-nav-fg: var(--color-text-secondary, rgb(255 255 255 / 56%));
-  --oa-nav-heading: var(--color-text, #f3f2ee);
-
-  --oa-card: var(--color-surface-tertiary, #111113);
-  --oa-card-fg: var(--color-text, #f3f2ee);
-  --oa-popover: var(--color-surface-tertiary, #111113);
-  --oa-popover-fg: var(--color-text, #f3f2ee);
-
-  --oa-muted: var(--color-background-primary-soft, #141414);
-  --oa-muted-fg: var(--color-text-secondary, rgb(255 255 255 / 56%));
-  --oa-subtle-fg: var(--color-text-tertiary, rgb(255 255 255 / 38%));
-
-  --oa-accent: var(--color-background-primary-soft-hover, #1c1c1c);
-  --oa-accent-fg: var(--color-text, #f3f2ee);
-
-  --oa-secondary: var(--color-surface-secondary, #0b0b0c);
-  --oa-secondary-fg: var(--color-text, #f3f2ee);
-
-  --oa-primary: var(--color-background-primary-solid, #f1efe8);
-  --oa-primary-fg: var(--color-text-primary-solid, #09090a);
-
-  --oa-destructive: var(--color-text-danger, #ef4444);
-  --oa-destructive-fg: #ffffff;
-
-  --oa-border: var(--color-border, #222222);
-  --oa-border-strong: var(--color-border-strong, #333333);
-  --oa-input: var(--input-outline-border-color-hover, var(--color-border-strong, #333333));
-  --oa-ring: #34d399;
-  --oa-brand: #34d399;
-
-  --oa-featured: #141315;
-  --oa-featured-hover: #111113;
-}
-
-:root[data-theme="light"],
-:root[data-color-theme="light"],
-:root[data-color-theme^="light"],
-[data-theme="light"] {
-  color-scheme: light;
-
-  --oa-bg: var(--color-surface, #ffffff);
-  --oa-fg: var(--color-text, #1c1c1c);
-  --oa-prose-fg: #3b3b3b;
-  --oa-nav-fg: var(--color-text-secondary, #1c1c1cbd);
-  --oa-nav-heading: var(--color-text, #1c1c1c);
-
-  --oa-card: var(--color-surface-secondary, #fcfcfc);
-  --oa-card-fg: var(--color-text, #1c1c1c);
-  --oa-popover: var(--color-surface-elevated, #ffffff);
-  --oa-popover-fg: var(--color-text, #1c1c1c);
-
-  --oa-muted: var(--color-surface-tertiary, #f2f2f2);
-  --oa-muted-fg: var(--color-text-secondary, #1c1c1cbd);
-  --oa-subtle-fg: var(--color-text-tertiary, #1c1c1c99);
-
-  --oa-accent: var(--color-background-primary-soft-hover, #e8e8e8);
-  --oa-accent-fg: var(--color-text, #1c1c1c);
-
-  --oa-secondary: var(--color-surface-secondary, #fcfcfc);
-  --oa-secondary-fg: var(--color-text, #1c1c1c);
-
-  --oa-primary: var(--color-background-primary-solid, #1c1c1c);
-  --oa-primary-fg: var(--color-text-primary-solid, #ffffff);
-
-  --oa-destructive: var(--color-text-danger, #ad1f2a);
-  --oa-destructive-fg: #ffffff;
-
-  --oa-border: var(--color-border, #1c1c1c1f);
-  --oa-border-strong: var(--color-border-strong, #1c1c1c33);
-  --oa-input: var(--input-outline-border-color, var(--color-border-strong, #1c1c1c33));
-  --oa-ring: #10b981;
-  --oa-brand: #10b981;
-
-  --oa-featured: #f7f7f8;
-  --oa-featured-hover: #f2f2f2;
-}
-
 /* ----------------------------------------------------------------------------
    3. Unlayered `.prose-oa` typography tokens
       Unlayered so `--tw-prose-*` variables beat `@tailwindcss/typography`
-      defaults cleanly in both light and dark modes (no `dark:prose-invert`).
+      defaults cleanly (no `dark:prose-invert`).
    ---------------------------------------------------------------------------- */
 .prose-oa {
   --tw-prose-body: var(--oa-prose-fg);

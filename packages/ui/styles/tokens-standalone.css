@@ -1,49 +1,95 @@
-/* Standalone zero-Tailwind @openagentsinc/ui semantic token sheet (Institute Noir default).
- * Safe for plain HTML, Vite/React examples, Wasm hosts, and sandboxed preview documents. */
+/* Standalone zero-Tailwind @openagentsinc/ui token sheet: Darklit, the only theme.
+ * Safe for plain HTML, Vite/React examples, Wasm hosts, and sandboxed preview documents.
+ * It names Inter first and falls back to the system face when Inter isn't loaded.
+ * tests/darklit-tokens.test.ts keeps these values in step with variables-semantic.css. */
 @layer oa.tokens {
-  :root,
-  :root[data-color-theme="institute-noir"] {
+  :root {
     color-scheme: dark;
-    --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
-    --font-mono: ui-monospace, "SFMono-Regular", "SF Mono", Menlo, Monaco, Consolas, monospace;
-    --color-surface: #0a0a0c;
-    --color-surface-secondary: #020203;
-    --color-surface-tertiary: #111114;
-    --color-surface-elevated: #111114;
-    --color-surface-elevated-secondary: #17171b;
-    --color-text: #f3f2ee;
-    --color-text-secondary: rgb(255 255 255 / 66%);
-    --color-text-tertiary: rgb(255 255 255 / 45%);
-    --color-border-subtle: rgb(255 255 255 / 6%);
-    --color-border: #222222;
-    --color-border-strong: rgb(255 255 255 / 18%);
-    --color-accent: #f1efe8;
-    --color-accent-ink: #09090a;
+    --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "JetBrains Mono", "Commit Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    --text-display: 2rem;
+    --text-title: 1.25rem;
+    --text-heading: 0.9375rem;
+    --text-body: 0.875rem;
+    --text-ui: 0.8125rem;
+    --text-micro: 0.75rem;
+    --text-code: 0.78125rem;
+
+    --oa-void: #000000;
+    --oa-surface-0: #09090b;
+    --oa-surface-1: #0e0e11;
+    --oa-surface-2: #141418;
+    --oa-surface-3: #1c1c21;
+
+    --oa-hairline-subtle: rgba(255, 255, 255, 0.05);
+    --oa-hairline: rgba(255, 255, 255, 0.08);
+    --oa-hairline-strong: rgba(255, 255, 255, 0.16);
+    --oa-specular-rim: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.12) 0%,
+      rgba(255, 255, 255, 0.03) 100%
+    );
+
+    --oa-ink-primary: #f5f5f7;
+    --oa-ink-body: #a1a1a6;
+    --oa-ink-muted: #78787e;
+    --oa-ink-faint: #48484d;
+    --oa-ink-inverse: #09090b;
+
+    --oa-sem-ok: #4ade80;
+    --oa-sem-alert: #f06458;
+    --oa-sem-info: #7aa2c4;
+    --oa-sem-warn: #f59e0b;
+
+    --oa-radius-control: 8px;
+    --oa-radius-card: 12px;
+    --oa-radius-composer: 18px;
+    --oa-radius-shell: 24px;
+    --oa-radius-full: 9999px;
+
+    --oa-icon-stroke: 1.25px;
+    --oa-icon-sm: 14px;
+    --oa-icon-md: 16px;
+    --oa-icon-lg: 20px;
+
+    --oa-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --oa-dur-fast: 140ms;
+    --oa-dur-base: 220ms;
+    --oa-dur-ring: 1100ms;
+
+    --oa-tree-row: 22px;
+    --oa-tree-indent: 20px;
+    --oa-tree-elbow: 8px;
+    --oa-tree-line: rgba(255, 255, 255, 0.3);
+    --oa-tile: 36px;
+    --oa-dock-tile: 32px;
+    --oa-dim: 0.15;
+    --oa-fade: 24px;
+    --oa-grid-pitch: 24px;
+    --oa-grid-dot: rgba(255, 255, 255, 0.08);
+
+    --color-surface: var(--oa-void);
+    --color-surface-secondary: var(--oa-surface-0);
+    --color-surface-tertiary: var(--oa-surface-1);
+    --color-surface-elevated: var(--oa-surface-1);
+    --color-surface-elevated-secondary: var(--oa-surface-2);
+    --color-text: var(--oa-ink-primary);
+    --color-text-secondary: var(--oa-ink-body);
+    --color-text-tertiary: var(--oa-ink-muted);
+    --color-border-subtle: var(--oa-hairline-subtle);
+    --color-border: var(--oa-hairline);
+    --color-border-strong: var(--oa-hairline-strong);
+    --color-ring: var(--oa-hairline-strong);
+    --color-accent: var(--oa-ink-primary);
+    --color-accent-ink: var(--oa-ink-inverse);
     --color-accent-hover: #ffffff;
-    --color-status-success: #4ade80;
-    --color-status-danger: #f87171;
-    --color-status-danger-bg: rgb(248 113 113 / 12%);
-    --color-status-danger-border: rgb(248 113 113 / 36%);
+    --color-status-success: var(--oa-sem-ok);
+    --color-status-danger: var(--oa-sem-alert);
+    --color-status-danger-bg: color-mix(in srgb, var(--oa-sem-alert) 12%, transparent);
+    --color-status-danger-border: color-mix(in srgb, var(--oa-sem-alert) 36%, transparent);
     --radius-sm: 6px;
     --radius-md: 8px;
     --radius-lg: 10px;
-  }
-
-  :root[data-theme="light"] {
-    color-scheme: light;
-    --color-surface: #ffffff;
-    --color-surface-secondary: #f8f8f9;
-    --color-surface-tertiary: #f1f1f3;
-    --color-surface-elevated: #ffffff;
-    --color-surface-elevated-secondary: #f4f4f6;
-    --color-text: #1c1c1c;
-    --color-text-secondary: rgb(0 0 0 / 64%);
-    --color-text-tertiary: rgb(0 0 0 / 45%);
-    --color-border-subtle: rgb(0 0 0 / 6%);
-    --color-border: rgb(0 0 0 / 12%);
-    --color-border-strong: rgb(0 0 0 / 22%);
-    --color-accent: #18181b;
-    --color-accent-ink: #ffffff;
-    --color-accent-hover: #27272a;
   }
 }

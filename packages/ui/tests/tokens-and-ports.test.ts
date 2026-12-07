@@ -2,13 +2,6 @@ import { Effect, Schema } from "effect"
 import { Html, HtmlServer } from "effect/ui/html"
 import { describe, expect, it } from "vitest"
 import {
-  apcaContrast,
-  generateLchTheme,
-  lchToHex,
-  OA_DARK_LCH_SEED,
-  OA_LIGHT_LCH_SEED
-} from "../src/tokens/lchTheme.ts"
-import {
   primitiveButton,
   primitiveInput,
   primitiveSelect,
@@ -31,25 +24,41 @@ import {
 } from "../src/tokens/index.ts"
 
 describe("@openagentsinc/ui tokens & dom ports", () => {
-  it("builds Institute Noir themed HTML documents and style tags from UI_COLOR_THEMES", () => {
-    expect(UI_COLOR_THEMES.length).toBe(8)
+  it("builds Darklit themed HTML documents and style tags", () => {
+    expect(UI_COLOR_THEMES.map((theme) => theme.id)).toEqual(["darklit"])
     const tokens = getThemedHtmlTokens(DEFAULT_COLOR_THEME_ID)
-    expect(tokens.surface).toBe("#09090a")
-    expect(tokens.ink).toBe("#f3f2ee")
+    expect(tokens.surface).toBe("#000000")
+    expect(tokens.ink).toBe("#f5f5f7")
+    expect(tokens.inkMuted).toBe("#78787e")
     expect(tokens.colorScheme).toBe("dark")
+    // A retired theme id still yields Darklit.
+    expect(getThemedHtmlTokens("light")).toEqual(tokens)
 
     const styleTag = buildThemedBaseStyleTag({ bodyPadding: "12px" })
-    expect(styleTag).toContain("--color-surface:#09090a")
-    expect(styleTag).toContain("--color-text:#f3f2ee")
+    expect(styleTag).toContain("--oa-void:#000000")
+    expect(styleTag).toContain("--color-surface:var(--oa-void)")
+    expect(styleTag).toContain("--color-text:var(--oa-ink-primary)")
+    expect(styleTag).toContain('--font-sans:"Inter Variable", "Inter"')
+    expect(styleTag).toContain('font-feature-settings:"cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1')
     expect(styleTag).toContain("padding:12px")
+    expect(styleTag).toContain("outline:1px solid var(--color-ring)")
+    // Injected into third-party frames, so the document keeps scrolling.
+    expect(styleTag).not.toContain("position:fixed")
+    expect(styleTag).not.toMatch(/prefers-color-scheme|color-scheme:light/)
 
     const doc = buildThemedHtmlDocument({
       title: "OAuth <Done>",
       bodyHtml: "<main>ok</main>"
     })
-    expect(doc).toContain('data-color-theme="institute-noir"')
+    expect(doc).toContain('data-theme="dark" data-color-theme="darklit"')
+    expect(doc).toContain('<meta name="theme-color" content="#000000" />')
     expect(doc).toContain("<title>OAuth &lt;Done&gt;</title>")
     expect(doc).toContain("<body><main>ok</main></body>")
+    // Fixed viewport: html never scrolls, body is the one scroll container.
+    expect(doc).toContain("html{height:100%;overflow:hidden;overscroll-behavior:none;}")
+    expect(doc).toContain(
+      "body{position:fixed;inset:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:none;}"
+    )
   })
 
   it("routes uiFetch through injectable UiHttpTransport", async () => {
@@ -112,30 +121,5 @@ describe("@openagentsinc/ui tokens & dom ports", () => {
     expect(result.html).toContain('<input type="search" placeholder="Find">')
     expect(result.html).toContain('<textarea rows="2"></textarea>')
     expect(result.html).toContain('<select><option value="a">A</option></select>')
-  })
-
-  it("derives near-black CIE LCH surface ladder with APCA-verified contrast and Retina *Thin border compensation", () => {
-    const dark = generateLchTheme(OA_DARK_LCH_SEED)
-    expect(dark.isLight).toBe(false)
-    // Near-black ground: sidebar < canvas < elevated < hover < active
-    expect(dark.bgSub[0]).toBeLessThan(dark.bgBase[0])
-    expect(dark.bgBase[0]).toBeLessThan(3)
-    expect(dark.bgBase[0]).toBeLessThan(dark.bgElevated[0])
-    expect(dark.bgElevated[0]).toBeLessThan(dark.bgHover[0])
-    expect(dark.bgHover[0]).toBeLessThan(dark.bgActive[0])
-    // Retina 0.5px *Thin borders are contrast-bumped above 1px borders
-    expect(dark.borderThin[0]).toBeGreaterThan(dark.border[0])
-    expect(dark.borderFaintThin[0]).toBeGreaterThan(dark.borderFaint[0])
-    // APCA contrast guarantees across typography hierarchy
-    expect(Math.abs(apcaContrast(dark.labelTitle, dark.bgBase))).toBeGreaterThanOrEqual(90)
-    expect(Math.abs(apcaContrast(dark.labelBase, dark.bgBase))).toBeGreaterThanOrEqual(74)
-    expect(Math.abs(apcaContrast(dark.labelMuted, dark.bgBase))).toBeGreaterThanOrEqual(45)
-    expect(Math.abs(apcaContrast(dark.labelFaint, dark.bgBase))).toBeGreaterThanOrEqual(38)
-    expect(lchToHex(dark.bgBase)).toMatch(/^#0[0-9a-f]0[0-9a-f]0[0-9a-f]$/)
-
-    const light = generateLchTheme(OA_LIGHT_LCH_SEED)
-    expect(light.isLight).toBe(true)
-    expect(Math.abs(apcaContrast(light.labelTitle, light.bgBase))).toBeGreaterThanOrEqual(90)
-    expect(Math.abs(apcaContrast(light.labelMuted, light.bgBase))).toBeGreaterThanOrEqual(45)
   })
 })

@@ -136,7 +136,7 @@ describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => 
           yield* play.click(Locator.testId("settings-nav-general"))
           yield* TestClock.adjust("40 millis")
           yield* play.expect(Locator.testId("account-settings-panel")).toExist()
-          yield* play.expect(Locator.testId("account-theme-control")).toExist()
+          yield* play.expect(Locator.testId("account-theme-control")).toBeAbsent()
           yield* play.expect(Locator.testId("account-mode-control")).toExist()
           yield* play.expect(Locator.testId("settings-nav-voice")).toBeAbsent()
           yield* play.expect(Locator.testId("settings-nav-keybindings")).toBeAbsent()

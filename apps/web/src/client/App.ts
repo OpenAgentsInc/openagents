@@ -198,23 +198,10 @@ const hydrateBrowserQueriesSubscription = Subscription.make(
           )
         }
         ultrawideMql.addEventListener("change", onUltrawideChange)
-        const schemeMql = window.matchMedia("(prefers-color-scheme: light)")
-        const onSchemeChange = () => {
-          if (
-            typeof document !== "undefined" &&
-            document.documentElement.getAttribute("data-theme-mode") === "system"
-          ) {
-            const nextResolved = schemeMql.matches ? "light" : "dark"
-            document.documentElement.setAttribute("data-theme", nextResolved)
-            document.documentElement.style.colorScheme = nextResolved
-          }
-        }
-        schemeMql.addEventListener("change", onSchemeChange)
         return () => {
           window.removeEventListener("resize", onResize)
           mql.removeEventListener("change", onChange)
           ultrawideMql.removeEventListener("change", onUltrawideChange)
-          schemeMql.removeEventListener("change", onSchemeChange)
         }
       }),
       (cleanup) =>
@@ -490,7 +477,8 @@ export const App = AppSpec.make({
           : {})
       }),
     ToggledTheme: ($) => {
-      const next = resolveTheme($.model.theme) === "dark" ? ("light" as const) : ("dark" as const)
+      // Darklit is the only theme: a toggle request from an older surface re-applies it.
+      const next = "dark" as const
       return $.evolve({ theme: next }).run(ApplyThemeCommand.make({ theme: next }))
     },
     SelectedTheme: ($, { theme }) =>

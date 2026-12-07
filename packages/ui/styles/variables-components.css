@@ -181,73 +181,37 @@
   }
 
   /* =============================================
-    Light theme component tokens
+    Darklit component tokens (the only theme)
   ============================================= */
-  :where(:root),
-  :where([data-theme="light"]) {
-    --avatar-image-border-color: var(--alpha-04);
-    --input-outline-border-color-hover: var(--alpha-25);
-    --input-border-color-invalid: var(--red-500);
-    --link-primary-text-color: var(--blue-500);
-    --link-primary-text-color-hover: var(--blue-800);
-    --user-message-background-color: var(--alpha-05);
-    --codeblock-syntax-1: #c0660d;
-    --codeblock-syntax-2: var(--blue-500);
-    --codeblock-syntax-3: var(--green-600);
-    --codeblock-syntax-5: var(--purple-500);
-    --dialog-backdrop-dim-background: rgb(0 0 0 / 30%);
-    --menu-item-background-color: var(--alpha-08);
-    --modal-backdrop-background: rgb(0 0 0 / 30%);
-    --segmented-control-background: var(--gray-100);
-    --segmented-control-thumb-background: var(--gray-0);
-    --segmented-control-option-highlight-background-color: var(--gray-200);
-    --slider-track-color: var(--gray-150);
-    --slider-range-color: var(--gray-450);
-    --switch-track-color: var(--gray-150);
-    --switch-track-color-hover: var(--gray-200);
-    --switch-track-color-checked: var(--gray-900);
-    --switch-track-color-checked-disabled: var(--gray-300);
-    --switch-track-color-disabled: var(--gray-100);
-    --switch-thumb-color: var(--gray-0);
-    --switch-thumb-color-checked: var(--gray-0);
-    --switch-thumb-color-disabled: var(--gray-0);
-  }
-
-  /* =============================================
-    Dark theme component tokens (Institute Noir)
-  ============================================= */
-  :where([data-theme="dark"]) {
-    --avatar-image-border-color: #222222;
-    --input-outline-border-color: #222222;
-    --input-outline-border-color-hover: #333333;
-    --input-outline-border-color-focus: rgb(255 255 255 / 40%);
-    --input-soft-background-color: #0d0d0d;
-    --input-soft-border-color-focus: #333333;
-    --input-border-color-invalid: var(--red-600);
-    --link-primary-text-color: #f1efe8;
-    --link-primary-text-color-hover: #ffffff;
-    --user-message-background-color: #0d0d0d;
-    --codeblock-background-color: #000000;
-    --codeblock-syntax-1: #ffa657;
-    --codeblock-syntax-2: #79c0ff;
-    --codeblock-syntax-3: #a5d6ff;
-    --codeblock-syntax-4: #ff7b72;
-    --codeblock-syntax-5: #d2a8ff;
+  :root,
+  :where([data-theme]) {
+    --avatar-image-border-color: var(--oa-hairline);
+    --input-outline-border-color: var(--oa-hairline);
+    --input-outline-border-color-hover: var(--oa-hairline-strong);
+    --input-outline-border-color-focus: var(--oa-hairline-strong);
+    --input-soft-background-color: var(--oa-surface-1);
+    --input-soft-border-color-focus: var(--oa-hairline-strong);
+    --input-border-color-invalid: var(--oa-sem-alert);
+    /* Links are primary ink with a hairline underline. No blue chrome. */
+    --link-primary-text-color: var(--oa-ink-primary);
+    --link-primary-text-color-hover: var(--white);
+    --user-message-background-color: var(--oa-surface-1);
+    --codeblock-background-color: var(--oa-surface-1);
     --dialog-backdrop-dim-background: rgb(0 0 0 / 70%);
-    --menu-item-background-color: rgb(255 255 255 / 8%);
+    --menu-item-background-color: var(--oa-surface-2);
     --modal-backdrop-background: rgb(0 0 0 / 70%);
-    --segmented-control-background: #080808;
-    --segmented-control-thumb-background: #1a1a1a;
-    --segmented-control-option-highlight-background-color: #141414;
-    --slider-track-color: #222222;
-    --slider-range-color: #f1efe8;
-    --switch-track-color: #242424;
-    --switch-track-color-hover: #333333;
-    --switch-track-color-checked: #f1efe8;
-    --switch-track-color-checked-disabled: #525252;
-    --switch-track-color-disabled: #141414;
-    --switch-thumb-color: #d4d4d4;
-    --switch-thumb-color-checked: #09090a;
-    --switch-thumb-color-disabled: #737373;
+    --segmented-control-background: var(--oa-surface-0);
+    --segmented-control-thumb-background: var(--oa-surface-3);
+    --segmented-control-option-highlight-background-color: var(--oa-surface-2);
+    --slider-track-color: var(--oa-surface-3);
+    --slider-range-color: var(--oa-ink-primary);
+    --switch-track-color: var(--oa-surface-3);
+    --switch-track-color-hover: var(--gray-300);
+    --switch-track-color-checked: var(--oa-ink-primary);
+    --switch-track-color-checked-disabled: var(--oa-ink-faint);
+    --switch-track-color-disabled: var(--oa-surface-2);
+    --switch-thumb-color: var(--oa-ink-body);
+    --switch-thumb-color-checked: var(--oa-ink-inverse);
+    --switch-thumb-color-disabled: var(--oa-ink-muted);
   }
 }

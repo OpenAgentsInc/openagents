@@ -5,50 +5,30 @@
  * ========================================================================== */
 
 :root,
-[data-theme="light"] {
-  --oa-layout-ground: #f4f4f5;
-  --oa-sidebar-bg: transparent;
-  --oa-frame-bg: #ffffff;
+[data-theme] {
+  --oa-layout-ground: var(--oa-void);
+  --oa-sidebar-bg: var(--oa-surface-0);
+  --oa-frame-bg: var(--oa-void);
   --oa-thin-pixel: 1px;
-  --oa-tint-tertiary: rgba(0, 0, 0, 0.03);
-  --oa-tint-secondary: rgba(0, 0, 0, 0.055);
-  --oa-tint-primary: rgba(0, 0, 0, 0.09);
-  --oa-border-frame: rgba(0, 0, 0, 0.09);
-  --oa-border-divider: rgba(0, 0, 0, 0.06);
-  --oa-sb-text-primary: rgba(13, 13, 13, 0.92);
-  --oa-sb-text-secondary: rgba(13, 13, 13, 0.54);
-  --oa-sb-text-strong: #000000;
-  --oa-sb-scrollbar: rgba(0, 0, 0, 0.16);
-  --oa-sb-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --oa-tint-tertiary: rgb(255 255 255 / 3.5%);
+  --oa-tint-secondary: rgb(255 255 255 / 6.5%);
+  --oa-tint-primary: rgb(255 255 255 / 11%);
+  --oa-border-frame: var(--oa-hairline);
+  --oa-border-divider: var(--oa-hairline-subtle);
+  --oa-sb-text-primary: var(--oa-ink-body);
+  --oa-sb-text-secondary: var(--oa-ink-muted);
+  --oa-sb-text-strong: var(--oa-ink-primary);
+  --oa-sb-scrollbar: rgb(255 255 255 / 13%);
+  --oa-sb-shadow: 0 1px 3px rgb(0 0 0 / 55%);
   --oa-window-header-h: 40px;
   --oa-sidebar-width: 15.25rem;
   --oa-sidebar-rail-width: 48px;
   --oa-sidebar-pad: 0.5rem;
 }
 
-[data-theme="dark"] {
-  --oa-layout-ground: #020203;
-  --oa-sidebar-bg: #020203;
-  --oa-frame-bg: #0a0a0c;
-  --oa-tint-tertiary: rgb(255 255 255 / 3.5%);
-  --oa-tint-secondary: rgb(255 255 255 / 6.5%);
-  --oa-tint-primary: rgb(255 255 255 / 11%);
-  --oa-border-frame: rgb(255 255 255 / 8%);
-  --oa-border-divider: rgb(255 255 255 / 6%);
-  --oa-sb-text-primary: rgb(255 255 255 / 88%);
-  --oa-sb-text-secondary: rgb(255 255 255 / 46%);
-  --oa-sb-text-strong: #ffffff;
-  --oa-sb-scrollbar: rgb(255 255 255 / 13%);
-  --oa-sb-shadow: 0 1px 3px rgb(0 0 0 / 55%);
-}
-
 @media (min-resolution: 2dppx) {
   :root,
-  [data-theme="light"] {
-    --oa-thin-pixel: 0.5px;
-    --oa-border-frame: rgba(0, 0, 0, 0.12);
-  }
-  [data-theme="dark"] {
+  [data-theme] {
     --oa-thin-pixel: 0.5px;
     --oa-border-frame: rgb(255 255 255 / 11%);
   }
@@ -208,11 +188,6 @@
 [data-slot="sidebar-resize-handle"]:hover::after,
 [data-slot="sidebar-resize-handle"][data-dragging="true"]::after {
   background-color: rgb(255 255 255 / 18%);
-}
-
-[data-theme="light"] [data-slot="sidebar-resize-handle"]:hover::after,
-[data-theme="light"] [data-slot="sidebar-resize-handle"][data-dragging="true"]::after {
-  background-color: rgba(0, 0, 0, 0.16);
 }
 
 /* ---- Sidebar pane (<aside data-slot="sidebar">) ---- */
@@ -981,10 +956,10 @@
 }
 
 /* ---- iOS native WKWebView host (pure-black OLED + notch / Dynamic Island safe areas) ---- */
-:root:is([data-mobile-os="ios"], [data-mobile-os="android"])[data-theme="dark"] {
-  --oa-layout-ground: #000000;
-  --oa-sidebar-bg: #0a0a0b;
-  --oa-frame-bg: #000000;
+:root:is([data-mobile-os="ios"], [data-mobile-os="android"]) {
+  --oa-layout-ground: var(--oa-void);
+  --oa-sidebar-bg: var(--oa-surface-0);
+  --oa-frame-bg: var(--oa-void);
 }
 
 :root:is([data-mobile-os="ios"], [data-mobile-os="android"]) {

@@ -174,7 +174,7 @@ export const DEFAULT_PREFS: CloudIdePrefs = {
   panelWidth: 440,
   activePanelTab: "review",
   selectedModel: DEFAULT_CLOUD_IDE_MODEL_ID,
-  colorTheme: "institute-noir",
+  colorTheme: "darklit",
   notificationsEnabled: true,
   interactiveApprovals: false,
   fontSize: 13

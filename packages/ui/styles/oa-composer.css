@@ -5,46 +5,25 @@
    ========================================================================== */
 
 :root,
-[data-theme="light"] {
+[data-theme] {
   --oa-chat-content-max-width: 44rem;
   --oa-control-radius: 0.5rem;
-  --oa-glass-blur: 12px;
-  --oa-glass-opacity: 96%;
-  --oa-glass-saturation: 1.05;
-  --oa-shadow-composer: 0 2px 8px rgb(0 0 0 / 5%);
-  --oa-composer-glass-surface: #ffffff;
-  --oa-composer-outline: rgb(0 0 0 / 12%);
-  --oa-composer-outline-focus: rgb(0 0 0 / 26%);
-  --oa-composer-highlight: transparent;
-  --oa-composer-accent: rgb(0 0 0 / 5%);
-  --oa-composer-accent-strong: rgb(0 0 0 / 9%);
-  --oa-composer-input-bg: rgb(0 0 0 / 5%);
-  --oa-composer-input-checked: rgb(0 0 0 / 10%);
-  --oa-composer-popover-bg: #ffffff;
-  --oa-composer-popover-border: rgb(0 0 0 / 10%);
-  --oa-composer-popover-shadow:
-    0 12px 32px -4px rgb(0 0 0 / 12%),
-    0 4px 12px -2px rgb(0 0 0 / 6%);
-}
-
-[data-theme="dark"],
-.dark {
   --oa-glass-blur: 14px;
   --oa-glass-opacity: 98%;
   --oa-glass-saturation: 1.04;
   --oa-shadow-composer:
     0 12px 32px -12px rgb(0 0 0 / 75%),
     0 2px 6px -1px rgb(0 0 0 / 50%);
-  --oa-composer-glass-surface: #151518;
-  --oa-composer-outline: rgb(255 255 255 / 10%);
-  --oa-composer-outline-focus: rgb(255 255 255 / 22%);
+  --oa-composer-glass-surface: var(--oa-surface-1);
+  --oa-composer-outline: var(--oa-hairline);
+  --oa-composer-outline-focus: var(--oa-hairline-strong);
   --oa-composer-highlight: rgb(255 255 255 / 5.5%);
   --oa-composer-accent: rgb(255 255 255 / 6%);
   --oa-composer-accent-strong: rgb(255 255 255 / 11%);
   --oa-composer-input-bg: rgb(255 255 255 / 5%);
   --oa-composer-input-checked: rgb(255 255 255 / 12%);
-  --oa-composer-popover-bg: #17171b;
-  --oa-composer-popover-border: rgb(255 255 255 / 11%);
+  --oa-composer-popover-bg: var(--oa-surface-1);
+  --oa-composer-popover-border: var(--oa-hairline);
   --oa-composer-popover-shadow:
     0 20px 44px -8px rgb(0 0 0 / 78%),
     0 4px 14px -2px rgb(0 0 0 / 50%);
@@ -1894,12 +1873,6 @@
   box-shadow:
     inset 0 1px 0 var(--oa-composer-highlight),
     0 0 0 1px rgb(255 255 255 / 8%);
-}
-
-[data-theme="light"] .oa-composer-host:has([data-oa-editor]:focus-within)::after {
-  box-shadow:
-    inset 0 1px 0 var(--oa-composer-highlight),
-    0 0 0 1px rgb(0 0 0 / 8%);
 }
 
 .oa-composer-popover,

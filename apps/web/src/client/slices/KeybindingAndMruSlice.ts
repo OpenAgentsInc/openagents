@@ -28,7 +28,6 @@ import {
   writeLocalAutoSettleDays,
   writeLocalMinimapEnabled
 } from "@openagentsinc/shared/thread-hygiene.ts"
-import { ApplyThemeCommand, resolveTheme } from "@openagentsinc/ui/tokens"
 import type { KeybindingOverrideEntry, MruThreadSwitcherItem } from "@openagentsinc/ui/workbench"
 import { CreateConversationCommand, FocusComposerCommand } from "../commands/SessionCommands.ts"
 import type { SettingsSection } from "../pages/SettingsPage.ts"
@@ -896,12 +895,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
         return $.evolve({ paletteOpen: false }).run(ToggleDictationCommand.make())
       case "toggle-live-voice":
         return $.evolve({ paletteOpen: false }).run(ToggleLiveVoiceCommand.make())
-      case "toggle-theme": {
-        const next = resolveTheme($.model.theme) === "dark" ? ("light" as const) : ("dark" as const)
-        return $.evolve({ paletteOpen: false, theme: next }).run(
-          ApplyThemeCommand.make({ theme: next })
-        )
-      }
     }
   },
   SelectedPaletteSetting: ($, { section }) => {
@@ -1289,10 +1282,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
         return $.run(ToggleDictationCommand.make())
       case "voice.toggleLive":
         return $.run(ToggleLiveVoiceCommand.make())
-      case "theme.toggle": {
-        const next = resolveTheme($.model.theme) === "dark" ? ("light" as const) : ("dark" as const)
-        return $.evolve({ theme: next }).run(ApplyThemeCommand.make({ theme: next }))
-      }
       case "thread.mruNext":
       case "thread.mruPrevious": {
         const convs =

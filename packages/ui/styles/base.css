@@ -39,7 +39,7 @@
     filter: none;
     /* Normalize default outline offset and width in Safari */
     outline-offset: 0;
-    outline-width: 2px;
+    outline-width: 1px;
   }
 
   /*
@@ -105,4 +105,3 @@
 }
 
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
-@custom-variant light (&:where([data-theme=light], [data-theme=light] *));

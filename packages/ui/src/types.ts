@@ -68,20 +68,17 @@ export type InputVariant = typeof InputVariant.Type
 export const SelectControlVariant = Schema.Literals(["outline", "soft", "ghost"])
 export type SelectControlVariant = typeof SelectControlVariant.Type
 
+/**
+ * Darklit is the only theme and it is dark. `light` and `system` stay in these
+ * two unions only so values stored or sent by older builds still decode. They
+ * always resolve to dark (see `resolveTheme` in Theme.ts).
+ */
 export const ResolvedUiTheme = Schema.Literals(["light", "dark"])
 export type ResolvedUiTheme = typeof ResolvedUiTheme.Type
 
 export const UiThemeMode = Schema.Literals(["system", "light", "dark"])
 export type UiThemeMode = typeof UiThemeMode.Type
 
-export const UiColorThemeId = Schema.Literals([
-  "institute-noir",
-  "dark",
-  "dark-midnight",
-  "dark-high-contrast",
-  "dark-colorblind",
-  "light",
-  "light-high-contrast",
-  "light-colorblind"
-])
+/** The one theme id. Retired ids are normalised to it by `normalizeColorThemeId`. */
+export const UiColorThemeId = Schema.Literals(["darklit"])
 export type UiColorThemeId = typeof UiColorThemeId.Type

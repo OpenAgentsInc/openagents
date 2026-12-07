@@ -372,7 +372,7 @@ describe("OpenAgents UI Design System", () => {
       assert.include(result.adopted, "/App/UiShowcase[ui-showcase]")
     }))
 
-  it.effect("interacts with /ui showcase page including live light/dark theme toggle", () =>
+  it.effect("interacts with /ui showcase page, which has no theme toggle", () =>
     Effect.gen(function*() {
       const uiLayer = Layer.mergeAll(
         Router.memory({ routes: AppRoute, url: "/ui" }),
@@ -385,10 +385,8 @@ describe("OpenAgents UI Design System", () => {
         const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
         yield* play.expect(Locator.text("OpenAgents UI System")).toExist()
 
-        // Toggle theme from dark -> light
-        yield* play.click(Locator.testId("showcase-theme-toggle"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.text("Dark")).toExist()
+        // Darklit is the only theme: the showcase has no theme toggle
+        yield* play.expect(Locator.testId("showcase-theme-toggle")).toBeAbsent()
 
         // Expand CollapsiblePanel on showcase
         yield* play.click(

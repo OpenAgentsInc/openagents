@@ -7,6 +7,9 @@
     color: var(--color-text);
     background-color: var(--color-surface);
     font-family: var(--font-sans);
+    /* Inter's clean geometric alternates (DESIGN-SYSTEM §1). */
+    font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1;
+    color-scheme: dark;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     letter-spacing: var(--tracking-normal);
@@ -15,12 +18,18 @@
 
   /* Do NOT put overscroll-behavior: none on body when html is the root viewport scroller */
 
-  [data-theme="light"] {
-    color-scheme: light;
+  /* Darklit is the only theme: every themed subtree is dark. */
+  [data-theme] {
+    color-scheme: dark;
   }
 
-  [data-theme="dark"] {
-    color-scheme: dark;
+  /* Monospace is for code content only, and takes no Inter alternates. */
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--font-mono);
+    font-feature-settings: normal;
   }
 
   * {
@@ -28,8 +37,9 @@
     scrollbar-width: thin;
   }
 
+  /* Focus is a 1px strong hairline (DESIGN-BIBLE part 7). */
   :focus-visible {
-    outline: 2px solid var(--color-ring);
+    outline: 1px solid var(--color-ring);
     outline-offset: 2px;
   }
 
@@ -41,7 +51,7 @@
   ::selection {
     background-color: color-mix(
       in srgb,
-      var(--color-background-primary-solid, #f1efe8) 22%,
+      var(--color-background-primary-solid) 22%,
       transparent
     );
     color: var(--color-text);
@@ -53,6 +63,6 @@
 
   b,
   strong {
-    font-weight: var(--font-weight-semibold);
+    font-weight: var(--font-weight-medium);
   }
 }

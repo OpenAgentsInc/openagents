@@ -73,10 +73,12 @@ describe("@openagentsinc/ui DOM utilities & tokens", () => {
     expect(lines[1]?.some((t) => t.kind === "string" && t.text === '"oa"')).toBe(true)
   })
 
-  it("exports all 8 workspace color themes with Institute Noir as default", () => {
-    expect(DEFAULT_COLOR_THEME_ID).toBe("institute-noir")
-    expect(UI_COLOR_THEMES).toHaveLength(8)
-    expect(UI_COLOR_THEMES[0]?.id).toBe("institute-noir")
-    expect(UI_COLOR_THEMES[0]?.windowBackgroundHex).toBe("#09090a")
+  it("exports Darklit as the only color theme", () => {
+    expect(DEFAULT_COLOR_THEME_ID).toBe("darklit")
+    expect(UI_COLOR_THEMES).toHaveLength(1)
+    expect(UI_COLOR_THEMES[0]?.id).toBe("darklit")
+    expect(UI_COLOR_THEMES[0]?.label).toBe("Darklit")
+    expect(UI_COLOR_THEMES[0]?.polarity).toBe("dark")
+    expect(UI_COLOR_THEMES[0]?.windowBackgroundHex).toBe("#000000")
   })
 })

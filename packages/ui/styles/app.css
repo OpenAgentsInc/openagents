@@ -1,6 +1,7 @@
 /* Canonical OpenAgents App stylesheet entrypoint (@openagentsinc/ui/styles/app.css).
  * Shared across Desktop & Web App (excludes public-marketing and countdown route styles). */
 @import "./layers.css";
+@import "./fonts.css";
 @import "./base.css";
 @import "./variables-primitive.css";
 @import "./variables-semantic.css";
