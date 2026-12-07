@@ -81,6 +81,7 @@ HiGateway :: struct {
   bind_ip: [64] u8; nbind_ip: int;
   test_loopback: bool;
   upstream_port_active: int;
+  upstream_host: [64] u8; nupstream_host: int;
   owned_child: int;
   owned_pid: int;
   last_turn_end_ms: int;
@@ -449,10 +450,15 @@ hi_detect_desktop_qwen4_port :: () -> int #effects(all) {
   return port;
 }
 
-// Probes loopback 127.0.0.1:<port>/health (fast 500 ms socket read).
+hi_upstream_host :: (gw: [] HiGateway) -> string {
+  return ifx gw[0].nupstream_host > 0 then cast(string) gw[0].upstream_host[0..<gw[0].nupstream_host] else "127.0.0.1";
+}
+
+// Probes upstream <upstream_host>:<port>/health (fast 500 ms socket read).
 hi_probe_loopback_health :: (gw: [] HiGateway, port: int) -> bool #effects(all) {
   if port < 1 || port > 65535 { return false; }
-  for c: "127.0.0.1" { _ = cxsock_host_push(cast(int) c); }
+  uh := hi_upstream_host(gw);
+  for c: uh { _ = cxsock_host_push(cast(int) c); }
   s := cxsock_connect(port, 500);
   if s < 0 { return false; }
   defer { _ = cxsock_close(s); }
@@ -669,7 +675,8 @@ hi_verify_signed_request :: (
 // Opens loopback upstream connection and forwards the HTTP request with X-OA-Session-Key / X-OA-Request-Id.
 hi_begin_proxy :: (gw: [] HiGateway, idx: int, upstream_path: string) -> bool #effects(all) {
   port := ifx gw[0].upstream_port_active > 0 then gw[0].upstream_port_active else gw[0].cfg[0].upstream_port;
-  for c: "127.0.0.1" { _ = cxsock_host_push(cast(int) c); }
+  uh := hi_upstream_host(gw);
+  for c: uh { _ = cxsock_host_push(cast(int) c); }
   up := cxsock_connect(port, 2000);
   if up < 0 { return false; }
 
@@ -750,6 +757,12 @@ hi_start :: (h: [] HsHost, gw: [] HiGateway, tailnet_srv: [] HtTailnetServer, ar
   gw[0].listener = fd;
   gw[0].bound_port = cxsock_port(fd);
   gw[0].nbind_ip = hs_set(gw[0].bind_ip[..], bind_ip);
+  uh_arg := args_value(args, "--infer-upstream-host", "");
+  if uh_arg == "127.0.0.1" || (uh_arg.count > 0 && uh_arg == bind_ip) {
+    gw[0].nupstream_host = hs_set(gw[0].upstream_host[..], uh_arg);
+  } else {
+    gw[0].nupstream_host = hs_set(gw[0].upstream_host[..], "127.0.0.1");
+  }
   hi_refresh_status(gw);
 
   pfile := args_value(args, "--infer-port-file", "");
@@ -932,7 +945,8 @@ hi_handle_request :: (
   // GET /v1/infer/props — loopback proxy stripping host filesystem paths
   if method == "GET" && path == "/v1/infer/props" {
     port := ifx gw[0].upstream_port_active > 0 then gw[0].upstream_port_active else gw[0].cfg[0].upstream_port;
-    for ch: "127.0.0.1" { _ = cxsock_host_push(cast(int) ch); }
+    uh := hi_upstream_host(gw);
+    for ch: uh { _ = cxsock_host_push(cast(int) ch); }
     up := cxsock_connect(port, 1500);
     if up < 0 {
       hi_send_err(c, 503, "Service Unavailable", "upstream_offline", "psionic-qwen4-serve loopback unreachable.");
