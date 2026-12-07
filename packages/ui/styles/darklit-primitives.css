@@ -225,4 +225,46 @@
       animation: none;
     }
   }
+
+  /* =============================================
+    InlinePair
+  ============================================= */
+  .oa-inline-pair {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 0.5em;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+    font-family: var(--_font);
+    font-size: var(--_text-ui);
+    line-height: 18px;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+  }
+  .oa-inline-pair[data-size="body"] {
+    font-size: var(--_text-body);
+    line-height: 22px;
+  }
+  .oa-inline-pair-primary {
+    flex: 0 1 auto;
+    min-width: 2ch;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--_ink-primary);
+    font-weight: 450;
+  }
+  /* The muted part gives way first. */
+  .oa-inline-pair-muted {
+    flex: 0 9999 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--_ink-muted);
+    font-weight: 400;
+  }
+  .oa-inline-pair-separator {
+    flex: none;
+    color: var(--_ink-faint);
+  }
 }

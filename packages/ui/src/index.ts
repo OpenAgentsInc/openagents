@@ -64,3 +64,4 @@ export * from "./slots/SlotRegistry.ts"
 // Darklit primitives (#14429). Keep this block together.
 export * from "./WordBudget.ts"
 export * from "./RingGlyph.ts"
+export * from "./InlinePair.ts"

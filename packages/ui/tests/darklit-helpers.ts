@@ -44,11 +44,20 @@ export const darklitCss = (): string =>
     "utf8"
   )
 
-/** The body of the first CSS rule whose selector list contains `selector`. */
+/**
+ * The body of the first CSS rule whose selector list has a line that starts
+ * with `selector`.
+ */
 export const cssRule = (css: string, selector: string): string => {
-  const at = css.indexOf(selector)
-  if (at < 0) throw new Error(`no rule for ${selector}`)
-  const open = css.indexOf("{", at)
-  const close = css.indexOf("}", open)
-  return css.slice(open + 1, close)
+  const lines = css.split("\n")
+  let offset = 0
+  for (const line of lines) {
+    if (line.trimStart().startsWith(selector)) {
+      const open = css.indexOf("{", offset)
+      const close = css.indexOf("}", open)
+      return css.slice(open + 1, close)
+    }
+    offset += line.length + 1
+  }
+  throw new Error(`no rule for ${selector}`)
 }
