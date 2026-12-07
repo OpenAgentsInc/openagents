@@ -1,0 +1,29 @@
+{
+  "note": "Written by scripts/design-lint.mjs --update. Counts may only fall.",
+  "scanRoots": [
+    "packages/ui/styles",
+    "packages/ui/src",
+    "apps/web/src",
+    "apps/gamebuilder/src"
+  ],
+  "fileCount": 666,
+  "totals": {
+    "dropShadows": 62,
+    "shadowClasses": 12,
+    "hexLiteralsCss": 459,
+    "hexLiteralsTs": 88,
+    "monoFontFamily": 135,
+    "fontMonoClass": 304,
+    "smallFontSizes": 423,
+    "offScaleRadii": 126,
+    "uppercaseCss": 21,
+    "uppercaseClass": 50,
+    "gradients": 35,
+    "spinners": 16,
+    "emoji": 11,
+    "badgeCalls": 310,
+    "itemDescriptionCalls": 86,
+    "signInStrings": 79,
+    "bounceEasings": 2
+  }
+}

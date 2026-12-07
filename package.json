@@ -19,7 +19,7 @@
     "check:packages": "pnpm --dir packages/shared check && pnpm --dir packages/ui check && pnpm --dir packages/agent check && pnpm --dir packages/effect-acp check && pnpm --dir packages/effect-3d check && pnpm --dir packages/worlds check && pnpm --dir packages/voice check",
     "check:gamebuilder": "pnpm --dir apps/gamebuilder check",
     "check": "pnpm check:packages && pnpm --dir apps/web check && pnpm --dir apps/desktop typecheck && pnpm check:gamebuilder",
-    "test:packages": "pnpm --dir packages/shared test && pnpm --dir packages/ui test && pnpm --dir packages/agent test && pnpm --dir packages/effect-acp test && pnpm --dir packages/effect-3d test && pnpm --dir packages/worlds test && pnpm --dir packages/voice test",
+    "test:packages": "pnpm --dir packages/shared test && pnpm --dir packages/ui test && pnpm --dir packages/agent test && pnpm --dir packages/effect-acp test && pnpm --dir packages/effect-3d test && pnpm --dir packages/worlds test && pnpm --dir packages/voice test && pnpm test:scripts",
     "test:gamebuilder": "pnpm --dir apps/gamebuilder test",
     "fmt": "vp fmt --check",
     "fmt:fix": "vp fmt",
@@ -28,7 +28,11 @@
     "doctest": "vitest run --config vitest.docs.ts",
     "effect:diagnostics": "effect-language-service diagnostics",
     "audit:wordiness": "node scripts/wordiness-audit.mjs",
-    "verify": "pnpm check:packages && pnpm test:packages && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test"
+    "audit:wordiness:check": "node scripts/wordiness-audit.mjs --baseline docs/audits/2026-12-07-ui-wordiness-baseline.json --max-words 17225 --top 5",
+    "design:lint": "node scripts/design-lint.mjs",
+    "design:lint:check": "node scripts/design-lint.mjs --baseline docs/audits/design-lint-baseline.json",
+    "test:scripts": "node --test scripts/tests/wordiness-audit.test.mjs scripts/tests/design-lint.test.mjs",
+    "verify": "pnpm audit:wordiness:check && pnpm design:lint:check && pnpm check:packages && pnpm test:packages && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test"
   },
   "devDependencies": {
     "@effect/doctest": "catalog:effect",

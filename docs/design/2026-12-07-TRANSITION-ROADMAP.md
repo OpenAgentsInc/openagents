@@ -54,8 +54,8 @@ Legal text (523 words) and accessibility strings (2,185 words) are excluded and 
 | # | Work item | Where |
 |---|---|---|
 | 0.1 | **Done.** All eight decisions are recorded in gap analysis §8. D1, D3 and D7 are owner decisions: the power symbol stays, one theme named Darklit, no light mode. D2, D4, D5, D6 and D8 are "Decided 2026-12-07 (coordinator, owner may revise)": the mark opens navigation on phone and in focus mode only, Linux keeps the native titlebar, word budgets apply to top-level CLI help only, flag-off surfaces are redesigned when the flag turns on, and `--oa-ink-muted` is `#78787E`. | `docs/design/` |
-| 0.2 | Add `pnpm audit:wordiness --baseline … --max-words 17372` to root `verify`. Add its test to `test:packages`. | `package.json:30-31` |
-| 0.3 | Add `scripts/design-lint.mjs` in report-only mode. It counts the measures in gap analysis §4.1 and writes `docs/audits/design-lint-baseline.json`. | `scripts/` |
+| 0.2 | **Done.** Root `verify` runs `pnpm audit:wordiness:check`, which fails when visible words rise above the ceiling in `package.json` (`--max-words`). Lower that number as words fall. `test:packages` runs `pnpm test:scripts`. | `package.json` |
+| 0.3 | **Done.** `pnpm design:lint` counts the measures in gap analysis §4.1 and prints a table. `pnpm design:lint:check` runs in `verify` and fails when any measure rises above `docs/audits/design-lint-baseline.json`. After a change lowers a count, run `pnpm design:lint --update` and commit the baseline. | `scripts/` |
 | 0.4 | Fix defects B1 to B12: MIT to Apache-2.0, dead `/download` and `/changelog` links, "Now Live" against "Coming Soon", stale version and build, transparent `UndoToast`, Android microphone request, iOS launch colour, Android bar icons, "Sign in" to "Log in" (12 places), Linux metainfo. | gap analysis §6 |
 | 0.5 | Mark `docs/web/2026-11-27-institute-noir-theme-spec.md` superseded. Replace `packages/ui/DESIGN.md` with a pointer to `docs/design/`. | docs |
 | 0.6 | Add `OA-Device.png` and the deck pages as reference images under `docs/design/reference/`, if the owner wants them in the repository. | docs |
