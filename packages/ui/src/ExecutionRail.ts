@@ -72,6 +72,11 @@ export interface ExecutionRailOptions<Msg> {
   readonly form?: "linear" | "typed" | undefined
   /** Called when an expandable step is pressed, with the state it should move to. */
   readonly onToggle?: ((id: string, expanded: boolean) => Msg) | undefined
+  /**
+   * Typed form: makes each row a button that ends in `>` and opens that point
+   * in the stream. A row with `details` expands instead.
+   */
+  readonly onOpen?: ((id: string) => Msg) | undefined
   /** Shows `+ Branch` at the end, which forks the thread. */
   readonly onBranch?: Msg | undefined
   readonly className?: string | undefined
@@ -148,13 +153,14 @@ export const ExecutionRail = <Msg>(
     const expandable = item.expanded !== undefined || item.details !== undefined
     const expanded = item.expanded === true && item.details !== undefined
     const detailsId = `${prefix}-details-${item.id}`
+    const open = typed && !expandable ? options.onOpen : undefined
     const head = typed
       ? [
         h.span.class("oa-rail-node").children(GlyphTileMark(h, { icon: item.icon })),
         h.span.class("sr-only oa-sr-only").children(stateNames[item.state]),
         h.span.class("oa-rail-type").children(item.type ?? ""),
         h.span.class("oa-rail-content").children(item.content ?? item.title),
-        expandable
+        expandable || open !== undefined
           ? Icon(h, { name: "chevron-right", size: 14, className: "oa-rail-chevron" })
           : null
       ]
@@ -186,6 +192,12 @@ export const ExecutionRail = <Msg>(
                 "data-testid": `${prefix}-head-${item.id}`
               })
               .on("click", toggle(item.id, !expanded))
+              .children(...head)
+            : open !== undefined
+            ? h.button
+              .class("oa-rail-head")
+              .attrs({ type: "button", "data-testid": `${prefix}-head-${item.id}` })
+              .on("click", open(item.id))
               .children(...head)
             : h.div.class("oa-rail-head").children(...head),
           item.action
