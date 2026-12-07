@@ -374,11 +374,9 @@ export const ScopedConnectorsRoutes = HttpRouter.use((router) =>
           const completed = yield* connectors.completeOAuth({ state, code })
           const returnTo = completed.returnTo?.trim()
           if (returnTo && (returnTo.startsWith("/") || returnTo.startsWith("openagents://"))) {
-            const sep = returnTo.includes("?") ? "&" : "?"
-            const target = `${returnTo}${sep}connected_connection=${encodeURIComponent(completed.connection.connectionId)}&connected_provider=${encodeURIComponent(completed.connection.provider)}`
             return HttpServerResponse.empty({
               status: 302,
-              headers: { location: target, "cache-control": "no-store" }
+              headers: { location: returnTo, "cache-control": "no-store" }
             })
           }
           return yield* jsonResponse({ ok: true, connection: completed.connection }, 200)

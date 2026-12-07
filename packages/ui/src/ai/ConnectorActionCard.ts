@@ -29,7 +29,7 @@ const ConnectorActionCardModel = Schema.Struct({
   redirecting: Schema.Boolean,
   authorizeUrl: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
-  reconnectedFromReturn: Schema.Boolean
+  liveConnected: Schema.Boolean
 })
 type ConnectorActionCardModel = typeof ConnectorActionCardModel.Type
 
@@ -39,20 +39,27 @@ const ConnectorActionCardMessage = UiSchema.TaggedEnum({
     ok: Schema.Boolean,
     authorizeUrl: Schema.NullOr(Schema.String),
     error: Schema.NullOr(Schema.String)
+  },
+  SettledLiveStatus: {
+    connected: Schema.Boolean
   }
 })
 type ConnectorActionCardMessage = typeof ConnectorActionCardMessage.Type
 
-const detectReturnedConnection = (provider: string): boolean => {
+const stripLegacyOAuthQueryParams = (): void => {
   try {
-    if (typeof window === "undefined" || !window.location?.search) return false
+    if (typeof window === "undefined" || !window.location?.search) return
     const params = new URLSearchParams(window.location.search)
-    return (
-      params.get("connected_provider")?.trim().toLowerCase() === provider.trim().toLowerCase() &&
-      Boolean(params.get("connected_connection")?.trim())
-    )
+    if (!params.has("connected_connection") && !params.has("connected_provider")) return
+    params.delete("connected_connection")
+    params.delete("connected_provider")
+    const qs = params.toString()
+    const cleanUrl = `${window.location.pathname}${qs.length > 0 ? `?${qs}` : ""}${window.location.hash ?? ""}`
+    if (typeof window.history?.replaceState === "function") {
+      window.history.replaceState(null, "", cleanUrl)
+    }
   } catch {
-    return false
+    // Ignore history API restrictions in non-browser test hosts
   }
 }
 
@@ -68,6 +75,55 @@ const currentReturnPath = (): string => {
     return "/teams?tab=connectors"
   }
 }
+
+const CheckInlineConnectorStatusCmd = Command.make(
+  "openagents/CheckInlineConnectorStatus",
+  {
+    args: {
+      provider: Schema.String,
+      accountHint: Schema.optional(Schema.String)
+    },
+    mode: "switch"
+  },
+  ({ provider, accountHint }) =>
+    Effect.promise<ConnectorActionCardMessage>(async () => {
+      stripLegacyOAuthQueryParams()
+      try {
+        const res = await uiFetch("/api/oauth-connections?ownerScope=account", {
+          method: "GET"
+        })
+        if (!res.ok) {
+          return ConnectorActionCardMessage.SettledLiveStatus({ connected: false })
+        }
+        const data = (await res.json().catch(() => null)) as {
+          readonly connections?: ReadonlyArray<{
+            readonly provider?: string
+            readonly status?: string
+            readonly accountLabel?: string
+          }>
+        } | null
+        const list = Array.isArray(data?.connections) ? data.connections : []
+        const targetProvider = provider.trim().toLowerCase()
+        const targetHint = accountHint?.trim().toLowerCase() ?? ""
+        const providerConns = list.filter(
+          (c) => (c.provider ?? "").trim().toLowerCase() === targetProvider
+        )
+        const matchingHint =
+          targetHint.length > 0
+            ? providerConns.find(
+                (c) => (c.accountLabel ?? "").trim().toLowerCase() === targetHint
+              )
+            : undefined
+        const connected =
+          matchingHint !== undefined
+            ? matchingHint.status === "connected"
+            : providerConns.some((c) => c.status === "connected")
+        return ConnectorActionCardMessage.SettledLiveStatus({ connected })
+      } catch {
+        return ConnectorActionCardMessage.SettledLiveStatus({ connected: false })
+      }
+    })
+)
 
 const StartInlineConnectorOAuthCmd = Command.make(
   "openagents/StartInlineConnectorOAuth",
@@ -157,13 +213,23 @@ export const ConnectorActionCard = Html.component({
   message: ConnectorActionCardMessage,
   restore: false
 }).make({
-  init: ({ props }) => ({
-    startingOAuth: false,
-    redirecting: false,
-    authorizeUrl: null,
-    error: null,
-    reconnectedFromReturn: detectReturnedConnection(props.action.provider)
-  }),
+  init: ($) => {
+    const baseModel: ConnectorActionCardModel = {
+      startingOAuth: false,
+      redirecting: false,
+      authorizeUrl: null,
+      error: null,
+      liveConnected: false
+    }
+    return $.set(baseModel).run(
+      CheckInlineConnectorStatusCmd.make({
+        provider: $.props.action.provider,
+        ...($.props.action.accountHint !== undefined
+          ? { accountHint: $.props.action.accountHint }
+          : {})
+      })
+    )
+  },
   update: {
     ClickedStartOAuth: ($) =>
       $.evolve({
@@ -186,12 +252,16 @@ export const ConnectorActionCard = Html.component({
         redirecting: ok,
         authorizeUrl: ok ? authorizeUrl : null,
         error: ok ? null : error
+      }),
+    SettledLiveStatus: ($, { connected }) =>
+      $.evolve({
+        liveConnected: connected
       })
   },
   view: (h, model) => {
     const props = h.props
     const action = props.action
-    const isReconnected = model.reconnectedFromReturn
+    const isReconnected = model.liveConnected
     const isBusy = model.startingOAuth || model.redirecting
     const dotStatus = isReconnected
       ? "ready"

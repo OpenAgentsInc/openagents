@@ -945,6 +945,39 @@ describe("Scoped OAuth Connectors & Google Drive Integration", () => {
         ).pipe(Effect.provide(TestHost.layer()))
       )
 
+      // Also verify live status check flips the card to Connected with zero URL query params
+      setUiHttpTransport(
+        (async (input: RequestInfo | URL) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+          if (url.includes("/api/oauth-connections?ownerScope=account")) {
+            return new Response(
+              JSON.stringify({
+                connections: [
+                  {
+                    connectionId: "conn_live_1",
+                    provider: "google_drive",
+                    status: "connected",
+                    accountLabel: "chris@openagents.com"
+                  }
+                ]
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          }
+          return new Response("{}", { status: 404 })
+        }) as typeof fetch
+      )
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function*() {
+            const play = yield* HtmlPlay.make(Host, {})
+            yield* Effect.promise(() => new Promise((r) => setTimeout(r, 30)))
+            yield* play.expect(Locator.testId("connector-action-status")).toHaveText("Connected")
+            yield* play.expect(Locator.testId("connector-action-oauth-google_drive")).toBeAbsent()
+          })
+        ).pipe(Effect.provide(TestHost.layer()))
+      )
+
       // Also verify user message author stacks above message text (not inline inside <p data-slot="message-text">)
       const userMsg = {
         id: "msg-user-try-again",
