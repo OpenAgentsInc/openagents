@@ -183,3 +183,22 @@ Checks: `./vendor/coax/coax/bin/coax mutate runtime/agent/q_split_routing.coax`,
 `pnpm check:packages && pnpm test:packages`, `pnpm --dir apps/desktop test`,
 `pnpm --dir apps/web verify`, and `OA_SMOKE_EXIT=1 OA_SMOKE_SPLIT_ROUTING=1` against packaged
 `OpenAgents.app`.
+
+### Canonical `/AGENTS.md` Onboarding & Zero-Drift Agent Control Plane (`#14422`–`#14426`)
+
+- **Concise router budget & playbook parity (`#14422`, `#14423`).**
+  `GET /AGENTS.md` (case-insensitively serving `/agents.md`) stays strictly `<= 250` lines
+  (`AGENTS_MD_MAX_LINES`), serves `200 text/markdown; charset=utf-8`, stays byte-identical to
+  `apps/web/public/AGENTS.md`, and links only registered `200` playbooks under `/agents/*.md`.
+  Every `oa-desktop` subcommand, `/v1/*` loopback control route, and `AGENT_SETUP_PROMPTS` path
+  referenced in `/AGENTS.md` or `/agents/*.md` must resolve in code (`AgentDocsContract.test.ts`).
+- **Zero-secret diagnostics & UI handoff hygiene (`#14423`, `#14424`, `#14425`).**
+  `oa-desktop doctor --json` returns deterministic JSON in both offline and running states,
+  reports only `tokenPresent: boolean`, and NEVER prints `bearerToken` or `oat1_` invite secrets.
+  `AGENT_SETUP_PROMPTS` short labels stay `<= 3` visible words (`AgentSetupAction`) and refuse
+  secret-like substrings so minimal UI panels can offload operational depth to `/AGENTS.md`
+  without increasing visible UI wordiness.
+
+Checks: `pnpm --dir apps/web exec vitest run src/tests/AgentDocsContract.test.ts`,
+`pnpm --dir packages/shared test`, `pnpm --dir packages/ui test`,
+`pnpm --dir apps/web check:standalone`, and `pnpm audit:wordiness`.

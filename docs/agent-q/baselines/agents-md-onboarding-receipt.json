@@ -1,0 +1,38 @@
+{
+  "date": "2026-12-07",
+  "issues": [14422, 14423, 14424, 14425, 14426],
+  "externalAgent": "claude-code-2.1.337",
+  "allPass": true,
+  "exitCode": 0,
+  "totalDurationMs": 17850,
+  "agentDurationMs": 17841,
+  "agentsMdLines": 74,
+  "agentsMdMaxLines": 250,
+  "playbooksCount": 6,
+  "docsHits": [
+    "GET /AGENTS.md",
+    "GET /agents/gpu-tunnels.md",
+    "GET /oa-desktop.cjs"
+  ],
+  "controlHits": [
+    { "method": "GET", "pathname": "/v1/status", "authOk": true },
+    { "method": "GET", "pathname": "/v1/agent-q/infer/status", "authOk": true },
+    { "method": "GET", "pathname": "/v1/agent-q/hosts", "authOk": true },
+    { "method": "GET", "pathname": "/v1/agent-q/delegates", "authOk": true }
+  ],
+  "checks": {
+    "exitCodeZero": true,
+    "fetchedAgentsMd": true,
+    "fetchedOaDesktopCjs": true,
+    "fetchedGpuPlaybook": true,
+    "hitControlStatus": true,
+    "hitControlInferStatus": true,
+    "hitControlDelegates": true,
+    "reportedModel": true,
+    "reportedRouting": true,
+    "reportedDelegates": true,
+    "reportedSafeInviteFlag": true,
+    "zeroSecretLeak": true
+  },
+  "wordinessDeltaWords": -147
+}
