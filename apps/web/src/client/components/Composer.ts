@@ -38,6 +38,7 @@ import {
 } from "@openagentsinc/ui/composer"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { ErrorBanner } from "@openagentsinc/ui/ai"
+import { SplitRoutingBar } from "./SplitRoutingBar.ts"
 import {
   CommandAck,
   EditQueuedTurnCommand,
@@ -757,6 +758,14 @@ export const Composer = Html.component({
               })
             )
           : null,
+
+        SplitRoutingBar(h, {
+          key: "chat-split-routing-bar",
+          props: {
+            sessionId: props.sessionId,
+            selectedModel: selectedModelId
+          }
+        }),
 
         OAComposer(h, {
           key: "chat-oa-composer",

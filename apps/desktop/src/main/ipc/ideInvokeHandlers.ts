@@ -11,6 +11,7 @@ import { handleOpenAgentsOsIdeInvoke, isOpenAgentsOsIdeMethod } from "./openagen
 import { handleProviderIdeInvoke, isProviderIdeMethod } from "./providers.ts"
 import { handleQwen4VizIdeInvoke, isQwen4VizIdeMethod } from "./qwen4VizIpc.ts"
 import { handleSessionIdeInvoke, isSessionIdeMethod } from "./session.ts"
+import { handleSplitRoutingIdeInvoke, isSplitRoutingIdeMethod } from "./splitRoutingIpc.ts"
 import { handleTerminalIdeInvoke, isTerminalIdeMethod } from "./terminal.ts"
 
 export type { IdeInvokeContext } from "./ipcTypes.ts"
@@ -44,6 +45,9 @@ export async function handleIdeInvokeWithContext(
   }
   if (isQwen4VizIdeMethod(method)) {
     return await handleQwen4VizIdeInvoke(ctx, method, params)
+  }
+  if (isSplitRoutingIdeMethod(method)) {
+    return await handleSplitRoutingIdeInvoke(ctx, method, params)
   }
   if (isSessionIdeMethod(method)) {
     return await handleSessionIdeInvoke(ctx, method, params)

@@ -598,14 +598,70 @@ export class RemoteQwen4Client {
   }
 
   async qualifyRemoteHost(rawBaseUrl: string, timeoutMs = 60_000): Promise<Record<string, unknown>> {
+    const t0 = performance.now()
     const { response } = await this.signedFetch(rawBaseUrl, "POST", "/v1/infer/qualify", "{}", {
       timeoutMs
     })
-    if (!response.ok) {
+    if (response.ok) {
+      const rttMs = Math.round((performance.now() - t0) * 10) / 10
+      const body = (await response.json()) as Record<string, unknown>
+      return { ok: true, rttMs, body, ...body }
+    }
+    if (response.status !== 404) {
       const txt = await response.text().catch(() => "")
       throw new Error(`Remote /v1/infer/qualify failed (HTTP ${response.status}): ${txt.slice(0, 200)}`)
     }
-    return (await response.json()) as Record<string, unknown>
+    // Upstream psionic-qwen4-serve does not expose /qualify; run a real signed
+    // props + 12-token chat probe over Tailscale to measure genuine RTT & tok/s.
+    const propsT0 = performance.now()
+    const props = await this.fetchRemoteProps(rawBaseUrl, Math.min(timeoutMs, 10_000)).catch(
+      () => ({} as Record<string, unknown>)
+    )
+    const rttMs = Math.round((performance.now() - propsT0) * 10) / 10
+    const probeT0 = performance.now()
+    const chatBody = JSON.stringify({
+      model: "qwen4-35b-a3b",
+      stream: false,
+      max_tokens: 12,
+      temperature: 0,
+      messages: [{ role: "user", content: "Reply with OK only." }]
+    })
+    const { response: chatRes } = await this.signedFetch(
+      rawBaseUrl,
+      "POST",
+      "/v1/chat/completions",
+      chatBody,
+      { timeoutMs }
+    )
+    const probeMs = Math.max(1, Math.round((performance.now() - probeT0) * 10) / 10)
+    if (!chatRes.ok) {
+      const txt = await chatRes.text().catch(() => "")
+      throw new Error(`Remote qualification probe failed (HTTP ${chatRes.status}): ${txt.slice(0, 200)}`)
+    }
+    const chatJson = (await chatRes.json().catch(() => ({}))) as Record<string, unknown>
+    const usage =
+      typeof chatJson["usage"] === "object" && chatJson["usage"] !== null
+        ? (chatJson["usage"] as Record<string, unknown>)
+        : {}
+    const completionTokens =
+      typeof usage["completion_tokens"] === "number" ? usage["completion_tokens"] : 1
+    const timings =
+      typeof chatJson["timings"] === "object" && chatJson["timings"] !== null
+        ? (chatJson["timings"] as Record<string, unknown>)
+        : {}
+    const measuredTokPerSec =
+      typeof timings["predicted_per_second"] === "number" && timings["predicted_per_second"] > 0
+        ? Math.round(timings["predicted_per_second"] * 10) / 10
+        : Math.round(((completionTokens * 1000) / probeMs) * 10) / 10
+    return {
+      ok: true,
+      mode: "signed_chat_probe",
+      rttMs,
+      probeMs,
+      tokPerSec: measuredTokPerSec,
+      completionTokens,
+      props
+    }
   }
 
   async fetchRemoteProps(rawBaseUrl: string, timeoutMs = 5_000): Promise<Record<string, unknown>> {

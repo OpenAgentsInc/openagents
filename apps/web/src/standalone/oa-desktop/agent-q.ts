@@ -116,13 +116,14 @@ async function callControlJson(
 
 export const agentQCliUsageText = (): string =>
   "  oa-desktop agent-q status [--control-file PATH] [--url URL --token TOK] [--json]\n" +
+  "  oa-desktop agent-q hosts [--infer] [--refresh] [--qualify [HOST]] [--json]\n" +
   "  oa-desktop agent-q sessions [--control-file PATH] [--url URL --token TOK] [--json]\n" +
-  "  oa-desktop agent-q run <prompt> [--session ID] [--cwd PATH] [--stream] [--headless|--sync-ui] [--timeout MS] [--json]\n" +
+  "  oa-desktop agent-q run <prompt> [--session ID] [--cwd PATH] [--inference-host HOST] [--exec-host HOST] [--exec-cwd PATH] [--stream] [--headless|--sync-ui] [--timeout MS] [--json]\n" +
   "  oa-desktop agent-q steer <message> [--session ID] [--headless|--sync-ui] [--json]\n" +
   "  oa-desktop agent-q interrupt [--session ID] [--json]\n" +
   "  oa-desktop agent-q ledger [--session ID] [--json]\n" +
   "  oa-desktop agent-q tbench [task|random|list|verify|status|reset|stop] [--session ID] [--stream] [--headless|--sync-ui] [--json]\n" +
-  "  oa-desktop agent-q ui <select-model|select-conversation|set-cwd|new-chat|focus> [VALUE] [--json]\n"
+  "  oa-desktop agent-q ui <select-model|select-conversation|set-cwd|set-routing|new-chat|focus> [VALUE] [--inference-host HOST] [--exec-host HOST] [--cwd PATH] [--json]\n"
 
 export interface RunAgentQCliDeps {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
@@ -155,6 +156,12 @@ export async function runAgentQSubcommand(
   let controlFile: string | undefined = undefined
   let url: string | undefined = undefined
   let token: string | undefined = undefined
+  let inferenceHost: string | undefined = undefined
+  let execHost: string | undefined = undefined
+  let execCwd: string | undefined = undefined
+  let refreshHosts = false
+  let qualifyFlag = false
+  let inferOnlyFilter = false
   const positionals: Array<string> = []
 
   for (let i = 1; i < argv.length; i += 1) {
@@ -200,6 +207,30 @@ export async function runAgentQSubcommand(
       token = argv[++i]
       continue
     }
+    if ((tok === "--inference-host" || tok === "--inference") && i + 1 < argv.length) {
+      inferenceHost = argv[++i]
+      continue
+    }
+    if ((tok === "--exec-host" || tok === "--exec") && i + 1 < argv.length) {
+      execHost = argv[++i]
+      continue
+    }
+    if (tok === "--exec-cwd" && i + 1 < argv.length) {
+      execCwd = argv[++i]
+      continue
+    }
+    if (tok === "--refresh") {
+      refreshHosts = true
+      continue
+    }
+    if (tok === "--qualify") {
+      qualifyFlag = true
+      continue
+    }
+    if (tok === "--infer") {
+      inferOnlyFilter = true
+      continue
+    }
     if (tok === "--") {
       positionals.push(...argv.slice(i + 1))
       break
@@ -240,6 +271,53 @@ export async function runAgentQSubcommand(
         `  cwd:      ${String(res.body["activeCwd"] ?? "")}\n` +
         `  endpoint: ${endpoint.baseUrl} (${endpoint.source})\n`
     )
+    return 0
+  }
+
+  if (action === "hosts") {
+    if (qualifyFlag) {
+      const target = positionals[0] ?? inferenceHost
+      const res = await callControlJson(
+        endpoint,
+        "POST",
+        "/v1/agent-q/hosts/qualify",
+        target ? { host: target } : {},
+        60_000,
+        fetchImpl
+      )
+      writeOut(`${JSON.stringify(res.body, null, 2)}\n`)
+      return res.ok ? 0 : 1
+    }
+    const qs = refreshHosts ? "?refresh=1" : ""
+    const res = await callControlJson(endpoint, "GET", `/v1/agent-q/hosts${qs}`, undefined, 15_000, fetchImpl)
+    if (asJson) {
+      writeOut(`${JSON.stringify(res.body, null, 2)}\n`)
+      return res.ok ? 0 : 1
+    }
+    if (!res.ok) {
+      writeErr(`oa-desktop agent-q hosts failed (${res.status}): ${JSON.stringify(res.body)}\n`)
+      return 1
+    }
+    const rawHosts = Array.isArray(res.body["hosts"]) ? res.body["hosts"] : []
+    const hosts = inferOnlyFilter
+      ? rawHosts.filter((h) => isRecord(h) && (h["backend"] === "cuda" || h["backend"] === "metal" || h["online"] === true))
+      : rawHosts
+    const routing = isRecord(res.body["routing"]) ? res.body["routing"] : null
+    if (routing) {
+      writeOut(
+        `ROUTING  brain=${String(routing["inferenceTarget"] ?? "local")}  tools=${String(routing["executionTarget"] ?? "local")} (${String(routing["executionCwd"] ?? "")})  cost=$0.00\n`
+      )
+    }
+    if (hosts.length === 0) {
+      writeOut("No connected Tailscale inference hosts found.\n")
+      return 0
+    }
+    for (const h of hosts) {
+      if (!isRecord(h)) continue
+      writeOut(
+        `  ${String(h["hostLabel"] ?? h["hostId"] ?? "host")}  state=${String(h["state"] ?? "")}  backend=${String(h["backend"] ?? "")}  gpu=${String(h["gpuName"] ?? "-")}  rtt=${String(h["rttMs"] ?? "-")}ms  url=${String(h["baseUrl"] ?? "")}\n`
+      )
+    }
     return 0
   }
 
@@ -340,6 +418,9 @@ export async function runAgentQSubcommand(
             prompt,
             model: "agent-q/agent-q",
             ...(cwd ? { cwd } : {}),
+            ...(inferenceHost ? { inferenceHost } : {}),
+            ...(execHost ? { executionHost: execHost } : {}),
+            ...(execCwd ? { executionCwd: execCwd } : {}),
             ...(syncUi !== undefined ? { syncUi } : {}),
             ...(timeoutMs !== undefined ? { timeoutMs } : {}),
             stream: true
@@ -404,6 +485,9 @@ export async function runAgentQSubcommand(
         prompt,
         model: "agent-q/agent-q",
         ...(cwd ? { cwd } : {}),
+        ...(inferenceHost ? { inferenceHost } : {}),
+        ...(execHost ? { executionHost: execHost } : {}),
+        ...(execCwd ? { executionCwd: execCwd } : {}),
         ...(syncUi !== undefined ? { syncUi } : {}),
         ...(timeoutMs !== undefined ? { timeoutMs } : {}),
         stream: false
@@ -499,6 +583,47 @@ export async function runAgentQSubcommand(
       payload = { action: "select_conversation", conversationId: uiVal }
     } else if (uiVerb === "set-cwd") {
       payload = { action: "set_cwd", cwd: uiVal }
+    } else if (uiVerb === "set-routing") {
+      const results: Record<string, unknown> = { ok: true }
+      if (inferenceHost) {
+        const r1 = await callControlJson(
+          endpoint,
+          "POST",
+          "/v1/ui/control",
+          {
+            action: "set_inference_target",
+            target: inferenceHost,
+            ...(sessionId ? { conversationId: sessionId } : {})
+          },
+          15_000,
+          fetchImpl
+        )
+        results["inference"] = r1.body
+        if (!r1.ok) results["ok"] = false
+      }
+      if (execHost) {
+        const r2 = await callControlJson(
+          endpoint,
+          "POST",
+          "/v1/ui/control",
+          {
+            action: "set_execution_target",
+            target: execHost,
+            ...(execCwd ?? cwd ? { cwd: execCwd ?? cwd } : {}),
+            ...(sessionId ? { conversationId: sessionId } : {})
+          },
+          15_000,
+          fetchImpl
+        )
+        results["execution"] = r2.body
+        if (!r2.ok) results["ok"] = false
+      }
+      if (asJson) {
+        writeOut(`${JSON.stringify(results, null, 2)}\n`)
+      } else {
+        writeOut(`ok (set-routing)\n`)
+      }
+      return results["ok"] === true ? 0 : 1
     } else if (uiVerb === "new-chat") {
       payload = { action: "new_chat" }
     } else if (uiVerb === "focus") {

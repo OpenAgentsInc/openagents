@@ -267,6 +267,12 @@ export function createDesktopHostControlBackend(
       return out
     },
 
+    async listConnectedHosts() {
+      const qCtrl = deps.getAgentQControl?.() ?? null
+      if (!qCtrl) return []
+      return (await qCtrl.listConnectedHosts()) as unknown as ReadonlyArray<Record<string, unknown>>
+    },
+
     async createSession(input) {
       const id = `hses_${randomUUID().slice(0, 12)}`
       const wsPath = path.resolve(input.workspacePath || deps.getActiveCwd())
@@ -363,6 +369,9 @@ export function createDesktopHostControlBackend(
                 cwd: wsPath,
                 title: tracked.title,
                 ...(effectiveModel ? { model: effectiveModel } : {}),
+                ...(input.inferenceHost ? { inferenceHost: input.inferenceHost } : {}),
+                ...(input.executionHost ? { executionHost: input.executionHost } : {}),
+                ...(input.executionCwd ? { executionCwd: input.executionCwd } : {}),
                 syncUi: input.syncUi ?? false
               })
               .then((res) => {

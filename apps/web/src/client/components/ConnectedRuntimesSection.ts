@@ -29,6 +29,7 @@ import {
   TestRuntimeCommand
 } from "../commands/RuntimeCommands.ts"
 import { RuntimesQuery } from "../queries/RuntimeQueries.ts"
+import { TailnetInferenceSharingCard } from "./TailnetInferenceSharingCard.ts"
 
 export const ConnectedRuntimesSectionProps = Schema.Struct({
   signedIn: Schema.optional(Schema.Boolean),
@@ -411,7 +412,11 @@ export const ConnectedRuntimesSection = Html.component({
                         ])
                       )
                   })
-                )
+                ),
+        TailnetInferenceSharingCard(h, {
+          key: "settings-tailnet-inference-sharing",
+          props: {}
+        })
       )
   }
 })

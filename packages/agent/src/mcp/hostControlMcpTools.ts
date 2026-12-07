@@ -108,6 +108,9 @@ export interface HostControlMcpBackend {
     readonly title?: string | undefined
     readonly prompt?: string | undefined
     readonly model?: string | undefined
+    readonly inferenceHost?: string | undefined
+    readonly executionHost?: string | undefined
+    readonly executionCwd?: string | undefined
     readonly syncUi?: boolean | undefined
   }) => Promise<HostControlSessionSummary>
   readonly sendSessionMessage: (input: {
@@ -203,6 +206,7 @@ export interface HostControlMcpBackend {
     readonly sessionTainted?: boolean | undefined
     readonly confirmTaintedSend?: boolean | undefined
   }) => Promise<unknown>) | undefined
+  readonly listConnectedHosts?: (() => Promise<ReadonlyArray<Record<string, unknown>>>) | undefined
   readonly resolveSessionInteraction?: ((input: {
     readonly sessionId: string
     readonly interactionId: string
@@ -376,6 +380,18 @@ export const HOST_CONTROL_MCP_TOOLS: ReadonlyArray<HostControlMcpToolSpec> = [
     }
   },
   {
+    name: "ListConnectedHosts",
+    description:
+      "Lists connected Tailscale/fleet inference and execution hosts with GPU, backend, RTT, tok/s, and readiness for Agent Q split routing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        refresh: { type: "boolean" }
+      },
+      additionalProperties: false
+    }
+  },
+  {
     name: "CreateSession",
     description: "Creates a new Agent Q, OpenAgents, Google Antigravity, or Claude session in the target workspace.",
     inputSchema: {
@@ -386,6 +402,9 @@ export const HOST_CONTROL_MCP_TOOLS: ReadonlyArray<HostControlMcpToolSpec> = [
         title: { type: "string" },
         prompt: { type: "string" },
         model: { type: "string" },
+        inferenceHost: { type: "string" },
+        executionHost: { type: "string" },
+        executionCwd: { type: "string" },
         syncUi: { type: "boolean" }
       },
       required: ["harness"],
@@ -686,6 +705,10 @@ export async function dispatchHostControlMcpTool(
       }
     case "GetSessions":
       return { sessions: await backend.getSessions(asStrArray(args["ids"])) }
+    case "ListConnectedHosts": {
+      const hosts = backend.listConnectedHosts ? await backend.listConnectedHosts() : []
+      return { ok: true, hosts }
+    }
     case "CreateSession": {
       const harnessRaw = asStr(args["harness"]).trim()
       const harness: "agent-q" | "openagents" | "antigravity" | "claude" =
@@ -698,6 +721,9 @@ export async function dispatchHostControlMcpTool(
         ...(asStr(args["title"]).trim() ? { title: asStr(args["title"]).trim() } : {}),
         ...(asStr(args["prompt"]).trim() ? { prompt: asStr(args["prompt"]).trim() } : {}),
         ...(asStr(args["model"]).trim() ? { model: asStr(args["model"]).trim() } : {}),
+        ...(asStr(args["inferenceHost"]).trim() ? { inferenceHost: asStr(args["inferenceHost"]).trim() } : {}),
+        ...(asStr(args["executionHost"]).trim() ? { executionHost: asStr(args["executionHost"]).trim() } : {}),
+        ...(asStr(args["executionCwd"]).trim() ? { executionCwd: asStr(args["executionCwd"]).trim() } : {}),
         ...(typeof args["syncUi"] === "boolean" ? { syncUi: args["syncUi"] } : {})
       })
     }

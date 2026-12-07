@@ -2,8 +2,11 @@
 import { inspectPdfBuffer } from "@openagentsinc/agent"
 import {
   buildTaskWithComposerContext,
+  parseExecSlashCommand,
+  parseInferSlashCommand,
   parseTBenchSlashCommand
 } from "@openagentsinc/shared/composer.ts"
+import { executeSplitSlashCommandInDesktop } from "./splitRoutingIpc.ts"
 import type { FileAttachmentRef } from "@openagentsinc/shared/wire.ts"
 import { OA_IPC } from "../../shared/ipc.ts"
 import {
@@ -392,6 +395,18 @@ export function handleDesktopMessageWithContext(
             : trimmed
       if (candidateText.length === 0) {
         replyAck(id, false)
+        return
+      }
+      if (
+        rawFileAttachments.length === 0 &&
+        (parseInferSlashCommand(candidateText) !== null ||
+          parseExecSlashCommand(candidateText) !== null)
+      ) {
+        replyAck(id, true)
+        void executeSplitSlashCommandInDesktop(rt, {
+          commandText: candidateText,
+          ...(conversationId.length > 0 ? { conversationId } : {})
+        })
         return
       }
       if (rawFileAttachments.length === 0 && parseTBenchSlashCommand(candidateText) !== null) {

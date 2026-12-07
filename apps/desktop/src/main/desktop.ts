@@ -36,6 +36,13 @@ import {
 import { createDesktopEngineEventHandler } from "./engineEventBridge.ts"
 import { handleDesktopMessageWithContext } from "./ipc/desktopMessageRouter.ts"
 import { handleIdeInvokeWithContext } from "./ipc/ideInvokeHandlers.ts"
+import {
+  applyExecutionTargetForRuntime,
+  applyInferenceTargetForRuntime,
+  buildRoutingSnapshotForRuntime,
+  qualifyInferenceHostForRuntime,
+  toConnectedHostSummary
+} from "./ipc/splitRoutingIpc.ts"
 import { installApplicationMenu } from "./menu.ts"
 import { revealInFileManager } from "./native.ts"
 import {
@@ -316,6 +323,34 @@ function ensureRuntime(): DesktopRuntime {
           rt?.subqStatus ?? null,
           rt?.fireworksStatus ?? null
         ) as unknown as ReadonlyArray<Record<string, unknown>>
+      },
+      listConnectedHosts: async (opts) => {
+        const hosts = await agentQSplitRouter.refreshHosts({ force: opts?.force === true })
+        return hosts.map(toConnectedHostSummary)
+      },
+      getRoutingSnapshot: (conversationId) =>
+        rt
+          ? buildRoutingSnapshotForRuntime(rt, conversationId)
+          : {
+              inferenceTarget: c.initialPrefs.agentQInferenceTarget ?? "local",
+              executionTarget: c.initialPrefs.agentQExecutionTarget ?? "local",
+              executionCwd: c.persistedCwd.cwd,
+              secretEgressPolicy: c.initialPrefs.agentQSecretEgressPolicy ?? "scrub_secrets",
+              failoverPolicy: c.initialPrefs.agentQFailoverPolicy ?? "ask",
+              shareInferenceOverTailnet: c.initialPrefs.tailnetInferenceShareEnabled === true,
+              idleUnloadMin: c.initialPrefs.tailnetInferenceIdleUnloadMin ?? 15
+            },
+      setInferenceTarget: async (target, conversationId) => {
+        if (!rt) throw new Error("Desktop runtime is not ready")
+        return await applyInferenceTargetForRuntime(rt, target, conversationId)
+      },
+      setExecutionTarget: async (target, cwd, conversationId) => {
+        if (!rt) throw new Error("Desktop runtime is not ready")
+        return await applyExecutionTargetForRuntime(rt, target, cwd, conversationId)
+      },
+      qualifyInferenceHost: async (hostIdOrUrl) => {
+        if (!rt) return { ok: false, error: "Desktop runtime is not ready" }
+        return await qualifyInferenceHostForRuntime(rt, hostIdOrUrl)
       },
       getExtraStatus: () => ({
         appVersion: getDisplayAppVersion(),

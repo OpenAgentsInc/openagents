@@ -13,6 +13,8 @@ export interface DesktopSmokeEnv {
   readonly voiceCoding: boolean
   readonly isolation: boolean
   readonly agentQ: boolean
+  readonly splitRouting: boolean
+  readonly splitHost: string | undefined
   readonly tbench: boolean
   readonly tbenchVideoPath: string | undefined
   readonly tbenchTask: string | undefined
@@ -25,6 +27,7 @@ function readSmokeEnvFrom(env: NodeJS.ProcessEnv): DesktopSmokeEnv {
   const rawSwarmDir = env["OA_SMOKE_SWARM_SCREENSHOT_DIR"]?.trim()
   const rawTBenchVideo = env["OA_SMOKE_TBENCH_VIDEO_PATH"]?.trim()
   const rawTBenchTask = env["OA_SMOKE_TBENCH_TASK"]?.trim()
+  const rawSplitHost = env["OA_SMOKE_SPLIT_HOST"]?.trim()
   return {
     exit: env["OA_SMOKE_EXIT"] === "1",
     subq: env["OA_SMOKE_SUBQ"] === "1",
@@ -38,6 +41,8 @@ function readSmokeEnvFrom(env: NodeJS.ProcessEnv): DesktopSmokeEnv {
     voiceCoding: env["OA_SMOKE_VOICE_CODING"] === "1",
     isolation: env["OA_SMOKE_ISOLATION"] === "1",
     agentQ: env["OA_SMOKE_AGENT_Q"] === "1",
+    splitRouting: env["OA_SMOKE_SPLIT_ROUTING"] === "1",
+    splitHost: rawSplitHost && rawSplitHost.length > 0 ? rawSplitHost : undefined,
     tbench: env["OA_SMOKE_TBENCH"] === "1",
     tbenchVideoPath: rawTBenchVideo && rawTBenchVideo.length > 0 ? rawTBenchVideo : undefined,
     tbenchTask: rawTBenchTask && rawTBenchTask.length > 0 ? rawTBenchTask : undefined

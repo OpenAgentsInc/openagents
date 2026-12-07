@@ -131,6 +131,8 @@ export const ComposerSlashCommandName = Schema.Literals([
   "btw",
   "clear",
   "model",
+  "infer",
+  "exec",
   "tbench",
   "ask",
   "email",
@@ -188,6 +190,18 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<ComposerSlashCommandDef> = [
     label: "/model",
     description: "Switch the active model or pick a model for the next turn",
     usage: "/model [name]"
+  },
+  {
+    command: "infer",
+    label: "/infer",
+    description: "Route Agent Q inference to a connected Tailscale GPU host or back to this computer",
+    usage: "/infer [list | status | local | auto | <host> | qualify [host]]"
+  },
+  {
+    command: "exec",
+    label: "/exec",
+    description: "Choose which computer and directory Agent Q executes tools in",
+    usage: "/exec [list | status | local | <host> [path]]"
   },
   {
     command: "tbench",
@@ -1472,3 +1486,10 @@ export const stashEntrySnippet = (entry: PromptStashEntry, maxChars = 90): strin
   if (totalChips > 0) parts.push(`${totalChips} chip${totalChips === 1 ? "" : "s"}`)
   return parts.length > 0 ? `(${parts.join(", ")})` : "(empty)"
 }
+
+export {
+  parseExecSlashCommand,
+  parseInferSlashCommand,
+  type ParsedExecSlashCommand,
+  type ParsedInferSlashCommand
+} from "./agent-q-routing.ts"

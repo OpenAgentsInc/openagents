@@ -10,7 +10,9 @@ import {
   AGENT_Q_MODEL_OPTION_ID
 } from "../agentQProviderPlugin.ts"
 import type {
+  AgentQConnectedHostSummary,
   AgentQControlStatus,
+  AgentQRoutingSnapshot,
   AgentQSessionDetail,
   AgentQSessionSummary,
   AgentQStreamEvent,
@@ -23,6 +25,11 @@ import type { QSymbolicStateLedger } from "./symbolicLedger.ts"
 export interface ProgrammaticControlHttpSurface {
   readonly getStatus: () => AgentQControlStatus
   readonly listModels: () => Promise<ReadonlyArray<Record<string, unknown>>>
+  readonly listConnectedHosts?:
+    | ((opts?: { readonly force?: boolean | undefined }) => Promise<ReadonlyArray<AgentQConnectedHostSummary>>)
+    | undefined
+  readonly getRoutingSnapshot?: ((conversationId?: string | undefined) => AgentQRoutingSnapshot) | undefined
+  readonly qualifyInferenceHost?: ((hostIdOrUrl?: string | undefined) => Promise<Record<string, unknown>>) | undefined
   readonly uiControl: (cmd: AgentQUiControlCommand) => Promise<Record<string, unknown>>
   readonly listSessions: () => ReadonlyArray<AgentQSessionSummary>
   readonly createSession: (opts?: {
@@ -216,11 +223,55 @@ export async function dispatchProgrammaticHttpRequest(
         )
         return true
       }
+      if (action === "set_inference_target") {
+        sendJson(
+          200,
+          await surface.uiControl({
+            action: "set_inference_target",
+            target: typeof body["target"] === "string" ? body["target"] : "local",
+            ...(typeof body["conversationId"] === "string" ? { conversationId: body["conversationId"] } : {})
+          })
+        )
+        return true
+      }
+      if (action === "set_execution_target") {
+        sendJson(
+          200,
+          await surface.uiControl({
+            action: "set_execution_target",
+            target: typeof body["target"] === "string" ? body["target"] : "local",
+            ...(typeof body["cwd"] === "string" ? { cwd: body["cwd"] } : {}),
+            ...(typeof body["conversationId"] === "string" ? { conversationId: body["conversationId"] } : {})
+          })
+        )
+        return true
+      }
       if (action === "new_chat" || action === "focus_window") {
         sendJson(200, await surface.uiControl({ action }))
         return true
       }
       sendJson(400, { ok: false, error: `Unsupported ui control action: ${action}` })
+      return true
+    }
+
+    if (req.method === "GET" && pathname === "/v1/agent-q/hosts") {
+      const force = parsedUrl.searchParams.get("refresh") === "1" || parsedUrl.searchParams.get("force") === "1"
+      const convId = parsedUrl.searchParams.get("conversationId") ?? undefined
+      const hosts = surface.listConnectedHosts ? await surface.listConnectedHosts({ force }) : []
+      const routing = surface.getRoutingSnapshot ? surface.getRoutingSnapshot(convId) : null
+      sendJson(200, { ok: true, hosts, routing })
+      return true
+    }
+
+    if (req.method === "POST" && pathname === "/v1/agent-q/hosts/qualify") {
+      const body = await readJsonBody()
+      const target = typeof body["host"] === "string" ? body["host"] : typeof body["hostId"] === "string" ? body["hostId"] : undefined
+      if (!surface.qualifyInferenceHost) {
+        sendJson(501, { ok: false, error: "Host qualification is unavailable on this surface." })
+        return true
+      }
+      const result = await surface.qualifyInferenceHost(target)
+      sendJson(result["ok"] === false ? 502 : 200, result)
       return true
     }
 
@@ -413,6 +464,9 @@ export async function dispatchProgrammaticHttpRequest(
             ...(typeof body["title"] === "string" ? { title: body["title"] } : {}),
             ...(typeof body["syncUi"] === "boolean" ? { syncUi: body["syncUi"] } : {}),
             ...(typeof body["timeoutMs"] === "number" ? { timeoutMs: body["timeoutMs"] } : {}),
+            ...(typeof body["inferenceHost"] === "string" ? { inferenceHost: body["inferenceHost"] } : {}),
+            ...(typeof body["executionHost"] === "string" ? { executionHost: body["executionHost"] } : {}),
+            ...(typeof body["executionCwd"] === "string" ? { executionCwd: body["executionCwd"] } : {}),
             onEvent: (ev) => {
               if (!res.writableEnded) {
                 res.write(`data: ${JSON.stringify(ev)}\n\n`)
@@ -434,7 +488,10 @@ export async function dispatchProgrammaticHttpRequest(
           ...(typeof body["cwd"] === "string" ? { cwd: body["cwd"] } : {}),
           ...(typeof body["title"] === "string" ? { title: body["title"] } : {}),
           ...(typeof body["syncUi"] === "boolean" ? { syncUi: body["syncUi"] } : {}),
-          ...(typeof body["timeoutMs"] === "number" ? { timeoutMs: body["timeoutMs"] } : {})
+          ...(typeof body["timeoutMs"] === "number" ? { timeoutMs: body["timeoutMs"] } : {}),
+          ...(typeof body["inferenceHost"] === "string" ? { inferenceHost: body["inferenceHost"] } : {}),
+          ...(typeof body["executionHost"] === "string" ? { executionHost: body["executionHost"] } : {}),
+          ...(typeof body["executionCwd"] === "string" ? { executionCwd: body["executionCwd"] } : {})
         })
         sendJson(200, result)
         return true
@@ -532,6 +589,18 @@ export async function dispatchProgrammaticHttpRequest(
             : undefined
       const syncUi = typeof body["sync_ui"] === "boolean" ? body["sync_ui"] : false
       const cwd = typeof body["cwd"] === "string" ? body["cwd"] : undefined
+      const inferenceHostHeader =
+        typeof req.headers["x-oa-inference-host"] === "string"
+          ? req.headers["x-oa-inference-host"].trim()
+          : typeof body["inference_host"] === "string"
+            ? body["inference_host"].trim()
+            : undefined
+      const executionHostHeader =
+        typeof req.headers["x-oa-execution-host"] === "string"
+          ? req.headers["x-oa-execution-host"].trim()
+          : typeof body["execution_host"] === "string"
+            ? body["execution_host"].trim()
+            : undefined
       const stream = body["stream"] === true
       const completionId = `chatcmpl-agent-q-${randomUUID().slice(0, 12)}`
       const created = Math.floor(Date.now() / 1000)
@@ -556,6 +625,8 @@ export async function dispatchProgrammaticHttpRequest(
           prompt,
           model,
           ...(cwd ? { cwd } : {}),
+          ...(inferenceHostHeader ? { inferenceHost: inferenceHostHeader } : {}),
+          ...(executionHostHeader ? { executionHost: executionHostHeader } : {}),
           syncUi,
           onEvent: (ev) => {
             if (res.writableEnded || ev.type !== "engine_event") return
@@ -627,6 +698,8 @@ export async function dispatchProgrammaticHttpRequest(
         prompt,
         model,
         ...(cwd ? { cwd } : {}),
+        ...(inferenceHostHeader ? { inferenceHost: inferenceHostHeader } : {}),
+        ...(executionHostHeader ? { executionHost: executionHostHeader } : {}),
         syncUi
       })
       const promptTokens = result.stats?.promptTokens ?? Math.max(1, Math.ceil(prompt.length / 4))

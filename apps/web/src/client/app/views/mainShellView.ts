@@ -22,6 +22,7 @@ import {
   renderAppTeamsPane
 } from "../../components/AppTeamsProjects.ts"
 import { renderAppEnvironmentsPane } from "../../components/AppEnvironments.ts"
+import { SplitRoutingBar } from "../../components/SplitRoutingBar.ts"
 import {
   renderAppVoiceMiniPill,
   renderAppVoiceScreen
@@ -991,6 +992,13 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     }
                     return null
                   })(),
+                  SplitRoutingBar(h, {
+                    key: "app-split-routing-bar",
+                    props: {
+                      sessionId: model.conversationId || "desktop-draft",
+                      selectedModel: model.selectedModel
+                    }
+                  }),
                   (() => {
                     const RichComposer = getDesktopComposer()
                     const placeholderText = showLocalOnlyHomeWidget

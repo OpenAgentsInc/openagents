@@ -528,3 +528,45 @@ export const makeDefaultSplitSessionBinding = (
   secretEgressPolicy: "scrub_secrets",
   updatedAtMs: Math.max(0, Math.floor(nowMs))
 })
+
+export type ParsedInferSlashCommand =
+  | { readonly action: "status" }
+  | { readonly action: "list" }
+  | { readonly action: "qualify"; readonly target?: string | undefined }
+  | { readonly action: "set"; readonly target: string }
+
+/** Parses `/infer [list | status | local | auto | <host> | qualify [host]]` (#14393 Wave S4). */
+export const parseInferSlashCommand = (rawText: string): ParsedInferSlashCommand | null => {
+  const trimmed = rawText.trim()
+  if (!/^\/infer(?:\s|$)/i.test(trimmed)) return null
+  const rest = trimmed.slice("/infer".length).trim()
+  if (!rest || /^status$/i.test(rest)) return { action: "status" }
+  if (/^list$/i.test(rest) || /^hosts$/i.test(rest)) return { action: "list" }
+  const qualMatch = /^qualify(?:\s+(.+))?$/i.exec(rest)
+  if (qualMatch) {
+    const t = qualMatch[1]?.trim()
+    return { action: "qualify", ...(t ? { target: t } : {}) }
+  }
+  return { action: "set", target: rest }
+}
+
+export type ParsedExecSlashCommand =
+  | { readonly action: "status" }
+  | { readonly action: "list" }
+  | { readonly action: "set"; readonly target: string; readonly cwd?: string | undefined }
+
+/** Parses `/exec [list | status | local | <host> [path]]` (#14393 Wave S4). */
+export const parseExecSlashCommand = (rawText: string): ParsedExecSlashCommand | null => {
+  const trimmed = rawText.trim()
+  if (!/^\/exec(?:\s|$)/i.test(trimmed)) return null
+  const rest = trimmed.slice("/exec".length).trim()
+  if (!rest || /^status$/i.test(rest)) return { action: "status" }
+  if (/^list$/i.test(rest) || /^hosts$/i.test(rest)) return { action: "list" }
+  const firstSpace = rest.search(/\s+/)
+  if (firstSpace < 0) {
+    return { action: "set", target: rest }
+  }
+  const target = rest.slice(0, firstSpace).trim()
+  const cwd = rest.slice(firstSpace).trim()
+  return { action: "set", target, ...(cwd ? { cwd } : {}) }
+}

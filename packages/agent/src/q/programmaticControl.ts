@@ -48,8 +48,10 @@ import {
 import {
   DESKTOP_CONTROL_MANIFEST_FILENAME,
   type AgentQActivityRecord,
+  type AgentQConnectedHostSummary,
   type AgentQControlStatus,
   type AgentQDesktopUiBridge,
+  type AgentQRoutingSnapshot,
   type AgentQSessionDetail,
   type AgentQSessionMessage,
   type AgentQSessionSummary,
@@ -59,6 +61,7 @@ import {
   type AgentQUiControlCommand,
   type DesktopControlDiscoveryManifest
 } from "./programmaticTypes.ts"
+import { discoverConnectedInferenceHosts } from "./remoteInferenceDiscovery.ts"
 
 export * from "./programmaticTypes.ts"
 
@@ -485,6 +488,20 @@ export class AgentQControlCoordinator {
           : this.engine.setCwd(nextCwd)
         return { ok: Boolean(applied), activeCwd: this.getActiveCwd() }
       }
+      case "set_inference_target": {
+        const target = cmd.target.trim() || "local"
+        const routing = this.uiBridge?.setInferenceTarget
+          ? await this.uiBridge.setInferenceTarget(target, cmd.conversationId)
+          : this.getRoutingSnapshot(cmd.conversationId)
+        return { ok: true, routing }
+      }
+      case "set_execution_target": {
+        const target = cmd.target.trim() || "local"
+        const routing = this.uiBridge?.setExecutionTarget
+          ? await this.uiBridge.setExecutionTarget(target, cmd.cwd, cmd.conversationId)
+          : this.getRoutingSnapshot(cmd.conversationId)
+        return { ok: true, routing }
+      }
       case "new_chat": {
         this.engine.setConversation("")
         this.uiBridge?.startNewChatInUi?.()
@@ -494,6 +511,64 @@ export class AgentQControlCoordinator {
         this.uiBridge?.focusWindow?.()
         return { ok: true }
       }
+    }
+  }
+
+  getRoutingSnapshot(conversationId?: string): AgentQRoutingSnapshot {
+    if (this.uiBridge?.getRoutingSnapshot) {
+      return this.uiBridge.getRoutingSnapshot(conversationId)
+    }
+    const remoteExec = this.engine.getConversationRemoteExecution(conversationId)
+    return {
+      inferenceTarget: "local",
+      executionTarget: remoteExec?.hostId ?? "local",
+      executionCwd: remoteExec?.cwd ?? this.getActiveCwd(),
+      secretEgressPolicy: "scrub_secrets",
+      failoverPolicy: "ask",
+      shareInferenceOverTailnet: false,
+      idleUnloadMin: 15
+    }
+  }
+
+  async listConnectedHosts(opts?: {
+    readonly force?: boolean | undefined
+  }): Promise<ReadonlyArray<AgentQConnectedHostSummary>> {
+    if (this.uiBridge?.listConnectedHosts) {
+      return await this.uiBridge.listConnectedHosts(opts)
+    }
+    const discovered = await discoverConnectedInferenceHosts({ probeTimeoutMs: 1_500 }).catch(() => [])
+    return discovered.map((h) => ({
+      hostId: h.hostId,
+      hostLabel: h.hostLabel,
+      hostname: h.hostname,
+      os: h.os,
+      source: h.source,
+      baseUrl: h.baseUrl,
+      ...(h.tailnetIpv4 ? { tailnetIpv4: h.tailnetIpv4 } : {}),
+      directP2p: h.directP2p,
+      ...(h.rttMs !== undefined ? { rttMs: h.rttMs } : {}),
+      online: h.online,
+      state: h.state,
+      backend: h.backend,
+      ...(h.gpuName ? { gpuName: h.gpuName } : {}),
+      ...(h.vramTotalGb !== undefined ? { vramTotalGb: h.vramTotalGb } : {}),
+      ...(h.vramFreeGb !== undefined ? { vramFreeGb: h.vramFreeGb } : {}),
+      activeModelId: h.activeModelId,
+      contextTokens: h.contextTokens,
+      mtpReady: h.mtpReady,
+      visionReady: h.visionReady,
+      ...(h.measuredTokPerSec !== undefined ? { measuredTokPerSec: h.measuredTokPerSec } : {}),
+      queueDepth: h.queueDepth
+    }))
+  }
+
+  async qualifyInferenceHost(hostIdOrUrl?: string): Promise<Record<string, unknown>> {
+    if (this.uiBridge?.qualifyInferenceHost) {
+      return await this.uiBridge.qualifyInferenceHost(hostIdOrUrl)
+    }
+    return {
+      ok: false,
+      error: "Host qualification requires an active Desktop AgentQSplitRouter bridge."
     }
   }
 
@@ -703,6 +778,12 @@ export class AgentQControlCoordinator {
     const unsub = req.onEvent ? this.subscribeSessionEvents(convId, req.onEvent) : null
 
     try {
+      if (req.inferenceHost && this.uiBridge?.setInferenceTarget) {
+        await this.uiBridge.setInferenceTarget(req.inferenceHost, convId)
+      }
+      if (req.executionHost && this.uiBridge?.setExecutionTarget) {
+        await this.uiBridge.setExecutionTarget(req.executionHost, req.executionCwd ?? cwd, convId)
+      }
       if (this.uiBridge) {
         if (syncUi) {
           this.uiBridge.setSelectedModel(model)

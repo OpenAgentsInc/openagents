@@ -26,6 +26,7 @@ import {
   SettingsSectionHeader
 } from "@openagentsinc/ui/workbench"
 import { formatAppEnvironmentSummary } from "../../components/AppEnvironments.ts"
+import { TailnetInferenceSharingCard } from "../../components/TailnetInferenceSharingCard.ts"
 import { type AppModel, DEFAULT_APP_MODELS } from "../schemas.ts"
 import {
   DEFAULT_ERGO_URL_PLACEHOLDER,
@@ -367,6 +368,14 @@ export const renderAppSettingsPane = (
           // 3b. Local Models (Psionic) — strictly Electron-only
           showLocalModelsCard && model.localModel !== null
             ? renderLocalModelsSettingsCard(h, model, model.localModel)
+            : null,
+
+          // 3b-0. Agent Q Split Inference & Tailscale Sharing — Electron-only (#14393 Wave S4)
+          showLocalModelsCard
+            ? TailnetInferenceSharingCard(h, {
+                key: "app-settings-tailnet-inference-sharing",
+                props: {}
+              })
             : null,
 
           // 3b-i. Fireworks AI (DeepSeek V4.1 Flash Ultra-fast) — Electron-only

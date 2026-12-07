@@ -30,7 +30,10 @@ import { OpenAgentsEngine } from "../OpenAgentsEngine.ts"
 import {
   AgentQControlCoordinator,
   discoverDesktopControlManifest,
+  type AgentQConnectedHostSummary,
   type AgentQControlStatus,
+  type AgentQDesktopUiBridge,
+  type AgentQRoutingSnapshot,
   type AgentQSessionDetail,
   type AgentQSessionSummary,
   type AgentQStreamEvent,
@@ -256,6 +259,51 @@ export class AgentQClient {
     return await this.requestJson("GET", "/v1/agent-q/ledger", undefined, 10_000)
   }
 
+  async hosts(opts?: { readonly refresh?: boolean | undefined }): Promise<{
+    readonly ok: boolean
+    readonly hosts: ReadonlyArray<AgentQConnectedHostSummary>
+    readonly routing: AgentQRoutingSnapshot | null
+  }> {
+    const qs = opts?.refresh ? "?refresh=1" : ""
+    return await this.requestJson("GET", `/v1/agent-q/hosts${qs}`, undefined, 10_000)
+  }
+
+  async qualifyHost(host?: string): Promise<Record<string, unknown>> {
+    return await this.requestJson(
+      "POST",
+      "/v1/agent-q/hosts/qualify",
+      host ? { host } : {},
+      60_000
+    )
+  }
+
+  async setInferenceTarget(target: string, conversationId?: string): Promise<Record<string, unknown>> {
+    return await this.requestJson(
+      "POST",
+      "/v1/ui/control",
+      { action: "set_inference_target", target, ...(conversationId ? { conversationId } : {}) },
+      10_000
+    )
+  }
+
+  async setExecutionTarget(
+    target: string,
+    cwd?: string,
+    conversationId?: string
+  ): Promise<Record<string, unknown>> {
+    return await this.requestJson(
+      "POST",
+      "/v1/ui/control",
+      {
+        action: "set_execution_target",
+        target,
+        ...(cwd ? { cwd } : {}),
+        ...(conversationId ? { conversationId } : {})
+      },
+      15_000
+    )
+  }
+
   async runTurn(req: Omit<AgentQTurnRequest, "onEvent">): Promise<AgentQTurnResult> {
     const sessionId = req.conversationId?.trim() || (await this.createSession({
       model: req.model,
@@ -274,6 +322,9 @@ export class AgentQClient {
         ...(req.title ? { title: req.title } : {}),
         ...(req.syncUi !== undefined ? { syncUi: req.syncUi } : {}),
         ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+        ...(req.inferenceHost ? { inferenceHost: req.inferenceHost } : {}),
+        ...(req.executionHost ? { executionHost: req.executionHost } : {}),
+        ...(req.executionCwd ? { executionCwd: req.executionCwd } : {}),
         stream: false
       },
       timeoutMs + 5_000
@@ -302,6 +353,9 @@ export class AgentQClient {
           ...(req.title ? { title: req.title } : {}),
           ...(req.syncUi !== undefined ? { syncUi: req.syncUi } : {}),
           ...(req.timeoutMs !== undefined ? { timeoutMs: req.timeoutMs } : {}),
+          ...(req.inferenceHost ? { inferenceHost: req.inferenceHost } : {}),
+          ...(req.executionHost ? { executionHost: req.executionHost } : {}),
+          ...(req.executionCwd ? { executionCwd: req.executionCwd } : {}),
           stream: true
         }),
         signal: AbortSignal.timeout(timeoutMs + 5_000)
@@ -415,6 +469,7 @@ export interface ProgrammaticAgentQOptions {
   readonly configDir?: string | undefined
   readonly databasePath?: string | undefined
   readonly bearerToken?: string | undefined
+  readonly uiBridge?: AgentQDesktopUiBridge | undefined
 }
 
 export interface ProgrammaticAgentQHandle {
@@ -481,7 +536,10 @@ export async function createProgrammaticAgentQ(
   engine.setModel(AGENT_Q_MODEL_OPTION_ID)
   await engine.start()
 
-  const coordinator = new AgentQControlCoordinator({ engine })
+  const coordinator = new AgentQControlCoordinator({
+    engine,
+    ...(opts?.uiBridge ? { uiBridge: opts.uiBridge } : {})
+  })
   const bearerToken = opts?.bearerToken?.trim() || randomBytes(32).toString("hex")
 
   const server = http.createServer((req, res) => {

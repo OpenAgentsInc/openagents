@@ -113,6 +113,9 @@ export interface AgentQTurnRequest {
   readonly title?: string | undefined
   readonly syncUi?: boolean | undefined
   readonly timeoutMs?: number | undefined
+  readonly inferenceHost?: string | undefined
+  readonly executionHost?: string | undefined
+  readonly executionCwd?: string | undefined
   readonly onEvent?: ((event: AgentQStreamEvent) => void) | undefined
 }
 
@@ -138,8 +141,49 @@ export type AgentQUiControlCommand =
   | { readonly action: "select_model"; readonly model: string }
   | { readonly action: "select_conversation"; readonly conversationId: string }
   | { readonly action: "set_cwd"; readonly cwd: string }
+  | { readonly action: "set_inference_target"; readonly target: string; readonly conversationId?: string | undefined }
+  | {
+      readonly action: "set_execution_target"
+      readonly target: string
+      readonly cwd?: string | undefined
+      readonly conversationId?: string | undefined
+    }
   | { readonly action: "new_chat" }
   | { readonly action: "focus_window" }
+
+export interface AgentQConnectedHostSummary {
+  readonly hostId: string
+  readonly hostLabel: string
+  readonly hostname: string
+  readonly os: string
+  readonly source: "tailscale" | "fleet" | "manual"
+  readonly baseUrl: string
+  readonly tailnetIpv4?: string | undefined
+  readonly directP2p: boolean
+  readonly rttMs?: number | undefined
+  readonly online: boolean
+  readonly state: string
+  readonly backend: "cuda" | "metal" | "none"
+  readonly gpuName?: string | undefined
+  readonly vramTotalGb?: number | undefined
+  readonly vramFreeGb?: number | undefined
+  readonly activeModelId: string
+  readonly contextTokens: number
+  readonly mtpReady: boolean
+  readonly visionReady: boolean
+  readonly measuredTokPerSec?: number | undefined
+  readonly queueDepth: number
+}
+
+export interface AgentQRoutingSnapshot {
+  readonly inferenceTarget: string
+  readonly executionTarget: string
+  readonly executionCwd: string
+  readonly secretEgressPolicy: "scrub_secrets" | "raw_owner_only"
+  readonly failoverPolicy: "ask" | "fallback_local" | "fail_closed"
+  readonly shareInferenceOverTailnet: boolean
+  readonly idleUnloadMin: number
+}
 
 export interface AgentQDesktopUiBridge {
   readonly getSelectedModel: () => string
@@ -160,6 +204,25 @@ export interface AgentQDesktopUiBridge {
     | (() =>
         | Promise<ReadonlyArray<Record<string, unknown>>>
         | ReadonlyArray<Record<string, unknown>>)
+    | undefined
+  readonly listConnectedHosts?:
+    | ((opts?: { readonly force?: boolean | undefined }) => Promise<ReadonlyArray<AgentQConnectedHostSummary>>)
+    | undefined
+  readonly getRoutingSnapshot?:
+    | ((conversationId?: string | undefined) => AgentQRoutingSnapshot)
+    | undefined
+  readonly setInferenceTarget?:
+    | ((target: string, conversationId?: string | undefined) => Promise<AgentQRoutingSnapshot> | AgentQRoutingSnapshot)
+    | undefined
+  readonly setExecutionTarget?:
+    | ((
+        target: string,
+        cwd?: string | undefined,
+        conversationId?: string | undefined
+      ) => Promise<AgentQRoutingSnapshot> | AgentQRoutingSnapshot)
+    | undefined
+  readonly qualifyInferenceHost?:
+    | ((hostIdOrUrl?: string | undefined) => Promise<Record<string, unknown>>)
     | undefined
   readonly getExtraStatus?: (() => Record<string, unknown>) | undefined
 }

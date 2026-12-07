@@ -265,7 +265,10 @@ export class Qwen4TelemetryHub {
   }
 
   public recordTurnTelemetry(telemetry: PsionicTurnTelemetry): void {
-    if (!isQwen4ModelId(telemetry.modelId) && !isQwen4ModelId(this.deps.getSelectedModel())) {
+    if (
+      !this.isQwen4OrAgentQ(telemetry.modelId ?? "") &&
+      !this.isQwen4OrAgentQ(this.deps.getSelectedModel())
+    ) {
       return
     }
     this.promptTokens = telemetry.promptTokens
