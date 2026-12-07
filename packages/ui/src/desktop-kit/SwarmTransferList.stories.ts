@@ -71,8 +71,8 @@ export default defineStories({
     Selected: {
       args: { selected: "qwen3" },
       render: (h, args, ctx) =>
-        h.div.style({ display: "flex", gap: "24px", alignItems: "flex-start" }).children(
-          h.div.style({ flex: "1 1 auto", minWidth: "0" }).children(
+        h.div.style({ display: "flex", flexWrap: "wrap", gap: "24px", alignItems: "flex-start" }).children(
+          h.div.style({ flex: "1 1 320px", minWidth: "0" }).children(
             SwarmTransferList(h, {
               items: transfers(args.selected),
               onSelect: (id) => ctx.set("selected", (id === args.selected ? "none" : id) as typeof args.selected),

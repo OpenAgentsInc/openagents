@@ -92,26 +92,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.oa-swarm-row-toggle,
-.oa-swarm-empty-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--oa-ink-muted);
-  cursor: pointer;
-}
-
-.oa-swarm-row-toggle:hover,
-.oa-swarm-empty-action:hover {
-  background: var(--oa-surface-1);
-  color: var(--oa-ink-primary);
-}
-
 .oa-swarm-empty {
   display: flex;
   align-items: center;
