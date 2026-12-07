@@ -31,6 +31,8 @@ final class VoiceDictationController: ObservableObject {
     var speechRate: Float = 0.52
     var vadSilenceCommitMs: Int64 = 1200
     var autoSpeakEnabled: Bool = false
+    /// Enforces on-device speech recognition in Local track when supported by the device (#14460 Wave T2).
+    var preferOnDeviceRecognition: Bool = true
 
     var onStateChanged: (() -> Void)?
     var onAudioLevel: ((Float) -> Void)?
@@ -339,6 +341,9 @@ final class VoiceDictationController: ObservableObject {
 
             let request = SFSpeechAudioBufferRecognitionRequest()
             request.shouldReportPartialResults = true
+            if preferOnDeviceRecognition && recognizer.supportsOnDeviceRecognition {
+                request.requiresOnDeviceRecognition = true
+            }
             self.recognitionRequest = request
 
             let inputNode = audioEngine.inputNode

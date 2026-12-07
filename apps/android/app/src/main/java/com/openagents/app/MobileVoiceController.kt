@@ -35,6 +35,8 @@ class MobileVoiceController(context: Context) {
     @Volatile var autoSpeakEnabled = false
     @Volatile var speechRateMultiplier = 1.0
     @Volatile var vadSilenceCommitMs = 1200L
+    /// Enforces offline/on-device speech recognition in Local track (#14460 Wave T2).
+    @Volatile var preferOfflineRecognition = true
     @Volatile var errorMessage: String? = null
         private set
 
@@ -288,6 +290,7 @@ class MobileVoiceController(context: Context) {
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, preferOfflineRecognition)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, vadSilenceCommitMs)
         }
         try {
