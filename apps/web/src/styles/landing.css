@@ -1,0 +1,271 @@
+@layer oa.overrides {
+/* ============================================================================
+ * The public home page (docs/design/DESIGN-SYSTEM.md §5.6).
+ * The mark, one headline, one line, one download row, and the features as
+ * two-tone statements on a hairline spline. Tokens only. The type steps carry
+ * their literal value as a fallback, as the kit primitives do.
+ * ========================================================================== */
+
+/* The one scroll container. The page itself never scrolls or bounces. */
+.oa-lp-shell {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: none;
+  background: var(--oa-void);
+  color: var(--oa-ink-body);
+  font-family: var(--font-sans);
+  font-size: var(--text-ui, 0.8125rem);
+  line-height: 18px;
+  -webkit-font-smoothing: antialiased;
+}
+
+.oa-lp-nav,
+.oa-lp-footer {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  width: 100%;
+  max-width: 1184px;
+  margin: 0 auto;
+  padding: 24px 48px;
+}
+
+.oa-lp-footer {
+  color: var(--oa-ink-muted);
+  font-size: var(--text-micro, 0.75rem);
+  line-height: 16px;
+}
+
+.oa-lp-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  color: var(--oa-ink-primary);
+  font-size: var(--text-heading, 0.9375rem);
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  text-decoration: none;
+}
+
+.oa-lp-nav-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 24px;
+}
+
+.oa-lp-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  color: var(--oa-ink-body);
+  text-decoration: none;
+  transition: color var(--oa-dur-fast) var(--oa-ease);
+}
+
+.oa-lp-footer .oa-lp-link {
+  color: var(--oa-ink-muted);
+}
+
+.oa-lp-link:hover,
+.oa-lp-link:focus-visible {
+  color: var(--oa-ink-primary);
+}
+
+.oa-lp-main {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 72px;
+  width: 100%;
+  max-width: 1184px;
+  margin: 0 auto;
+  padding: 32px 48px 56px;
+}
+
+/* ── Hero ────────────────────────────────────────────────────────────────── */
+
+.oa-lp-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+/* The mark on a hairline tile. Never a plain circle. */
+.oa-lp-mark {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--oa-hairline);
+  border-radius: var(--oa-radius-card);
+  background: var(--oa-surface-0);
+  color: var(--oa-ink-primary);
+}
+
+.oa-lp-title {
+  margin: 28px 0 0;
+  color: var(--oa-ink-primary);
+  font-size: var(--text-display, 2rem);
+  font-weight: 500;
+  line-height: 38px;
+  letter-spacing: -0.03em;
+}
+
+.oa-lp-subtitle {
+  margin: 8px 0 0;
+  color: var(--oa-ink-body);
+  font-size: var(--text-body, 0.875rem);
+  line-height: 22px;
+  letter-spacing: -0.006em;
+}
+
+.oa-lp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 28px;
+}
+
+.oa-lp-actions .oa-btn-inner {
+  gap: 8px;
+}
+
+.oa-lp-detail {
+  margin: 12px 0 0;
+  color: var(--oa-ink-muted);
+  font-size: var(--text-micro, 0.75rem);
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+.oa-lp-other.oa-btn {
+  margin-top: 4px;
+  color: var(--oa-ink-muted);
+}
+
+.oa-lp-platforms {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 20px;
+}
+
+.oa-lp-platforms[hidden] {
+  display: none;
+}
+
+/* ── Features: the mark, a hairline spline, two-tone statements ──────────── */
+
+.oa-lp-features {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  max-width: 100%;
+}
+
+.oa-lp-spline {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+}
+
+.oa-lp-spline .oa-lp-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--oa-radius-control);
+}
+
+.oa-lp-spline > svg {
+  display: block;
+  flex: none;
+}
+
+.oa-lp-spline > svg path {
+  stroke: var(--oa-hairline-strong);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.oa-lp-statements {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Each row is as tall as one spline step, so curve and line meet. */
+.oa-lp-statements li {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 44px;
+}
+
+/* Phone: no spline. The statements become a calm single column. */
+@media (max-width: 720px) {
+  .oa-lp-nav,
+  .oa-lp-footer {
+    padding: 16px 24px;
+  }
+
+  .oa-lp-nav-links {
+    gap: 0 16px;
+  }
+
+  .oa-lp-main {
+    gap: 48px;
+    padding: 32px 24px 48px;
+  }
+
+  .oa-lp-spline {
+    display: none;
+  }
+
+  .oa-lp-features {
+    align-self: stretch;
+    justify-content: flex-start;
+  }
+
+  .oa-lp-statements {
+    width: 100%;
+    border-top: 1px solid var(--oa-hairline-subtle);
+  }
+
+  .oa-lp-statements li {
+    height: auto;
+    min-height: 44px;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--oa-hairline-subtle);
+  }
+
+  .oa-lp-statements .oa-inline-pair {
+    white-space: normal;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oa-lp-link {
+    transition: none;
+  }
+}
+}

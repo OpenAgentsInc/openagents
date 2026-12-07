@@ -6,6 +6,7 @@ import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest"
 import { Effect, Layer, PubSub, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { App } from "../client/App.ts"
+import { HOME_FEATURES } from "../client/pages/HomePage.ts"
 import {
   ApproveCommand,
   CommandAck,
@@ -265,7 +266,7 @@ describe("ChatFlow Play & SSR", () => {
       assert.include(result.adopted, "/App/Composer[composer-demo]")
     }))
 
-  it.effect("renders product-first Landing Page on / via SSR with clear downloads, feature screenshots, and no forced login", () =>
+  it.effect("renders the home page on / via SSR with one download row, two-tone features, and no forced login", () =>
     Effect.gen(function*() {
       const ssrLayer = Layer.mergeAll(
         Router.memory({ routes: AppRoute, url: "/" }),
@@ -279,12 +280,22 @@ describe("ChatFlow Play & SSR", () => {
       )
       assert.isTrue(result.html.includes("One coding agent. Every device."))
       assert.isTrue(result.html.includes("/download/latest/openagents-desktop-mac-arm64.dmg"))
-      assert.isTrue(result.html.includes("/landing/01-chat-tools.webp"))
-      assert.isTrue(result.html.includes("Chat &amp; Tools"))
-      assert.isTrue(result.html.includes("Every Device"))
-      assert.isTrue(result.html.includes("Local &amp; Cloud"))
-      assert.isTrue(result.html.includes("Clear Usage"))
-      assert.isTrue(result.html.includes("Open Source"))
+      assert.isTrue(result.html.includes("Download for macOS"))
+      assert.isTrue(result.html.includes("Other platforms"))
+      for (const feature of HOME_FEATURES) {
+        assert.isTrue(result.html.includes(feature.thing), feature.thing)
+      }
+      // No links to routes this app does not serve, and no stale screenshots.
+      assert.isFalse(result.html.includes('href="/download"'))
+      assert.isFalse(result.html.includes('href="/changelog"'))
+      assert.isFalse(result.html.includes("/landing/"))
+      // The whole page stays inside its 180-word budget.
+      const words = result.html
+        .replace(/<(script|style)[\s\S]*?<\/\1>/g, " ")
+        .replace(/<[^>]+>/g, " ")
+        .split(/\s+/)
+        .filter((word) => /[A-Za-z0-9]/.test(word))
+      assert.isAtMost(words.length, 180)
       // No forced OAuth sign-in wall on /
       assert.isFalse(result.html.includes("Continue with Google"))
       assert.include(result.adopted, "/App")

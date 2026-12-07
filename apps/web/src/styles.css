@@ -3,7 +3,7 @@
 @source "../../../packages/ui/src";
 @source "./";
 @import "@openagentsinc/ui/styles/index.css";
-@import "./styles/home-countdown.css";
+@import "./styles/landing.css";
 @import "./styles/public-projects.css";
 @import "./styles/login.css";
 @import "./styles/qwen4-viz.css";
