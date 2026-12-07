@@ -1080,15 +1080,17 @@
     position: relative;
     min-width: 0;
   }
-  /* The rail: a 1px hairline from under this node to above the next one. */
+  /* The rail: a 1px hairline from the bottom edge of this node to the top edge
+     of the next one, so every pair of nodes is joined with no break. */
   .oa-rail-step:not(:last-child)::before {
     content: "";
     position: absolute;
     left: calc(var(--_rail-node) / 2 - 0.5px);
-    top: calc((var(--_rail-row) + var(--_rail-node)) / 2 + 4px);
-    bottom: calc(-1 * var(--_rail-gap) - (var(--_rail-row) - var(--_rail-node)) / 2 + 4px);
+    top: calc((var(--_rail-row) + var(--_rail-node)) / 2);
+    bottom: calc(-1 * var(--_rail-gap) - (var(--_rail-row) - var(--_rail-node)) / 2);
     width: 1px;
     background: var(--_hairline);
+    pointer-events: none;
   }
   .oa-rail-step[data-before-gap="true"]::before {
     bottom: 0;
@@ -1249,7 +1251,8 @@
   /* Gap: a dotted segment for time that passed. */
   .oa-rail-gap {
     height: 24px;
-    margin: calc(-1 * var(--_rail-gap) + 4px) 0 calc(-1 * var(--_rail-gap) + 4px)
+    margin: calc(-1 * var(--_rail-gap)) 0
+      calc(-1 * var(--_rail-gap) - (var(--_rail-row) - var(--_rail-node)) / 2)
       calc(var(--_rail-node) / 2 - 0.5px);
     border-left: 1px dotted var(--_hairline-strong);
   }

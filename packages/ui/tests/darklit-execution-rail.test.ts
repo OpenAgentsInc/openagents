@@ -214,6 +214,10 @@ describe("ExecutionRail (#14429, COMPONENT-LIBRARY §4.22)", () => {
     const rail = cssRule(css, ".oa-rail-step:not(:last-child)::before")
     expect(rail).toContain("width: 1px")
     expect(rail).toContain("background: var(--_hairline)")
+    // The line joins node edge to node edge: the same length between every pair of steps.
+    expect(rail).toContain("top: calc((var(--_rail-row) + var(--_rail-node)) / 2)")
+    expect(rail).toContain("bottom: calc(-1 * var(--_rail-gap) - (var(--_rail-row) - var(--_rail-node)) / 2)")
+    expect(rail).not.toContain("4px")
     expect(cssRule(css, ".oa-rail-gap {")).toContain("border-left: 1px dotted var(--_hairline-strong)")
     expect(cssRule(css, ".oa-rail-details {")).toContain("oa-rail-reveal var(--_dur-base) var(--_ease)")
     const reduced = css.slice(css.indexOf(".oa-rail-branch-button:focus-visible"))
