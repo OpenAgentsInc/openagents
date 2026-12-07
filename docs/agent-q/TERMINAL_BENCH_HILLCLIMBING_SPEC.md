@@ -133,9 +133,12 @@ Every candidate improvement ascends a strict cost-gated funnel designed to kill 
 ```mermaid
 flowchart TD
     H["0. Pre-Register Hypothesis\n~/.openagents/tbench/claims/<exp-id>.json"] --> R0
-    R0["Rung 0 — Deterministic Inner Loop (< 45 s, $0.00)\nATIF-v1.8 replayFixture + coax mutate (0 survivors) + Contamination Scan"]
-    R0 -->|"Pass"| R1["Rung 1 — Canary-8 Fast Screen (~8–12 min)\ntb41_dev_canary8 (8 stratified tasks, k=1 paired)\nSPRT Early Futility Bailout if regressions - wins >= 3"]
-    R0 -->|"Fail"| LOG0["Log Failure in experiment_ledger.jsonl\n& Roll Back Worktree"]
+    R0["Rung 0 — Deterministic Inner Loop (< 45 s, $0.00)\nATIF-v1.8 replayFixture + coax mutate (0 survivors) + Contamination Scan + 8-Win Smoke"]
+    R0 -->|"L1 / L2.5 / L4 Weight, Quant, Sidecar or LoRA"| R05["Rung 0.5 — Zero-Docker q-agentic-eval (< 3 min)\nAgenticPPL (obsgain-easy 2-bit cap) + c2_bpb_full + Closing-Token Log-Odds"]
+    R0 -->|"L3 / L5 Pure Harness, Policy or RLVR"| R1
+    R05 -->|"Pass (Non-regressing c2_bpb_full & close log-odds)"| R1["Rung 1 — Canary-8 Fast Screen (~8–12 min)\ntb41_dev_canary8 (8 stratified tasks, k=1 paired)\nSPRT Early Futility Bailout if regressions - wins >= 3"]
+    R05 -->|"Fail"| LOG0["Log Failure in experiment_ledger.jsonl\n& Roll Back Worktree"]
+    R0 -->|"Fail"| LOG0
     R1 -->|"Net >= 0 passes OR -15% Turns/T_agent at parity"| R2["Rung 2 — Full Dev-24 + Leave-One-Out Ablation (~35–50 min)\ntb41_dev (24 tasks) + tb2_anchor12_dev + --disable-plugin check"]
     R1 -->|"Futility / Regression"| LOG0
     R2 -->|"Beats Champion on L(pi) & Pass@1"| R3["Rung 3 — Blind Confirm-15 Quarantine Gate (Judge Only)\ntb41_confirm (15 unseen tasks x k=3 = 45 paired trials)\nCh 274 4-Gate Quarantine + Exact McNemar & Cluster Bootstrap"]
@@ -144,6 +147,8 @@ flowchart TD
     R3 -->|"Quarantined (Gate Failed)"| LOGQ["Atomic Rollback + Commit Negative Receipt\n& Distill Why Transfer Failed in tbench-lessons-log.md"]
     PROM -. "Major Phase / RC Cut Only" .-> R4["Rung 4 — Sealed Vault Audit\ntb41_vault (12) + tb2_vault10 (10) -> Measure Generalization Gap"]
 ```
+
+> **Rung 0.5 Scope Boundary (`AP-GATE-BOUNDARY`, [`AGENTIC_PRETRAINING_SPEC.md`](AGENTIC_PRETRAINING_SPEC.md) §2.4):** Teacher-forced `AgenticPPL` (`obsgain-easy`, $\rho = +0.79$ held-out TB rank) and `c2_bpb_full` (`Tool args + 0.1 thinking` BPB) screen **pre-training architectures, continual mid-training, SFT, LoRA ranks, and weight/KV quantization** in `< 3 min` with zero Docker overhead. Never use Rung 0.5 alone to reject **RLVR (`GSPO`/`GRPO`)** or **L3 harness/symbolic ledger** candidates, which improve multi-turn action selection without moving single-pass teacher-forced NLL.
 
 ### 4.1 Unbiased Estimators & Statistical Tests
 
@@ -180,7 +185,7 @@ A candidate promotes to `origin/main` Champion if and only if **all four gates h
 1. **Gate 1 (`decision-v1` Capability OR Pareto Efficiency):**
    - *Capability Promotion:* $\Delta \text{Pass@1}_{\text{Confirm}} > 2\hat{\sigma}_{\text{noise}}$ (or $n_{01} - n_{10} \ge 3$ with $n_{10} \le 1$ on `tb41_confirm` and `0` regressions on `tb2_anchor12_dev`), **OR**
    - *Efficiency Promotion (at Strictly Non-Regressing `Pass@1`, $n_{01} \ge n_{10}$ and $n_{10} = 0$):* Paired 95% cluster bootstrap CI for $\Delta \mathcal{L}(\pi)$ or $\Delta T_{\text{agent}}$ is strictly negative by $\ge 15\%$.
-2. **Gate 2 (`probability-v2` & Calibration):** Session `Prediction Calibration (%)` (`Predict-Before-Verify` match rate) and Qwen4 log-loss / QSA top-512 block overlap do not degrade (`ΔPPL < 0.005` for any L1/L4 weight or KV change).
+2. **Gate 2 (`probability-v2` — `q-agentic-eval` & Calibration):** Session `Prediction Calibration (%)` (`Predict-Before-Verify` match rate) and QSA top-512 block overlap (`>= 99.5%`) do not degrade; for any L1/L2.5/L4 pre-train, mid-train, LoRA, or KV/weight quantization candidate, **`AgenticPPL`** (`obsgain-easy` 2-bit cap), **`c2_bpb_full`** (`Tool args + 0.1 thinking` BPB, `Δ <= +0.003`), and **closing-delimiter log-odds** (`Δlog_odds_close >= -0.15 nats` on `</parameter>` / `</tool_call>`) do not regress ([`AGENTIC_PRETRAINING_SPEC.md`](AGENTIC_PRETRAINING_SPEC.md) §2 — replacing raw full-trajectory `ΔPPL`, which correlates $\rho = -0.88$ with `Terminal-Bench` due to noisy terminal stdout; exempted for pure RLVR/`GSPO` checkpoints per `AP-GATE-BOUNDARY`).
 3. **Gate 3 (`Ch 234` & `#authority` Exactness):** `100%` bit-exact replay on all Class-E `exec-vm-v1` modules, `0` surviving `#authority` Coax mutants, and `0` intra-epoch `Snapshot B` prefix invalidations.
 4. **Gate 4 (`ext-eval-v2` Hardware Envelope):** Fits memory/TTFT/latency budgets across `16 GB` CUDA, `36 GB` Apple Silicon, and `128 GB` Apple Silicon tiers, and passes packaged Desktop smoke (`OA_SMOKE_EXIT=1 OA_SMOKE_TBENCH=1`).
 
@@ -296,8 +301,11 @@ Running 4 concurrent `Qwen4-35B-A3B` sessions on one GPU invalidates `T_agent` c
   - Reading `ATIF-v1.8` logs, writing code in isolated git worktrees, running `pnpm check:packages`, `vitest`, `coax test`, `coax mutate`, and deterministic `replayFixture.ts` (`Rung 0`).
   - Pre-building `TB 4.1` Docker images (`docker build`), bounded by `~/.openagents/tbench/scheduler/docker-build-{1,2}.lock` (`MAX_DOCKER_BUILDS = 2`) so `apt`/`pip`/`cargo` builds never starve host RAM or disk I/O.
 - **Single-Tenant GPU Evaluation Lane (`~/.openagents/tbench/scheduler/gpu-<host>-<gpuIdx>.lock`):**
-  - Acquired **only** during active `Rung 1`, `Rung 2`, or `Rung 3` model inference after all task images for that slice are already warm in local `docker images`.
+  - **Mandatory Pre-Queue Fast Smoke (`< 30 s`):** Any candidate touching L1/L2/L4 kernels, weights, or serving must pass an 8-window `256`-row-padded `causal_check` (`<= 4.6e-5` prefill/decode parity) + 1-turn live `<tool_call>` parse smoke *before* entering the GPU queue (eliminating the `10.1%` runtime-crash waste observed in large multi-agent swarms; [`AGENTIC_PRETRAINING_SPEC.md`](AGENTIC_PRETRAINING_SPEC.md) §5.5).
+  - **Queue-Age Preservation Across Candidate Hot-Swaps (`firstQueuedAtMs`):** Each `Proposer` holds at most `1` pending FIFO ticket in `gpu-<host>-<gpuIdx>.queue.json`. If a `Proposer` spots a bug or rebases onto a newly promoted Champion while waiting in queue, hot-swapping its queued `commitSha` (after re-passing `< 30 s` smoke) **preserves `firstQueuedAtMs`** rather than resetting queue position to the back of the line (directly eliminating the `70.5%` self-cancellation queue-wait loss measured across `4,921` agent-hours in `SWE-PreTrain`).
+  - Acquired **only** during active `Rung 0.5`, `Rung 1`, `Rung 2`, or `Rung 3` model inference after all task images for that slice are already warm in local `docker images`.
   - Within a single evaluation arm, `N_CONCURRENT_TRIALS = 1` is mandatory when measuring `T_agent` / TTFT / tok/s parity; `N_CONCURRENT_TRIALS = 2` is permitted *only* when `psionic-qwen4-serve` is configured with 2 pre-allocated isolated KV slots on `>= 64 GB` hosts and **both** Champion and Candidate run under the identical `N_CONCURRENT_TRIALS = 2` setting.
+  - **Shadow-Verified 4-Step Stuck Rule & Honest `Pass@k` / Best-of-$N$ Reporting:** Supplement `falsifiedDeadEnds` with deterministic early termination/recompile on `4` consecutive identical `(normalized_action, normalized_observation_hash)` pairs (`McNemar p = 1.0`, `0` lost solves across `182` paired episodes). When running `k > 1` multi-rollout studies, report unbiased Chen `Pass@k` alongside any zero-cost `finish`/clean-verify-first selector (`AGENTIC_PRETRAINING_SPEC.md` §6) — never conflate `k`-sample selector scores with single-rollout `Pass@1`.
 - **Multi-Host Horizontal Scaling:**
   - **`macbook-pro-m5` (`128 GB` Metal 4):** Runs `gpu-m5max-0` (`tb41` non-CUDA tasks + packaged Desktop `/tbench` E2E verification).
   - **`coderos-4080` (`16 GB` RTX 4080 CUDA, Linux `x86_64`):** Runs `gpu-rtx4080-0` **including** `gpus=1` tasks (`jax-speedrun-gpu`, `math-eval-grader`) and native `x86_64`-only tasks (`uefi-bootkit`).
@@ -310,7 +318,7 @@ Agents share knowledge through **three structured channels**—never unstructure
 
 1. **Before Starting (`Read-Before-Claim`):** Every agent reads `experiment_ledger.jsonl` + `lessons/tbench-lessons-log.md`. If an agent proposes an idea similar to a `DEAD-TB-*` entry, it must explicitly state in `hypothesis` **what specific confounding flaw from `DEAD-TB-*` changed** (e.g., *"Unlike `DEAD-TB-002` which injected prose hints, this change filters chunks deterministically in `Operation` code"*); otherwise the hypothesis is rejected pre-run.
 2. **Upon Promotion (`Rebase-and-Compound`):** Whenever `Judge` pushes a promoted Champion to `origin/main`, active `Proposer` worktrees rebase onto the new `origin/main` before entering Rung 2/3 so every subsequent candidate stacks *on top of* the latest verified win (detecting interaction regressions early).
-3. **Cross-Node Mesh (`NIP-OPT`):** Verified promotions emit PQ-signed `openagents.agent-q.nip-opt.v1` records (`protocols/proto/coder/agent-q-nip-opt-v1.json`) mapping `workload_fingerprint -> {profile_id, lora_sha256, class_e_modules, pass_bps, cand_loss_units}` so Pylon and Desktop nodes across machines adopt winning configurations with cryptographic provenance.
+3. **Cross-Node Mesh (`NIP-OPT`) & Decentralized `git-bug` Forum (`Pumpkin` Pattern):** Verified promotions emit PQ-signed `openagents.agent-q.nip-opt.v1` records (`protocols/proto/coder/agent-q-nip-opt-v1.json`) mapping `workload_fingerprint -> {profile_id, lora_sha256, class_e_modules, pass_bps, cand_loss_units}` so Pylon and Desktop nodes across machines adopt winning configurations with cryptographic provenance. For multi-host swarms without a shared local `~/.openagents/tbench/` filesystem (`8–72` heterogeneous agents across `Agent Q`, `Antigravity`, `Claude`, and `Codex`), proposers push candidate branches as `<agent-id>/<exp-slug>` and replicate structured claims, autopsies, and `FRAC = 0.1` single-factor knockout tables via decentralized **`git-bug` issues** (`refs/bugs/*`, zero merge conflicts; see [`AGENTIC_PRETRAINING_SPEC.md`](AGENTIC_PRETRAINING_SPEC.md) §5.5).
 
 ### 6.5 Autonomous 24/7 Watchdogs, Timeouts & Disk Hygiene
 
