@@ -24,6 +24,7 @@ import {
 } from "../../settings/settingsSections.ts"
 import { type AppModel, DEFAULT_APP_MODELS } from "../schemas.ts"
 import {
+  isAgentQModel,
   isFireworksModel,
   isLocalPsionicModel,
   isPsionicErgoLocalModel,
@@ -97,12 +98,16 @@ export const renderAppSettingsPane = (
       : null
   const creditsDetail = creditsSource ?? expiryHint ?? undefined
 
-  const modelItems = (model.availableModels.length > 0
+  const rawModelItems = model.availableModels.length > 0
     ? model.availableModels
     : DEFAULT_APP_MODELS
-  ).map((m) => ({
+  const ensuredModelItems = rawModelItems.some((m) => isAgentQModel(m.id))
+    ? rawModelItems
+    : [DEFAULT_APP_MODELS[0]!, ...rawModelItems]
+  const modelItems = ensuredModelItems.map((m) => ({
     value: m.id,
-    label: m.name
+    label: m.name,
+    ...(!isAgentQModel(m.id) ? { disabled: true } : {})
   }))
 
   const activeHost =

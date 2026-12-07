@@ -2,6 +2,10 @@ import { Command, Component } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import {
+  CANONICAL_AGENT_Q_MODEL_ID,
+  isCanonicalAgentQModelId
+} from "@openagentsinc/shared/agent-q-routing.ts"
 import { ProposedPlanTask } from "@openagentsinc/shared/coordinator-planning.ts"
 import { isWebExtendedWorkspaceUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
 import { MANAGED_PROVIDER_ACCOUNT_ID, providerDisplayName } from "@openagentsinc/shared/provider-accounts.ts"
@@ -9,6 +13,7 @@ import type { ProjectLibraryItem } from "@openagentsinc/shared/teams-projects.ts
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 import { EMPTY_PROJECT_WORKFLOWS_SNAPSHOT } from "@openagentsinc/shared/workflows.ts"
 import { ErrorBanner, OfflineOutboxIndicator, renderTodosPanel, renderTranscript } from "@openagentsinc/ui/ai"
+import { buildComposerModelOptions } from "@openagentsinc/ui/composer"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { MoreMenu, PanelHeader, RingGlyph } from "@openagentsinc/ui"
 import { Icon } from "@openagentsinc/ui/icons"
@@ -2115,9 +2120,14 @@ export const ProjectWorkspacePage = Html.component({
                       OAComposer(h, {
                         key: `project-oa-composer-${project.id}`,
                         props: {
+                          models: buildComposerModelOptions(resolvedProviderAccounts).map((m) =>
+                            isCanonicalAgentQModelId(m.id)
+                              ? { ...m, disabled: false }
+                              : { ...m, disabled: true }
+                          ),
                           providerAccounts: [...resolvedProviderAccounts],
                           providerAccountId: effectiveCoordProviderAccountId,
-                          model: effectiveCoordModel === "" ? "local" : effectiveCoordModel,
+                          model: CANONICAL_AGENT_Q_MODEL_ID,
                           effort: effectiveCoordEffort,
                           runtimeMode: effectiveCoordRuntimeMode,
                           placeholder: "Ask anything",
@@ -2140,14 +2150,13 @@ export const ProjectWorkspacePage = Html.component({
                           voiceLevel: props.voiceLevel,
                           voicePartial: props.voicePartial,
                           voiceError: props.voiceError,
-                          allowMultiModel: !coordRunning,
+                          allowMultiModel: false,
                           testId: "prompt-input-group"
                         },
                         onEmit: {
                           Submitted: ({
                             prompt,
                             attachments,
-                            model: m,
                             providerAccountId,
                             harness,
                             effort,
@@ -2156,7 +2165,7 @@ export const ProjectWorkspacePage = Html.component({
                             ProjectWorkspacePageMessage.SubmittedCoordinatorPrompt({
                               prompt,
                               attachments: [...attachments],
-                              model: m,
+                              model: CANONICAL_AGENT_Q_MODEL_ID,
                               ...(providerAccountId !== undefined ? { providerAccountId } : {}),
                               ...(harness !== undefined ? { harness } : {}),
                               effort,

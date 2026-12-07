@@ -135,7 +135,7 @@ export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
             ]
           : []),
         {
-          label: "Choose Model…",
+          label: "Choose Agent…",
           accelerator: "CmdOrCtrl+'",
           click: () => callbacks.chooseModel()
         },

@@ -54,7 +54,9 @@ export const ModelPickerOptionSchema = Schema.Struct({
   verifiedVision: Schema.optional(Schema.Boolean),
   bootstrapStatusText: Schema.optional(Schema.String),
   contentionWarningText: Schema.optional(Schema.String),
-  searchTokens: Schema.optional(Schema.Array(Schema.String))
+  searchTokens: Schema.optional(Schema.Array(Schema.String)),
+  disabled: Schema.optional(Schema.Boolean),
+  disabledReason: Schema.optional(Schema.String)
 })
 export type ModelPickerOption = typeof ModelPickerOptionSchema.Type
 
@@ -228,6 +230,10 @@ export const formatComposerModelLabel = (
   if (!option) {
     const trimmed = fallbackId.trim()
     if (trimmed.length === 0) return { model: "Select model" }
+    const lower = trimmed.toLowerCase()
+    if (lower === "agent-q" || lower.startsWith("agent-q/")) {
+      return { model: "Agent Q" }
+    }
     const slashIdx = trimmed.indexOf("/")
     if (slashIdx > 0 && slashIdx + 1 < trimmed.length) {
       const provider = inferModelProvider({ id: trimmed })
@@ -237,6 +243,9 @@ export const formatComposerModelLabel = (
   }
   const provider = inferModelProvider(option)
   const cleaned = cleanModelDisplayName(option.name) || option.name || option.id
+  if (provider.id === "agent-q" && cleaned.toLowerCase() === "agent q") {
+    return { model: cleaned }
+  }
   return {
     provider: provider.chipLabel,
     model: cleaned
@@ -322,7 +331,7 @@ export const buildModelPickerSections = (input: {
     const favItems: Array<ModelPickerOption> = []
     for (const id of input.favorites) {
       const m = byId.get(id)
-      if (m && !listed.has(m.id)) {
+      if (m && m.disabled !== true && !listed.has(m.id)) {
         favItems.push(m)
         listed.add(m.id)
       }
@@ -340,7 +349,7 @@ export const buildModelPickerSections = (input: {
     for (const id of input.recent) {
       if (recentItems.length >= MAX_DISPLAYED_RECENT) break
       const m = byId.get(id)
-      if (m && !listed.has(m.id)) {
+      if (m && m.disabled !== true && !listed.has(m.id)) {
         recentItems.push(m)
         listed.add(m.id)
       }
@@ -557,14 +566,14 @@ const resolveActiveRow = (
 ): ModelPickerOption | null => {
   if (rows.length === 0) return null
   if (activeId.length > 0) {
-    const exact = rows.find((r) => r.id === activeId)
+    const exact = rows.find((r) => r.id === activeId && r.disabled !== true)
     if (exact) return exact
   }
   if (selectedModel.length > 0) {
-    const selected = rows.find((r) => r.id === selectedModel)
+    const selected = rows.find((r) => r.id === selectedModel && r.disabled !== true)
     if (selected) return selected
   }
-  return rows[0] ?? null
+  return rows.find((r) => r.disabled !== true) ?? rows[0] ?? null
 }
 
 /**
@@ -600,9 +609,9 @@ export const ModelPicker = Html.component({
 
     UpdatedQuery: ($, { value }) => {
       const rows = resolveVisibleRows($.props, value)
-      const nextActive = rows.some((r) => r.id === $.model.activeId)
+      const nextActive = rows.some((r) => r.id === $.model.activeId && r.disabled !== true)
         ? $.model.activeId
-        : (rows[0]?.id ?? "")
+        : (rows.find((r) => r.disabled !== true)?.id ?? rows[0]?.id ?? "")
       return $.evolve({
         query: value,
         activeId: nextActive
@@ -610,7 +619,7 @@ export const ModelPicker = Html.component({
     },
 
     MovedActive: ($, { delta }) => {
-      const rows = resolveVisibleRows($.props, $.model.query)
+      const rows = resolveVisibleRows($.props, $.model.query).filter((r) => r.disabled !== true)
       if (rows.length === 0) return $.model
       const current = resolveActiveRow(rows, $.model.activeId, $.props.selectedModel)
       const idx = current ? rows.findIndex((r) => r.id === current.id) : -1
@@ -621,36 +630,45 @@ export const ModelPicker = Html.component({
       return $.evolve({ activeId: next.id })
     },
 
-    HoveredRow: ($, { modelId }) =>
-      $.model.activeId === modelId ? $.model : $.evolve({ activeId: modelId }),
+    HoveredRow: ($, { modelId }) => {
+      const target = $.props.models.find((m) => m.id === modelId)
+      if (target?.disabled === true) return $.model
+      return $.model.activeId === modelId ? $.model : $.evolve({ activeId: modelId })
+    },
 
     SubmittedActive: ($) => {
       const rows = resolveVisibleRows($.props, $.model.query)
       const active = resolveActiveRow(rows, $.model.activeId, $.props.selectedModel)
-      if (!active) return $.model
+      if (!active || active.disabled === true) return $.model
       return $.evolve({
         query: "",
         activeId: ""
       }).emit(ModelPickerEvents.SelectedModel({ modelId: active.id }))
     },
 
-    ClickedRow: ($, { modelId }) =>
-      $.evolve({
+    ClickedRow: ($, { modelId }) => {
+      const target = $.props.models.find((m) => m.id === modelId)
+      if (target?.disabled === true) return $.model
+      return $.evolve({
         query: "",
         activeId: ""
-      }).emit(ModelPickerEvents.SelectedModel({ modelId })),
+      }).emit(ModelPickerEvents.SelectedModel({ modelId }))
+    },
 
     ToggledActiveFavorite: ($) => {
       const rows = resolveVisibleRows($.props, $.model.query)
       const active = resolveActiveRow(rows, $.model.activeId, $.props.selectedModel)
-      if (!active) return $.model
+      if (!active || active.disabled === true) return $.model
       return $.evolve({ activeId: active.id }).emit(
         ModelPickerEvents.ToggledFavorite({ modelId: active.id })
       )
     },
 
-    ClickedRowFavorite: ($, { modelId }) =>
-      $.evolve({ activeId: modelId }).emit(ModelPickerEvents.ToggledFavorite({ modelId })),
+    ClickedRowFavorite: ($, { modelId }) => {
+      const target = $.props.models.find((m) => m.id === modelId)
+      if (target?.disabled === true) return $.model
+      return $.evolve({ activeId: modelId }).emit(ModelPickerEvents.ToggledFavorite({ modelId }))
+    },
 
     ClickedManage: ($) =>
       $.evolve({
@@ -658,13 +676,17 @@ export const ModelPicker = Html.component({
         activeId: ""
       }).emit(ModelPickerEvents.RequestedManage()),
 
-    ClickedDownloadLocal: ($, { modelId }) =>
-      $.evolve({
+    ClickedDownloadLocal: ($, { modelId }) => {
+      if (modelId && $.props.models.find((m) => m.id === modelId)?.disabled === true) {
+        return $.model
+      }
+      return $.evolve({
         query: "",
         activeId: ""
       }).emit(
         ModelPickerEvents.RequestedDownloadLocal(modelId ? { modelId } : {})
       )
+    }
   },
   view: (h, model) => {
     const props = h.props
@@ -848,8 +870,9 @@ export const ModelPicker = Html.component({
                           .attrs({ "data-testid": `model-picker-section-${section.key}` })
                           .children(section.title),
                         ...section.items.map((item) => {
+                          const isRowDisabled = item.disabled === true
                           const isSelected = item.id === props.selectedModel
-                          const isActive = activeRow?.id === item.id
+                          const isActive = !isRowDisabled && activeRow?.id === item.id
                           const isFavorite = favoriteSet.has(item.id)
                           const displayName = cleanModelDisplayName(item.name) || item.name
                           const ctxCompact = formatContextCompact(item.contextLimit)
@@ -874,10 +897,11 @@ export const ModelPicker = Html.component({
                             .attrs({
                               "data-active": isActive ? "true" : undefined,
                               "data-selected": isSelected ? "true" : undefined,
+                              "data-disabled": isRowDisabled ? "true" : undefined,
                               "data-model-row-id": item.id
                             })
                             .on("pointerenter", () =>
-                              ModelPickerMessage.HoveredRow({ modelId: item.id })
+                              isRowDisabled ? undefined : ModelPickerMessage.HoveredRow({ modelId: item.id })
                             )
                             .children(
                               h.button
@@ -886,9 +910,18 @@ export const ModelPicker = Html.component({
                                   type: "button",
                                   role: "option",
                                   "aria-selected": isSelected ? "true" : "false",
+                                  "aria-disabled": isRowDisabled ? "true" : undefined,
+                                  disabled: isRowDisabled ? "" : undefined,
+                                  ...(isRowDisabled && item.disabledReason
+                                    ? { title: item.disabledReason }
+                                    : {}),
+                                  "data-disabled": isRowDisabled ? "true" : undefined,
                                   "data-testid": `model-picker-row-${item.id}`
                                 })
-                                .on("click", () => ModelPickerMessage.ClickedRow({ modelId: item.id }))
+                                .prop("disabled", isRowDisabled)
+                                .on("click", () =>
+                                  isRowDisabled ? undefined : ModelPickerMessage.ClickedRow({ modelId: item.id })
+                                )
                                 .children(
                                   h.span.class("oa-model-dialog-check").children(
                                     isSelected ? Icon(h, { name: "check", size: 14 }) : null
@@ -900,7 +933,15 @@ export const ModelPicker = Html.component({
                                           .class("oa-model-dialog-row-provider")
                                           .children(provider.chipLabel)
                                       : null,
-                                    item.costBadge
+                                    isRowDisabled
+                                      ? h.span
+                                          .class("oa-model-dialog-row-provider")
+                                          .attrs({
+                                            "data-testid": `model-picker-disabled-${item.id}`
+                                          })
+                                          .children("Disabled")
+                                      : null,
+                                    !isRowDisabled && item.costBadge
                                       ? Badge(h, {
                                           color: item.local ? "success" : "secondary",
                                           variant: "soft",
@@ -909,7 +950,7 @@ export const ModelPicker = Html.component({
                                           children: item.costBadge
                                         })
                                       : null,
-                                    item.statusBadge && item.statusBadge !== item.costBadge
+                                    !isRowDisabled && item.statusBadge && item.statusBadge !== item.costBadge
                                       ? Badge(h, {
                                           color: badgeColorForTone(item.statusTone),
                                           variant: "soft",
@@ -959,24 +1000,26 @@ export const ModelPicker = Html.component({
                                     ? h.span.class("oa-model-dialog-ctx").children(ctxCompact)
                                     : null
                                 ),
-                              h.button
-                                .class("oa-model-dialog-fav-btn")
-                                .attrs({
-                                  type: "button",
-                                  title: isFavorite
-                                    ? `Remove from favorites (${favoriteShortcutLabel})`
-                                    : `Add to favorites (${favoriteShortcutLabel})`,
-                                  "aria-label": isFavorite
-                                    ? `Unfavorite ${displayName}`
-                                    : `Favorite ${displayName}`,
-                                  "aria-pressed": isFavorite ? "true" : "false",
-                                  "data-favorite": isFavorite ? "true" : undefined,
-                                  "data-testid": `model-picker-fav-${item.id}`
-                                })
-                                .on("click", () =>
-                                  ModelPickerMessage.ClickedRowFavorite({ modelId: item.id })
-                                )
-                                .children(Icon(h, { name: "bookmark", size: 12 }))
+                              isRowDisabled
+                                ? null
+                                : h.button
+                                    .class("oa-model-dialog-fav-btn")
+                                    .attrs({
+                                      type: "button",
+                                      title: isFavorite
+                                        ? `Remove from favorites (${favoriteShortcutLabel})`
+                                        : `Add to favorites (${favoriteShortcutLabel})`,
+                                      "aria-label": isFavorite
+                                        ? `Unfavorite ${displayName}`
+                                        : `Favorite ${displayName}`,
+                                      "aria-pressed": isFavorite ? "true" : "false",
+                                      "data-favorite": isFavorite ? "true" : undefined,
+                                      "data-testid": `model-picker-fav-${item.id}`
+                                    })
+                                    .on("click", () =>
+                                      ModelPickerMessage.ClickedRowFavorite({ modelId: item.id })
+                                    )
+                                    .children(Icon(h, { name: "bookmark", size: 12 }))
                             )
                         })
                       )
@@ -1004,6 +1047,7 @@ export const ModelPicker = Html.component({
                   caps.join(" · ")
                 ].filter((part) => part.length > 0)
                 const showDownloadAction =
+                  activeRow.disabled !== true &&
                   activeRow.local === true &&
                   activeRow.ready !== true &&
                   activeRow.supported !== false &&

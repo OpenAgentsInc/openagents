@@ -14,6 +14,7 @@ import type {
   Qwen4VizSceneCallbacks
 } from "../qwen4-viz/index.ts"
 import { getAppIdeBridge, isElectronLocalModelHost } from "./bridge.ts"
+import { isAgentQModel } from "./helpers.ts"
 import { AppMsg } from "./msg.ts"
 import type { AppModel } from "./schemas.ts"
 
@@ -80,6 +81,9 @@ export const isQwen4PopoutWindowMode = (): boolean => {
  */
 export const isAppQwen4InferenceVizEligible = (model: AppModel): boolean => {
   if (isQwen4PopoutWindowMode()) {
+    return true
+  }
+  if (isAgentQModel(model.selectedModel) && Boolean(model.localModel?.qwen4?.installed)) {
     return true
   }
   let latestAssistantModel: string | null = null

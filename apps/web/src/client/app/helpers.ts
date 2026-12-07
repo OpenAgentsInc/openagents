@@ -22,13 +22,13 @@ import { ActivityItem, ImageAttachment } from "@openagentsinc/shared/wire.ts"
 export { FIREWORKS_DEEPSEEK_WIRE_MODEL, formatPleMemorySplitSubtitle, formatQwen4LocalPickerLabel }
 
 export const LOCAL_MODEL_TEXT_ONLY_TOOLTIP =
-  "Inkling 2 Mini is text-only. Switch to Gemini 4 Neon to attach images."
+  "Inkling 2 Mini is text-only."
 export const ERGO_MODEL_TEXT_ONLY_TOOLTIP =
-  "Amazon Ergo 1.1T is text-only. Switch to Gemini 4 Neon to attach images."
+  "Amazon Ergo 1.1T is text-only."
 export const ERGO_LOCAL_MODEL_TEXT_ONLY_TOOLTIP =
-  "Ergo E32 Maya-S is text-only. Switch to Gemini 4 Neon to attach images."
+  "Ergo E32 Maya-S is text-only."
 export const QWEN4_VISION_REQUIRED_TOOLTIP =
-  "Install the Qwen4 Vision Encoder companion (0.90 GB) in Local Models settings to attach images, or switch to Gemini 4 Neon."
+  "Install the Qwen4 Vision Encoder companion (0.90 GB) in Local Models settings to attach images."
 export const QWEN4_LOCAL_MODEL_ID = "psionic/qwen4-35b-a3b"
 export const ERGO_MODEL_ID = "psionic/ergo-1.1t"
 export const SUBQ_MODEL_ID = "subq/subq-savant-latest"
@@ -160,8 +160,11 @@ export const isAppModelTextOnly = (
   modelId: string,
   lm?: AppLocalModelSnapshot | null
 ): boolean => {
-  if (isPsionicQwen4Model(modelId) || isAgentQModel(modelId)) {
+  if (isPsionicQwen4Model(modelId)) {
     return !isQwen4VisionReady(lm)
+  }
+  if (isAgentQModel(modelId)) {
+    return lm != null && Boolean(lm.qwen4?.installed) && !isQwen4VisionReady(lm)
   }
   return (
     isLocalPsionicModel(modelId) ||
@@ -171,7 +174,7 @@ export const isAppModelTextOnly = (
 }
 
 export const psionicTextOnlyTooltip = (modelId: string): string =>
-  isPsionicQwen4Model(modelId)
+  isPsionicQwen4Model(modelId) || isAgentQModel(modelId)
     ? QWEN4_VISION_REQUIRED_TOOLTIP
     : isPsionicErgoLocalModel(modelId)
       ? ERGO_LOCAL_MODEL_TEXT_ONLY_TOOLTIP
@@ -369,6 +372,16 @@ export const syncAvailableModelsWithLocalSnapshot = (
   fireworksStatus?: AppFireworksEndpointStatus | null
 ): Array<AppModelOption> => {
   const base = models.length > 0 ? [...models] : [...DEFAULT_APP_MODELS]
+  if (!base.some((m) => isAgentQModel(m.id))) {
+    base.unshift({
+      id: "agent-q/agent-q",
+      name: "Agent Q",
+      contextLimit: 262_144,
+      outputLimit: 32_768,
+      local: true,
+      ready: true
+    })
+  }
   if (fireworksStatus !== undefined && fireworksStatus !== null) {
     const fwCtx =
       fireworksStatus.maxCtx && fireworksStatus.maxCtx >= 4096
@@ -509,30 +522,39 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
     : null
 
   return source.map((m): ModelPickerOption => {
+    const raw = ((): ModelPickerOption => {
     if (isAgentQModel(m.id)) {
       const q4 = lm?.qwen4 ?? null
+      const activeQ4Variant = q4 && lm
+        ? lm.variants.find((v) => v.id === q4.activeVariantId) ?? null
+        : null
       const q4Installed = Boolean(q4?.installed)
-      const q4Running = q4?.server.state === "ready"
       const visionReady = Boolean(q4Installed && q4?.server.visionReady)
+      const hardwareSummary =
+        lm && lm.hardware.probed ? formatLocalHardwareSummary(lm.hardware) : undefined
+      const q4TokPerSec = activeQ4Variant?.measuredTokPerSec
+      const q4VerifiedTools = activeQ4Variant?.verifiedTools
+      const q4VerifiedVision = activeQ4Variant?.verifiedVision
       return {
         id: m.id,
         name: "Agent Q",
         providerId: "agent-q",
         providerName: "OpenAgents",
-        contextLimit: m.contextLimit ?? 262_144,
+        contextLimit: q4?.effectiveContextTokens ?? m.contextLimit ?? 262_144,
         outputLimit: m.outputLimit ?? 32_768,
         local: true,
         ready: true,
         supported: true,
-        costBadge: "$0",
-        statusBadge: q4Running ? "Local Qwen4" : q4Installed ? "Ready" : "Scaffold",
-        statusTone: "success",
+        ...(hardwareSummary !== undefined ? { hardwareSummary } : {}),
+        ...(q4TokPerSec !== undefined ? { measuredTokPerSec: q4TokPerSec } : {}),
+        ...(q4VerifiedTools !== undefined ? { verifiedTools: q4VerifiedTools } : {}),
+        ...(q4VerifiedVision !== undefined ? { verifiedVision: q4VerifiedVision } : {}),
         detailNote: q4Installed
           ? "Local-first coding agent · Psionic Qwen4-35B-A3B ($0.00)"
           : "Local-first coding agent · Offline scaffold ($0.00)",
-        supportsImages: visionReady,
-        supportsTools: q4Installed,
-        supportsReasoning: q4Installed,
+        supportsImages: visionReady || !q4Installed,
+        supportsTools: true,
+        supportsReasoning: true,
         searchTokens: [
           "agent-q",
           "agent q",
@@ -920,6 +942,15 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
         "$0",
         ...(activeVariant ? [activeVariant.id, activeVariant.name] : [])
       ]
+    }
+    })()
+    if (isAgentQModel(raw.id)) {
+      return { ...raw, disabled: false }
+    }
+    return {
+      ...raw,
+      disabled: true,
+      disabledReason: "Agent Q only"
     }
   })
 }

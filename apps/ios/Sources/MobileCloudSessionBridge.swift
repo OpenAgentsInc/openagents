@@ -636,7 +636,7 @@ final class MobileCloudSessionBridge {
 
     private static let defaultConvexUrl = "https://convex.openagents.com"
     private static let oauthRedirectURI = "openagents://auth/callback"
-    private static let defaultModelId = "google/gemini-4-neon"
+    private static let defaultModelId = "agent-q/agent-q"
     private static let selectedModelDefaultsKey = "OAMobileSelectedModel"
     private static let interactiveApprovalsDefaultsKey = "OAMobileInteractiveApprovals"
     private static let permissionModeDefaultsKey = "OAMobilePermissionMode"
@@ -645,11 +645,7 @@ final class MobileCloudSessionBridge {
     private static let activeDesktopHostDefaultsKey = "OAMobileActiveDesktopHostId"
     static let allowedPermissionModes: Set<String> = ["default", "accept-edits", "auto", "plan"]
     static let allowedNeonModels: Set<String> = [
-        "google/gemini-4-neon",
-        "google/gemini-4-carbon",
-        "google/gemini-4-hydrogen",
-        "google/gemini-4-argon",
-        "google/gemini-3.8-flash",
+        "agent-q/agent-q",
     ]
 
     init(

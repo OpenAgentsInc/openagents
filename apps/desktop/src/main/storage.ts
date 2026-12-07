@@ -9,9 +9,10 @@ import {
   type Qwen4FocusId,
   type Qwen4ViewerAccent
 } from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
-import type {
-  QSecretEgressPolicy,
-  QSplitFailoverPolicy
+import {
+  CANONICAL_AGENT_Q_MODEL_ID,
+  type QSecretEgressPolicy,
+  type QSplitFailoverPolicy
 } from "@openagentsinc/shared/agent-q-routing.ts"
 import type { WindowState } from "./windows/window-state.ts"
 
@@ -108,7 +109,7 @@ export interface DesktopPrefs {
 }
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
-  selectedModel: "agent-q/agent-q",
+  selectedModel: CANONICAL_AGENT_Q_MODEL_ID,
   colorTheme: "darklit",
   panelOpen: false,
   activePanelTab: "review",
@@ -582,10 +583,8 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
   const getPrefs = (): DesktopPrefs => {
     const raw = getJson<Record<string, unknown>>("desktop.prefs")
     if (!raw) return DEFAULT_DESKTOP_PREFS
-    const model =
-      typeof raw["selectedModel"] === "string" && raw["selectedModel"].trim().length > 0
-        ? raw["selectedModel"].trim()
-        : DEFAULT_DESKTOP_PREFS.selectedModel
+    // Agent Q only mode (#14457): always migrate/coerce persisted selectedModel to Agent Q.
+    const model = CANONICAL_AGENT_Q_MODEL_ID
     const tab =
       typeof raw["activePanelTab"] === "string" && VALID_TABS.has(raw["activePanelTab"] as DesktopPanelTab)
         ? (raw["activePanelTab"] as DesktopPanelTab)
@@ -1073,10 +1072,7 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         : prev.localModelBootstrapEnabled
 
     const next: DesktopPrefs = {
-      selectedModel:
-        typeof patch.selectedModel === "string" && patch.selectedModel.trim().length > 0
-          ? patch.selectedModel.trim()
-          : prev.selectedModel,
+      selectedModel: CANONICAL_AGENT_Q_MODEL_ID,
       colorTheme:
         typeof patch.colorTheme === "string" &&
         VALID_COLOR_THEMES.has(patch.colorTheme as DesktopColorThemePref)

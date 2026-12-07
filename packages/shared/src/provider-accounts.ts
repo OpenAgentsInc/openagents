@@ -164,6 +164,14 @@ export const DEFAULT_PROVIDER_MODELS: Readonly<
 > = {
   openagents: [
     {
+      id: "agent-q/agent-q",
+      label: "Agent Q",
+      supportsEffort: true,
+      supportsPlan: true,
+      supportsVision: true,
+      contextWindow: 262_144
+    },
+    {
       id: "google/gemini-4-neon",
       label: "Gemini 4 Neon",
       supportsEffort: true,

@@ -149,7 +149,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     const showLocalOnlyHomeWidget =
       isElectronLocalModelHost() &&
       isLocalOnly &&
-      activeModelIsLocal &&
+      (activeModelIsLocal || activeModelIsAgentQ) &&
       !hasMessages &&
       !isLoadingConv &&
       !Boolean(localActiveVariant?.installed)
@@ -178,7 +178,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
           ? renderAppSidebar(h, model, {
               isLocalOnly,
               activeModelIsLocal:
-                activeModelIsLocal || activeModelIsQwen4 || activeModelIsErgoLocal,
+                activeModelIsLocal || activeModelIsQwen4 || activeModelIsErgoLocal || activeModelIsAgentQ,
               isBusy,
               accountLabel,
               accountEmail,
@@ -698,18 +698,28 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     if (providerBanner !== undefined) {
                       return providerBanner
                     }
-                    if ((!activeModelIsLocal && !activeModelIsQwen4) || model.localModel === null) {
+                    if ((!activeModelIsLocal && !activeModelIsQwen4 && !activeModelIsAgentQ) || model.localModel === null) {
                       return null
                     }
                     const lm = model.localModel
-                    const serverStarting = activeModelIsQwen4
+                    const serverStarting = activeModelIsQwen4 || activeModelIsAgentQ
                       ? lm.qwen4?.server.state === "starting"
                       : lm.server.state === "starting"
                     if (serverStarting) {
-                      const loadingModelName = activeModelIsQwen4 ? "Qwen4 35B-A3B" : "Inkling 2 Mini"
-                      const srvEngine = activeModelIsQwen4 ? (lm.qwen4?.server.engine ?? null) : lm.server.engine
-                      const startupPhase = activeModelIsQwen4 ? (lm.qwen4?.server.startupPhase ?? null) : null
-                      const startupDetail = activeModelIsQwen4 ? (lm.qwen4?.server.startupDetail ?? null) : null
+                      const loadingModelName = activeModelIsAgentQ
+                        ? "Agent Q"
+                        : activeModelIsQwen4
+                          ? "Qwen4 35B-A3B"
+                          : "Inkling 2 Mini"
+                      const srvEngine = activeModelIsQwen4 || activeModelIsAgentQ
+                        ? (lm.qwen4?.server.engine ?? null)
+                        : lm.server.engine
+                      const startupPhase = activeModelIsQwen4 || activeModelIsAgentQ
+                        ? (lm.qwen4?.server.startupPhase ?? null)
+                        : null
+                      const startupDetail = activeModelIsQwen4 || activeModelIsAgentQ
+                        ? (lm.qwen4?.server.startupDetail ?? null)
+                        : null
                       const engineLabel = formatServerEngineLabel(srvEngine, lm.hardware.backend)
                       // The server's own phase text names internal parts, so the
                       // line is at most three plain words and the rest is the tooltip.
@@ -722,6 +732,9 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                           statusLineDetail(startupPhase, startupDetail) ??
                           `${loadingModelName} on ${engineLabel}`
                       })
+                    }
+                    if (activeModelIsAgentQ) {
+                      return null
                     }
                     const activeVariant = activeModelIsQwen4
                       ? (lm.qwen4
@@ -945,6 +958,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                   ? ("terminal" as const)
                                   : ("sparkles" as const),
                             ...(badge !== undefined ? { badge } : {}),
+                            ...(opt.disabled === true ? { disabled: true } : {}),
                             supportsEffort: !opt.local
                           }
                         }
@@ -961,32 +975,14 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                         title: c.title || "Untitled conversation",
                         kind: "thread" as const
                       }))
-                      const externalDelegates = isElectronLocalModelHost()
-                        ? [
-                            ...(model.claudeDelegateStatus?.enabled === true
-                              ? [
-                                  {
-                                    id: "claude",
-                                    label: "@claude",
-                                    mention: "@claude",
-                                    slashCommand: "claude" as const,
-                                    detail: "Delegate task to local Claude Code (Agent SDK)"
-                                  }
-                                ]
-                              : []),
-                            ...(model.antigravity.status?.enabled === true
-                              ? [
-                                  {
-                                    id: "antigravity",
-                                    label: "@agy",
-                                    mention: "@agy",
-                                    slashCommand: "agy" as const,
-                                    detail: "Delegate task to local Google Antigravity (ACP)"
-                                  }
-                                ]
-                              : [])
-                          ]
-                        : []
+                      // Agent Q only mode (#14457): direct @claude / @agy composer delegates are disabled.
+                      const externalDelegates: ReadonlyArray<{
+                        readonly id: string
+                        readonly label: string
+                        readonly mention: string
+                        readonly slashCommand: "claude" | "agy"
+                        readonly detail: string
+                      }> = []
                       const oaVoiceState =
                         model.voice.status === "error"
                           ? ("error" as const)

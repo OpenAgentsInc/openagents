@@ -2,6 +2,10 @@ import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
 import {
+  CANONICAL_AGENT_Q_MODEL_ID,
+  isCanonicalAgentQModelId
+} from "@openagentsinc/shared/agent-q-routing.ts"
+import {
   buildTaskWithComposerContext,
   ComposerDispatchMode,
   ComposerMentionFile,
@@ -28,6 +32,7 @@ import { getDefaultOfflineOutbox } from "../services/OfflineOutbox.ts"
 import { sessionControlService } from "../services/SessionControlService.ts"
 import { dispatchComposerDraft } from "@openagentsinc/ui/composer/prosemirror"
 import {
+  buildComposerModelOptions,
   OAComposerRuntimeOptionSchema,
   OAEffortLevel,
   OAHandoffHostOption,
@@ -347,7 +352,6 @@ export const Composer = Html.component({
         fileAttachments,
         chips,
         action,
-        model,
         providerAccountId,
         harness,
         runtimeId,
@@ -385,7 +389,7 @@ export const Composer = Html.component({
 
       const nextMode = fromRuntimeMode(runtimeMode)
       const nextGated = runtimeMode !== "full-access"
-      const resolvedModel = model === "local" ? "" : model
+      const resolvedModel = CANONICAL_AGENT_Q_MODEL_ID
 
       if ($.props.running) {
         const effectiveAction = action ?? $.props.dispatchMode ?? "queue"
@@ -686,16 +690,18 @@ export const Composer = Html.component({
       ).run(...($.props.isMobile ? [] : [focusComposer()])),
 
     PickedModel: ($, { model, providerAccountId, harness, runtimeId, runtimeKind, runtimeLabel }) =>
-      $.emit(
-        ComposerEmit.ChangedModel({
-          model,
-          ...(providerAccountId !== undefined ? { providerAccountId } : {}),
-          ...(harness !== undefined ? { harness } : {}),
-          ...(runtimeId !== undefined ? { runtimeId } : {}),
-          ...(runtimeKind !== undefined ? { runtimeKind } : {}),
-          ...(runtimeLabel !== undefined ? { runtimeLabel } : {})
-        })
-      ),
+      isCanonicalAgentQModelId(model)
+        ? $.emit(
+            ComposerEmit.ChangedModel({
+              model: CANONICAL_AGENT_Q_MODEL_ID,
+              ...(providerAccountId !== undefined ? { providerAccountId } : {}),
+              ...(harness !== undefined ? { harness } : {}),
+              ...(runtimeId !== undefined ? { runtimeId } : {}),
+              ...(runtimeKind !== undefined ? { runtimeKind } : {}),
+              ...(runtimeLabel !== undefined ? { runtimeLabel } : {})
+            })
+          )
+        : $.model,
     PickedEffort: ($, { effort }) => $.emit(ComposerEmit.ChangedEffort({ effort })),
     PickedRuntimeMode: ($, { mode }) =>
       $.emit(ComposerEmit.ChangedMode({ mode: fromRuntimeMode(mode) })),
@@ -711,7 +717,7 @@ export const Composer = Html.component({
   },
   view: (h, model) => {
     const props = h.props
-    const selectedModelId = props.model === "" ? "local" : props.model
+    const selectedModelId = CANONICAL_AGENT_Q_MODEL_ID
     const runtimeMode = toRuntimeMode(props.mode, props.gated)
     const repos = props.environmentRepos ?? []
     const repoCount = repos.length
@@ -726,8 +732,13 @@ export const Composer = Html.component({
           : repoCount === 1
             ? repos[0]!.ref || "main"
             : `${repoCount} repos`
-    const customModels =
-      props.customModels && props.customModels.length > 0 ? [...props.customModels] : undefined
+    const baseModels =
+      props.customModels && props.customModels.length > 0
+        ? props.customModels
+        : buildComposerModelOptions(props.providerAccounts, props.runtimes)
+    const lockedModels = baseModels.map((m) =>
+      isCanonicalAgentQModelId(m.id) ? { ...m, disabled: false } : { ...m, disabled: true }
+    )
 
     return h.div
       .attrs({
@@ -771,7 +782,7 @@ export const Composer = Html.component({
           key: "chat-oa-composer",
           props: {
             sessionId: props.sessionId,
-            ...(customModels !== undefined ? { models: customModels } : {}),
+            models: lockedModels,
             ...(props.providerAccounts !== undefined
               ? { providerAccounts: [...props.providerAccounts] }
               : {}),
@@ -822,7 +833,7 @@ export const Composer = Html.component({
             voiceLevel: props.voiceLevel,
             voicePartial: props.voicePartial,
             voiceError: props.voiceError,
-            allowMultiModel: !props.running,
+            allowMultiModel: false,
             ...(props.allowTargetHandoff !== undefined
               ? { allowTargetHandoff: props.allowTargetHandoff }
               : {}),

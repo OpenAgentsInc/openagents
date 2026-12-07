@@ -436,28 +436,26 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
               yield* TestClock.adjust("20 millis")
               yield* TestHost.settle
 
-              // 1) Default model is Gemini 4 Neon -> Qwen4 3D button MUST NOT exist
-              yield* play.expect(Locator.testId("app-header-qwen4-3d-btn")).toBeAbsent()
+              // 1) Agent Q is selected and backed by installed local Qwen4 -> Qwen4 3D button APPEARS!
+              yield* play.expect(Locator.testId("app-header-qwen4-3d-btn")).toExist()
               yield* play.expect(Locator.testId("app-qwen4-viz-pane")).toBeAbsent()
 
-              // 2) Select Inkling 2 Mini -> Qwen4 3D button MUST stay hidden
+              // 2) Picker keeps non-Agent-Q models visibly disabled while Agent Q stays enabled
               yield* play.click(Locator.testId("app-model-trigger"))
               yield* TestHost.settle
-              yield* play.click(Locator.testId("model-picker-row-psionic/inkling-2-mini"))
-              yield* TestHost.settle
-              yield* play.expect(Locator.testId("app-header-qwen4-3d-btn")).toBeAbsent()
-
-              // 3) Select Ergo E32 Maya-S -> Qwen4 3D button MUST stay hidden
-              yield* play.click(Locator.testId("app-model-trigger"))
-              yield* TestHost.settle
-              yield* play.click(Locator.testId("model-picker-row-psionic/ergo-e32-maya-s"))
-              yield* TestHost.settle
-              yield* play.expect(Locator.testId("app-header-qwen4-3d-btn")).toBeAbsent()
-
-              // 4) Select Qwen4-35B-A3B -> Qwen4 3D button APPEARS!
-              yield* play.click(Locator.testId("app-model-trigger"))
-              yield* TestHost.settle
-              yield* play.click(Locator.testId("model-picker-row-psionic/qwen4-35b-a3b"))
+              yield* play
+                .expect(Locator.testId("model-picker-row-agent-q/agent-q"))
+                .toHaveAttribute("aria-selected", "true")
+              yield* play
+                .expect(Locator.testId("model-picker-row-psionic/inkling-2-mini"))
+                .toHaveAttribute("aria-disabled", "true")
+              yield* play
+                .expect(Locator.testId("model-picker-row-psionic/ergo-e32-maya-s"))
+                .toHaveAttribute("aria-disabled", "true")
+              yield* play
+                .expect(Locator.testId("model-picker-row-psionic/qwen4-35b-a3b"))
+                .toHaveAttribute("aria-disabled", "true")
+              yield* play.click(Locator.testId("model-picker-row-agent-q/agent-q"))
               yield* TestHost.settle
               yield* play.expect(Locator.testId("app-header-qwen4-3d-btn")).toExist()
 
@@ -563,13 +561,18 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
                 .expect(Locator.testId("app-qwen4-viz-kpi-speed"))
                 .toHaveText(/80\.0 tok\/s/)
 
-              // 6) Switch back to non-Qwen4 model (Gemini 4 Neon) -> button AND 3D pane immediately hide!
+              // 6) Non-Agent-Q cloud model (Gemini 4 Neon) stays disabled in the picker so Agent Q & Qwen4 HUD stay active
               yield* play.click(Locator.testId("app-model-trigger"))
               yield* TestHost.settle
-              yield* play.click(Locator.testId("model-picker-row-google/gemini-4-neon"))
+              yield* play
+                .expect(Locator.testId("model-picker-row-google/gemini-4-neon"))
+                .toHaveAttribute("aria-disabled", "true")
+              yield* play
+                .expect(Locator.testId("model-picker-row-google/gemini-4-neon"))
+                .toHaveAttribute("disabled", "")
+              yield* play.click(Locator.testId("model-picker-row-agent-q/agent-q"))
               yield* TestHost.settle
-              yield* play.expect(Locator.testId("app-header-qwen4-3d-btn")).toBeAbsent()
-              yield* play.expect(Locator.testId("app-qwen4-viz-pane")).toBeAbsent()
+              yield* play.expect(Locator.testId("app-header-qwen4-3d-btn")).toExist()
             }).pipe(Effect.provide(makeVizTestLayer()))
           )
         } finally {

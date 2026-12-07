@@ -145,15 +145,13 @@ export function handleDesktopMessageWithContext(
       return
 
     case "setModel": {
-      const nextModel = typeof body["model"] === "string" ? body["model"].trim() : ""
-      if (nextModel.length > 0) {
-        const prevPrefs = rt.prefs
-        rt.prefs = rt.store.savePrefs({ selectedModel: nextModel })
-        rt.engine.setModel(rt.prefs.selectedModel)
-        rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
-        rt.qwen4TelemetryHub?.notifySelectedModelChanged(rt.prefs.selectedModel)
-        ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
-      }
+      // Agent Q only mode (#14457): always coerce selectedModel to agent-q/agent-q.
+      const prevPrefs = rt.prefs
+      rt.prefs = rt.store.savePrefs({ selectedModel: "agent-q/agent-q" })
+      rt.engine.setModel(rt.prefs.selectedModel)
+      rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
+      rt.qwen4TelemetryHub?.notifySelectedModelChanged(rt.prefs.selectedModel)
+      ctx.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
       if (id) replyRpc(id, { ok: true, selectedModel: rt.prefs.selectedModel })
       return
     }
@@ -562,186 +560,16 @@ export function handleDesktopMessageWithContext(
     }
 
     case "delegateDirect": {
-      const delegateId =
-        body["delegateId"] === "antigravity" ? "antigravity" : "claude"
       const conversationId =
         typeof body["conversationId"] === "string" ? body["conversationId"].trim() : ""
       const convField = conversationId.length > 0 ? { conversationId } : {}
-      const task = typeof body["task"] === "string" ? body["task"].trim() : ""
-      const defaultDesc =
-        delegateId === "antigravity" ? "Google Antigravity delegate" : "Claude Code delegate"
-      const description =
-        typeof body["description"] === "string" && body["description"].trim().length > 0
-          ? body["description"].trim()
-          : task.slice(0, 64) || defaultDesc
-      if (task.length === 0) {
-        replyAck(id, false)
-        return
-      }
-      const worktreeRaw = body["worktree"]
-      const worktree =
-        typeof worktreeRaw === "boolean" || typeof worktreeRaw === "string"
-          ? worktreeRaw
-          : undefined
-      const model =
-        typeof body["model"] === "string" && body["model"].trim().length > 0
-          ? body["model"].trim()
-          : undefined
-      const ledgerForBrief =
-        typeof rt.engine.getAgentQSymbolicLedger === "function"
-          ? rt.engine.getAgentQSymbolicLedger(conversationId || undefined)?.ledger ?? null
-          : null
-      const compiledBriefXml = ledgerForBrief
-        ? compileSovereignDelegationBrief({
-            taskPrompt: task,
-            description,
-            mode: worktree ? "worktree_patch" : "in_place",
-            ledger: ledgerForBrief,
-            parentCwd: rt.activeCwd ?? process.cwd()
-          }).briefXml
-        : undefined
-
-      if (delegateId === "antigravity") {
-        if (!rt.prefs.antigravityDelegateEnabled) {
-          replyAck(id, true)
-          ctx.pushEventToWeb({
-            kind: "ended",
-            ending: "error",
-            text: "Google Antigravity delegate is disabled. Enable it in Settings → Models → Antigravity.",
-            ...convField
-          })
-          return
-        }
-        const executionMode =
-          body["executionMode"] === "default" ||
-          body["executionMode"] === "accept-edits" ||
-          body["executionMode"] === "auto" ||
-          body["executionMode"] === "plan"
-            ? body["executionMode"]
-            : body["permissionMode"] === "plan"
-              ? "plan"
-              : body["permissionMode"] === "acceptEdits"
-                ? "accept-edits"
-                : undefined
-        const effort =
-          body["effort"] === "low" ||
-          body["effort"] === "medium" ||
-          body["effort"] === "high" ||
-          body["effort"] === "xhigh" ||
-          body["effort"] === "max"
-            ? body["effort"]
-            : undefined
-        rt.replyPreviewByConv.delete(conversationId || "__default__")
-        replyAck(id, true)
-        void rt.antigravityDelegate
-          .runTask({
-            ...(conversationId.length > 0 ? { conversationId } : {}),
-            description,
-            prompt: task,
-            ...(worktree !== undefined ? { worktree } : {}),
-            ...(model ? { model } : {}),
-            ...(executionMode ? { executionMode } : {}),
-            ...(effort ? { effort } : {}),
-            ...(compiledBriefXml ? { systemPromptAppend: compiledBriefXml } : {}),
-            direct: true
-          })
-          .then((outcome) => {
-            if (outcome.ok) {
-              const summaryText =
-                outcome.reply.trim() ||
-                `Google Antigravity delegate finished (${outcome.subagentId}).`
-              ctx.pushEventToWeb({
-                kind: "reply",
-                text: summaryText,
-                ...convField
-              })
-              ctx.pushEventToWeb({
-                kind: "ended",
-                ending: "finished",
-                text: "",
-                ...convField
-              })
-            } else {
-              ctx.pushEventToWeb({
-                kind: "ended",
-                ending: outcome.status === "stopped" ? "interrupted" : "error",
-                text: outcome.errorText || "Google Antigravity delegate run failed.",
-                ...convField
-              })
-            }
-          })
-          .catch((err: unknown) => {
-            ctx.pushEventToWeb({
-              kind: "ended",
-              ending: "error",
-              text: err instanceof Error ? err.message : String(err),
-              ...convField
-            })
-          })
-        return
-      }
-
-      if (!rt.prefs.claudeDelegateEnabled) {
-        replyAck(id, true)
-        ctx.pushEventToWeb({
-          kind: "ended",
-          ending: "error",
-          text: "Claude Code delegate is disabled. Enable it in Settings → Models → Claude Code.",
-          ...convField
-        })
-        return
-      }
-      const permissionMode =
-        body["permissionMode"] === "default" ||
-        body["permissionMode"] === "acceptEdits" ||
-        body["permissionMode"] === "plan"
-          ? body["permissionMode"]
-          : undefined
-      rt.replyPreviewByConv.delete(conversationId || "__default__")
       replyAck(id, true)
-      void rt.claudeDelegate
-        .runTask({
-          ...(conversationId.length > 0 ? { conversationId } : {}),
-          description,
-          prompt: task,
-          ...(worktree !== undefined ? { worktree } : {}),
-          ...(model ? { model } : {}),
-          ...(permissionMode ? { permissionMode } : {}),
-          ...(compiledBriefXml ? { systemPromptAppend: compiledBriefXml } : {}),
-          direct: true
-        })
-        .then((outcome) => {
-          if (outcome.ok) {
-            const summaryText =
-              outcome.reply.trim() || `Claude Code delegate finished (${outcome.subagentId}).`
-            ctx.pushEventToWeb({
-              kind: "reply",
-              text: summaryText,
-              ...convField
-            })
-            ctx.pushEventToWeb({
-              kind: "ended",
-              ending: "finished",
-              text: "",
-              ...convField
-            })
-          } else {
-            ctx.pushEventToWeb({
-              kind: "ended",
-              ending: outcome.status === "stopped" ? "interrupted" : "error",
-              text: outcome.errorText || "Claude Code delegate run failed.",
-              ...convField
-            })
-          }
-        })
-        .catch((err: unknown) => {
-          ctx.pushEventToWeb({
-            kind: "ended",
-            ending: "error",
-            text: err instanceof Error ? err.message : String(err),
-            ...convField
-          })
-        })
+      ctx.pushEventToWeb({
+        kind: "ended",
+        ending: "error",
+        text: "Only Agent Q is enabled.",
+        ...convField
+      })
       return
     }
 

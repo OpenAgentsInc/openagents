@@ -211,38 +211,26 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
           yield* play.expect(Locator.testId("oa-model-group-pa_openai_plus")).toExist()
           yield* play.expect(Locator.testId("oa-model-group-pa_claude_mac_cli")).toExist()
 
-          // 2. Search narrows options to Claude CLI ("Local" badge visible)
+          // 2. Search narrows options to Claude CLI ("Local" badge visible) and keeps non-Agent-Q rows disabled
           const searchInput = Locator.testId("oa-model-picker-search")
           yield* play.type(searchInput, "claude cli")
           yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.testId("oa-model-group-pa_claude_mac_cli")).toExist()
           yield* play.expect(Locator.testId("oa-model-group-pa_openai_plus")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-model-option-1")).toHaveAttribute("aria-disabled", "true")
+          yield* play.expect(Locator.testId("oa-model-option-1")).toHaveAttribute("disabled", "")
 
-          // 3. Pick filtered Claude CLI option (#1 in filtered list)
-          yield* play.click(Locator.testId("oa-model-option-1"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("oa-model-picker-popover")).toBeAbsent()
-
-          // 4. Re-open, select Max effort, and press keyboard jump "3" (empty search) to verify 1..9 jump works
-          yield* play.click(Locator.testId("oa-model-picker-trigger"))
+          // 3. Clear search, select Max effort, and pick Agent Q (#1 enabled option)
+          yield* play.type(searchInput, "")
           yield* TestClock.adjust("20 millis")
           yield* play.click(Locator.testId("oa-effort-option-max"))
           yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.testId("oa-model-picker-effort-badge")).toHaveText("Max")
-          yield* play.keydown(Locator.testId("oa-model-picker-search"), "3")
+          yield* play.click(Locator.testId("oa-model-option-1"))
           yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.testId("oa-model-picker-popover")).toBeAbsent()
 
-          // 5. Re-open and pick Claude CLI via search + Enter so submission carries anthropic account + claude-code harness
-          yield* play.click(Locator.testId("oa-model-picker-trigger"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.type(Locator.testId("oa-model-picker-search"), "claude cli")
-          yield* TestClock.adjust("20 millis")
-          yield* play.keydown(Locator.testId("oa-model-picker-search"), "Enter")
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("oa-model-picker-popover")).toBeAbsent()
-
-          // 5. Submit prompt and assert providerAccountId + harness + effort
+          // 4. Submit prompt and assert Agent Q model + Max effort
           yield* play.type(Locator.testId("oa-composer-textarea"), "Write the architecture spec")
           yield* TestClock.adjust("20 millis")
           yield* play.click(Locator.testId("oa-send-btn"))
@@ -250,8 +238,7 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
 
           expect(submissions).toHaveLength(1)
           expect(submissions[0]?.prompt).toBe("Write the architecture spec")
-          expect(submissions[0]?.providerAccountId).toBe("pa_claude_mac_cli")
-          expect(submissions[0]?.harness).toBe("claude-code")
+          expect(submissions[0]?.model).toBe("agent-q/agent-q")
           expect(submissions[0]?.effort).toBe("max")
         }).pipe(Effect.provide(TestHost.layer()))
       })
@@ -483,19 +470,19 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
           yield* play.click(Locator.inside(Locator.testId("advanced-general"), Locator.className("oa-advanced-trigger")))
           yield* TestClock.adjust("10 millis")
 
-          // Change Coordinator settings
+          // Change Coordinator settings (model stays locked to Agent Q; other models are disabled)
           yield* pickUiSelect(play, "project-settings-coord-account", "ChatGPT Plus")
-          yield* pickUiSelect(play, "project-settings-coord-model", "GPT-6.1 Sol")
+          yield* pickUiSelect(play, "project-settings-coord-model", "Agent Q")
           yield* pickUiSelect(play, "project-settings-coord-effort", "Max")
           yield* pickUiSelect(play, "project-settings-coord-harness", "Codex App Server")
 
-          // Change Default Thread settings
+          // Change Default Thread settings (model stays locked to Agent Q; other models are disabled)
           yield* pickUiSelect(
             play,
             "project-settings-thread-account",
             "Claude CLI (Mac Studio) · Local"
           )
-          yield* pickUiSelect(play, "project-settings-thread-model", "Claude Opus 5.5")
+          yield* pickUiSelect(play, "project-settings-thread-model", "Agent Q")
           yield* pickUiSelect(play, "project-settings-thread-effort", "High")
           yield* pickUiSelect(play, "project-settings-thread-harness", "Claude Code")
 
@@ -513,11 +500,11 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
           expect(savedRequests).toHaveLength(1)
           const req = savedRequests[0]!
           expect(req["coordinatorProviderAccountId"]).toBe("pa_openai_plus")
-          expect(req["coordinatorModel"]).toBe("gpt-6.1-sol")
+          expect(req["coordinatorModel"]).toBe("agent-q/agent-q")
           expect(req["coordinatorEffort"]).toBe("max")
           expect(req["coordinatorHarness"]).toBe("codex-app-server")
           expect(req["threadProviderAccountId"]).toBe("pa_claude_mac_cli")
-          expect(req["threadModel"]).toBe("claude-opus-5-5")
+          expect(req["threadModel"]).toBe("agent-q/agent-q")
           expect(req["threadEffort"]).toBe("high")
           expect(req["threadHarness"]).toBe("claude-code")
           expect(req["defaultExecutionTarget"]).toBe("desktop")

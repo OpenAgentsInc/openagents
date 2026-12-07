@@ -85,7 +85,7 @@ describe("MobileIdeBridge", () => {
       fontSize: 15
     })
 
-    expect(nativePosts).toContainEqual({ method: "setModel", model: "google/gemini-4-carbon" })
+    expect(nativePosts).toContainEqual({ method: "setModel", model: "agent-q/agent-q" })
     expect(nativePosts).toContainEqual({ method: "setGated", gated: true })
 
     // Cached diff patch should be returned immediately
@@ -339,7 +339,8 @@ describe("MobileIdeBridge", () => {
     })
     expect(setRes["ok"]).toBe(true)
     expect((setRes["prefs"] as Record<string, unknown>)["colorTheme"]).toBe("light-high-contrast")
-    expect(nativePosts).toContainEqual({ method: "setModel", model: "google/gemini-4-hydrogen" })
+    expect((setRes["prefs"] as Record<string, unknown>)["selectedModel"]).toBe("agent-q/agent-q")
+    expect(nativePosts).toContainEqual({ method: "setModel", model: "agent-q/agent-q" })
     expect(nativePosts).toContainEqual({ method: "setGated", gated: true })
     expect(nativePosts).toContainEqual({ method: "setColorTheme", colorTheme: "light-high-contrast" })
 

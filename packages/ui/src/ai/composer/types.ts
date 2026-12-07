@@ -1,6 +1,10 @@
 import { UiSchema } from "effect/ui"
 import { Schema } from "effect"
 import {
+  AGENT_Q_ONLY_MODE,
+  isCanonicalAgentQModelId
+} from "@openagentsinc/shared/agent-q-routing.ts"
+import {
   AgentRuntimeHostScope,
   AgentRuntimeKind,
   AgentRuntimeStatus,
@@ -120,7 +124,8 @@ export const OAModelOptionSchema = Schema.Struct({
   runtimeKind: Schema.optional(AgentRuntimeKind),
   runtimeLabel: Schema.optional(Schema.String),
   hostScope: Schema.optional(AgentRuntimeHostScope),
-  desktopHostId: Schema.optional(Schema.String)
+  desktopHostId: Schema.optional(Schema.String),
+  disabled: Schema.optional(Schema.Boolean)
 })
 export type OAModelOption = typeof OAModelOptionSchema.Type
 
@@ -201,20 +206,24 @@ export const providerKindIcon = (provider: ProviderKind): IconName => {
 }
 
 export const OA_DEFAULT_MODELS: ReadonlyArray<OAModelOption> =
-  DEFAULT_PROVIDER_MODELS.openagents.map((m, idx) => ({
-    id: m.id,
-    label: m.label,
-    provider: "OpenAgents Managed",
-    providerIcon: "sparkles" as const,
-    ...(idx === 0 ? { badge: "Default" } : {}),
-    providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
-    providerKind: "openagents" as const,
-    authKind: "managed_credits" as const,
-    executionScope: "cloud_and_local" as const,
-    status: "connected" as const,
-    supportsEffort: m.supportsEffort,
-    harness: "oa-worker" as const
-  }))
+  DEFAULT_PROVIDER_MODELS.openagents.map((m) => {
+    const isAgentQ = isCanonicalAgentQModelId(m.id)
+    return {
+      id: m.id,
+      label: m.label,
+      provider: isAgentQ ? "OpenAgents" : "OpenAgents Managed",
+      providerIcon: isAgentQ ? ("openagents" as const) : ("sparkles" as const),
+      ...(isAgentQ ? { badge: "Default" } : {}),
+      providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
+      providerKind: "openagents" as const,
+      authKind: "managed_credits" as const,
+      executionScope: "cloud_and_local" as const,
+      status: "connected" as const,
+      supportsEffort: m.supportsEffort,
+      harness: "oa-worker" as const,
+      ...(AGENT_Q_ONLY_MODE && !isAgentQ ? { disabled: true } : {})
+    }
+  })
 
 const buildConnectedRuntimeOptions = (
   runtimes: ReadonlyArray<OAComposerRuntimeOption> | undefined,
@@ -375,7 +384,17 @@ export const buildComposerModelOptions = (
   }
 
   const runtimeOptions = buildConnectedRuntimeOptions(runtimes, seenAccountIds)
-  return runtimeOptions.length > 0 ? [...baseModels, ...runtimeOptions] : baseModels
+  const combined = runtimeOptions.length > 0 ? [...baseModels, ...runtimeOptions] : baseModels
+  if (!AGENT_Q_ONLY_MODE) {
+    return combined
+  }
+  const hasAgentQ = combined.some((opt) => isCanonicalAgentQModelId(opt.id))
+  const withAgentQ = hasAgentQ ? combined : [OA_DEFAULT_MODELS[0]!, ...combined]
+  return withAgentQ.map((opt) =>
+    isCanonicalAgentQModelId(opt.id)
+      ? { ...opt, disabled: false }
+      : { ...opt, disabled: true, disabledReason: "Agent Q only" }
+  )
 }
 
 export interface RuntimeModeMeta {
@@ -605,7 +624,25 @@ export const parseLeadingSlashCommand = (
 }
 
 export const isModelOptionDisabled = (opt: OAModelOption): boolean =>
-  opt.status === "needs_reauth" || opt.status === "disconnected" || opt.status === "error"
+  opt.disabled === true ||
+  opt.status === "needs_reauth" ||
+  opt.status === "disconnected" ||
+  opt.status === "error"
+
+export const isCatalogTargetDisabled = (
+  catalog: ReadonlyArray<OAModelOption>,
+  id: string,
+  providerAccountId?: string | null | undefined,
+  runtimeId?: string | null | undefined
+): boolean => {
+  const matched = catalog.find(
+    (m) =>
+      m.id === id &&
+      (runtimeId ? m.runtimeId === runtimeId : !m.runtimeId) &&
+      (!providerAccountId || m.providerAccountId === providerAccountId)
+  )
+  return matched !== undefined && isModelOptionDisabled(matched)
+}
 
 export const resolveModelsCatalog = (props: OAComposerProps): ReadonlyArray<OAModelOption> => {
   if (props.models && props.models.length > 0) {
@@ -653,7 +690,7 @@ export const findActiveModelOption = (
       (!providerAccountId || m.providerAccountId === providerAccountId)
   )
   if (byShort) return byShort
-  return catalog[0] ?? OA_DEFAULT_MODELS[0]!
+  return catalog.find((m) => !isModelOptionDisabled(m)) ?? catalog[0] ?? OA_DEFAULT_MODELS[0]!
 }
 
 export const filterModelCatalog = (

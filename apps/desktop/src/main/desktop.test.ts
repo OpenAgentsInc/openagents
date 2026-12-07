@@ -729,7 +729,7 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
       const store = createDesktopStore(dbPath)
       try {
         const migrated = store.getPrefs()
-        expect(migrated.selectedModel).toBe("google/gemini-4-carbon")
+        expect(migrated.selectedModel).toBe("agent-q/agent-q")
         expect(migrated.localModelVariantId).toBe(DEFAULT_DESKTOP_PREFS.localModelVariantId)
         expect(migrated.localModelContextTokens).toBe(0)
         expect(migrated.localModelReasoningEffort).toBe("medium")
@@ -778,7 +778,7 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
       // Re-open SQLite file from disk to verify persistence across process restarts
       const reopened = createDesktopStore(dbPath)
       try {
-        expect(reopened.getPrefs().selectedModel).toBe(LOCAL_MODEL_OPTION_ID)
+        expect(reopened.getPrefs().selectedModel).toBe("agent-q/agent-q")
         expect(reopened.getPrefs().localModelReasoningEffort).toBe("high")
         expect(reopened.getPrefs().localModelPrewarm).toBe(false)
         expect(reopened.getPrefs().localModelDsparkEnabled).toBe(false)
@@ -2396,7 +2396,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
 
       const store2 = createDesktopStore(dbPath)
       expect(store2.getPrefs().ergoEndpointUrl).toBe(endpointUrl)
-      expect(store2.getPrefs().selectedModel).toBe(ERGO_MODEL_OPTION_ID)
+      expect(store2.getPrefs().selectedModel).toBe("agent-q/agent-q")
       store2.close()
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))
@@ -2472,7 +2472,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
 
       const store2 = createDesktopStore(dbPath)
       expect(store2.getSecret(SUBQ_API_KEY_SECRET_NAME)).toBe("subq-test-key")
-      expect(store2.getPrefs().selectedModel).toBe(SUBQ_MODEL_OPTION_ID)
+      expect(store2.getPrefs().selectedModel).toBe("agent-q/agent-q")
       store2.close()
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))
@@ -2551,7 +2551,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       const store2 = createDesktopStore(dbPath)
       const resolved = resolveFireworksApiKey(store2, undefined, {})
       expect(resolved).toEqual({ apiKey: "fw_test_valid_key", source: "desktop_secret" })
-      expect(store2.getPrefs().selectedModel).toBe(FIREWORKS_MODEL_OPTION_ID)
+      expect(store2.getPrefs().selectedModel).toBe("agent-q/agent-q")
       store2.close()
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()))

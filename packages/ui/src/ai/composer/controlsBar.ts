@@ -58,10 +58,12 @@ export const renderModelEffortPopover = <Msg>(
   const groups = groupFilteredModels(opts.visibleModels)
   const supportsEffort = opts.activeOption.supportsEffort !== false
   const selectableCount = opts.visibleModels.length
+  const enabledCount = opts.visibleModels.filter((m) => !isModelOptionDisabled(m)).length
+  const allowMultiModel = opts.allowMultiModel && enabledCount > 1
   const multiSelectedKeys = new Set(
     opts.selectedModels.map((m) => modelTargetKey(m.model, m.providerAccountId, m.runtimeId))
   )
-  const isMultiActive = opts.allowMultiModel && opts.selectedModels.length > 1
+  const isMultiActive = allowMultiModel && opts.selectedModels.length > 1
 
   const handlePickerKeydown = (ev: {
     readonly key: string
@@ -80,7 +82,7 @@ export const renderModelEffortPopover = <Msg>(
       const idx = Math.max(0, Math.min(selectableCount - 1, opts.highlightedIndex))
       const target = opts.visibleModels[idx]
       if (target && !isModelOptionDisabled(target)) {
-        return ev.shift && opts.allowMultiModel
+        return ev.shift && allowMultiModel
           ? opts.onToggleMultiModel(target)
           : opts.onSelectModel(target)
       }
@@ -90,7 +92,7 @@ export const renderModelEffortPopover = <Msg>(
       const jumpIdx = Number(ev.key) - 1
       const target = opts.visibleModels[jumpIdx]
       if (target && !isModelOptionDisabled(target)) {
-        return ev.shift && opts.allowMultiModel
+        return ev.shift && allowMultiModel
           ? opts.onToggleMultiModel(target)
           : opts.onSelectModel(target)
       }
@@ -127,7 +129,7 @@ export const renderModelEffortPopover = <Msg>(
           .attrs({
             role: "listbox",
             "aria-label": "Available models",
-            ...(opts.allowMultiModel ? { "aria-multiselectable": "true" } : {})
+            ...(allowMultiModel ? { "aria-multiselectable": "true" } : {})
           })
           .children(
             groups.length === 0
@@ -180,6 +182,7 @@ export const renderModelEffortPopover = <Msg>(
                                   type: "button",
                                   role: "option",
                                   "aria-selected": isSelected ? "true" : "false",
+                                  "aria-disabled": disabled ? "true" : undefined,
                                   "data-selected": isSelected ? "true" : "false",
                                   "data-multi-selected":
                                     isMultiActive && isSelected ? "true" : undefined,
@@ -187,11 +190,12 @@ export const renderModelEffortPopover = <Msg>(
                                   "data-model-id": option.id,
                                   "data-provider-account-id": option.providerAccountId,
                                   "data-runtime-id": option.runtimeId,
+                                  disabled: disabled ? "" : undefined,
                                   "data-testid": `oa-model-option-${flatIndex + 1}`
                                 })
                                 .prop("disabled", disabled)
                                 .on("click", (ev) =>
-                                  ev.shift && opts.allowMultiModel
+                                  ev.shift && allowMultiModel
                                     ? opts.onToggleMultiModel(option)
                                     : opts.onSelectModel(option)
                                 )
@@ -219,7 +223,7 @@ export const renderModelEffortPopover = <Msg>(
                                       : null
                                   )
                                 ),
-                              opts.allowMultiModel && !disabled
+                              allowMultiModel && !disabled
                                 ? primitiveButton(h)
                                     .class("oa-composer-model-compare-btn")
                                     .attrs({
@@ -247,7 +251,7 @@ export const renderModelEffortPopover = <Msg>(
                   )
                 )
           ),
-        opts.allowMultiModel
+        allowMultiModel
           ? h.div
               .class("oa-model-picker-multi-footer")
               .attrs({ "data-testid": "oa-model-picker-multi-footer" })

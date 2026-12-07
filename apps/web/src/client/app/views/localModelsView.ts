@@ -26,6 +26,7 @@ import {
   formatLocalSpeed,
   formatPleMemorySplitSubtitle,
   formatServerEngineLabel,
+  isAgentQModel,
   isPsionicQwen4Model
 } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
@@ -222,7 +223,8 @@ export const renderLocalModelsSettingsCard = (
     !activeVariant.supportedOnHardware ||
     busy
 
-  const selectedIsQwen4 = isPsionicQwen4Model(model.selectedModel)
+  const selectedIsQwen4 =
+    isPsionicQwen4Model(model.selectedModel) || isAgentQModel(model.selectedModel)
   const calloutVariant = selectedIsQwen4 ? activeQwen4Variant : activeVariant
   const calloutInstalled = selectedIsQwen4
     ? Boolean(q4?.installed ?? activeQwen4Variant?.installed)

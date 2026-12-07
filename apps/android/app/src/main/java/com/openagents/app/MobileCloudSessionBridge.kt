@@ -1269,7 +1269,7 @@ class MobileCloudSessionBridge(
         private const val KEY_ACTIVE_DESKTOP_HOST = "OAMobileActiveDesktopHost"
         private const val DEFAULT_CONVEX_URL = "https://convex.openagents.com"
         private const val OAUTH_REDIRECT_URI = "openagents://auth/callback"
-        private const val DEFAULT_MODEL_ID = "google/gemini-4-neon"
+        private const val DEFAULT_MODEL_ID = "agent-q/agent-q"
 
         val ALLOWED_CLOUD_API_PREFIXES: List<String> = listOf(
             "/api/teams",
@@ -1291,11 +1291,7 @@ class MobileCloudSessionBridge(
         }
 
         val ALLOWED_NEON_MODELS: Set<String> = setOf(
-            "google/gemini-4-neon",
-            "google/gemini-4-carbon",
-            "google/gemini-4-hydrogen",
-            "google/gemini-4-argon",
-            "google/gemini-3.8-flash",
+            "agent-q/agent-q",
         )
 
         private fun parseJson(raw: String): JSONObject? = try {

@@ -6,6 +6,7 @@ import {
   ERGO_LOCAL_MODEL_OPTION_ID,
   LOCAL_MODEL_OPTION_ID,
   QWEN4_LOCAL_MODEL_OPTION_ID,
+  isAgentQModelSelection,
   isLocalModelSelection,
   shouldBypassCloudAuthForSubmit,
   shouldEnterOfflineLocalOnlyMode
@@ -127,20 +128,10 @@ export function createAuthModeCoordinator(
   }): DesktopPrefs => {
     const rt = deps.ensureRuntime()
     const prevPrefs = rt.prefs
-    const needsModel = !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)
+    const needsModel = !isAgentQModelSelection(rt.prefs.selectedModel)
     const persistFlag = opts?.persistLocalOnlyFlag === true
     if (needsModel || (persistFlag && !rt.prefs.localOnlyMode)) {
-      const ergoInstalled =
-        opts?.ergoLocalInstalled ?? rt.ergoLocal.resolvePaths().installed
-      const qwen4Installed =
-        opts?.qwen4LocalInstalled ?? (rt.qwen4Local?.resolvePaths().installed ?? false)
-      const defaultLocalModel = AGENT_Q_MODEL_OPTION_ID || (rt.localModels.hasAnyInstalledVariant()
-        ? LOCAL_MODEL_OPTION_ID
-        : ergoInstalled
-          ? ERGO_LOCAL_MODEL_OPTION_ID
-          : qwen4Installed
-            ? QWEN4_LOCAL_MODEL_OPTION_ID
-            : LOCAL_MODEL_OPTION_ID)
+      const defaultLocalModel = AGENT_Q_MODEL_OPTION_ID
       rt.prefs = rt.store.savePrefs({
         ...(persistFlag ? { localOnlyMode: true, runtimeTrack: "local" } : {}),
         ...(needsModel ? { selectedModel: defaultLocalModel } : {})
@@ -187,10 +178,11 @@ export function createAuthModeCoordinator(
     }
     if (
       !isSmokeExitEnabled() &&
-      (isLocalModelSelection(rt.prefs.selectedModel) ||
+      (isAgentQModelSelection(rt.prefs.selectedModel) ||
+        isLocalModelSelection(rt.prefs.selectedModel) ||
         rt.prefs.selectedModel === QWEN4_LOCAL_MODEL_OPTION_ID)
     ) {
-      void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
+      void rt.localModels?.probeAndPrewarmIfConfigured?.().catch(() => undefined)
     }
   }
 
@@ -206,10 +198,11 @@ export function createAuthModeCoordinator(
     })
     if (
       !isSmokeExitEnabled() &&
-      (isLocalModelSelection(rt.prefs.selectedModel) ||
+      (isAgentQModelSelection(rt.prefs.selectedModel) ||
+        isLocalModelSelection(rt.prefs.selectedModel) ||
         rt.prefs.selectedModel === QWEN4_LOCAL_MODEL_OPTION_ID)
     ) {
-      void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)
+      void rt.localModels?.probeAndPrewarmIfConfigured?.().catch(() => undefined)
     }
     pushAuthLocalOnlyToWeb()
     return rt.prefs

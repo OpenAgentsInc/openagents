@@ -610,7 +610,8 @@ export class AgentQControlCoordinator {
   async uiControl(cmd: AgentQUiControlCommand): Promise<Record<string, unknown>> {
     switch (cmd.action) {
       case "select_model": {
-        const model = cmd.model.trim() || AGENT_Q_MODEL_OPTION_ID
+        // Agent Q only mode (#14457): always coerce model selection to Agent Q.
+        const model = AGENT_Q_MODEL_OPTION_ID
         if (this.uiBridge) {
           this.uiBridge.setSelectedModel(model)
         } else {

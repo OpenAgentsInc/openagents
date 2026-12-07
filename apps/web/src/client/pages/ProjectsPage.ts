@@ -474,7 +474,11 @@ export const ProjectsPage = Html.component({
     ]
     const modelItems = [
       { value: "__default__", label: "Default" },
-      ...OA_DEFAULT_MODELS.map((m) => ({ value: m.id, label: m.label }))
+      ...OA_DEFAULT_MODELS.map((m) => ({
+        value: m.id,
+        label: m.label,
+        ...(m.disabled === true ? { disabled: true } : {})
+      }))
     ]
     const archivedFailure =
       model.showArchived && AsyncResult.isFailure(h.queries.allProjects)

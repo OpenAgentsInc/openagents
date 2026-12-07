@@ -702,7 +702,7 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     route,
     theme: "dark" as const,
     sessionId: initialSessionId,
-    model: "google/gemini-4-neon",
+    model: "agent-q/agent-q",
     providerAccountId: null,
     selectedRuntimeId: null,
     harness: null,

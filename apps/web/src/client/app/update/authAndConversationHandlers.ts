@@ -27,8 +27,8 @@ import {
   isAppInteractiveAuth
 } from "../schemas.ts"
 import {
+  isAgentQModel,
   isAppModelTextOnly,
-  isLocalPsionicModel,
   isCloudAuthBypassModel,
   isNarrowViewport,
   isValidEmail,
@@ -47,7 +47,6 @@ import {
   scrollThreadToBottom
 } from "../bridge.ts"
 import {
-  delegateDirectClaudeCmd,
   extractKnownSubagentIdsFromMessages,
   fetchAppTeamsProjectsCmd,
   fetchLocalModelStateCmd,
@@ -282,73 +281,17 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
     })
   }
   const delegateParsed =
-    stagedAttachments.length === 0 && tbenchParsed === null
+    tbenchParsed === null
       ? parseComposerDelegateCommand(trimmed)
       : null
   if (delegateParsed?.kind === "direct" || delegateParsed?.kind === "direct_missing_task") {
-    const isAgy = delegateParsed.delegateId === "antigravity"
-    if (!isElectronLocalModelHost()) {
-      return $.evolve({
-        attachmentError: isAgy
-          ? "Google Antigravity direct local delegation is only available in OpenAgents Desktop."
-          : "Claude Code direct delegation is only available in OpenAgents Desktop."
-      })
-    }
-    if (isAgy) {
-      if ($.model.antigravity.status?.enabled !== true) {
-        return $.evolve({
-          attachmentError:
-            "Google Antigravity delegate is disabled. Enable it in Settings → Models → Antigravity."
-        })
-      }
-      if ($.model.antigravity.status?.ready !== true) {
-        return $.evolve({
-          attachmentError:
-            $.model.antigravity.status?.error ||
-            "Google Antigravity needs setup in Settings → Models → Antigravity."
-        })
-      }
-      if (delegateParsed.kind === "direct_missing_task") {
-        return $.evolve({
-          attachmentError:
-            "Usage: /agy [--worktree] [--model <id>] [--effort <level>] [--plan|--auto] <task>"
-        })
-      }
-    } else {
-      if ($.model.claudeDelegateStatus?.enabled !== true) {
-        return $.evolve({
-          attachmentError:
-            "Claude Code delegate is disabled. Enable it in Settings → Models → Claude Code."
-        })
-      }
-      if ($.model.claudeDelegateStatus?.ready !== true) {
-        return $.evolve({
-          attachmentError:
-            $.model.claudeDelegateStatus?.error ||
-            "Claude Code delegate needs setup in Settings → Models → Claude Code."
-        })
-      }
-      if (delegateParsed.kind === "direct_missing_task") {
-        return $.evolve({
-          attachmentError: "Usage: /claude [--worktree] [--model <id>] [--plan] <task>"
-        })
-      }
-    }
+    return $.evolve({
+      attachmentError: "Only Agent Q is enabled."
+    })
   }
 
-  // In signed-out Local Mode, never silently black-hole a prompt sent to a cloud model.
-  // Direct local `/claude` and `/agy` delegation bypasses OpenAgents cloud auth cleanly.
-  if (
-    inferParsed === null &&
-    tbenchParsed === null &&
-    delegateParsed?.kind !== "direct" &&
-    $.model.authState === "local_only" &&
-    !isCloudAuthBypassModel($.model.selectedModel)
-  ) {
-    return $.model
-  }
-  const effectiveSelectedModel =
-    inferParsed !== null || tbenchParsed !== null ? "agent-q/agent-q" : $.model.selectedModel
+  // Always force Agent Q (#14457).
+  const effectiveSelectedModel = "agent-q/agent-q"
   const baseWorkerPrompt =
     trimmed.length > 0 ? trimmed : defaultImagePrompt(stagedAttachments.length)
   const workerPrompt =
@@ -463,27 +406,18 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
           conversationId,
           commandText: trimmed
         })
-      : delegateParsed?.kind === "direct"
-        ? delegateDirectClaudeCmd.make({
-            delegateId: delegateParsed.delegateId,
-            conversationId,
-            description: delegateParsed.description,
-            task: delegateParsed.task,
-            ...(delegateParsed.worktree !== undefined ? { worktree: delegateParsed.worktree } : {}),
-            ...(delegateParsed.model ? { model: delegateParsed.model } : {}),
-            ...(delegateParsed.effort ? { effort: delegateParsed.effort } : {}),
-            ...(delegateParsed.permissionMode
-              ? { permissionMode: delegateParsed.permissionMode }
-              : {})
-          })
-        : SubmitAppPrompt.make({
-            conversationId,
-            text: workerPrompt,
-            ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
-            ...(input.fileAttachments && input.fileAttachments.length > 0 ? { fileAttachments: [...input.fileAttachments] } : {}),
-            ...(input.bypassFastPath === true ? { bypassFastPath: true } : {}),
-            ...(input.escalateFastPathRuleId ? { escalateFastPathRuleId: input.escalateFastPathRuleId } : {})
-          })
+      : SubmitAppPrompt.make({
+          conversationId,
+          text: workerPrompt,
+          ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
+          ...(input.fileAttachments && input.fileAttachments.length > 0
+            ? { fileAttachments: [...input.fileAttachments] }
+            : {}),
+          ...(input.bypassFastPath === true ? { bypassFastPath: true } : {}),
+          ...(input.escalateFastPathRuleId
+            ? { escalateFastPathRuleId: input.escalateFastPathRuleId }
+            : {})
+        })
   const nextTransition = $.evolve({
     selectedModel: effectiveSelectedModel,
     conversationId,
@@ -628,7 +562,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
     LoginClickedUseLocally: ($) => {
       if (!isElectronLocalModelHost()) return $.model
       const lm = $.model.localModel
-      const localModelId = "psionic/inkling-2-mini"
+      const localModelId = "agent-q/agent-q"
       const activeVar = lm
         ? lm.variants.find((v) => v.id === lm.activeVariantId) ?? null
         : null
@@ -636,17 +570,19 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       syncDesktopIdePreferences({ selectedModel: localModelId })
       postNativeMessage({ method: "setModel", model: localModelId, id: `model_${Date.now()}` })
       postNativeMessage({ method: "enterLocalOnly", id: `local_only_${Date.now()}` })
-      const hasLocalOption = $.model.availableModels.some((m) => isLocalPsionicModel(m.id))
-      const nextModels = hasLocalOption
+      const hasAgentQOption = $.model.availableModels.some((m) => isAgentQModel(m.id))
+      const nextModels = hasAgentQOption
         ? $.model.availableModels
         : [
-            ...$.model.availableModels,
             {
               id: localModelId,
-              name: "Inkling 2 Mini (Local · $0)",
-              contextLimit: lm?.effectiveContextTokens ?? 32768,
-              outputLimit: Math.min(8192, Math.floor((lm?.effectiveContextTokens ?? 32768) / 4))
-            }
+              name: "Agent Q",
+              contextLimit: lm?.qwen4?.effectiveContextTokens ?? 262_144,
+              outputLimit: 32_768,
+              local: true,
+              ready: true
+            },
+            ...$.model.availableModels
           ]
       if (anyInstalled) {
         queueMicrotask(() => focusAppInput(true))

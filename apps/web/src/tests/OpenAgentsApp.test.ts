@@ -2936,16 +2936,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
               .toHaveText("Apple M5 Max · 128 GB unified · Psionic Metal · 250.00 GB disk free")
             yield* play.expect(Locator.testId("app-local-model-server-badge")).toHaveText(/Idle$/)
 
-            // Pick Inkling 2 Mini (Local · $0) in Default Model before weights are downloaded -> highlights card
-            yield* play.click(Locator.testId("app-settings-model-select"))
-            yield* TestHost.settle
-            yield* play.click(Locator.text("Inkling 2 Mini (Local · $0)"))
-            yield* TestHost.settle
-
-            yield* play
-              .expect(Locator.testId("app-settings-local-models"))
-              .toHaveAttribute("data-highlighted", "true")
-            yield* play.expect(Locator.testId("app-local-model-download-callout")).toExist()
+            // Default model select stays locked to Agent Q; other models are visibly disabled
+            yield* play.expect(Locator.testId("app-settings-model-select")).toHaveText("Agent Q")
             yield* play.expect(Locator.testId("app-local-model-download-btn")).toExist()
 
             // Simulate a $0.00 credits refresh while local model is selected:
@@ -3079,38 +3071,10 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
 
             yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
             yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00")
-            yield* play.expect(Locator.testId("app-local-warmup-banner")).toHaveText(
-              "Loading model. Inkling 2 Mini on Psionic Metal"
-            )
             yield* play.expect(Locator.testId("desktop-ide-model-select")).toBeAbsent()
-            yield* play
-              .expect(Locator.testId("oa-attach-image-btn"))
-              .toHaveAttribute("data-disabled", "true")
-            yield* play
-              .expect(Locator.testId("oa-attach-image-btn"))
-              .toHaveAttribute(
-                "title",
-                "Inkling 2 Mini is text-only. Switch to Gemini 4 Neon to attach images."
-              )
+            yield* play.expect(Locator.testId("app-model-trigger")).toHaveText("Agent Q")
 
-            // Pasting an image while Inkling 2 Mini is active shows non-blocking notice without attaching
-            const fakePng = new File([new Uint8Array([137, 80, 78, 71])], "shot.png", {
-              type: "image/png"
-            })
-            const pasteEvt = new Event("paste", { bubbles: true, cancelable: true }) as unknown as Record<string, unknown>
-            pasteEvt["clipboardData"] = {
-              items: [{ kind: "file", type: "image/png", getAsFile: () => fakePng }],
-              files: [fakePng]
-            }
-            window.dispatchEvent(pasteEvt as unknown as Event)
-            yield* TestHost.settle
-
-            yield* play.expect(Locator.testId("oa-attachment-preview")).toBeAbsent()
-            yield* play
-              .expect(Locator.testId("app-attachment-error"))
-              .toHaveText("Inkling 2 Mini is text-only. Switch to Gemini 4 Neon to attach images.")
-
-            // Transition server to ready -> warmup banner disappears cleanly
+            // Transition server to ready cleanly
             currentSnap = {
               ...currentSnap,
               server: { ...currentSnap.server, state: "ready" }
@@ -3675,8 +3639,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           // Suppress duplicate base-model banner above composer while centered widget is showing
           yield* play.expect(Locator.testId("app-local-download-banner")).toBeAbsent()
           assert.ok(
-            postedMessages.some((m) => m["method"] === "setModel" && m["model"] === "psionic/inkling-2-mini"),
-            "Entering local_only must select psionic/inkling-2-mini"
+            postedMessages.some((m) => m["method"] === "setModel" && m["model"] === "agent-q/agent-q"),
+            "Entering local_only must select agent-q/agent-q"
           )
           assert.ok(
             postedMessages.some((m) => m["method"] === "enterLocalOnly"),
@@ -3805,19 +3769,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* play.expect(Locator.testId("app-local-model-pause-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("app-local-model-dspark-progress")).toExist()
           yield* play.expect(Locator.text("Paused · 524.3 MB / 17.63 GB (3%)")).toExist()
-          // Composer banner labels DSpark download explicitly instead of Inkling 2 Mini
-          yield* play.click(Locator.testId("app-header-menu"))
-          yield* TestHost.settle
-          yield* play.click(Locator.testId("app-settings-back"))
-          yield* TestHost.settle
-          yield* play
-            .expect(Locator.testId("app-local-download-banner"))
-            .toHaveText(/^Fast Decode \(DSpark\) \d+%/)
-          // Return to Settings and restore idle snapshot before 1-click Install DSpark
-          yield* play.click(Locator.testId("app-local-composer-more"))
-          yield* TestHost.settle
-          yield* play.click(Locator.text("Local models"))
-          yield* TestHost.settle
+          // Restore idle snapshot in Settings before 1-click Install DSpark
           emitIdeEvent({ kind: "local_model", snapshot: currentSnap })
           yield* TestHost.settle
 
@@ -3905,23 +3857,22 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
           yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00")
 
-          // Selecting a Cloud model in local_only mode displays inline sign-in / switch-to-local CTA and blocks black-holing
+          // Cloud models stay visibly disabled in the picker; only Agent Q is selectable
           yield* play.click(Locator.testId("app-model-trigger"))
           yield* TestHost.settle
-          yield* play.click(Locator.testId("model-picker-row-google/gemini-4-neon"))
-          yield* TestHost.settle
-          yield* play.expect(Locator.testId("app-local-cloud-auth-banner")).toExist()
           yield* play
-            .expect(Locator.testId("app-local-cloud-auth-banner"))
-            .toHaveText(/^Gemini 4 Neon needs login/)
-          yield* play.type(Locator.testId("app-input"), "Refactor foo.ts locally")
-          yield* play.expect(Locator.testId("app-submit")).toHaveAttribute("aria-disabled", "true")
-          // More -> "Use Inkling 2 Mini" switches back to local and preserves the user's draft
-          yield* play.click(Locator.testId("app-local-cloud-more"))
-          yield* TestHost.settle
-          yield* play.click(Locator.text("Use Inkling 2 Mini"))
+            .expect(Locator.testId("model-picker-row-agent-q/agent-q"))
+            .toHaveAttribute("aria-selected", "true")
+          yield* play
+            .expect(Locator.testId("model-picker-row-google/gemini-4-neon"))
+            .toHaveAttribute("aria-disabled", "true")
+          yield* play
+            .expect(Locator.testId("model-picker-row-google/gemini-4-neon"))
+            .toHaveAttribute("disabled", "")
+          yield* play.click(Locator.testId("model-picker-row-agent-q/agent-q"))
           yield* TestHost.settle
           yield* play.expect(Locator.testId("app-local-cloud-auth-banner")).toBeAbsent()
+          yield* play.type(Locator.testId("app-input"), "Refactor foo.ts locally")
           yield* play.click(Locator.testId("app-submit"))
           yield* TestHost.settle
           assert.deepStrictEqual(submitted, ["Refactor foo.ts locally"])
@@ -4172,50 +4123,55 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           const play = yield* HtmlPlay.make(OpenAgentsApp, {})
           yield* TestHost.settle
 
-          // 1. Composer shows the OpenCode-style model chip next to the working dir picker.
+          // 1. Composer shows the Agent Q chip next to the working dir picker.
           yield* play.expect(Locator.testId("app-model-trigger")).toExist()
-          yield* play.expect(Locator.testId("app-model-trigger")).toHaveText("Google/Gemini 4 Neon")
+          yield* play.expect(Locator.testId("app-model-trigger")).toHaveText("Agent Q")
 
-          // 2. Clicking the trigger opens the searchable grouped model picker dialog.
+          // 2. Clicking the trigger opens the searchable grouped picker dialog with Agent Q enabled & others disabled.
           yield* play.click(Locator.testId("app-model-trigger"))
           yield* TestHost.settle
           yield* play.expect(Locator.testId("app-model-picker-dialog")).toExist()
+          yield* play.expect(Locator.testId("model-picker-section-provider:agent-q")).toExist()
           yield* play.expect(Locator.testId("model-picker-section-provider:google")).toExist()
           yield* play.expect(Locator.testId("model-picker-section-provider:psionic")).toExist()
+          yield* play
+            .expect(Locator.testId("model-picker-row-agent-q/agent-q"))
+            .toHaveAttribute("aria-selected", "true")
+          yield* play
+            .expect(Locator.testId("model-picker-row-google/gemini-4-neon"))
+            .toHaveAttribute("aria-disabled", "true")
+          yield* play
+            .expect(Locator.testId("model-picker-row-psionic/inkling-2-mini"))
+            .toHaveAttribute("aria-disabled", "true")
+          yield* play.expect(Locator.testId("model-picker-fav-psionic/inkling-2-mini")).toBeAbsent()
 
-          // 3. Favoriting Inkling 2 Mini pins it into the Favorites section without closing the dialog.
-          yield* play.click(Locator.testId("model-picker-fav-psionic/inkling-2-mini"))
+          // 3. Favoriting Agent Q pins it into the Favorites section without closing the dialog.
+          yield* play.click(Locator.testId("model-picker-fav-agent-q/agent-q"))
           yield* TestHost.settle
           yield* play.expect(Locator.testId("model-picker-section-favorite")).toExist()
           yield* play.expect(Locator.testId("app-model-picker-dialog")).toExist()
 
-          // 4. Searching narrows to matching models (compact query works too).
+          // 4. Searching narrows to matching rows (compact query works too) while disabled rows remain disabled.
           yield* play.type(Locator.testId("model-picker-search"), "2mini")
           yield* TestHost.settle
           yield* play.expect(Locator.testId("model-picker-row-psionic/inkling-2-mini")).toExist()
+          yield* play
+            .expect(Locator.testId("model-picker-row-psionic/inkling-2-mini"))
+            .toHaveAttribute("disabled", "")
           yield* play.expect(Locator.testId("model-picker-row-google/gemini-4-neon")).toBeAbsent()
-          yield* play.expect(Locator.testId("model-picker-details")).toHaveText(/Apple M5 Max/)
-          yield* play.expect(Locator.testId("model-picker-download-local-btn")).toExist()
 
-          // 5. Clicking Inkling 2 Mini selects it, syncs setModel, closes dialog, and shows inline download banner.
-          yield* play.click(Locator.testId("model-picker-row-psionic/inkling-2-mini"))
+          // 5. Clearing search and selecting Agent Q closes dialog cleanly and syncs setModel.
+          yield* play.type(Locator.testId("model-picker-search"), "")
+          yield* TestHost.settle
+          yield* play.click(Locator.testId("model-picker-row-agent-q/agent-q"))
           yield* TestHost.settle
           yield* play.expect(Locator.testId("app-model-picker-dialog")).toBeAbsent()
-          yield* play.expect(Locator.testId("app-model-trigger")).toHaveText(/Inkling 2 Mini/)
+          yield* play.expect(Locator.testId("app-model-trigger")).toHaveText("Agent Q")
           assert.ok(
             postedMessages.some(
-              (m) => m["method"] === "setModel" && m["model"] === "psionic/inkling-2-mini"
+              (m) => m["method"] === "setModel" && m["model"] === "agent-q/agent-q"
             )
           )
-          yield* play.expect(Locator.testId("app-local-download-banner")).toExist()
-          yield* play.expect(Locator.testId("app-local-composer-download-btn")).toExist()
-
-          // 6. Clicking inline Download kicks off localModelStartDownload and shows live progress.
-          yield* play.click(Locator.testId("app-local-composer-download-btn"))
-          yield* TestHost.settle
-          assert.ok(ideCalls.some((c) => c.method === "localModelStartDownload"))
-          yield* play.expect(Locator.testId("app-local-download-banner")).toHaveText(/42%/)
-          yield* play.expect(Locator.testId("app-local-composer-pause-btn")).toExist()
 
           // 7. Typing /model opens the picker without submitting a prompt.
           yield* play.type(Locator.testId("app-input"), "/model")

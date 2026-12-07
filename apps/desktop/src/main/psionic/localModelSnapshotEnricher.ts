@@ -1,6 +1,7 @@
 // Firm reason: 6 (Extracted LocalModelSnapshot enrichment for hardware v2, memory estimates, receipts, & companions #14358 #14359 #14360)
 import { isPsionicQwen4ModelId } from "@openagentsinc/agent"
 import { estimateInferenceMemory } from "@openagentsinc/agent/sidecars/memoryEstimator.ts"
+import { isCanonicalAgentQModelId } from "@openagentsinc/shared/agent-q-routing.ts"
 import type { ModelQualificationReceipt } from "@openagentsinc/agent/sidecars/modelQualification.ts"
 import type {
   LocalModelBootstrapSnapshot,
@@ -232,7 +233,8 @@ export function enrichLocalModelSnapshot(params: EnrichLocalModelSnapshotParams)
   const effectiveContextTokens = psionic.getActiveContextTokens(raw.activeVariantId)
 
   const activeEvalVariant =
-    (isPsionicQwen4ModelId(prefs.selectedModel) && activeQwen4Id
+    ((isPsionicQwen4ModelId(prefs.selectedModel) || isCanonicalAgentQModelId(prefs.selectedModel)) &&
+    activeQwen4Id
       ? getVariantById(activeQwen4Id, catalog)
       : getVariantById(raw.activeVariantId, catalog)) ?? undefined
   const hwPolicy = hwReport ? evaluateHardwarePolicy(hwReport, activeEvalVariant) : null

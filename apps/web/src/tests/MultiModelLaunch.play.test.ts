@@ -135,7 +135,7 @@ describe("Multi-Model Launch & Portable Context Handoff Monochrome UI (#30)", ()
               props: {
                 providerAccounts: accounts,
                 providerAccountId: MANAGED_PROVIDER_ACCOUNT_ID,
-                model: "google/gemini-4-neon",
+                model: "agent-q/agent-q",
                 effort: "high",
                 runtimeMode: "full-access",
                 allowMultiModel: true
@@ -162,54 +162,16 @@ describe("Multi-Model Launch & Portable Context Handoff Monochrome UI (#30)", ()
           const play = yield* HtmlPlay.make(Host, {})
           yield* TestClock.adjust("20 millis")
 
-          // 1. Open model picker & verify monochrome Shift-click hint
+          // 1. Open model picker: Agent Q is enabled, other models are disabled, and multi-model compare is hidden
           yield* play.click(Locator.testId("oa-model-picker-trigger"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("oa-model-picker-multi-footer")).toHaveText(
-            "Shift-click to compare models"
-          )
-
-          // 2. Shift-click a second model to enter multi-model mode (keeps popover open!)
-          yield* play.fire(Locator.testId("oa-model-option-2"), "click", {
-            shift: true,
-            meta: false,
-            ctrl: false,
-            alt: false,
-            button: 0,
-            clientX: 0,
-            clientY: 0
-          })
           yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.testId("oa-model-picker-popover")).toExist()
-          yield* play.expect(Locator.testId("oa-multi-model-strip")).toExist()
-          yield* play.expect(Locator.testId("oa-multi-model-chip-1")).toExist()
-          yield* play.expect(Locator.testId("oa-multi-model-chip-2")).toExist()
-
-          // Add a 3rd model via the monochrome compare toggle button
-          yield* play.click(Locator.testId("oa-model-compare-toggle-5"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.expect(Locator.testId("oa-multi-model-chip-3")).toExist()
-
-          // Close picker, type a prompt, and submit to launch 3 parallel threads!
-          yield* play.click(Locator.testId("oa-model-picker-trigger"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.type(
-            Locator.testId("oa-composer-textarea"),
-            "Implement streaming cache invalidation"
-          )
-          yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.testId("oa-send-btn"))
-          yield* TestClock.adjust("20 millis")
-
-          expect(multiSubmissions).toHaveLength(1)
-          expect(multiSubmissions[0]!.prompt).toBe("Implement streaming cache invalidation")
-          expect(multiSubmissions[0]!.targets).toHaveLength(3)
-          const uniqueModels = new Set(
-            multiSubmissions[0]!.targets.map((t) => `${t.providerAccountId ?? ""}:${t.model}`)
-          )
-          expect(uniqueModels.size).toBe(3)
-          // Selection strip clears cleanly after launch
+          yield* play.expect(Locator.testId("oa-model-picker-multi-footer")).toBeAbsent()
+          yield* play.expect(Locator.testId("oa-model-option-1")).toHaveAttribute("aria-selected", "true")
+          yield* play.expect(Locator.testId("oa-model-option-2")).toHaveAttribute("aria-disabled", "true")
+          yield* play.expect(Locator.testId("oa-model-option-2")).toHaveAttribute("disabled", "")
           yield* play.expect(Locator.testId("oa-multi-model-strip")).toBeAbsent()
+          expect(multiSubmissions).toHaveLength(0)
         }).pipe(Effect.provide(TestHost.layer()))
       })
   )
@@ -439,17 +401,18 @@ describe("Multi-Model Launch & Portable Context Handoff Monochrome UI (#30)", ()
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          // 1. Mid-thread provider/model switch dispatches SwitchProviderCommand
+          // 1. Mid-thread picker keeps non-Agent-Q models disabled so SwitchProviderCommand cannot switch away from Agent Q
           yield* play.click(Locator.testId("oa-model-picker-trigger"))
           yield* TestClock.adjust("20 millis")
           yield* play.type(Locator.testId("oa-model-picker-search"), "gpt-6.1")
           yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.testId("oa-model-option-1"))
-          yield* TestClock.adjust("20 millis")
+          yield* play.expect(Locator.testId("oa-model-option-1")).toHaveAttribute("aria-disabled", "true")
+          yield* play.expect(Locator.testId("oa-model-option-1")).toHaveAttribute("disabled", "")
+          expect(switchCalls).toHaveLength(0)
 
-          expect(switchCalls.length).toBeGreaterThanOrEqual(1)
-          expect(switchCalls[0]!.sessionId).toBe("sess-live-handoff")
-          expect(switchCalls[0]!.model).toContain("gpt-6.1")
+          // Close picker before handoff trigger
+          yield* play.click(Locator.testId("oa-model-picker-trigger"))
+          yield* TestClock.adjust("20 millis")
 
           // 2. Cloud -> Local Desktop handoff trigger dispatches HandoffTargetCommand
           yield* play.click(Locator.testId("oa-handoff-target-trigger"))

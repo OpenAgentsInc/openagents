@@ -97,6 +97,7 @@ import {
   buildComposerModelOptions,
   filterModelCatalog,
   findActiveModelOption,
+  isCatalogTargetDisabled,
   isModelOptionDisabled,
   modelTargetKey,
   normalizeEffort,
@@ -1154,42 +1155,37 @@ export const OAComposer = Html.component({
     },
 
     SelectedModel: ($, { id, providerAccountId, harness, runtimeId, runtimeKind, runtimeLabel }) =>
-      $.evolve({
-        selectedModelId: id,
-        selectedProviderAccountId: providerAccountId ?? null,
-        selectedHarness: harness ?? null,
-        selectedRuntimeId: runtimeId ?? null,
-        selectedRuntimeKind: runtimeKind ?? null,
-        selectedRuntimeLabel: runtimeLabel ?? null,
-        selectedModels: [],
-        modelPickerOpen: false,
-        modelSearch: "",
-        highlightedModelIndex: 0
-      }).emit(
-        OAComposerEvents.ChangedModel({
-          model: id,
-          ...(providerAccountId !== undefined ? { providerAccountId } : {}),
-          ...(harness !== undefined ? { harness } : {}),
-          ...(runtimeId !== undefined ? { runtimeId } : {}),
-          ...(runtimeKind !== undefined ? { runtimeKind } : {}),
-          ...(runtimeLabel !== undefined ? { runtimeLabel } : {})
-        })
-      ),
+      isCatalogTargetDisabled(resolveModelsCatalog($.props), id, providerAccountId, runtimeId)
+        ? $.model
+        : $.evolve({
+            selectedModelId: id,
+            selectedProviderAccountId: providerAccountId ?? null,
+            selectedHarness: harness ?? null,
+            selectedRuntimeId: runtimeId ?? null,
+            selectedRuntimeKind: runtimeKind ?? null,
+            selectedRuntimeLabel: runtimeLabel ?? null,
+            selectedModels: [],
+            modelPickerOpen: false,
+            modelSearch: "",
+            highlightedModelIndex: 0
+          }).emit(
+            OAComposerEvents.ChangedModel({
+              model: id,
+              ...(providerAccountId !== undefined ? { providerAccountId } : {}),
+              ...(harness !== undefined ? { harness } : {}),
+              ...(runtimeId !== undefined ? { runtimeId } : {}),
+              ...(runtimeKind !== undefined ? { runtimeKind } : {}),
+              ...(runtimeLabel !== undefined ? { runtimeLabel } : {})
+            })
+          ),
 
     ToggledMultiModel: ($, { target }) => {
       const catalog = resolveModelsCatalog($.props)
+      if (isCatalogTargetDisabled(catalog, target.model, target.providerAccountId, target.runtimeId)) return $.model
       const resolvedModelId = $.props.model ?? $.model.selectedModelId
       const resolvedAccountId = $.props.providerAccountId ?? $.model.selectedProviderAccountId
-      const resolvedRuntimeId =
-        $.props.selectedRuntimeId !== undefined
-          ? $.props.selectedRuntimeId
-          : $.model.selectedRuntimeId
-      const activeOption = findActiveModelOption(
-        catalog,
-        resolvedModelId,
-        resolvedAccountId,
-        resolvedRuntimeId
-      )
+      const resolvedRuntimeId = $.props.selectedRuntimeId ?? $.model.selectedRuntimeId
+      const activeOption = findActiveModelOption(catalog, resolvedModelId, resolvedAccountId, resolvedRuntimeId)
       const activeTarget = optionToModelTarget(activeOption)
       const clickedKey = modelTargetKey(target.model, target.providerAccountId, target.runtimeId)
       const current: ReadonlyArray<OASelectedModelTarget> =

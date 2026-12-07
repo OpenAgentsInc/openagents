@@ -291,7 +291,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
                 Queue.offerUnsafe(
                   queue,
                   AppMsg.IdePreferencesSynced({
-                    selectedModel: selectedModel || "google/gemini-4-neon",
+                    selectedModel: "agent-q/agent-q",
                     interactiveApprovals,
                     models: [...models]
                   })

@@ -156,6 +156,7 @@ function ensureRuntime(): DesktopRuntime {
     cwd: c.persistedCwd.cwd,
     apiOrigin: authManager.apiOrigin,
     requireAuth: true,
+    enforceAgentQOnly: true,
     initialAuthHeader: null,
     refreshAuthHeader: ({ force }) => authManager.getFreshAuthHeader({ force }),
     extraPlugins: [
@@ -346,10 +347,10 @@ function ensureRuntime(): DesktopRuntime {
     claudeDelegate: c.claudeDelegate,
     uiBridge: {
       getSelectedModel: () => rt?.prefs.selectedModel ?? c.initialPrefs.selectedModel,
-      setSelectedModel: (model) => {
+      setSelectedModel: (_model) => {
         if (!rt) return
         const prevPrefs = rt.prefs
-        rt.prefs = rt.store.savePrefs({ selectedModel: model })
+        rt.prefs = rt.store.savePrefs({ selectedModel: "agent-q/agent-q" })
         rt.engine.setModel(rt.prefs.selectedModel)
         rt.localModels.handlePrefsChanged(prevPrefs, rt.prefs)
         rt.qwen4TelemetryHub?.notifySelectedModelChanged(rt.prefs.selectedModel)

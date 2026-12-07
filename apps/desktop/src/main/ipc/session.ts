@@ -200,7 +200,7 @@ export async function handleSessionIdeInvoke(
       const effort = params["localModelReasoningEffort"]
       const patch: Partial<DesktopPrefs> = {
         ...(typeof params["selectedModel"] === "string"
-          ? { selectedModel: params["selectedModel"] }
+          ? { selectedModel: "agent-q/agent-q" }
           : {}),
         ...(isValidDesktopColorTheme(params["colorTheme"])
           ? { colorTheme: params["colorTheme"] }

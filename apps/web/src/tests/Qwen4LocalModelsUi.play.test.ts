@@ -530,17 +530,24 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
             yield* TestClock.adjust("20 millis")
             yield* TestHost.settle
 
-            // 1. Open ModelPicker: Qwen4 row exists alongside Inkling 2 Mini & Ergo E32 Maya-S with honest uninstalled label!
+            // 1. Open ModelPicker: Agent Q is enabled while Qwen4, Inkling 2 Mini & Ergo E32 Maya-S are visibly disabled!
             yield* play.click(Locator.testId("app-model-trigger"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("model-picker-row-psionic/inkling-2-mini")).toExist()
-            yield* play.expect(Locator.testId("model-picker-row-psionic/ergo-e32-maya-s")).toExist()
-            yield* play.expect(Locator.testId("model-picker-row-psionic/qwen4-35b-a3b")).toExist()
-
-            // Uninstalled: must show concise `Qwen4 35B-A3B` + `$0.00` without bloated suffixes!
+            yield* play
+              .expect(Locator.testId("model-picker-row-agent-q/agent-q"))
+              .toHaveAttribute("aria-selected", "true")
+            yield* play
+              .expect(Locator.testId("model-picker-row-psionic/inkling-2-mini"))
+              .toHaveAttribute("aria-disabled", "true")
+            yield* play
+              .expect(Locator.testId("model-picker-row-psionic/ergo-e32-maya-s"))
+              .toHaveAttribute("aria-disabled", "true")
             yield* play
               .expect(Locator.testId("model-picker-row-psionic/qwen4-35b-a3b"))
-              .toHaveText(/^Qwen4 35B-A3B(?:Local)?\$0\.00/)
+              .toHaveAttribute("aria-disabled", "true")
+            yield* play
+              .expect(Locator.testId("model-picker-row-psionic/qwen4-35b-a3b"))
+              .toHaveText(/^Qwen4 35B-A3BDisabled/)
             yield* play
               .expect(Locator.text("Qwen4 35B-A3B (Local · Q4_K_M · MTP · Vision)"))
               .toBeAbsent()
@@ -548,38 +555,7 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
               yield* play.expect(Locator.text(banned)).toBeAbsent()
             }
 
-            // 2. Select Qwen4 -> inline composer download banner appears; pasting an image warns that Vision Encoder is not yet installed!
-            yield* play.click(Locator.testId("model-picker-row-psionic/qwen4-35b-a3b"))
-            yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-local-download-banner")).toExist()
-            yield* play
-              .expect(Locator.testId("app-sidebar-credits-amount"))
-              .toHaveText("$0.00")
-            yield* play.expect(Locator.testId("sidebar-account-credits")).toBeAbsent()
-            yield* play
-              .expect(Locator.testId("oa-attach-image-btn"))
-              .toHaveAttribute("data-disabled", "true")
-
-            const fakePng = new File([new Uint8Array([137, 80, 78, 71])], "diagram.png", {
-              type: "image/png"
-            })
-            const pasteBeforeVision = new Event("paste", {
-              bubbles: true,
-              cancelable: true
-            }) as unknown as Record<string, unknown>
-            pasteBeforeVision["clipboardData"] = {
-              items: [{ kind: "file", type: "image/png", getAsFile: () => fakePng }],
-              files: [fakePng]
-            }
-            window.dispatchEvent(pasteBeforeVision as unknown as Event)
-            yield* TestHost.settle
-            yield* play
-              .expect(Locator.testId("app-attachment-error"))
-              .toHaveText(/Install the Qwen4 Vision Encoder/)
-
-            // 3. Open Settings -> Local Models and verify PLE memory split, $0.00 badge, variant & companion controls, and 1M context option!
-            yield* play.click(Locator.testId("app-model-trigger"))
-            yield* TestHost.settle
+            // 2. Open Settings -> Local Models via Manage button and verify PLE memory split, $0.00 badge, variant & companion controls, and 1M context option!
             yield* play.click(Locator.testId("model-picker-manage-btn"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-local-model-qwen4-section")).toExist()
@@ -633,30 +609,16 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
               )
             )
 
-            // 5. Back in chat, ModelPicker keeps concise `Qwen4 35B-A3B` while details strip includes `Multimodal Vision` + PLE memory split!
+            // 5. Back in chat, Agent Q is active and attach button is enabled (`disabled === false`) because Qwen4 Vision companion is ready!
             yield* play.click(Locator.testId("app-header-menu"))
             yield* TestHost.settle
             yield* play.click(Locator.testId("app-settings-back"))
-            yield* TestHost.settle
-            yield* play.click(Locator.testId("app-model-trigger"))
-            yield* TestHost.settle
-
-            yield* play
-              .expect(Locator.testId("model-picker-row-psionic/qwen4-35b-a3b"))
-              .toHaveText(/^Qwen4 35B-A3B(?:Local)?\$0\.00/)
-            yield* play.expect(Locator.testId("model-picker-details")).toHaveText(/Multimodal Vision/)
-            yield* play
-              .expect(Locator.testId("model-picker-details"))
-              .toHaveText(/~23 GB GPU \+ 13 GB disk-mapped n-gram table/)
-
-            // Close picker & verify attach button is now enabled (`disabled === false`) because Vision companion is ready!
-            yield* play.click(Locator.testId("model-picker-row-psionic/qwen4-35b-a3b"))
             yield* TestHost.settle
             yield* play
               .expect(Locator.testId("oa-attach-image-btn"))
               .toHaveAttribute("data-disabled", "false")
 
-            // 6. Remove Vision companion in Settings -> Vision badge disappears immediately from ModelPicker and attach button disables again!
+            // 6. Remove Vision companion in Settings -> Agent Q attach button disables again until Vision companion is reinstalled!
             yield* play.click(Locator.testId("app-model-trigger"))
             yield* TestHost.settle
             yield* play.click(Locator.testId("model-picker-manage-btn"))
@@ -681,22 +643,19 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
             yield* TestHost.settle
             yield* play
               .expect(Locator.testId("model-picker-row-psionic/qwen4-35b-a3b"))
-              .toHaveText(/^Qwen4 35B-A3B(?:Local)?\$0\.00/)
-            yield* play
-              .expect(Locator.testId("model-picker-details"))
-              .toHaveText(/Text \+ Tools/)
+              .toHaveText(/^Qwen4 35B-A3BDisabled/)
             yield* play
               .expect(Locator.text("Qwen4 35B-A3B (Local · Q4_K_M · MTP · Vision)"))
               .toBeAbsent()
 
-            // 7. Submit a Qwen4 prompt -> WorkingRow immediately displays detailed startup/prefill status (never bare "Working…")
-            yield* play.click(Locator.testId("model-picker-row-psionic/qwen4-35b-a3b"))
+            // 7. Submit a prompt -> WorkingRow immediately displays detailed startup/prefill status (never bare "Working…")
+            yield* play.click(Locator.testId("model-picker-row-agent-q/agent-q"))
             yield* TestHost.settle
             yield* play.type(Locator.testId("app-input"), "hi who are you")
             yield* play.click(Locator.testId("app-submit"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("working-row")).toExist()
-            yield* play.expect(Locator.testId("working-row")).toHaveText(/Qwen4 35B-A3B/)
+            yield* play.expect(Locator.testId("working-row")).toHaveText(/Agent Q/)
 
             dispatchAppWorkerEvent(
               {

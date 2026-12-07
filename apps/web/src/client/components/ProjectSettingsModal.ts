@@ -8,6 +8,7 @@ import {
   repoDirName,
   SandboxEnvironment
 } from "@openagentsinc/shared/environments.ts"
+import { isCanonicalAgentQModelId } from "@openagentsinc/shared/agent-q-routing.ts"
 import {
   DEFAULT_PROVIDER_MODELS,
   formatHarnessLabel,
@@ -247,18 +248,33 @@ const buildAccountSelectItems = (
 const buildModelItemsForAccount = (
   accountId: string,
   accounts: ReadonlyArray<ProviderAccountPublic> | undefined
-): ReadonlyArray<{ readonly value: string; readonly label: string }> => {
+): ReadonlyArray<{ readonly value: string; readonly label: string; readonly disabled?: boolean }> => {
   const acct =
     accountId !== "__default__" && accountId !== MANAGED_PROVIDER_ACCOUNT_ID
       ? (accounts ?? []).find((a) => a.providerAccountId === accountId)
       : (accounts ?? []).find((a) => a.providerAccountId === MANAGED_PROVIDER_ACCOUNT_ID)
   const rawModels =
     acct && acct.availableModels.length > 0
-      ? acct.availableModels.map((m) => ({ value: m.id, label: m.label }))
+      ? acct.availableModels.map((m) => ({
+          value: m.id,
+          label: m.label,
+          ...(!isCanonicalAgentQModelId(m.id) ? { disabled: true } : {})
+        }))
       : acct
-        ? DEFAULT_PROVIDER_MODELS[acct.provider].map((m) => ({ value: m.id, label: m.label }))
-        : OA_DEFAULT_MODELS.map((m) => ({ value: m.id, label: m.label }))
-  return [{ value: "__default__", label: "Account default" }, ...rawModels]
+        ? DEFAULT_PROVIDER_MODELS[acct.provider].map((m) => ({
+            value: m.id,
+            label: m.label,
+            ...(!isCanonicalAgentQModelId(m.id) ? { disabled: true } : {})
+          }))
+        : OA_DEFAULT_MODELS.map((m) => ({
+            value: m.id,
+            label: m.label,
+            ...(m.disabled === true ? { disabled: true } : {})
+          }))
+  const withAgentQ = rawModels.some((m) => isCanonicalAgentQModelId(m.value))
+    ? rawModels
+    : [{ value: "agent-q/agent-q", label: "Agent Q" }, ...rawModels]
+  return [{ value: "__default__", label: "Account default" }, ...withAgentQ]
 }
 
 const seedFromProject = (project: ProjectRecord) => ({

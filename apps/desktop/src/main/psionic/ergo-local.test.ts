@@ -351,8 +351,8 @@ describe("Local Psionic Ergo E32 Maya-S (Metal 4 + DSpark)", () => {
 
       const entered = coordinator.enterLocalOnlyMode()
       expect(entered.localOnlyMode).toBe(true)
-      expect(entered.selectedModel).toBe(ERGO_LOCAL_MODEL_OPTION_ID)
-      expect(engineModel).toBe(ERGO_LOCAL_MODEL_OPTION_ID)
+      expect(entered.selectedModel).toBe("agent-q/agent-q")
+      expect(engineModel).toBe("agent-q/agent-q")
       expect(events).toContainEqual({
         kind: "auth",
         state: "local_only",

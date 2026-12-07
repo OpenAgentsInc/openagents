@@ -61,10 +61,10 @@ export const renderComposerProviderSetupBanner = (
         align: "end",
         side: "top",
         testId: "app-local-cloud-more",
-        items: [{ value: "local", label: "Use Inkling 2 Mini" }],
+        items: [{ value: "local", label: "Use Agent Q" }],
         onPick: (value) =>
           value === "local"
-            ? AppMsg.SettingsSelectedModel({ model: "psionic/inkling-2-mini" })
+            ? AppMsg.SettingsSelectedModel({ model: "agent-q/agent-q" })
             : undefined
       })
     })

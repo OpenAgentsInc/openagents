@@ -58,9 +58,7 @@ import {
   NavigateLocationCommand,
   PersistWorkspaceContextCommand,
   PrefillComposerCommand,
-  ResetCloudSyncCommand,
-  SwitchProviderCommand,
-  SwitchRuntimeCommand
+  ResetCloudSyncCommand
 } from "./commands/SessionCommands.ts"
 import { Sidebar } from "./components/Sidebar.ts"
 import { HOME_RELEASE_VERSION } from "./pages/HomePage.ts"
@@ -484,54 +482,18 @@ export const App = AppSpec.make({
           ? { sidebarOpen: false, projectOverviewOpen: false }
           : {})
       }),
-    SelectedModel: ($, { model, providerAccountId, harness, runtimeId, hasMessages }) => {
-      const nextModel = model === "local" ? "" : model
-      const nextRuntimeId = runtimeId ?? null
-      const runtimeChanged = nextRuntimeId !== $.model.selectedRuntimeId
-      const changed =
-        nextModel !== $.model.model ||
-        runtimeChanged ||
-        (providerAccountId !== undefined && providerAccountId !== $.model.providerAccountId)
-      const evolved = $.evolve({
+    SelectedModel: ($, { model, providerAccountId, harness }) => {
+      // Agent Q only mode (#14457): keep Agent Q selected and ignore non-Agent-Q switches.
+      const nextModel = "agent-q/agent-q"
+      if (model.trim().length > 0 && !model.trim().toLowerCase().startsWith("agent-q")) {
+        return $.model.model === nextModel ? $.model : $.evolve({ model: nextModel, selectedRuntimeId: null })
+      }
+      return $.evolve({
         model: nextModel,
-        selectedRuntimeId: nextRuntimeId,
+        selectedRuntimeId: null,
         ...(providerAccountId !== undefined ? { providerAccountId } : {}),
         ...(harness !== undefined ? { harness } : {})
       })
-      if (
-        hasMessages === true &&
-        runtimeChanged &&
-        nextRuntimeId !== null &&
-        nextRuntimeId.length > 0 &&
-        $.model.sessionId.length > 0
-      ) {
-        return evolved.run(
-          Command.map(
-            SwitchRuntimeCommand.make({
-              sessionId: $.model.sessionId,
-              targetRuntimeId: nextRuntimeId,
-              ...(nextModel.length > 0 ? { targetModel: nextModel } : {}),
-              targetEffort: $.model.effort
-            }),
-            (result) => AppMessage.SettledProviderSwitch({ result })
-          )
-        )
-      }
-      if (hasMessages === true && changed && nextModel.length > 0 && $.model.sessionId.length > 0) {
-        return evolved.run(
-          Command.map(
-            SwitchProviderCommand.make({
-              sessionId: $.model.sessionId,
-              model: nextModel,
-              ...(providerAccountId !== undefined ? { providerAccountId } : {}),
-              ...(harness !== undefined ? { harness } : {}),
-              effort: $.model.effort
-            }),
-            (result) => AppMessage.SettledProviderSwitch({ result })
-          )
-        )
-      }
-      return evolved
     },
     SettledProviderSwitch: ($, { result }) =>
       result._tag === "Ok"
@@ -1528,7 +1490,7 @@ export const App = AppSpec.make({
             : ""
     const modelShortLabel = model.model.includes("/")
       ? model.model.slice(model.model.indexOf("/") + 1)
-      : model.model || "gemini-4-neon"
+      : model.model || "agent-q"
     const fullChatCopyText =
       displayMessages.length > 0
         ? displayMessages

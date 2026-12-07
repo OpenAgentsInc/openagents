@@ -1690,6 +1690,14 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   background-color: var(--color-background-secondary-soft-alpha);
 }
 
+.oa-model-dialog-row[data-disabled="true"] {
+  opacity: 0.45;
+}
+
+.oa-model-dialog-row[data-disabled="true"] .oa-model-dialog-row-select {
+  cursor: not-allowed;
+}
+
 .oa-model-dialog-check {
   display: inline-flex;
   align-items: center;

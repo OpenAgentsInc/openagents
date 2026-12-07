@@ -114,7 +114,7 @@ describe("ChatFlow Play & SSR", () => {
         assert.deepStrictEqual(sentTasks, [
           {
             task: "Inspect README and run ls",
-            model: "google/gemini-4-neon",
+            model: "agent-q/agent-q",
             gated: false
           }
         ])
@@ -234,7 +234,7 @@ describe("ChatFlow Play & SSR", () => {
         yield* play.expect(Locator.testId("worker-status")).toBeAbsent()
         yield* play
           .expect(Locator.testId("message-info-meta"))
-          .toHaveText("gemini-4-neon · 200.0 tok/s · 420ms TTFT")
+          .toHaveText("agent-q · 200.0 tok/s · 420ms TTFT")
         const infoBtn = HtmlLocator.role("button", { name: "Model info" })
         yield* play.expect(infoBtn).toHaveAttribute("aria-expanded", "false")
         yield* play.click(infoBtn)

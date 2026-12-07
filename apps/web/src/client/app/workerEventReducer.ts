@@ -204,7 +204,7 @@ export const applyWorkerEvent = (
     return { model, commands: [] }
   }
   if (event.kind === "programmatic_ui_sync") {
-    const nextSelectedModel = event.selectedModel?.trim() || model.selectedModel
+    const nextSelectedModel = "agent-q/agent-q"
     const unlockLocalOnly =
       model.authState === "signed_out" && isCloudAuthBypassModel(nextSelectedModel)
     const targetConvId = event.conversationId?.trim() ?? ""
@@ -338,7 +338,7 @@ export const applyWorkerEvent = (
       model: {
         ...model,
         ...(unlockLocalOnly ? { authState: "local_only" as const, authLabel: "Local Mode" } : {}),
-        selectedModel: event.model,
+        selectedModel: "agent-q/agent-q",
         conversationId: event.conversationId,
         conversations: nextConversations,
         activeTurnId: turnId,
@@ -389,9 +389,7 @@ export const applyWorkerEvent = (
       if (!isElectronLocalModelHost()) {
         return { model, commands: [] }
       }
-      const nextSelected = isCloudAuthBypassModel(model.selectedModel)
-        ? model.selectedModel
-        : "psionic/inkling-2-mini"
+      const nextSelected = "agent-q/agent-q"
       const hasLocalOption = model.availableModels.some((m) => isLocalPsionicModel(m.id))
       const nextModels = hasLocalOption
         ? model.availableModels

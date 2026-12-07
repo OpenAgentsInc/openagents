@@ -16,6 +16,7 @@ import {
   qualifyLocalModel,
   type ModelQualificationReceipt
 } from "@openagentsinc/agent/sidecars/modelQualification.ts"
+import { isCanonicalAgentQModelId } from "@openagentsinc/shared/agent-q-routing.ts"
 import type {
   LocalModelBootstrapPhase,
   LocalModelBootstrapSnapshot,
@@ -298,7 +299,7 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
     const current = deps.getPrefs()
     if (
       qwen4Local &&
-      isPsionicQwen4ModelId(current.selectedModel) &&
+      (isPsionicQwen4ModelId(current.selectedModel) || isCanonicalAgentQModelId(current.selectedModel)) &&
       current.localModelPrewarm !== false
     ) {
       if (qwen4Local.resolvePaths().installed) {
@@ -423,7 +424,8 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
   }): Promise<ModelQualificationReceipt> => {
     const targetId =
       opts?.variantId ??
-      (isPsionicQwen4ModelId(deps.getPrefs().selectedModel)
+      ((isPsionicQwen4ModelId(deps.getPrefs().selectedModel) ||
+      isCanonicalAgentQModelId(deps.getPrefs().selectedModel))
         ? resolveActiveQwen4VariantId()
         : null) ??
       resolveActiveQwen4VariantId() ??
@@ -546,7 +548,7 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
       }
       const nextPrefs = deps.savePrefs({
         localModelQwen4VariantId: targetId,
-        selectedModel: "psionic/qwen4-35b-a3b"
+        selectedModel: "agent-q/agent-q"
       } as Partial<DesktopPrefs>)
       deps.broadcastPrefs?.(nextPrefs)
 
@@ -589,7 +591,7 @@ export function createLocalModelController(deps: LocalModelControllerDeps): Loca
       inner.handlePrefsChanged(prev, next)
       if (
         prev.selectedModel !== next.selectedModel &&
-        isPsionicQwen4ModelId(next.selectedModel) &&
+        (isPsionicQwen4ModelId(next.selectedModel) || isCanonicalAgentQModelId(next.selectedModel)) &&
         next.localModelPrewarm !== false
       ) {
         prewarmIfConfigured()

@@ -492,5 +492,7 @@ export interface OpenAgentsEngineOptions {
   readonly onFastPathPrewarmSnapshotA?:
     | ((opts: { readonly conversationId?: string | undefined; readonly cwd: string }) => Promise<void> | void)
     | undefined
+  /** Lock engine model selection and turn execution exclusively to Agent Q (`agent-q/agent-q`, #14457). */
+  readonly enforceAgentQOnly?: boolean | undefined
 }
 

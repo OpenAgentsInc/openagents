@@ -18,6 +18,7 @@ import {
 } from "./dynamicTools.ts"
 import {
   AGENT_Q_CONTEXT_TOKENS,
+  AGENT_Q_MODEL_OPTION_ID,
   AGENT_Q_PROVIDER_ID
 } from "./agentQProviderPlugin.ts"
 import {
@@ -494,7 +495,7 @@ export class OpenAgentsEngine {
   }
 
   setModel(model: string): void {
-    const clean = model.trim()
+    const clean = this.ctx.options.enforceAgentQOnly === true ? AGENT_Q_MODEL_OPTION_ID : model.trim()
     if (clean.length > 0) {
       this.ctx.selectedModel = clean
       this.ctx.lastRequestedModel = clean
@@ -994,7 +995,7 @@ export class OpenAgentsEngine {
         }
       }
 
-      const requestedModel = opts?.model ?? ctx.selectedModel
+      const requestedModel = ctx.options.enforceAgentQOnly === true ? AGENT_Q_MODEL_OPTION_ID : (opts?.model ?? ctx.selectedModel)
       const modelRef = parseModelRef(requestedModel)
       const requestedAgent = opts?.agent?.trim() ?? ""
 
@@ -1093,7 +1094,7 @@ export class OpenAgentsEngine {
     const convField = targetConvId.length > 0 ? { conversationId: targetConvId } : {}
     let boundSessionId: Session.ID | null = null
     return Effect.gen(function* () {
-      const requestedModel = opts?.model ?? ctx.selectedModel
+      const requestedModel = ctx.options.enforceAgentQOnly === true ? AGENT_Q_MODEL_OPTION_ID : (opts?.model ?? ctx.selectedModel)
       const targetRef = parseModelRef(requestedModel)
       if (
         ctx.requireAuth &&

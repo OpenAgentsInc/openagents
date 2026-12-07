@@ -5,11 +5,10 @@ import type { DesktopAuthSession } from "../auth.ts"
 import { evaluateComputerUseSafety } from "../computer-use/computerUseGate.ts"
 import { getSharedDesktopMcpAppRegistry } from "../mcp/mcpAppProtocol.ts"
 import {
-  ERGO_LOCAL_MODEL_OPTION_ID,
-  LOCAL_MODEL_OPTION_ID,
-  QWEN4_LOCAL_MODEL_OPTION_ID,
+  AGENT_Q_MODEL_OPTION_ID,
+  isAgentQModelSelection,
   isLocalModelSelection,
-  shouldBypassCloudAuthForSubmit
+  QWEN4_LOCAL_MODEL_OPTION_ID
 } from "../providers/byokDesktopHelpers.ts"
 import { setDesktopBadgeCount } from "../windows/attention.ts"
 import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
@@ -215,15 +214,11 @@ export function handleDesktopAuthMessage(
       }
       rt.localOnlyMode = true
       const prevPrefs = rt.prefs
-      const needsModel = !shouldBypassCloudAuthForSubmit(rt.prefs.selectedModel)
+      const needsModel = !isAgentQModelSelection(rt.prefs.selectedModel)
       if (needsModel || !rt.prefs.localOnlyMode) {
-        const defaultLocalModel =
-          !rt.localModels.hasAnyInstalledVariant() && rt.ergoLocal.resolvePaths().installed
-            ? ERGO_LOCAL_MODEL_OPTION_ID
-            : LOCAL_MODEL_OPTION_ID
         rt.prefs = rt.store.savePrefs({
           localOnlyMode: true,
-          ...(needsModel ? { selectedModel: defaultLocalModel } : {})
+          ...(needsModel ? { selectedModel: AGENT_Q_MODEL_OPTION_ID } : {})
         })
         if (needsModel) {
           rt.engine.setModel(rt.prefs.selectedModel)
@@ -239,7 +234,8 @@ export function handleDesktopAuthMessage(
       })
       if (
         !isSmokeExitEnabled() &&
-        (isLocalModelSelection(rt.prefs.selectedModel) ||
+        (isAgentQModelSelection(rt.prefs.selectedModel) ||
+          isLocalModelSelection(rt.prefs.selectedModel) ||
           rt.prefs.selectedModel === QWEN4_LOCAL_MODEL_OPTION_ID)
       ) {
         void rt.localModels.probeAndPrewarmIfConfigured().catch(() => undefined)

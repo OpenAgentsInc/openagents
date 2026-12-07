@@ -805,7 +805,11 @@ const toTeamVisibility = (raw: string): TeamVisibility =>
 
 const MODEL_ITEMS = [
   { value: "__default__", label: "Member default" },
-  ...OA_DEFAULT_MODELS.map((m) => ({ value: m.id, label: m.label }))
+  ...OA_DEFAULT_MODELS.map((m) => ({
+    value: m.id,
+    label: m.label,
+    ...(m.disabled === true ? { disabled: true } : {})
+  }))
 ] as const
 
 const toPlan = (raw: string): TeamPlan =>

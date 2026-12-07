@@ -4,6 +4,7 @@ import type { Session } from "@opencode/schema"
 import { Effect, Layer, ManagedRuntime, type Scope } from "effect"
 import { DynamicToolRegistry } from "../dynamicTools.ts"
 import { LspWorkspaceManager } from "../lspNamespace.ts"
+import { AGENT_Q_MODEL_OPTION_ID } from "../agentQProviderPlugin.ts"
 import { DEFAULT_NEON_MODEL_ID } from "../neonProviderPlugin.ts"
 import {
   createEmptyHarnessDiagnostics,
@@ -252,8 +253,8 @@ export const createOpenAgentsEngineContext = (
     effectiveSearchDbPath,
     requireAuth,
     cwd,
-    selectedModel: DEFAULT_NEON_MODEL_ID,
-    lastRequestedModel: DEFAULT_NEON_MODEL_ID,
+    selectedModel: options.enforceAgentQOnly === true ? AGENT_Q_MODEL_OPTION_ID : DEFAULT_NEON_MODEL_ID,
+    lastRequestedModel: options.enforceAgentQOnly === true ? AGENT_Q_MODEL_OPTION_ID : DEFAULT_NEON_MODEL_ID,
     authHeader,
     pinnedContext: "",
     timezoneOverride: "",

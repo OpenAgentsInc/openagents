@@ -266,7 +266,7 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
   )
 
   it.effect(
-    "clears stale Inkling warnings on Ergo E32 Maya-S selection and never attributes Ergo local image errors to Inkling 2 Mini",
+    "coerces legacy non-Agent-Q prefs to Agent Q, disables all other picker options, and blocks /claude & /agy direct chat",
     () =>
       Effect.gen(function* () {
         resetAppNativeBridgeForTests()
@@ -287,6 +287,7 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
                   interactiveApprovals: false
                 },
                 models: [
+                  { id: "agent-q/agent-q", name: "Agent Q", local: true, ready: true },
                   { id: "google/gemini-4-neon", name: "Gemini 4 Neon", ready: true },
                   {
                     id: "psionic/inkling-2-mini",
@@ -324,48 +325,56 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
             yield* TestClock.adjust("20 millis")
             yield* TestHost.settle
 
-            // Trigger an Inkling text-only image paste warning
+            // Legacy psionic/inkling-2-mini pref is coerced to Agent Q
+            yield* play.expect(Locator.testId("app-model-trigger")).toHaveText("Agent Q")
+
+            // Open model picker: Agent Q is enabled, every other model is disabled
+            yield* play.click(Locator.testId("app-model-trigger"))
+            yield* TestHost.settle
+            yield* play
+              .expect(Locator.testId("model-picker-row-agent-q/agent-q"))
+              .toHaveAttribute("aria-selected", "true")
+            yield* play
+              .expect(Locator.testId("model-picker-row-google/gemini-4-neon"))
+              .toHaveAttribute("aria-disabled", "true")
+            yield* play
+              .expect(Locator.testId("model-picker-row-psionic/inkling-2-mini"))
+              .toHaveAttribute("aria-disabled", "true")
+            yield* play
+              .expect(Locator.testId("model-picker-row-psionic/ergo-e32-maya-s"))
+              .toHaveAttribute("aria-disabled", "true")
+
+            // Selecting Agent Q closes the picker cleanly
+            yield* play.click(Locator.testId("model-picker-row-agent-q/agent-q"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("app-model-picker-dialog")).toBeAbsent()
+
+            // Pasting an image while Agent Q is active (without local Qwen4 mmproj bottleneck) succeeds cleanly
             const fakePng = new File([new Uint8Array([137, 80, 78, 71])], "shot.png", {
               type: "image/png"
             })
-            const pasteEvt1 = new Event("paste", { bubbles: true, cancelable: true }) as unknown as Record<string, unknown>
-            pasteEvt1["clipboardData"] = {
+            const pasteEvt = new Event("paste", { bubbles: true, cancelable: true }) as unknown as Record<string, unknown>
+            pasteEvt["clipboardData"] = {
               items: [{ kind: "file", type: "image/png", getAsFile: () => fakePng }],
               files: [fakePng]
             }
-            window.dispatchEvent(pasteEvt1 as unknown as Event)
-            yield* TestHost.settle
-            yield* play
-              .expect(Locator.testId("app-attachment-error"))
-              .toHaveText("Inkling 2 Mini is text-only. Switch to Gemini 4 Neon to attach images.")
-
-            // Switch to Ergo E32 Maya-S via the model picker -> stale Inkling warning MUST clear
-            yield* play.click(Locator.testId("app-model-trigger"))
-            yield* TestHost.settle
-            yield* play.click(Locator.testId("model-picker-row-psionic/ergo-e32-maya-s"))
-            yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-attachment-error")).toBeAbsent()
-            yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00")
-
-            // Dropping a non-image text file onto window while Ergo E32 Maya-S is active must NOT trigger image error
-            const txtFile = new File(["notes"], "notes.txt", { type: "text/plain" })
-            const dropEvt = new Event("drop", { bubbles: true, cancelable: true }) as unknown as Record<string, unknown>
-            dropEvt["dataTransfer"] = { types: ["Files"], files: [txtFile] }
-            window.dispatchEvent(dropEvt as unknown as Event)
+            window.dispatchEvent(pasteEvt as unknown as Event)
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-attachment-error")).toBeAbsent()
 
-            // Pasting an image while Ergo E32 Maya-S is active names Ergo E32 Maya-S (never Inkling 2 Mini)
-            const pasteEvt2 = new Event("paste", { bubbles: true, cancelable: true }) as unknown as Record<string, unknown>
-            pasteEvt2["clipboardData"] = {
-              items: [{ kind: "file", type: "image/png", getAsFile: () => fakePng }],
-              files: [fakePng]
-            }
-            window.dispatchEvent(pasteEvt2 as unknown as Event)
-            yield* TestHost.settle
-            yield* play
-              .expect(Locator.testId("app-attachment-error"))
-              .toHaveText("Ergo E32 Maya-S is text-only. Switch to Gemini 4 Neon to attach images.")
+            // Direct /claude and /agy user chat bypasses are blocked
+            yield* play.type(Locator.testId("app-input"), "/claude hello")
+            yield* TestClock.adjust("10 millis")
+            yield* play.click(Locator.testId("app-submit"))
+            yield* TestClock.adjust("20 millis")
+            assert.deepStrictEqual(submitted, [])
+            yield* play.expect(Locator.text("Only Agent Q is enabled.")).toExist()
+
+            yield* play.type(Locator.testId("app-input"), "/agy hello")
+            yield* TestClock.adjust("10 millis")
+            yield* play.click(Locator.testId("app-submit"))
+            yield* TestClock.adjust("20 millis")
+            assert.deepStrictEqual(submitted, [])
           }).pipe(Effect.provide(makeDesktopAppTestLayer(submitted, interrupted)))
         } finally {
           if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]

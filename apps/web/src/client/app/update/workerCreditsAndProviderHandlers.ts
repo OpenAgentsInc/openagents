@@ -18,16 +18,12 @@ import {
   isAppInteractiveAuth
 } from "../schemas.ts"
 import {
+  AGENT_Q_MODEL_ID,
   DEFAULT_ERGO_URL_PLACEHOLDER,
-  QWEN4_LOCAL_MODEL_ID,
+  isAgentQModel,
   isAppModelTextOnly,
-  isCloudAuthBypassModel,
-  isFireworksModel,
-  isLocalPsionicModel,
   isNarrowViewport,
-  isPsionicErgoModel,
   isPsionicQwen4Model,
-  isSubqModel,
   syncAvailableModelsWithLocalSnapshot
 } from "../helpers.ts"
 import {
@@ -516,24 +512,24 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
     },
 
     ToggledFavoriteModel: ($, { modelId }) => {
-      const next = toggleFavoriteModelId($.model.favoriteModels, modelId)
+      if (!isAgentQModel(modelId)) return $.model
+      const next = toggleFavoriteModelId($.model.favoriteModels, AGENT_Q_MODEL_ID)
       writeStoredModelIds(MODEL_PICKER_FAVORITES_STORAGE_KEY, next)
       return $.evolve({ favoriteModels: [...next] })
     },
 
     ModelPickerRequestedDownloadLocal: ($, { modelId }) => {
       const isQwen4 = modelId !== undefined && isPsionicQwen4Model(modelId)
-      const localId = isQwen4 ? QWEN4_LOCAL_MODEL_ID : "psionic/inkling-2-mini"
       const qwen4VariantId =
         $.model.localModel?.qwen4?.activeVariantId ?? "qwen4-35b-a3b-q4km"
-      const clearImages = isAppModelTextOnly(localId, $.model.localModel)
-      syncDesktopIdePreferences({ selectedModel: localId })
-      postNativeMessage({ method: "setModel", model: localId, id: `model_${Date.now()}` })
-      const nextRecent = pushRecentModelId($.model.recentModels, localId)
+      const clearImages = isAppModelTextOnly(AGENT_Q_MODEL_ID, $.model.localModel)
+      syncDesktopIdePreferences({ selectedModel: AGENT_Q_MODEL_ID })
+      postNativeMessage({ method: "setModel", model: AGENT_Q_MODEL_ID, id: `model_${Date.now()}` })
+      const nextRecent = pushRecentModelId($.model.recentModels, AGENT_Q_MODEL_ID)
       writeStoredModelIds(MODEL_PICKER_RECENT_STORAGE_KEY, nextRecent)
       queueMicrotask(() => focusAppInput(true))
       return $.evolve({
-        selectedModel: localId,
+        selectedModel: AGENT_Q_MODEL_ID,
         modelPickerOpen: false,
         recentModels: [...nextRecent],
         localModelActionBusy: true,
@@ -559,49 +555,30 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
     },
 
     SettingsSelectedModel: ($, { model }) => {
-      const next = model.trim()
-      if (next.length === 0) return $.model
+      const requested = model.trim()
+      if (requested.length === 0) return $.model
+      // Agent Q only mode (#14457): reject switches to any non-Agent-Q model.
+      if (!isAgentQModel(requested)) {
+        return $.model.selectedModel === AGENT_Q_MODEL_ID
+          ? $.model
+          : $.evolve({ selectedModel: AGENT_Q_MODEL_ID, modelPickerOpen: false })
+      }
+      const next = AGENT_Q_MODEL_ID
       syncDesktopIdePreferences({ selectedModel: next })
       postNativeMessage({ method: "setModel", model: next, id: `model_${Date.now()}` })
       const nextRecent = pushRecentModelId($.model.recentModels, next)
       writeStoredModelIds(MODEL_PICKER_RECENT_STORAGE_KEY, nextRecent)
-      const selectingLocal = isLocalPsionicModel(next)
-      const selectingQwen4 = isPsionicQwen4Model(next)
-      const selectingErgo = isPsionicErgoModel(next)
-      const selectingSubq = isSubqModel(next)
-      const selectingFireworks = isFireworksModel(next)
       const selectingTextOnly = isAppModelTextOnly(next, $.model.localModel)
-      const lm = $.model.localModel
-      const activeVariant = lm
-        ? lm.variants.find((v) => v.id === lm.activeVariantId) ?? null
-        : null
-      const needsDownloadHighlight = selectingQwen4
-        ? Boolean(lm !== null && !lm.qwen4?.installed)
-        : selectingLocal && lm !== null && (!activeVariant || !activeVariant.installed)
-      if (needsDownloadHighlight && $.model.settingsOpen && typeof document !== "undefined") {
-        queueMicrotask(() => {
-          const el = document.querySelector<HTMLElement>('[data-testid="app-settings-local-models"]')
-          if (el && typeof el.scrollIntoView === "function") {
-            el.scrollIntoView({ behavior: "smooth", block: "nearest" })
-          }
-        })
-      }
       if ($.model.modelPickerOpen && !$.model.settingsOpen) {
         queueMicrotask(() => focusAppInput(true))
       }
-      const tr = $.evolve({
+      return $.evolve({
         selectedModel: next,
         sessionModelExplicitlyChanged: true,
         modelPickerOpen: false,
         recentModels: [...nextRecent],
-        localModelHighlight: needsDownloadHighlight,
+        localModelHighlight: false,
         attachmentError: null,
-        ...(!selectingQwen4 && $.model.rightPaneMode === "qwen4_inference"
-          ? {
-              rightPaneMode: "closed" as const,
-              rightPaneExpanded: false
-            }
-          : {}),
         ...(selectingTextOnly
           ? {
               attachments: [],
@@ -610,16 +587,6 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
             }
           : {})
       })
-      if (selectingErgo && isElectronLocalModelHost() && !$.model.ergoActionBusy) {
-        return tr.run(probeErgoEndpointCmd.make())
-      }
-      if (selectingSubq && isElectronLocalModelHost() && !$.model.subqActionBusy) {
-        return tr.run(probeSubqEndpointCmd.make())
-      }
-      if (selectingFireworks && isElectronLocalModelHost() && !$.model.fireworksActionBusy) {
-        return tr.run(probeFireworksEndpointCmd.make())
-      }
-      return tr
     },
 
     SettingsToggledApprovals: ($, { enabled }) => {
@@ -633,15 +600,8 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       }),
 
     IdePreferencesSynced: ($, msg) => {
-      const keepLocalModel =
-        $.model.authState === "local_only" &&
-        isCloudAuthBypassModel($.model.selectedModel) &&
-        msg.selectedModel.length > 0 &&
-        !isCloudAuthBypassModel(msg.selectedModel)
       return $.evolve({
-        selectedModel: keepLocalModel
-          ? $.model.selectedModel
-          : msg.selectedModel || $.model.selectedModel,
+        selectedModel: AGENT_Q_MODEL_ID,
         interactiveApprovals: msg.interactiveApprovals,
         ...(msg.models.length > 0
           ? {

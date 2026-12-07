@@ -150,14 +150,20 @@ export interface CachedGitState {
 }
 
 export const MAX_TERM_SCROLLBACK = 64_000
-export const DEFAULT_CLOUD_IDE_MODEL_ID = "google/gemini-4-neon"
+export const DEFAULT_CLOUD_IDE_MODEL_ID = "agent-q/agent-q"
 const DEFAULT_NEON_OUTPUT_LIMIT = 65_536
 
 /**
- * Canonical Gemini 4 Neon family catalog derived directly from `@openagentsinc/shared`.
+ * Canonical Agent Q + cloud model catalog derived from `@openagentsinc/shared` (#14457).
  */
-export const CLOUD_IDE_NEON_MODELS: ReadonlyArray<CloudIdeModelSpec> = Object.freeze(
-  DEFAULT_PROVIDER_MODELS.openagents
+export const CLOUD_IDE_NEON_MODELS: ReadonlyArray<CloudIdeModelSpec> = Object.freeze([
+  {
+    id: DEFAULT_CLOUD_IDE_MODEL_ID,
+    name: "Agent Q",
+    contextLimit: 262_144,
+    outputLimit: 32_768
+  },
+  ...DEFAULT_PROVIDER_MODELS.openagents
     .filter((m) => m.id.startsWith("google/gemini-4-"))
     .map((m) => ({
       id: m.id,
@@ -165,9 +171,9 @@ export const CLOUD_IDE_NEON_MODELS: ReadonlyArray<CloudIdeModelSpec> = Object.fr
       contextLimit: m.contextWindow,
       outputLimit: DEFAULT_NEON_OUTPUT_LIMIT
     }))
-)
+])
 
-export const ALLOWED_MODEL_IDS = new Set<string>(CLOUD_IDE_NEON_MODELS.map((m) => m.id))
+export const ALLOWED_MODEL_IDS = new Set<string>([DEFAULT_CLOUD_IDE_MODEL_ID])
 
 export const DEFAULT_PREFS: CloudIdePrefs = {
   panelOpen: false,
