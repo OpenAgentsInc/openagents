@@ -128,7 +128,7 @@ describe("Agent Q Wave S2: Remote Tailscale QLlmRoute Streaming & Local Repo Exe
     expect(discovered[0]!.measuredTokPerSec).toBe(94.2)
   })
 
-  it("scrubs secrets before remote split egress while preserving static system prompts byte-for-byte", () => {
+  it("scrubs secrets before remote split egress while preserving clean system prompts byte-for-byte", () => {
     const raw = "API_KEY=supersecretvalue123\nAuthorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc123\nAWS=AKIAIOSFODNN7EXAMPLE\nkey=sk-live-1234567890abcdef"
     const scrubbed = scrubSplitEgressText(raw)
     expect(scrubbed.redactedCount).toBeGreaterThanOrEqual(3)
@@ -136,14 +136,120 @@ describe("Agent Q Wave S2: Remote Tailscale QLlmRoute Streaming & Local Repo Exe
     expect(scrubbed.text).not.toContain("AKIAIOSFODNN7EXAMPLE")
     expect(scrubbed.text).not.toContain("sk-live-1234567890abcdef")
 
+    const cleanSystemMsg = { role: "system", content: "Static Agent Q system prompt (sp1.length re_render postgres://localhost:5432/db)" }
     const msgs = [
-      { role: "system", content: "Static Agent Q system prompt" },
+      cleanSystemMsg,
       { role: "user", content: "Check .env: OPENAI_API_KEY=sk-proj-99999999999999" }
     ]
     const res = scrubSplitMessages(msgs)
-    expect((res.messages[0] as { content: string }).content).toBe("Static Agent Q system prompt")
+    // Clean system prompt is preserved by exact reference (100% prefix cache stability)
+    expect(res.messages[0]).toBe(cleanSystemMsg)
+    expect((res.messages[0] as { content: string }).content).toBe(cleanSystemMsg.content)
     expect((res.messages[1] as { content: string }).content).not.toContain("sk-proj-99999999999999")
     expect(res.redactedCount).toBeGreaterThan(0)
+  })
+
+  it("scrubs secrets inside system prompts, tool_calls, function_call, structured content parts, and all expanded secret patterns", () => {
+    const expandedSecrets = [
+      "oa_at_eyJzdWIiOiJhIn0.sig123456",
+      "oa_rt_eyJzdWIiOiJhIn0.sig123456",
+      "oa_mcp1.payload123.sig456789",
+      "oa_vault1.iv123456.tag123456.ct123456",
+      "oa_vault2.v2.iv123456.tag123456.ct123456",
+      "oa-sec-ref:sec_0123456789abcdef",
+      "whsec_1234567890abcdef1234567890",
+      "sp1.prospect_abc123.mac_xyz987654",
+      "oa_bap1.bap_1234.nonce5678.mac901234",
+      "ops_eyJzaWduSW5BZGRyZXNzIjoiMSJ9abcdef",
+      "postgres://admin:super_pg_pass@db.internal:5432/prod",
+      "postgresql://svc:pg2_secret_pw@db.example.com/app",
+      "mysql://root:mysql_secret_pw@10.0.0.5:3306/app",
+      "mongodb://user:mongo_secret_pw@mongo.internal:27017/db",
+      "mongodb+srv://admin:atlas_secret_pw@cluster0.abc.mongodb.net/db",
+      "redis://:redis_secret_pw@redis.internal:6379/0",
+      "rediss://default:rediss_secret_pw@cache.example.com:6379",
+      "AIzaSyA1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q",
+      '{"pem":"-----BEGIN PRIVATE KEY-----\\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBK\\n-----END PRIVATE KEY-----\\n","ok":true}',
+      "prod:happy-otter-42|eyJ2MiI6InNlY3JldGRlcGxveWtleSJ9==",
+      "hf_aBcDeFgHiJkLmNoPqRsTuVwXyZ1234",
+      "gsk_liveGroqKey1234567890abcdef",
+      "re_123456789_AbCdEfGhIjKlMnOp"
+    ]
+
+    for (const secret of expandedSecrets) {
+      const res = scrubSplitEgressText(`prefix ${secret} suffix`)
+      expect(res.redactedCount, `must redact ${secret}`).toBeGreaterThan(0)
+      expect(res.text, `must not retain ${secret}`).not.toContain("super_pg_pass")
+      expect(res.text, `must not retain ${secret}`).not.toContain("MIIEvQIBADAN")
+      expect(res.text, `must not retain ${secret}`).not.toContain(secret)
+    }
+
+    // Escaped-newline PEM inside JSON preserves valid surrounding JSON structure
+    const escapedPemJson = '{"pem":"-----BEGIN RSA PRIVATE KEY-----\\nMIIEvQIBADANBg\\n-----END RSA PRIVATE KEY-----","keep":"yes"}'
+    const pemScrubbed = scrubSplitEgressText(escapedPemJson)
+    expect(pemScrubbed.redactedCount).toBeGreaterThan(0)
+    expect(pemScrubbed.text).toBe('{"pem":"[REDACTED_PEM_KEY]","keep":"yes"}')
+
+    // Scrubs system message when a secret IS present, plus tool_calls, function_call, and structured content parts
+    const messages = [
+      {
+        role: "system",
+        content: "Workspace note: DATABASE_URL=postgres://alice:sys_secret_pw@db.internal:5432/app"
+      },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          {
+            id: "call_1",
+            type: "function",
+            function: {
+              name: "run_cmd",
+              arguments: JSON.stringify({
+                cmd: "curl -H 'Authorization: Bearer oa_at_toolcall_secret_999' https://api.example.com",
+                env: { CONVEX_DEPLOY_KEY: "prod:my-app-123|c2VjcmV0ZGVwbG95a2V5==" }
+              })
+            }
+          }
+        ],
+        function_call: {
+          name: "legacy_fn",
+          arguments: '{"token":"gsk_legacyFuncCallSecret12345"}'
+        }
+      },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "See attached" },
+          {
+            type: "tool_use",
+            id: "tu_1",
+            name: "fetch",
+            input: {
+              apiKey: "AIzaSyA1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q",
+              nested: { resend: "re_987654321_ZyXwVuTsRqPoNm" }
+            }
+          },
+          {
+            type: "image_url",
+            image_url: { url: "https://example.com/img.png?token=whsec_imageUrlSecret9999" }
+          }
+        ]
+      }
+    ]
+
+    const scrubbed = scrubSplitMessages(messages)
+    const serialized = JSON.stringify(scrubbed.messages)
+    expect(scrubbed.redactedCount).toBeGreaterThanOrEqual(6)
+    expect(serialized).not.toContain("sys_secret_pw")
+    expect(serialized).not.toContain("oa_at_toolcall_secret_999")
+    expect(serialized).not.toContain("c2VjcmV0ZGVwbG95a2V5==")
+    expect(serialized).not.toContain("gsk_legacyFuncCallSecret12345")
+    expect(serialized).not.toContain("AIzaSyA1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q")
+    expect(serialized).not.toContain("re_987654321_ZyXwVuTsRqPoNm")
+    expect(serialized).not.toContain("whsec_imageUrlSecret9999")
+    expect(serialized).toContain("See attached")
+    expect(serialized).toContain("call_1")
   })
 
   it("streams inference from remote Tailscale host while executing local repo tools with 0 local GPU boots, scrubbed egress, and remote steer cancel", async () => {

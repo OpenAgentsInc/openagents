@@ -50,41 +50,68 @@ export const scrubSplitEgressText = (input: string): ScrubResult => {
   return { text: out, redactedCount }
 }
 
-const scrubMessageContent = (
-  content: unknown
-): { readonly content: unknown; readonly redactedCount: number } => {
-  if (typeof content === "string") {
-    const res = scrubSplitEgressText(content)
-    return { content: res.text, redactedCount: res.redactedCount }
+const scrubStructuredValue = (
+  value: unknown
+): { readonly value: unknown; readonly redactedCount: number } => {
+  if (typeof value === "string") {
+    const res = scrubSplitEgressText(value)
+    return res.redactedCount === 0
+      ? { value, redactedCount: 0 }
+      : { value: res.text, redactedCount: res.redactedCount }
   }
-  if (!Array.isArray(content)) {
-    return { content, redactedCount: 0 }
-  }
-  let total = 0
-  const next = content.map((part) => {
-    if (typeof part === "string") {
-      const res = scrubSplitEgressText(part)
-      total += res.redactedCount
-      return res.text
-    }
-    if (typeof part === "object" && part !== null && !Array.isArray(part)) {
-      const rec = part as Record<string, unknown>
-      if (rec["type"] === "text" && typeof rec["text"] === "string") {
-        const res = scrubSplitEgressText(rec["text"])
+  if (Array.isArray(value)) {
+    let total = 0
+    let changed = false
+    const next = value.map((item) => {
+      const res = scrubStructuredValue(item)
+      if (res.redactedCount > 0) {
         total += res.redactedCount
-        if (res.redactedCount > 0) {
-          return { ...rec, text: res.text }
+        changed = true
+        return res.value
+      }
+      return item
+    })
+    return changed ? { value: next, redactedCount: total } : { value, redactedCount: 0 }
+  }
+  if (typeof value === "object" && value !== null) {
+    const rec = value as Record<string, unknown>
+    let total = 0
+    let changed = false
+    let next: Record<string, unknown> | undefined
+    for (const [k, v] of Object.entries(rec)) {
+      const res = scrubStructuredValue(v)
+      if (res.redactedCount > 0) {
+        if (!changed) {
+          next = { ...rec }
+          changed = true
         }
+        next![k] = res.value
+        total += res.redactedCount
       }
     }
-    return part
-  })
-  return { content: next, redactedCount: total }
+    return changed ? { value: next!, redactedCount: total } : { value, redactedCount: 0 }
+  }
+  return { value, redactedCount: 0 }
 }
+
+const SCRUBBED_MESSAGE_FIELDS = [
+  "content",
+  "tool_calls",
+  "function_call",
+  "reasoning",
+  "reasoning_content",
+  "thinking"
+] as const
 
 /**
  * Recursively scrubs secret strings across OpenAI-compatible `messages` arrays prior
  * to remote split-inference transmission while preserving roles, tool_call_id, and structure.
+ *
+ * - Scrubs `content` (strings, structured content parts, nested JSON), `tool_calls[].function.arguments`,
+ *   `function_call`, and reasoning fields.
+ * - Scrubs `role === "system"` messages ONLY when a secret regex actually matches; when no secret
+ *   is present, returns the exact original message/string reference untouched so prompt prefix
+ *   caching is 100% preserved.
  */
 export const scrubSplitMessages = (
   messages: ReadonlyArray<unknown>
@@ -95,17 +122,24 @@ export const scrubSplitMessages = (
       return msg
     }
     const rec = msg as Record<string, unknown>
-    // Preserve static system prompt byte-for-byte for Snapshot A/B prefix cache stability;
-    // scrub user, tool, and assistant message payloads that may carry repo/env secrets.
-    if (rec["role"] === "system") {
+    let msgRedacted = 0
+    let next: Record<string, unknown> | undefined
+    for (const field of SCRUBBED_MESSAGE_FIELDS) {
+      if (!(field in rec) || rec[field] === undefined || rec[field] === null) continue
+      const res = scrubStructuredValue(rec[field])
+      if (res.redactedCount > 0) {
+        if (next === undefined) {
+          next = { ...rec }
+        }
+        next[field] = res.value
+        msgRedacted += res.redactedCount
+      }
+    }
+    if (msgRedacted === 0) {
       return msg
     }
-    const contentRes = scrubMessageContent(rec["content"])
-    total += contentRes.redactedCount
-    if (contentRes.redactedCount === 0) {
-      return msg
-    }
-    return { ...rec, content: contentRes.content }
+    total += msgRedacted
+    return next!
   })
   return { messages: scrubbed, redactedCount: total }
 }

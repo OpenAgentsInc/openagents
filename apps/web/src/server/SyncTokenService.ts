@@ -8,7 +8,7 @@ import {
   type KeyObject
 } from "node:crypto"
 import { Context, Effect, Layer } from "effect"
-import { type AuthPrincipal, resolvePrincipalSessionId } from "./Auth.ts"
+import { type AuthPrincipal, isProductionEnvironment, resolvePrincipalSessionId } from "./Auth.ts"
 
 export const DEFAULT_SYNC_JWT_ISSUER = "https://openagents.com"
 export const DEFAULT_SYNC_JWT_AUDIENCE = "openagents-sync"
@@ -146,6 +146,7 @@ export interface SyncTokenServiceConfig {
   readonly maxRevokedSessions?: number | undefined
   readonly revocationRetentionMs?: number | undefined
   readonly fetchImpl?: typeof fetch | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
 }
 
 export interface SyncTokenServiceApi {
@@ -612,6 +613,13 @@ export class SyncTokenService extends Context.Service<SyncTokenService, SyncToke
 
     const pemRaw = (config.privateKeyPem ?? "").trim()
     const ephemeral = pemRaw.length === 0
+    if (ephemeral && isProductionEnvironment(config.env ?? process.env)) {
+      throw new SyncTokenError(
+        "OA_SYNC_JWT_PRIVATE_KEY_PEM is required in production (ephemeral RSA key generation is disabled).",
+        500,
+        "invalid_signing_key"
+      )
+    }
     const privateKey: KeyObject = ephemeral
       ? generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey
       : loadRsaPrivateKey(pemRaw)
@@ -1008,34 +1016,43 @@ export class SyncTokenService extends Context.Service<SyncTokenService, SyncToke
   static readonly layer = (config: SyncTokenServiceConfig = {}) =>
     Layer.sync(SyncTokenService, () => SyncTokenService.make(config))
 
-  static readonly layerFromEnv = Layer.sync(SyncTokenService, () => {
-    const privateKeyPem = (process.env["OA_SYNC_JWT_PRIVATE_KEY_PEM"] ?? "").trim() || undefined
-    const kid = (process.env["OA_SYNC_JWT_KID"] ?? "").trim() || undefined
-    const issuer = (process.env["OA_SYNC_JWT_ISSUER"] ?? "").trim() || undefined
-    const audience = (process.env["OA_SYNC_JWT_AUDIENCE"] ?? "").trim() || undefined
-    const ttlRaw = (process.env["OA_SYNC_JWT_TTL_SECONDS"] ?? "").trim()
+  static readonly resolveConfigFromEnv = (
+    env: Readonly<Record<string, string | undefined>> = process.env
+  ): SyncTokenServiceConfig => {
+    const privateKeyPem = (env["OA_SYNC_JWT_PRIVATE_KEY_PEM"] ?? "").trim() || undefined
+    if (!privateKeyPem && isProductionEnvironment(env)) {
+      throw new SyncTokenError(
+        "OA_SYNC_JWT_PRIVATE_KEY_PEM is required in production (ephemeral RSA key generation is disabled).",
+        500,
+        "invalid_signing_key"
+      )
+    }
+    const kid = (env["OA_SYNC_JWT_KID"] ?? "").trim() || undefined
+    const issuer = (env["OA_SYNC_JWT_ISSUER"] ?? "").trim() || undefined
+    const audience = (env["OA_SYNC_JWT_AUDIENCE"] ?? "").trim() || undefined
+    const ttlRaw = (env["OA_SYNC_JWT_TTL_SECONDS"] ?? "").trim()
     const parsedTtl = ttlRaw.length > 0 ? Number(ttlRaw) : undefined
     const ttlSeconds =
       parsedTtl !== undefined && Number.isFinite(parsedTtl) ? parsedTtl : undefined
     const extraPublicKeys = parseExtraPublicJwks(
-      process.env["OA_SYNC_JWT_EXTRA_PUBLIC_JWKS_JSON"]
+      env["OA_SYNC_JWT_EXTRA_PUBLIC_JWKS_JSON"]
     )
     const convexUrl =
-      (process.env["CONVEX_URL"] ?? process.env["VITE_CONVEX_URL"] ?? "").trim() || undefined
+      (env["CONVEX_URL"] ?? env["VITE_CONVEX_URL"] ?? "").trim() || undefined
     const convexHttpUrl =
       (
-        process.env["OA_CONVEX_HTTP_URL"] ??
-        process.env["CONVEX_SITE_URL"] ??
-        process.env["VITE_CONVEX_SITE_URL"] ??
+        env["OA_CONVEX_HTTP_URL"] ??
+        env["CONVEX_SITE_URL"] ??
+        env["VITE_CONVEX_SITE_URL"] ??
         ""
       ).trim() || undefined
     const convexInternalSecret =
-      (process.env["OA_CONVEX_INTERNAL_SECRET"] ?? "").trim() || undefined
-    const convexDeployKey = (process.env["CONVEX_DEPLOY_KEY"] ?? "").trim() || undefined
+      (env["OA_CONVEX_INTERNAL_SECRET"] ?? "").trim() || undefined
+    const convexDeployKey = (env["CONVEX_DEPLOY_KEY"] ?? "").trim() || undefined
     const convexRevokeMutationPath =
-      (process.env["OA_CONVEX_REVOKE_MUTATION_PATH"] ?? "").trim() || undefined
+      (env["OA_CONVEX_REVOKE_MUTATION_PATH"] ?? "").trim() || undefined
 
-    return SyncTokenService.make({
+    return {
       privateKeyPem,
       kid,
       extraPublicKeys,
@@ -1046,7 +1063,12 @@ export class SyncTokenService extends Context.Service<SyncTokenService, SyncToke
       convexHttpUrl,
       convexInternalSecret,
       convexDeployKey,
-      convexRevokeMutationPath
-    })
-  })
+      convexRevokeMutationPath,
+      env
+    }
+  }
+
+  static readonly layerFromEnv = Layer.sync(SyncTokenService, () =>
+    SyncTokenService.make(SyncTokenService.resolveConfigFromEnv(process.env))
+  )
 }

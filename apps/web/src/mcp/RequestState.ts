@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto"
 import { Clock, Context, Effect, Layer, Schema } from "effect"
 import { McpSchema } from "effect/ai"
+import { isProductionEnvironment } from "../server/Auth.ts"
 
 /**
  * Pure Effect encrypted/authenticated `requestState` service for MCP `2026-07-28`
@@ -163,7 +164,7 @@ export class McpRequestState extends Context.Service<McpRequestState, McpRequest
 
         let plaintext: string
         try {
-          const decipher = createDecipheriv("aes-256-gcm", key, iv)
+          const decipher = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: 16 })
           decipher.setAAD(buildAad(binding))
           decipher.setAuthTag(tag)
           const dec = Buffer.concat([decipher.update(ciphertext), decipher.final()])
@@ -271,7 +272,7 @@ export class McpRequestState extends Context.Service<McpRequestState, McpRequest
             )
           }
           const iv = randomBytes(12)
-          const cipher = createCipheriv("aes-256-gcm", key, iv)
+          const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 })
           cipher.setAAD(buildAad(binding))
           const ciphertext = Buffer.concat([cipher.update(serialized, "utf8"), cipher.final()])
           const tag = cipher.getAuthTag()
@@ -294,12 +295,21 @@ export class McpRequestState extends Context.Service<McpRequestState, McpRequest
   static readonly layer = (config: McpRequestStateConfig) =>
     Layer.succeed(McpRequestState, McpRequestState.make(config))
 
-  static readonly layerFromEnv = Layer.sync(McpRequestState, () => {
+  static readonly resolveSecretFromEnv = (
+    env: Readonly<Record<string, string | undefined>> = process.env
+  ): string => {
     const secret =
-      (process.env["OA_MCP_STATE_SECRET"] ?? "").trim() ||
-      (process.env["OA_SESSION_SECRET"] ?? "").trim() ||
-      (process.env["WORKOS_API_KEY"] ?? "").trim() ||
-      randomBytes(32).toString("hex")
-    return McpRequestState.make({ secret })
-  })
+      (env["OA_MCP_STATE_SECRET"] ?? "").trim() ||
+      (env["OA_SESSION_SECRET"] ?? "").trim()
+    if (secret.length === 0 && isProductionEnvironment(env)) {
+      throw new Error(
+        "OA_MCP_STATE_SECRET or OA_SESSION_SECRET is required in production (third-party API key fallbacks are disabled)."
+      )
+    }
+    return secret || randomBytes(32).toString("hex")
+  }
+
+  static readonly layerFromEnv = Layer.sync(McpRequestState, () =>
+    McpRequestState.make({ secret: McpRequestState.resolveSecretFromEnv(process.env) })
+  )
 }

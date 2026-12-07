@@ -6,11 +6,24 @@ import type { TlsProbeReceipt } from "@openagentsinc/shared/sarah-funnel.ts"
 
 const DEFAULT_TLS_TIMEOUT_MS = 5_000
 
-const TLS_NAMED_GROUPS: Readonly<Record<number, { readonly name: string; readonly pq: boolean }>> = {
+/**
+ * RFC 8446 §4.1.3 special ServerHello.random value (`SHA-256("HelloRetryRequest")`)
+ * distinguishing a TLS 1.3 HelloRetryRequest from a final ServerHello.
+ */
+export const TLS13_HELLO_RETRY_REQUEST_RANDOM_HEX =
+  "cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c"
+const TLS13_HELLO_RETRY_REQUEST_RANDOM = Buffer.from(
+  TLS13_HELLO_RETRY_REQUEST_RANDOM_HEX,
+  "hex"
+)
+
+const TLS_NAMED_GROUPS: Readonly<
+  Record<number, { readonly name: string; readonly pq: boolean; readonly legacyDraftPq?: boolean }>
+> = {
   0x11ec: { name: "X25519MLKEM768", pq: true },
   0x11eb: { name: "SecP256r1MLKEM768", pq: true },
   0x11ed: { name: "SecP384r1MLKEM1024", pq: true },
-  0x6399: { name: "X25519Kyber768Draft00", pq: true },
+  0x6399: { name: "X25519Kyber768Draft00", pq: false, legacyDraftPq: true },
   0x001d: { name: "X25519", pq: false },
   0x0017: { name: "secp256r1 (P-256)", pq: false },
   0x0018: { name: "secp384r1 (P-384)", pq: false },
@@ -203,6 +216,13 @@ export interface DnsAddressRecord {
   readonly family: number
 }
 
+export interface ParsedServerHello {
+  readonly tlsVersion: string
+  readonly cipherSuite: string
+  readonly groupCode: number | null
+  readonly isHelloRetryRequest?: boolean | undefined
+}
+
 export interface ProbeDomainOptions {
   readonly timeoutMs?: number | undefined
   readonly lookupFn?:
@@ -214,12 +234,74 @@ export interface ProbeDomainOptions {
         readonly family: number
         readonly servername: string
         readonly timeoutMs: number
-      }) => Promise<{
-        readonly tlsVersion: string
-        readonly cipherSuite: string
-        readonly groupCode: number | null
-      }>)
+      }) => Promise<ParsedServerHello>)
     | undefined
+}
+
+/**
+ * Parses a TLS record containing a ServerHello (or TLS 1.3 HelloRetryRequest) message.
+ * Returns `null` if more bytes are needed for the full record.
+ * Throws if the record is a TLS Alert, non-TLS data, unexpected handshake type, or malformed.
+ */
+export function parseServerHelloRecord(buf: Buffer): ParsedServerHello | null {
+  if (buf.length < 5) return null
+  if (buf[0] === 0x15) {
+    throw new Error("Peer returned TLS Alert during handshake.")
+  }
+  if (buf[0] !== 0x16) {
+    throw new Error("Non-TLS response on port 443.")
+  }
+  const recLen = buf.readUInt16BE(3)
+  if (buf.length < 5 + recLen) return null
+  if (recLen < 4 || buf[5] !== 0x02) {
+    throw new Error("Unexpected TLS handshake message type.")
+  }
+  const recordEnd = 5 + recLen
+  let p = 5 + 4
+  if (p + 2 + 32 + 1 > recordEnd) {
+    throw new Error("Truncated TLS ServerHello record.")
+  }
+  const legacyVer = buf.readUInt16BE(p)
+  const serverRandom = buf.subarray(p + 2, p + 34)
+  const isHelloRetryRequest =
+    serverRandom.length === 32 && serverRandom.equals(TLS13_HELLO_RETRY_REQUEST_RANDOM)
+  p += 2 + 32
+  const sidLen = buf[p] ?? 0
+  p += 1 + sidLen
+  if (p + 3 > recordEnd) {
+    throw new Error("Truncated TLS ServerHello cipher suite.")
+  }
+  const suiteCode = buf.readUInt16BE(p)
+  p += 2 + 1
+  let negotiatedVer = legacyVer
+  let groupCode: number | null = null
+  if (p + 2 <= recordEnd) {
+    const extTotal = buf.readUInt16BE(p)
+    p += 2
+    const end = Math.min(recordEnd, p + extTotal)
+    while (p + 4 <= end) {
+      const et = buf.readUInt16BE(p)
+      const el = buf.readUInt16BE(p + 2)
+      if (p + 4 + el > end) break
+      const ed = buf.subarray(p + 4, p + 4 + el)
+      if (et === 0x002b && el >= 2) negotiatedVer = ed.readUInt16BE(0)
+      if (et === 0x0033 && el >= 2) groupCode = ed.readUInt16BE(0)
+      p += 4 + el
+    }
+  }
+  const tlsVersion =
+    negotiatedVer === 0x0304
+      ? "TLSv1.3"
+      : negotiatedVer === 0x0303
+        ? "TLSv1.2"
+        : `0x${negotiatedVer.toString(16)}`
+  const cipherSuite = TLS_CIPHER_SUITES[suiteCode] ?? `0x${suiteCode.toString(16)}`
+  return {
+    tlsVersion,
+    cipherSuite,
+    groupCode,
+    isHelloRetryRequest
+  }
 }
 
 async function defaultLookupAll(hostname: string): Promise<ReadonlyArray<DnsAddressRecord>> {
@@ -231,11 +313,7 @@ function defaultRawHandshake(options: {
   readonly family: number
   readonly servername: string
   readonly timeoutMs: number
-}): Promise<{
-  readonly tlsVersion: string
-  readonly cipherSuite: string
-  readonly groupCode: number | null
-}> {
+}): Promise<ParsedServerHello> {
   return new Promise((resolve, reject) => {
     let settled = false
     const sock = net.connect({
@@ -270,57 +348,19 @@ function defaultRawHandshake(options: {
     let buf = Buffer.alloc(0)
     sock.on("data", (chunk: Buffer) => {
       buf = Buffer.concat([buf, chunk])
-      if (buf.length < 5) return
-      if (buf[0] === 0x15) {
+      let parsed: ParsedServerHello | null
+      try {
+        parsed = parseServerHelloRecord(buf)
+      } catch (err) {
         clearTimeout(timer)
-        finishErr(new Error("Peer returned TLS Alert during handshake."))
+        finishErr(err instanceof Error ? err : new Error(String(err)))
         return
       }
-      if (buf[0] !== 0x16) {
-        clearTimeout(timer)
-        finishErr(new Error("Non-TLS response on port 443."))
-        return
-      }
-      const recLen = buf.readUInt16BE(3)
-      if (buf.length < 5 + recLen) return
-      if (buf[5] !== 0x02) {
-        clearTimeout(timer)
-        finishErr(new Error("Unexpected TLS handshake message type."))
-        return
-      }
-      let p = 5 + 4
-      const legacyVer = buf.readUInt16BE(p)
-      p += 2 + 32
-      const sidLen = buf[p] ?? 0
-      p += 1 + sidLen
-      const suiteCode = buf.readUInt16BE(p)
-      p += 2 + 1
-      let negotiatedVer = legacyVer
-      let groupCode: number | null = null
-      if (p + 2 <= 5 + recLen) {
-        const extTotal = buf.readUInt16BE(p)
-        p += 2
-        const end = Math.min(5 + recLen, p + extTotal)
-        while (p + 4 <= end) {
-          const et = buf.readUInt16BE(p)
-          const el = buf.readUInt16BE(p + 2)
-          const ed = buf.subarray(p + 4, p + 4 + el)
-          if (et === 0x002b && el >= 2) negotiatedVer = ed.readUInt16BE(0)
-          if (et === 0x0033 && el >= 2) groupCode = ed.readUInt16BE(0)
-          p += 4 + el
-        }
-      }
+      if (parsed === null) return
       clearTimeout(timer)
       settled = true
       sock.destroy()
-      const tlsVersion =
-        negotiatedVer === 0x0304
-          ? "TLSv1.3"
-          : negotiatedVer === 0x0303
-            ? "TLSv1.2"
-            : `0x${negotiatedVer.toString(16)}`
-      const cipherSuite = TLS_CIPHER_SUITES[suiteCode] ?? `0x${suiteCode.toString(16)}`
-      resolve({ tlsVersion, cipherSuite, groupCode })
+      resolve(parsed)
     })
   })
 }
@@ -412,6 +452,23 @@ export async function probePublicDomainPqTls(
     })
     const latencyMs = Date.now() - t0
     const groupInfo = res.groupCode !== null ? TLS_NAMED_GROUPS[res.groupCode] : undefined
+    if (res.isHelloRetryRequest) {
+      const requestedGroup =
+        groupInfo?.name ??
+        (res.groupCode !== null ? `Group 0x${res.groupCode.toString(16)}` : "unspecified group")
+      return {
+        domain,
+        checkedAtIso,
+        reachable: true,
+        tlsVersion: res.tlsVersion,
+        cipherSuite: res.cipherSuite,
+        negotiatedGroup: null,
+        pqReady: false,
+        latencyMs,
+        summary: `${domain} responded with a TLS 1.3 HelloRetryRequest requesting ${requestedGroup} instead of a final ServerHello — PQ key exchange could not be verified in a single round-trip.`,
+        error: `TLS 1.3 HelloRetryRequest (${requestedGroup}); final ServerHello not completed`
+      }
+    }
     const negotiatedGroup =
       groupInfo?.name ??
       (res.groupCode !== null
@@ -420,6 +477,11 @@ export async function probePublicDomainPqTls(
           ? "Classical ECDHE (TLS 1.2)"
           : "Classical ECDH")
     const pqReady = res.tlsVersion === "TLSv1.3" && Boolean(groupInfo?.pq)
+    const summary = pqReady
+      ? `${domain} negotiates Hybrid Post-Quantum ${res.tlsVersion} (${negotiatedGroup}, ${res.cipherSuite}) — protected against Harvest-Now-Decrypt-Later on this ingress.`
+      : groupInfo?.legacyDraftPq
+        ? `${domain} negotiated ${res.tlsVersion} with deprecated draft group ${negotiatedGroup} (${res.cipherSuite}) — upgrade to standardized FIPS 203 X25519MLKEM768.`
+        : `${domain} negotiated ${res.tlsVersion} with classical key exchange (${negotiatedGroup}, ${res.cipherSuite}) — enable X25519MLKEM768 to close Harvest-Now-Decrypt-Later exposure.`
     return {
       domain,
       checkedAtIso,
@@ -429,9 +491,7 @@ export async function probePublicDomainPqTls(
       negotiatedGroup,
       pqReady,
       latencyMs,
-      summary: pqReady
-        ? `${domain} negotiates Hybrid Post-Quantum ${res.tlsVersion} (${negotiatedGroup}, ${res.cipherSuite}) — protected against Harvest-Now-Decrypt-Later on this ingress.`
-        : `${domain} negotiated ${res.tlsVersion} with classical key exchange (${negotiatedGroup}, ${res.cipherSuite}) — enable X25519MLKEM768 to close Harvest-Now-Decrypt-Later exposure.`,
+      summary,
       error: null
     }
   } catch (err) {

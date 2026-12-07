@@ -272,7 +272,7 @@ describe("Issue #23 (WP-0.1) Part 1: Convex mcpCredentials Vault & Cold-Start Du
               ).not.toContain(secretVal)
             }
             for (const row of rawDocs) {
-              expect(row.tokenEnc.startsWith("oa_vault1.")).toBe(true)
+              expect(row.tokenEnc.startsWith("oa_vault2.v1.")).toBe(true)
               expect(row.keyVersion).toBe("v1")
             }
 
@@ -899,7 +899,10 @@ describe("Issue #23 (WP-0.1) Part 1: Convex mcpCredentials Vault & Cold-Start Du
         "OA_MCP_VAULT_SECRET",
         "OA_SESSION_SECRET",
         "WORKOS_API_KEY",
-        "VERCEL"
+        "VERCEL",
+        "VERCEL_ENV",
+        "NODE_ENV",
+        "K_SERVICE"
       ] as const
       const saved: Record<string, string | undefined> = {}
       for (const k of envKeys) saved[k] = process.env[k]
@@ -920,27 +923,21 @@ describe("Issue #23 (WP-0.1) Part 1: Convex mcpCredentials Vault & Cold-Start Du
         )
         expect(convexVault.mode).toBe("convex")
 
-        // In Vercel production without any configured vault secret, crypto operations refuse weak fallback
+        // In production (NODE_ENV, VERCEL_ENV, or K_SERVICE) without a configured vault secret,
+        // crypto operations refuse weak fallback — even if WORKOS_API_KEY is set.
         delete process.env["OA_MCP_VAULT_SECRET"]
-        process.env["VERCEL"] = "1"
-        const prodVault = yield* McpCredentialVault.pipe(
-          Effect.provide(McpCredentialVault.layerFromEnv)
-        )
-        expect(prodVault.mode).toBe("convex")
-        const failRes = yield* prodVault
-          .putToken(
-            {
-              accountId: "acct_1",
-              projectId: "proj_1",
-              asIssuer: "https://as.example",
-              resourceUri: "https://mcp.example/mcp"
-            },
+        process.env["WORKOS_API_KEY"] = "sk_live_workos_must_never_encrypt_vault"
+        for (const [envKey, envVal] of [["NODE_ENV", "production"], ["VERCEL_ENV", "production"], ["K_SERVICE", "openagents-web"]] as const) {
+          delete process.env["NODE_ENV"]; delete process.env["VERCEL_ENV"]; delete process.env["K_SERVICE"]
+          process.env[envKey] = envVal
+          const prodVault = yield* McpCredentialVault.pipe(Effect.provide(McpCredentialVault.layerFromEnv))
+          expect(prodVault.mode).toBe("convex")
+          const failRes = yield* prodVault.putToken(
+            { accountId: "acct_1", projectId: "proj_1", asIssuer: "https://as.example", resourceUri: "https://mcp.example/mcp" },
             { accessToken: "at_1", tokenType: "Bearer", scopes: [] }
-          )
-          .pipe(Effect.result)
-        expect(Result.isFailure(failRes)).toBe(true)
-        if (Result.isFailure(failRes)) {
-          expect(failRes.failure.reason).toBe("crypto")
+          ).pipe(Effect.result)
+          expect(Result.isFailure(failRes)).toBe(true)
+          if (Result.isFailure(failRes)) expect(failRes.failure.reason).toBe("crypto")
         }
       } finally {
         for (const k of envKeys) {
@@ -1286,8 +1283,9 @@ describe("Issue #23 (WP-0.1) Part 1: Convex mcpCredentials Vault & Cold-Start Du
                 { lookupKey: tokenLookupKey }
               )
               expect(originalDoc).not.toBeNull()
-              const [prefix, ivB64, tagB64, ctB64] = originalDoc!.tokenEnc.split(".")
-              expect(prefix).toBe("oa_vault1")
+              const [prefix, keyVer, ivB64, tagB64, ctB64] = originalDoc!.tokenEnc.split(".")
+              expect(prefix).toBe("oa_vault2")
+              expect(keyVer).toBe("v1")
               const origIv = Buffer.from(ivB64!, "base64url")
               const origTag = Buffer.from(tagB64!, "base64url")
               expect(origIv.length).toBe(12)
@@ -1319,7 +1317,7 @@ describe("Issue #23 (WP-0.1) Part 1: Convex mcpCredentials Vault & Cold-Start Du
                     ? origTag.subarray(0, tagLen)
                     : Buffer.concat([origTag, Buffer.alloc(tagLen - 16, 0xaa)])
                 yield* patchTokenEnc(
-                  `oa_vault1.${ivB64}.${mutatedTag.toString("base64url")}.${ctB64}`
+                  `oa_vault2.${keyVer}.${ivB64}.${mutatedTag.toString("base64url")}.${ctB64}`
                 )
                 const res = yield* vault.getToken(key).pipe(Effect.result)
                 expect(Result.isFailure(res), `tag length ${tagLen} must fail`).toBe(true)
@@ -1335,7 +1333,7 @@ describe("Issue #23 (WP-0.1) Part 1: Convex mcpCredentials Vault & Cold-Start Du
                     ? origIv.subarray(0, ivLen)
                     : Buffer.concat([origIv, Buffer.alloc(ivLen - 12, 0xbb)])
                 yield* patchTokenEnc(
-                  `oa_vault1.${mutatedIv.toString("base64url")}.${tagB64}.${ctB64}`
+                  `oa_vault2.${keyVer}.${mutatedIv.toString("base64url")}.${tagB64}.${ctB64}`
                 )
                 const res = yield* vault.getToken(key).pipe(Effect.result)
                 expect(Result.isFailure(res), `IV length ${ivLen} must fail`).toBe(true)

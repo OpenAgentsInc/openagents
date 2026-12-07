@@ -1,7 +1,8 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto"
+import { randomBytes, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { Clock, Context, Data, Effect, Layer } from "effect"
+import { isProductionEnvironment } from "../server/Auth.ts"
 import {
   ConvexAdminClient,
   resolveConvexAdminEnv,
@@ -9,6 +10,17 @@ import {
   type ConvexAdminClientConfig,
   type ConvexAdminError
 } from "../server/ConvexAdminClient.ts"
+import {
+  buildVaultKeyRing as buildKeyRing,
+  decryptVaultDocWithVersion as decryptDocWithVersion,
+  decryptVaultJsonWithRing as decryptJsonWithRing,
+  DEFAULT_KEY_VERSION,
+  encryptVaultJson as encryptJson,
+  parseFallbackSecrets,
+  reencryptTokenOnActiveKeyIfNeeded,
+  sha256Hex,
+  type VaultKeyRing
+} from "./CredentialVaultCrypto.ts"
 import { canonicalizeResourceUri, type InsecureEndpointError } from "./OAuthPolicy.ts"
 
 /**
@@ -145,9 +157,14 @@ interface EncryptedClientEntry {
   readonly registeredAtMs: number
 }
 
+interface PersistedMcpConnectorRecord extends Omit<McpConnectorRecord, "customHeaders"> {
+  readonly customHeaders?: Readonly<Record<string, string>> | undefined
+  readonly encryptedCustomHeaders?: string | undefined
+}
+
 interface PersistedVaultSnapshot {
   readonly version: 1
-  readonly connectors: ReadonlyArray<McpConnectorRecord>
+  readonly connectors: ReadonlyArray<PersistedMcpConnectorRecord>
   readonly tokens: ReadonlyArray<EncryptedTokenEntry>
   readonly clients: ReadonlyArray<EncryptedClientEntry>
 }
@@ -206,10 +223,6 @@ export interface McpCredentialVaultApi {
   ) => Effect.Effect<PendingOAuthTransaction, VaultError>
 }
 
-const VAULT_PREFIX = "oa_vault1"
-const AES_GCM_IV_BYTES = 12
-const AES_GCM_AUTH_TAG_BYTES = 16
-const DEFAULT_KEY_VERSION = "v1"
 const MIN_PENDING_TTL_MS = 10_000
 const DEFAULT_PENDING_TTL_MS = 10 * 60_000
 const MAX_PENDING_TTL_MS = 24 * 60 * 60 * 1000
@@ -240,60 +253,6 @@ interface ConvexMcpCredentialDoc {
   readonly keyVersion: string
   readonly expiresAtMs?: number | undefined
   readonly updatedMs: number
-}
-
-interface VaultKeyRing {
-  readonly activeVersion: string
-  readonly activeKey: Buffer
-  readonly keys: ReadonlyMap<string, Buffer>
-}
-
-const deriveVaultKey = (secret: string): Buffer =>
-  createHash("sha256").update(`openagents:mcp:vault:v1:${secret}`, "utf8").digest()
-
-const sha256Hex = (value: string): string =>
-  createHash("sha256").update(value, "utf8").digest("hex")
-
-const buildKeyRing = (
-  secret: string,
-  keyVersion?: string | undefined,
-  fallbackSecrets?: Readonly<Record<string, string>> | undefined
-): VaultKeyRing => {
-  const activeVersion = (keyVersion ?? "").trim() || DEFAULT_KEY_VERSION
-  const activeKey = deriveVaultKey(secret)
-  const keys = new Map<string, Buffer>([[activeVersion, activeKey]])
-  if (fallbackSecrets) {
-    for (const [ver, sec] of Object.entries(fallbackSecrets)) {
-      const cleanVer = ver.trim()
-      const cleanSec = sec.trim()
-      if (cleanVer.length > 0 && cleanSec.length > 0 && !keys.has(cleanVer)) {
-        keys.set(cleanVer, deriveVaultKey(cleanSec))
-      }
-    }
-  }
-  return { activeVersion, activeKey, keys }
-}
-
-const parseFallbackSecrets = (
-  raw: string | undefined
-): Readonly<Record<string, string>> | undefined => {
-  const trimmed = (raw ?? "").trim()
-  if (trimmed.length === 0) return undefined
-  try {
-    const parsed = JSON.parse(trimmed) as unknown
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return undefined
-    }
-    const out: Record<string, string> = {}
-    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
-      if (typeof v === "string" && k.trim().length > 0 && v.trim().length > 0) {
-        out[k.trim()] = v.trim()
-      }
-    }
-    return Object.keys(out).length > 0 ? out : undefined
-  } catch {
-    return undefined
-  }
 }
 
 const normalizeScopePart = (value: string): string => value.trim()
@@ -373,6 +332,14 @@ const makeBearerAad = (accountId: string, projectId: string, connectorId: string
     normalizeScopePart(connectorId)
   ])
 
+const makeCustomHeadersAad = (accountId: string, projectId: string, connectorId: string): string =>
+  JSON.stringify([
+    "custom_headers",
+    normalizeScopePart(accountId),
+    normalizeScopePart(projectId),
+    normalizeScopePart(connectorId)
+  ])
+
 const makeTokenAad = (key: CredentialKey): string => {
   const norm = normalizeCredKeyParts(key)
   return JSON.stringify([
@@ -397,56 +364,6 @@ const makeClientAad = (key: CredentialKey): string => {
 
 const makePkceAad = (state: string): string => JSON.stringify(["pkce", state])
 
-const encryptJson = (aesKey: Buffer, aad: string, value: unknown): string => {
-  const iv = randomBytes(AES_GCM_IV_BYTES)
-  const cipher = createCipheriv("aes-256-gcm", aesKey, iv, {
-    authTagLength: AES_GCM_AUTH_TAG_BYTES
-  })
-  cipher.setAAD(Buffer.from(aad, "utf8"))
-  const plaintext = Buffer.from(JSON.stringify(value), "utf8")
-  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()])
-  const tag = cipher.getAuthTag()
-  return `${VAULT_PREFIX}.${iv.toString("base64url")}.${tag.toString("base64url")}.${ciphertext.toString("base64url")}`
-}
-
-const decryptJson = <T>(aesKey: Buffer, aad: string, token: string): T => {
-  const parts = token.split(".")
-  if (parts.length !== 4 || parts[0] !== VAULT_PREFIX) {
-    throw new Error("Malformed encrypted vault envelope")
-  }
-  const iv = Buffer.from(parts[1]!, "base64url")
-  const tag = Buffer.from(parts[2]!, "base64url")
-  const ciphertext = Buffer.from(parts[3]!, "base64url")
-  if (iv.length !== AES_GCM_IV_BYTES || tag.length !== AES_GCM_AUTH_TAG_BYTES) {
-    throw new Error("Malformed encrypted vault envelope")
-  }
-  const decipher = createDecipheriv("aes-256-gcm", aesKey, iv, {
-    authTagLength: AES_GCM_AUTH_TAG_BYTES
-  })
-  decipher.setAAD(Buffer.from(aad, "utf8"))
-  decipher.setAuthTag(tag)
-  const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8")
-  return JSON.parse(plaintext) as T
-}
-
-const decryptJsonWithRing = <T>(keyRing: VaultKeyRing, aad: string, token: string): T => {
-  let lastError: unknown
-  try {
-    return decryptJson<T>(keyRing.activeKey, aad, token)
-  } catch (err) {
-    lastError = err
-  }
-  for (const [ver, key] of keyRing.keys) {
-    if (ver === keyRing.activeVersion) continue
-    try {
-      return decryptJson<T>(key, aad, token)
-    } catch (err) {
-      lastError = err
-    }
-  }
-  throw lastError ?? new Error("Unable to decrypt vault envelope")
-}
-
 const ensureBearerTokenOnActiveKey = (
   keyRing: VaultKeyRing,
   accountId: string,
@@ -455,47 +372,23 @@ const ensureBearerTokenOnActiveKey = (
   encryptedBearerToken: string
 ): Effect.Effect<string, VaultError> =>
   Effect.suspend(() => {
-    const aad = makeBearerAad(accountId, projectId, connectorId)
     try {
-      decryptJson<{ readonly bearerToken: string }>(
-        keyRing.activeKey,
-        aad,
-        encryptedBearerToken
-      )
-      return Effect.succeed(encryptedBearerToken)
-    } catch {
-      try {
-        const dec = decryptJsonWithRing<{ readonly bearerToken: string }>(
+      return Effect.succeed(
+        reencryptTokenOnActiveKeyIfNeeded(
           keyRing,
-          aad,
+          makeBearerAad(accountId, projectId, connectorId),
           encryptedBearerToken
         )
-        return Effect.succeed(
-          encryptJson(keyRing.activeKey, aad, { bearerToken: dec.bearerToken })
-        )
-      } catch {
-        return Effect.fail(
-          new VaultError({
-            reason: "crypto",
-            message: "Failed to decrypt connector bearer token"
-          })
-        )
-      }
+      )
+    } catch {
+      return Effect.fail(
+        new VaultError({
+          reason: "crypto",
+          message: "Failed to decrypt connector bearer token"
+        })
+      )
     }
   })
-
-const decryptDocWithVersion = <T>(
-  keyRing: VaultKeyRing,
-  keyVersion: string,
-  aad: string,
-  tokenEnc: string
-): T => {
-  const key = keyRing.keys.get(keyVersion)
-  if (!key) {
-    throw new Error("Unsupported vault key version")
-  }
-  return decryptJson<T>(key, aad, tokenEnc)
-}
 
 const mapConvexVaultError =
   (op: string) =>
@@ -520,6 +413,7 @@ export interface McpCredentialVaultConfig {
   readonly keyVersion?: string | undefined
   readonly fallbackSecrets?: Readonly<Record<string, string>> | undefined
   readonly persistPath?: string | undefined
+  readonly missingProdSecret?: boolean | undefined
 }
 
 export interface McpCredentialVaultConvexConfig {
@@ -536,11 +430,20 @@ export class McpCredentialVault extends Context.Service<
 >()("openagents/mcp/CredentialVault") {
   static readonly make = (config: McpCredentialVaultConfig): McpCredentialVaultApi => {
     const keyRing = buildKeyRing(config.secret, config.keyVersion, config.fallbackSecrets)
-    const aesKey = keyRing.activeKey
     const connectors = new Map<string, McpConnectorRecord>()
     const tokens = new Map<string, EncryptedTokenEntry>()
     const clients = new Map<string, EncryptedClientEntry>()
     const pendingAuth = new Map<string, PendingOAuthTransaction>()
+
+    const assertCryptoSecret = (): Effect.Effect<void, VaultError> =>
+      config.missingProdSecret === true
+        ? Effect.fail(
+            new VaultError({
+              reason: "crypto",
+              message: "OA_MCP_VAULT_SECRET or OA_SESSION_SECRET must be configured in production"
+            })
+          )
+        : Effect.void
 
     const persistPath = config.persistPath?.trim() || undefined
 
@@ -549,8 +452,46 @@ export class McpCredentialVault extends Context.Service<
       try {
         const raw = JSON.parse(fs.readFileSync(persistPath, "utf8")) as Partial<PersistedVaultSnapshot>
         if (raw.version === 1) {
-          for (const c of raw.connectors ?? []) {
-            connectors.set(makeConnectorStorageKey(c.accountId, c.projectId, c.id), c)
+          for (const persisted of raw.connectors ?? []) {
+            const { encryptedCustomHeaders, customHeaders: legacyHeaders, ...rest } = persisted
+            let resolvedHeaders: Readonly<Record<string, string>> = {}
+            if (typeof encryptedCustomHeaders === "string" && encryptedCustomHeaders.length > 0) {
+              try {
+                const dec = decryptJsonWithRing<unknown>(
+                  keyRing,
+                  makeCustomHeadersAad(persisted.accountId, persisted.projectId, persisted.id),
+                  encryptedCustomHeaders
+                )
+                if (dec !== null && typeof dec === "object" && !Array.isArray(dec)) {
+                  const clean: Record<string, string> = {}
+                  for (const [k, v] of Object.entries(dec as Record<string, unknown>)) {
+                    if (typeof v === "string") clean[k] = v
+                  }
+                  resolvedHeaders = clean
+                } else {
+                  continue
+                }
+              } catch {
+                // Skip connector whose encrypted custom headers cannot be authenticated with this key ring
+                continue
+              }
+            } else if (
+              legacyHeaders !== undefined &&
+              typeof legacyHeaders === "object" &&
+              legacyHeaders !== null &&
+              !Array.isArray(legacyHeaders)
+            ) {
+              // Backward-compatible read for legacy disk snapshots containing plaintext customHeaders
+              resolvedHeaders = legacyHeaders
+            }
+            const hydrated: McpConnectorRecord = {
+              ...rest,
+              customHeaders: resolvedHeaders
+            }
+            connectors.set(
+              makeConnectorStorageKey(hydrated.accountId, hydrated.projectId, hydrated.id),
+              hydrated
+            )
           }
           for (const t of raw.tokens ?? []) {
             tokens.set(makeCredStorageKey(t.key), t)
@@ -569,9 +510,26 @@ export class McpCredentialVault extends Context.Service<
       try {
         const dir = path.dirname(persistPath)
         fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+        const persistedConnectors: Array<PersistedMcpConnectorRecord> = []
+        for (const c of connectors.values()) {
+          const { customHeaders, ...rest } = c
+          const hasCustomHeaders = Object.keys(customHeaders).length > 0
+          persistedConnectors.push({
+            ...rest,
+            ...(hasCustomHeaders
+              ? {
+                  encryptedCustomHeaders: encryptJson(
+                    keyRing,
+                    makeCustomHeadersAad(c.accountId, c.projectId, c.id),
+                    customHeaders
+                  )
+                }
+              : {})
+          })
+        }
         const snapshot: PersistedVaultSnapshot = {
           version: 1,
-          connectors: Array.from(connectors.values()),
+          connectors: persistedConnectors,
           tokens: Array.from(tokens.values()),
           clients: Array.from(clients.values())
         }
@@ -650,6 +608,7 @@ export class McpCredentialVault extends Context.Service<
             )
           }
           const canonicalUrl = yield* canonicalizeResourceUri(input.url)
+          yield* assertCryptoSecret()
           const nowMs = yield* Clock.currentTimeMillis
           const normAccountId = normalizeScopePart(accountId)
           const normProjectId = normalizeScopePart(projectId)
@@ -670,7 +629,7 @@ export class McpCredentialVault extends Context.Service<
             } else {
               const aad = makeBearerAad(normAccountId, normProjectId, id)
               try {
-                encryptedBearerToken = encryptJson(aesKey, aad, { bearerToken: trimmedTok })
+                encryptedBearerToken = encryptJson(keyRing, aad, { bearerToken: trimmedTok })
               } catch {
                 return yield* Effect.fail(
                   new VaultError({
@@ -740,8 +699,9 @@ export class McpCredentialVault extends Context.Service<
         ),
 
       getConnectorBearerToken: (connector) =>
-        Effect.suspend(() => {
-          if (!connector.encryptedBearerToken) return Effect.succeed(undefined)
+        Effect.gen(function*() {
+          if (!connector.encryptedBearerToken) return undefined
+          yield* assertCryptoSecret()
           try {
             const aad = makeBearerAad(connector.accountId, connector.projectId, connector.id)
             const dec = decryptJsonWithRing<{ readonly bearerToken: string }>(
@@ -749,9 +709,9 @@ export class McpCredentialVault extends Context.Service<
               aad,
               connector.encryptedBearerToken
             )
-            return Effect.succeed(dec.bearerToken)
+            return dec.bearerToken
           } catch {
-            return Effect.fail(
+            return yield* Effect.fail(
               new VaultError({
                 reason: "crypto",
                 message: "Failed to decrypt connector bearer token"
@@ -823,6 +783,7 @@ export class McpCredentialVault extends Context.Service<
 
       putToken: (key, record) =>
         Effect.gen(function*() {
+          yield* assertCryptoSecret()
           const nowMs = yield* Clock.currentTimeMillis
           const storageKey = makeCredStorageKey(key)
           const validExpiresAtMs = sanitizeOptionalFiniteNumber(record.expiresAtMs)
@@ -834,7 +795,7 @@ export class McpCredentialVault extends Context.Service<
           }
           let ciphertext: string
           try {
-            ciphertext = encryptJson(aesKey, makeTokenAad(key), payload)
+            ciphertext = encryptJson(keyRing, makeTokenAad(key), payload)
           } catch {
             return yield* Effect.fail(
               new VaultError({
@@ -859,19 +820,20 @@ export class McpCredentialVault extends Context.Service<
         }),
 
       getToken: (key) =>
-        Effect.suspend(() => {
+        Effect.gen(function*() {
+          yield* assertCryptoSecret()
           const storageKey = makeCredStorageKey(key)
           const entry = tokens.get(storageKey)
-          if (!entry) return Effect.succeed(null)
+          if (!entry) return null
           try {
             const dec = decryptJsonWithRing<VaultedTokenRecord>(
               keyRing,
               makeTokenAad(key),
               entry.ciphertext
             )
-            return Effect.succeed(dec)
+            return dec
           } catch {
-            return Effect.fail(
+            return yield* Effect.fail(
               new VaultError({
                 reason: "crypto",
                 message: "Failed to decrypt MCP OAuth token"
@@ -889,6 +851,7 @@ export class McpCredentialVault extends Context.Service<
 
       putClientRegistration: (key, reg) =>
         Effect.gen(function*() {
+          yield* assertCryptoSecret()
           const nowMs = yield* Clock.currentTimeMillis
           const storageKey = makeCredStorageKey(key)
           const full: VaultedClientRegistration = {
@@ -897,7 +860,7 @@ export class McpCredentialVault extends Context.Service<
           }
           let ciphertext: string
           try {
-            ciphertext = encryptJson(aesKey, makeClientAad(key), full)
+            ciphertext = encryptJson(keyRing, makeClientAad(key), full)
           } catch {
             return yield* Effect.fail(
               new VaultError({
@@ -921,19 +884,20 @@ export class McpCredentialVault extends Context.Service<
         }),
 
       getClientRegistration: (key) =>
-        Effect.suspend(() => {
+        Effect.gen(function*() {
+          yield* assertCryptoSecret()
           const storageKey = makeCredStorageKey(key)
           const entry = clients.get(storageKey)
-          if (!entry) return Effect.succeed(null)
+          if (!entry) return null
           try {
             const dec = decryptJsonWithRing<VaultedClientRegistration>(
               keyRing,
               makeClientAad(key),
               entry.ciphertext
             )
-            return Effect.succeed(dec)
+            return dec
           } catch {
-            return Effect.fail(
+            return yield* Effect.fail(
               new VaultError({
                 reason: "crypto",
                 message: "Failed to decrypt MCP client registration"
@@ -1003,7 +967,7 @@ export class McpCredentialVault extends Context.Service<
     ): Effect.Effect<string, VaultError> =>
       Effect.suspend(() => {
         try {
-          return Effect.succeed(encryptJson(keyRing.activeKey, aad, value))
+          return Effect.succeed(encryptJson(keyRing, aad, value))
         } catch {
           return Effect.fail(
             new VaultError({
@@ -1706,11 +1670,11 @@ export class McpCredentialVault extends Context.Service<
       const convex = resolveConvexAdminEnv()
       const configuredSecret =
         (process.env["OA_MCP_VAULT_SECRET"] ?? "").trim() ||
-        (process.env["OA_SESSION_SECRET"] ?? "").trim() ||
-        (process.env["WORKOS_API_KEY"] ?? "").trim()
+        (process.env["OA_SESSION_SECRET"] ?? "").trim()
       const keyVersion =
         (process.env["OA_MCP_VAULT_KEY_VERSION"] ?? "").trim() || DEFAULT_KEY_VERSION
       const fallbackSecrets = parseFallbackSecrets(process.env["OA_MCP_VAULT_PREVIOUS_SECRETS"])
+      const missingProdSecret = configuredSecret.length === 0 && isProductionEnvironment(process.env)
 
       if (convex !== null) {
         return McpCredentialVault.layerConvex({
@@ -1718,7 +1682,7 @@ export class McpCredentialVault extends Context.Service<
           secret: configuredSecret || LOCAL_DEV_MCP_VAULT_SECRET,
           keyVersion,
           ...(fallbackSecrets !== undefined ? { fallbackSecrets } : {}),
-          missingProdSecret: configuredSecret.length === 0 && process.env["VERCEL"] === "1"
+          missingProdSecret
         })
       }
 
@@ -1729,7 +1693,8 @@ export class McpCredentialVault extends Context.Service<
           secret: configuredSecret || randomBytes(32).toString("hex"),
           keyVersion,
           ...(fallbackSecrets !== undefined ? { fallbackSecrets } : {}),
-          ...(persistPath !== undefined ? { persistPath } : {})
+          ...(persistPath !== undefined ? { persistPath } : {}),
+          missingProdSecret
         })
       )
     })

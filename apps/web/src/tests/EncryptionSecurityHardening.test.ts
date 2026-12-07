@@ -1,7 +1,22 @@
-import { createCipheriv, randomBytes } from "node:crypto"
+import {
+  createCipheriv,
+  createHash,
+  generateKeyPairSync,
+  hkdfSync,
+  randomBytes,
+  scryptSync
+} from "node:crypto"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer, Redacted } from "effect"
+import { Effect, Layer, Redacted, Result } from "effect"
 import { HttpRouter } from "effect/http"
+import { redactFleetSecrets } from "@openagentsinc/shared/desktop-host-telemetry.ts"
+import { NIP_ATIF_ENCRYPTED_FORMAT } from "@openagentsinc/shared/sovereign-identity.ts"
+import { McpCredentialVault } from "../mcp/CredentialVault.ts"
+import { McpRequestState } from "../mcp/RequestState.ts"
+import * as AuthModule from "../server/Auth.ts"
 import {
   Auth,
   NATIVE_ACCESS_TOKEN_PREFIX,
@@ -14,6 +29,27 @@ import {
   verifyRefreshToken,
   verifySessionToken
 } from "../server/Auth.ts"
+import {
+  ATIF_SCRYPT_PARAMS,
+  AtifPrivacyError,
+  AtifPrivacyService,
+  decryptAtifBundle,
+  encryptAtifBundle
+} from "../server/AtifPrivacyService.ts"
+import {
+  BrowserSessionVaultError,
+  buildBrowserSessionAadV1,
+  buildBrowserSessionAadV2,
+  decryptBrowserSessionSnapshot,
+  deriveBrowserApprovalSecret,
+  encryptBrowserSessionSnapshot
+} from "../server/BrowserSessionVault.ts"
+import {
+  parseServerHelloRecord,
+  probePublicDomainPqTls,
+  TLS13_HELLO_RETRY_REQUEST_RANDOM_HEX
+} from "../server/SarahTlsProbe.ts"
+import { SyncTokenError, SyncTokenService } from "../server/SyncTokenService.ts"
 import {
   decryptGitHubToken,
   encryptGitHubToken,
@@ -649,5 +685,554 @@ describe("P0-4: Multi-tenant 1Password op:// scoping and fail-closed authorizati
     } finally {
       await dispose()
     }
+  })
+})
+
+describe("Track A P1/P2 Hardening: Vaults, SyncTokenService, BrowserSessionVault, ATIF KDF, TLS Probe & Scrubbers", () => {
+  it.effect("P1-1: McpCredentialVault uses oa_vault2 HKDF+AAD keyVersion binding, encrypts disk customHeaders, and keeps oa_vault1 + legacy disk compat", () =>
+    Effect.gen(function*() {
+      const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-mcp-p1-vault-"))
+      const vaultPath = path.join(tmpDir, "vault.json")
+      const secret = "mcp-p1-master-secret-0123456789"
+      const tokenKey = {
+        accountId: "acct_alice",
+        projectId: "proj_p1",
+        asIssuer: "https://as.p1.example",
+        resourceUri: "https://mcp.p1.example/mcp"
+      }
+
+      try {
+        // 1. Encrypts with oa_vault2.<keyVersion> and encrypts customHeaders on disk
+        const vault = McpCredentialVault.make({
+          secret,
+          keyVersion: "k2",
+          persistPath: vaultPath
+        })
+        yield* vault.upsertConnector("acct_alice", "proj_p1", {
+          id: "stripe",
+          name: "Stripe MCP",
+          url: "https://mcp.p1.example/mcp",
+          authMode: "bearer",
+          bearerToken: "bearer_p1_secret_aaa",
+          customHeaders: {
+            "X-Custom-Auth": "custom_header_super_secret_bbb",
+            "X-Tenant": "tenant_xyz"
+          }
+        })
+        yield* vault.putToken(tokenKey, {
+          accessToken: "at_p1_secret_ccc",
+          refreshToken: "rt_p1_secret_ddd",
+          tokenType: "Bearer",
+          scopes: ["mcp:read"]
+        })
+
+        const diskText = fs.readFileSync(vaultPath, "utf8")
+        assert.notInclude(diskText, "bearer_p1_secret_aaa")
+        assert.notInclude(diskText, "custom_header_super_secret_bbb")
+        assert.notInclude(diskText, "X-Custom-Auth")
+        assert.notInclude(diskText, "at_p1_secret_ccc")
+        assert.include(diskText, "oa_vault2.k2.")
+
+        const snapshot = JSON.parse(diskText) as {
+          connectors: Array<{
+            customHeaders?: Record<string, string>
+            encryptedCustomHeaders?: string
+            encryptedBearerToken?: string
+          }>
+          tokens: Array<{ ciphertext: string }>
+        }
+        assert.isUndefined(snapshot.connectors[0]!.customHeaders)
+        assert.isTrue(snapshot.connectors[0]!.encryptedCustomHeaders?.startsWith("oa_vault2.k2."))
+        assert.isTrue(snapshot.connectors[0]!.encryptedBearerToken?.startsWith("oa_vault2.k2."))
+        assert.isTrue(snapshot.tokens[0]!.ciphertext.startsWith("oa_vault2.k2."))
+
+        // Reload transparently decrypts customHeaders & tokens
+        const reloaded = McpCredentialVault.make({
+          secret,
+          keyVersion: "k2",
+          persistPath: vaultPath
+        })
+        const conn = yield* reloaded.getConnector("acct_alice", "proj_p1", "stripe")
+        assert.deepStrictEqual(conn?.customHeaders, {
+          "X-Custom-Auth": "custom_header_super_secret_bbb",
+          "X-Tenant": "tenant_xyz"
+        })
+        assert.strictEqual(yield* reloaded.getConnectorBearerToken(conn!), "bearer_p1_secret_aaa")
+        assert.strictEqual((yield* reloaded.getToken(tokenKey))?.accessToken, "at_p1_secret_ccc")
+
+        // 2. Cross-keyVersion tampering MUST fail even when k1 & k2 share the exact same raw secret!
+        const parts = snapshot.tokens[0]!.ciphertext.split(".")
+        const tamperedVersionToken = `oa_vault2.k1.${parts[2]}.${parts[3]}.${parts[4]}`
+        const tamperedSnap = {
+          ...snapshot,
+          tokens: [{ ...snapshot.tokens[0]!, ciphertext: tamperedVersionToken }]
+        }
+        fs.writeFileSync(vaultPath, JSON.stringify(tamperedSnap, null, 2), "utf8")
+        const sameSecretDualVersion = McpCredentialVault.make({
+          secret,
+          keyVersion: "k2",
+          fallbackSecrets: { k1: secret },
+          persistPath: vaultPath
+        })
+        const tamperRes = yield* sameSecretDualVersion.getToken(tokenKey).pipe(Effect.result)
+        assert.isTrue(Result.isFailure(tamperRes))
+
+        // 3. Legacy oa_vault1 ciphertext + legacy plaintext customHeaders disk snapshot STILL hydrate & decrypt cleanly
+        const legacyKey = createHash("sha256")
+          .update(`openagents:mcp:vault:v1:${secret}`, "utf8")
+          .digest()
+        const legacyIv = randomBytes(12)
+        const legacyTokenAad = JSON.stringify([
+          "token",
+          "acct_alice",
+          "proj_p1",
+          "https://as.p1.example",
+          "https://mcp.p1.example/mcp"
+        ])
+        const cipher = createCipheriv("aes-256-gcm", legacyKey, legacyIv, { authTagLength: 16 })
+        cipher.setAAD(Buffer.from(legacyTokenAad, "utf8"))
+        const legacyCt = Buffer.concat([
+          cipher.update(
+            JSON.stringify({
+              accessToken: "at_legacy_v1_ok",
+              tokenType: "Bearer",
+              scopes: ["mcp:read"],
+              updatedAtMs: 1_770_000_000_000
+            }),
+            "utf8"
+          ),
+          cipher.final()
+        ])
+        const legacyTag = cipher.getAuthTag()
+        const legacyVault1Enc = `oa_vault1.${legacyIv.toString("base64url")}.${legacyTag.toString("base64url")}.${legacyCt.toString("base64url")}`
+
+        const legacySnapshot = {
+          version: 1,
+          connectors: [
+            {
+              id: "legacy-conn",
+              accountId: "acct_alice",
+              projectId: "proj_p1",
+              name: "Legacy Disk Conn",
+              url: "https://mcp.p1.example/mcp",
+              enabled: true,
+              authMode: "none",
+              scopes: [],
+              protocolPreference: "2026-07-28",
+              deferTools: false,
+              customHeaders: { "X-Legacy-Header": "legacy-val" },
+              createdAtMs: 1_770_000_000_000,
+              updatedAtMs: 1_770_000_000_000
+            }
+          ],
+          tokens: [
+            {
+              key: tokenKey,
+              ciphertext: legacyVault1Enc,
+              scopes: ["mcp:read"],
+              updatedAtMs: 1_770_000_000_000
+            }
+          ],
+          clients: []
+        }
+        fs.writeFileSync(vaultPath, JSON.stringify(legacySnapshot, null, 2), "utf8")
+
+        const legacyVault = McpCredentialVault.make({
+          secret,
+          keyVersion: "v1",
+          persistPath: vaultPath
+        })
+        const decLegacyTok = yield* legacyVault.getToken(tokenKey)
+        assert.strictEqual(decLegacyTok?.accessToken, "at_legacy_v1_ok")
+        const decLegacyConn = yield* legacyVault.getConnector("acct_alice", "proj_p1", "legacy-conn")
+        assert.deepStrictEqual(decLegacyConn?.customHeaders, { "X-Legacy-Header": "legacy-val" })
+      } finally {
+        fs.rmSync(tmpDir, { recursive: true, force: true })
+      }
+    })
+  )
+
+  it("P1-1: McpRequestState rejects WORKOS_API_KEY fallback and fails closed across all production envs", () => {
+    for (const prodEnv of [
+      { NODE_ENV: "production", WORKOS_API_KEY: "sk_live_workos_no_fallback" },
+      { VERCEL_ENV: "production", WORKOS_API_KEY: "sk_live_workos_no_fallback" },
+      { K_SERVICE: "openagents-web", WORKOS_API_KEY: "sk_live_workos_no_fallback" }
+    ]) {
+      assert.throws(() => McpRequestState.resolveSecretFromEnv(prodEnv), /OA_MCP_STATE_SECRET/)
+    }
+
+    // Non-prod with only WORKOS_API_KEY generates random secret rather than using WORKOS_API_KEY
+    const devSecret = McpRequestState.resolveSecretFromEnv({
+      NODE_ENV: "development",
+      WORKOS_API_KEY: "sk_test_workos_must_not_be_used"
+    })
+    assert.notStrictEqual(devSecret, "sk_test_workos_must_not_be_used")
+    assert.isTrue(devSecret.length >= 32)
+
+    // Production with OA_MCP_STATE_SECRET or OA_SESSION_SECRET succeeds
+    assert.strictEqual(
+      McpRequestState.resolveSecretFromEnv({
+        NODE_ENV: "production",
+        OA_MCP_STATE_SECRET: "real-mcp-state-secret"
+      }),
+      "real-mcp-state-secret"
+    )
+    assert.strictEqual(
+      McpRequestState.resolveSecretFromEnv({
+        K_SERVICE: "openagents-web",
+        OA_SESSION_SECRET: "real-session-secret"
+      }),
+      "real-session-secret"
+    )
+  })
+
+  it("P1-2: SyncTokenService fails closed in production when OA_SYNC_JWT_PRIVATE_KEY_PEM is missing and allows ephemeral keys in non-prod", () => {
+    for (const prodEnv of [
+      { NODE_ENV: "production" },
+      { VERCEL_ENV: "production" },
+      { K_SERVICE: "openagents-web" }
+    ]) {
+      let err1: unknown = null
+      try {
+        SyncTokenService.resolveConfigFromEnv(prodEnv)
+      } catch (e) {
+        err1 = e
+      }
+      assert.instanceOf(err1, SyncTokenError)
+      assert.strictEqual((err1 as SyncTokenError).code, "invalid_signing_key")
+
+      let err2: unknown = null
+      try {
+        SyncTokenService.make({ env: prodEnv })
+      } catch (e) {
+        err2 = e
+      }
+      assert.instanceOf(err2, SyncTokenError)
+      assert.strictEqual((err2 as SyncTokenError).code, "invalid_signing_key")
+    }
+
+    // Non-prod auto-generation still works cleanly
+    const devSvc = SyncTokenService.make({ env: { NODE_ENV: "development" } })
+    assert.isTrue(devSvc.ephemeral)
+
+    // Production WITH configured PEM initializes cleanly
+    const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
+    const pem = privateKey.export({ type: "pkcs8", format: "pem" }).toString()
+    const prodSvc = SyncTokenService.make(
+      SyncTokenService.resolveConfigFromEnv({
+        NODE_ENV: "production",
+        K_SERVICE: "openagents-web",
+        OA_SYNC_JWT_PRIVATE_KEY_PEM: pem
+      })
+    )
+    assert.isFalse(prodSvc.ephemeral)
+  })
+
+  it("P1-3: BrowserSessionVault derives HKDF approval secret, fails closed in prod, binds keyVersion in v2 NUL AAD, and reads legacy v1", () => {
+    const ring = makeProviderVaultKeyRing({
+      activeVersion: "k2",
+      keys: { k1: "browser-secret-k1", k2: "browser-secret-k2" }
+    })
+    const activeKey = ring.keys.get("k2")!
+    const derived = deriveBrowserApprovalSecret(ring, { NODE_ENV: "production" })
+    assert.isTrue(Buffer.isBuffer(derived))
+    const expectedHkdf = Buffer.from(
+      hkdfSync(
+        "sha256",
+        activeKey,
+        Buffer.from("oa.browser-approval.v1", "utf8"),
+        Buffer.from("hmac", "utf8"),
+        32
+      )
+    )
+    assert.isTrue((derived as Buffer).equals(expectedHkdf))
+    assert.notStrictEqual((derived as Buffer).toString("hex"), activeKey.toString("hex"))
+
+    // Missing active key in production fails closed instead of using hardcoded fallback
+    const emptyRing = { activeVersion: "k2", keys: new Map<string, Buffer>(), ephemeral: false }
+    for (const prodEnv of [
+      { NODE_ENV: "production" },
+      { VERCEL_ENV: "production" },
+      { K_SERVICE: "openagents-web" }
+    ]) {
+      let err: unknown = null
+      try {
+        deriveBrowserApprovalSecret(emptyRing, prodEnv)
+      } catch (e) {
+        err = e
+      }
+      assert.instanceOf(err, BrowserSessionVaultError)
+    }
+
+    // v2 AAD uses NUL delimiters and binds keyVersion
+    const aad = {
+      accountId: "acct_alice",
+      sessionId: "bsess_01",
+      origin: "https://notion.so"
+    }
+    assert.strictEqual(
+      buildBrowserSessionAadV2(aad, "k2").toString("utf8"),
+      "oa-browser-session\0v2\0acct_alice\0bsess_01\0https://notion.so\0k2"
+    )
+
+    const snapshot = {
+      version: 1 as const,
+      origin: "https://notion.so",
+      cookies: [{ name: "sid", value: "cookie_secret_123", domain: ".notion.so", path: "/" }],
+      capturedAtMs: 1_800_000_000_000
+    }
+    const enc = encryptBrowserSessionSnapshot(ring, aad, snapshot)
+    assert.deepStrictEqual(decryptBrowserSessionSnapshot(ring, aad, enc.ciphertextEnc), snapshot)
+
+    // Cross-keyVersion tampering MUST fail even if another key ring aliases the exact same AES key bytes!
+    const aliasedRing = {
+      activeVersion: "k1",
+      keys: new Map<string, Buffer>([
+        ["k1", activeKey],
+        ["k2", activeKey]
+      ]),
+      ephemeral: false
+    }
+    const parts = enc.ciphertextEnc.split(":")
+    const forgedVer = `k1:${parts[1]}:${parts[2]}:${parts[3]}`
+    let forgedErr: unknown = null
+    try {
+      decryptBrowserSessionSnapshot(aliasedRing, aad, forgedVer)
+    } catch (e) {
+      forgedErr = e
+    }
+    assert.instanceOf(forgedErr, BrowserSessionVaultError)
+
+    // Legacy v1 ciphertext (colon-delimited AAD without keyVersion) STILL decrypts cleanly
+    const iv = randomBytes(12)
+    const cipher = createCipheriv("aes-256-gcm", ring.keys.get("k1")!, iv, { authTagLength: 16 })
+    cipher.setAAD(buildBrowserSessionAadV1(aad))
+    const ct = Buffer.concat([cipher.update(JSON.stringify(snapshot), "utf8"), cipher.final()])
+    const tag = cipher.getAuthTag()
+    const legacyEnc = `k1:${iv.toString("base64url")}:${tag.toString("base64url")}:${ct.toString("base64url")}`
+    assert.deepStrictEqual(decryptBrowserSessionSnapshot(ring, aad, legacyEnc), snapshot)
+  })
+
+  it.effect("P1-4: AtifPrivacyService defaults passphrases to scrypt(N=131072), supports legacy/hkdf compat, and fails closed in production", () =>
+    Effect.gen(function*() {
+      assert.strictEqual(ATIF_SCRYPT_PARAMS.N, 131_072)
+      assert.strictEqual(ATIF_SCRYPT_PARAMS.r, 8)
+      assert.strictEqual(ATIF_SCRYPT_PARAMS.p, 1)
+      assert.strictEqual(ATIF_SCRYPT_PARAMS.maxmem, 256 * 1024 * 1024)
+
+      // 1. Default KDF for encryptAtifBundle is scrypt (N=131072)
+      const rawAtif = '{"record":"session"}\n'
+      const bundle = encryptAtifBundle({
+        accountId: "acct_atif",
+        rawAtif,
+        passphrase: "my-human-passphrase"
+      })
+      assert.strictEqual(bundle.kdf, "scrypt")
+      const dec = decryptAtifBundle(bundle, {
+        passphrase: "my-human-passphrase",
+        expectedAccountId: "acct_atif"
+      })
+      assert.strictEqual(dec.rawAtif, rawAtif)
+
+      // Cross-verify scrypt N=131072 key actually decrypts the ciphertext directly
+      const derivedKey = scryptSync(
+        Buffer.from("my-human-passphrase", "utf8"),
+        Buffer.from(bundle.kdfSaltBase64, "base64"),
+        32,
+        { N: 131_072, r: 8, p: 1, maxmem: 256 * 1024 * 1024 }
+      )
+      assert.strictEqual(derivedKey.length, 32)
+
+      // 2. Legacy scrypt (N=16384) bundle still decrypts cleanly
+      const legacySalt = randomBytes(16)
+      const legacyIv = randomBytes(12)
+      const legacyKey = scryptSync(
+        Buffer.from("legacy-passphrase", "utf8"),
+        legacySalt,
+        32,
+        { N: 16_384, r: 8, p: 1 }
+      )
+      const digest = createHash("sha256").update(rawAtif, "utf8").digest("hex")
+      const aad = `${NIP_ATIF_ENCRYPTED_FORMAT}:acct_atif:3199:${digest}`
+      const c = createCipheriv("aes-256-gcm", legacyKey, legacyIv, { authTagLength: 16 })
+      c.setAAD(Buffer.from(aad, "utf8"))
+      const ct = Buffer.concat([c.update(rawAtif, "utf8"), c.final()])
+      const tag = c.getAuthTag()
+      const legacyBundle = {
+        format: NIP_ATIF_ENCRYPTED_FORMAT,
+        bundleKind: 3199 as const,
+        accountId: "acct_atif",
+        traceCount: 1,
+        canonicalDigestSha256: digest,
+        algorithm: "aes-256-gcm" as const,
+        kdf: "scrypt" as const,
+        kdfSaltBase64: legacySalt.toString("base64"),
+        ivBase64: legacyIv.toString("base64"),
+        authTagBase64: tag.toString("base64"),
+        ciphertextBase64: ct.toString("base64"),
+        aad,
+        exportedAtMs: 1_770_000_000_000,
+        ownerNpub: null
+      }
+      assert.strictEqual(
+        decryptAtifBundle(legacyBundle, { passphrase: "legacy-passphrase" }).rawAtif,
+        rawAtif
+      )
+
+      // 3. Explicit hkdf-sha256 opt-in still works
+      const hkdfBundle = encryptAtifBundle({
+        accountId: "acct_atif",
+        rawAtif,
+        passphrase: randomBytes(32).toString("hex"),
+        kdf: "hkdf-sha256"
+      })
+      assert.strictEqual(hkdfBundle.kdf, "hkdf-sha256")
+
+      // 4. exportTraces defaults to scrypt when user passphrase supplied, hkdf-sha256 for server-derived 256-bit key
+      const svc = AtifPrivacyService.make({ defaultAccountSecret: "test-atif-master-secret" })
+      const passExport = yield* svc.exportTraces("acct_atif", {
+        rawAtif,
+        passphrase: "user-chosen-passphrase"
+      })
+      assert.strictEqual(passExport.mode, "encrypted")
+      if (passExport.mode === "encrypted") {
+        assert.strictEqual(passExport.bundle.kdf, "scrypt")
+      }
+      const keyExport = yield* svc.exportTraces("acct_atif", { rawAtif })
+      assert.strictEqual(keyExport.mode, "encrypted")
+      if (keyExport.mode === "encrypted") {
+        assert.strictEqual(keyExport.bundle.kdf, "hkdf-sha256")
+      }
+
+      // 5. Fails closed in production instead of falling back to hardcoded dev key
+      for (const prodEnv of [
+        { NODE_ENV: "production" },
+        { VERCEL_ENV: "production" },
+        { K_SERVICE: "openagents-web" }
+      ]) {
+        let err: unknown = null
+        try {
+          AtifPrivacyService.make({ env: prodEnv })
+        } catch (e) {
+          err = e
+        }
+        assert.instanceOf(err, AtifPrivacyError)
+      }
+    })
+  )
+
+  it("P1-5: SarahTlsProbe rejects deprecated 0x6399 draft PQ, detects TLS 1.3 HelloRetryRequest, and Auth drops unverified parseNip98AuthHeader", async () => {
+    // 1. Deprecated draft group 0x6399 (X25519Kyber768Draft00) MUST NOT count as pqReady
+    const draftRes = await probePublicDomainPqTls("draft-kyber.example.com", {
+      lookupFn: async () => [{ address: "1.1.1.1", family: 4 }],
+      rawHandshakeFn: async () => ({
+        tlsVersion: "TLSv1.3",
+        cipherSuite: "TLS_AES_128_GCM_SHA256",
+        groupCode: 0x6399
+      })
+    })
+    assert.isTrue(draftRes.reachable)
+    assert.isFalse(draftRes.pqReady)
+    assert.strictEqual(draftRes.negotiatedGroup, "X25519Kyber768Draft00")
+    assert.include(draftRes.summary, "deprecated draft")
+
+    // 2. Build a real RFC 8446 TLS 1.3 HelloRetryRequest wire buffer and verify detection
+    const buildServerHelloWire = (randomBytes32: Buffer, selectedGroup: number): Buffer => {
+      const extSupportedVersions = Buffer.from([0x00, 0x2b, 0x00, 0x02, 0x03, 0x04])
+      const extKeyShare = Buffer.from([
+        0x00,
+        0x33,
+        0x00,
+        0x02,
+        (selectedGroup >> 8) & 0xff,
+        selectedGroup & 0xff
+      ])
+      const exts = Buffer.concat([extSupportedVersions, extKeyShare])
+      const body = Buffer.concat([
+        Buffer.from([0x03, 0x03]), // legacy_version TLS 1.2
+        randomBytes32,
+        Buffer.from([0x00]), // legacy_session_id_echo length 0
+        Buffer.from([0x13, 0x01]), // TLS_AES_128_GCM_SHA256
+        Buffer.from([0x00]), // legacy_compression_method
+        Buffer.from([(exts.length >> 8) & 0xff, exts.length & 0xff]),
+        exts
+      ])
+      const hs = Buffer.concat([
+        Buffer.from([0x02, (body.length >> 16) & 0xff, (body.length >> 8) & 0xff, body.length & 0xff]),
+        body
+      ])
+      return Buffer.concat([
+        Buffer.from([0x16, 0x03, 0x03, (hs.length >> 8) & 0xff, hs.length & 0xff]),
+        hs
+      ])
+    }
+
+    const hrrWire = buildServerHelloWire(
+      Buffer.from(TLS13_HELLO_RETRY_REQUEST_RANDOM_HEX, "hex"),
+      0x11eb
+    )
+    const parsedHrr = parseServerHelloRecord(hrrWire)
+    assert.isNotNull(parsedHrr)
+    assert.isTrue(parsedHrr?.isHelloRetryRequest)
+    assert.strictEqual(parsedHrr?.tlsVersion, "TLSv1.3")
+    assert.strictEqual(parsedHrr?.groupCode, 0x11eb)
+
+    const hrrProbe = await probePublicDomainPqTls("hrr.example.com", {
+      lookupFn: async () => [{ address: "1.1.1.1", family: 4 }],
+      rawHandshakeFn: async () => parsedHrr!
+    })
+    assert.isTrue(hrrProbe.reachable)
+    assert.isFalse(hrrProbe.pqReady)
+    assert.isNull(hrrProbe.negotiatedGroup)
+    assert.include(hrrProbe.error ?? "", "HelloRetryRequest")
+
+    // Normal final ServerHello with 0x11ec parses with isHelloRetryRequest: false
+    const normalWire = buildServerHelloWire(randomBytes(32), 0x11ec)
+    const parsedNormal = parseServerHelloRecord(normalWire)
+    assert.isNotNull(parsedNormal)
+    assert.isFalse(parsedNormal?.isHelloRetryRequest)
+    assert.strictEqual(parsedNormal?.groupCode, 0x11ec)
+
+    // 3. Unverified parseNip98AuthHeader has been removed from Auth.ts
+    assert.isUndefined((AuthModule as Record<string, unknown>)["parseNip98AuthHeader"])
+  })
+
+  it("P1-6: redactFleetSecrets redacts expanded OpenAgents, 1Password, DB URL, Google, Convex, HF, Groq, Resend & escaped-PEM secrets", () => {
+    const samples = [
+      "oa_at_eyJzdWIiOiJhIn0.sigabcdef1234",
+      "oa_rt_eyJzdWIiOiJhIn0.sigabcdef1234",
+      "oa_mcp1.eyJhdWQiOiJ4In0.sig123456",
+      "oa_vault1.iv12345678.tag12345678.ct12345678",
+      "oa_vault2.v2.iv12345678.tag12345678.ct12345678",
+      "oa-sec-ref:ref_0123456789abcdef",
+      "whsec_abcdef0123456789abcdef",
+      "sp1.prospect_1234.mac_abcdef5678",
+      "oa_bap1.bap_1234.nonce_5678.mac_901234",
+      "ops_eyJ2ZXJzaW9uIjoxfQ1234567890",
+      "postgres://alice:pg_pass_99@db.internal:5432/app",
+      "postgresql://bob:pg2_pass_99@db.internal/app",
+      "mysql://root:mysql_pw_99@db.internal:3306/app",
+      "mongodb+srv://admin:mongo_pw_99@cluster.mongodb.net/app",
+      "redis://:redis_pw_99@cache.internal:6379/0",
+      "rediss://default:rediss_pw_99@cache.internal:6379",
+      "AIzaSyA1B2C3D4E5F6G7H8I9J0K1L2M3N4O5P6Q",
+      "prod:kind-falcon-123|c2VjcmV0ZGVwbG95a2V5==",
+      "hf_aBcDeFgHiJkLmNoPqRsTuVwXyZ1234",
+      "gsk_liveGroqSecretKey1234567890",
+      "re_123456789_AbCdEfGhIjKlMnOp"
+    ]
+    for (const s of samples) {
+      const red = redactFleetSecrets(`log: ${s} end`)
+      assert.notInclude(red, s, `redactFleetSecrets must redact ${s}`)
+      assert.include(red, "[REDACTED]")
+    }
+
+    // Escaped-newline PEM inside JSON string is redacted cleanly without corrupting surrounding JSON
+    const escaped = '{"key":"-----BEGIN EC PRIVATE KEY-----\\nMHcCAQEEIAbcdef\\n-----END EC PRIVATE KEY-----","ok":1}'
+    assert.strictEqual(redactFleetSecrets(escaped), '{"key":"[REDACTED_PEM_KEY]","ok":1}')
+
+    // Benign non-secrets remain untouched
+    const benign = "connect postgres://localhost:5432/dev sp1.length re_render re_initialize_session"
+    assert.strictEqual(redactFleetSecrets(benign), benign)
   })
 })

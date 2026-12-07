@@ -459,54 +459,6 @@ export interface Nip98ParsedEvent {
   readonly sig: string
 }
 
-/**
- * Parses and validates the NIP-98 HTTP Auth envelope (`Authorization: Nostr <base64>`).
- * Verifies kind 27235, 64-hex pubkey/id, 128-hex sig, timestamp skew (±120s), and method tag.
- */
-export const parseNip98AuthHeader = (
-  header: string | undefined,
-  expectedMethod: string,
-  nowMs = Date.now()
-): Nip98ParsedEvent | null => {
-  if (!header || !header.startsWith("Nostr ")) return null
-  const rawB64 = header.slice(6).trim()
-  if (rawB64.length === 0) return null
-  try {
-    const json = Buffer.from(rawB64, "base64").toString("utf8")
-    const ev = JSON.parse(json) as Record<string, unknown>
-    const kind = ev["kind"]
-    const pubkey = ev["pubkey"]
-    const id = ev["id"]
-    const sig = ev["sig"]
-    const createdAt = ev["created_at"]
-    const tags = ev["tags"]
-    if (
-      kind !== 27235 ||
-      typeof pubkey !== "string" || !/^[0-9a-f]{64}$/.test(pubkey) ||
-      typeof id !== "string" || !/^[0-9a-f]{64}$/.test(id) ||
-      typeof sig !== "string" || !/^[0-9a-f]{128}$/.test(sig) ||
-      typeof createdAt !== "number" ||
-      !Array.isArray(tags)
-    ) {
-      return null
-    }
-    const nowSec = Math.floor(nowMs / 1000)
-    if (Math.abs(nowSec - createdAt) > 120) return null
-    let method = ""
-    let url = ""
-    for (const tag of tags) {
-      if (Array.isArray(tag) && tag.length >= 2 && typeof tag[0] === "string" && typeof tag[1] === "string") {
-        if (tag[0] === "method") method = tag[1].toUpperCase()
-        if (tag[0] === "u") url = tag[1]
-      }
-    }
-    if (method !== expectedMethod.toUpperCase() || url.length === 0) return null
-    return { id, pubkey, createdAt, kind, method, url, sig }
-  } catch {
-    return null
-  }
-}
-
 export interface Nip98VerifiedEvent extends Nip98ParsedEvent {
   readonly npub: string
 }

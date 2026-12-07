@@ -144,32 +144,65 @@ const sanitizeFleetTokenValue = (raw: string): string =>
 export const redactFleetSecrets = (input: string): string => {
   if (!input || input.length === 0) return input
   let out = input
-  // 1. PEM private keys (complete or truncated tail)
+  // 1. PEM private keys (complete multiline or JSON escaped-\n blocks, then truncated tails)
   out = out.replace(
-    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/gi,
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:\\r?\\n|[\s\S])*?-----END [A-Z0-9 ]*PRIVATE KEY-----/gi,
     "[REDACTED_PEM_KEY]"
   )
-  // 2. Authorization / Cookie / Set-Cookie headers
+  out = out.replace(
+    /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----(?:\\r?\\n|[A-Za-z0-9+/=\s:-])*/gi,
+    "[REDACTED_PEM_KEY]"
+  )
+  // 2. Database connection strings with embedded credentials
+  out = out.replace(
+    /\b((?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|rediss?):\/\/)[^\s/@"'`]*:[^\s@"'`]+@/gi,
+    "$1[REDACTED]@"
+  )
+  // 3. Authorization / Cookie / Set-Cookie headers
   out = out.replace(/(authorization\s*:\s*)[^\r\n",}]+/gi, "$1[REDACTED]")
   out = out.replace(/((?:set-)?cookie\s*:\s*)[^\r\n",}]+/gi, "$1[REDACTED]")
-  // 3. Bearer tokens
+  // 4. Bearer tokens
   out = out.replace(/(bearer\s+)[A-Za-z0-9._~+/=-]{4,}/gi, "$1[REDACTED]")
-  // 4. Direct prefixed provider / auth tokens
+  // 5. Direct prefixed provider, OpenAgents, 1Password, webhook, Google, Convex, HF, Groq & Resend tokens
   out = out.replace(
-    /(?<![A-Za-z0-9_])(?:sk-(?:live|proj|ant|or|test)-|sk-[A-Za-z0-9]|sk_(?:live|test)_|github_pat_|gh[pous]_|xox[bpoas]-|nsec1|oa_sess_)[A-Za-z0-9._~+/=-]{6,}/gi,
+    /(?<![A-Za-z0-9_])(?:sk-(?:live|proj|ant|or|test|svcacct)-|sk-[A-Za-z0-9]|sk_(?:live|test)_|github_pat_|gh[pousr]_|xox[bpoas]-|nsec1|oa_sess_|oa_at_|oa_rt_|oa_mcp1\.|oa_vault1\.|oa_vault2\.|oa_bap1\.|whsec_|ops_|gsk_)[A-Za-z0-9._~+/=-]{6,}/gi,
     "[REDACTED]"
   )
-  // 5. Compact 3-segment JWTs (eyJ...)
+  out = out.replace(
+    /(?<![A-Za-z0-9_])sp1\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{6,}/g,
+    "[REDACTED]"
+  )
+  out = out.replace(
+    /(?<![A-Za-z0-9_-])oa-sec-ref:[A-Za-z0-9._~+/=:-]{4,}/gi,
+    "[REDACTED]"
+  )
+  out = out.replace(
+    /(?<![A-Za-z0-9_])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/g,
+    "[REDACTED]"
+  )
+  out = out.replace(
+    /(?<![A-Za-z0-9_])prod:[A-Za-z0-9_-]+\|[A-Za-z0-9+/=_-]{4,}/g,
+    "[REDACTED]"
+  )
+  out = out.replace(
+    /(?<![A-Za-z0-9_])hf_(?:[A-Za-z0-9]{10,}|(?=[A-Za-z0-9_-]*[0-9A-Z])[A-Za-z0-9_-]{8,})/g,
+    "[REDACTED]"
+  )
+  out = out.replace(
+    /(?<![A-Za-z0-9_])re_(?=[A-Za-z0-9_-]*[0-9A-Z])[A-Za-z0-9_-]{10,}/g,
+    "[REDACTED]"
+  )
+  // 6. Compact 3-segment JWTs (eyJ...)
   out = out.replace(
     /(?<![A-Za-z0-9_])eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}/g,
     "[REDACTED]"
   )
-  // 6. Env / KV secret assignments
+  // 7. Env / KV secret assignments
   out = out.replace(
     /(\b(?:[A-Z0-9_]*?(?:token|api_key|apikey|secret|password|cookie))\s*=\s*)[^\s&"';\r\n]+/gi,
     "$1[REDACTED]"
   )
-  // 7. JSON secret fields
+  // 8. JSON secret fields
   out = out.replace(
     /("(?:token|secret|apiKey|api_key|password|cookie|authorization|accessToken|refreshToken)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi,
     "$1[REDACTED]$3"

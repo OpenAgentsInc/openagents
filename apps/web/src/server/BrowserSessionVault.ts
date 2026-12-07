@@ -1,5 +1,6 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto"
 import { Context, Effect, Layer, Option } from "effect"
+import { isProductionEnvironment } from "./Auth.ts"
 import {
   classifyBrowserActionRisk,
   displayHostForBrowserOrigin,
@@ -103,10 +104,10 @@ const MAX_LOCAL_STORAGE_ENTRIES = 128
 const PASSWORD_STORAGE_KEY_RE = /(?:^|[_.-])(password|passwd|passcode|raw_password|user_password)(?:$|[_.-])/i
 
 /**
- * Builds the strict AES-256-GCM Additional Authenticated Data binding:
+ * Builds the legacy v1 AES-256-GCM Additional Authenticated Data binding:
  * `oa-browser-session:v1:${accountId}:${sessionId}:${origin}`
  */
-export const buildBrowserSessionAad = (aad: BrowserSessionAad): Buffer => {
+export const buildBrowserSessionAadV1 = (aad: BrowserSessionAad): Buffer => {
   const accountId = aad.accountId.trim()
   const sessionId = aad.sessionId.trim()
   const origin = aad.origin.trim().toLowerCase()
@@ -118,6 +119,81 @@ export const buildBrowserSessionAad = (aad: BrowserSessionAad): Buffer => {
     )
   }
   return Buffer.from(`oa-browser-session:v1:${accountId}:${sessionId}:${origin}`, "utf8")
+}
+
+/**
+ * Builds the strict v2 AES-256-GCM Additional Authenticated Data binding with NUL delimiter
+ * and keyVersion binding:
+ * `oa-browser-session\0v2\0${accountId}\0${sessionId}\0${origin}\0${keyVersion}`
+ */
+export const buildBrowserSessionAadV2 = (
+  aad: BrowserSessionAad,
+  keyVersion: string
+): Buffer => {
+  const accountId = aad.accountId.trim()
+  const sessionId = aad.sessionId.trim()
+  const origin = aad.origin.trim().toLowerCase()
+  const cleanVersion = keyVersion.trim()
+  if (
+    accountId.length === 0 ||
+    sessionId.length === 0 ||
+    origin.length === 0 ||
+    !KEY_VERSION_RE.test(cleanVersion)
+  ) {
+    throw new BrowserSessionVaultError(
+      "Browser session AAD requires non-empty accountId, sessionId, origin, and valid keyVersion.",
+      400,
+      "invalid_input"
+    )
+  }
+  return Buffer.from(
+    `oa-browser-session\0v2\0${accountId}\0${sessionId}\0${origin}\0${cleanVersion}`,
+    "utf8"
+  )
+}
+
+/**
+ * Builds the AES-256-GCM Additional Authenticated Data binding.
+ * When `keyVersion` is supplied, emits the NUL-delimited v2 binding including `keyVersion`;
+ * otherwise emits the legacy v1 binding for backwards-compatible callers/tests.
+ */
+export const buildBrowserSessionAad = (
+  aad: BrowserSessionAad,
+  keyVersion?: string | undefined
+): Buffer =>
+  keyVersion !== undefined
+    ? buildBrowserSessionAadV2(aad, keyVersion)
+    : buildBrowserSessionAadV1(aad)
+
+/**
+ * Derives a domain-separated 32-byte HMAC approval key from the active vault AES key
+ * via HKDF-SHA256 instead of reusing raw AES-256-GCM key bytes directly.
+ * Fails closed in production if the active key is missing from the key ring.
+ */
+export const deriveBrowserApprovalSecret = (
+  keyRing: ProviderVaultKeyRing,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): Buffer | string => {
+  const activeKey = keyRing.keys.get(keyRing.activeVersion)
+  if (!activeKey || activeKey.length === 0) {
+    if (isProductionEnvironment(env)) {
+      throw new BrowserSessionVaultError(
+        "Browser session vault active key is required in production to derive approval HMAC secret.",
+        500,
+        "encrypt_failed"
+      )
+    }
+    return "oa-browser-approval-secret"
+  }
+  return Buffer.from(
+    hkdfSync(
+      "sha256",
+      activeKey,
+      Buffer.from("oa.browser-approval.v1", "utf8"),
+      Buffer.from("hmac", "utf8"),
+      32
+    )
+  )
 }
 
 export const encryptBrowserSessionSnapshot = (
@@ -134,10 +210,10 @@ export const encryptBrowserSessionSnapshot = (
       "encrypt_failed"
     )
   }
-  const aadBuf = buildBrowserSessionAad(aad)
+  const aadBuf = buildBrowserSessionAadV2(aad, keyVersion)
   try {
     const iv = randomBytes(12)
-    const cipher = createCipheriv("aes-256-gcm", aesKey, iv)
+    const cipher = createCipheriv("aes-256-gcm", aesKey, iv, { authTagLength: 16 })
     cipher.setAAD(aadBuf)
     const plaintext = Buffer.from(JSON.stringify(snapshot), "utf8")
     const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()])
@@ -197,32 +273,38 @@ export const decryptBrowserSessionSnapshot = (
     )
   }
 
-  const aadBuf = buildBrowserSessionAad(aad)
-  try {
-    const decipher = createDecipheriv("aes-256-gcm", aesKey, iv)
-    decipher.setAAD(aadBuf)
-    decipher.setAuthTag(tag)
-    const plaintext = Buffer.concat([
-      decipher.update(ciphertext),
-      decipher.final()
-    ]).toString("utf8")
-    const parsed = JSON.parse(plaintext) as BrowserSessionStorageSnapshot
-    if (
-      !parsed ||
-      parsed.version !== 1 ||
-      typeof parsed.origin !== "string" ||
-      !Array.isArray(parsed.cookies)
-    ) {
-      throw new Error("Invalid decrypted snapshot structure")
+  const aadCandidates = [
+    buildBrowserSessionAadV2(aad, keyVersion),
+    buildBrowserSessionAadV1(aad)
+  ]
+  for (const aadBuf of aadCandidates) {
+    try {
+      const decipher = createDecipheriv("aes-256-gcm", aesKey, iv, { authTagLength: 16 })
+      decipher.setAAD(aadBuf)
+      decipher.setAuthTag(tag)
+      const plaintext = Buffer.concat([
+        decipher.update(ciphertext),
+        decipher.final()
+      ]).toString("utf8")
+      const parsed = JSON.parse(plaintext) as BrowserSessionStorageSnapshot
+      if (
+        !parsed ||
+        parsed.version !== 1 ||
+        typeof parsed.origin !== "string" ||
+        !Array.isArray(parsed.cookies)
+      ) {
+        throw new Error("Invalid decrypted snapshot structure")
+      }
+      return parsed
+    } catch {
+      // Try legacy v1 AAD fallback if v2 AAD authentication failed
     }
-    return parsed
-  } catch {
-    throw new BrowserSessionVaultError(
-      "Failed to decrypt or authenticate browser session snapshot.",
-      403,
-      "decrypt_failed"
-    )
   }
+  throw new BrowserSessionVaultError(
+    "Failed to decrypt or authenticate browser session snapshot.",
+    403,
+    "decrypt_failed"
+  )
 }
 
 // ---- Storage Backend Contract ----
@@ -677,6 +759,7 @@ export interface BrowserSessionVaultDeps {
   readonly policy?: ManagedPolicyApi | undefined
   readonly approvalSecret?: string | undefined
   readonly now?: (() => number) | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
 }
 
 const sanitizeCookiesForOrigins = (
@@ -726,11 +809,13 @@ const buildVault = (
   backend: BrowserSessionBackend,
   deps: BrowserSessionVaultDeps = {}
 ): BrowserSessionVaultApi => {
-  const keyRing = deps.keyRing ?? buildProviderVaultKeyRingFromEnv(process.env)
+  const env = deps.env ?? process.env
+  const keyRing = deps.keyRing ?? buildProviderVaultKeyRingFromEnv(env)
   const nowFn = deps.now ?? (() => Date.now())
-  const approvalSecret =
-    deps.approvalSecret ??
-    (keyRing.keys.get(keyRing.activeVersion)?.toString("hex") ?? "oa-browser-approval-secret")
+  const approvalSecret: string | Buffer =
+    deps.approvalSecret !== undefined && deps.approvalSecret.trim().length > 0
+      ? deps.approvalSecret
+      : deriveBrowserApprovalSecret(keyRing, env)
   const pendingApprovals = new Map<string, PendingApprovalEntry>()
 
   const getPolicyOptions = (): ExternalBrowserPolicyOptions => {

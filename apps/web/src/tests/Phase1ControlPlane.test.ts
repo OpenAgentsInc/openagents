@@ -4,11 +4,12 @@ import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http"
 import { ApiRoutes } from "../server/apiRoutes.ts"
 import {
   Auth,
-  parseNip98AuthHeader,
   SESSION_COOKIE_NAME,
   signSessionToken,
+  verifyNip98AuthHeader,
   verifySessionToken
 } from "../server/Auth.ts"
+import { generateNostrKeypair, signNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
 import { ChatAuthGuard, isProtectedChatPagePath } from "../server/chatAuthGuard.ts"
 import { EnvironmentStore } from "../server/EnvironmentStore.ts"
 import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
@@ -134,9 +135,35 @@ describe("Phase 1 Auth", () => {
     assert.isNull(verifySessionToken(token, "wrong-secret", now + 1000))
   })
 
-  it("parses valid NIP-98 Authorization header and rejects stale timestamps", () => {
+  it("verifies cryptographically signed NIP-98 Authorization header and rejects forged, wrong-method, or stale events", () => {
     const now = 1_750_000_000_000
-    const ev = {
+    const kp = generateNostrKeypair()
+    const signed = signNostrEvent(
+      {
+        pubkey: kp.pubkeyHex,
+        created_at: Math.floor(now / 1000),
+        kind: 27235,
+        tags: [
+          ["u", "https://openagents.com/api/v1/conversations"],
+          ["method", "GET"]
+        ],
+        content: ""
+      },
+      kp.privateKeyHex
+    )
+    const header = `Nostr ${Buffer.from(JSON.stringify(signed)).toString("base64")}`
+    const verified = verifyNip98AuthHeader(header, {
+      expectedMethod: "GET",
+      expectedUrl: "https://openagents.com/api/v1/conversations",
+      nowMs: now
+    })
+    assert.isNotNull(verified)
+    assert.strictEqual(verified?.pubkey, kp.pubkeyHex)
+    assert.isNull(verifyNip98AuthHeader(header, { expectedMethod: "POST", nowMs: now }))
+    assert.isNull(verifyNip98AuthHeader(header, { expectedMethod: "GET", nowMs: now + 300_000 }))
+
+    // Forged unsigned/random-hex signature MUST be rejected
+    const forged = {
       id: "a".repeat(64),
       pubkey: "b".repeat(64),
       sig: "c".repeat(128),
@@ -145,14 +172,11 @@ describe("Phase 1 Auth", () => {
       tags: [
         ["u", "https://openagents.com/api/v1/conversations"],
         ["method", "GET"]
-      ]
+      ],
+      content: ""
     }
-    const header = `Nostr ${Buffer.from(JSON.stringify(ev)).toString("base64")}`
-    const parsed = parseNip98AuthHeader(header, "GET", now)
-    assert.isNotNull(parsed)
-    assert.strictEqual(parsed?.pubkey, "b".repeat(64))
-    assert.isNull(parseNip98AuthHeader(header, "POST", now))
-    assert.isNull(parseNip98AuthHeader(header, "GET", now + 300_000))
+    const forgedHeader = `Nostr ${Buffer.from(JSON.stringify(forged)).toString("base64")}`
+    assert.isNull(verifyNip98AuthHeader(forgedHeader, { expectedMethod: "GET", nowMs: now }))
   })
 })
 

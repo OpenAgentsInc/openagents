@@ -23,6 +23,7 @@ import {
   type NipAtifBundleKind,
   type RedactedAtifExport
 } from "@openagentsinc/shared/sovereign-identity.ts"
+import { isProductionEnvironment } from "./Auth.ts"
 import {
   NostrIdentityService,
   type NostrIdentityServiceApi
@@ -104,6 +105,7 @@ export interface AtifPrivacyServiceDeps {
   readonly identityService?: NostrIdentityServiceApi | undefined
   readonly traceStore?: TraceArchiveStoreApi | undefined
   readonly defaultAccountSecret?: string | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
 }
 
 export interface AtifPrivacyServiceApi {
@@ -206,19 +208,29 @@ const buildBundleAad = (
   canonicalDigestSha256: string
 ): string => `${NIP_ATIF_ENCRYPTED_FORMAT}:${accountId}:${bundleKind}:${canonicalDigestSha256}`
 
+export const ATIF_SCRYPT_PARAMS = {
+  N: 131_072,
+  r: 8,
+  p: 1,
+  maxmem: 256 * 1024 * 1024
+} as const
+
+const LEGACY_ATIF_SCRYPT_PARAMS = {
+  N: 16_384,
+  r: 8,
+  p: 1
+} as const
+
 const deriveEncryptionKey = (
   passphrase: string,
   salt: Buffer,
   kdf: AtifKdfKind,
   accountId: string,
-  bundleKind: NipAtifBundleKind
+  bundleKind: NipAtifBundleKind,
+  scryptParams: { readonly N: number; readonly r: number; readonly p: number; readonly maxmem?: number } = ATIF_SCRYPT_PARAMS
 ): Buffer => {
   if (kdf === "scrypt") {
-    return scryptSync(Buffer.from(passphrase, "utf8"), salt, 32, {
-      N: 16_384,
-      r: 8,
-      p: 1
-    })
+    return scryptSync(Buffer.from(passphrase, "utf8"), salt, 32, scryptParams)
   }
   const info = Buffer.from(`${NIP_ATIF_ENCRYPTED_FORMAT}:${accountId}:${bundleKind}`, "utf8")
   return Buffer.from(hkdfSync("sha256", Buffer.from(passphrase, "utf8"), salt, info, 32))
@@ -238,7 +250,7 @@ export const encryptAtifBundle = (input: EncryptAtifBundleInput): EncryptedAtifB
     throw new AtifPrivacyError("Owner passphrase or key material is required.", 400, "invalid_input")
   }
   const bundleKind: NipAtifBundleKind = input.bundleKind ?? NIP_ATIF_TRAJECTORY_EVENT_KIND
-  const kdf: AtifKdfKind = input.kdf ?? "hkdf-sha256"
+  const kdf: AtifKdfKind = input.kdf ?? "scrypt"
   const canonicalPayload = input.rawAtif.endsWith("\n") ? input.rawAtif : `${input.rawAtif}\n`
   const canonicalDigestSha256 = computeSha256Hex(canonicalPayload)
   const aad = buildBundleAad(accountId, bundleKind, canonicalDigestSha256)
@@ -247,7 +259,7 @@ export const encryptAtifBundle = (input: EncryptAtifBundleInput): EncryptedAtifB
   const iv = randomBytes(12)
   const key = deriveEncryptionKey(input.passphrase, salt, kdf, accountId, bundleKind)
 
-  const cipher = createCipheriv("aes-256-gcm", key, iv)
+  const cipher = createCipheriv("aes-256-gcm", key, iv, { authTagLength: 16 })
   cipher.setAAD(Buffer.from(aad, "utf8"))
   const ciphertext = Buffer.concat([
     cipher.update(Buffer.from(canonicalPayload, "utf8")),
@@ -312,17 +324,38 @@ export const decryptAtifBundle = (
     if (iv.length !== 12 || authTag.length !== 16 || salt.length < 8) {
       throw new AtifPrivacyError("Malformed encrypted ATIF bundle parameters.", 400, "decrypt_failed")
     }
-    const key = deriveEncryptionKey(
+    const decryptWithKey = (key: Buffer): string => {
+      const decipher = createDecipheriv("aes-256-gcm", key, iv, { authTagLength: 16 })
+      decipher.setAAD(Buffer.from(expectedAad, "utf8"))
+      decipher.setAuthTag(authTag)
+      return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8")
+    }
+    let plaintext: string
+    const primaryKey = deriveEncryptionKey(
       opts.passphrase,
       salt,
       bundle.kdf,
       bundle.accountId,
       bundle.bundleKind
     )
-    const decipher = createDecipheriv("aes-256-gcm", key, iv)
-    decipher.setAAD(Buffer.from(expectedAad, "utf8"))
-    decipher.setAuthTag(authTag)
-    const plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString("utf8")
+    try {
+      plaintext = decryptWithKey(primaryKey)
+    } catch (primaryErr) {
+      if (bundle.kdf === "scrypt") {
+        // Backward-compatible read for pre-hardening scrypt bundles (N=16384)
+        const legacyKey = deriveEncryptionKey(
+          opts.passphrase,
+          salt,
+          "scrypt",
+          bundle.accountId,
+          bundle.bundleKind,
+          LEGACY_ATIF_SCRYPT_PARAMS
+        )
+        plaintext = decryptWithKey(legacyKey)
+      } else {
+        throw primaryErr
+      }
+    }
     const actualDigest = computeSha256Hex(plaintext)
     if (actualDigest !== bundle.canonicalDigestSha256) {
       throw new AtifPrivacyError(
@@ -379,10 +412,18 @@ const deriveOwnerAccountKeyMaterial = (
 export const makeAtifPrivacyService = (
   deps: AtifPrivacyServiceDeps = {}
 ): AtifPrivacyServiceApi => {
-  const fallbackSecret =
+  const env = deps.env ?? process.env
+  const configuredSecret =
     deps.defaultAccountSecret?.trim() ||
-    (process.env["OA_PROVIDER_VAULT_KEY"] ?? process.env["OA_SESSION_SECRET"] ?? "").trim() ||
-    "openagents-local-dev-owner-atif-key"
+    (env["OA_PROVIDER_VAULT_KEY"] ?? env["OA_SESSION_SECRET"] ?? "").trim()
+  if (configuredSecret.length === 0 && isProductionEnvironment(env)) {
+    throw new AtifPrivacyError(
+      "OA_PROVIDER_VAULT_KEY or OA_SESSION_SECRET is required in production for ATIF owner encryption.",
+      500,
+      "crypto_error"
+    )
+  }
+  const fallbackSecret = configuredSecret || "openagents-local-dev-owner-atif-key"
 
   return AtifPrivacyService.of({
     exportTraces: (accountId, input = {}, opts = {}) =>
@@ -484,14 +525,14 @@ export const makeAtifPrivacyService = (
           }
         }
 
-        const effectivePassphrase =
-          input.passphrase && input.passphrase.length > 0
-            ? input.passphrase
-            : deriveOwnerAccountKeyMaterial(
-                cleanAcct,
-                prefs.linkedPubkeyHex ?? null,
-                fallbackSecret
-              )
+        const hasUserPassphrase = Boolean(input.passphrase && input.passphrase.length > 0)
+        const effectivePassphrase = hasUserPassphrase
+          ? input.passphrase!
+          : deriveOwnerAccountKeyMaterial(
+              cleanAcct,
+              prefs.linkedPubkeyHex ?? null,
+              fallbackSecret
+            )
 
         const bundle = yield* Effect.try({
           try: () =>
@@ -501,7 +542,7 @@ export const makeAtifPrivacyService = (
               passphrase: effectivePassphrase,
               traceCount,
               bundleKind,
-              kdf: input.kdf ?? "hkdf-sha256",
+              kdf: input.kdf ?? (hasUserPassphrase ? "scrypt" : "hkdf-sha256"),
               ownerNpub: prefs.linkedNpub,
               nowMs
             }),

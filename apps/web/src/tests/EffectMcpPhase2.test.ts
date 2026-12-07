@@ -57,13 +57,15 @@ describe("Phase 2: Effect MCP OAuth 2.1 Client, Encrypted Vault, Subscriptions &
           name: "GitHub MCP",
           url: "https://mcp.github.example:443/mcp/",
           authMode: "bearer",
-          bearerToken: "ghp_super_secret_plaintext_token_999"
+          bearerToken: "ghp_super_secret_plaintext_token_999",
+          customHeaders: { "X-Api-Key": "custom_disk_header_secret_777" }
         })
       )
       assert.strictEqual(view.url, "https://mcp.github.example/mcp")
       assert.isTrue(view.hasBearerToken)
       // Public view must NEVER contain the plaintext secret
       assert.notInclude(JSON.stringify(view), "ghp_super_secret_plaintext_token_999")
+      assert.notInclude(JSON.stringify(view), "custom_disk_header_secret_777")
 
       // Issuer-keyed OAuth token isolation (SEP-2352)
       await Effect.runPromise(
@@ -83,15 +85,22 @@ describe("Phase 2: Effect MCP OAuth 2.1 Client, Encrypted Vault, Subscriptions &
         )
       )
 
-      // Disk snapshot MUST NOT contain any plaintext token
+      // Disk snapshot MUST NOT contain any plaintext token or custom header secret
       const onDisk = fs.readFileSync(vaultFile, "utf8")
       assert.notInclude(onDisk, "ghp_super_secret_plaintext_token_999")
+      assert.notInclude(onDisk, "custom_disk_header_secret_777")
       assert.notInclude(onDisk, "at_issuer_v1_secret")
       assert.notInclude(onDisk, "rt_issuer_v1_secret")
-      assert.include(onDisk, "oa_vault1.")
+      assert.include(onDisk, "oa_vault2.")
 
       // Reload from disk in a fresh vault instance
       const vault2 = McpCredentialVault.make({ secret: vaultSecret, persistPath: vaultFile })
+      const reloadedConn = await Effect.runPromise(
+        vault2.getConnector("acct_alice", "proj_alpha", "github")
+      )
+      assert.deepStrictEqual(reloadedConn?.customHeaders, {
+        "X-Api-Key": "custom_disk_header_secret_777"
+      })
       const reloadedV1 = await Effect.runPromise(
         vault2.getToken({
           accountId: "acct_alice",
