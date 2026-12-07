@@ -6,20 +6,8 @@ import {
   EMPTY_SOVEREIGN_IDENTITY_STATUS,
   formatShortNpub
 } from "@openagentsinc/shared/sovereign-identity.ts"
-import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemTitle
-} from "@openagentsinc/ui/ai"
-import { Icon } from "@openagentsinc/ui/icons"
-import {
-  Alert,
-  Button,
-  LoadingIndicator,
-  Switch
-} from "@openagentsinc/ui/primitives"
+import { Button, Switch } from "@openagentsinc/ui/primitives"
+import { SettingsNote, SettingsRow, SettingsSection } from "@openagentsinc/ui/workbench"
 import {
   ExportSovereignBundleAck,
   ExportSovereignBundleCommand,
@@ -64,10 +52,7 @@ const autoFetchSovereignSubscription = Subscription.make(
 )
 
 /**
- * Whisper-quiet monochrome Sovereign Identity & Data Rights section rendered directly
- * inside existing `/settings/general` (`SettingsPage.ts`) (#55 / ADE-7).
- *
- * Strictly zero new settings tabs, zero raw HTML controls, zero extra badges.
+ * Identity and data rights, as flat rows in General on the settings page.
  */
 export const SovereignIdentitySection = Html.component({
   name: "SovereignIdentitySection",
@@ -155,7 +140,7 @@ export const SovereignIdentitySection = Html.component({
             optimisticRedactedEval: result.allowRedactedEvalSharing,
             refresh: $.model.refresh + 1,
             error: null,
-            notice: "Data-rights preferences updated."
+            notice: "Saved"
           })
         : $.evolve({
             savingRights: false,
@@ -185,7 +170,7 @@ export const SovereignIdentitySection = Html.component({
             exportingBundle: false,
             refresh: $.model.refresh + 1,
             error: null,
-            notice: `Exported encrypted NIP-ATIF & NIP-AGENT bundle (${result.atifDigest.slice(0, 12)}).`
+            notice: `Exported ${result.atifDigest.slice(0, 12)}`
           })
         : $.evolve({
             exportingBundle: false,
@@ -206,118 +191,93 @@ export const SovereignIdentitySection = Html.component({
         : data.dataRights.allowRedactedEvalSharing
     const npubDisplay = formatShortNpub(data.linkedNpub)
 
-    return h.section
-      .attrs({ "data-testid": "sovereign-identity-section" })
-      .class("flex flex-col gap-2 pt-2")
-      .children(
-        h.span
-          .class("oa-text-12 font-medium text-secondary")
-          .children("Sovereign Identity & Data Rights"),
+    const linked = data.linkedNpub !== null && data.linkedNpub !== ""
 
+    return SettingsSection(h, {
+      key: "sovereign-identity",
+      title: "Identity",
+      testId: "sovereign-identity-section",
+      rows: [
+        SettingsRow(h, {
+          key: "sovereign-nostr",
+          testId: "sovereign-nostr-identity-row",
+          ring: linked ? { state: "semantic", tone: "ok", label: "Linked" } : { label: "Not linked" },
+          label: "Nostr",
+          hint: {
+            id: "sovereign-nostr-hint",
+            sentence: "A key you own that carries your agents between apps."
+          },
+          control: h.span
+            .attrs({ "data-testid": "sovereign-npub-status" })
+            .class("oa-inline-pair-muted")
+            .children(npubDisplay)
+        }),
+        SettingsRow(h, {
+          key: "sovereign-owner-encrypted",
+          testId: "sovereign-owner-encrypted-row",
+          label: "Encrypt exports",
+          hint: {
+            id: "sovereign-owner-encrypted-hint",
+            sentence: "Encrypt your sessions with your key before export."
+          },
+          control: Switch(h, {
+            checked: ownerEncrypted,
+            disabled: model.savingRights,
+            ariaLabel: "Encrypt exports",
+            testId: "sovereign-owner-encrypted-switch",
+            onCheckedChange: (enabled) =>
+              SovereignIdentitySectionMessage.ToggledOwnerEncrypted({ enabled })
+          })
+        }),
+        SettingsRow(h, {
+          key: "sovereign-redacted-eval",
+          testId: "sovereign-redacted-eval-row",
+          label: "Share redacted evals",
+          hint: {
+            id: "sovereign-redacted-eval-hint",
+            sentence: "Allow export of eval runs with names and secrets removed."
+          },
+          control: Switch(h, {
+            checked: allowRedactedEval,
+            disabled: model.savingRights,
+            ariaLabel: "Share redacted evals",
+            testId: "sovereign-redacted-eval-switch",
+            onCheckedChange: (enabled) =>
+              SovereignIdentitySectionMessage.ToggledRedactedEvalSharing({ enabled })
+          })
+        }),
+        SettingsRow(h, {
+          key: "sovereign-export",
+          testId: "sovereign-export-row",
+          ...(model.exportingBundle ? { ring: { state: "working", label: "Exporting" } as const } : {}),
+          label: "Your data",
+          hint: {
+            id: "sovereign-export-hint",
+            sentence: "Download your sessions and agent definition, secrets removed."
+          },
+          control: Button(h, {
+            color: "secondary",
+            variant: "ghost",
+            size: "xs",
+            disabled: model.exportingBundle,
+            attrs: { "data-testid": "sovereign-export-bundle-btn" },
+            onClick: SovereignIdentitySectionMessage.ClickedExportBundle(),
+            children: "Export"
+          })
+        })
+      ],
+      after: [
         model.error !== null
-          ? Alert(h, {
-              color: "danger",
-              variant: "soft",
-              description: model.error,
-              attrs: { "data-testid": "sovereign-identity-error" }
+          ? SettingsNote(h, {
+              text: model.error,
+              tone: "alert",
+              testId: "sovereign-identity-error"
             })
           : null,
-
         model.notice !== null
-          ? Alert(h, {
-              color: "success",
-              variant: "soft",
-              description: model.notice,
-              attrs: { "data-testid": "sovereign-identity-notice" }
-            })
-          : null,
-
-        Item(h, { variant: "outline" })
-          .attrs({ "data-testid": "sovereign-nostr-identity-row" })
-          .children(
-            ItemContent(h, [
-              ItemTitle(h, "Nostr identity (NIP-98)"),
-              ItemDescription(
-                h,
-                "Optional cryptographic identity for portable agent definitions and sovereign authentication."
-              )
-            ]),
-            ItemActions(h, [
-              h.span
-                .attrs({ "data-testid": "sovereign-npub-status" })
-                .class("font-mono text-xs text-secondary")
-                .children(npubDisplay)
-            ])
-          ),
-
-        Item(h, { variant: "outline" })
-          .attrs({ "data-testid": "sovereign-owner-encrypted-row" })
-          .children(
-            ItemContent(h, [
-              ItemTitle(h, "Owner-encrypted private traces"),
-              ItemDescription(
-                h,
-                "Encrypt NIP-ATIF trajectories with AES-256-GCM by default before portable export."
-              )
-            ]),
-            ItemActions(h, [
-              Switch(h, {
-                checked: ownerEncrypted,
-                disabled: model.savingRights,
-                ariaLabel: "Owner-encrypted private traces",
-                testId: "sovereign-owner-encrypted-switch",
-                onCheckedChange: (enabled) =>
-                  SovereignIdentitySectionMessage.ToggledOwnerEncrypted({ enabled })
-              })
-            ])
-          ),
-
-        Item(h, { variant: "outline" })
-          .attrs({ "data-testid": "sovereign-redacted-eval-row" })
-          .children(
-            ItemContent(h, [
-              ItemTitle(h, "Allow redacted eval sharing"),
-              ItemDescription(
-                h,
-                "Explicit opt-in required before exporting deterministically PII- and secret-redacted evaluation traces."
-              )
-            ]),
-            ItemActions(h, [
-              Switch(h, {
-                checked: allowRedactedEval,
-                disabled: model.savingRights,
-                ariaLabel: "Allow redacted eval sharing",
-                testId: "sovereign-redacted-eval-switch",
-                onCheckedChange: (enabled) =>
-                  SovereignIdentitySectionMessage.ToggledRedactedEvalSharing({ enabled })
-              })
-            ])
-          ),
-
-        Item(h, { variant: "outline" })
-          .attrs({ "data-testid": "sovereign-export-row" })
-          .children(
-            ItemContent(h, [
-              ItemTitle(h, "Portable encrypted export"),
-              ItemDescription(
-                h,
-                "Download your owner-encrypted NIP-ATIF archive and secret-scrubbed NIP-AGENT (kind 30187) definition."
-              )
-            ]),
-            ItemActions(h, [
-              Button(h, {
-                color: "secondary",
-                variant: "outline",
-                size: "xs",
-                disabled: model.exportingBundle,
-                attrs: { "data-testid": "sovereign-export-bundle-btn" },
-                onClick: SovereignIdentitySectionMessage.ClickedExportBundle(),
-                children: model.exportingBundle
-                  ? [LoadingIndicator(h, { size: 11 }), h.span("Exporting…")]
-                  : [Icon(h, { name: "download", size: 12 }), h.span("Export Encrypted Bundle")]
-              })
-            ])
-          )
-      )
+          ? SettingsNote(h, { text: model.notice, testId: "sovereign-identity-notice" })
+          : null
+      ]
+    })
   }
 })
