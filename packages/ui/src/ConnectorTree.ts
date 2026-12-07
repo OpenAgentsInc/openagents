@@ -35,6 +35,11 @@ const leafFields = {
   label: Schema.String,
   /** The glyph shown in the rail and tile densities. */
   icon: Schema.optional(IconNameSchema),
+  /**
+   * The label is a name the person or the system gave, such as a thread or a
+   * project. It isn't held to the word budget. It truncates on one line.
+   */
+  named: Schema.optional(Schema.Boolean),
   disabled: Schema.optional(Schema.Boolean)
 }
 
@@ -64,6 +69,7 @@ interface NodeBase {
   readonly id: string
   readonly label: string
   readonly icon?: IconName | undefined
+  readonly named?: boolean | undefined
   readonly disabled?: boolean | undefined
 }
 /** Level 3. `children` is refused: the tree has 3 levels. */
@@ -110,7 +116,9 @@ export const limitConnectorTree = (
       )
     }
     return list.slice(0, max).map((node) => {
-      checkWordBudget("ConnectorTree", "label", node.label, CONNECTOR_TREE_LABEL_WORDS)
+      if (node.named !== true) {
+        checkWordBudget("ConnectorTree", "label", node.label, CONNECTOR_TREE_LABEL_WORDS)
+      }
       const children = node.children ?? []
       if (children.length === 0) {
         const { children: _dropped, ...leaf } = node

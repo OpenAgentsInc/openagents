@@ -140,6 +140,10 @@ describe("ConnectorTree logic (#14429, DESIGN-SYSTEM §5.7)", () => {
     expect(messages.some((m) => m.includes("has 8 children, the limit is 6"))).toBe(true)
     expect(messages.some((m) => m.includes("the limit is 3 levels"))).toBe(true)
     expect(messages.some((m) => m.includes("label has 5 words, the budget is 2"))).toBe(true)
+    // A name the person gave is not held to the budget.
+    warn.mockClear()
+    limitConnectorTree([{ id: "t", label: "Fix the login redirect on Safari", named: true }])
+    expect(warn).not.toHaveBeenCalled()
     // The authoring type refuses the same things at compile time.
     // @ts-expect-error six roots
     defineConnectorTree([leaf("a"), leaf("b"), leaf("c"), leaf("d"), leaf("e"), leaf("f")])

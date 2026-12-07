@@ -321,7 +321,7 @@
     margin: 0;
     padding: 0;
     border: 0;
-    background: color-mix(in srgb, var(--oa-void) calc((1 - var(--oa-dim)) * 100%), transparent);
+    background: var(--modal-backdrop-background);
     cursor: default;
     animation: oa-shell-fade-in var(--oa-dur-base) var(--oa-ease) both;
   }

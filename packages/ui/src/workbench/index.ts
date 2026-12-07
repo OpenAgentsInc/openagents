@@ -1,5 +1,7 @@
 export * from "../Sidebar.ts"
 export * from "../ShellHeader.ts"
+export * from "../NavTree.ts"
+export * from "../ConnectorTree.ts"
 export * from "../RightPanelTabs.ts"
 export * from "../DiffView.ts"
 export * from "../FileEditor.ts"
