@@ -7,8 +7,9 @@ import {
   InteractionRecord
 } from "@openagentsinc/shared/interactions.ts"
 import { Icon } from "../icons/index.ts"
+import { PanelHeader } from "../PanelHeader.ts"
+import { RingGlyph } from "../RingGlyph.ts"
 import {
-  Badge,
   Button,
   EmptyMessage,
   Input,
@@ -337,57 +338,49 @@ export const GlobalAttentionInboxPanel = Html.component({
 
     const projectSelectItems = projects.map((p) => ({ value: p.id, label: p.name }))
     const sessionSelectItems = [
-      { value: "", label: "Project Coordinator (default)" },
+      { value: "", label: "Coordinator" },
       ...sessions.map((s) => ({ value: s.id, label: s.title || s.id.slice(0, 12) }))
     ]
 
-    const tabs: ReadonlyArray<{
-      readonly id: AttentionInboxTab
-      readonly label: string
-      readonly count: number
-    }> = [
-      { id: "all", label: "All Attention", count: activeItems.length },
-      { id: "outgoing", label: "Outgoing Sessions", count: outgoingItems.length },
-      { id: "incoming", label: "Incoming & Approvals", count: incomingItems.length },
-      { id: "rules", label: "Routing Rules", count: rules.length }
+    const tabs: ReadonlyArray<{ readonly id: AttentionInboxTab; readonly label: string }> = [
+      { id: "all", label: "All" },
+      { id: "outgoing", label: "Outgoing" },
+      { id: "incoming", label: "Incoming" },
+      { id: "rules", label: "Rules" }
     ]
+    const openLabel =
+      replyReadyCount > 0
+        ? `${replyReadyCount} reply ready, ${activeItems.length} open`
+        : `${activeItems.length} open`
 
     return h.div
       .attrs({ "data-testid": "global-attention-inbox-panel" })
-      .class("mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 py-6")
+      .class("mx-auto flex w-full max-w-2xl flex-col gap-3 px-4 py-6")
       .children(
-        // Header
-        h.div.class("flex flex-wrap items-center justify-between gap-3 border-b border-subtle pb-4").children(
-          h.div.class("flex flex-col gap-1").children(
-            h.div.class("flex items-center gap-2").children(
-              Icon(h, { name: "bell", size: 18 }),
-              h.h1
-                .class("text-base font-semibold text-primary")
-                .children("Global Attention Inbox"),
-              activeItems.length > 0
-                ? Badge(h, {
-                    color: "secondary",
-                    variant: "solid",
-                    size: "sm",
-                    pill: true,
-                    attrs: { "data-testid": "global-attention-count-badge" },
-                    children:
-                      replyReadyCount > 0
-                        ? `${replyReadyCount} reply ready · ${activeItems.length} open`
-                        : `${activeItems.length} open`
-                  })
-                : null
-            ),
-            h.p
-              .class("text-xs text-secondary")
-              .children(
-                "Track dangling sessions waiting on external asks, feed incoming replies back into threads, or route incoming asks with persistent rules."
-              )
+        // Header: glyph, one word. The count is a quiet number beside it.
+        h.div.class("flex items-center gap-3").children(
+          h.div.class("min-w-0 flex-1").children(
+            PanelHeader(h, { icon: "bell", title: "Attention", level: 2 })
           ),
-          h.div.class("w-60").children(
+          activeItems.length > 0
+            ? h.span
+                .class("inline-flex shrink-0 items-center gap-1.5 text-xs text-tertiary tabular-nums")
+                .attrs({
+                  "data-testid": "global-attention-count-badge",
+                  "aria-label": openLabel,
+                  title: openLabel
+                })
+                .children(
+                  replyReadyCount > 0
+                    ? RingGlyph(h, { state: "semantic", tone: "warn", decorative: true })
+                    : null,
+                  h.span.attr("aria-hidden", "true").children(String(activeItems.length))
+                )
+            : null,
+          h.div.class("w-40 shrink-0").children(
             Input(h, {
               value: model.searchQuery,
-              placeholder: "Filter asks, people, IDs…",
+              placeholder: "Filter",
               size: "xs",
               variant: "outline",
               ariaLabel: "Filter attention inbox",
@@ -397,29 +390,27 @@ export const GlobalAttentionInboxPanel = Html.component({
           )
         ),
 
-        // Tabs
-        h.div.class("flex flex-wrap items-center gap-1.5").children(
-          ...tabs.map((t) =>
-            Button(h, {
-              key: `attn-tab-${t.id}`,
-              color: "secondary",
-              variant: model.activeTab === t.id ? "soft" : "ghost",
-              size: "xs",
-              attrs: { "data-testid": `attention-tab-${t.id}` },
-              onClick: GlobalAttentionInboxPanelMessage.PickedTab({ tab: t.id }),
-              children: [
-                h.span(t.label),
-                Badge(h, {
-                  color: "secondary",
-                  variant: "outline",
-                  size: "sm",
-                  pill: true,
-                  children: String(t.count)
-                })
-              ]
-            })
-          )
-        ),
+        // Tabs: words in a row, no counts.
+        h.div
+          .class("flex flex-wrap items-center gap-1")
+          .attrs({ role: "group", "aria-label": "Show" })
+          .children(
+            ...tabs.map((t) =>
+              Button(h, {
+                key: `attn-tab-${t.id}`,
+                color: "secondary",
+                variant: "ghost",
+                size: "xs",
+                className: model.activeTab === t.id ? "text-primary" : "text-tertiary",
+                attrs: {
+                  "data-testid": `attention-tab-${t.id}`,
+                  "aria-pressed": model.activeTab === t.id ? "true" : "false"
+                },
+                onClick: GlobalAttentionInboxPanelMessage.PickedTab({ tab: t.id }),
+                children: t.label
+              })
+            )
+          ),
 
         // Rules Tab vs Interaction List
         model.activeTab === "rules"
@@ -427,44 +418,84 @@ export const GlobalAttentionInboxPanel = Html.component({
               .attrs({ "data-testid": "attention-rules-view" })
               .class("flex flex-col gap-3")
               .children(
-                h.div.class("flex items-center justify-between gap-2").children(
-                  h.span
-                    .class("text-xs font-medium text-secondary")
-                    .children("Persistent Incoming Ask Routing Rules"),
+                rules.length === 0 && !model.newRuleOpen
+                  ? EmptyMessage(h, { title: "No rules" })
+                  : h.div.class("flex flex-col").children(
+                      ...rules.map((r) =>
+                        h.div
+                          .key(r.ruleId)
+                          .attrs({ "data-testid": `attention-rule-card-${r.ruleId}` })
+                          .class(
+                            "flex items-center justify-between gap-2 border-b border-subtle py-2.5"
+                          )
+                          .children(
+                            h.div.class("flex min-w-0 items-center gap-2 text-[13px]").children(
+                              h.span.class("truncate text-primary").children(
+                                r.subjectContains
+                                  ? `${r.senderPattern}, ${r.subjectContains}`
+                                  : r.senderPattern
+                              ),
+                              Icon(h, { name: "arrow-right", size: 14, label: "routes to" }),
+                              h.span
+                                .class("truncate text-tertiary")
+                                .children(projectNameById.get(r.targetProjectId) ?? r.targetProjectId)
+                            ),
+                            h.div.class("flex shrink-0 items-center gap-2").children(
+                              h.span
+                                .class("text-xs text-tertiary tabular-nums")
+                                .attrs({ "aria-label": `Routed ${r.hitCount}`, title: `Routed ${r.hitCount}` })
+                                .children(String(r.hitCount)),
+                              Button(h, {
+                                color: "secondary",
+                                variant: "ghost",
+                                size: "2xs",
+                                attrs: { "data-testid": `attention-rule-delete-${r.ruleId}` },
+                                onClick: GlobalAttentionInboxPanelMessage.ClickedDeleteRule({
+                                  ruleId: r.ruleId
+                                }),
+                                children: "Remove"
+                              })
+                            )
+                          )
+                      )
+                    ),
+                h.div.class("flex").children(
                   Button(h, {
                     color: "secondary",
-                    variant: "outline",
+                    variant: "ghost",
                     size: "xs",
-                    attrs: { "data-testid": "attention-new-rule-toggle-btn" },
+                    attrs: {
+                      "data-testid": "attention-new-rule-toggle-btn",
+                      "aria-expanded": model.newRuleOpen ? "true" : "false"
+                    },
                     onClick: GlobalAttentionInboxPanelMessage.ToggledNewRuleForm(),
-                    children: [
-                      Icon(h, { name: "plus", size: 12 }),
-                      h.span(model.newRuleOpen ? "Cancel" : "New Routing Rule")
-                    ]
+                    children: model.newRuleOpen
+                      ? "Cancel"
+                      : [Icon(h, { name: "plus", size: 14 }), h.span("New rule")]
                   })
                 ),
                 model.newRuleOpen
                   ? h.div
                       .attrs({ "data-testid": "attention-new-rule-form" })
-                      .class("rounded-lg border border-default bg-surface-elevated p-3 flex flex-col gap-2.5")
+                      .class("flex flex-col gap-2.5")
                       .children(
                         h.div.class("grid grid-cols-1 gap-2 sm:grid-cols-2").children(
                           Input(h, {
                             value: model.newRuleSenderPattern,
-                            placeholder: "Sender or recipient match (e.g. lead@example.com or *)",
+                            placeholder: "lead@example.com",
                             size: "xs",
                             variant: "outline",
-                            ariaLabel: "Sender pattern",
+                            ariaLabel: "Sender or recipient to match. Use * for anyone.",
                             testId: "attention-rule-sender-input",
                             onInput: (value) =>
                               GlobalAttentionInboxPanelMessage.UpdatedNewRuleSender({ value })
                           }),
                           Input(h, {
                             value: model.newRuleSubjectContains,
-                            placeholder: "Optional topic keyword",
+                            placeholder: "Topic",
                             size: "xs",
                             variant: "outline",
-                            ariaLabel: "Subject keyword",
+                            ariaLabel: "Optional topic keyword",
                             testId: "attention-rule-subject-input",
                             onInput: (value) =>
                               GlobalAttentionInboxPanelMessage.UpdatedNewRuleSubject({ value })
@@ -476,7 +507,8 @@ export const GlobalAttentionInboxPanel = Html.component({
                             props: {
                               value: model.newRuleProjectId || projects[0]?.id || null,
                               items: projectSelectItems,
-                              placeholder: "Select target project",
+                              placeholder: "Project",
+                              ariaLabel: "Target project",
                               size: "xs",
                               variant: "outline",
                               testId: "attention-rule-project-select"
@@ -493,7 +525,8 @@ export const GlobalAttentionInboxPanel = Html.component({
                             props: {
                               value: model.newRuleSessionId,
                               items: sessionSelectItems,
-                              placeholder: "Target session",
+                              placeholder: "Thread",
+                              ariaLabel: "Target thread",
                               size: "xs",
                               variant: "outline",
                               testId: "attention-rule-session-select"
@@ -515,64 +548,15 @@ export const GlobalAttentionInboxPanel = Html.component({
                               creatingRule === true || model.newRuleSenderPattern.trim().length === 0,
                             attrs: { "data-testid": "attention-rule-save-btn" },
                             onClick: GlobalAttentionInboxPanelMessage.SubmittedNewRule(),
-                            children: "Save Routing Rule"
+                            children: "Save rule"
                           })
                         )
                       )
-                  : null,
-                rules.length === 0
-                  ? EmptyMessage(h, {
-                      icon: "git-branch",
-                      title: "No persistent routing rules yet",
-                      description:
-                        "Route any ask using the Session Picker and enable 'Always route asks from this sender here' to automate triage."
-                    })
-                  : h.div.class("flex flex-col gap-2").children(
-                      ...rules.map((r) =>
-                        h.div
-                          .key(r.ruleId)
-                          .attrs({ "data-testid": `attention-rule-card-${r.ruleId}` })
-                          .class(
-                            "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-default bg-surface p-3"
-                          )
-                          .children(
-                            h.div.class("flex flex-col gap-0.5").children(
-                              h.div.class("flex items-center gap-2 text-xs font-medium text-primary").children(
-                                h.span(`Match: ${r.senderPattern}`),
-                                r.subjectContains ? Badge(h, { color: "secondary", variant: "soft", size: "sm", children: `topic:${r.subjectContains}` }) : null,
-                                Icon(h, { name: "arrow-right", size: 14, label: "routes to" }),
-                                h.span(projectNameById.get(r.targetProjectId) ?? r.targetProjectId),
-                                r.targetConversationId
-                                  ? h.span
-                                      .class("font-mono text-xs text-tertiary")
-                                      .children(`(${r.targetConversationId.slice(0, 12)})`)
-                                  : null
-                              ),
-                              h.span
-                                .class("text-xs text-tertiary")
-                                .children(`Auto-routed ${r.hitCount} ask(s)`)
-                            ),
-                            Button(h, {
-                              color: "secondary",
-                              variant: "ghost",
-                              size: "2xs",
-                              attrs: { "data-testid": `attention-rule-delete-${r.ruleId}` },
-                              onClick: GlobalAttentionInboxPanelMessage.ClickedDeleteRule({
-                                ruleId: r.ruleId
-                              }),
-                              children: "Remove"
-                            })
-                          )
-                      )
-                    )
+                  : null
               )
           : filteredList.length === 0
-            ? EmptyMessage(h, {
-                icon: "check",
-                title: "All clear",
-                description: "No open asks, approvals, or reply-ready sessions require your attention."
-              })
-            : h.div.class("flex flex-col gap-3").children(
+            ? EmptyMessage(h, { title: "All clear" })
+            : h.div.class("flex flex-col").children(
                 ...filteredList.map((ixn) => {
                   const isBusy = busyInteractionId === ixn.interactionId
                   const projLabel = ixn.projectId
@@ -588,34 +572,34 @@ export const GlobalAttentionInboxPanel = Html.component({
                   const saveAsRule = Boolean(model.saveRuleById[ixn.interactionId])
                   const senderHint =
                     ixn.recipientRef || ixn.externalBindings[0]?.recipient || ixn.accountId
+                  const kindLabel = `${ixn.kind.charAt(0).toUpperCase()}${ixn.kind.slice(1)}`
 
                   return h.div
                     .key(ixn.interactionId)
-                    .attrs({ "data-testid": `attention-card-${ixn.interactionId}` })
-                    .class("rounded-lg border border-default bg-surface p-3.5 flex flex-col gap-2.5")
+                    .attrs({
+                      "data-testid": `attention-card-${ixn.interactionId}`,
+                      "data-kind": ixn.kind,
+                      "data-reply-ready": ixn.hasPendingExternalReply ? "true" : undefined
+                    })
+                    .class("flex flex-col gap-2.5 border-b border-subtle py-3.5")
                     .children(
-                      h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-                        h.div.class("flex flex-wrap items-center gap-1.5").children(
-                          Badge(h, {
-                            color: "secondary",
-                            variant: ixn.hasPendingExternalReply ? "solid" : "soft",
-                            size: "sm",
-                            pill: true,
-                            children: ixn.hasPendingExternalReply
-                              ? "Reply Ready"
-                              : ixn.kind.toUpperCase()
+                      // One line: an amber ring, the ask, where it came from.
+                      h.div.class("flex items-center justify-between gap-2").children(
+                        h.div.class("flex min-w-0 items-center gap-2.5").children(
+                          RingGlyph(h, {
+                            state: "semantic",
+                            tone: "warn",
+                            label: ixn.hasPendingExternalReply
+                              ? `${kindLabel}, reply ready`
+                              : `${kindLabel}, waiting`,
+                            className: "shrink-0"
                           }),
-                          h.span.class("text-xs font-medium text-secondary").children(projLabel),
-                          ixn.recipientRef
-                            ? h.span
-                                .class("text-xs text-tertiary")
-                                .children(`· ${ixn.recipientRef}`)
-                            : null,
+                          h.span.class("min-w-0 truncate text-sm text-primary").children(ixn.title),
                           h.span
-                            .class("text-xs text-tertiary")
-                            .children(`· resume:${ixn.resumeMode}`)
+                            .class("min-w-0 shrink-[99] truncate text-[13px] text-tertiary")
+                            .children(ixn.recipientRef ?? projLabel)
                         ),
-                        h.div.class("flex items-center gap-1.5").children(
+                        h.div.class("flex shrink-0 items-center gap-1").children(
                           ixn.targetKind === "conversation"
                             ? Button(h, {
                                 color: "secondary",
@@ -627,44 +611,40 @@ export const GlobalAttentionInboxPanel = Html.component({
                                 onClick: GlobalAttentionInboxPanelMessage.ClickedOpenSession({
                                   conversationId: ixn.targetId
                                 }),
-                                children: "Open Session"
+                                children: "Open"
                               })
                             : null,
                           Button(h, {
                             color: "secondary",
-                            variant: "outline",
+                            variant: "ghost",
                             size: "2xs",
                             attrs: {
-                              "data-testid": `attention-route-toggle-${ixn.interactionId}`
+                              "data-testid": `attention-route-toggle-${ixn.interactionId}`,
+                              "aria-expanded": pickerOpen ? "true" : "false"
                             },
                             onClick: GlobalAttentionInboxPanelMessage.ToggledRoutePicker({
                               interactionId: ixn.interactionId,
                               defaultProjectId: ixn.projectId ?? ""
                             }),
-                            children: pickerOpen ? "Close Picker" : "Route to Session"
+                            children: pickerOpen ? "Close" : "Route"
                           })
                         )
                       ),
 
-                      h.div.class("text-sm font-medium text-primary").children(ixn.title),
-                      h.div.class("text-xs text-secondary whitespace-pre-wrap").children(ixn.prompt),
+                      h.div.class("text-[13px] text-secondary whitespace-pre-wrap").children(ixn.prompt),
 
-                      // Pending External Reply Highlight + One-Click Feed Into Session
+                      // A reply that arrived, and one button to use it.
                       ixn.hasPendingExternalReply && ixn.pendingExternalReply
                         ? h.div
                             .attrs({
                               "data-testid": `attention-pending-reply-${ixn.interactionId}`
                             })
-                            .class(
-                              "rounded-md border border-default bg-surface-elevated p-2.5 flex flex-wrap items-center justify-between gap-2"
-                            )
+                            .class("flex flex-wrap items-center justify-between gap-2")
                             .children(
-                              h.div.class("flex flex-col gap-0.5 text-xs").children(
+                              h.div.class("flex min-w-0 flex-col gap-0.5 text-[13px]").children(
                                 h.span
-                                  .class("font-semibold text-primary")
-                                  .children(
-                                    `Reply from ${ixn.pendingExternalReply.respondentLabel} (${ixn.pendingExternalReply.channel})`
-                                  ),
+                                  .class("text-primary")
+                                  .children(ixn.pendingExternalReply.respondentLabel),
                                 h.span
                                   .class("text-secondary")
                                   .children(
@@ -685,30 +665,31 @@ export const GlobalAttentionInboxPanel = Html.component({
                                   interactionId: ixn.interactionId,
                                   ...(ixn.projectId ? { projectId: ixn.projectId } : {})
                                 }),
-                                children: "Feed Answer Into Session"
+                                children: "Use reply"
                               })
                             )
                         : null,
 
-                      // Inline Choice Buttons
+                      // The choices
                       ixn.choices.length > 0
                         ? h.div.class("flex flex-wrap gap-1.5").children(
                             ...ixn.choices.map((c) =>
                               Button(h, {
                                 key: `${ixn.interactionId}-${c.id}`,
-                                color: c.recommended ? "primary" : "secondary",
+                                color: "secondary",
                                 variant: c.recommended ? "soft" : "outline",
                                 size: "2xs",
                                 disabled: isBusy,
                                 attrs: {
-                                  "data-testid": `attention-choice-${ixn.interactionId}-${c.id}`
+                                  "data-testid": `attention-choice-${ixn.interactionId}-${c.id}`,
+                                  "aria-label": c.recommended ? `${c.label}, recommended` : undefined
                                 },
                                 onClick: GlobalAttentionInboxPanelMessage.ClickedChoice({
                                   interactionId: ixn.interactionId,
                                   ...(ixn.projectId ? { projectId: ixn.projectId } : {}),
                                   choiceId: c.id
                                 }),
-                                children: c.recommended ? `${c.label} · Recommended` : c.label
+                                children: c.label
                               })
                             )
                           )
@@ -719,12 +700,12 @@ export const GlobalAttentionInboxPanel = Html.component({
                         ? h.div.class("flex items-start gap-1.5 pt-1").children(
                             Textarea(h, {
                               value: model.noteDraftById[ixn.interactionId] ?? "",
-                              placeholder: "Write an answer to feed directly into the session…",
+                              placeholder: "Reply",
                               rows: 1,
                               size: "sm",
                               variant: "outline",
                               attrs: {
-                                "aria-label": "Freeform decision reply",
+                                "aria-label": "Write an answer to send into the thread",
                                 "data-testid": `attention-note-input-${ixn.interactionId}`
                               },
                               onInput: (value) =>
@@ -747,20 +728,18 @@ export const GlobalAttentionInboxPanel = Html.component({
                                 interactionId: ixn.interactionId,
                                 ...(ixn.projectId ? { projectId: ixn.projectId } : {})
                               }),
-                              children: "Send & Resume"
+                              children: "Send"
                             })
                           )
                         : null,
 
-                      // Session Picker + Always Route Rule Drawer
+                      // Route to another thread, and optionally always.
                       pickerOpen
                         ? h.div
                             .attrs({
                               "data-testid": `attention-route-picker-${ixn.interactionId}`
                             })
-                            .class(
-                              "rounded-md border border-default bg-surface-elevated p-3 flex flex-col gap-2.5 mt-1"
-                            )
+                            .class("flex flex-col gap-2.5 pt-1")
                             .children(
                               h.div.class("grid grid-cols-1 gap-2 sm:grid-cols-2").children(
                                 Select(h, {
@@ -768,7 +747,8 @@ export const GlobalAttentionInboxPanel = Html.component({
                                   props: {
                                     value: selectedProj || null,
                                     items: projectSelectItems,
-                                    placeholder: "Select target project",
+                                    placeholder: "Project",
+                                    ariaLabel: "Target project",
                                     size: "xs",
                                     variant: "outline",
                                     testId: `attention-picker-project-${ixn.interactionId}`
@@ -786,7 +766,8 @@ export const GlobalAttentionInboxPanel = Html.component({
                                   props: {
                                     value: selectedSess,
                                     items: sessionSelectItems,
-                                    placeholder: "Select target session",
+                                    placeholder: "Thread",
+                                    ariaLabel: "Target thread",
                                     size: "xs",
                                     variant: "outline",
                                     testId: `attention-picker-session-${ixn.interactionId}`
@@ -803,7 +784,8 @@ export const GlobalAttentionInboxPanel = Html.component({
                               h.div.class("flex flex-wrap items-center justify-between gap-2").children(
                                 Switch(h, {
                                   checked: saveAsRule,
-                                  label: `Always route asks matching "${senderHint}" here`,
+                                  label: "Always route here",
+                                  ariaLabel: `Always route asks matching ${senderHint} here`,
                                   testId: `attention-picker-save-rule-${ixn.interactionId}`,
                                   onCheckedChange: (checked) =>
                                     GlobalAttentionInboxPanelMessage.ToggledSaveAsRule({
@@ -812,8 +794,8 @@ export const GlobalAttentionInboxPanel = Html.component({
                                     })
                                 }),
                                 Button(h, {
-                                  color: "primary",
-                                  variant: "solid",
+                                  color: "secondary",
+                                  variant: "outline",
                                   size: "xs",
                                   disabled: isBusy || !selectedProj,
                                   attrs: {
@@ -824,7 +806,7 @@ export const GlobalAttentionInboxPanel = Html.component({
                                     ...(ixn.projectId ? { sourceProjectId: ixn.projectId } : {}),
                                     senderHint
                                   }),
-                                  children: "Route Now"
+                                  children: "Route"
                                 })
                               )
                             )

@@ -216,25 +216,23 @@ export const GlobalAttentionInboxHost = Html.component({
       .class("flex-1 overflow-y-auto bg-background")
       .children(
         model.error
-          ? h.div.class("mx-auto max-w-4xl px-4 pt-4").children(
+          ? h.div.class("mx-auto max-w-2xl px-4 pt-4").children(
               Alert(h, {
                 color: "danger",
                 variant: "soft",
-                title: "Action failed",
-                description: model.error
+                title: model.error
               })
             )
           : null,
         model.notice
           ? h.div
               .attrs({ "data-testid": "global-attention-notice" })
-              .class("mx-auto max-w-4xl px-4 pt-4")
+              .class("mx-auto max-w-2xl px-4 pt-4")
               .children(
                 Alert(h, {
                   color: "primary",
                   variant: "soft",
-                  title: "Updated",
-                  description: model.notice
+                  title: model.notice
                 })
               )
           : null,
