@@ -68,78 +68,37 @@
   text-align: left;
 }
 
-/* The example session: a Mac window and, beside it, the same session on a
-   phone. It loops every 18 seconds. */
+/* The example session: the app's own thread and composer, in a Mac window
+   and beside it on a phone. Only the frames are styled here. */
 .oa-lp-demo {
   display: flex;
   align-items: flex-end;
   gap: 16px;
-  font-size: var(--text-ui, 0.8125rem);
-  line-height: 20px;
+  text-align: left;
 }
 
-.oa-lp-demo-window,
-.oa-lp-demo-phone {
+.oa-lp-demo-device {
   display: flex;
+  min-width: 0;
   flex-direction: column;
+  overflow: hidden;
   border: 1px solid var(--oa-hairline);
-  background: var(--oa-surface-0);
+  background: var(--oa-void);
 }
 
-.oa-lp-demo-window {
-  min-width: 0;
+.oa-lp-demo-mac {
   flex: 1 1 auto;
-  height: 372px;
+  height: 480px;
   border-radius: var(--oa-radius-card, 12px);
 }
 
 .oa-lp-demo-phone {
-  width: 184px;
-  height: 332px;
+  width: 220px;
+  height: 480px;
   flex: none;
   margin-bottom: -28px;
   border-color: var(--oa-hairline-strong);
   border-radius: calc(var(--oa-radius-card, 12px) * 2);
-  font-size: var(--text-micro, 0.75rem);
-  line-height: 18px;
-}
-
-.oa-lp-demo-head {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--oa-hairline-subtle);
-}
-
-.oa-lp-demo-phone .oa-lp-demo-head {
-  height: 44px;
-  padding: 0 16px;
-}
-
-.oa-lp-demo-ring {
-  width: 10px;
-  height: 10px;
-  flex: none;
-  border: 2px solid var(--oa-ink-primary);
-  border-radius: 50%;
-}
-
-.oa-lp-demo-title {
-  flex: 1 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--oa-ink-primary);
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.oa-lp-demo-where {
-  color: var(--oa-ink-muted);
-  font-size: var(--text-micro, 0.75rem);
 }
 
 .oa-lp-demo-thread {
@@ -147,272 +106,22 @@
   min-height: 0;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 10px;
-  padding: 16px 14px 0;
+  justify-content: flex-end;
+  padding: 16px 16px 8px;
   overflow: hidden;
 }
 
-.oa-lp-demo-user {
-  align-self: flex-end;
-  max-width: 88%;
-  margin-bottom: 2px;
-  padding: 8px 12px;
-  border-radius: var(--oa-radius-card, 12px);
-  background: var(--oa-surface-2);
-  color: var(--oa-ink-primary);
-}
-
-.oa-lp-demo-thought {
-  color: var(--oa-ink-muted);
-}
-
-.oa-lp-demo-tools {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-left: 12px;
-  border-left: 1px solid var(--oa-hairline);
-}
-
-.oa-lp-demo-tool {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.oa-lp-demo-verb {
-  width: 30px;
-  flex: none;
-  color: var(--oa-ink-muted);
-}
-
-.oa-lp-demo-target {
-  min-width: 0;
-  flex: 1 1 auto;
-  overflow: hidden;
-  color: var(--oa-ink-body);
-  font-family: var(--font-mono);
-  font-size: var(--text-micro, 0.75rem);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.oa-lp-demo-result {
-  flex: none;
-  margin-left: auto;
-  color: var(--oa-ink-muted);
-  font-size: var(--text-micro, 0.75rem);
-  font-variant-numeric: tabular-nums;
-}
-
-.oa-lp-demo-answer {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  margin: 2px 0 0;
-  color: var(--oa-ink-primary);
-}
-
-.oa-lp-demo-window .oa-lp-demo-answer > span {
-  white-space: nowrap;
+.oa-lp-demo-phone .oa-lp-demo-thread {
+  padding: 16px 12px 8px;
 }
 
 .oa-lp-demo-composer {
-  display: flex;
   flex: none;
-  align-items: center;
-  justify-content: space-between;
-  height: 36px;
-  margin: 12px;
-  padding: 0 6px 0 12px;
-  border: 1px solid var(--oa-hairline);
-  border-radius: var(--oa-radius-card, 12px);
-  background: var(--oa-surface-1);
-  color: var(--oa-ink-faint, var(--oa-ink-muted));
+  padding: 0 12px 12px;
 }
 
 .oa-lp-demo-phone .oa-lp-demo-composer {
-  margin: 10px 10px 14px;
-  border-radius: var(--oa-radius-full, 999px);
-}
-
-.oa-lp-demo-send {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: var(--oa-surface-2);
-}
-
-@keyframes oa-lp-demo-0 {
-  0%, 3.3% {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  5.3%, 94% {
-    opacity: 1;
-    transform: none;
-  }
-  100% {
-    opacity: 0;
-    transform: none;
-  }
-}
-
-@keyframes oa-lp-demo-1 {
-  0%, 8.3% {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  10.3%, 94% {
-    opacity: 1;
-    transform: none;
-  }
-  100% {
-    opacity: 0;
-    transform: none;
-  }
-}
-
-@keyframes oa-lp-demo-2 {
-  0%, 13.3% {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  15.3%, 94% {
-    opacity: 1;
-    transform: none;
-  }
-  100% {
-    opacity: 0;
-    transform: none;
-  }
-}
-
-@keyframes oa-lp-demo-3 {
-  0%, 17.8% {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  19.7%, 94% {
-    opacity: 1;
-    transform: none;
-  }
-  100% {
-    opacity: 0;
-    transform: none;
-  }
-}
-
-@keyframes oa-lp-demo-4 {
-  0%, 22.2% {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  24.2%, 94% {
-    opacity: 1;
-    transform: none;
-  }
-  100% {
-    opacity: 0;
-    transform: none;
-  }
-}
-
-@keyframes oa-lp-demo-5 {
-  0%, 26.7% {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  28.6%, 94% {
-    opacity: 1;
-    transform: none;
-  }
-  100% {
-    opacity: 0;
-    transform: none;
-  }
-}
-
-@keyframes oa-lp-demo-6 {
-  0%, 32.2% {
-    opacity: 1;
-    clip-path: inset(0 100% 0 0);
-  }
-  37.2%, 94% {
-    opacity: 1;
-    clip-path: inset(0 0 0 0);
-  }
-  100% {
-    opacity: 0;
-    clip-path: inset(0 0 0 0);
-  }
-}
-
-@keyframes oa-lp-demo-7 {
-  0%, 37.8% {
-    opacity: 1;
-    clip-path: inset(0 100% 0 0);
-  }
-  42.8%, 94% {
-    opacity: 1;
-    clip-path: inset(0 0 0 0);
-  }
-  100% {
-    opacity: 0;
-    clip-path: inset(0 0 0 0);
-  }
-}
-
-@keyframes oa-lp-demo-8 {
-  0%, 46.7% {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  48.6%, 94% {
-    opacity: 1;
-    transform: none;
-  }
-  100% {
-    opacity: 0;
-    transform: none;
-  }
-}
-
-.oa-lp-demo [data-step="0"] {
-  animation: oa-lp-demo-0 18s var(--oa-ease, ease-out) infinite;
-}
-
-.oa-lp-demo [data-step="1"] {
-  animation: oa-lp-demo-1 18s var(--oa-ease, ease-out) infinite;
-}
-
-.oa-lp-demo [data-step="2"] {
-  animation: oa-lp-demo-2 18s var(--oa-ease, ease-out) infinite;
-}
-
-.oa-lp-demo [data-step="3"] {
-  animation: oa-lp-demo-3 18s var(--oa-ease, ease-out) infinite;
-}
-
-.oa-lp-demo [data-step="4"] {
-  animation: oa-lp-demo-4 18s var(--oa-ease, ease-out) infinite;
-}
-
-.oa-lp-demo [data-step="5"] {
-  animation: oa-lp-demo-5 18s var(--oa-ease, ease-out) infinite;
-}
-
-.oa-lp-demo [data-step="6"] {
-  animation: oa-lp-demo-6 18s linear infinite;
-}
-
-.oa-lp-demo [data-step="7"] {
-  animation: oa-lp-demo-7 18s linear infinite;
-}
-
-.oa-lp-demo [data-step="8"] {
-  animation: oa-lp-demo-8 18s var(--oa-ease, ease-out) infinite;
+  padding: 0 8px 12px;
 }
 
 .oa-lp-mark {
@@ -623,21 +332,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .oa-lp-demo [data-step] {
-    animation: none;
-  }
-
   .oa-lp-link {
     transition: none;
   }
 }
-}
-
-/* On the phone the answer wraps as one paragraph. */
-.oa-lp-demo-phone .oa-lp-demo-answer {
-  display: block;
-}
-
-.oa-lp-demo-phone .oa-lp-demo-answer > span::after {
-  content: " ";
 }

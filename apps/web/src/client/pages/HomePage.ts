@@ -1,7 +1,10 @@
 import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Schema, Stream } from "effect"
+import { Effect, Queue, Schema, Stream } from "effect"
 import { InlinePair } from "@openagentsinc/ui"
+import { renderMessageRow } from "@openagentsinc/ui/ai"
+import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import type { ActivityItem, ChatMessage } from "@openagentsinc/shared/wire.ts"
 import { OpenAgentsMark as KitOpenAgentsMark } from "@openagentsinc/ui/icons"
 import { SiteFooter, SiteHeader } from "../components/SiteChrome.ts"
 import { Button, ButtonLink } from "@openagentsinc/ui/primitives"
@@ -129,12 +132,15 @@ const detectBrowserPlatform = (): HomePlatform => {
 
 const HomePageModel = Schema.Struct({
   platform: HomePlatform,
-  otherPlatformsOpen: Schema.Boolean
+  otherPlatformsOpen: Schema.Boolean,
+  /** The example session's script position. */
+  demoTick: Schema.Number
 })
 
 const HomePageMessage = UiSchema.TaggedEnum({
   DetectedPlatform: { platform: HomePlatform },
-  ToggledOtherPlatforms: {}
+  ToggledOtherPlatforms: {},
+  DemoTicked: {}
 })
 
 const platformDetectSubscription = Subscription.make(
@@ -146,6 +152,24 @@ const platformDetectSubscription = Subscription.make(
       ? Stream.empty
       : Stream.make(HomePageMessage.DetectedPlatform({ platform: detected }))
   })
+)
+
+// Steps the example session. With reduced motion it does not run, and the
+// page keeps the finished session it was rendered with.
+const demoTickSubscription = Subscription.make(
+  "openagents/HomeDemoTick",
+  Stream.callback<typeof HomePageMessage.Type>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        if (typeof window === "undefined") return undefined
+        if (typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          return undefined
+        }
+        return window.setInterval(() => Queue.offerUnsafe(queue, HomePageMessage.DemoTicked()), DEMO_TICK_MS)
+      }),
+      (timer) => Effect.sync(() => (timer === undefined ? undefined : window.clearInterval(timer)))
+    )
+  )
 )
 
 // The canonical tile mark from the kit's geometry module (docs/design/MARK.md): the same
@@ -250,65 +274,103 @@ const navLink = <Msg>(
     .class("oa-lp-link")
     .children(label)
 
-// The example session beside the hero: one request, the agent's steps and the
-// answer streaming in on a Mac, then the same session on a phone. It is a
-// picture, so assistive technology skips it. CSS loops it; `data-step` sets
-// when each part appears.
-const DEMO_REQUEST = "The login test fails on CI. Find out why and fix it."
-const DEMO_ANSWER: readonly [string, string] = [
-  "The test raced the token refresh.",
-  "It now waits for it. All 12 pass."
-]
-const DEMO_STEPS: ReadonlyArray<readonly [verb: string, target: string, result: string]> = [
-  ["Read", "tests/login.test.ts", ""],
-  ["Run", "pnpm test login", "1 failed"],
-  ["Edit", "src/session.ts", "+4 −1"],
-  ["Run", "pnpm test login", "12 passed"]
-]
+// The example session beside the hero. It is built from the app's own thread
+// and composer components, fed one scripted session a step at a time, and
+// shown twice: in a Mac window and on a phone, in step. `tick` is the script
+// position. It is a picture, so it is inert and assistive technology skips it.
+const DEMO_REQUEST = "The login test fails on CI. Fix it."
+const DEMO_ANSWER = "The test raced the token refresh. It now waits for the refresh. All 12 tests pass."
+const DEMO_ANSWER_WORDS = DEMO_ANSWER.split(" ")
+const DEMO_TICK_MS = 380
+const DEMO_ANSWER_TICK = 16
+const DEMO_DONE_TICK = DEMO_ANSWER_TICK + DEMO_ANSWER_WORDS.length
+/** The finished session holds this long, then the script starts again. */
+const DEMO_LOOP_TICKS = DEMO_DONE_TICK + 16
 
-const demoComposer = <Msg>(h: Html.H<Msg>) =>
-  h.div.class("oa-lp-demo-composer").children(h.span("Ask anything"), h.span.class("oa-lp-demo-send"))
+const demoActivity = (tick: number, device: string): ReadonlyArray<ActivityItem> => {
+  const items: Array<ActivityItem> = []
+  if (tick >= 2) {
+    items.push({ id: `${device}-think`, kind: "thought", text: "Read the test and the session code.", running: tick < 4 })
+  }
+  if (tick >= 4) items.push({ id: `${device}-read-test`, kind: "view", path: "tests/login.test.ts", found: true, output: "", running: false })
+  if (tick >= 6) {
+    const done = tick >= 8
+    items.push({
+      id: `${device}-test-1`,
+      kind: "command",
+      command: "pnpm test login",
+      exit: done ? 1 : null,
+      timedOut: false,
+      output: done ? "1 failed" : "",
+      durationMs: 1800,
+      running: !done
+    })
+  }
+  if (tick >= 12) {
+    const done = tick >= 15
+    items.push({
+      id: `${device}-test-2`,
+      kind: "command",
+      command: "pnpm test login",
+      exit: done ? 0 : null,
+      timedOut: false,
+      output: done ? "12 passed" : "",
+      durationMs: 2100,
+      running: !done
+    })
+  }
+  return items
+}
 
-const demoHead = <Msg>(h: Html.H<Msg>, where: string) =>
-  h.div.class("oa-lp-demo-head").children(
-    h.span.class("oa-lp-demo-ring"),
-    h.span.class("oa-lp-demo-title").children("Fix login test"),
-    h.span.class("oa-lp-demo-where").children(where)
-  )
+// Each device gets its own message ids: the rows are keyed by id, and the two
+// devices render in one view.
+const demoMessages = (tick: number, device: string): ReadonlyArray<ChatMessage> => {
+  const base = { thinking: "", tools: [], ending: null, turn: 1 }
+  const user: ChatMessage = { ...base, id: `demo-${device}-user`, role: "user", text: DEMO_REQUEST, streaming: false }
+  if (tick < 2) return [user]
+  const words = Math.max(0, Math.min(DEMO_ANSWER_WORDS.length, tick - DEMO_ANSWER_TICK + 1))
+  return [
+    user,
+    {
+      ...base,
+      id: `demo-${device}-reply`,
+      role: "assistant",
+      text: DEMO_ANSWER_WORDS.slice(0, words).join(" "),
+      activity: demoActivity(tick, device),
+      streaming: tick < DEMO_DONE_TICK
+    }
+  ]
+}
 
-const HomeDemo = <Msg>(h: Html.H<Msg>) =>
-  h.div.attrs({ "aria-hidden": "true", "data-testid": "home-demo" }).class("oa-lp-demo").children(
-    h.div.class("oa-lp-demo-window").children(
-      demoHead(h, "Mac"),
-      h.div.class("oa-lp-demo-thread").children(
-        h.div.class("oa-lp-demo-user").attrs({ "data-step": "0" }).children(DEMO_REQUEST),
-        h.div.class("oa-lp-demo-thought").attrs({ "data-step": "1" }).children("Reading the test and the session code"),
-        h.div.class("oa-lp-demo-tools").children(
-          ...DEMO_STEPS.map(([verb, target, result], index) =>
-            h.div.class("oa-lp-demo-tool").attrs({ "data-step": String(2 + index) }).children(
-              h.span.class("oa-lp-demo-verb").children(verb),
-              h.code.class("oa-lp-demo-target").children(target),
-              result.length > 0 ? h.span.class("oa-lp-demo-result").children(result) : null
-            )
-          )
-        ),
-        h.p.class("oa-lp-demo-answer").children(
-          h.span.attrs({ "data-step": "6" }).children(DEMO_ANSWER[0]),
-          h.span.attrs({ "data-step": "7" }).children(DEMO_ANSWER[1])
-        )
-      ),
-      demoComposer(h)
-    ),
-    h.div.class("oa-lp-demo-phone").attrs({ "data-step": "8" }).children(
-      demoHead(h, "iPhone"),
-      h.div.class("oa-lp-demo-thread").children(
-        h.div.class("oa-lp-demo-user").children(DEMO_REQUEST),
-        h.div.class("oa-lp-demo-thought").children(`${DEMO_STEPS.length} steps`),
-        h.p.class("oa-lp-demo-answer").children(h.span(DEMO_ANSWER[0]), h.span(DEMO_ANSWER[1]))
-      ),
-      demoComposer(h)
+const DEMO_MODELS = [{ id: "agent-q", label: "Agent Q", provider: "OpenAgents", providerIcon: "sparkles" as const }]
+
+const demoDevice = <Msg>(h: Html.H<Msg>, device: "mac" | "phone", tick: number) =>
+  h.div.class(`oa-lp-demo-device oa-lp-demo-${device}`).children(
+    h.div
+      .class("oa-lp-demo-thread")
+      .attrs({ "data-slot": "message-group" })
+      .children(...demoMessages(tick, device).map((message) => renderMessageRow(h, message, {}))),
+    h.div.class("oa-lp-demo-composer").children(
+      OAComposer(h, {
+        key: `home-demo-composer-${device}`,
+        props: {
+          models: DEMO_MODELS,
+          model: "agent-q",
+          running: tick >= 2 && tick < DEMO_DONE_TICK,
+          showContextStrip: false,
+          allowMultiModel: false,
+          testId: `home-demo-composer-${device}`
+        },
+        onEmit: () => undefined
+      })
     )
   )
+
+const HomeDemo = <Msg>(h: Html.H<Msg>, tick: number) =>
+  h.div
+    .attrs({ "aria-hidden": "true", inert: "", "data-testid": "home-demo" })
+    .class("oa-lp-demo")
+    .children(demoDevice(h, "mac", tick), demoDevice(h, "phone", tick))
 
 /**
  * The public home page: the mark, one headline, one line, one download row
@@ -320,11 +382,14 @@ export const HomePage = Html.component({
   model: HomePageModel,
   message: HomePageMessage
 }).make({
-  init: () => ({ platform: "macos" as HomePlatform, otherPlatformsOpen: false }),
-  subscriptions: () => [platformDetectSubscription],
+  // The page is served with the finished session, so it reads whole before
+  // the script starts and without JavaScript.
+  init: () => ({ platform: "macos" as HomePlatform, otherPlatformsOpen: false, demoTick: DEMO_DONE_TICK + 8 }),
+  subscriptions: () => [platformDetectSubscription, demoTickSubscription],
   update: {
     DetectedPlatform: ($, { platform }) => ({ ...$.model, platform }),
-    ToggledOtherPlatforms: ($) => ({ ...$.model, otherPlatformsOpen: !$.model.otherPlatformsOpen })
+    ToggledOtherPlatforms: ($) => ({ ...$.model, otherPlatformsOpen: !$.model.otherPlatformsOpen }),
+    DemoTicked: ($) => ({ ...$.model, demoTick: ($.model.demoTick + 1) % DEMO_LOOP_TICKS })
   },
   view: (h, model) => {
     const download = HOME_DOWNLOADS[model.platform]
@@ -396,7 +461,7 @@ export const HomePage = Html.component({
                 )
               )
             ),
-            HomeDemo(h)
+            HomeDemo(h, model.demoTick)
           ),
 
           h.section
