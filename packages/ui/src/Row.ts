@@ -1,0 +1,119 @@
+import type { Html } from "effect/ui/html"
+import { Icon, type IconName } from "./Icon.ts"
+import { InlinePair, type InlinePairOptions } from "./InlinePair.ts"
+import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
+import type { UiChild } from "./types.ts"
+import { checkWordBudget } from "./WordBudget.ts"
+
+/**
+ * The flat row (docs/design/COMPONENT-LIBRARY.md §4.3).
+ *
+ * One item in a list or one setting. No border, no fill at rest and no
+ * description: explanation is a `HintTriad`, named by `describedBy`. A row
+ * holds at most one control. More actions go behind `···`.
+ */
+export interface RowOptions<Msg> {
+  readonly key?: string | undefined
+  /** The label. At most 4 words. Use `pair` for a thing and its value. */
+  readonly label?: string | undefined
+  /** A two-tone pair in place of the label. */
+  readonly pair?: InlinePairOptions | undefined
+  /** A ring for an agent, thread or state. */
+  readonly ring?: RingGlyphOptions | undefined
+  /** A 16px icon. Ignored when `ring` is set. */
+  readonly icon?: IconName | undefined
+  /** The one control or ghost action at the right. */
+  readonly control?: UiChild<Msg> | undefined
+  /** 32px in navigation, 44px in settings. Touch is always 44px. */
+  readonly size?: "nav" | "settings" | undefined
+  readonly selected?: boolean | undefined
+  readonly disabled?: boolean | undefined
+  /** Makes the label side a button. */
+  readonly onSelect?: Msg | undefined
+  /** Makes the label side a link. Ignored when `onSelect` is set. */
+  readonly href?: string | undefined
+  /** The id of the hint that explains this row. */
+  readonly describedBy?: string | undefined
+  readonly className?: string | undefined
+  readonly testId?: string | undefined
+}
+
+export const ROW_LABEL_WORDS = 4
+
+export const Row = <Msg>(h: Html.H<Msg>, options: RowOptions<Msg>) => {
+  checkWordBudget("Row", "label", options.label, ROW_LABEL_WORDS)
+  const disabled = options.disabled === true
+  const selected = options.selected === true
+  const leading = options.ring !== undefined
+    ? RingGlyph(h, { decorative: true, ...options.ring })
+    : options.icon !== undefined
+    ? Icon(h, { name: options.icon, size: 16, className: "oa-row-icon" })
+    : null
+  const text = options.pair !== undefined
+    ? InlinePair(h, options.pair)
+    : h.span.class("oa-row-label").children(options.label ?? "")
+  const content = [leading, text]
+  const main = options.onSelect !== undefined
+    ? h.button
+      .class("oa-row-main")
+      .attrs({
+        type: "button",
+        disabled: disabled ? "" : undefined,
+        "aria-current": selected ? "true" : undefined,
+        "aria-describedby": options.describedBy
+      })
+      .on("click", options.onSelect)
+      .children(...content)
+    : options.href !== undefined && !disabled
+    ? h.a
+      .class("oa-row-main")
+      .attrs({
+        href: options.href,
+        "aria-current": selected ? "page" : undefined,
+        "aria-describedby": options.describedBy
+      })
+      .children(...content)
+    : h.div
+      .class("oa-row-main")
+      .attrs({ "aria-describedby": options.describedBy })
+      .children(...content)
+  const row = h.div
+    .class(options.className ? `oa-row ${options.className}` : "oa-row")
+    .attrs({
+      role: "listitem",
+      "data-size": options.size ?? "nav",
+      "data-selected": selected ? "true" : undefined,
+      "data-disabled": disabled ? "true" : undefined,
+      "aria-disabled": disabled ? "true" : undefined,
+      "data-testid": options.testId
+    })
+    .children(
+      main,
+      options.control !== undefined
+        ? h.span.class("oa-row-control").children(options.control)
+        : null
+    )
+  return options.key !== undefined ? row.key(options.key) : row
+}
+
+export interface RowListOptions<Msg> {
+  /** The accessible name of the list. */
+  readonly label: string
+  /** Hairlines between rows. Off in navigation. */
+  readonly dividers?: boolean | undefined
+  readonly className?: string | undefined
+  readonly testId?: string | undefined
+  readonly children: ReadonlyArray<UiChild<Msg>>
+}
+
+/** A flat list of rows, with hairlines between them. */
+export const RowList = <Msg>(h: Html.H<Msg>, options: RowListOptions<Msg>) =>
+  h.div
+    .class(options.className ? `oa-row-list ${options.className}` : "oa-row-list")
+    .attrs({
+      role: "list",
+      "aria-label": options.label,
+      "data-dividers": options.dividers === false ? "false" : "true",
+      "data-testid": options.testId
+    })
+    .children(...options.children)
