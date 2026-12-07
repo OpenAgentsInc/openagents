@@ -306,13 +306,13 @@ describe("Composer /tbench slash command & run-name autocomplete", () => {
   it("formats descriptive initial streaming status phases for /tbench subcommands", () => {
     const runParsed = parseTBenchSlashCommand("/tbench fix-git")!
     expect(formatInitialTBenchStatus(runParsed)).toEqual({
-      statusPhase: "Loading Terminal-Bench container…",
+      statusPhase: "Loading Terminal-Bench container",
       statusDetail: "fix-git"
     })
 
     const verifyParsed = parseTBenchSlashCommand("/tbench verify")!
     expect(formatInitialTBenchStatus(verifyParsed)).toEqual({
-      statusPhase: "Running official Terminal-Bench verifier…",
+      statusPhase: "Running official Terminal-Bench verifier",
       statusDetail: "Clean snapshot verification"
     })
   })

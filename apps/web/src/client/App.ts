@@ -1398,7 +1398,7 @@ export const App = AppSpec.make({
         streaming: true
       })
     }
-    const activePhase = showOptimistic ? "Starting…" : (snapshot?.phase ?? undefined)
+    const activePhase = showOptimistic ? "Starting" : (snapshot?.phase ?? undefined)
     const activePhaseDetail = showOptimistic ? undefined : (snapshot?.phaseDetail ?? undefined)
     const visiblePendingSteers = isActivelyRunning
       ? model.pendingSteers.filter((st) => {

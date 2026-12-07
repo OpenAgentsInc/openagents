@@ -282,7 +282,7 @@ export const applyWorkerEvent = (
       startedAtMs: nowMs,
       durationMs: null,
       model: event.model,
-      statusPhase: "Running programmatic turn…",
+      statusPhase: "Starting",
       statusDetail: event.model,
       streaming: true,
       fadeActive: event.focusConversation
@@ -1057,7 +1057,7 @@ export const applyWorkerEvent = (
           startedAtMs: at > 0 ? at : Date.now(),
           endedAtMs: isRunning ? null : at > 0 ? at : Date.now(),
           toolCount: 0,
-          currentAction: isRunning ? "Working…" : "",
+          currentAction: isRunning ? "Working" : "",
           waitingPermission: false,
           reply: "",
           errorText: event.status === "failed" ? event.output : ""
@@ -1202,6 +1202,9 @@ export const applyWorkerEvent = (
     ...(messageStats !== undefined ? { stats: messageStats } : {}),
     ...(statusPhase !== undefined ? { statusPhase } : {}),
     ...(statusDetail !== undefined ? { statusDetail } : {}),
+    ...(event.kind === "ended" && (event.ending === "interrupted" || event.ending === "stopped")
+      ? { stopped: true }
+      : {}),
     streaming,
     fadeActive
   }
@@ -1277,7 +1280,7 @@ export const applyWorkerEvent = (
             startedAtMs: at > 0 ? at : Date.now(),
             durationMs: null,
             model: workingModel.selectedModel,
-            statusPhase: "Sending queued follow-up…",
+            statusPhase: "Sending",
             statusDetail:
               workingModel.availableModels.find((m) => m.id === workingModel.selectedModel)?.name ??
               workingModel.selectedModel,

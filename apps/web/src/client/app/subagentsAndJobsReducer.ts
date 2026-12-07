@@ -302,7 +302,7 @@ export const applyDeltaToSubagent = (
           ...(at > 0 ? { startedAtMs: at } : {})
         })
       }
-      currentAction = "Thinking…"
+      currentAction = "Thinking"
       break
     }
     case "ask": {
@@ -318,7 +318,7 @@ export const applyDeltaToSubagent = (
         ...(at > 0 ? { startedAtMs: at } : {})
       })
       toolCount += 1
-      currentAction = delta.command || "Working…"
+      currentAction = delta.command || "Working"
       break
     }
     case "command": {
@@ -376,7 +376,7 @@ export const applyDeltaToSubagent = (
       if (delta.text.length === 0) return sub
       closeRunningThoughts(activity, at)
       reply += delta.text
-      currentAction = "Responding…"
+      currentAction = "Responding"
       break
     }
     case "moved": {
@@ -387,7 +387,7 @@ export const applyDeltaToSubagent = (
       status = delta.status
       if (delta.status === "running") {
         endedAtMs = null
-        if (!currentAction) currentAction = "Working…"
+        if (!currentAction) currentAction = "Working"
       } else {
         closeRunningThoughts(activity, at)
         const interrupted = delta.status === "stopped"
@@ -929,6 +929,9 @@ export const applyBackgroundWorkerEvent = (
     ...(messageStats !== undefined ? { stats: messageStats } : {}),
     ...(statusPhase !== undefined ? { statusPhase } : {}),
     ...(statusDetail !== undefined ? { statusDetail } : {}),
+    ...(event.kind === "ended" && (event.ending === "interrupted" || event.ending === "stopped")
+      ? { stopped: true }
+      : {}),
     streaming,
     fadeActive: false
   }

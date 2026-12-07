@@ -3049,7 +3049,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
               .toHaveAttribute("data-highlighted", "false")
             yield* play.expect(Locator.testId("app-local-model-verify-btn")).toExist()
             yield* play.expect(Locator.testId("app-local-model-delete-btn")).toExist()
-            yield* play.expect(Locator.testId("app-local-model-server-badge")).toHaveText(/Loading model…$/)
+            yield* play.expect(Locator.testId("app-local-model-server-badge")).toHaveText(/Loading model$/)
 
             // The Advanced fold is still open: settings and the HF token
             yield* play.expect(Locator.testId("app-local-model-advanced")).toExist()
@@ -3078,7 +3078,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
             yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00")
             yield* play.expect(Locator.testId("app-local-warmup-banner")).toHaveText(
-              "Loading Inkling 2 Mini on Psionic Metal…"
+              "Loading model. Inkling 2 Mini on Psionic Metal"
             )
             yield* play.expect(Locator.testId("desktop-ide-model-select")).toBeAbsent()
             yield* play

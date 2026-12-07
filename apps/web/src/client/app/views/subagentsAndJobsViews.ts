@@ -125,7 +125,7 @@ export const renderSubagentsLiveStrip = (h: Html.H<AppMsg>, model: AppModel) => 
               const liveAction = sub.waitingPermission
                 ? "Waiting for approval"
                 : sub.status === "running"
-                  ? sub.currentAction || "Working…"
+                  ? sub.currentAction || "Working"
                   : sub.status === "failed"
                     ? sub.errorText || "Failed"
                     : sub.status === "stopped"
@@ -348,7 +348,7 @@ export const renderSubagentTranscriptPane = (
                   onClick: AppMsg.RequestedStopSubagent({ id: sub.id }),
                   children: [
                     Icon(h, { name: "square", size: 10 }),
-                    h.span(stopping ? "Stopping…" : "Stop")
+                    h.span(stopping ? "Stopping" : "Stop")
                   ]
                 })
               : null,
@@ -475,7 +475,7 @@ export const renderSubagentTranscriptPane = (
                 .children(sub.errorText)
             : null,
           sub.status === "running"
-            ? WorkingRow(h, { label: sub.currentAction || "Working…" })
+            ? WorkingRow(h, { label: sub.currentAction || "Working" })
             : sub.status === "stopped"
               ? h.div.class("oa-subagent-stopped-note").children("Subagent stopped.")
               : sub.activity.length === 0 && sub.reply.trim().length === 0 && sub.errorText.trim().length === 0
@@ -618,7 +618,7 @@ export const renderBackgroundJobsLiveStrip = (h: Html.H<AppMsg>, model: AppModel
                 job.outputPreview.trim().length > 0
                   ? job.outputPreview.trim()
                   : job.status === "running"
-                    ? "Running in background…"
+                    ? "Running"
                     : formatBackgroundJobStatusLabel(job)
               const displayTitle = job.title || job.command || "Background job"
 
@@ -862,7 +862,7 @@ export const renderBackgroundJobPane = (
                   onClick: AppMsg.RequestedStopJob({ id: job.id }),
                   children: [
                     Icon(h, { name: "square", size: 10 }),
-                    h.span(stopping ? "Stopping…" : "Stop")
+                    h.span(stopping ? "Stopping" : "Stop")
                   ]
                 })
               : null,
@@ -969,9 +969,9 @@ export const renderBackgroundJobPane = (
                   .attrs({ "data-testid": "app-job-output-empty" })
                   .children(
                     refreshing && !job.detailLoaded
-                      ? "Loading output…"
+                      ? "Loading output"
                       : job.status === "running"
-                        ? "Waiting for output…"
+                        ? "Waiting for output"
                         : "No output captured."
                   )
           )

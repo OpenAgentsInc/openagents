@@ -1,6 +1,7 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
+import { extractMessageFromRawBody } from "@openagentsinc/shared/error-format.ts"
 import { GoalVerificationReport } from "@openagentsinc/shared/goal-verification.ts"
 import type { InferenceStats } from "@openagentsinc/shared/wire.ts"
 import { CopyButton } from "../Button.ts"
@@ -9,6 +10,7 @@ import type { UiSlot } from "../types.ts"
 import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 import { RingGlyph } from "../RingGlyph.ts"
 import { checkWordBudget } from "../WordBudget.ts"
+import { plainStatusLine, statusLineDetail } from "./statusLine.ts"
 
 /**
  * Formats per-turn under-message metadata identically to OpenAgents Desktop's
@@ -320,6 +322,11 @@ export const MessageInfoToggle = Html.component({
       )
 })
 
+/**
+ * A turn that has not answered yet: a working ring and at most three plain
+ * words. The phase a host reports is shortened by `plainStatusLine`; the full
+ * text and `detail` go in the tooltip and are read by screen readers.
+ */
 export const WorkingRow = <Msg>(
   h: Html.H<Msg>,
   options: {
@@ -327,21 +334,22 @@ export const WorkingRow = <Msg>(
     readonly detail?: string | undefined
     readonly testId?: string | undefined
   }
-) =>
-  h.div
+) => {
+  const detail = statusLineDetail(options.label, options.detail)
+  return h.div
     .attrs({
       "data-slot": "working-row",
       role: "status",
       "aria-live": "polite",
+      title: detail,
       "data-testid": options.testId ?? "working-row"
     })
     .children(
       RingGlyph(h, { state: "working", decorative: true }),
-      h.span.attrs({ "data-slot": "working-label" }).children(options.label),
-      options.detail
-        ? h.span.attrs({ "data-slot": "working-detail" }).children(options.detail)
-        : null
+      h.span.attrs({ "data-slot": "working-label" }).children(plainStatusLine(options.label)),
+      detail !== undefined ? h.span.class("oa-sr-only").children(`. ${detail}`) : null
     )
+}
 
 /**
  * A message's actions (copy, retry, fork and the like) behind one `···`. The
@@ -366,7 +374,8 @@ export const MessageActions = <Msg>(
 
 /** The first line of an error, cut to 10 words. The full text goes in `detail`. */
 export const messageErrorLine = (raw: string): string => {
-  const line = (raw.split("\n").find((part) => part.trim().length > 0) ?? "").trim()
+  const unwrapped = extractMessageFromRawBody(raw)
+  const line = ((unwrapped.length > 0 ? unwrapped : raw).split("\n").find((part) => part.trim().length > 0) ?? "").trim()
   const words = line.split(/\s+/).filter((word) => word.length > 0)
   return words.length <= MESSAGE_ERROR_WORDS
     ? line

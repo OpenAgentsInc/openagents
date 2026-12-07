@@ -573,7 +573,7 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
         statusBadge = "Paused"
         statusTone = "warning"
       } else if (isStarting) {
-        statusBadge = "Starting…"
+        statusBadge = "Starting"
         statusTone = "info"
       } else if (isRunning) {
         statusBadge = "Running"
@@ -866,7 +866,7 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
       statusBadge = "Paused"
       statusTone = "warning"
     } else if (isStarting) {
-      statusBadge = "Starting…"
+      statusBadge = "Starting"
       statusTone = "info"
     } else if (isRunning) {
       statusBadge = "Running"

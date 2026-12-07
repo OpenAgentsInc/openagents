@@ -301,12 +301,12 @@ export const renderMessageRow = <Msg>(
   const workingWord = activePhase
     ? activePhase
     : hasText
-      ? "Responding…"
+      ? "Responding"
       : hasRunningTool
-        ? "Working…"
+        ? "Working"
         : hasStartedInference
-          ? "Thinking…"
-          : "Waiting for model…"
+          ? "Thinking"
+          : "Waiting for model"
   const isStopped = !msg.streaming && msg.ending === "stopped"
   const isInterrupted = !msg.streaming && msg.ending === "interrupted"
   const abnormalEndingLabel = !msg.streaming ? formatAbnormalEndingLabel(msg.ending) : null
@@ -495,6 +495,7 @@ export const renderMessageRow = <Msg>(
               MarkdownView(h, {
                 content: visibleProse,
                 className: "oa-ai-prose",
+                copyKey: `md-${msg.id}`,
                 ...(activeHighlightQuery !== undefined
                   ? {
                       highlightQuery: activeHighlightQuery,

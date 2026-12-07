@@ -885,6 +885,8 @@ export const AppMessage = Schema.Struct({
   stats: Schema.optional(AppTurnStats),
   statusPhase: Schema.optional(Schema.String),
   statusDetail: Schema.optional(Schema.String),
+  /** The turn was stopped before it finished. The thread says so under the reply. */
+  stopped: Schema.optional(Schema.Boolean),
   streaming: Schema.Boolean,
   fadeActive: Schema.Boolean
 })

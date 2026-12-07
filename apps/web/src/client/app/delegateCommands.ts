@@ -221,52 +221,52 @@ export const formatInitialTBenchStatus = (
   switch (parsed.subcommand) {
     case "list":
       return {
-        statusPhase: "Scanning Terminal-Bench catalog…",
+        statusPhase: "Scanning Terminal-Bench catalog",
         statusDetail: parsed.filter ? `Filter: ${parsed.filter}` : "TB 4.1 & TB 2.0 tasks"
       }
     case "sync":
       return {
-        statusPhase: "Syncing Terminal-Bench catalog…",
+        statusPhase: "Syncing Terminal-Bench catalog",
         statusDetail: "~/.openagents/tbench/terminal-bench"
       }
     case "help":
       return {
-        statusPhase: "Loading /tbench reference…",
+        statusPhase: "Loading /tbench reference",
         statusDetail: "Agent Q · Terminal-Bench"
       }
     case "status":
       return {
-        statusPhase: "Inspecting active Terminal-Bench container…",
+        statusPhase: "Inspecting active Terminal-Bench container",
         statusDetail: "Agent Q · Container Status"
       }
     case "stop":
       return {
-        statusPhase: "Stopping Terminal-Bench container…",
+        statusPhase: "Stopping Terminal-Bench container",
         statusDetail: "Agent Q · Container Cleanup"
       }
     case "verify":
       return {
-        statusPhase: "Running official Terminal-Bench verifier…",
+        statusPhase: "Running official Terminal-Bench verifier",
         statusDetail: "Clean snapshot verification"
       }
     case "reset":
       return {
-        statusPhase: "Resetting Terminal-Bench container…",
+        statusPhase: "Resetting Terminal-Bench container",
         statusDetail: parsed.taskQuery || "Fresh /app environment"
       }
     case "load":
       return {
-        statusPhase: "Loading Terminal-Bench container…",
+        statusPhase: "Loading Terminal-Bench container",
         statusDetail: parsed.taskQuery || "Container-only mode"
       }
     case "random":
       return {
-        statusPhase: "Selecting & loading Terminal-Bench task…",
+        statusPhase: "Selecting & loading Terminal-Bench task",
         statusDetail: parsed.filter ? `Random (${parsed.filter})` : "Agent Q · Practice Run"
       }
     case "run":
       return {
-        statusPhase: "Loading Terminal-Bench container…",
+        statusPhase: "Loading Terminal-Bench container",
         statusDetail: parsed.taskQuery || "Agent Q · Practice Run"
       }
   }

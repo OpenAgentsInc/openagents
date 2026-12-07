@@ -197,7 +197,7 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
         startedAtMs: now,
         durationMs: null,
         model: $.model.selectedModel,
-        statusPhase: "Steering…",
+        statusPhase: "Steering",
         statusDetail:
           $.model.availableModels.find((m) => m.id === $.model.selectedModel)?.name ??
           $.model.selectedModel,
@@ -426,23 +426,23 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
                 : "Local Psionic"
           if (q4Srv?.state === "starting") {
             return {
-              statusPhase: q4Srv.startupPhase || "Loading Qwen4 35B-A3B…",
+              statusPhase: q4Srv.startupPhase || "Loading model",
               statusDetail: q4Srv.startupDetail || `Initializing ${backendTag}`
             }
           }
           if (q4Srv?.state === "ready") {
             return {
-              statusPhase: "Sending prompt…",
+              statusPhase: "Sending",
               statusDetail: `Qwen4 35B-A3B · ${backendTag}`
             }
           }
           return {
-            statusPhase: "Preparing Qwen4 35B-A3B…",
-            statusDetail: `Starting local ${backendTag} runtime`
+            statusPhase: "Starting",
+            statusDetail: `Qwen4 35B-A3B · local ${backendTag} runtime`
           }
         }
         return {
-          statusPhase: "Sending request…",
+          statusPhase: "Sending",
           statusDetail: selectedLabel
         }
       })(),

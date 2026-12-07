@@ -107,7 +107,7 @@ export const ExternalSessionView = Html.component({
       sending: false,
       stopping: false,
       output: "",
-      statusLabel: "Connecting…",
+      statusLabel: "Connecting",
       prompt: "",
       sendMode: "prompt" as const,
       notice: null,

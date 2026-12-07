@@ -8,6 +8,8 @@ import {
   MessageError,
   messageErrorLine,
   ModelPicker,
+  plainStatusLine,
+  statusLineDetail,
   WorkingDirPicker,
   WorkingRow
 } from "@openagentsinc/ui/ai"
@@ -459,7 +461,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             let workingLabel: string
                             let workingDetail: string | undefined
                             if (activePendingQuestions.length > 0) {
-                              workingLabel = "Waiting for your answer…"
+                              workingLabel = "Waiting"
                               workingDetail =
                                 activePendingQuestions[0]?.title || msgModelLabel
                             } else if (runningTool) {
@@ -476,32 +478,30 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                 /^webfetch(?:\s+|$)/i.test(trimmedTarget)
                               workingLabel =
                                 runningTool.kind === "view"
-                                  ? "Reading file…"
+                                  ? "Reading"
                                   : isWebSearchTool
-                                    ? "Searching web…"
+                                    ? "Searching"
                                     : isWebFetchTool
-                                      ? "Fetching web page…"
-                                      : "Running command…"
+                                      ? "Fetching"
+                                      : "Running"
                               const displayTarget = isWebSearchTool
                                 ? trimmedTarget.replace(/^websearch\s*/i, "").trim()
                                 : isWebFetchTool
                                   ? trimmedTarget.replace(/^webfetch\s*/i, "").trim()
                                   : trimmedTarget
                               workingDetail =
-                                displayTarget.length > 72
-                                  ? `${displayTarget.slice(0, 69)}…`
-                                  : displayTarget || msgModelLabel
+                                displayTarget || msgModelLabel
                             } else if (hasReply) {
-                              workingLabel = "Responding…"
+                              workingLabel = "Responding"
                               workingDetail = msgModelLabel
                             } else if (hasRunningThought) {
-                              workingLabel = "Thinking…"
+                              workingLabel = "Thinking"
                               workingDetail = msgModelLabel
                             } else if (msg.statusPhase && msg.statusPhase.length > 0) {
                               workingLabel = msg.statusPhase
                               workingDetail = msg.statusDetail || msgModelLabel
                             } else if (q4LiveStarting) {
-                              workingLabel = q4Srv?.startupPhase || "Loading Qwen4 35B-A3B…"
+                              workingLabel = q4Srv?.startupPhase || "Loading model"
                               workingDetail =
                                 q4Srv?.startupDetail ||
                                 `Metal 4 · ${formatServerEngineLabel(
@@ -509,7 +509,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                   model.localModel?.hardware.backend ?? "metal"
                                 )}`
                             } else {
-                              workingLabel = "Preparing response…"
+                              workingLabel = "Starting"
                               workingDetail = msgModelLabel
                             }
 
@@ -549,6 +549,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                           MarkdownView(h, {
                                             content: msg.text,
                                             className: "oa-app-reply",
+                                            copyKey: `md-${msg.id}`,
                                             streaming: msg.fadeActive
                                           })
                                         )
@@ -573,6 +574,15 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                             : {})
                                         })
                                       })()
+                                    : null,
+                                  msg.stopped === true && !msg.streaming && msg.errorText.length === 0
+                                    ? h.div
+                                        .key(`stopped-${msg.id}`)
+                                        .attrs({
+                                          "data-slot": "message-note",
+                                          "data-testid": "app-turn-stopped"
+                                        })
+                                        .children("Stopped")
                                     : null,
                                   // A running step on the rail already says what the turn is doing.
                                   msg.streaming && (runningTool !== undefined || hasRunningThought)
@@ -652,25 +662,18 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                       const srvEngine = activeModelIsQwen4 ? (lm.qwen4?.server.engine ?? null) : lm.server.engine
                       const startupPhase = activeModelIsQwen4 ? (lm.qwen4?.server.startupPhase ?? null) : null
                       const startupDetail = activeModelIsQwen4 ? (lm.qwen4?.server.startupDetail ?? null) : null
-                      const warmupText = startupPhase
-                        ? startupDetail
-                          ? `${startupPhase} · ${startupDetail}`
-                          : startupPhase
-                        : `Loading ${loadingModelName} on ${formatServerEngineLabel(
-                            srvEngine,
-                            lm.hardware.backend
-                          )}…`
-                      return h.div
-                        .key("app-local-warmup")
-                        .class("oa-app-local-warmup")
-                        .attrs({
-                          role: "status",
-                          "data-testid": "app-local-warmup-banner"
-                        })
-                        .children(
-                          LoadingIndicator(h, { size: 12, label: startupPhase || `Loading ${loadingModelName}` }),
-                          h.span(warmupText)
-                        )
+                      const engineLabel = formatServerEngineLabel(srvEngine, lm.hardware.backend)
+                      // The server's own phase text names internal parts, so the
+                      // line is at most three plain words and the rest is the tooltip.
+                      return ComposerStatusBanner(h, {
+                        key: "app-local-warmup",
+                        testId: "app-local-warmup-banner",
+                        ring: { state: "working" },
+                        title: plainStatusLine(startupPhase ?? "Loading model"),
+                        detail:
+                          statusLineDetail(startupPhase, startupDetail) ??
+                          `${loadingModelName} on ${engineLabel}`
+                      })
                     }
                     const activeVariant = activeModelIsQwen4
                       ? (lm.qwen4

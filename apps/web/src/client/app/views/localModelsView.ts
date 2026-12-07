@@ -523,7 +523,7 @@ export const renderLocalModelsSettingsCard = (
     lm.server.state === "ready"
       ? `Running · ${engineLabel}${ctxLabel ? ` · ${ctxLabel}` : ""}${portSuffix}`
       : lm.server.state === "starting"
-        ? "Loading model…"
+        ? "Loading model"
         : lm.server.state === "failed"
           ? "Error"
           : "Idle"

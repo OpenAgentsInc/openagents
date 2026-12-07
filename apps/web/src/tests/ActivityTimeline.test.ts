@@ -707,8 +707,8 @@ describe("Desktop Activity Timeline Folding & Formatting", () => {
         yield* TestClock.adjust("50 millis")
 
         // Immediately after user_message (before started), shows Starting sandbox…, NOT Thinking…
-        yield* play.expect(Locator.text("Starting sandbox…")).toExist()
-        yield* play.expect(Locator.text("Thinking…")).toBeAbsent()
+        yield* play.expect(Locator.text("Starting sandbox")).toExist()
+        yield* play.expect(Locator.text("Thinking")).toBeAbsent()
 
         // Sandbox enters repo sync phase -> displays exact phase + repo detail
         yield* PubSub.publish(
@@ -745,9 +745,12 @@ describe("Desktop Activity Timeline Folding & Formatting", () => {
           })
         )
         yield* TestClock.adjust("50 millis")
-        yield* play.expect(Locator.text("Syncing latest commits from GitHub…")).toExist()
-        yield* play.expect(Locator.text("openagents, openagents.com")).toExist()
-        yield* play.expect(Locator.text("Thinking…")).toBeAbsent()
+        // The line is one plain word; the phase and its detail are the tooltip.
+        yield* play.expect(Locator.text("Syncing")).toExist()
+        yield* play
+          .expect(Locator.testId("working-row"))
+          .toHaveAttribute("title", "Syncing latest commits from GitHub · openagents, openagents.com")
+        yield* play.expect(Locator.text("Thinking")).toBeAbsent()
 
         // First real thought delta arrives -> phase clears and UI truthfully switches to Thinking…
         yield* PubSub.publish(
@@ -790,7 +793,7 @@ describe("Desktop Activity Timeline Folding & Formatting", () => {
         yield* play.expect(Locator.testId("act-rail-step-t1")).toHaveText("Thinking")
         yield* play.expect(Locator.testId("act-rail-step-t1")).toHaveAttribute("data-state", "running")
         yield* play.expect(Locator.testId("working-row")).toBeAbsent()
-        yield* play.expect(Locator.text("Syncing latest commits from GitHub…")).toBeAbsent()
+        yield* play.expect(Locator.text("Syncing")).toBeAbsent()
       }).pipe(Effect.provide(testLayer))
     }))
 

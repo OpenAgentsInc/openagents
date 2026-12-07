@@ -707,7 +707,11 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
               1000
             )
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("working-row")).toHaveText(/Prefilling prompt…/)
+            // The line is plain words; the server's own phase text is the tooltip.
+            yield* play.expect(Locator.testId("working-row")).toHaveText(/^Starting/)
+            yield* play
+              .expect(Locator.testId("working-row"))
+              .toHaveAttribute("title", "Prefilling prompt · 512 / 1954 tokens · 679 tok/s")
             yield* play
               .expect(Locator.testId("working-row"))
               .toHaveText(/512 \/ 1954 tokens · 679 tok\/s/)
