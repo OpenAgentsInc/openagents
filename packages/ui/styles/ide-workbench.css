@@ -327,7 +327,7 @@
   flex-direction: column;
   gap: 2px;
   padding: 8px 10px;
-  border-radius: 6px;
+  border-radius: var(--oa-radius-control);
   border: 1px solid var(--color-border-subtle);
   background-color: var(--color-surface);
 }
@@ -350,7 +350,7 @@
   flex-direction: column;
   gap: 6px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--oa-radius-control);
   background-color: var(--color-surface-elevated);
   border: 1px solid var(--color-border-subtle);
 }

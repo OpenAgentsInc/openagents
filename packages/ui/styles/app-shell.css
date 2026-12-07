@@ -204,7 +204,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   gap: 8px;
   max-width: 82%;
   padding: 10px 14px;
-  border-radius: 14px;
+  border-radius: var(--oa-radius-card);
   background-color: var(--color-surface-elevated);
   border: 1px solid var(--color-border);
   color: var(--color-text);
@@ -256,7 +256,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
 .oa-app-reply pre {
   margin: 0.6em 0;
   padding: 12px 14px;
-  border-radius: 10px;
+  border-radius: var(--oa-radius-control);
   background-color: var(--color-surface-secondary);
   border: 1px solid var(--color-border-subtle);
   overflow-x: auto;
@@ -272,7 +272,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
 
 .oa-app-reply :not(pre) > code {
   padding: 1px 5px;
-  border-radius: 5px;
+  border-radius: var(--oa-radius-control);
   background-color: var(--color-surface-elevated);
   border: 1px solid var(--color-border-subtle);
   box-shadow: none;
@@ -280,7 +280,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
 
 .oa-app-reply .oa-markdown-table-wrap {
   margin: 0.85em 0;
-  border-radius: 10px;
+  border-radius: var(--oa-radius-control);
   background-color: var(--color-surface-secondary);
   border: 1px solid var(--color-border);
 }
@@ -425,7 +425,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   min-width: 0;
   padding: 0 7px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--oa-radius-control);
   background: transparent;
   color: var(--color-text-tertiary);
   font-family: var(--font-sans);
@@ -545,7 +545,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   gap: 0;
   width: 100%;
   padding: 10px 10px 10px 12px;
-  border-radius: 16px;
+  border-radius: var(--oa-radius-composer);
   background-color: var(--color-surface-elevated);
   border: 1px solid var(--color-border);
   transition:
@@ -595,7 +595,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   position: relative;
   width: 56px;
   height: 56px;
-  border-radius: 10px;
+  border-radius: var(--oa-radius-control);
   overflow: hidden;
   border: 1px solid var(--color-border);
   background-color: var(--color-surface);
@@ -671,7 +671,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   align-items: center;
   justify-content: center;
   padding: 2px;
-  border-radius: 4px;
+  border-radius: var(--oa-radius-control);
   opacity: 0.8;
 }
 
@@ -917,7 +917,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
 .oa-subagents-strip-inspect {
   flex: 0 0 auto;
   border: 1px solid var(--color-border-subtle);
-  border-radius: 6px;
+  border-radius: var(--oa-radius-control);
   background: transparent;
   color: var(--color-text-secondary);
   padding: 2px 8px;
@@ -1035,7 +1035,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 0 5px;
-  border-radius: 4px;
+  border-radius: var(--oa-radius-control);
   border: 1px solid var(--color-border-subtle);
   background: var(--color-surface-secondary);
   font-size: var(--text-micro);
@@ -1076,7 +1076,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   width: 24px;
   height: 24px;
   margin-right: 6px;
-  border-radius: 6px;
+  border-radius: var(--oa-radius-control);
   border: 1px solid var(--color-border-subtle);
   background: transparent;
   color: var(--color-text-tertiary);
@@ -1182,7 +1182,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
 .oa-right-pane-mode-tab {
   height: 22px;
   padding: 0 8px;
-  border-radius: 5px;
+  border-radius: var(--oa-radius-control);
   border: 1px solid transparent;
   font-size: var(--text-micro);
   font-weight: 500;
@@ -1254,7 +1254,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   gap: 5px;
   height: 26px;
   padding: 0 8px;
-  border-radius: 6px;
+  border-radius: var(--oa-radius-control);
   border: 1px solid transparent;
   background: transparent;
   color: var(--color-text-secondary);
@@ -1397,7 +1397,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   text-overflow: ellipsis;
   white-space: nowrap;
   padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: var(--oa-radius-control);
   border: 1px solid var(--color-border-subtle);
   background: var(--color-surface-secondary);
   font-size: var(--text-micro);
@@ -1423,7 +1423,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
 
 .oa-subagent-prompt-bubble {
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--oa-radius-control);
   border: 1px solid var(--color-border-subtle);
   background: var(--color-surface-elevated);
   color: var(--color-text-secondary);
@@ -1575,7 +1575,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
 .oa-job-truncated-note {
   flex: 0 0 auto;
   padding: 4px 9px;
-  border-radius: 6px;
+  border-radius: var(--oa-radius-control);
   border: 1px solid var(--color-border-subtle);
   background: var(--color-surface-secondary);
   font-size: var(--text-micro);
@@ -1587,7 +1587,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   min-height: 0;
   overflow: auto;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--oa-radius-control);
   border: 1px solid var(--color-border-subtle);
   background: var(--color-surface-secondary);
 }
@@ -1832,7 +1832,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   flex-direction: column;
   gap: 15px;
   padding: 22px 24px 18px;
-  border-radius: 14px;
+  border-radius: var(--oa-radius-card);
   border: 1px solid var(--color-border);
   background-color: var(--color-surface-elevated);
   box-sizing: border-box;
@@ -1938,7 +1938,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   flex-direction: column;
   gap: 10px;
   padding: 11px 12px;
-  border-radius: 10px;
+  border-radius: var(--oa-radius-control);
   border: 1px solid var(--color-border-subtle);
   background-color: var(--color-surface);
 }
@@ -2018,7 +2018,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   min-height: 0;
   padding: 2px 3px;
   margin: 0;
-  border-radius: 4px;
+  border-radius: var(--oa-radius-control);
   font: 400 12px/1.35 var(--font-sans);
   color: var(--color-text-tertiary);
   --button-text-color: var(--color-text-tertiary);
@@ -2152,7 +2152,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   min-width: 0;
   padding: 0 7px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--oa-radius-control);
   background: transparent;
   color: var(--color-text-secondary);
   font-family: var(--font-sans);
@@ -2293,7 +2293,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   flex: 0 0 24px;
   padding: 0;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--oa-radius-control);
   background: transparent;
   color: var(--color-text-tertiary);
   cursor: pointer;
@@ -2352,7 +2352,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   gap: 2px;
   height: 32px;
   padding: 0 4px 0 0;
-  border-radius: 6px;
+  border-radius: var(--oa-radius-control);
   color: var(--color-text);
   font-size: 13px;
   font-weight: 450;
@@ -2370,7 +2370,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   height: 100%;
   padding: 0 4px 0 8px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--oa-radius-control);
   background: transparent;
   color: inherit;
   font: inherit;
@@ -2439,7 +2439,7 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   height: 22px;
   padding: 0;
   border: none;
-  border-radius: 5px;
+  border-radius: var(--oa-radius-control);
   background: transparent;
   color: var(--color-text-tertiary);
   opacity: 0;

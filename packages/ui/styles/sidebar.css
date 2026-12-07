@@ -81,7 +81,7 @@
 
 [data-slot="workspace-shell"][data-embedded="true"] {
   height: 680px;
-  border-radius: 14px;
+  border-radius: var(--oa-radius-card);
   border: 1px solid var(--oa-border-frame);
 }
 
@@ -248,7 +248,7 @@
   width: 28px;
   height: 28px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--oa-radius-control);
   background: transparent;
   color: var(--oa-sb-text-secondary);
   cursor: pointer;
@@ -568,7 +568,7 @@
   border: 0;
   background: transparent;
   padding: 2px 4px;
-  border-radius: 6px;
+  border-radius: var(--oa-radius-control);
   color: var(--oa-sb-text-secondary);
   cursor: pointer;
   text-align: left;
@@ -686,7 +686,7 @@
   height: 26px;
   padding: 0 8px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--oa-radius-control);
   background: transparent;
   color: var(--oa-sb-text-secondary);
   font-size: 0.75rem;
@@ -737,7 +737,7 @@
   width: 100%;
   min-width: 0;
   padding: 5px 8px;
-  border-radius: 6px;
+  border-radius: var(--oa-radius-control);
   border: 0;
   background: transparent;
   color: var(--oa-sb-text-primary);
@@ -768,7 +768,7 @@
   flex-direction: column;
   gap: 2px;
   padding: 3px 4px;
-  border-radius: 6px;
+  border-radius: var(--oa-radius-control);
   border: 1px solid var(--oa-border-divider);
   background-color: var(--oa-tint-tertiary);
 }
@@ -892,7 +892,7 @@
   [data-slot="workspace-header"] [data-testid="open-project-settings-btn"] {
     min-width: 34px;
     min-height: 34px;
-    border-radius: 10px;
+    border-radius: var(--oa-radius-control);
   }
 
   [data-slot="sidebar-backdrop"] {

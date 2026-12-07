@@ -94,7 +94,7 @@
     --thread-gutter: calc(var(--spacing) * 4);
     --composer-gutter: calc(var(--spacing) * 3);
     --composer-compact-gutter: calc(var(--spacing) * 2);
-    --composer-radius: var(--radius-4xl);
+    --composer-radius: var(--oa-radius-composer);
     --composer-background-color: var(--color-surface-elevated);
     --smoothing-background-color: var(--color-surface);
     --user-message-text-color: var(--color-text);
