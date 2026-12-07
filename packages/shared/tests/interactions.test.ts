@@ -170,6 +170,10 @@ describe("OpenAgents Protocol v1 Interaction Primitives (@openagentsinc/shared)"
 
     expect(slack.text).toContain("[ASK] Core Platform: Select migration rollout strategy")
     expect(slack.blocks.some((b) => b["type"] === "actions")).toBe(true)
+    // The record ID stays in button values, never in visible text.
+    const visibleSlack = JSON.stringify(slack.blocks.filter((b) => b["type"] !== "actions"))
+    expect(visibleSlack).not.toContain("ixn_demo_01")
+    expect(visibleSlack).not.toContain("Ref ")
   })
 
   it("mints and verifies HMAC reply tokens and parses quoted email/Slack replies", () => {

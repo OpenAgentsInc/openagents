@@ -437,7 +437,7 @@ export const makeSlackCredentialProxy = (opts: {
       return { ok: false, error: "Invalid or tampered OAuth callback state." }
     }
     if (now > decoded.exp) {
-      return { ok: false, error: "This sign-in link has expired." }
+      return { ok: false, error: "This log-in link has expired." }
     }
     const pName = input.expectedPluginName.trim().toLowerCase()
     if (decoded.uid !== input.expectedAccountId || decoded.plg !== pName) {

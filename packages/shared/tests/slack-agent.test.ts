@@ -79,6 +79,10 @@ describe("Slack Agent policies, manifests, handles, and Block Kit cards", () => 
     expect(res.httpWebhookYaml).toContain("https://openagents.com/api/webhooks/slack/events")
     expect(JSON.parse(res.socketModeJson).settings.socket_mode_enabled).toBe(true)
     expect(JSON.parse(res.httpWebhookJson).settings.socket_mode_enabled).toBe(false)
+    const display = JSON.parse(res.httpWebhookJson).display_information
+    expect(display.description).toBe("The OpenAgents agent for your team.")
+    expect(display.background_color).toBe("#000000")
+    expect(res.httpWebhookJson).not.toMatch(/Step-0|Agent Q|sidecar/)
   })
 
   it("enforces taint, invocation, USD spend-cap, and 100-message ambient rules", () => {
@@ -185,7 +189,9 @@ describe("Slack Agent policies, manifests, handles, and Block Kit cards", () => 
       threadTs: "1796574012.000100"
     })
     expect(JSON.stringify(running.blocks)).toContain("oa_slack_stop")
-    expect(JSON.stringify(running.blocks)).toContain("$0.00")
+    expect(JSON.stringify(running.blocks)).toContain("Working… · grep apps/web")
+    // The status line carries no model name.
+    expect(JSON.stringify(running.blocks)).not.toContain("agent-q/agent-q")
 
     const access = renderSlackAccessReportBlocks({
       channelName: "eng-priv",
@@ -204,7 +210,8 @@ describe("Slack Agent policies, manifests, handles, and Block Kit cards", () => 
       teamSpentMicros: 0,
       teamCapMicros: 500_000_000
     })
-    expect(JSON.stringify(access.blocks)).toContain("Strict private confinement")
+    expect(JSON.stringify(access.blocks)).toContain("Stays inside this channel")
+    expect(JSON.stringify(access.blocks)).not.toContain("prj_1")
 
     const declined = renderSlackBudgetDeclinedBlocks({
       scope: "channel",

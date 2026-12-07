@@ -726,12 +726,9 @@ export const makeSlackAgentServiceImpl = (deps: {
                   400
                 )
               }
-              const sidecar = await probeAgentQSidecarStatus(fetchFn)
               const text =
                 req.message?.trim() ||
-                `*OpenAgents Slack Agent (\`@${ws.botUserName}\`) is live in ${ws.slackTeamName}!*\n` +
-                  `• *Default Execution:* \`${ws.defaultExecutionTarget === "self_hosted_agent_q" ? `Self-Hosted Agent Q ($0.00${sidecar.available ? ", sidecar online" : ""})` : `Cloud (${ws.defaultModel})`}\`\n` +
-                  `• *Try it now:* Reply in a thread or tag \`@${ws.botUserName} <task>\` to delegate work.`
+                `OpenAgents is connected: tag \`@${ws.botUserName}\` with a task to start.`
               const posted = await slackApi.postMessage(botToken, {
                 channel: targetChannel,
                 text

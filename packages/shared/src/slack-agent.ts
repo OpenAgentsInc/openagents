@@ -452,9 +452,8 @@ export const buildOpenAgentsSlackAppManifest = (opts: {
   const makeManifestObject = (socketMode: boolean) => ({
     display_information: {
       name: appName,
-      description:
-        "Multiplayer OpenAgents team agent (@OpenAgents) powered by Agent Q and OpenAgents Pro",
-      background_color: "#09090b"
+      description: "The OpenAgents agent for your team.",
+      background_color: "#000000"
     },
     features: {
       app_home: {
@@ -467,20 +466,19 @@ export const buildOpenAgentsSlackAppManifest = (opts: {
         always_online: true
       },
       assistant_view: {
-        assistant_description:
-          "Private split-view OpenAgents sidecar for channel catch-ups, repo search, and drafting.",
+        assistant_description: "Catch up on channels, search code and draft replies.",
         suggested_prompts: [
           {
             title: "Catch me up on this channel",
             message: "Summarize the key decisions, blockers, and open items in this channel."
           },
           {
-            title: "Check channel access & budget",
-            message: "What tools, repositories, and USD budget can you access here?"
+            title: "Check access and budget",
+            message: "What can you access here?"
           },
           {
-            title: "Investigate a bug or incident",
-            message: "Run Step-0 probes on the latest error in this channel and propose a fix."
+            title: "Investigate an error",
+            message: "Find the cause of the latest error here and propose a fix."
           }
         ]
       },
@@ -488,7 +486,7 @@ export const buildOpenAgentsSlackAppManifest = (opts: {
         {
           command: "/openagents",
           ...(socketMode ? {} : { url: `${origin}/api/webhooks/slack/commands` }),
-          description: "Inspect channel access, memory, status, model, or reset a thread session",
+          description: "Check access, status and notes, or restart a thread.",
           usage_hint: "[access | status | memory | restart | help]",
           should_escape: false
         }
@@ -603,16 +601,16 @@ export const renderSlackThreadStatusBlocks = (opts: {
     opts.status === "running"
       ? `Working…${opts.activeToolSummary ? ` · ${opts.activeToolSummary}` : ""}`
       : opts.status === "stopped"
-        ? "Stopped (context preserved — reply in thread to continue)"
+        ? "Stopped"
         : opts.status === "error"
-          ? "Turn encountered an error"
-          : "Completed"
+          ? "Failed"
+          : "Done"
 
   const body =
     opts.replyText.trim().length > 0
       ? opts.replyText.trim().slice(0, 2850)
       : opts.status === "running"
-        ? "_Orienting workspace and running Step-0 probes…_"
+        ? "_Working…_"
         : "_Done._"
 
   const blocks: Array<Record<string, unknown>> = [
@@ -638,24 +636,25 @@ export const renderSlackThreadStatusBlocks = (opts: {
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Live Checklist*\n${checklist}`
+        text: `*Checklist*\n${checklist}`
       }
     })
   }
 
-  const targetLabel =
-    opts.executionTarget === "self_hosted_agent_q"
-      ? `Agent Q Self-Hosted ($0.00)`
-      : `Cloud · ${formatUsdFromMicros(opts.costUsdMicros)}`
-  const taintBadge = opts.tainted ? " · Tainted (writes require approval)" : ""
+  // One short status line: no model name, no IDs. Cost shows only when a turn cost money.
+  const costLabel =
+    opts.executionTarget !== "self_hosted_agent_q" && opts.costUsdMicros > 0
+      ? ` · ${formatUsdFromMicros(opts.costUsdMicros)}`
+      : ""
 
   blocks.push({
     type: "context",
     elements: [
       {
         type: "mrkdwn",
-        text: `*@${opts.personaName}* · ${headerBadge} · \`${opts.model}\` · ${targetLabel}${taintBadge}`
-      }
+        text: `${headerBadge}${costLabel}`
+      },
+      ...(opts.tainted ? [{ type: "mrkdwn", text: "Writes need approval." }] : [])
     ]
   })
 
@@ -685,7 +684,7 @@ export const renderSlackThreadStatusBlocks = (opts: {
         {
           type: "button",
           action_id: "oa_slack_restart",
-          text: { type: "plain_text", text: "Reset Thread Session", emoji: false },
+          text: { type: "plain_text", text: "Reset thread", emoji: false },
           value: metaValue
         }
       ]
@@ -715,26 +714,22 @@ export const renderSlackAccessReportBlocks = (opts: {
   readonly teamSpentMicros: number
   readonly teamCapMicros: number
 }): { readonly text: string; readonly blocks: ReadonlyArray<Record<string, unknown>> } => {
-  const crossChannelRule =
-    opts.channelVisibility === "public"
-      ? "May read joined public channels; cross-posts restricted to allowlisted public channels."
-      : "Strict private confinement — cross-channel posting and public-memory writes are blocked."
-  const execDesc =
-    opts.executionTarget === "self_hosted_agent_q"
-      ? "Self-Hosted Enrolled Agent Q (`$0.00` local inference, zero cloud retention)"
-      : "OpenAgents Ephemeral Cloud Sandbox (`world.cloud-boat`, zero stored secrets)"
+  // One short line per fact: no IDs, model names or engine names.
   const summary = [
-    `*Channel Access & Governance — #${opts.channelName}*`,
-    `• *Identity & Project:* \`@${opts.personaName}\` -> Project \`${opts.projectId || "default"}\``,
-    `• *Execution World:* ${execDesc} · Model \`${opts.model}\``,
-    `• *Cross-Channel Rule:* ${crossChannelRule}`,
-    `• *Ambient Mode:* \`${opts.ambientMode}\` (window: ${opts.ambientWindowMessages} msgs) · *Personal Connectors:* \`${opts.allowPersonalConnectors ? "allowed" : "disabled"}\``,
-    `• *Session Security State:* \`${opts.tainted ? "tainted (external/guest guard active)" : "clean"}\` · *Slack Connect Opt-In:* \`${opts.allowSlackConnectReplies ? "yes" : "no"}\``,
-    `• *Monthly USD Spend:* Channel \`${formatUsdFromMicros(opts.channelSpentMicros)} / ${formatUsdFromMicros(opts.channelCapMicros)}\` · Team \`${formatUsdFromMicros(opts.teamSpentMicros)} / ${formatUsdFromMicros(opts.teamCapMicros)}\``
+    `*Access in #${opts.channelName}*`,
+    `• @${opts.personaName} runs ${opts.executionTarget === "self_hosted_agent_q" ? "on your own machine" : "in the cloud"}`,
+    opts.channelVisibility === "public"
+      ? "• Reads the public channels it has joined"
+      : "• Stays inside this channel",
+    `• Personal accounts are ${opts.allowPersonalConnectors ? "allowed" : "off"}`,
+    `• Replies to outside organizations are ${opts.allowSlackConnectReplies ? "on" : "off"}`,
+    ...(opts.tainted ? ["• Writes need approval"] : []),
+    `• Channel spend is ${formatUsdFromMicros(opts.channelSpentMicros)} of ${formatUsdFromMicros(opts.channelCapMicros)}`,
+    `• Team spend is ${formatUsdFromMicros(opts.teamSpentMicros)} of ${formatUsdFromMicros(opts.teamCapMicros)}`
   ].join("\n")
 
   return {
-    text: `Channel Access & Governance for #${opts.channelName}`,
+    text: `Access in #${opts.channelName}`,
     blocks: [
       {
         type: "section",
@@ -753,12 +748,9 @@ export const renderSlackBudgetDeclinedBlocks = (opts: {
   readonly teamId: string
 }): { readonly text: string; readonly blocks: ReadonlyArray<Record<string, unknown>> } => {
   const label = opts.scope === "team" ? "Team monthly" : `#${opts.channelName} monthly`
-  const msg =
-    `*Monthly USD Spend Cap Reached*\n` +
-    `New cloud turns are paused because the *${label}* spend limit (\`${formatUsdFromMicros(opts.spentMicros)} / ${formatUsdFromMicros(opts.capMicros)}\`) has been reached. ` +
-    `In-flight tasks were allowed to finish cleanly. You can request a cap increase from a Team Owner or switch this channel to a \`$0.00\` Self-Hosted Agent Q host.`
+  const msg = `New cloud work is paused: the ${label} limit of ${formatUsdFromMicros(opts.capMicros)} is reached.`
   return {
-    text: `Monthly USD spend cap reached (${formatUsdFromMicros(opts.spentMicros)} / ${formatUsdFromMicros(opts.capMicros)})`,
+    text: msg,
     blocks: [
       {
         type: "section",
@@ -771,7 +763,7 @@ export const renderSlackBudgetDeclinedBlocks = (opts: {
             type: "button",
             action_id: "oa_slack_request_cap_increase",
             style: "primary",
-            text: { type: "plain_text", text: "Request Cap Increase", emoji: false },
+            text: { type: "plain_text", text: "Request increase", emoji: false },
             value: JSON.stringify({
               teamId: opts.teamId,
               channelId: opts.channelId,

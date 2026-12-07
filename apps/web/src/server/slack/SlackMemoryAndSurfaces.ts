@@ -127,7 +127,7 @@ export const renderSlackAppHomeView = (opts: {
             type: "section",
             text: {
               type: "mrkdwn",
-              text: "_No personal provider accounts linked yet. Tag `@OpenAgents` in any channel or DM to connect on demand._"
+              text: "_No accounts connected yet._"
             }
           }
         ]
@@ -135,7 +135,7 @@ export const renderSlackAppHomeView = (opts: {
           type: "section",
           text: {
             type: "mrkdwn",
-            text: `• *${prov}* — Connected`
+            text: `*${prov}*`
           },
           accessory: {
             type: "button",
@@ -161,13 +161,13 @@ export const renderSlackAppHomeView = (opts: {
         type: "section",
         text: {
           type: "mrkdwn",
-          text: `*Active Thread Watches:* \`${opts.activeWatchesCount}\` · *Active Automations:* \`${opts.activeAutomationsCount}\`\n<${opts.publicOrigin.replace(/\/+$/, "")}/teams?tab=slack|Open Team Console>`
+          text: `${opts.activeWatchesCount} watches · ${opts.activeAutomationsCount} automations\n<${opts.publicOrigin.replace(/\/+$/, "")}/teams?tab=slack|Open OpenAgents>`
         }
       },
       { type: "divider" },
       {
         type: "section",
-        text: { type: "mrkdwn", text: "*Connected Accounts*" }
+        text: { type: "mrkdwn", text: "*Accounts*" }
       },
       ...providerBlocks
     ]

@@ -1046,7 +1046,7 @@ export const renderInteractionSlackPayload = (
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*From:* ${safeSender} · *Project:* ${safeProject}\n\n${safePrompt.slice(0, 2600)}`
+        text: `${safeSender} · ${safeProject}\n\n${safePrompt.slice(0, 2600)}`
       }
     }
   ]
@@ -1088,7 +1088,7 @@ export const renderInteractionSlackPayload = (
       type: "section",
       text: {
         type: "mrkdwn",
-        text: `*Supporting Context*\n\`\`\`${safeContext.trim().slice(0, 1800)}\`\`\``
+        text: `\`\`\`${safeContext.trim().slice(0, 1800)}\`\`\``
       }
     })
   }
@@ -1098,7 +1098,7 @@ export const renderInteractionSlackPayload = (
     elements: [
       {
         type: "mrkdwn",
-        text: `Ref \`${input.interactionId}\` · <${input.workspaceUrl}|Open in OpenAgents>`
+        text: `<${input.workspaceUrl}|Open in OpenAgents>`
       }
     ]
   })

@@ -404,22 +404,22 @@ export const renderSlackActionReviewCardBlocks = (opts: {
   readonly requesterSlackUserId?: string | undefined
   readonly holdSummary?: string | undefined
 }): { readonly text: string; readonly blocks: ReadonlyArray<Record<string, unknown>> } => {
-  const who = opts.requesterSlackUserId ? `<@${opts.requesterSlackUserId}>` : "the requester"
-  const holdLine = opts.holdSummary ? `\n• *Active Teammate Hold:* ${opts.holdSummary}` : ""
-  const summary =
-    `*Action Confirmation Needed*\n` +
-    `• *Action:* \`${opts.toolName}\` -> \`${opts.target}\` (\`${opts.resolvedAudience}\` audience)\n` +
-    `• *Why:* \`${opts.reason}\`${holdLine}\n` +
-    `Only ${who} can approve this exact action. Changing the target or arguments will ask again.`
+  // One sentence that names the exact action. The reason code and audience stay internal.
+  const who = opts.requesterSlackUserId ? `<@${opts.requesterSlackUserId}>` : "The requester"
+  const summary = `${who} must approve \`${opts.toolName}\` on \`${opts.target}\`.`
+  const holdBlocks: Array<Record<string, unknown>> = opts.holdSummary
+    ? [{ type: "context", elements: [{ type: "mrkdwn", text: opts.holdSummary }] }]
+    : []
 
   const payload = JSON.stringify({ checkpointId: opts.checkpointId })
   return {
-    text: `Action review required for ${opts.toolName} on ${opts.target}`,
+    text: `Approval needed for ${opts.toolName} on ${opts.target}`,
     blocks: [
       {
         type: "section",
         text: { type: "mrkdwn", text: summary }
       },
+      ...holdBlocks,
       {
         type: "actions",
         elements: [
@@ -427,7 +427,7 @@ export const renderSlackActionReviewCardBlocks = (opts: {
             type: "button",
             action_id: "oa_slack_action_approve",
             style: "primary",
-            text: { type: "plain_text", text: "Approve Action", emoji: false },
+            text: { type: "plain_text", text: "Approve", emoji: false },
             value: payload
           },
           {

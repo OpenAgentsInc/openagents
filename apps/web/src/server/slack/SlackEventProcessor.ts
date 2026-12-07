@@ -215,7 +215,7 @@ export const makeSlackEventProcessor = (deps: {
       await slackApi.postMessage(botToken, {
         channel: channel.slackChannelId,
         threadTs,
-        text: `Reset thread session. Your next message in this thread will start a fresh \`@${channel.agentPersonaName}\` session while preserving channel memory.`
+        text: "Thread reset, so your next message starts fresh."
       })
       return
     }
@@ -257,7 +257,7 @@ export const makeSlackEventProcessor = (deps: {
       await slackApi.postMessage(botToken, {
         channel: channel.slackChannelId,
         threadTs,
-        text: `Hi ${actorLabel} — tag \`@${channel.agentPersonaName} <task>\` in one message to delegate work, or run \`/openagents access\` to inspect channel permissions.`
+        text: `Tag \`@${channel.agentPersonaName}\` with a task to start.`
       })
       return
     }
@@ -469,7 +469,7 @@ export const makeSlackEventProcessor = (deps: {
           .postMessage(botToken, {
             channel: channel.slackChannelId,
             threadTs,
-            text: `*Spend Alert (95%):* \`#${channel.slackChannelName}\` has used \`${formatUsdFromMicros(nextChSpent)}\` of its \`${formatUsdFromMicros(channel.monthlyBudgetUsdMicros)}\` monthly USD limit.`
+            text: `#${channel.slackChannelName} has used ${formatUsdFromMicros(nextChSpent)} of its ${formatUsdFromMicros(channel.monthlyBudgetUsdMicros)} monthly limit.`
           })
           .catch(() => undefined)
       } else if (chAlert === 75 && alert75 !== curMonth) {
@@ -478,7 +478,7 @@ export const makeSlackEventProcessor = (deps: {
           .postMessage(botToken, {
             channel: channel.slackChannelId,
             threadTs,
-            text: `*Spend Alert (75%):* \`#${channel.slackChannelName}\` has used \`${formatUsdFromMicros(nextChSpent)}\` of its \`${formatUsdFromMicros(channel.monthlyBudgetUsdMicros)}\` monthly USD limit.`
+            text: `#${channel.slackChannelName} has used ${formatUsdFromMicros(nextChSpent)} of its ${formatUsdFromMicros(channel.monthlyBudgetUsdMicros)} monthly limit.`
           })
           .catch(() => undefined)
       }
@@ -612,8 +612,8 @@ export const makeSlackEventProcessor = (deps: {
             const built = buildConversationLinkSharedUnfurl({
               url: urlStr,
               sessionId: sessMatch[1],
-              title: `OpenAgents Session ${sessMatch[1]}`,
-              summary: "Shared OpenAgents workspace session — click Continue here to attach to this Slack thread.",
+              title: "OpenAgents session",
+              summary: "Continue this session in the thread.",
               isPublicConversation: true,
               channelVisibility: ch.channelVisibility
             })
@@ -638,7 +638,7 @@ export const makeSlackEventProcessor = (deps: {
         buildWorkObjectEntityDetails({
           externalRefId: refId,
           kind: "task",
-          title: `OpenAgents Work Item ${refId}`,
+          title: "OpenAgents work item",
           status: "active",
           url: `${(deps.publicOrigin ?? "https://openagents.com").replace(/\/+$/, "")}/work/${encodeURIComponent(refId)}`
         })
@@ -666,7 +666,7 @@ export const makeSlackEventProcessor = (deps: {
         await slackApi
           .postMessage(botToken, {
             channel: channelId,
-            text: `*@${ch.agentPersonaName}* joined \`#${ch.slackChannelName}\` (Execution: \`${ch.executionTarget === "self_hosted_agent_q" ? "Agent Q $0.00" : ch.model}\`). Tag \`@${ch.agentPersonaName} <task>\` to delegate work, reply in any active thread without re-tagging to steer, or run \`/openagents access\` to inspect channel permissions.`
+            text: `Tag \`@${ch.agentPersonaName}\` with a task to start.`
           })
           .catch(() => undefined)
       }
@@ -690,11 +690,11 @@ export const makeSlackEventProcessor = (deps: {
           title: "How can OpenAgents help?",
           prompts: [
             {
-              title: "Summarize viewed channel",
+              title: "Summarize this channel",
               message: "Catch me up on the latest discussion and open blockers."
             },
             {
-              title: "Inspect permissions & budget",
+              title: "Check access and budget",
               message: "access"
             }
           ]
@@ -880,7 +880,7 @@ export const makeSlackEventProcessor = (deps: {
       await slackApi.postMessage(botToken, {
         channel: meta.channelId,
         threadTs: meta.threadTs,
-        text: `Session reset by *${actorLabel}*. Reply in this thread to start fresh.`
+        text: `*${actorLabel}* reset this thread.`
       })
       return
     }
@@ -908,12 +908,12 @@ export const makeSlackEventProcessor = (deps: {
           interactionService
             .createInteraction(ws.updatedByAccountId, projectId, {
               kind: "approval",
-              title: `Slack Spend Cap Increase Request (#${chName})`,
-              prompt: `${actorLabel} requested raising the ${meta.scope ?? "channel"} monthly Slack USD cap from ${formatUsdFromMicros(curCap)} to ${formatUsdFromMicros(proposedCap)}.`,
+              title: `Raise #${chName} spend limit`,
+              prompt: `${actorLabel} asks to raise the ${meta.scope ?? "channel"} monthly Slack limit from ${formatUsdFromMicros(curCap)} to ${formatUsdFromMicros(proposedCap)}.`,
               choices: [
                 {
                   id: "approve_2x",
-                  label: `Raise cap to ${formatUsdFromMicros(proposedCap)}`,
+                  label: `Raise to ${formatUsdFromMicros(proposedCap)}`,
                   recommended: true
                 },
                 {
@@ -931,7 +931,7 @@ export const makeSlackEventProcessor = (deps: {
       if (chId) {
         await slackApi.postMessage(botToken, {
           channel: chId,
-          text: `Sent a spend-cap increase request from *${actorLabel}* to the Team Owners' OpenAgents Attention Inbox.`
+          text: "We asked your team owners to raise the limit."
         })
       }
       return
@@ -970,7 +970,7 @@ export const makeSlackEventProcessor = (deps: {
         await slackApi.updateMessage(botToken, {
           channel: chId,
           ts: msgTs,
-          text: `Action \`${resolved.checkpoint.toolName}\` on \`${resolved.checkpoint.target}\`: *${resolved.checkpoint.status.toUpperCase()}* by <@${responderSlackId}>.`
+          text: `<@${responderSlackId}> ${resolved.checkpoint.status} \`${resolved.checkpoint.toolName}\`.`
         })
       }
       return
@@ -1036,7 +1036,7 @@ export const makeSlackEventProcessor = (deps: {
         await slackApi.postMessage(botToken, {
           channel: chId,
           threadTs,
-          text: `Continued session \`${meta.sessionId}\` in this Slack thread (initiated by *${actorLabel}*). Reply here without re-tagging to steer.`
+          text: `*${actorLabel}* continued the session in this thread.`
         })
       }
       return
@@ -1106,10 +1106,10 @@ export const makeSlackEventProcessor = (deps: {
       return {
         response_type: "ephemeral",
         text:
-          `*OpenAgents Slack Agent Status — ${ws.slackTeamName}*\n` +
-          `• *Bot:* \`@${ws.botUserName}\` (\`${ws.botUserId}\`) · *Transport:* \`${ws.transportMode}\` (Socket connected: \`${sock.connected ? "yes" : "no"}\`)\n` +
-          `• *Self-Hosted Agent Q Sidecar:* \`${sidecar.available ? `online (${sidecar.selectedModel ?? "agent-q"}, $0.00)` : "offline (using Cloud SessionHub)"}\`\n` +
-          `• *Team Monthly USD Spend:* \`${formatUsdFromMicros(spent)} / ${formatUsdFromMicros(ws.teamMonthlyBudgetUsdMicros)}\``
+          `*OpenAgents in ${ws.slackTeamName}*\n` +
+          `• @${ws.botUserName} is ${ws.transportMode === "http_only" || sock.connected ? "connected" : "offline"}\n` +
+          `• Your own machine is ${sidecar.available ? "online" : "offline"}\n` +
+          `• Team spend is ${formatUsdFromMicros(spent)} of ${formatUsdFromMicros(ws.teamMonthlyBudgetUsdMicros)}`
       }
     }
 
@@ -1119,7 +1119,7 @@ export const makeSlackEventProcessor = (deps: {
       if (!ch.projectId) {
         return {
           response_type: "ephemeral",
-          text: `Channel \`#${ch.slackChannelName}\` is not yet bound to an OpenAgents Project. Bind a Project in *Teams -> Slack Agent* to persist shared channel memory.`
+          text: `Link #${ch.slackChannelName} to a project in OpenAgents to save notes.`
         }
       }
       if (note.length > 0) {
@@ -1141,7 +1141,7 @@ export const makeSlackEventProcessor = (deps: {
         )
         return {
           response_type: "in_channel",
-          text: `Saved note to Project \`${ch.projectId}\` memory:\n> ${note}`
+          text: `Note saved.\n> ${note}`
         }
       }
       // eslint-disable-next-line no-restricted-syntax -- arch-allow-effect-run: slash command project memory read
@@ -1152,7 +1152,7 @@ export const makeSlackEventProcessor = (deps: {
       )
       return {
         response_type: "ephemeral",
-        text: `*Channel Memory (\`#${ch.slackChannelName}\` -> \`${ch.projectId}\`)*\n${bundle?.project.memoryDoc?.trim() || "_No saved notes yet. Add one with `/openagents memory <note>`._"}`
+        text: `*Notes for #${ch.slackChannelName}*\n${bundle?.project.memoryDoc?.trim() || "_No notes yet._"}`
       }
     }
 

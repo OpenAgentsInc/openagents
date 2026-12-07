@@ -354,7 +354,9 @@ describe("OpenAgents Pro Slack Agent — End-to-End Socket Mode, Signed Webhooks
     await h.waitIdle()
 
     const slashAck = ws.sentFrames.find((f) => f["envelope_id"] === "env_003")
-    expect(JSON.stringify(slashAck)).toContain("Channel Access & Governance")
+    expect(JSON.stringify(slashAck)).toContain("Access in #eng-bugs")
+    // Slack replies carry no record IDs, model names or engine names.
+    expect(JSON.stringify(slashAck)).not.toMatch(/prj_|agent-q|world\./)
   })
 
   it("verifies v0 HMAC-SHA256 HTTPS webhooks, blocks tampering, and routes Cap-Increase requests into Attention Inbox", async () => {
@@ -516,7 +518,7 @@ describe("OpenAgents Pro Slack Agent — End-to-End Socket Mode, Signed Webhooks
 
     const inboxRes = await h.fetchReq(new Request("http://localhost/api/projections/attention"))
     const inbox = (await inboxRes.json()) as { interactions: Array<{ title: string }> }
-    expect(inbox.interactions.some((i) => i.title.includes("Slack Spend Cap Increase"))).toBe(true)
+    expect(inbox.interactions.some((i) => i.title.includes("spend limit"))).toBe(true)
   })
 
   it.effect(
