@@ -46,11 +46,18 @@ const ArchiveAppDoc = Command.make(
 export const docsHandlers = defineAppUpdateHandlers({
   DocsOpened: ($, { docId }) => {
     // Docs belong to a team: the open doc's team for a doc, the chosen team for the list.
-    const openTeamId = $.model.activeView === "docs" ? $.model.docs.teamId : ""
+    const openTeamId =
+      $.model.activeView === "docs" || $.model.threadView === "doc" ? $.model.docs.teamId : ""
     const teamId = docId !== null && openTeamId.length > 0
       ? openTeamId
       : ($.model.tp.activeTeamId ?? openTeamId)
     if (teamId.length === 0) return $.model
+    // Stay inside the docked thread side panel when opening a doc beside an active chat.
+    if ($.model.activeView === "chat" && $.model.threadView === "doc" && docId !== null) {
+      return $.evolve({
+        docs: { teamId, docId, title: "", sync: "idle" as const, shareOpen: false }
+      })
+    }
     return $.evolve({
       settingsOpen: false,
       activeView: "docs" as const,

@@ -316,13 +316,19 @@ export const renderEarlyPublicOrAuthRoute = (
   }
 
   if (model.route._tag === "Login") {
+    const initialNextPath = model.route.search.next ?? model.route.search.return_to
+    const initialError = model.route.search.error
     return ThemeProvider(h, {
       theme: "dark",
       className: "min-h-screen bg-surface"
     }).children(
       LoginPage(h, {
         key: "login-page",
-        props: { ...(opts.isDesktop ? { isDesktop: true } : {}) },
+        props: {
+          ...(opts.isDesktop ? { isDesktop: true } : {}),
+          ...(initialNextPath !== undefined ? { initialNextPath } : {}),
+          ...(initialError !== undefined ? { initialError } : {})
+        },
         onEmit: {
           RequestedBack: () => AppMessage.OpenedChat(),
           SignedIn: () => AppMessage.SettledDesktopLogin()

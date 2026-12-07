@@ -18,6 +18,7 @@ import {
   type McpAccountContext
 } from "./OAuthServer.ts"
 import { makeBriefingsControlPlaneRegistrations } from "./BriefingsControlPlane.ts"
+import { makeDocsControlPlaneRegistrations } from "./DocsControlPlane.ts"
 import { makeInteractionsControlPlaneRegistrations } from "./InteractionsControlPlane.ts"
 import { makeProPrimitivesControlPlaneRegistrations } from "./ProPrimitivesControlPlane.ts"
 import { makeBrowserControlPlaneRegistrations } from "./BrowserControlPlane.ts"
@@ -822,6 +823,7 @@ export const makeControlPlaneRegistrations = (
         makePersonalConnectorsControlPlaneRegistrations(),
         makeScopedConnectorsControlPlaneRegistrations(),
         makeBriefingsControlPlaneRegistrations(),
+        makeDocsControlPlaneRegistrations(),
         makeInteractionsControlPlaneRegistrations(),
         makeProPrimitivesControlPlaneRegistrations(),
         ConversationsListResource,

@@ -17,12 +17,18 @@ import {
   teamDocPermission,
   type TeamDocRole
 } from "@openagentsinc/shared/team-doc-access.ts"
-import { applyTeamDocSteps, parseTeamDocJson } from "@openagentsinc/shared/team-doc-schema.ts"
+import {
+  applyTeamDocSteps,
+  diffTeamDocToSteps,
+  parseTeamDocJson
+} from "@openagentsinc/shared/team-doc-schema.ts"
 import {
   EMPTY_TEAM_DOC_JSON,
   TEAM_DOC_RESET_STEP,
   TEAM_DOC_STEPS_KEPT,
   type TeamDocAccess,
+  type TeamDocActorKind,
+  type TeamDocApplyEditResult,
   type TeamDocDetail,
   type TeamDocPushResult,
   type TeamDocStep,
@@ -68,6 +74,23 @@ export interface TeamDocImageUpload {
   readonly bytes: Uint8Array
 }
 
+export interface PushTeamDocStepsInput {
+  readonly version: number
+  readonly steps: ReadonlyArray<string>
+  readonly clientId: string
+  readonly actorKind?: TeamDocActorKind | undefined
+  readonly actorLabel?: string | undefined
+  readonly agentRunId?: string | undefined
+}
+
+export interface ApplyTeamDocEditInput {
+  readonly docJson: string
+  readonly clientId?: string | undefined
+  readonly actorKind?: TeamDocActorKind | undefined
+  readonly actorLabel?: string | undefined
+  readonly agentRunId?: string | undefined
+}
+
 export interface TeamDocStoreApi {
   readonly mode: "memory" | "convex"
   /** Empty when the caller is not a member of the team. */
@@ -85,7 +108,7 @@ export interface TeamDocStoreApi {
   readonly pushSteps: (
     accountId: string,
     docId: string,
-    input: { readonly version: number; readonly steps: ReadonlyArray<string>; readonly clientId: string }
+    input: PushTeamDocStepsInput
   ) => Effect.Effect<TeamDocPushResult, TeamDocStoreError>
   readonly create: (
     accountId: string,
@@ -102,6 +125,15 @@ export interface TeamDocStoreApi {
     docId: string,
     docJson: string
   ) => Effect.Effect<TeamDocPushResult, TeamDocStoreError>
+  /**
+   * Non-locking edit: diffs the current doc against `input.docJson` and appends
+   * real ProseMirror steps (not `"reset"`), preserving concurrent human edits.
+   */
+  readonly applyEdit: (
+    accountId: string,
+    docId: string,
+    input: ApplyTeamDocEditInput
+  ) => Effect.Effect<TeamDocApplyEditResult, TeamDocStoreError>
   /** Checks type and size, stores the bytes and attaches the image to the doc. */
   readonly addImage: (
     accountId: string,
@@ -304,9 +336,18 @@ export class TeamDocStore extends Context.Service<TeamDocStore, TeamDocStoreApi>
           if (teamDocJsonByteLength(applied.docJson) > TEAM_DOC_JSON_MAX_BYTES) {
             return yield* Effect.fail(invalid("The doc is too large."))
           }
+          const actorLabel = input.actorLabel?.trim()
+          const agentRunId = input.agentRunId?.trim()
           for (const stepJson of input.steps) {
             doc.version += 1
-            doc.steps.push({ version: doc.version, stepJson, clientId: input.clientId })
+            doc.steps.push({
+              version: doc.version,
+              stepJson,
+              clientId: input.clientId,
+              ...(input.actorKind !== undefined ? { actorKind: input.actorKind } : {}),
+              ...(actorLabel !== undefined && actorLabel.length > 0 ? { actorLabel } : {}),
+              ...(agentRunId !== undefined && agentRunId.length > 0 ? { agentRunId } : {})
+            })
           }
           doc.docJson = applied.docJson
           touch(doc, accountId)
@@ -389,6 +430,43 @@ export class TeamDocStore extends Context.Service<TeamDocStore, TeamDocStoreApi>
           return { ok: true, version: doc.version }
         }),
 
+      applyEdit: (accountId, docId, input) =>
+        Effect.gen(function*() {
+          const { doc } = yield* requireWritable(accountId, docId)
+          const checked = yield* checkedDocJson(input.docJson)
+          const steps = yield* Effect.try({
+            try: () => diffTeamDocToSteps(doc.docJson, checked),
+            catch: () => invalid("Could not compute document edit steps.")
+          })
+          if (steps.length === 0) return { ok: true, version: doc.version, stepsApplied: 0 }
+          const applied = applyTeamDocSteps(doc.docJson, steps)
+          if (!applied.ok) {
+            return yield* Effect.fail(invalid(`The change does not apply: ${applied.reason}`))
+          }
+          if (teamDocJsonByteLength(applied.docJson) > TEAM_DOC_JSON_MAX_BYTES) {
+            return yield* Effect.fail(invalid("The doc is too large."))
+          }
+          const clientId = (input.clientId ?? "agent").trim() || "agent"
+          const actorKind: TeamDocActorKind = input.actorKind ?? "agent"
+          const actorLabel = input.actorLabel?.trim()
+          const agentRunId = input.agentRunId?.trim()
+          for (const stepJson of steps) {
+            doc.version += 1
+            doc.steps.push({
+              version: doc.version,
+              stepJson,
+              clientId,
+              actorKind,
+              ...(actorLabel !== undefined && actorLabel.length > 0 ? { actorLabel } : {}),
+              ...(agentRunId !== undefined && agentRunId.length > 0 ? { agentRunId } : {})
+            })
+          }
+          doc.docJson = applied.docJson
+          touch(doc, accountId)
+          pruneSteps(doc)
+          return { ok: true, version: doc.version, stepsApplied: steps.length }
+        }),
+
       addImage: (accountId, docId, upload) =>
         Effect.gen(function*() {
           const { doc } = yield* requireWritable(accountId, docId)
@@ -431,7 +509,10 @@ export class TeamDocStore extends Context.Service<TeamDocStore, TeamDocStoreApi>
             docId,
             version: input.version,
             steps: input.steps,
-            clientId: input.clientId
+            clientId: input.clientId,
+            ...(input.actorKind !== undefined ? { actorKind: input.actorKind } : {}),
+            ...(input.actorLabel !== undefined ? { actorLabel: input.actorLabel } : {}),
+            ...(input.agentRunId !== undefined ? { agentRunId: input.agentRunId } : {})
           })
           .pipe(Effect.mapError(mapConvexError)),
 
@@ -462,6 +543,19 @@ export class TeamDocStore extends Context.Service<TeamDocStore, TeamDocStoreApi>
       replaceContent: (accountId, docId, docJson) =>
         client
           .mutation<TeamDocPushResult>("teamDocs:replaceContentInternal", { accountId, docId, docJson })
+          .pipe(Effect.mapError(mapConvexError)),
+
+      applyEdit: (accountId, docId, input) =>
+        client
+          .mutation<TeamDocApplyEditResult>("teamDocs:applyEditInternal", {
+            accountId,
+            docId,
+            docJson: input.docJson,
+            ...(input.clientId !== undefined ? { clientId: input.clientId } : {}),
+            ...(input.actorKind !== undefined ? { actorKind: input.actorKind } : {}),
+            ...(input.actorLabel !== undefined ? { actorLabel: input.actorLabel } : {}),
+            ...(input.agentRunId !== undefined ? { agentRunId: input.agentRunId } : {})
+          })
           .pipe(Effect.mapError(mapConvexError)),
 
       addImage: (accountId, docId, upload) =>

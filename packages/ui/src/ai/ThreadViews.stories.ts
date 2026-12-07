@@ -16,7 +16,7 @@ export default defineStories({
   status: "draft",
   tokens: ["--oa-void", "--oa-hairline", "--oa-dock-tile", "--oa-ink-primary", "--oa-ink-inverse", "--oa-ease"],
   args: {
-    view: control.select(["thread", "structure", "changes", "files", "terminal", "preview"], "thread"),
+    view: control.select(["thread", "structure", "changes", "files", "terminal", "preview", "doc"], "thread"),
     split: control.boolean(false)
   },
   render: (h, args, ctx) => {

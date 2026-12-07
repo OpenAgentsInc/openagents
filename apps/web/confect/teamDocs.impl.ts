@@ -15,12 +15,14 @@ import {
 } from "@openagentsinc/shared/team-doc-access";
 import {
   applyTeamDocSteps,
+  diffTeamDocToSteps,
   parseTeamDocJson,
 } from "@openagentsinc/shared/team-doc-schema";
 import {
   EMPTY_TEAM_DOC_JSON,
   TEAM_DOC_RESET_STEP,
   TEAM_DOC_STEPS_KEPT,
+  type TeamDocActorKind,
 } from "@openagentsinc/shared/team-docs";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -49,6 +51,7 @@ import teamDocsSpec, {
 const MAX_DOCS_LISTED = 500;
 const MAX_PEOPLE = 200;
 const MAX_CLIENT_ID_LENGTH = 200;
+const MAX_ACTOR_META_LENGTH = 120;
 /** Old steps deleted per push; more than a push can add, so the log shrinks. */
 const PRUNE_BATCH = TEAM_DOC_STEPS_PER_PUSH_MAX * 2;
 
@@ -265,6 +268,13 @@ const stepsSinceForAccount = (
             version: row.version,
             stepJson: row.stepJson,
             clientId: row.clientId,
+            ...(row.actorKind !== undefined ? { actorKind: row.actorKind } : {}),
+            ...(row.actorLabel !== undefined
+              ? { actorLabel: row.actorLabel }
+              : {}),
+            ...(row.agentRunId !== undefined
+              ? { agentRunId: row.agentRunId }
+              : {}),
           })),
         }
       : {
@@ -306,6 +316,9 @@ const pushStepsForAccount = (params: {
   readonly version: number;
   readonly steps: ReadonlyArray<string>;
   readonly clientId: string;
+  readonly actorKind?: TeamDocActorKind | undefined;
+  readonly actorLabel?: string | undefined;
+  readonly agentRunId?: string | undefined;
 }) =>
   Effect.gen(function* () {
     const doc = yield* requireWritableDoc(params.accountId, params.docId);
@@ -316,6 +329,14 @@ const pushStepsForAccount = (params: {
     }
     if (params.clientId.length > MAX_CLIENT_ID_LENGTH) {
       return yield* invalid("The client id is too long.");
+    }
+    const actorLabel = params.actorLabel?.trim();
+    const agentRunId = params.agentRunId?.trim();
+    if (actorLabel !== undefined && actorLabel.length > MAX_ACTOR_META_LENGTH) {
+      return yield* invalid("The actor label is too long.");
+    }
+    if (agentRunId !== undefined && agentRunId.length > MAX_ACTOR_META_LENGTH) {
+      return yield* invalid("The agent run id is too long.");
     }
     if (params.version !== doc.version) {
       return { ok: false, version: doc.version };
@@ -348,6 +369,15 @@ const pushStepsForAccount = (params: {
           stepJson,
           clientId: params.clientId,
           accountId: params.accountId,
+          ...(params.actorKind !== undefined
+            ? { actorKind: params.actorKind }
+            : {}),
+          ...(actorLabel !== undefined && actorLabel.length > 0
+            ? { actorLabel }
+            : {}),
+          ...(agentRunId !== undefined && agentRunId.length > 0
+            ? { agentRunId }
+            : {}),
           createdMs: now,
         })
         .pipe(Effect.orDie);
@@ -503,6 +533,48 @@ const replaceContentForAccount = (
     return { ok: true, version };
   });
 
+/**
+ * Non-locking edit: diffs the current authoritative doc against `docJson`
+ * inside one transaction and appends real ProseMirror steps (not `"reset"`),
+ * so concurrent human editors rebase cleanly without losing typed text.
+ */
+const applyEditForAccount = (params: {
+  readonly accountId: string;
+  readonly docId: string;
+  readonly docJson: string;
+  readonly clientId?: string | undefined;
+  readonly actorKind?: TeamDocActorKind | undefined;
+  readonly actorLabel?: string | undefined;
+  readonly agentRunId?: string | undefined;
+}) =>
+  Effect.gen(function* () {
+    const doc = yield* requireWritableDoc(params.accountId, params.docId);
+    const checked = yield* checkedDocJson(params.docJson);
+    const steps = yield* Effect.try({
+      try: () => diffTeamDocToSteps(doc.docJson, checked),
+      catch: () => invalid("Could not compute document edit steps."),
+    });
+    if (steps.length === 0) {
+      return { ok: true, version: doc.version, stepsApplied: 0 };
+    }
+    const clientId = (params.clientId ?? "agent").trim() || "agent";
+    const pushed = yield* pushStepsForAccount({
+      accountId: params.accountId,
+      docId: params.docId,
+      version: doc.version,
+      steps,
+      clientId,
+      actorKind: params.actorKind ?? "agent",
+      actorLabel: params.actorLabel,
+      agentRunId: params.agentRunId,
+    });
+    return {
+      ok: pushed.ok,
+      version: pushed.version,
+      stepsApplied: pushed.ok ? steps.length : 0,
+    };
+  });
+
 const generateImageUploadUrlForAccount = (accountId: string, docId: string) =>
   Effect.gen(function* () {
     yield* requireWritableDoc(accountId, docId);
@@ -520,7 +592,33 @@ const attachImageForAccount = (params: {
 }) =>
   Effect.gen(function* () {
     const doc = yield* requireWritableDoc(params.accountId, params.docId);
-    const problem = teamDocImageProblem(params.mimeType, params.byteLength);
+    const callerProblem = teamDocImageProblem(
+      params.mimeType.trim().toLowerCase(),
+      params.byteLength,
+    );
+    if (callerProblem !== null) return yield* invalid(callerProblem);
+    const reader = yield* DatabaseReader;
+    const storedMeta = yield* reader
+      .table("_storage")
+      .get(params.storageId as Id<"_storage">)
+      .pipe(
+        Effect.catchTag("GetByIdFailure", () => Effect.succeed(null)),
+        Effect.orDie,
+      );
+    if (storedMeta === null) {
+      return yield* invalid("The upload was not found.");
+    }
+    // Enforce authoritative _storage metadata instead of trusting caller-reported size or MIME type.
+    const authoritativeByteLength = storedMeta.size;
+    const authoritativeMimeType =
+      storedMeta.contentType !== undefined &&
+      storedMeta.contentType.trim().length > 0
+        ? storedMeta.contentType.split(";")[0]!.trim().toLowerCase()
+        : params.mimeType.trim().toLowerCase();
+    const problem = teamDocImageProblem(
+      authoritativeMimeType,
+      authoritativeByteLength,
+    );
     if (problem !== null) return yield* invalid(problem);
     const url = yield* blobUrl(params.storageId);
     if (url === null) return yield* invalid("The upload was not found.");
@@ -533,8 +631,8 @@ const attachImageForAccount = (params: {
         docId: doc.docId,
         teamId: doc.teamId,
         storageId: params.storageId,
-        mimeType: params.mimeType,
-        byteLength: params.byteLength,
+        mimeType: authoritativeMimeType,
+        byteLength: authoritativeByteLength,
         createdByAccountId: params.accountId,
         createdMs: Date.now(),
       })
@@ -573,7 +671,7 @@ const pushSteps = FunctionImpl.make(
   schema,
   teamDocsSpec,
   "pushSteps",
-  ({ clientId, docId, steps, version }) =>
+  ({ actorKind, actorLabel, agentRunId, clientId, docId, steps, version }) =>
     Effect.gen(function* () {
       const account = yield* CurrentAccount;
       return yield* pushStepsForAccount({
@@ -582,6 +680,9 @@ const pushSteps = FunctionImpl.make(
         version,
         steps,
         clientId,
+        actorKind,
+        actorLabel,
+        agentRunId,
       });
     }),
 );
@@ -629,6 +730,25 @@ const replaceContent = FunctionImpl.make(
     Effect.gen(function* () {
       const account = yield* CurrentAccount;
       return yield* replaceContentForAccount(account.accountId, docId, docJson);
+    }),
+);
+
+const applyEdit = FunctionImpl.make(
+  schema,
+  teamDocsSpec,
+  "applyEdit",
+  ({ actorKind, actorLabel, agentRunId, clientId, docId, docJson }) =>
+    Effect.gen(function* () {
+      const account = yield* CurrentAccount;
+      return yield* applyEditForAccount({
+        accountId: account.accountId,
+        docId,
+        docJson,
+        clientId,
+        actorKind,
+        actorLabel,
+        agentRunId,
+      });
     }),
 );
 
@@ -688,8 +808,26 @@ const pushStepsInternal = FunctionImpl.make(
   schema,
   teamDocsSpec,
   "pushStepsInternal",
-  ({ accountId, clientId, docId, steps, version }) =>
-    pushStepsForAccount({ accountId, docId, version, steps, clientId }),
+  ({
+    accountId,
+    actorKind,
+    actorLabel,
+    agentRunId,
+    clientId,
+    docId,
+    steps,
+    version,
+  }) =>
+    pushStepsForAccount({
+      accountId,
+      docId,
+      version,
+      steps,
+      clientId,
+      actorKind,
+      actorLabel,
+      agentRunId,
+    }),
 );
 
 const createInternal = FunctionImpl.make(
@@ -730,6 +868,30 @@ const replaceContentInternal = FunctionImpl.make(
     replaceContentForAccount(accountId, docId, docJson),
 );
 
+const applyEditInternal = FunctionImpl.make(
+  schema,
+  teamDocsSpec,
+  "applyEditInternal",
+  ({
+    accountId,
+    actorKind,
+    actorLabel,
+    agentRunId,
+    clientId,
+    docId,
+    docJson,
+  }) =>
+    applyEditForAccount({
+      accountId,
+      docId,
+      docJson,
+      clientId,
+      actorKind,
+      actorLabel,
+      agentRunId,
+    }),
+);
+
 const generateImageUploadUrlInternal = FunctionImpl.make(
   schema,
   teamDocsSpec,
@@ -760,6 +922,7 @@ export default GroupImpl.make(schema, teamDocsSpec)
     Layer.provide(create),
     Layer.provide(update),
     Layer.provide(replaceContent),
+    Layer.provide(applyEdit),
     Layer.provide(generateImageUploadUrl),
     Layer.provide(attachImage),
   )
@@ -771,6 +934,7 @@ export default GroupImpl.make(schema, teamDocsSpec)
     Layer.provide(createInternal),
     Layer.provide(updateInternal),
     Layer.provide(replaceContentInternal),
+    Layer.provide(applyEditInternal),
     Layer.provide(generateImageUploadUrlInternal),
     Layer.provide(attachImageInternal),
     Layer.provide(RequireAccount),

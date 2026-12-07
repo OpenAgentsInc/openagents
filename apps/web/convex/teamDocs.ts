@@ -1,5 +1,7 @@
 import registeredFunctions from "../confect/_generated/registeredFunctions/teamDocs";
 
+export const applyEdit = registeredFunctions.applyEdit;
+export const applyEditInternal = registeredFunctions.applyEditInternal;
 export const attachImage = registeredFunctions.attachImage;
 export const attachImageInternal = registeredFunctions.attachImageInternal;
 export const create = registeredFunctions.create;

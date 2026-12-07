@@ -8,6 +8,9 @@ export default Table.make(() =>
     stepJson: Schema.String,
     clientId: Schema.String,
     accountId: Schema.String,
+    actorKind: Schema.optional(Schema.Literals(["human", "agent"])),
+    actorLabel: Schema.optional(Schema.String),
+    agentRunId: Schema.optional(Schema.String),
     createdMs: Schema.Number,
   }),
 ).index("by_doc_version", ["docId", "version"]);

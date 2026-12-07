@@ -3,6 +3,7 @@
  */
 
 export type TeamDocAccess = "team" | "people"
+export type TeamDocActorKind = "human" | "agent"
 
 export const TEAM_DOC_TITLE_MAX = 120
 export const TEAM_DOC_IMAGE_MAX_BYTES = 10 * 1024 * 1024
@@ -46,6 +47,10 @@ export interface TeamDocStep {
   readonly version: number
   readonly stepJson: string
   readonly clientId: string
+  /** Whether a human or an agent acting for a signed-in user made this step. */
+  readonly actorKind?: TeamDocActorKind | undefined
+  readonly actorLabel?: string | undefined
+  readonly agentRunId?: string | undefined
 }
 
 export interface TeamDocStepsSince {
@@ -57,6 +62,12 @@ export interface TeamDocPushResult {
   /** False when `version` was stale; fetch the new steps, rebase and retry. */
   readonly ok: boolean
   readonly version: number
+}
+
+export interface TeamDocApplyEditResult {
+  readonly ok: boolean
+  readonly version: number
+  readonly stepsApplied: number
 }
 
 /** The empty document: one empty paragraph. */

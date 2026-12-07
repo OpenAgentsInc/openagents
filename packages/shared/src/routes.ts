@@ -16,7 +16,13 @@ export const AppRoute = Route.union({
   SarahSession: Route.make("/sarah/:sessionToken", {
     params: { sessionToken: Schema.String }
   }),
-  Login: Route.make("/login"),
+  Login: Route.make("/login", {
+    search: {
+      next: Schema.optional(Schema.String),
+      return_to: Schema.optional(Schema.String),
+      error: Schema.optional(Schema.String)
+    }
+  }),
   Claim: Route.make("/claim"),
   ChatIndex: Route.make("/chat"),
   Conversation: Route.make("/chat/:id", { params: { id: Schema.String } }),

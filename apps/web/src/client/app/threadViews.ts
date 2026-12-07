@@ -40,6 +40,8 @@ export const isAppThreadViewBacked = (caps: AppThreadViewCaps, view: AppThreadVi
       return caps.terminal
     case "preview":
       return false
+    case "doc":
+      return true
   }
 }
 
@@ -58,9 +60,11 @@ export const isAppThreadViewDockAvailable = (model: AppModel): boolean =>
 
 /** The view on screen. The stream is the only view when the dock is hidden. */
 export const activeAppThreadView = (model: AppModel): AppThreadViewName =>
-  isAppThreadViewDockAvailable(model) && isAppThreadViewBacked(model.threadViewCaps, model.threadView)
-    ? model.threadView
-    : "thread"
+  model.activeView === "chat" && !model.focusMode && model.threadView === "doc"
+    ? "doc"
+    : isAppThreadViewDockAvailable(model) && isAppThreadViewBacked(model.threadViewCaps, model.threadView)
+      ? model.threadView
+      : "thread"
 
 /** This shell's messages in the shape the Structure view reads. */
 export const toStructureMessages = (messages: ReadonlyArray<AppMessage>): ReadonlyArray<ChatMessage> =>

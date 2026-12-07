@@ -385,6 +385,49 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
         )
       )
     }
+    if (command === "docs") {
+      const trimmed = args.trim()
+      const split = $.model.isWide && !$.model.isMobile
+      if (trimmed.length === 0) {
+        return $.evolve({
+          threadView: "doc" as const,
+          threadViewSplit: split
+        })
+      }
+      const docPrompt = [
+        `Create or update a living team doc using the docs tools (docs_create / docs_edit).`,
+        $.model.activeTeamId ? `Target teamId: ${$.model.activeTeamId}.` : "Ask which team to publish into if none is active.",
+        $.model.threadDocId ? `Currently open docId: ${$.model.threadDocId}.` : "",
+        `Request: ${trimmed}`,
+        `Use concise clarifying questions only if essential, otherwise draft immediately with Markdown and share the doc link.`
+      ]
+        .filter((line) => line.length > 0)
+        .join("\n")
+      const startCmd = Command.map(
+        StartTurnCommand.make({
+          sessionId: $.model.sessionId,
+          task: docPrompt,
+          model: $.model.model,
+          effort: $.model.effort,
+          gated: $.model.gated,
+          mode: $.model.executionMode,
+          ...($.model.activeEnvId ? { environmentId: $.model.activeEnvId } : {}),
+          ...($.model.activeTeamId ? { teamId: $.model.activeTeamId } : {}),
+          ...($.model.activeProjectId ? { projectId: $.model.activeProjectId } : {})
+        }),
+        () => Component.noop
+      )
+      return $.evolve({
+        threadView: "doc" as const,
+        threadViewSplit: split,
+        pendingPrompt: {
+          sessionId: $.model.sessionId,
+          text: `/docs ${trimmed}`,
+          minCount: messageCount
+        },
+        pendingSteers: []
+      }).run(startCmd)
+    }
     if (command === "compact") {
       const compactTask =
         args.trim().length > 0
@@ -940,8 +983,10 @@ export const renderWorkspaceHeader = (
   const useMark = focus || model.isMobile
   const title = workspaceHeaderTitle(ctx)
   // An empty chat with no project has nothing to name, so the header shows no words.
+  // Team Docs pages name themselves ("Docs" or the open doc title) and must not be
+  // hidden behind teamContextReady while the sidebar is open or projects load.
   const titleHidden =
-    (ctx.teamsProjectsUi && !ctx.teamContextReady) ||
+    (ctx.teamsProjectsUi && !ctx.teamContextReady && ctx.teamDocs === null) ||
     (ctx.onChatScreen && ctx.sessionTitle.length === 0 && ctx.headerProject === null)
   return ShellHeader(h, {
     attrs: {

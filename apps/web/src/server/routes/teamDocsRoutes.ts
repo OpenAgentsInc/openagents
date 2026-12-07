@@ -5,6 +5,7 @@
 import { Effect, Layer, Schema } from "effect"
 import { HttpRouter } from "effect/http"
 import { teamDocImageProblem } from "@openagentsinc/shared/team-doc-access.ts"
+import { markdownToTeamDocJson } from "@openagentsinc/shared/team-doc-schema.ts"
 import { TEAM_DOC_IMAGE_MAX_BYTES } from "@openagentsinc/shared/team-docs.ts"
 import {
   ApiRouteSharedContext,
@@ -74,6 +75,13 @@ const ROUTE_PUSH_DOC_STEPS: DeclaredRouteSpec = {
   summary: "Add edits to a team doc on top of a version"
 }
 
+const ROUTE_APPLY_DOC_EDIT: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/teams/:id/docs/:docId/edit",
+  authScope: "team_member",
+  summary: "Apply a non-locking diff edit (ProseMirror JSON or Markdown) to a team doc as real steps"
+}
+
 export const TEAM_DOCS_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_LIST_DOCS,
   ROUTE_CREATE_DOC,
@@ -82,16 +90,19 @@ export const TEAM_DOCS_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_REPLACE_DOC_CONTENT,
   ROUTE_ADD_DOC_IMAGE,
   ROUTE_DOC_STEPS_SINCE,
-  ROUTE_PUSH_DOC_STEPS
+  ROUTE_PUSH_DOC_STEPS,
+  ROUTE_APPLY_DOC_EDIT
 ]
 
 const TeamDocAccessBody = Schema.Literals(["team", "people"])
+const TeamDocActorKindBody = Schema.Literals(["human", "agent"])
 
 const CreateTeamDocBody = Schema.Struct({
   title: Schema.String,
   access: TeamDocAccessBody,
   memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
-  docJson: Schema.optional(Schema.String)
+  docJson: Schema.optional(Schema.String),
+  markdown: Schema.optional(Schema.String)
 })
 
 const PatchTeamDocBody = Schema.Struct({
@@ -111,7 +122,19 @@ const AddTeamDocImageBody = Schema.Struct({
 const PushTeamDocStepsBody = Schema.Struct({
   version: Schema.Number,
   steps: Schema.Array(Schema.String),
-  clientId: Schema.String
+  clientId: Schema.String,
+  actorKind: Schema.optional(TeamDocActorKindBody),
+  actorLabel: Schema.optional(Schema.String),
+  agentRunId: Schema.optional(Schema.String)
+})
+
+const ApplyTeamDocEditBody = Schema.Struct({
+  docJson: Schema.optional(Schema.String),
+  markdown: Schema.optional(Schema.String),
+  clientId: Schema.optional(Schema.String),
+  actorKind: Schema.optional(TeamDocActorKindBody),
+  actorLabel: Schema.optional(Schema.String),
+  agentRunId: Schema.optional(Schema.String)
 })
 
 const NO_STORE = { "cache-control": "no-store" }
@@ -158,11 +181,17 @@ export const TeamDocsRoutes = HttpRouter.addAll(
             const principal = yield* authenticate(req)
             const teamId = yield* readSessionId
             const body = yield* decodeJsonBody(CreateTeamDocBody, req)
+            const initialDocJson =
+              body.docJson !== undefined
+                ? body.docJson
+                : body.markdown !== undefined
+                  ? markdownToTeamDocJson(body.markdown)
+                  : undefined
             const { docId } = yield* docs.create(principal.accountId, teamId, {
               title: body.title,
               access: body.access,
               memberAccountIds: body.memberAccountIds ?? [],
-              docJson: body.docJson
+              docJson: initialDocJson
             })
             const doc = yield* docs.get(principal.accountId, docId)
             return yield* jsonResponse({ docId, doc }, 201)
@@ -274,6 +303,43 @@ export const TeamDocsRoutes = HttpRouter.addAll(
             }
             const result = yield* docs.pushSteps(principal.accountId, docId, body)
             return yield* jsonResponse(result, 200)
+          }).pipe(Effect.catch(mapDocError))
+      ),
+
+      declareRoute(
+        ROUTE_APPLY_DOC_EDIT,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const teamId = yield* readSessionId
+            const docId = yield* readDocId
+            const body = yield* decodeJsonBody(ApplyTeamDocEditBody, req)
+            if ((yield* findDoc(principal.accountId, teamId, docId)) === null) {
+              return yield* jsonError(404, "Doc not found.")
+            }
+            const targetDocJson =
+              body.docJson !== undefined
+                ? body.docJson
+                : body.markdown !== undefined
+                  ? markdownToTeamDocJson(body.markdown)
+                  : null
+            if (targetDocJson === null) {
+              return yield* jsonError(400, "Provide either docJson or markdown.")
+            }
+            const result = yield* docs.applyEdit(principal.accountId, docId, {
+              docJson: targetDocJson,
+              ...(body.clientId !== undefined ? { clientId: body.clientId } : {}),
+              ...(body.actorKind !== undefined ? { actorKind: body.actorKind } : {}),
+              ...(body.actorLabel !== undefined ? { actorLabel: body.actorLabel } : {}),
+              ...(body.agentRunId !== undefined ? { agentRunId: body.agentRunId } : {})
+            })
+            return yield* jsonResponse(
+              {
+                ...result,
+                docUrl: `/teams/${encodeURIComponent(teamId)}/docs/${encodeURIComponent(docId)}`
+              },
+              200
+            )
           }).pipe(Effect.catch(mapDocError))
       )
     ]

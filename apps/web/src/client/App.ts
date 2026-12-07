@@ -1736,6 +1736,10 @@ export const App = AppSpec.make({
                   RequestedOpenHome: () => AppMessage.RequestedOpenPath({ url: "/" }),
                   RequestedOpenEnvironments: () => AppMessage.OpenedEnvironments(),
                   RequestedOpenTeams: () => AppMessage.OpenedTeams(),
+                  RequestedOpenDocs: () =>
+                    effectiveTeamId !== null
+                      ? AppMessage.OpenedTeamDocs({ teamId: effectiveTeamId, docId: null })
+                      : AppMessage.OpenedTeams(),
                   RequestedOpenProjects: () => AppMessage.OpenedProjects(),
                   RequestedPickFolder: () => AppMessage.RequestedPickFolder(),
                   RequestedDesktopSignIn: () => AppMessage.RequestedDesktopSignIn(),

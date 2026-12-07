@@ -47,10 +47,15 @@ export const TeamDocDetailSchema = Schema.Struct({
 })
 export type TeamDocDetailWire = typeof TeamDocDetailSchema.Type
 
+export const TeamDocActorKindSchema = Schema.Literals(["human", "agent"])
+
 export const TeamDocStepSchema = Schema.Struct({
   version: Schema.Number,
   stepJson: Schema.String,
-  clientId: Schema.String
+  clientId: Schema.String,
+  actorKind: Schema.optional(TeamDocActorKindSchema),
+  actorLabel: Schema.optional(Schema.String),
+  agentRunId: Schema.optional(Schema.String)
 })
 
 export const TeamDocStepsSchema = Schema.Struct({

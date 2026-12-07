@@ -1,9 +1,10 @@
-import { RingGlyph } from "@openagentsinc/ui"
+import { RingGlyph, type UiSlot } from "@openagentsinc/ui"
 import { ThreadStructure, ThreadViewDock, ThreadViewPane } from "@openagentsinc/ui/ai"
 import { LazyTerminalWorkspace } from "@openagentsinc/ui/terminal"
 import { PreviewPane } from "@openagentsinc/ui/workbench"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 import { ThreadWorkspaceView } from "../components/ThreadWorkspaceView.ts"
+import { TeamDocsPage } from "../pages/TeamDocsPage.ts"
 import {
   AppMessage,
   type AppModel,
@@ -22,7 +23,7 @@ export interface ThreadViewContext {
 
 /** The view on screen. The stream is the only view when the dock is hidden. */
 export const activeThreadView = (model: AppModel, ctx: ThreadViewContext): ThreadViewName =>
-  ctx.available ? model.threadView : "thread"
+  ctx.available || model.threadView === "doc" ? model.threadView : "thread"
 
 /** True when the view sits beside the stream instead of replacing it. */
 export const threadViewIsColumn = (model: AppModel, ctx: ThreadViewContext): boolean =>
@@ -64,19 +65,29 @@ export const renderThreadViewPane = (h: AppViewH, model: AppModel, ctx: ThreadVi
   if (view === "thread") return null
   const sessionId = model.sessionId
 
-  const content = () => {
-    switch (view) {
-      case "structure":
-        return h.div.class("oa-thread-view-scroll").children(
+  const wrap = <R>(children: UiSlot<AppMessage, R>) =>
+    ThreadViewPane(h, {
+      view,
+      column: threadViewIsColumn(model, ctx),
+      onClose: AppMessage.SelectedThreadView({ view: "thread" }),
+      children
+    })
+
+  switch (view) {
+    case "structure":
+      return wrap(
+        h.div.class("oa-thread-view-scroll").children(
           ThreadStructure(h, {
             messages: ctx.messages,
             onOpen: ({ messageId, messageIndex }) =>
               AppMessage.OpenedStructurePoint({ messageId, messageIndex })
           })
         )
-      case "changes":
-      case "files":
-        return h.div.class("oa-thread-view-scroll").children(
+      )
+    case "changes":
+    case "files":
+      return wrap(
+        h.div.class("oa-thread-view-scroll").children(
           ThreadWorkspaceView(h, {
             key: `thread-workspace-${sessionId}`,
             props: { sessionId, view, canEdit: ctx.canEdit, isDesktop: ctx.isDesktop },
@@ -85,8 +96,10 @@ export const renderThreadViewPane = (h: AppViewH, model: AppModel, ctx: ThreadVi
             }
           })
         )
-      case "terminal":
-        return LazyTerminalWorkspace(h, {
+      )
+    case "terminal":
+      return wrap(
+        LazyTerminalWorkspace(h, {
           key: `view-pty-${sessionId}`,
           props: { sessionId, dockMode: "inspector" },
           onEmit: (ev) => {
@@ -108,8 +121,10 @@ export const renderThreadViewPane = (h: AppViewH, model: AppModel, ctx: ThreadVi
                 h.span(result._tag === "Failure" ? "The terminal didn't load. Reload." : "Loading")
               )
         })
-      case "preview":
-        return PreviewPane(h, {
+      )
+    case "preview":
+      return wrap(
+        PreviewPane(h, {
           key: `view-preview-${sessionId}`,
           props: { sessionId, floating: model.previewMiniPlayerOpen },
           onEmit: {
@@ -119,20 +134,40 @@ export const renderThreadViewPane = (h: AppViewH, model: AppModel, ctx: ThreadVi
             UpdatedSession: ({ session }) => AppMessage.UpdatedPreviewSession({ session })
           }
         })
-    }
+      )
+    case "doc":
+      return wrap(
+        model.activeTeamId !== null
+          ? TeamDocsPage(h, {
+              key: `thread-doc-${model.activeTeamId}-${model.threadDocId ?? "list"}`,
+              props: {
+                teamId: model.activeTeamId,
+                docId: model.threadDocId,
+                shareOpen: model.teamDocShareOpen
+              },
+              onEmit: {
+                OpenedDoc: (opened) => AppMessage.OpenedThreadDoc({ docId: opened.docId }),
+                ChangedHeader: ({ title, sync }) => AppMessage.ChangedTeamDocHeader({ title, sync }),
+                ClosedShare: () => AppMessage.SetTeamDocShare({ open: false })
+              }
+            })
+          : h.div
+              .class("oa-thread-view-note")
+              .attrs({ "data-testid": "thread-doc-no-team" })
+              .children(h.span("Choose a team in the sidebar to open or create Docs."))
+      )
   }
-
-  return ThreadViewPane(h, {
-    view,
-    column: threadViewIsColumn(model, ctx),
-    onClose: AppMessage.SelectedThreadView({ view: "thread" }),
-    children: content()
-  })
 }
 
 export const threadViewsUpdateHandlers = defineAppUpdateHandlers({
   SelectedThreadView: ($, { view }) => $.evolve({ threadView: view }),
   ToggledThreadViewSplit: ($) => $.evolve({ threadViewSplit: !$.model.threadViewSplit }),
+  OpenedThreadDoc: ($, { docId }) =>
+    $.evolve({
+      threadView: "doc" as const,
+      threadDocId: docId,
+      teamDocShareOpen: false
+    }),
   // `>` on a Structure row opens that point in the stream.
   OpenedStructurePoint: ($, { messageId, messageIndex }) =>
     $.evolve({

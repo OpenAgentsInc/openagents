@@ -137,7 +137,16 @@ const stepsOf = (raw: unknown): TeamDocStepsSince | null => {
       const stepJson = text(step, "stepJson")
       return typeof stepVersion !== "number" || stepJson === null
         ? []
-        : [{ version: stepVersion, stepJson, clientId: text(step, "clientId") ?? "" }]
+        : [{
+          version: stepVersion,
+          stepJson,
+          clientId: text(step, "clientId") ?? "",
+          ...(field(step, "actorKind") === "human" || field(step, "actorKind") === "agent"
+            ? { actorKind: field(step, "actorKind") as "human" | "agent" }
+            : {}),
+          ...(text(step, "actorLabel") !== null ? { actorLabel: text(step, "actorLabel")! } : {}),
+          ...(text(step, "agentRunId") !== null ? { agentRunId: text(step, "agentRunId")! } : {})
+        }]
     })
   }
 }

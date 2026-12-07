@@ -8,6 +8,7 @@ import { IdeWorkspaceQueries } from "../../services/IdeWorkspace.ts"
 import { isElectronLocalModelHost } from "../bridge.ts"
 import { AppMsg } from "../msg.ts"
 import { type AppModel } from "../schemas.ts"
+import { renderAppDocsPane } from "./docsView.ts"
 import {
   activeAppThreadView,
   appThreadViews,
@@ -98,6 +99,15 @@ export const renderAppThreadViewPane = (h: Html.H<AppMsg>, model: AppModel, colu
                 h.span(result._tag === "Failure" ? "The terminal didn't load. Reload." : "Loading")
               )
         })
+      case "doc": {
+        const teamId = model.docs.teamId.length > 0 ? model.docs.teamId : (model.tp.activeTeamId ?? "")
+        return teamId.length > 0
+          ? renderAppDocsPane(h, { ...model, docs: { ...model.docs, teamId } })
+          : h.div
+              .class("oa-thread-view-note")
+              .attrs({ "data-testid": "app-thread-doc-no-team" })
+              .children(h.span("Choose a team in the sidebar to open or create Docs."))
+      }
     }
   }
 

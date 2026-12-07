@@ -69,10 +69,15 @@ export const TeamDocDetailResult = Schema.Struct({
 });
 export type TeamDocDetailResult = typeof TeamDocDetailResult.Type;
 
+export const TeamDocActorKindSchema = Schema.Literals(["human", "agent"]);
+
 export const TeamDocStepResult = Schema.Struct({
   version: Schema.Number,
   stepJson: Schema.String,
   clientId: Schema.String,
+  actorKind: Schema.optional(TeamDocActorKindSchema),
+  actorLabel: Schema.optional(Schema.String),
+  agentRunId: Schema.optional(Schema.String),
 });
 export type TeamDocStepResult = typeof TeamDocStepResult.Type;
 
@@ -87,6 +92,13 @@ export const TeamDocPushResult = Schema.Struct({
   version: Schema.Number,
 });
 export type TeamDocPushResult = typeof TeamDocPushResult.Type;
+
+export const TeamDocApplyEditResult = Schema.Struct({
+  ok: Schema.Boolean,
+  version: Schema.Number,
+  stepsApplied: Schema.Number,
+});
+export type TeamDocApplyEditResult = typeof TeamDocApplyEditResult.Type;
 
 const OkResult = Schema.Struct({ ok: Schema.Boolean });
 const CreatedResult = Schema.Struct({ docId: Schema.String });
@@ -106,6 +118,17 @@ const pushStepsArgs = {
   version: Schema.Number,
   steps: Schema.Array(Schema.String),
   clientId: Schema.String,
+  actorKind: Schema.optional(TeamDocActorKindSchema),
+  actorLabel: Schema.optional(Schema.String),
+  agentRunId: Schema.optional(Schema.String),
+};
+const applyEditArgs = {
+  docId: Schema.String,
+  docJson: Schema.String,
+  clientId: Schema.optional(Schema.String),
+  actorKind: Schema.optional(TeamDocActorKindSchema),
+  actorLabel: Schema.optional(Schema.String),
+  agentRunId: Schema.optional(Schema.String),
 };
 const createArgs = {
   teamId: Schema.String,
@@ -186,6 +209,14 @@ export default GroupSpec.make()
   )
   .addFunction(
     FunctionSpec.publicMutation({
+      name: "applyEdit",
+      args: () => applyEditArgs,
+      returns: () => TeamDocApplyEditResult,
+      error: () => TeamDocErrorUnion,
+    }).middleware(RequireAccount),
+  )
+  .addFunction(
+    FunctionSpec.publicMutation({
       name: "generateImageUploadUrl",
       args: () => docArgs,
       returns: () => UploadUrlResult,
@@ -257,6 +288,14 @@ export default GroupSpec.make()
       name: "replaceContentInternal",
       args: () => ({ ...account, ...replaceContentArgs }),
       returns: () => TeamDocPushResult,
+      error: () => TeamDocErrorUnion,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "applyEditInternal",
+      args: () => ({ ...account, ...applyEditArgs }),
+      returns: () => TeamDocApplyEditResult,
       error: () => TeamDocErrorUnion,
     }),
   )

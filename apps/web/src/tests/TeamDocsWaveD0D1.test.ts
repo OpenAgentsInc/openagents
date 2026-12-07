@@ -1,0 +1,297 @@
+// @vitest-environment happy-dom
+import { describe, expect, it } from "@effect/vitest"
+import { Effect, Layer, Schema, Stream } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { HtmlPlay, ssr } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { markdownToTeamDocJson } from "@openagentsinc/shared/team-doc-schema.ts"
+import { parseLeadingSlashCommand } from "../../../../packages/ui/src/ai/composer/types.ts"
+import { LoginPage } from "../client/pages/LoginPage.ts"
+import { Sidebar } from "../client/components/Sidebar.ts"
+import { makeInitialAppModel } from "../client/slices/AppTypes.ts"
+import { renderWorkspaceHeader } from "../client/slices/SessionViewSlice.ts"
+import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
+import { WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
+import { API_ROUTE_AUTH_POLICY } from "../server/routes/routeAuth.ts"
+import { TeamDocStore } from "../server/TeamDocStore.ts"
+import { TeamProjectStore } from "../server/TeamProjectStore.ts"
+import { DocsMcpToolkit, makeDocsToolkitHandlers } from "../mcp/DocsControlPlane.ts"
+import { McpCurrentAccount } from "../mcp/OAuthServer.ts"
+
+describe("Docs Waves D0 & D1 (#14466)", () => {
+  it("registers all Team Docs REST routes (including /steps and /edit) in API_ROUTE_AUTH_POLICY", () => {
+    const required = [
+      "GET /api/teams/:id/docs",
+      "POST /api/teams/:id/docs",
+      "GET /api/teams/:id/docs/:docId",
+      "PATCH /api/teams/:id/docs/:docId",
+      "PUT /api/teams/:id/docs/:docId/content",
+      "POST /api/teams/:id/docs/:docId/images",
+      "GET /api/teams/:id/docs/:docId/steps",
+      "POST /api/teams/:id/docs/:docId/steps",
+      "POST /api/teams/:id/docs/:docId/edit"
+    ]
+    for (const key of required) {
+      expect(API_ROUTE_AUTH_POLICY[key]).toBe("team_member")
+    }
+  })
+
+  it.effect("renders LoginPage OAuth links with ?next= immediately on SSR before hydration (Wave D0)", () =>
+    Effect.gen(function*() {
+      const route = AppRoute.Login({
+        search: { next: "/teams/team_1/docs/doc_1" }
+      })
+      expect(route.search.next).toBe("/teams/team_1/docs/doc_1")
+      const rendered = yield* ssr(LoginPage, {
+        initialNextPath: route.search.next
+      })
+      expect(rendered.html).toContain(
+        "/api/auth/workos/oauth/start?provider=GoogleOAuth&amp;next=%2Fteams%2Fteam_1%2Fdocs%2Fdoc_1"
+      )
+      expect(rendered.html).toContain(
+        "/api/auth/workos/oauth/start?provider=AppleOAuth&amp;next=%2Fteams%2Fteam_1%2Fdocs%2Fdoc_1"
+      )
+    }).pipe(Effect.provide(Layer.mergeAll(TestHost.layer(), WorkspaceQueriesSsr, SessionCommandsNoop)))
+  )
+
+  it.effect("shows Web Sidebar Docs row when a team is active and emits RequestedOpenDocs (Wave D0)", () =>
+    Effect.gen(function*() {
+      const SidebarHostMsg = UiSchema.TaggedEnum({
+        OpenedDocs: {}
+      })
+      const SidebarHost = Html.component({
+        name: "SidebarDocsHost",
+        props: Schema.Struct({ activeTeamId: Schema.NullOr(Schema.String) }),
+        model: Schema.Struct({ openedCount: Schema.Number }),
+        message: SidebarHostMsg
+      }).make({
+        init: () => ({ openedCount: 0 }),
+        update: {
+          OpenedDocs: ($) => $.evolve({ openedCount: $.model.openedCount + 1 })
+        },
+        view: (h, model) =>
+          h.div.children(
+            h.span.attrs({ "data-testid": "opened-docs-count" }).children(String(model.openedCount)),
+            Sidebar(h, {
+              key: `sb-${h.props.activeTeamId ?? "personal"}`,
+              props: {
+                activeSessionId: "",
+                refreshNonce: 0,
+                activeTeamId: h.props.activeTeamId,
+                activeRouteTag: "TeamDoc",
+                signedIn: true,
+                showTeams: true,
+                showProjects: true,
+                teams:
+                  h.props.activeTeamId !== null
+                    ? [
+                        {
+                          id: h.props.activeTeamId,
+                          name: "Alpha",
+                          slug: "alpha",
+                          description: "",
+                          plan: "pro",
+                          status: "active",
+                          role: "owner",
+                          memberCount: 2,
+                          projectCount: 1,
+                          createdAtMs: 1,
+                          updatedAtMs: 1,
+                          defaultModel: null,
+                          allowGuestAccess: false,
+                          ownerAccountId: "acct_owner"
+                        }
+                      ]
+                    : []
+              },
+              onEmit: (ev) => (ev._tag === "RequestedOpenDocs" ? SidebarHostMsg.OpenedDocs() : undefined)
+            })
+          )
+      })
+
+      const personal = yield* HtmlPlay.make(SidebarHost, { activeTeamId: null })
+      yield* TestHost.settle
+      yield* personal.expect(Locator.testId("sidebar-docs-btn")).toBeAbsent()
+
+      const withTeam = yield* HtmlPlay.make(SidebarHost, { activeTeamId: "team_alpha" })
+      yield* TestHost.settle
+      yield* withTeam.expect(Locator.testId("sidebar-docs-btn")).toExist()
+      yield* withTeam.click(Locator.testId("sidebar-docs-btn"))
+      yield* TestHost.settle
+      yield* withTeam.expect(Locator.testId("opened-docs-count")).toHaveText("1")
+    }).pipe(Effect.provide(Layer.mergeAll(TestHost.layer(), WorkspaceQueriesSsr, SessionCommandsNoop)))
+  )
+
+  it.effect("keeps Web header doc title visible even when sidebar is open and teamContextReady is false (Wave D0)", () =>
+    Effect.gen(function*() {
+      const HeaderMsg = UiSchema.TaggedEnum({ Noop: {} })
+      const HeaderHarness = Html.component({
+        name: "DocHeaderHarness",
+        props: Schema.Struct({}),
+        model: Schema.Struct({}),
+        message: HeaderMsg
+      }).make({
+        init: () => ({}),
+        update: { Noop: ($) => $.model },
+        view: (h) => {
+          const model = {
+            ...makeInitialAppModel(AppRoute.TeamDoc({ params: { teamId: "team_1", docId: "doc_1" } })),
+            sidebarOpen: true,
+            teamDocTitle: "Architecture Spec"
+          }
+          return renderWorkspaceHeader(h as never, model, {
+            extendedUi: false,
+            teamsProjectsUi: true,
+            teamContextReady: false,
+            activeTeamId: "team_1",
+            teams: [],
+            projects: [],
+            onChatScreen: false,
+            onProjectsScreen: false,
+            onProjectWorkspaceScreen: false,
+            onTeamsScreen: false,
+            teamDocs: { teamId: "team_1", docId: "doc_1" },
+            onEnvironmentsScreen: false,
+            onSettingsScreen: false,
+            settingsSection: null,
+            workspaceProject: null,
+            headerProject: null,
+            sessionTitle: "",
+            teamDocTitle: "Architecture Spec",
+            status: "ready",
+            isEmptyChat: true,
+            isLoadingConversation: false,
+            isDesktop: false,
+            authStatus: null,
+            fullChatCopyText: "",
+            effectiveCreditsMicros: 0,
+            usageSummary: null,
+            sessionContextPct: 0
+          }) as never
+        }
+      })
+      const rendered = yield* ssr(HeaderHarness, {})
+      expect(rendered.html).toContain("Architecture Spec")
+      expect(rendered.html).not.toContain("oa-shell-header-title oa-sr-only")
+    }).pipe(Effect.provide(TestHost.layer()))
+  )
+
+  it("parses /docs leading slash command for chat-native living docs (Wave D1)", () => {
+    expect(parseLeadingSlashCommand("/docs")).toEqual({ command: "docs", args: "" })
+    expect(parseLeadingSlashCommand("/docs Q4 Launch Spec")).toEqual({
+      command: "docs",
+      args: "Q4 Launch Spec"
+    })
+  })
+
+  it.effect("supports non-locking step edits with agent attribution and enforces viewer ceiling via MCP tools (Wave D1)", () =>
+    Effect.gen(function*() {
+      const teams = TeamProjectStore.makeMemory()
+      const docs = TeamDocStore.makeMemory(teams)
+
+      const team = yield* teams.createTeam("acct_owner", {
+        name: "Docs Lab",
+        description: ""
+      })
+      const invite = yield* teams.inviteMember("acct_owner", team.id, {
+        email: "viewer@example.com",
+        role: "viewer"
+      })
+      yield* teams.acceptInvitation("acct_viewer", invite.invitation!.id, {
+        email: "viewer@example.com",
+        displayName: "Viewer"
+      })
+
+      const toolkit = yield* DocsMcpToolkit.pipe(
+        Effect.provide(makeDocsToolkitHandlers({ docs }))
+      )
+
+      const asAccount = (accountId: string) =>
+        Layer.succeed(McpCurrentAccount, {
+          accountId,
+          kind: "person",
+          label: accountId,
+          sessionId: `sess_${accountId}`,
+          scopes: ["mcp:read", "mcp:write"],
+          origin: "https://openagents.com"
+        })
+
+      const callTool = <K extends keyof typeof DocsMcpToolkit.tools>(
+        accountId: string,
+        name: K,
+        params: Record<string, unknown>
+      ) =>
+        toolkit.handle(name, params as never).pipe(
+          Effect.flatMap((stream) => Stream.runCollect(stream)),
+          Effect.map((items) => items[items.length - 1]!),
+          Effect.provide(asAccount(accountId))
+        )
+
+      // Owner creates a doc with Markdown via docs_create
+      const created = yield* callTool("acct_owner", "docs_create", {
+        teamId: team.id,
+        title: "Living Spec",
+        access: "team",
+        markdown: "# Intro\n\nInitial paragraph."
+      })
+      expect(created.isFailure).toBe(false)
+      const createdRes = created.result as {
+        readonly docId: string
+        readonly docUrl: string
+      }
+      expect(createdRes.docId.startsWith("doc_")).toBe(true)
+      expect(createdRes.docUrl).toBe(`/teams/${team.id}/docs/${createdRes.docId}`)
+
+      // Non-locking edit via docs_edit appends real ProseMirror steps (never "reset") with agent attribution
+      const edited = yield* callTool("acct_owner", "docs_edit", {
+        docId: createdRes.docId,
+        markdown: "# Intro\n\nInitial paragraph.\n\n## Next Steps\n\n- Ship Wave D1",
+        actorLabel: "Agent Q",
+        agentRunId: "run_42"
+      })
+      expect(edited.isFailure).toBe(false)
+      const editedRes = edited.result as {
+        readonly ok: boolean
+        readonly version: number
+        readonly stepsApplied: number
+      }
+      expect(editedRes.ok).toBe(true)
+      expect(editedRes.stepsApplied).toBeGreaterThan(0)
+      expect(editedRes.version).toBe(editedRes.stepsApplied)
+
+      // Steps carry actorKind: "agent" and no "reset"
+      const stepsSince = yield* docs.stepsSince("acct_owner", createdRes.docId, 0)
+      expect(stepsSince.steps.length).toBe(editedRes.stepsApplied)
+      expect(stepsSince.steps.every((s) => s.stepJson !== "reset")).toBe(true)
+      expect(stepsSince.steps[0]?.actorKind).toBe("agent")
+      expect(stepsSince.steps[0]?.actorLabel).toBe("Agent Q")
+      expect(stepsSince.steps[0]?.agentRunId).toBe("run_42")
+
+      // docs_get returns clean Markdown
+      const fetched = yield* callTool("acct_viewer", "docs_get", { docId: createdRes.docId })
+      expect(fetched.isFailure).toBe(false)
+      const fetchedRes = fetched.result as { readonly canWrite: boolean; readonly markdown: string }
+      expect(fetchedRes.canWrite).toBe(false)
+      expect(fetchedRes.markdown).toContain("## Next Steps")
+
+      // Permission ceiling: viewer invoking docs_edit is strictly refused
+      const viewerEdit = yield* Effect.result(
+        callTool("acct_viewer", "docs_edit", {
+          docId: createdRes.docId,
+          markdown: "# Hijacked"
+        })
+      )
+      expect(viewerEdit._tag).toBe("Failure")
+
+      // Direct store applyEdit also works cleanly on ProseMirror JSON
+      const applied = yield* docs.applyEdit("acct_owner", createdRes.docId, {
+        docJson: markdownToTeamDocJson("# Intro\n\nUpdated directly."),
+        actorKind: "agent"
+      })
+      expect(applied.ok).toBe(true)
+      expect(applied.stepsApplied).toBeGreaterThan(0)
+    })
+  )
+})

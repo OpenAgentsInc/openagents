@@ -572,6 +572,27 @@ describe("Team docs", () => {
         expect(
           (yield* c.query(refs.internal.teamDocs.stepsSinceInternal, { accountId: bob.subject, docId, version: 1 })).steps
         ).toEqual([{ version: 2, stepJson: TEAM_DOC_RESET_STEP, clientId: "" }])
+        // Non-locking agent edit via applyEditInternal emits real ProseMirror steps with agent attribution.
+        const applied = yield* c.mutation(refs.internal.teamDocs.applyEditInternal, {
+          accountId: bob.subject,
+          docId,
+          docJson: paragraphDoc("Second page refined"),
+          actorKind: "agent",
+          actorLabel: "Agent Q",
+          agentRunId: "run_99"
+        })
+        expect(applied.ok).toBe(true)
+        expect(applied.stepsApplied).toBeGreaterThan(0)
+        const afterEdit = yield* c.query(refs.internal.teamDocs.stepsSinceInternal, {
+          accountId: alice.subject,
+          docId,
+          version: 2
+        })
+        expect(afterEdit.steps.length).toBe(applied.stepsApplied)
+        expect(afterEdit.steps[0]?.stepJson).not.toBe(TEAM_DOC_RESET_STEP)
+        expect(afterEdit.steps[0]?.actorKind).toBe("agent")
+        expect(afterEdit.steps[0]?.actorLabel).toBe("Agent Q")
+        expect(afterEdit.steps[0]?.agentRunId).toBe("run_99")
         yield* c.mutation(refs.internal.teamDocs.updateInternal, { accountId: bob.subject, docId, title: "Renamed" })
         expect((yield* as.alice.query(refs.public.teamDocs.get, { docId }))?.title).toBe("Renamed")
       })

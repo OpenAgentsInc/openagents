@@ -195,7 +195,8 @@ export const ThreadViewName = Schema.Literals([
   "changes",
   "files",
   "terminal",
-  "preview"
+  "preview",
+  "doc"
 ])
 export type ThreadViewName = typeof ThreadViewName.Type
 
@@ -218,6 +219,8 @@ export const AppModel = Schema.Struct({
   isWide: Schema.Boolean,
   threadView: ThreadViewName,
   threadViewSplit: Schema.Boolean,
+  /** Doc open inside the docked thread Doc side panel, or null for the team list. */
+  threadDocId: Schema.NullOr(Schema.String),
   terminalDrawerOpen: Schema.Boolean,
   terminalDrawerHeight: Schema.Number,
   previewMiniPlayerOpen: Schema.Boolean,
@@ -337,6 +340,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RequestedOpenPath: { url: Schema.String },
   SelectedThreadView: { view: ThreadViewName },
   ToggledThreadViewSplit: {},
+  OpenedThreadDoc: { docId: Schema.NullOr(Schema.String) },
   OpenedStructurePoint: { messageId: Schema.String, messageIndex: Schema.Number },
   ToggledTerminalDrawer: {},
   ResizedTerminalDrawer: { height: Schema.Number },
@@ -736,6 +740,7 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     isWide: false,
     threadView: "thread" as const,
     threadViewSplit: false,
+    threadDocId: null,
     terminalDrawerOpen: false,
     terminalDrawerHeight: 260,
     previewMiniPlayerOpen: false,

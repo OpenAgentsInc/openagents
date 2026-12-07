@@ -1177,6 +1177,14 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                   attachments: []
                                 })
                               }
+                              if (command === "docs") {
+                                return args.trim().length > 0
+                                  ? AppMsg.SubmittedRichComposer({
+                                      prompt: `/docs ${args.trim()}`,
+                                      attachments: []
+                                    })
+                                  : AppMsg.SelectedThreadView({ view: "doc" })
+                              }
                               return undefined
                             },
                             UpdatedStashEntries: () => undefined,

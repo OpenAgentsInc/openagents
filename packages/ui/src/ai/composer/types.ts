@@ -608,7 +608,7 @@ export type OAContextChip = typeof OAContextChipSchema.Type
 export const parseLeadingSlashCommand = (
   prompt: string
 ): { readonly command: ComposerSlashCommandName; readonly args: string } | null => {
-  const m = /^\/(plan|compact|side|btw|clear|model|tbench|tb|terminal-bench)(?:\s+([\s\S]*))?$/i.exec(
+  const m = /^\/(plan|compact|side|btw|clear|model|tbench|tb|terminal-bench|docs)(?:\s+([\s\S]*))?$/i.exec(
     prompt.trim()
   )
   if (!m) return null

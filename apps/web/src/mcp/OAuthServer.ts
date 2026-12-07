@@ -345,6 +345,12 @@ export const BRIEFINGS_MCP_WRITE_TOOLS = new Set<string>([
   "briefings_mark_read"
 ])
 
+export const DOCS_MCP_WRITE_TOOLS = new Set<string>([
+  "docs_create",
+  "docs_edit",
+  "docs_update"
+])
+
 export const INTERACTIONS_MCP_WRITE_TOOLS = new Set<string>([
   "create_project_interaction",
   "resolve_project_interaction"
@@ -382,6 +388,7 @@ export const requiredScopesForMcpCall = (
       BROWSER_MCP_WRITE_TOOLS.has(target) ||
       PERSONAL_CONNECTORS_MCP_WRITE_TOOLS.has(target) ||
       BRIEFINGS_MCP_WRITE_TOOLS.has(target) ||
+      DOCS_MCP_WRITE_TOOLS.has(target) ||
       INTERACTIONS_MCP_WRITE_TOOLS.has(target) ||
       PRO_PRIMITIVES_MCP_WRITE_TOOLS.has(target)
     ) {

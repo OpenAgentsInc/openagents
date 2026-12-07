@@ -8,14 +8,14 @@ Each wave is designed to ship independently behind clean schema additions, prese
 
 ## Wave Overview
 
-| Wave | Focus | Primary Surfaces & Packages |
-|---|---|---|
-| **Wave D0** | Launch Polish, Auth Policy & Storage Hardening | `apps/web/src/client`, `apps/web/src/server`, `apps/web/confect` |
-| **Wave D1** | Chat-Native Living Docs & Non-Locking Agent Co-Editing | `apps/web`, `packages/ui`, `packages/agent`, `apps/cli` |
-| **Wave D2** | Inline Comments, `@Agent` Threads, Presence & Version History | `packages/shared`, `packages/ui/src/docs`, `apps/web/confect` |
-| **Wave D3** | Multi-Tab Docs, Tables, Data Visuals, Width Toggle & Templates | `packages/shared`, `packages/ui/src/docs`, `apps/web/confect` |
-| **Wave D4** | Personal Docs, Per-Doc Roles, External/Link Sharing & Governance | `packages/shared`, `apps/web/confect`, `apps/web/src/server`, `packages/ui` |
-| **Wave D5** | Multi-Format Export, Scale Split, Mobile Live Push & Accessibility | `apps/web`, `packages/ui/src/docs`, `apps/desktop`, `apps/ios`, `apps/android` |
+| Wave | Focus | Status | Primary Surfaces & Packages |
+|---|---|---|---|
+| **Wave D0** | Launch Polish, Auth Policy & Storage Hardening | **Implemented in code** *(Convex + web deploy pending)* | `apps/web/src/client`, `apps/web/src/server`, `apps/web/confect` |
+| **Wave D1** | Chat-Native Living Docs & Non-Locking Agent Co-Editing | **Implemented in code** *(Convex + web deploy pending)* | `packages/shared`, `packages/ui`, `apps/web/confect`, `apps/web/src/server`, `apps/web/src/mcp`, `apps/web/src/client` |
+| **Wave D2** | Inline Comments, `@Agent` Threads, Presence & Version History | Planned | `packages/shared`, `packages/ui/src/docs`, `apps/web/confect` |
+| **Wave D3** | Multi-Tab Docs, Tables, Data Visuals, Width Toggle & Templates | Planned | `packages/shared`, `packages/ui/src/docs`, `apps/web/confect` |
+| **Wave D4** | Personal Docs, Per-Doc Roles, External/Link Sharing & Governance | Planned | `packages/shared`, `apps/web/confect`, `apps/web/src/server`, `packages/ui` |
+| **Wave D5** | Multi-Format Export, Scale Split, Mobile Live Push & Accessibility | Planned | `apps/web`, `packages/ui/src/docs`, `apps/desktop`, `apps/ios`, `apps/android` |
 
 ---
 

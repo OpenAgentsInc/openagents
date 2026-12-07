@@ -237,6 +237,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ClickedOpenPalette: {},
   ClickedHome: {},
   ClickedOpenTeams: {},
+  ClickedOpenDocs: {},
   ClickedOpenEnvironments: {},
   ClickedOpenProjects: {},
   ClickedPickFolder: {},
@@ -271,6 +272,7 @@ export const SidebarEmit = UiSchema.TaggedEnum({
   RequestedOpenHome: {},
   RequestedOpenEnvironments: {},
   RequestedOpenTeams: {},
+  RequestedOpenDocs: {},
   RequestedOpenProjects: {},
   RequestedPickFolder: {},
   RequestedDesktopSignIn: {},
@@ -680,6 +682,7 @@ export const Sidebar = Html.component({
     ClickedOpenPalette: ($) => $.emit(SidebarEmit.RequestedOpenPalette()),
     ClickedHome: ($) => $.emit(SidebarEmit.RequestedOpenHome()),
     ClickedOpenTeams: ($) => $.emit(SidebarEmit.RequestedOpenTeams()),
+    ClickedOpenDocs: ($) => $.emit(SidebarEmit.RequestedOpenDocs()),
     ClickedOpenEnvironments: ($) => $.emit(SidebarEmit.RequestedOpenEnvironments()),
     ClickedOpenProjects: ($) => $.emit(SidebarEmit.RequestedOpenProjects()),
     ClickedPickFolder: ($) => $.emit(SidebarEmit.RequestedPickFolder()),
@@ -1134,6 +1137,7 @@ export const Sidebar = Html.component({
     })
 
     const showProjectsNav = teamsProjectsUi && h.props.showProjects !== false
+    const showDocsNav = teamsProjectsUi && activeTeamId !== null
     const displayName = h.props.userLabel || h.props.userEmail || "Account"
     const authReady = h.props.workosEnabled === true && h.props.authChecked === true
 
@@ -1210,38 +1214,54 @@ export const Sidebar = Html.component({
                     ? SidebarMessage.SelectedLifecycleFilter({ filter: value.slice("filter:".length) })
                     : undefined
       }),
-      nav: showProjectsNav
-        ? [
-            {
-              key: "projects",
-              label: "Projects",
-              icon: "layers",
-              current:
-                h.props.activeRouteTag === "Projects" ||
-                h.props.activeRouteTag === "ProjectWorkspace",
-              testId: "sidebar-projects-btn",
-              onSelect: SidebarMessage.ClickedOpenProjects(),
-              // Picking a project scopes the thread list and new chats to it.
-              ...(projects.length > 0
-                ? {
-                    menu: MoreMenu(h, {
-                      key: "sidebar-projects-menu",
-                      label: "Pick project",
-                      align: "end",
-                      testId: "sidebar-projects-menu",
-                      items: projects.map((proj) => ({
-                        value: proj.id,
-                        label: proj.name,
-                        ...(activeProjectId === proj.id ? { checked: true } : {}),
-                        testId: `sidebar-project-${proj.id}`
-                      })),
-                      onPick: (projectId) => SidebarMessage.ClickedSelectProject({ projectId })
-                    })
-                  }
-                : {})
-            }
-          ]
-        : [],
+      nav: [
+        ...(showProjectsNav
+          ? [
+              {
+                key: "projects",
+                label: "Projects",
+                icon: "layers" as const,
+                current:
+                  h.props.activeRouteTag === "Projects" ||
+                  h.props.activeRouteTag === "ProjectWorkspace",
+                testId: "sidebar-projects-btn",
+                onSelect: SidebarMessage.ClickedOpenProjects(),
+                // Picking a project scopes the thread list and new chats to it.
+                ...(projects.length > 0
+                  ? {
+                      menu: MoreMenu(h, {
+                        key: "sidebar-projects-menu",
+                        label: "Pick project",
+                        align: "end",
+                        testId: "sidebar-projects-menu",
+                        items: projects.map((proj) => ({
+                          value: proj.id,
+                          label: proj.name,
+                          ...(activeProjectId === proj.id ? { checked: true } : {}),
+                          testId: `sidebar-project-${proj.id}`
+                        })),
+                        onPick: (projectId) => SidebarMessage.ClickedSelectProject({ projectId })
+                      })
+                    }
+                  : {})
+              }
+            ]
+          : []),
+        ...(showDocsNav
+          ? [
+              {
+                key: "docs",
+                label: "Docs",
+                icon: "file-text" as const,
+                current:
+                  h.props.activeRouteTag === "TeamDocs" ||
+                  h.props.activeRouteTag === "TeamDoc",
+                testId: "sidebar-docs-btn",
+                onSelect: SidebarMessage.ClickedOpenDocs()
+              }
+            ]
+          : [])
+      ],
       top: showSearch
         ? Input(h, {
             value: model.search,

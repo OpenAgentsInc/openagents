@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest"
 import { ReplaceStep } from "prosemirror-transform"
 import { Slice, Fragment } from "prosemirror-model"
-import { applyTeamDocSteps, parseTeamDocJson, teamDocImageIds, teamDocSchema } from "./team-doc-schema.ts"
+import {
+  applyTeamDocSteps,
+  diffTeamDocToSteps,
+  markdownToTeamDocJson,
+  parseTeamDocJson,
+  teamDocImageIds,
+  teamDocJsonToMarkdown,
+  teamDocSchema
+} from "./team-doc-schema.ts"
 import { EMPTY_TEAM_DOC_JSON } from "./team-docs.ts"
 
 describe("team doc schema", () => {
@@ -24,5 +32,49 @@ describe("team doc schema", () => {
       content: [{ type: "paragraph" }, { type: "image", attrs: { imageId: "img_1", alt: "", caption: "" } }]
     })
     expect(teamDocImageIds(doc)).toEqual(["img_1"])
+  })
+
+  it("converts Markdown to canonical ProseMirror JSON and back cleanly", () => {
+    const md = [
+      "# Launch Plan",
+      "",
+      "Ship **bold**, *italic*, `code`, and [OpenAgents](https://openagents.com).",
+      "",
+      "- First item",
+      "- Second item",
+      "",
+      "> Key decision",
+      "",
+      "```",
+      "const ok = true",
+      "```",
+      "",
+      "---",
+      "",
+      '![Architecture](image:img_arch "Overview")'
+    ].join("\n")
+    const docJson = markdownToTeamDocJson(md)
+    const doc = parseTeamDocJson(docJson)
+    expect(doc.childCount).toBe(7)
+    expect(teamDocImageIds(docJson)).toEqual(["img_arch"])
+    const serialized = teamDocJsonToMarkdown(docJson)
+    expect(serialized).toContain("# Launch Plan")
+    expect(serialized).toContain("**bold**")
+    expect(serialized).toContain("[OpenAgents](https://openagents.com)")
+    expect(serialized).toContain('![Architecture](image:img_arch "Overview")')
+  })
+
+  it("computes minimal non-reset ProseMirror steps with diffTeamDocToSteps", () => {
+    const before = markdownToTeamDocJson("# Spec\n\nFirst paragraph.\n\nSecond paragraph.")
+    const after = markdownToTeamDocJson("# Spec\n\nFirst paragraph.\n\nSecond paragraph updated.")
+    const steps = diffTeamDocToSteps(before, after)
+    expect(steps.length).toBeGreaterThan(0)
+    expect(steps.every((s) => s !== "reset")).toBe(true)
+    const applied = applyTeamDocSteps(before, steps)
+    expect(applied.ok).toBe(true)
+    if (applied.ok) {
+      expect(parseTeamDocJson(applied.docJson).eq(parseTeamDocJson(after))).toBe(true)
+    }
+    expect(diffTeamDocToSteps(after, after)).toEqual([])
   })
 })

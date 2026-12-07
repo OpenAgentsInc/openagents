@@ -38,7 +38,9 @@ import { AuthStatusQuery } from "../queries/WorkspaceQueries.ts"
 const LoginScreen = Schema.Literals(["email", "code", "org"])
 
 export const LoginPageProps = Schema.Struct({
-  isDesktop: Schema.optional(Schema.Boolean)
+  isDesktop: Schema.optional(Schema.Boolean),
+  initialNextPath: Schema.optional(Schema.String),
+  initialError: Schema.optional(Schema.String)
 })
 export type LoginPageProps = typeof LoginPageProps.Type
 
@@ -160,20 +162,26 @@ export const LoginPage = Html.component({
     }
   }
 }).make({
-  init: () => ({
-    screen: "email" as const,
-    email: "",
-    sentEmail: "",
-    code: "",
-    pendingOrgToken: "",
-    orgChoices: [],
-    nextPath: "/chat",
-    busy: false,
-    loggedOutLocally: false,
-    authRefresh: 0,
-    error: null,
-    info: null
-  }),
+  init: ({ props }) => {
+    const rawNext = (props.initialNextPath ?? "").trim()
+    const nextPath = rawNext.length > 0 && isSafeNext(rawNext) ? rawNext : "/chat"
+    const rawErr = (props.initialError ?? "").trim()
+    const error = rawErr.length > 0 ? mapQueryError(rawErr) : null
+    return {
+      screen: "email" as const,
+      email: "",
+      sentEmail: "",
+      code: "",
+      pendingOrgToken: "",
+      orgChoices: [],
+      nextPath,
+      busy: false,
+      loggedOutLocally: false,
+      authRefresh: 0,
+      error,
+      info: null
+    }
+  },
   subscriptions: () => [locationQuerySubscription],
   update: {
     InitializedLocation: ($, { nextPath, error }) =>

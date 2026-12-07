@@ -12,7 +12,7 @@ import { ViewDock, type ViewDockItem, type ViewDockItems } from "../ViewDock.ts"
  * sits beside it as a column at 1440px and wider when `Split` is on. A view
  * is another way to look at the one conversation, so the composer stays.
  */
-export type ThreadViewName = "thread" | "structure" | "changes" | "files" | "terminal" | "preview"
+export type ThreadViewName = "thread" | "structure" | "changes" | "files" | "terminal" | "preview" | "doc"
 
 export const threadViewWords: Record<
   ThreadViewName,
@@ -23,7 +23,8 @@ export const threadViewWords: Record<
   changes: { title: "Changes", icon: "diff" },
   files: { title: "Files", icon: "folder" },
   terminal: { title: "Terminal", icon: "terminal" },
-  preview: { title: "Preview", icon: "play" }
+  preview: { title: "Preview", icon: "play" },
+  doc: { title: "Doc", icon: "file-text" }
 }
 
 const dockItem = (view: ThreadViewName): ViewDockItem<ThreadViewName> => ({
@@ -74,6 +75,17 @@ export const ThreadViewDock = <Msg>(h: Html.H<Msg>, options: ThreadViewDockOptio
             ? [thread, a, b, c]
             : [thread, a, b, c, d]
   const menuItems: ReadonlyArray<MenuActionItem> = [
+    ...(has("doc")
+      ? [
+          {
+            value: "doc",
+            label: "Doc",
+            icon: "file-text" as const,
+            ...(view === "doc" ? { checked: true } : {}),
+            testId: `${prefix}-doc`
+          }
+        ]
+      : []),
     ...(has("preview")
       ? [
           {
@@ -117,11 +129,13 @@ export const ThreadViewDock = <Msg>(h: Html.H<Msg>, options: ThreadViewDockOptio
       testId: `${prefix}-more`,
       items: menuItems,
       onPick: (value) =>
-        value === "preview"
-          ? options.onSelect(view === "preview" ? "thread" : "preview")
-          : value === "split"
-            ? options.onToggleSplit
-            : options.onMore?.(value)
+        value === "doc"
+          ? options.onSelect(view === "doc" ? "thread" : "doc")
+          : value === "preview"
+            ? options.onSelect(view === "preview" ? "thread" : "preview")
+            : value === "split"
+              ? options.onToggleSplit
+              : options.onMore?.(value)
     })
   )
 }

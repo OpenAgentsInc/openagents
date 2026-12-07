@@ -1323,14 +1323,7 @@ export const AppQueuedFollowUp = Schema.Struct({
 export type AppQueuedFollowUp = typeof AppQueuedFollowUp.Type
 
 /** The views of one thread. The view dock switches between them. */
-export const AppThreadViewName = Schema.Literals([
-  "thread",
-  "structure",
-  "changes",
-  "files",
-  "terminal",
-  "preview"
-])
+export const AppThreadViewName = Schema.Literals(["thread", "structure", "changes", "files", "terminal", "preview", "doc"])
 export type AppThreadViewName = typeof AppThreadViewName.Type
 
 /** The thread views this host backs. A view it cannot back has no tile. */
