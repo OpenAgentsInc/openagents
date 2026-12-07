@@ -5,27 +5,6 @@
   --oa-ide-code-size: 12px;
 }
 
-/* Top-right Institute Noir IDE toolbar docked inside .oa-app-header */
-.oa-ide-topbar {
-  position: fixed;
-  top: 0;
-  right: 12px;
-  height: var(--oa-app-header-height, 44px);
-  z-index: 25;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0;
-  border-radius: 0;
-  background-color: transparent;
-  border: 0;
-  transition: right 120ms ease;
-}
-
-.oa-ide-topbar[data-panel-open="true"] {
-  right: calc(var(--oa-ide-dock-width) + 12px);
-}
-
 .oa-ide-pill-btn {
   font-size: 12px;
 }
@@ -47,20 +26,6 @@
   z-index: 20;
 }
 
-.oa-ide-resize-handle {
-  position: absolute;
-  top: 0;
-  left: -3px;
-  width: 6px;
-  height: 100%;
-  cursor: col-resize;
-  z-index: 30;
-}
-
-.oa-ide-resize-handle:hover {
-  background-color: color-mix(in srgb, var(--color-text) 14%, transparent);
-}
-
 .oa-ide-dock-header {
   flex: 0 0 auto;
   height: var(--oa-app-header-height, 44px);
@@ -73,64 +38,8 @@
   box-sizing: border-box;
 }
 
-.oa-ide-tab-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.oa-ide-subbar {
-  flex: 0 0 auto;
-  min-height: 34px;
-  padding: 4px 10px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  border-bottom: 1px solid var(--color-border-subtle);
-  background-color: var(--color-surface);
-}
-
-.oa-ide-tabstrip {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 8px;
-  overflow-x: auto;
-  border-bottom: 1px solid var(--color-border-subtle);
-  background-color: var(--color-surface-secondary);
-}
-
-.oa-ide-chip-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-  flex-shrink: 0;
-}
-
-.oa-ide-list-scroll {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  padding: 6px;
-}
-
 .oa-ide-row-btn {
   justify-content: flex-start;
-}
-
-/* Files viewer */
-.oa-ide-file-viewer {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
 }
 
 .oa-ide-file-header {
@@ -140,18 +49,6 @@
   align-items: center;
   gap: 6px;
   border-bottom: 1px solid var(--color-border-subtle);
-}
-
-.oa-ide-code-scroll {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  -webkit-overflow-scrolling: touch;
-  padding: 8px 0;
-  font-family: var(--font-mono);
-  font-size: var(--oa-ide-code-size);
-  line-height: 1.5;
-  background-color: var(--color-surface);
 }
 
 .oa-ide-code-line {
@@ -176,28 +73,6 @@
   color: var(--color-text-tertiary);
 }
 
-.oa-ide-code-text {
-  color: var(--color-text);
-}
-
-/* Git Review, Worktrees & Commit */
-.oa-ide-worktrees-box {
-  flex: 0 0 auto;
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--color-border-subtle);
-  background-color: var(--color-surface);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.oa-ide-commit-bar {
-  flex: 0 0 auto;
-  padding: 8px 10px 6px;
-  border-bottom: 1px solid var(--color-border-subtle);
-  background-color: var(--color-surface-secondary);
-}
-
 .oa-ide-review-split {
   flex: 1 1 auto;
   min-height: 0;
@@ -206,39 +81,11 @@
   overflow: hidden;
 }
 
-.oa-ide-review-files {
-  flex: 0 0 auto;
-  max-height: 32%;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  padding: 6px;
-  border-bottom: 1px solid var(--color-border-subtle);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
 .oa-ide-git-file-row {
   display: flex;
   align-items: center;
   gap: 2px;
   min-width: 0;
-}
-
-.oa-ide-diff-scroll {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow: auto;
-  -webkit-overflow-scrolling: touch;
-  background-color: var(--color-surface);
-  font-family: var(--font-mono);
-  font-size: var(--oa-ide-code-size);
-  line-height: 1.48;
-}
-
-.oa-ide-diff-lines {
-  padding: 6px 0;
-  min-width: max-content;
 }
 
 .oa-ide-diff-line {
@@ -265,14 +112,6 @@
   padding-bottom: 2px;
 }
 
-.oa-ide-diff-num {
-  flex: 0 0 34px;
-  padding-right: 6px;
-  text-align: right;
-  color: var(--color-text-tertiary);
-  user-select: none;
-}
-
 .oa-ide-diff-num-btn {
   flex: 0 0 36px;
   min-width: 36px;
@@ -284,27 +123,6 @@
   color: var(--color-text-tertiary);
 }
 
-.oa-ide-diff-text {
-  color: inherit;
-}
-
-/* Interactive Terminal */
-.oa-ide-term-output {
-  flex: 1 1 auto;
-  min-height: 0;
-  margin: 0;
-  padding: 10px 12px;
-  overflow: auto;
-  -webkit-overflow-scrolling: touch;
-  background-color: var(--color-surface);
-  color: var(--color-text);
-  font-family: var(--font-mono);
-  font-size: var(--oa-ide-code-size);
-  line-height: 1.5;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-
 .oa-ide-term-input-row {
   flex: 0 0 auto;
   padding: 8px;
@@ -313,36 +131,6 @@
   gap: 6px;
   border-top: 1px solid var(--color-border-subtle);
   background-color: var(--color-surface-secondary);
-}
-
-/* Context & Usage metrics */
-.oa-ide-stat-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.oa-ide-stat-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
-  border-radius: var(--oa-radius-control);
-  border: 1px solid var(--color-border-subtle);
-  background-color: var(--color-surface);
-}
-
-/* Tool Approval floating tray */
-.oa-ide-approval-tray {
-  position: fixed;
-  left: 50%;
-  bottom: 118px;
-  transform: translateX(-50%);
-  z-index: 35;
-  width: min(560px, calc(100vw - 48px));
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 .oa-ide-approval-card {
@@ -365,28 +153,6 @@
   gap: 4px;
 }
 
-.oa-ide-settings-layout {
-  display: grid;
-  grid-template-columns: 150px minmax(0, 1fr);
-  gap: 16px;
-  min-height: 300px;
-}
-
-.oa-ide-settings-nav {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  border-right: 1px solid var(--color-border-subtle);
-  padding-right: 12px;
-}
-
-.oa-ide-settings-body {
-  min-width: 0;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  max-height: 420px;
-}
-
 .oa-ide-btw-answer {
   margin: 0;
   padding: 10px 12px;
@@ -406,19 +172,6 @@
 
 /* Narrow viewports (iPhone & split-screen iPad): slide-over full-screen sheet + stacked settings */
 @media (max-width: 768px) {
-  .oa-ide-topbar {
-    max-width: calc(100vw - 64px);
-    overflow-x: auto;
-    scrollbar-width: none;
-  }
-
-  .oa-ide-topbar::-webkit-scrollbar {
-    display: none;
-  }
-
-  .oa-ide-topbar[data-panel-open="true"] {
-    display: none;
-  }
 
   .oa-ide-dock {
     position: fixed;
@@ -431,33 +184,5 @@
     z-index: 40;
   }
 
-  .oa-ide-resize-handle {
-    display: none;
-  }
-
-  .oa-ide-settings-layout {
-    grid-template-columns: 1fr;
-    gap: 12px;
-    min-height: 0;
-  }
-
-  .oa-ide-settings-nav {
-    flex-direction: row;
-    overflow-x: auto;
-    border-right: none;
-    border-bottom: 1px solid var(--color-border-subtle);
-    padding-right: 0;
-    padding-bottom: 8px;
-    gap: 4px;
-  }
-
-  .oa-ide-settings-nav > * {
-    flex: 0 0 auto;
-    width: auto;
-  }
-
-  .oa-ide-settings-body {
-    max-height: 55vh;
-  }
 }
 }
