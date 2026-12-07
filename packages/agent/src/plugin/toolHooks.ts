@@ -10,7 +10,9 @@ import {
   classifyToolCapabilityAndReversibility,
   computeQApproachSignature,
   createLiveSymbolicSessionRuntime,
+  evaluateQAuthorityDelegateGate,
   evaluateQAuthorityReversibilityLandmarkGate,
+  extractExternalDelegateCallSpec,
   Q_LEDGER_TOOL_NAME,
   syncSymbolicLedgerFromSession
 } from "../q/liveSymbolicHarness.ts"
@@ -627,16 +629,27 @@ export const registerHarnessToolHooks = (
               }
 
               const lmCounts = qSym.landmarkGuard.getLandmarkCounts()
-              const authGate = evaluateQAuthorityReversibilityLandmarkGate({
-                reversibilityTier: qCls.reversibilityTier,
-                hasReversiblePass: lmCounts.hasReversiblePass,
-                unlockedSubgoals: lmCounts.unlockedSubgoals,
-                regressedSubgoals: qSym.regressedSubgoalsCount,
-                configuredDecision: "allow",
-                capability: qCls.capability,
-                tainted: qSym.sessionTainted,
-                insideWorkspace: true
-              })
+              const extDelSpec = extractExternalDelegateCallSpec(event.tool, event.input)
+              const authGate =
+                extDelSpec && !extDelSpec.isStatusOnly
+                  ? evaluateQAuthorityDelegateGate({
+                      delegateConnected: true,
+                      mode: extDelSpec.mode,
+                      configuredDecision: "allow",
+                      tainted: qSym.sessionTainted,
+                      secretScrubbed: true,
+                      insideWorkspace: true
+                    })
+                  : evaluateQAuthorityReversibilityLandmarkGate({
+                      reversibilityTier: qCls.reversibilityTier,
+                      hasReversiblePass: lmCounts.hasReversiblePass,
+                      unlockedSubgoals: lmCounts.unlockedSubgoals,
+                      regressedSubgoals: qSym.regressedSubgoalsCount,
+                      configuredDecision: "allow",
+                      capability: qCls.capability,
+                      tainted: qSym.sessionTainted,
+                      insideWorkspace: true
+                    })
               if (authGate.decision === "deny") {
                 return Effect.fail(
                   new Tool.Error({
@@ -651,9 +664,13 @@ export const registerHarnessToolHooks = (
                   qSym.oneShotTaintApprovals.delete("*")
                 } else {
                   diag.qTaintNarrowingAsks += 1
+                  const askReason =
+                    authGate.reason === "in_place_delegate_requires_explicit_approval"
+                      ? `[Q Authority Delegate Gate: ASK] Direct 'in_place' external delegation bypasses isolated git worktree quarantine and requires explicit interactive approval for (${approachSig}). Prefer mode='worktree_patch' or approve once.`
+                      : `[Q Authority Taint Narrowing: ASK] Session is tainted (${qSym.taintSources.join(", ") || "untrusted_external_input"}); 'Always Allow' on '${qCls.capability}' capability narrowed to explicit interactive approval for (${approachSig}).`
                   return Effect.fail(
                     new Tool.Error({
-                      message: `[Q Authority Taint Narrowing: ASK] Session is tainted (${qSym.taintSources.join(", ") || "untrusted_external_input"}); 'Always Allow' on '${qCls.capability}' capability narrowed to explicit interactive approval for (${approachSig}).`
+                      message: askReason
                     })
                   )
                 }

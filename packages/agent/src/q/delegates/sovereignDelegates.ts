@@ -23,6 +23,45 @@ import path from "node:path"
 import { promisify } from "node:util"
 import type { QClassEExecutorApi } from "../seams.ts"
 import type { QSessionTaintState } from "../spine.ts"
+import type { QDelegationExecutionMode, QLivePolicyDecision } from "../liveSymbolicHarness.ts"
+
+export const AGENT_Q_DELEGATION_RECEIPT_SCHEMA = "openagents.agent-q.delegation.v1" as const
+
+export type QDelegationPatchLandingStatus =
+  | "read_only"
+  | "no_changes"
+  | "applied_cleanly"
+  | "kept_worktree_verify_failed"
+  | "kept_worktree_apply_conflict"
+  | "in_place_completed"
+  | "denied"
+
+export interface QSovereignDelegationReceiptV1 {
+  readonly schema: typeof AGENT_Q_DELEGATION_RECEIPT_SCHEMA
+  readonly version: 1
+  readonly parentSessionId: string
+  readonly handle: string
+  readonly subagentId: string
+  readonly providerSessionId: string | null
+  readonly target: "antigravity" | "claude"
+  readonly model: string | null
+  readonly mode: QDelegationExecutionMode
+  readonly policyDecision: QLivePolicyDecision
+  readonly taintState: QSessionTaintState
+  readonly secretScrubbed: boolean
+  readonly secretsRedactedCount: number
+  readonly worktreePath: string | null
+  readonly changedFiles: ReadonlyArray<string>
+  readonly diffLineCount: number
+  readonly classEDiffReceiptSha256: string | null
+  readonly localVerifyCommand: string | null
+  readonly localVerifyExitCode: number | null
+  readonly repairAttempted: boolean
+  readonly patchLandingStatus: QDelegationPatchLandingStatus
+  readonly costUsd: number
+  readonly durationMs: number
+  readonly completedAtMs: number
+}
 
 const execFileAsync = promisify(execFile)
 

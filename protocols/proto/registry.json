@@ -83,6 +83,20 @@
       "note": "Agent Q orthogonal (InferenceTarget, ExecutionTarget) split session binding and fail-closed #authority routing policy (#14389)."
     },
     {
+      "id": "openagents.agent-q.delegation.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/agent-q-delegation-v1.json",
+      "codec": "runtime/agent/q_authority.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_authority.coax --library",
+      "step": "new",
+      "files": [
+        "packages/agent/src/q/liveSymbolicHarness.ts",
+        "packages/agent/src/q/delegates/sovereignDelegates.ts"
+      ],
+      "note": "Agent Q sovereign external delegation receipt, #authority q_auth_delegate_gate policy decision, and Class-E verified worktree patch landing (#14403)."
+    },
+    {
       "id": "openagents.host.infer-gateway.v1",
       "kind": "profile",
       "owner": "coder",

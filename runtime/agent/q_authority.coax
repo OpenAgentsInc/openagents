@@ -35,6 +35,13 @@ QA_REV_EDIT         :: 2;
 QA_REV_DRY_RUN      :: 3;
 QA_REV_IRREVERSIBLE :: 4;
 
+// Sovereign External Delegation modes (`ANTIGRAVITY_AND_CLAUDE_DELEGATION_SPEC.md` §5.3, #14403)
+QA_DEL_MODE_READ_ONLY      :: 1;
+QA_DEL_MODE_WORKTREE_PATCH :: 2;
+QA_DEL_MODE_IN_PLACE       :: 3;
+
+AGENT_Q_DELEGATION_SCHEMA :: "openagents.agent-q.delegation.v1";
+
 QA_INITIAL_TOKEN_ESC_THRESHOLD :: 200000;
 QA_STALL_THINK_CAPS_MIN        :: 2;
 QA_STALL_FAIL_CYCLES_MIN       :: 3;
@@ -174,6 +181,39 @@ q_auth_reversibility_landmark_gate :: (
   return q_auth_taint_gate(configured_decision, capability, tainted, inside_workspace);
 }
 
+// 7. Sovereign External Delegation Gate (`ANTIGRAVITY_AND_CLAUDE_DELEGATION_SPEC.md` §5.3, #14403):
+//    - Refuses (`QA_DECISION_DENY`) disconnected delegates, invalid modes (< 1 or > 3),
+//      unscrubbed prompts/briefs (`!secret_scrubbed`), outside-workspace paths, or invalid decisions.
+//    - Evaluates external cloud delegation under `QA_CAP_SEND` taint narrowing so tainted
+//      sessions narrow `"Always Allow"` (`QA_DECISION_ALLOW`) to `QA_DECISION_ASK`.
+//    - Reversible `QA_DEL_MODE_READ_ONLY` (`1`) and `QA_DEL_MODE_WORKTREE_PATCH` (`2`) are admitted
+//      even while `unlocked_subgoals > 0` (so Agent Q can delegate subgoal work before landmarks lock).
+//    - Direct `QA_DEL_MODE_IN_PLACE` (`3`) mutates the live checkout without an isolated worktree
+//      quarantine and therefore narrows `QA_DECISION_ALLOW` to `QA_DECISION_ASK`.
+q_auth_delegate_gate :: (
+  delegate_connected: bool,
+  mode: int,
+  configured_decision: int,
+  tainted: bool,
+  secret_scrubbed: bool,
+  inside_workspace: bool
+) -> int #effects(all) {
+  if !delegate_connected || !secret_scrubbed {
+    return QA_DECISION_DENY;
+  }
+  if mode < QA_DEL_MODE_READ_ONLY || mode > QA_DEL_MODE_IN_PLACE {
+    return QA_DECISION_DENY;
+  }
+  base := q_auth_taint_gate(configured_decision, QA_CAP_SEND, tainted, inside_workspace);
+  if base != QA_DECISION_ALLOW {
+    return base;
+  }
+  if mode == QA_DEL_MODE_IN_PLACE { // mutant: equivalent — mode > QA_DEL_MODE_IN_PLACE already returned QA_DECISION_DENY above
+    return QA_DECISION_ASK;
+  }
+  return QA_DECISION_ALLOW;
+}
+
 #test "q_authority: dynamic taint narrowing, workspace confinement, and invalid-enum fail-closed" {
   // Invalid decision & capability bounds
   #assert q_auth_taint_gate(-1, QA_CAP_READ, false, true) == QA_DECISION_DENY;
@@ -292,4 +332,33 @@ q_auth_reversibility_landmark_gate :: (
   // Irreversible tier (4) with green landmarks allows when clean and narrows to ASK when tainted!
   #assert q_auth_reversibility_landmark_gate(QA_REV_IRREVERSIBLE, true, 0, 0, QA_DECISION_ALLOW, QA_CAP_SEND, false, true) == QA_DECISION_ALLOW;
   #assert q_auth_reversibility_landmark_gate(QA_REV_IRREVERSIBLE, true, 0, 0, QA_DECISION_ALLOW, QA_CAP_SEND, true, true) == QA_DECISION_ASK;
+}
+
+#test "q_authority: sovereign external delegation gate (#14403)" {
+  #assert AGENT_Q_DELEGATION_SCHEMA == "openagents.agent-q.delegation.v1";
+
+  // Disconnected, unscrubbed, outside-workspace, out-of-range mode, or invalid decision fail closed to DENY
+  #assert q_auth_delegate_gate(false, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, true) == QA_DECISION_DENY;
+  #assert q_auth_delegate_gate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, false, true) == QA_DECISION_DENY;
+  #assert q_auth_delegate_gate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, false) == QA_DECISION_DENY;
+  #assert q_auth_delegate_gate(true, 0, QA_DECISION_ALLOW, false, true, true) == QA_DECISION_DENY;
+  #assert q_auth_delegate_gate(true, 4, QA_DECISION_ALLOW, false, true, true) == QA_DECISION_DENY;
+  #assert q_auth_delegate_gate(true, QA_DEL_MODE_WORKTREE_PATCH, -1, false, true, true) == QA_DECISION_DENY;
+  #assert q_auth_delegate_gate(true, QA_DEL_MODE_WORKTREE_PATCH, 3, false, true, true) == QA_DECISION_DENY;
+
+  // Configured DENY & ASK never widen across any mode (including IN_PLACE)
+  #assert q_auth_delegate_gate(true, QA_DEL_MODE_READ_ONLY, QA_DECISION_DENY, false, true, true) == QA_DECISION_DENY;
+  #assert q_auth_delegate_gate(true, QA_DEL_MODE_IN_PLACE, QA_DECISION_DENY, false, true, true) == QA_DECISION_DENY;
+  #assert q_auth_delegate_gate(true, QA_DEL_MODE_READ_ONLY, QA_DECISION_ASK, false, true, true) == QA_DECISION_ASK;
+  #assert q_auth_delegate_gate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ASK, false, true, true) == QA_DECISION_ASK;
+
+  // Clean session + scrubbed + inside workspace: READ_ONLY (1) & WORKTREE_PATCH (2) allow; IN_PLACE (3) narrows to ASK
+  #assert q_auth_delegate_gate(true, QA_DEL_MODE_READ_ONLY, QA_DECISION_ALLOW, false, true, true) == QA_DECISION_ALLOW;
+  #assert q_auth_delegate_gate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, false, true, true) == QA_DECISION_ALLOW;
+  #assert q_auth_delegate_gate(true, QA_DEL_MODE_IN_PLACE, QA_DECISION_ALLOW, false, true, true) == QA_DECISION_ASK;
+
+  // Tainted session narrows READ_ONLY & WORKTREE_PATCH from ALLOW -> ASK via QA_CAP_SEND
+  #assert q_auth_delegate_gate(true, QA_DEL_MODE_READ_ONLY, QA_DECISION_ALLOW, true, true, true) == QA_DECISION_ASK;
+  #assert q_auth_delegate_gate(true, QA_DEL_MODE_WORKTREE_PATCH, QA_DECISION_ALLOW, true, true, true) == QA_DECISION_ASK;
+  #assert q_auth_delegate_gate(true, QA_DEL_MODE_IN_PLACE, QA_DECISION_ALLOW, true, true, true) == QA_DECISION_ASK;
 }

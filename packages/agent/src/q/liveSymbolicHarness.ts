@@ -579,6 +579,81 @@ export const prependStepZeroBriefingToFirstMessage = <M extends object>(
 export type QLiveCapabilityClass = "read" | "write" | "critical" | "send"
 export type QLivePolicyDecision = "allow" | "ask" | "deny"
 
+export const AGENT_Q_DELEGATION_SCHEMA_ID = "openagents.agent-q.delegation.v1" as const
+
+export type QDelegationExecutionMode = "read_only" | "worktree_patch" | "in_place"
+
+export const normalizeQDelegationMode = (rawMode: unknown): QDelegationExecutionMode => {
+  const clean = typeof rawMode === "string" ? rawMode.trim().toLowerCase() : ""
+  if (clean === "read_only" || clean === "plan" || clean === "readonly") {
+    return "read_only"
+  }
+  if (clean === "in_place" || clean === "inplace") {
+    return "in_place"
+  }
+  return "worktree_patch"
+}
+
+export interface QExternalDelegateCallSpec {
+  readonly target: "antigravity" | "claude" | "external"
+  readonly mode: QDelegationExecutionMode
+  readonly isStatusOnly: boolean
+}
+
+export const extractExternalDelegateCallSpec = (
+  toolName: string,
+  rawInput: unknown
+): QExternalDelegateCallSpec | null => {
+  const clean = toolName.trim().toLowerCase()
+  const rec = isPlainObj(rawInput) ? rawInput : {}
+  const resolveTarget = (hint: string, rawTarget: unknown): "antigravity" | "claude" | "external" => {
+    const t = String(rawTarget ?? hint).trim().toLowerCase()
+    if (t === "agy" || t.includes("antigravity")) return "antigravity"
+    if (t.includes("claude")) return "claude"
+    return "external"
+  }
+  if (
+    clean === "delegate_agent" ||
+    clean === "delegate_antigravity" ||
+    clean === "delegate_claude" ||
+    clean === "external_agents.delegate_antigravity" ||
+    clean === "external_agents.delegate_claude"
+  ) {
+    return {
+      target: resolveTarget(clean, rec["target"]),
+      mode: normalizeQDelegationMode(
+        rec["mode"] ?? (rec["worktree"] === false ? "in_place" : undefined)
+      ),
+      isStatusOnly: false
+    }
+  }
+  if (clean.startsWith("mcp.") || clean.includes("_mcp_") || clean === "call_dynamic_tool") {
+    const ns = String(rec["namespace"] ?? "").trim().toLowerCase()
+    const inner = String(rec["toolName"] ?? "").trim().toLowerCase()
+    const nestedArgs = isPlainObj(rec["arguments"]) ? rec["arguments"] : rec
+    if (
+      ns === "external_agents" ||
+      inner === "delegate_agent" ||
+      inner === "delegate_antigravity" ||
+      inner === "delegate_claude" ||
+      inner === "delegatetoexternalagent" ||
+      clean.includes("delegate_antigravity") ||
+      clean.includes("delegate_claude")
+    ) {
+      const isStatusOnly =
+        inner === "getexternaldelegatesstatus" || inner === "delegates_status"
+      return {
+        target: resolveTarget(inner || clean, nestedArgs["target"]),
+        mode: normalizeQDelegationMode(
+          nestedArgs["mode"] ?? (nestedArgs["worktree"] === false ? "in_place" : undefined)
+        ),
+        isStatusOnly
+      }
+    }
+  }
+  return null
+}
+
 export interface QLiveToolClassification {
   readonly capability: QLiveCapabilityClass
   readonly reversibilityTier: 1 | 2 | 3 | 4
@@ -630,6 +705,32 @@ export const computeQApproachSignature = (toolName: string, rawInput: unknown): 
       .slice(0, 140)
     return `${cleanTool}:${p}:${body}`
   }
+  if (
+    cleanTool === "delegate_agent" ||
+    cleanTool === "delegate_antigravity" ||
+    cleanTool === "delegate_claude" ||
+    cleanTool === "external_agents.delegate_antigravity" ||
+    cleanTool === "external_agents.delegate_claude"
+  ) {
+    const target = String(
+      rawInput["target"] ??
+        (cleanTool.includes("antigravity")
+          ? "antigravity"
+          : cleanTool.includes("claude")
+            ? "claude"
+            : "")
+    )
+      .trim()
+      .toLowerCase()
+    const mode = normalizeQDelegationMode(
+      rawInput["mode"] ?? (rawInput["worktree"] === false ? "in_place" : undefined)
+    )
+    const prompt = String(rawInput["prompt"] ?? rawInput["description"] ?? "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 140)
+    return `delegate:${target}:${mode}:${prompt}`
+  }
   const keys = Object.keys(rawInput).sort()
   const compact = keys
     .map((k) => `${k}=${JSON.stringify(rawInput[k])}`)
@@ -655,10 +756,65 @@ export const classifyToolCapabilityAndReversibility = (
     }
   }
 
+  if (
+    clean === "delegate_agent" ||
+    clean === "delegate_antigravity" ||
+    clean === "delegate_claude" ||
+    clean === "external_agents.delegate_antigravity" ||
+    clean === "external_agents.delegate_claude"
+  ) {
+    const mode = normalizeQDelegationMode(
+      rec["mode"] ?? (rec["worktree"] === false ? "in_place" : undefined)
+    )
+    const reversibilityTier: 1 | 2 | 3 =
+      mode === "read_only" ? 1 : mode === "in_place" ? 3 : 2
+    return {
+      capability: "send",
+      reversibilityTier,
+      isReadOnlyProbe: mode === "read_only",
+      isProductionSourceMutation: false,
+      taintSource: null
+    }
+  }
+
   if (clean.startsWith("mcp.") || clean.includes("_mcp_") || clean === "call_dynamic_tool") {
     const ns = String(rec["namespace"] ?? "").trim().toLowerCase()
     const inner = String(rec["toolName"] ?? "").trim().toLowerCase()
-    const isBuiltInLspOrWs = ns === "lsp" || ns === "openagents"
+    const nestedArgs = isPlainObj(rec["arguments"]) ? rec["arguments"] : rec
+    if (
+      ns === "external_agents" ||
+      inner === "delegate_agent" ||
+      inner === "delegate_antigravity" ||
+      inner === "delegate_claude" ||
+      inner === "delegatetoexternalagent" ||
+      clean.includes("delegate_antigravity") ||
+      clean.includes("delegate_claude")
+    ) {
+      const isReadOnlyStatus =
+        inner === "getexternaldelegatesstatus" || inner === "delegates_status"
+      if (isReadOnlyStatus) {
+        return {
+          capability: "read",
+          reversibilityTier: 1,
+          isReadOnlyProbe: true,
+          isProductionSourceMutation: false,
+          taintSource: null
+        }
+      }
+      const mode = normalizeQDelegationMode(
+        nestedArgs["mode"] ?? (nestedArgs["worktree"] === false ? "in_place" : undefined)
+      )
+      const reversibilityTier: 1 | 2 | 3 =
+        mode === "read_only" ? 1 : mode === "in_place" ? 3 : 2
+      return {
+        capability: "send",
+        reversibilityTier,
+        isReadOnlyProbe: mode === "read_only",
+        isProductionSourceMutation: false,
+        taintSource: null
+      }
+    }
+    const isBuiltInLspOrWs = ns === "lsp" || ns === "openagents" || ns === "q-context"
     const isMutatingMcp =
       /(?:send|post|create|update|delete|write|push|publish|exec)/i.test(inner || clean)
     return {
@@ -841,6 +997,66 @@ export const evaluateQAuthorityReversibilityLandmarkGate = (input: {
     }
   }
   return { decision: "allow", reason: "policy_admitted" }
+}
+
+const DELEGATE_MODE_CODE: Readonly<Record<QDelegationExecutionMode, 1 | 2 | 3>> = {
+  read_only: 1,
+  worktree_patch: 2,
+  in_place: 3
+}
+
+/**
+ * Exact TypeScript mirror of `q_auth_delegate_gate` in
+ * `#authority runtime/agent/q_authority.coax` (`0` surviving mutants, #14403).
+ */
+export const evaluateQAuthorityDelegateGate = (input: {
+  readonly delegateConnected: boolean
+  readonly mode: QDelegationExecutionMode | number
+  readonly configuredDecision: QLivePolicyDecision
+  readonly tainted: boolean
+  readonly secretScrubbed: boolean
+  readonly insideWorkspace: boolean
+}): { readonly decision: QLivePolicyDecision; readonly reason: string } => {
+  if (!input.delegateConnected) {
+    return { decision: "deny", reason: "delegate_not_connected" }
+  }
+  if (!input.secretScrubbed) {
+    return { decision: "deny", reason: "unscrubbed_delegate_egress_denied" }
+  }
+  const modeCode =
+    typeof input.mode === "number" ? input.mode : (DELEGATE_MODE_CODE[input.mode] ?? 0)
+  if (!Number.isInteger(modeCode) || modeCode < 1 || modeCode > 3) {
+    return { decision: "deny", reason: "invalid_delegate_mode" }
+  }
+  if (!input.insideWorkspace) {
+    return { decision: "deny", reason: "outside_workspace_denied" }
+  }
+  if (
+    input.configuredDecision !== "allow" &&
+    input.configuredDecision !== "ask" &&
+    input.configuredDecision !== "deny"
+  ) {
+    return { decision: "deny", reason: "invalid_configured_decision" }
+  }
+  if (input.configuredDecision !== "allow") {
+    return {
+      decision: input.configuredDecision,
+      reason: input.configuredDecision === "deny" ? "configured_deny" : "configured_ask"
+    }
+  }
+  if (input.tainted) {
+    return {
+      decision: "ask",
+      reason: "tainted_session_narrowed_always_allow_to_ask"
+    }
+  }
+  if (modeCode === 3) {
+    return {
+      decision: "ask",
+      reason: "in_place_delegate_requires_explicit_approval"
+    }
+  }
+  return { decision: "allow", reason: "delegate_policy_admitted" }
 }
 
 
