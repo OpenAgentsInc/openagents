@@ -218,7 +218,7 @@ const StartScopedOAuthCmd = Command.make(
         if (typeof data.authorizeUrl === "string" && data.authorizeUrl.startsWith("https://")) {
           openAuthorizeUrl(data.authorizeUrl)
           return ScopedConnectorsHostMessage.SettledMutation({
-            result: MutationResult.Ok({ notice: "Opening Google Drive authorization…" })
+            result: MutationResult.Ok({ notice: "Opening Google Drive login…" })
           })
         }
         return ScopedConnectorsHostMessage.SettledMutation({
@@ -252,7 +252,7 @@ const RevokeOAuthConnectionCmd = Command.make(
       }
       return ScopedConnectorsHostMessage.SettledMutation({
         result: MutationResult.Ok({
-          notice: "Disconnected OAuth account and disabled dependent mounts."
+          notice: "Disconnected. Its folders are off."
         })
       })
     })
@@ -358,7 +358,7 @@ const MountFolderCmd = Command.make(
       }
       return ScopedConnectorsHostMessage.SettledMutation({
         result: MutationResult.Ok({
-          notice: `Mounted "${args.folderName}" to ${args.scopeLabel}.`
+          notice: `Added ${args.folderName}.`
         })
       })
     })
@@ -408,7 +408,7 @@ const UnmountConnectorCmd = Command.make(
         })
       }
       return ScopedConnectorsHostMessage.SettledMutation({
-        result: MutationResult.Ok({ notice: "Unmounted connector." })
+        result: MutationResult.Ok({ notice: "Folder removed." })
       })
     })
 )
@@ -437,8 +437,8 @@ const ToggleProjectOverrideCmd = Command.make(
       return ScopedConnectorsHostMessage.SettledMutation({
         result: MutationResult.Ok({
           notice: enabled
-            ? "Enabled team mount for this project."
-            : "Disabled team mount for this project."
+            ? "Folder on for this project."
+            : "Folder off for this project."
         })
       })
     })
