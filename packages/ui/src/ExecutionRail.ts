@@ -16,7 +16,11 @@ import { checkWordBudget } from "./WordBudget.ts"
  * sub-nodes, and a dotted segment marks a gap in time.
  */
 
-export type RailStepState = "pending" | "running" | "done" | "failed" | "waiting"
+/**
+ * `current` is the step a person is on in a setup flow: a bright ring that
+ * does not spin, where `running` is work the agent is doing.
+ */
+export type RailStepState = "pending" | "running" | "done" | "failed" | "waiting" | "current"
 
 export interface RailBranchOption {
   readonly id: string
@@ -43,6 +47,10 @@ export interface RailStep<Msg> {
   readonly expanded?: boolean | undefined
   /** Branch form: the options the agent offered. */
   readonly options?: ReadonlyArray<RailBranchOption> | undefined
+  /** One control at the right of the step, such as `Open Slack ↗`. */
+  readonly action?: UiSlot<Msg> | undefined
+  /** Content that always shows under the step, such as the fields it asks for. */
+  readonly body?: UiSlot<Msg> | undefined
 }
 
 export interface RailGap {
@@ -75,7 +83,8 @@ const stateNames: Record<RailStepState, string> = {
   running: "Running",
   done: "Done",
   failed: "Failed",
-  waiting: "Waiting on you"
+  waiting: "Waiting on you",
+  current: "Current step"
 }
 
 /** The accessible name of a step state. */
@@ -95,6 +104,8 @@ export const railStepRing = (state: RailStepState): RingGlyphOptions => {
       return { state: "semantic", tone: "alert", label }
     case "waiting":
       return { state: "semantic", tone: "warn", label }
+    case "current":
+      return { state: "active", activeForm: "ring", label }
   }
 }
 
@@ -106,6 +117,16 @@ export const ExecutionRail = <Msg>(
 ) => {
   const typed = options.form === "typed"
   const prefix = options.testId ?? "rail"
+
+  // A control beside the step sits outside its head, so a head that is a
+  // button never holds another button.
+  const withAction = (head: UiSlot<Msg>, action: UiSlot<Msg> | undefined) =>
+    action === undefined || action === null
+      ? head
+      : h.div.class("oa-rail-row").children(
+        head,
+        h.span.class("oa-rail-action").children(action)
+      )
 
   const step = (item: RailStep<Msg>, beforeGap: boolean) => {
     if (typed) checkWordBudget("ExecutionRail", "type", item.type, 1)
@@ -135,22 +156,31 @@ export const ExecutionRail = <Msg>(
         "data-state": item.state,
         "data-expanded": expanded ? "true" : undefined,
         "data-before-gap": beforeGap ? "true" : undefined,
-        "aria-current": item.state === "running" ? "step" : undefined,
+        "aria-current": item.state === "running" || item.state === "current" ? "step" : undefined,
         "data-testid": `${prefix}-step-${item.id}`
       })
       .children(
-        expandable && toggle !== undefined
-          ? h.button
-            .class("oa-rail-head")
-            .attrs({
-              type: "button",
-              "aria-expanded": expanded ? "true" : "false",
-              "aria-controls": expanded ? detailsId : undefined,
-              "data-testid": `${prefix}-head-${item.id}`
-            })
-            .on("click", toggle(item.id, !expanded))
-            .children(...head)
-          : h.div.class("oa-rail-head").children(...head),
+        withAction(
+          expandable && toggle !== undefined
+            ? h.button
+              .class("oa-rail-head")
+              .attrs({
+                type: "button",
+                "aria-expanded": expanded ? "true" : "false",
+                "aria-controls": expanded ? detailsId : undefined,
+                "data-testid": `${prefix}-head-${item.id}`
+              })
+              .on("click", toggle(item.id, !expanded))
+              .children(...head)
+            : h.div.class("oa-rail-head").children(...head),
+          item.action
+        ),
+        item.body !== undefined && item.body !== null
+          ? h.div
+            .class("oa-rail-body")
+            .attrs({ "data-testid": `${prefix}-body-${item.id}` })
+            .children(item.body)
+          : null,
         expanded
           ? h.div
             .class("oa-rail-details")

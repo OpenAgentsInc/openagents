@@ -19,9 +19,10 @@ describe("ExecutionRail (#14429, COMPONENT-LIBRARY §4.22)", () => {
     expect(railStepRing("done")).toMatchObject({ state: "idle", settled: true, label: "Done" })
     expect(railStepRing("failed")).toMatchObject({ state: "semantic", tone: "alert", label: "Failed" })
     expect(railStepRing("waiting")).toMatchObject({ state: "semantic", tone: "warn", label: "Waiting on you" })
-    const names = (["pending", "running", "done", "failed", "waiting"] as ReadonlyArray<RailStepState>)
+    expect(railStepRing("current")).toMatchObject({ state: "active", activeForm: "ring", label: "Current step" })
+    const names = (["pending", "running", "done", "failed", "waiting", "current"] as ReadonlyArray<RailStepState>)
       .map(railStepStateLabel)
-    expect(new Set(names).size).toBe(5)
+    expect(new Set(names).size).toBe(6)
   })
 
   it("renders a named ordered list of steps with rings and 2-word titles", async () => {
@@ -44,6 +45,25 @@ describe("ExecutionRail (#14429, COMPONENT-LIBRARY §4.22)", () => {
     expect(html).toContain('data-tone="alert"')
     expect(html).not.toContain("<button")
     expect(visibleText(html)).toBe("Coding agent Running tests Opening PR")
+  })
+
+  it("holds a control beside a step and fields under it (#14432)", async () => {
+    const html = await renderView((h) =>
+      ExecutionRail(h, {
+        label: "Setup",
+        testId: "setup",
+        items: [
+          { id: "a", title: "Create app", state: "done", action: h.button.attr("type", "button").children("Open") },
+          { id: "b", title: "Pair tokens", state: "current", body: h.input.attr("aria-label", "Token") }
+        ]
+      })
+    )
+    expect(html).toMatch(/class="oa-rail-row"[^>]*>\s*<div class="oa-rail-head"/)
+    expect(html).toMatch(/class="oa-rail-action"[^>]*><button/)
+    expect(html).toContain('data-testid="setup-body-b"')
+    expect(html).toContain('aria-label="Current step"')
+    expect(html.match(/aria-current="step"/g)).toHaveLength(1)
+    expect(visibleText(html)).toBe("Create app Open Pair tokens")
   })
 
   it("warns when a step title is over 2 words", async () => {

@@ -564,13 +564,27 @@ describe("OpenAgents Pro Slack Agent — End-to-End Socket Mode, Signed Webhooks
         })
 
         yield* play.expect(Locator.testId("team-slack-agent-panel")).toExist()
+        // At rest: one ring and one word, a two-step rail, and the footer values.
+        yield* play.expect(Locator.testId("slack-agent-state")).toHaveText("Offline")
         yield* play
-          .expect(Locator.testId("slack-sidecar-online-badge"))
-          .toHaveText("Agent Q Sidecar Online ($0.00)")
+          .expect(Locator.testId("slack-setup-step-create"))
+          .toHaveAttribute("data-state", "current")
+        yield* play.expect(Locator.testId("slack-setup-step-pair")).toHaveAttribute("data-state", "pending")
+        yield* play.expect(Locator.testId("slack-cap-chip")).toHaveText(/Cap \$500\/mo/)
+        // The sidecar and every technical field sit in the closed Advanced fold.
+        yield* play.expect(Locator.testId("slack-sidecar-online-badge")).toBeAbsent()
         yield* play.expect(Locator.testId("slack-manifest-codeblock")).toBeAbsent()
 
+        // Typing a token finishes step 1 and makes pairing the current step.
+        yield* play.type(Locator.testId("slack-bot-token-input"), "xoxb-test")
+        yield* play.expect(Locator.testId("slack-setup-step-create")).toHaveAttribute("data-state", "done")
+        yield* play.expect(Locator.testId("slack-setup-step-pair")).toHaveAttribute("data-state", "current")
+
+        // The footer Manifest link opens the fold with the YAML in it.
         yield* play.click(Locator.testId("slack-toggle-manifest-btn"))
         yield* play.expect(Locator.testId("slack-manifest-codeblock")).toExist()
+        yield* play.expect(Locator.testId("slack-sidecar-online-badge")).toHaveText(/Agent Q\s*Online/)
+        yield* play.expect(Locator.testId("slack-team-cap-input")).toExist()
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
   )
 })

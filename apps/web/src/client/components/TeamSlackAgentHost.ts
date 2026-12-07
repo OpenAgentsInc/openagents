@@ -342,8 +342,7 @@ export const TeamSlackAgentHost = Html.component({
           method: "POST",
           url: `/api/teams/${encodeURIComponent($.props.teamId)}/slack/connect`,
           bodyJson: JSON.stringify(payload),
-          successNotice:
-            "Slack workspace paired and verified. Invite @OpenAgents to any channel to start!",
+          successNotice: "Connected. Mention @OpenAgents in any channel.",
           returnsOverview: true
         })
       ),
@@ -354,7 +353,8 @@ export const TeamSlackAgentHost = Html.component({
           method: "POST",
           url: `/api/teams/${encodeURIComponent($.props.teamId)}/slack/socket`,
           bodyJson: JSON.stringify({ action }),
-          successNotice: `Socket Mode ${action} complete.`,
+          successNotice:
+            action === "stop" ? "Agent paused." : action === "start" ? "Agent started." : "Agent reconnected.",
           returnsOverview: true
         })
       ),
@@ -376,7 +376,7 @@ export const TeamSlackAgentHost = Html.component({
           method: "POST",
           url: `/api/teams/${encodeURIComponent($.props.teamId)}/slack/test-message`,
           bodyJson: JSON.stringify({ channel, ...(message ? { message } : {}) }),
-          successNotice: `Sent live verification ping to ${channel}!`,
+          successNotice: `Sent a test message to ${channel}.`,
           returnsOverview: false
         })
       ),

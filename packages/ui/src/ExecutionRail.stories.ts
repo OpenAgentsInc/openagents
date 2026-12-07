@@ -1,6 +1,7 @@
 import { Effect } from "effect"
 import { ExecutionRail, type RailItem } from "./ExecutionRail.ts"
 import { control, defineStories, type StoryMessage } from "./library/story.ts"
+import { Button, Input } from "./primitives/index.ts"
 
 export default defineStories({
   group: "Patterns",
@@ -19,7 +20,7 @@ export default defineStories({
     "--oa-dur-base"
   ],
   args: {
-    current: control.select(["pending", "running", "done", "failed", "waiting"], "running"),
+    current: control.select(["pending", "running", "done", "failed", "waiting", "current"], "running"),
     expanded: control.boolean(false),
     form: control.select(["linear", "typed"], "linear")
   },
@@ -90,6 +91,37 @@ export default defineStories({
             onBranch: ctx.action("Branched")
           })
         )
+    },
+    Setup: {
+      budget: { words: 8 },
+      render: (h, _args, ctx) =>
+        h.div.style({ width: "420px" }).children(
+          ExecutionRail(h, {
+            label: "Setup",
+            testId: "rail",
+            items: [
+              {
+                id: "create",
+                title: "Create app",
+                state: "done",
+                action: Button(h, {
+                  color: "secondary",
+                  variant: "outline",
+                  size: "xs",
+                  onClick: ctx.action("Opened"),
+                  children: "Open"
+                })
+              },
+              {
+                id: "pair",
+                title: "Pair tokens",
+                state: "current",
+                body: Input(h, { value: "", placeholder: "xoxb-…", size: "sm", ariaLabel: "Token" })
+              }
+            ]
+          })
+        ),
+      play: ({ play, Locator }) => play.expect(Locator.testId("rail-body-pair")).toExist()
     },
     Matrix: { matrix: { current: "*", form: "*" }, budget: { words: 14 } }
   },
