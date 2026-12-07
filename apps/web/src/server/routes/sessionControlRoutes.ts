@@ -24,6 +24,9 @@ import {
 } from "@openagentsinc/shared/turn-recovery.ts"
 import { loadAllConversationEvents } from "../SessionEventStore.ts"
 import { InteractionService } from "../InteractionService.ts"
+import { ProContextService } from "../ProContextService.ts"
+import { ProGovernanceService } from "../ProGovernanceService.ts"
+import { ProWorkAndSurfaceService } from "../ProWorkAndSurfaceService.ts"
 import {
   ApiRouteSharedContext,
   ApiRouteSharedContextLive,
@@ -144,6 +147,9 @@ export const SessionControlRoutes = HttpRouter.addAll(
       authenticate
     } = yield* ApiRouteSharedContext
     const interactionServiceOpt = yield* Effect.serviceOption(InteractionService)
+    const proContextOpt = yield* Effect.serviceOption(ProContextService)
+    const proGovernanceOpt = yield* Effect.serviceOption(ProGovernanceService)
+    const proWorkAndSurfaceOpt = yield* Effect.serviceOption(ProWorkAndSurfaceService)
 
     return [
       declareRoute(
@@ -550,6 +556,51 @@ export const SessionControlRoutes = HttpRouter.addAll(
               if (slashSnap) {
                 if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, slashSnap)
                 return yield* jsonResponse(slashSnap, 202)
+              }
+            }
+            const slashTurnCtx = {
+              accountId: principal.accountId,
+              accountKind: principal.kind,
+              workosUserId: principal.workosUserId,
+              organizationId: principal.organizationId,
+              label: principal.label,
+              email: principal.email,
+              callbackUrl: resolveSandboxCallbackUrl(req)
+            }
+            if (proContextOpt._tag === "Some") {
+              const remSnap = yield* proContextOpt.value.tryHandleSessionRememberSlash(
+                principal.accountId,
+                id,
+                payload,
+                slashTurnCtx
+              )
+              if (remSnap) {
+                if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, remSnap)
+                return yield* jsonResponse(remSnap, 202)
+              }
+            }
+            if (proGovernanceOpt._tag === "Some") {
+              const conSnap = yield* proGovernanceOpt.value.tryHandleSessionConsultSlash(
+                principal.accountId,
+                id,
+                payload,
+                slashTurnCtx
+              )
+              if (conSnap) {
+                if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, conSnap)
+                return yield* jsonResponse(conSnap, 202)
+              }
+            }
+            if (proWorkAndSurfaceOpt._tag === "Some") {
+              const surfSnap = yield* proWorkAndSurfaceOpt.value.tryHandleSessionSurfaceSlash(
+                principal.accountId,
+                id,
+                payload,
+                slashTurnCtx
+              )
+              if (surfSnap) {
+                if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, surfSnap)
+                return yield* jsonResponse(surfSnap, 202)
               }
             }
             const usesByoProvider = !isManagedProviderAccountId(payload.providerAccountId)

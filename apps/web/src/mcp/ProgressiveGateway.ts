@@ -38,6 +38,11 @@ import {
   makeInteractionsToolkitHandlers
 } from "./InteractionsControlPlane.ts"
 import {
+  makeProPrimitivesToolkitHandlers,
+  ProPrimitivesMcpToolkit,
+  resolveProPrimitivesServicesWithFallbacks
+} from "./ProPrimitivesControlPlane.ts"
+import {
   BrowserMcpToolkit,
   makeBrowserToolkitHandlers
 } from "./BrowserControlPlane.ts"
@@ -718,7 +723,8 @@ const buildBuiltinCatalog = (): ReadonlyArray<IndexedGatewayTool> => {
     ...Object.values(PersonalConnectorsMcpToolkit.tools),
     ...Object.values(ScopedConnectorsMcpToolkit.tools),
     ...Object.values(BriefingsMcpToolkit.tools),
-    ...Object.values(InteractionsMcpToolkit.tools)
+    ...Object.values(InteractionsMcpToolkit.tools),
+    ...Object.values(ProPrimitivesMcpToolkit.tools)
   ]
   return allTools.map((tool) => {
     const flatName = tool.name
@@ -926,6 +932,12 @@ export class ProgressiveGateway extends Context.Service<
               eventStore: store,
               hub
             })
+      const proSvcs = yield* resolveProPrimitivesServicesWithFallbacks({
+        interactionService,
+        workspaceStore: fallbackWorkspaceStore,
+        eventStore: store,
+        hub
+      })
 
       const coreHandlersLayer = makeOpenAgentsToolkitHandlers({ hub, store, desktopHub })
       const projectsHandlersLayer = makeProjectsToolkitHandlers({
@@ -973,6 +985,7 @@ export class ProgressiveGateway extends Context.Service<
       const interactionsHandlersLayer = makeInteractionsToolkitHandlers({
         interactions: interactionService
       })
+      const proPrimitivesHandlersLayer = makeProPrimitivesToolkitHandlers(proSvcs)
 
       const coreWithHandler = yield* OpenAgentsMcpToolkit.pipe(Effect.provide(coreHandlersLayer))
       const projectsWithHandler = yield* ProjectsMcpToolkit.pipe(
@@ -1002,6 +1015,9 @@ export class ProgressiveGateway extends Context.Service<
       )
       const interactionsWithHandler = yield* InteractionsMcpToolkit.pipe(
         Effect.provide(interactionsHandlersLayer)
+      )
+      const proPrimitivesWithHandler = yield* ProPrimitivesMcpToolkit.pipe(
+        Effect.provide(proPrimitivesHandlersLayer)
       )
 
       const loadDynamicCatalog = (
@@ -1169,6 +1185,10 @@ export class ProgressiveGateway extends Context.Service<
               InteractionsMcpToolkit.tools,
               found.flatName
             )
+            const isProPrimitives = Object.prototype.hasOwnProperty.call(
+              ProPrimitivesMcpToolkit.tools,
+              found.flatName
+            )
             const execEffect = isCore
               ? (coreWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
                   found.flatName,
@@ -1216,6 +1236,11 @@ export class ProgressiveGateway extends Context.Service<
                               )
                             : isInteractions
                             ? (interactionsWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
+                                found.flatName,
+                                argsObj
+                              )
+                            : isProPrimitives
+                            ? (proPrimitivesWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
                                 found.flatName,
                                 argsObj
                               )

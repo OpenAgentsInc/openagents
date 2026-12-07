@@ -13,6 +13,9 @@ import {
 } from "@openagentsinc/shared/project-library-files.ts"
 import { DocumentText } from "../DocumentText.ts"
 import { InteractionService } from "../InteractionService.ts"
+import { ProContextService } from "../ProContextService.ts"
+import { ProGovernanceService } from "../ProGovernanceService.ts"
+import { ProWorkAndSurfaceService } from "../ProWorkAndSurfaceService.ts"
 import {
   AddLibraryCommentRequest,
   CoordinatorMessageRequest,
@@ -237,6 +240,9 @@ export const ProjectsRoutes = HttpRouter.addAll(
       authenticate
     } = yield* ApiRouteSharedContext
     const interactionServiceOpt = yield* Effect.serviceOption(InteractionService)
+    const proContextOpt = yield* Effect.serviceOption(ProContextService)
+    const proGovernanceOpt = yield* Effect.serviceOption(ProGovernanceService)
+    const proWorkAndSurfaceOpt = yield* Effect.serviceOption(ProWorkAndSurfaceService)
 
     return [
       declareRoute(
@@ -347,6 +353,39 @@ export const ProjectsRoutes = HttpRouter.addAll(
               )
               if (slashHandled) {
                 return yield* jsonResponse(slashHandled, 200, { "cache-control": "no-store" })
+              }
+            }
+            if (proContextOpt._tag === "Some") {
+              const rememberHandled = yield* proContextOpt.value.tryHandleCoordinatorRememberSlash(
+                principal.accountId,
+                id,
+                payload.text,
+                sessionCtx
+              )
+              if (rememberHandled) {
+                return yield* jsonResponse(rememberHandled, 200, { "cache-control": "no-store" })
+              }
+            }
+            if (proGovernanceOpt._tag === "Some") {
+              const consultHandled = yield* proGovernanceOpt.value.tryHandleCoordinatorConsultSlash(
+                principal.accountId,
+                id,
+                payload.text,
+                sessionCtx
+              )
+              if (consultHandled) {
+                return yield* jsonResponse(consultHandled, 200, { "cache-control": "no-store" })
+              }
+            }
+            if (proWorkAndSurfaceOpt._tag === "Some") {
+              const surfaceHandled = yield* proWorkAndSurfaceOpt.value.tryHandleCoordinatorSurfaceSlash(
+                principal.accountId,
+                id,
+                payload.text,
+                sessionCtx
+              )
+              if (surfaceHandled) {
+                return yield* jsonResponse(surfaceHandled, 200, { "cache-control": "no-store" })
               }
             }
             const result = yield* projectCoordinator.handleMessage(

@@ -76,6 +76,11 @@ import {
 } from "./hosted/HostedSeams.ts"
 import { HybridOffloadRouter } from "./HybridOffloadRouter.ts"
 import { InteractionService } from "./InteractionService.ts"
+import { PlatformV1CoreService } from "./PlatformV1CoreService.ts"
+import { PlatformV1ManagedService } from "./PlatformV1ManagedService.ts"
+import { ProContextService } from "./ProContextService.ts"
+import { ProGovernanceService } from "./ProGovernanceService.ts"
+import { ProWorkAndSurfaceService } from "./ProWorkAndSurfaceService.ts"
 import {
   IssueThreadLinkStore,
   IssueTrackerRegistry,
@@ -108,6 +113,11 @@ import { GithubAuthRoutes } from "./routes/githubAuthRoutes.ts"
 import { HandoffRoutes } from "./routes/handoffRoutes.ts"
 import { InferenceRoutes } from "./routes/inferenceRoutes.ts"
 import { InteractionsRoutes } from "./routes/interactionsRoutes.ts"
+import { PlatformV1CoreRoutes } from "./routes/platformV1CoreRoutes.ts"
+import { PlatformV1ManagedRoutes } from "./routes/platformV1ManagedRoutes.ts"
+import { ProContextRoutes } from "./routes/proContextRoutes.ts"
+import { ProGovernanceRoutes } from "./routes/proGovernanceRoutes.ts"
+import { ProWorkAndSurfaceRoutes } from "./routes/proWorkAndSurfaceRoutes.ts"
 import { MemoryChatInternalRoutes } from "./routes/memoryChatInternalRoutes.ts"
 import { MobilePushRoutes } from "./routes/mobilePushRoutes.ts"
 import { NostrIdentityRoutes } from "./routes/nostrIdentityRoutes.ts"
@@ -279,9 +289,33 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     Layer.provideMerge(CoreControlPlane)
   )
 
+  const InteractionServiceLive = InteractionService.layerFromEnv.pipe(
+    Layer.provideMerge(CoreControlPlane)
+  )
+  const ProContextServiceLive = ProContextService.layerFromEnv.pipe(
+    Layer.provideMerge(CoreControlPlane)
+  )
+  const ProGovernanceServiceLive = ProGovernanceService.layerFromEnv.pipe(
+    Layer.provideMerge(InteractionServiceLive)
+  )
+  const ProWorkAndSurfaceServiceLive = ProWorkAndSurfaceService.layerFromEnv.pipe(
+    Layer.provideMerge(InteractionServiceLive)
+  )
+  const PlatformV1CoreServiceLive = PlatformV1CoreService.layerFromEnv.pipe(
+    Layer.provideMerge(CoreControlPlane)
+  )
+  const PlatformV1ManagedServiceLive = PlatformV1ManagedService.layerFromEnv.pipe(
+    Layer.provideMerge(InteractionServiceLive)
+  )
+
   const ControlPlaneServices = Layer.mergeAll(
     ProjectCoordinator.layer.pipe(Layer.provideMerge(AutonomousControlPlane)),
-    InteractionService.layerFromEnv.pipe(Layer.provideMerge(CoreControlPlane)),
+    InteractionServiceLive,
+    ProContextServiceLive,
+    ProGovernanceServiceLive,
+    ProWorkAndSurfaceServiceLive,
+    PlatformV1CoreServiceLive,
+    PlatformV1ManagedServiceLive,
     WorkflowService.layerFromControlPlane.pipe(
       Layer.provideMerge(WorkflowPersistence.layerFromEnv),
       Layer.provideMerge(CoreControlPlane),
@@ -516,6 +550,11 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     TeamsRoutes,
     ProjectsRoutes,
     InteractionsRoutes,
+    ProContextRoutes,
+    ProGovernanceRoutes,
+    ProWorkAndSurfaceRoutes,
+    PlatformV1CoreRoutes,
+    PlatformV1ManagedRoutes,
     ProjectAutomationRoutes,
     DesktopHostRoutes,
     MemoryChatInternalRoutes,

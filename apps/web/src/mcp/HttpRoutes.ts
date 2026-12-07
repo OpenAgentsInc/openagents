@@ -12,10 +12,14 @@ import { ConsumerOAuthService } from "../server/ConsumerOAuthService.ts"
 import { ScopedConnectorService } from "../server/connectors/ScopedConnectorService.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { GitHubPrService } from "../server/GitHubPrService.ts"
+import { InteractionService } from "../server/InteractionService.ts"
 import { ManagedPolicy } from "../server/ManagedPolicy.ts"
 import { MemoryLedgerStore } from "../server/MemoryLedgerStore.ts"
+import { ProContextService } from "../server/ProContextService.ts"
+import { ProGovernanceService } from "../server/ProGovernanceService.ts"
 import { ProjectCoordinator } from "../server/ProjectCoordinator.ts"
 import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
+import { ProWorkAndSurfaceService } from "../server/ProWorkAndSurfaceService.ts"
 import { RemoteRuntimeAdapter } from "../server/runtimes/RemoteRuntimeAdapter.ts"
 import { SecretProviderRegistry } from "../server/secrets/SecretProvider.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
@@ -234,6 +238,10 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
       const consumerOAuthServiceOpt = yield* Effect.serviceOption(ConsumerOAuthService)
       const scopedConnectorServiceOpt = yield* Effect.serviceOption(ScopedConnectorService)
       const briefingServiceOpt = yield* Effect.serviceOption(BriefingService)
+      const interactionServiceOpt = yield* Effect.serviceOption(InteractionService)
+      const proContextServiceOpt = yield* Effect.serviceOption(ProContextService)
+      const proGovernanceServiceOpt = yield* Effect.serviceOption(ProGovernanceService)
+      const proWorkAndSurfaceServiceOpt = yield* Effect.serviceOption(ProWorkAndSurfaceService)
       const syncTokensOpt = yield* Effect.serviceOption(SyncTokenService)
       const isSessionRevoked =
         syncTokensOpt._tag === "Some"
@@ -337,6 +345,20 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
       }
       if (briefingServiceOpt._tag === "Some") {
         optionalServiceLayers.push(Layer.succeed(BriefingService, briefingServiceOpt.value))
+      }
+      if (interactionServiceOpt._tag === "Some") {
+        optionalServiceLayers.push(Layer.succeed(InteractionService, interactionServiceOpt.value))
+      }
+      if (proContextServiceOpt._tag === "Some") {
+        optionalServiceLayers.push(Layer.succeed(ProContextService, proContextServiceOpt.value))
+      }
+      if (proGovernanceServiceOpt._tag === "Some") {
+        optionalServiceLayers.push(Layer.succeed(ProGovernanceService, proGovernanceServiceOpt.value))
+      }
+      if (proWorkAndSurfaceServiceOpt._tag === "Some") {
+        optionalServiceLayers.push(
+          Layer.succeed(ProWorkAndSurfaceService, proWorkAndSurfaceServiceOpt.value)
+        )
       }
 
       const mergedOptionalLayer = mergeOptionalLayers(optionalServiceLayers)

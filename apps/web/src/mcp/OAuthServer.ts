@@ -350,6 +350,13 @@ export const INTERACTIONS_MCP_WRITE_TOOLS = new Set<string>([
   "resolve_project_interaction"
 ])
 
+export const PRO_PRIMITIVES_MCP_WRITE_TOOLS = new Set<string>([
+  "pro_memory_mutate",
+  "pro_work_upsert",
+  "pro_surface_publish",
+  "pro_acp_consult"
+])
+
 /**
  * Determines minimum required OAuth scopes for an MCP JSON-RPC method + target name.
  */
@@ -375,7 +382,8 @@ export const requiredScopesForMcpCall = (
       BROWSER_MCP_WRITE_TOOLS.has(target) ||
       PERSONAL_CONNECTORS_MCP_WRITE_TOOLS.has(target) ||
       BRIEFINGS_MCP_WRITE_TOOLS.has(target) ||
-      INTERACTIONS_MCP_WRITE_TOOLS.has(target)
+      INTERACTIONS_MCP_WRITE_TOOLS.has(target) ||
+      PRO_PRIMITIVES_MCP_WRITE_TOOLS.has(target)
     ) {
       return ["mcp:write"]
     }

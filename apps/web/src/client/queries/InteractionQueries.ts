@@ -284,24 +284,35 @@ export class WithdrawProjectInteractionCommand extends Command.Service<WithdrawP
   )
 }
 
+import {
+  ProPrimitivesCommandsBrowser,
+  ProPrimitivesCommandsNoop,
+  ProPrimitivesQueriesBrowser,
+  ProPrimitivesQueriesSsr
+} from "./ProPrimitivesQueries.ts"
+
 export const InteractionQueriesBrowser = Layer.mergeAll(
   ProjectInteractionsQuery.layerBrowser,
-  AttentionInboxQuery.layerBrowser
+  AttentionInboxQuery.layerBrowser,
+  ProPrimitivesQueriesBrowser
 )
 
 export const InteractionQueriesSsr = Layer.mergeAll(
   ProjectInteractionsQuery.layerSsr,
-  AttentionInboxQuery.layerSsr
+  AttentionInboxQuery.layerSsr,
+  ProPrimitivesQueriesSsr
 )
 
 export const InteractionCommandsBrowser = Layer.mergeAll(
   CreateProjectInteractionCommand.layerBrowser,
   ResolveProjectInteractionCommand.layerBrowser,
-  WithdrawProjectInteractionCommand.layerBrowser
+  WithdrawProjectInteractionCommand.layerBrowser,
+  ProPrimitivesCommandsBrowser
 )
 
 export const InteractionCommandsNoop = Layer.mergeAll(
   CreateProjectInteractionCommand.layerNoop,
   ResolveProjectInteractionCommand.layerNoop,
-  WithdrawProjectInteractionCommand.layerNoop
+  WithdrawProjectInteractionCommand.layerNoop,
+  ProPrimitivesCommandsNoop
 )

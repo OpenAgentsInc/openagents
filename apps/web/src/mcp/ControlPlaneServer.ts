@@ -19,6 +19,7 @@ import {
 } from "./OAuthServer.ts"
 import { makeBriefingsControlPlaneRegistrations } from "./BriefingsControlPlane.ts"
 import { makeInteractionsControlPlaneRegistrations } from "./InteractionsControlPlane.ts"
+import { makeProPrimitivesControlPlaneRegistrations } from "./ProPrimitivesControlPlane.ts"
 import { makeBrowserControlPlaneRegistrations } from "./BrowserControlPlane.ts"
 import { makeCapabilitiesControlPlaneRegistrations } from "./CapabilitiesControlPlane.ts"
 import { makePersonalConnectorsControlPlaneRegistrations } from "./PersonalConnectorsControlPlane.ts"
@@ -822,6 +823,7 @@ export const makeControlPlaneRegistrations = (
         makeScopedConnectorsControlPlaneRegistrations(),
         makeBriefingsControlPlaneRegistrations(),
         makeInteractionsControlPlaneRegistrations(),
+        makeProPrimitivesControlPlaneRegistrations(),
         ConversationsListResource,
         DesktopHostsResource,
         ConversationDetailResource,

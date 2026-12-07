@@ -14,7 +14,9 @@ export const InteractionTargetKind = Schema.Literals([
   "conversation",
   "managed_session",
   "workflow_run",
-  "work_item"
+  "work_item",
+  "capability_call",
+  "acp_delegation"
 ])
 export type InteractionTargetKind = typeof InteractionTargetKind.Type
 

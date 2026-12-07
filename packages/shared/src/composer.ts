@@ -135,6 +135,9 @@ export const ComposerSlashCommandName = Schema.Literals([
   "ask",
   "email",
   "slack",
+  "remember",
+  "consult",
+  "surface",
   "claude",
   "agy",
   "antigravity",
@@ -209,6 +212,24 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<ComposerSlashCommandDef> = [
     label: "/slack",
     description: "Post an [ASK] decision card to Slack and route replies back to this session",
     usage: "/slack <#channel|@handle> [question]"
+  },
+  {
+    command: "remember",
+    label: "/remember",
+    description: "Save a standing instruction across sessions, projects, or team memory",
+    usage: "/remember [--scope user|project|team] <instruction>"
+  },
+  {
+    command: "consult",
+    label: "/consult",
+    description: "Consult a teammate's authorized agent context under DisclosurePolicy",
+    usage: "/consult <@teammate> <question>"
+  },
+  {
+    command: "surface",
+    label: "/surface",
+    description: "Publish an interactive MCP App decision surface into the Project Library",
+    usage: "/surface <title> :: <prompt or options>"
   }
 ]
 

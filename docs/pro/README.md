@@ -1,7 +1,7 @@
 # OpenAgents Pro — Project-Centric Protocol Primitives & `/v1` Managed Agents Parity
 
 - **Date:** 2026-12-06
-- **Status:** Specification & Confect Schema Foundation
+- **Status:** Implemented (Waves 1–5 Complete: Confect Schemas, Control Plane, MCP `2026-07-28`, `/v1` Platform Parity & `@effect/ui` Surfaces)
 - **Scope:** `docs/pro`, `apps/web/confect`, `apps/web/convex`, `packages/shared`, `packages/ui`, `packages/agent`, `packages/effect-acp`, `apps/desktop`, `apps/ios`, `apps/android`, `apps/cli`
 - **Companion Specifications:** [`SLACK_AGENT_SPEC.md`](SLACK_AGENT_SPEC.md) (*OpenAgents in Slack (`@OpenAgents`) — Multiplayer Team Agent, Zero-Secret Agent Proxy & `$0.00` Self-Hosted Agent Q Fleet*) · [`../agent-q/MASTER_SPEC.md`](../agent-q/MASTER_SPEC.md)
 

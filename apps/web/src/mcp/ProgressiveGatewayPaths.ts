@@ -130,7 +130,14 @@ export const OPENAGENTS_TOOL_PATHS: Readonly<Record<string, string>> = {
   list_project_interactions: "openagents.interactions.list_project",
   create_project_interaction: "openagents.interactions.create",
   resolve_project_interaction: "openagents.interactions.resolve",
-  list_attention_inbox: "openagents.interactions.attention_inbox"
+  list_attention_inbox: "openagents.interactions.attention_inbox",
+  // OpenAgents Pro Waves 2–4: Hybrid Context RAG, Scoped Memory, Work Graph, Surfaces & ACP
+  pro_context_select: "openagents.context.select",
+  pro_memory_mutate: "openagents.memory.mutate_scoped",
+  pro_work_list: "openagents.work.list",
+  pro_work_upsert: "openagents.work.upsert",
+  pro_surface_publish: "openagents.surfaces.publish",
+  pro_acp_consult: "openagents.governance.acp_consult"
 }
 
 export const OPENAGENTS_NAMESPACES = [
@@ -155,5 +162,9 @@ export const OPENAGENTS_NAMESPACES = [
   "openagents.notes",
   "openagents.briefings",
   "openagents.drive",
-  "openagents.interactions"
+  "openagents.interactions",
+  "openagents.context",
+  "openagents.work",
+  "openagents.surfaces",
+  "openagents.governance"
 ] as const

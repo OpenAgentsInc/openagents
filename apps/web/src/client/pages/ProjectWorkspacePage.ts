@@ -66,6 +66,7 @@ import {
 } from "../queries/WorkspaceQueries.ts"
 import { ApprovalCard } from "../components/ApprovalCard.ts"
 import { ProjectInteractionsHost } from "../components/ProjectInteractionsHost.ts"
+import { ProjectWorkGraphHost } from "../components/ProjectWorkGraphHost.ts"
 import { ScopedConnectorsHost } from "../components/ScopedConnectorsHost.ts"
 import { ProjectSettingsModal } from "../components/ProjectSettingsModal.ts"
 import { ProjectThreadDetail } from "../components/ProjectThreadDetail.ts"
@@ -2857,6 +2858,19 @@ export const ProjectWorkspacePage = Html.component({
                                 ChangedInteractions: ({ notice }) =>
                                   ProjectWorkspacePageMessage.NotifiedInteractionsChanged({ notice }),
                                 InteractionError: ({ message }) =>
+                                  ProjectWorkspacePageMessage.NotifiedInteractionsError({ message })
+                              }
+                            }),
+                            ProjectWorkGraphHost(h, {
+                              key: `project-work-graph-host-${project.id}`,
+                              props: {
+                                projectId: project.id,
+                                refresh: model.interactionsRefreshNonce
+                              },
+                              onEmit: {
+                                ChangedWorkGraph: ({ notice }) =>
+                                  ProjectWorkspacePageMessage.NotifiedInteractionsChanged({ notice }),
+                                WorkGraphError: ({ message }) =>
                                   ProjectWorkspacePageMessage.NotifiedInteractionsError({ message })
                               }
                             }),
