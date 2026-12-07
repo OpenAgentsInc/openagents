@@ -1308,4 +1308,176 @@
       transform: none;
     }
   }
+
+  /* =============================================
+    SuggestionCard and SuggestionStack
+  ============================================= */
+  .oa-suggestion-card {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+    box-sizing: border-box;
+    min-width: 0;
+    min-height: 56px;
+    padding: 10px 12px 10px 6px;
+    border-radius: var(--_radius-card);
+    background: var(--_surface-1);
+    color: var(--_ink-body);
+    font-family: var(--_font);
+    font-size: var(--_text-ui);
+    line-height: 18px;
+    animation: oa-suggestion-arrive var(--_dur-base) var(--_ease) both;
+    transition: opacity var(--_dur-base) var(--_ease),
+      transform var(--_dur-base) var(--_ease);
+  }
+  /* Arriving: a surface-2 block that fades to content. No spinner. */
+  .oa-suggestion-card[data-loading="true"] {
+    background: var(--_surface-2);
+    animation: none;
+  }
+  @keyframes oa-suggestion-arrive {
+    from {
+      background: var(--_surface-2);
+      color: transparent;
+    }
+    to {
+      background: var(--_surface-1);
+    }
+  }
+  .oa-suggestion-card[data-leaving="true"] {
+    opacity: 0;
+    transform: translateX(-12px);
+    pointer-events: none;
+  }
+  .oa-suggestion-card-dismiss {
+    position: relative;
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: 24px;
+    height: 18px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--_radius-control);
+    outline: 1px solid transparent;
+    outline-offset: 2px;
+    background: transparent;
+    color: var(--_ink-muted);
+    cursor: pointer;
+    transition: color var(--_dur-fast) var(--_ease);
+  }
+  .oa-suggestion-card-dismiss::after {
+    content: "";
+    position: absolute;
+    inset: calc((18px - var(--_target)) / 2) calc((24px - var(--_target)) / 2);
+  }
+  .oa-suggestion-card-main {
+    display: grid;
+    flex: 1 1 auto;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 2px 8px;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--_radius-control);
+    outline: 1px solid transparent;
+    outline-offset: 4px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+  }
+  .oa-suggestion-card-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--_ink-primary);
+    font-weight: 450;
+  }
+  .oa-suggestion-card-chevron {
+    color: var(--_ink-muted);
+    transition: color var(--_dur-fast) var(--_ease);
+  }
+  .oa-suggestion-card-body {
+    grid-column: 1 / -1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--_ink-muted);
+    font-size: var(--_text-micro);
+    line-height: 16px;
+  }
+  @media (hover: hover) {
+    .oa-suggestion-card-dismiss:hover,
+    .oa-suggestion-card-main:hover .oa-suggestion-card-chevron {
+      color: var(--_ink-primary);
+    }
+  }
+  .oa-suggestion-card-dismiss:focus-visible,
+  .oa-suggestion-card-main:focus-visible {
+    outline-color: var(--_hairline-strong);
+  }
+
+  .oa-suggestions {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    font-family: var(--_font);
+  }
+  .oa-suggestions-source {
+    margin: 0 0 8px;
+    color: var(--_ink-muted);
+    font-size: var(--_text-micro);
+    line-height: 16px;
+  }
+  .oa-suggestions-list {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  /* A dismissed card's row collapses, so the stack closes in 220ms. */
+  .oa-suggestions-item {
+    display: grid;
+    grid-template-rows: 1fr;
+    padding-bottom: 8px;
+    transition: grid-template-rows var(--_dur-base) var(--_ease),
+      padding-bottom var(--_dur-base) var(--_ease);
+  }
+  .oa-suggestions-item:last-child {
+    padding-bottom: 0;
+  }
+  .oa-suggestions-item > .oa-suggestion-card {
+    overflow: hidden;
+  }
+  .oa-suggestions-item[data-leaving="true"] {
+    grid-template-rows: 0fr;
+    padding-bottom: 0;
+  }
+  .oa-suggestions-item[data-leaving="true"] > .oa-suggestion-card {
+    min-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .oa-suggestion-card {
+      animation: none;
+      transition: none;
+    }
+    .oa-suggestion-card[data-leaving="true"] {
+      transform: none;
+    }
+    .oa-suggestions-item,
+    .oa-suggestion-card-dismiss,
+    .oa-suggestion-card-chevron {
+      transition: none;
+    }
+  }
 }
