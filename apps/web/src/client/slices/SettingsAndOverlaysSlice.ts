@@ -26,6 +26,7 @@ import {
   Input,
   UndoToast
 } from "@openagentsinc/ui/primitives"
+import { PanelHeader } from "@openagentsinc/ui"
 import {
   UiComposerPage,
   UiDesktopKitPage,
@@ -866,19 +867,25 @@ export const renderWorkspaceOverlays = (
       key: "web-btw-dialog",
       open: model.btwOpen,
       onClose: AppMessage.ClosedBtw(),
-      title: "Quick Side Question (/btw)",
-      description:
-        "Ask Gemini 4 Neon in an isolated side session without adding turns to this conversation.",
+      title: "Side question",
+      hideHeader: true,
       size: "md",
       testId: "web-btw-dialog",
       children: h.div.class("flex flex-col gap-3").children(
+        PanelHeader(h, {
+          icon: "message-square",
+          title: "Question",
+          onClose: AppMessage.ClosedBtw(),
+          testId: "web-btw-header"
+        }),
         h.div.class("flex items-center gap-2").children(
           Input(h, {
             value: model.btwQuestion,
-            placeholder: "Ask a quick question about this repo or concept…",
+            placeholder: "Ask anything",
             size: "md",
             className: "flex-1",
-            ariaLabel: "Quick side question",
+            ariaLabel: "Side question",
+            testId: "web-btw-input",
             onInput: (value) => AppMessage.ChangedBtwQuestion({ value }),
             onKeyDown: (evt) =>
               evt.key === "Enter" && !evt.composing ? AppMessage.RequestedSubmitBtw() : undefined
@@ -888,6 +895,7 @@ export const renderWorkspaceOverlays = (
             variant: "solid",
             color: "primary",
             loading: model.btwLoading,
+            attrs: { "data-testid": "web-btw-ask" },
             onClick: AppMessage.RequestedSubmitBtw(),
             children: "Ask"
           })
@@ -896,8 +904,8 @@ export const renderWorkspaceOverlays = (
           ? Alert(h, {
               color: "danger",
               variant: "soft",
-              title: "Side question failed",
-              description: model.btwError
+              title: model.btwError,
+              attrs: { "data-testid": "web-btw-error" }
             })
           : null,
         model.btwAnswer
@@ -909,7 +917,7 @@ export const renderWorkspaceOverlays = (
                   variant: "soft",
                   color: "secondary",
                   onClick: AppMessage.InsertedBtwAnswer(),
-                  children: "Insert into Prompt"
+                  children: "Insert"
                 })
               )
             )
