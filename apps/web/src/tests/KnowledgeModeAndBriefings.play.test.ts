@@ -49,11 +49,9 @@ import {
   ProjectWorkspaceQuery,
   TeamDetailsQuery,
   TeamsQuery,
-  UsageSummaryQuery,
-  WorkspaceDiffQuery,
-  WorkspaceFileQuery,
-  WorkspaceTreeQuery
+  UsageSummaryQuery
 } from "../client/queries/WorkspaceQueries.ts"
+import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../client/queries/WorkspaceFileQueries.ts"
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
 import {
   BRIEFINGS_MCP_TOOL_NAMES,

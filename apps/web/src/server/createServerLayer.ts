@@ -37,11 +37,9 @@ import {
   ProjectsQuery,
   TeamDetailsQuery,
   TeamsQuery,
-  UsageSummaryQuery,
-  WorkspaceDiffQuery,
-  WorkspaceFileQuery,
-  WorkspaceTreeQuery
+  UsageSummaryQuery
 } from "../client/queries/WorkspaceQueries.ts"
+import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../client/queries/WorkspaceFileQueries.ts"
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
 import { McpGatewayRoutes, McpGatewayServicesLive } from "../mcp/GatewayRoutes.ts"
 import { McpHttpRoutes } from "../mcp/HttpRoutes.ts"

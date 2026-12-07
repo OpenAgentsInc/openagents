@@ -33,11 +33,9 @@ import {
   ProjectWorkspaceQuery,
   TeamDetailsQuery,
   TeamsQuery,
-  UsageSummaryQuery,
-  WorkspaceDiffQuery,
-  WorkspaceFileQuery,
-  WorkspaceTreeQuery
+  UsageSummaryQuery
 } from "../client/queries/WorkspaceQueries.ts"
+import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../client/queries/WorkspaceFileQueries.ts"
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspace-flags.ts"

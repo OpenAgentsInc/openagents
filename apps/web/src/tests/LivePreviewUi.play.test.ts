@@ -7,11 +7,7 @@ import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { renderMessageRow } from "@openagentsinc/ui/ai"
-import {
-  WorkspaceDiffQuery,
-  WorkspaceFileQuery,
-  WorkspaceTreeQuery
-} from "../client/queries/WorkspaceQueries.ts"
+import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../client/queries/WorkspaceFileQueries.ts"
 import {
   buildHtmlRenderCsp,
   formatHtmlRenderBlock,

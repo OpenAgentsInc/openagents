@@ -43,11 +43,9 @@ import {
   TeamDetailsQuery,
   TeamsQuery,
   UsageSummaryQuery,
-  WorkspaceDiffQuery,
-  WorkspaceFileQuery,
-  WorkspaceQueriesSsr,
-  WorkspaceTreeQuery
+  WorkspaceQueriesSsr
 } from "../client/queries/WorkspaceQueries.ts"
+import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../client/queries/WorkspaceFileQueries.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { parseGitUnifiedDiff, WorkspaceService } from "../server/WorkspaceService.ts"
 import {

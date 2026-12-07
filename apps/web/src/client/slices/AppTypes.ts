@@ -59,9 +59,9 @@ import {
   ProjectsQuery,
   ProjectWorkspaceQuery,
   TeamsQuery,
-  UsageSummaryQuery,
-  WorkspaceTreeQuery
+  UsageSummaryQuery
 } from "../queries/WorkspaceQueries.ts"
+import { WorkspaceTreeQuery } from "../queries/WorkspaceFileQueries.ts"
 import { OutboxEntrySummary } from "../services/OfflineOutbox.ts"
 import { PlatformCapabilitiesQuery } from "../services/PlatformCapabilities.ts"
 

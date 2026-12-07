@@ -36,11 +36,9 @@ import {
   ProjectWorkspaceQuery,
   TeamDetailsQuery,
   TeamsQuery,
-  UsageSummaryQuery,
-  WorkspaceDiffQuery,
-  WorkspaceFileQuery,
-  WorkspaceTreeQuery
+  UsageSummaryQuery
 } from "../client/queries/WorkspaceQueries.ts"
+import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../client/queries/WorkspaceFileQueries.ts"
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
 import type { PtyStreamEvent, PtyTerminalInfo } from "@openagentsinc/shared/pty-protocol.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"

@@ -17,12 +17,8 @@ import type {
   WorkspaceTreeResponse
 } from "@openagentsinc/shared/workspace.ts"
 import { getAppIdeBridge } from "../app/bridge.ts"
-import {
-  WorkspaceDiffQuery,
-  WorkspaceFileQuery,
-  type WorkspaceQueryError,
-  WorkspaceTreeQuery
-} from "../queries/WorkspaceQueries.ts"
+import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../queries/WorkspaceFileQueries.ts"
+import { type WorkspaceQueryError } from "../queries/WorkspaceQueryError.ts"
 
 type IdeResult = Record<string, unknown>
 

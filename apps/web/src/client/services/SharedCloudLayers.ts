@@ -115,11 +115,9 @@ import {
   ProjectWorkspaceQuery,
   TeamDetailsQuery,
   TeamsQuery,
-  UsageSummaryQuery,
-  WorkspaceDiffQuery,
-  WorkspaceFileQuery,
-  WorkspaceTreeQuery
+  UsageSummaryQuery
 } from "../queries/WorkspaceQueries.ts"
+import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../queries/WorkspaceFileQueries.ts"
 import { ConvexBrowserClient } from "./ConvexClientLayer.ts"
 import { LocalCache } from "./LocalCache.ts"
 import {

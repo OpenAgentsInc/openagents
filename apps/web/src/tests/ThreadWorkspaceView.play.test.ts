@@ -6,11 +6,7 @@ import { afterAll, beforeAll } from "vitest"
 import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { ThreadWorkspaceView } from "../client/components/ThreadWorkspaceView.ts"
-import {
-  WorkspaceDiffQuery,
-  WorkspaceFileQuery,
-  WorkspaceTreeQuery
-} from "../client/queries/WorkspaceQueries.ts"
+import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../client/queries/WorkspaceFileQueries.ts"
 
 const layer = Layer.mergeAll(
   WorkspaceDiffQuery.toLayer(() =>

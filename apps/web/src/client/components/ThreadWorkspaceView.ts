@@ -15,11 +15,7 @@ import {
 import { dispatchComposerContextChip, dispatchComposerPrefill } from "@openagentsinc/ui/composer/prosemirror"
 import { Button, RingGlyph, Row } from "@openagentsinc/ui/primitives"
 import { DiffPanel, FileEditor, GitActionsBar } from "@openagentsinc/ui/workbench"
-import {
-  WorkspaceDiffQuery,
-  WorkspaceFileQuery,
-  WorkspaceTreeQuery
-} from "../queries/WorkspaceQueries.ts"
+import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../queries/WorkspaceFileQueries.ts"
 import { invokeDesktopRpc } from "../services/DesktopBridge.ts"
 import { openIdeWorkspaceFile, writeIdeWorkspaceFile } from "../services/IdeWorkspace.ts"
 import { fetchSchemaJsonEffect } from "../services/fetchSchemaJson.ts"
