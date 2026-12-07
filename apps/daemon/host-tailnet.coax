@@ -245,7 +245,7 @@ ht_srv_issue_grant :: (h: [] HsHost, st: [] HsState, statebuf: [] u8, device: st
   // Reuse/refresh an existing active non-revoked grant for this device instead of exhausting HS_GRANTS (#14001).
   g := -1;
   for i: 0..<st[0].ng {
-    if !st[0].grants[i].revoked && cast(string) st[0].grants[i].device[..] == device { g = i; break; }
+    if !st[0].grants[i].revoked && !st[0].grants[i].infer_only && cast(string) st[0].grants[i].device[..] == device { g = i; break; }
   }
   if g < 0 {
     rb: [64] u8; req_id := hs_random_hex(32, rb[..]);
@@ -480,6 +480,9 @@ ht_srv_tick :: (h: [] HsHost, srv: [] HtTailnetServer, w: [] HbWork, st: [] HsSt
           if sn >= 0 {
             srv[0].peers[i].subscribed = true;
             srv[0].peers[i].nsub_session = ht_copy(srv[0].peers[i].sub_session[..], cast(string) sub_buf[0..<sn]);
+          } else if wt_tool_is_request(line) {
+            wm := wt_tool_handle_direct(h, st, statebuf, line, file, reply_out);
+            if wm > 0 { ht_srv_write_line(c, cast(string) reply_out[0..<wm]); }
           } else {
             dm := hs_handle(h, line, w, st, statebuf, file, reply_out);
             if dm > 0 { ht_srv_write_line(c, cast(string) reply_out[0..<dm]); }

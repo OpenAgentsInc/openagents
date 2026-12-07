@@ -12,7 +12,9 @@ import {
 } from "../oaHarnessCore.ts"
 import type { ActiveProviderAndContext } from "../oaWorkerHarnessPlugin.ts"
 import type { ProviderTurnTelemetry } from "../providers/openAiCompatiblePlugin.ts"
+import type { QSplitSessionBinding } from "@openagentsinc/shared/agent-q-routing.ts"
 import type { SessionContainerBinding } from "../sandbox/containerToolRouter.ts"
+import type { RemoteHostExecutionWorldBinding } from "../sandbox/remoteHostToolRouter.ts"
 import { OlmicroShadowSidecarCoordinator } from "../sidecars/olmicroLayer2Sidecars.ts"
 import type {
   TrackedBackgroundJobState,
@@ -177,6 +179,9 @@ export interface OpenAgentsEngineContext extends OpenAgentsEngineCallbacks {
   readonly latestStepReasoningTokensBySession: Map<string, number>
   readonly pendingApprovalSessions: Set<string>
   readonly containerByConv: Map<string, SessionContainerBinding>
+  readonly remoteExecutionByConv: Map<string, RemoteHostExecutionWorldBinding>
+  readonly splitBindingByConv: Map<string, QSplitSessionBinding>
+  clearAgentQWorkspaceContext: ((sessionId: string) => void) | null
   readonly suppressEndedSessions: Set<string>
   readonly heldEndedBySession: Map<
     string,
@@ -284,6 +289,9 @@ export const createOpenAgentsEngineContext = (
     latestStepReasoningTokensBySession: new Map<string, number>(),
     pendingApprovalSessions: new Set<string>(),
     containerByConv: new Map<string, SessionContainerBinding>(),
+    remoteExecutionByConv: new Map<string, RemoteHostExecutionWorldBinding>(),
+    splitBindingByConv: new Map<string, QSplitSessionBinding>(),
+    clearAgentQWorkspaceContext: null,
     suppressEndedSessions: new Set<string>(),
     heldEndedBySession: new Map(),
     eventListeners: new Set<(event: OpenAgentsEngineEvent) => void>(),

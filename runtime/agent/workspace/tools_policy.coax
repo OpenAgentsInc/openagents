@@ -1,0 +1,328 @@
+// Pure #authority policy & transform helpers for path-confined remote workspace tool RPCs
+// (docs/agent-q/SPLIT_INFERENCE_EXECUTION_SPEC.md §7.2, #14392 Wave S3).
+#authority;
+
+WT_OP_NONE       :: 0;
+WT_OP_FS_READ    :: 1;
+WT_OP_FS_WRITE   :: 2;
+WT_OP_FS_EDIT    :: 3;
+WT_OP_FS_GLOB    :: 4;
+WT_OP_FS_GREP    :: 5;
+WT_OP_STEP_ZERO  :: 6;
+WT_OP_EXEC_START :: 7;
+WT_OP_EXEC_POLL  :: 8;
+WT_OP_EXEC_KILL  :: 9;
+
+WT_RIGHT_READ     :: 1; // consult_read / observe
+WT_RIGHT_OPERATE  :: 2; // operate (write / edit)
+WT_RIGHT_TERMINAL :: 4; // terminal (shell exec)
+
+WT_ADMIT_OK            :: 0;
+WT_ADMIT_MALFORMED     :: 1;
+WT_ADMIT_HOST_MISMATCH :: 2;
+WT_ADMIT_REVOKED       :: 3;
+WT_ADMIT_EXPIRED       :: 4;
+WT_ADMIT_STALE_EPOCH   :: 5;
+WT_ADMIT_MISSING_RIGHT :: 6;
+
+wt_classify_op :: (op: string) -> int #effects(reads) {
+  if op == "FsRead" { return WT_OP_FS_READ; }
+  if op == "FsWrite" { return WT_OP_FS_WRITE; }
+  if op == "FsEdit" { return WT_OP_FS_EDIT; }
+  if op == "FsGlob" { return WT_OP_FS_GLOB; }
+  if op == "FsGrep" { return WT_OP_FS_GREP; }
+  if op == "StepZeroProbe" { return WT_OP_STEP_ZERO; }
+  if op == "ExecStart" { return WT_OP_EXEC_START; }
+  if op == "ExecPoll" { return WT_OP_EXEC_POLL; }
+  if op == "ExecKill" { return WT_OP_EXEC_KILL; }
+  return WT_OP_NONE;
+}
+
+wt_required_right :: (op_kind: int) -> int #effects() {
+  if op_kind == WT_OP_FS_READ || op_kind == WT_OP_FS_GLOB || op_kind == WT_OP_FS_GREP || op_kind == WT_OP_STEP_ZERO {
+    return WT_RIGHT_READ;
+  }
+  if op_kind == WT_OP_FS_WRITE || op_kind == WT_OP_FS_EDIT {
+    return WT_RIGHT_OPERATE;
+  }
+  if op_kind == WT_OP_EXEC_START || op_kind == WT_OP_EXEC_POLL || op_kind == WT_OP_EXEC_KILL {
+    return WT_RIGHT_TERMINAL;
+  }
+  return 0;
+}
+
+// Pure admission gate for remote workspace & exec RPCs: rejects unknown op, host mismatch,
+// infer-only grants, revoked/expired grants, stale epochs, and missing required rights.
+wt_admit_tool_op :: (
+  op_kind: int,
+  host_match: bool,
+  grant_found: bool,
+  revoked: bool,
+  infer_only: bool,
+  grant_rights: int,
+  req_epoch: int,
+  cur_epoch: int,
+  grant_epoch: int,
+  now_s: int,
+  expires_s: int
+) -> int #effects() {
+  req_right := wt_required_right(op_kind);
+  if req_right == 0 || req_epoch < 0 { return WT_ADMIT_MALFORMED; }
+  if !host_match { return WT_ADMIT_HOST_MISMATCH; }
+  if !grant_found { return WT_ADMIT_MISSING_RIGHT; }
+  if revoked { return WT_ADMIT_REVOKED; }
+  if req_epoch != cur_epoch || grant_epoch != cur_epoch { return WT_ADMIT_STALE_EPOCH; }
+  if now_s >= expires_s { return WT_ADMIT_EXPIRED; }
+  if infer_only { return WT_ADMIT_MISSING_RIGHT; }
+  if (grant_rights & req_right) == 0 { return WT_ADMIT_MISSING_RIGHT; }
+  return WT_ADMIT_OK;
+}
+
+// Rejects empty paths, NUL bytes, control chars, and any ".." path traversal segment.
+wt_path_lexically_safe :: (raw: string) -> bool #effects(all) {
+  if raw.count == 0 || raw.count > 1024 { return false; }
+  seg_start := 0;
+  for i: 0..<raw.count {
+    c := raw[i];
+    if c == 0 || c == '\r' || c == '\n' { return false; }
+    if c == '/' || c == '\\' {
+      if i - seg_start == 2 && raw[seg_start] == '.' && raw[seg_start + 1] == '.' {
+        return false;
+      }
+      seg_start = i + 1;
+    }
+  }
+  if raw.count - seg_start == 2 && raw[seg_start] == '.' && raw[seg_start + 1] == '.' {
+    return false;
+  }
+  return true;
+}
+
+// Pure canonical containment check: real_target must equal real_root or be strictly under real_root + "/".
+wt_realpath_contained :: (real_target: string, real_root: string) -> bool #effects(all) {
+  if real_target.count < 2 || real_root.count < 2 { return false; }
+  if real_root[0] != '/' { return false; }
+  if real_target.count < real_root.count { return false; }
+  for i: 0..<real_root.count {
+    if real_target[i] != real_root[i] { return false; }
+  }
+  if real_target.count == real_root.count { return true; }
+  return real_target[real_root.count] == '/';
+}
+
+// Simple deterministic glob matcher supporting '*', '**', and '?'.
+wt_glob_match :: (pattern: string, text: string) -> bool #effects(all) {
+  pi := 0;
+  ti := 0;
+  star_p := -1;
+  star_t := 0; // mutant: equivalent // star_t is only read inside `else if star_p >= 0`, and star_p >= 0 is only set right before `star_t = ti`
+  while ti < text.count {
+    if pi < pattern.count && pattern[pi] == '*' {
+      star_p = pi;
+      star_t = ti;
+      pi += 1;
+    } else if pi < pattern.count && (pattern[pi] == '?' || pattern[pi] == text[ti]) {
+      pi += 1;
+      ti += 1;
+    } else if star_p >= 0 {
+      pi = star_p + 1;
+      star_t += 1;
+      ti = star_t;
+    } else {
+      return false;
+    }
+  }
+  while pi < pattern.count && pattern[pi] == '*' { pi += 1; }
+  return pi == pattern.count;
+}
+
+wt_b64_val :: (c: u8) -> int #effects(all) {
+  if c >= 'A' && c <= 'Z' { return cast(int) (c - 'A'); }
+  if c >= 'a' && c <= 'z' { return cast(int) (c - 'a') + 26; }
+  if c >= '0' && c <= '9' { return cast(int) (c - '0') + 52; }
+  if c == '+' { return 62; }
+  if c == '/' { return 63; }
+  return -1;
+}
+
+// Decodes standard Base64 into out, returning decoded byte count or -1 on invalid input/overflow.
+wt_b64_decode :: (src: string, out: [] u8) -> int #effects(all) {
+  n := 0;
+  acc := 0; // mutant: equivalent // bits starts at 0 so only the lower `bits` bits written by (acc << 6) | v are ever read by (acc >> bits) & 255
+  bits := 0;
+  pad := 0;
+  for i: 0..<src.count {
+    c := src[i];
+    if c == ' ' || c == '\n' || c == '\r' || c == '\t' { continue; }
+    if c == '=' {
+      pad += 1;
+      if pad > 2 { return -1; }
+      continue;
+    }
+    if pad > 0 { return -1; }
+    v := wt_b64_val(c);
+    if v < 0 { return -1; }
+    acc = (acc << 6) | v;
+    bits += 6;
+    if bits >= 8 {
+      bits -= 8;
+      if n >= out.count { return -1; }
+      out[n] = cast(u8) ((acc >> bits) & 255);
+      n += 1;
+    }
+  }
+  if bits >= 6 { return -1; }
+  return n;
+}
+
+// Applies a single exact-match replacement into out.
+// Returns >= 0 (new byte count), -1 if target not found, -2 if ambiguous (>1 match), -3 if overflow.
+wt_apply_single_edit :: (src: string, target: string, replacement: string, out: [] u8) -> int #effects(all) {
+  if target.count == 0 { return -1; }
+  found := -1;
+  if src.count >= target.count {
+    limit := src.count - target.count + 1;
+    for i: 0..<limit {
+      matched := true;
+      for j: 0..<target.count {
+        if src[i + j] != target[j] { matched = false; break; }
+      }
+      if matched {
+        if found >= 0 { return -2; }
+        found = i;
+      }
+    }
+  }
+  if found < 0 { return -1; }
+  new_len := src.count - target.count + replacement.count;
+  if new_len > out.count { return -3; }
+  k := 0;
+  for i: 0..<found { out[k] = src[i]; k += 1; }
+  for i: 0..<replacement.count { out[k] = replacement[i]; k += 1; }
+  for i: (found + target.count)..<src.count { out[k] = src[i]; k += 1; }
+  return k;
+}
+
+#test "workspace tools policy: op classification, admission gates, traversal/symlink containment, glob, base64, and atomic edit" {
+  // Op classification & required rights
+  #assert wt_classify_op("FsRead") == WT_OP_FS_READ && wt_required_right(WT_OP_FS_READ) == WT_RIGHT_READ;
+  #assert wt_classify_op("FsWrite") == WT_OP_FS_WRITE && wt_required_right(WT_OP_FS_WRITE) == WT_RIGHT_OPERATE;
+  #assert wt_classify_op("FsEdit") == WT_OP_FS_EDIT && wt_required_right(WT_OP_FS_EDIT) == WT_RIGHT_OPERATE;
+  #assert wt_classify_op("FsGlob") == WT_OP_FS_GLOB && wt_required_right(WT_OP_FS_GLOB) == WT_RIGHT_READ;
+  #assert wt_classify_op("FsGrep") == WT_OP_FS_GREP && wt_required_right(WT_OP_FS_GREP) == WT_RIGHT_READ;
+  #assert wt_classify_op("StepZeroProbe") == WT_OP_STEP_ZERO && wt_required_right(WT_OP_STEP_ZERO) == WT_RIGHT_READ;
+  #assert wt_classify_op("ExecStart") == WT_OP_EXEC_START && wt_required_right(WT_OP_EXEC_START) == WT_RIGHT_TERMINAL;
+  #assert wt_classify_op("ExecPoll") == WT_OP_EXEC_POLL && wt_required_right(WT_OP_EXEC_POLL) == WT_RIGHT_TERMINAL;
+  #assert wt_classify_op("ExecKill") == WT_OP_EXEC_KILL && wt_required_right(WT_OP_EXEC_KILL) == WT_RIGHT_TERMINAL;
+  #assert wt_classify_op("Unknown") == WT_OP_NONE && wt_required_right(WT_OP_NONE) == 0;
+
+  // Admission matrix: valid, infer-only denial, missing-right denial, stale epoch, revoked, expired, host mismatch
+  full := WT_RIGHT_READ | WT_RIGHT_OPERATE | WT_RIGHT_TERMINAL;
+  #assert wt_admit_tool_op(WT_OP_FS_READ, true, true, false, false, WT_RIGHT_READ, 1, 1, 1, 100, 200) == WT_ADMIT_OK;
+  #assert wt_admit_tool_op(WT_OP_FS_WRITE, true, true, false, false, WT_RIGHT_READ, 1, 1, 1, 100, 200) == WT_ADMIT_MISSING_RIGHT;
+  #assert wt_admit_tool_op(WT_OP_FS_READ, true, true, false, true, full, 1, 1, 1, 100, 200) == WT_ADMIT_MISSING_RIGHT;
+  #assert wt_admit_tool_op(WT_OP_FS_READ, false, true, false, false, full, 1, 1, 1, 100, 200) == WT_ADMIT_HOST_MISMATCH;
+  #assert wt_admit_tool_op(WT_OP_FS_READ, true, false, false, false, full, 1, 1, 1, 100, 200) == WT_ADMIT_MISSING_RIGHT;
+  #assert wt_admit_tool_op(WT_OP_FS_READ, true, true, true, false, full, 1, 1, 1, 100, 200) == WT_ADMIT_REVOKED;
+  #assert wt_admit_tool_op(WT_OP_FS_READ, true, true, false, false, full, 0, 1, 1, 100, 200) == WT_ADMIT_STALE_EPOCH;
+  #assert wt_admit_tool_op(WT_OP_FS_READ, true, true, false, false, full, 1, 1, 0, 100, 200) == WT_ADMIT_STALE_EPOCH;
+  #assert wt_admit_tool_op(WT_OP_FS_READ, true, true, false, false, full, 1, 1, 1, 200, 200) == WT_ADMIT_EXPIRED;
+  #assert wt_admit_tool_op(WT_OP_NONE, true, true, false, false, full, 1, 1, 1, 100, 200) == WT_ADMIT_MALFORMED;
+  #assert wt_admit_tool_op(WT_OP_FS_READ, true, true, false, false, full, -1, 1, 1, 100, 200) == WT_ADMIT_MALFORMED;
+
+  // Lexical traversal & canonical realpath confinement (symlink escape refusal)
+  #assert wt_path_lexically_safe("src/main.ts");
+  #assert wt_path_lexically_safe("ab/cd");
+  #assert wt_path_lexically_safe(".a/a.");
+  #assert wt_path_lexically_safe("..a/a..");
+  #assert wt_path_lexically_safe("foo..bar/baz.txt");
+  #assert !wt_path_lexically_safe("");
+  #assert !wt_path_lexically_safe("..");
+  #assert !wt_path_lexically_safe("../etc/passwd");
+  #assert !wt_path_lexically_safe("src/../../secret");
+  #assert !wt_path_lexically_safe("src/..");
+  #assert !wt_path_lexically_safe("src\\..\\secret");
+  #assert !wt_path_lexically_safe("a\nb");
+  #assert !wt_path_lexically_safe("\na");
+  #assert !wt_path_lexically_safe("a\rb");
+  nul_b: [3] u8; nul_b[0] = 'a'; nul_b[1] = 0; nul_b[2] = 'b';
+  #assert !wt_path_lexically_safe(cast(string) nul_b[..]);
+  max_ok: [1024] u8; for i: 0..<1024 { max_ok[i] = 'a'; }
+  max_bad: [1025] u8; for i: 0..<1025 { max_bad[i] = 'a'; }
+  #assert wt_path_lexically_safe(cast(string) max_ok[..]);
+  #assert !wt_path_lexically_safe(cast(string) max_bad[..]);
+
+  #assert wt_realpath_contained("/a", "/a");
+  #assert wt_realpath_contained("/a/b", "/a");
+  #assert wt_realpath_contained("/home/u/repo", "/home/u/repo");
+  #assert wt_realpath_contained("/home/u/repo/src/a.ts", "/home/u/repo");
+  #assert !wt_realpath_contained("/home/u/repo2/a.ts", "/home/u/repo");
+  #assert !wt_realpath_contained("/home/x/repo", "/home/u/repo");
+  #assert !wt_realpath_contained("/etc/passwd", "/home/u/repo");
+  #assert !wt_realpath_contained("relative/path", "/home/u/repo");
+  #assert !wt_realpath_contained("/home/u/repo", "home/u/repo");
+  #assert !wt_realpath_contained("/", "/a");
+  #assert !wt_realpath_contained("/a", "/");
+  #assert !wt_realpath_contained("//", "/");
+  #assert !wt_realpath_contained("xa/b", "/a/b");
+
+  // Glob matching (wildcards, backtracking, trailing stars, exact miss)
+  #assert wt_glob_match("**/*.ts", "src/q/seams.ts");
+  #assert wt_glob_match("*a", "a");
+  #assert wt_glob_match("*b", "ab");
+  #assert !wt_glob_match("xb*b", "xbx");
+  #assert !wt_glob_match("xb*bx", "xbx");
+  #assert wt_glob_match("*ab", "xaab");
+  #assert wt_glob_match("*bc", "abbc");
+  #assert wt_glob_match("a*b*c", "axxxbyyyc");
+  #assert wt_glob_match("a*bc", "axbbbc");
+  #assert wt_glob_match("a*c", "abbc");
+  #assert wt_glob_match("ab*cd", "abxxcd");
+  #assert wt_glob_match("abc*", "abc");
+  #assert wt_glob_match("notes.?", "notes.1");
+  #assert !wt_glob_match("a", "b");
+  #assert !wt_glob_match("a*bc", "abac");
+  #assert !wt_glob_match("a*x", "axb");
+  #assert !wt_glob_match("ab*a", "ab");
+  #assert !wt_glob_match("abc", "ab");
+  #assert !wt_glob_match("ab", "abc");
+  #assert !wt_glob_match("a*d", "abc");
+  #assert !wt_glob_match("*.rs", "src/main.ts");
+
+  // Base64 decoding (all alphabet edges A/Z/a/z/0/9/+/ /, whitespace, dangling bits, overflow)
+  #assert wt_b64_val('A') == 0 && wt_b64_val('Z') == 25;
+  #assert wt_b64_val('a') == 26 && wt_b64_val('z') == 51;
+  #assert wt_b64_val('0') == 52 && wt_b64_val('9') == 61;
+  #assert wt_b64_val('+') == 62 && wt_b64_val('/') == 63;
+  #assert wt_b64_val('@') == -1 && wt_b64_val('[') == -1 && wt_b64_val('`') == -1 && wt_b64_val('{') == -1;
+  #assert wt_b64_val('.') == -1 && wt_b64_val(':') == -1 && wt_b64_val('-') == -1;
+  db: [64] u8;
+  dn := wt_b64_decode("SGVsbG8sIFdvcmxkIQ==", db[..]);
+  #assert dn == 13 && cast(string) db[0..<dn] == "Hello, World!";
+  dn_ws := wt_b64_decode(" Y\tW\rJ\nj ", db[..]);
+  #assert dn_ws == 3 && cast(string) db[0..<dn_ws] == "abc";
+  dn_edge := wt_b64_decode("AZaz09+/", db[..]);
+  #assert dn_edge == 6 && db[0] == 1 && db[1] == 150 && db[2] == 179 && db[3] == 211 && db[4] == 223 && db[5] == 191;
+  #assert wt_b64_decode("AAAA", db[..]) == 3 && db[0] == 0 && db[1] == 0 && db[2] == 0;
+  #assert wt_b64_decode("A", db[..]) == -1;
+  #assert wt_b64_decode("SGVsbG8===", db[..]) == -1;
+  #assert wt_b64_decode("!!!", db[..]) == -1;
+  #assert wt_b64_decode("SG=Vs", db[..]) == -1;
+  small: [2] u8;
+  #assert wt_b64_decode("YWJj", small[..]) == -1;
+
+  // Atomic exact-match edit (start index 0, exact-size fit, missing, ambiguous, overflow)
+  eb: [64] u8;
+  en := wt_apply_single_edit("alpha beta gamma", "beta", "DELTA", eb[..]);
+  #assert en == 17 && cast(string) eb[0..<en] == "alpha DELTA gamma";
+  en0 := wt_apply_single_edit("abc", "abc", "xyz", eb[..]);
+  #assert en0 == 3 && cast(string) eb[0..<en0] == "xyz";
+  exact: [3] u8;
+  en_exact := wt_apply_single_edit("a12", "12", "34", exact[..]);
+  #assert en_exact == 3 && cast(string) exact[0..<en_exact] == "a34";
+  #assert wt_apply_single_edit("alpha beta gamma", "missing", "x", eb[..]) == -1;
+  #assert wt_apply_single_edit("dup x dup", "dup", "y", eb[..]) == -2;
+  #assert wt_apply_single_edit("abc", "", "x", eb[..]) == -1;
+  tiny: [4] u8;
+  #assert wt_apply_single_edit("abc", "b", "12345", tiny[..]) == -3;
+}

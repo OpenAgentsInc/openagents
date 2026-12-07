@@ -135,6 +135,9 @@ export interface AgentQProviderPluginOptions {
   readonly registerActiveStreamCanceller?:
     | ((sessionId: string, cancel: (() => void) | null) => void)
     | undefined
+  readonly registerWorkspaceContextClearer?:
+    | ((clearer: (sessionId: string) => void) => void)
+    | undefined
 }
 
 export const isAgentQModelId = (rawModelId: string | undefined | null): boolean => {
@@ -452,6 +455,9 @@ export const createAgentQProviderPlugin = (
         const cappedAttemptBySession = new Map<string, number>()
         const workspaceTracker = createQwen4WorkspaceContextTracker({
           fetchImpl: options.fetchImpl
+        })
+        options.registerWorkspaceContextClearer?.((sessionId) => {
+          workspaceTracker.clearSession(sessionId)
         })
         const classERegistry =
           options.enableClassEStream === false

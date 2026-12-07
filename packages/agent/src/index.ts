@@ -48,6 +48,29 @@ export {
   type RemoteQwen4ClientOptions,
   type SignRemoteInferRequestInput
 } from "./q/remoteQwen4Client.ts"
+export {
+  makeRemoteHostExecutionWorld,
+  RemoteHostTailnetRpcClient,
+  type RemoteExecPollResult,
+  type RemoteFsEditResult,
+  type RemoteFsGlobResult,
+  type RemoteFsGrepMatch,
+  type RemoteFsGrepResult,
+  type RemoteFsReadResult,
+  type RemoteFsWriteResult,
+  type RemoteHostExecutionWorldBundle,
+  type RemoteHostGrant,
+  type RemoteHostHubFallbackTransport,
+  type RemoteHostTailnetRpcClientOptions,
+  type RemoteStepZeroProbeResult
+} from "./q/remoteExecutionWorld.ts"
+export {
+  buildExecutionHostChangedContextDelta,
+  createRemoteHostToolRouterPlugin,
+  shouldUseColocatedControllerFastPath,
+  type RemoteHostExecutionWorldBinding,
+  type RemoteHostToolRouterPluginOptions
+} from "./sandbox/remoteHostToolRouter.ts"
 export * from "./q/index.ts"
 export {
   buildOpenAgentsSystemNotice,

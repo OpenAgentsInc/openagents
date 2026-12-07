@@ -72,6 +72,10 @@ import {
   type OlmicroShadowSidecarCoordinator
 } from "../sidecars/olmicroLayer2Sidecars.ts"
 import {
+  createRemoteHostToolRouterPlugin,
+  type RemoteHostExecutionWorldBinding
+} from "../sandbox/remoteHostToolRouter.ts"
+import {
   type OpenAgentsEngineOptions
 } from "./engineTypes.ts"
 import {
@@ -293,6 +297,12 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly getSessionContainer?:
       | ((sessionID: string) => import("../sandbox/containerToolRouter.ts").SessionContainerBinding | null)
       | undefined
+    readonly getSessionRemoteExecution?:
+      | ((sessionID: string) => RemoteHostExecutionWorldBinding | null)
+      | undefined
+    readonly registerWorkspaceContextClearer?:
+      | ((clearer: (sessionId: string) => void) => void)
+      | undefined
   }
 ) => {
   const baseCfg = defaultConfigBaseDir()
@@ -443,6 +453,9 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.registerActiveStreamCanceller
       ? { registerActiveStreamCanceller: options.registerActiveStreamCanceller }
       : {}),
+    ...(options.registerWorkspaceContextClearer
+      ? { registerWorkspaceContextClearer: options.registerWorkspaceContextClearer }
+      : {}),
     ...options.agentQ,
     onClassEExecReceipt: (receipt) => {
       if (options.harnessDiagnostics) {
@@ -479,6 +492,14 @@ export const makeOpenAgentsOpenCodeLayer = (
     ? [createFireworksProviderPlugin(options.fireworks)]
     : []
 
+  const remoteExecutionPlugins = options.getSessionRemoteExecution
+    ? [
+        createRemoteHostToolRouterPlugin({
+          resolveSessionExecutionWorld: (sid) => options.getSessionRemoteExecution?.(sid) ?? null
+        })
+      ]
+    : []
+
   return OpenCode.layer({
     app: { name: "openagents", version: "1.0.0" },
     database: { path: databasePath },
@@ -513,6 +534,7 @@ export const makeOpenAgentsOpenCodeLayer = (
       harnessPlugin,
       convexPlugin,
       webSearchPlugin,
+      ...remoteExecutionPlugins,
       ...(options.extraPlugins ?? [])
     ]
   })

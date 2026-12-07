@@ -2,6 +2,7 @@
 // selects the root; this additive profile selects only its registered worktrees.
 #load "../../runtime/agent/workspace/native.coax";
 #load "../../runtime/agent/workspace/policy.coax";
+#load "../../runtime/agent/workspace/tools_policy.coax";
 ws_receipt :: (grant:string,command:string,suffix:string,out:[]u8)->string {b:[256]u8;n:=hs_cat(b[..],0,"workspace-");n=hs_cat(b[..],n,grant);n=hs_cat(b[..],n,"-");n=hs_cat(b[..],n,command);n=hs_cat(b[..],n,suffix);return es_path(cast(string)b[0..<n],out);}
 ws_managed_root :: (out:[]u8)->string {b:[1024]u8;home:=hs_home(b[..]);n:=hs_cat(out,0,home);n=hs_cat(out,n,"/.openagents/worktrees");return cast(string)out[0..<n];}
 ws_owned :: (path:string)->bool {b:[1400]u8;root:=ws_managed_root(b[..]);if path.count!=root.count+33 || path[0..<root.count]!=root || path[root.count]!='/' {return false;}return ea_id(path[root.count+1..<path.count],32);}
@@ -171,3 +172,657 @@ ws_rpc_call :: (args:[]Args)->int {input:[24576]u8;n:=fs_read(args_value(args,"-
 ws_config_file :: (grant:string,out:[]u8)->string {name:[160]u8;n:=hs_cat(name[..],0,"workspace-controls-");n=hs_cat(name[..],n,grant);n=hs_cat(name[..],n,".json");return es_path(cast(string)name[0..<n],out);}
 ws_enabled :: (c:[]EaConfiguration)->bool {path:[1400]u8;b:[8192]u8;n:=fs_read(ws_config_file(cast(string)c[0].grant[..],path[..]),b[..]);other:[1]EaConfiguration;if n<1 || !ea_config_read(cast(string)b[0..<n],other[..]) {return false;}return ws_scope(true,true,other[0].enabled,cast(string)other[0].device[..]==cast(string)c[0].device[..],cast(string)other[0].grant[..]==cast(string)c[0].grant[..],cast(string)other[0].workspace[0..<other[0].nw]==cast(string)c[0].workspace[0..<c[0].nw]);}
 ws_enable :: (args:[]Args)->int {h:[1]EsHost;if !es_load_configuration(h[..]) {tool_errln("Enroll this environment first.");return 3;}requested:=args_value(args,"--grant","");if requested.count>0 && requested!=cast(string)h[0].configuration[0].grant[..] {if !ea_id(requested,64) || !es_load_device(h[..],requested) {return 3;}}c:=h[0].configuration[..];if !c[0].enabled {return 3;}b:[8192]u8;n:=ea_config_write(c,b[..]);path:[1400]u8;if n<1 || !fs_replace_durable(ws_config_file(cast(string)c[0].grant[..],path[..]),cast(string)b[0..<n]) {return 1;}hs_outln("Native workspace controls enabled for this exact environment enrollment.");return 0;}
+
+// ------------------------------------------------------------------ Typed Remote Workspace & Exec Tool RPCs (#14392 Wave S3)
+// Implements openagents.host.workspace-tool.v1 (FsRead, FsWrite, FsEdit, FsGlob, FsGrep,
+// StepZeroProbe) plus detached resumable shell exec (ExecStart, ExecPoll, ExecKill) over
+// Tailscale direct port 47109 with #authority tools_policy.coax admission and realpath confinement.
+
+wt_tool_err_json :: (req_id: string, code: string, msg: string, out: [] u8) -> int #effects(all) {
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "schema"); jo_str(o[..], QS_SCHEMA_WORKSPACE_TOOL);
+  jo_key(o[..], "requestId"); jo_str(o[..], req_id);
+  jo_key(o[..], "ok"); jo_bool(o[..], false);
+  jo_key(o[..], "code"); jo_str(o[..], code);
+  jo_key(o[..], "error"); jo_str(o[..], msg);
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+wt_tool_admit_code :: (v: int) -> string {
+  if v == WT_ADMIT_HOST_MISMATCH { return "host_mismatch"; }
+  if v == WT_ADMIT_REVOKED { return "revoked"; }
+  if v == WT_ADMIT_EXPIRED { return "expired"; }
+  if v == WT_ADMIT_STALE_EPOCH { return "stale_epoch"; }
+  if v == WT_ADMIT_MISSING_RIGHT { return "missing_right"; }
+  return "malformed";
+}
+
+wt_tool_is_request :: (line: string) -> bool #effects(all) {
+  if line.count < 20 || line[0] != '{' { return false; }
+  nodes: [64] JvNode; d: [1] Jv;
+  if !jv_parse(d[..], line, nodes[..]) || jv_kind(d[0], 0) != JV_OBJECT { return false; }
+  sb: [64] u8; sn := jv_str(d[0], jv_get(d[0], 0, "schema"), sb[..]);
+  return sn == QS_SCHEMA_WORKSPACE_TOOL.count && cast(string) sb[0..<sn] == QS_SCHEMA_WORKSPACE_TOOL;
+}
+
+// Resolve canonical root directory allowed for this grant (configured workspace root or $HOME fallback for direct Tailscale owner grants).
+wt_tool_grant_root :: (h: [] HsHost, grant_id: string, out: [] u8) -> string #effects(all) {
+  raw_root := "";
+  rb: [1024] u8;
+  ep: [1400] u8; eb: [8192] u8;
+  en := fs_read(es_device_file(grant_id, ep[..]), eb[..]);
+  if en > 0 {
+    cfg: [1] EaConfiguration;
+    if ea_config_read(cast(string) eb[0..<en], cfg[..]) && cfg[0].enabled && cfg[0].nw > 0 {
+      n := hs_set(rb[..], cast(string) cfg[0].workspace[0..<cfg[0].nw]);
+      raw_root = cast(string) rb[0..<n];
+    }
+  }
+  if raw_root.count == 0 {
+    c := h[0].environment[0].configuration[..];
+    if es_load_configuration(h[0].environment[..]) && c[0].nw > 0 {
+      n := hs_set(rb[..], cast(string) c[0].workspace[0..<c[0].nw]);
+      raw_root = cast(string) rb[0..<n];
+    }
+  }
+  if raw_root.count == 0 {
+    hb: [1024] u8; home := hs_home(hb[..]);
+    if home.count > 0 {
+      n := hs_set(rb[..], home);
+      raw_root = cast(string) rb[0..<n];
+    }
+  }
+  if raw_root.count == 0 { return ""; }
+  return fs_realpath(raw_root, out);
+}
+
+// Resolve a candidate directory strictly inside root_real (no traversal, no symlink escape).
+wt_tool_resolve_dir :: (root_real: string, candidate: string, out: [] u8) -> string #effects(all) {
+  if !wt_path_lexically_safe(candidate) { return ""; }
+  joined: [2048] u8;
+  full := candidate;
+  if candidate[0] != '/' {
+    full = fs_join(root_real, candidate, joined[..]);
+  }
+  if full.count == 0 { return ""; }
+  real := fs_realpath(full, out);
+  if real.count == 0 || fs_kind(real) != FS_DIR { return ""; }
+  if !wt_realpath_contained(real, root_real) { return ""; }
+  return real;
+}
+
+// Resolve a target file path strictly inside root_real relative to cwd_real.
+// When create_parent is true and the file does not yet exist, verifies the nearest existing ancestor
+// canonical realpath is strictly inside root_real (blocking symlink parent escapes).
+wt_tool_resolve_file :: (root_real: string, cwd_real: string, rel_or_abs: string, must_exist: bool, out: [] u8) -> string #effects(all) {
+  if !wt_path_lexically_safe(rel_or_abs) { return ""; }
+  joined: [2048] u8;
+  full := rel_or_abs;
+  if rel_or_abs[0] != '/' {
+    full = fs_join(cwd_real, rel_or_abs, joined[..]);
+  }
+  if full.count == 0 { return ""; }
+  // If target already exists (including as a symlink!), canonicalize and verify containment.
+  if fs_exists(full) {
+    real := fs_realpath(full, out);
+    if real.count == 0 || !wt_realpath_contained(real, root_real) { return ""; }
+    return real;
+  }
+  if must_exist { return ""; }
+  // Walk up parent directories until an existing ancestor is found; verify its canonical realpath is inside root_real.
+  probe := fs_dir(full);
+  parent_real_b: [2048] u8;
+  while probe.count > 0 && !fs_exists(probe) {
+    next_p := fs_dir(probe);
+    if next_p == probe { break; }
+    probe = next_p;
+  }
+  if probe.count == 0 || !fs_exists(probe) { return ""; }
+  preal := fs_realpath(probe, parent_real_b[..]);
+  if preal.count == 0 || !wt_realpath_contained(preal, root_real) { return ""; }
+  // Reconstruct canonical path below preal by replacing the non-canonical prefix of `probe` with `preal`.
+  if full.count <= probe.count { return ""; }
+  suffix := full[probe.count..<full.count];
+  if suffix.count == 0 || suffix[0] != '/' { return ""; }
+  n := hs_cat(out, 0, preal);
+  n = hs_cat(out, n, suffix);
+  res := cast(string) out[0..<n];
+  if !wt_realpath_contained(res, root_real) { return ""; }
+  return res;
+}
+
+wt_tool_fs_read :: (req_id: string, root_real: string, cwd_real: string, target_raw: string, offset: int, limit: int, scratch: [] u8, out: [] u8) -> int #effects(all) {
+  tb: [2048] u8;
+  real := wt_tool_resolve_file(root_real, cwd_real, target_raw, true, tb[..]);
+  if real.count == 0 { return wt_tool_err_json(req_id, "path_refused", "Target file does not exist or escapes granted workspace root.", out); }
+  if fs_kind(real) != FS_FILE { return wt_tool_err_json(req_id, "not_a_file", "Target path is not a regular file.", out); }
+  max_read := ifx scratch.count > 262144 then 262144 else scratch.count;
+  nr := fs_read(real, scratch[0..<max_read]);
+  if nr < 0 { return wt_tool_err_json(req_id, "read_failed", "Failed to read target file.", out); }
+  is_bin := false;
+  for i: 0..<nr { if scratch[i] == 0 { is_bin = true; break; } }
+  if is_bin {
+    o: [1] Jo; jo_start(o[..], out);
+    jo_obj(o[..]);
+    jo_key(o[..], "schema"); jo_str(o[..], QS_SCHEMA_WORKSPACE_TOOL);
+    jo_key(o[..], "requestId"); jo_str(o[..], req_id);
+    jo_key(o[..], "ok"); jo_bool(o[..], true);
+    jo_key(o[..], "path"); jo_str(o[..], real);
+    jo_key(o[..], "binary"); jo_bool(o[..], true);
+    jo_key(o[..], "content"); jo_str(o[..], "");
+    jo_key(o[..], "totalLines"); jo_int(o[..], 0);
+    jo_key(o[..], "truncated"); jo_bool(o[..], false);
+    jo_end(o[..]);
+    return ifx o[0].bad then -1 else o[0].n;
+  }
+  start_line := ifx offset > 0 then offset else 1;
+  max_lines := ifx limit > 0 && limit <= 10000 then limit else 2000;
+  slice_off := max_read;
+  slice_cap := ifx scratch.count > slice_off + 96000 then 96000 else scratch.count - slice_off;
+  if slice_cap < 1024 { return wt_tool_err_json(req_id, "bounds", "Insufficient scratch buffer.", out); }
+  out_buf := scratch[slice_off..<(slice_off + slice_cap)];
+  out_n := 0;
+  line_no := 0;
+  emitted := 0;
+  trunc := false;
+  at := 0;
+  while at < nr {
+    end := at;
+    while end < nr && scratch[end] != 10 { end += 1; }
+    line_no += 1;
+    if line_no >= start_line {
+      if emitted >= max_lines {
+        trunc = true;
+      } else {
+        need := (end - at) + (ifx out_n > 0 then 1 else 0);
+        if out_n + need <= slice_cap {
+          if out_n > 0 { out_buf[out_n] = 10; out_n += 1; }
+          for k: at..<end { out_buf[out_n] = scratch[k]; out_n += 1; }
+          emitted += 1;
+        } else {
+          trunc = true;
+        }
+      }
+    }
+    at = end + 1;
+  }
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "schema"); jo_str(o[..], QS_SCHEMA_WORKSPACE_TOOL);
+  jo_key(o[..], "requestId"); jo_str(o[..], req_id);
+  jo_key(o[..], "ok"); jo_bool(o[..], true);
+  jo_key(o[..], "path"); jo_str(o[..], real);
+  jo_key(o[..], "binary"); jo_bool(o[..], false);
+  jo_key(o[..], "offset"); jo_int(o[..], start_line);
+  jo_key(o[..], "totalLines"); jo_int(o[..], line_no);
+  jo_key(o[..], "truncated"); jo_bool(o[..], trunc);
+  jo_key(o[..], "content"); jo_str(o[..], cast(string) out_buf[0..<out_n]);
+  jo_end(o[..]);
+  return ifx o[0].bad then wt_tool_err_json(req_id, "bounds", "Read response exceeded frame cap.", out) else o[0].n;
+}
+
+wt_tool_fs_write :: (req_id: string, root_real: string, cwd_real: string, target_raw: string, b64: string, create_dirs: bool, scratch: [] u8, out: [] u8) -> int #effects(all) {
+  tb: [2048] u8;
+  real := wt_tool_resolve_file(root_real, cwd_real, target_raw, false, tb[..]);
+  if real.count == 0 { return wt_tool_err_json(req_id, "path_refused", "Write path escapes granted workspace root.", out); }
+  dec_cap := ifx scratch.count > 196608 then 196608 else scratch.count;
+  dn := wt_b64_decode(b64, scratch[0..<dec_cap]);
+  if dn < 0 { return wt_tool_err_json(req_id, "malformed", "Invalid contentBase64 payload.", out); }
+  parent := fs_dir(real);
+  if parent.count > 0 && !fs_exists(parent) {
+    if !create_dirs { return wt_tool_err_json(req_id, "missing_parent", "Parent directory does not exist.", out); }
+    if !fs_mkdir_all(parent) { return wt_tool_err_json(req_id, "write_failed", "Failed to create parent directories.", out); }
+    prb: [2048] u8;
+    pr := fs_realpath(parent, prb[..]);
+    if pr.count == 0 || !wt_realpath_contained(pr, root_real) {
+      return wt_tool_err_json(req_id, "path_refused", "Created parent escaped workspace root.", out);
+    }
+  }
+  if !fs_replace_durable(real, cast(string) scratch[0..<dn]) {
+    return wt_tool_err_json(req_id, "write_failed", "Atomic write failed.", out);
+  }
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "schema"); jo_str(o[..], QS_SCHEMA_WORKSPACE_TOOL);
+  jo_key(o[..], "requestId"); jo_str(o[..], req_id);
+  jo_key(o[..], "ok"); jo_bool(o[..], true);
+  jo_key(o[..], "path"); jo_str(o[..], real);
+  jo_key(o[..], "bytesWritten"); jo_int(o[..], dn);
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+wt_tool_fs_edit :: (req_id: string, root_real: string, cwd_real: string, target_raw: string, d: Jv, edits_node: int, scratch: [] u8, out: [] u8) -> int #effects(all) {
+  tb: [2048] u8;
+  real := wt_tool_resolve_file(root_real, cwd_real, target_raw, true, tb[..]);
+  if real.count == 0 { return wt_tool_err_json(req_id, "path_refused", "Edit path does not exist or escapes granted workspace root.", out); }
+  if jv_kind(d, edits_node) != JV_ARRAY { return wt_tool_err_json(req_id, "malformed", "edits must be a non-empty array.", out); }
+  nedits := jv_len(d, edits_node);
+  if nedits < 1 || nedits > 32 { return wt_tool_err_json(req_id, "malformed", "edits must have 1..32 entries.", out); }
+  if scratch.count < 524288 { return wt_tool_err_json(req_id, "bounds", "Insufficient scratch buffer.", out); }
+  buf_a := scratch[0..<262144];
+  buf_b := scratch[262144..<524288];
+  cur_n := fs_read(real, buf_a);
+  if cur_n < 0 { return wt_tool_err_json(req_id, "read_failed", "Failed to read file for edit.", out); }
+  use_a := true;
+  t_buf: [32768] u8;
+  r_buf: [32768] u8;
+  for i: 0..<nedits {
+    enode := jv_at(d, edits_node, i);
+    if jv_kind(d, enode) != JV_OBJECT { return wt_tool_err_json(req_id, "malformed", "Each edit entry must be an object.", out); }
+    tn := jv_str(d, jv_get(d, enode, "target"), t_buf[..]);
+    rn := jv_str(d, jv_get(d, enode, "replacement"), r_buf[..]);
+    if tn < 1 || rn < 0 { return wt_tool_err_json(req_id, "malformed", "Each edit requires non-empty target and replacement strings.", out); }
+    src_str := ifx use_a then cast(string) buf_a[0..<cur_n] else cast(string) buf_b[0..<cur_n];
+    dst_slice := ifx use_a then buf_b else buf_a;
+    next_n := wt_apply_single_edit(src_str, cast(string) t_buf[0..<tn], cast(string) r_buf[0..<rn], dst_slice);
+    if next_n == -1 { return wt_tool_err_json(req_id, "edit_not_found", "Edit target not found in file.", out); }
+    if next_n == -2 { return wt_tool_err_json(req_id, "edit_ambiguous", "Edit target matched multiple locations.", out); }
+    if next_n < 0 { return wt_tool_err_json(req_id, "bounds", "Edited file exceeded 256 KiB cap.", out); }
+    cur_n = next_n;
+    use_a = !use_a;
+  }
+  final_str := ifx use_a then cast(string) buf_a[0..<cur_n] else cast(string) buf_b[0..<cur_n];
+  if !fs_replace_durable(real, final_str) {
+    return wt_tool_err_json(req_id, "write_failed", "Atomic edit write failed.", out);
+  }
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "schema"); jo_str(o[..], QS_SCHEMA_WORKSPACE_TOOL);
+  jo_key(o[..], "requestId"); jo_str(o[..], req_id);
+  jo_key(o[..], "ok"); jo_bool(o[..], true);
+  jo_key(o[..], "path"); jo_str(o[..], real);
+  jo_key(o[..], "appliedEdits"); jo_int(o[..], nedits);
+  jo_key(o[..], "bytesWritten"); jo_int(o[..], cur_n);
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+wt_tool_fs_glob :: (req_id: string, cwd_real: string, pattern: string, max_entries: int, scratch: [] u8, out: [] u8) -> int #effects(all) {
+  cap_n := ifx max_entries > 0 && max_entries <= 5000 then max_entries else 200;
+  pat := ifx pattern.count > 0 then pattern else "*";
+  err_b: [512] u8;
+  buf_cap := ifx scratch.count > 262144 then 262144 else scratch.count;
+  git_av := [7] string.["git", "-C", cwd_real, "ls-files", "--cached", "--others", "--exclude-standard"];
+  r := proc_run(git_av[..], 5000, scratch[0..<buf_cap], err_b[..]);
+  raw := "";
+  if r.started == 0 && r.status == 0 && !r.timed_out {
+    raw = cast(string) scratch[0..<r.out_n];
+  } else {
+    // Fallback for non-git folders: bounded find relative to cwd_real
+    find_av := [9] string.["find", cwd_real, "-maxdepth", "6", "-type", "f", "-not", "-path", "*/.git/*"];
+    r2 := proc_run(find_av[..], 5000, scratch[0..<buf_cap], err_b[..]);
+    if r2.started == 0 && !r2.timed_out { raw = cast(string) scratch[0..<r2.out_n]; }
+  }
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "schema"); jo_str(o[..], QS_SCHEMA_WORKSPACE_TOOL);
+  jo_key(o[..], "requestId"); jo_str(o[..], req_id);
+  jo_key(o[..], "ok"); jo_bool(o[..], true);
+  jo_key(o[..], "cwd"); jo_str(o[..], cwd_real);
+  jo_key(o[..], "entries"); jo_arr(o[..]);
+  at := 0;
+  count := 0;
+  trunc := false;
+  while at < raw.count {
+    end := ws_line_end(raw, at);
+    line := raw[at..<end];
+    at = end + 1;
+    if line.count == 0 { continue; }
+    rel := line;
+    if line.count > cwd_real.count + 1 && ws_has_prefix(line, cwd_real) && line[cwd_real.count] == '/' {
+      rel = line[(cwd_real.count + 1)..<line.count];
+    }
+    if !wt_glob_match(pat, rel) { continue; }
+    if count >= cap_n || o[0].n + rel.count + 64 >= out.count {
+      trunc = true;
+      break;
+    }
+    jo_str(o[..], rel);
+    count += 1;
+  }
+  jo_end(o[..]);
+  jo_key(o[..], "truncated"); jo_bool(o[..], trunc);
+  jo_end(o[..]);
+  return ifx o[0].bad then wt_tool_err_json(req_id, "bounds", "Glob response exceeded frame cap.", out) else o[0].n;
+}
+
+wt_tool_fs_grep :: (req_id: string, root_real: string, cwd_real: string, query: string, sub_path: string, glob_pat: string, use_regex: bool, max_matches: int, scratch: [] u8, out: [] u8) -> int #effects(all) {
+  if query.count == 0 { return wt_tool_err_json(req_id, "malformed", "FsGrep requires non-empty query.", out); }
+  cap_n := ifx max_matches > 0 && max_matches <= 5000 then max_matches else 200;
+  search_dir := cwd_real;
+  sb: [2048] u8;
+  if sub_path.count > 0 {
+    resolved := wt_tool_resolve_file(root_real, cwd_real, sub_path, true, sb[..]);
+    if resolved.count == 0 { return wt_tool_err_json(req_id, "path_refused", "Grep target path escapes workspace root.", out); }
+    search_dir = resolved;
+  }
+  err_b: [512] u8;
+  buf_cap := ifx scratch.count > 262144 then 262144 else scratch.count;
+  // Prefer rg, fallback to grep -rn
+  raw := "";
+  if use_regex {
+    rg_av := [7] string.["rg", "-n", "--no-heading", "--color", "never", query, search_dir];
+    r := proc_run(rg_av[..], 6000, scratch[0..<buf_cap], err_b[..]);
+    if r.started == 0 && !r.timed_out { raw = cast(string) scratch[0..<r.out_n]; }
+    else {
+      gr_av := [5] string.["grep", "-rn", "-E", query, search_dir];
+      r2 := proc_run(gr_av[..], 6000, scratch[0..<buf_cap], err_b[..]);
+      if r2.started == 0 && !r2.timed_out { raw = cast(string) scratch[0..<r2.out_n]; }
+    }
+  } else {
+    rg_av := [8] string.["rg", "-n", "-F", "--no-heading", "--color", "never", query, search_dir];
+    r := proc_run(rg_av[..], 6000, scratch[0..<buf_cap], err_b[..]);
+    if r.started == 0 && !r.timed_out { raw = cast(string) scratch[0..<r.out_n]; }
+    else {
+      gr_av := [5] string.["grep", "-rn", "-F", query, search_dir];
+      r2 := proc_run(gr_av[..], 6000, scratch[0..<buf_cap], err_b[..]);
+      if r2.started == 0 && !r2.timed_out { raw = cast(string) scratch[0..<r2.out_n]; }
+    }
+  }
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "schema"); jo_str(o[..], QS_SCHEMA_WORKSPACE_TOOL);
+  jo_key(o[..], "requestId"); jo_str(o[..], req_id);
+  jo_key(o[..], "ok"); jo_bool(o[..], true);
+  jo_key(o[..], "cwd"); jo_str(o[..], cwd_real);
+  jo_key(o[..], "matches"); jo_arr(o[..]);
+  at := 0;
+  count := 0;
+  trunc := false;
+  while at < raw.count {
+    end := ws_line_end(raw, at);
+    line := raw[at..<end];
+    at = end + 1;
+    if line.count == 0 { continue; }
+    // Parse file:lineno:text (or lineno:text when searching a single file)
+    c1 := -1; c2 := -1;
+    for k: 0..<line.count {
+      if line[k] == ':' {
+        if c1 < 0 { c1 = k; }
+        else { c2 = k; break; }
+      }
+    }
+    if c1 < 1 { continue; }
+    m_path := search_dir;
+    m_line := 1;
+    m_text := "";
+    if c2 > c1 {
+      m_path = line[0..<c1];
+      m_line = hs_atoi(line[(c1 + 1)..<c2]);
+      if m_line < 1 { m_line = 1; }
+      m_text = line[(c2 + 1)..<line.count];
+    } else {
+      m_line = hs_atoi(line[0..<c1]);
+      if m_line < 1 { m_line = 1; }
+      m_text = line[(c1 + 1)..<line.count];
+    }
+    rel := m_path;
+    if m_path.count > cwd_real.count + 1 && ws_has_prefix(m_path, cwd_real) && m_path[cwd_real.count] == '/' {
+      rel = m_path[(cwd_real.count + 1)..<m_path.count];
+    }
+    if glob_pat.count > 0 && !wt_glob_match(glob_pat, rel) { continue; }
+    if m_text.count > 300 { m_text = m_text[0..<300]; }
+    if count >= cap_n || o[0].n + rel.count + m_text.count + 96 >= out.count {
+      trunc = true;
+      break;
+    }
+    jo_obj(o[..]);
+    jo_key(o[..], "path"); jo_str(o[..], rel);
+    jo_key(o[..], "line"); jo_int(o[..], m_line);
+    jo_key(o[..], "text"); jo_str(o[..], m_text);
+    jo_end(o[..]);
+    count += 1;
+  }
+  jo_end(o[..]);
+  jo_key(o[..], "truncated"); jo_bool(o[..], trunc);
+  jo_end(o[..]);
+  return ifx o[0].bad then wt_tool_err_json(req_id, "bounds", "Grep response exceeded frame cap.", out) else o[0].n;
+}
+
+wt_trim_line :: (s: string) -> string {
+  n := s.count;
+  while n > 0 && (s[n - 1] == '\n' || s[n - 1] == '\r' || s[n - 1] == ' ') { n -= 1; }
+  return s[0..<n];
+}
+
+wt_tool_step_zero_probe :: (req_id: string, cwd_real: string, out: [] u8) -> int #effects(all) {
+  ub: [128] u8; eb: [128] u8;
+  un_os := [2] string.["uname", "-s"];
+  ro := proc_run(un_os[..], 1000, ub[..], eb[..]);
+  os_str := ifx ro.started == 0 && ro.out_n > 0 then wt_trim_line(cast(string) ub[0..<ro.out_n]) else "unknown";
+  ab: [128] u8;
+  un_ar := [2] string.["uname", "-m"];
+  ra := proc_run(un_ar[..], 1000, ab[..], eb[..]);
+  arch_str := ifx ra.started == 0 && ra.out_n > 0 then wt_trim_line(cast(string) ab[0..<ra.out_n]) else "unknown";
+  shb: [256] u8;
+  sh_str := proc_getenv("SHELL", shb[..]);
+  if sh_str.count == 0 { sh_str = "/bin/sh"; }
+
+  gb: [256] u8;
+  rg_br := wt_git3(cwd_real, "rev-parse", "--abbrev-ref", "HEAD", gb[..]);
+  branch := ifx wt_ok(rg_br) then wt_trim_line(cast(string) gb[0..<rg_br.out_n]) else "";
+  hb: [128] u8;
+  rg_hd := wt_git3(cwd_real, "rev-parse", "--short", "HEAD", hb[..]);
+  head_sha := ifx wt_ok(rg_hd) then wt_trim_line(cast(string) hb[0..<rg_hd.out_n]) else "";
+  sb: [16384] u8;
+  rg_st := wt_git3(cwd_real, "status", "--porcelain", "--untracked-files=normal", sb[..]);
+  dirty := 0;
+  if wt_ok(rg_st) {
+    raw_st := cast(string) sb[0..<rg_st.out_n];
+    for c: raw_st { if c == '\n' { dirty += 1; } }
+  }
+
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "schema"); jo_str(o[..], QS_SCHEMA_WORKSPACE_TOOL);
+  jo_key(o[..], "requestId"); jo_str(o[..], req_id);
+  jo_key(o[..], "ok"); jo_bool(o[..], true);
+  jo_key(o[..], "os"); jo_str(o[..], os_str);
+  jo_key(o[..], "arch"); jo_str(o[..], arch_str);
+  jo_key(o[..], "shell"); jo_str(o[..], sh_str);
+  jo_key(o[..], "cwd"); jo_str(o[..], cwd_real);
+  jo_key(o[..], "gitBranch"); jo_str(o[..], branch);
+  jo_key(o[..], "gitHead"); jo_str(o[..], head_sha);
+  jo_key(o[..], "gitDirtyCount"); jo_int(o[..], dirty);
+  jo_key(o[..], "topLevelEntries"); jo_arr(o[..]);
+  fl: [1] FsList; nf := fs_list(cwd_real, fl[..]);
+  emitted := 0;
+  for i: 0..<nf {
+    if emitted >= 64 { break; }
+    en := fs_entry(fl[..], i);
+    if en.count > 0 && en != "." && en != ".." {
+      jo_str(o[..], en);
+      emitted += 1;
+    }
+  }
+  jo_end(o[..]);
+  jo_key(o[..], "toolchains"); jo_arr(o[..]);
+  tools := [6] string.["git", "node", "pnpm", "python3", "cargo", "nvidia-smi"];
+  tb: [128] u8;
+  for t: tools {
+    wv := [2] string.["which", t];
+    rw := proc_run(wv[..], 500, tb[..], eb[..]);
+    if rw.started == 0 && rw.status == 0 && rw.out_n > 0 { jo_str(o[..], t); }
+  }
+  jo_end(o[..]);
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+// Primary direct-TCP dispatcher for openagents.host.workspace-tool.v1 (+ ExecStart/ExecPoll/ExecKill).
+wt_tool_handle_direct :: (h: [] HsHost, st: [] HsState, statebuf: [] u8, line: string, scratch: [] u8, out: [] u8) -> int #effects(all) {
+  nodes: [512] JvNode; d: [1] Jv;
+  if !jv_parse(d[..], line, nodes[..]) || jv_kind(d[0], 0) != JV_OBJECT {
+    return wt_tool_err_json("", "malformed", "Invalid workspace tool JSON payload.", out);
+  }
+  req_b: [128] u8; req_n := jv_str(d[0], jv_get(d[0], 0, "requestId"), req_b[..]);
+  req_id := ifx req_n > 0 then cast(string) req_b[0..<req_n] else "";
+  host_b: [128] u8; host_n := jv_str(d[0], jv_get(d[0], 0, "hostId"), host_b[..]);
+  host_id := ifx host_n > 0 then cast(string) host_b[0..<host_n] else "";
+  grant_b: [128] u8; grant_n := jv_str(d[0], jv_get(d[0], 0, "grantId"), grant_b[..]);
+  grant_id := ifx grant_n > 0 then cast(string) grant_b[0..<grant_n] else "";
+  op_b: [64] u8; op_n := jv_str(d[0], jv_get(d[0], 0, "op"), op_b[..]);
+  op_str := ifx op_n > 0 then cast(string) op_b[0..<op_n] else "";
+  epoch := jv_int(d[0], jv_get(d[0], 0, "epoch"), -1);
+  op_kind := wt_classify_op(op_str);
+
+  // Live reload grants from disk so revocations take effect immediately.
+  hs_load(st, statebuf);
+  host_match := host_id == cast(string) h[0].xhex[..];
+  grant_found := false;
+  revoked := false;
+  infer_only := false;
+  grant_rights := 0;
+  grant_epoch := -1;
+  cur_epoch := 0;
+  expires_s := 0;
+  for i: 0..<st[0].ng {
+    if cast(string) st[0].grants[i].grant[..] == grant_id {
+      grant_found = true;
+      revoked = st[0].grants[i].revoked;
+      infer_only = st[0].grants[i].infer_only;
+      grant_epoch = st[0].grants[i].epoch;
+      expires_s = st[0].grants[i].expires;
+      if !infer_only {
+        grant_rights = WT_RIGHT_READ | WT_RIGHT_OPERATE | WT_RIGHT_TERMINAL;
+      }
+      dev := cast(string) st[0].grants[i].device[..];
+      cur_epoch = hs_epoch_of(st, dev);
+      break;
+    }
+  }
+  verdict := wt_admit_tool_op(op_kind, host_match, grant_found, revoked, infer_only, grant_rights, epoch, cur_epoch, grant_epoch, hs_now(), expires_s);
+  if verdict != WT_ADMIT_OK {
+    return wt_tool_err_json(req_id, wt_tool_admit_code(verdict), "Workspace tool admission refused.", out);
+  }
+
+  root_b: [2048] u8;
+  root_real := wt_tool_grant_root(h, grant_id, root_b[..]);
+  if root_real.count == 0 {
+    return wt_tool_err_json(req_id, "workspace_unavailable", "No valid granted workspace root.", out);
+  }
+
+  cwd_b: [1024] u8; cwd_n := jv_str(d[0], jv_get(d[0], 0, "cwd"), cwd_b[..]);
+  cwd_raw := ifx cwd_n > 0 then cast(string) cwd_b[0..<cwd_n] else root_real;
+  cwd_real_b: [2048] u8;
+  cwd_real := wt_tool_resolve_dir(root_real, cwd_raw, cwd_real_b[..]);
+  if cwd_real.count == 0 {
+    return wt_tool_err_json(req_id, "path_refused", "Requested cwd does not exist or escapes granted workspace root.", out);
+  }
+
+  if op_kind == WT_OP_STEP_ZERO {
+    return wt_tool_step_zero_probe(req_id, cwd_real, out);
+  }
+  if op_kind == WT_OP_FS_READ {
+    pb: [1024] u8; pn := jv_str(d[0], jv_get(d[0], 0, "path"), pb[..]);
+    if pn < 1 { return wt_tool_err_json(req_id, "malformed", "FsRead requires path.", out); }
+    off := jv_int(d[0], jv_get(d[0], 0, "offset"), 1);
+    lim := jv_int(d[0], jv_get(d[0], 0, "limit"), 2000);
+    return wt_tool_fs_read(req_id, root_real, cwd_real, cast(string) pb[0..<pn], off, lim, scratch, out);
+  }
+  if op_kind == WT_OP_FS_WRITE {
+    pb: [1024] u8; pn := jv_str(d[0], jv_get(d[0], 0, "path"), pb[..]);
+    if pn < 1 { return wt_tool_err_json(req_id, "malformed", "FsWrite requires path.", out); }
+    b64_cap := ifx scratch.count > 262144 then 262144 else scratch.count / 2;
+    b64_buf := scratch[b64_cap..<(b64_cap * 2)];
+    bn := jv_str(d[0], jv_get(d[0], 0, "contentBase64"), b64_buf);
+    if bn < 0 { return wt_tool_err_json(req_id, "malformed", "FsWrite requires contentBase64.", out); }
+    cdirs := jv_kind(d[0], jv_get(d[0], 0, "createDirs")) == JV_TRUE;
+    return wt_tool_fs_write(req_id, root_real, cwd_real, cast(string) pb[0..<pn], cast(string) b64_buf[0..<bn], cdirs, scratch[0..<b64_cap], out);
+  }
+  if op_kind == WT_OP_FS_EDIT {
+    pb: [1024] u8; pn := jv_str(d[0], jv_get(d[0], 0, "path"), pb[..]);
+    if pn < 1 { return wt_tool_err_json(req_id, "malformed", "FsEdit requires path.", out); }
+    return wt_tool_fs_edit(req_id, root_real, cwd_real, cast(string) pb[0..<pn], d[0], jv_get(d[0], 0, "edits"), scratch, out);
+  }
+  if op_kind == WT_OP_FS_GLOB {
+    pat_b: [512] u8; pat_n := jv_str(d[0], jv_get(d[0], 0, "pattern"), pat_b[..]);
+    pat := ifx pat_n > 0 then cast(string) pat_b[0..<pat_n] else "*";
+    me := jv_int(d[0], jv_get(d[0], 0, "maxEntries"), 200);
+    return wt_tool_fs_glob(req_id, cwd_real, pat, me, scratch, out);
+  }
+  if op_kind == WT_OP_FS_GREP {
+    qb: [512] u8; qn := jv_str(d[0], jv_get(d[0], 0, "query"), qb[..]);
+    if qn < 1 { return wt_tool_err_json(req_id, "malformed", "FsGrep requires query.", out); }
+    pb: [1024] u8; pn := jv_str(d[0], jv_get(d[0], 0, "path"), pb[..]);
+    gb: [256] u8; gn := jv_str(d[0], jv_get(d[0], 0, "glob"), gb[..]);
+    use_re := jv_kind(d[0], jv_get(d[0], 0, "regex")) == JV_TRUE;
+    mm := jv_int(d[0], jv_get(d[0], 0, "maxMatches"), 200);
+    return wt_tool_fs_grep(req_id, root_real, cwd_real, cast(string) qb[0..<qn], ifx pn > 0 then cast(string) pb[0..<pn] else "", ifx gn > 0 then cast(string) gb[0..<gn] else "", use_re, mm, scratch, out);
+  }
+  if op_kind == WT_OP_EXEC_START {
+    cb: [16384] u8; cn := jv_str(d[0], jv_get(d[0], 0, "command"), cb[..]);
+    if cn < 1 { return wt_tool_err_json(req_id, "malformed", "ExecStart requires command.", out); }
+    hb_req: [RR_EXEC_ID_MAX] u8; hrn := jv_str(d[0], jv_get(d[0], 0, "handle"), hb_req[..]);
+    tms := jv_int(d[0], jv_get(d[0], 0, "timeoutMs"), 120000);
+    if tms < 0 { tms = 0; }
+    hout: [RR_EXEC_ID_MAX] u8; eout: [256] u8;
+    hn := ex_start(ifx hrn > 0 then cast(string) hb_req[0..<hrn] else "", cast(string) cb[0..<cn], cwd_real, tms, hout[..], eout[..]);
+    if hn < 1 {
+      return wt_tool_err_json(req_id, "exec_failed", "Failed to start detached remote exec.", out);
+    }
+    o: [1] Jo; jo_start(o[..], out);
+    jo_obj(o[..]);
+    jo_key(o[..], "schema"); jo_str(o[..], QS_SCHEMA_WORKSPACE_TOOL);
+    jo_key(o[..], "requestId"); jo_str(o[..], req_id);
+    jo_key(o[..], "ok"); jo_bool(o[..], true);
+    jo_key(o[..], "handle"); jo_str(o[..], cast(string) hout[0..<hn]);
+    jo_key(o[..], "cwd"); jo_str(o[..], cwd_real);
+    jo_end(o[..]);
+    return ifx o[0].bad then -1 else o[0].n;
+  }
+  if op_kind == WT_OP_EXEC_POLL {
+    hb: [RR_EXEC_ID_MAX] u8; hn := jv_str(d[0], jv_get(d[0], 0, "handle"), hb[..]);
+    if hn < 1 { return wt_tool_err_json(req_id, "malformed", "ExecPoll requires handle.", out); }
+    cur := jv_int(d[0], jv_get(d[0], 0, "cursor"), 0);
+    ecur := jv_int(d[0], jv_get(d[0], 0, "stderrCursor"), 0);
+    maxb := jv_int(d[0], jv_get(d[0], 0, "maxBytes"), 32768);
+    if maxb < 1 || maxb > 65536 { maxb = 32768; }
+    if scratch.count < 131072 { return wt_tool_err_json(req_id, "bounds", "Insufficient scratch buffer.", out); }
+    obuf := scratch[0..<65536];
+    ebuf := scratch[65536..<131072];
+    res: [1] ExPollResult;
+    if !ex_poll(cast(string) hb[0..<hn], cur, ecur, maxb, obuf, ebuf, res[..]) {
+      return wt_tool_err_json(req_id, "not_found", "Exec handle not found.", out);
+    }
+    o: [1] Jo; jo_start(o[..], out);
+    jo_obj(o[..]);
+    jo_key(o[..], "schema"); jo_str(o[..], QS_SCHEMA_WORKSPACE_TOOL);
+    jo_key(o[..], "requestId"); jo_str(o[..], req_id);
+    jo_key(o[..], "ok"); jo_bool(o[..], true);
+    jo_key(o[..], "handle"); jo_str(o[..], cast(string) res[0].handle[0..<res[0].nhandle]);
+    jo_key(o[..], "status"); jo_str(o[..], ex_status_str(res[0].status));
+    jo_key(o[..], "running"); jo_bool(o[..], res[0].status == RR_EXEC_RUNNING);
+    jo_key(o[..], "exitCode");
+    if res[0].has_exit { jo_int(o[..], res[0].exit_code); } else { jo_null(o[..]); }
+    jo_key(o[..], "stdout"); jo_str(o[..], cast(string) obuf[0..<res[0].out_len]);
+    jo_key(o[..], "stderr"); jo_str(o[..], cast(string) ebuf[0..<res[0].err_len]);
+    jo_key(o[..], "cursor"); jo_int(o[..], res[0].next_cursor);
+    jo_key(o[..], "stderrCursor"); jo_int(o[..], res[0].next_err_cursor);
+    jo_key(o[..], "hasMore"); jo_bool(o[..], res[0].has_more);
+    jo_key(o[..], "errHasMore"); jo_bool(o[..], res[0].err_has_more);
+    jo_key(o[..], "eof"); jo_bool(o[..], res[0].eof);
+    jo_key(o[..], "reset"); jo_bool(o[..], res[0].reset);
+    jo_end(o[..]);
+    return ifx o[0].bad then wt_tool_err_json(req_id, "bounds", "ExecPoll response exceeded frame cap.", out) else o[0].n;
+  }
+  if op_kind == WT_OP_EXEC_KILL {
+    hb: [RR_EXEC_ID_MAX] u8; hn := jv_str(d[0], jv_get(d[0], 0, "handle"), hb[..]);
+    if hn < 1 { return wt_tool_err_json(req_id, "malformed", "ExecKill requires handle.", out); }
+    res: [1] ExPollResult;
+    killed := ex_kill(cast(string) hb[0..<hn], res[..]);
+    o: [1] Jo; jo_start(o[..], out);
+    jo_obj(o[..]);
+    jo_key(o[..], "schema"); jo_str(o[..], QS_SCHEMA_WORKSPACE_TOOL);
+    jo_key(o[..], "requestId"); jo_str(o[..], req_id);
+    jo_key(o[..], "ok"); jo_bool(o[..], killed);
+    jo_key(o[..], "handle"); jo_str(o[..], cast(string) hb[0..<hn]);
+    jo_key(o[..], "killed"); jo_bool(o[..], killed);
+    jo_end(o[..]);
+    return ifx o[0].bad then -1 else o[0].n;
+  }
+  return wt_tool_err_json(req_id, "malformed", "Unsupported workspace tool op.", out);
+}

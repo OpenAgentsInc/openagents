@@ -33,7 +33,13 @@ import {
   type QSymbolicStateLedger
 } from "./q/symbolicLedger.ts"
 import { resolveOpenAgentsSessionsRoot } from "./sessionArtifacts.ts"
+import type { QSplitSessionBinding } from "@openagentsinc/shared/agent-q-routing.ts"
 import type { SessionContainerBinding } from "./sandbox/containerToolRouter.ts"
+import {
+  buildExecutionHostChangedContextDelta,
+  type RemoteHostExecutionWorldBinding
+} from "./sandbox/remoteHostToolRouter.ts"
+import type { RemoteStepZeroProbeResult } from "./q/remoteExecutionWorld.ts"
 import {
   PSIONIC_PROVIDER_ID,
   type PsionicTurnTelemetry
@@ -332,6 +338,74 @@ export class OpenAgentsEngine {
   getConversationContainer(conversationId?: string): SessionContainerBinding | null {
     const key = conversationId?.trim() || this.ctx.activeConversationId || "__default__"
     return this.ctx.containerByConv.get(key) ?? null
+  }
+
+  setConversationSplitBinding(conversationId: string, binding: QSplitSessionBinding): void {
+    const key = conversationId.trim() || "__default__"
+    this.ctx.splitBindingByConv.set(key, binding)
+  }
+
+  getConversationSplitBinding(conversationId?: string): QSplitSessionBinding | null {
+    const key = conversationId?.trim() || this.ctx.activeConversationId || "__default__"
+    return this.ctx.splitBindingByConv.get(key) ?? null
+  }
+
+  /**
+   * Binds (or unbinds back to local when `binding === null`) a connected remote execution host
+   * (`world.remote-host`) for a conversation. On mid-conversation host/cwd switch, clears stale
+   * workspace-context snippets, runs `StepZeroProbe` on the new host, and queues an immutable-prefix-safe
+   * `<context_delta kind="execution_host_changed">` cue for the next turn (#14392 Wave S3).
+   */
+  async bindConversationRemoteExecution(
+    conversationId: string,
+    binding: RemoteHostExecutionWorldBinding | null,
+    opts?: { readonly probeOnSwitch?: boolean | undefined; readonly emitContextDelta?: boolean | undefined }
+  ): Promise<RemoteStepZeroProbeResult | null> {
+    const key = conversationId.trim() || this.ctx.activeConversationId || "__default__"
+    const prev = this.ctx.remoteExecutionByConv.get(key) ?? null
+    const fromHostId = prev?.hostId ?? "local"
+    const fromHostLabel = prev?.hostLabel ?? "This Computer"
+    const fromCwd = prev?.cwd ?? this.ctx.cwd
+
+    const toHostId = binding?.hostId ?? "local"
+    const toHostLabel = binding?.hostLabel ?? "This Computer"
+    const toCwd = binding?.cwd ?? this.ctx.cwd
+
+    if (binding) {
+      this.ctx.remoteExecutionByConv.set(key, binding)
+    } else {
+      this.ctx.remoteExecutionByConv.delete(key)
+    }
+
+    const changed = fromHostId !== toHostId || fromCwd !== toCwd
+    let probe: RemoteStepZeroProbeResult | null = null
+    if (changed) {
+      const sid = this.resolveSessionIdForConversation(key)
+      if (sid) {
+        this.ctx.clearAgentQWorkspaceContext?.(sid)
+      }
+      if (binding && opts?.probeOnSwitch !== false) {
+        probe = await binding.bundle.client.stepZeroProbe(binding.cwd).catch(() => null)
+      }
+      if (opts?.emitContextDelta !== false) {
+        this.queueConversationContextNote(
+          key,
+          buildExecutionHostChangedContextDelta({
+            fromHostLabel,
+            toHostLabel,
+            toHostId,
+            cwd: toCwd,
+            probe
+          })
+        )
+      }
+    }
+    return probe
+  }
+
+  getConversationRemoteExecution(conversationId?: string): RemoteHostExecutionWorldBinding | null {
+    const key = conversationId?.trim() || this.ctx.activeConversationId || "__default__"
+    return this.ctx.remoteExecutionByConv.get(key) ?? this.ctx.remoteExecutionByConv.get("__default__") ?? null
   }
 
   consumeHeldEndedEvent(

@@ -25,7 +25,13 @@ export interface QSubprocessResult {
 
 export interface QExecutionWorldApi {
   readonly worldId: string
-  readonly isolationKind: "local-host" | "macos-microvm" | "linux-seccomp" | "oa-vmm" | "cloud-boat"
+  readonly isolationKind:
+    | "local-host"
+    | "remote-host"
+    | "macos-microvm"
+    | "linux-seccomp"
+    | "oa-vmm"
+    | "cloud-boat"
   readonly rootCwd: string
   readonly fs: {
     readonly readText: (relOrAbsPath: string) => Promise<string>

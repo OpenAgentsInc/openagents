@@ -501,6 +501,15 @@ export function bootEffect(ctx: OpenAgentsEngineContext): Effect.Effect<OpenCode
         const convId = ctx.sessionToConv.get(sessionID) ?? (sessionID === ctx.activeSessionId ? ctx.activeConversationId : "")
         if (!convId) return ctx.containerByConv.get("__default__") ?? null
         return ctx.containerByConv.get(convId) ?? null
+      },
+      getSessionRemoteExecution: (sessionID) => {
+        if (!sessionID) return null
+        const convId = ctx.sessionToConv.get(sessionID) ?? (sessionID === ctx.activeSessionId ? ctx.activeConversationId : "")
+        if (!convId) return ctx.remoteExecutionByConv.get("__default__") ?? null
+        return ctx.remoteExecutionByConv.get(convId) ?? ctx.remoteExecutionByConv.get("__default__") ?? null
+      },
+      registerWorkspaceContextClearer: (clearer) => {
+        ctx.clearAgentQWorkspaceContext = clearer
       }
     })
 
