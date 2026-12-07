@@ -190,7 +190,7 @@ Status: **new** (doesn't exist), **rework** (exists, fails `v2`), **ok** (minor 
 | `DatePicker`, `DateRangePicker` | ok | no shadow |
 | `ShimmerText` | delete | the Ring shows work |
 | `Icon` | rework | stroke 1.5, sizes, 5 new glyphs |
-| `OpenAgentsMark` | blocked | owner decision D1 |
+| `OpenAgentsMark` | ok | the power symbol; geometry from [MARK.md](MARK.md) |
 
 ### 3.3 Patterns
 

@@ -53,7 +53,7 @@ Legal text (523 words) and accessibility strings (2,185 words) are excluded and 
 
 | # | Work item | Where |
 |---|---|---|
-| 0.1 | Owner settles D1, D2, D4 to D6 and D8. D3 and D7 are decided: one theme, Darklit, no light mode (gap analysis §8). | — |
+| 0.1 | Owner settles D2, D4 to D6 and D8. D1, D3 and D7 are decided: the power symbol stays, one theme named Darklit, no light mode (gap analysis §8). | — |
 | 0.2 | Add `pnpm audit:wordiness --baseline … --max-words 17372` to root `verify`. Add its test to `test:packages`. | `package.json:30-31` |
 | 0.3 | Add `scripts/design-lint.mjs` in report-only mode. It counts the measures in gap analysis §4.1 and writes `docs/audits/design-lint-baseline.json`. | `scripts/` |
 | 0.4 | Fix defects B1 to B12: MIT to Apache-2.0, dead `/download` and `/changelog` links, "Now Live" against "Coming Soon", stale version and build, transparent `UndoToast`, Android microphone request, iOS launch colour, Android bar icons, "Sign in" to "Log in" (12 places), Linux metainfo. | gap analysis §6 |
@@ -77,6 +77,7 @@ Legal text (523 words) and accessibility strings (2,185 words) are excluded and 
 | 1.7 | Focus ring: 1 px `--oa-hairline-strong`. Remove emerald and blue rings. | `color-themes.css:41,422` |
 | 1.8 | Delete the light themes, the theme picker's light options, the "system" mode and every `prefers-color-scheme` branch. Darklit is the only theme. | `color-themes.css:406-480`, `variables-components.css:191` |
 | 1.9 | Native grounds from one source: generate the Swift and Kotlin colour tables from `Theme.ts`. Set `#000000` in Electron, iOS, Android, `app.html`, `index.html`, `mobile.html`. Add the iOS launch colour. Make Android `setColorTheme` update native bars. | `apps/desktop/src/main/windows/defaults.ts`, `apps/ios/Sources/OpenAgentsApp.swift:24-51`, `apps/android/.../colors.xml`, `MainActivity.kt:416`, `MobileBridgeHost.kt:288-297` |
+| 1.11 | Fixed viewport on every page: `html` and `body` don't scroll, one inner container does, `overscroll-behavior: none`. Covers the app shell, website, docs pages, server templates and `htmlShell`. | `apps/web/index.html`, `app.html`, `mobile.html`, `htmlShell.ts`, server page template |
 | 1.10 | `htmlShell.ts` on `v2` tokens: fixes the OAuth done page, artifact frames, MCP frames and the GitHub return page together. | `packages/ui/src/tokens/htmlShell.ts` |
 
 **Done when:** The default ground is `#000000` on web, desktop, iOS and Android. Inter renders on all four. `design-lint` reports 0 theme-level hex literals outside `color-themes.css`. No layout changed. Screenshots of the 20 key screens are captured as the new baseline.
@@ -183,7 +184,7 @@ Legal text (523 words) and accessibility strings (2,185 words) are excluded and 
 
 | # | Work item | Blueprint |
 |---|---|---|
-| 7.1 | Home: Ring mark, a 4 to 6 word headline, one line, one download row. Features as a radial spline of two-tone statements. At most 180 words. | §5.6 |
+| 7.1 | Home: the mark, a 4 to 6 word headline, one line, one download row. Features as a radial spline of two-tone statements. At most 180 words. | §5.6 |
 | 7.2 | `/pricing` and `/about`: radial two-tone statements, no prose tables. | §5.6 |
 | 7.3 | Login and claim pages. | Theory §3 |
 | 7.4 | Sarah voice funnel on `PresenceOrb`: 0 words at rest. | §5.2 |
@@ -203,7 +204,7 @@ Legal text (523 words) and accessibility strings (2,185 words) are excluded and 
 | 8.3 | iOS and Android: permission strings under 10 words, notification copy, push registration or removal. |
 | 8.4 | Email: one Darklit template on `htmlShell`. Ring header, no pills, no raw refs. Slack manifest and messages: one sentence, no IDs. |
 | 8.5 | CLI: top-level help at one line per command (if D5 says yes). |
-| 8.6 | Mark (after D1): one SVG source, exported to favicon, `.icns`, `.ico`, iOS, Android adaptive and monochrome layers, and OG. One mark on every platform. |
+| 8.6 | Mark: generate every asset with `scripts/generate-mark.mjs` (favicon, `.icns`, `.ico`, iOS, Android adaptive and monochrome layers, OG). Replace the Android ring-and-dot icon and the diamond `openagents` icon with the power symbol. `OpenAgentsMark` reads the geometry from one module. |
 
 **Done when:** All seven word surfaces are at target. One mark ships everywhere.
 
@@ -255,7 +256,6 @@ A new rule goes to the Kit stream, not to every stream. Surface streams don't ad
 | Removing words removes meaning for new users. | Hints on focus carry the explanation. Accessibility labels are protected. Test the 20 key screens with someone who hasn't seen the product. |
 | Icon-only controls hurt discoverability. | Every icon-only control has an `aria-label`, a hint, and a 36 or 44 px target. Navigation keeps words. |
 | Graphs are slower to scan than lists for large sets. | Above 40 nodes, the graph offers a list view. Screen readers always get the list. |
-| The mark decision blocks icons and OG. | Phase 8 is last. Everything else proceeds without it. |
 | Flag-off surfaces drift. | Gate 9.6. |
 | Parallel streams conflict in `packages/ui`. | One Kit owner. |
 

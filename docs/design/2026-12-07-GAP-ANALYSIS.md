@@ -14,7 +14,7 @@ This document lists every user-facing surface in the repository, says how far ea
 - **Words haven't moved.** `pnpm audit:wordiness` reports 17,372 visible words against a target of 8,686. Progress since the baseline is 0.0%. The gate isn't wired into `verify` or CI.
 - **Most violations come from eight shared causes.** Fixing them in `packages/ui` raises every surface before any screen is redesigned. See §4.
 - **About 160 surfaces were audited** across 12 areas. 31 need a large or extra-large rebuild. The rest are small or medium once the shared pieces exist.
-- **Six decisions belong to the owner** before work starts. Two are decided: the theme is named Darklit, and no light mode ships. The largest: the spec's mark is a brushed torus ring, and the current mark everywhere is the power symbol. See §8.
+- **Five decisions belong to the owner** before work starts. Three are decided: the theme is named Darklit, no light mode ships, and the mark stays the power symbol. See §8.
 
 | Area | Surfaces | Compliance | Largest gaps |
 |---|---:|---:|---|
@@ -30,7 +30,7 @@ This document lists every user-facing surface in the repository, says how far ea
 | Native shells | 18 | 55% | `#09090A` everywhere, white launch flash, long permission strings |
 | CLI | 1 | 40% to 75% | 2,150-word help, retired terms |
 | Outbound (email, Slack, push, OG) | 8 | 35% | Light-only email, filled pills, raw IDs |
-| Brand mark and icons | 6 | 15% | Power symbol, not the torus; Android differs from the rest |
+| Brand mark and icons | 6 | 60% | Android and the `openagents` icon use different marks |
 
 ## 2. Method
 
@@ -385,7 +385,7 @@ Output is terse `key value` lines, which is fine. `openagents help` chains 25 he
 
 ### 5.12 Brand mark
 
-`OpenAgentsMark` is a flat power symbol on a black rounded square (`packages/ui/src/icons/brand-marks.ts:8-40`). `favicon.svg`, the desktop icons and the iOS icon use the same drawing. Android uses a ring with a centre dot. The `openagents` icon in `Icon.ts:609-612` is a diamond with a dot. That is three marks. The spec's `mark` state is a brushed monochrome torus. The reference files `OA-Device.png` and `OpenAgents-Deck.pdf` aren't in the repository. Score 15%. Effort M to L. See decision D1.
+`OpenAgentsMark` is a flat power symbol on a black rounded square (`packages/ui/src/icons/brand-marks.ts:8-40`). `favicon.svg`, the desktop icons and the iOS icon use the same drawing. Android uses a ring with a centre dot. The `openagents` icon in `Icon.ts:609-612` is a diamond with a dot. That is three marks. The power symbol is the mark (decision D1), so the other two are wrong. The reference files `OA-Device.png` and `OpenAgents-Deck.pdf` aren't in the repository. Score 15%. Effort M to L. See decision D1.
 
 ## 6. Defects found during the audit
 
@@ -424,7 +424,7 @@ The audit found seven places where the `v2` documents disagreed with each other.
 
 | # | Decision | Options | Recommendation |
 |---|---|---|---|
-| D1 | **The mark.** The spec's mark is a brushed torus ring. A standing owner rule says the OpenAgents mark is the power symbol. | (a) Torus replaces the power symbol. (b) Keep the power symbol as the mark and use the Ring only as the in-product state glyph. (c) Redraw the power symbol as a ring with a gap, so one shape does both. | (c). It keeps the existing identity and makes the mark and the Ring grammar the same object. Until this is decided, no icon or mark work starts. |
+| D1 | **The mark.** | **Decided 2026-12-07.** | The mark is the power symbol, unchanged. It isn't a circle or a torus. [MARK.md](MARK.md) fixes its geometry and `scripts/generate-mark.mjs` generates every asset. Remaining work: replace the Android ring-and-dot icon and the diamond `openagents` icon in `Icon.ts:609-612` with it. |
 | D2 | **The Ring as menu.** The reference study makes the top-left Ring open navigation. | Adopt on phone and focus mode only, or everywhere. | Phone and focus mode first. |
 | D3 | **Themes.** Eight themes exist. | **Decided 2026-12-07.** | One theme, named **Darklit**. No light mode ships. Delete the other seven themes, the "system" mode and the theme picker. |
 | D4 | **Linux titlebar.** The spec names macOS and Windows as frameless. | Frameless on Linux too, or keep the native frame. | Keep native. |

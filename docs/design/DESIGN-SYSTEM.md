@@ -113,7 +113,7 @@ A first-class `@openagentsinc/ui` primitive replacing avatars, status pills, and
 | `working` | `10px` 270° open arc, `1.25px` `--oa-ink-primary` | `1.1s` smooth rotation | Active `Coding..` / `Running..` step |
 | `active` | `10px` solid dot or crisp white ring | None | Selected thread / current node |
 | `semantic` | `10px` hollow circle, `1.25px` semantic stroke | None | Connected (`#4ADE80`), alert (`#F06458`), branch (`#7AA2C4`) |
-| `mark` | Brushed monochrome torus (`OpenAgentsMark`) | Subtle sheen | App icon, top-left brand, idle orb trigger |
+| `mark` | The OpenAgents power symbol, drawn from [MARK.md](MARK.md) | None | Brand mark only. Never a status. |
 | `person` | `8px` filled dot, `--oa-ink-body` | None | A human participant. A ring is always an agent or a thread. |
 | `phase` | Up to 3 concentric rings, one per finished phase | Outer ring draws in over `220ms` | Onboarding, multi-phase setup, downloads |
 
@@ -172,6 +172,7 @@ Every product noun has one glyph and one name. The glyph is the same in navigati
   - `24px` — Device and window shell frame only (`--oa-radius-shell`).
   - `9999px` — Ring glyphs, orb trigger, circular avatars.
 - **Edge fade:** A scroll area masks its last `24px` to transparent. Scrollbars show only while scrolling. Lists never end in a hard clip.
+- **Fixed viewport, no page bounce:** `html` and `body` are `height: 100%; overflow: hidden; overscroll-behavior: none`. Content scrolls inside one fixed, full-size child (`position: fixed; inset: 0; overflow-y: auto; overscroll-behavior: none`) painted `--oa-void`. The browser's own background never shows, on any page: app, website, docs, server-rendered pages and the component library.
 
 ### 4.2 Motion Principles
 - **Critically damped only (`bounce: 0`):** `cubic-bezier(0.22, 1, 0.36, 1)` (swift exit, silent landing).
@@ -221,7 +222,7 @@ Every product noun has one glyph and one name. The glyph is the same in navigati
 - **Advanced / technical fields** (manifest YAML, OTLP endpoints, swarm upload limits, cipher specs) stay collapsed behind a single `Advanced` disclosure or `···`.
 
 ### 5.6 Public Website (`openagents.com` — Deck Slides 1, 2, 5, 6, 8)
-- **Hero (`/`):** Pure `#000000`, machined Ring mark, 4–6 word `Inter` display headline (`One agent. Every device.`), 1-line subtitle (`≤ 14` words), single OS-detected download row, quiet secondary links.
+- **Hero (`/`):** Pure `#000000`, the power-symbol mark ([MARK.md](MARK.md)), 4–6 word `Inter` display headline (`One agent. Every device.`), 1-line subtitle (`≤ 14` words), single OS-detected download row, quiet secondary links.
 - **Feature & Pricing Sections (`/`, `/pricing`, `/about`):** Adopt the **Deck Slide 5–6 Radial Spline Layout** — central OpenAgents Ring branching via `1px` Bezier curves into 4–6 **two-tone single-line statements** (`Local` `free forever, bring your own keys` · `Cloud` `pay-as-you-go USD credits`). Zero 4-column enterprise prose tables.
 
 ### 5.7 Connector Tree Navigation

@@ -328,3 +328,20 @@
 @media (prefers-reduced-motion: reduce) {
   .oa-dimmed { transition: none; }
 }
+
+/* Fixed viewport: the page never scrolls or bounces. One inner container does. */
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--oa-void);
+}
+.oa-viewport {
+  position: fixed;
+  inset: 0;
+  overflow-y: auto;
+  overscroll-behavior: none;
+  background: var(--oa-void);
+}

@@ -80,7 +80,7 @@ Mapping the 5 screens captured in [2026-12-07-ui-wordiness-audit.md](../audits/2
 |---|---|---|---|
 | **1. Website `/pricing`** (`AgentReadyData.ts`) | 263w across 4-column prose table + 4 multi-line bullets + stale launch dates | Deck Slide 5 layout: central Ring branching via hairline Bezier curves into 3 single-line two-tone tiers (`Local` `$0 · BYOK` · `Cloud` `USD credits` · `Teams` `Shared workspaces`) | `263w → ~55w` (**−79%**) |
 | **2. App Settings** (`settingsPaneView.ts`) | 478w; every row has a mandatory subtitle + hex theme essay + 5× repeated 20w local-model credit disclaimers | Flat hairline rows (`OA-Device.png` style): icon + 1–2 word title on left, value/control on right (`Credits` `$48.72`, `Model` `Inkling · $0`, `Theme` swatch dots). Zero mandatory subtitles. | `478w → ~110w` (**−77%**) |
-| **3. Claim Credits Gate** (`authAndHomeViews.ts`) | 39w nested-parenthetical legal wall + 6w CTA + 5w refresh button | Centered Ring mark + `$100 starter credits` + muted 1-line `Connect GitHub · 12/50 left · 30d` + single button `Connect GitHub` + quiet `Skip` link | `64w → 16w` (**−75%**) |
+| **3. Claim Credits Gate** (`authAndHomeViews.ts`) | 39w nested-parenthetical legal wall + 6w CTA + 5w refresh button | Centered mark + `$100 starter credits` + muted 1-line `Connect GitHub · 12/50 left · 30d` + single button `Connect GitHub` + quiet `Skip` link | `64w → 16w` (**−75%**) |
 | **4. Connected Accounts** (`ConnectedAccountsPanel.ts`) | 374w; 19w header subtitle + 3 stacked badges + 27w provider essays | Left rail of `○` provider icons + 1-word names (`OpenAgents`, `GitHub`, `Claude`, `OpenAI`, `Google`). Right pane: `$48.72` or single `API key` input + `Connect`. Zero essays. | `374w → ~95w` (**−75%**) |
 | **5. Team Slack Agent** (`TeamSlackAgentPanel.ts`) | 360w; 36w hero paragraph, crypto specs in headings (`AES-256-GCM`), truncated dropdowns | Slide 4 inspector aesthetic: `○ @OpenAgents` + status dot + 2 compact icon actions (`Manifest`, `Tokens`) + quiet 3-field connect sheet. Technical specs hidden behind `···`. | `360w → ~90w` (**−75%**) |
 
@@ -105,6 +105,8 @@ For exact tokens, typography scale, icon grammar, component contracts, and CSS i
 ## 5. Extensions from the Reference Interface Study
 
 A frame-by-frame study of 13 concept videos ([REFERENCE-INTERFACE-STUDY.md](REFERENCE-INTERFACE-STUDY.md)) confirms the seven axioms and adds five corollaries. Each corollary extends an axiom. None replaces one.
+
+> **The mark is not the Ring.** The deck shows a torus as brand imagery. The OpenAgents mark is the power symbol, unchanged, specified in [MARK.md](MARK.md). The Ring is the in-product glyph for agents, threads and state. Where a blueprint puts "the Ring" at the top left as a menu trigger, draw the mark there.
 
 ### Corollary 8: Navigation grows from the Ring (extends Axiom 2)
 - **Observation:** In the references, the brand ring is the menu. A text tree with curved `1px` connectors grows out of it. The same destinations also appear as an icon rail with labels and as icons only.

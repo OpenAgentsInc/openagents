@@ -17,7 +17,9 @@
 }
 *{box-sizing:border-box}
 html{background:var(--void);color:var(--b);font-family:"Inter var",Inter,-apple-system,system-ui,sans-serif;font-feature-settings:"cv02","cv03","cv04","cv11";font-size:14px;line-height:22px;-webkit-font-smoothing:antialiased;scroll-behavior:smooth}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
 body{margin:0}
+#scroll{position:fixed;inset:0;overflow-y:auto;overscroll-behavior:none;scroll-behavior:smooth;background:var(--void)}
 a{color:var(--p);text-decoration:none;border-bottom:1px solid var(--hx)}
 h1,h2,h3{color:var(--p);font-weight:500;margin:0}
 h1{font-size:32px;line-height:38px;letter-spacing:-.02em}
@@ -105,8 +107,9 @@ footer{padding:40px 0 80px;color:var(--m);font-size:12px}
 </style>
 </head>
 <body>
+<div id="scroll">
 <nav><div class="wrap">
-  <span class="ring big" aria-hidden="true"></span>
+  <svg viewBox="0 0 64 64" width="22" height="22" role="img" aria-label="OpenAgents" style="color:var(--p);flex:none"><path d="M22 18a18 18 0 1 0 20 0" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><path d="M32 10v22" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/></svg>
   <a href="#areas">Areas</a><a href="#screens">Screens</a><a href="#parts">Parts</a><a href="#measures">Measures</a><a href="#words">Words</a><a href="#roadmap">Roadmap</a><a href="#defects">Defects</a><a href="#decisions">Decisions</a>
 </div></nav>
 
@@ -291,6 +294,7 @@ footer{padding:40px 0 80px;color:var(--m);font-size:12px}
 </div></section>
 
 <footer><div class="wrap">Source: <code>docs/design/2026-12-07-GAP-ANALYSIS.md</code> and <code>2026-12-07-TRANSITION-ROADMAP.md</code>. Scores are judgments, good to about 10 points.</div></footer>
+</div>
 
 <script>
 const $=(s)=>document.querySelector(s);
@@ -312,7 +316,7 @@ $("#phases").innerHTML=ph.map(([n,d,c,w],i)=>`<div class="ph"><span class="k">Ph
 
 const defects=[["Pricing says the licence is MIT. It's Apache-2.0.","AgentReadyData.ts:306"],["Home links to /download and /changelog, which don't exist.","HomePage.ts"],["One home source says “Now Live”, the other “Coming Soon”.","AgentReadyData.ts:52"],["Home shows a stale version and TestFlight build.","HomePage.ts:8,141"],["UndoToast has a transparent background.","UndoToast.ts:69"],["Android never asks for the microphone.","AndroidManifest.xml:6"],["The server sends pushes. Neither app registers for them.","notifications.impl.ts:675"],["iOS flashes white at launch in light mode.","project.yml:51"],["ArtifactPreviewCard has no CSS.","packages/ui/src/workbench"],["Android light themes show light bar icons on a light bar.","MainActivity.kt:70"],["“Sign in” appears in 12 places. The rule is “Log in”.","HomePage.ts:507 and others"],["Linux metainfo names a stale model.","metainfo.xml:9"]];
 $("#defectT").insertAdjacentHTML("beforeend",defects.map(([d,w],i)=>`<tr><td>B${i+1}</td><td style="color:var(--b)">${d}</td><td><code>${w}</code></td></tr>`).join(""));
-const dec=[["The mark: torus ring or the power symbol?","Redraw the power symbol as a ring with a gap."],["Does the Ring open navigation?","On phone and in focus mode first."],["Which themes ship?","Decided: Darklit only. No light mode."],["Frameless titlebar on Linux?","Keep the native frame."],["Does CLI help follow word budgets?","Top-level help only."],["Redesign hidden surfaces now?","When the flag turns on, and not before they pass."],["Email dark, light or both?","Decided: Darklit only."],["Muted ink is 4.1:1 on black. Raise it?","Yes, to about #78787E (4.8:1)."]];
+const dec=[["The mark: torus ring or the power symbol?","Decided: the power symbol, unchanged. Generated from exact geometry."],["Does the Ring open navigation?","On phone and in focus mode first."],["Which themes ship?","Decided: Darklit only. No light mode."],["Frameless titlebar on Linux?","Keep the native frame."],["Does CLI help follow word budgets?","Top-level help only."],["Redesign hidden surfaces now?","When the flag turns on, and not before they pass."],["Email dark, light or both?","Decided: Darklit only."],["Muted ink is 4.1:1 on black. Raise it?","Yes, to about #78787E (4.8:1)."]];
 $("#decT").insertAdjacentHTML("beforeend",dec.map(([q,r],i)=>`<tr><td>D${i+1}</td><td style="color:var(--b)">${q}</td><td>${r}</td></tr>`).join(""));
 </script>
 </body>

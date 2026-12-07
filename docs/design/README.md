@@ -11,6 +11,7 @@ Start with the bible. It states every rule once and links to the rest.
 - **[DESIGN-SYSTEM.md](DESIGN-SYSTEM.md)**: full Darklit (`Inter` on `#000000`) specification: type scale, surface and ink ladders, Ring grammar, icon and feature glyph vocabulary, 11 screen blueprints, and `@openagentsinc/ui` contracts.
 - **[COPY-AND-ICON-PLAYBOOK.md](COPY-AND-ICON-PLAYBOOK.md)**: field guide: the 5-second deletion test, text-to-icon substitutions, slot and screen budgets (`pnpm audit:wordiness`), and PR review rules.
 - **[COMPONENT-LIBRARY.md](COMPONENT-LIBRARY.md)**: the decision to build our own library instead of Storybook, its architecture, the full component catalogue, and the specification of every component.
+- **[MARK.md](MARK.md)**: the power symbol: exact geometry, the generator (`scripts/generate-mark.mjs`), the generated set in `mark/`, and usage rules.
 - **[tokens.limit.css](tokens.limit.css)**: reference CSS tokens and primitives for `packages/ui/styles/`.
 
 ## Where we are and how we get there
