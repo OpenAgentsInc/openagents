@@ -1,6 +1,7 @@
 import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema, Stream } from "effect"
+import { OpenAgentsMark as KitOpenAgentsMark } from "@openagentsinc/ui/icons"
 import { Button } from "@openagentsinc/ui/primitives"
 
 // Kept for backwards-compatible imports across tests and utilities.
@@ -272,22 +273,9 @@ const platformDetectSubscription = Subscription.make(
   })
 )
 
+// The mark comes from the kit's geometry module (docs/design/MARK.md), never redrawn here.
 const OpenAgentsMark = <Msg>(h: Html.H<Msg>, size = 20) =>
-  h.svg
-    .attrs({
-      viewBox: "0 0 64 64",
-      width: String(size),
-      height: String(size),
-      fill: "none",
-      stroke: "currentColor",
-      "stroke-width": "5.5",
-      "stroke-linecap": "round",
-      "aria-hidden": "true"
-    })
-    .children(
-      h.path.attr("d", "M21 17a19 19 0 1 0 22 0"),
-      h.path.attr("d", "M32 8v24")
-    )
+  KitOpenAgentsMark(h, { variant: "glyph", size, className: "oa-brand-glyph" })
 
 const AppleGlyph = <Msg>(h: Html.H<Msg>) =>
   h.svg

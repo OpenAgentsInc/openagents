@@ -11,7 +11,7 @@ import {
   type PublicTeamDetailPayload
 } from "@openagentsinc/shared/public-projects.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import { Icon } from "@openagentsinc/ui/icons"
+import { Icon, OpenAgentsMark } from "@openagentsinc/ui/icons"
 import {
   Badge,
   Button,
@@ -204,22 +204,9 @@ const publicProjectMarkdownHref = (teamSlug: string, projectSlug: string): strin
     ? `/openagents/${encodeURIComponent(projectSlug)}/index.md`
     : `/p/${encodeURIComponent(teamSlug)}/${encodeURIComponent(projectSlug)}/index.md`
 
+// The mark comes from the kit's geometry module (docs/design/MARK.md), never redrawn here.
 const renderBrandMark = (h: Html.H<PublicProjectsPageMsg>) =>
-  h.svg
-    .attrs({
-      viewBox: "0 0 64 64",
-      width: "19",
-      height: "19",
-      fill: "none",
-      stroke: "currentColor",
-      "stroke-width": "5.5",
-      "stroke-linecap": "round",
-      "aria-hidden": "true"
-    })
-    .children(
-      h.path.attr("d", "M21 17a19 19 0 1 0 22 0"),
-      h.path.attr("d", "M32 8v24")
-    )
+  OpenAgentsMark(h, { variant: "glyph", size: 19, className: "oa-brand-glyph" })
 
 const renderTopbar = (
   h: Html.H<PublicProjectsPageMsg>,
