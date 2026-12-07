@@ -616,4 +616,59 @@
       transition: none;
     }
   }
+
+  /* =============================================
+    WordSwitcher
+  ============================================= */
+  .oa-word-switcher {
+    display: inline-flex;
+    align-items: center;
+    gap: 20px;
+    font-family: var(--_font);
+    font-size: var(--_text-body);
+    line-height: 22px;
+    color: var(--_ink-faint);
+  }
+  .oa-word-switcher-word {
+    position: relative;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--_radius-control);
+    outline: 1px solid transparent;
+    outline-offset: 6px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    transition: color var(--_dur-fast) var(--_ease);
+  }
+  /* Words sit 20px apart. Each target reaches 10px to either side. */
+  .oa-word-switcher-word::after {
+    content: "";
+    position: absolute;
+    inset: calc((22px - var(--_target)) / 2) -10px;
+  }
+  @media (hover: hover) {
+    .oa-word-switcher-word:not([aria-disabled="true"]):hover {
+      color: var(--_ink-body);
+    }
+  }
+  .oa-word-switcher-word:focus-visible {
+    outline-color: var(--_hairline-strong);
+  }
+  .oa-word-switcher-word[aria-selected="true"],
+  .oa-word-switcher-word[aria-selected="true"]:hover {
+    color: var(--_ink-primary);
+    font-weight: 450;
+  }
+  .oa-word-switcher-word[aria-disabled="true"] {
+    cursor: default;
+    opacity: 0.6;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .oa-word-switcher-word {
+      transition: none;
+    }
+  }
 }
