@@ -1,12 +1,10 @@
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { Icon } from "../icons/index.ts"
-import {
-  Badge,
-  Button,
-  Kbd
-} from "../primitives/index.ts"
+import { EmptyMessage } from "../EmptyMessage.ts"
+import { PanelHeader } from "../PanelHeader.ts"
+import { Button, Kbd } from "../primitives/index.ts"
+import { RingGlyph } from "../RingGlyph.ts"
 
 export const MruThreadSwitcherItem = Schema.Struct({
   id: Schema.String,
@@ -39,8 +37,9 @@ const MruThreadSwitcherMessage = UiSchema.TaggedEnum({
 })
 
 /**
- * Quiet monochrome browser-grade MRU thread switcher (`Ctrl+Tab` / `Ctrl+Shift+Tab`).
- * Renders zero DOM when closed and uses only `src/ui/` controls and semantic tokens.
+ * The MRU thread switcher (`Ctrl+Tab` / `Ctrl+Shift+Tab`): a `PanelHeader`
+ * and one row per thread, a ring and its title. The current thread has a
+ * bright ring. Renders zero DOM when closed.
  */
 export const MruThreadSwitcher = Html.component({
   name: "MruThreadSwitcher",
@@ -89,23 +88,13 @@ export const MruThreadSwitcher = Html.component({
             "data-testid": "mru-thread-switcher"
           })
           .children(
-            h.div
-              .class(
-                "flex items-center justify-between gap-2 border-b border-subtle px-3.5 py-2.5"
-              )
-              .children(
-                h.div.class("flex items-center gap-2 min-w-0").children(
-                  Icon(h, { name: "layers", size: 13, className: "shrink-0 text-secondary" }),
-                  h.span
-                    .class("text-xs font-medium text-primary truncate")
-                    .children("Recent threads")
-                ),
-                h.div.class("flex items-center gap-1.5 shrink-0 text-xs text-tertiary").children(
-                  Kbd(h, "⌃Tab"),
-                  Kbd(h, "↵"),
-                  Kbd(h, "Esc")
-                )
-              ),
+            h.div.class("border-b border-subtle px-3.5 py-2.5").children(
+              PanelHeader(h, {
+                icon: "layers",
+                title: "Recent",
+                onClose: MruThreadSwitcherMessage.ClickedBackdrop()
+              })
+            ),
             h.div
               .class("max-h-72 overflow-y-auto p-1.5 flex flex-col gap-0.5")
               .attrs({
@@ -117,9 +106,8 @@ export const MruThreadSwitcher = Html.component({
                 ...(items.length === 0
                   ? [
                       h.div
-                        .class("px-3 py-6 text-center text-xs text-tertiary")
                         .attrs({ "data-testid": "mru-thread-switcher-empty" })
-                        .children("No recent threads yet.")
+                        .children(EmptyMessage(h, { title: "No threads", size: "sm", fill: "none" }))
                     ]
                   : items.map((item, idx) => {
                       const isHighlighted = idx === safeIdx
@@ -137,44 +125,25 @@ export const MruThreadSwitcher = Html.component({
                         attrs: {
                           role: "option",
                           "aria-selected": String(isHighlighted),
+                          "aria-current": item.active ? "true" : undefined,
                           "data-testid": `mru-thread-item-${item.id}`,
                           "data-mru-index": String(idx),
                           "data-highlighted": isHighlighted ? "true" : undefined
                         },
                         onClick: MruThreadSwitcherMessage.ClickedItem({ id: item.id }),
                         children: [
-                          h.span.class("flex min-w-0 items-center gap-2 flex-1").children(
-                            Icon(h, {
-                              name: item.pinned ? "pin" : "message-square",
-                              size: 13,
-                              className: isHighlighted
-                                ? "shrink-0 text-primary"
-                                : "shrink-0 text-tertiary"
+                          h.span.class("flex min-w-0 items-center gap-2.5 flex-1").children(
+                            RingGlyph(h, {
+                              state: item.active ? "active" : "idle",
+                              activeForm: "ring",
+                              label: item.active ? "Current thread" : undefined,
+                              decorative: !item.active
                             }),
-                            h.span.class("flex min-w-0 flex-col").children(
-                              h.span
-                                .class("truncate text-xs font-medium text-primary")
-                                .children(item.title),
-                              item.detail
-                                ? h.span
-                                    .class("truncate text-xs text-tertiary")
-                                    .children(item.detail)
-                                : null
-                            )
+                            h.span.class("truncate text-[13px] text-primary").children(item.title)
                           ),
-                          h.span.class("flex items-center gap-1.5 shrink-0").children(
-                            item.active
-                              ? Badge(h, {
-                                  color: "secondary",
-                                  variant: "outline",
-                                  size: "sm",
-                                  children: "Current"
-                                })
-                              : null,
-                            item.shortcutSlot !== undefined && item.shortcutSlot >= 1 && item.shortcutSlot <= 9
-                              ? Kbd(h, `⌘${item.shortcutSlot}`)
-                              : null
-                          )
+                          item.shortcutSlot !== undefined && item.shortcutSlot >= 1 && item.shortcutSlot <= 9
+                            ? Kbd(h, `⌘${item.shortcutSlot}`)
+                            : null
                         ]
                       })
                         .key(item.id)

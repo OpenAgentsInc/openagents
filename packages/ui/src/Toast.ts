@@ -8,6 +8,7 @@ import {
 } from "effect/ui/kit"
 import type { Html } from "effect/ui/html"
 import { Icon } from "./Icon.ts"
+import { RingGlyph } from "./RingGlyph.ts"
 import type { UiSlot } from "./types.ts"
 
 export {
@@ -58,23 +59,31 @@ const renderToastViewport = <Msg>(
                 toast
               })
               .children(
-                h.div.class("oa-toast-copy").children(
-                  toast.title
-                    ? toastProvider
-                      .title({
-                        element: h.div.class("oa-toast-title"),
-                        toast
-                      })
-                      .children(toast.title)
-                    : null,
-                  toast.description
-                    ? toastProvider
-                      .description({
-                        element: h.p.class("oa-toast-description"),
-                        toast
-                      })
-                      .children(toast.description)
-                    : null
+                // A ring and one line. A second sentence is read out, not shown.
+                h.div.class("flex min-w-0 items-center gap-2.5").children(
+                  RingGlyph(h, { decorative: true }),
+                  h.div.class("oa-toast-copy").children(
+                    toast.title
+                      ? toastProvider
+                        .title({
+                          element: h.div.class("oa-toast-title truncate"),
+                          toast
+                        })
+                        .children(toast.title)
+                      : null,
+                    toast.description
+                      ? toastProvider
+                        .description({
+                          element: h.p.class(
+                            toast.title
+                              ? "sr-only oa-sr-only"
+                              : "oa-toast-description truncate"
+                          ),
+                          toast
+                        })
+                        .children(toast.description)
+                      : null
+                  )
                 ),
                 toastProvider
                   .close({
@@ -93,7 +102,7 @@ const renderToastViewport = <Msg>(
     )
 
 /**
- * Swipeable Institute Noir notification stack backed by `@effect/ui-kit`'s
+ * Swipeable notification stack (a ring, one line, `×`) backed by `@effect/ui-kit`'s
  * `ToastProvider`. Any descendant component can send toasts via
  * `$.send(ToastProvider, { _tag: "RequestedAdd", toast })`.
  */

@@ -3,8 +3,9 @@ import { Swipe } from "effect/ui/kit"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { ThreadUndoToastState } from "@openagentsinc/shared/thread-hygiene.ts"
+import { Button } from "./Button.ts"
 import { Icon } from "./Icon.ts"
-import { Kbd } from "./Kbd.ts"
+import { RingGlyph } from "./RingGlyph.ts"
 
 export const UndoToastProps = Schema.Struct({
   toast: Schema.NullOr(ThreadUndoToastState),
@@ -30,8 +31,8 @@ const UndoToastMessage = UiSchema.TaggedEnum({
 })
 
 /**
- * Monochrome 5-second Undo toast for thread lifecycle actions
- * (settle, snooze, archive, pin, delete) supporting `mod+z` and horizontal
+ * The 5-second Undo toast for thread lifecycle actions (settle, snooze,
+ * archive, pin, delete): a ring, one line and `Undo`. Supports `mod+z` and horizontal
  * swipe-to-dismiss via `@effect/ui-kit`'s `Swipe.TrackSwipe`.
  */
 export const UndoToast = Html.component({
@@ -66,7 +67,7 @@ export const UndoToast = Html.component({
     const busy = Boolean(h.props.busy)
     return h.div
       .key(toast.id)
-      .class("oa-undo-toast fixed bottom-4 left-4 z-50 flex items-center gap-2.5 rounded-lg border border-subtle bg-[var(--oa-surface-1,var(--color-surface-elevated))] px-3.5 py-2 text-xs text-primary")
+      .class("oa-undo-toast fixed bottom-4 left-4 z-50 flex items-center gap-2.5 rounded-xl border border-subtle bg-[var(--oa-surface-1,var(--color-surface-elevated))] py-1.5 pl-3.5 pr-1.5 text-[13px] text-primary")
       .attrs({
         role: "status",
         "aria-live": "polite",
@@ -81,29 +82,29 @@ export const UndoToast = Html.component({
         )
       )
       .children(
-        Icon(h, { name: "undo-2", size: 13 }),
+        RingGlyph(h, { decorative: true }),
         h.span.class("max-w-[300px] truncate text-primary").children(toast.label),
+        Button(h, {
+          color: "secondary",
+          variant: "ghost",
+          size: "xs",
+          disabled: busy,
+          attrs: {
+            "data-testid": "thread-undo-btn",
+            "aria-keyshortcuts": "Meta+Z Control+Z"
+          },
+          onClick: UndoToastMessage.ClickedUndo({ toastId: toast.id }),
+          children: "Undo"
+        }),
         h.button
-          .class("inline-flex items-center gap-1.5 rounded border border-default bg-surface-secondary px-2 py-0.5 text-xs font-medium text-primary hover:border-strong cursor-pointer")
-          .attrs({
-            type: "button",
-            "data-testid": "thread-undo-btn"
-          })
-          .prop("disabled", busy)
-          .on("click", UndoToastMessage.ClickedUndo({ toastId: toast.id }))
-          .children(
-            busy ? "Undoing…" : "Undo",
-            Kbd(h, "⌘Z")
-          ),
-        h.button
-          .class("inline-flex items-center justify-center w-5 h-5 rounded text-tertiary hover:text-primary hover:bg-surface-secondary cursor-pointer")
+          .class("inline-flex items-center justify-center w-7 h-7 rounded-lg text-tertiary hover:text-primary cursor-pointer")
           .attrs({
             type: "button",
             "aria-label": "Dismiss notification",
             "data-testid": "thread-undo-dismiss"
           })
           .on("click", UndoToastMessage.ClickedDismiss({ toastId: toast.id }))
-          .children(Icon(h, { name: "x", size: 12 }))
+          .children(Icon(h, { name: "x", size: 14 }))
       )
   }
 })
