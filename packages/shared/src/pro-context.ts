@@ -124,6 +124,41 @@ export const ContextSelectResponseSchema = Schema.Struct({
 })
 export type ContextSelectResponse = typeof ContextSelectResponseSchema.Type
 
+export const IngestContextDocumentSchema = Schema.Struct({
+  sourceId: Schema.String,
+  title: Schema.String,
+  pathOrUrl: Schema.String,
+  content: Schema.String,
+  sourceRevision: Schema.optional(Schema.String),
+  authorityTier: Schema.optional(ContextAuthorityTierSchema),
+  supersedesSourceId: Schema.optional(Schema.String),
+  visibility: Schema.optional(ResourceVisibilitySchema)
+})
+export type IngestContextDocument = typeof IngestContextDocumentSchema.Type
+
+export const IngestProjectContextRequestSchema = Schema.Struct({
+  mountId: Schema.optional(Schema.String),
+  connectorKind: Schema.optional(Schema.String),
+  scope: Schema.optional(ContextScopeSchema),
+  sourceKind: Schema.optional(ContextSourceKindSchema),
+  visibility: Schema.optional(ResourceVisibilitySchema),
+  authorityTier: Schema.optional(ContextAuthorityTierSchema),
+  maxTokensPerChunk: Schema.optional(Schema.Number),
+  overlapTokens: Schema.optional(Schema.Number),
+  documents: Schema.Array(IngestContextDocumentSchema)
+})
+export type IngestProjectContextRequest = typeof IngestProjectContextRequestSchema.Type
+
+export const IngestProjectContextResponseSchema = Schema.Struct({
+  projectId: Schema.String,
+  mountId: Schema.NullOr(Schema.String),
+  documentCount: Schema.Number,
+  chunkCount: Schema.Number,
+  embeddingProvider: Schema.Literals(["live_http", "deterministic_local"]),
+  chunks: Schema.Array(ContextChunkRecordSchema)
+})
+export type IngestProjectContextResponse = typeof IngestProjectContextResponseSchema.Type
+
 // ---- Scoped Memory (`/api/scopes/:scope/:scopeId/memory`) ----
 
 export const ScopedMemoryMutationRequestSchema = Schema.Struct({
@@ -702,7 +737,32 @@ export const selectContextWithEvidenceGraph = (params: {
     tokenBudgetUsed += chunkTokens
   }
 
-  const evidenceGraph = buildContextEvidenceGraph(selected.map((s) => s.chunk))
+  const selectedIds = new Set(selected.map((s) => s.chunk.chunkId))
+  const selectedGraph = buildContextEvidenceGraph(selected.map((s) => s.chunk))
+  const provenanceEdges = fullGraph.edges.filter(
+    (e) =>
+      selectedIds.has(e.fromChunkId) &&
+      (e.relation === "supersedes" || e.relation === "cites") &&
+      !selectedGraph.edges.some(
+        (se) =>
+          se.fromChunkId === e.fromChunkId &&
+          se.toChunkId === e.toChunkId &&
+          se.relation === e.relation
+      )
+  )
+  const mergedEdges = [...selectedGraph.edges, ...provenanceEdges]
+  const mergedSuperseded = Array.from(
+    new Set([
+      ...selectedGraph.supersededChunkIds,
+      ...provenanceEdges.filter((e) => e.relation === "supersedes").map((e) => e.toChunkId)
+    ])
+  )
+  const evidenceGraph: EvidenceGraph = {
+    nodeIds: selectedGraph.nodeIds,
+    edges: mergedEdges,
+    hasContradictions: mergedEdges.some((e) => e.relation === "contradicts"),
+    supersededChunkIds: mergedSuperseded
+  }
 
   return {
     projectId,
@@ -713,4 +773,106 @@ export const selectContextWithEvidenceGraph = (params: {
     tokenBudgetUsed,
     evidenceGraph
   }
+}
+
+export interface DocumentChunkSlice {
+  readonly index: number
+  readonly heading: string
+  readonly text: string
+  readonly tokenCount: number
+}
+
+export const splitDocumentIntoContextChunks = (
+  rawContent: string,
+  opts?: {
+    readonly maxTokensPerChunk?: number | undefined
+    readonly overlapTokens?: number | undefined
+  }
+): ReadonlyArray<DocumentChunkSlice> => {
+  const normalized = rawContent.replace(/\r\n/g, "\n").trim()
+  if (normalized.length === 0) return []
+  const maxTokens = Math.max(48, Math.min(2_000, Math.floor(opts?.maxTokensPerChunk ?? 220)))
+  const overlapTokens = Math.max(0, Math.min(Math.floor(maxTokens / 3), Math.floor(opts?.overlapTokens ?? 24)))
+
+  const blocks = normalized
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter((b) => b.length > 0)
+
+  const slices: Array<DocumentChunkSlice> = []
+  let currentHeading = ""
+  let buffer: Array<string> = []
+  let bufferTokens = 0
+
+  const flush = () => {
+    if (buffer.length === 0) return
+    const text = buffer.join("\n\n").trim()
+    if (text.length > 0) {
+      slices.push({
+        index: slices.length,
+        heading: currentHeading,
+        text,
+        tokenCount: estimateContextTokens(text)
+      })
+    }
+    if (overlapTokens > 0 && buffer.length > 0) {
+      const tail = buffer[buffer.length - 1]!
+      const tailWords = tail.split(/\s+/)
+      const keepWords = Math.min(tailWords.length, overlapTokens)
+      const overlapText = keepWords > 0 ? tailWords.slice(-keepWords).join(" ") : ""
+      buffer = overlapText.length > 0 ? [overlapText] : []
+      bufferTokens = overlapText.length > 0 ? estimateContextTokens(overlapText) : 0
+    } else {
+      buffer = []
+      bufferTokens = 0
+    }
+  }
+
+  for (const block of blocks) {
+    const headingMatch = /^#{1,4}\s+(.+)$/m.exec(block)
+    if (headingMatch?.[1]) {
+      if (bufferTokens >= Math.floor(maxTokens * 0.4)) {
+        flush()
+      }
+      currentHeading = headingMatch[1].trim().slice(0, 120)
+    }
+    const blockTokens = estimateContextTokens(block)
+    if (blockTokens > maxTokens) {
+      flush()
+      const words = block.split(/\s+/)
+      const wordsPerChunk = Math.max(24, Math.floor(maxTokens * 0.75))
+      const step = Math.max(12, wordsPerChunk - overlapTokens)
+      for (let start = 0; start < words.length; start += step) {
+        const subText = words.slice(start, start + wordsPerChunk).join(" ").trim()
+        if (!subText) continue
+        slices.push({
+          index: slices.length,
+          heading: currentHeading,
+          text: subText,
+          tokenCount: estimateContextTokens(subText)
+        })
+        if (start + wordsPerChunk >= words.length) break
+      }
+      buffer = []
+      bufferTokens = 0
+      continue
+    }
+    if (bufferTokens > 0 && bufferTokens + blockTokens > maxTokens) {
+      flush()
+    }
+    buffer.push(block)
+    bufferTokens += blockTokens
+  }
+  if (buffer.length > 0 && !(slices.length > 0 && buffer.length === 1 && slices[slices.length - 1]!.text.endsWith(buffer[0]!))) {
+    const text = buffer.join("\n\n").trim()
+    if (text.length > 0) {
+      slices.push({
+        index: slices.length,
+        heading: currentHeading,
+        text,
+        tokenCount: estimateContextTokens(text)
+      })
+    }
+  }
+  return slices
 }

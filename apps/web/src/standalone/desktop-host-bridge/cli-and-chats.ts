@@ -12,6 +12,8 @@ import {
 import { isObj, type UnknownRecord } from "./bridge-types.ts"
 
 export const DESKTOP_CHATS_COMMAND_PREFIX = "__oa_chats__ "
+export const DESKTOP_CONSULT_READ_COMMAND_PREFIX = "__oa_consult_read__ "
+export const DESKTOP_CONSULT_READ_CAPABILITY = "consult_read"
 
 export const DESKTOP_CHATS_REFUSAL_CODE = "chats_read_disabled"
 
@@ -49,74 +51,18 @@ const LOCAL_DISCOVERY_DEFAULT_MODELS: Readonly<
   Record<LocalDiscoveryProvider, ReadonlyArray<DiscoveredProviderModel>>
 > = {
   anthropic: [
-    {
-      id: "claude-opus-5-5",
-      label: "Claude Opus 5.5",
-      supportsEffort: true,
-      supportsPlan: true,
-      supportsVision: true,
-      contextWindow: 200_000
-    },
-    {
-      id: "claude-sonnet-5-5",
-      label: "Claude Sonnet 5.5",
-      supportsEffort: true,
-      supportsPlan: true,
-      supportsVision: true,
-      contextWindow: 200_000
-    },
-    {
-      id: "claude-haiku-5-5",
-      label: "Claude Haiku 5.5",
-      supportsEffort: false,
-      supportsPlan: true,
-      supportsVision: true,
-      contextWindow: 200_000
-    }
+    { id: "claude-opus-5-5", label: "Claude Opus 5.5", supportsEffort: true, supportsPlan: true, supportsVision: true, contextWindow: 200_000 },
+    { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5", supportsEffort: true, supportsPlan: true, supportsVision: true, contextWindow: 200_000 },
+    { id: "claude-haiku-5-5", label: "Claude Haiku 5.5", supportsEffort: false, supportsPlan: true, supportsVision: true, contextWindow: 200_000 }
   ],
   openai: [
-    {
-      id: "gpt-6.1-sol",
-      label: "GPT-6.1 Sol",
-      supportsEffort: true,
-      supportsPlan: true,
-      supportsVision: true,
-      contextWindow: 272_000
-    },
-    {
-      id: "gpt-6-astra",
-      label: "GPT-6 Astra",
-      supportsEffort: true,
-      supportsPlan: true,
-      supportsVision: true,
-      contextWindow: 272_000
-    },
-    {
-      id: "gpt-6-luna",
-      label: "GPT-6 Luna",
-      supportsEffort: true,
-      supportsPlan: true,
-      supportsVision: true,
-      contextWindow: 272_000
-    }
+    { id: "gpt-6.1-sol", label: "GPT-6.1 Sol", supportsEffort: true, supportsPlan: true, supportsVision: true, contextWindow: 272_000 },
+    { id: "gpt-6-astra", label: "GPT-6 Astra", supportsEffort: true, supportsPlan: true, supportsVision: true, contextWindow: 272_000 },
+    { id: "gpt-6-luna", label: "GPT-6 Luna", supportsEffort: true, supportsPlan: true, supportsVision: true, contextWindow: 272_000 }
   ],
   google: [
-    {
-      id: "gemini-4-neon",
-      label: "Gemini 4 Neon",
-      supportsEffort: true,
-      supportsPlan: true,
-      supportsVision: true,
-      contextWindow: 1_000_000
-    },
-    {
-      id: "gemini-4-carbon",
-      label: "Gemini 4 Carbon",
-      supportsEffort: true,
-      supportsPlan: true,
-      supportsVision: true,
-      contextWindow: 1_000_000
-    }
+    { id: "gemini-4-neon", label: "Gemini 4 Neon", supportsEffort: true, supportsPlan: true, supportsVision: true, contextWindow: 1_000_000 },
+    { id: "gemini-4-carbon", label: "Gemini 4 Carbon", supportsEffort: true, supportsPlan: true, supportsVision: true, contextWindow: 1_000_000 }
   ]
 }
 
@@ -739,9 +685,13 @@ export const executeDesktopChatsCommand = (
     readonly chatHistoryOpts?: DesktopChatsOptions | undefined
   } = {}
 ): DesktopChatsCommandOutcome | null => {
-  if (typeof command !== "string" || !command.startsWith(DESKTOP_CHATS_COMMAND_PREFIX)) {
-    return null
-  }
+  if (typeof command !== "string") return null
+  const matchedPrefix = command.startsWith(DESKTOP_CONSULT_READ_COMMAND_PREFIX)
+    ? DESKTOP_CONSULT_READ_COMMAND_PREFIX
+    : command.startsWith(DESKTOP_CHATS_COMMAND_PREFIX)
+      ? DESKTOP_CHATS_COMMAND_PREFIX
+      : null
+  if (!matchedPrefix) return null
   const startedAt = Date.now()
   if (!allowChatHistory) {
     return {
@@ -752,7 +702,7 @@ export const executeDesktopChatsCommand = (
       durationMs: Date.now() - startedAt
     }
   }
-  const rawJson = command.slice(DESKTOP_CHATS_COMMAND_PREFIX.length).trim()
+  const rawJson = command.slice(matchedPrefix.length).trim()
   let parsed: unknown
   try {
     parsed = JSON.parse(rawJson)

@@ -718,6 +718,8 @@ var handleDesktopChatsRequest$1 = (req, opts) => {
 };
 // src/standalone/desktop-host-bridge/cli-and-chats.ts
 var DESKTOP_CHATS_COMMAND_PREFIX = "__oa_chats__ ";
+var DESKTOP_CONSULT_READ_COMMAND_PREFIX = "__oa_consult_read__ ";
+var DESKTOP_CONSULT_READ_CAPABILITY = "consult_read";
 var DESKTOP_CHATS_REFUSAL_CODE = "chats_read_disabled";
 var DESKTOP_CHATS_DISABLED_ERROR = "Desktop chat history reading is disabled on this host. Restart desktop-host-bridge.mjs with --allow-chat-history (or OA_ALLOW_CHAT_HISTORY=1) to opt in.";
 var handleDesktopChatsRequest = (req, opts = {}) => {
@@ -1118,7 +1120,9 @@ var probeLocalProviderClis = (probeOpts = {}) => {
 	};
 };
 var executeDesktopChatsCommand = (command, { allowChatHistory = false, chatHistoryOpts = void 0 } = {}) => {
-	if (typeof command !== "string" || !command.startsWith("__oa_chats__ ")) return null;
+	if (typeof command !== "string") return null;
+	const matchedPrefix = command.startsWith("__oa_consult_read__ ") ? DESKTOP_CONSULT_READ_COMMAND_PREFIX : command.startsWith("__oa_chats__ ") ? DESKTOP_CHATS_COMMAND_PREFIX : null;
+	if (!matchedPrefix) return null;
 	const startedAt = Date.now();
 	if (!allowChatHistory) return {
 		refused: true,
@@ -1127,7 +1131,7 @@ var executeDesktopChatsCommand = (command, { allowChatHistory = false, chatHisto
 		error: DESKTOP_CHATS_DISABLED_ERROR,
 		durationMs: Date.now() - startedAt
 	};
-	const rawJson = command.slice(13).trim();
+	const rawJson = command.slice(matchedPrefix.length).trim();
 	let parsed;
 	try {
 		parsed = JSON.parse(rawJson);
@@ -1302,7 +1306,7 @@ var parseArgs = (argv, env = process.env) => {
 		stateFile: "",
 		once: false,
 		httpOnly: env["OA_DESKTOP_HTTP_ONLY"] === "1" || env["OA_DESKTOP_HTTP_ONLY"] === "true",
-		allowChatHistory: env["OA_ALLOW_CHAT_HISTORY"] === "1" || env["OA_ALLOW_CHAT_HISTORY"] === "true"
+		allowChatHistory: env["OA_ALLOW_CHAT_HISTORY"] === "1" || env["OA_ALLOW_CHAT_HISTORY"] === "true" || env["OA_ALLOW_CONSULT_READ"] === "1" || env["OA_ALLOW_CONSULT_READ"] === "true"
 	};
 	if (env["OA_DESKTOP_WORKSPACES"]) {
 		for (const part of env["OA_DESKTOP_WORKSPACES"].split(",")) if (part.trim()) opts.workspaces.push(part.trim());
@@ -1324,7 +1328,7 @@ var parseArgs = (argv, env = process.env) => {
 		else if (a === "--state-file" && i + 1 < argv.length) opts.stateFile = (argv[++i] ?? "").trim();
 		else if (a === "--once") opts.once = true;
 		else if (a === "--http-only") opts.httpOnly = true;
-		else if (a === "--allow-chat-history") opts.allowChatHistory = true;
+		else if (a === "--allow-chat-history" || a === "--allow-consult-read") opts.allowChatHistory = true;
 		else if (a === "-h" || a === "--help") {
 			console.log("Usage: node scripts/desktop-host-bridge.mjs --origin URL --token TOKEN --workspace DIR [--workspace DIR2] [--label NAME] [--state-file PATH] [--http-only] [--allow-chat-history]");
 			process.exit(0);
@@ -1695,7 +1699,7 @@ var createHostTelemetryCollector = (realRoots, maxRuns, collectorOpts = {}) => {
 			DESKTOP_PREVIEW_CAPABILITY,
 			DESKTOP_PROVIDER_TURN_CAPABILITY,
 			DESKTOP_ACP_RUNTIME_CAPABILITY,
-			...allowChatHistory ? [DESKTOP_CHATS_CAPABILITY] : [],
+			...allowChatHistory ? [DESKTOP_CHATS_CAPABILITY, DESKTOP_CONSULT_READ_CAPABILITY] : [],
 			`sys:v1:cpus=${cpus},load1m=${load1m.toFixed(1)},memFreeGb=${memFreeGb.toFixed(1)},memTotalGb=${memTotalGb.toFixed(1)},activeRuns=${safeActive},maxRuns=${safeMaxRuns}`
 		];
 		if (gpu && gpu.name) {
@@ -12221,7 +12225,7 @@ var runConvexRelay = async ({ opts, syncAuth, hostId, realRoots, generation, fet
 	}));
 	const grantDoc = asObj(await client.mutation(refIssueGrant, {
 		hostId,
-		rights: ["terminal"],
+		rights: opts.allowChatHistory ? ["consult_read", "terminal"] : ["terminal"],
 		workspaceRoots: grantWorkspaceRoots,
 		ttlSeconds: opts.ttlSeconds
 	}));
@@ -12602,7 +12606,7 @@ var runHttpLongPollRelay = async ({ opts, hostId, realRoots, generation, fetchIm
 	const regBody = asObj(reg.body);
 	if (!reg.ok || !isObj(regBody["host"])) throw new Error(`registration failed (${reg.status}): ${JSON.stringify(reg.body)}`);
 	const grantRes = await apiJson(opts, "POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/grants`, {
-		rights: ["terminal"],
+		rights: opts.allowChatHistory ? ["consult_read", "terminal"] : ["terminal"],
 		workspaceRoots: grantWorkspaceRoots,
 		ttlSeconds: opts.ttlSeconds
 	}, fetchImpl);
@@ -12977,4 +12981,4 @@ if (Boolean(process.argv[1]) && path.resolve(process.argv[1]) === path.resolve(n
 	console.error("[desktop-bridge] fatal:", err);
 	process.exit(1);
 });
-export { DESKTOP_ACP_RUNTIME_CAPABILITY, DESKTOP_ACP_RUNTIME_COMMAND_PREFIX, DESKTOP_CHATS_CAPABILITY, DESKTOP_CHATS_COMMAND_PREFIX, DESKTOP_CHATS_DISABLED_ERROR, DESKTOP_CHATS_REFUSAL_CODE, DESKTOP_HANDOFF_CAPABILITY, DESKTOP_HANDOFF_COMMAND_PREFIX, DESKTOP_PREVIEW_CAPABILITY, DESKTOP_PREVIEW_COMMAND_PREFIX, DESKTOP_PROVIDER_TURN_CAPABILITY, DESKTOP_PROVIDER_TURN_COMMAND_PREFIX, DESKTOP_PTY_CAPABILITY, DESKTOP_PTY_COMMAND_PREFIX, DESKTOP_SENSITIVE_ENV_KEYS, DESKTOP_SENSITIVE_ENV_PATTERN, DESKTOP_WORKSPACE_CAPABILITY, DESKTOP_WORKSPACE_CHECKPOINT_CAPABILITY, DESKTOP_WORKSPACE_COMMAND_PREFIX, DESKTOP_WORKSPACE_GIT_CAPABILITY, DESKTOP_WORKSPACE_WRITE_CAPABILITY, DESKTOP_WORKTREE_CAPABILITY, DESKTOP_WORKTREE_COMMAND_PREFIX, LOCAL_LLM_CAPABILITY_PREFIX, MAX_CONVEX_CAPTURE_BYTES, MAX_OUTPUT_BYTES, acquireSyncToken, apiJson, buildSanitizedDesktopChildEnv, createDesktopLoopbackProviderServer, createDesktopPtyManager, createHostTelemetryCollector, detectDesktopAcpPlatformTarget, discoverDesktopListeningPorts, discoverLocalRepos, executeDesktopAcpRuntimeCommand, executeDesktopChatsCommand, executeDesktopHandoffCommand, executeDesktopPreviewCommand, executeDesktopProviderTurnCommand, executeDesktopPtyCommand, executeDesktopWorkspaceCommand, executeDesktopWorktreeCommand, handleDesktopChatsRequest, handleDesktopHandoffRequest, handleDesktopPreviewRequest, handleDesktopWorkspaceRequest, handleDesktopWorktreeRequest, installDesktopAcpDistribution, isRealPathAllowed, isSymlinkOrDangling, materializeWorktreeProjectContext, parseArgs, prepareCompleteExecPayload, probeLocalAcpRuntimes, probeLocalOpenWeightModels, probeLocalProviderClis, redactDesktopSecrets, resolveManagedWorktreeRoot, runBoundedCommand, runConvexRelay, runHttpLongPollRelay, scrubChatSecrets, startDesktopHostBridge, uploadDesktopBlobToConvex, validateDesktopPreviewTarget, verifyDesktopArchiveSha256 };
+export { DESKTOP_ACP_RUNTIME_CAPABILITY, DESKTOP_ACP_RUNTIME_COMMAND_PREFIX, DESKTOP_CHATS_CAPABILITY, DESKTOP_CHATS_COMMAND_PREFIX, DESKTOP_CHATS_DISABLED_ERROR, DESKTOP_CHATS_REFUSAL_CODE, DESKTOP_CONSULT_READ_CAPABILITY, DESKTOP_CONSULT_READ_COMMAND_PREFIX, DESKTOP_HANDOFF_CAPABILITY, DESKTOP_HANDOFF_COMMAND_PREFIX, DESKTOP_PREVIEW_CAPABILITY, DESKTOP_PREVIEW_COMMAND_PREFIX, DESKTOP_PROVIDER_TURN_CAPABILITY, DESKTOP_PROVIDER_TURN_COMMAND_PREFIX, DESKTOP_PTY_CAPABILITY, DESKTOP_PTY_COMMAND_PREFIX, DESKTOP_SENSITIVE_ENV_KEYS, DESKTOP_SENSITIVE_ENV_PATTERN, DESKTOP_WORKSPACE_CAPABILITY, DESKTOP_WORKSPACE_CHECKPOINT_CAPABILITY, DESKTOP_WORKSPACE_COMMAND_PREFIX, DESKTOP_WORKSPACE_GIT_CAPABILITY, DESKTOP_WORKSPACE_WRITE_CAPABILITY, DESKTOP_WORKTREE_CAPABILITY, DESKTOP_WORKTREE_COMMAND_PREFIX, LOCAL_LLM_CAPABILITY_PREFIX, MAX_CONVEX_CAPTURE_BYTES, MAX_OUTPUT_BYTES, acquireSyncToken, apiJson, buildSanitizedDesktopChildEnv, createDesktopLoopbackProviderServer, createDesktopPtyManager, createHostTelemetryCollector, detectDesktopAcpPlatformTarget, discoverDesktopListeningPorts, discoverLocalRepos, executeDesktopAcpRuntimeCommand, executeDesktopChatsCommand, executeDesktopHandoffCommand, executeDesktopPreviewCommand, executeDesktopProviderTurnCommand, executeDesktopPtyCommand, executeDesktopWorkspaceCommand, executeDesktopWorktreeCommand, handleDesktopChatsRequest, handleDesktopHandoffRequest, handleDesktopPreviewRequest, handleDesktopWorkspaceRequest, handleDesktopWorktreeRequest, installDesktopAcpDistribution, isRealPathAllowed, isSymlinkOrDangling, materializeWorktreeProjectContext, parseArgs, prepareCompleteExecPayload, probeLocalAcpRuntimes, probeLocalOpenWeightModels, probeLocalProviderClis, redactDesktopSecrets, resolveManagedWorktreeRoot, runBoundedCommand, runConvexRelay, runHttpLongPollRelay, scrubChatSecrets, startDesktopHostBridge, uploadDesktopBlobToConvex, validateDesktopPreviewTarget, verifyDesktopArchiveSha256 };

@@ -921,6 +921,49 @@ export const resolveFleetTelemetryFields = (input: {
   }
 }
 
+export const DESKTOP_CONSULT_READ_CAPABILITY = "consult_read" as const
+export const DESKTOP_CONSULT_READ_COMMAND_PREFIX = "__oa_consult_read__ " as const
+
+export interface DesktopConsultReadRequest {
+  readonly action: "search" | "list" | "read"
+  readonly query?: string | undefined
+  readonly source?: "all" | "antigravity" | "openagents" | undefined
+  readonly limit?: number | undefined
+  readonly chatId?: string | undefined
+  readonly tail?: number | undefined
+  readonly maxChars?: number | undefined
+}
+
+export interface DesktopConsultReadHit {
+  readonly chatId: string
+  readonly source: "antigravity" | "openagents"
+  readonly title: string
+  readonly preview: string
+  readonly matchSnippet: string
+  readonly matchCount: number
+  readonly updatedAtMs: number
+  readonly cwd?: string | undefined
+}
+
+export interface DesktopConsultReadResponse {
+  readonly ok: boolean
+  readonly action?: "search" | "list" | "read" | undefined
+  readonly hits?: ReadonlyArray<DesktopConsultReadHit> | undefined
+  readonly chats?: ReadonlyArray<{
+    readonly chatId: string
+    readonly source: "antigravity" | "openagents"
+    readonly title: string
+    readonly preview: string
+    readonly updatedAtMs: number
+    readonly cwd?: string | undefined
+  }> | undefined
+  readonly code?: string | undefined
+  readonly error?: string | undefined
+}
+
+export const encodeDesktopConsultReadCommand = (req: DesktopConsultReadRequest): string =>
+  `${DESKTOP_CONSULT_READ_COMMAND_PREFIX}${JSON.stringify(req)}`
+
 export {
   encodeDesktopHostTelemetry,
   formatDesktopGpuSummary,

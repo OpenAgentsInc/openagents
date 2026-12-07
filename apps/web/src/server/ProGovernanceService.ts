@@ -8,7 +8,6 @@ import {
   applyDisclosureRedaction,
   evaluateCapabilityInvocationPolicy,
   parseConsultSlashCommand,
-  type AcpConsultCitation,
   type AcpConsultRequest,
   type AcpConsultResponse,
   type CreateVaultRequest,
@@ -31,8 +30,10 @@ import {
   type ConvexAdminClientApi,
   resolveConvexAdminEnv
 } from "./ConvexAdminClient.ts"
+import { DesktopHostHub, type DesktopHostHubApi } from "./DesktopHostHub.ts"
 import { InteractionService, type InteractionServiceApi } from "./InteractionService.ts"
 import { MemoryLedgerStore, type MemoryLedgerStoreApi } from "./MemoryLedgerStore.ts"
+import { executeDesktopAwarePeerConsult } from "./proDesktopConsultBridge.ts"
 import { ProjectWorkspaceStore, type ProjectWorkspaceStoreApi } from "./ProjectWorkspaceStore.ts"
 import {
   buildProviderVaultKeyRingFromEnv,
@@ -255,6 +256,7 @@ interface MakeProGovernanceDeps {
   readonly workspaceStore: ProjectWorkspaceStoreApi
   readonly eventStore: SessionEventStoreApi
   readonly hub: Context.Service.Shape<typeof SessionHub>
+  readonly desktopHostHub?: DesktopHostHubApi | null | undefined
   readonly convexClient?: ConvexAdminClientApi | null | undefined
   readonly fetchImpl?: typeof fetch | undefined
 }
@@ -556,7 +558,12 @@ export const makeProGovernanceServiceImpl = (deps: MakeProGovernanceDeps): ProGo
         scope,
         scopeId: resolvedId,
         issuerAccountId: accountId,
+        ...(req.allowedScopes ? { allowedScopes: [...req.allowedScopes] } : {}),
         redactedFields: [...req.redactedFields],
+        ...(req.maxRows !== undefined ? { maxRows: req.maxRows } : {}),
+        ...(req.requireSignoffScopes
+          ? { requireSignoffScopes: [...req.requireSignoffScopes] }
+          : {}),
         observerGrants: req.observerGrants ? [...req.observerGrants] : [],
         requireSignoffForExternal: req.requireSignoffForExternal,
         updatedMs: nowMs
@@ -569,7 +576,14 @@ export const makeProGovernanceServiceImpl = (deps: MakeProGovernanceDeps): ProGo
             scope: doc.scope,
             scopeId: doc.scopeId,
             issuerAccountId: doc.issuerAccountId,
-            rulesJson: JSON.stringify({ redactedFields: doc.redactedFields }),
+            rulesJson: JSON.stringify({
+              ...(doc.allowedScopes ? { allowedScopes: doc.allowedScopes } : {}),
+              redactedFields: doc.redactedFields,
+              ...(doc.maxRows !== undefined ? { maxRows: doc.maxRows } : {}),
+              ...(doc.requireSignoffScopes
+                ? { requireSignoffScopes: doc.requireSignoffScopes }
+                : {})
+            }),
             observerGrantsJson: JSON.stringify(doc.observerGrants),
             requireSignoffForExternal: doc.requireSignoffForExternal,
             nowMs
@@ -781,130 +795,23 @@ export const makeProGovernanceServiceImpl = (deps: MakeProGovernanceDeps): ProGo
           new ProGovernanceError("targetAccountId is required.", 400, "invalid_input")
         )
       }
-
-      const peerPolicy = policies.get(`account:${targetId}`)
-      const projectPolicy = policies.get(`project:${projectId}`)
-      const allObserverGrants = [
-        ...(peerPolicy?.observerGrants ?? []),
-        ...(projectPolicy?.observerGrants ?? [])
-      ]
-      const autoAllowed = allObserverGrants.some(
-        (g) =>
-          g.allowAutoConsult &&
-          (g.observerPrincipalId === accountId ||
-            g.observerPrincipalId === projectId ||
-            g.observerPrincipalId === "*" ||
-            teamIds.has(g.observerPrincipalId))
-      )
-      const hasApprovedSignoff = yield* checkApprovedInteraction(
-        accountId,
-        projectId,
-        req.approvedInteractionId
-      )
-
-      if (!autoAllowed && !hasApprovedSignoff) {
-        const created = yield* interactionService
-          .createInteraction(accountId, projectId, {
-            kind: "review",
-            recipientAccountId: targetId,
-            recipientRef: `@${targetId}`,
-            title: `Context consultation request from ${accountId}`,
-            prompt: req.question.trim(),
-            choices: [
-              { id: "opt_approve", label: "Approve & share grounded context", recommended: true },
-              { id: "opt_deny", label: "Decline" }
-            ],
-            allowFreeform: true,
-            channel: "in_app",
-            resumeMode: "confirm",
-            ...(req.callerConversationId
-              ? { targetKind: "conversation", targetId: req.callerConversationId }
-              : { targetKind: "acp_delegation", targetId: projectId })
-          })
-          .pipe(
-            Effect.mapError(
-              (e) => new ProGovernanceError(e.message, e.status, "interaction_error")
-            )
-          )
-
-        return {
-          status: "pending_signoff" as const,
-          targetAccountId: targetId,
-          citations: [],
-          signoffInteractionId: created.interaction.interactionId,
-          redactedFieldCount: 0
+      return yield* executeDesktopAwarePeerConsult(
+        {
+          interactionService,
+          memoryLedger,
+          desktopHostHub: deps.desktopHostHub ?? null,
+          checkApprovedInteraction,
+          makeError: (msg, status, code) => new ProGovernanceError(msg, status, code)
+        },
+        {
+          callerAccountId: accountId,
+          projectId,
+          teamIds,
+          req,
+          peerPolicy: policies.get(`account:${targetId}`),
+          projectPolicy: policies.get(`project:${projectId}`)
         }
-      }
-
-      // Gather authorized teammate memory facts + project context and apply DisclosurePolicy redaction
-      const [peerFacts, projFacts] = yield* Effect.all([
-        memoryLedger
-          .searchFacts(targetId, {
-            scope: "user",
-            ownerKey: targetId,
-            query: req.question,
-            limit: 10
-          })
-          .pipe(Effect.orElseSucceed(() => ({ facts: [], conflicts: [] }))),
-        memoryLedger
-          .searchFacts(accountId, {
-            scope: "project",
-            ownerKey: projectId,
-            query: req.question,
-            limit: 10
-          })
-          .pipe(Effect.orElseSucceed(() => ({ facts: [], conflicts: [] })))
-      ])
-
-      const redactedFields = Array.from(
-        new Set([
-          ...(peerPolicy?.redactedFields ?? []),
-          ...(projectPolicy?.redactedFields ?? [])
-        ])
       )
-      let redactedFieldCount = 0
-      const scrubSnippet = (text: string): string => {
-        let out = text
-        for (const field of redactedFields) {
-          const clean = field.trim()
-          if (!clean) continue
-          const re = new RegExp(`(${clean}\\s*[:=]\\s*)([^\\s,;]+)`, "gi")
-          out = out.replace(re, (_m, prefix: string) => {
-            redactedFieldCount += 1
-            return `${prefix}[REDACTED]`
-          })
-        }
-        return out
-      }
-
-      const citations: Array<AcpConsultCitation> = [
-        ...peerFacts.facts.map((r) => ({
-          sourceId: r.fact.factId,
-          sourceKind: "peer_memory",
-          title: r.fact.key,
-          snippet: scrubSnippet(r.fact.text)
-        })),
-        ...projFacts.facts.map((r) => ({
-          sourceId: r.fact.factId,
-          sourceKind: "project_memory",
-          title: r.fact.key,
-          snippet: scrubSnippet(r.fact.text)
-        }))
-      ].slice(0, 8)
-
-      const synthesizedAnswer =
-        citations.length > 0
-          ? `Grounded context from @${targetId} (${citations.length} citation${citations.length === 1 ? "" : "s"}):\n` +
-            citations.map((c, idx) => `${idx + 1}. **${c.title}**: ${c.snippet}`).join("\n")
-          : `No matching standing notes found in @${targetId}'s authorized context for "${req.question}".`
-
-      return {
-        status: "answered" as const,
-        targetAccountId: targetId,
-        answer: synthesizedAnswer,
-        citations,
-        redactedFieldCount
-      }
     })
 
   // ---- `/v1/vaults` & Write-Only Credentials ----
@@ -1371,6 +1278,7 @@ export class ProGovernanceService extends Context.Service<
         const workspaceStore = yield* ProjectWorkspaceStore
         const eventStore = yield* SessionEventStore
         const hub = yield* SessionHub
+        const desktopHostHubOpt = yield* Effect.serviceOption(DesktopHostHub)
         return ProGovernanceService.of(
           makeProGovernanceServiceImpl({
             interactionService,
@@ -1379,6 +1287,7 @@ export class ProGovernanceService extends Context.Service<
             workspaceStore,
             eventStore,
             hub,
+            desktopHostHub: desktopHostHubOpt._tag === "Some" ? desktopHostHubOpt.value : null,
             convexClient: null,
             fetchImpl: opts?.fetchImpl
           })
@@ -1402,6 +1311,7 @@ export class ProGovernanceService extends Context.Service<
           const workspaceStore = yield* ProjectWorkspaceStore
           const eventStore = yield* SessionEventStore
           const hub = yield* SessionHub
+          const desktopHostHubOpt = yield* Effect.serviceOption(DesktopHostHub)
           return ProGovernanceService.of(
             makeProGovernanceServiceImpl({
               interactionService,
@@ -1410,6 +1320,7 @@ export class ProGovernanceService extends Context.Service<
               workspaceStore,
               eventStore,
               hub,
+              desktopHostHub: desktopHostHubOpt._tag === "Some" ? desktopHostHubOpt.value : null,
               convexClient
             })
           )

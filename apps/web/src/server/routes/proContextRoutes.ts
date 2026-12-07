@@ -6,6 +6,7 @@ import type { MemoryScope } from "@openagentsinc/shared/memory-ledger.ts"
 import {
   ContextSelectRequestSchema,
   CreateMemoryStoreRequestSchema,
+  IngestProjectContextRequestSchema,
   PatchMemoryEntryRequestSchema,
   ScopedMemoryMutationRequestSchema,
   WriteMemoryEntryRequestSchema,
@@ -50,6 +51,13 @@ const ROUTE_SELECT_PROJECT_CONTEXT: DeclaredRouteSpec = {
   path: "/api/projects/:id/context/select",
   authScope: "team_member",
   summary: "ACL-before-rank hybrid BM25 + vector ContextSelection and EvidenceGraph across project, user, and team sources"
+}
+
+const ROUTE_INGEST_PROJECT_CONTEXT: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/projects/:id/context/ingest",
+  authScope: "team_member",
+  summary: "Ingest ConnectorMount documents into project RAG chunks with pluggable HTTP embeddings, offline fallback, and EvidenceGraph provenance"
 }
 
 const ROUTE_V1_CREATE_MEMORY_STORE: DeclaredRouteSpec = {
@@ -141,6 +149,7 @@ export const PRO_CONTEXT_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_GET_SCOPED_MEMORY,
   ROUTE_POST_SCOPED_MEMORY,
   ROUTE_SELECT_PROJECT_CONTEXT,
+  ROUTE_INGEST_PROJECT_CONTEXT,
   ROUTE_V1_CREATE_MEMORY_STORE,
   ROUTE_V1_LIST_MEMORY_STORES,
   ROUTE_V1_GET_MEMORY_STORE,
@@ -282,6 +291,18 @@ export const ProContextRoutes = HttpRouter.addAll(
           const body = yield* decodeJsonBody(ContextSelectRequestSchema, req)
           const out = yield* proContext.selectProjectContext(principal.accountId, projectId, body)
           return yield* jsonResponse(out, 200, { "cache-control": "no-store" })
+        }).pipe(Effect.catch(mapProContextError))
+      ),
+
+      declareRoute(ROUTE_INGEST_PROJECT_CONTEXT, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const params = yield* HttpRouter.params
+          const projectId = (params["id"] ?? "").trim()
+          if (!projectId) return yield* jsonError(400, "Missing project id.")
+          const body = yield* decodeJsonBody(IngestProjectContextRequestSchema, req)
+          const out = yield* proContext.ingestProjectContext(principal.accountId, projectId, body)
+          return yield* jsonResponse(out, 201, { "cache-control": "no-store" })
         }).pipe(Effect.catch(mapProContextError))
       ),
 

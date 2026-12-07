@@ -147,9 +147,17 @@ export type IssueScopedGrantRequest = typeof IssueScopedGrantRequestSchema.Type
 
 // ---- DisclosurePolicy (`dpol_`) ----
 
+export const DisclosureScopeKindSchema = Schema.Literals([
+  "user",
+  "project",
+  "team",
+  "desktop"
+])
+export type DisclosureScopeKind = typeof DisclosureScopeKindSchema.Type
+
 export const ObserverGrantRuleSchema = Schema.Struct({
   observerPrincipalId: Schema.String,
-  allowedScopes: Schema.optional(Schema.Array(Schema.Literals(["user", "project", "team"]))),
+  allowedScopes: Schema.optional(Schema.Array(DisclosureScopeKindSchema)),
   allowedTopics: Schema.optional(Schema.Array(Schema.String)),
   allowAutoConsult: Schema.Boolean
 })
@@ -160,7 +168,10 @@ export const DisclosurePolicyRecordSchema = Schema.Struct({
   scope: ProResourceOwnerScopeSchema,
   scopeId: Schema.String,
   issuerAccountId: Schema.String,
+  allowedScopes: Schema.optional(Schema.Array(DisclosureScopeKindSchema)),
   redactedFields: Schema.Array(Schema.String),
+  maxRows: Schema.optional(Schema.Number),
+  requireSignoffScopes: Schema.optional(Schema.Array(DisclosureScopeKindSchema)),
   observerGrants: Schema.Array(ObserverGrantRuleSchema),
   requireSignoffForExternal: Schema.Boolean,
   updatedMs: Schema.Number
@@ -168,7 +179,10 @@ export const DisclosurePolicyRecordSchema = Schema.Struct({
 export type DisclosurePolicyRecord = typeof DisclosurePolicyRecordSchema.Type
 
 export const PutDisclosurePolicyRequestSchema = Schema.Struct({
+  allowedScopes: Schema.optional(Schema.Array(DisclosureScopeKindSchema)),
   redactedFields: Schema.Array(Schema.String),
+  maxRows: Schema.optional(Schema.Number),
+  requireSignoffScopes: Schema.optional(Schema.Array(DisclosureScopeKindSchema)),
   observerGrants: Schema.optional(Schema.Array(ObserverGrantRuleSchema)),
   requireSignoffForExternal: Schema.Boolean
 })
@@ -216,6 +230,7 @@ export type AcpConsultCitation = typeof AcpConsultCitationSchema.Type
 export const AcpConsultResponseSchema = Schema.Struct({
   status: Schema.Literals(["answered", "pending_signoff"]),
   targetAccountId: Schema.String,
+  desktopHostId: Schema.optional(Schema.String),
   answer: Schema.optional(Schema.String),
   citations: Schema.Array(AcpConsultCitationSchema),
   signoffInteractionId: Schema.optional(Schema.String),

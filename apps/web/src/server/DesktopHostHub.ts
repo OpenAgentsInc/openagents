@@ -28,13 +28,11 @@ import {
 import { TerminalError } from "./TerminalService.ts"
 import { WorkspaceError } from "./WorkspaceService.ts"
 import {
-  DESKTOP_PREVIEW_CAPABILITY,
-  encodeDesktopPreviewCommand,
-  isPreviewErrorCode,
   PreviewError,
   type DesktopPreviewRequest,
   type DesktopPreviewResponse
 } from "@openagentsinc/shared/preview.ts"
+import { makeDesktopPreviewAndConsultMethods } from "./desktopHostConsultRead.ts"
 import {
   DESKTOP_WORKSPACE_CAPABILITY,
   DESKTOP_WORKSPACE_CHECKPOINT_CAPABILITY,
@@ -58,6 +56,7 @@ import {
   type WorkspaceWriteFileResponse
 } from "@openagentsinc/shared/workspace.ts"
 import {
+  DESKTOP_CONSULT_READ_COMMAND_PREFIX,
   isPathWithinWorkspaceRoots,
   isValidHostId,
   NIP_HOST_DEFAULT_GRANT_TTL_MS,
@@ -72,6 +71,8 @@ import {
   resolveDesktopHostSelector,
   resolveFleetTelemetryFields,
   type DesktopAuditEntry,
+  type DesktopConsultReadRequest,
+  type DesktopConsultReadResponse,
   type DesktopExecOpKind,
   type DesktopExecOpResult,
   type DesktopExecResult,
@@ -377,6 +378,14 @@ export interface DesktopHostHubApi {
       readonly timeoutMs?: number | undefined
     }
   ) => Effect.Effect<DesktopPreviewResponse, PreviewError>
+  readonly invokeConsultRead: (
+    accountId: string,
+    opts: {
+      readonly hostId?: string | undefined
+      readonly request: DesktopConsultReadRequest
+      readonly timeoutMs?: number | undefined
+    }
+  ) => Effect.Effect<{ readonly hostId: string; readonly response: DesktopConsultReadResponse }, DesktopHostError>
 }
 
 const mapDesktopHostErrorToWorkspaceError = (err: DesktopHostError): WorkspaceError => {
@@ -956,99 +965,17 @@ const makeDesktopWorkspaceMethods = (
   }
 }
 
-const mapDesktopHostErrorToPreviewError = (err: DesktopHostError): PreviewError => {
-  switch (err.code) {
-    case "offline":
-    case "not_found":
-    case "draining":
-      return new PreviewError(err.message, 503, "desktop_host_offline")
-    case "timeout":
-      return new PreviewError(err.message, 504, "desktop_host_timeout")
-    case "forbidden":
-    case "revoked":
-    case "expired":
-    case "stale_epoch":
-    case "missing_right":
-      return new PreviewError(err.message, 403, "forbidden")
-    default:
-      return new PreviewError(err.message, err.status || 502, "upstream_error")
-  }
-}
-
-const makeDesktopPreviewMethod = (
-  listHosts: DesktopHostHubApi["listHosts"],
-  execCommand: DesktopHostHubApi["execCommand"]
-): Pick<DesktopHostHubApi, "invokePreview"> => ({
-  invokePreview: (accountId, opts) =>
-    Effect.gen(function*() {
-      const listed = yield* listHosts(accountId).pipe(
-        Effect.mapError(mapDesktopHostErrorToPreviewError)
-      )
-      const resolved = resolveDesktopHostSelector(listed.hosts, opts.hostId)
-      if (!resolved.ok) {
-        const msg =
-          resolved.reason === "ambiguous"
-            ? `Ambiguous desktop host selector '${opts.hostId ?? ""}'.`
-            : "No connected desktop host found for preview tunnel."
-        return yield* Effect.fail(
-          new PreviewError(msg, resolved.reason === "ambiguous" ? 400 : 503, "desktop_host_offline")
-        )
-      }
-      const host = resolved.host
-      if (!host.online) {
-        return yield* Effect.fail(
-          new PreviewError(
-            `Desktop host '${host.label || host.hostname || host.id.slice(0, 12)}' is offline.`,
-            503,
-            "desktop_host_offline"
-          )
-        )
-      }
-      if (!host.capabilities.includes(DESKTOP_PREVIEW_CAPABILITY)) {
-        return yield* Effect.fail(
-          new PreviewError(
-            "Connected desktop host bridge must be updated to support live local previews.",
-            503,
-            "desktop_host_upgrade_required"
-          )
-        )
-      }
-      const command = encodeDesktopPreviewCommand(opts.request)
-      const execResult = yield* execCommand(accountId, {
-        hostId: host.id,
-        command,
-        timeoutMs: opts.timeoutMs ?? 12_000
-      }).pipe(Effect.mapError(mapDesktopHostErrorToPreviewError))
-
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(execResult.stdout.trim())
-      } catch {
-        return yield* Effect.fail(
-          new PreviewError("Desktop host returned malformed preview payload.", 502, "upstream_error")
-        )
-      }
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-        return yield* Effect.fail(
-          new PreviewError("Desktop host returned unexpected preview payload.", 502, "upstream_error")
-        )
-      }
-      const res = parsed as DesktopPreviewResponse
-      if (!res.ok) {
-        const code = isPreviewErrorCode(res.code) ? res.code : "upstream_error"
-        return yield* Effect.fail(new PreviewError(res.error || "Desktop preview failed.", res.status || 502, code))
-      }
-      return res
-    })
-})
-
 const attachDesktopWorkspaceMethods = (
-  base: Omit<DesktopHostHubApi, DesktopWorkspaceMethodKeys | "invokePreview">
+  base: Omit<DesktopHostHubApi, DesktopWorkspaceMethodKeys | "invokePreview" | "invokeConsultRead">
 ): DesktopHostHubApi =>
   DesktopHostHub.of({
     ...base,
     ...makeDesktopWorkspaceMethods(base.listHosts, base.execCommand),
-    ...makeDesktopPreviewMethod(base.listHosts, base.execCommand)
+    ...makeDesktopPreviewAndConsultMethods({
+      listHosts: base.listHosts,
+      execCommand: base.execCommand,
+      makeHostError: (code, msg, status) => new DesktopHostError(code, msg, status)
+    })
   })
 
 const makeId = (_prefix?: string): string => randomUUID()
@@ -1110,6 +1037,7 @@ const normalizeRefusalCode = (raw: string | null | undefined): DesktopRefusalCod
     case "stale_epoch":
     case "missing_right":
     case "outside_workspace":
+    case "chats_read_disabled":
     case "offline":
     case "timeout":
     case "malformed":
@@ -1129,7 +1057,10 @@ const validateGrantAdmission = (opts: {
   readonly requestedEpoch: number | undefined
   readonly cwd: string
   readonly nowMs: number
+  readonly requiredRight?: DesktopHostRight | undefined
+  readonly skipWorkspaceRootCheck?: boolean | undefined
 }): { readonly ok: true } | { readonly ok: false; readonly code: DesktopRefusalCode; readonly status: number; readonly message: string } => {
+  const requiredRight: DesktopHostRight = opts.requiredRight ?? "terminal"
   if (!opts.grant) {
     return { ok: false, code: "forbidden", status: 403, message: "No matching NIP-HOST grant found for this desktop host." }
   }
@@ -1150,17 +1081,19 @@ const validateGrantAdmission = (opts: {
       message: `Stale NIP-HOST epoch (host epoch ${opts.hostEpoch}, grant epoch ${opts.grant.epoch}).`
     }
   }
-  if (!opts.grant.rights.includes("terminal")) {
-    return { ok: false, code: "missing_right", status: 403, message: "NIP-HOST grant lacks required 'terminal' right." }
+  if (!opts.grant.rights.includes(requiredRight)) {
+    return { ok: false, code: "missing_right", status: 403, message: `NIP-HOST grant lacks required '${requiredRight}' right.` }
   }
-  const grantRoots = opts.grant.workspaceRoots.length > 0 ? opts.grant.workspaceRoots : opts.hostRoots
-  const effectiveRoots = grantRoots.filter((r) => isPathWithinWorkspaceRoots(r, opts.hostRoots))
-  if (effectiveRoots.length === 0 || !isPathWithinWorkspaceRoots(opts.cwd, effectiveRoots)) {
-    return {
-      ok: false,
-      code: "outside_workspace",
-      status: 403,
-      message: `Working directory '${opts.cwd}' is outside admitted NIP-WS workspace roots.`
+  if (!opts.skipWorkspaceRootCheck) {
+    const grantRoots = opts.grant.workspaceRoots.length > 0 ? opts.grant.workspaceRoots : opts.hostRoots
+    const effectiveRoots = grantRoots.filter((r) => isPathWithinWorkspaceRoots(r, opts.hostRoots))
+    if (effectiveRoots.length === 0 || !isPathWithinWorkspaceRoots(opts.cwd, effectiveRoots)) {
+      return {
+        ok: false,
+        code: "outside_workspace",
+        status: 403,
+        message: `Working directory '${opts.cwd}' is outside admitted NIP-WS workspace roots.`
+      }
     }
   }
   if (opts.nowMs - opts.hostLastSeenMs > NIP_REACH_PRESENCE_TTL_MS) {
@@ -1783,7 +1716,10 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
           }
           const host: MemHost = hosts.get(hostKey(accountId, resolved.host.id))!
 
-          // Resolve grant (explicit or latest active terminal grant for host)
+          const isConsultRead = command.startsWith(DESKTOP_CONSULT_READ_COMMAND_PREFIX)
+          const requiredRight: DesktopHostRight = isConsultRead ? "consult_read" : "terminal"
+
+          // Resolve grant (explicit or latest active grant with requiredRight for host)
           let grant: DesktopGrantRecord | null = null
           if (req.grantId && req.grantId.trim().length > 0) {
             const found = grants.get(req.grantId.trim())
@@ -1800,14 +1736,14 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
                     g.revokedAtMs === null &&
                     g.expiresAtMs > now &&
                     g.epoch === host!.epoch &&
-                    g.rights.includes("terminal")
+                    g.rights.includes(requiredRight)
                 )
                 .sort((a, b) => b.issuedAtMs - a.issuedAtMs)[0] ?? null
           }
 
           const resolvedCwdRaw = (req.cwd && req.cwd.trim().length > 0)
             ? req.cwd.trim()
-            : (grant?.workspaceRoots[0] ?? host.workspaceRoots[0] ?? "")
+            : (grant?.workspaceRoots[0] ?? host.workspaceRoots[0] ?? (isConsultRead ? "/" : ""))
           const normCwd = normalizePosixPath(resolvedCwdRaw)
           if (!normCwd) {
             pushAudit({
@@ -1836,7 +1772,9 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
             grant,
             requestedEpoch: req.epoch,
             cwd: normCwd,
-            nowMs: now
+            nowMs: now,
+            requiredRight,
+            skipWorkspaceRootCheck: isConsultRead
           })
           if (!check.ok) {
             pushAudit({
@@ -3129,11 +3067,13 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
           }
 
           const host = resolved.host
+          const isConsultRead = command.startsWith(DESKTOP_CONSULT_READ_COMMAND_PREFIX)
+          const requiredRight: DesktopHostRight = isConsultRead ? "consult_read" : "terminal"
           const explicitGrantId = (req.grantId ?? "").trim()
           const matchedGrant =
             explicitGrantId.length > 0
               ? (host.activeGrants.find((g) => g.id === explicitGrantId) ?? null)
-              : (host.activeGrants.find((g) => g.rights.includes("terminal")) ??
+              : (host.activeGrants.find((g) => g.rights.includes(requiredRight)) ??
                 host.activeGrants[0] ??
                 null)
           const targetGrantId = explicitGrantId || matchedGrant?.id || ""
@@ -3141,7 +3081,7 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
           const resolvedCwdRaw =
             req.cwd && req.cwd.trim().length > 0
               ? req.cwd.trim()
-              : (matchedGrant?.workspaceRoots[0] ?? host.workspaceRoots[0] ?? "")
+              : (matchedGrant?.workspaceRoots[0] ?? host.workspaceRoots[0] ?? (isConsultRead ? "/" : ""))
           const normCwd = normalizePosixPath(resolvedCwdRaw)
           if (!normCwd) {
             yield* recordAuditBestEffort({

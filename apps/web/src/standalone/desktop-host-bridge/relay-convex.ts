@@ -617,7 +617,7 @@ export const runConvexRelay = async <TFnRef = unknown>({
 
   const rawGrantDoc = await client.mutation(refIssueGrant, {
     hostId,
-    rights: ["terminal"],
+    rights: opts.allowChatHistory ? ["consult_read", "terminal"] : ["terminal"],
     workspaceRoots: grantWorkspaceRoots,
     ttlSeconds: opts.ttlSeconds
   })

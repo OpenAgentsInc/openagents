@@ -9,6 +9,8 @@ import {
   DESKTOP_CHATS_COMMAND_PREFIX,
   DESKTOP_CHATS_DISABLED_ERROR,
   DESKTOP_CHATS_REFUSAL_CODE,
+  DESKTOP_CONSULT_READ_CAPABILITY,
+  DESKTOP_CONSULT_READ_COMMAND_PREFIX,
   probeLocalProviderClis
 } from "./cli-and-chats.ts"
 
@@ -19,7 +21,9 @@ export const MAX_CONVEX_CAPTURE_BYTES = 8 * 1024 * 1024
 export {
   DESKTOP_CHATS_COMMAND_PREFIX,
   DESKTOP_CHATS_DISABLED_ERROR,
-  DESKTOP_CHATS_REFUSAL_CODE
+  DESKTOP_CHATS_REFUSAL_CODE,
+  DESKTOP_CONSULT_READ_CAPABILITY,
+  DESKTOP_CONSULT_READ_COMMAND_PREFIX
 }
 
 export const DESKTOP_CHATS_CAPABILITY = "chats_read"
@@ -267,7 +271,10 @@ export const parseArgs = (
     once: false,
     httpOnly: env["OA_DESKTOP_HTTP_ONLY"] === "1" || env["OA_DESKTOP_HTTP_ONLY"] === "true",
     allowChatHistory:
-      env["OA_ALLOW_CHAT_HISTORY"] === "1" || env["OA_ALLOW_CHAT_HISTORY"] === "true"
+      env["OA_ALLOW_CHAT_HISTORY"] === "1" ||
+      env["OA_ALLOW_CHAT_HISTORY"] === "true" ||
+      env["OA_ALLOW_CONSULT_READ"] === "1" ||
+      env["OA_ALLOW_CONSULT_READ"] === "true"
   }
   if (env["OA_DESKTOP_WORKSPACES"]) {
     for (const part of env["OA_DESKTOP_WORKSPACES"].split(",")) {
@@ -309,7 +316,7 @@ export const parseArgs = (
       opts.once = true
     } else if (a === "--http-only") {
       opts.httpOnly = true
-    } else if (a === "--allow-chat-history") {
+    } else if (a === "--allow-chat-history" || a === "--allow-consult-read") {
       opts.allowChatHistory = true
     } else if (a === "-h" || a === "--help") {
       console.log(
@@ -868,7 +875,7 @@ export const createHostTelemetryCollector = (
       DESKTOP_PREVIEW_CAPABILITY,
       DESKTOP_PROVIDER_TURN_CAPABILITY,
       DESKTOP_ACP_RUNTIME_CAPABILITY,
-      ...(allowChatHistory ? [DESKTOP_CHATS_CAPABILITY] : []),
+      ...(allowChatHistory ? [DESKTOP_CHATS_CAPABILITY, DESKTOP_CONSULT_READ_CAPABILITY] : []),
       `sys:v1:cpus=${cpus},load1m=${load1m.toFixed(1)},memFreeGb=${memFreeGb.toFixed(1)},memTotalGb=${memTotalGb.toFixed(1)},activeRuns=${safeActive},maxRuns=${safeMaxRuns}`
     ]
     if (gpu && gpu.name) {

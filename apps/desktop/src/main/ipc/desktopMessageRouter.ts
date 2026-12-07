@@ -21,6 +21,7 @@ import {
 import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
 import type { IpcMessageSenderLike } from "../windows/scheme.ts"
 import { handleDesktopAuthMessage } from "./auth.ts"
+import { handleEnrolledDesktopConsultRead } from "../mcp/proConsultReadHandler.ts"
 import { ProInteractionResumeBridge } from "../mcp/proInteractionResumeBridge.ts"
 import type { DesktopMessageContext } from "./ipcTypes.ts"
 
@@ -757,6 +758,47 @@ export function handleDesktopMessageWithContext(
               })
             }
           })
+        return
+      }
+      if (method === "proConsultReadLocal") {
+        const invokeParams =
+          typeof body["params"] === "object" &&
+          body["params"] !== null &&
+          !Array.isArray(body["params"])
+            ? (body["params"] as Record<string, unknown>)
+            : body
+        const rawAction = String(invokeParams["action"] ?? "search")
+        const action =
+          rawAction === "list" || rawAction === "read" ? rawAction : ("search" as const)
+        const redactedFields = Array.isArray(invokeParams["redactedFields"])
+          ? invokeParams["redactedFields"].filter((x): x is string => typeof x === "string")
+          : []
+        const out = handleEnrolledDesktopConsultRead(
+          {
+            action,
+            ...(typeof invokeParams["query"] === "string"
+              ? { query: invokeParams["query"] }
+              : {}),
+            ...(typeof invokeParams["chatId"] === "string"
+              ? { chatId: invokeParams["chatId"] }
+              : {}),
+            ...(typeof invokeParams["limit"] === "number"
+              ? { limit: invokeParams["limit"] }
+              : {})
+          },
+          {
+            allowConsultRead: Boolean(
+              invokeParams["allowConsultRead"] ??
+                (process.env["OA_ALLOW_CONSULT_READ"] === "1" ||
+                  process.env["OA_ALLOW_CHAT_HISTORY"] === "1")
+            ),
+            redactedFields,
+            ...(typeof invokeParams["maxRows"] === "number"
+              ? { maxRows: invokeParams["maxRows"] }
+              : {})
+          }
+        )
+        if (id) replyRpc(id, out as unknown as Record<string, unknown>)
         return
       }
       if (method.startsWith("localModel")) {

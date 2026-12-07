@@ -21,6 +21,8 @@ import {
   type ContextSelectRequest,
   type ContextSelectResponse,
   type CreateMemoryStoreRequest,
+  type IngestProjectContextRequest,
+  type IngestProjectContextResponse,
   type MemoryActorType,
   type MemoryEntryWire,
   type MemoryStoreWire,
@@ -41,6 +43,18 @@ import {
   resolveConvexAdminEnv
 } from "./ConvexAdminClient.ts"
 import { MemoryLedgerStore, type MemoryLedgerStoreApi } from "./MemoryLedgerStore.ts"
+import {
+  computeContextEmbeddings,
+  executeConnectorMountIngestion,
+  resolveEmbeddingEndpointConfig,
+  toEntryWire,
+  toStoreWire,
+  toVersionWire,
+  type EmbeddingProviderConfig,
+  type StoredMemoryEntryDoc,
+  type StoredMemoryStoreDoc,
+  type StoredMemoryVersionDoc
+} from "./proContextIngestion.ts"
 import { ProjectWorkspaceStore, type ProjectWorkspaceStoreApi } from "./ProjectWorkspaceStore.ts"
 import { SessionEventStore, type SessionEventStoreApi } from "./SessionEventStore.ts"
 import { SessionHub, type SessionContext } from "./SessionHub.ts"
@@ -58,97 +72,8 @@ export class ProContextError {
   }
 }
 
-interface StoredMemoryStoreDoc {
-  readonly memoryStoreId: string
-  readonly ownerScope: ProResourceOwnerScope
-  readonly ownerId: string
-  readonly projectId?: string | undefined
-  readonly teamId?: string | undefined
-  readonly name: string
-  readonly description: string
-  readonly status: "active" | "archived"
-  readonly metadata: Readonly<Record<string, string>>
-  readonly createdMs: number
-  readonly updatedMs: number
-  readonly archivedMs?: number | undefined
-}
-
-interface StoredMemoryEntryDoc {
-  readonly memoryId: string
-  readonly memoryStoreId: string
-  readonly path: string
-  readonly content: string
-  readonly contentSha256: string
-  readonly sizeBytes: number
-  readonly latestVersionId: string
-  readonly createdMs: number
-  readonly updatedMs: number
-}
-
-interface StoredMemoryVersionDoc {
-  readonly versionId: string
-  readonly memoryStoreId: string
-  readonly memoryId: string
-  readonly path: string
-  readonly operation: MemoryVersionOperation
-  readonly content: string | null
-  readonly contentSha256: string
-  readonly sizeBytes: number
-  readonly redacted: boolean
-  readonly actorType: MemoryActorType
-  readonly actorId: string
-  readonly createdMs: number
-}
-
 const makePrefixedId = (prefix: string): string =>
   `${prefix}_${randomBytes(10).toString("hex")}`
-
-const toIso = (ms: number): string => new Date(ms).toISOString()
-
-const toStoreWire = (doc: StoredMemoryStoreDoc): MemoryStoreWire => ({
-  id: doc.memoryStoreId,
-  type: "memory_store",
-  owner_scope: doc.ownerScope,
-  owner_id: doc.ownerId,
-  project_id: doc.projectId ?? null,
-  team_id: doc.teamId ?? null,
-  name: doc.name,
-  description: doc.description,
-  status: doc.status,
-  metadata: { ...doc.metadata },
-  created_at: toIso(doc.createdMs),
-  updated_at: toIso(doc.updatedMs),
-  archived_at: doc.archivedMs !== undefined ? toIso(doc.archivedMs) : null
-})
-
-const toEntryWire = (doc: StoredMemoryEntryDoc): MemoryEntryWire => ({
-  id: doc.memoryId,
-  type: "memory",
-  memory_store_id: doc.memoryStoreId,
-  path: doc.path,
-  content: doc.content,
-  content_sha256: doc.contentSha256,
-  size_bytes: doc.sizeBytes,
-  latest_version_id: doc.latestVersionId,
-  created_at: toIso(doc.createdMs),
-  updated_at: toIso(doc.updatedMs)
-})
-
-const toVersionWire = (doc: StoredMemoryVersionDoc): MemoryVersionWire => ({
-  id: doc.versionId,
-  type: "memory_version",
-  memory_store_id: doc.memoryStoreId,
-  memory_id: doc.memoryId,
-  path: doc.path,
-  operation: doc.operation,
-  content: doc.redacted ? null : doc.content,
-  content_sha256: doc.contentSha256,
-  size_bytes: doc.sizeBytes,
-  redacted: doc.redacted,
-  actor_type: doc.actorType,
-  actor_id: doc.actorId,
-  created_at: toIso(doc.createdMs)
-})
 
 export interface ProContextServiceApi {
   readonly mode: "convex" | "memory"
@@ -169,6 +94,11 @@ export interface ProContextServiceApi {
     projectId: string,
     req: ContextSelectRequest
   ) => Effect.Effect<ContextSelectResponse, ProContextError>
+  readonly ingestProjectContext: (
+    accountId: string,
+    projectId: string,
+    req: IngestProjectContextRequest
+  ) => Effect.Effect<IngestProjectContextResponse, ProContextError>
   readonly upsertContextChunk: (
     accountId: string,
     input: {
@@ -273,6 +203,7 @@ interface MakeProContextDeps {
   readonly eventStore: SessionEventStoreApi
   readonly hub: Context.Service.Shape<typeof SessionHub>
   readonly convexClient?: ConvexAdminClientApi | null | undefined
+  readonly embeddingConfig?: EmbeddingProviderConfig | undefined
 }
 
 export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextServiceApi => {
@@ -1185,11 +1116,23 @@ export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextS
         }
       }
 
+      let effectiveReq = req
+      if (
+        (!req.queryEmbedding || req.queryEmbedding.length === 0) &&
+        req.query.trim().length > 0 &&
+        resolveEmbeddingEndpointConfig(deps.embeddingConfig).endpointUrl !== null
+      ) {
+        const qEmb = yield* computeContextEmbeddings([req.query], deps.embeddingConfig)
+        if (qEmb.provider === "live_http" && qEmb.vectors[0] && qEmb.vectors[0].length > 0) {
+          effectiveReq = { ...req, queryEmbedding: [...qEmb.vectors[0]] }
+        }
+      }
+
       const authorizedSessionIds = new Set(convs.map((c) => c.id))
       return selectContextWithEvidenceGraph({
         projectId,
         candidates: Array.from(candidateMap.values()),
-        request: req,
+        request: effectiveReq,
         acl: {
           accountId,
           authorizedProjectIds,
@@ -1197,6 +1140,34 @@ export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextS
           authorizedSessionIds
         }
       })
+    })
+
+  const ingestProjectContext: ProContextServiceApi["ingestProjectContext"] = (
+    accountId,
+    projectId,
+    req
+  ) =>
+    Effect.gen(function*() {
+      const { projects, authorizedProjectIds } = yield* resolvePrincipalMemberships(accountId)
+      if (!authorizedProjectIds.has(projectId)) {
+        return yield* Effect.fail(
+          new ProContextError(`Project "${projectId}" is not accessible.`, 403, "forbidden")
+        )
+      }
+      const proj = projects.find((p) => p.id === projectId)
+      return yield* executeConnectorMountIngestion(
+        {
+          existingChunks: customChunks,
+          persistChunk: persistChunkBestEffort,
+          embeddingConfig: deps.embeddingConfig,
+          makeError: (msg, status, code) => new ProContextError(msg, status, code)
+        },
+        {
+          projectId,
+          ...(proj?.teamId ? { teamId: proj.teamId } : {}),
+          req
+        }
+      )
     })
 
   const executeRememberCommand = (
@@ -1367,6 +1338,7 @@ export const makeProContextServiceImpl = (deps: MakeProContextDeps): ProContextS
     listScopedMemory,
     mutateScopedMemory,
     selectProjectContext,
+    ingestProjectContext,
     upsertContextChunk,
     createMemoryStore,
     listMemoryStores,
@@ -1389,7 +1361,9 @@ export class ProContextService extends Context.Service<
   ProContextService,
   ProContextServiceApi
 >()("openagents/ProContextService") {
-  static readonly layerMemory = (): Layer.Layer<
+  static readonly layerMemory = (opts?: {
+    readonly embeddingConfig?: EmbeddingProviderConfig | undefined
+  }): Layer.Layer<
     ProContextService,
     never,
     MemoryLedgerStore | TeamProjectStore | ProjectWorkspaceStore | SessionEventStore | SessionHub
@@ -1409,7 +1383,8 @@ export class ProContextService extends Context.Service<
             workspaceStore,
             eventStore,
             hub,
-            convexClient: null
+            convexClient: null,
+            embeddingConfig: opts?.embeddingConfig
           })
         )
       })

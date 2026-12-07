@@ -121,7 +121,7 @@ export const runHttpLongPollRelay = async ({
     "POST",
     `/api/desktop/hosts/${encodeURIComponent(hostId)}/grants`,
     {
-      rights: ["terminal"],
+      rights: opts.allowChatHistory ? ["consult_read", "terminal"] : ["terminal"],
       workspaceRoots: grantWorkspaceRoots,
       ttlSeconds: opts.ttlSeconds
     },
