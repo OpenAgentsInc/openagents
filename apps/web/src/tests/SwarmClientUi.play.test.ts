@@ -683,9 +683,7 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
 
             // 1. Sidebar Swarm button & live throughput badge:
             yield* play.expect(Locator.testId("app-sidebar-swarm-btn")).toExist()
-            yield* play
-              .expect(Locator.testId("app-sidebar-swarm-badge"))
-              .toHaveText(/50\.4 MB\/s/)
+            yield* play.expect(Locator.testId("app-sidebar-swarm-badge")).toBeAbsent()
 
             // Also verify Settings -> Local Models -> "Open Swarm Client" button opens the Swarm view:
             yield* play.click(Locator.testId("app-model-trigger"))

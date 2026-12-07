@@ -70,9 +70,11 @@ describe("Row (#14429, COMPONENT-LIBRARY §4.3)", () => {
   it("shows a given title without holding it to the label budget", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
     const html = await renderView((h) =>
-      Row(h, { title: "Fix the login redirect on mobile Safari", ring: {}, onSelect: { _tag: "Noop" } })
+      Row(h, { title: "Fix the login redirect on mobile Safari", ring: {}, onSelect: { _tag: "Noop" }, mainTestId: "row-hit" })
     )
     expect(warn).not.toHaveBeenCalled()
+    // The button that selects the row has its own test id.
+    expect(html).toMatch(/<button[^>]*data-testid="row-hit"/)
     expect(html).toContain('title="Fix the login redirect on mobile Safari"')
     expect(html).toContain(">Fix the login redirect on mobile Safari</span>")
   })

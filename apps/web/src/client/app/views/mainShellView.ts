@@ -1,6 +1,5 @@
 import { Html } from "effect/ui/html"
 import { defaultImagePrompt } from "@openagentsinc/shared/wire.ts"
-import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import {
   ActivityGroup,
   MessageAttachmentGallery,
@@ -14,7 +13,7 @@ import { isMobileHost } from "../../services/MobileBridge.ts"
 import type { OAModelOption } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Button, LoadingIndicator, MarkdownView } from "@openagentsinc/ui/primitives"
-import { SidebarBackdrop, SidebarIconButton } from "@openagentsinc/ui/workbench"
+import { SidebarBackdrop } from "@openagentsinc/ui/workbench"
 import {
   APP_PERSONAL_TEAM_VALUE,
   renderAppProjectsPane,
@@ -23,10 +22,7 @@ import {
 } from "../../components/AppTeamsProjects.ts"
 import { renderAppEnvironmentsPane } from "../../components/AppEnvironments.ts"
 import { SplitRoutingBar } from "../../components/SplitRoutingBar.ts"
-import {
-  renderAppVoiceMiniPill,
-  renderAppVoiceScreen
-} from "../../components/AppVoiceScreen.ts"
+import { renderAppVoiceScreen } from "../../components/AppVoiceScreen.ts"
 import {
   type AppModel,
   isAppInteractiveAuth
@@ -50,6 +46,8 @@ import {
   psionicTextOnlyTooltip
 } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
+import { renderAppHeader } from "./headerView.ts"
+import { renderAppNavTree } from "./navTreeView.ts"
 import { isElectronLocalModelHost } from "../bridge.ts"
 import { setLatestAppVoiceModel } from "../subscriptions.ts"
 import {
@@ -74,7 +72,6 @@ import {
   isQwen4PopoutWindowMode
 } from "../qwen4VizHelpers.ts"
 import {
-  renderQwen4HeaderHudPill,
   renderQwen4VizPane
 } from "./qwen4VizPaneView.ts"
 import { renderComposerProviderSetupBanner } from "./composerProviderBannersView.ts"
@@ -144,23 +141,6 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                   : "Offline · Inkling 2 Mini ($0.00)"
       : model.authEmail.trim() || null
     const accountInitials = isLocalOnly ? "LO" : getAppAccountInitials(accountLabel)
-    const sidebarCreditsBadge =
-      activeModelIsAgentQ
-        ? "$0.00 (Agent Q)"
-        : activeModelIsSubq
-          ? "BYOK (SubQ)"
-        : activeModelIsFireworks
-          ? "BYOK (Fireworks)"
-          : activeModelIsErgo || activeModelIsErgoLocal
-            ? "$0.00 (Ergo)"
-            : activeModelIsQwen4
-              ? "$0.00 (Qwen4)"
-              : activeModelIsLocal || isLocalOnly
-                ? "$0.00 (Local)"
-                : model.credits.loaded
-                  ? formatUsdCredits(model.credits.balanceUsdMicros)
-                  : null
-
     const hasMessages = model.messages.length > 0
     const isLoadingConv = model.loadingConversationId.length > 0
     const localActiveVariant =
@@ -180,171 +160,16 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     const activePendingQuestions = selectActivePendingQuestions(model)
     const localCloudBlocked = isLocalOnly && !activeModelBypassesCloudCredits
 
-    const runningSubagents = model.subagents.filter((s) => s.status === "running").length
-    const hasSubagents = model.subagents.length > 0
-    const runningJobs = model.jobs.filter((j) => j.status === "running").length
-    const showJobsHeaderPill =
-      runningJobs > 0 || (model.rightPaneMode === "jobs" && model.activeJobId !== null)
     const showQwen4HudPill = isAppQwen4InferenceVizEligible(model)
 
     return h.div
       .class("oa-app-workspace")
-      .attrs({ "data-sidebar-open": model.sidebarOpen ? "true" : "false" })
+      .attrs({
+        "data-sidebar-open": model.sidebarOpen ? "true" : "false",
+        "data-focus-mode": model.focusMode ? "true" : undefined
+      })
       .children(
-        h.header
-          .class("oa-app-header")
-          .attrs({
-            "data-slot": "app-header",
-            "data-testid": "app-header",
-            "data-sidebar-open": model.sidebarOpen ? "true" : "false"
-          })
-          .children(
-            h.div.class("oa-app-header-left").children(
-              SidebarIconButton(h, {
-                icon: "panel-left",
-                label: model.sidebarOpen ? "Hide sidebar" : "Show sidebar",
-                title: model.sidebarOpen ? "Hide sidebar (⌘B)" : "Show sidebar (⌘B)",
-                className: "oa-app-sidebar-toggle",
-                testId: "app-sidebar-toggle",
-                onClick: AppMsg.ToggledSidebar()
-              }),
-              SidebarIconButton(h, {
-                icon: "mic",
-                label:
-                  model.activeView === "voice"
-                    ? "Close Voice"
-                    : `Voice (${model.voice.voiceName})`,
-                title:
-                  model.voice.status === "connected"
-                    ? `Live Voice connected (${model.voice.voiceName} · ${model.voice.model})`
-                    : `Start Live Voice with Sarah (${model.voice.voiceName} · ${model.voice.model})`,
-                active:
-                  model.activeView === "voice" ||
-                  model.voice.status === "connected" ||
-                  model.voice.status === "connecting",
-                className:
-                  model.voice.status === "connected"
-                    ? "oa-app-voice-toggle oa-app-voice-toggle-live"
-                    : "oa-app-voice-toggle",
-                testId: "app-header-voice-btn",
-                onClick: AppMsg.ToggledVoiceView()
-              }),
-              model.activeView === "project"
-                ? Button(h, {
-                    size: "xs",
-                    variant: "ghost",
-                    color: "secondary",
-                    attrs: { "data-testid": "app-project-back" },
-                    onClick: AppMsg.TpOpenedProjects(),
-                    children: [
-                      Icon(h, { name: "arrow-left", size: 13 }),
-                      h.span("Projects")
-                    ]
-                  })
-                : model.activeView !== "chat"
-                  ? Button(h, {
-                      size: "xs",
-                      variant: "ghost",
-                      color: "secondary",
-                      attrs: { "data-testid": "app-settings-back" },
-                      onClick:
-                        model.activeView === "settings"
-                          ? AppMsg.ClosedSettings()
-                          : AppMsg.TpBackToChat(),
-                      children: [
-                        Icon(h, { name: "arrow-left", size: 13 }),
-                        h.span("Back to chat")
-                      ]
-                    })
-                  : null
-            ),
-            (model.activeView !== "voice" &&
-              (model.voice.status === "connected" || model.voice.status === "connecting")) ||
-            (model.activeView === "chat" &&
-              (showQwen4HudPill || showJobsHeaderPill || hasSubagents))
-              ? h.div.class("oa-app-header-right").children(
-                  model.voice.status === "connected" || model.voice.status === "connecting"
-                    ? renderAppVoiceMiniPill(h, model.voice, {
-                        onExpand: () =>
-                          AppMsg.VoiceOpenTargetRequested({
-                            view: "voice",
-                            projectId: null,
-                            conversationId: null
-                          }),
-                        onToggleMute: () => AppMsg.VoiceToggledMute(),
-                        onDisconnect: () => AppMsg.VoiceDisconnectRequested()
-                      })
-                    : null,
-                  model.activeView === "chat" ? renderQwen4HeaderHudPill(h, model) : null,
-                  model.activeView === "chat" && showJobsHeaderPill
-                    ? Button(h, {
-                        key: "app-header-jobs-btn",
-                        color: "secondary",
-                        variant: "outline",
-                        size: "xs",
-                        pill: true,
-                        selected:
-                          model.rightPaneMode === "jobs" && model.activeJobId !== null,
-                        className: "oa-subagents-header-pill oa-jobs-header-pill",
-                        attrs: {
-                          "data-active":
-                            model.rightPaneMode === "jobs" && model.activeJobId !== null
-                              ? "true"
-                              : undefined,
-                          "data-running": runningJobs > 0 ? "true" : undefined,
-                          "data-testid": "app-header-jobs-btn",
-                          title: "Toggle background jobs output pane"
-                        },
-                        onClick: AppMsg.ToggledJobPane(),
-                        children: [
-                          runningJobs > 0
-                            ? Icon(h, { name: "loader", size: 12, className: "oa-ai-spin" })
-                            : Icon(h, { name: "terminal", size: 12 }),
-                          h.span(
-                            runningJobs > 0
-                              ? `${runningJobs} ${runningJobs === 1 ? "job" : "jobs"} running`
-                              : `${model.jobs.length} ${model.jobs.length === 1 ? "job" : "jobs"}`
-                          )
-                        ]
-                      })
-                    : null,
-                  model.activeView === "chat" && hasSubagents
-                    ? Button(h, {
-                        key: "app-header-subagents-btn",
-                        color: "secondary",
-                        variant: "outline",
-                        size: "xs",
-                        pill: true,
-                        selected:
-                          model.rightPaneMode === "subagent" &&
-                          model.activeSubagentId !== null,
-                        className: "oa-subagents-header-pill",
-                        attrs: {
-                          "data-active":
-                            model.rightPaneMode === "subagent" &&
-                            model.activeSubagentId !== null
-                              ? "true"
-                              : undefined,
-                          "data-running": runningSubagents > 0 ? "true" : undefined,
-                          "data-testid": "app-header-subagents-btn",
-                          title: "Toggle subagents transcript pane"
-                        },
-                        onClick: AppMsg.ToggledSubagentPane(),
-                        children: [
-                          runningSubagents > 0
-                            ? Icon(h, { name: "loader", size: 12, className: "oa-ai-spin" })
-                            : Icon(h, { name: "bot", size: 12 }),
-                          h.span(
-                            runningSubagents > 0
-                              ? `${runningSubagents} ${runningSubagents === 1 ? "subagent" : "subagents"} running`
-                              : `${model.subagents.length} ${model.subagents.length === 1 ? "subagent" : "subagents"}`
-                          )
-                        ]
-                      })
-                    : null
-                )
-              : null
-          ),
+        renderAppHeader(h, model, isBusy),
         h.div.class("oa-app-body").children(
           model.sidebarOpen
             ? SidebarBackdrop(h, {
@@ -360,10 +185,10 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
               isBusy,
               accountLabel,
               accountEmail,
-              accountInitials,
-              sidebarCreditsBadge
+              accountInitials
             })
           : null,
+          renderAppNavTree(h, model),
         h.div.class("oa-app-main").children(
           model.activeView === "settings"
             ? renderAppSettingsPane(h, model, {
@@ -552,7 +377,9 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                         | "subagent"
                         | "jobs"
                         | "qwen4_inference" =
-                        showQwen4HudPill && model.rightPaneMode === "qwen4_inference"
+                        model.focusMode
+                          ? "closed"
+                          : showQwen4HudPill && model.rightPaneMode === "qwen4_inference"
                           ? "qwen4_inference"
                           : model.rightPaneMode === "jobs" && activeJob !== null
                             ? "jobs"

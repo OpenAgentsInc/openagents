@@ -462,6 +462,8 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
               yield* play.expect(Locator.testId("app-header-qwen4-3d-btn")).toExist()
 
               // 5) Open Qwen4 3D Inference HUD -> mounts pane, canvas host, KPIs, and 6 math subsystems
+              yield* play.click(Locator.testId("app-header-menu"))
+              yield* TestHost.settle
               yield* play.click(Locator.testId("app-header-qwen4-3d-btn"))
               yield* TestHost.settle
               yield* play.expect(Locator.testId("app-qwen4-viz-pane")).toExist()
@@ -634,7 +636,10 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
                 '[data-testid="app-header-qwen4-3d-btn"]'
               )
               assert.isNotNull(hudBtn)
-              hudBtn.click()
+              // The item sits in the header's closed menu, so open the view with its shortcut.
+              window.dispatchEvent(
+                new KeyboardEvent("keydown", { key: "I", metaKey: true, shiftKey: true })
+              )
 
               yield* Effect.promise(() => new Promise<void>((r) => setTimeout(r, 35)))
               const canvasEl = rootEl.querySelector<HTMLCanvasElement>(

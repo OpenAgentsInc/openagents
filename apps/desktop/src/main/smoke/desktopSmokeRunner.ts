@@ -494,6 +494,9 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
             voiceBtn = await waitFor('[data-testid="app-header-voice-btn"]', 4000);
           }
           if (voiceBtn) {
+            // Voice sits in the header's one menu: open it, then pick the item.
+            document.querySelector('[data-testid="app-header-menu"]')?.click();
+            await new Promise((r) => setTimeout(r, 150));
             voiceBtn.click();
             const connected = await waitFor('[data-testid="app-voice-screen"][data-voice-status="connected"]', 15000);
             let replyText = null;
@@ -566,6 +569,8 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                     lastRawAssistantText,
                     bareErrorText
                   };
+                  document.querySelector('[data-testid="app-header-menu"]')?.click();
+                  await new Promise((r) => setTimeout(r, 150));
                   const miniEnd = document.querySelector('[data-testid="app-voice-mini-end"]');
                   if (miniEnd) miniEnd.click();
                   if (

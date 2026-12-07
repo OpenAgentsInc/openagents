@@ -182,6 +182,7 @@ export const Sidebar = <Msg>(h: Html.H<Msg>, options: SidebarOptions<Msg>) => {
             thread.unread === true ? "oa-sidebar-thread-unread" : ""
           ].filter((part) => part.length > 0).join(" "),
           testId: thread.testId,
+          mainTestId: thread.testId !== undefined ? `${thread.testId}-hit` : undefined,
           title: thread.title
         })
         return thread.below !== undefined
@@ -233,7 +234,7 @@ export const Sidebar = <Msg>(h: Html.H<Msg>, options: SidebarOptions<Msg>) => {
               selected: item.current,
               onSelect: item.onSelect,
               href: item.href,
-              testId: item.testId
+              mainTestId: item.testId
             })
           )
         })
@@ -250,7 +251,7 @@ export const Sidebar = <Msg>(h: Html.H<Msg>, options: SidebarOptions<Msg>) => {
             icon: "chevron-down",
             onSelect: options.more.onSelect,
             className: "oa-sidebar-more",
-            testId: options.more.testId
+            mainTestId: options.more.testId
           })
           : null
       ),
@@ -268,7 +269,7 @@ export const Sidebar = <Msg>(h: Html.H<Msg>, options: SidebarOptions<Msg>) => {
           selected: options.settings.current,
           onSelect: options.settings.onSelect,
           href: options.settings.href,
-          testId: options.settings.testId
+          mainTestId: options.settings.testId
         }),
         credits !== undefined
           ? Row(h, {
@@ -280,7 +281,7 @@ export const Sidebar = <Msg>(h: Html.H<Msg>, options: SidebarOptions<Msg>) => {
               .class("oa-sidebar-credits")
               .attrs({ "data-testid": credits.amountTestId })
               .children(credits.amount),
-            testId: credits.testId
+            mainTestId: credits.testId
           })
           : null
       )

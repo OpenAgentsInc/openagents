@@ -238,6 +238,9 @@ export async function runAgentQPackagedSplitE2E(
             setupDrawerVisible = Boolean(drawer && drawer.textContent.includes("--with-psionic-cuda"));
           }
         }
+        // Back sits in the header's one menu: open it, then pick the item.
+        document.querySelector('[data-testid="app-header-menu"]')?.click();
+        await sleep(150);
         const backBtn = document.querySelector('[data-testid="app-settings-back"]');
         if (backBtn) backBtn.click();
         await sleep(250);

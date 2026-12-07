@@ -554,7 +554,7 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
             yield* play.expect(Locator.testId("app-local-download-banner")).toExist()
             yield* play
               .expect(Locator.testId("app-sidebar-credits-amount"))
-              .toHaveText("$0.00 (Qwen4)")
+              .toHaveText("$0.00")
             yield* play.expect(Locator.testId("sidebar-account-credits")).toBeAbsent()
             yield* play
               .expect(Locator.testId("oa-attach-image-btn"))
@@ -626,6 +626,8 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
             )
 
             // 5. Back in chat, ModelPicker keeps concise `Qwen4 35B-A3B` while details strip includes `Multimodal Vision` + PLE memory split!
+            yield* play.click(Locator.testId("app-header-menu"))
+            yield* TestHost.settle
             yield* play.click(Locator.testId("app-settings-back"))
             yield* TestHost.settle
             yield* play.click(Locator.testId("app-model-trigger"))
@@ -660,6 +662,8 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
                   c.params?.["companionId"] === "qwen4-mmproj-bf16"
               )
             )
+            yield* play.click(Locator.testId("app-header-menu"))
+            yield* TestHost.settle
             yield* play.click(Locator.testId("app-settings-back"))
             yield* TestHost.settle
             yield* play
@@ -946,6 +950,8 @@ describe("Qwen4-35B-A3B ModelPicker, Local Models PLE/Companion Controls & Visio
               .expect(Locator.testId("app-local-model-qwen4-memory-split"))
               .toHaveText(/Verified 88 tok\/s · Tools · Vision/)
 
+            yield* play.click(Locator.testId("app-header-menu"))
+            yield* TestHost.settle
             yield* play.click(Locator.testId("app-settings-back"))
             yield* TestHost.settle
             yield* play.click(Locator.testId("app-model-trigger"))

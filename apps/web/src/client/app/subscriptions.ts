@@ -129,6 +129,9 @@ export const bareWorkerEventsSubscription = Subscription.make(
           } else if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === ",") {
             ev.preventDefault()
             Queue.offerUnsafe(queue, AppMsg.ToggledSettings())
+          } else if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === ".") {
+            ev.preventDefault()
+            Queue.offerUnsafe(queue, AppMsg.ToggledFocusMode())
           } else if (
             (ev.metaKey || ev.ctrlKey) &&
             ev.shiftKey &&

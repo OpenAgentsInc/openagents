@@ -43,6 +43,7 @@ import {
   toAppMessages
 } from "./helpers.ts"
 import { AppMsg } from "./msg.ts"
+import { appNavTreeTarget } from "./navTargets.ts"
 import {
   defaultConvexSync,
   ensureNativeDispatchers,
@@ -1402,4 +1403,11 @@ export const replyQuestionCmd = Command.make(
         })
       }
     })
+)
+
+/** Sends the message a navigation tree destination stands for. */
+export const forwardAppNavTargetCmd = Command.make(
+  "openagents/ForwardAppNavTarget",
+  { args: { id: Schema.String } },
+  ({ id }) => Effect.sync((): AppMsg => appNavTreeTarget(id) ?? AppMsg.ClosedNavTree())
 )

@@ -1325,6 +1325,11 @@ export const AppModel = Schema.Struct({
   loadingConversationId: Schema.String,
   conversationLoadGen: Schema.Number,
   sidebarOpen: Schema.Boolean,
+  /** The navigation tree the mark opens on phone and in focus mode. */
+  navTreeOpen: Schema.Boolean,
+  /** Focus mode: both sidebars and the header actions are hidden. */
+  focusMode: Schema.Boolean,
+  preFocusSidebarOpen: Schema.Boolean,
   recentCollapsed: Schema.Boolean,
   olderConversationsRevealed: Schema.Number,
   settingsOpen: Schema.Boolean,

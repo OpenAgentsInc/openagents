@@ -63,8 +63,10 @@ import {
   StartAppMagicAuth,
   StartAppOAuth,
   SubmitAppPrompt,
-  VerifyAppMagicAuth
+  VerifyAppMagicAuth,
+  forwardAppNavTargetCmd
 } from "../commands.ts"
+import { appNavTreeTarget } from "../navTargets.ts"
 import {
   type AppStreamCommand,
   omitBackgroundThread,
@@ -1256,6 +1258,44 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
 
     ClosedSidebar: ($) =>
       $.model.sidebarOpen ? $.evolve({ sidebarOpen: false }) : $.model,
+
+    ToggledNavTree: ($) => {
+      if (!isAppInteractiveAuth($.model.authState)) return $.model
+      return $.evolve({ navTreeOpen: !$.model.navTreeOpen })
+    },
+
+    ClosedNavTree: ($) => ($.model.navTreeOpen ? $.evolve({ navTreeOpen: false }) : $.model),
+
+    PickedNavTree: ($, { id }) => {
+      if (id === "threads:more") {
+        return $.evolve({ navTreeOpen: false, focusMode: false, sidebarOpen: true })
+      }
+      if (id === "settings:focus") {
+        return $.evolve({
+          navTreeOpen: false,
+          focusMode: false,
+          sidebarOpen: $.model.preFocusSidebarOpen
+        })
+      }
+      if (appNavTreeTarget(id) === null) return $.evolve({ navTreeOpen: false }).run(forwardAppNavTargetCmd.make({ id }))
+      return $.evolve({ navTreeOpen: false }).run(forwardAppNavTargetCmd.make({ id }))
+    },
+
+    ToggledFocusMode: ($) => {
+      if (!isAppInteractiveAuth($.model.authState)) return $.model
+      return $.model.focusMode
+        ? $.evolve({
+            focusMode: false,
+            navTreeOpen: false,
+            sidebarOpen: $.model.preFocusSidebarOpen
+          })
+        : $.evolve({
+            focusMode: true,
+            navTreeOpen: false,
+            preFocusSidebarOpen: $.model.sidebarOpen,
+            sidebarOpen: false
+          })
+    },
 
     ToggledRecentGroup: ($) => $.evolve({ recentCollapsed: !$.model.recentCollapsed }),
 

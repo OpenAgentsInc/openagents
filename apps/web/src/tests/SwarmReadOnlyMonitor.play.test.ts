@@ -251,11 +251,20 @@ describe("Mobile & Web Read-Only Swarm Monitor (#14372)", () => {
             ])
             yield* TestHost.settle
 
-            // Open mobile drawer and verify Swarm entry with live 65% download badge
-            yield* play.click(Locator.testId("app-sidebar-toggle"))
+            // The mark opens the tree: Swarm is under Agents. Threads > More opens the drawer.
+            yield* play.click(Locator.testId("app-nav-mark"))
             yield* TestHost.settle
+            yield* play.click(Locator.testId("app-nav-row-agents"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("app-nav-row-agents:swarm")).toExist()
+            yield* play.click(Locator.testId("app-nav-row-threads"))
+            yield* TestHost.settle
+            yield* play.click(Locator.testId("app-nav-row-threads:more"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("app-nav-tree")).toBeAbsent()
             yield* play.expect(Locator.testId("app-sidebar-swarm-btn")).toExist()
-            yield* play.expect(Locator.testId("app-sidebar-swarm-badge")).toHaveText("65%")
+            // The row is a name only: no badge.
+            yield* play.expect(Locator.testId("app-sidebar-swarm-badge")).toBeAbsent()
 
             // Settings shows read-only Swarm Monitor summary card
             dispatchAppOpenSettings()

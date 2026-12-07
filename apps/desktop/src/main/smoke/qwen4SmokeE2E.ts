@@ -351,6 +351,9 @@ export async function runQwen4PackagedLiveE2E(
         }
         return null;
       };
+      // Back sits in the header's one menu: open it, then pick the item.
+      document.querySelector('[data-testid="app-header-menu"]')?.click();
+      await sleep(150);
       const backBtn = document.querySelector('[data-testid="app-settings-back"]');
       if (backBtn) backBtn.click();
       await sleep(200);
@@ -401,6 +404,8 @@ export async function runQwen4PackagedLiveE2E(
       );
       const headerBtnFound = Boolean(vizBtn);
       if (vizBtn && !document.querySelector('[data-testid="app-qwen4-viz-pane"]')) {
+        document.querySelector('[data-testid="app-header-menu"]')?.click();
+        await sleep(150);
         vizBtn.click();
         await sleep(450);
       }

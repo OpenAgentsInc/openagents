@@ -254,7 +254,7 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
           })
           yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.testId("app-jobs-strip")).toExist()
-          yield* play.expect(Locator.testId("app-header-jobs-btn")).toHaveText("1 job running")
+          yield* play.expect(Locator.testId("app-header-jobs-btn")).toHaveText(/Jobs\s*1/)
 
           yield* play.click(Locator.testId("app-new-chat"))
           yield* TestClock.adjust("20 millis")
@@ -345,7 +345,7 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
             yield* play.click(Locator.testId("model-picker-row-psionic/ergo-e32-maya-s"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-attachment-error")).toBeAbsent()
-            yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00 (Ergo)")
+            yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00")
 
             // Dropping a non-image text file onto window while Ergo E32 Maya-S is active must NOT trigger image error
             const txtFile = new File(["notes"], "notes.txt", { type: "text/plain" })

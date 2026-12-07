@@ -2048,6 +2048,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             assert.ok(idePrefsCalls.some((p) => p["interactiveApprovals"] === true))
 
             // Back to chat closes Settings cleanly
+            yield* play.click(Locator.testId("app-header-menu"))
+            yield* TestHost.settle
             yield* play.click(Locator.testId("app-settings-back"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-settings-view")).toBeAbsent()
@@ -2076,14 +2078,14 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
 
             yield* play.expect(Locator.testId("app-sidebar-conv-conv-fresh-1")).toExist()
             yield* play.expect(Locator.testId("app-sidebar-conv-conv-old-1")).toBeAbsent()
-            yield* play.expect(Locator.testId("app-load-more-btn")).toHaveText("Load 10 more (13 older)")
+            yield* play.expect(Locator.testId("app-load-more-btn")).toHaveText("More")
 
             yield* play.click(Locator.testId("app-load-more-btn"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-sidebar-conv-conv-old-1")).toExist()
             yield* play.expect(Locator.testId("app-sidebar-conv-conv-old-10")).toExist()
             yield* play.expect(Locator.testId("app-sidebar-conv-conv-old-11")).toBeAbsent()
-            yield* play.expect(Locator.testId("app-load-more-btn")).toHaveText("Load 3 older")
+            yield* play.expect(Locator.testId("app-load-more-btn")).toHaveText("More")
 
             yield* play.click(Locator.testId("app-load-more-btn"))
             yield* TestHost.settle
@@ -2170,10 +2172,10 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
               .expect(
                 Locator.inside(
                   Locator.testId(`app-sidebar-conv-${convA}`),
-                  Locator.attr("data-slot", "session-state-dot")
+                  Locator.attr("data-state", "working")
                 )
               )
-              .toHaveAttribute("data-state", "running")
+              .toExist()
 
             // 3. Start Chat B concurrently while Chat A is still running!
             yield* play.type(Locator.testId("app-input"), "Summarize changelog")
@@ -2216,10 +2218,10 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
               .expect(
                 Locator.inside(
                   Locator.testId(`app-sidebar-conv-${convA}`),
-                  Locator.attr("data-slot", "session-state-dot")
+                  Locator.attr("data-state", "working")
                 )
               )
-              .toHaveAttribute("data-state", "idle")
+              .toBeAbsent()
             // Chat B is still streaming in the foreground.
             yield* play.expect(Locator.testId("app-stop")).toExist()
 
@@ -2234,10 +2236,10 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
               .expect(
                 Locator.inside(
                   Locator.testId(`app-sidebar-conv-${convB}`),
-                  Locator.attr("data-slot", "session-state-dot")
+                  Locator.attr("data-state", "working")
                 )
               )
-              .toHaveAttribute("data-state", "running")
+              .toExist()
 
             // 7. Click back on Chat B while it is still streaming -> restores live stream and stop targets ONLY Chat B.
             yield* play.click(Locator.testId(`app-sidebar-conv-${convB}-hit`))
@@ -2425,9 +2427,10 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* TestHost.settle
 
             // 1. Auto-selected OpenAgents team and rendered Core Product in sidebar Projects group!
-            yield* play.expect(Locator.testId("app-team-switcher")).toExist()
+            // The team switcher lives in the Profile menu. Projects are one row, not a list.
+            yield* play.expect(Locator.testId("account-menu-workspace-team_oa")).toExist()
             yield* play.expect(Locator.testId("app-sidebar-projects-btn")).toExist()
-            yield* play.expect(Locator.testId("app-sidebar-project-proj_core")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-project-proj_core")).toBeAbsent()
 
             // 2. Sidebar Teams icon button is removed; open Teams view via account menu and verify team row renders.
             yield* play.expect(Locator.testId("app-sidebar-teams-btn")).toBeAbsent()
@@ -2599,7 +2602,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* TestHost.settle
 
             // Even after parent turn ended, BOTH subagents stay visible & running in ActivityGroup, header pill, and live strip!
-            yield* play.expect(Locator.testId("app-header-subagents-btn")).toHaveText("2 subagents running")
+            yield* play.expect(Locator.testId("app-header-subagents-btn")).toHaveText(/Subagents\s*2/)
             yield* play.expect(Locator.testId("app-subagents-strip")).toExist()
             yield* play.expect(Locator.testId("app-subagent-card-ses_sub_alpha")).toExist()
             yield* play.expect(Locator.testId("app-subagent-card-ses_sub_beta")).toExist()
@@ -2664,7 +2667,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.click(Locator.testId("app-subagent-pane-stop"))
             yield* TestHost.settle
             assert.deepStrictEqual(stoppedIds, ["ses_sub_beta"])
-            yield* play.expect(Locator.testId("app-header-subagents-btn")).toHaveText("1 subagent running")
+            yield* play.expect(Locator.testId("app-header-subagents-btn")).toHaveText(/Subagents\s*1/)
 
             // Complete subagent alpha, then simulate OpenCode autonomous parent wakeup (`turn_started`)
             dispatchAppWorkerEvent({
@@ -3120,11 +3123,13 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
 
             // Return to Chat: $0.00 credits claim gate is suppressed, sidebar shows $0.00 (Local),
             // warmup banner renders above composer, and image attach is disabled with text-only tooltip!
+            yield* play.click(Locator.testId("app-header-menu"))
+            yield* TestHost.settle
             yield* play.click(Locator.testId("app-settings-back"))
             yield* TestHost.settle
 
             yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
-            yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00 (Local)")
+            yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00")
             yield* play.expect(Locator.testId("app-local-warmup-banner")).toHaveText(
               "Loading Inkling 2 Mini on Psionic Metal…"
             )
@@ -3345,7 +3350,14 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
               yield* TestHost.settle
               // Ensure sidebar is open on mobile narrow mode before clicking account menu
               if (play.root.all(Locator.testId("app-sidebar")).length === 0) {
-                yield* play.click(Locator.testId("app-sidebar-toggle"))
+                // On phone the mark opens the tree, and Threads > More opens the drawer.
+                yield* play.click(Locator.testId("app-nav-mark"))
+                yield* TestHost.settle
+                if (play.root.all(Locator.testId("app-nav-row-threads:more")).length === 0) {
+                  yield* play.click(Locator.testId("app-nav-row-threads"))
+                  yield* TestHost.settle
+                }
+                yield* play.click(Locator.testId("app-nav-row-threads:more"))
                 yield* TestHost.settle
               }
               yield* play.click(Locator.testId("app-account-menu-trigger"))
@@ -3838,6 +3850,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* play.expect(Locator.testId("app-local-model-dspark-progress")).toExist()
           yield* play.expect(Locator.text("Paused · 524.3 MB / 17.63 GB (3%)")).toExist()
           // Composer banner labels DSpark download explicitly instead of Inkling 2 Mini
+          yield* play.click(Locator.testId("app-header-menu"))
+          yield* TestHost.settle
           yield* play.click(Locator.testId("app-settings-back"))
           yield* TestHost.settle
           yield* play
@@ -3921,11 +3935,13 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* play.expect(Locator.testId("app-local-model-dspark-install-btn")).toExist()
 
           // Return to Chat in local_only mode -> installed weights clear the centered setup widget & chat works offline with zero cloud writes or $0 claim gate
+          yield* play.click(Locator.testId("app-header-menu"))
+          yield* TestHost.settle
           yield* play.click(Locator.testId("app-settings-back"))
           yield* TestHost.settle
           yield* play.expect(Locator.testId("app-home-local-setup")).toBeAbsent()
           yield* play.expect(Locator.testId("app-claim-credits-gate")).toBeAbsent()
-          yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00 (Local)")
+          yield* play.expect(Locator.testId("app-sidebar-credits-amount")).toHaveText("$0.00")
 
           // Selecting a Cloud model in local_only mode displays inline sign-in / switch-to-local CTA and blocks black-holing
           yield* play.click(Locator.testId("app-model-trigger"))
@@ -4252,6 +4268,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* play.expect(Locator.testId("app-settings-local-models")).toExist()
 
           // 9. Returning to chat and dispatching Electron menu shortcut opens the picker.
+          yield* play.click(Locator.testId("app-header-menu"))
+          yield* TestHost.settle
           yield* play.click(Locator.testId("app-settings-back"))
           yield* TestHost.settle
           dispatchAppOpenModelPicker()
@@ -4515,7 +4533,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* TestHost.settle
 
             // Header pill & auto-expanded live strip appear immediately.
-            yield* play.expect(Locator.testId("app-header-jobs-btn")).toHaveText("1 job running")
+            yield* play.expect(Locator.testId("app-header-jobs-btn")).toHaveText(/Jobs\s*1/)
             yield* play.expect(Locator.testId("app-jobs-strip")).toExist()
             yield* play.expect(Locator.testId("app-job-card-sh_ergo_tp16")).toExist()
             yield* play.expect(Locator.testId("app-job-stop-sh_ergo_tp16")).toExist()
@@ -4604,7 +4622,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.click(Locator.testId("app-job-pane-stop"))
             yield* TestHost.settle
             assert.deepStrictEqual(stoppedJobIds, ["sh_ergo_tp16"])
-            yield* play.expect(Locator.testId("app-header-jobs-btn")).toHaveText("2 jobs")
+            yield* play.expect(Locator.testId("app-header-jobs-btn")).toHaveText(/Jobs\s*2/)
 
             // Close the jobs pane cleanly.
             yield* play.click(Locator.testId("app-job-pane-close"))
@@ -4746,6 +4764,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             )
 
             // Close Settings, submit a prompt, and complete with exact Ergo tok/s & TTFT stats
+            yield* play.click(Locator.testId("app-header-menu"))
+            yield* TestHost.settle
             yield* play.click(Locator.testId("app-settings-back"))
             yield* TestHost.settle
             yield* play.type(Locator.testId("app-input"), "Explain Ergo MoE routing")
@@ -5228,7 +5248,25 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
         ])
         dispatchAppLiveCachedRepos("acct_live_all", ["OpenAgentsInc/openagents"])
         yield* TestHost.settle
-        yield* play.expect(Locator.text("Live Sync Project")).toExist()
+        // The sidebar holds one Projects row. Focus mode (⌘.) hides the sidebar and the
+        // header menu, and the mark opens the tree, which lists the live project.
+        yield* play.expect(Locator.testId("app-sidebar-projects-btn")).toExist()
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: ".", metaKey: true }))
+        yield* TestHost.settle
+        yield* play.expect(Locator.testId("app-sidebar")).toBeAbsent()
+        yield* play.expect(Locator.testId("app-header-menu")).toBeAbsent()
+        yield* play.click(Locator.testId("app-nav-mark"))
+        yield* TestHost.settle
+        yield* play.click(Locator.testId("app-nav-row-projects"))
+        yield* TestHost.settle
+        yield* play.expect(Locator.testId("app-nav-row-project:proj_live_1")).toHaveText("Live Sync Project")
+        yield* play.click(Locator.testId("app-nav-tree-dismiss"))
+        yield* TestHost.settle
+        yield* play.expect(Locator.testId("app-nav-tree")).toBeAbsent()
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: ".", metaKey: true }))
+        yield* TestHost.settle
+        yield* play.expect(Locator.testId("app-sidebar")).toExist()
+        yield* play.expect(Locator.testId("app-header-menu")).toExist()
 
         // Live GitHub status update flips connected state
         dispatchAppLiveGitHubStatus("acct_live_all", {
@@ -5536,11 +5574,14 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             signInTestAccount()
             yield* TestHost.settle
 
-            // Voice button sits right next to the sidebar toggle in the header.
+            // Voice sits in the header's one menu.
             yield* play.expect(Locator.testId("app-sidebar-toggle")).toExist()
+            yield* play.expect(Locator.testId("app-header-menu")).toExist()
             yield* play.expect(Locator.testId("app-header-voice-btn")).toExist()
 
             // Clicking the voice button opens the voice screen and auto-connects to Sulafat.
+            yield* play.click(Locator.testId("app-header-menu"))
+            yield* TestHost.settle
             yield* play.click(Locator.testId("app-header-voice-btn"))
             yield* TestHost.settle
             yield* TestHost.settle
@@ -5614,10 +5655,14 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.expect(Locator.testId("app-voice-apikey-input")).toExist()
 
             // Navigate back to chat while connected -> floating header voice mini-pill stays live!
+            yield* play.click(Locator.testId("app-header-menu"))
+            yield* TestHost.settle
             yield* play.click(Locator.testId("app-header-voice-btn"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-voice-mini-pill")).toExist()
-            yield* play.click(Locator.testId("app-voice-mini-expand"))
+            yield* play.click(Locator.testId("app-header-menu"))
+            yield* TestHost.settle
+            yield* play.click(Locator.testId("app-header-voice-btn"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-voice-screen")).toExist()
 
@@ -5760,6 +5805,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* TestHost.settle
 
             // Open Voice screen and connect to Sarah (Sulafat).
+            yield* play.click(Locator.testId("app-header-menu"))
+            yield* TestHost.settle
             yield* play.click(Locator.testId("app-header-voice-btn"))
             yield* TestHost.settle
             yield* TestHost.settle
@@ -5893,6 +5940,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             assert.ok(setConversations.includes(spawnedConvId))
 
             // Clean up voice session.
+            yield* play.click(Locator.testId("app-header-menu"))
+            yield* TestHost.settle
             yield* play.click(Locator.testId("app-voice-mini-end"))
             yield* TestHost.settle
           }).pipe(Effect.provide(testLayer))
