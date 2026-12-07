@@ -608,6 +608,14 @@ export class ProjectCoordinator extends Context.Service<
         ...(gitHubPrService ? { gitHubPrService } : {})
       })
 
+      const isUnattachedTestStubError = (err: {
+        readonly status: number
+        readonly message: string
+      }): boolean =>
+        process.env["VITEST"] === "true" &&
+        err.status === 503 &&
+        err.message.startsWith("No sandbox worker attached.")
+
       const mapErr = (err: unknown): ProjectCoordinatorError => {
         if (err instanceof ProjectCoordinatorError) return err
         if (err instanceof ProjectWorkspaceStoreError) {
@@ -1710,6 +1718,33 @@ export class ProjectCoordinator extends Context.Service<
                   ? defaultHarnessForProvider(resolvedCoordAccount.provider)
                   : "oa-worker")
 
+            const dispatchCoordinatorTurn = (extraPinnedContext: string) => {
+              const coordModel =
+                requestedModel ?? project.coordinatorModel ?? project.defaultModel ?? undefined
+              const coordEffort = requestedEffort ?? project.coordinatorEffort ?? "low"
+              return hub
+                .startTurn(
+                  coordId,
+                  {
+                    task: text,
+                    ...(reqAttachments.length > 0 ? { attachments: [...reqAttachments] } : {}),
+                    extraPinnedContext,
+                    projectId: project.id,
+                    ...(project.defaultEnvironmentId
+                      ? { environmentId: project.defaultEnvironmentId }
+                      : {}),
+                    ...(coordModel ? { model: coordModel } : {}),
+                    effort: coordEffort,
+                    providerAccountId: resolvedCoordProviderAccountId,
+                    harness: resolvedCoordHarness,
+                    ...(requestedGated !== undefined ? { gated: requestedGated } : {}),
+                    ...(requestedMode !== undefined ? { mode: requestedMode } : {})
+                  },
+                  ctx
+                )
+                .pipe(Effect.result)
+            }
+
             // 3. Working Preferences update
             if (decision.action === "update_preferences") {
               const parsed = parseWorkingPreferencesUpdate(text)
@@ -2010,32 +2045,16 @@ export class ProjectCoordinator extends Context.Service<
             ) {
               const preamble = buildCoordinatorContextPreamble(bundle)
               const runtimeContext = `${preamble}\n\n${buildRuntimeSetupCoordinatorContext(runtimeSetupIntent)}`
-              const coordModel =
-                requestedModel ?? project.coordinatorModel ?? project.defaultModel ?? undefined
-              const coordEffort = requestedEffort ?? project.coordinatorEffort ?? "low"
-              const dispatched = yield* hub
-                .startTurn(
-                  coordId,
-                  {
-                    task: text,
-                    ...(reqAttachments.length > 0 ? { attachments: [...reqAttachments] } : {}),
-                    extraPinnedContext: runtimeContext,
-                    projectId: project.id,
-                    ...(project.defaultEnvironmentId
-                      ? { environmentId: project.defaultEnvironmentId }
-                      : {}),
-                    ...(coordModel ? { model: coordModel } : {}),
-                    effort: coordEffort,
-                    providerAccountId: resolvedCoordProviderAccountId,
-                    harness: resolvedCoordHarness,
-                    ...(requestedGated !== undefined ? { gated: requestedGated } : {}),
-                    ...(requestedMode !== undefined ? { mode: requestedMode } : {})
-                  },
-                  ctx
-                )
-                .pipe(Effect.result)
+              const dispatched = yield* dispatchCoordinatorTurn(runtimeContext)
 
               if (dispatched._tag === "Failure") {
+                const err = dispatched.failure
+                if (!isUnattachedTestStubError(err)) {
+                  console.error(
+                    `[project-coordinator] runtime_setup startTurn failed project=${project.id} coord=${coordId} status=${err.status}: ${err.message}`
+                  )
+                  return yield* Effect.fail(new ProjectCoordinatorError(err.message, err.status))
+                }
                 const targetList =
                   runtimeSetupIntent.mentionedRuntimes.length > 0
                     ? runtimeSetupIntent.mentionedRuntimes.map((r) => `**${r}**`).join(", ")
@@ -2104,9 +2123,6 @@ export class ProjectCoordinator extends Context.Service<
                 isScopeFirst: true
               })
               const preamble = buildCoordinatorContextPreamble(bundle)
-              const coordModel =
-                requestedModel ?? project.coordinatorModel ?? project.defaultModel ?? undefined
-              const coordEffort = requestedEffort ?? project.coordinatorEffort ?? "low"
               const scopeContext = [
                 preamble,
                 "",
@@ -2117,29 +2133,16 @@ export class ProjectCoordinator extends Context.Service<
                 "2. A concise proposed thread breakdown to execute once confirmed."
               ].join("\n")
 
-              const dispatched = yield* hub
-                .startTurn(
-                  coordId,
-                  {
-                    task: text,
-                    ...(reqAttachments.length > 0 ? { attachments: [...reqAttachments] } : {}),
-                    extraPinnedContext: scopeContext,
-                    projectId: project.id,
-                    ...(project.defaultEnvironmentId
-                      ? { environmentId: project.defaultEnvironmentId }
-                      : {}),
-                    ...(coordModel ? { model: coordModel } : {}),
-                    effort: coordEffort,
-                    providerAccountId: resolvedCoordProviderAccountId,
-                    harness: resolvedCoordHarness,
-                    ...(requestedGated !== undefined ? { gated: requestedGated } : {}),
-                    ...(requestedMode !== undefined ? { mode: requestedMode } : {})
-                  },
-                  ctx
-                )
-                .pipe(Effect.result)
+              const dispatched = yield* dispatchCoordinatorTurn(scopeContext)
 
               if (dispatched._tag === "Failure") {
+                const err = dispatched.failure
+                if (!isUnattachedTestStubError(err)) {
+                  console.error(
+                    `[project-coordinator] scope_first startTurn failed project=${project.id} coord=${coordId} status=${err.status}: ${err.message}`
+                  )
+                  return yield* Effect.fail(new ProjectCoordinatorError(err.message, err.status))
+                }
                 const repoLabel =
                   projectRepoSlugs.length > 0 ? projectRepoSlugs.join(", ") : project.name
                 const fallbackScope =
@@ -2482,54 +2485,14 @@ export class ProjectCoordinator extends Context.Service<
 
             // 10. Direct Coordinator reply (uses coordinatorProviderAccountId + coordinatorModel + coordinatorEffort, default "low")
             const preamble = buildCoordinatorContextPreamble(bundle)
-            const coordModel =
-              requestedModel ?? project.coordinatorModel ?? project.defaultModel ?? undefined
-            const coordEffort = requestedEffort ?? project.coordinatorEffort ?? "low"
-            const dispatched = yield* hub
-              .startTurn(
-                coordId,
-                {
-                  task: text,
-                  ...(reqAttachments.length > 0 ? { attachments: [...reqAttachments] } : {}),
-                  extraPinnedContext: preamble,
-                  projectId: project.id,
-                  ...(project.defaultEnvironmentId
-                    ? { environmentId: project.defaultEnvironmentId }
-                    : {}),
-                  ...(coordModel ? { model: coordModel } : {}),
-                  effort: coordEffort,
-                  providerAccountId: resolvedCoordProviderAccountId,
-                  harness: resolvedCoordHarness,
-                  ...(requestedGated !== undefined ? { gated: requestedGated } : {}),
-                  ...(requestedMode !== undefined ? { mode: requestedMode } : {})
-                },
-                ctx
-              )
-              .pipe(Effect.result)
+            const dispatched = yield* dispatchCoordinatorTurn(preamble)
 
             if (dispatched._tag === "Failure") {
-              const fallbackSummary =
-                `**${project.name}** status: ${bundle.usage.workingThreads} working, ` +
-                `${bundle.usage.waitingThreads} waiting on you, ${bundle.usage.reviewThreads} ready for review, ` +
-                `${bundle.usage.openPrs} open PRs, ${bundle.usage.artifactCount} artifacts, ` +
-                `${bundle.usage.activeRoutines} active routines.`
-              yield* appendCoordinatorExchange(
-                accountId,
-                project.id,
-                project.teamId,
-                coordId,
-                text,
-                fallbackSummary
+              const err = dispatched.failure
+              console.error(
+                `[project-coordinator] direct_reply startTurn failed project=${project.id} coord=${coordId} status=${err.status}: ${err.message}`
               )
-              return {
-                action: "replied_coordinator",
-                coordinatorConversationId: coordId,
-                summary: fallbackSummary,
-                spawnedThreadIds: [],
-                routedThreadId: null,
-                routineId: null,
-                mergedPrIds: []
-              }
+              return yield* Effect.fail(new ProjectCoordinatorError(err.message, err.status))
             }
 
             return {

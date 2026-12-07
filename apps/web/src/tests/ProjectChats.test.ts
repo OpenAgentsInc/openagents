@@ -23,7 +23,7 @@ import {
   mapConvexWorkspacePayload,
   ProjectWorkspaceStore
 } from "../server/ProjectWorkspaceStore.ts"
-import { WorkerBackend } from "../server/SandboxBridge.ts"
+import { SandboxBridgeError, WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
@@ -748,6 +748,147 @@ describe("Tenant-Scoped Cross-Chat Reading (`oa-chats`) & Coordinator UX", () =>
           assert.strictEqual(persistedUser!.text, userQuestion)
         }).pipe(Effect.provide(fullLayer))
       }))
+
+    it.effect(
+      "ProjectCoordinator.handleMessage propagates real hub.startTurn failures instead of fabricating a project status reply",
+      () =>
+        Effect.gen(function*() {
+          const failingBackend = Layer.succeed(
+            WorkerBackend,
+            WorkerBackend.of({
+              mode: "remote_sandbox",
+              health: () =>
+                Effect.succeed({
+                  mode: "remote_sandbox" as const,
+                  controlPlaneOk: true,
+                  worker: { binary: "mock", source: "mock", ready: false, label: "mock-down" }
+                }),
+              attach: () =>
+                Effect.fail(
+                  new SandboxBridgeError("Sandbox stream returned HTTP 502: bad gateway", 502)
+                )
+            })
+          )
+
+          const eventLayer = SessionEventStore.layerMemory
+          const teamLayer = TeamProjectStore.layerMemory
+          const wsLayer = ProjectWorkspaceStore.layerMemory.pipe(Layer.provide(teamLayer))
+          const hubLayer = SessionHub.layer.pipe(
+            Layer.provide(Layer.mergeAll(failingBackend, eventLayer, teamLayer, wsLayer))
+          )
+          const coordLayer = ProjectCoordinator.layer.pipe(
+            Layer.provide(Layer.mergeAll(wsLayer, teamLayer, eventLayer, hubLayer))
+          )
+          const fullLayer = Layer.mergeAll(coordLayer, hubLayer, wsLayer, teamLayer, eventLayer)
+
+          yield* Effect.gen(function*() {
+            const teamStore = yield* TeamProjectStore
+            const wsStore = yield* ProjectWorkspaceStore
+            const eventStore = yield* SessionEventStore
+            const coordinator = yield* ProjectCoordinator
+
+            const acct = "acct_coord_fail"
+            const project = yield* teamStore.upsertProject(acct, {
+              name: "SPLICEBOTS",
+              goal: "Ship real coordinator answers"
+            })
+            const coordId = yield* wsStore.ensureCoordinator(acct, project.id)
+
+            const outcome = yield* coordinator
+              .handleMessage(
+                acct,
+                project.id,
+                { text: "Help me figure out how to respond to Kiki's email powerfully" },
+                { accountId: acct, accountKind: "person", label: "Chris" }
+              )
+              .pipe(Effect.result)
+
+            assert.strictEqual(outcome._tag, "Failure")
+            if (outcome._tag === "Failure") {
+              assert.strictEqual(outcome.failure.status, 502)
+              assert.include(outcome.failure.message, "502")
+            }
+
+            const persistedEvents = yield* eventStore.listEvents(acct, coordId)
+            const bogusStatus = persistedEvents.find(
+              (ev) => ev.kind === "completed" && ev.text.includes("waiting on you")
+            )
+            assert.isUndefined(bogusStatus)
+          }).pipe(Effect.provide(fullLayer))
+        })
+    )
+
+    it.effect(
+      "ProjectCoordinator direct reply falls back to direct dispatch when remote_sandbox stream attach returns transient 502",
+      () =>
+        Effect.gen(function*() {
+          const directDispatched: Array<{
+            readonly sessionId: string
+            readonly task: string
+          }> = []
+
+          const transientAttachBackend = Layer.succeed(
+            WorkerBackend,
+            WorkerBackend.of({
+              mode: "remote_sandbox",
+              health: () =>
+                Effect.succeed({
+                  mode: "remote_sandbox" as const,
+                  controlPlaneOk: true,
+                  worker: { binary: "mock", source: "mock", ready: true, label: "mock" }
+                }),
+              attach: () =>
+                Effect.fail(
+                  new SandboxBridgeError("Sandbox stream returned HTTP 502: restarting", 502)
+                ),
+              direct: {
+                sendTask: (sessionId, req) =>
+                  Effect.sync(() => {
+                    directDispatched.push({ sessionId, task: req.task })
+                  }),
+                sendAnswer: () => Effect.void,
+                sendSteer: () => Effect.void,
+                sendStop: () => Effect.void
+              }
+            })
+          )
+
+          const eventLayer = SessionEventStore.layerMemory
+          const teamLayer = TeamProjectStore.layerMemory
+          const wsLayer = ProjectWorkspaceStore.layerMemory.pipe(Layer.provide(teamLayer))
+          const hubLayer = SessionHub.layer.pipe(
+            Layer.provide(Layer.mergeAll(transientAttachBackend, eventLayer, teamLayer, wsLayer))
+          )
+          const coordLayer = ProjectCoordinator.layer.pipe(
+            Layer.provide(Layer.mergeAll(wsLayer, teamLayer, eventLayer, hubLayer))
+          )
+          const fullLayer = Layer.mergeAll(coordLayer, hubLayer, wsLayer, teamLayer, eventLayer)
+
+          yield* Effect.gen(function*() {
+            const teamStore = yield* TeamProjectStore
+            const coordinator = yield* ProjectCoordinator
+
+            const acct = "acct_coord_direct_fallback"
+            const project = yield* teamStore.upsertProject(acct, {
+              name: "SPLICEBOTS",
+              goal: "Fallback cleanly to direct dispatch"
+            })
+
+            const prompt = "Help me draft a crisp reply to Kiki's email"
+            const reply = yield* coordinator.handleMessage(
+              acct,
+              project.id,
+              { text: prompt },
+              { accountId: acct, accountKind: "person", label: "Chris" }
+            )
+
+            assert.strictEqual(reply.action, "replied_coordinator")
+            assert.strictEqual(reply.summary, "")
+            assert.strictEqual(directDispatched.length, 1)
+            assert.strictEqual(directDispatched[0]!.task, prompt)
+          }).pipe(Effect.provide(fullLayer))
+        })
+    )
 
     it.effect("ProjectWorkspacePage suppresses empty / 'Coordinator turn started.' notices while keeping real action summaries", () =>
       Effect.gen(function*() {

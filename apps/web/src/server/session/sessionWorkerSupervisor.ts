@@ -694,7 +694,16 @@ export const createSessionWorkerSupervisor = (
         opts?.callbackUrl
       ).pipe(
         Effect.catch((err) => {
-          if (err.status === 429 && backend.direct !== undefined) {
+          if (
+            backend.direct !== undefined &&
+            (err.status === 429 ||
+              err.status === 502 ||
+              err.status === 503 ||
+              err.status === 504)
+          ) {
+            console.warn(
+              `[session-hub] attachWorker falling back to direct dispatch session=${sessionId} status=${err.status}: ${err.message}`
+            )
             return Effect.succeed(managed)
           }
           return Effect.fail(err)
