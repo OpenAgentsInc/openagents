@@ -21,6 +21,7 @@ import {
   WorkspaceTreeQuery
 } from "../queries/WorkspaceQueries.ts"
 import { invokeDesktopRpc } from "../services/DesktopBridge.ts"
+import { openIdeWorkspaceFile, writeIdeWorkspaceFile } from "../services/IdeWorkspace.ts"
 import { fetchSchemaJsonEffect } from "../services/fetchSchemaJson.ts"
 
 /**
@@ -34,7 +35,13 @@ export const ThreadWorkspaceViewProps = Schema.Struct({
   sessionId: Schema.String,
   view: Schema.Literals(["changes", "files"]),
   canEdit: Schema.optional(Schema.Boolean),
-  isDesktop: Schema.optional(Schema.Boolean)
+  isDesktop: Schema.optional(Schema.Boolean),
+  /**
+   * Where the workspace is read from: the cloud API (default), or the host's
+   * IDE bridge in the desktop and phone app shell. The bridge shows the
+   * uncommitted changes and has no git actions.
+   */
+  source: Schema.optional(Schema.Literals(["cloud", "ide"]))
 })
 export type ThreadWorkspaceViewProps = typeof ThreadWorkspaceViewProps.Type
 
@@ -114,8 +121,10 @@ const jsonPost = (body: unknown): RequestInit => ({
 
 const LoadGitStatusCmd = Command.make(
   "threadWorkspace/LoadGitStatus",
-  { args: { sessionId: Schema.String, repoDir: Schema.String }, mode: "switch" },
-  ({ sessionId, repoDir }) => {
+  { args: { sessionId: Schema.String, repoDir: Schema.String, ide: Schema.Boolean }, mode: "switch" },
+  ({ sessionId, repoDir, ide }) => {
+    // The bridge has no git actions, so there is no status to act on.
+    if (ide) return Effect.succeed(ThreadWorkspaceViewMessage.CompletedGitStatus({ status: null }))
     const query = new URLSearchParams()
     if (sessionId.length > 0) query.set("sessionId", sessionId)
     if (repoDir.length > 0) query.set("repoDir", repoDir)
@@ -231,9 +240,23 @@ const GenerateGitTextCmd = Command.make(
 
 const SaveWorkspaceFileCmd = Command.make(
   "threadWorkspace/SaveFile",
-  { args: { sessionId: Schema.String, path: Schema.String, content: Schema.String }, mode: "queue" },
-  ({ sessionId, path, content }) =>
-    fetchSchemaJsonEffect("/api/workspace/file", WorkspaceWriteFileResponse, {
+  {
+    args: { sessionId: Schema.String, path: Schema.String, content: Schema.String, ide: Schema.Boolean },
+    mode: "queue"
+  },
+  ({ sessionId, path, content, ide }) =>
+    ide
+      ? Effect.promise(() =>
+          writeIdeWorkspaceFile(path, content).then(
+            () => ThreadWorkspaceViewMessage.CompletedSaveFile({ ok: true, message: "Saved" }),
+            (error) =>
+              ThreadWorkspaceViewMessage.CompletedSaveFile({
+                ok: false,
+                message: error instanceof Error ? error.message : String(error)
+              })
+          )
+        )
+      : fetchSchemaJsonEffect("/api/workspace/file", WorkspaceWriteFileResponse, {
       ...jsonPost({ sessionId, path, content }),
       method: "PUT"
     }).pipe(
@@ -246,10 +269,10 @@ const SaveWorkspaceFileCmd = Command.make(
 
 const OpenInDesktopEditorCmd = Command.make(
   "threadWorkspace/OpenInEditor",
-  { args: { sessionId: Schema.String, path: Schema.String }, mode: "queue" },
-  ({ sessionId, path }) =>
+  { args: { sessionId: Schema.String, path: Schema.String, ide: Schema.Boolean }, mode: "queue" },
+  ({ sessionId, path, ide }) =>
     Effect.promise(() =>
-      invokeDesktopRpc("workspace.openInEditor", { sessionId, path }).then(
+      (ide ? openIdeWorkspaceFile(path) : invokeDesktopRpc("workspace.openInEditor", { sessionId, path })).then(
         () => ThreadWorkspaceViewMessage.CompletedOpenInEditor({ error: null }),
         (error) =>
           ThreadWorkspaceViewMessage.CompletedOpenInEditor({
@@ -350,7 +373,7 @@ export const ThreadWorkspaceView = Html.component({
       saveNotice: null
     }).run(
       ...($.props.sessionId.trim().length > 0
-        ? [LoadGitStatusCmd.make({ sessionId: $.props.sessionId.trim(), repoDir: "" })]
+        ? [LoadGitStatusCmd.make({ sessionId: $.props.sessionId.trim(), repoDir: "", ide: $.props.source === "ide" })]
         : [])
     ),
   update: {
@@ -361,7 +384,7 @@ export const ThreadWorkspaceView = Html.component({
     SelectedDiffTurn: ($, { turnId }) => $.evolve({ diffTurnId: turnId }),
     SelectedDiffRepo: ($, { repoDir }) =>
       $.evolve({ diffRepoDir: repoDir }).run(
-        LoadGitStatusCmd.make({ sessionId: $.props.sessionId.trim(), repoDir })
+        LoadGitStatusCmd.make({ sessionId: $.props.sessionId.trim(), repoDir, ide: $.props.source === "ide" })
       ),
     ToggledDiffWhitespace: ($, { ignoreWhitespace }) =>
       $.evolve({ diffIgnoreWhitespace: ignoreWhitespace }),
@@ -372,7 +395,11 @@ export const ThreadWorkspaceView = Html.component({
       ),
     RequestedGitStatus: ($) =>
       $.run(
-        LoadGitStatusCmd.make({ sessionId: $.props.sessionId.trim(), repoDir: $.model.diffRepoDir })
+        LoadGitStatusCmd.make({
+          sessionId: $.props.sessionId.trim(),
+          repoDir: $.model.diffRepoDir,
+          ide: $.props.source === "ide"
+        })
       ),
     CompletedGitStatus: ($, { status }) => $.evolve({ gitStatus: status }),
     RequestedGitAction: ($, { request }) =>
@@ -421,7 +448,12 @@ export const ThreadWorkspaceView = Html.component({
     SelectedFile: ($, { path }) => $.evolve({ selectedFile: path, saveError: null, saveNotice: null }),
     RequestedSaveFile: ($, { path, content }) =>
       $.evolve({ savingFile: true, saveError: null, saveNotice: null }).run(
-        SaveWorkspaceFileCmd.make({ sessionId: $.props.sessionId.trim(), path, content })
+        SaveWorkspaceFileCmd.make({
+          sessionId: $.props.sessionId.trim(),
+          path,
+          content,
+          ide: $.props.source === "ide"
+        })
       ),
     CompletedSaveFile: ($, { ok, message }) =>
       $.evolve({
@@ -432,7 +464,11 @@ export const ThreadWorkspaceView = Html.component({
       }),
     RequestedOpenInEditor: ($, { path }) =>
       $.evolve({ saveError: null, saveNotice: null }).run(
-        OpenInDesktopEditorCmd.make({ sessionId: $.props.sessionId.trim(), path })
+        OpenInDesktopEditorCmd.make({
+          sessionId: $.props.sessionId.trim(),
+          path,
+          ide: $.props.source === "ide"
+        })
       ),
     CompletedOpenInEditor: ($, { error }) => $.evolve({ saveError: error }),
     ClickedMentionFileLine: ($, { path, line }) => $.run(MentionFileLineCmd.make({ path, line }))
@@ -510,6 +546,10 @@ export const ThreadWorkspaceView = Html.component({
           props: {
             files: [...data.files],
             diffSource: data.diffSource ?? model.diffSource,
+            // The bridge diffs the uncommitted changes, as they are.
+            ...(props.source === "ide"
+              ? { sources: ["uncommitted" as const], whitespaceToggle: false }
+              : {}),
             branch: data.branch,
             ...(data.baseRef !== undefined
               ? { baseRef: data.baseRef }

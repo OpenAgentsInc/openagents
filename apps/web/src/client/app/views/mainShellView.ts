@@ -43,6 +43,7 @@ import {
   isAgentQModel,
   isFireworksModel,
   isLocalPsionicModel,
+  isNarrowViewport,
   isPsionicErgoLocalModel,
   isPsionicErgoModel,
   isPsionicQwen4Model,
@@ -81,6 +82,11 @@ import {
 import { renderComposerProviderSetupBanner } from "./composerProviderBannersView.ts"
 import { renderSwarmClientPane } from "./swarmClientView.ts"
 import { renderSwarmReadOnlyPane } from "./swarmReadOnlyView.ts"
+import {
+  appThreadViewIsColumn,
+  renderAppThreadViewDock,
+  renderAppThreadViewPane
+} from "./threadViewsView.ts"
 
 export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     setLatestAppVoiceModel(model)
@@ -383,6 +389,13 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             : model.rightPaneMode === "subagent" && activeSubagent !== null
                               ? "subagent"
                               : "closed"
+                      // A view replaces the stream, unless it sits beside it as a column.
+                      const threadViewColumn = appThreadViewIsColumn(
+                        model,
+                        effectiveRightPaneMode !== "closed"
+                      )
+                      const threadViewPane = renderAppThreadViewPane(h, model, threadViewColumn)
+                      const threadViewReplacesStream = threadViewPane !== null && !threadViewColumn
                       return h.div
                         .class("oa-app-content-split")
                         .attrs({
@@ -406,6 +419,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     .class("oa-app-conv-loading")
                     .attrs({ "data-testid": "app-conv-loading" })
                     .children(LoadingIndicator(h, { size: 16, label: "Loading chat" }))
+                : threadViewReplacesStream
+                  ? threadViewPane
                 : hasMessages
                   ? h.div
                       .key("app-thread")
@@ -424,7 +439,11 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               return h.div
                                 .key(msg.id)
                                 .class("oa-app-msg")
-                                .attrs({ "data-role": "user", "data-testid": "app-user-msg" })
+                                .attrs({
+                                  "data-role": "user",
+                                  "data-message-id": msg.id,
+                                  "data-testid": "app-user-msg"
+                                })
                                 .children(
                                   attachments.length > 0
                                     ? MessageAttachmentGallery(h, {
@@ -516,6 +535,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               .class("oa-app-msg")
                               .attrs({
                                 "data-role": "assistant",
+                                "data-message-id": msg.id,
                                 "data-testid": "app-assistant-msg"
                               })
                               .children(
@@ -633,6 +653,10 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                   : showLocalOnlyHomeWidget
                     ? renderLocalOnlyHomeWidget(h, model)
                     : null,
+              // On a phone the dock sits above the composer. On desktop it is in the header.
+              isNarrowViewport()
+                ? h.div.key("app-thread-view-dock").children(renderAppThreadViewDock(h, model))
+                : null,
               h.div.key("app-composer").class("oa-app-composer-wrap").children(
                 h.div.class("oa-app-composer-col").children(
                   renderBackgroundJobsLiveStrip(h, model),
@@ -1120,6 +1144,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                 )
               )
             ),
+            threadViewColumn ? threadViewPane : null,
             effectiveRightPaneMode !== "closed"
               ? renderRightSplitPane(h, model, {
                   effectiveMode: effectiveRightPaneMode,

@@ -1,5 +1,11 @@
 // Firm reason: 6 (Electron main multi-tab PTY terminal IPC domain handlers #14325).
 import type { DesktopTerminalIdeMethod } from "@openagentsinc/shared/electron-bridge.ts"
+import {
+  PTY_MAX_COLS,
+  PTY_MAX_ROWS,
+  PTY_MIN_COLS,
+  PTY_MIN_ROWS
+} from "@openagentsinc/shared/pty-protocol.ts"
 import type { IdeInvokeContext } from "./ipcTypes.ts"
 
 const TERMINAL_METHODS = new Set<DesktopTerminalIdeMethod>([
@@ -11,7 +17,8 @@ const TERMINAL_METHODS = new Set<DesktopTerminalIdeMethod>([
   "ideTermWrite",
   "ideTermInterrupt",
   "ideTermClear",
-  "ideTermRestart"
+  "ideTermRestart",
+  "ideTermResize"
 ])
 
 export function isTerminalIdeMethod(method: string): method is DesktopTerminalIdeMethod {
@@ -93,6 +100,18 @@ export async function handleTerminalIdeInvoke(
       const tabId = typeof params["tabId"] === "string" ? params["tabId"] : undefined
       const tab = await rt.terminalManager.restart(rt.activeCwd, tabId)
       return { ok: true, tab, tabs: rt.terminalManager.listTabs() }
+    }
+
+    // The thread's Terminal view tells the PTY how large its surface is.
+    case "ideTermResize": {
+      const tabId = typeof params["tabId"] === "string" ? params["tabId"] : undefined
+      const cols = typeof params["cols"] === "number" ? Math.floor(params["cols"]) : 0
+      const rows = typeof params["rows"] === "number" ? Math.floor(params["rows"]) : 0
+      if (cols < PTY_MIN_COLS || cols > PTY_MAX_COLS || rows < PTY_MIN_ROWS || rows > PTY_MAX_ROWS) {
+        return { ok: false, error: "Size out of range." }
+      }
+      await rt.terminalManager.resize(cols, rows, tabId)
+      return { ok: true }
     }
   }
 }

@@ -1290,6 +1290,25 @@ export const AppQueuedFollowUp = Schema.Struct({
 })
 export type AppQueuedFollowUp = typeof AppQueuedFollowUp.Type
 
+/** The views of one thread. The view dock switches between them. */
+export const AppThreadViewName = Schema.Literals([
+  "thread",
+  "structure",
+  "changes",
+  "files",
+  "terminal",
+  "preview"
+])
+export type AppThreadViewName = typeof AppThreadViewName.Type
+
+/** The thread views this host backs. A view it cannot back has no tile. */
+export const AppThreadViewCaps = Schema.Struct({
+  changes: Schema.Boolean,
+  files: Schema.Boolean,
+  terminal: Schema.Boolean
+})
+export type AppThreadViewCaps = typeof AppThreadViewCaps.Type
+
 export const AppModel = Schema.Struct({
   authState: AppAuthState,
   authAccountId: Schema.String,
@@ -1320,6 +1339,10 @@ export const AppModel = Schema.Struct({
   /** Focus mode: both sidebars and the header actions are hidden. */
   focusMode: Schema.Boolean,
   preFocusSidebarOpen: Schema.Boolean,
+  threadView: AppThreadViewName,
+  /** The view sits beside the stream at 1440px and wider. */
+  threadViewSplit: Schema.Boolean,
+  threadViewCaps: AppThreadViewCaps,
   recentCollapsed: Schema.Boolean,
   olderConversationsRevealed: Schema.Number,
   settingsOpen: Schema.Boolean,

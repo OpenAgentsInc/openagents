@@ -26,6 +26,8 @@ export type TerminalSplitDirection = typeof TerminalSplitDirection.Type
 export const TerminalWorkspaceProps = Schema.Struct({
   sessionId: Schema.String,
   dockMode: Schema.optional(Schema.Literals(["inspector", "drawer"])),
+  /** False where the host has no bottom drawer to move the terminal to. Default true. */
+  dockToggle: Schema.optional(Schema.Boolean),
   apiBaseUrl: Schema.optional(Schema.String)
 })
 export type TerminalWorkspaceProps = typeof TerminalWorkspaceProps.Type
@@ -621,7 +623,7 @@ export const TerminalWorkspace = Html.component({
               onClick: TerminalWorkspaceMessage.ClickedClearTerminal(),
               children: Icon(h, { name: "trash", size: 12 })
             }),
-            Button(h, {
+            h.props.dockToggle === false ? null : Button(h, {
               color: "secondary",
               variant: "ghost",
               size: "2xs",

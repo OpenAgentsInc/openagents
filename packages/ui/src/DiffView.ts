@@ -562,6 +562,8 @@ const DiffCommentDraftSchema = Schema.Struct({
 export const DiffPanelProps = Schema.Struct({
   files: Schema.Array(WorkspaceDiffFile),
   diffSource: Schema.optional(WorkspaceDiffSourceSchema),
+  /** The sources this host can diff. With one, there is no switcher. Default: all. */
+  sources: Schema.optional(Schema.Array(WorkspaceDiffSourceSchema)),
   branch: Schema.optional(Schema.String),
   baseRef: Schema.optional(Schema.String),
   availableBaseRefs: Schema.optional(Schema.Array(Schema.String)),
@@ -572,6 +574,8 @@ export const DiffPanelProps = Schema.Struct({
   repos: Schema.optional(Schema.Array(WorkspaceDiffRepoSummary)),
   activeRepoDir: Schema.optional(Schema.String),
   ignoreWhitespace: Schema.optional(Schema.Boolean),
+  /** False where the host cannot diff without whitespace: no `Hide whitespace`. Default true. */
+  whitespaceToggle: Schema.optional(Schema.Boolean),
   truncated: Schema.optional(Schema.Boolean),
   loading: Schema.optional(Schema.Boolean),
   unavailableReason: Schema.optional(Schema.String),
@@ -812,6 +816,10 @@ export const DiffPanel = Html.component({
   view: (h, model) => {
     const props = h.props
     const diffSource: WorkspaceDiffSource = props.diffSource ?? "uncommitted"
+    const sourceTabs =
+      props.sources === undefined
+        ? SOURCE_TABS
+        : SOURCE_TABS.filter((tab) => props.sources?.includes(tab.id))
     const ignoreWhitespace = Boolean(props.ignoreWhitespace)
     const repos = props.repos ?? []
     const commits = props.commits ?? []
@@ -930,11 +938,11 @@ export const DiffPanel = Html.component({
       .children(
         // Row 1: 4-Source Switcher + Multi-Repo Picker
         h.div.class("oa-diff-toolbar").children(
-          h.div
+          sourceTabs.length < 2 ? null : h.div
             .class("oa-diff-source-tabs")
             .attrs({ role: "tablist", "aria-label": "Diff source", "data-testid": "diff-source-tabs" })
             .children(
-              ...SOURCE_TABS.map((tab) =>
+              ...sourceTabs.map((tab) =>
                 h.button
                   .key(tab.id)
                   .class("oa-diff-source-tab")
@@ -1052,12 +1060,16 @@ export const DiffPanel = Html.component({
                   checked: model.layout === "split",
                   testId: "diff-layout-toggle"
                 },
-                {
-                  value: "whitespace",
-                  label: "Hide whitespace",
-                  checked: ignoreWhitespace,
-                  testId: "diff-whitespace-toggle"
-                },
+                ...(props.whitespaceToggle === false
+                  ? []
+                  : [
+                      {
+                        value: "whitespace",
+                        label: "Hide whitespace",
+                        checked: ignoreWhitespace,
+                        testId: "diff-whitespace-toggle"
+                      }
+                    ]),
                 {
                   value: "tests",
                   label: "Hide tests",

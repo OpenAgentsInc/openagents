@@ -70,6 +70,8 @@ import {
   AppSwarmModalKind,
   AppSwarmSortColumn,
   AppSwarmSubmitResult,
+  AppThreadViewCaps,
+  AppThreadViewName,
   AppWorkerEvent
 } from "./schemas.ts"
 
@@ -147,6 +149,17 @@ export const AppMsg = UiSchema.TaggedEnum({
   ClosedNavTree: {},
   PickedNavTree: { id: Schema.String },
   ToggledFocusMode: {},
+  SelectedThreadView: { view: AppThreadViewName },
+  ToggledThreadViewSplit: {},
+  OpenedStructurePoint: { messageId: Schema.String, messageIndex: Schema.Number },
+  ThreadViewCapsProbed: { caps: AppThreadViewCaps },
+  SentThreadTerminalSelection: {
+    terminalId: Schema.String,
+    terminalLabel: Schema.String,
+    text: Schema.String,
+    lineStart: Schema.Number,
+    lineEnd: Schema.Number
+  },
   ToggledRecentGroup: {},
   ClickedLoadMoreConversations: {},
   DraftChanged: { value: Schema.String },

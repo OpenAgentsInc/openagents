@@ -5,6 +5,8 @@ import { formatAppConversationTitle, isNarrowViewport } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
 import { type AppModel } from "../schemas.ts"
 import { isAppQwen4InferenceVizEligible } from "../qwen4VizHelpers.ts"
+import { isAppThreadViewDockAvailable, isAppThreadViewSplitWidth } from "../threadViews.ts"
+import { renderAppThreadViewDock } from "./threadViewsView.ts"
 
 /** The place named in the header. A thread shows its own title. */
 export const appHeaderTitle = (model: AppModel): string => {
@@ -99,6 +101,18 @@ export const buildAppHeaderMenu = (model: AppModel): ReadonlyArray<MenuActionIte
           }
         ]
       : []),
+    // A view sits beside the stream at 1440px and wider.
+    ...(isAppThreadViewDockAvailable(model) && isAppThreadViewSplitWidth()
+      ? [
+          {
+            value: "view-split",
+            label: "Split",
+            icon: "panel-right" as const,
+            ...(model.threadViewSplit ? { checked: true } : {}),
+            testId: "app-thread-view-split"
+          }
+        ]
+      : []),
     { value: "focus", label: "Focus", icon: "maximize-2", detail: "⌘.", separatorBefore: true, testId: "app-header-focus-btn" }
   ]
 }
@@ -121,6 +135,8 @@ const appHeaderMenuTarget = (model: AppModel, value: string): AppMsg | undefined
       return AppMsg.ToggledJobPane()
     case "subagents":
       return AppMsg.ToggledSubagentPane()
+    case "view-split":
+      return AppMsg.ToggledThreadViewSplit()
     case "focus":
       return AppMsg.ToggledFocusMode()
     default:
@@ -166,6 +182,8 @@ export const renderAppHeader = (h: Html.H<AppMsg>, model: AppModel, isBusy: bool
         ? { ring: { state: "working" as const, label: "Working" } }
         : {}),
     focus: model.focusMode,
+    // The view dock: the views of this one thread. On a phone it sits above the composer.
+    ...(isNarrowViewport() ? {} : { dock: renderAppThreadViewDock(h, model) }),
     menu: MoreMenu(h, {
       key: "app-header-menu",
       label: "More",

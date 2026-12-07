@@ -3605,6 +3605,12 @@
     padding: 12px 24px;
   }
 
+  /* The desktop and phone shell centres its column: a view takes the full width. */
+  .oa-app-shell > .oa-thread-view {
+    align-self: stretch;
+    width: 100%;
+  }
+
   /* Beside the stream at 1440px and wider. */
   .oa-thread-view[data-column="true"] {
     flex: 0 0 44%;

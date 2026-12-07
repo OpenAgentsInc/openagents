@@ -398,6 +398,7 @@ export type DesktopTerminalIdeMethod =
   | "ideTermInterrupt"
   | "ideTermClear"
   | "ideTermRestart"
+  | "ideTermResize"
 
 export type DesktopSessionIdeMethod =
   | "ideGetState"

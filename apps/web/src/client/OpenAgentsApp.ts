@@ -123,6 +123,8 @@ import { workerCreditsAndProviderHandlers } from "./app/update/workerCreditsAndP
 import { voiceAndTeamsHandlers } from "./app/update/voiceAndTeamsHandlers.ts"
 import { projectsSubagentsAndLocalModelHandlers } from "./app/update/projectsSubagentsAndLocalModelHandlers.ts"
 import { qwen4VizHandlers } from "./app/update/qwen4VizHandlers.ts"
+import { threadViewsHandlers } from "./app/update/threadViewsHandlers.ts"
+import { appThreadViewCapsKey, makeAppThreadViewCapsSubscription } from "./app/threadViews.ts"
 import {
   __setQwen4VizLoaderForTests,
   getActiveMountedQwen4VizScene,
@@ -248,6 +250,9 @@ export const OpenAgentsApp = Html.component({
       navTreeOpen: false,
       focusMode: false,
       preFocusSidebarOpen: true,
+      threadView: "thread" as const,
+      threadViewSplit: false,
+      threadViewCaps: { changes: false, files: false, terminal: false },
       recentCollapsed: false,
       olderConversationsRevealed: 0,
       settingsOpen: false,
@@ -351,9 +356,11 @@ export const OpenAgentsApp = Html.component({
       model.rightPaneMode === "jobs" && model.activeJobId !== null
         ? (model.jobs.find((j) => j.id === model.activeJobId && j.status === "running") ?? null)
         : null
+    const threadViewCapsKey = appThreadViewCapsKey(model)
     return [
       bareWorkerEventsSubscription,
       bareImageEventsSubscription,
+      ...(threadViewCapsKey !== null ? [makeAppThreadViewCapsSubscription(threadViewCapsKey)] : []),
       ...(model.subagents.some((s) => s.status === "running") ||
       model.jobs.some((j) => j.status === "running")
         ? [bareSubagentClockSubscription]
@@ -395,7 +402,8 @@ export const OpenAgentsApp = Html.component({
     ...voiceAndTeamsHandlers,
     ...projectsSubagentsAndLocalModelHandlers,
     ...swarmHandlers,
-    ...qwen4VizHandlers
+    ...qwen4VizHandlers,
+    ...threadViewsHandlers
   },
   view: renderAppAppView
 })

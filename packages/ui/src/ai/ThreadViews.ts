@@ -3,7 +3,7 @@ import type { IconName } from "../Icon.ts"
 import { type MenuActionItem, MoreMenu } from "../Menu.ts"
 import { PanelHeader } from "../PanelHeader.ts"
 import type { UiSlot } from "../types.ts"
-import { ViewDock, type ViewDockItem } from "../ViewDock.ts"
+import { ViewDock, type ViewDockItem, type ViewDockItems } from "../ViewDock.ts"
 
 /**
  * The views of one thread (docs/design/DESIGN-SYSTEM.md §5.9).
@@ -35,6 +35,11 @@ const dockItem = (view: ThreadViewName): ViewDockItem<ThreadViewName> => ({
 export interface ThreadViewDockOptions<Msg> {
   readonly view: ThreadViewName
   readonly onSelect: (view: ThreadViewName) => Msg
+  /**
+   * The views this host can show. A view the host cannot back has no tile.
+   * Thread is always there. Default: all five tiles and Preview.
+   */
+  readonly views?: ReadonlyArray<ThreadViewName> | undefined
   /** Shows `Split`: the view sits beside the stream. Offer it at 1440px and wider only. */
   readonly canSplit?: boolean | undefined
   readonly split?: boolean | undefined
@@ -53,49 +58,64 @@ export interface ThreadViewDockOptions<Msg> {
 export const ThreadViewDock = <Msg>(h: Html.H<Msg>, options: ThreadViewDockOptions<Msg>) => {
   const prefix = options.testId ?? "thread-view"
   const { view } = options
+  const has = (name: ThreadViewName): boolean =>
+    name === "thread" || options.views === undefined || options.views.includes(name)
+  const [a, b, c, d] = (["structure", "changes", "files", "terminal"] as const).filter(has).map(dockItem)
+  const thread = dockItem("thread")
+  // At most five: Thread and the four the host backs.
+  const tiles: ViewDockItems<ThreadViewName> =
+    a === undefined
+      ? [thread]
+      : b === undefined
+        ? [thread, a]
+        : c === undefined
+          ? [thread, a, b]
+          : d === undefined
+            ? [thread, a, b, c]
+            : [thread, a, b, c, d]
+  const menuItems: ReadonlyArray<MenuActionItem> = [
+    ...(has("preview")
+      ? [
+          {
+            value: "preview",
+            label: "Preview",
+            icon: "play" as const,
+            ...(view === "preview" ? { checked: true } : {}),
+            testId: `${prefix}-preview`
+          }
+        ]
+      : []),
+    ...(options.canSplit === true && options.onToggleSplit !== undefined
+      ? [
+          {
+            value: "split",
+            label: "Split",
+            icon: "columns" as const,
+            ...(options.split === true ? { checked: true } : {}),
+            testId: `${prefix}-split`
+          }
+        ]
+      : []),
+    ...(options.more ?? [])
+  ]
   return h.div.class("oa-thread-view-dock").attrs({ "data-testid": `${prefix}-dock-slot` }).children(
     ViewDock(h, {
       key: `${prefix}-dock`,
       label: "Views",
-      items: [
-        dockItem("thread"),
-        dockItem("structure"),
-        dockItem("changes"),
-        dockItem("files"),
-        dockItem("terminal")
-      ],
+      items: tiles,
       value: view,
       size: "dock",
       testId: `${prefix}-dock`,
       onSelect: options.onSelect
     }),
-    options.menu === false ? null : MoreMenu(h, {
+    // An empty `···` would be a dead control.
+    options.menu === false || menuItems.length === 0 ? null : MoreMenu(h, {
       key: `${prefix}-more`,
       label: "More",
       align: "end",
       ...(options.menuSide !== undefined ? { side: options.menuSide } : {}),
       testId: `${prefix}-more`,
-      items: [
-        {
-          value: "preview",
-          label: "Preview",
-          icon: "play",
-          ...(view === "preview" ? { checked: true } : {}),
-          testId: `${prefix}-preview`
-        },
-        ...(options.canSplit === true && options.onToggleSplit !== undefined
-          ? [
-              {
-                value: "split",
-                label: "Split",
-                icon: "columns" as const,
-                ...(options.split === true ? { checked: true } : {}),
-                testId: `${prefix}-split`
-              }
-            ]
-          : []),
-        ...(options.more ?? [])
-      ],
+      items: menuItems,
       onPick: (value) =>
         value === "preview"
           ? options.onSelect(view === "preview" ? "thread" : "preview")
