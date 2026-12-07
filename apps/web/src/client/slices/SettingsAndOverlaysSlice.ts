@@ -19,7 +19,6 @@ import { dispatchComposerPrefill } from "@openagentsinc/ui/composer/prosemirror"
 import { Icon } from "@openagentsinc/ui/icons"
 import {
   Alert,
-  Badge,
   Button,
   ButtonLink,
   Dialog,
@@ -423,24 +422,7 @@ export const renderUiShowcaseOrNotFoundView = (
       .children(
         h.div.class("flex items-center gap-2 min-w-0").children(
           Icon(h, { name: isScrollableUiShowcase ? "palette" : "terminal", size: 16 }),
-          h.h1.class("truncate text-sm font-medium text-primary").children("OpenAgents"),
-          isUiRoute
-            ? Badge(h, {
-                color: "discovery",
-                variant: "soft",
-                size: "sm",
-                pill: true,
-                children: "UI Showcase"
-              })
-            : isUiDesktopKitRoute
-              ? Badge(h, {
-                  color: "info",
-                  variant: "soft",
-                  size: "sm",
-                  pill: true,
-                  children: "Desktop Kit"
-                })
-              : null
+          h.h1.class("truncate text-sm font-medium text-primary").children("OpenAgents")
         ),
         h.div.class("flex items-center gap-1.5").children(
           isScrollableUiShowcase
