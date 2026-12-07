@@ -99,7 +99,16 @@ export interface ProWorkAndSurfaceServiceApi {
     projectId: string,
     rawText: string,
     ctx?: SessionContext | undefined
-  ) => Effect.Effect<CoordinatorMessageResponse | null, ProWorkAndSurfaceError>
+  ) => Effect.Effect<
+    | (CoordinatorMessageResponse & {
+        readonly surface?: {
+          readonly item: ProjectLibraryItem
+          readonly revision: LibraryRevisionRecord
+        }
+      })
+    | null,
+    ProWorkAndSurfaceError
+  >
   readonly tryHandleSessionSurfaceSlash: (
     accountId: string,
     conversationId: string,
@@ -534,14 +543,27 @@ export const makeProWorkAndSurfaceServiceImpl = (
         existingItem.mimeType.includes("profile=mcp-app") &&
         bridgeSummary.length > 0
       ) {
-        const parsedSurface = parseSurfaceSlashCommand(`/surface ${existingItem.title} :: ${existingItem.summary || existingItem.title}`)
+        const rootSummary =
+          history[history.length - 1]?.summary || existingItem.summary || existingItem.title
+        const parsedSurface = parseSurfaceSlashCommand(
+          `/surface ${existingItem.title} :: ${rootSummary}`
+        )
         if (parsedSurface) {
+          const liveWork = [...(workByProject.get(projectId)?.values() ?? [])]
+          const liveIxns = yield* interactionService
+            .listProjectInteractions(accountId, projectId, { state: "open", limit: 12 })
+            .pipe(
+              Effect.map((r) => r.interactions.filter((x) => x.choices.length > 0)),
+              Effect.orElseSucceed(() => [])
+            )
           nextContent = renderInteractiveDecisionSurfaceHtml({
             title: existingItem.title,
             prompt: parsedSurface.prompt,
             options: parsedSurface.options,
             revision: nextRevNumber,
-            decisionNote: bridgeSummary
+            decisionNote: bridgeSummary,
+            workItems: liveWork,
+            interactions: liveIxns
           }).html
         }
       }
@@ -586,11 +608,20 @@ export const makeProWorkAndSurfaceServiceImpl = (
     Effect.gen(function*() {
       const parsed = parseSurfaceSlashCommand(rawText)
       if (!parsed) return null
+      const liveWork = [...(workByProject.get(projectId)?.values() ?? [])]
+      const liveIxns = yield* interactionService
+        .listProjectInteractions(accountId, projectId, { state: "open", limit: 12 })
+        .pipe(
+          Effect.map((r) => r.interactions.filter((x) => x.choices.length > 0)),
+          Effect.orElseSucceed(() => [])
+        )
       const rendered = renderInteractiveDecisionSurfaceHtml({
         title: parsed.title,
         prompt: parsed.prompt,
         options: parsed.options,
-        revision: 1
+        revision: 1,
+        workItems: liveWork,
+        interactions: liveIxns
       })
       const itemId = makePrefixedId("surf")
       const { item, revision } = yield* replaceLibraryDocument(
@@ -662,7 +693,11 @@ export const makeProWorkAndSurfaceServiceImpl = (
           routedThreadId: null,
           routineId: null,
           mergedPrIds: [],
-          proposedPlan: null
+          proposedPlan: null,
+          surface: {
+            item: created.item,
+            revision: created.revision
+          }
         }
       })
 

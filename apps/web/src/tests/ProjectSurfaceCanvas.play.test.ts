@@ -1,0 +1,369 @@
+// Firm reason: 1 (End-to-end HTTP + @effect/ui HtmlPlay verification of MCP Apps live interactive surface canvas host and artv_ revision bridge, #14385).
+// @vitest-environment happy-dom
+import { HtmlPlay } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
+import { describe, expect, it } from "@effect/vitest"
+import { Effect, Layer } from "effect"
+import { HttpRouter, HttpServer } from "effect/http"
+import {
+  MAX_MCP_APP_BRIDGE_BYTES,
+  parseMcpAppBridgeMessage
+} from "@openagentsinc/shared/mcp-apps.ts"
+import { ProjectSurfaceCanvasHost } from "../client/components/ProjectSurfaceCanvasHost.ts"
+import {
+  ExecuteProjectSurfaceBridgeCommand,
+  ProjectSurfaceRevisionsQuery,
+  PublishProjectSurfaceCommand,
+  SurfaceMutationAck
+} from "../client/queries/ProPrimitivesQueries.ts"
+import { ApiRoutes } from "../server/apiRoutes.ts"
+import { AttentionRoutingService } from "../server/AttentionRoutingService.ts"
+import { Auth } from "../server/Auth.ts"
+import { CreditLedgerService } from "../server/CreditLedgerService.ts"
+import { DesktopHostHub } from "../server/DesktopHostHub.ts"
+import { EnvironmentStore } from "../server/EnvironmentStore.ts"
+import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
+import { GitHubPrService } from "../server/GitHubPrService.ts"
+import { GoalVerifier } from "../server/GoalVerifier.ts"
+import { InteractionService } from "../server/InteractionService.ts"
+import { MemoryLedgerStore } from "../server/MemoryLedgerStore.ts"
+import { PlatformV1CoreService } from "../server/PlatformV1CoreService.ts"
+import { PlatformV1ManagedService } from "../server/PlatformV1ManagedService.ts"
+import { ProContextService } from "../server/ProContextService.ts"
+import { ProGovernanceService } from "../server/ProGovernanceService.ts"
+import { ProjectCoordinator } from "../server/ProjectCoordinator.ts"
+import { ProjectWorkspaceStore } from "../server/ProjectWorkspaceStore.ts"
+import { ProWorkAndSurfaceService } from "../server/ProWorkAndSurfaceService.ts"
+import { InteractionsRoutes } from "../server/routes/interactionsRoutes.ts"
+import { PlatformV1CoreRoutes } from "../server/routes/platformV1CoreRoutes.ts"
+import { PlatformV1ManagedRoutes } from "../server/routes/platformV1ManagedRoutes.ts"
+import { ProContextRoutes } from "../server/routes/proContextRoutes.ts"
+import { ProGovernanceRoutes } from "../server/routes/proGovernanceRoutes.ts"
+import { ProjectsRoutes } from "../server/routes/projectsRoutes.ts"
+import { ProWorkAndSurfaceRoutes } from "../server/routes/proWorkAndSurfaceRoutes.ts"
+import { SessionControlRoutes } from "../server/routes/sessionControlRoutes.ts"
+import { TeamsRoutes } from "../server/routes/teamsRoutes.ts"
+import { WorkerBackend } from "../server/SandboxBridge.ts"
+import { SessionEventStore } from "../server/SessionEventStore.ts"
+import { SessionHub } from "../server/SessionHub.ts"
+import { SyncTokenService } from "../server/SyncTokenService.ts"
+import { TeamProjectStore } from "../server/TeamProjectStore.ts"
+import { WorkOSService } from "../server/WorkOSContract.ts"
+import { WorkspaceService } from "../server/WorkspaceService.ts"
+
+const makeHarness = (defaultAccountId = "acct_surface_lead") => {
+  const syncLayer = Layer.sync(SyncTokenService, () => SyncTokenService.makeEphemeral())
+  const baseStores = Layer.mergeAll(
+    Auth.layerDev(defaultAccountId),
+    GoalVerifier.layerFromEnv,
+    SessionEventStore.layerMemory,
+    EnvironmentStore.layerMemory,
+    GitHubConnectionStore.layerMemory,
+    CreditLedgerService.layerFromEnv,
+    MemoryLedgerStore.layerMemory,
+    WorkOSService.layerDisabled,
+    WorkerBackend.layerUnattached(),
+    ProjectWorkspaceStore.layerMemory.pipe(Layer.provideMerge(TeamProjectStore.layerMemory))
+  )
+  const withGitHub = GitHubPrService.layer.pipe(Layer.provideMerge(baseStores))
+  const coreHub = SessionHub.layer.pipe(Layer.provideMerge(withGitHub))
+  const interactionLayer = InteractionService.layerMemory({
+    replyTokenSecret: "surface-canvas-test-secret-0123456789!",
+    publicOrigin: "http://localhost"
+  }).pipe(Layer.provideMerge(coreHub))
+
+  const serverLayer = Layer.mergeAll(
+    ProjectCoordinator.layer.pipe(Layer.provideMerge(coreHub)),
+    interactionLayer,
+    AttentionRoutingService.layer.pipe(Layer.provideMerge(interactionLayer)),
+    ProContextService.layerMemory().pipe(Layer.provideMerge(coreHub)),
+    ProGovernanceService.layerMemory().pipe(Layer.provideMerge(interactionLayer)),
+    ProWorkAndSurfaceService.layerMemory().pipe(Layer.provideMerge(interactionLayer)),
+    PlatformV1CoreService.layerMemory().pipe(Layer.provideMerge(coreHub)),
+    PlatformV1ManagedService.layerMemory().pipe(Layer.provideMerge(interactionLayer)),
+    DesktopHostHub.layerMemory.pipe(Layer.provideMerge(syncLayer)),
+    WorkspaceService.layerFromEnv,
+    HttpServer.layerServices
+  )
+
+  const routes = Layer.mergeAll(
+    ApiRoutes,
+    TeamsRoutes,
+    ProjectsRoutes,
+    InteractionsRoutes,
+    ProContextRoutes,
+    ProGovernanceRoutes,
+    ProWorkAndSurfaceRoutes,
+    PlatformV1CoreRoutes,
+    PlatformV1ManagedRoutes,
+    SessionControlRoutes
+  )
+
+  const webApp = HttpRouter.toWebHandler(routes.pipe(Layer.provide(serverLayer)))
+  const jsonReq = async <T = any>(method: string, urlPath: string, body?: unknown) => {
+    const res = await webApp.handler(
+      new Request(`http://localhost${urlPath}`, {
+        method,
+        headers: {
+          authorization: "Bearer dev-token",
+          ...(body !== undefined ? { "content-type": "application/json" } : {})
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {})
+      })
+    )
+    const json = (await res.json()) as T
+    return { status: res.status, json }
+  }
+  return { jsonReq, dispose: () => webApp.dispose() }
+}
+
+describe("MCP Apps Live Surface Canvas Host & artv_ Revision Bridge (#14385)", () => {
+  it("validates stringified and object JSON-RPC 2.0 frames up to 256 KiB and rejects oversized payloads", () => {
+    const validString = JSON.stringify({
+      jsonrpc: "2.0",
+      id: "bridge_1",
+      method: "tools/call",
+      params: {
+        name: "surface_bridge",
+        arguments: {
+          action: "patch_work_items",
+          summaryNote: "Set Webhook Billing -> keep_reduced",
+          workPatches: [{ workItemId: "work_1", disposition: "keep_reduced" }]
+        }
+      }
+    })
+    const parsedStr = parseMcpAppBridgeMessage(validString)
+    expect(parsedStr?.method).toBe("tools/call")
+    expect(parsedStr?.params?.["name"]).toBe("surface_bridge")
+
+    const parsedObj = parseMcpAppBridgeMessage({
+      jsonrpc: "2.0",
+      id: 2,
+      method: "ui/initialize",
+      params: { protocolVersion: "2026-01-26" }
+    })
+    expect(parsedObj?.method).toBe("ui/initialize")
+
+    const oversized = JSON.stringify({
+      jsonrpc: "2.0",
+      id: "big",
+      method: "ui/message",
+      params: { text: "x".repeat(MAX_MCP_APP_BRIDGE_BYTES + 128) }
+    })
+    expect(parseMcpAppBridgeMessage(oversized)).toBeNull()
+  })
+
+  it("publishes interactive MCP Apps surface with live work items + asks and advances artv_ revisions r1 -> r2 -> r3", async () => {
+    const h = makeHarness()
+    try {
+      const createdProj = await h.jsonReq("POST", "/api/projects", {
+        name: "Launch Scope Canvas",
+        slug: "launch-scope-canvas",
+        githubRepo: "org/launch-scope",
+        description: "Canvas test",
+        instructions: ""
+      })
+      expect(createdProj.status).toBe(200)
+      const projectId = createdProj.json.project.id as string
+
+      // 1. Seed a work item + an open choice interaction
+      const workRes = await h.jsonReq("POST", `/api/projects/${projectId}/work`, {
+        title: "Billing Webhook Retry Pipeline",
+        disposition: "keep_full",
+        timeboxEstimateDays: 12
+      })
+      expect(workRes.status).toBe(201)
+      const workItemId = workRes.json.item.workItemId as string
+
+      const ixnRes = await h.jsonReq("POST", `/api/projects/${projectId}/interactions`, {
+        targetKind: "conversation",
+        targetId: "conv_scope_1",
+        kind: "question",
+        channel: "in_app",
+        recipientRef: "lead@example.com",
+        title: "Rollout Window",
+        prompt: "Pick rollout window for billing webhooks",
+        choices: [
+          { id: "staged_tuesday", label: "Staged Tuesday", recommended: true },
+          { id: "full_friday", label: "Full Friday" }
+        ]
+      })
+      expect(ixnRes.status).toBe(201)
+      const interactionId = ixnRes.json.interaction.interactionId as string
+
+      // 2. Publish `/surface` and verify interactive controls for both work item + open ask
+      const surfRes = await h.jsonReq("POST", `/api/projects/${projectId}/coordinator/message`, {
+        text: "/surface Q1 Scope Tradeoffs :: Keep Full | Reduce Scope | Defer Cycle"
+      })
+      expect(surfRes.status).toBe(200)
+      expect(surfRes.json.surface.revision.revision).toBe(1)
+      expect(surfRes.json.surface.revision.revisionId).toMatch(/^artv_/)
+      const itemId = surfRes.json.surface.item.id as string
+      const r1Html = surfRes.json.surface.revision.content as string
+      expect(r1Html).toContain(`data-testid="surface-work-${workItemId}-keep_reduced"`)
+      expect(r1Html).toContain(`data-testid="surface-ixn-${interactionId}-staged_tuesday"`)
+      expect(r1Html).toContain("oaMcpBridge")
+
+      // 3. Execute bridge action 1: patch work item -> r2
+      const bridge1 = await h.jsonReq(
+        "POST",
+        `/api/projects/${projectId}/library/${itemId}/bridge`,
+        {
+          action: "patch_work_items",
+          summaryNote: "Set Billing Webhook Retry Pipeline -> keep_reduced",
+          workPatches: [{ workItemId, disposition: "keep_reduced" }]
+        }
+      )
+      expect(bridge1.status).toBe(200)
+      expect(bridge1.json.revision.revision).toBe(2)
+      expect(bridge1.json.patchedWorkItemIds).toEqual([workItemId])
+      // Original options remain intact on r2
+      expect(bridge1.json.revision.content).toContain("Keep Full")
+      expect(bridge1.json.revision.content).toContain("Defer Cycle")
+
+      // 4. Execute bridge action 2: resolve open interaction -> r3
+      const bridge2 = await h.jsonReq(
+        "POST",
+        `/api/projects/${projectId}/library/${itemId}/bridge`,
+        {
+          action: "resolve_interactions",
+          summaryNote: "Resolved Rollout Window: Staged Tuesday",
+          interactions: [{ interactionId, choiceId: "staged_tuesday" }]
+        }
+      )
+      expect(bridge2.status).toBe(200)
+      expect(bridge2.json.revision.revision).toBe(3)
+      expect(bridge2.json.resolvedInteractionIds).toEqual([interactionId])
+
+      // 5. Verify immutable artv_ revision history [r3, r2, r1]
+      const revs = await h.jsonReq(
+        "GET",
+        `/api/projects/${projectId}/library/${itemId}/revisions`
+      )
+      expect(revs.status).toBe(200)
+      expect(revs.json.revisions.map((r: any) => r.revision)).toEqual([3, 2, 1])
+    } finally {
+      await h.dispose()
+    }
+  })
+
+  it.effect(
+    "renders ProjectSurfaceCanvasHost, switches between artv_ snapshots (r2 <-> r1), and publishes new surfaces",
+    () =>
+      Effect.gen(function*() {
+        const calls: Array<{ readonly kind: string; readonly payload: unknown }> = []
+        const rev2 = {
+          revisionId: "artv_rev_2",
+          itemId: "surf_1",
+          projectId: "proj_surf",
+          revision: 2,
+          title: "Q1 Scope Canvas",
+          mimeType: "text/html;profile=mcp-app",
+          content: "<!doctype html><html><body><h2>Rev 2 Canvas</h2></body></html>",
+          summary: "Set Billing Webhook -> keep_reduced",
+          bridgeActionSummary: "Set Billing Webhook -> keep_reduced",
+          sha256: "b".repeat(64),
+          byteLength: 62,
+          actorAccountId: "acct_lead",
+          createdMs: 2_000
+        }
+        const rev1 = {
+          revisionId: "artv_rev_1",
+          itemId: "surf_1",
+          projectId: "proj_surf",
+          revision: 1,
+          title: "Q1 Scope Canvas",
+          mimeType: "text/html;profile=mcp-app",
+          content: "<!doctype html><html><body><h2>Rev 1 Canvas</h2></body></html>",
+          summary: "Keep Full | Reduce | Defer",
+          sha256: "a".repeat(64),
+          byteLength: 62,
+          actorAccountId: "acct_lead",
+          createdMs: 1_000
+        }
+
+        const mockLayer = Layer.mergeAll(
+          TestHost.layer(),
+          ProjectSurfaceRevisionsQuery.toLayer(() =>
+            Effect.succeed({
+              itemId: "surf_1",
+              revisions: [rev2, rev1]
+            })
+          ),
+          ExecuteProjectSurfaceBridgeCommand.toLayer((args) =>
+            Effect.sync(() => {
+              calls.push({ kind: "bridge", payload: args })
+              return SurfaceMutationAck.Ok({
+                message: "Canvas updated to r3.",
+                revision: { ...rev2, revisionId: "artv_rev_3", revision: 3 },
+                createdItemId: null
+              })
+            })
+          ),
+          PublishProjectSurfaceCommand.toLayer((args) =>
+            Effect.sync(() => {
+              calls.push({ kind: "publish", payload: args })
+              return SurfaceMutationAck.Ok({
+                message: "Published surface.",
+                revision: null,
+                createdItemId: "surf_2"
+              })
+            })
+          )
+        )
+
+        yield* Effect.gen(function*() {
+          const play = yield* HtmlPlay.make(ProjectSurfaceCanvasHost, {
+            projectId: "proj_surf",
+            libraryItems: [
+              {
+                id: "surf_1",
+                projectId: "proj_surf",
+                kind: "artifact",
+                title: "Q1 Scope Canvas",
+                mimeType: "text/html;profile=mcp-app",
+                content: rev2.content,
+                summary: rev2.summary,
+                folder: "",
+                pinned: false,
+                createdByAccountId: "acct_lead",
+                sourceConversationId: "conv_1",
+                byteLength: 62,
+                comments: [],
+                createdAtMs: 1_000,
+                updatedAtMs: 2_000
+              }
+            ],
+            refresh: 0
+          })
+
+          // Latest revision r2 is selected initially
+          yield* play.expect(Locator.testId("surface-active-revision-badge")).toHaveText("r2")
+          yield* play.expect(Locator.testId("surface-active-rev-id")).toHaveText("artv_rev_2")
+
+          // Switch to historical r1 snapshot and verify historical badge + revision ID update
+          yield* play.click(Locator.testId("surface-rev-pill-1"))
+          yield* play
+            .expect(Locator.testId("surface-active-revision-badge"))
+            .toHaveText("r1 (historical)")
+          yield* play.expect(Locator.testId("surface-active-rev-id")).toHaveText("artv_rev_1")
+
+          // Switch back to latest r2
+          yield* play.click(Locator.testId("surface-rev-pill-2"))
+          yield* play.expect(Locator.testId("surface-active-revision-badge")).toHaveText("r2")
+
+          // Open inline composer and publish a new surface
+          yield* play.click(Locator.testId("new-surface-toggle-btn"))
+          yield* play.type(Locator.testId("surface-title-input"), "Launch Readiness")
+          yield* play.click(Locator.testId("surface-publish-btn"))
+          expect(calls[0]).toMatchObject({
+            kind: "publish",
+            payload: {
+              projectId: "proj_surf",
+              title: "Launch Readiness"
+            }
+          })
+        }).pipe(Effect.provide(mockLayer))
+      })
+  )
+})

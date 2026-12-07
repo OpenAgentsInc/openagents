@@ -28,6 +28,7 @@ import { DesktopTerminalManager } from "./ide/terminal.ts"
 import {
   buildMcpAppFrameDocument,
   DesktopMcpAppRegistry,
+  extractSurfaceBridgeRequest,
   serveMcpAppProtocolRequest
 } from "./mcp/mcpAppProtocol.ts"
 import {
@@ -196,6 +197,48 @@ describe("Desktop Artifact & MCP UI Isolation, Worker PTY/Shell-Path & 5-Invaria
       htmlBody: '<script src="https://cdn.evil.com/x.js"></script><p>ok</p>'
     })
     expect(docDirect).not.toContain("https://cdn.evil.com/x.js")
+
+    // Pro surface revision registration + surface_bridge JSON-RPC extraction (#14385)
+    const surfUrl = registry.registerSurfaceRevision({
+      revisionId: "artv_desk_1",
+      itemId: "surf_desk_1",
+      projectId: "proj_desk",
+      revision: 1,
+      title: "Desktop Scope Surface",
+      mimeType: "text/html;profile=mcp-app",
+      content: "<div>Surface Body</div>",
+      summary: "Keep | Reduce",
+      sha256: "f".repeat(64),
+      byteLength: 23,
+      actorAccountId: "acct_desk",
+      createdMs: 1_000
+    })
+    expect(surfUrl).toBe("oa-mcp-app://panel/pro-surface/surf_desk_1_r1")
+    const surfResp = serveMcpAppProtocolRequest(surfUrl, registry)
+    expect(surfResp.status).toBe(200)
+    expect(await surfResp.text()).toContain("Surface Body")
+
+    const bridgeValidated = registry.receivePostMessage(
+      "oa-mcp-app://panel",
+      JSON.stringify({
+        jsonrpc: "2.0",
+        id: "surf_call_1",
+        method: "tools/call",
+        params: {
+          name: "surface_bridge",
+          arguments: {
+            action: "patch_work_items",
+            summaryNote: "Set API -> keep_reduced",
+            workPatches: [{ workItemId: "work_desk_1", disposition: "keep_reduced" }]
+          }
+        }
+      })
+    )
+    expect(extractSurfaceBridgeRequest(bridgeValidated)).toEqual({
+      action: "patch_work_items",
+      summaryNote: "Set API -> keep_reduced",
+      workPatches: [{ workItemId: "work_desk_1", disposition: "keep_reduced" }]
+    })
   })
 
   it("harvests login-shell PATH off-main-thread without blocking cold start and recovers cleanly when `pty-host` is SIGKILLed", async () => {

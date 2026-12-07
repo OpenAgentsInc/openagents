@@ -7,7 +7,13 @@
  * - Strict protocol lock (`location.protocol === "oa-mcp-app:"`)
  * - String-only `<= 256 KiB` JSON-RPC 2.0 `postMessage` bridge validated on the host via Effect `Schema`
  */
+import {
+  LibraryBridgeActionRequestSchema,
+  type LibraryBridgeActionRequest,
+  type LibraryRevisionRecord
+} from "@openagentsinc/shared/pro-work-and-surfaces.ts"
 import { buildThemedBaseStyleTag } from "@openagentsinc/ui/tokens"
+import { Schema } from "effect"
 import { protocol } from "electron"
 import {
   MAX_MCP_APP_POSTMESSAGE_BYTES,
@@ -118,6 +124,15 @@ export class DesktopMcpAppRegistry {
     return `${MCP_APP_PROTOCOL}://${MCP_APP_HOST}/${k}`
   }
 
+  registerSurfaceRevision(rev: LibraryRevisionRecord): string {
+    return this.registerPanel({
+      namespace: "pro-surface",
+      panelId: `${rev.itemId}_r${rev.revision}`,
+      title: rev.title,
+      htmlBody: rev.content
+    })
+  }
+
   getPanel(namespace: string, panelId: string): RegisteredMcpUiPanel | null {
     return this.panels.get(this.key(namespace, panelId)) ?? null
   }
@@ -143,6 +158,34 @@ export class DesktopMcpAppRegistry {
   clear(): void {
     this.panels.clear()
   }
+}
+
+export const extractSurfaceBridgeRequest = (
+  validation: McpAppPostMessageValidation
+): LibraryBridgeActionRequest | null => {
+  if (!validation.ok) return null
+  const env = validation.envelope
+  if (env.method === "tools/call") {
+    const toolName = typeof env.params?.["name"] === "string" ? env.params["name"] : ""
+    if (toolName !== "surface_bridge") return null
+    try {
+      return Schema.decodeUnknownSync(LibraryBridgeActionRequestSchema)(
+        env.params?.["arguments"] ?? {}
+      )
+    } catch {
+      return null
+    }
+  }
+  if (env.method === "ui/message") {
+    const text = typeof env.params?.["text"] === "string" ? env.params["text"].trim() : ""
+    if (!text) return null
+    return {
+      action: "submit_turn",
+      turnText: text,
+      summaryNote: text.slice(0, 120)
+    }
+  }
+  return null
 }
 
 let sharedMcpAppRegistry: DesktopMcpAppRegistry | null = null

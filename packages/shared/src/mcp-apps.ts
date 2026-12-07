@@ -123,12 +123,40 @@ export const prepareSandboxedMcpAppHtml = (
   return `<!doctype html><html><head>${metaTag}</head><body>${rawHtml}</body></html>`
 }
 
+export const MAX_MCP_APP_BRIDGE_BYTES = 256 * 1024
+
+const utf8ByteLength = (raw: string): number =>
+  new TextEncoder().encode(raw).byteLength
+
 /**
  * Decodes an incoming `window.postMessage` JSON-RPC frame from an MCP App guest iframe.
+ * Accepts both stringified JSON-RPC 2.0 (`oa-mcp-app://` parity) and structured object
+ * frames while enforcing a strict `<= 256 KiB` UTF-8 payload ceiling.
  */
 export const parseMcpAppBridgeMessage = (raw: unknown): McpAppBridgeMessage | null => {
-  const decoded = Schema.decodeUnknownOption(McpAppBridgeRequestSchema)(raw)
-  return decoded._tag === "Some" ? decoded.value : null
+  if (typeof raw === "string") {
+    const trimmed = raw.trim()
+    if (trimmed.length === 0) return null
+    if (utf8ByteLength(raw) > MAX_MCP_APP_BRIDGE_BYTES) return null
+    try {
+      const parsed = JSON.parse(raw) as unknown
+      const decoded = Schema.decodeUnknownOption(McpAppBridgeRequestSchema)(parsed)
+      return decoded._tag === "Some" ? decoded.value : null
+    } catch {
+      return null
+    }
+  }
+  if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+    try {
+      const serialized = JSON.stringify(raw)
+      if (utf8ByteLength(serialized) > MAX_MCP_APP_BRIDGE_BYTES) return null
+    } catch {
+      return null
+    }
+    const decoded = Schema.decodeUnknownOption(McpAppBridgeRequestSchema)(raw)
+    return decoded._tag === "Some" ? decoded.value : null
+  }
+  return null
 }
 
 /**

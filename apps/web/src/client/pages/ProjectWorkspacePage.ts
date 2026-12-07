@@ -66,6 +66,7 @@ import {
 } from "../queries/WorkspaceQueries.ts"
 import { ApprovalCard } from "../components/ApprovalCard.ts"
 import { ProjectInteractionsHost } from "../components/ProjectInteractionsHost.ts"
+import { ProjectSurfaceCanvasHost } from "../components/ProjectSurfaceCanvasHost.ts"
 import { ProjectWorkGraphHost } from "../components/ProjectWorkGraphHost.ts"
 import { ScopedConnectorsHost } from "../components/ScopedConnectorsHost.ts"
 import { ProjectSettingsModal } from "../components/ProjectSettingsModal.ts"
@@ -2871,6 +2872,20 @@ export const ProjectWorkspacePage = Html.component({
                                 ChangedWorkGraph: ({ notice }) =>
                                   ProjectWorkspacePageMessage.NotifiedInteractionsChanged({ notice }),
                                 WorkGraphError: ({ message }) =>
+                                  ProjectWorkspacePageMessage.NotifiedInteractionsError({ message })
+                              }
+                            }),
+                            ProjectSurfaceCanvasHost(h, {
+                              key: `project-surface-canvas-host-${project.id}`,
+                              props: {
+                                projectId: project.id,
+                                libraryItems: workspace.libraryItems,
+                                refresh: model.interactionsRefreshNonce
+                              },
+                              onEmit: {
+                                ChangedSurface: ({ notice }) =>
+                                  ProjectWorkspacePageMessage.NotifiedInteractionsChanged({ notice }),
+                                SurfaceError: ({ message }) =>
                                   ProjectWorkspacePageMessage.NotifiedInteractionsError({ message })
                               }
                             }),
