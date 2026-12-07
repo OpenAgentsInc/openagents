@@ -9,14 +9,31 @@ import { TestClock } from "effect/testing"
 import { UiDesktopKitPage } from "@openagentsinc/ui/showcase"
 import { countFindMatches } from "@openagentsinc/ui/desktop-kit"
 
-describe("Root viewport scroll fix & Decompiled Desktop Kit UI", () => {
-  it("keeps html/body on overflow-x: clip without body overscroll-behavior trap", () => {
+describe("Fixed viewport & Decompiled Desktop Kit UI", () => {
+  it("never scrolls html or body: one fixed inner container scrolls instead", () => {
     const baseCss = fs.readFileSync(path.resolve(process.cwd(), "../../packages/ui/styles/base.css"), "utf8")
     const globalsCss = fs.readFileSync(path.resolve(process.cwd(), "../../packages/ui/styles/globals.css"), "utf8")
 
-    assert.include(baseCss, "overflow-x: clip;")
-    assert.notMatch(baseCss, /body\s*\{[^}]*overflow-x:\s*hidden/s)
-    assert.notMatch(globalsCss, /body\s*\{[^}]*overscroll-behavior:\s*none/s)
+    // html and body are locked, so the browser background can never show.
+    assert.match(
+      globalsCss,
+      /html,\s*body\s*\{[^}]*height:\s*100%;[^}]*overflow:\s*hidden;[^}]*overscroll-behavior:\s*none;[^}]*background:\s*var\(--oa-void\);/s
+    )
+    // The app mount is the one scroll container.
+    assert.match(
+      globalsCss,
+      /#app,\s*\.oa-viewport\s*\{[^}]*position:\s*fixed;[^}]*inset:\s*0;[^}]*overflow-y:\s*auto;[^}]*overscroll-behavior:\s*none;/s
+    )
+    // Nothing in the reset makes html or body a competing scroll container.
+    assert.notMatch(baseCss, /(?:html|body)[^{}]*\{[^}]*overflow(?:-[xy])?:\s*(?:auto|scroll)/s)
+
+    for (const entry of ["index.html", "app.html", "mobile.html"]) {
+      const html = fs.readFileSync(path.resolve(process.cwd(), entry), "utf8")
+      assert.include(html, 'data-theme="dark" data-color-theme="darklit"', entry)
+      assert.include(html, '<meta name="theme-color" content="#000000" />', entry)
+      assert.match(html, /html,\s*body\s*\{[^}]*overflow:\s*hidden;[^}]*background:\s*#000000;/s, entry)
+      assert.include(html, '<div id="app">', entry)
+    }
   })
 
   it("includes verbatim 35-step gray scale, Retina hairlines, and asymmetric hover timings in desktop-kit.css", () => {

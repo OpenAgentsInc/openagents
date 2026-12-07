@@ -16,7 +16,33 @@
     overscroll-behavior: none;
   }
 
-  /* Do NOT put overscroll-behavior: none on body when html is the root viewport scroller */
+  /*
+   * Fixed viewport: the page never scrolls or rubber-bands, so the browser
+   * background is never visible (DESIGN-BIBLE §3.3, "No page bounce").
+   * html and body don't scroll. One inner, fixed, full-size container does:
+   * the app mount (#app), or any element with .oa-viewport.
+   * Content taller than the window scrolls inside that container. Anchor links
+   * still work, because the browser scrolls the nearest scroll container. The
+   * html entry files restore its position on back and forward.
+   */
+  html,
+  body {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    background: var(--oa-void);
+  }
+
+  #app,
+  .oa-viewport {
+    position: fixed;
+    inset: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: none;
+    background: var(--oa-void);
+  }
 
   /* Darklit is the only theme: every themed subtree is dark. */
   [data-theme] {

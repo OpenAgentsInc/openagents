@@ -315,7 +315,7 @@
   }
 
   .oa-avatar[type="button"]:focus-visible {
-    outline: 2px solid var(--avatar-ring-color, var(--color-ring));
+    outline: 1px solid var(--avatar-ring-color, var(--color-ring));
     outline-offset: 2px;
   }
 
@@ -698,7 +698,7 @@
   }
 
   .oa-btn:focus-visible::after {
-    outline: 2px solid var(--button-ring-color, var(--color-ring));
+    outline: 1px solid var(--button-ring-color, var(--color-ring));
     outline-offset: var(--button-ring-offset, 2px);
   }
 
@@ -1335,7 +1335,7 @@
   }
 
   .oa-checkbox:focus-visible {
-    outline: 2px solid var(--color-ring);
+    outline: 1px solid var(--color-ring);
     outline-offset: 2px;
   }
 
@@ -1480,7 +1480,7 @@
   }
 
   .oa-collapsible-trigger:focus-visible {
-    outline: 2px solid var(--color-ring);
+    outline: 1px solid var(--color-ring);
     outline-offset: -2px;
   }
 
@@ -2405,7 +2405,7 @@
   }
 
   .oa-radio-item:focus-visible {
-    outline: 2px solid var(--color-ring);
+    outline: 1px solid var(--color-ring);
     outline-offset: 2px;
   }
 
@@ -2521,7 +2521,7 @@
   }
 
   .oa-segmented-option:focus-visible {
-    outline: 2px solid var(--color-ring);
+    outline: 1px solid var(--color-ring);
     outline-offset: -1px;
   }
 
@@ -2589,7 +2589,7 @@
   }
 
   .oa-select-control:focus-visible {
-    outline: 2px solid var(--color-ring);
+    outline: 1px solid var(--color-ring);
     outline-offset: 2px;
   }
 
@@ -2878,7 +2878,7 @@
   }
 
   .oa-slider-thumb:has(:focus-visible) {
-    outline: 2px solid var(--color-ring);
+    outline: 1px solid var(--color-ring);
     outline-offset: 2px;
   }
 
@@ -2933,7 +2933,7 @@
   }
 
   .oa-switch-track:focus-visible {
-    outline: 2px solid var(--color-ring);
+    outline: 1px solid var(--color-ring);
     outline-offset: 2px;
   }
 
@@ -3082,7 +3082,7 @@
   }
 
   .oa-text-link:focus-visible {
-    outline: 2px solid var(--color-ring);
+    outline: 1px solid var(--color-ring);
     outline-offset: 2px;
   }
 
@@ -3398,7 +3398,7 @@
   }
 
   .oa-tabs-trigger:focus-visible {
-    outline: 2px solid var(--color-ring);
+    outline: 1px solid var(--color-ring);
     outline-offset: -2px;
   }
 

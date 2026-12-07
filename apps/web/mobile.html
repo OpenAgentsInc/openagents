@@ -9,6 +9,17 @@
     <title>OpenAgents</title>
     <meta name="theme-color" content="#000000" />
     <meta name="color-scheme" content="dark" />
+    <style>
+      /* Fixed viewport: the page never scrolls or bounces and the first paint is black. */
+      html,
+      body {
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        overscroll-behavior: none;
+        background: #000000;
+      }
+    </style>
     <link rel="stylesheet" href="/src/styles.mobile.css" />
   </head>
   <body class="bg-surface text-primary antialiased">

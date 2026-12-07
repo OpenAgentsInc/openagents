@@ -347,7 +347,7 @@
 }
 
 [data-slot="trace-collapsible-trigger"]:focus-visible {
-  box-shadow: 0 0 0 2px var(--color-ring);
+  box-shadow: 0 0 0 1px var(--color-ring);
 }
 
 [data-slot="trace-chevron"] {
@@ -696,7 +696,7 @@
 
 [data-slot="composer-send-btn"]:focus-visible,
 [data-slot="composer-stop-btn"]:focus-visible {
-  outline: 2px solid var(--color-ring);
+  outline: 1px solid var(--color-ring);
   outline-offset: 2px;
 }
 

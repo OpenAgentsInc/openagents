@@ -653,29 +653,31 @@ export const buildPublicPageHtml = (page: PublicPageEntry, origin: string): stri
     <style>
       :root { color-scheme: dark; }
       * { box-sizing: border-box; }
-      body { margin: 0; background: #000000; color: #f1efe8; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; line-height: 1.65; -webkit-font-smoothing: antialiased; }
-      .wrap { max-width: 820px; margin: 0 auto; min-height: 100dvh; display: flex; flex-direction: column; border-left: 1px solid #222222; border-right: 1px solid #222222; }
-      header, footer { padding: 16px 28px; border-bottom: 1px solid #222222; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
-      footer { border-bottom: 0; border-top: 1px solid #222222; color: rgba(255,255,255,0.55); margin-top: auto; }
+      /* Fixed viewport: the page never scrolls or bounces. The body is the one scroll container. */
+      html { height: 100%; overflow: hidden; overscroll-behavior: none; background: #000000; color-scheme: dark; }
+      body { position: fixed; inset: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: none; margin: 0; background: #000000; color: #f5f5f7; font-family: "Inter Variable", Inter, ui-sans-serif, system-ui, -apple-system, sans-serif; font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1; line-height: 1.65; -webkit-font-smoothing: antialiased; }
+      .wrap { max-width: 820px; margin: 0 auto; min-height: 100dvh; display: flex; flex-direction: column; border-left: 1px solid rgba(255,255,255,0.09); border-right: 1px solid rgba(255,255,255,0.09); }
+      header, footer { padding: 16px 28px; border-bottom: 1px solid rgba(255,255,255,0.09); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; font-size: 13px; }
+      footer { border-bottom: 0; border-top: 1px solid rgba(255,255,255,0.09); color: #78787e; margin-top: auto; }
       nav { display: flex; flex-wrap: wrap; gap: 16px; }
-      a { color: #f1efe8; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(241,239,232,0.35); }
-      a:hover { text-decoration-color: #f1efe8; }
-      header a, footer a { text-decoration: none; color: rgba(255,255,255,0.68); }
-      header a:hover, footer a:hover, .brand { color: #f1efe8; }
-      .brand { font-weight: 600; letter-spacing: -0.02em; }
+      a { color: #f5f5f7; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: rgba(255,255,255,0.22); }
+      a:hover { text-decoration-color: #f5f5f7; }
+      header a, footer a { text-decoration: none; color: #a8a8ad; }
+      header a:hover, footer a:hover, .brand { color: #f5f5f7; }
+      .brand { font-weight: 500; letter-spacing: -0.02em; }
       main { padding: 36px 28px 48px; }
       h1 { margin: 0 0 18px; font-size: 32px; line-height: 1.15; letter-spacing: -0.03em; }
-      h2 { margin: 32px 0 12px; font-size: 20px; line-height: 1.3; letter-spacing: -0.02em; border-top: 1px solid #1b1b1b; padding-top: 20px; }
+      h2 { margin: 32px 0 12px; font-size: 20px; line-height: 1.3; letter-spacing: -0.02em; border-top: 1px solid rgba(255,255,255,0.09); padding-top: 20px; }
       h3 { margin: 22px 0 8px; font-size: 16px; line-height: 1.35; }
-      p, ul { margin: 0 0 14px; color: rgba(241,239,232,0.86); }
+      p, ul { margin: 0 0 14px; color: #a8a8ad; }
       ul { padding-left: 20px; }
       li { margin-bottom: 6px; }
-      code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; background: #111111; border: 1px solid #222222; padding: 1px 5px; }
-      pre { margin: 0 0 18px; padding: 14px 16px; background: #0a0a0a; border: 1px solid #222222; overflow-x: auto; }
+      code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; background: #111113; border: 1px solid rgba(255,255,255,0.09); padding: 1px 5px; }
+      pre { margin: 0 0 18px; padding: 14px 16px; background: #09090b; border: 1px solid rgba(255,255,255,0.09); overflow-x: auto; }
       pre code { background: transparent; border: 0; padding: 0; font-size: 13px; line-height: 1.55; }
       table { width: 100%; border-collapse: collapse; margin: 0 0 18px; font-size: 14px; }
-      th, td { text-align: left; padding: 10px 12px; border: 1px solid #222222; vertical-align: top; }
-      th { background: #0d0d0d; font-weight: 600; }
+      th, td { text-align: left; padding: 10px 12px; border: 1px solid rgba(255,255,255,0.09); vertical-align: top; }
+      th { background: #09090b; font-weight: 500; }
     </style>
   </head>
   <body>

@@ -11,10 +11,15 @@ import { getDefaultOfflineOutbox } from "./services/OfflineOutbox.ts"
 import { registerStaticAssetServiceWorker } from "./services/ServiceWorkerRegistration.ts"
 import { registerOpenAgentsWebMcp } from "./services/WebMcp.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import { initSpinnerEpoch, installWindowRefocusGuard } from "@openagentsinc/ui/dom"
+import {
+  initSpinnerEpoch,
+  installViewportScrollRestoration,
+  installWindowRefocusGuard
+} from "@openagentsinc/ui/dom"
 
 initSpinnerEpoch()
 installWindowRefocusGuard()
+installViewportScrollRestoration()
 const desktopInstalled = installDesktopHost() || isDesktopHost()
 
 const Services = Layer.mergeAll(

@@ -186,7 +186,7 @@
 }
 
 .oa-composer-attach-btn:focus-within {
-  outline: 2px solid var(--color-ring);
+  outline: 1px solid var(--color-ring);
   outline-offset: 2px;
 }
 
@@ -225,7 +225,7 @@
 }
 
 .oa-composer-voice-btn:focus-visible {
-  outline: 2px solid var(--color-ring);
+  outline: 1px solid var(--color-ring);
   outline-offset: 2px;
 }
 
@@ -473,7 +473,7 @@
 }
 
 .oa-composer-control:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--color-ring);
+  box-shadow: inset 0 0 0 1px var(--color-ring);
 }
 
 .oa-composer-control:disabled {
@@ -543,7 +543,7 @@
 
 .oa-composer-send-btn:focus-visible,
 .oa-composer-steer-btn:focus-visible {
-  outline: 2px solid var(--color-ring);
+  outline: 1px solid var(--color-ring);
   outline-offset: 2px;
 }
 

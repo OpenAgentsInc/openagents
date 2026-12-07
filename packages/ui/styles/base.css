@@ -6,13 +6,11 @@
   :host {
     /* Disallow browsers from synthesizing bold weights when missing */
     font-synthesis-weight: none;
-    /* Use clip (not hidden) so html/body never become competing scroll containers */
-    overflow-x: clip;
+    /* html and body never scroll: see the fixed-viewport rule in globals.css */
     max-width: 100%;
   }
 
   body {
-    overflow-x: clip;
     max-width: 100%;
   }
 
