@@ -45,7 +45,7 @@ HTUN_FLAG_END_STREAM :: cast(u8) 0x01;
 HTUN_MAX_STREAMS    :: 4;
 HTUN_REQ_CAP        :: 524288;
 HTUN_CHUNK_MAX      :: 16384;
-HTUN_FAILOVER_SLOTS :: 16;
+HTUN_FAILOVER_SLOTS :: 32;
 
 HtunPendingUdpFrame :: struct {
   used: bool;
@@ -723,6 +723,10 @@ htun_replay_unacked_over_relay :: (
   plain_scratch: [] u8,
   wire_scratch: [] u8
 ) #effects(all) {
+  sess[0].p2p_active = false;
+  sess[0].p2p_verified = false;
+  sess[0].p2p_has_peer = false;
+  sess[0].p2p_utp_ready = false;
   p2p_utp_mark_direct_down(sess[0].p2p_utp[..]);
   // Replay in ascending udp_seq order
   prev_seq := last_udp_rx_seq;
