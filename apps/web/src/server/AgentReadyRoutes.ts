@@ -13,6 +13,11 @@ import {
 } from "./RateLimitService.ts"
 import { addDeclaredRoute } from "./routes/routeAuth.ts"
 import {
+  AGENT_PLAYBOOKS,
+  buildAgentPlaybookMd,
+  buildAgentsMd
+} from "./AgentOnboardingDocs.ts"
+import {
   API_VERSION,
   buildA2aAgentCard,
   buildAgentSkillMd,
@@ -463,6 +468,19 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
     yield* registerTextRoute("/sitemap.xml", "application/xml; charset=utf-8", buildSitemapXml)
     yield* registerTextRoute("/schemamap.xml", "application/xml; charset=utf-8", buildSchemaMapXml)
     yield* registerTextRoute("/feeds/pages.jsonl", "application/x-ndjson; charset=utf-8", buildPagesFeedJsonl)
+    yield* registerTextRoute("/AGENTS.md", "text/markdown; charset=utf-8", buildAgentsMd, (o) => ({
+      link: `<${o}/AGENTS.md>; rel="canonical", <${o}/llms.txt>; rel="alternate"; type="text/plain", <${o}/.well-known/agent-skills/openagents/SKILL.md>; rel="alternate"; type="text/markdown"`
+    }))
+    for (const playbook of AGENT_PLAYBOOKS) {
+      yield* registerTextRoute(
+        playbook.path,
+        "text/markdown; charset=utf-8",
+        (o) => buildAgentPlaybookMd(playbook.slug, o),
+        (o) => ({
+          link: `<${o}${playbook.path}>; rel="canonical", <${o}/AGENTS.md>; rel="up"; type="text/markdown"`
+        })
+      )
+    }
     yield* registerTextRoute("/llms.txt", "text/plain; charset=utf-8", buildLlmsTxt)
     yield* registerTextRoute("/docs/llms.txt", "text/plain; charset=utf-8", buildDocsLlmsTxt)
     yield* registerTextRoute("/api/llms.txt", "text/plain; charset=utf-8", buildApiLlmsTxt)

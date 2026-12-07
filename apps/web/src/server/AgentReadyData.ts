@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 
 export const CANONICAL_ORIGIN = "https://openagents.com"
-export const LAST_UPDATED = "2026-11-28"
+export const LAST_UPDATED = "2026-12-07"
 export const LAUNCH_DATE_ISO = "2026-11-30T13:00:00-06:00"
 export const API_VERSION = "2026-11-28"
 export const DOCS_ORIGIN = "https://docs.openagents.com"
@@ -47,35 +47,20 @@ export const buildHomeMarkdown = (origin: string): string => {
     },
     `# OpenAgents
 
-One agent workspace for web, mobile & desktop.
+Local-first coding agent workspace for desktop, web, and mobile.
 
-**v1.0.0 Coming Soon** — Launching **Monday, November 30, 2026 at 1:00 PM CT** (\`${LAUNCH_DATE_ISO}\`).
+- **Agent setup:** Point your agent at [\`${o}/AGENTS.md\`](${o}/AGENTS.md) to detect, configure, and steer everything automatically.
+- **Local Agent Q (\`$0.00\`, zero auth):** Runs on local \`psionic-qwen4-serve\`, Tailscale GPUs, or zero-Tailscale E2EE Cloud GPUs with sovereign delegation to Antigravity and Claude.
+- **Team & Cloud:** Optional cloud sandboxes, Slack coding agent, multi-repo Projects v2, and Streamable HTTP MCP (\`2026-07-28\`).
 
-OpenAgents unifies cloud coding sandboxes, local desktop host delegation, multi-repo project coordination, and a typed Model Context Protocol (\`2026-07-28\`) control plane in a single workspace shared across web, mobile, and desktop clients.
+## Resources
 
-## When to use OpenAgents
-
-Use OpenAgents when you need to:
-
-- Run long-lived autonomous coding sessions in isolated cloud Linux sandboxes with real-time streaming across web, desktop, and mobile.
-- Coordinate multi-repository projects with background routines, library artifacts, pull-request tracking, and verifiable hash-chained project memory.
-- Delegate scoped shell commands from cloud agents to your own connected macOS or Linux workstations via revocable host grants.
-- Connect external AI hosts and IDE clients to your workspace over Streamable HTTP MCP (\`POST ${o}/mcp\` or \`POST ${o}/mcp/gateway\`) with OAuth 2.1 and RFC 9728 discovery.
-
-## Key pages and agent resources
-
-- [Documentation](${o}/docs) ([Markdown](${o}/docs.md)) — Quickstart, workspace architecture, and integration guides
-- [MCP Server Reference](${o}/docs/mcp) ([Markdown](${o}/docs/mcp.md)) — Streamable HTTP MCP \`2026-07-28\`, OAuth 2.1, scopes, and progressive gateway
-- [Control Plane REST API](${o}/docs/api) ([Markdown](${o}/docs/api.md)) — Versioned \`/api/v1/\` endpoints, error model, and rate limits
-- [Pricing](${o}/pricing) ([Markdown](${o}/pricing.md)) — Open-source local tier and v1.0.0 cloud USD credits model
-- [Agent Authentication Guide](${o}/auth.md) — Step-by-step discovery and token walkthrough
-- [OpenAPI 3.1 Specification](${o}/openapi.json) — Typed REST contract with \`operationId\`s and RFC 9457 error schemas
-- [llms.txt](${o}/llms.txt) — Curated site index for AI agents ([Docs index](${o}/docs/llms.txt))
-- [ARD Discovery Catalog](${o}/.well-known/ard.json) & [AI Catalog](${o}/.well-known/ai-catalog.json)
-- [MCP Server Card](${o}/mcp/server-card) & [MCP Registry Manifest](${o}/server.json)
-- [Autopilot Reference Docs](${DOCS_ORIGIN}/) — Full Autopilot Desktop & CLI documentation
-- [About](${o}/about) · [Contact](${o}/contact) · [Privacy](${o}/privacy) · [Terms](${o}/terms)
-- [GitHub Organization](https://github.com/OpenAgentsInc) · [openagents.com Repository](https://github.com/OpenAgentsInc/openagents.com)
+- [**AGENTS.md**](${o}/AGENTS.md) — Canonical setup & steering manual for AI agents
+- [Docs](${o}/docs) ([Markdown](${o}/docs.md)) · [MCP](${o}/docs/mcp) ([Markdown](${o}/docs/mcp.md)) · [API](${o}/docs/api) ([Markdown](${o}/docs/api.md))
+- [Pricing](${o}/pricing) ([Markdown](${o}/pricing.md)) · [Agent Auth](${o}/auth.md) · [OpenAPI 3.1](${o}/openapi.json)
+- [llms.txt](${o}/llms.txt) · [Docs index](${o}/docs/llms.txt) · [Agent Skill](${o}/.well-known/agent-skills/openagents/SKILL.md)
+- [ARD Catalog](${o}/.well-known/ard.json) · [AI Catalog](${o}/.well-known/ai-catalog.json) · [MCP Card](${o}/mcp/server-card)
+- [About](${o}/about) · [Contact](${o}/contact) · [Privacy](${o}/privacy) · [Terms](${o}/terms) · [GitHub](https://github.com/OpenAgentsInc)
 
 © 2026 OpenAgents, Inc.`
   )
@@ -730,6 +715,7 @@ export const buildLinkHeader = (origin: string, pagePath = "/"): string => {
   return [
     `<${o}${pagePath}>; rel="canonical"`,
     `<${mdAlt}>; rel="alternate"; type="text/markdown"`,
+    `<${o}/AGENTS.md>; rel="describedby"; type="text/markdown"`,
     `<${o}/llms.txt>; rel="alternate"; type="text/plain"`,
     `<${o}/sitemap.xml>; rel="sitemap"; type="application/xml"`,
     `<${o}/.well-known/ard.json>; rel="ard"; type="application/json"`,
@@ -779,6 +765,7 @@ export const buildSitemapXml = (origin: string): string => {
     { loc: `${o}/contact`, priority: "0.7" },
     { loc: `${o}/privacy`, priority: "0.5" },
     { loc: `${o}/terms`, priority: "0.5" },
+    { loc: `${o}/AGENTS.md`, priority: "1.0" },
     { loc: `${o}/llms.txt`, priority: "0.8" },
     { loc: `${o}/docs/llms.txt`, priority: "0.8" },
     { loc: `${o}/api/llms.txt`, priority: "0.8" },
@@ -799,61 +786,51 @@ export const buildLlmsTxt = (origin: string): string => {
   const o = clean(origin)
   return `# OpenAgents
 
-> One agent workspace for web, mobile & desktop. Isolated cloud Linux sandboxes, multi-repo Projects v2 coordination, desktop workstation delegation, and an MCP 2026-07-28 control plane. Launching v1.0.0 on Monday, November 30, 2026 at 1:00 PM CT.
+> Local-first coding agent workspace for desktop, web, and mobile. Start at \`${o}/AGENTS.md\` for machine-executable setup, local Agent Q (\`$0.00\`, zero auth), Split/Cloud E2EE GPU tunnels, Antigravity & Claude delegation, Slack Agent, and MCP 2026-07-28.
+
+## Start here (agents)
+
+- [**AGENTS.md**](${o}/AGENTS.md) — Canonical Detect -> Act -> Verify setup & steering router
+- [Local Agent Q Playbook](${o}/agents/local-q.md) · [Split & Cloud GPU Tunnels](${o}/agents/gpu-tunnels.md) · [External Delegation](${o}/agents/delegation.md)
+- [MCP & Handoff Playbook](${o}/agents/mcp-and-handoff.md) · [Slack Agent Playbook](${o}/agents/slack.md) · [Cloud Control Plane](${o}/agents/cloud.md)
 
 ## When to use OpenAgents
 
 Reach for OpenAgents when a user or coding agent needs to:
 
-- Execute multi-turn coding, refactoring, testing, or pull-request workflows inside isolated cloud Linux sandboxes with live streaming across web, mobile, and desktop.
-- Manage multi-repository software projects with coordinated sub-threads, scheduled routines, library artifacts, encrypted MCP connectors, and verifiable hash-chained memory.
-- Delegate scoped commands to a user's personal macOS or Linux workstation using revocable host grants.
-- Programmatically create sessions, steer running turns, or invoke project connectors through Streamable HTTP MCP (\`${o}/mcp\`, \`${o}/mcp/gateway\`) or the versioned Control Plane REST API (\`/api/v1/*\`).
+- Run local \`$0.00\` Agent Q coding turns on Apple Silicon, Tailscale GPUs, or zero-Tailscale E2EE Cloud GPUs with zero cloud login required.
+- Delegate isolated worktree patches to Google Antigravity (\`agy acp\`) or Claude Agent SDK with Class-E diff verification and zero-secret \`/mcp/up/\` credentials.
+- Coordinate multi-repo Projects v2, Team Slack coding agents, or cloud Linux sandboxes via Streamable HTTP MCP (\`${o}/mcp\`, \`${o}/mcp/gateway\`) or REST (\`/api/v1/*\`).
 
-Do not use OpenAgents for anonymous unauthenticated code execution: workspace actions require an authenticated account via OAuth 2.1 or a scoped Bearer token.
+Local Desktop & Agent Q require zero account; cloud sandboxes and hosted MCP/REST require OAuth 2.1 or a scoped Bearer token (\`${o}/auth.md\`).
 
 ## Main pages
 
-- [OpenAgents Home](${o}/) ([Markdown](${o}/index.md)) — Product overview and v1.0.0 launch countdown
-- [Documentation](${o}/docs) ([Markdown](${o}/docs.md)) — Quickstart, architecture, CLI/SDK installation, and guides
-- [MCP 2026-07-28 Reference](${o}/docs/mcp) ([Markdown](${o}/docs/mcp.md)) — Control Plane MCP, Progressive Gateway, OAuth 2.1, and scopes
-- [Control Plane REST API](${o}/docs/api) ([Markdown](${o}/docs/api.md)) — \`/api/v1/\` versioning, deprecation policy, RFC 9457 errors, and rate limits
-- [Pricing](${o}/pricing) ([Markdown](${o}/pricing.md)) — $0 open-source local (BYOK) tier and v1.0.0 pay-as-you-go USD credits
-- [About OpenAgents](${o}/about) ([Markdown](${o}/about.md)) — Company, architecture, and open-source repositories
-- [Contact](${o}/contact) ([Markdown](${o}/contact.md)) — Support, security disclosures, and GitHub links
-- [Privacy Policy](${o}/privacy) ([Markdown](${o}/privacy.md))
-- [Terms of Service](${o}/terms) ([Markdown](${o}/terms.md))
+- [OpenAgents Home](${o}/) ([Markdown](${o}/index.md)) — Product overview
+- [Documentation](${o}/docs) ([Markdown](${o}/docs.md)) — Quickstart, architecture, CLI/SDK, and guides
+- [MCP 2026-07-28 Reference](${o}/docs/mcp) ([Markdown](${o}/docs/mcp.md)) — Control Plane MCP, Progressive Gateway, OAuth 2.1
+- [Control Plane REST API](${o}/docs/api) ([Markdown](${o}/docs/api.md)) — \`/api/v1/\`, RFC 9457 errors, rate limits
+- [Pricing](${o}/pricing) ([Markdown](${o}/pricing.md)) — \$0 open-source local tier and pay-as-you-go cloud USD credits
+- [About](${o}/about) · [Contact](${o}/contact) · [Privacy](${o}/privacy) · [Terms](${o}/terms)
 
 ## Modular documentation indexes
 
-- [Control Plane & Docs Index](${o}/docs/llms.txt) — Focused index for docs, MCP 2026-07-28, and agent auth
-- [Control Plane REST API Index](${o}/api/llms.txt) — Focused index for OpenAPI 3.1, \`/api/v1/\` endpoints, errors, and rate limits
-- [Autopilot Desktop & CLI Docs Index](${DOCS_ORIGIN}/llms.txt) — Full reference for Autopilot Desktop and local CLI tooling
+- [Control Plane & Docs Index](${o}/docs/llms.txt) — Docs, MCP 2026-07-28, and agent auth
+- [Control Plane REST API Index](${o}/api/llms.txt) — OpenAPI 3.1, \`/api/v1/\` endpoints, and errors
+- [Autopilot Desktop & CLI Docs Index](${DOCS_ORIGIN}/llms.txt)
 
 ## Agent protocols & machine-readable discovery
 
-- [Agent Authentication Walkthrough](${o}/auth.md) — Step-by-step discovery, registration, token exchange, and revocation
-- [ARD Discovery Catalog](${o}/.well-known/ard.json) — Agentic Resource Discovery v0.91 manifest
-- [AI Catalog](${o}/.well-known/ai-catalog.json) — AI Catalog Standard v1.0 manifest
-- [RFC 9727 API Catalog](${o}/.well-known/api-catalog) — Linkset of API service descriptions and docs
-- [OpenAPI 3.1 Specification](${o}/openapi.json) — Typed Control Plane REST API contract
-- [OAuth 2.0 Protected Resource Metadata (RFC 9728)](${o}/.well-known/oauth-protected-resource)
-- [OAuth 2.0 Authorization Server Metadata (RFC 8414)](${o}/.well-known/oauth-authorization-server)
-- [Control Plane MCP Server Card](${o}/mcp/server-card) (also at [${o}/.well-known/mcp/server-card.json](${o}/.well-known/mcp/server-card.json))
-- [Progressive MCP Gateway Server Card](${o}/mcp/gateway/server-card)
-- [MCP Registry Manifest](${o}/server.json)
-- [A2A Agent Card](${o}/.well-known/agent-card.json)
-- [Agent Skills Discovery Index (v0.2.0)](${o}/.well-known/agent-skills/index.json)
-- [NLWeb Ask Endpoint](${o}/ask) — Natural-language Q&A over OpenAgents documentation (JSON & SSE)
-- [XML Sitemap](${o}/sitemap.xml)
+- [Agent Authentication Walkthrough](${o}/auth.md)
+- [ARD Discovery Catalog](${o}/.well-known/ard.json) · [AI Catalog](${o}/.well-known/ai-catalog.json) · [RFC 9727 API Catalog](${o}/.well-known/api-catalog)
+- [OpenAPI 3.1 Specification](${o}/openapi.json) · [MCP Registry Manifest](${o}/server.json)
+- [OAuth PRM (RFC 9728)](${o}/.well-known/oauth-protected-resource) · [OAuth AS (RFC 8414)](${o}/.well-known/oauth-authorization-server)
+- [Control Plane MCP Card](${o}/mcp/server-card) · [Gateway MCP Card](${o}/mcp/gateway/server-card) · [A2A Card](${o}/.well-known/agent-card.json)
+- [Agent Skills Index (v0.2.0)](${o}/.well-known/agent-skills/index.json) · [NLWeb Ask](${o}/ask) · [Sitemap](${o}/sitemap.xml)
 
 ## Code, SDKs & Skills
 
-- [openagents.com GitHub Repository](https://github.com/OpenAgentsInc/openagents.com)
-- [OpenAgents Core GitHub Repository](https://github.com/OpenAgentsInc/openagents)
-- [Sandbox Provider SDK on npm](https://www.npmjs.com/package/@openagentsinc/ai-sdk-sandbox-openagents)
-- [Product Spec CLI on npm](https://www.npmjs.com/package/@openagentsinc/product-spec)
-- [Published Agent Skills](https://skills.sh/openagentsinc)
+- [OpenAgents Core](https://github.com/OpenAgentsInc/openagents) · [openagents.com](https://github.com/OpenAgentsInc/openagents.com) · [Skills](https://skills.sh/openagentsinc)
 `
 }
 
@@ -1490,9 +1467,9 @@ Use this skill when connecting an AI agent to OpenAgents (${o}).
 
 ## Discovery
 
-1. Read \`${o}/llms.txt\` for the complete site and documentation map.
-2. Read \`${o}/.well-known/ard.json\` or \`${o}/.well-known/ai-catalog.json\` to enumerate MCP servers, OpenAPI specs, and docs surfaces.
-3. Read \`${o}/auth.md\` and \`${o}/.well-known/oauth-protected-resource/mcp\` before calling authenticated endpoints.
+1. Start at \`${o}/AGENTS.md\` for the complete Detect -> Act -> Verify router (local \`$0.00\` Agent Q, Split/Cloud E2EE GPUs, Antigravity/Claude delegation, MCP, and Slack).
+2. Read \`${o}/llms.txt\` or \`${o}/.well-known/ard.json\` to enumerate MCP servers, OpenAPI specs, and docs surfaces.
+3. Read \`${o}/auth.md\` and \`${o}/.well-known/oauth-protected-resource/mcp\` before calling authenticated cloud endpoints.
 
 ## Acting through MCP
 
