@@ -340,6 +340,10 @@
   .oa-row-icon {
     flex: none;
   }
+  /* A leading ring takes the icon's 16px column, so every row's label starts on one line. */
+  .oa-row-main > .oa-ring:first-child {
+    margin-inline: calc((16px - var(--_ring-size)) / 2);
+  }
   .oa-row-control {
     display: inline-flex;
     flex: none;

@@ -144,8 +144,7 @@
     padding: 0 12px 0 8px;
   }
   /* A ring sits in the same 16px column as a row's icon, so labels line up. */
-  .oa-sidebar-profile > .oa-ring,
-  .oa-sidebar .oa-row-main > .oa-ring {
+  .oa-sidebar-profile > .oa-ring {
     margin: 0 3px;
   }
   .oa-sidebar-nav .oa-row,
