@@ -16,12 +16,15 @@
 QS_SCHEMA_SPLIT_ROUTE    :: "openagents.agent-q.split-route.v1";
 QS_SCHEMA_INFER_GATEWAY  :: "openagents.host.infer-gateway.v1";
 QS_SCHEMA_WORKSPACE_TOOL :: "openagents.host.workspace-tool.v1";
+QS_SCHEMA_INFER_TUNNEL   :: "openagents.host.infer-tunnel.v1";
 
 // Target URL classes for Psionic Qwen4 / Agent Q inference routes
-QS_TARGET_DENY           :: 0;
-QS_TARGET_LOOPBACK       :: 1; // http://127.0.0.1:<p> or http://localhost:<p>
-QS_TARGET_TAILNET_DIRECT :: 2; // http://100.64.0.0/10:<p> or http://[fd7a:115c:a1e0::/48]:<p>
-QS_TARGET_TAILNET_HTTPS  :: 3; // https://<node>.<tailnet>.ts.net[:<p>]
+QS_TARGET_DENY                :: 0;
+QS_TARGET_LOOPBACK            :: 1; // http://127.0.0.1:<p> or http://localhost:<p>
+QS_TARGET_TAILNET_DIRECT      :: 2; // http://100.64.0.0/10:<p> or http://[fd7a:115c:a1e0::/48]:<p>
+QS_TARGET_TAILNET_HTTPS       :: 3; // https://<node>.<tailnet>.ts.net[:<p>]
+QS_TARGET_E2EE_TUNNEL         :: 4; // Ephemeral outbound E2EE rendezvous tunnel (oat1_... claim-and-pin)
+QS_TARGET_DIRECT_HTTPS_PINNED :: 5; // Standing public https://<fqdn> with pinned SPKI + one-time claim grant
 
 // Trust tiers for inference egress policy
 QS_TRUST_LOCAL_PROCESS  :: 0; // Same machine loopback
@@ -85,6 +88,72 @@ q_split_admit_inference_target :: (
     return QS_DECISION_DENY;
   }
   return QS_DECISION_ALLOW;
+}
+
+// 1b. Admits both Tailnet and non-Tailscale cloud inference targets (Wave C0, #14410):
+//    - Loopback is admitted locally without remote credentials.
+//    - Tailnet direct & Tailnet HTTPS require verified hostId + active HA_INFER grant +
+//      current epoch + same-owner untagged Tailscale peer identity.
+//    - Ephemeral E2EE tunnel (`QS_TARGET_E2EE_TUNNEL`) requires verified hostId +
+//      active HA_INFER grant + current epoch + completed 2-phase Claim-and-Pin (`has_pinned_tunnel_claim`).
+//      Returns ALLOW when `--zdr` RAM-only mode is verified, else ASK for explicit user confirmation.
+//    - Pinned Direct HTTPS (`QS_TARGET_DIRECT_HTTPS_PINNED`) requires verified hostId +
+//      active HA_INFER grant + current epoch + verified TLS SPKI pin (`has_pinned_tls_spki`).
+//      Returns ALLOW when `--zdr` RAM-only mode is verified, else ASK.
+//    - Unknown/denied target classes always fail closed (DENY).
+q_split_admit_cloud_inference_target :: (
+  target_class: int,
+  has_verified_host_id: bool,
+  has_valid_infer_grant: bool,
+  grant_epoch_current: bool,
+  same_owner_tailnet_peer: bool,
+  has_pinned_tunnel_claim: bool,
+  has_pinned_tls_spki: bool,
+  zdr_verified: bool
+) -> int #effects() {
+  if target_class == QS_TARGET_LOOPBACK {
+    return QS_DECISION_ALLOW;
+  }
+  if target_class == QS_TARGET_TAILNET_DIRECT || target_class == QS_TARGET_TAILNET_HTTPS {
+    if !has_verified_host_id || !has_valid_infer_grant || !grant_epoch_current || !same_owner_tailnet_peer {
+      return QS_DECISION_DENY;
+    }
+    return QS_DECISION_ALLOW;
+  }
+  if target_class == QS_TARGET_E2EE_TUNNEL {
+    if !has_verified_host_id || !has_valid_infer_grant || !grant_epoch_current || !has_pinned_tunnel_claim {
+      return QS_DECISION_DENY;
+    }
+    if !zdr_verified {
+      return QS_DECISION_ASK;
+    }
+    return QS_DECISION_ALLOW;
+  }
+  if target_class == QS_TARGET_DIRECT_HTTPS_PINNED {
+    if !has_verified_host_id || !has_valid_infer_grant || !grant_epoch_current || !has_pinned_tls_spki {
+      return QS_DECISION_DENY;
+    }
+    if !zdr_verified {
+      return QS_DECISION_ASK;
+    }
+    return QS_DECISION_ALLOW;
+  }
+  return QS_DECISION_DENY;
+}
+
+// 1c. Maps a target class to its canonical default trust tier for egress scrubbing.
+//     Unknown/denied classes return -1 so `q_split_admit_egress` fails closed (`QS_EGRESS_DENY`).
+q_split_default_trust_tier :: (target_class: int) -> int #effects() {
+  if target_class == QS_TARGET_LOOPBACK {
+    return QS_TRUST_LOCAL_PROCESS;
+  }
+  if target_class == QS_TARGET_TAILNET_DIRECT || target_class == QS_TARGET_TAILNET_HTTPS {
+    return QS_TRUST_OWNER_TAILNET;
+  }
+  if target_class == QS_TARGET_E2EE_TUNNEL || target_class == QS_TARGET_DIRECT_HTTPS_PINNED {
+    return QS_TRUST_EXTERNAL_CLOUD;
+  }
+  return -1;
 }
 
 // 2. Gates prompt & workspace-context egress across split machines:
@@ -308,10 +377,66 @@ q_split_decide_failover :: (
   #assert q_split_decide_failover(3, true, 0, false) == QS_FAILOVER_ACT_ERROR;
 }
 
+#test "q_split_admit_cloud_inference_target enforces claim-and-pin, SPKI pin, and ZDR gate without Tailscale" {
+  // Loopback allowed locally
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_LOOPBACK, false, false, false, false, false, false, false) == QS_DECISION_ALLOW;
+  // Denied & unknown classes fail closed
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_DENY, true, true, true, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target(-1, true, true, true, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target(6, true, true, true, true, true, true, true) == QS_DECISION_DENY;
+  // Tailnet targets still require same-owner tailnet peer (tunnel/spki pins cannot bypass tailnet check)
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_TAILNET_DIRECT, true, true, true, true, false, false, false) == QS_DECISION_ALLOW;
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_TAILNET_HTTPS, true, true, true, true, false, false, false) == QS_DECISION_ALLOW;
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_TAILNET_DIRECT, false, true, true, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_TAILNET_DIRECT, true, false, true, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_TAILNET_DIRECT, true, true, false, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_TAILNET_DIRECT, true, true, true, false, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_TAILNET_HTTPS, true, true, true, false, true, true, true) == QS_DECISION_DENY;
+  // E2EE tunnel: admits without Tailscale when claim-and-pin holds; asks if ZDR is not verified
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_E2EE_TUNNEL, true, true, true, false, true, false, true) == QS_DECISION_ALLOW;
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_E2EE_TUNNEL, true, true, true, false, true, false, false) == QS_DECISION_ASK;
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_E2EE_TUNNEL, false, true, true, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_E2EE_TUNNEL, true, false, true, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_E2EE_TUNNEL, true, true, false, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_E2EE_TUNNEL, true, true, true, true, false, true, true) == QS_DECISION_DENY;
+  // Direct HTTPS pinned: admits without Tailscale when SPKI pin holds; asks if ZDR is not verified
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_DIRECT_HTTPS_PINNED, true, true, true, false, false, true, true) == QS_DECISION_ALLOW;
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_DIRECT_HTTPS_PINNED, true, true, true, false, false, true, false) == QS_DECISION_ASK;
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_DIRECT_HTTPS_PINNED, false, true, true, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_DIRECT_HTTPS_PINNED, true, false, true, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_DIRECT_HTTPS_PINNED, true, true, false, true, true, true, true) == QS_DECISION_DENY;
+  #assert q_split_admit_cloud_inference_target(QS_TARGET_DIRECT_HTTPS_PINNED, true, true, true, true, true, false, true) == QS_DECISION_DENY;
+}
+
+#test "q_split_default_trust_tier forces cloud targets to external_cloud and unknown classes fail closed" {
+  #assert q_split_default_trust_tier(QS_TARGET_LOOPBACK) == QS_TRUST_LOCAL_PROCESS;
+  #assert q_split_default_trust_tier(QS_TARGET_TAILNET_DIRECT) == QS_TRUST_OWNER_TAILNET;
+  #assert q_split_default_trust_tier(QS_TARGET_TAILNET_HTTPS) == QS_TRUST_OWNER_TAILNET;
+  #assert q_split_default_trust_tier(QS_TARGET_E2EE_TUNNEL) == QS_TRUST_EXTERNAL_CLOUD;
+  #assert q_split_default_trust_tier(QS_TARGET_DIRECT_HTTPS_PINNED) == QS_TRUST_EXTERNAL_CLOUD;
+  #assert q_split_default_trust_tier(QS_TARGET_DENY) == -1;
+  #assert q_split_default_trust_tier(-1) == -1;
+  #assert q_split_default_trust_tier(6) == -1;
+  #assert q_split_admit_egress(q_split_default_trust_tier(QS_TARGET_DENY), false, true, true) == QS_EGRESS_DENY;
+  #assert q_split_admit_egress(q_split_default_trust_tier(QS_TARGET_E2EE_TUNNEL), false, true, false) == QS_EGRESS_ALLOW_SCRUB;
+  #assert q_split_admit_egress(q_split_default_trust_tier(QS_TARGET_E2EE_TUNNEL), true, true, true) == QS_EGRESS_ASK;
+}
+
 #forall "split routing policy never widens beyond fail-closed invariants" tc: -1..<5, h: bool, g: bool, e: bool, o: bool {
   v := q_split_admit_inference_target(tc, h, g, e, o);
   #assert v == QS_DECISION_ALLOW || v == QS_DECISION_DENY;
   if tc != QS_TARGET_LOOPBACK && (!h || !g || !e || !o) {
     #assert v == QS_DECISION_DENY;
+  }
+}
+
+#forall "cloud split routing never admits remote target without host, grant, epoch, and transport proof" tc: -1..<7, h: bool, g: bool, e: bool, p: bool, z: bool {
+  v := q_split_admit_cloud_inference_target(tc, h, g, e, p, p, p, z);
+  #assert v == QS_DECISION_ALLOW || v == QS_DECISION_ASK || v == QS_DECISION_DENY;
+  if tc != QS_TARGET_LOOPBACK && (!h || !g || !e || !p) {
+    #assert v == QS_DECISION_DENY;
+  }
+  if (tc == QS_TARGET_E2EE_TUNNEL || tc == QS_TARGET_DIRECT_HTTPS_PINNED) && h && g && e && p && !z {
+    #assert v == QS_DECISION_ASK;
   }
 }

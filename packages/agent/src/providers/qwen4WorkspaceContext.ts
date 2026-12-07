@@ -14,10 +14,19 @@ export interface Qwen4WorkspaceContextSnippet {
 export interface ResolvePsionicQwen4EndpointOptions {
   /** Allows verified Tailscale direct (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`) and Tailscale HTTPS (`https://*.ts.net`) targets (#14389). Defaults to `false` (loopback-only). */
   readonly allowRemote?: boolean | undefined
+  /** Additionally allows pinned public HTTPS cloud GPU endpoints (`direct_https_pinned`, #14410). Requires `allowRemote: true`. */
+  readonly allowPinnedHttps?: boolean | undefined
+  /** Additionally allows virtual E2EE tunnel origins (`https://<sid>.oa-tunnel.invalid`, #14410). Requires `allowRemote: true`. */
+  readonly allowE2eeTunnel?: boolean | undefined
 }
 
 export interface ResolvedPsionicQwen4Endpoint {
-  readonly targetClass: "loopback" | "tailnet_direct" | "tailnet_https"
+  readonly targetClass:
+    | "loopback"
+    | "tailnet_direct"
+    | "tailnet_https"
+    | "e2ee_tunnel"
+    | "direct_https_pinned"
   readonly origin: string
   readonly chatCompletionsUrl: string
   readonly prefixPrewarmUrl: string
@@ -51,7 +60,10 @@ export const resolvePsionicQwen4Endpoint = (
   } catch {
     throw new Error(`Invalid Psionic Qwen4 base URL: ${rawBaseUrl}`)
   }
-  const targetClass = classifyInferenceBaseUrl(trimmed)
+  const targetClass = classifyInferenceBaseUrl(trimmed, {
+    allowPinnedHttps: opts?.allowRemote === true && opts?.allowPinnedHttps === true,
+    allowE2eeTunnel: opts?.allowRemote === true && opts?.allowE2eeTunnel === true
+  })
   if (targetClass === "deny") {
     const hostname = parsed.hostname.toLowerCase()
     if ((hostname === "127.0.0.1" || hostname === "localhost") && parsed.protocol !== "http:") {
@@ -281,6 +293,8 @@ export const forwardPsionicQwen4WorkspaceContext = async (
     readonly fetchImpl?: typeof fetch | undefined
     readonly timeoutMs?: number | undefined
     readonly allowRemote?: boolean | undefined
+    readonly allowPinnedHttps?: boolean | undefined
+    readonly allowE2eeTunnel?: boolean | undefined
     readonly extraHeaders?: Readonly<Record<string, string>> | undefined
     readonly signRequest?:
       | ((req: {
@@ -294,7 +308,9 @@ export const forwardPsionicQwen4WorkspaceContext = async (
   let targetUrl: string
   try {
     targetUrl = resolvePsionicQwen4WorkspaceContextUrl(rawBaseUrl, {
-      allowRemote: opts?.allowRemote
+      allowRemote: opts?.allowRemote,
+      allowPinnedHttps: opts?.allowPinnedHttps,
+      allowE2eeTunnel: opts?.allowE2eeTunnel
     })
   } catch {
     return { sent: false }
@@ -307,7 +323,8 @@ export const forwardPsionicQwen4WorkspaceContext = async (
     return { sent: false }
   }
   const fetchFn = opts?.fetchImpl ?? globalThis.fetch
-  const timeoutMs = Math.max(50, Math.min(2_500, Math.floor(opts?.timeoutMs ?? 400)))
+  const defaultTimeoutMs = opts?.allowRemote === true ? 2_000 : 400
+  const timeoutMs = Math.max(50, Math.min(5_000, Math.floor(opts?.timeoutMs ?? defaultTimeoutMs)))
   const signedHeaders = opts?.signRequest
     ? opts.signRequest({
         method: "POST",
@@ -492,6 +509,8 @@ export const createQwen4WorkspaceContextTracker = (opts?: {
       sessionID: string,
       pushOpts?: {
         readonly allowRemote?: boolean | undefined
+        readonly allowPinnedHttps?: boolean | undefined
+        readonly allowE2eeTunnel?: boolean | undefined
         readonly extraHeaders?: Readonly<Record<string, string>> | undefined
         readonly scrubText?: ((text: string) => string) | undefined
         readonly signRequest?:
@@ -509,7 +528,9 @@ export const createQwen4WorkspaceContextTracker = (opts?: {
       let targetCtxUrl: string
       try {
         targetCtxUrl = resolvePsionicQwen4WorkspaceContextUrl(rawBaseUrl, {
-          allowRemote: pushOpts?.allowRemote
+          allowRemote: pushOpts?.allowRemote,
+          allowPinnedHttps: pushOpts?.allowPinnedHttps,
+          allowE2eeTunnel: pushOpts?.allowE2eeTunnel
         })
       } catch {
         return
@@ -530,6 +551,8 @@ export const createQwen4WorkspaceContextTracker = (opts?: {
       void forwardPsionicQwen4WorkspaceContext(rawBaseUrl, payload, {
         fetchImpl: opts?.fetchImpl,
         allowRemote: pushOpts?.allowRemote,
+        allowPinnedHttps: pushOpts?.allowPinnedHttps,
+        allowE2eeTunnel: pushOpts?.allowE2eeTunnel,
         extraHeaders: pushOpts?.extraHeaders,
         signRequest: pushOpts?.signRequest
       })

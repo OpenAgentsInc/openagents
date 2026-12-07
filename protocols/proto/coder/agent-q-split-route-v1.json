@@ -29,9 +29,19 @@
         "modelId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "variantId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "preferredTransport": {
-          "enum": ["local_loopback", "tailscale_direct", "tailscale_https", "host_relay"]
+          "enum": [
+            "local_loopback",
+            "tailscale_direct",
+            "tailscale_https",
+            "host_relay",
+            "e2ee_tunnel",
+            "direct_https_pinned"
+          ]
         },
         "tailnetAddress": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "tunnelRelayOrigin": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "tlsSpkiSha256": { "type": "string", "minLength": 43, "maxLength": 64 },
+        "trustTier": { "enum": ["local_process", "owner_tailnet", "external_cloud"] },
         "grantId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "grantEpoch": { "type": "integer", "minimum": 0 }
       }

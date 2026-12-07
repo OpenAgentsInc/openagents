@@ -61,6 +61,10 @@
         "httpsServeUrl": { "type": "string", "maxLength": 256 }
       }
     },
+    "transport": {
+      "enum": ["tailscale_direct", "tailscale_https", "e2ee_tunnel", "direct_https_pinned"]
+    },
+    "zdr": { "type": "boolean" },
     "updatedAtMs": { "type": "integer", "minimum": 0 }
   },
   "golden": {

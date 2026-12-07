@@ -97,6 +97,7 @@ HiGateway :: struct {
   vision_ready: bool;
   tps_x10: int;
   last_probe_ms: int;
+  cached_props: [16384] u8; ncached_props: int;
   replay: [HI_REPLAY_RING] HiReplayEntry;
   replay_head: int;
   clients: [HI_MAX_CLIENTS] HiClient;
@@ -503,7 +504,60 @@ hi_probe_loopback_health :: (gw: [] HiGateway, port: int) -> bool #effects(all) 
   busy := jv_kind(d, jv_get(d, 0, "engine_busy")) == JV_TRUE;
   gw[0].nstate_label = hs_set(gw[0].state_label[..], ifx busy || gw[0].active_slot >= 0 then "busy" else "ready");
   gw[0].upstream_port_active = port;
+  if !busy && gw[0].active_slot < 0 && gw[0].ncached_props == 0 {
+    _ = hi_probe_loopback_props(gw, port, 600);
+  }
   return true;
+}
+
+// Fetches and caches redacted loopback `/props` JSON so `/v1/infer/props` stays lock-free
+// even while `psionic-qwen4-serve` holds its inference mutex (`engine_busy: true`, #14410).
+hi_cache_redacted_props :: (gw: [] HiGateway, raw_json: string) -> bool {
+  if raw_json.count < 2 || raw_json[0] != '{' { return false; }
+  red_n := hi_redact_props_paths(raw_json, gw[0].cached_props[..]);
+  if red_n < 2 { return false; }
+  gw[0].ncached_props = red_n;
+  return true;
+}
+
+hi_probe_loopback_props :: (gw: [] HiGateway, port: int, timeout_ms: int) -> bool #effects(all) {
+  if port < 1 || port > 65535 { return false; }
+  uh := hi_upstream_host(gw);
+  for ch: uh { _ = cxsock_host_push(cast(int) ch); }
+  up := cxsock_connect(port, ifx timeout_ms < 800 then timeout_ms else 800);
+  if up < 0 { return false; }
+  defer { _ = cxsock_close(up); }
+  hi_write_all(up, "GET /props HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+  raw: [16384] u8; rn := 0; dl := cxsock_now_ms() + timeout_ms;
+  while cxsock_now_ms() < dl && rn < raw.count {
+    got := cxsock_read(up, 100);
+    if got == -2 { continue; }
+    if got <= 0 { break; }
+    for b: 0..<got { if rn < raw.count { raw[rn] = cast(u8) cxsock_byte(up, b); rn += 1; } }
+  }
+  if rn < 16 { return false; }
+  rstr := cast(string) raw[0..<rn];
+  bi := -1;
+  for i: 0..<rstr.count - 3 {
+    if rstr[i] == '\r' && rstr[i + 1] == '\n' && rstr[i + 2] == '\r' && rstr[i + 3] == '\n' { bi = i + 4; break; }
+  }
+  if bi < 0 || bi >= rstr.count { return false; }
+  return hi_cache_redacted_props(gw, rstr[bi..<rstr.count]);
+}
+
+hi_write_fallback_props_json :: (gw: [] HiGateway, out: [] u8) -> int {
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "ok"); jo_bool(o[..], true);
+  jo_key(o[..], "cached"); jo_bool(o[..], true);
+  jo_key(o[..], "engine_busy"); jo_bool(o[..], true);
+  back_s := ifx gw[0].nbackend > 0 then cast(string) gw[0].backend[0..<gw[0].nbackend] else "none";
+  jo_key(o[..], "backend"); jo_str(o[..], back_s);
+  jo_key(o[..], "max_ctx"); jo_int(o[..], ifx gw[0].ctx_tokens > 0 then gw[0].ctx_tokens else 262144);
+  jo_key(o[..], "mtp_ready"); jo_bool(o[..], gw[0].mtp_ready);
+  jo_key(o[..], "vision_ready"); jo_bool(o[..], gw[0].vision_ready);
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
 }
 
 hi_probe_gpu_once :: (gw: [] HiGateway) #effects(all) {
@@ -942,31 +996,34 @@ hi_handle_request :: (
     hi_close_client(gw, idx); return;
   }
 
-  // GET /v1/infer/props — loopback proxy stripping host filesystem paths
+  // GET /v1/infer/props — lock-free cached snapshot while busy, else live redacted loopback proxy (#14410)
   if method == "GET" && path == "/v1/infer/props" {
     port := ifx gw[0].upstream_port_active > 0 then gw[0].upstream_port_active else gw[0].cfg[0].upstream_port;
-    uh := hi_upstream_host(gw);
-    for ch: uh { _ = cxsock_host_push(cast(int) ch); }
-    up := cxsock_connect(port, 1500);
-    if up < 0 {
-      hi_send_err(c, 503, "Service Unavailable", "upstream_offline", "psionic-qwen4-serve loopback unreachable.");
+    state_s := cast(string) gw[0].state_label[0..<gw[0].nstate_label];
+    is_busy := gw[0].active_slot >= 0 || state_s == "busy";
+    if is_busy && gw[0].ncached_props > 0 {
+      hi_send_json(c, 200, "OK", cast(string) gw[0].cached_props[0..<gw[0].ncached_props]);
       hi_close_client(gw, idx); return;
     }
-    defer { _ = cxsock_close(up); }
-    hi_write_all(up, "GET /props HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
-    raw: [16384] u8; rn := 0; dl := cxsock_now_ms() + 2000;
-    while cxsock_now_ms() < dl && rn < raw.count {
-      got := cxsock_read(up, 100);
-      if got == -2 { continue; }
-      if got <= 0 { break; }
-      for b: 0..<got { if rn < raw.count { raw[rn] = cast(u8) cxsock_byte(up, b); rn += 1; } }
+    if !is_busy && hi_probe_loopback_props(gw, port, 1500) {
+      hi_send_json(c, 200, "OK", cast(string) gw[0].cached_props[0..<gw[0].ncached_props]);
+      hi_close_client(gw, idx); return;
     }
-    rstr := cast(string) raw[0..<rn];
-    bi := -1;
-    for i: 0..<rstr.count - 3 { if rstr[i] == '\r' && rstr[i + 1] == '\n' && rstr[i + 2] == '\r' && rstr[i + 3] == '\n' { bi = i + 4; break; } }
-    if bi < 0 { hi_send_err(c, 502, "Bad Gateway", "bad_upstream", "Empty /props reply."); hi_close_client(gw, idx); return; }
-    red: [16384] u8; red_n := hi_redact_props_paths(rstr[bi..<rstr.count], red[..]);
-    hi_send_json(c, 200, "OK", cast(string) red[0..<red_n]);
+    if gw[0].ncached_props > 0 {
+      hi_send_json(c, 200, "OK", cast(string) gw[0].cached_props[0..<gw[0].ncached_props]);
+      hi_close_client(gw, idx); return;
+    }
+    if is_busy || hi_probe_loopback_health(gw, port) {
+      if gw[0].ncached_props > 0 {
+        hi_send_json(c, 200, "OK", cast(string) gw[0].cached_props[0..<gw[0].ncached_props]);
+      } else {
+        fb: [512] u8; fn := hi_write_fallback_props_json(gw, fb[..]);
+        if fn > 0 { hi_send_json(c, 200, "OK", cast(string) fb[0..<fn]); }
+        else { hi_send_err(c, 500, "Internal Server Error", "encode_error", "Failed to serialize props fallback."); }
+      }
+      hi_close_client(gw, idx); return;
+    }
+    hi_send_err(c, 503, "Service Unavailable", "upstream_offline", "psionic-qwen4-serve loopback unreachable.");
     hi_close_client(gw, idx); return;
   }
 
@@ -1314,10 +1371,16 @@ hi_cmd_infer :: (args: [] Args, sub: string) -> int #effects(all) {
   #assert hi_replay_admit(gw[..], "req-002", 120000);
   #assert hi_replay_admit(gw[..], "req-001", 200000);
 
-  // 4. Props path redaction strips absolute Linux/macOS host paths to basenames
+  // 4. Props path redaction strips absolute Linux/macOS host paths to basenames & caches lock-free snapshot
   pr_in := "{\"model_path\":\"/home/christopherdavid/.openagents/models/qwen4-35b-a3b/Qwen4-35B-A3B-Q4_K_M.gguf\",\"ok\":true}";
   pr_out: [512] u8; pr_n := hi_redact_props_paths(pr_in, pr_out[..]);
   #assert cast(string) pr_out[0..<pr_n] == "{\"model_path\":\"Qwen4-35B-A3B-Q4_K_M.gguf\",\"ok\":true}";
+  #assert !hi_cache_redacted_props(gw[..], "not-json");
+  #assert hi_cache_redacted_props(gw[..], pr_in);
+  #assert cast(string) gw[0].cached_props[0..<gw[0].ncached_props] == "{\"model_path\":\"Qwen4-35B-A3B-Q4_K_M.gguf\",\"ok\":true}";
+  gw[0].ctx_tokens = 262144; gw[0].mtp_ready = true;
+  fb_p: [512] u8; fb_n := hi_write_fallback_props_json(gw[..], fb_p[..]);
+  #assert fb_n > 20;
 
   // 5. HTTP header + request line parsing
   raw_hdr := "POST /v1/chat/completions?foo=1 HTTP/1.1\r\nHost: 100.74.238.61:47110\r\nx-oa-session-key: abc123\r\n\r\n";

@@ -11,14 +11,18 @@ import { Schema } from "effect"
 export const AGENT_Q_SPLIT_ROUTE_SCHEMA_ID = "openagents.agent-q.split-route.v1" as const
 export const HOST_INFER_GATEWAY_SCHEMA_ID = "openagents.host.infer-gateway.v1" as const
 export const HOST_WORKSPACE_TOOL_SCHEMA_ID = "openagents.host.workspace-tool.v1" as const
+export const HOST_INFER_TUNNEL_SCHEMA_ID = "openagents.host.infer-tunnel.v1" as const
 export const DEFAULT_HOST_TAILNET_RPC_PORT = 47109 as const
 export const DEFAULT_HOST_INFER_GATEWAY_PORT = 47110 as const
+export const CLOUD_TUNNEL_INVITE_PREFIX = "oat1_" as const
 
 export const QInferenceTransportKind = Schema.Literals([
   "local_loopback",
   "tailscale_direct",
   "tailscale_https",
-  "host_relay"
+  "host_relay",
+  "e2ee_tunnel",
+  "direct_https_pinned"
 ])
 export type QInferenceTransportKind = typeof QInferenceTransportKind.Type
 
@@ -35,6 +39,39 @@ export const QSecretEgressPolicy = Schema.Literals([
 ])
 export type QSecretEgressPolicy = typeof QSecretEgressPolicy.Type
 
+export const QSplitTrustTier = Schema.Literals([
+  "local_process",
+  "owner_tailnet",
+  "external_cloud"
+])
+export type QSplitTrustTier = typeof QSplitTrustTier.Type
+
+export const QCloudAttestationKind = Schema.Literals([
+  "none",
+  "tdx",
+  "sev_snp",
+  "nvidia_cc"
+])
+export type QCloudAttestationKind = typeof QCloudAttestationKind.Type
+
+export const QCloudTunnelInvite = Schema.Struct({
+  v: Schema.Literal(1),
+  /** Stateless rendezvous relay origin (`https://<fqdn>` or local loopback test relay). */
+  r: Schema.String,
+  /** 128-bit lowercase hex session routing ID. */
+  s: Schema.String,
+  /** 32-byte X25519 host public key (64 lowercase hex chars). */
+  h: Schema.String,
+  /** 256-bit one-time Phase-1 claim secret (64 lowercase hex chars, burned on first claim). */
+  k: Schema.String,
+  /** Claim window expiration timestamp in epoch milliseconds. */
+  exp: Schema.Number,
+  label: Schema.optional(Schema.String),
+  zdr: Schema.optional(Schema.Boolean),
+  att: Schema.optional(QCloudAttestationKind)
+})
+export type QCloudTunnelInvite = typeof QCloudTunnelInvite.Type
+
 export const QInferenceTarget = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("local"),
@@ -48,6 +85,9 @@ export const QInferenceTarget = Schema.Union([
     variantId: Schema.optional(Schema.String),
     preferredTransport: Schema.optional(QInferenceTransportKind),
     tailnetAddress: Schema.optional(Schema.String),
+    tunnelRelayOrigin: Schema.optional(Schema.String),
+    tlsSpkiSha256: Schema.optional(Schema.String),
+    trustTier: Schema.optional(QSplitTrustTier),
     grantId: Schema.optional(Schema.String),
     grantEpoch: Schema.optional(Schema.Number)
   })
@@ -83,11 +123,205 @@ export const QSplitSessionBinding = Schema.Struct({
 })
 export type QSplitSessionBinding = typeof QSplitSessionBinding.Type
 
-export type QSplitTargetUrlClass = "deny" | "loopback" | "tailnet_direct" | "tailnet_https"
-export type QSplitTrustTier = "local_process" | "owner_tailnet" | "external_cloud"
+export type QSplitTargetUrlClass =
+  | "deny"
+  | "loopback"
+  | "tailnet_direct"
+  | "tailnet_https"
+  | "e2ee_tunnel"
+  | "direct_https_pinned"
 export type QSplitDecision = "allow" | "ask" | "deny"
 export type QSplitEgressVerdict = "deny" | "ask" | "allow_raw" | "allow_scrub"
 export type QSplitFailoverAction = "error" | "prompt" | "use_local"
+
+export interface ClassifyInferenceBaseUrlOptions {
+  /** Admits public non-Tailscale `https://<fqdn>` origins as `"direct_https_pinned"` (still rejects IPs, private/internal domains, userinfo, and HTTP). */
+  readonly allowPinnedHttps?: boolean | undefined
+  /** Admits RFC-2606 non-routable virtual E2EE tunnel origins (`https://<32-hex-sid>.oa-tunnel.invalid`) as `"e2ee_tunnel"`. */
+  readonly allowE2eeTunnel?: boolean | undefined
+}
+
+export const E2EE_TUNNEL_VIRTUAL_HOST_SUFFIX = ".oa-tunnel.invalid" as const
+
+export const makeE2eeTunnelVirtualOrigin = (sessionId: string): string => {
+  const clean = sessionId.trim().toLowerCase()
+  if (!/^[0-9a-f]{32}$/.test(clean)) {
+    throw new Error("E2EE tunnel session ID must be 32 lowercase hex characters.")
+  }
+  return `https://${clean}${E2EE_TUNNEL_VIRTUAL_HOST_SUFFIX}`
+}
+
+export const isE2eeTunnelVirtualHostname = (rawHost: string): boolean => {
+  const host = rawHost.trim().toLowerCase().replace(/\.$/, "")
+  return /^[0-9a-f]{32}\.oa-tunnel\.invalid$/.test(host)
+}
+
+const RESERVED_PRIVATE_DOMAIN_SUFFIXES = [
+  ".local",
+  ".localhost",
+  ".internal",
+  ".localdomain",
+  ".lan",
+  ".home.arpa",
+  ".invalid",
+  ".example",
+  ".test",
+  ".ts.net"
+] as const
+
+/**
+ * Returns true strictly for public internet DNS hostnames suitable for pinned HTTPS
+ * cloud GPU endpoints or relay origins. Rejects IPv4/IPv6 literals, single-label
+ * intranet names, cloud metadata hostnames (`metadata.google.internal`), `.local`,
+ * `.internal`, and `.ts.net` (which is classified separately as `tailnet_https`).
+ */
+export const isPublicHttpsHostname = (rawHost: string): boolean => {
+  const host = rawHost.trim().toLowerCase().replace(/\.$/, "")
+  if (host.length < 4 || host.length > 253) return false
+  if (host.includes(":") || host.includes("[") || host.includes("]")) return false
+  if (host === "localhost" || host === "metadata" || host === "metadata.google.internal") return false
+  for (const suffix of RESERVED_PRIVATE_DOMAIN_SUFFIXES) {
+    if (host.endsWith(suffix)) return false
+  }
+  const labels = host.split(".")
+  if (labels.length < 2) return false
+  // Reject IPv4 literals (all-numeric TLD or dotted quads)
+  const tld = labels[labels.length - 1]!
+  if (!/^[a-z]{2,63}$/.test(tld)) return false
+  return labels.every((lbl) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(lbl))
+}
+
+export const isValidTunnelRelayOrigin = (
+  rawOrigin: string,
+  opts?: { readonly allowLoopback?: boolean | undefined }
+): boolean => {
+  const trimmed = rawOrigin.trim()
+  if (trimmed.length === 0 || trimmed.length > 256) return false
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    return false
+  }
+  if (parsed.username.length > 0 || parsed.password.length > 0) return false
+  if (parsed.search.length > 0 || parsed.hash.length > 0) return false
+  if (parsed.pathname !== "" && parsed.pathname !== "/") return false
+  const hostname = parsed.hostname.toLowerCase()
+  if (parsed.protocol === "https:") {
+    return isPublicHttpsHostname(hostname) || isTailscaleMagicDnsHostname(hostname)
+  }
+  if (parsed.protocol === "http:" && opts?.allowLoopback !== false) {
+    return hostname === "127.0.0.1" || hostname === "localhost"
+  }
+  return false
+}
+
+const bytesToBase64Url = (bytes: Uint8Array): string => {
+  let binary = ""
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]!)
+  }
+  const b64 =
+    typeof Buffer !== "undefined"
+      ? Buffer.from(bytes).toString("base64")
+      : btoa(binary)
+  return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "")
+}
+
+const base64UrlToBytes = (raw: string): Uint8Array | null => {
+  if (!/^[A-Za-z0-9_-]+$/.test(raw)) return null
+  const padLen = (4 - (raw.length % 4)) % 4
+  const b64 = raw.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat(padLen)
+  try {
+    if (typeof Buffer !== "undefined") {
+      return new Uint8Array(Buffer.from(b64, "base64"))
+    }
+    const bin = atob(b64)
+    const out = new Uint8Array(bin.length)
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
+    return out
+  } catch {
+    return null
+  }
+}
+
+export const validateCloudTunnelInvite = (
+  invite: QCloudTunnelInvite,
+  opts?: { readonly allowLoopbackRelay?: boolean | undefined }
+): QCloudTunnelInvite => {
+  if (invite.v !== 1) {
+    throw new Error(`Unsupported cloud tunnel invite version: ${String(invite.v)}`)
+  }
+  const normalizedOrigin = invite.r.trim().replace(/\/+$/, "")
+  if (!isValidTunnelRelayOrigin(normalizedOrigin, { allowLoopback: opts?.allowLoopbackRelay })) {
+    throw new Error(`Disallowed tunnel relay origin: ${invite.r}`)
+  }
+  const s = invite.s.trim().toLowerCase()
+  if (!/^[0-9a-f]{32}$/.test(s)) {
+    throw new Error("Invalid tunnel invite sessionId (expected 32 lowercase hex chars).")
+  }
+  const h = invite.h.trim().toLowerCase()
+  if (!/^[0-9a-f]{64}$/.test(h)) {
+    throw new Error("Invalid tunnel invite hostPubkey (expected 64 lowercase hex chars).")
+  }
+  const k = invite.k.trim().toLowerCase()
+  if (!/^[0-9a-f]{64}$/.test(k)) {
+    throw new Error("Invalid tunnel invite claimSecret (expected 64 lowercase hex chars).")
+  }
+  if (!Number.isSafeInteger(invite.exp) || invite.exp <= 0) {
+    throw new Error("Invalid tunnel invite expiration timestamp.")
+  }
+  const label =
+    typeof invite.label === "string" && invite.label.trim().length > 0
+      ? invite.label.trim().slice(0, 128)
+      : undefined
+  return {
+    v: 1,
+    r: normalizedOrigin,
+    s,
+    h,
+    k,
+    exp: invite.exp,
+    ...(label !== undefined ? { label } : {}),
+    ...(typeof invite.zdr === "boolean" ? { zdr: invite.zdr } : {}),
+    ...(invite.att !== undefined ? { att: invite.att } : {})
+  }
+}
+
+export const encodeCloudTunnelInvite = (
+  invite: QCloudTunnelInvite,
+  opts?: { readonly allowLoopbackRelay?: boolean | undefined }
+): string => {
+  const valid = validateCloudTunnelInvite(invite, opts)
+  const json = JSON.stringify(valid)
+  const bytes = new TextEncoder().encode(json)
+  return `${CLOUD_TUNNEL_INVITE_PREFIX}${bytesToBase64Url(bytes)}`
+}
+
+export const decodeCloudTunnelInvite = (
+  rawInvite: string,
+  opts?: { readonly allowLoopbackRelay?: boolean | undefined }
+): QCloudTunnelInvite => {
+  const trimmed = rawInvite.trim()
+  if (trimmed.length <= CLOUD_TUNNEL_INVITE_PREFIX.length || trimmed.length > 2048) {
+    throw new Error("Invalid oat1_ cloud tunnel invite length.")
+  }
+  if (!trimmed.startsWith(CLOUD_TUNNEL_INVITE_PREFIX)) {
+    throw new Error(`Cloud tunnel invite must start with "${CLOUD_TUNNEL_INVITE_PREFIX}".`)
+  }
+  const payloadBytes = base64UrlToBytes(trimmed.slice(CLOUD_TUNNEL_INVITE_PREFIX.length))
+  if (!payloadBytes || payloadBytes.length === 0) {
+    throw new Error("Malformed base64url payload in oat1_ cloud tunnel invite.")
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(payloadBytes))
+  } catch {
+    throw new Error("Malformed JSON payload in oat1_ cloud tunnel invite.")
+  }
+  const decoded = Schema.decodeUnknownSync(QCloudTunnelInvite)(parsed)
+  return validateCloudTunnelInvite(decoded, opts)
+}
 
 export const isTailscaleIpv4 = (rawIp: string): boolean => {
   const ip = rawIp.trim()
@@ -126,8 +360,13 @@ export const isTailscaleMagicDnsHostname = (rawHost: string): boolean => {
  * Classifies an inference base URL strictly matching `runtime/agent/q_split_routing.coax`.
  * Fail-closed: rejects credentials/userinfo, link-local (169.254.0.0/16, fe80::/10),
  * 0.0.0.0, RFC1918 LAN, public plaintext HTTP, and malformed URLs.
+ * Non-Tailscale cloud endpoints (`direct_https_pinned`, `e2ee_tunnel`) are ONLY admitted
+ * when explicitly enabled via `opts`.
  */
-export const classifyInferenceBaseUrl = (rawBaseUrl: string): QSplitTargetUrlClass => {
+export const classifyInferenceBaseUrl = (
+  rawBaseUrl: string,
+  opts?: ClassifyInferenceBaseUrlOptions
+): QSplitTargetUrlClass => {
   const trimmed = rawBaseUrl.trim()
   if (trimmed.length === 0) return "deny"
   let parsed: URL
@@ -153,7 +392,69 @@ export const classifyInferenceBaseUrl = (rawBaseUrl: string): QSplitTargetUrlCla
     if (isTailscaleMagicDnsHostname(hostname)) {
       return "tailnet_https"
     }
+    if (opts?.allowE2eeTunnel === true && isE2eeTunnelVirtualHostname(hostname)) {
+      return "e2ee_tunnel"
+    }
+    if (opts?.allowPinnedHttps === true && isPublicHttpsHostname(hostname)) {
+      return "direct_https_pinned"
+    }
     return "deny"
+  }
+  return "deny"
+}
+
+export const defaultTrustTierForTargetClass = (
+  targetClass: QSplitTargetUrlClass
+): QSplitTrustTier | null => {
+  if (targetClass === "loopback") return "local_process"
+  if (targetClass === "tailnet_direct" || targetClass === "tailnet_https") return "owner_tailnet"
+  if (targetClass === "e2ee_tunnel" || targetClass === "direct_https_pinned") return "external_cloud"
+  return null
+}
+
+export const admitCloudSplitInferenceTarget = (input: {
+  readonly targetClass: QSplitTargetUrlClass
+  readonly hasVerifiedHostId: boolean
+  readonly hasValidInferGrant: boolean
+  readonly grantEpochCurrent: boolean
+  readonly sameOwnerTailnetPeer: boolean
+  readonly hasPinnedTunnelClaim: boolean
+  readonly hasPinnedTlsSpki: boolean
+  readonly zdrVerified: boolean
+}): QSplitDecision => {
+  if (input.targetClass === "loopback") return "allow"
+  if (input.targetClass === "tailnet_direct" || input.targetClass === "tailnet_https") {
+    if (
+      !input.hasVerifiedHostId ||
+      !input.hasValidInferGrant ||
+      !input.grantEpochCurrent ||
+      !input.sameOwnerTailnetPeer
+    ) {
+      return "deny"
+    }
+    return "allow"
+  }
+  if (input.targetClass === "e2ee_tunnel") {
+    if (
+      !input.hasVerifiedHostId ||
+      !input.hasValidInferGrant ||
+      !input.grantEpochCurrent ||
+      !input.hasPinnedTunnelClaim
+    ) {
+      return "deny"
+    }
+    return input.zdrVerified ? "allow" : "ask"
+  }
+  if (input.targetClass === "direct_https_pinned") {
+    if (
+      !input.hasVerifiedHostId ||
+      !input.hasValidInferGrant ||
+      !input.grantEpochCurrent ||
+      !input.hasPinnedTlsSpki
+    ) {
+      return "deny"
+    }
+    return input.zdrVerified ? "allow" : "ask"
   }
   return "deny"
 }

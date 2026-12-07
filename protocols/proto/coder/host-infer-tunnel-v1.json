@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.host.infer-tunnel.v1",
+  "title": "Non-Tailscale Ephemeral E2EE Inference Tunnel & Cloud Invite Contract",
+  "note": "Pinned profile for stateless rendezvous relay, 2-phase Claim-and-Pin oat1_ invites, and cloud GPU tunnel descriptors (docs/agent-q/CLOUD_GPU_TUNNEL_SPEC.md, #14410 Wave C0).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "relayOrigin",
+    "sessionId",
+    "hostPubkeyHex",
+    "claimExpiresAtMs",
+    "zdr",
+    "trustTier"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.host.infer-tunnel.v1" },
+    "version": { "const": 1 },
+    "relayOrigin": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "sessionId": { "type": "string", "pattern": "^[0-9a-f]{32}$" },
+    "hostPubkeyHex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "claimExpiresAtMs": { "type": "integer", "minimum": 1 },
+    "hostLabel": { "type": "string", "maxLength": 128 },
+    "gpuName": { "type": "string", "maxLength": 128 },
+    "zdr": { "type": "boolean" },
+    "trustTier": { "enum": ["external_cloud"] },
+    "attestationKind": { "enum": ["none", "tdx", "sev_snp", "nvidia_cc"] }
+  },
+  "golden": {
+    "schema": "openagents.host.infer-tunnel.v1",
+    "version": 1,
+    "relayOrigin": "https://tunnel.openagents.com",
+    "sessionId": "0123456789abcdef0123456789abcdef",
+    "hostPubkeyHex": "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+    "claimExpiresAtMs": 1796600300000,
+    "hostLabel": "gcp-pro6000-spot",
+    "gpuName": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+    "zdr": true,
+    "trustTier": "external_cloud",
+    "attestationKind": "none"
+  }
+}

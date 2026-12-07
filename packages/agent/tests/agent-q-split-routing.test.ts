@@ -99,4 +99,55 @@ describe("Psionic Qwen4 split endpoint admission & remote workspace-context push
     await new Promise((r) => setTimeout(r, 10))
     expect(calls).toHaveLength(1)
   })
+
+  it("supports pinned public HTTPS & E2EE tunnel origins and gives remote workspace-context pushes 2s default timeout (#14410)", async () => {
+    const sid = "0123456789abcdef0123456789abcdef"
+    const tunnelOrigin = `https://${sid}.oa-tunnel.invalid`
+
+    // Refused unless explicitly opted in alongside allowRemote
+    expect(() => resolvePsionicQwen4Endpoint("https://pro6000.openagents.com", { allowRemote: true })).toThrow()
+    expect(() => resolvePsionicQwen4Endpoint(tunnelOrigin, { allowRemote: true })).toThrow()
+
+    const pinned = resolvePsionicQwen4Endpoint("https://pro6000.openagents.com", {
+      allowRemote: true,
+      allowPinnedHttps: true
+    })
+    expect(pinned.targetClass).toBe("direct_https_pinned")
+    expect(pinned.isRemote).toBe(true)
+    expect(pinned.cancelUrl).toBe("https://pro6000.openagents.com/v1/infer/cancel")
+    expect(pinned.propsUrl).toBe("https://pro6000.openagents.com/v1/infer/props")
+
+    const tunnel = resolvePsionicQwen4Endpoint(tunnelOrigin, {
+      allowRemote: true,
+      allowE2eeTunnel: true
+    })
+    expect(tunnel.targetClass).toBe("e2ee_tunnel")
+    expect(tunnel.isRemote).toBe(true)
+    expect(tunnel.chatCompletionsUrl).toBe(`${tunnelOrigin}/v1/chat/completions`)
+    expect(tunnel.cancelUrl).toBe(`${tunnelOrigin}/v1/infer/cancel`)
+    expect(tunnel.propsUrl).toBe(`${tunnelOrigin}/v1/infer/props`)
+
+    // Remote push survives >500ms latency (previous 400ms hardcoded timeout would abort it)
+    const { forwardPsionicQwen4WorkspaceContext } = await import("../src/providers/qwen4WorkspaceContext.ts")
+    const res = await forwardPsionicQwen4WorkspaceContext(
+      tunnelOrigin,
+      [{ path: "src/main.ts", action: "read", content: "export const ok = true" }],
+      {
+        allowRemote: true,
+        allowE2eeTunnel: true,
+        fetchImpl: (async (_url, init) => {
+          await new Promise<void>((resolve, reject) => {
+            const t = setTimeout(resolve, 520)
+            init?.signal?.addEventListener("abort", () => {
+              clearTimeout(t)
+              reject(new Error("aborted"))
+            })
+          })
+          return new Response(JSON.stringify({ ok: true, ingested_files: 1 }), { status: 200 })
+        }) as typeof fetch
+      }
+    )
+    expect(res.sent).toBe(true)
+    expect(res.ingestedFiles).toBe(1)
+  })
 })

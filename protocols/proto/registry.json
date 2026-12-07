@@ -111,6 +111,20 @@
       "note": "openagents-host path-confined typed workspace tool RPCs (FsRead/FsWrite/FsEdit/FsGlob/FsGrep/StepZeroProbe) for world.remote-host (#14389)."
     },
     {
+      "id": "openagents.host.infer-tunnel.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/host-infer-tunnel-v1.json",
+      "codec": "runtime/agent/q_split_routing.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/agent/q_split_routing.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/agent-q-routing.ts",
+        "packages/agent/src/providers/qwen4WorkspaceContext.ts"
+      ],
+      "note": "Non-Tailscale ephemeral E2EE inference tunnel descriptor & 2-phase Claim-and-Pin oat1_ invite contract (#14410 Wave C0)."
+    },
+    {
       "id": "openagents.desktop.metaverse-route.v1",
       "kind": "profile",
       "owner": "coder",

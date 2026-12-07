@@ -2,14 +2,20 @@ import { Schema } from "effect"
 import { describe, expect, it } from "vitest"
 import {
   QSplitSessionBinding,
+  admitCloudSplitInferenceTarget,
   admitSplitEgress,
   admitSplitInferenceTarget,
   classifyInferenceBaseUrl,
   decideSplitFailover,
+  decodeCloudTunnelInvite,
+  defaultTrustTierForTargetClass,
+  encodeCloudTunnelInvite,
+  isPublicHttpsHostname,
   isTailscaleIpv4,
   isTailscaleIpv6,
   isTailscaleMagicDnsHostname,
-  makeDefaultSplitSessionBinding
+  makeDefaultSplitSessionBinding,
+  makeE2eeTunnelVirtualOrigin
 } from "../src/agent-q-routing.ts"
 import { DesktopHostPresence, DesktopHostRight } from "../src/desktop-host.ts"
 
@@ -212,5 +218,161 @@ describe("Agent Q split inference & execution routing contracts (#14389)", () =>
     })
     expect(presence.inference?.backend).toBe("cuda")
     expect(presence.tailnet?.inferPort).toBe(47110)
+  })
+
+  it("classifies & admits non-Tailscale cloud GPU targets and validates oat1_ invites (#14410 Wave C0)", () => {
+    const sid = "0123456789abcdef0123456789abcdef"
+    const hostPk = "a".repeat(64)
+    const claimSecret = "b".repeat(64)
+    const virtualOrigin = makeE2eeTunnelVirtualOrigin(sid)
+    expect(virtualOrigin).toBe(`https://${sid}.oa-tunnel.invalid`)
+
+    // Default classifyInferenceBaseUrl remains strictly fail-closed for non-Tailscale HTTPS & tunnels
+    expect(classifyInferenceBaseUrl("https://pro6000.openagents.com")).toBe("deny")
+    expect(classifyInferenceBaseUrl(virtualOrigin)).toBe("deny")
+
+    // Explicit opt-in admits pinned public HTTPS & RFC-2606 virtual tunnel origins while rejecting SSRF
+    expect(classifyInferenceBaseUrl("https://pro6000.openagents.com", { allowPinnedHttps: true })).toBe(
+      "direct_https_pinned"
+    )
+    expect(classifyInferenceBaseUrl("https://169.254.169.254", { allowPinnedHttps: true })).toBe("deny")
+    expect(classifyInferenceBaseUrl("https://10.0.0.5", { allowPinnedHttps: true })).toBe("deny")
+    expect(classifyInferenceBaseUrl("https://metadata.google.internal", { allowPinnedHttps: true })).toBe("deny")
+    expect(classifyInferenceBaseUrl("https://intranet.local", { allowPinnedHttps: true })).toBe("deny")
+    expect(classifyInferenceBaseUrl("https://localhost", { allowPinnedHttps: true })).toBe("deny")
+    expect(classifyInferenceBaseUrl("http://pro6000.openagents.com", { allowPinnedHttps: true })).toBe("deny")
+    expect(classifyInferenceBaseUrl(virtualOrigin, { allowE2eeTunnel: true })).toBe("e2ee_tunnel")
+    expect(classifyInferenceBaseUrl("https://bad-sid.oa-tunnel.invalid", { allowE2eeTunnel: true })).toBe("deny")
+
+    expect(isPublicHttpsHostname("pro6000.openagents.com")).toBe(true)
+    expect(isPublicHttpsHostname("127.0.0.1")).toBe(false)
+    expect(isPublicHttpsHostname("169.254.169.254")).toBe(false)
+    expect(isPublicHttpsHostname("gpu.internal")).toBe(false)
+    expect(isPublicHttpsHostname("coderos.tail123.ts.net")).toBe(false)
+
+    // Trust tier mapping forces cloud targets to external_cloud and denied targets to null
+    expect(defaultTrustTierForTargetClass("loopback")).toBe("local_process")
+    expect(defaultTrustTierForTargetClass("tailnet_direct")).toBe("owner_tailnet")
+    expect(defaultTrustTierForTargetClass("e2ee_tunnel")).toBe("external_cloud")
+    expect(defaultTrustTierForTargetClass("direct_https_pinned")).toBe("external_cloud")
+    expect(defaultTrustTierForTargetClass("deny")).toBeNull()
+
+    // Cloud admission mirrors runtime/agent/q_split_routing.coax::q_split_admit_cloud_inference_target
+    expect(
+      admitCloudSplitInferenceTarget({
+        targetClass: "e2ee_tunnel",
+        hasVerifiedHostId: true,
+        hasValidInferGrant: true,
+        grantEpochCurrent: true,
+        sameOwnerTailnetPeer: false,
+        hasPinnedTunnelClaim: true,
+        hasPinnedTlsSpki: false,
+        zdrVerified: true
+      })
+    ).toBe("allow")
+    expect(
+      admitCloudSplitInferenceTarget({
+        targetClass: "e2ee_tunnel",
+        hasVerifiedHostId: true,
+        hasValidInferGrant: true,
+        grantEpochCurrent: true,
+        sameOwnerTailnetPeer: false,
+        hasPinnedTunnelClaim: true,
+        hasPinnedTlsSpki: false,
+        zdrVerified: false
+      })
+    ).toBe("ask")
+    expect(
+      admitCloudSplitInferenceTarget({
+        targetClass: "e2ee_tunnel",
+        hasVerifiedHostId: true,
+        hasValidInferGrant: true,
+        grantEpochCurrent: true,
+        sameOwnerTailnetPeer: true,
+        hasPinnedTunnelClaim: false,
+        hasPinnedTlsSpki: true,
+        zdrVerified: true
+      })
+    ).toBe("deny")
+    expect(
+      admitCloudSplitInferenceTarget({
+        targetClass: "direct_https_pinned",
+        hasVerifiedHostId: true,
+        hasValidInferGrant: true,
+        grantEpochCurrent: true,
+        sameOwnerTailnetPeer: false,
+        hasPinnedTunnelClaim: false,
+        hasPinnedTlsSpki: true,
+        zdrVerified: true
+      })
+    ).toBe("allow")
+    expect(
+      admitCloudSplitInferenceTarget({
+        targetClass: "direct_https_pinned",
+        hasVerifiedHostId: true,
+        hasValidInferGrant: true,
+        grantEpochCurrent: true,
+        sameOwnerTailnetPeer: true,
+        hasPinnedTunnelClaim: true,
+        hasPinnedTlsSpki: false,
+        zdrVerified: true
+      })
+    ).toBe("deny")
+
+    // oat1_ invite round-trip & strict rejection of malformed/SSRF invites
+    const encoded = encodeCloudTunnelInvite({
+      v: 1,
+      r: "https://tunnel.openagents.com",
+      s: sid,
+      h: hostPk,
+      k: claimSecret,
+      exp: 1796600300000,
+      label: "gcp-pro6000-spot",
+      zdr: true
+    })
+    expect(encoded.startsWith("oat1_")).toBe(true)
+    const decoded = decodeCloudTunnelInvite(encoded)
+    expect(decoded.r).toBe("https://tunnel.openagents.com")
+    expect(decoded.s).toBe(sid)
+    expect(decoded.h).toBe(hostPk)
+    expect(decoded.k).toBe(claimSecret)
+    expect(decoded.zdr).toBe(true)
+    expect(decoded.label).toBe("gcp-pro6000-spot")
+
+    // Local loopback relay allowed for self-hosted testing, rejected when allowLoopbackRelay: false
+    const localEncoded = encodeCloudTunnelInvite({
+      v: 1,
+      r: "http://127.0.0.1:8080",
+      s: sid,
+      h: hostPk,
+      k: claimSecret,
+      exp: 1796600300000
+    })
+    expect(decodeCloudTunnelInvite(localEncoded).r).toBe("http://127.0.0.1:8080")
+    expect(() => decodeCloudTunnelInvite(localEncoded, { allowLoopbackRelay: false })).toThrow()
+
+    // SSRF & malformed invites rejected
+    expect(() =>
+      encodeCloudTunnelInvite({
+        v: 1,
+        r: "http://169.254.169.254",
+        s: sid,
+        h: hostPk,
+        k: claimSecret,
+        exp: 1796600300000
+      })
+    ).toThrow()
+    expect(() =>
+      encodeCloudTunnelInvite({
+        v: 1,
+        r: "https://user:pass@tunnel.openagents.com",
+        s: sid,
+        h: hostPk,
+        k: claimSecret,
+        exp: 1796600300000
+      })
+    ).toThrow()
+    expect(() => decodeCloudTunnelInvite("ot1_invalid_prefix")).toThrow()
+    expect(() => decodeCloudTunnelInvite("oat1_not_json!!!")).toThrow()
   })
 })
