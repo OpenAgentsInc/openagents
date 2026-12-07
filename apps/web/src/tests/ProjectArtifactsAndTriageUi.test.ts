@@ -14,7 +14,7 @@ import {
 } from "@openagentsinc/ui/workbench"
 import {
   extractQuickAnswerOptions,
-  ProjectTriageCard
+  ProjectTriage
 } from "@openagentsinc/ui/workbench"
 import type {
   ProjectLibraryItem,
@@ -487,7 +487,7 @@ describe("ProjectArtifactViewer helpers & component", () => {
   )
 })
 
-describe("ProjectTriageCard helpers & component", () => {
+describe("ProjectTriage helpers & component", () => {
   it("extractQuickAnswerOptions parses inline choices, numbered options, yes/no prompts, and rejects non-choice text", () => {
     expect(extractQuickAnswerOptions("Pick a variant: A, B, C")).toEqual(["A", "B", "C"])
 
@@ -584,7 +584,7 @@ describe("ProjectTriageCard helpers & component", () => {
         })
 
         const Harness = Html.component({
-          name: "ProjectTriageCardHarness",
+          name: "ProjectTriageHarness",
           model: Schema.Struct({ eventsCount: Schema.Number }),
           message: HarnessMessage,
           restore: false
@@ -606,28 +606,11 @@ describe("ProjectTriageCard helpers & component", () => {
           },
           view: (h) =>
             h.div.children(
-              ProjectTriageCard(h, {
-                key: waitingThread.conversationId,
+              ProjectTriage(h, {
+                key: "triage",
                 props: {
-                  thread: waitingThread,
-                  selected: true
-                },
-                onEmit: {
-                  SelectedThread: ({ conversationId }) =>
-                    HarnessMessage.PickedThread({ conversationId }),
-                  SubmittedQuickAnswer: ({ conversationId, answer }) =>
-                    HarnessMessage.AnsweredQuick({ conversationId, answer }),
-                  ClickedMergePr: ({ prId }) => HarnessMessage.MergedPr({ prId }),
-                  RequestedSettleThread: () => undefined,
-                  RequestedSnoozeThread: () => undefined,
-                  RequestedUnsnoozeThread: () => undefined
-                }
-              }),
-              ProjectTriageCard(h, {
-                key: reviewThread.conversationId,
-                props: {
-                  thread: reviewThread,
-                  selected: false
+                  projectName: "Billing",
+                  threads: [waitingThread, reviewThread]
                 },
                 onEmit: {
                   SelectedThread: ({ conversationId }) =>
@@ -646,12 +629,31 @@ describe("ProjectTriageCard helpers & component", () => {
         yield* Effect.gen(function*() {
           const play = yield* HtmlPlay.make(Harness, {})
 
-          // 1. Waiting-on-user card shows extracted option pills and emits SubmittedQuickAnswer on click
+          const rowMain = (id: string) =>
+            Locator.inside(
+              Locator.testId(`overview-thread-card-${id}`),
+              Locator.className("oa-row-main")
+            )
+          const cardAction = (id: string) =>
+            Locator.inside(
+              Locator.testId(`triage-inspector-card-${id}`),
+              Locator.className("oa-inspector-card-action")
+            )
+
+          // 1. Threads are ring rows. Nothing is inspected until a row is selected.
           yield* play.expect(Locator.testId("overview-thread-card-thr_wait_1")).toExist()
+          yield* play.expect(Locator.testId("triage-inspector-thr_wait_1")).toBeAbsent()
+          yield* play.expect(Locator.testId("triage-quick-opt-thr_wait_1-0")).toBeAbsent()
+
+          // Selecting the waiting thread shows its question, option buttons and one Open button.
+          yield* play.click(rowMain("thr_wait_1"))
+          yield* play.expect(Locator.testId("triage-inspector-thr_wait_1")).toExist()
           yield* play.expect(Locator.testId("triage-quick-opt-thr_wait_1-0")).toExist()
           yield* play.expect(Locator.testId("triage-quick-opt-thr_wait_1-1")).toExist()
           yield* play.expect(Locator.testId("triage-quick-opt-thr_wait_1-2")).toExist()
-          yield* play.expect(Locator.testId("triage-desktop-badge-thr_wait_1")).toBeAbsent()
+          yield* play.expect(
+            Locator.inside(Locator.testId("triage-inspector-thr_wait_1"), Locator.text("Desktop"))
+          ).toBeAbsent()
 
           yield* play.click(Locator.testId("triage-quick-opt-thr_wait_1-1"))
           expect(emitted).toContainEqual({
@@ -660,7 +662,7 @@ describe("ProjectTriageCard helpers & component", () => {
             answer: "Paddle"
           })
 
-          // 2. Toggle inline Reply…, type custom answer, and send
+          // 2. Toggle the reply field, type a custom answer, and send
           yield* play.click(Locator.testId("triage-quick-reply-toggle-thr_wait_1"))
           yield* play.expect(Locator.testId("triage-quick-reply-input-thr_wait_1")).toExist()
           yield* play.type(
@@ -674,25 +676,45 @@ describe("ProjectTriageCard helpers & component", () => {
             answer: "Use Stripe in test mode first"
           })
 
-          // 3. Click Open emits SelectedThread
-          yield* play.click(Locator.testId("open-thread-btn-thr_wait_1"))
+          // 3. The inspector's one button opens the thread
+          yield* play.click(cardAction("thr_wait_1"))
           expect(emitted).toContainEqual({
             _tag: "SelectedThread",
             conversationId: "thr_wait_1"
           })
 
-          // 4. Ready-for-review desktop card shows Desktop badge, PR chip (+128 -14), and inline Merge button
-          yield* play.expect(Locator.testId("overview-thread-card-thr_ready_2")).toExist()
-          yield* play.expect(Locator.testId("triage-desktop-badge-thr_ready_2")).toExist()
-          yield* play.expect(Locator.testId("triage-pr-chip-pr_ready_42")).toExist()
+          // 4. The ready-for-review desktop thread lists Desktop and its PR, and its one button merges
+          yield* play.click(rowMain("thr_ready_2"))
+          yield* play.expect(Locator.testId("triage-inspector-thr_wait_1")).toBeAbsent()
+          yield* play.expect(Locator.testId("triage-inspector-thr_ready_2")).toExist()
+          yield* play.expect(
+            Locator.inside(Locator.testId("triage-inspector-thr_ready_2"), Locator.text("Desktop"))
+          ).toExist()
           yield* play.expect(Locator.text("#42 +128 -14")).toExist()
           yield* play.expect(Locator.testId("triage-quick-actions-thr_ready_2")).toBeAbsent()
 
-          yield* play.click(Locator.testId("triage-merge-pr-btn-pr_ready_42"))
+          yield* play.click(cardAction("thr_ready_2"))
           expect(emitted).toContainEqual({
             _tag: "ClickedMergePr",
             prId: "pr_ready_42"
           })
+
+          // 5. Open stays reachable from the row's menu when the button merges
+          emitted.length = 0
+          yield* play.click(Locator.testId("triage-more-thr_ready_2"))
+          yield* play.click(Locator.testId("open-thread-btn-thr_ready_2"))
+          expect(emitted).toContainEqual({
+            _tag: "SelectedThread",
+            conversationId: "thr_ready_2"
+          })
+
+          // 6. The same threads draw as a graph around the project
+          yield* play.click(Locator.testId("triage-view-graph"))
+          yield* play.expect(Locator.testId("triage-graph-canvas")).toExist()
+          yield* play.expect(Locator.testId("triage-graph-node-thr_wait_1")).toHaveAttribute(
+            "aria-label",
+            "Pick billing provider, Waiting on you"
+          )
         }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
       })
   )
@@ -712,10 +734,16 @@ describe("ProjectTriageCard helpers & component", () => {
         })
 
         yield* Effect.gen(function*() {
-          const play = yield* HtmlPlay.make(ProjectTriageCard, {
-            thread: openEndedThread,
-            selected: false
+          const play = yield* HtmlPlay.make(ProjectTriage, {
+            projectName: "Staging",
+            threads: [openEndedThread]
           })
+          yield* play.click(
+            Locator.inside(
+              Locator.testId("overview-thread-card-thr_open_q"),
+              Locator.className("oa-row-main")
+            )
+          )
           yield* play.expect(Locator.testId("triage-quick-opt-thr_open_q-0")).toBeAbsent()
           yield* play.expect(Locator.testId("triage-quick-reply-input-thr_open_q")).toExist()
 

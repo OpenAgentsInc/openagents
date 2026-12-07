@@ -3,11 +3,19 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { ProjectThreadSummary } from "@openagentsinc/shared/teams-projects.ts"
 import { Icon } from "../icons/index.ts"
+import { InspectorCard } from "../InspectorCard.ts"
+import { MoreMenu } from "../Menu.ts"
+import { Button, Input } from "../primitives/index.ts"
+import type { RingGlyphOptions } from "../RingGlyph.ts"
+import { Row, RowList } from "../Row.ts"
 import {
-  Badge,
-  Button,
-  Input
-} from "../primitives/index.ts"
+  SPLINE_GRAPH_INITIAL_STATE,
+  SplineGraph,
+  type SplineGraphRing,
+  SplineGraphState
+} from "../SplineGraph.ts"
+import { countWords } from "../WordBudget.ts"
+import { WordSwitcher } from "../WordSwitcher.ts"
 
 const MAX_QUICK_ANSWER_OPTIONS = 4
 const MAX_QUICK_ANSWER_LENGTH = 40
@@ -160,34 +168,46 @@ export const extractQuickAnswerOptions = (
   return []
 }
 
-export const ProjectTriageCardProps = Schema.Struct({
-  thread: ProjectThreadSummary,
-  selected: Schema.Boolean,
-  answering: Schema.optional(Schema.Boolean),
-  pendingSync: Schema.optional(Schema.Boolean)
+/**
+ * Project triage (docs/design/2026-12-07-TRANSITION-ROADMAP.md 6.4).
+ *
+ * Every thread of a project is one ring row: the ring is its state, then its
+ * title and one muted value. Selecting a row shows an `InspectorCard` with the
+ * one action that fits its state. Every other action is behind the row's
+ * `···`. The same threads draw as a radial graph around the project.
+ */
+export const ProjectTriageProps = Schema.Struct({
+  projectName: Schema.String,
+  threads: Schema.Array(ProjectThreadSummary),
+  answeringThreadId: Schema.optional(Schema.NullOr(Schema.String)),
+  pendingSyncThreadIds: Schema.optional(Schema.Array(Schema.String)),
+  /** A tighter graph for a phone. */
+  compact: Schema.optional(Schema.Boolean),
+  /** The view it opens in. Defaults to `list`. */
+  initialView: Schema.optional(Schema.Literals(["list", "graph"])),
+  /** The thread it opens with selected. Defaults to none. */
+  initialSelectedId: Schema.optional(Schema.String)
 })
-export type ProjectTriageCardProps = typeof ProjectTriageCardProps.Type
+export type ProjectTriageProps = typeof ProjectTriageProps.Type
 
-export const ProjectTriageCardModel = Schema.Struct({
+export const ProjectTriageModel = Schema.Struct({
+  graph: SplineGraphState,
   quickReply: Schema.String,
   quickReplyOpen: Schema.Boolean
 })
-export type ProjectTriageCardModel = typeof ProjectTriageCardModel.Type
+export type ProjectTriageModel = typeof ProjectTriageModel.Type
 
-export const ProjectTriageCardMessage = UiSchema.TaggedEnum({
-  ClickedOpenThread: {},
-  ClickedQuickOption: { answer: Schema.String },
+export const ProjectTriageMessage = UiSchema.TaggedEnum({
+  ChangedGraph: { state: SplineGraphState },
+  PickedAction: { conversationId: Schema.String, action: Schema.String },
+  ClickedQuickOption: { conversationId: Schema.String, answer: Schema.String },
   ToggledQuickReply: {},
   UpdatedQuickReply: { value: Schema.String },
-  SubmittedQuickReply: {},
-  ClickedMergePrimaryPr: { prId: Schema.String },
-  ClickedSettle: {},
-  ClickedSnooze: { durationMs: Schema.Number },
-  ClickedUnsnooze: {}
+  SubmittedQuickReply: { conversationId: Schema.String }
 })
-export type ProjectTriageCardMessage = typeof ProjectTriageCardMessage.Type
+export type ProjectTriageMessage = typeof ProjectTriageMessage.Type
 
-export const ProjectTriageCardEvents = UiSchema.TaggedEnum({
+export const ProjectTriageEvents = UiSchema.TaggedEnum({
   SelectedThread: { conversationId: Schema.String },
   SubmittedQuickAnswer: { conversationId: Schema.String, answer: Schema.String },
   ClickedMergePr: { prId: Schema.String },
@@ -195,38 +215,168 @@ export const ProjectTriageCardEvents = UiSchema.TaggedEnum({
   RequestedSnoozeThread: { conversationId: Schema.String, durationMs: Schema.Number },
   RequestedUnsnoozeThread: { conversationId: Schema.String }
 })
-export type ProjectTriageCardEvents = typeof ProjectTriageCardEvents.Type
+export type ProjectTriageEvents = typeof ProjectTriageEvents.Type
 
-export const ProjectTriageCard = Html.component({
-  name: "ProjectTriageCard",
-  props: ProjectTriageCardProps,
-  model: ProjectTriageCardModel,
-  message: ProjectTriageCardMessage,
-  events: ProjectTriageCardEvents,
+const TRIAGE_ORDER: ReadonlyArray<ProjectThreadSummary["triageState"]> = [
+  "waiting_on_user",
+  "ready_for_review",
+  "working",
+  "idle",
+  "resolved"
+]
+
+/** Threads in triage order: what waits on you first, what is resolved last. */
+export const orderTriageThreads = (
+  threads: ReadonlyArray<ProjectThreadSummary>
+): ReadonlyArray<ProjectThreadSummary> =>
+  TRIAGE_ORDER.flatMap((state) => threads.filter((thread) => thread.triageState === state))
+
+const TRIAGE_STATE_LABEL: Record<ProjectThreadSummary["triageState"], string> = {
+  waiting_on_user: "Waiting on you",
+  ready_for_review: "Ready for review",
+  working: "Working",
+  idle: "Idle",
+  resolved: "Resolved"
+}
+
+const TRIAGE_GRAPH_RING: Record<ProjectThreadSummary["triageState"], SplineGraphRing> = {
+  waiting_on_user: "warn",
+  ready_for_review: "ok",
+  working: "working",
+  idle: "idle",
+  resolved: "idle"
+}
+
+/** The ring that states a thread's triage state. */
+export const triageThreadRing = (thread: ProjectThreadSummary): RingGlyphOptions => {
+  const label = TRIAGE_STATE_LABEL[thread.triageState]
+  switch (thread.triageState) {
+    case "waiting_on_user":
+      return { state: "semantic", tone: "warn", label }
+    case "ready_for_review":
+      return { state: "semantic", tone: "ok", label }
+    case "working":
+      return { state: "working", label }
+    case "idle":
+      return { state: "idle", label }
+    case "resolved":
+      return { state: "idle", settled: true, label }
+  }
+}
+
+const isSnoozed = (thread: ProjectThreadSummary): boolean =>
+  typeof thread.snoozedUntilMs === "number" && thread.snoozedUntilMs > Date.now()
+
+const mergeablePr = (thread: ProjectThreadSummary) => {
+  const pr = thread.prs[0]
+  return pr !== undefined &&
+      thread.triageState === "ready_for_review" &&
+      (pr.status === "open" || pr.status === "approved")
+    ? pr
+    : undefined
+}
+
+/** The one muted value of a thread row. */
+export const triageThreadValue = (
+  thread: ProjectThreadSummary,
+  pendingSync: boolean
+): string | undefined =>
+  pendingSync
+    ? "Pending sync"
+    : isSnoozed(thread)
+    ? "Snoozed"
+    : thread.unread
+    ? "New"
+    : thread.progressTotal > 0
+    ? `${thread.progressDone}/${thread.progressTotal} steps`
+    : thread.prs[0] !== undefined
+    ? `#${thread.prs[0].prNumber}`
+    : undefined
+
+type Bullets = readonly [] | readonly [string] | readonly [string, string] | readonly [string, string, string] | readonly [string, string, string, string]
+
+/** At most 4 facts about a thread, the most useful first. */
+export const triageThreadBullets = (thread: ProjectThreadSummary): Bullets => {
+  const pr = thread.prs[0]
+  const all = [
+    pr !== undefined ? `#${pr.prNumber} +${pr.additions} -${pr.deletions}` : null,
+    thread.progressTotal > 0 ? `${thread.progressDone}/${thread.progressTotal} steps` : null,
+    thread.branchName.length > 0 ? thread.branchName : null,
+    thread.executionTarget === "desktop" ? "Desktop" : null,
+    thread.artifactCount > 0
+      ? `${thread.artifactCount} artifact${thread.artifactCount === 1 ? "" : "s"}`
+      : null
+  ].filter((bullet): bullet is string => bullet !== null)
+  return all.slice(0, 4) as unknown as Bullets
+}
+
+const clipWords = (text: string, max: number): string => {
+  const words = text.trim().split(/\s+/)
+  if (countWords(text) <= max) return text.trim()
+  return `${words.slice(0, max).join(" ")}…`
+}
+
+const ROOT_ID = "__project__"
+
+export const ProjectTriage = Html.component({
+  name: "ProjectTriage",
+  props: ProjectTriageProps,
+  model: ProjectTriageModel,
+  message: ProjectTriageMessage,
+  events: ProjectTriageEvents,
   restore: false
 }).make({
-  init: () => ({
+  init: ({ props }) => ({
+    graph: {
+      ...SPLINE_GRAPH_INITIAL_STATE,
+      view: props.initialView ?? ("list" as const),
+      selectedId: props.initialSelectedId ?? null
+    },
     quickReply: "",
     quickReplyOpen: false
   }),
 
   update: {
-    ClickedOpenThread: ($) =>
-      $.emit(
-        ProjectTriageCardEvents.SelectedThread({
-          conversationId: $.props.thread.conversationId
-        })
-      ),
+    ChangedGraph: ($, { state }) =>
+      $.evolve({
+        // The project itself has no inspector.
+        graph: state.selectedId === ROOT_ID ? { ...state, selectedId: null } : state,
+        ...(state.selectedId !== $.model.graph.selectedId
+          ? { quickReply: "", quickReplyOpen: false }
+          : {})
+      }),
 
-    ClickedQuickOption: ($, { answer }) => {
-      if ($.props.answering) return $.model
+    PickedAction: ($, { conversationId, action }) => {
+      const thread = $.props.threads.find((entry) => entry.conversationId === conversationId)
+      if (thread === undefined) return $.model
+      switch (action) {
+        case "open":
+          return $.emit(ProjectTriageEvents.SelectedThread({ conversationId }))
+        case "merge": {
+          const pr = mergeablePr(thread)
+          return pr === undefined
+            ? $.model
+            : $.emit(ProjectTriageEvents.ClickedMergePr({ prId: pr.id }))
+        }
+        case "snooze":
+          return $.emit(
+            ProjectTriageEvents.RequestedSnoozeThread({ conversationId, durationMs: 60 * 60 * 1000 })
+          )
+        case "unsnooze":
+          return $.emit(ProjectTriageEvents.RequestedUnsnoozeThread({ conversationId }))
+        case "settle":
+          return $.emit(ProjectTriageEvents.RequestedSettleThread({ conversationId }))
+        default:
+          return $.model
+      }
+    },
+
+    ClickedQuickOption: ($, { conversationId, answer }) => {
+      if ($.props.answeringThreadId === conversationId) return $.model
       const trimmed = answer.trim()
       if (trimmed.length === 0) return $.model
       return $.evolve({ quickReply: "", quickReplyOpen: false }).emit(
-        ProjectTriageCardEvents.SubmittedQuickAnswer({
-          conversationId: $.props.thread.conversationId,
-          answer: trimmed
-        })
+        ProjectTriageEvents.SubmittedQuickAnswer({ conversationId, answer: trimmed })
       )
     },
 
@@ -234,276 +384,246 @@ export const ProjectTriageCard = Html.component({
 
     UpdatedQuickReply: ($, { value }) => $.evolve({ quickReply: value }),
 
-    SubmittedQuickReply: ($) => {
-      if ($.props.answering) return $.model
+    SubmittedQuickReply: ($, { conversationId }) => {
+      if ($.props.answeringThreadId === conversationId) return $.model
       const answer = $.model.quickReply.trim()
       if (answer.length === 0) return $.model
       return $.evolve({ quickReply: "", quickReplyOpen: false }).emit(
-        ProjectTriageCardEvents.SubmittedQuickAnswer({
-          conversationId: $.props.thread.conversationId,
-          answer
-        })
+        ProjectTriageEvents.SubmittedQuickAnswer({ conversationId, answer })
       )
-    },
-
-    ClickedMergePrimaryPr: ($, { prId }) =>
-      $.emit(ProjectTriageCardEvents.ClickedMergePr({ prId })),
-
-    ClickedSettle: ($) =>
-      $.emit(
-        ProjectTriageCardEvents.RequestedSettleThread({
-          conversationId: $.props.thread.conversationId
-        })
-      ),
-
-    ClickedSnooze: ($, { durationMs }) =>
-      $.emit(
-        ProjectTriageCardEvents.RequestedSnoozeThread({
-          conversationId: $.props.thread.conversationId,
-          durationMs
-        })
-      ),
-
-    ClickedUnsnooze: ($) =>
-      $.emit(
-        ProjectTriageCardEvents.RequestedUnsnoozeThread({
-          conversationId: $.props.thread.conversationId
-        })
-      )
+    }
   },
 
   view: (h, model) => {
-    const { thread, selected, answering, pendingSync } = h.props
-    const isAnswering = Boolean(answering)
-    const isPendingSync = Boolean(pendingSync)
-    const isSnoozed =
-      typeof thread.snoozedUntilMs === "number" && thread.snoozedUntilMs > Date.now()
-    const pr = thread.prs[0]
-    const isWaitingOnUser = thread.triageState === "waiting_on_user"
-    const quickOptions = isWaitingOnUser
-      ? extractQuickAnswerOptions(thread.blockedQuestion)
-      : []
-    const showQuickReplyInput =
-      isWaitingOnUser && (model.quickReplyOpen || quickOptions.length === 0)
-    const canInlineMerge =
-      pr !== undefined &&
-      thread.triageState === "ready_for_review" &&
-      (pr.status === "open" || pr.status === "approved")
+    const props = h.props
+    const threads = orderTriageThreads(props.threads)
+    const pending = new Set(props.pendingSyncThreadIds ?? [])
+    const view = model.graph.view
+    const selected = threads.find((thread) => thread.conversationId === model.graph.selectedId)
 
-    return h.div
-      .attrs({
-        "data-testid": `overview-thread-card-${thread.conversationId}`
+    const select = (conversationId: string) =>
+      ProjectTriageMessage.ChangedGraph({
+        state: {
+          ...model.graph,
+          focusedId: conversationId,
+          selectedId: model.graph.selectedId === conversationId ? null : conversationId
+        }
       })
-      .class(
-        selected
-          ? "flex flex-col gap-2 rounded-xl border border-strong bg-surface-elevated p-3 transition-colors"
-          : "flex flex-col gap-2 rounded-xl border border-subtle bg-surface p-3 transition-colors hover:border-default"
-      )
-      .children(
-        h.div.class("flex items-start justify-between gap-2").children(
-          h.div.class("flex min-w-0 items-center gap-1.5").children(
-            thread.unread
-              ? Badge(h, {
-                color: "info",
-                variant: "solid",
-                size: "sm",
-                pill: true,
-                children: "•"
-              })
-              : null,
-            h.span.class("truncate text-xs font-medium text-primary").children(thread.title)
-          ),
-          Button(h, {
-            color: "secondary",
-            variant: "ghost",
-            size: "2xs",
-            attrs: { "data-testid": `open-thread-btn-${thread.conversationId}` },
-            onClick: ProjectTriageCardMessage.ClickedOpenThread(),
-            children: [h.span("Open"), Icon(h, { name: "chevron-right", size: 12 })]
-          })
-        ),
 
-        thread.blockedQuestion
-          ? h.p.class("line-clamp-2 text-xs text-primary").children(thread.blockedQuestion)
-          : thread.triageSummary.length > 0
-            ? h.p.class("line-clamp-2 text-xs text-secondary").children(thread.triageSummary)
+    const more = (thread: ProjectThreadSummary) => {
+      const id = thread.conversationId
+      const pr = mergeablePr(thread)
+      return MoreMenu(h, {
+        key: `triage-more-${id}`,
+        label: `More for ${thread.title}`,
+        align: "end",
+        testId: `triage-more-${id}`,
+        items: [
+          { value: "open", label: "Open", testId: `open-thread-btn-${id}` },
+          ...(pr !== undefined
+            ? [{ value: "merge", label: "Merge", testId: `triage-merge-pr-btn-${pr.id}` }]
+            : []),
+          ...(thread.triageState === "resolved"
+            ? []
+            : [
+              isSnoozed(thread)
+                ? { value: "unsnooze", label: "Unsnooze", testId: `triage-unsnooze-btn-${id}` }
+                : { value: "snooze", label: "Snooze", testId: `triage-snooze-btn-${id}` },
+              { value: "settle", label: "Settle", testId: `triage-settle-btn-${id}` }
+            ])
+        ],
+        onPick: (action) => ProjectTriageMessage.PickedAction({ conversationId: id, action })
+      })
+    }
+
+    const answer = (thread: ProjectThreadSummary) => {
+      if (thread.triageState !== "waiting_on_user") return null
+      const id = thread.conversationId
+      const answering = props.answeringThreadId === id
+      const options = extractQuickAnswerOptions(thread.blockedQuestion)
+      const showInput = model.quickReplyOpen || options.length === 0
+      return h.div
+        .attrs({ "data-testid": `triage-quick-actions-${id}` })
+        .class("flex flex-col gap-2")
+        .children(
+          thread.blockedQuestion
+            ? h.p.class("text-sm text-primary").children(thread.blockedQuestion)
             : null,
-
-        isWaitingOnUser
-          ? h.div
-            .attrs({ "data-testid": `triage-quick-actions-${thread.conversationId}` })
-            .class("flex flex-col gap-1.5 pt-0.5")
-            .children(
-              quickOptions.length > 0
-                ? h.div.class("flex flex-wrap items-center gap-1.5").children(
-                  ...quickOptions.map((option, idx) =>
-                    Button(h, {
-                      key: `opt-${idx}`,
-                      color: "secondary",
-                      variant: "soft",
-                      size: "2xs",
-                      pill: true,
-                      disabled: isAnswering,
-                      attrs: {
-                        "data-testid": `triage-quick-opt-${thread.conversationId}-${idx}`
-                      },
-                      onClick: ProjectTriageCardMessage.ClickedQuickOption({
-                        answer: option
-                      }),
-                      children: option
-                    })
-                  ),
-                  Button(h, {
-                    key: "reply-toggle",
-                    color: "secondary",
-                    variant: "ghost",
-                    size: "2xs",
-                    disabled: isAnswering,
-                    attrs: {
-                      "data-testid": `triage-quick-reply-toggle-${thread.conversationId}`
-                    },
-                    onClick: ProjectTriageCardMessage.ToggledQuickReply(),
-                    children: model.quickReplyOpen ? "Hide" : "Reply…"
-                  })
-                )
-                : null,
-              showQuickReplyInput
-                ? h.div.class("flex items-center gap-1.5").children(
-                  Input(h, {
-                    value: model.quickReply,
-                    placeholder: "Reply…",
-                    size: "xs",
-                    disabled: isAnswering,
-                    className: "flex-1",
-                    ariaLabel: "Quick reply",
-                    testId: `triage-quick-reply-input-${thread.conversationId}`,
-                    onInput: (value) =>
-                      ProjectTriageCardMessage.UpdatedQuickReply({ value }),
-                    onKeyDown: ({ key, shift, composing }) =>
-                      key === "Enter" && !shift && !composing
-                        ? ProjectTriageCardMessage.SubmittedQuickReply()
-                        : undefined
+          options.length > 0
+            ? h.div.class("flex flex-wrap items-center gap-1.5").children(
+              ...options.map((option, idx) =>
+                Button(h, {
+                  key: `opt-${idx}`,
+                  color: "secondary",
+                  variant: "outline",
+                  size: "2xs",
+                  disabled: answering,
+                  attrs: { "data-testid": `triage-quick-opt-${id}-${idx}` },
+                  onClick: ProjectTriageMessage.ClickedQuickOption({
+                    conversationId: id,
+                    answer: option
                   }),
-                  Button(h, {
-                    color: "primary",
-                    variant: "solid",
-                    size: "2xs",
-                    loading: isAnswering,
-                    disabled: isAnswering || model.quickReply.trim().length === 0,
-                    attrs: {
-                      "aria-label": "Send quick reply",
-                      "data-testid": `triage-quick-reply-send-${thread.conversationId}`
-                    },
-                    onClick: ProjectTriageCardMessage.SubmittedQuickReply(),
-                    children: [Icon(h, { name: "send", size: 11 }), h.span("Send")]
-                  })
-                )
-                : null
-            )
-          : null,
-
-        h.div.class("flex flex-wrap items-center gap-1.5 text-xs").children(
-          Badge(h, {
-            color: "secondary",
-            variant: "outline",
-            size: "sm",
-            className: "font-mono",
-            children: thread.branchName
-          }),
-          thread.progressTotal > 0
-            ? Badge(h, {
-              color: "secondary",
-              variant: "soft",
-              size: "sm",
-              children: `${thread.progressDone}/${thread.progressTotal} steps`
-            })
-            : null,
-          thread.executionTarget === "desktop"
-            ? Badge(h, {
-              color: "secondary",
-              variant: "soft",
-              size: "sm",
-              attrs: { "data-testid": `triage-desktop-badge-${thread.conversationId}` },
-              children: "Desktop"
-            })
-            : null,
-          pr
-            ? Badge(h, {
-              color: pr.status === "merged" ? "discovery" : "info",
-              variant: "soft",
-              size: "sm",
-              pill: true,
-              attrs: { "data-testid": `triage-pr-chip-${pr.id}` },
-              children: `#${pr.prNumber} +${pr.additions} -${pr.deletions}`
-            })
-            : null,
-          canInlineMerge && pr
-            ? Button(h, {
-              color: "success",
-              variant: "soft",
-              size: "2xs",
-              pill: true,
-              attrs: { "data-testid": `triage-merge-pr-btn-${pr.id}` },
-              onClick: ProjectTriageCardMessage.ClickedMergePrimaryPr({ prId: pr.id }),
-              children: "Merge"
-            })
-            : null,
-          thread.artifactCount > 0
-            ? Badge(h, {
-              color: "secondary",
-              variant: "soft",
-              size: "sm",
-              children: `${thread.artifactCount} artifact${thread.artifactCount === 1 ? "" : "s"}`
-            })
-            : null,
-          isSnoozed
-            ? Badge(h, {
-              color: "secondary",
-              variant: "outline",
-              size: "sm",
-              attrs: { "data-testid": `triage-snoozed-badge-${thread.conversationId}` },
-              children: "Snoozed"
-            })
-            : null,
-          isPendingSync
-            ? Badge(h, {
-              color: "secondary",
-              variant: "outline",
-              size: "sm",
-              attrs: { "data-testid": `triage-pending-sync-${thread.conversationId}` },
-              children: "Pending sync"
-            })
-            : null,
-          thread.triageState !== "resolved"
-            ? h.div.class("ml-auto flex items-center gap-1").children(
-              isSnoozed
-                ? Button(h, {
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "2xs",
-                  attrs: { "data-testid": `triage-unsnooze-btn-${thread.conversationId}` },
-                  onClick: ProjectTriageCardMessage.ClickedUnsnooze(),
-                  children: "Unsnooze"
+                  children: option
                 })
-                : Button(h, {
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "2xs",
-                  attrs: { "data-testid": `triage-snooze-btn-${thread.conversationId}` },
-                  onClick: ProjectTriageCardMessage.ClickedSnooze({ durationMs: 60 * 60 * 1000 }),
-                  children: "Snooze"
-                }),
+              ),
               Button(h, {
+                key: "reply-toggle",
                 color: "secondary",
                 variant: "ghost",
                 size: "2xs",
-                attrs: { "data-testid": `triage-settle-btn-${thread.conversationId}` },
-                onClick: ProjectTriageCardMessage.ClickedSettle(),
-                children: "Settle"
+                disabled: answering,
+                attrs: { "data-testid": `triage-quick-reply-toggle-${id}` },
+                onClick: ProjectTriageMessage.ToggledQuickReply(),
+                children: model.quickReplyOpen ? "Hide" : "Reply"
+              })
+            )
+            : null,
+          showInput
+            ? h.div.class("flex items-center gap-1.5").children(
+              Input(h, {
+                value: model.quickReply,
+                placeholder: "Reply",
+                size: "xs",
+                disabled: answering,
+                className: "flex-1",
+                ariaLabel: "Quick reply",
+                testId: `triage-quick-reply-input-${id}`,
+                onInput: (value) => ProjectTriageMessage.UpdatedQuickReply({ value }),
+                onKeyDown: ({ key, shift, composing }) =>
+                  key === "Enter" && !shift && !composing
+                    ? ProjectTriageMessage.SubmittedQuickReply({ conversationId: id })
+                    : undefined
+              }),
+              Button(h, {
+                color: "secondary",
+                variant: "outline",
+                size: "2xs",
+                uniform: true,
+                loading: answering,
+                disabled: answering || model.quickReply.trim().length === 0,
+                attrs: {
+                  "aria-label": "Send quick reply",
+                  "data-testid": `triage-quick-reply-send-${id}`
+                },
+                onClick: ProjectTriageMessage.SubmittedQuickReply({ conversationId: id }),
+                children: Icon(h, { name: "send", size: 12 })
               })
             )
             : null
         )
+    }
+
+    const inspector = (thread: ProjectThreadSummary) => {
+      const id = thread.conversationId
+      const pr = mergeablePr(thread)
+      const summary = thread.triageState === "waiting_on_user" && thread.blockedQuestion
+        ? ""
+        : thread.triageSummary
+      return h.div
+        .key(`triage-inspector-${id}`)
+        .class("flex flex-col gap-3")
+        .attrs({ "data-testid": `triage-inspector-${id}` })
+        .children(
+          InspectorCard(h, {
+            name: clipWords(thread.title, 3),
+            ring: triageThreadRing(thread),
+            bullets: triageThreadBullets(thread),
+            ...(summary.trim().length > 0 ? { summary: clipWords(summary, 12) } : {}),
+            action: pr !== undefined
+              ? {
+                label: "Merge",
+                onPress: ProjectTriageMessage.PickedAction({ conversationId: id, action: "merge" })
+              }
+              : {
+                label: "Open",
+                onPress: ProjectTriageMessage.PickedAction({ conversationId: id, action: "open" })
+              },
+            testId: `triage-inspector-card-${id}`
+          }),
+          answer(thread)
+        )
+    }
+
+    const switcher = WordSwitcher(h, {
+      key: "triage-view",
+      label: "View",
+      words: [
+        { value: "list", word: "List" },
+        { value: "graph", word: "Graph" }
+      ],
+      value: view,
+      onSelect: (value) => ProjectTriageMessage.ChangedGraph({ state: { ...model.graph, view: value } }),
+      testId: "triage-view"
+    })
+
+    if (view === "graph") {
+      return h.div
+        .class("oa-project-triage")
+        .attrs({ "data-testid": "project-triage", "data-view": "graph" })
+        .style({ height: "440px" })
+        .children(
+          SplineGraph(h, {
+            label: "Threads",
+            rootId: ROOT_ID,
+            nodes: [
+              { id: ROOT_ID, label: clipWords(props.projectName, 3), ring: "current", stateLabel: "Project" },
+              ...threads.map((thread) => ({
+                id: thread.conversationId,
+                label: clipWords(thread.title, 3),
+                ring: TRIAGE_GRAPH_RING[thread.triageState],
+                kind: "agent" as const,
+                stateLabel: TRIAGE_STATE_LABEL[thread.triageState]
+              }))
+            ],
+            edges: threads.map((thread) => ({ from: ROOT_ID, to: thread.conversationId })),
+            running: threads.some((thread) => thread.triageState === "working"),
+            compact: props.compact === true,
+            state: model.graph,
+            onState: (state) => ProjectTriageMessage.ChangedGraph({ state }),
+            rail: switcher,
+            inspector: selected !== undefined ? inspector(selected) : undefined,
+            testId: "triage-graph"
+          })
+        )
+    }
+
+    return h.div
+      .class("oa-project-triage flex flex-col gap-2")
+      .attrs({ "data-testid": "project-triage", "data-view": "list" })
+      .children(
+        switcher,
+        RowList(h, {
+          label: "Threads",
+          testId: "triage-list",
+          children: threads.flatMap((thread) => {
+            const id = thread.conversationId
+            const value = triageThreadValue(thread, pending.has(id))
+            const isSelected = selected?.conversationId === id
+            return [
+              Row(h, {
+                key: `triage-row-${id}`,
+                size: "settings",
+                ring: triageThreadRing(thread),
+                pair: {
+                  primary: thread.title,
+                  ...(value !== undefined ? { muted: value } : {}),
+                  ...(pending.has(id)
+                    ? { testId: `triage-pending-sync-${id}` }
+                    : isSnoozed(thread)
+                    ? { testId: `triage-snoozed-badge-${id}` }
+                    : {})
+                },
+                selected: isSelected,
+                onSelect: select(id),
+                control: more(thread),
+                testId: `overview-thread-card-${id}`
+              }),
+              isSelected
+                ? h.div.key(`triage-detail-${id}`).class("px-2 pb-3 pt-1").children(inspector(thread))
+                : null
+            ]
+          })
+        })
       )
   }
 })

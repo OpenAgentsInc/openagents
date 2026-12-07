@@ -5,14 +5,14 @@ import { AsyncResult } from "effect/reactivity"
 import { ProposedPlanTask } from "@openagentsinc/shared/coordinator-planning.ts"
 import { isWebExtendedWorkspaceUiEnabled } from "@openagentsinc/shared/workspace-flags.ts"
 import { MANAGED_PROVIDER_ACCOUNT_ID, providerDisplayName } from "@openagentsinc/shared/provider-accounts.ts"
-import type { ProjectLibraryItem, ProjectPullRequest, ProjectThreadSummary } from "@openagentsinc/shared/teams-projects.ts"
+import type { ProjectLibraryItem, ProjectPullRequest } from "@openagentsinc/shared/teams-projects.ts"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 import { EMPTY_PROJECT_WORKFLOWS_SNAPSHOT } from "@openagentsinc/shared/workflows.ts"
 import { ErrorBanner, OfflineOutboxIndicator, renderTodosPanel, renderTranscript } from "@openagentsinc/ui/ai"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Alert, Badge, Button, EmptyMessage, Input, LibraryFilePicker, LoadingIndicator, SegmentedControl, Switch, Tabs, Textarea } from "@openagentsinc/ui/primitives"
-import { CoordinatorPlanCard, IssuesInboxPane, ProjectArtifactViewer, ProjectConnectorsPanel, ProjectTriageCard, PullRequestReviewPane, renderWaitingWorkflowQuestionsSection, WorkflowRunsPanel } from "@openagentsinc/ui/workbench"
+import { CoordinatorPlanCard, IssuesInboxPane, ProjectArtifactViewer, ProjectConnectorsPanel, ProjectTriage, PullRequestReviewPane, renderWaitingWorkflowQuestionsSection, WorkflowRunsPanel } from "@openagentsinc/ui/workbench"
 import {
   AddPrCommentCommand, CommentIssueCommand, CreateIssueCommand, GeneratePrReviewGuideCommand,
   LinkIssueThreadCommand, ReplyPrReviewThreadCommand, ResolvePrReviewThreadCommand, SubmitPrReviewCommand,
@@ -1713,55 +1713,33 @@ export const ProjectWorkspacePage = Html.component({
 
     const suggestions = buildFirstRunSuggestions(workspace)
 
-    const renderTriageSection = (
-      title: string,
-      color: "info" | "success" | "warning" | "secondary" | "discovery",
-      items: ReadonlyArray<ProjectThreadSummary>
-    ) =>
-      items.length === 0
-        ? null
-        : h.div.class("flex flex-col gap-2").children(
-          h.div.class("flex items-center justify-between gap-2 px-0.5").children(
-            h.span.class("text-[11px] font-semibold uppercase tracking-wide text-tertiary").children(
-              title
-            ),
-            Badge(h, {
-              color,
-              variant: "soft",
-              size: "sm",
-              pill: true,
-              children: String(items.length)
-            })
-          ),
-          ...items.map((t) =>
-            ProjectTriageCard(h, {
-              key: `triage-card-${t.conversationId}`,
-              props: {
-                thread: t,
-                selected: model.selectedThreadId === t.conversationId,
-                answering: model.answeringThreadId === t.conversationId,
-                pendingSync: pendingSyncThreadIds.has(t.conversationId)
-              },
-              onEmit: {
-                SelectedThread: ({ conversationId }) =>
-                  ProjectWorkspacePageMessage.SelectedThread({ conversationId }),
-                SubmittedQuickAnswer: ({ conversationId, answer }) =>
-                  ProjectWorkspacePageMessage.SubmittedQuickThreadAnswer({
-                    conversationId,
-                    answer
-                  }),
-                ClickedMergePr: ({ prId }) =>
-                  ProjectWorkspacePageMessage.ClickedMergePr({ prId }),
-                RequestedSettleThread: ({ conversationId }) =>
-                  ProjectWorkspacePageMessage.ClickedSettleThread({ conversationId }),
-                RequestedSnoozeThread: ({ conversationId, durationMs }) =>
-                  ProjectWorkspacePageMessage.ClickedSnoozeThread({ conversationId, durationMs }),
-                RequestedUnsnoozeThread: ({ conversationId }) =>
-                  ProjectWorkspacePageMessage.ClickedUnsnoozeThread({ conversationId })
-              }
-            })
-          )
-        )
+    const triage = ProjectTriage(h, {
+      key: `project-triage-${project.id}`,
+      props: {
+        projectName: project.name,
+        threads: effectiveThreads,
+        answeringThreadId: model.answeringThreadId,
+        pendingSyncThreadIds: [...pendingSyncThreadIds],
+        compact: props.isMobile === true
+      },
+      onEmit: {
+        SelectedThread: ({ conversationId }) =>
+          ProjectWorkspacePageMessage.SelectedThread({ conversationId }),
+        SubmittedQuickAnswer: ({ conversationId, answer }) =>
+          ProjectWorkspacePageMessage.SubmittedQuickThreadAnswer({
+            conversationId,
+            answer
+          }),
+        ClickedMergePr: ({ prId }) =>
+          ProjectWorkspacePageMessage.ClickedMergePr({ prId }),
+        RequestedSettleThread: ({ conversationId }) =>
+          ProjectWorkspacePageMessage.ClickedSettleThread({ conversationId }),
+        RequestedSnoozeThread: ({ conversationId, durationMs }) =>
+          ProjectWorkspacePageMessage.ClickedSnoozeThread({ conversationId, durationMs }),
+        RequestedUnsnoozeThread: ({ conversationId }) =>
+          ProjectWorkspacePageMessage.ClickedUnsnoozeThread({ conversationId })
+      }
+    })
 
     const renderPrCard = (pr: ProjectPullRequest) =>
       h.div
@@ -2890,12 +2868,7 @@ export const ProjectWorkspacePage = Html.component({
                               }
                             }),
                             workspace.threads.length === 0 && openWorkflowQuestions.length === 0
-                              ? EmptyMessage(h, {
-                                icon: "git-branch",
-                                title: "No threads yet",
-                                description:
-                                  "Send tasks to the coordinator on the left or click New Thread to spin up isolated branch work."
-                              })
+                              ? EmptyMessage(h, { title: "No threads" })
                               : h.div.class("flex flex-col gap-4").children(
                                 renderWaitingWorkflowQuestionsSection(h, {
                                   questions: openWorkflowQuestions,
@@ -2908,11 +2881,7 @@ export const ProjectWorkspacePage = Html.component({
                                       choice
                                     })
                                 }),
-                                renderTriageSection("Waiting on you", "info", waitingThreads),
-                                renderTriageSection("Ready for review", "success", reviewThreads),
-                                renderTriageSection("Working", "warning", workingThreads),
-                                renderTriageSection("Idle", "secondary", idleThreads),
-                                renderTriageSection("Resolved", "discovery", resolvedThreads)
+                                workspace.threads.length > 0 ? triage : null
                               )
                           )
                       },

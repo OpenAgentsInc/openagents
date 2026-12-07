@@ -16,7 +16,7 @@ import {
   UpdateNotificationPreferencesCommand
 } from "../client/commands/MobilePushCommands.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
-import { ProjectTriageCard } from "@openagentsinc/ui/workbench"
+import { ProjectTriage } from "@openagentsinc/ui/workbench"
 import { MobilePushSettingsQuery } from "../client/queries/MobilePushQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { AuthStatusQuery, WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
@@ -603,7 +603,7 @@ describe("WP-4.4 Durable Offline Draft & Triage Outbox, MobileBridge & Settings 
   })
 
   it.effect(
-    "renders quiet monochrome OfflineOutboxIndicator (null when online+empty) and ProjectTriageCard pending-sync + Settle/Snooze controls",
+    "renders quiet monochrome OfflineOutboxIndicator (null when online+empty) and ProjectTriage pending-sync + Settle/Snooze controls",
     () =>
       Effect.gen(function*() {
         const events: Array<string> = []
@@ -684,12 +684,12 @@ describe("WP-4.4 Durable Offline Draft & Triage Outbox, MobileBridge & Settings 
                 onSyncNow: HarnessMsg.ClickedSync()
               }),
               h.div.attrs({ "data-testid": "harness-online-trigger" }).on("click", () => HarnessMsg.GoOnlineEmpty()),
-              ProjectTriageCard(h, {
+              ProjectTriage(h, {
                 key: "card-1",
                 props: {
-                  thread,
-                  selected: false,
-                  pendingSync: model.pendingCount > 0
+                  projectName: "Outbox",
+                  threads: [thread],
+                  pendingSyncThreadIds: model.pendingCount > 0 ? [thread.conversationId] : []
                 },
                 onEmit: {
                   SelectedThread: () => undefined,
@@ -709,7 +709,10 @@ describe("WP-4.4 Durable Offline Draft & Triage Outbox, MobileBridge & Settings 
         yield* play.expect(Locator.testId("offline-outbox-indicator")).toExist()
         yield* play.expect(Locator.testId("triage-pending-sync-thr_ui_1")).toExist()
 
+        // Snooze and Settle are behind the row's menu.
+        yield* play.click(Locator.testId("triage-more-thr_ui_1"))
         yield* play.click(Locator.testId("triage-snooze-btn-thr_ui_1"))
+        yield* play.click(Locator.testId("triage-more-thr_ui_1"))
         yield* play.click(Locator.testId("triage-settle-btn-thr_ui_1"))
         expect(events).toEqual(["snooze:thr_ui_1", "settle:thr_ui_1"])
 

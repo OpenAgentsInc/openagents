@@ -1041,6 +1041,7 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
           yield* play.expect(Locator.testId("overview-thread-card-thr_auth_fix")).toExist()
 
           // 4. Drill into thread detail, open CI monitoring popover, toggle auto-merge, merge PR, go back
+          yield* play.click(Locator.testId("triage-more-thr_auth_fix"))
           yield* play.click(Locator.testId("open-thread-btn-thr_auth_fix"))
           yield* TestClock.adjust("30 millis")
           yield* play.expect(Locator.testId("project-thread-detail-thr_auth_fix")).toExist()
