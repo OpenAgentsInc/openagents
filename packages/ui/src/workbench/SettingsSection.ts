@@ -89,6 +89,40 @@ export const SettingsAdvanced = <Msg, R = never>(
   })
 }
 
+export interface SettingsFoldOptions<Msg, R = never> {
+  /** The same id the row's `controls` names. */
+  readonly id: string
+  readonly open: boolean
+  /** The accessible name of the rows, such as the row's label. */
+  readonly label: string
+  /** Rows shown when open. `null` entries are dropped. */
+  readonly rows?: ReadonlyArray<UiSlot<Msg, R> | null> | undefined
+  /** Fields and other content shown when open, after the rows. */
+  readonly children?: ReadonlyArray<UiSlot<Msg, R> | null> | undefined
+  readonly testId?: string | undefined
+}
+
+/**
+ * The fold a row opens. The row is the button (`Row.expanded`), so a list of
+ * such rows never repeats an `Advanced` line. Closed, it renders nothing.
+ */
+export const SettingsFold = <Msg, R = never>(
+  h: Html.H<Msg>,
+  options: SettingsFoldOptions<Msg, R>
+) => {
+  if (!options.open) return null
+  const rows = (options.rows ?? []).filter((row) => row !== null)
+  const children = (options.children ?? []).filter((node) => node !== null)
+  return h.div
+    .key(`fold-${options.id}`)
+    .class("oa-settings-fold")
+    .attrs({ id: options.id, "data-testid": options.testId })
+    .children(
+      rows.length > 0 ? RowList(h, { label: options.label, children: rows }) : null,
+      children.length > 0 ? h.div.class("oa-settings-fields").children(...children) : null
+    )
+}
+
 /** Toggles one id in a list of open fold ids. */
 export const toggleSettingsAdvanced = (
   openIds: ReadonlyArray<string>,

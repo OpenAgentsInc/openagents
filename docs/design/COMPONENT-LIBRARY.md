@@ -241,6 +241,7 @@ Each entry gives the purpose, anatomy, states, tokens, word budget and rules. Va
 - **States:** rest, hover (`--oa-surface-1` wash, 8 px radius), focus (hairline-strong), selected (label in `--oa-ink-primary`), disabled.
 - **Sizes:** 32 px in navigation, 44 px in settings and on touch.
 - **Rules:** No border, no fill at rest, no description. Explanation is a `HintTriad`. At most one control. More actions go in `···`.
+- **Fold:** A row with `expanded` opens a fold under it. The label side is the button, with a chevron that turns when open.
 - **Words:** at most 4.
 
 ### 4.4 `GlyphTile`
@@ -364,6 +365,10 @@ Each entry gives the purpose, anatomy, states, tokens, word budget and rules. Va
 ### 4.28 `SettingsSection`
 - **Anatomy:** A title at `--text-heading`, then `Row`s. An `Advanced` fold at the end when needed.
 - **Rules:** No subtitle. No card around the section. Technical fields (URLs, env vars, ciphers, protocol names, limits) go in `Advanced`.
+- **Spacing:** Every group has a title. 32 px above it, 12 px below it.
+- **Row actions:** The row's one primary action is a ghost text button. Rare or destructive actions go in the row's `···` menu. Text actions, menus and switches end on one right edge.
+- **Row folds:** When several rows each have their own technical fields, each row opens its own `SettingsFold`. Don't repeat an `Advanced` line under every row.
+- **Failures:** A failed row shows a coral ring and one muted reason in plain words, with a `Retry` action. The raw message stays in the row's fold.
 
 ### 4.29 Code surfaces: `CodeBlock`, `DiffView`, `TerminalWorkspace`, `FileEditor`
 - **Rules:** Mono at 12.5/20 inside the content. Chrome around it (tabs, toolbars, counters) is Inter. Diff additions and removals use a 2 px semantic bar at the left and tabular `+N −N` counts, not filled rows or badges. `#000000` or `--oa-surface-0` ground, 8 px radius, hairline.

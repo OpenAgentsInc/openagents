@@ -8,6 +8,7 @@ import { Select } from "../Select.ts"
 import type { Html } from "effect/ui/html"
 import {
   SettingsAdvanced,
+  SettingsFold,
   SettingsNote,
   SettingsRow,
   SettingsSection,
@@ -153,7 +154,7 @@ const shellBody = <Msg>(
 export default defineStories({
   group: "Patterns",
   title: "SettingsSection",
-  covers: ["SettingsRow", "SettingsAdvanced", "SettingsNote", "SettingsShell"],
+  covers: ["SettingsRow", "SettingsAdvanced", "SettingsFold", "SettingsNote", "SettingsShell"],
   spec: "COMPONENT-LIBRARY.md#428-settingssection",
   status: "stable",
   tokens: [
@@ -293,6 +294,40 @@ export default defineStories({
         ),
       play: ({ play, Locator }) =>
         play.expect(Locator.testId("settings-shell")).toHaveAttribute("data-layout", "stack")
+    },
+    FoldRow: {
+      budget: { words: 6 },
+      render: (h, _args, ctx) =>
+        h.div.style({ width: "min(520px, 100%)" }).children(
+          SettingsSection(h, {
+            title: "Providers",
+            rows: [],
+            after: [
+              h.div.class("oa-settings-foldrow").children(
+                SettingsRow(h, {
+                  ring: { state: "semantic", tone: "alert", size: 12 },
+                  pair: { primary: "Ergo" },
+                  expanded: true,
+                  controls: "story-fold-ergo",
+                  onSelect: ctx.action("Toggled"),
+                  mainTestId: "settings-fold-row"
+                }),
+                SettingsFold(h, {
+                  id: "story-fold-ergo",
+                  open: true,
+                  label: "Ergo",
+                  rows: [SettingsRow(h, { pair: { primary: "Server" } })],
+                  testId: "settings-fold"
+                })
+              )
+            ]
+          })
+        ),
+      play: ({ play, Locator }) =>
+        Effect.gen(function*() {
+          yield* play.expect(Locator.testId("settings-fold-row")).toHaveAttribute("aria-expanded", "true")
+          yield* play.expect(Locator.testId("settings-fold")).toExist()
+        })
     },
     Toggles: {
       budget: { words: 14 },

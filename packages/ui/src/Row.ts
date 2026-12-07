@@ -36,6 +36,13 @@ export interface RowOptions<Msg, R = never> {
   readonly disabled?: boolean | undefined
   /** Makes the label side a button. */
   readonly onSelect?: Msg | undefined
+  /**
+   * Marks a row that opens a fold under it. Set it with `onSelect`: the label
+   * side is then the fold's button, with a chevron that turns when open.
+   */
+  readonly expanded?: boolean | undefined
+  /** The id of the fold this row opens. */
+  readonly controls?: string | undefined
   /** Makes the label side a link. Ignored when `onSelect` is set. */
   readonly href?: string | undefined
   /** The id of the hint that explains this row. */
@@ -81,7 +88,13 @@ export const Row = <Msg, R = never>(h: Html.H<Msg>, options: RowOptions<Msg, R>)
       .class("oa-row-label")
       .attrs({ title: options.title })
       .children(options.title ?? options.label ?? "")
-  const content = [leading, text]
+  const content = [
+    leading,
+    text,
+    options.expanded !== undefined
+      ? Icon(h, { name: "chevron-right", size: 14, className: "oa-row-chevron" })
+      : null
+  ]
   const hint = options.hint
   const describedBy = options.describedBy ?? hint?.id
   const main = options.onSelect !== undefined
@@ -91,6 +104,12 @@ export const Row = <Msg, R = never>(h: Html.H<Msg>, options: RowOptions<Msg, R>)
         type: "button",
         disabled: disabled ? "" : undefined,
         "aria-current": selected ? "true" : undefined,
+        "aria-expanded": options.expanded === undefined
+          ? undefined
+          : options.expanded
+          ? "true"
+          : "false",
+        "aria-controls": options.expanded === true ? options.controls : undefined,
         "aria-describedby": describedBy,
         "data-testid": options.mainTestId
       })
@@ -117,6 +136,7 @@ export const Row = <Msg, R = never>(h: Html.H<Msg>, options: RowOptions<Msg, R>)
       role: "listitem",
       "data-size": options.size ?? "nav",
       "data-selected": selected ? "true" : undefined,
+      "data-expanded": options.expanded === true ? "true" : undefined,
       "data-disabled": disabled ? "true" : undefined,
       "aria-disabled": disabled ? "true" : undefined,
       "data-testid": options.testId

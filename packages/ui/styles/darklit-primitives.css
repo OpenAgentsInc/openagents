@@ -346,6 +346,15 @@
     align-items: center;
     padding-right: 8px;
   }
+  /* A row that opens a fold: a chevron after the label, turned when open. */
+  .oa-row-chevron {
+    flex: none;
+    color: var(--_ink-faint);
+    transition: transform var(--_dur-base) var(--_ease);
+  }
+  .oa-row[data-expanded="true"] .oa-row-chevron {
+    transform: rotate(90deg);
+  }
   @media (hover: hover) {
     .oa-row:not([data-disabled="true"]):has(button.oa-row-main:hover, a.oa-row-main:hover) {
       background: var(--_surface-1);
@@ -457,6 +466,29 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
+  }
+  /* One right edge: a text action's label and a menu's dots end where a
+     switch ends, not one padding short of it. */
+  .oa-settings-section .oa-row-control > .oa-btn[data-variant="ghost"]:last-child,
+  .oa-settings-section .oa-row-control > .oa-settings-value > .oa-btn[data-variant="ghost"]:last-child {
+    margin-right: calc(var(--button-gutter, 8px) * -1);
+  }
+  .oa-settings-section .oa-row-control > .inline-block:last-child:has(> .oa-btn[data-uniform]),
+  .oa-settings-section .oa-row-control > .oa-settings-value > .inline-block:last-child:has(> .oa-btn[data-uniform]) {
+    margin-right: -5px;
+  }
+  /* The fold a row opens sits under the row, in line with its label. */
+  .oa-settings-fold {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 0 0 8px 22px;
+  }
+  /* A row with its fold reads as one more row of the list: a hairline above. */
+  .oa-settings-foldrow + .oa-settings-foldrow,
+  .oa-row-list + .oa-settings-foldrow,
+  .oa-row-list + * > .oa-settings-foldrow {
+    border-top: 1px solid var(--_hairline-subtle);
   }
 
   /* --- Settings toolbar and keybindings (set-keys-voice, issue 14432) --- */
@@ -618,6 +650,10 @@
     }
     .oa-settings-section .oa-row-control {
       max-width: 70%;
+    }
+    /* A phone has no room to indent a fold. */
+    .oa-settings-fold {
+      padding-left: 0;
     }
   }
 
