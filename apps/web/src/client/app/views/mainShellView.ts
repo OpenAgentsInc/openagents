@@ -641,6 +641,31 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                                           : {})
                                                       })
                                                       .children(metricsText)
+                                                  : null,
+                                                msg.stats?.fastPath !== undefined &&
+                                                !model.streaming &&
+                                                msgIndex > 0 &&
+                                                model.messages[msgIndex - 1]?.role === "user"
+                                                  ? Button(h, {
+                                                      key: `escalate-${msg.id}`,
+                                                      variant: "ghost",
+                                                      size: "xs",
+                                                      type: "button",
+                                                      className: "oa-app-msg-fastpath-escalate",
+                                                      attrs: {
+                                                        "data-testid": "app-fastpath-escalate",
+                                                        title: "Run this prompt through full Agent Q"
+                                                      },
+                                                      onClick: () =>
+                                                        AppMsg.FastPathEscalateRequested({
+                                                          prompt:
+                                                            model.messages[msgIndex - 1]?.rawText ||
+                                                            model.messages[msgIndex - 1]?.text ||
+                                                            "",
+                                                          ruleId: msg.stats!.fastPath!.ruleId
+                                                        }),
+                                                      children: "Run full model"
+                                                    })
                                                   : null
                                               ]
                                             })

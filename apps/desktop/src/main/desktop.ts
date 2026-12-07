@@ -246,6 +246,74 @@ function ensureRuntime(): DesktopRuntime {
         )
       }
     },
+    fastPath: {
+      enabled: c.getCurrentPrefs().agentQFastPathEnabled !== false,
+      backgroundPrewarmEnabled: c.getCurrentPrefs().agentQFastPathBackgroundPrewarm !== false,
+      registryOptions: {
+        includeBuiltins: true,
+        loadDiskPacks: true,
+        workspaceCwd: c.persistedCwd.cwd,
+        persistProgrammaticRules: true
+      }
+    },
+    fastPathLookupContextProvider: () => {
+      const prefsNow = c.getCurrentPrefs()
+      const activeSid = engineRef?.getDiagnostics().activeSessionId ?? undefined
+      const targets = agentQSplitRouter.getEffectiveTargets(activeSid)
+      const activeCloud = agentQSplitRouter.getActiveCloudSummary(activeSid)
+      const cachedHosts = agentQSplitRouter.getCachedHosts()
+      const matchedInfHost =
+        targets.inferenceTarget !== "local"
+          ? cachedHosts.find(
+              (h) =>
+                h.hostId === targets.inferenceTarget ||
+                h.hostLabel === targets.inferenceTarget ||
+                h.hostname === targets.inferenceTarget
+            )
+          : undefined
+      const agyEnabled = prefsNow.antigravityDelegateEnabled
+      const claudeEnabled = prefsNow.claudeDelegateEnabled
+      return {
+        appVersion: app.getVersion(),
+        localOnlyMode: Boolean(rt?.localOnlyMode),
+        inferenceHostLabel:
+          activeCloud?.hostLabel ??
+          matchedInfHost?.hostLabel ??
+          (targets.inferenceTarget !== "local" ? targets.inferenceTarget : "This computer"),
+        inferenceBackend:
+          activeCloud?.backend?.toUpperCase() ??
+          (matchedInfHost?.backend
+            ? matchedInfHost.backend.toUpperCase()
+            : process.platform === "darwin"
+              ? "Metal 4"
+              : "Psionic"),
+        inferenceGpuName:
+          activeCloud?.gpuName ??
+          matchedInfHost?.gpuName ??
+          (process.platform === "darwin" ? "Apple Silicon" : "Local GPU"),
+        inferenceTransportLabel:
+          activeCloud
+            ? activeCloud.kind.replace(/_/g, " ")
+            : matchedInfHost
+              ? matchedInfHost.directP2p
+                ? "tailscale direct"
+                : "tailscale relay"
+              : "local loopback",
+        executionHostLabel:
+          targets.executionTarget !== "local" ? targets.executionTarget : "This computer",
+        delegatesSummary: {
+          antigravityStatus: agyEnabled ? "enabled" : "disabled",
+          claudeStatus: claudeEnabled ? "enabled" : "disabled"
+        }
+      }
+    },
+    onFastPathPrewarmSnapshotA: async () => {
+      if (c.getCurrentPrefs().agentQFastPathBackgroundPrewarm === false) return
+      // Non-blocking background warmup while user types Turn 2: wake local Qwen4 only if local inference is active
+      if (!agentQSplitRouter.isRemoteInferenceActive()) {
+        await sidecarMutex.ensureQwen4ServerBaseUrl().catch(() => undefined)
+      }
+    },
     onEvent: createDesktopEngineEventHandler({
       logger: c.logger,
       windowBus,

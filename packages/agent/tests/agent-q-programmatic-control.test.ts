@@ -110,10 +110,11 @@ describe("Agent Q Programmatic Control Plane & SDK", () => {
       const session = await client.createSession({ title: "Scaffold Session" })
       expect(session.model).toBe(AGENT_Q_MODEL_OPTION_ID)
 
-      // 1. JSON runTurn
+      // 1. JSON runTurn (bypassFastPath exercises scaffold HTTP round-trip)
       const t1 = await client.runTurn({
         conversationId: session.id,
-        prompt: "ping"
+        prompt: "ping",
+        bypassFastPath: true
       })
       expect(t1.ok).toBe(true)
       expect(t1.reply).toBe("pong")
@@ -149,9 +150,10 @@ describe("Agent Q Programmatic Control Plane & SDK", () => {
       expect(ledgerSnap.sessionId).toBeTruthy()
       expect(ledgerSnap.ledger?.goalContract.verbatimPrompt).toBe("ping")
 
-      // 4. OpenAI-compatible non-streaming & streaming /v1/chat/completions
+      // 4. OpenAI-compatible non-streaming & streaming /v1/chat/completions (bypass_fastpath tests scaffold wire)
       const oaiJson = await client.chatCompletion({
-        messages: [{ role: "user", content: "ping" }]
+        messages: [{ role: "user", content: "ping" }],
+        bypass_fastpath: true
       })
       const choices = oaiJson["choices"] as Array<{ message: { content: string } }>
       expect(choices[0]?.message.content).toBe("pong")
@@ -160,7 +162,8 @@ describe("Agent Q Programmatic Control Plane & SDK", () => {
         method: "POST",
         headers: {
           authorization: `Bearer ${handle.bearerToken}`,
-          "content-type": "application/json"
+          "content-type": "application/json",
+          "x-oa-bypass-fastpath": "1"
         },
         body: JSON.stringify({
           model: "agent-q",

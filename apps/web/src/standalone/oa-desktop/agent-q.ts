@@ -90,7 +90,7 @@ export const resolveLocalDesktopControlEndpoint = (opts?: {
 
 async function callControlJson(
   endpoint: LocalDesktopControlEndpoint,
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PATCH" | "DELETE",
   route: string,
   body?: Record<string, unknown>,
   timeoutMs = 180_000,
@@ -179,6 +179,9 @@ export async function runAgentQSubcommand(
   let verifyCommand: string | undefined = undefined
   let delegateModel: string | undefined = undefined
   let delegateEffort: string | undefined = undefined
+  let fastPathRuleFile: string | undefined = undefined
+  let fastPathShadowFlag = false
+  let fastPathExpectFallthrough = false
   const positionals: Array<string> = []
 
   for (let i = 1; i < argv.length; i += 1) {
@@ -266,6 +269,18 @@ export async function runAgentQSubcommand(
     }
     if (tok === "--effort" && i + 1 < argv.length) {
       delegateEffort = argv[++i]
+      continue
+    }
+    if (tok === "--file" && i + 1 < argv.length) {
+      fastPathRuleFile = argv[++i]
+      continue
+    }
+    if (tok === "--shadow") {
+      fastPathShadowFlag = true
+      continue
+    }
+    if (tok === "--expect-fallthrough") {
+      fastPathExpectFallthrough = true
       continue
     }
     if (tok === "--") {
@@ -767,6 +782,169 @@ export async function runAgentQSubcommand(
       )
     }
     return res.ok && res.body["ok"] !== false ? 0 : 1
+  }
+
+  if (action === "fastpath") {
+    const fpSub = (positionals[0] ?? "list").toLowerCase()
+    const fpRest = positionals.slice(1)
+    if (fpSub === "list") {
+      const res = await callControlJson(endpoint, "GET", "/v1/agent-q/fastpath/rules", undefined, 15_000, fetchImpl)
+      if (asJson) {
+        writeOut(`${JSON.stringify(res.body, null, 2)}\n`)
+      } else if (res.ok) {
+        const rules = Array.isArray(res.body["rules"]) ? (res.body["rules"] as Array<Record<string, unknown>>) : []
+        writeOut(`Agent Q Fast-Path rules (${rules.length}, enabled=${String(res.body["enabled"])}):\n`)
+        for (const r of rules) {
+          writeOut(`  - ${String(r["id"])} [${String(r["tier"])} · ${String(r["mode"])} · p=${String(r["priority"])}]\n`)
+        }
+      } else {
+        writeErr(`oa-desktop agent-q fastpath list failed (${res.status}): ${JSON.stringify(res.body)}\n`)
+      }
+      return res.ok ? 0 : 1
+    }
+    if (fpSub === "test") {
+      const promptText = fpRest.join(" ").trim()
+      if (!promptText) {
+        writeErr("Usage: oa-desktop agent-q fastpath test <prompt> [--expect-fallthrough] [--json]\n")
+        return 2
+      }
+      const res = await callControlJson(
+        endpoint,
+        "POST",
+        "/v1/agent-q/fastpath/test",
+        {
+          prompt: promptText,
+          ...(cwd ? { cwd } : {}),
+          ...(sessionId ? { conversationId: sessionId } : {})
+        },
+        15_000,
+        fetchImpl
+      )
+      if (asJson) {
+        writeOut(`${JSON.stringify(res.body, null, 2)}\n`)
+      } else if (res.ok) {
+        writeOut(
+          `verdict=${String(res.body["verdict"])} rule=${String(res.body["ruleId"] ?? "none")} tier=${String(res.body["tier"] ?? "none")} elapsed=${String(res.body["elapsedMs"])}ms\n`
+        )
+        if (typeof res.body["predictedReply"] === "string") {
+          writeOut(`reply: ${res.body["predictedReply"]}\n`)
+        }
+      } else {
+        writeErr(`oa-desktop agent-q fastpath test failed (${res.status}): ${JSON.stringify(res.body)}\n`)
+      }
+      if (!res.ok) return 1
+      if (fastPathExpectFallthrough && res.body["verdict"] !== "fallthrough") {
+        writeErr(`Expected fallthrough, got verdict=${String(res.body["verdict"])} (${String(res.body["ruleId"])})\n`)
+        return 1
+      }
+      return 0
+    }
+    if (fpSub === "add") {
+      const filePath = (fastPathRuleFile ?? fpRest[0] ?? "").trim()
+      if (!filePath) {
+        writeErr("Usage: oa-desktop agent-q fastpath add --file <rule.json> [--shadow] [--json]\n")
+        return 2
+      }
+      const parsed = JSON.parse(fs.readFileSync(path.resolve(filePath), "utf8")) as Record<string, unknown>
+      if (fastPathShadowFlag) {
+        parsed["mode"] = "shadow"
+      }
+      const res = await callControlJson(endpoint, "POST", "/v1/agent-q/fastpath/rules", { rule: parsed }, 15_000, fetchImpl)
+      if (asJson) {
+        writeOut(`${JSON.stringify(res.body, null, 2)}\n`)
+      } else if (res.ok) {
+        writeOut(`registered fastpath rule\n`)
+      } else {
+        writeErr(`oa-desktop agent-q fastpath add failed (${res.status}): ${JSON.stringify(res.body)}\n`)
+      }
+      return res.ok ? 0 : 1
+    }
+    if (fpSub === "enable" || fpSub === "disable" || fpSub === "shadow") {
+      const ruleId = (fpRest[0] ?? "").trim()
+      if (!ruleId) {
+        writeErr(`Usage: oa-desktop agent-q fastpath ${fpSub} <rule-id>\n`)
+        return 2
+      }
+      const mode = fpSub === "enable" ? "active" : fpSub === "disable" ? "disabled" : "shadow"
+      const res = await callControlJson(
+        endpoint,
+        "PATCH",
+        `/v1/agent-q/fastpath/rules/${encodeURIComponent(ruleId)}`,
+        { mode },
+        15_000,
+        fetchImpl
+      )
+      if (asJson) {
+        writeOut(`${JSON.stringify(res.body, null, 2)}\n`)
+      } else if (res.ok) {
+        writeOut(`ok (${ruleId} -> ${mode})\n`)
+      } else {
+        writeErr(`oa-desktop agent-q fastpath ${fpSub} failed (${res.status}): ${JSON.stringify(res.body)}\n`)
+      }
+      return res.ok ? 0 : 1
+    }
+    if (fpSub === "remove") {
+      const ruleId = (fpRest[0] ?? "").trim()
+      if (!ruleId) {
+        writeErr("Usage: oa-desktop agent-q fastpath remove <rule-id>\n")
+        return 2
+      }
+      const res = await callControlJson(
+        endpoint,
+        "DELETE",
+        `/v1/agent-q/fastpath/rules/${encodeURIComponent(ruleId)}`,
+        undefined,
+        15_000,
+        fetchImpl
+      )
+      if (asJson) {
+        writeOut(`${JSON.stringify(res.body, null, 2)}\n`)
+      } else if (res.ok) {
+        writeOut(`removed ${ruleId}: ${String(res.body["removed"])}\n`)
+      } else {
+        writeErr(`oa-desktop agent-q fastpath remove failed (${res.status}): ${JSON.stringify(res.body)}\n`)
+      }
+      return res.ok ? 0 : 1
+    }
+    if (fpSub === "stats") {
+      const res = await callControlJson(endpoint, "GET", "/v1/agent-q/fastpath/telemetry", undefined, 15_000, fetchImpl)
+      if (asJson) {
+        writeOut(`${JSON.stringify(res.body, null, 2)}\n`)
+      } else if (res.ok) {
+        writeOut(
+          `Fast-Path telemetry: hits=${String(res.body["totalHits"])} shadow=${String(res.body["totalShadowHits"])} savedMs=${String(res.body["totalEstimatedSavedMs"])} escalations=${String(res.body["totalExplicitEscalations"])}\n`
+        )
+      } else {
+        writeErr(`oa-desktop agent-q fastpath stats failed (${res.status}): ${JSON.stringify(res.body)}\n`)
+      }
+      return res.ok ? 0 : 1
+    }
+    if (fpSub === "verify") {
+      const res = await callControlJson(endpoint, "POST", "/v1/agent-q/fastpath/verify", {}, 30_000, fetchImpl)
+      if (asJson) {
+        writeOut(`${JSON.stringify(res.body, null, 2)}\n`)
+      } else if (res.ok && res.body["ok"] === true) {
+        writeOut(
+          `Fast-Path anti-hijack verification PASSED (${String(res.body["checkedRules"])} rules, ${String(res.body["antiHijackCasesChecked"])} adversarial cases, 0 false positives)\n`
+        )
+      } else {
+        writeErr(`Fast-Path verification FAILED: ${JSON.stringify(res.body)}\n`)
+      }
+      return res.ok && res.body["ok"] === true ? 0 : 1
+    }
+    if (fpSub === "mine") {
+      const res = await callControlJson(endpoint, "POST", "/v1/agent-q/fastpath/mine", {}, 30_000, fetchImpl)
+      if (asJson) {
+        writeOut(`${JSON.stringify(res.body, null, 2)}\n`)
+      } else if (res.ok) {
+        writeOut(`Mined ${String(res.body["count"] ?? 0)} fast-path candidates from ${String(res.body["scannedTurns"] ?? 0)} turns.\n`)
+      } else {
+        writeErr(`oa-desktop agent-q fastpath mine failed (${res.status}): ${JSON.stringify(res.body)}\n`)
+      }
+      return res.ok ? 0 : 1
+    }
+    writeErr(`Unknown fastpath subcommand: ${fpSub}\n`)
+    return 2
   }
 
   if (action === "ui") {

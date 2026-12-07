@@ -18,6 +18,12 @@
 export type QSubagentAttributionSource =
   | { readonly kind: "agent-message"; readonly senderSessionId: string }
   | { readonly kind: "subagent-settled"; readonly form: "notice"; readonly subagentId: string }
+  | {
+      readonly kind: "fast-path"
+      readonly ruleId: string
+      readonly tier: "reflex_canned" | "lookup_template" | "micro_classified"
+      readonly latencyMs: number
+    }
 
 export type QSessionEvent =
   | { readonly seq: number; readonly type: "turn/start"; readonly turnId: string; readonly timestampMs: number }

@@ -447,6 +447,15 @@ export const parseAppSubagentDelta = (raw: unknown): AppSubagentActivityDelta | 
   }
 }
 
+export const AppFastPathStats = Schema.Struct({
+  ruleId: Schema.String,
+  tier: Schema.Literals(["reflex_canned", "lookup_template", "micro_classified"]),
+  lookupProvider: Schema.optional(Schema.String),
+  elapsedMs: Schema.Number,
+  prewarmTriggered: Schema.Boolean
+})
+export type AppFastPathStats = typeof AppFastPathStats.Type
+
 export const AppTurnStats = Schema.Struct({
   model: Schema.String,
   ttftMs: Schema.Number,
@@ -459,7 +468,8 @@ export const AppTurnStats = Schema.Struct({
   dsparkActive: Schema.optional(Schema.Boolean),
   avgAccept: Schema.optional(Schema.Number),
   draftK: Schema.optional(Schema.Number),
-  visionTokens: Schema.optional(Schema.Number)
+  visionTokens: Schema.optional(Schema.Number),
+  fastPath: Schema.optional(AppFastPathStats)
 })
 export type AppTurnStats = typeof AppTurnStats.Type
 
@@ -483,6 +493,26 @@ export const parseAppTurnStats = (raw: unknown): AppTurnStats | undefined => {
   const avgAcceptRaw = asNumber(obj["avgAccept"], -1)
   const draftK = Math.max(0, Math.round(asNumber(obj["draftK"], 0)))
   const visionTokens = Math.max(0, Math.round(asNumber(obj["visionTokens"], 0)))
+  const rawFp = obj["fastPath"]
+  let fastPath: AppFastPathStats | undefined
+  if (typeof rawFp === "object" && rawFp !== null && !Array.isArray(rawFp)) {
+    const fpObj = rawFp as Record<string, unknown>
+    const tier = fpObj["tier"]
+    const ruleId = asString(fpObj["ruleId"])
+    if (
+      ruleId.length > 0 &&
+      (tier === "reflex_canned" || tier === "lookup_template" || tier === "micro_classified")
+    ) {
+      const lookupProvider = asString(fpObj["lookupProvider"])
+      fastPath = {
+        ruleId,
+        tier,
+        ...(lookupProvider.length > 0 ? { lookupProvider } : {}),
+        elapsedMs: Math.max(0, asNumber(fpObj["elapsedMs"], ttftMs)),
+        prewarmTriggered: fpObj["prewarmTriggered"] === true
+      }
+    }
+  }
   return {
     model: asString(obj["model"]),
     ttftMs,
@@ -495,7 +525,8 @@ export const parseAppTurnStats = (raw: unknown): AppTurnStats | undefined => {
     ...(obj["dsparkActive"] === true ? { dsparkActive: true } : {}),
     ...(avgAcceptRaw >= 0 ? { avgAccept: Math.round(avgAcceptRaw * 100) / 100 } : {}),
     ...(draftK > 0 ? { draftK } : {}),
-    ...(visionTokens > 0 ? { visionTokens } : {})
+    ...(visionTokens > 0 ? { visionTokens } : {}),
+    ...(fastPath ? { fastPath } : {})
   }
 }
 

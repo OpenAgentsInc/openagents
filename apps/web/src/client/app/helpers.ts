@@ -292,10 +292,14 @@ export const formatAppMessageMetricsText = (msg: AppMessage): string | undefined
     stats: {
       ttftMs: stats.ttftMs,
       decodeMs: syntheticDecodeMs,
-      outputTokens: stats.outputTokens > 0 ? stats.outputTokens : stats.tokPerSec > 0 ? 1 : 0
+      outputTokens: stats.outputTokens > 0 ? stats.outputTokens : stats.tokPerSec > 0 ? 1 : 0,
+      ...(stats.fastPath ? { fastPath: stats.fastPath } : {})
     }
   })
   if (!base) return undefined
+  if (stats.fastPath) {
+    return `${base} · $0.00`
+  }
   if (stats.dsparkActive) {
     return `${base} · DSpark`
   }
@@ -307,6 +311,12 @@ export const formatAppMessageMetricsTooltip = (msg: AppMessage): string | undefi
   if (!stats) return undefined
   const parts: Array<string> = []
   if (stats.model) parts.push(`Model: ${stats.model}`)
+  if (stats.fastPath) {
+    parts.push(`Fast-path: ${stats.fastPath.ruleId} (${stats.fastPath.tier})`)
+    parts.push(`Latency: ${Math.max(1, Math.round(stats.fastPath.elapsedMs))} ms`)
+    if (stats.fastPath.prewarmTriggered) parts.push("Snapshot A prewarm queued")
+    return parts.join(" · ")
+  }
   if (stats.tokPerSec > 0) parts.push(`Decode: ${stats.tokPerSec.toFixed(1)} tok/s`)
   if (stats.ttftMs > 0) parts.push(`TTFT: ${stats.ttftMs} ms`)
   if (stats.outputTokens > 0) parts.push(`Output: ${stats.outputTokens} tok`)

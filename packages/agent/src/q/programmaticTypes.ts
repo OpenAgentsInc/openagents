@@ -17,6 +17,15 @@ import type {
 } from "./delegates/sovereignDelegates.ts"
 import type { QDelegationExecutionMode } from "./liveSymbolicHarness.ts"
 import type { QSymbolicStateLedger } from "./symbolicLedger.ts"
+import type {
+  QFastPathMineCandidate,
+  QFastPathReceipt,
+  QFastPathRule,
+  QFastPathRuleMode,
+  QFastPathTelemetrySnapshot,
+  QFastPathTestResult
+} from "@openagentsinc/shared/agent-q-fastpath.ts"
+import type { FastPathRuleVerificationResult } from "./fastpath/antiHijackCorpus.ts"
 
 export const DESKTOP_CONTROL_MANIFEST_FILENAME = "desktop-control.json"
 
@@ -123,6 +132,7 @@ export interface AgentQTurnRequest {
   readonly inferenceHost?: string | undefined
   readonly executionHost?: string | undefined
   readonly executionCwd?: string | undefined
+  readonly bypassFastPath?: boolean | undefined
   readonly onEvent?: ((event: AgentQStreamEvent) => void) | undefined
 }
 
@@ -138,10 +148,38 @@ export interface AgentQTurnResult {
   readonly activities: ReadonlyArray<AgentQActivityRecord>
   readonly errorText: string
   readonly stats?: EngineTurnStats | undefined
+  readonly fastPath?: QFastPathReceipt | undefined
   readonly ledger: QSymbolicStateLedger | null
   readonly epochLedgerXml: string | null
   readonly diagnostics: OaHarnessDiagnostics
   readonly durationMs: number
+}
+
+export interface AgentQFastPathClientApi {
+  readonly list: () => Promise<{
+    readonly ok: boolean
+    readonly enabled: boolean
+    readonly backgroundPrewarmEnabled: boolean
+    readonly count: number
+    readonly rules: ReadonlyArray<QFastPathRule>
+    readonly lookupProviders: ReadonlyArray<string>
+  }>
+  readonly test: (
+    prompt: string,
+    opts?: { readonly cwd?: string | undefined; readonly conversationId?: string | undefined }
+  ) => Promise<QFastPathTestResult & { readonly ok: boolean }>
+  readonly register: (rule: QFastPathRule) => Promise<{ readonly ok: boolean; readonly rule: QFastPathRule }>
+  readonly update: (
+    id: string,
+    patch: { readonly mode?: QFastPathRuleMode | undefined; readonly priority?: number | undefined }
+  ) => Promise<{ readonly ok: boolean; readonly rule: QFastPathRule }>
+  readonly remove: (id: string) => Promise<{ readonly ok: boolean; readonly removed: boolean }>
+  readonly stats: () => Promise<QFastPathTelemetrySnapshot & { readonly ok: boolean }>
+  readonly verify: () => Promise<FastPathRuleVerificationResult>
+  readonly mine: (opts?: {
+    readonly minTtftMs?: number | undefined
+    readonly minCount?: number | undefined
+  }) => Promise<{ readonly ok: boolean; readonly count: number; readonly candidates: ReadonlyArray<QFastPathMineCandidate> }>
 }
 
 export type AgentQUiControlCommand =

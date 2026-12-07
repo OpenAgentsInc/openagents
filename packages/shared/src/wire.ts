@@ -90,10 +90,20 @@ export const TodoItem = Schema.Struct({
 })
 export type TodoItem = typeof TodoItem.Type
 
+export const FastPathStats = Schema.Struct({
+  ruleId: Schema.String,
+  tier: Schema.Literals(["reflex_canned", "lookup_template", "micro_classified"]),
+  lookupProvider: Schema.optional(Schema.String),
+  elapsedMs: Schema.Number,
+  prewarmTriggered: Schema.Boolean
+})
+export type FastPathStats = typeof FastPathStats.Type
+
 export const InferenceStats = Schema.Struct({
   ttftMs: Schema.Number,
   decodeMs: Schema.Number,
-  outputTokens: Schema.Number
+  outputTokens: Schema.Number,
+  fastPath: Schema.optional(FastPathStats)
 })
 export type InferenceStats = typeof InferenceStats.Type
 

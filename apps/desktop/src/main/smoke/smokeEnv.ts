@@ -13,6 +13,7 @@ export interface DesktopSmokeEnv {
   readonly voiceCoding: boolean
   readonly isolation: boolean
   readonly agentQ: boolean
+  readonly fastPath: boolean
   readonly splitRouting: boolean
   readonly splitHost: string | undefined
   readonly tbench: boolean
@@ -41,6 +42,7 @@ function readSmokeEnvFrom(env: NodeJS.ProcessEnv): DesktopSmokeEnv {
     voiceCoding: env["OA_SMOKE_VOICE_CODING"] === "1",
     isolation: env["OA_SMOKE_ISOLATION"] === "1",
     agentQ: env["OA_SMOKE_AGENT_Q"] === "1",
+    fastPath: env["OA_SMOKE_FASTPATH"] === "1",
     splitRouting: env["OA_SMOKE_SPLIT_ROUTING"] === "1",
     splitHost: rawSplitHost && rawSplitHost.length > 0 ? rawSplitHost : undefined,
     tbench: env["OA_SMOKE_TBENCH"] === "1",

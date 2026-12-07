@@ -31,6 +31,12 @@ import type {
   QExternalCodingDelegateTarget,
   QSovereignDelegateOrchestrator
 } from "../q/delegates/sovereignDelegates.ts"
+import type { QFastPathReceipt } from "@openagentsinc/shared/agent-q-fastpath.ts"
+import type {
+  FastPathRuntimeLookupContext,
+  QFastPathRouter,
+  QFastPathRouterOptions
+} from "../q/fastpath/index.ts"
 
 export interface EngineImageAttachment {
   readonly mimeType: string
@@ -71,6 +77,7 @@ export interface EngineTurnStats {
   readonly requestRawBytes?: number | undefined
   readonly requestWireBytes?: number | undefined
   readonly compressMs?: number | undefined
+  readonly fastPath?: QFastPathReceipt | undefined
 }
 
 export const DEFAULT_INFERENCE_PREWARM_COOLDOWN_MS = 60_000
@@ -474,6 +481,16 @@ export interface OpenAgentsEngineOptions {
   /** Optional getter returning currently enabled external coding delegate targets (`"antigravity" | "claude"`, #14405). */
   readonly getEnabledExternalDelegates?:
     | ((sessionID?: string) => ReadonlyArray<QExternalCodingDelegateTarget>)
+    | undefined
+  /** Optional Agent Q Fast-Path & Reflex Response router configuration (`false` disables, #14448). */
+  readonly fastPath?: QFastPathRouter | QFastPathRouterOptions | false | undefined
+  /** Optional provider supplying live runtime/split/delegates/credits context for R1 read-only fast-path lookups (#14449). */
+  readonly fastPathLookupContextProvider?:
+    | ((opts: { readonly conversationId?: string | undefined; readonly cwd: string; readonly modelId: string }) => Partial<FastPathRuntimeLookupContext>)
+    | undefined
+  /** Optional fire-and-forget callback invoked after an R0/R1 fast-path reply with `prewarm_snapshot_a` hint (#14448). */
+  readonly onFastPathPrewarmSnapshotA?:
+    | ((opts: { readonly conversationId?: string | undefined; readonly cwd: string }) => Promise<void> | void)
     | undefined
 }
 

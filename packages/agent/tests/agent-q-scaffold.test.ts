@@ -92,7 +92,7 @@ describe("Phase Q0 — agentQProviderPlugin vertical slice", () => {
     })
     try {
       await engine.start()
-      await engine.sendPrompt("ping", { model: AGENT_Q_MODEL_OPTION_ID })
+      await engine.sendPrompt("ping", { model: AGENT_Q_MODEL_OPTION_ID, bypassFastPath: true })
       await engine.waitForIdle()
       const reply = events.find(
         (e): e is { readonly kind: "reply"; readonly text: string } =>

@@ -1170,12 +1170,15 @@ export class SubmitAppPrompt extends Command.Service<SubmitAppPrompt>()(
       text: Schema.String,
       attachments: Schema.optional(Schema.Array(ImageAttachment)),
       fileAttachments: Schema.optional(Schema.Array(FileAttachmentRef)),
-      delivery: Schema.optional(Schema.Literals(["steer", "queue"]))
+      delivery: Schema.optional(Schema.Literals(["steer", "queue"])),
+      bypassFastPath: Schema.optional(Schema.Boolean),
+      escalateFastPathRuleId: Schema.optional(Schema.String)
     },
     success: AppMsg
   }
 ) {
-  static readonly layer = this.toLayer(({ attachments, conversationId, delivery, fileAttachments, text }) =>
+  static readonly layer = this.toLayer(
+    ({ attachments, bypassFastPath, conversationId, delivery, escalateFastPathRuleId, fileAttachments, text }) =>
     Effect.promise<AppMsg>(
       () =>
         new Promise((resolve) => {
@@ -1205,7 +1208,9 @@ export class SubmitAppPrompt extends Command.Service<SubmitAppPrompt>()(
             method: delivery === "steer" ? "steer" : "submit",
             ...(convId.length > 0 ? { conversationId: convId } : {}),
             text: effectiveText,
-            ...(delivery !== undefined ? { delivery } : {})
+            ...(delivery !== undefined ? { delivery } : {}),
+            ...(bypassFastPath === true ? { bypassFastPath: true } : {}),
+            ...(escalateFastPathRuleId ? { escalateFastPathRuleId } : {})
           }
           if (sanitizedAttachments.length > 0) {
             payload["attachments"] = sanitizedAttachments.map((att) => ({

@@ -136,7 +136,8 @@ describe("Desktop Agent Q Programmatic + MCP + UI Bridge Control", () => {
       const progTurn = await client.runTurn({
         conversationId: "qconv_ui_sync_test",
         prompt: "ping",
-        syncUi: true
+        syncUi: true,
+        bypassFastPath: true
       })
       expect(progTurn.ok).toBe(true)
       expect(progTurn.reply).toBe("pong")
@@ -159,7 +160,8 @@ describe("Desktop Agent Q Programmatic + MCP + UI Bridge Control", () => {
       })
       await engine.sendPrompt("ping", {
         conversationId: "qconv_from_ui",
-        model: AGENT_Q_MODEL_OPTION_ID
+        model: AGENT_Q_MODEL_OPTION_ID,
+        bypassFastPath: true
       })
       await engine.waitForIdle("qconv_from_ui")
       const uiDetail = await client.getSession("qconv_from_ui")
@@ -198,7 +200,7 @@ describe("Desktop Agent Q Programmatic + MCP + UI Bridge Control", () => {
       const created = await callMcp("CreateSession", {
         harness: "agent-q",
         workspacePath: tmpDir,
-        prompt: "ping"
+        prompt: "/full ping"
       })
       const mcpSid = String(created["id"])
       const waited = await callMcp("WaitForSessions", {
@@ -215,7 +217,7 @@ describe("Desktop Agent Q Programmatic + MCP + UI Bridge Control", () => {
       })
       expect(msgs["messages"]).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ role: "user", text: "ping" }),
+          expect.objectContaining({ role: "user", text: "/full ping" }),
           expect.objectContaining({ role: "assistant", text: "pong" })
         ])
       )

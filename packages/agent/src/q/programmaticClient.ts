@@ -64,6 +64,7 @@ import {
   type AgentQUiControlCommand,
   type DesktopControlDiscoveryManifest
 } from "./programmaticControl.ts"
+import type { AgentQFastPathClientApi } from "./programmaticTypes.ts"
 import type { QSymbolicStateLedger } from "./symbolicLedger.ts"
 
 export interface AgentQClientOptions {
@@ -84,6 +85,7 @@ export interface AgentQChatCompletionRequest {
   readonly cwd?: string | undefined
   readonly syncUi?: boolean | undefined
   readonly stream?: boolean | undefined
+  readonly bypass_fastpath?: boolean | undefined
 }
 
 async function* parseSseStream(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
@@ -181,7 +183,7 @@ export class AgentQClient {
   }
 
   private async requestJson<T>(
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "PATCH" | "DELETE",
     route: string,
     body?: Record<string, unknown>,
     timeoutMs = 120_000
@@ -347,10 +349,31 @@ export class AgentQClient {
         ...(req.inferenceHost ? { inferenceHost: req.inferenceHost } : {}),
         ...(req.executionHost ? { executionHost: req.executionHost } : {}),
         ...(req.executionCwd ? { executionCwd: req.executionCwd } : {}),
+        ...(req.bypassFastPath === true ? { bypassFastPath: true } : {}),
         stream: false
       },
       timeoutMs + 5_000
     )
+  }
+
+  get fastPath(): AgentQFastPathClientApi {
+    return {
+      list: () => this.requestJson("GET", "/v1/agent-q/fastpath/rules"),
+      test: (prompt, opts) =>
+        this.requestJson("POST", "/v1/agent-q/fastpath/test", {
+          prompt,
+          ...(opts?.cwd ? { cwd: opts.cwd } : {}),
+          ...(opts?.conversationId ? { conversationId: opts.conversationId } : {})
+        }),
+      register: (rule) => this.requestJson("POST", "/v1/agent-q/fastpath/rules", { rule }),
+      update: (id, patch) =>
+        this.requestJson("PATCH", `/v1/agent-q/fastpath/rules/${encodeURIComponent(id)}`, patch),
+      remove: (id) =>
+        this.requestJson("DELETE", `/v1/agent-q/fastpath/rules/${encodeURIComponent(id)}`),
+      stats: () => this.requestJson("GET", "/v1/agent-q/fastpath/telemetry"),
+      verify: () => this.requestJson("POST", "/v1/agent-q/fastpath/verify", {}),
+      mine: (opts) => this.requestJson("POST", "/v1/agent-q/fastpath/mine", opts ?? {})
+    }
   }
 
   async *streamTurn(
@@ -378,6 +401,7 @@ export class AgentQClient {
           ...(req.inferenceHost ? { inferenceHost: req.inferenceHost } : {}),
           ...(req.executionHost ? { executionHost: req.executionHost } : {}),
           ...(req.executionCwd ? { executionCwd: req.executionCwd } : {}),
+          ...(req.bypassFastPath === true ? { bypassFastPath: true } : {}),
           stream: true
         }),
         signal: AbortSignal.timeout(timeoutMs + 5_000)
@@ -491,6 +515,7 @@ export class AgentQClient {
         ...(req.conversationId ? { conversation_id: req.conversationId } : {}),
         ...(req.cwd ? { cwd: req.cwd } : {}),
         ...(req.syncUi !== undefined ? { sync_ui: req.syncUi } : {}),
+        ...(req.bypass_fastpath === true ? { bypass_fastpath: true } : {}),
         stream: false
       },
       180_000
@@ -644,6 +669,23 @@ export async function createProgrammaticAgentQ(
         notifyUser: async () => ({ ok: true }),
         getAgentQLedger: async ({ sessionId }) =>
           coordinatorRef ? coordinatorRef.getLedger(sessionId) : engine.getAgentQSymbolicLedger(sessionId),
+        listFastPathRules: async () =>
+          coordinatorRef ? coordinatorRef.listFastPathRules() : { ok: true, rules: [] },
+        testFastPathPrompt: async (input) =>
+          coordinatorRef
+            ? await coordinatorRef.testFastPathPrompt(input)
+            : { ok: false, error: "Coordinator not ready" },
+        registerFastPathRule: async (input) => {
+          if (!coordinatorRef) throw new Error("Coordinator not ready")
+          const rawRule = input.rule
+          const normalized =
+            typeof rawRule === "object" && rawRule !== null && !input.promoteActive
+              ? { ...(rawRule as Record<string, unknown>), mode: "shadow" }
+              : rawRule
+          return coordinatorRef.registerFastPathRule(normalized)
+        },
+        getFastPathTelemetry: async () =>
+          coordinatorRef ? coordinatorRef.getFastPathTelemetry() : { ok: true, totalHits: 0 },
         getExternalDelegatesStatus: async () =>
           coordinatorRef ? await coordinatorRef.getDelegatesStatus() : { ok: true, enabledTargets: [] },
         delegateToExternalAgent: async (input) => {

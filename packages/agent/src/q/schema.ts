@@ -178,6 +178,16 @@ export const CANONICAL_Q_PLUGINS: ReadonlyArray<QPluginDescriptor> = [
     dependsOn: ["q.inference.psionic-qwen4"]
   }),
   defineQPluginDescriptor({
+    id: "q.fastpath.router",
+    tier: "Core",
+    stepRole: "Operation",
+    description:
+      "Tiered <5ms reflex & <150ms read-only lookup fast-path router with #authority admission and background Snapshot A prewarm",
+    tokenBudget: 0,
+    isReadOnly: true,
+    isConcurrencySafe: true
+  }),
+  defineQPluginDescriptor({
     id: "q.probe.step-zero",
     tier: "Core",
     stepRole: "Operation",
@@ -412,7 +422,7 @@ export const CANONICAL_Q_PROFILES: ReadonlyMap<QProfileId, QProfileManifest> = n
       profileId: "q-headless-eval",
       description: "Deterministic Paper-Lab / Terminal-Bench evaluation profile",
       executionWorldId: "world.local-host",
-      enabledPluginIds: [...CORE_AND_CODING_IDS]
+      enabledPluginIds: CORE_AND_CODING_IDS.filter((id) => id !== "q.fastpath.router")
     }
   ],
   [

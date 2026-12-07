@@ -33,6 +33,16 @@ import {
   AGENT_Q_MODEL_OPTION_ID,
   AGENT_Q_OUTPUT_TOKENS
 } from "../agentQProviderPlugin.ts"
+import {
+  getFastPathTelemetryForEngine,
+  listFastPathRulesForEngine,
+  mineFastPathCandidatesForEngine,
+  registerFastPathRuleForEngine,
+  removeFastPathRuleForEngine,
+  testFastPathPromptForEngine,
+  updateFastPathRuleForEngine,
+  verifyFastPathRulesForEngine
+} from "./fastpath/programmaticFastPathHandlers.ts"
 import type { AntigravityDelegateManager } from "../delegates/antigravityDelegateManager.ts"
 import type { ClaudeDelegateManager } from "../delegates/claudeDelegateManager.ts"
 import type {
@@ -1039,7 +1049,8 @@ export class AgentQControlCoordinator {
           .sendPrompt(effectivePrompt, {
             conversationId: convId,
             model,
-            cwd: effectiveCwd
+            cwd: effectiveCwd,
+            ...(req.bypassFastPath === true ? { bypassFastPath: true } : {})
           })
           .catch((err: unknown) => {
             this.finalizeTurn(convId, {
@@ -1314,6 +1325,7 @@ export class AgentQControlCoordinator {
       activities,
       errorText,
       ...(ended.stats ? { stats: ended.stats } : {}),
+      ...(ended.stats?.fastPath ? { fastPath: ended.stats.fastPath } : {}),
       ledger: ledgerSnap.ledger,
       epochLedgerXml: ledgerSnap.epochLedgerXml,
       diagnostics: this.engine.getHarnessDiagnostics(),
@@ -1341,6 +1353,26 @@ export class AgentQControlCoordinator {
     if (this.antigravityDelegate?.getConfig().enabled) out.push("antigravity")
     if (this.claudeDelegate?.getConfig().enabled) out.push("claude")
     return out
+  }
+
+  listFastPathRules() { return listFastPathRulesForEngine(this.engine) }
+  registerFastPathRule(rawRule: unknown) { return registerFastPathRuleForEngine(this.engine, rawRule) }
+  updateFastPathRule(
+    id: string,
+    patch: { readonly mode?: "disabled" | "shadow" | "active" | undefined; readonly priority?: number | undefined }
+  ) { return updateFastPathRuleForEngine(this.engine, id, patch) }
+  removeFastPathRule(id: string) { return removeFastPathRuleForEngine(this.engine, id) }
+  testFastPathPrompt(input: {
+    readonly prompt: string
+    readonly cwd?: string | undefined
+    readonly conversationId?: string | undefined
+    readonly hasActiveSubgoals?: boolean | undefined
+    readonly evalOrTbenchProfile?: boolean | undefined
+  }) { return testFastPathPromptForEngine(this.engine, this.getActiveCwd(), input) }
+  getFastPathTelemetry() { return getFastPathTelemetryForEngine(this.engine) }
+  verifyFastPathRules() { return verifyFastPathRulesForEngine(this.engine) }
+  mineFastPathCandidates(opts?: { readonly minTtftMs?: number | undefined; readonly minCount?: number | undefined }) {
+    return mineFastPathCandidatesForEngine(this.engine, this.sessions.values(), opts)
   }
 
   async getDelegatesStatus(): Promise<AgentQExternalDelegatesStatus> {

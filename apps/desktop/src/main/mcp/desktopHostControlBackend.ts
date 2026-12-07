@@ -775,6 +775,35 @@ export function createDesktopHostControlBackend(
       return { ok: false, error: "Engine not initialized." }
     },
 
+    async listFastPathRules() {
+      const qCtrl = deps.getAgentQControl?.() ?? null
+      if (!qCtrl) return { ok: false, error: "Agent Q control not initialized." }
+      return qCtrl.listFastPathRules()
+    },
+
+    async testFastPathPrompt(input) {
+      const qCtrl = deps.getAgentQControl?.() ?? null
+      if (!qCtrl) return { ok: false, error: "Agent Q control not initialized." }
+      return await qCtrl.testFastPathPrompt(input)
+    },
+
+    async registerFastPathRule(input) {
+      const qCtrl = deps.getAgentQControl?.() ?? null
+      if (!qCtrl) return { ok: false, error: "Agent Q control not initialized." }
+      const rawRule = input.rule
+      const normalized =
+        typeof rawRule === "object" && rawRule !== null && !input.promoteActive
+          ? { ...(rawRule as Record<string, unknown>), mode: "shadow" }
+          : rawRule
+      return qCtrl.registerFastPathRule(normalized)
+    },
+
+    async getFastPathTelemetry() {
+      const qCtrl = deps.getAgentQControl?.() ?? null
+      if (!qCtrl) return { ok: false, error: "Agent Q control not initialized." }
+      return qCtrl.getFastPathTelemetry()
+    },
+
     async getExternalDelegatesStatus() {
       const qCtrl = deps.getAgentQControl?.() ?? null
       if (qCtrl) {

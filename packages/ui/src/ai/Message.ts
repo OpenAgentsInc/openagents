@@ -35,19 +35,34 @@ export const formatTurnInfoText = (opts: {
   if (model.length > 0) parts.push(model)
   const stats = opts.stats
   if (stats) {
-    if (stats.decodeMs > 0 && stats.outputTokens > 0) {
-      const tpsX10 = Math.max(
-        1,
-        Math.floor((stats.outputTokens * 10000 + stats.decodeMs / 2) / stats.decodeMs)
-      )
-      parts.push(`${Math.floor(tpsX10 / 10)}.${tpsX10 % 10} tok/s`)
-    }
-    if (stats.ttftMs > 0) {
-      if (stats.ttftMs < 1000) {
-        parts.push(`${Math.round(stats.ttftMs)}ms TTFT`)
-      } else {
-        const ds = Math.floor((stats.ttftMs + 50) / 100)
-        parts.push(`${Math.floor(ds / 10)}.${ds % 10}s TTFT`)
+    if (stats.fastPath) {
+      const fp = stats.fastPath
+      const modeLabel =
+        fp.tier === "reflex_canned"
+          ? "Instant"
+          : fp.tier === "lookup_template"
+            ? fp.lookupProvider && fp.lookupProvider !== "none"
+              ? `Fast Lookup (${fp.lookupProvider.replace(/_readonly$|_status$/, "")})`
+              : "Fast Lookup"
+            : "Fast Route"
+      parts.push(modeLabel)
+      const ms = Math.max(1, Math.round(fp.elapsedMs > 0 ? fp.elapsedMs : stats.ttftMs))
+      parts.push(`${ms}ms`)
+    } else {
+      if (stats.decodeMs > 0 && stats.outputTokens > 0) {
+        const tpsX10 = Math.max(
+          1,
+          Math.floor((stats.outputTokens * 10000 + stats.decodeMs / 2) / stats.decodeMs)
+        )
+        parts.push(`${Math.floor(tpsX10 / 10)}.${tpsX10 % 10} tok/s`)
+      }
+      if (stats.ttftMs > 0) {
+        if (stats.ttftMs < 1000) {
+          parts.push(`${Math.round(stats.ttftMs)}ms TTFT`)
+        } else {
+          const ds = Math.floor((stats.ttftMs + 50) / 100)
+          parts.push(`${Math.floor(ds / 10)}.${ds % 10}s TTFT`)
+        }
       }
     }
   }

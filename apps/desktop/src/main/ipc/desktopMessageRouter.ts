@@ -459,12 +459,21 @@ export function handleDesktopMessageWithContext(
       })
       replyAck(id, true)
       const boundSubmitContainer = rt.engine.getConversationContainer?.(conversationId) ?? null
+      const bypassFastPath = body["bypassFastPath"] === true
+      const escalateRuleId =
+        typeof body["escalateFastPathRuleId"] === "string"
+          ? body["escalateFastPathRuleId"].trim()
+          : ""
+      if (escalateRuleId.length > 0) {
+        rt.engine.getFastPathRouter().recordExplicitEscalation(escalateRuleId)
+      }
       if (rawFileAttachments.length === 0) {
         void rt.engine.sendPrompt(candidateText, {
           ...(conversationId.length > 0 ? { conversationId } : {}),
           ...(boundSubmitContainer ? { cwd: boundSubmitContainer.hostMirrorDir } : {}),
           attachments,
-          model: rt.prefs.selectedModel
+          model: rt.prefs.selectedModel,
+          ...(bypassFastPath ? { bypassFastPath: true } : {})
         })
         return
       }

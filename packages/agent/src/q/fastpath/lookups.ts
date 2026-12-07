@@ -1,0 +1,408 @@
+// Firm reason: 6 (Approved packages/ TypeScript Effect v4 workspace — Agent Q Fast-Path bounded read-only R1 lookup providers, #14449 Wave F2)
+/**
+ * Bounded Read-Only Lookup Providers (`packages/agent/src/q/fastpath/lookups.ts`,
+ * `FAST_PATH_RESPONSE_SPEC.md` §2.1, §4.1 & §8.2).
+ *
+ * Security invariants:
+ * - Strictly read-only (`mutates: false`, `executesArbitraryShell: false`).
+ * - Fixed `execFile("git", [...])` with zero shell interpolation.
+ * - Workspace confined (`activeCwd` only).
+ * - Hard timeout clamped via `#authority` `clampLookupTimeoutMs` (`<= 150 ms`).
+ * - All dynamic output scrubbed through `scrubSplitEgressText` (`secretMasker`).
+ * - Credits lookup reports USD credits only (`AGENTS.md` v1.0 invariant: zero `sats`/`Bitcoin`).
+ */
+import { execFile } from "node:child_process"
+import fs from "node:fs/promises"
+import path from "node:path"
+import { promisify } from "node:util"
+import { scrubSplitEgressText } from "../secretScrubber.ts"
+import { clampLookupTimeoutMs } from "./authorityGate.ts"
+
+const execFileAsync = promisify(execFile)
+
+export interface FastPathRuntimeLookupContext {
+  readonly cwd: string
+  readonly modelId: string
+  readonly profileId: string
+  readonly appVersion?: string | undefined
+  readonly localOnlyMode?: boolean | undefined
+  readonly inferenceHostLabel?: string | undefined
+  readonly inferenceBackend?: string | undefined
+  readonly inferenceGpuName?: string | undefined
+  readonly inferenceTransportLabel?: string | undefined
+  readonly executionHostLabel?: string | undefined
+  readonly delegatesSummary?: {
+    readonly antigravityStatus?: string | undefined
+    readonly claudeStatus?: string | undefined
+  } | undefined
+  readonly ledgerSummary?: {
+    readonly goalSummary: string
+    readonly lockedCount: number
+    readonly totalCount: number
+  } | null | undefined
+  readonly creditsUsdFormatted?: string | undefined
+  readonly nowMs?: number | undefined
+}
+
+export interface FastPathLookupResult {
+  readonly ok: boolean
+  readonly variables: Readonly<Record<string, string>>
+  readonly elapsedMs: number
+  readonly reason?: string | undefined
+}
+
+export interface QFastPathLookupProvider {
+  readonly id: string
+  readonly mutates: false
+  readonly executesArbitraryShell: false
+  readonly workspaceConfined: true
+  readonly execute: (
+    ctx: FastPathRuntimeLookupContext,
+    timeoutMs: number
+  ) => Promise<FastPathLookupResult>
+}
+
+const scrubVariables = (
+  raw: Readonly<Record<string, string>>
+): Readonly<Record<string, string>> => {
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    out[k] = scrubSplitEgressText(v).text
+  }
+  return out
+}
+
+const runGitReadonly = async (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  timeoutMs: number
+): Promise<string | null> => {
+  try {
+    const res = await execFileAsync("git", [...args], {
+      cwd,
+      timeout: timeoutMs,
+      maxBuffer: 256 * 1024,
+      windowsHide: true,
+      env: {
+        ...process.env,
+        GIT_OPTIONAL_LOCKS: "0",
+        GIT_TERMINAL_PROMPT: "0"
+      }
+    })
+    return typeof res.stdout === "string" ? res.stdout : String(res.stdout ?? "")
+  } catch {
+    return null
+  }
+}
+
+export const createBuiltinFastPathLookupProviders = (): ReadonlyArray<QFastPathLookupProvider> => {
+  const runtimeState: QFastPathLookupProvider = {
+    id: "runtime_state",
+    mutates: false,
+    executesArbitraryShell: false,
+    workspaceConfined: true,
+    execute: async (ctx) => {
+      const t0 = performance.now()
+      const now = new Date(ctx.nowMs ?? Date.now())
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "local"
+      const timeFmt = now.toLocaleTimeString("en-US", {
+        hour: "numeric",
+        minute: "2-digit"
+      })
+      const dateFmt = now.toLocaleDateString("en-US", {
+        weekday: "short",
+        month: "short",
+        day: "numeric",
+        year: "numeric"
+      })
+      const host = ctx.inferenceHostLabel?.trim() || "This computer"
+      const backend = ctx.inferenceBackend?.trim() || "Psionic"
+      const gpu = ctx.inferenceGpuName?.trim()
+      const brainSummary = gpu ? `${host} (${gpu})` : `${host} (${backend})`
+      return {
+        ok: true,
+        elapsedMs: Math.max(0.1, performance.now() - t0),
+        variables: scrubVariables({
+          modelId: ctx.modelId || "agent-q/agent-q",
+          profileId: ctx.profileId || "q-desktop",
+          appVersion: ctx.appVersion || "1.0.0",
+          localOnlyMode: ctx.localOnlyMode ? "local-only" : "signed-in",
+          brainSummary,
+          localTimeFormatted: timeFmt,
+          localDateFormatted: dateFmt,
+          localTimeZone: tz
+        })
+      }
+    }
+  }
+
+  const splitRoutingStatus: QFastPathLookupProvider = {
+    id: "split_routing_status",
+    mutates: false,
+    executesArbitraryShell: false,
+    workspaceConfined: true,
+    execute: async (ctx) => {
+      const t0 = performance.now()
+      const cwdBase = path.basename(ctx.cwd || process.cwd()) || ctx.cwd
+      const inferenceHostLabel = ctx.inferenceHostLabel?.trim() || "This computer"
+      const backend = ctx.inferenceBackend?.trim() || "Psionic"
+      const gpuName = ctx.inferenceGpuName?.trim() || "local GPU"
+      const transportLabel = ctx.inferenceTransportLabel?.trim() || "local loopback"
+      const executionHostLabel = ctx.executionHostLabel?.trim() || "This computer"
+      return {
+        ok: true,
+        elapsedMs: Math.max(0.1, performance.now() - t0),
+        variables: scrubVariables({
+          modelId: ctx.modelId || "agent-q/agent-q",
+          inferenceHostLabel,
+          backend,
+          gpuName,
+          transportLabel,
+          executionHostLabel,
+          cwdBasename: cwdBase
+        })
+      }
+    }
+  }
+
+  const gitReadonly: QFastPathLookupProvider = {
+    id: "git_readonly",
+    mutates: false,
+    executesArbitraryShell: false,
+    workspaceConfined: true,
+    execute: async (ctx, timeoutMs) => {
+      const t0 = performance.now()
+      const cwd = ctx.cwd
+      if (!cwd) {
+        return { ok: false, variables: {}, elapsedMs: 0, reason: "no_cwd" }
+      }
+      const bounded = clampLookupTimeoutMs(timeoutMs)
+      const [branchRaw, headRaw, topLevelRaw, statusRaw] = await Promise.all([
+        runGitReadonly(cwd, ["rev-parse", "--abbrev-ref", "HEAD"], bounded),
+        runGitReadonly(cwd, ["log", "-1", "--format=%h%x1f%s%x1f%cr"], bounded),
+        runGitReadonly(cwd, ["rev-parse", "--show-toplevel"], bounded),
+        runGitReadonly(cwd, ["status", "--porcelain=v1", "-uno"], Math.max(40, bounded - 15))
+      ])
+      if (branchRaw === null) {
+        return {
+          ok: false,
+          variables: {},
+          elapsedMs: Math.max(0.1, performance.now() - t0),
+          reason: "not_a_git_repo"
+        }
+      }
+      const branch = branchRaw.trim() || "HEAD"
+      const [headShort = "", headSubject = "", headRelativeTime = ""] = (headRaw ?? "")
+        .trim()
+        .split("\x1f")
+      const lines = (statusRaw ?? "")
+        .split("\n")
+        .map((l) => l.trimEnd())
+        .filter((l) => l.length > 0)
+      let stagedCount = 0
+      let modifiedCount = 0
+      let untrackedCount = 0
+      for (const line of lines) {
+        if (line.startsWith("??")) {
+          untrackedCount += 1
+        } else {
+          const x = line[0] ?? " "
+          const y = line[1] ?? " "
+          if (x !== " " && x !== "?") stagedCount += 1
+          if (y !== " " && y !== "?") modifiedCount += 1
+        }
+      }
+      const dirtySummary =
+        statusRaw === null
+          ? "tracked status pending"
+          : lines.length === 0
+            ? "clean working tree"
+            : `${stagedCount} staged, ${modifiedCount} modified, ${untrackedCount} untracked`
+      const previewLines = lines.slice(0, 10).map((l) => `- \`${l}\``)
+      if (lines.length > 10) {
+        previewLines.push(`- …and ${lines.length - 10} more`)
+      }
+      const compactFileList =
+        previewLines.length > 0 ? previewLines.join("\n") : "- Working tree is clean."
+      const repoName = path.basename((topLevelRaw ?? cwd).trim()) || path.basename(cwd)
+
+      return {
+        ok: true,
+        elapsedMs: Math.max(0.1, performance.now() - t0),
+        variables: scrubVariables({
+          cwd,
+          cwdBasename: path.basename(cwd) || cwd,
+          repoName,
+          branch,
+          headShort: headShort || "unknown",
+          headSubject: headSubject || "(no commits yet)",
+          headRelativeTime: headRelativeTime || "unknown",
+          stagedCount: String(stagedCount),
+          modifiedCount: String(modifiedCount),
+          untrackedCount: String(untrackedCount),
+          dirtySummary,
+          compactFileList
+        })
+      }
+    }
+  }
+
+  const workspaceStat: QFastPathLookupProvider = {
+    id: "workspace_stat",
+    mutates: false,
+    executesArbitraryShell: false,
+    workspaceConfined: true,
+    execute: async (ctx, timeoutMs) => {
+      const t0 = performance.now()
+      const cwd = ctx.cwd
+      if (!cwd) {
+        return { ok: false, variables: {}, elapsedMs: 0, reason: "no_cwd" }
+      }
+      const bounded = clampLookupTimeoutMs(timeoutMs)
+      try {
+        const entries = await fs.readdir(cwd, { withFileTypes: true })
+        const visible = entries
+          .filter((e) => !e.name.startsWith(".git"))
+          .map((e) => (e.isDirectory() ? `${e.name}/` : e.name))
+          .sort()
+        const topLevelSummary =
+          visible.length <= 12
+            ? visible.join(", ")
+            : `${visible.slice(0, 12).join(", ")} (+${visible.length - 12} more)`
+        const gitRes = await gitReadonly.execute(ctx, Math.min(60, bounded))
+        return {
+          ok: true,
+          elapsedMs: Math.max(0.1, performance.now() - t0),
+          variables: scrubVariables({
+            cwd,
+            cwdBasename: path.basename(cwd) || cwd,
+            entryCount: String(visible.length),
+            topLevelSummary: topLevelSummary || "(empty directory)",
+            repoName: gitRes.ok ? (gitRes.variables["repoName"] ?? path.basename(cwd)) : path.basename(cwd),
+            branch: gitRes.ok ? (gitRes.variables["branch"] ?? "no git") : "no git",
+            dirtySummary: gitRes.ok ? (gitRes.variables["dirtySummary"] ?? "not a git repo") : "not a git repo"
+          })
+        }
+      } catch {
+        return {
+          ok: false,
+          variables: {},
+          elapsedMs: Math.max(0.1, performance.now() - t0),
+          reason: "readdir_failed"
+        }
+      }
+    }
+  }
+
+  const ledgerReadonly: QFastPathLookupProvider = {
+    id: "ledger_readonly",
+    mutates: false,
+    executesArbitraryShell: false,
+    workspaceConfined: true,
+    execute: async (ctx) => {
+      const t0 = performance.now()
+      const ledger = ctx.ledgerSummary
+      if (!ledger || !ledger.goalSummary.trim()) {
+        return {
+          ok: false,
+          variables: {},
+          elapsedMs: Math.max(0.1, performance.now() - t0),
+          reason: "empty_ledger"
+        }
+      }
+      return {
+        ok: true,
+        elapsedMs: Math.max(0.1, performance.now() - t0),
+        variables: scrubVariables({
+          goalSummary: ledger.goalSummary.trim().slice(0, 240),
+          lockedCount: String(ledger.lockedCount),
+          totalCount: String(ledger.totalCount)
+        })
+      }
+    }
+  }
+
+  const delegatesStatus: QFastPathLookupProvider = {
+    id: "delegates_status",
+    mutates: false,
+    executesArbitraryShell: false,
+    workspaceConfined: true,
+    execute: async (ctx) => {
+      const t0 = performance.now()
+      return {
+        ok: true,
+        elapsedMs: Math.max(0.1, performance.now() - t0),
+        variables: scrubVariables({
+          agyStatus: ctx.delegatesSummary?.antigravityStatus?.trim() || "not configured",
+          claudeStatus: ctx.delegatesSummary?.claudeStatus?.trim() || "not configured"
+        })
+      }
+    }
+  }
+
+  const creditsUsd: QFastPathLookupProvider = {
+    id: "credits_usd",
+    mutates: false,
+    executesArbitraryShell: false,
+    workspaceConfined: true,
+    execute: async (ctx) => {
+      const t0 = performance.now()
+      // AGENTS.md v1.0 UI invariant: USD credits only, never sats/Bitcoin/Lightning.
+      const rawBal = ctx.creditsUsdFormatted?.trim() || "$0.00"
+      const sanitized = /\bsats?\b|\bbitcoin\b|\blightning\b/i.test(rawBal) ? "$0.00" : rawBal
+      return {
+        ok: true,
+        elapsedMs: Math.max(0.1, performance.now() - t0),
+        variables: scrubVariables({
+          creditsUsdFormatted: sanitized
+        })
+      }
+    }
+  }
+
+  return [
+    runtimeState,
+    splitRoutingStatus,
+    gitReadonly,
+    workspaceStat,
+    ledgerReadonly,
+    delegatesStatus,
+    creditsUsd
+  ]
+}
+
+export const executeLookupWithTimeout = async (
+  provider: QFastPathLookupProvider,
+  ctx: FastPathRuntimeLookupContext,
+  requestedTimeoutMs: number
+): Promise<FastPathLookupResult> => {
+  const timeoutMs = clampLookupTimeoutMs(requestedTimeoutMs)
+  const t0 = performance.now()
+  let timer: ReturnType<typeof setTimeout> | null = null
+  try {
+    const res = await Promise.race<FastPathLookupResult>([
+      provider.execute(ctx, timeoutMs),
+      new Promise<FastPathLookupResult>((resolve) => {
+        timer = setTimeout(() => {
+          resolve({
+            ok: false,
+            variables: {},
+            elapsedMs: Math.max(timeoutMs, performance.now() - t0),
+            reason: `timeout_${timeoutMs}ms`
+          })
+        }, timeoutMs)
+        timer.unref?.()
+      })
+    ])
+    return res
+  } catch (err) {
+    return {
+      ok: false,
+      variables: {},
+      elapsedMs: Math.max(0.1, performance.now() - t0),
+      reason: err instanceof Error ? err.message : String(err)
+    }
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}

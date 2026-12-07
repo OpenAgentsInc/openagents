@@ -88,6 +88,8 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
     readonly fileAttachments?: ReadonlyArray<FileAttachmentRef> | undefined
     readonly chips?: ReadonlyArray<ContextChipRecord> | undefined
     readonly action?: "steer" | "queue" | undefined
+    readonly bypassFastPath?: boolean | undefined
+    readonly escalateFastPathRuleId?: string | undefined
   }
 ) => {
   // Strict client-side guard: never allow submitting prompts unless authenticated or local_only.
@@ -478,9 +480,9 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
             conversationId,
             text: workerPrompt,
             ...(stagedAttachments.length > 0 ? { attachments: [...stagedAttachments] } : {}),
-            ...(input.fileAttachments && input.fileAttachments.length > 0
-              ? { fileAttachments: [...input.fileAttachments] }
-              : {})
+            ...(input.fileAttachments && input.fileAttachments.length > 0 ? { fileAttachments: [...input.fileAttachments] } : {}),
+            ...(input.bypassFastPath === true ? { bypassFastPath: true } : {}),
+            ...(input.escalateFastPathRuleId ? { escalateFastPathRuleId: input.escalateFastPathRuleId } : {})
           })
   const nextTransition = $.evolve({
     selectedModel: effectiveSelectedModel,
@@ -521,6 +523,9 @@ const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
 }
 
 export const authAndConversationHandlers = defineAppUpdateHandlers({
+    FastPathEscalateRequested: ($, msg) =>
+      submitAppPromptTransition($, { rawPrompt: msg.prompt, rawAttachments: [], bypassFastPath: true, escalateFastPathRuleId: msg.ruleId }),
+
     LoginEmailChanged: ($, msg) =>
       $.evolve({ loginEmail: msg.value, loginError: null }),
 

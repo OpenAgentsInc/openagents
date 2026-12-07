@@ -1,0 +1,231 @@
+// #authority Agent Q Fast-Path & Reflex Response Admission & Auto-Demotion Policy
+// (`docs/agent-q/FAST_PATH_RESPONSE_SPEC.md` §4 & §6.2, #14447 Wave F0).
+//
+// Governs:
+//   1. Fail-closed fast-path turn admission (`q_fastpath_admit`):
+//      - Refuses mutating lookups, arbitrary shell execution, and outside-workspace lookups
+//      - Enforces benchmark/eval purity (`q-headless-eval` and `/tbench` containers always FALLTHROUGH)
+//      - Enforces the Compound-Prompt Veto Law (attachments, code/path signals, action verbs, active-subgoal risk)
+//      - Enforces per-tier character caps, taint constraints, and calibrated R2 confidence floors
+//   2. Self-healing auto-demotion circuit breaker (`q_fastpath_should_demote`):
+//      - Demotes an active non-pinned rule to `shadow` when hits >= 10 and override rate > 5%
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/agent/q_fastpath.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/agent/q_fastpath.coax --changed origin/main --library
+#authority;
+
+// Canonical wire schema ID (verified by `wire-check`)
+QFP_SCHEMA_FASTPATH         :: "openagents.agent-q.fastpath.v1";
+
+// Fast-path tiers
+QFP_TIER_R0_REFLEX          :: 0; // Deterministic canned/templated reply (<= 10 ms)
+QFP_TIER_R1_LOOKUP          :: 1; // Deterministic read-only lookup + template (<= 150 ms)
+QFP_TIER_R2_MICRO_CLASSIFY  :: 2; // Opt-in Layer 2.5 Judgment classifier (<= 400 ms)
+
+// Rule lifecycle modes
+QFP_MODE_DISABLED           :: 0;
+QFP_MODE_SHADOW             :: 1; // Evaluate & log counterfactual telemetry only; NEVER intercept
+QFP_MODE_ACTIVE             :: 2; // Eligible to intercept if all guards pass
+
+// Admission verdicts
+QFP_VERDICT_FALLTHROUGH     :: 0; // Route turn to full Tier R3 LLM
+QFP_VERDICT_SHADOW_LOG      :: 1; // Record counterfactual hit, still route turn to full Tier R3 LLM
+QFP_VERDICT_INTERCEPT       :: 2; // Serve fast-path reply directly (0 primary LLM tokens)
+QFP_VERDICT_DENY_UNSAFE     :: 3; // Rule violated safety invariant (quarantine/refuse rule)
+
+// Hard safety ceilings
+QFP_R0_MAX_CHARS            :: 120;
+QFP_R1_MAX_CHARS            :: 160;
+QFP_R2_MIN_CONFIDENCE_BPS   :: 9200; // 92.00% calibrated confidence floor for opt-in R2
+QFP_CONFIDENCE_MAX_BPS      :: 10000;
+QFP_LOOKUP_MAX_TIMEOUT_MS   :: 150;
+QFP_DEMOTE_MIN_HITS         :: 10;
+QFP_DEMOTE_MAX_PCT_NUM      :: 5;    // 5% threshold -> overrides * 100 > hits * 5
+
+// 1. Canonical #authority admission gate for Agent Q Fast-Path turns.
+q_fastpath_admit :: (
+  tier: int,
+  rule_mode: int,
+  lookup_mutates: bool,
+  executes_arbitrary_shell: bool,
+  lookup_outside_workspace: bool,
+  eval_or_tbench_profile: bool,
+  user_bypass_requested: bool,
+  has_attachments: bool,
+  has_code_or_path_signal: bool,
+  has_action_verb_veto: bool,
+  has_active_subgoal_continuation_risk: bool,
+  prompt_chars: int,
+  rule_max_chars: int,
+  confidence_bps: int,
+  rule_min_confidence_bps: int,
+  session_tainted: bool,
+  rule_allows_tainted: bool
+) -> int #effects() {
+  // 1. Structural rule safety (fail-closed DENY_UNSAFE)
+  if lookup_mutates || executes_arbitrary_shell || lookup_outside_workspace {
+    return QFP_VERDICT_DENY_UNSAFE;
+  }
+  if tier < QFP_TIER_R0_REFLEX || tier > QFP_TIER_R2_MICRO_CLASSIFY {
+    return QFP_VERDICT_DENY_UNSAFE;
+  }
+  if rule_mode == QFP_MODE_DISABLED {
+    return QFP_VERDICT_FALLTHROUGH;
+  }
+  if rule_mode != QFP_MODE_SHADOW && rule_mode != QFP_MODE_ACTIVE {
+    return QFP_VERDICT_DENY_UNSAFE;
+  }
+
+  // 2. Benchmark / eval purity & explicit user escape hatch
+  if eval_or_tbench_profile || user_bypass_requested {
+    return QFP_VERDICT_FALLTHROUGH;
+  }
+
+  // 3. Compound-Prompt & substantive-work vetoes (FP-LAW-001)
+  if has_attachments || has_code_or_path_signal || has_action_verb_veto {
+    return QFP_VERDICT_FALLTHROUGH;
+  }
+  if has_active_subgoal_continuation_risk {
+    return QFP_VERDICT_FALLTHROUGH;
+  }
+
+  // 4. Hard length ceilings per tier
+  tier_cap := ifx tier == QFP_TIER_R0_REFLEX then QFP_R0_MAX_CHARS else QFP_R1_MAX_CHARS;
+  effective_cap := ifx rule_max_chars > 0 && rule_max_chars < tier_cap then rule_max_chars else tier_cap; // mutant: equivalent (when rule_max_chars == tier_cap both branches return tier_cap)
+  if prompt_chars <= 0 || prompt_chars > effective_cap {
+    return QFP_VERDICT_FALLTHROUGH;
+  }
+
+  // 5. Session taint guard
+  if session_tainted && !rule_allows_tainted {
+    return QFP_VERDICT_FALLTHROUGH;
+  }
+
+  // 6. Confidence gate (R0/R1 deterministic = 10000 bps; R2 requires >= max(9200, rule floor))
+  min_conf := ifx tier == QFP_TIER_R2_MICRO_CLASSIFY
+    then (ifx rule_min_confidence_bps > QFP_R2_MIN_CONFIDENCE_BPS then rule_min_confidence_bps else QFP_R2_MIN_CONFIDENCE_BPS) // mutant: equivalent (when rule_min_confidence_bps == QFP_R2_MIN_CONFIDENCE_BPS both branches return QFP_R2_MIN_CONFIDENCE_BPS)
+    else QFP_CONFIDENCE_MAX_BPS;
+  if confidence_bps < min_conf || confidence_bps > QFP_CONFIDENCE_MAX_BPS {
+    return QFP_VERDICT_FALLTHROUGH;
+  }
+
+  if rule_mode == QFP_MODE_SHADOW {
+    return QFP_VERDICT_SHADOW_LOG;
+  }
+  return QFP_VERDICT_INTERCEPT;
+}
+
+// 2. Clamps lookup provider timeout strictly to [1, QFP_LOOKUP_MAX_TIMEOUT_MS].
+q_fastpath_clamp_lookup_timeout_ms :: (requested_ms: int) -> int #effects() {
+  if requested_ms <= 0 {
+    return QFP_LOOKUP_MAX_TIMEOUT_MS;
+  }
+  if requested_ms > QFP_LOOKUP_MAX_TIMEOUT_MS { // mutant: equivalent (when requested_ms == QFP_LOOKUP_MAX_TIMEOUT_MS both return QFP_LOOKUP_MAX_TIMEOUT_MS)
+    return QFP_LOOKUP_MAX_TIMEOUT_MS;
+  }
+  return requested_ms;
+}
+
+// 3. Self-healing auto-demotion circuit breaker:
+//    Returns true iff rule is non-pinned, hits >= 10, overrides >= 0,
+//    and override rate strictly exceeds 5% (overrides * 100 > hits * 5).
+q_fastpath_should_demote :: (hits: int, overrides: int, is_pinned: bool) -> bool #effects(all) {
+  if is_pinned {
+    return false;
+  }
+  if hits < QFP_DEMOTE_MIN_HITS || overrides <= 0 { // mutant: equivalent (when overrides == 0 and hits >= 10, 0 * 100 > hits * 5 is false)
+    return false;
+  }
+  return overrides * 100 > hits * QFP_DEMOTE_MAX_PCT_NUM;
+}
+
+#test "q_fastpath_admit enforces unsafe rule rejection and mode boundaries" {
+  // Valid R0 intercept baseline
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 16, 80, 10000, 10000, false, false) == QFP_VERDICT_INTERCEPT;
+  // Valid R1 intercept baseline
+  #assert q_fastpath_admit(QFP_TIER_R1_LOOKUP, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 140, 160, 10000, 10000, false, false) == QFP_VERDICT_INTERCEPT;
+  // Shadow mode returns SHADOW_LOG, never INTERCEPT
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_SHADOW, false, false, false, false, false, false, false, false, false, 16, 80, 10000, 10000, false, false) == QFP_VERDICT_SHADOW_LOG;
+  // Disabled mode returns FALLTHROUGH
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_DISABLED, false, false, false, false, false, false, false, false, false, 16, 80, 10000, 10000, false, false) == QFP_VERDICT_FALLTHROUGH;
+  // Unsafe mutation, arbitrary shell, or outside-workspace lookup -> DENY_UNSAFE
+  #assert q_fastpath_admit(QFP_TIER_R1_LOOKUP, QFP_MODE_ACTIVE, true, false, false, false, false, false, false, false, false, 16, 80, 10000, 10000, false, true) == QFP_VERDICT_DENY_UNSAFE;
+  #assert q_fastpath_admit(QFP_TIER_R1_LOOKUP, QFP_MODE_ACTIVE, false, true, false, false, false, false, false, false, false, 16, 80, 10000, 10000, false, true) == QFP_VERDICT_DENY_UNSAFE;
+  #assert q_fastpath_admit(QFP_TIER_R1_LOOKUP, QFP_MODE_ACTIVE, false, false, true, false, false, false, false, false, false, 16, 80, 10000, 10000, false, true) == QFP_VERDICT_DENY_UNSAFE;
+  // Out-of-range tier or mode -> DENY_UNSAFE
+  #assert q_fastpath_admit(-1, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 16, 80, 10000, 10000, false, true) == QFP_VERDICT_DENY_UNSAFE;
+  #assert q_fastpath_admit(3, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 16, 80, 10000, 10000, false, true) == QFP_VERDICT_DENY_UNSAFE;
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, -1, false, false, false, false, false, false, false, false, false, 16, 80, 10000, 10000, false, true) == QFP_VERDICT_DENY_UNSAFE;
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, 3, false, false, false, false, false, false, false, false, false, 16, 80, 10000, 10000, false, true) == QFP_VERDICT_DENY_UNSAFE;
+}
+
+#test "q_fastpath_admit enforces benchmark purity, bypass, compound-prompt vetoes, length caps, taint, and confidence" {
+  // Eval/tbench profile and explicit user bypass force FALLTHROUGH
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, true, false, false, false, false, false, 16, 80, 10000, 10000, false, true) == QFP_VERDICT_FALLTHROUGH;
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, true, false, false, false, false, 16, 80, 10000, 10000, false, true) == QFP_VERDICT_FALLTHROUGH;
+  // Compound-prompt vetoes force FALLTHROUGH
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, true, false, false, false, 16, 80, 10000, 10000, false, true) == QFP_VERDICT_FALLTHROUGH;
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, false, true, false, false, 16, 80, 10000, 10000, false, true) == QFP_VERDICT_FALLTHROUGH;
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, true, false, 16, 80, 10000, 10000, false, true) == QFP_VERDICT_FALLTHROUGH;
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, true, 16, 80, 10000, 10000, false, true) == QFP_VERDICT_FALLTHROUGH;
+  // Length cap exact boundaries for R0 (120) and rule_max_chars
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 0, 80, 10000, 10000, false, true) == QFP_VERDICT_FALLTHROUGH;
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 1, 80, 10000, 10000, false, true) == QFP_VERDICT_INTERCEPT;
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 80, 80, 10000, 10000, false, true) == QFP_VERDICT_INTERCEPT;
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 81, 80, 10000, 10000, false, true) == QFP_VERDICT_FALLTHROUGH;
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 120, 0, 10000, 10000, false, true) == QFP_VERDICT_INTERCEPT;
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 121, 0, 10000, 10000, false, true) == QFP_VERDICT_FALLTHROUGH;
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 1, 1, 10000, 10000, false, true) == QFP_VERDICT_INTERCEPT;
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 2, 1, 10000, 10000, false, true) == QFP_VERDICT_FALLTHROUGH;
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 120, 200, 10000, 10000, false, true) == QFP_VERDICT_INTERCEPT;
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 121, 200, 10000, 10000, false, true) == QFP_VERDICT_FALLTHROUGH;
+  // Length cap exact boundaries for R1 (160) with rule_max_chars > tier_cap
+  #assert q_fastpath_admit(QFP_TIER_R1_LOOKUP, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 160, 200, 10000, 10000, false, true) == QFP_VERDICT_INTERCEPT;
+  #assert q_fastpath_admit(QFP_TIER_R1_LOOKUP, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 161, 200, 10000, 10000, false, true) == QFP_VERDICT_FALLTHROUGH;
+  // Taint guard
+  #assert q_fastpath_admit(QFP_TIER_R1_LOOKUP, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 20, 100, 10000, 10000, true, false) == QFP_VERDICT_FALLTHROUGH;
+  #assert q_fastpath_admit(QFP_TIER_R1_LOOKUP, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 20, 100, 10000, 10000, true, true) == QFP_VERDICT_INTERCEPT;
+  // Confidence boundaries for R0/R1 (must be exactly 10000) and R2 (>= max(9200, rule_min))
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 16, 80, 9999, 9200, false, true) == QFP_VERDICT_FALLTHROUGH;
+  #assert q_fastpath_admit(QFP_TIER_R0_REFLEX, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 16, 80, 10001, 9200, false, true) == QFP_VERDICT_FALLTHROUGH;
+  #assert q_fastpath_admit(QFP_TIER_R2_MICRO_CLASSIFY, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 20, 100, 9199, 8000, false, true) == QFP_VERDICT_FALLTHROUGH;
+  #assert q_fastpath_admit(QFP_TIER_R2_MICRO_CLASSIFY, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 20, 100, 9200, 8000, false, true) == QFP_VERDICT_INTERCEPT;
+  #assert q_fastpath_admit(QFP_TIER_R2_MICRO_CLASSIFY, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 20, 100, 9200, 9201, false, true) == QFP_VERDICT_FALLTHROUGH;
+  #assert q_fastpath_admit(QFP_TIER_R2_MICRO_CLASSIFY, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 20, 100, 9201, 9201, false, true) == QFP_VERDICT_INTERCEPT;
+  #assert q_fastpath_admit(QFP_TIER_R2_MICRO_CLASSIFY, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 20, 100, 9499, 9500, false, true) == QFP_VERDICT_FALLTHROUGH;
+  #assert q_fastpath_admit(QFP_TIER_R2_MICRO_CLASSIFY, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 20, 100, 9500, 9500, false, true) == QFP_VERDICT_INTERCEPT;
+  #assert q_fastpath_admit(QFP_TIER_R2_MICRO_CLASSIFY, QFP_MODE_ACTIVE, false, false, false, false, false, false, false, false, false, 20, 100, 10001, 9200, false, true) == QFP_VERDICT_FALLTHROUGH;
+}
+
+#test "q_fastpath_clamp_lookup_timeout_ms and q_fastpath_should_demote enforce exact boundaries" {
+  #assert q_fastpath_clamp_lookup_timeout_ms(-5) == QFP_LOOKUP_MAX_TIMEOUT_MS;
+  #assert q_fastpath_clamp_lookup_timeout_ms(0) == QFP_LOOKUP_MAX_TIMEOUT_MS;
+  #assert q_fastpath_clamp_lookup_timeout_ms(1) == 1;
+  #assert q_fastpath_clamp_lookup_timeout_ms(80) == 80;
+  #assert q_fastpath_clamp_lookup_timeout_ms(150) == 150;
+  #assert q_fastpath_clamp_lookup_timeout_ms(151) == QFP_LOOKUP_MAX_TIMEOUT_MS;
+
+  // Pinned rules never auto-demote
+  #assert !q_fastpath_should_demote(100, 50, true);
+  // Below minimum sample size (hits < 10) never auto-demotes
+  #assert !q_fastpath_should_demote(9, 5, false);
+  // Zero or negative overrides never demote
+  #assert !q_fastpath_should_demote(10, 0, false);
+  #assert !q_fastpath_should_demote(10, -1, false);
+  // Exact 5.0% (1 / 20) does NOT demote; 5.26% (1 / 19) or 10% (1 / 10) DOES demote
+  #assert !q_fastpath_should_demote(20, 1, false);
+  #assert q_fastpath_should_demote(19, 1, false);
+  #assert q_fastpath_should_demote(10, 1, false);
+  #assert q_fastpath_should_demote(20, 2, false);
+}
+
+#forall "unsafe rules and eval/bypass/veto turns can never produce INTERCEPT" t: -1..<4, m: -1..<4, unsafe: bool, eval_mode: bool, bypass: bool, veto: bool {
+  v := q_fastpath_admit(t, m, unsafe, false, false, eval_mode, bypass, veto, false, false, false, 16, 80, 10000, 9200, false, true);
+  if unsafe {
+    #assert v == QFP_VERDICT_DENY_UNSAFE;
+  }
+  if eval_mode || bypass || veto || m != QFP_MODE_ACTIVE {
+    #assert v != QFP_VERDICT_INTERCEPT;
+  }
+}

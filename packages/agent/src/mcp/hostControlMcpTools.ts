@@ -199,6 +199,17 @@ export interface HostControlMcpBackend {
   readonly getAgentQLedger?: ((input: {
     readonly sessionId?: string | undefined
   }) => Promise<unknown>) | undefined
+  readonly listFastPathRules?: (() => Promise<unknown>) | undefined
+  readonly testFastPathPrompt?: ((input: {
+    readonly prompt: string
+    readonly cwd?: string | undefined
+    readonly conversationId?: string | undefined
+  }) => Promise<unknown>) | undefined
+  readonly registerFastPathRule?: ((input: {
+    readonly rule: unknown
+    readonly promoteActive?: boolean | undefined
+  }) => Promise<unknown>) | undefined
+  readonly getFastPathTelemetry?: (() => Promise<unknown>) | undefined
   readonly getAgentQStepZeroBriefing?: ((input: {
     readonly sessionId?: string | undefined
   }) => Promise<unknown>) | undefined
@@ -628,6 +639,55 @@ export const HOST_CONTROL_MCP_TOOLS: ReadonlyArray<HostControlMcpToolSpec> = [
     }
   },
   {
+    name: "ListFastPathRules",
+    description:
+      "Lists all registered Agent Q Fast-Path & Reflex Response rules (R0 canned, R1 read-only lookups, R2 micro-classified), modes, and registered read-only lookup providers.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false
+    }
+  },
+  {
+    name: "TestFastPathPrompt",
+    description:
+      "Dry-run evaluates a prompt against Agent Q's Fast-Path normalizer, #authority q_fastpath_admit gate, and rule registry without executing a turn.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prompt: { type: "string" },
+        cwd: { type: "string" },
+        conversationId: { type: "string" }
+      },
+      required: ["prompt"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "RegisterFastPathRule",
+    description:
+      "Schema-validates, runs the >=100-case anti-hijack qualification suite, and registers a new declarative Agent Q Fast-Path rule (defaults to shadow mode unless promoteActive=true).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        rule: { type: "object" },
+        promoteActive: { type: "boolean" }
+      },
+      required: ["rule"],
+      additionalProperties: false
+    }
+  },
+  {
+    name: "GetFastPathTelemetry",
+    description:
+      "Returns Agent Q Fast-Path hit counts, shadow counterfactual counts, estimated TTFT milliseconds saved, explicit escalations, and auto-demoted rules.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false
+    }
+  },
+  {
     name: "SynthesizeSessionInteraction",
     description:
       "Synthesizes a pointed multiple-choice Interaction ([ASK] digest draft) and secret-redacted supporting context from a session's QSymbolicStateLedger, enforcing #authority taint safety.",
@@ -1024,6 +1084,43 @@ export async function dispatchHostControlMcpTool(
       return await backend.getAgentQLedger({
         ...(sid ? { sessionId: sid } : {})
       })
+    }
+    case "ListFastPathRules": {
+      if (!backend.listFastPathRules) {
+        return { ok: false, error: "ListFastPathRules is not configured on this host." }
+      }
+      return await backend.listFastPathRules()
+    }
+    case "TestFastPathPrompt": {
+      if (!backend.testFastPathPrompt) {
+        return { ok: false, error: "TestFastPathPrompt is not configured on this host." }
+      }
+      const promptText = asStr(args["prompt"]).trim()
+      if (!promptText) {
+        return { ok: false, error: "TestFastPathPrompt requires a non-empty prompt." }
+      }
+      const cwd = asStr(args["cwd"]).trim()
+      const conversationId = asStr(args["conversationId"]).trim()
+      return await backend.testFastPathPrompt({
+        prompt: promptText,
+        ...(cwd ? { cwd } : {}),
+        ...(conversationId ? { conversationId } : {})
+      })
+    }
+    case "RegisterFastPathRule": {
+      if (!backend.registerFastPathRule) {
+        return { ok: false, error: "RegisterFastPathRule is not configured on this host." }
+      }
+      return await backend.registerFastPathRule({
+        rule: args["rule"],
+        promoteActive: args["promoteActive"] === true
+      })
+    }
+    case "GetFastPathTelemetry": {
+      if (!backend.getFastPathTelemetry) {
+        return { ok: false, error: "GetFastPathTelemetry is not configured on this host." }
+      }
+      return await backend.getFastPathTelemetry()
     }
     case "SynthesizeSessionInteraction": {
       if (!backend.synthesizeSessionInteraction) {

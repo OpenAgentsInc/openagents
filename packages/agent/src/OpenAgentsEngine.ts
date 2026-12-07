@@ -32,6 +32,8 @@ import {
   renderEpochCompiledLedgerPrompt,
   type QSymbolicStateLedger
 } from "./q/symbolicLedger.ts"
+import { QFastPathRouter, type FastPathRuntimeLookupContext } from "./q/fastpath/index.ts"
+import { attemptEngineFastPathTurn, buildEngineFastPathLookupContext } from "./q/fastpath/engineTurnHelper.ts"
 import { resolveOpenAgentsSessionsRoot } from "./sessionArtifacts.ts"
 import type { QSplitSessionBinding } from "@openagentsinc/shared/agent-q-routing.ts"
 import type { SessionContainerBinding } from "./sandbox/containerToolRouter.ts"
@@ -145,11 +147,33 @@ export * from "./engine/openCodeLayer.ts"
 
 export class OpenAgentsEngine {
   private readonly ctx: OpenAgentsEngineContext
+  readonly fastPath: QFastPathRouter
+  private fastPathLookupContextProvider:
+    | ((opts: { readonly conversationId?: string | undefined; readonly cwd: string; readonly modelId: string }) => Partial<FastPathRuntimeLookupContext>)
+    | null
+  private onFastPathPrewarmSnapshotA:
+    | ((opts: { readonly conversationId?: string | undefined; readonly cwd: string }) => Promise<void> | void)
+    | null
+  private readonly fastPathTurnCountByConv = new Map<string, number>()
 
   /** Effect-native start using `@opencode/sdk/effect` `OpenCode.create` inside an owned `Scope`. */
   readonly startEffect: Effect.Effect<OpenCode.Interface, Error>
 
   constructor(options: OpenAgentsEngineOptions) {
+    this.fastPath =
+      options.fastPath instanceof QFastPathRouter
+        ? options.fastPath
+        : new QFastPathRouter(
+            options.fastPath === false
+              ? { enabled: false, telemetryFilePath: null }
+              : {
+                  telemetryFilePath:
+                    options.databasePath === ":memory:" ? null : undefined,
+                  ...(options.fastPath ?? {})
+                }
+          )
+    this.fastPathLookupContextProvider = options.fastPathLookupContextProvider ?? null
+    this.onFastPathPrewarmSnapshotA = options.onFastPathPrewarmSnapshotA ?? null
     this.ctx = createOpenAgentsEngineContext(options, {
       start: () => this.start(),
       setAuthHeader: (header) => this.setAuthHeader(header),
@@ -196,6 +220,29 @@ export class OpenAgentsEngine {
     getter: ((sessionID?: string) => ReadonlyArray<QExternalCodingDelegateTarget>) | null
   ): void {
     this.ctx.enabledExternalDelegatesGetter = getter
+  }
+
+  getFastPathRouter(): QFastPathRouter { return this.fastPath }
+  setFastPathLookupContextProvider(
+    provider: ((opts: { readonly conversationId?: string | undefined; readonly cwd: string; readonly modelId: string }) => Partial<FastPathRuntimeLookupContext>) | null
+  ): void { this.fastPathLookupContextProvider = provider }
+  setFastPathPrewarmHandler(
+    handler: ((opts: { readonly conversationId?: string | undefined; readonly cwd: string }) => Promise<void> | void) | null
+  ): void { this.onFastPathPrewarmSnapshotA = handler }
+  buildFastPathLookupContext(opts?: {
+    readonly conversationId?: string | undefined
+    readonly cwd?: string | undefined
+    readonly modelId?: string | undefined
+  }): FastPathRuntimeLookupContext {
+    const convId = opts?.conversationId?.trim() || this.ctx.activeConversationId || ""
+    const ledgerSnap = convId ? this.getAgentQSymbolicLedger(convId) : { ledger: null }
+    return buildEngineFastPathLookupContext({
+      convId,
+      cwd: opts?.cwd?.trim() || this.ctx.cwd,
+      modelId: opts?.modelId?.trim() || this.ctx.selectedModel,
+      ledger: ledgerSnap.ledger,
+      provider: this.fastPathLookupContextProvider
+    })
   }
 
   /** @internal */
@@ -1037,6 +1084,7 @@ export class OpenAgentsEngine {
       readonly recall?: ReadonlyArray<EngineRecallPair> | undefined
       readonly delivery?: "steer" | "queue" | undefined
       readonly suppressEndedEvent?: boolean | undefined
+      readonly bypassFastPath?: boolean | undefined
     }
   ): Effect.Effect<void> {
     const self = this
@@ -1065,6 +1113,44 @@ export class OpenAgentsEngine {
       }
       ctx.lastRequestedModel = requestedModel
 
+      let promptForLlm = prompt
+      if (targetRef.providerID === AGENT_Q_PROVIDER_ID && self.fastPath.isEnabled()) {
+        const convKey = targetConvId || "__default__"
+        const boundContainer = targetConvId ? self.getConversationContainer(targetConvId) : null
+        const ledgerSnap = targetConvId ? self.getAgentQSymbolicLedger(targetConvId) : { ledger: null }
+        const fpAttempt = yield* Effect.promise(() =>
+          attemptEngineFastPathTurn({
+            fastPath: self.fastPath,
+            prompt,
+            requestedModel,
+            targetConvId,
+            cwd: opts?.cwd ?? ctx.cwd,
+            convField,
+            hasAttachments: (opts?.attachments?.length ?? 0) > 0,
+            hasActiveSubgoals: Boolean(
+              ledgerSnap.ledger?.subgoals.some((s) => s.status === "in_progress")
+            ),
+            evalOrTbenchProfile: boundContainer !== null,
+            userBypassRequested: opts?.bypassFastPath === true,
+            suppressEndedEvent: opts?.suppressEndedEvent === true,
+            turnIndex: self.fastPathTurnCountByConv.get(convKey) ?? 0,
+            lookupContext: self.buildFastPathLookupContext({
+              conversationId: targetConvId || undefined,
+              cwd: opts?.cwd ?? ctx.cwd,
+              modelId: requestedModel
+            }),
+            onRecordTurnCount: (nextCount) => {
+              self.fastPathTurnCountByConv.set(convKey, nextCount)
+            },
+            onQueueContextNote: (cid, note) => self.queueConversationContextNote(cid, note),
+            onEmit: (ev) => self.emit(ev),
+            onPrewarmSnapshotA: self.onFastPathPrewarmSnapshotA
+          })
+        )
+        promptForLlm = fpAttempt.promptForLlm
+        if (fpAttempt.intercepted) return
+      }
+
       const oc = yield* self.startEffect
       const sessionID = yield* self.ensureSessionEffect(oc, {
         conversationId: targetConvId || undefined,
@@ -1092,7 +1178,7 @@ export class OpenAgentsEngine {
 
       const noteKey = targetConvId || "__default__"
       const queuedNotes = ctx.pendingExternalContextNotesByConv.get(noteKey)
-      let effectivePrompt = prompt
+      let effectivePrompt = promptForLlm
       if (queuedNotes && queuedNotes.length > 0) {
         ctx.pendingExternalContextNotesByConv.delete(noteKey)
         effectivePrompt = `${queuedNotes.join("\n\n")}\n\n${prompt}`
@@ -1146,6 +1232,7 @@ export class OpenAgentsEngine {
       readonly recall?: ReadonlyArray<EngineRecallPair> | undefined
       readonly delivery?: "steer" | "queue" | undefined
       readonly suppressEndedEvent?: boolean | undefined
+      readonly bypassFastPath?: boolean | undefined
     }
   ): Promise<void> {
     await this.ctx.runPromise(this.sendPromptEffect(prompt, opts))

@@ -1,0 +1,167 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.agent-q.fastpath.v1",
+  "title": "Agent Q Fast-Path & Reflex Response Rule, Pack & Decision Contract",
+  "note": "Pinned profile for runtime/agent/q_fastpath.coax and packages/shared/src/agent-q-fastpath.ts (docs/agent-q/FAST_PATH_RESPONSE_SPEC.md, #14447).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "packId",
+    "packVersion",
+    "rules"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.agent-q.fastpath.v1" },
+    "version": { "const": 1 },
+    "packId": { "type": "string", "minLength": 1, "maxLength": 128 },
+    "packVersion": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "version",
+          "description",
+          "tier",
+          "mode",
+          "priority",
+          "source",
+          "preconditions",
+          "matcher",
+          "lookup",
+          "render",
+          "postReplyHint",
+          "examples"
+        ],
+        "properties": {
+          "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "version": { "type": "integer", "minimum": 1 },
+          "description": { "type": "string", "minLength": 1, "maxLength": 512 },
+          "tier": { "enum": ["reflex_canned", "lookup_template", "micro_classified"] },
+          "mode": { "enum": ["disabled", "shadow", "active"] },
+          "priority": { "type": "integer", "minimum": 0, "maximum": 1000 },
+          "source": { "enum": ["builtin", "plugin", "user_pack", "programmatic", "mined"] },
+          "pinned": { "type": "boolean" },
+          "preconditions": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "maxChars",
+              "maxWords",
+              "turnScope",
+              "allowWhenActiveSubgoals",
+              "allowWhenTainted"
+            ],
+            "properties": {
+              "maxChars": { "type": "integer", "minimum": 1, "maximum": 160 },
+              "maxWords": { "type": "integer", "minimum": 1, "maximum": 20 },
+              "turnScope": { "enum": ["any_turn", "first_turn_only", "idle_session_only"] },
+              "allowWhenActiveSubgoals": { "type": "boolean" },
+              "allowWhenTainted": { "type": "boolean" },
+              "whitelistedActionVerbs": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1, "maxLength": 32 }
+              },
+              "minConfidenceBps": { "type": "integer", "minimum": 0, "maximum": 10000 }
+            }
+          },
+          "matcher": {
+            "type": "object",
+            "required": ["kind"],
+            "properties": {
+              "kind": { "enum": ["exact_phrases", "anchored_slots", "intent_bag"] }
+            }
+          },
+          "lookup": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["providerId", "timeoutMs", "fallbackBehavior"],
+            "properties": {
+              "providerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+              "timeoutMs": { "type": "integer", "minimum": 0, "maximum": 150 },
+              "fallbackBehavior": { "enum": ["fallthrough_llm", "render_without_lookup"] }
+            }
+          },
+          "render": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["variants", "rotation"],
+            "properties": {
+              "variants": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "minLength": 1, "maxLength": 1024 }
+              },
+              "rotation": { "enum": ["deterministic_cycle", "first"] }
+            }
+          },
+          "postReplyHint": { "enum": ["prewarm_snapshot_a", "none"] },
+          "examples": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["positive", "negative"],
+            "properties": {
+              "positive": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+              "negative": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    }
+  },
+  "golden": {
+    "schema": "openagents.agent-q.fastpath.v1",
+    "version": 1,
+    "packId": "builtin.core",
+    "packVersion": "1.0.0",
+    "rules": [
+      {
+        "id": "builtin.phatic.presence",
+        "version": 1,
+        "description": "Instant reply for phatic presence checks with typo tolerance",
+        "tier": "reflex_canned",
+        "mode": "active",
+        "priority": 100,
+        "source": "builtin",
+        "pinned": true,
+        "preconditions": {
+          "maxChars": 80,
+          "maxWords": 10,
+          "turnScope": "any_turn",
+          "allowWhenActiveSubgoals": true,
+          "allowWhenTainted": true
+        },
+        "matcher": {
+          "kind": "anchored_slots",
+          "slots": [
+            { "anyOf": ["hi", "hey", "hello", "yo"], "optional": true },
+            { "anyOf": ["are"], "optional": true },
+            { "anyOf": ["you"] },
+            { "anyOf": ["there", "here", "awake", "online", "ready", "alive"] }
+          ]
+        },
+        "lookup": {
+          "providerId": "none",
+          "timeoutMs": 0,
+          "fallbackBehavior": "render_without_lookup"
+        },
+        "render": {
+          "variants": [
+            "Yeah, I'm ready — let's go.",
+            "Here and ready. What are we working on?"
+          ],
+          "rotation": "deterministic_cycle"
+        },
+        "postReplyHint": "prewarm_snapshot_a",
+        "examples": {
+          "positive": ["hi are you tehre", "you there?", "are you ready"],
+          "negative": ["hi are you there? fix the failing test in parser.ts"]
+        }
+      }
+    ]
+  }
+}

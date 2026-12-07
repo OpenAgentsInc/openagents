@@ -27,6 +27,7 @@ import { resolveQwen4LocalPaths } from "../psionic/qwen4-local.ts"
 import { resolveDevRepoRoot } from "../workspace/workingDirSwitcher.ts"
 import { runQwen4PackagedLiveE2E } from "./qwen4SmokeE2E.ts"
 import { runAgentQPackagedProgrammaticE2E } from "./agentQProgrammaticSmokeE2E.ts"
+import { runAgentQFastPathPackagedE2E } from "./agentQFastPathSmokeE2E.ts"
 import { runAgentQPackagedSplitE2E } from "./agentQSplitSmokeE2E.ts"
 import { runAgentQTBenchPackagedE2E } from "./agentQTBenchSmokeE2E.ts"
 import { getDesktopSmokeEnv } from "./smokeEnv.ts"
@@ -902,6 +903,14 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       : null
     const agentQSmokeOk = !agentQSmokeRequired || Boolean(agentQLiveE2E?.ok === true)
 
+    const fastPathSmokeRequired = smokeEnv.fastPath
+    const fastPathLiveE2E = fastPathSmokeRequired
+      ? await runAgentQFastPathPackagedE2E(rt, win, {
+          repoRoot: resolveDevRepoRoot()
+        })
+      : null
+    const fastPathSmokeOk = !fastPathSmokeRequired || Boolean(fastPathLiveE2E?.ok === true)
+
     const splitRoutingSmokeRequired = smokeEnv.splitRouting
     const splitRoutingLiveE2E = splitRoutingSmokeRequired
       ? await runAgentQPackagedSplitE2E(rt, win, {
@@ -974,6 +983,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       qwen4SmokeOk &&
       swarmSmokeOk &&
       agentQSmokeOk &&
+      fastPathSmokeOk &&
       splitRoutingSmokeOk &&
       tbenchSmokeOk &&
       isolationSmokeOk &&
@@ -1019,6 +1029,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
         qwen4LocalE2E: qwen4LiveE2E ?? domCheck.qwen4LocalE2E,
         swarmUiE2E: swarmLiveE2E,
         agentQProgrammaticE2E: agentQLiveE2E,
+        agentQFastPathE2E: fastPathLiveE2E,
         agentQSplitRoutingE2E: splitRoutingLiveE2E,
         agentQTBenchE2E: tbenchLiveE2E,
         isolationE2E: domCheck.isolationE2E,

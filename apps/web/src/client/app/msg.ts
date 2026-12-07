@@ -450,6 +450,7 @@ export const AppMsg = UiSchema.TaggedEnum({
   VoicePromptDraftChanged: { value: Schema.String },
   VoicePromptSent: {},
   VoiceQuickPromptSent: { text: Schema.String },
+  FastPathEscalateRequested: { prompt: Schema.String, ruleId: Schema.String },
   VoiceMoreToggled: {},
   VoiceKeyPanelToggled: {},
   VoiceApiKeyDraftChanged: { value: Schema.String },

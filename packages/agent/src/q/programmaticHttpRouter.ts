@@ -119,6 +119,26 @@ export interface ProgrammaticControlHttpSurface {
       readonly sessionId?: string | undefined
     }) => Promise<Record<string, unknown>> | Record<string, unknown>
   } | undefined
+  readonly listFastPathRules?: (() => unknown) | undefined
+  readonly registerFastPathRule?: ((rawRule: unknown) => unknown) | undefined
+  readonly updateFastPathRule?: (
+    id: string,
+    patch: { readonly mode?: "disabled" | "shadow" | "active" | undefined; readonly priority?: number | undefined }
+  ) => unknown
+  readonly removeFastPathRule?: ((id: string) => unknown) | undefined
+  readonly testFastPathPrompt?: ((input: {
+    readonly prompt: string
+    readonly cwd?: string | undefined
+    readonly conversationId?: string | undefined
+    readonly hasActiveSubgoals?: boolean | undefined
+    readonly evalOrTbenchProfile?: boolean | undefined
+  }) => Promise<unknown>) | undefined
+  readonly getFastPathTelemetry?: (() => unknown) | undefined
+  readonly verifyFastPathRules?: (() => unknown) | undefined
+  readonly mineFastPathCandidates?: ((opts?: {
+    readonly minTtftMs?: number | undefined
+    readonly minCount?: number | undefined
+  }) => unknown) | undefined
   readonly tbench?: {
     readonly listTasks: (opts?: {
       readonly suite?: "auto" | "tb4" | "tb2" | undefined
@@ -554,6 +574,7 @@ export async function dispatchProgrammaticHttpRequest(
             ...(typeof body["inferenceHost"] === "string" ? { inferenceHost: body["inferenceHost"] } : {}),
             ...(typeof body["executionHost"] === "string" ? { executionHost: body["executionHost"] } : {}),
             ...(typeof body["executionCwd"] === "string" ? { executionCwd: body["executionCwd"] } : {}),
+            ...(body["bypassFastPath"] === true ? { bypassFastPath: true } : {}),
             onEvent: (ev) => {
               if (!res.writableEnded) {
                 res.write(`data: ${JSON.stringify(ev)}\n\n`)
@@ -578,7 +599,8 @@ export async function dispatchProgrammaticHttpRequest(
           ...(typeof body["timeoutMs"] === "number" ? { timeoutMs: body["timeoutMs"] } : {}),
           ...(typeof body["inferenceHost"] === "string" ? { inferenceHost: body["inferenceHost"] } : {}),
           ...(typeof body["executionHost"] === "string" ? { executionHost: body["executionHost"] } : {}),
-          ...(typeof body["executionCwd"] === "string" ? { executionCwd: body["executionCwd"] } : {})
+          ...(typeof body["executionCwd"] === "string" ? { executionCwd: body["executionCwd"] } : {}),
+          ...(body["bypassFastPath"] === true ? { bypassFastPath: true } : {})
         })
         sendJson(200, result)
         return true
@@ -688,6 +710,10 @@ export async function dispatchProgrammaticHttpRequest(
           : typeof body["execution_host"] === "string"
             ? body["execution_host"].trim()
             : undefined
+      const bypassFastPathHeader =
+        req.headers["x-oa-bypass-fastpath"] === "1" ||
+        req.headers["x-oa-bypass-fastpath"] === "true" ||
+        body["bypass_fastpath"] === true
       const stream = body["stream"] === true
       const completionId = `chatcmpl-agent-q-${randomUUID().slice(0, 12)}`
       const created = Math.floor(Date.now() / 1000)
@@ -714,6 +740,7 @@ export async function dispatchProgrammaticHttpRequest(
           ...(cwd ? { cwd } : {}),
           ...(inferenceHostHeader ? { inferenceHost: inferenceHostHeader } : {}),
           ...(executionHostHeader ? { executionHost: executionHostHeader } : {}),
+          ...(bypassFastPathHeader ? { bypassFastPath: true } : {}),
           syncUi,
           onEvent: (ev) => {
             if (res.writableEnded || ev.type !== "engine_event") return
@@ -770,7 +797,8 @@ export async function dispatchProgrammaticHttpRequest(
                 activities: result.activities,
                 ledgerEpochs: result.diagnostics.qEpochRecompiles,
                 confirmedInvariantsCount: result.ledger?.confirmedInvariants.length ?? 0,
-                durationMs: result.durationMs
+                durationMs: result.durationMs,
+                ...(result.fastPath ? { fastPath: result.fastPath } : {})
               }
             })}\n\n`
           )
@@ -787,6 +815,7 @@ export async function dispatchProgrammaticHttpRequest(
         ...(cwd ? { cwd } : {}),
         ...(inferenceHostHeader ? { inferenceHost: inferenceHostHeader } : {}),
         ...(executionHostHeader ? { executionHost: executionHostHeader } : {}),
+        ...(bypassFastPathHeader ? { bypassFastPath: true } : {}),
         syncUi
       })
       const promptTokens = result.stats?.promptTokens ?? Math.max(1, Math.ceil(prompt.length / 4))
@@ -821,7 +850,8 @@ export async function dispatchProgrammaticHttpRequest(
           activities: result.activities,
           ledger: result.ledger,
           diagnostics: result.diagnostics,
-          durationMs: result.durationMs
+          durationMs: result.durationMs,
+          ...(result.fastPath ? { fastPath: result.fastPath } : {})
         }
       })
       return true
@@ -897,6 +927,136 @@ export async function dispatchProgrammaticHttpRequest(
         lastVerification: s.lastVerification
       }))
       sendJson(200, { ok: true, sessions })
+      return true
+    }
+
+    // ── Agent Q Fast-Path Control API (`/v1/agent-q/fastpath/*`, #14450 Wave F3) ──
+    if (req.method === "GET" && pathname === "/v1/agent-q/fastpath/rules") {
+      if (!surface.listFastPathRules) {
+        sendJson(501, { ok: false, error: "Fast-path control is not configured on this host." })
+        return true
+      }
+      sendJson(200, surface.listFastPathRules())
+      return true
+    }
+
+    if (req.method === "POST" && pathname === "/v1/agent-q/fastpath/rules") {
+      if (!surface.registerFastPathRule) {
+        sendJson(501, { ok: false, error: "Fast-path control is not configured on this host." })
+        return true
+      }
+      const rawBody = await readJsonBody()
+      const ruleInput =
+        typeof rawBody["rule"] === "object" && rawBody["rule"] !== null ? rawBody["rule"] : rawBody
+      sendJson(200, surface.registerFastPathRule(ruleInput))
+      return true
+    }
+
+    const fpRuleMatch = /^\/v1\/agent-q\/fastpath\/rules\/([^/]+)$/.exec(pathname)
+    if (fpRuleMatch) {
+      const ruleId = decodeURIComponent(fpRuleMatch[1]!)
+      if (req.method === "PATCH") {
+        if (!surface.updateFastPathRule) {
+          sendJson(501, { ok: false, error: "Fast-path control is not configured on this host." })
+          return true
+        }
+        const rawBody = await readJsonBody()
+        const rawMode = rawBody["mode"]
+        const mode =
+          rawMode === "disabled" || rawMode === "shadow" || rawMode === "active"
+            ? rawMode
+            : undefined
+        const priority =
+          typeof rawBody["priority"] === "number" && Number.isFinite(rawBody["priority"])
+            ? rawBody["priority"]
+            : undefined
+        const updated = surface.updateFastPathRule(ruleId, {
+          ...(mode !== undefined ? { mode } : {}),
+          ...(priority !== undefined ? { priority } : {})
+        })
+        if (!updated) {
+          sendJson(404, { ok: false, error: `Fast-path rule not found: ${ruleId}` })
+          return true
+        }
+        sendJson(200, updated)
+        return true
+      }
+      if (req.method === "DELETE") {
+        if (!surface.removeFastPathRule) {
+          sendJson(501, { ok: false, error: "Fast-path control is not configured on this host." })
+          return true
+        }
+        sendJson(200, surface.removeFastPathRule(ruleId))
+        return true
+      }
+    }
+
+    if (req.method === "POST" && pathname === "/v1/agent-q/fastpath/test") {
+      if (!surface.testFastPathPrompt) {
+        sendJson(501, { ok: false, error: "Fast-path control is not configured on this host." })
+        return true
+      }
+      const rawBody = await readJsonBody()
+      const promptText = typeof rawBody["prompt"] === "string" ? rawBody["prompt"] : ""
+      if (!promptText.trim()) {
+        sendJson(400, { ok: false, error: "Missing prompt string." })
+        return true
+      }
+      const cwd = typeof rawBody["cwd"] === "string" ? rawBody["cwd"].trim() : undefined
+      const conversationId =
+        typeof rawBody["conversationId"] === "string" ? rawBody["conversationId"].trim() : undefined
+      const hasActiveSubgoals = rawBody["hasActiveSubgoals"] === true
+      const evalOrTbenchProfile = rawBody["evalOrTbenchProfile"] === true
+      const testRes = await surface.testFastPathPrompt({
+        prompt: promptText,
+        ...(cwd ? { cwd } : {}),
+        ...(conversationId ? { conversationId } : {}),
+        hasActiveSubgoals,
+        evalOrTbenchProfile
+      })
+      sendJson(200, testRes)
+      return true
+    }
+
+    if (req.method === "GET" && pathname === "/v1/agent-q/fastpath/telemetry") {
+      if (!surface.getFastPathTelemetry) {
+        sendJson(501, { ok: false, error: "Fast-path telemetry is not configured on this host." })
+        return true
+      }
+      sendJson(200, surface.getFastPathTelemetry())
+      return true
+    }
+
+    if (req.method === "POST" && pathname === "/v1/agent-q/fastpath/verify") {
+      if (!surface.verifyFastPathRules) {
+        sendJson(501, { ok: false, error: "Fast-path verification is not configured on this host." })
+        return true
+      }
+      sendJson(200, surface.verifyFastPathRules())
+      return true
+    }
+
+    if (req.method === "POST" && pathname === "/v1/agent-q/fastpath/mine") {
+      if (!surface.mineFastPathCandidates) {
+        sendJson(501, { ok: false, error: "Fast-path miner is not configured on this host." })
+        return true
+      }
+      const rawBody = await readJsonBody()
+      const minTtftMs =
+        typeof rawBody["minTtftMs"] === "number" && Number.isFinite(rawBody["minTtftMs"])
+          ? rawBody["minTtftMs"]
+          : undefined
+      const minCount =
+        typeof rawBody["minCount"] === "number" && Number.isFinite(rawBody["minCount"])
+          ? rawBody["minCount"]
+          : undefined
+      sendJson(
+        200,
+        surface.mineFastPathCandidates({
+          ...(minTtftMs !== undefined ? { minTtftMs } : {}),
+          ...(minCount !== undefined ? { minCount } : {})
+        })
+      )
       return true
     }
 

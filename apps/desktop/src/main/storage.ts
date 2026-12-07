@@ -100,6 +100,8 @@ export interface DesktopPrefs {
   readonly agentQManualInferenceUrls?: ReadonlyArray<string> | undefined
   readonly tailnetInferenceShareEnabled?: boolean | undefined
   readonly tailnetInferenceIdleUnloadMin?: number | undefined
+  readonly agentQFastPathEnabled?: boolean | undefined
+  readonly agentQFastPathBackgroundPrewarm?: boolean | undefined
 }
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
@@ -171,7 +173,9 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   agentQFailoverPolicy: "ask",
   agentQManualInferenceUrls: [],
   tailnetInferenceShareEnabled: false,
-  tailnetInferenceIdleUnloadMin: 15
+  tailnetInferenceIdleUnloadMin: 15,
+  agentQFastPathEnabled: true,
+  agentQFastPathBackgroundPrewarm: true
 }
 
 export interface PersistedThemeSnapshot {

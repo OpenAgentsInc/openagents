@@ -171,10 +171,14 @@ describe("Centralized MCP, Org-Scoped PKCE, Harness Collision Dedup & Host Contr
     }
   })
 
-  it("serves all 29 mcp__openagents__* tools over loopback SessionMcpHost and enforces symlink-safe >32KB RunLocalCommand spill", async () => {
-    assert.equal(HOST_CONTROL_MCP_TOOLS.length, 29)
+  it("serves all 33 mcp__openagents__* tools over loopback SessionMcpHost and enforces symlink-safe >32KB RunLocalCommand spill", async () => {
+    assert.equal(HOST_CONTROL_MCP_TOOLS.length, 33)
     assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "ListConnectedHosts"))
     assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "GetAgentQLedger"))
+    assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "ListFastPathRules"))
+    assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "TestFastPathPrompt"))
+    assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "RegisterFastPathRule"))
+    assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "GetFastPathTelemetry"))
     assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "SynthesizeSessionInteraction"))
     assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "ResolveSessionInteraction"))
     assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "GetExternalDelegatesStatus"))

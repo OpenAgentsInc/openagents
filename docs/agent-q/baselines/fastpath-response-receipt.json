@@ -1,0 +1,110 @@
+{
+  "schema": "openagents.agent-q.fastpath-receipt.v1",
+  "recordedAt": "2026-12-07T16:40:00Z",
+  "spec": "docs/agent-q/FAST_PATH_RESPONSE_SPEC.md",
+  "issues": [14447, 14448, 14449, 14450, 14451, 14452, 14453],
+  "platform": {
+    "os": "darwin",
+    "arch": "arm64",
+    "device": "Apple M5 Max",
+    "ramGb": 128,
+    "packagedAppVersion": "1.0.0-rc11",
+    "isPackaged": true
+  },
+  "baselineBefore": {
+    "prompt": "hi are you tehre",
+    "ttftMs": 17700,
+    "tokPerSec": 29.6,
+    "host": "DSpark",
+    "thoughtShown": true
+  },
+  "authorityVerification": {
+    "coaxFile": "runtime/agent/q_fastpath.coax",
+    "coaxTestsPassed": 4,
+    "coaxTestsTotal": 4,
+    "forallCases": 400,
+    "mutantsTotal": 87,
+    "mutantsKilled": 83,
+    "mutantsEquivalent": 4,
+    "mutantsSurvived": 0,
+    "wireCheckRows": 204,
+    "wireCheckFailed": 0
+  },
+  "packagedDesktopLiveE2E": {
+    "ok": true,
+    "r0UiTurn": {
+      "pickerRowFound": true,
+      "prompt": "hi are you tehre",
+      "reply": "Yeah, I'm ready — let's go.",
+      "uiWallMs": 13.1,
+      "engineLatencyMs": 0.62,
+      "speedupVsBaselineEngineX": 28548.4,
+      "speedupVsBaselineUiWallX": 1351.1,
+      "tier": "reflex_canned",
+      "ruleId": "builtin.phatic.presence",
+      "metricsText": "Agent Q · Instant · 1ms · $0.00",
+      "hasEscalateButton": true,
+      "hasThoughtDisclosure": false,
+      "bannedCryptoTermsPresent": false
+    },
+    "r1Lookups": {
+      "branch": {
+        "prompt": "what branch am i on?",
+        "ok": true,
+        "reply": "You're on `fastpath-e2e-branch` in `oa-fastpath-e2e-ws-1iy5r5` (`652064f`, 0 staged, 1 modified, 0 untracked).",
+        "latencyMs": 21.63,
+        "tier": "lookup_template",
+        "lookupProvider": "git_readonly"
+      },
+      "gitStatus": {
+        "prompt": "git status",
+        "ok": true,
+        "reply": "Branch `fastpath-e2e-branch` — 0 staged, 1 modified, 0 untracked:\n- ` M fp-target.txt`",
+        "latencyMs": 23.67,
+        "tier": "lookup_template",
+        "lookupProvider": "git_readonly"
+      },
+      "hostGpu": {
+        "prompt": "which gpu are you on?",
+        "ok": true,
+        "reply": "Running **Agent Q** (`agent-q/agent-q`) on **This computer** (Metal 4 · Apple Silicon · local loopback · $0.00). Tools run on **This computer** (`oa-fastpath-e2e-ws-1iy5r5`).",
+        "latencyMs": 0.21,
+        "tier": "lookup_template",
+        "lookupProvider": "split_routing_status"
+      },
+      "credits": {
+        "prompt": "how much credit do i have?",
+        "ok": true,
+        "reply": "Local Agent Q runs at **$0.00**. Hosted credit balance: **$0.00**.",
+        "latencyMs": 0.23,
+        "tier": "lookup_template",
+        "lookupProvider": "credits_usd",
+        "bannedCryptoTermsPresent": false
+      }
+    },
+    "programmaticGrowth": {
+      "cliFound": true,
+      "builtinRuleCount": 15,
+      "verifyPassed": true,
+      "antiHijackCasesChecked": 105,
+      "antiHijackFalsePositives": 0,
+      "compoundPromptFallthroughOk": true,
+      "addedRuleId": "custom.e2e.standup_time",
+      "addedRuleOk": true,
+      "openAiHitAddedRule": true,
+      "openAiFastPathLatencyMs": 0.06,
+      "mcpListCount": 16,
+      "mcpTestMatched": true,
+      "mcpTelemetryHits": 21,
+      "cliStatsHits": 21,
+      "removedRuleOk": true
+    },
+    "turn2CodingFollowup": {
+      "prompt": "Read fp-target.txt and reply with the exact value of FP_SECRET only.",
+      "ok": true,
+      "reply": "amber-4291",
+      "secretMatched": true,
+      "elapsedMs": 10719
+    }
+  }
+}
