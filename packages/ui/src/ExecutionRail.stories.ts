@@ -16,13 +16,15 @@ export default defineStories({
     "--oa-ink-muted",
     "--oa-sem-alert",
     "--oa-sem-warn",
+    "--oa-sem-info",
     "--oa-tile",
     "--oa-dur-base"
   ],
   args: {
     current: control.select(["pending", "running", "done", "failed", "waiting", "current"], "running"),
     expanded: control.boolean(false),
-    form: control.select(["linear", "typed"], "linear")
+    form: control.select(["linear", "typed"], "linear"),
+    agent: control.boolean(false)
   },
   render: (h, args, ctx) => {
     const items: ReadonlyArray<RailItem<StoryMessage>> = [
@@ -31,6 +33,7 @@ export default defineStories({
         id: "code",
         title: "Coding agent",
         state: args.current,
+        agent: args.agent,
         type: "Edit",
         icon: "code",
         content: "Rename the ink ladder",
@@ -65,6 +68,10 @@ export default defineStories({
     },
     Expanded: { args: { expanded: true } },
     Failed: { args: { current: "failed" } },
+    Subagent: {
+      args: { agent: true },
+      play: ({ play, Locator }) => play.expect(Locator.attr("aria-label", "Subagent, running")).toExist()
+    },
     Waiting: { args: { current: "waiting" } },
     Done: { args: { current: "done" } },
     Typed: { args: { form: "typed" }, budget: { words: 14 } },

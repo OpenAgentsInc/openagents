@@ -41,6 +41,8 @@ export interface RailStep<Msg> {
   readonly icon?: IconName | undefined
   /** Typed form: one line of content. It truncates. */
   readonly content?: string | undefined
+  /** The step is a subagent's work. Its ring is ice blue unless it failed or waits on you. */
+  readonly agent?: boolean | undefined
   /** Layer 1: tool output, a diff or a log. Mono is allowed inside it only. */
   readonly details?: UiSlot<Msg> | undefined
   /** Whether `details` shows. Setting it makes the step a button. */
@@ -78,6 +80,12 @@ export interface ExecutionRailOptions<Msg> {
 
 export const RAIL_TITLE_WORDS = 2
 
+/** The first 2 words of a name, for a step title. `fallback` when the name is empty. */
+export const railTitleWords = (name: string, fallback: string): string => {
+  const words = name.split(/\s+/).filter((word) => word.length > 0).slice(0, RAIL_TITLE_WORDS)
+  return words.length > 0 ? words.join(" ") : fallback
+}
+
 const stateNames: Record<RailStepState, string> = {
   pending: "Pending",
   running: "Running",
@@ -108,6 +116,12 @@ export const railStepRing = (state: RailStepState): RingGlyphOptions => {
       return { state: "active", activeForm: "ring", label }
   }
 }
+
+/** The ring of a step: a subagent's is ice blue unless it failed or waits on you. */
+const stepRing = <Msg>(item: RailStep<Msg>): RingGlyphOptions =>
+  item.agent === true && item.state !== "failed" && item.state !== "waiting"
+    ? { state: "semantic", tone: "info", label: `Subagent, ${stateNames[item.state].toLowerCase()}` }
+    : railStepRing(item.state)
 
 const isGap = <Msg>(item: RailItem<Msg>): item is RailGap => item.kind === "gap"
 
@@ -145,7 +159,7 @@ export const ExecutionRail = <Msg>(
           : null
       ]
       : [
-        h.span.class("oa-rail-node").children(RingGlyph(h, railStepRing(item.state))),
+        h.span.class("oa-rail-node").children(RingGlyph(h, stepRing(item))),
         h.span.class("oa-rail-title").children(item.title)
       ]
     const toggle = options.onToggle
@@ -154,6 +168,7 @@ export const ExecutionRail = <Msg>(
       .class("oa-rail-step")
       .attrs({
         "data-state": item.state,
+        "data-agent": item.agent === true ? "true" : undefined,
         "data-expanded": expanded ? "true" : undefined,
         "data-before-gap": beforeGap ? "true" : undefined,
         "aria-current": item.state === "running" || item.state === "current" ? "step" : undefined,

@@ -4,7 +4,13 @@ import { Html } from "effect/ui/html"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { afterEach, describe, expect, it, vi } from "vitest"
-import { ExecutionRail, railStepRing, railStepStateLabel, type RailStepState } from "../src/ExecutionRail.ts"
+import {
+  ExecutionRail,
+  railStepRing,
+  railStepStateLabel,
+  railTitleWords,
+  type RailStepState
+} from "../src/ExecutionRail.ts"
 import { cssRule, darklitCss, renderView } from "./darklit-helpers.ts"
 import { visibleText } from "../src/library/story.ts"
 
@@ -23,6 +29,29 @@ describe("ExecutionRail (#14429, COMPONENT-LIBRARY §4.22)", () => {
     const names = (["pending", "running", "done", "failed", "waiting", "current"] as ReadonlyArray<RailStepState>)
       .map(railStepStateLabel)
     expect(new Set(names).size).toBe(6)
+  })
+
+  it("draws a subagent's step with an ice-blue ring unless it failed or waits on you", async () => {
+    const html = await renderView((h) =>
+      ExecutionRail(h, {
+        label: "Steps",
+        items: [
+          { id: "a", title: "Map sessions", state: "running", agent: true },
+          { id: "b", title: "Check routes", state: "waiting", agent: true },
+          { id: "c", title: "Fix guard", state: "failed", agent: true }
+        ]
+      })
+    )
+    expect(html.match(/data-agent="true"/g)).toHaveLength(3)
+    expect(html.match(/data-tone="info"/g)).toHaveLength(1)
+    expect(html).toContain('aria-label="Subagent, running"')
+    expect(html).toContain('data-tone="warn"')
+    expect(html).toContain('data-tone="alert"')
+  })
+
+  it("cuts a name to a 2-word title", () => {
+    expect(railTitleWords("Map the session store", "Subagent")).toBe("Map the")
+    expect(railTitleWords("  ", "Subagent")).toBe("Subagent")
   })
 
   it("renders a named ordered list of steps with rings and 2-word titles", async () => {
