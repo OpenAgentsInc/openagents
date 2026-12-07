@@ -456,7 +456,7 @@
     gap: 4px;
   }
 
-  /* --- Settings toolbar and keybindings (set-keys-voice, #14432) --- */
+  /* --- Settings toolbar and keybindings (set-keys-voice, issue 14432) --- */
   /* A search field and its filters above a settings list. */
   .oa-settings-toolbar {
     display: flex;
