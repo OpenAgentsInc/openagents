@@ -40,13 +40,6 @@ export const meaningfulWorkspaceName = (workspace: string, convId: string): stri
   return isOpaqueWorkspaceSegment(leaf, convId) ? "" : leaf
 }
 
-export const shortRepoLabel = (repo: string): string => {
-  const cleaned = repo.trim()
-  if (cleaned.length === 0) return ""
-  const idx = cleaned.indexOf("/")
-  return idx >= 0 ? cleaned.slice(idx + 1) : cleaned
-}
-
 export const formatSidebarRelativeAge = (
   updatedAtMs: number,
   nowMs: number = Date.now()
@@ -161,65 +154,6 @@ export const SidebarTeamContextHeader = <Msg>(
         )
       : null
   )
-
-export const SidebarLoadingRow = <Msg>(
-  h: Html.H<Msg>,
-  options: {
-    readonly spinnerLabel: string
-    readonly text: string
-    readonly testId?: string | undefined
-  }
-) =>
-  h.div
-    .attrs({
-      ...(options.testId !== undefined ? { "data-testid": options.testId } : {})
-    })
-    .class("flex items-center justify-center gap-2 py-6 text-xs text-tertiary")
-    .children(
-      LoadingIndicator(h, { size: 14, label: options.spinnerLabel }),
-      h.span(options.text)
-    )
-
-export const SidebarRecentEmptyNotice = <Msg>(
-  h: Html.H<Msg>,
-  options?: {
-    readonly key?: string | undefined
-    readonly label?: string | undefined
-  }
-) =>
-  h.div
-    .key(options?.key ?? "recent-empty-12h")
-    .class("px-2.5 py-2 text-xs text-tertiary")
-    .children(options?.label ?? "No chats in the last 12 hours")
-
-export const SidebarLoadMoreButton = <Msg>(
-  h: Html.H<Msg>,
-  options: {
-    readonly key?: string | undefined
-    readonly remainingOlder: number
-    readonly nextLoadCount: number
-    readonly testId: string
-    readonly onClick: Msg
-  }
-) =>
-  h.div
-    .key(options.key ?? "sidebar-load-more-older")
-    .class("px-1 pt-1.5 pb-1")
-    .children(
-      Button(h, {
-        color: "secondary",
-        variant: "ghost",
-        size: "xs",
-        block: true,
-        className: "!justify-start text-tertiary hover:text-primary",
-        attrs: { "data-testid": options.testId },
-        onClick: options.onClick,
-        children:
-          options.remainingOlder > options.nextLoadCount
-            ? `Load ${options.nextLoadCount} more (${options.remainingOlder} older)`
-            : `Load ${options.remainingOlder} older`
-      })
-    )
 
 export interface SidebarUpdateBannerOptions<Msg> {
   readonly status: "idle" | "checking" | "up_to_date" | "available" | "updating" | "ready" | "error"

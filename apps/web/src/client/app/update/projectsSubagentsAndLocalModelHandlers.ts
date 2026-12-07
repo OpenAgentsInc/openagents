@@ -815,9 +815,6 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
         })
       ),
 
-    LocalModelToggledAdvanced: ($) =>
-      $.evolve({ localModelAdvancedOpen: !$.model.localModelAdvancedOpen }),
-
     LocalModelSelectedContext: ($, { value }) => {
       const parsed = Number.parseInt(value, 10)
       const tokens = Number.isFinite(parsed) && parsed > 0 ? parsed : 0

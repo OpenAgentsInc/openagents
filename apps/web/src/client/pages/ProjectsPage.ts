@@ -923,9 +923,3 @@ export const ProjectsPage = Html.component({
       )
   }
 })
-
-// The app panes live in their own modules. These names stay importable from
-// here for the app shell.
-export { AppProjectItem, AppProjectWorkspaceData, parseAppProjectItem, parseAppProjectWorkspace } from "./appProjectData.ts"
-export { renderAppProjectsPane } from "./appProjectsPane.ts"
-export { renderAppProjectWorkspacePane } from "./appProjectWorkspacePane.ts"

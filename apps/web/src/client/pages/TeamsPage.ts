@@ -40,7 +40,7 @@ import {
   teamIdOfNode,
   TEAMS_MAP_INITIAL_STATE,
   TeamsMapState
-} from "../components/AppTeamsProjects.ts"
+} from "../app/teamsProjectsState.ts"
 import {
   count,
   mapPage,

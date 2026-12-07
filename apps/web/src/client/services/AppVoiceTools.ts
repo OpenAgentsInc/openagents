@@ -16,7 +16,7 @@ import type {
 } from "@openagentsinc/shared/teams-projects.ts"
 import type { ActivityItem } from "@openagentsinc/shared/wire.ts"
 import { Option, Schema } from "effect"
-import type { AppTeamItem } from "../components/AppTeamsProjects.ts"
+import type { AppTeamItem } from "../app/teamsProjectsState.ts"
 import {
   type AppProjectItem,
   type AppProjectWorkspaceData,

@@ -1,4 +1,4 @@
-// Firm reason: 6 (Qwen4 3D view: a ghost header button with a ring, a five-mode rail, the canvas, and an on-demand inspector with raw math under Details, Darklit #14433).
+// Firm reason: 6 (Qwen4 3D view: a five-mode rail, the canvas, and an on-demand inspector with raw math under Details, Darklit #14433).
 import { Mount } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
@@ -7,14 +7,12 @@ import {
   InspectorCard,
   MoreMenu,
   PanelHeader,
-  RingGlyph,
   type RingGlyphOptions,
   Row,
   RowList,
   Tabs
 } from "@openagentsinc/ui"
-import { Icon } from "@openagentsinc/ui/icons"
-import { Button, Select } from "@openagentsinc/ui/primitives"
+import { Select } from "@openagentsinc/ui/primitives"
 import {
   QWEN4_ARCH_CONSTANTS,
   QWEN4_FOCUS_IDS,
@@ -28,7 +26,6 @@ import { isElectronLocalModelHost } from "../bridge.ts"
 import { AppMsg } from "../msg.ts"
 import {
   AttachQwen4Effect3dCanvas,
-  isAppQwen4InferenceVizEligible,
   isQwen4PopoutWindowMode,
   syncMountedQwen4VizScene
 } from "../qwen4VizHelpers.ts"
@@ -52,76 +49,6 @@ const phaseRing = (phase: string): RingGlyphOptions =>
     : phase === "idle"
       ? { state: "idle", label: "Idle" }
       : { state: "working", label: PHASE_WORDS[phase] ?? "Working" }
-
-/**
- * Header button rendered ONLY when Qwen4 (`psionic/qwen4-35b-a3b` or a Qwen4 local session)
- * is active. Returns `null` for Inkling, Ergo, Claude, GPT, Gemini, SubQ, and Fireworks.
- * A ghost icon with a ring: a cloud on a cloud GPU, a shield when it is attested.
- */
-export const renderQwen4HeaderHudPill = (h: Html.H<AppMsg>, model: AppModel) => {
-  if (!isAppQwen4InferenceVizEligible(model)) {
-    return null
-  }
-  const frame = deriveQwen4TelemetryFrameFromAppModel(
-    model,
-    model.qwen4VizNativeFrame,
-    model.qwen4VizSeq
-  )
-  const isOpen = model.rightPaneMode === "qwen4_inference"
-  const isStreaming =
-    frame.phase === "prefill" ||
-    frame.phase === "reasoning" ||
-    frame.phase === "streaming" ||
-    frame.phase === "tool_call" ||
-    frame.phase === "verifying"
-  const isCloudGpu =
-    frame.inferenceLocation === "cloud_e2ee_tunnel" ||
-    frame.inferenceLocation === "cloud_https_pinned"
-  const isConfidentialCloud =
-    isCloudGpu &&
-    frame.inferenceAttestationKind !== undefined &&
-    frame.inferenceAttestationKind !== "none"
-  const name = isCloudGpu
-    ? isConfidentialCloud
-      ? "Qwen4 on a private cloud GPU"
-      : "Qwen4 on a cloud GPU"
-    : "Qwen4 view"
-
-  return Button(h, {
-    key: "app-header-qwen4-3d-btn",
-    color: "secondary",
-    variant: "ghost",
-    size: "xs",
-    selected: isOpen,
-    className: isCloudGpu
-      ? "oa-qwen4-header-pill oa-cloud-gpu-pill"
-      : "oa-qwen4-header-pill",
-    attrs: {
-      "aria-label": name,
-      "aria-pressed": isOpen ? "true" : "false",
-      "data-active": isOpen ? "true" : undefined,
-      "data-streaming": isStreaming ? "true" : undefined,
-      "data-cloud-gpu": isCloudGpu ? frame.inferenceLocation : undefined,
-      "data-zdr": frame.inferenceZdr ? "true" : undefined,
-      "data-testid": "app-header-qwen4-3d-btn",
-      title: isCloudGpu ? "Qwen4 on cloud GPU" : "Qwen4 view"
-    },
-    onClick: AppMsg.ToggledQwen4InferenceViz(),
-    children: [
-      Icon(h, { name: isConfidentialCloud ? "shield" : isCloudGpu ? "cloud" : "box", size: 16 }),
-      RingGlyph(h, {
-        ...(isStreaming ? { state: "working" as const } : isOpen ? { state: "active" as const } : {}),
-        decorative: true
-      }),
-      frame.metrics.decodeTokPerSec > 0
-        ? h.span
-            .class("oa-qwen4-header-readout")
-            .attrs({ "data-testid": "app-header-qwen4-3d-readout" })
-            .children(`${frame.metrics.decodeTokPerSec.toFixed(1)} tok/s`)
-        : null
-    ]
-  })
-}
 
 /** The mode rail holds five one-word modes. The other two are in the pane's ··· menu. */
 const RAIL_MODES: ReadonlyArray<Qwen4FocusId> = [

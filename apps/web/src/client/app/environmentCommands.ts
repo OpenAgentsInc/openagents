@@ -6,7 +6,7 @@ import {
   EnvironmentRepo,
   type SandboxEnvironment
 } from "@openagentsinc/shared/environments.ts"
-import { callAppCloudApi } from "../components/AppTeamsProjects.ts"
+import { callAppCloudApi } from "./teamsProjectsState.ts"
 import {
   type AppDesktopHostItem,
   parseAppDesktopHostItem,

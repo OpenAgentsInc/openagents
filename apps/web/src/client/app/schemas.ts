@@ -19,7 +19,7 @@ import { AppPendingQuestion } from "./questionSchemas.ts"
 import {
   AppTeamsProjectsState,
   AppWorkspaceView
-} from "../components/AppTeamsProjects.ts"
+} from "./teamsProjectsState.ts"
 import { AppEnvironmentsState } from "./environmentsState.ts"
 import { AppVoiceState } from "../components/AppVoiceScreen.ts"
 import { AppAntigravityUiState, AppMcpUiState } from "./antigravityAndMcpSchemas.ts"
@@ -1340,7 +1340,6 @@ export const AppModel = Schema.Struct({
   localModel: Schema.NullOr(AppLocalModelSnapshot),
   localModelActionBusy: Schema.Boolean,
   localModelError: Schema.NullOr(Schema.String),
-  localModelAdvancedOpen: Schema.Boolean,
   localModelHighlight: Schema.Boolean,
   localModelHfTokenDraft: Schema.String,
   localModelPiratefaceKeyDraft: Schema.String,

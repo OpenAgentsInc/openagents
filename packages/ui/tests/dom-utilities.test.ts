@@ -1,10 +1,8 @@
 import { describe, expect, it } from "vitest"
 import {
   computeScrollFadeEdges,
-  getSpinnerEpochMs,
   markWindowBlurred,
   markWindowFocused,
-  resetSpinnerEpochForTests,
   resetWindowRefocusGuardForTests,
   shouldSuppressOutsidePressOnWindowRefocus,
   tokenizeCodeLines
@@ -23,14 +21,6 @@ describe("@openagentsinc/ui DOM utilities & tokens", () => {
     expect(shouldSuppressOutsidePressOnWindowRefocus(2050)).toBe(true)
     expect(shouldSuppressOutsidePressOnWindowRefocus(2179)).toBe(true)
     expect(shouldSuppressOutsidePressOnWindowRefocus(2180)).toBe(false)
-  })
-
-  it("locks spinner animation epoch to a single stable timestamp", () => {
-    resetSpinnerEpochForTests()
-    const first = getSpinnerEpochMs(123456.7)
-    const second = getSpinnerEpochMs(999999.9)
-    expect(first).toBe(123456)
-    expect(second).toBe(123456)
   })
 
   it("computes scroll fade edges accurately across vertical and horizontal overflow", () => {

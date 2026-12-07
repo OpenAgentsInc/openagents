@@ -4,7 +4,7 @@ import {
   ensureBuiltInEnvironments,
   parseRepoSpec
 } from "@openagentsinc/shared/environments.ts"
-import { APP_PERSONAL_TEAM_VALUE } from "../../components/AppTeamsProjects.ts"
+import { APP_PERSONAL_TEAM_VALUE } from "../teamsProjectsState.ts"
 import { persistAppEnvironmentPrefs } from "../environmentsState.ts"
 import { isNarrowViewport } from "../helpers.ts"
 import { postNativeMessage } from "../bridge.ts"

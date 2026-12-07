@@ -1,16 +1,6 @@
 /* Qwen4 3D view (Darklit #14433): the canvas, a mode rail and an
  * on-demand inspector. Monochrome ink tokens only, no shadows. */
 
-.oa-qwen4-header-pill {
-  gap: 6px;
-}
-
-.oa-qwen4-header-readout {
-  color: var(--oa-ink-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
 .oa-qwen4-viz-pane {
   flex: 1 1 auto;
   min-width: 0;

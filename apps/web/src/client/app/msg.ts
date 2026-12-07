@@ -12,13 +12,13 @@ import {
   Qwen4InferenceTelemetryFrame,
   Qwen4ViewerAccent
 } from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
-import { AppProjectItem, AppProjectWorkspaceData } from "../pages/ProjectsPage.ts"
+import { AppProjectItem, AppProjectWorkspaceData } from "../pages/appProjectData.ts"
 import {
   AppTeamDetails,
   AppTeamInvitationItem,
   AppTeamItem,
   TeamsMapState
-} from "../components/AppTeamsProjects.ts"
+} from "./teamsProjectsState.ts"
 import { AppDesktopHostItem } from "./environmentsState.ts"
 import { TopologyMapState } from "@openagentsinc/ui/workbench"
 import { SandboxEnvironment } from "@openagentsinc/shared/environments.ts"
@@ -605,7 +605,6 @@ export const AppMsg = UiSchema.TaggedEnum({
   LocalModelClickedServerRestart: {},
   LocalModelClickedRevealDir: {},
   LocalModelClickedOpenLog: {},
-  LocalModelToggledAdvanced: {},
   LocalModelSelectedContext: { value: Schema.String },
   LocalModelSelectedQwen4Context: { value: Schema.String },
   LocalModelSelectedReasoningEffort: { value: Schema.String },

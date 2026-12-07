@@ -17,7 +17,7 @@ import {
   parseAppInvitationItem,
   parseAppTeamItem,
   parseAppTeamMemberItem
-} from "../components/AppTeamsProjects.ts"
+} from "./teamsProjectsState.ts"
 import {
   AppProjectItem,
   parseAppProjectItem,

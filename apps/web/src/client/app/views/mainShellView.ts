@@ -21,13 +21,11 @@ import { Button, LoadingIndicator, MarkdownView, MoreMenu } from "@openagentsinc
 import { ComposerStatusBanner, SidebarBackdrop } from "@openagentsinc/ui/workbench"
 import {
   APP_PERSONAL_TEAM_VALUE
-} from "../../components/AppTeamsProjects.ts"
+} from "../teamsProjectsState.ts"
 import { renderAppTeamsPane } from "../../pages/TeamsPage.ts"
 import { renderAppEnvironmentsPane } from "../../pages/EnvironmentsPage.ts"
-import {
-  renderAppProjectsPane,
-  renderAppProjectWorkspacePane
-} from "../../pages/ProjectsPage.ts"
+import { renderAppProjectsPane } from "../../pages/appProjectsPane.ts"
+import { renderAppProjectWorkspacePane } from "../../pages/appProjectWorkspacePane.ts"
 import { SplitRoutingBar } from "../../components/SplitRoutingBar.ts"
 import { renderAppVoiceScreen } from "../../components/AppVoiceScreen.ts"
 import {

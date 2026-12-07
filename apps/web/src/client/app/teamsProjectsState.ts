@@ -1,9 +1,10 @@
 // The app's teams and projects state: what the Teams map and the Projects
 // panes of the desktop and mobile shells read. The Teams view is in
-// `../pages/TeamsPage.ts` and the Projects views in `../pages/ProjectsPage.ts`.
+// `../pages/TeamsPage.ts` and the Projects views in `../pages/appProjectsPane.ts`
+// and `../pages/appProjectWorkspacePane.ts`.
 import { Schema } from "effect"
 import { SPLINE_GRAPH_INITIAL_STATE, SplineGraphState } from "@openagentsinc/ui"
-import { AppProjectItem, AppProjectWorkspaceData } from "../pages/ProjectsPage.ts"
+import { AppProjectItem, AppProjectWorkspaceData } from "../pages/appProjectData.ts"
 
 export const APP_PERSONAL_TEAM_VALUE = "__personal__"
 

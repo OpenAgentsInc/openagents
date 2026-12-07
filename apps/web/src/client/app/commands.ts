@@ -21,12 +21,12 @@ import {
   parseAppInvitationItem,
   parseAppTeamItem,
   parseAppTeamMemberItem
-} from "../components/AppTeamsProjects.ts"
+} from "./teamsProjectsState.ts"
 import {
   AppProjectItem,
   parseAppProjectItem,
   parseAppProjectWorkspace
-} from "../pages/ProjectsPage.ts"
+} from "../pages/appProjectData.ts"
 import {
   asString,
   type AppModelOption,

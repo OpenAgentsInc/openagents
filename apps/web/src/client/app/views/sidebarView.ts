@@ -9,7 +9,7 @@ import {
   type SidebarThreadState,
   SidebarUpdateBanner
 } from "@openagentsinc/ui/workbench"
-import { APP_PERSONAL_TEAM_VALUE } from "../../components/AppTeamsProjects.ts"
+import { APP_PERSONAL_TEAM_VALUE } from "../teamsProjectsState.ts"
 import { type AppModel } from "../schemas.ts"
 import { formatAppConversationTitle } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"

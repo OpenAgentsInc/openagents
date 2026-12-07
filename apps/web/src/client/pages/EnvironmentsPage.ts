@@ -60,7 +60,7 @@ import {
   renderSwarmReadOnlyMonitor,
   selectSwarmMonitorHosts
 } from "../app/views/swarmReadOnlyView.ts"
-import { APP_PERSONAL_TEAM_VALUE, type AppTeamItem } from "../components/AppTeamsProjects.ts"
+import { APP_PERSONAL_TEAM_VALUE, type AppTeamItem } from "../app/teamsProjectsState.ts"
 import { count, mapPage, narrowViewport } from "../components/graphPage.ts"
 
 // ---------------------------------------------------------------------------

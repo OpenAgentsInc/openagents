@@ -29,12 +29,10 @@ import {
 } from "./OpenAgentsApp.ts"
 import { installDesktopHost } from "./services/DesktopHost.ts"
 import {
-  initSpinnerEpoch,
   installViewportScrollRestoration,
   installWindowRefocusGuard
 } from "@openagentsinc/ui/dom"
 
-initSpinnerEpoch()
 installWindowRefocusGuard()
 installViewportScrollRestoration()
 import { registerStaticAssetServiceWorker } from "./services/ServiceWorkerRegistration.ts"

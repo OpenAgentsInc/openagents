@@ -5,7 +5,7 @@ import {
   MODEL_PICKER_RECENT_STORAGE_KEY,
   readStoredModelIds
 } from "@openagentsinc/ui/ai"
-import { INITIAL_APP_TEAMS_PROJECTS_STATE } from "./components/AppTeamsProjects.ts"
+import { INITIAL_APP_TEAMS_PROJECTS_STATE } from "./app/teamsProjectsState.ts"
 import { makeInitialAppEnvironmentsState } from "./app/environmentsState.ts"
 import { makeInitialAppVoiceState } from "./components/AppVoiceScreen.ts"
 import {
@@ -267,7 +267,6 @@ export const OpenAgentsApp = Html.component({
       localModel: null,
       localModelActionBusy: false,
       localModelError: null,
-      localModelAdvancedOpen: false,
       localModelHighlight: false,
       localModelHfTokenDraft: "",
       localModelPiratefaceKeyDraft: "",

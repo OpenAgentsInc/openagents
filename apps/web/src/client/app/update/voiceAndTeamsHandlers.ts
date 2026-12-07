@@ -12,7 +12,7 @@ import {
   APP_PERSONAL_TEAM_VALUE,
   type AppTeamsProjectsState,
   teamIdOfNode
-} from "../../components/AppTeamsProjects.ts"
+} from "../teamsProjectsState.ts"
 import {
   bareVoiceRuntime,
   type AppVoiceState

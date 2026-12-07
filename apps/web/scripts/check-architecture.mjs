@@ -900,7 +900,6 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/src/server/SandboxBridge.ts": 1988,
   "packages/ui/src/PreviewPane.ts": 1945,
   "apps/web/src/sandbox/provider-drivers.ts": 1913,
-  "apps/web/src/client/components/AppTeamsProjects.ts": 1823,
   "apps/web/src/server/routes/sourceControlRoutes.ts": 1816,
   "packages/ui/src/PullRequestReviewPane.ts": 1810,
   "apps/web/src/server/workflows/WorkflowService.ts": 1794,

@@ -1,7 +1,6 @@
 export * from "../autoResizeTextarea.ts"
 export * from "../streamingMarkdown.ts"
 export * from "./outsidePressGuard.ts"
-export * from "./spinnerEpoch.ts"
 export * from "./scrollFadeMask.ts"
 export * from "./codeTokenizerPort.ts"
 export * from "./httpTransport.ts"
