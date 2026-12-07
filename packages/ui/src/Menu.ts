@@ -9,8 +9,16 @@ import { ButtonVariant, ControlSize, SemanticColor } from "./types.ts"
 export const MenuActionItem = Schema.Struct({
   value: Schema.String,
   label: Schema.String,
+  /** A 14px glyph before the label. */
+  icon: Schema.optional(IconName),
+  /** A quiet value at the right, such as a count. */
+  detail: Schema.optional(Schema.String),
+  /** Marks a toggle that is on. */
+  checked: Schema.optional(Schema.Boolean),
+  danger: Schema.optional(Schema.Boolean),
   disabled: Schema.optional(Schema.Boolean),
-  separatorBefore: Schema.optional(Schema.Boolean)
+  separatorBefore: Schema.optional(Schema.Boolean),
+  testId: Schema.optional(Schema.String)
 })
 export type MenuActionItem = typeof MenuActionItem.Type
 
@@ -23,6 +31,9 @@ export const MenuProps = Schema.Struct({
   triggerSize: Schema.optional(ControlSize),
   /** Shows the icon alone. `triggerLabel` becomes the accessible name. */
   iconOnly: Schema.optional(Schema.Boolean),
+  /** Where the popup opens. Defaults to `bottom` and `start`. */
+  side: Schema.optional(Schema.Literals(["bottom", "top"])),
+  align: Schema.optional(Schema.Literals(["start", "end"])),
   disabled: Schema.optional(Schema.Boolean),
   testId: Schema.optional(Schema.String)
 })
@@ -68,8 +79,8 @@ export const Menu = Html.component({
           label: item.label,
           ...(item.disabled !== undefined ? { disabled: item.disabled } : {})
         })),
-        side: "bottom",
-        align: "start",
+        side: props.side ?? "bottom",
+        align: props.align ?? "start",
         sideOffset: 4,
         ...(props.disabled !== undefined ? { disabled: props.disabled } : {})
       },
@@ -114,10 +125,30 @@ export const Menu = Html.component({
                   : null,
                 menu
                   .item({
-                    element: h.div.class("oa-menu-item"),
+                    element: h.div
+                      .class(item.danger ? "oa-menu-item oa-menu-item-danger" : "oa-menu-item")
+                      .attrs({
+                        "data-testid": item.testId,
+                        "aria-checked": item.checked === undefined ? undefined : item.checked ? "true" : "false",
+                        "data-checked": item.checked ? "true" : undefined
+                      }),
                     value: item.value
                   })
-                  .children(item.label)
+                  .children(
+                    item.icon === undefined && item.detail === undefined && item.checked !== true
+                      ? item.label
+                      : [
+                        h.span.class("oa-menu-item-main").children(
+                          item.icon !== undefined ? Icon(h, { name: item.icon, size: 14 }) : null,
+                          h.span.class("oa-menu-item-label").children(item.label)
+                        ),
+                        item.detail !== undefined && item.detail.length > 0
+                          ? h.span.class("oa-menu-item-detail").children(item.detail)
+                          : item.checked
+                          ? Icon(h, { name: "check", size: 14 })
+                          : null
+                      ]
+                  )
               ])
             )
           )
@@ -135,6 +166,10 @@ export interface MoreMenuOptions<Msg> {
   readonly label: string
   readonly items: ReadonlyArray<MenuActionItem>
   readonly onPick: (value: string) => Msg | undefined
+  /** The trigger's size. `xs` (default) inside a row, `md` for a 36px header target. */
+  readonly size?: ControlSize | undefined
+  readonly side?: "bottom" | "top" | undefined
+  readonly align?: "start" | "end" | undefined
   readonly disabled?: boolean | undefined
   readonly testId?: string | undefined
 }
@@ -147,9 +182,11 @@ export const MoreMenu = <Msg>(h: Html.H<Msg>, options: MoreMenuOptions<Msg>) =>
       triggerIcon: "more-horizontal",
       triggerColor: "secondary",
       triggerVariant: "ghost",
-      triggerSize: "xs",
+      triggerSize: options.size ?? "xs",
       iconOnly: true,
       items: [...options.items],
+      ...(options.side !== undefined ? { side: options.side } : {}),
+      ...(options.align !== undefined ? { align: options.align } : {}),
       ...(options.disabled !== undefined ? { disabled: options.disabled } : {}),
       ...(options.testId !== undefined ? { testId: options.testId } : {})
     },

@@ -29,7 +29,7 @@ export interface ShellHeaderOptions<Msg> {
   readonly titleTestId?: string | undefined
   /** The state of the thing in the title, such as the working arc. */
   readonly ring?: RingGlyphOptions | undefined
-  /** The one `···`. An `OverflowMenu`. */
+  /** The one `···`. A `MoreMenu`. */
   readonly menu?: UiChild<Msg> | undefined
   /** Focus mode: the menu is hidden. The leading control and the title stay. */
   readonly focus?: boolean | undefined

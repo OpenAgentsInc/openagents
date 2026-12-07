@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { afterEach, describe, expect, it, vi } from "vitest"
+import { MoreMenu } from "../src/Menu.ts"
 import { ShellHeader } from "../src/ShellHeader.ts"
 import { Sidebar, SidebarProfileRow, sidebarThreadRing } from "../src/Sidebar.ts"
 import { cssRule, renderView, visibleText } from "./darklit-helpers.ts"
@@ -151,8 +152,34 @@ describe("ShellHeader (#14431, DESIGN-SYSTEM §5.3)", () => {
     const title = cssRule(css, ".oa-shell-header-title")
     expect(title).toContain("font-size: var(--text-heading)")
     expect(title).toContain("font-weight: 500")
-    expect(cssRule(css, ".oa-overflow-trigger,")).toContain("width: 36px")
-    expect(css).toMatch(/@media \(pointer: coarse\) \{[^}]*\.oa-overflow-trigger,[\s\S]*?width: 44px/)
+    expect(cssRule(css, ".oa-sidebar-collapse,")).toContain("width: 36px")
+    expect(css).toMatch(/@media \(pointer: coarse\) \{[^}]*\.oa-sidebar-collapse,[\s\S]*?width: 44px/)
+  })
+})
+
+describe("MoreMenu items (#14431)", () => {
+  it("shows a glyph, a quiet value and the checked state, and names each item for tests", async () => {
+    const html = await renderView((h) =>
+      MoreMenu(h, {
+        key: "more",
+        label: "Thread actions",
+        size: "md",
+        align: "end",
+        testId: "more",
+        items: [
+          { value: "jobs", label: "Jobs", icon: "terminal", detail: "2", testId: "more-jobs" },
+          { value: "details", label: "Details", checked: true },
+          { value: "archive", label: "Archive", danger: true }
+        ],
+        onPick: () => noop
+      })
+    )
+    expect(html).toMatch(/aria-label="Thread actions"[^>]*data-testid="more"|data-testid="more"[^>]*aria-label="Thread actions"/)
+    expect(html).toContain('data-testid="more-jobs"')
+    expect(html).toContain('<span class="oa-menu-item-detail">2</span>')
+    expect(html).toContain('aria-checked="true"')
+    expect(html).toContain("oa-menu-item-danger")
+    expect(visibleText(html)).toBe("Jobs 2 Details Archive")
   })
 })
 

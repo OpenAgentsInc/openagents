@@ -51,6 +51,26 @@ export default defineStories({
         }),
       play: ({ play, Locator }) => play.expect(Locator.testId("story-more-menu")).toExist()
     },
+    Detailed: {
+      budget: { words: 6 },
+      render: (h, _args, ctx) =>
+        MoreMenu(h, {
+          key: ctx.key,
+          label: "Thread actions",
+          size: "md",
+          align: "end",
+          testId: "story-detailed-menu",
+          items: [
+            { value: "voice", label: "Voice", icon: "audio-lines" },
+            { value: "jobs", label: "Jobs", icon: "terminal", detail: "2", testId: "story-detailed-jobs" },
+            { value: "details", label: "Details", icon: "panel-right", checked: true },
+            { value: "archive", label: "Archive", icon: "archive", danger: true, separatorBefore: true }
+          ],
+          onPick: (value) => ctx.action("Picked", value)
+        }),
+      play: ({ play, Locator }) =>
+        play.expect(Locator.testId("story-detailed-menu")).toHaveAttribute("aria-label", "Thread actions")
+    },
     Matrix: { matrix: { triggerVariant: "*", triggerSize: "*" } }
   },
   // One trigger word and four one-word items.

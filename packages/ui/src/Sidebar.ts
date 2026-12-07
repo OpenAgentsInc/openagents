@@ -1053,7 +1053,7 @@ export const SidebarAccountMenu = Html.component({
                       ),
                       item.trailing
                         ? h.span
-                          .class("oa-overflow-item-detail")
+                          .class("oa-menu-item-detail")
                           .children(item.trailing)
                         : null
                     )

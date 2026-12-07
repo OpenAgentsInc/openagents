@@ -1,5 +1,5 @@
 import { control, defineStories } from "./library/story.ts"
-import { OverflowMenu } from "./OverflowMenu.ts"
+import { MoreMenu } from "./Menu.ts"
 import { Sidebar, SidebarProfileRow, type SidebarThreadState } from "./Sidebar.ts"
 
 const titles: ReadonlyArray<readonly [string, string, SidebarThreadState]> = [
@@ -45,17 +45,15 @@ export default defineStories({
       current: args.current === id,
       onSelect: ctx.action("Selected", id),
       testId: `thread-${id}`,
-      menu: OverflowMenu(h, {
+      menu: MoreMenu(h, {
         key: `${ctx.key}-menu-${id}`,
-        props: {
-          label: `${title} actions`,
-          size: "row",
-          items: [
-            { value: "pin", label: "Pin", icon: "pin" },
-            { value: "archive", label: "Archive", icon: "archive" }
-          ]
-        },
-        onEmit: { Picked: ({ value }) => ctx.action("Picked", `${id}:${value}`) }
+        label: `${title} actions`,
+        align: "end",
+        items: [
+          { value: "pin", label: "Pin", icon: "pin" },
+          { value: "archive", label: "Archive", icon: "archive" }
+        ],
+        onPick: (value) => ctx.action("Picked", `${id}:${value}`)
       })
     }))
     return h.div.style({ height: "560px", display: "flex" }).children(

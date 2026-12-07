@@ -1,21 +1,15 @@
 /* Darklit shell navigation (@openagentsinc/ui, docs/design/DESIGN-SYSTEM.md §5.1, §5.3,
  * §5.7 and docs/design/COMPONENT-LIBRARY.md §4.19).
  *
- * The one sidebar, the one header, the `···` menu and the navigation tree.
+ * The one sidebar, the one header and the navigation tree.
  * Tokens only: no literal colour, no drop shadow, Inter, nothing under 12px,
  * radii 8/12/9999, one curve at 140/220ms.
  */
 
 @layer oa.workbench {
   /* =============================================
-    OverflowMenu: the `···`
+    Icon-only shell controls and `···` menu items
   ============================================= */
-  .oa-overflow {
-    position: relative;
-    display: inline-flex;
-    flex: none;
-  }
-  .oa-overflow-trigger,
   .oa-sidebar-collapse,
   .oa-shell-header-leading {
     display: inline-flex;
@@ -37,13 +31,7 @@
     transition: background-color var(--oa-dur-fast) var(--oa-ease),
       color var(--oa-dur-fast) var(--oa-ease);
   }
-  .oa-overflow[data-size="row"] .oa-overflow-trigger {
-    width: 24px;
-    height: 24px;
-  }
   @media (pointer: coarse) {
-    .oa-overflow-trigger,
-    .oa-overflow[data-size="row"] .oa-overflow-trigger,
     .oa-sidebar-collapse,
     .oa-shell-header-leading {
       width: 44px;
@@ -51,63 +39,30 @@
     }
   }
   @media (hover: hover) {
-    .oa-overflow-trigger:hover,
     .oa-sidebar-collapse:hover,
     .oa-shell-header-leading:hover {
       background: var(--oa-surface-2);
       color: var(--oa-ink-primary);
     }
   }
-  .oa-overflow-trigger[data-popup-open],
-  .oa-overflow-trigger[aria-expanded="true"] {
-    background: var(--oa-surface-2);
-    color: var(--oa-ink-primary);
-  }
-  .oa-overflow-trigger:focus-visible,
   .oa-sidebar-collapse:focus-visible,
   .oa-shell-header-leading:focus-visible,
   .oa-sidebar-new:focus-visible {
     outline-color: var(--oa-hairline-strong);
   }
-  .oa-overflow-trigger:disabled {
-    color: var(--oa-ink-faint);
-    cursor: default;
-  }
-  .oa-overflow-popup {
-    min-width: 176px;
-    border-radius: var(--oa-radius-card);
-    background: var(--oa-surface-1);
-    font-family: var(--font-sans);
-    font-size: var(--text-ui);
-    line-height: 18px;
-    color: var(--oa-ink-body);
-  }
-  .oa-overflow-popup .oa-menu-item {
-    min-height: 32px;
-    border-radius: var(--oa-radius-control);
-    color: var(--oa-ink-body);
-  }
-  .oa-overflow-popup .oa-menu-item[data-highlighted],
-  .oa-overflow-popup .oa-menu-item[data-checked="true"] {
-    color: var(--oa-ink-primary);
-  }
-  .oa-overflow-popup .oa-menu-item-danger,
-  .oa-overflow-popup .oa-menu-item-danger[data-highlighted] {
-    color: var(--oa-sem-alert);
-  }
-  .oa-overflow-item-main {
+  .oa-menu-item-main {
     display: inline-flex;
     align-items: center;
     gap: 10px;
     min-width: 0;
   }
-  .oa-overflow-item-label {
+  .oa-menu-item-label {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .oa-overflow-item-detail {
+  .oa-menu-item-detail {
     flex: none;
     color: var(--oa-ink-muted);
     font-size: var(--text-micro);

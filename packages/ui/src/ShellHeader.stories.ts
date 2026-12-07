@@ -1,5 +1,5 @@
 import { control, defineStories } from "./library/story.ts"
-import { OverflowMenu } from "./OverflowMenu.ts"
+import { MoreMenu } from "./Menu.ts"
 import { ShellHeader } from "./ShellHeader.ts"
 
 export default defineStories({
@@ -38,20 +38,20 @@ export default defineStories({
           : undefined,
         focus: args.focus,
         testId: "header",
-        menu: OverflowMenu(h, {
+        menu: MoreMenu(h, {
           key: `${ctx.key}-menu`,
-          props: {
-            label: "Thread actions",
-            testId: "header-menu",
-            items: [
-              { value: "voice", label: "Voice", icon: "audio-lines" },
-              { value: "jobs", label: "Jobs", icon: "terminal", detail: "2" },
-              { value: "subagents", label: "Subagents", icon: "bot", detail: "1" },
-              { value: "rename", label: "Rename", icon: "pencil" },
-              { value: "copy", label: "Copy", icon: "copy" }
-            ]
-          },
-          onEmit: { Picked: ({ value }) => ctx.action("Picked", value) }
+          label: "Thread actions",
+          size: "md",
+          align: "end",
+          testId: "header-menu",
+          items: [
+            { value: "voice", label: "Voice", icon: "audio-lines" },
+            { value: "jobs", label: "Jobs", icon: "terminal", detail: "2" },
+            { value: "subagents", label: "Subagents", icon: "bot", detail: "1" },
+            { value: "rename", label: "Rename", icon: "pencil" },
+            { value: "copy", label: "Copy", icon: "copy" }
+          ],
+          onPick: (value) => ctx.action("Picked", value)
         })
       })
     ),
