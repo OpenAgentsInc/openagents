@@ -303,6 +303,9 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly registerWorkspaceContextClearer?:
       | ((clearer: (sessionId: string) => void) => void)
       | undefined
+    readonly getSovereignDelegateOrchestrator?:
+      | (() => import("../q/delegates/sovereignDelegates.ts").QSovereignDelegateOrchestrator | null | undefined)
+      | undefined
   }
 ) => {
   const baseCfg = defaultConfigBaseDir()
@@ -416,6 +419,17 @@ export const makeOpenAgentsOpenCodeLayer = (
       : {}),
     ...(options.getSessionContainer !== undefined
       ? { getSessionContainer: options.getSessionContainer }
+      : {}),
+    ...((options.getSovereignDelegateOrchestrator !== undefined ||
+      options.sovereignDelegateOrchestrator !== undefined)
+      ? {
+          getSovereignDelegateOrchestrator:
+            options.getSovereignDelegateOrchestrator ??
+            (() => options.sovereignDelegateOrchestrator)
+        }
+      : {}),
+    ...(options.getEnabledExternalDelegates !== undefined
+      ? { getEnabledExternalDelegates: options.getEnabledExternalDelegates }
       : {}),
     resolveConversationId: options.resolveConversationId
   })

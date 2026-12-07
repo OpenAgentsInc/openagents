@@ -28,6 +28,10 @@ import {
   type TrajectoryToolStepInput
 } from "../sidecars/olmicroLayer2Sidecars.ts"
 import type { QLiveSymbolicSessionRuntime } from "../q/liveSymbolicHarness.ts"
+import type {
+  QExternalCodingDelegateTarget,
+  QSovereignDelegateOrchestrator
+} from "../q/delegates/sovereignDelegates.ts"
 import { type VerifiedMemoryLedger } from "../verifiedMemory.ts"
 
 export interface ActiveProviderAndContext {
@@ -106,6 +110,14 @@ export interface OaWorkerHarnessPluginOptions {
   readonly getSessionContainer?:
     | ((sessionID: string) => import("../sandbox/containerToolRouter.ts").SessionContainerBinding | null)
     | undefined
+  /** Optional Sovereign External Delegate Orchestrator for Agent Q `delegate_agent` tool (#14405). */
+  readonly getSovereignDelegateOrchestrator?:
+    | (() => QSovereignDelegateOrchestrator | null | undefined)
+    | undefined
+  /** Optional getter returning currently enabled external coding delegate targets (`"antigravity" | "claude"`, #14405). */
+  readonly getEnabledExternalDelegates?:
+    | ((sessionID?: string) => ReadonlyArray<QExternalCodingDelegateTarget>)
+    | undefined
 }
 
 export interface InFlightShellCallSpec {
@@ -171,8 +183,10 @@ export interface SessionHarnessState {
     readonly providerId: string
     readonly contextTier: string
     readonly customSysPrompt: string
+    readonly includeDelegateAgentTool?: boolean | undefined
   } | null
   lastEmittedContextState: ContextDeltaSnapshot | null
+  lastEmittedDelegatesKey: string | null
   readonly stickyContextDeltas: Array<{
     readonly msgIndex: number
     readonly deltaBlock: string
@@ -259,6 +273,7 @@ export const createSessionState = (cwd: string): SessionHarnessState => ({
   compactionEpoch: 0,
   frozenPrefixBaseline: null,
   lastEmittedContextState: null,
+  lastEmittedDelegatesKey: null,
   stickyContextDeltas: [],
   lastPrefixFingerprint: null,
   isAutonomousWakeupTurn: false,

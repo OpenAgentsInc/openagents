@@ -357,10 +357,11 @@ export const CANONICAL_Q_PLUGINS: ReadonlyArray<QPluginDescriptor> = [
     tier: "OptIn",
     stepRole: "Session",
     description: "Sovereign external delegation (Antigravity, Codex, Claude) behind LoopbackProviderProxy",
-    tokenBudget: 0,
+    tokenBudget: 175,
     isReadOnly: false,
     isConcurrencySafe: false,
-    defaultEnabled: false
+    defaultEnabled: false,
+    offeredTools: ["delegate_agent"]
   }),
   defineQPluginDescriptor({
     id: "q.ui.slots",

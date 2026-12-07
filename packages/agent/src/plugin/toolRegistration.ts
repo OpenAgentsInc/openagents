@@ -8,11 +8,13 @@ import {
 } from "../conversationSearch.ts"
 import {
   CALL_DYNAMIC_TOOL_NAME,
+  DELEGATE_AGENT_TOOL_NAME,
   GET_DYNAMIC_TOOLS_NAME,
   PROGRAMMATIC_BATCH_TOOL_NAME
 } from "../dynamicTools.ts"
 import { PSIONIC_PROVIDER_ID } from "../psionicProviderPlugin.ts"
 import {
+  computeQApproachSignature,
   createLiveSymbolicSessionRuntime,
   Q_LEDGER_TOOL_NAME,
   syncSymbolicLedgerFromSession
@@ -106,7 +108,9 @@ export const registerHarnessToolsAndAgents = (
               const allTools = yield* ctx.tool.list()
               dynamicRegistry.syncOpenCodeTools(allTools, {
                 suppressOpenCodeSessionSearch: cfg.conversationSearch,
-                allowProgrammaticBatchTool: cfg.programmaticBatchTool
+                allowProgrammaticBatchTool: cfg.programmaticBatchTool,
+                suppressDelegateAgentTool:
+                  (options.getEnabledExternalDelegates?.() ?? []).length === 0
               })
               diag.dynamicToolLookups += 1
               const rendered = dynamicRegistry.lookup(input)
@@ -160,7 +164,9 @@ export const registerHarnessToolsAndAgents = (
               const allTools = yield* ctx.tool.list()
               dynamicRegistry.syncOpenCodeTools(allTools, {
                 suppressOpenCodeSessionSearch: cfg.conversationSearch,
-                allowProgrammaticBatchTool: cfg.programmaticBatchTool
+                allowProgrammaticBatchTool: cfg.programmaticBatchTool,
+                suppressDelegateAgentTool:
+                  (options.getEnabledExternalDelegates?.() ?? []).length === 0
               })
               const resolved = dynamicRegistry.resolveCall(rawInput)
               if (!resolved.ok) {
@@ -309,6 +315,150 @@ export const registerHarnessToolsAndAgents = (
             })
         }
 
+
+        const delegateAgentTool: Tool.Info<any, any> = {
+          name: DELEGATE_AGENT_TOOL_NAME,
+          options: { codemode: false },
+          description:
+            "Delegate a bounded coding or review subtask to Google Antigravity (`antigravity`) or Claude Agent SDK (`claude`) inside an isolated git worktree (`mode: 'worktree_patch'`, default) or read-only review (`mode: 'read_only'`), with Class-E diff verification and local `verifyCommand` gating before landing changes.",
+          input: Schema.Struct({
+            target: Schema.Literals(["antigravity", "claude"] as const),
+            description: Schema.String,
+            prompt: Schema.String,
+            mode: Schema.optionalKey(
+              Schema.Literals(["read_only", "worktree_patch", "in_place"] as const)
+            ),
+            verifyCommand: Schema.optionalKey(Schema.String),
+            sessionId: Schema.optionalKey(Schema.String),
+            model: Schema.optionalKey(Schema.String),
+            effort: Schema.optionalKey(
+              Schema.Literals(["low", "medium", "high", "max"] as const)
+            ),
+            maxBudgetUsd: Schema.optionalKey(Schema.Number)
+          }),
+          execute: (
+            input: {
+              readonly target: "antigravity" | "claude"
+              readonly description: string
+              readonly prompt: string
+              readonly mode?: "read_only" | "worktree_patch" | "in_place" | undefined
+              readonly verifyCommand?: string | undefined
+              readonly sessionId?: string | undefined
+              readonly model?: string | undefined
+              readonly effort?: "low" | "medium" | "high" | "max" | undefined
+              readonly maxBudgetUsd?: number | undefined
+            },
+            toolCtx
+          ) =>
+            Effect.tryPromise({
+              try: async () => {
+                const orchestrator = options.getSovereignDelegateOrchestrator?.()
+                if (!orchestrator) {
+                  throw new Error(
+                    "External coding delegates are not configured on this runtime. Enable Antigravity (`agy`) or Claude (`claude`) first."
+                  )
+                }
+                const sid = String(toolCtx.sessionID)
+                const st = getSessionState(toolCtx.sessionID)
+                const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
+                if (st.qSymbolic === null) {
+                  st.qSymbolic = createLiveSymbolicSessionRuntime({
+                    sessionsRoot,
+                    sessionID: sid,
+                    cwd: st.cwd,
+                    initialPromptText: st.originalUserGoal || st.latestUserTurnText,
+                    userSecurityConstraints: st.userSecurityConstraints
+                  })
+                }
+                const qSym = st.qSymbolic
+                const syncedLedger = syncSymbolicLedgerFromSession({
+                  runtime: qSym,
+                  cwd: st.cwd,
+                  sessionsRoot,
+                  sessionID: sid,
+                  originalUserGoal: st.originalUserGoal,
+                  latestUserTurnText: st.latestUserTurnText,
+                  userSecurityConstraints: st.userSecurityConstraints,
+                  trackedFiles: [...st.trackedFiles.values()],
+                  trackedCmds: st.trackedCmds,
+                  seq: st.seq
+                })
+
+                const approachSig = computeQApproachSignature(DELEGATE_AGENT_TOOL_NAME, input)
+                const res = await orchestrator.delegate({
+                  parentSessionId: sid,
+                  target: input.target,
+                  prompt: input.prompt,
+                  description: input.description,
+                  mode: input.mode ?? "worktree_patch",
+                  ...(input.verifyCommand ? { verifyCommand: input.verifyCommand } : {}),
+                  ...(input.sessionId ? { sessionHandleOrId: input.sessionId } : {}),
+                  ...(input.model ? { model: input.model } : {}),
+                  ...(input.effort ? { effort: input.effort } : {}),
+                  ...(input.maxBudgetUsd !== undefined ? { maxBudgetUsd: input.maxBudgetUsd } : {}),
+                  repoRootCwd: resolveSessionCwd(toolCtx.sessionID),
+                  taintState: qSym.sessionTainted ? "tainted" : "clean",
+                  // Note: `execute.before` in `toolHooks.ts` already enforced `evaluateQAuthorityDelegateGate`
+                  // and consumed `oneShotTaintApprovals` when required!
+                  userApprovedAsk: true,
+                  ledger: syncedLedger
+                })
+
+                if (!res.ok && res.receipt.patchLandingStatus === "kept_worktree_verify_failed") {
+                  qSym.hypothesisTracker.seedFalsifiedDeadEnd(
+                    approachSig,
+                    res.verifyOutput.slice(0, 220) || "Delegate patch failed local verification",
+                    Math.max(1, st.seq)
+                  )
+                  syncSymbolicLedgerFromSession({
+                    runtime: qSym,
+                    cwd: st.cwd,
+                    sessionsRoot,
+                    sessionID: sid,
+                    originalUserGoal: st.originalUserGoal,
+                    latestUserTurnText: st.latestUserTurnText,
+                    userSecurityConstraints: st.userSecurityConstraints,
+                    trackedFiles: [...st.trackedFiles.values()],
+                    trackedCmds: st.trackedCmds,
+                    seq: st.seq
+                  })
+                }
+
+                const costFormatted = `$${res.receipt.costUsd.toFixed(2)}`
+                const lines: Array<string> = [
+                  `<delegation_result handle="${res.receipt.handle}" target="${res.receipt.target}" status="${res.ok ? "ok" : "failed"}" landing="${res.receipt.patchLandingStatus}">`,
+                  `subagent_id: ${res.receipt.subagentId}`,
+                  `cost_usd: ${costFormatted}`,
+                  `changed_files: ${res.receipt.changedFiles.length > 0 ? res.receipt.changedFiles.join(", ") : "(none)"}`
+                ]
+                if (res.receipt.classEDiffReceiptSha256) {
+                  lines.push(`class_e_diff_receipt: ${res.receipt.classEDiffReceiptSha256}`)
+                }
+                if (res.receipt.localVerifyExitCode !== null) {
+                  lines.push(`local_verify_exit_code: ${res.receipt.localVerifyExitCode}`)
+                }
+                if (res.receipt.worktreePath) {
+                  lines.push(`preserved_worktree: ${res.receipt.worktreePath}`)
+                }
+                lines.push("", res.summaryText.trim())
+                if (res.unifiedDiffPreview.trim().length > 0) {
+                  lines.push("", "[Verified Diff Preview]", res.unifiedDiffPreview.trim())
+                }
+                lines.push("</delegation_result>")
+
+                return {
+                  content: [{ type: "text" as const, text: lines.join("\n") }],
+                  metadata: {
+                    delegationReceipt: res.receipt
+                  }
+                }
+              },
+              catch: (err) =>
+                new Tool.Error({
+                  message: err instanceof Error ? err.message : String(err)
+                })
+            })
+        }
 
         const qLedgerTool: Tool.Info<any, any> = {
           name: Q_LEDGER_TOOL_NAME,
@@ -536,6 +686,9 @@ export const registerHarnessToolsAndAgents = (
           }
           if (!editor.get(qLedgerTool.name)) {
             editor.add(qLedgerTool)
+          }
+          if (!editor.get(delegateAgentTool.name)) {
+            editor.add(delegateAgentTool)
           }
           if (cfg.programmaticBatchTool && cfg.dynamicTools && !editor.get(executeBatchTool.name)) {
             editor.add(executeBatchTool)

@@ -17,6 +17,10 @@ import type { SessionContainerBinding } from "../sandbox/containerToolRouter.ts"
 import type { RemoteHostExecutionWorldBinding } from "../sandbox/remoteHostToolRouter.ts"
 import { OlmicroShadowSidecarCoordinator } from "../sidecars/olmicroLayer2Sidecars.ts"
 import type {
+  QExternalCodingDelegateTarget,
+  QSovereignDelegateOrchestrator
+} from "../q/delegates/sovereignDelegates.ts"
+import type {
   TrackedBackgroundJobState,
   TrackedShellMeta,
   TrackedSubagentState,
@@ -166,6 +170,10 @@ export interface OpenAgentsEngineContext extends OpenAgentsEngineCallbacks {
   readonly lspWorkspaceManager: LspWorkspaceManager
   readonly sidecarCoordinator: OlmicroShadowSidecarCoordinator
   readonly ownsSidecarCoordinator: boolean
+  sovereignDelegateOrchestrator: QSovereignDelegateOrchestrator | null
+  enabledExternalDelegatesGetter:
+    | ((sessionID?: string) => ReadonlyArray<QExternalCodingDelegateTarget>)
+    | null
   readonly manualCompactionSessions: Set<string>
   readonly manualCompactionWaiters: Map<string, () => void>
   readonly samplingRepeatBumpLevelBySession: Map<string, 1 | 2>
@@ -279,6 +287,8 @@ export const createOpenAgentsEngineContext = (
     lspWorkspaceManager: new LspWorkspaceManager(),
     sidecarCoordinator,
     ownsSidecarCoordinator,
+    sovereignDelegateOrchestrator: options.sovereignDelegateOrchestrator ?? null,
+    enabledExternalDelegatesGetter: options.getEnabledExternalDelegates ?? null,
     manualCompactionSessions: new Set<string>(),
     manualCompactionWaiters: new Map<string, () => void>(),
     samplingRepeatBumpLevelBySession: new Map<string, 1 | 2>(),

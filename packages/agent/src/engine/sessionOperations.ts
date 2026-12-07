@@ -21,6 +21,7 @@ import { SUBQ_PROVIDER_ID } from "../subqProviderPlugin.ts"
 import type { OpenAgentsEngineContext } from "./engineInternals.ts"
 import type { QuestionAnswerValue } from "./engineTypes.ts"
 import { parseModelRef } from "./openCodeLayer.ts"
+import { findExternalSubagentAdapter } from "./subagentQueries.ts"
 
 export async function replyPermission(
   ctx: OpenAgentsEngineContext,
@@ -617,13 +618,56 @@ export async function waitForIdleTree(
       (conversationId?.trim() ? ctx.convToSession.get(conversationId.trim()) : undefined) ??
       ctx.activeSessionId
     if (!parentSid) break
-    const runningChildren: Array<Session.ID> = []
+    const targetConvId =
+      conversationId?.trim() ||
+      ctx.sessionToConv.get(String(parentSid)) ||
+      ctx.activeConversationId ||
+      String(parentSid)
+    const runningOpenCodeChildren: Array<Session.ID> = []
+    const runningExternalChildren: Array<{
+      readonly id: string
+      readonly awaitIdle: () => Promise<void>
+    }> = []
+    const seenExternalIds = new Set<string>()
+
     for (const sub of ctx.subagents.values()) {
-      if (sub.parentSessionId === parentSid && sub.status === "running") {
-        runningChildren.push(Session.ID.make(sub.id))
+      if (sub.parentSessionId !== parentSid || sub.status !== "running") continue
+      const extAdapter = findExternalSubagentAdapter(ctx, sub.id)
+      if (extAdapter) {
+        seenExternalIds.add(sub.id)
+        if (extAdapter.awaitIdle) {
+          runningExternalChildren.push({
+            id: sub.id,
+            awaitIdle: () => extAdapter.awaitIdle!(sub.id)
+          })
+        }
+      } else {
+        runningOpenCodeChildren.push(Session.ID.make(sub.id))
       }
     }
-    if (runningChildren.length === 0 && !ctx.activeSessions.has(parentSid)) {
+
+    if (targetConvId.length > 0) {
+      for (const adapter of ctx.externalSubagentAdapters) {
+        if (!adapter.awaitIdle) continue
+        try {
+          const extList = await adapter.listForConversation(targetConvId)
+          for (const item of extList) {
+            if (item.status === "running" && !seenExternalIds.has(item.id)) {
+              seenExternalIds.add(item.id)
+              runningExternalChildren.push({
+                id: item.id,
+                awaitIdle: () => adapter.awaitIdle!(item.id)
+              })
+            }
+          }
+        } catch {
+          // Ignore transient adapter inspection errors during idle settlement.
+        }
+      }
+    }
+
+    const totalRunningChildren = runningOpenCodeChildren.length + runningExternalChildren.length
+    if (totalRunningChildren === 0 && !ctx.activeSessions.has(parentSid)) {
       // Yield one microtask turn so any just-completed child's synthetic `<background-result>`
       // wakeup can enqueue on `parentSid` before we inspect `activeSessions` a final time.
       await ctx.runPromise(oc.sessions.wait({ sessionID: parentSid }))
@@ -634,7 +678,10 @@ export async function waitForIdleTree(
         if (!newlyRunning) break
       }
     }
-    for (const childId of runningChildren) {
+    for (const extChild of runningExternalChildren) {
+      await extChild.awaitIdle().catch(() => undefined)
+    }
+    for (const childId of runningOpenCodeChildren) {
       await ctx.runPromise(oc.sessions.wait({ sessionID: childId }).pipe(Effect.ignore))
     }
   }

@@ -549,6 +549,7 @@ export {
 } from "./sidecars/olmicroLayer2Sidecars.ts"
 export {
   CALL_DYNAMIC_TOOL_NAME,
+  DELEGATE_AGENT_TOOL_NAME,
   DYNAMIC_SEARCH_DESC_MAX_CHARS,
   DynamicToolRegistry,
   extractToolInputJsonSchema,

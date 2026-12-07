@@ -14,6 +14,7 @@ import { Schema } from "effect"
 
 export const GET_DYNAMIC_TOOLS_NAME = "get_dynamic_tools"
 export const CALL_DYNAMIC_TOOL_NAME = "call_dynamic_tool"
+export const DELEGATE_AGENT_TOOL_NAME = "delegate_agent"
 export const OPENAGENTS_DYNAMIC_NAMESPACE = "openagents"
 export const PROGRAMMATIC_BATCH_TOOL_NAME = "execute_batch"
 export const PROGRAMMATIC_BATCH_MAX_TIMEOUT_MS = 120_000
@@ -52,7 +53,9 @@ const DEFAULT_NAMESPACE_NOTES: Readonly<Record<string, string>> = {
   automation: "Scheduled recurring or one-shot background automations and reminders.",
   mcp: "MCP server inspection, authentication, and resource utilities.",
   lsp: "Language Server Protocol symbol navigation and workspace diagnostics.",
-  artifact: "Session artifact creation and inspection utilities."
+  artifact: "Session artifact creation and inspection utilities.",
+  external_agents:
+    "Sovereign external coding agent delegates (Google Antigravity ACP and Claude Agent SDK) behind LoopbackProviderProxy and worktree patch verification."
 }
 
 export interface DynamicToolEntry {
@@ -264,12 +267,16 @@ export class DynamicToolRegistry {
     opts?: {
       readonly suppressOpenCodeSessionSearch?: boolean | undefined
       readonly allowProgrammaticBatchTool?: boolean | undefined
+      readonly suppressDelegateAgentTool?: boolean | undefined
     }
   ): void {
     this.openCodeEntries.clear()
     for (const tool of tools) {
       const rawName = tool.name
       if (rawName.startsWith("__oa_container_")) continue
+      if (rawName === DELEGATE_AGENT_TOOL_NAME && opts?.suppressDelegateAgentTool === true) {
+        continue
+      }
       const explicitNs = tool.options?.namespace?.trim() ?? ""
       if (rawName === "execute") {
         if (
@@ -472,7 +479,10 @@ export class DynamicToolRegistry {
    * Builds the compact `<dynamic_tool_catalog>` block injected at session start (and inside
    * `<dynamic_tool_catalog_update>` tail deltas when MCP servers connect/disconnect mid-session).
    */
-  buildCatalogSection(opts?: { readonly omitOnDemandBatchFromSystem?: boolean | undefined }): string {
+  buildCatalogSection(opts?: {
+    readonly omitOnDemandBatchFromSystem?: boolean | undefined
+    readonly omitDelegateAgentFromSystem?: boolean | undefined
+  }): string {
     const namespaces = this.listNamespaces()
     if (namespaces.length === 0) return ""
     const lines: Array<string> = [
@@ -481,8 +491,16 @@ export class DynamicToolRegistry {
     ]
     for (const ns of namespaces) {
       const visibleTools =
-        opts?.omitOnDemandBatchFromSystem && ns.namespace === OPENAGENTS_DYNAMIC_NAMESPACE
-          ? ns.tools.filter((t) => t.toolName !== PROGRAMMATIC_BATCH_TOOL_NAME)
+        ns.namespace === OPENAGENTS_DYNAMIC_NAMESPACE
+          ? ns.tools.filter((t) => {
+              if (opts?.omitOnDemandBatchFromSystem && t.toolName === PROGRAMMATIC_BATCH_TOOL_NAME) {
+                return false
+              }
+              if (opts?.omitDelegateAgentFromSystem && t.toolName === DELEGATE_AGENT_TOOL_NAME) {
+                return false
+              }
+              return true
+            })
           : ns.tools
       if (visibleTools.length === 0) continue
       const names = visibleTools.map((t) => t.toolName).join(", ")

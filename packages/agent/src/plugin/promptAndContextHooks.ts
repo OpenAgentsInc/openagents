@@ -5,6 +5,7 @@ import {
 } from "../conversationSearch.ts"
 import {
   CALL_DYNAMIC_TOOL_NAME,
+  DELEGATE_AGENT_TOOL_NAME,
   GET_DYNAMIC_TOOLS_NAME,
   PROGRAMMATIC_BATCH_TOOL_NAME,
   stripOpenCodeCodeModeSection,
@@ -506,11 +507,21 @@ export const registerHarnessPromptAndContextHooks = (
                   : ""
               const currentPinnedContext = isScoutRole ? "" : (options.getPinnedContext?.() ?? "")
               const currentTimezone = resolveActiveTimezone(options.getTimezone)
+              const isCompactMicroLocal = isPsionic && active.contextTokens <= 32_768
+              const activeExternalDelegates = (
+                options.getEnabledExternalDelegates?.(sidStr) ?? []
+              )
+                .slice()
+                .sort()
+              const currentDelegatesKey = activeExternalDelegates.join(",")
               const currentDynamicCatalog =
-                !isScoutRole && !isLocalQwen && cfg.dynamicTools
-                  ? dynamicRegistry.buildCatalogSection({ omitOnDemandBatchFromSystem: true })
+                !isScoutRole && !isCompactMicroLocal && cfg.dynamicTools
+                  ? dynamicRegistry.buildCatalogSection({
+                      omitOnDemandBatchFromSystem: true,
+                      omitDelegateAgentFromSystem: true
+                    })
                   : ""
-              if (!isLocalQwen && cfg.dynamicTools && st.lastProjectedMcpDigest !== currentDynamicCatalog) {
+              if (!isCompactMicroLocal && cfg.dynamicTools && st.lastProjectedMcpDigest !== currentDynamicCatalog) {
                 st.lastProjectedMcpDigest = currentDynamicCatalog
                 const projectedNs = dynamicRegistry.exportProjectedNamespaces()
                 if (projectedNs.length > 0) {
@@ -609,7 +620,8 @@ export const registerHarnessPromptAndContextHooks = (
                 st.frozenPrefixBaseline = {
                   providerId: active.providerID,
                   contextTier,
-                  customSysPrompt: frozenSysPrompt
+                  customSysPrompt: frozenSysPrompt,
+                  includeDelegateAgentTool: activeExternalDelegates.length > 0
                 }
                 st.lastEmittedContextState = {
                   activeMemory: activeMemorySection,
@@ -617,6 +629,7 @@ export const registerHarnessPromptAndContextHooks = (
                   timezone: currentTimezone,
                   dynamicCatalog: currentDynamicCatalog
                 }
+                st.lastEmittedDelegatesKey = currentDelegatesKey
                 st.stickyContextDeltas.length = 0
                 if (providerOrTierSwitched) {
                   st.lastPrefixFingerprint = null
@@ -715,6 +728,23 @@ export const registerHarnessPromptAndContextHooks = (
                   if (!usePatchTool && name === "patch") continue
                   if (roleLower === "worker" && (name === "question" || name === "subagent")) continue
                   if (!isAgentQ && name === Q_LEDGER_TOOL_NAME) continue
+                  if (name === DELEGATE_AGENT_TOOL_NAME) {
+                    if (st.frozenPrefixBaseline?.includeDelegateAgentTool === true) {
+                      filteredTools[name] = event.tools[name]!
+                    }
+                    continue
+                  }
+                  // Expose Tier-2 zero-idle-token dynamic gateway (`get_dynamic_tools` + `call_dynamic_tool`)
+                  // on 262K Agent Q while keeping <= 32K micro-Psionic profiles stripped (#14405).
+                  if (
+                    isAgentQ &&
+                    active.contextTokens >= 65_536 &&
+                    cfg.dynamicTools &&
+                    (name === GET_DYNAMIC_TOOLS_NAME || name === CALL_DYNAMIC_TOOL_NAME)
+                  ) {
+                    filteredTools[name] = event.tools[name]!
+                    continue
+                  }
                   if (
                     name === ACK_NOTIFICATION_TOOL_NAME ||
                     name === GET_DYNAMIC_TOOLS_NAME ||
@@ -760,6 +790,12 @@ export const registerHarnessPromptAndContextHooks = (
                   if (roleLower === "worker" && (name === "question" || name === "subagent")) continue
                   if (name === ACK_NOTIFICATION_TOOL_NAME && !includeAckTool) continue
                   if (name === Q_LEDGER_TOOL_NAME) continue
+                  if (name === DELEGATE_AGENT_TOOL_NAME) {
+                    if (st.frozenPrefixBaseline?.includeDelegateAgentTool === true) {
+                      sortedTools[name] = event.tools[name]!
+                    }
+                    continue
+                  }
                   if (cfg.dynamicTools) {
                     if (!TIER1_STATIC_CORE_TOOLS.has(name)) continue
                   } else if (name === GET_DYNAMIC_TOOLS_NAME || name === CALL_DYNAMIC_TOOL_NAME) {
@@ -921,6 +957,32 @@ export const registerHarnessPromptAndContextHooks = (
                   )
                   st.stickyContextDeltas.push({ msgIndex: targetIdx, deltaBlock: modeDelta })
                   st.qSymbolic.lastEmittedBudgetMode = st.qSymbolic.budgetMode
+                  diag.contextDeltasEmitted += 1
+                }
+              }
+
+              // Sovereign External Delegation `Snapshot B` continuity (#14405):
+              // When external delegates (`antigravity`, `claude`) are toggled mid-session, emit an
+              // append-only `<context_delta>` on the tail message without mutating `event.system` or `event.tools`
+              // (`prefixInvalidations === 0`), while `call_dynamic_tool` / `resolveDirectOffloadedTool` dispatches immediately.
+              if (
+                !isScoutRole &&
+                st.lastEmittedDelegatesKey !== null &&
+                st.lastEmittedDelegatesKey !== currentDelegatesKey
+              ) {
+                const targetIdx = findLastContextTailMessageIndex(event.messages)
+                if (targetIdx >= 0) {
+                  const delStatusText =
+                    activeExternalDelegates.length > 0
+                      ? `Active sovereign coding delegates: ${activeExternalDelegates.join(", ")}. Invoke \`delegate_agent\` (or \`call_dynamic_tool\` with \`toolName: "delegate_agent"\`) to dispatch isolated worktree coding/review subtasks.`
+                      : "External coding delegates (`antigravity`, `claude`) are now disabled for this session."
+                  const delDeltaBlock = `<context_delta>\n[External Delegates Updated]\n${delStatusText}\n</context_delta>`
+                  event.messages[targetIdx] = appendDeltaToContextMessage(
+                    event.messages[targetIdx]!,
+                    delDeltaBlock
+                  )
+                  st.stickyContextDeltas.push({ msgIndex: targetIdx, deltaBlock: delDeltaBlock })
+                  st.lastEmittedDelegatesKey = currentDelegatesKey
                   diag.contextDeltasEmitted += 1
                 }
               }

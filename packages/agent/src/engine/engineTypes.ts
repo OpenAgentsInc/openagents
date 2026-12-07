@@ -27,6 +27,10 @@ import type {
 import type {
   OlmicroShadowSidecarCoordinator
 } from "../sidecars/olmicroLayer2Sidecars.ts"
+import type {
+  QExternalCodingDelegateTarget,
+  QSovereignDelegateOrchestrator
+} from "../q/delegates/sovereignDelegates.ts"
 
 export interface EngineImageAttachment {
   readonly mimeType: string
@@ -377,6 +381,8 @@ export interface ExternalSubagentAdapter {
     sessionId?: string,
     message?: string
   ) => Promise<boolean> | boolean
+  /** Reactive idle barrier awaited by `waitForIdleTree` while external subagent is running (#14405). */
+  readonly awaitIdle?: (subagentId: string) => Promise<void>
   readonly close?: () => Promise<void> | void
 }
 
@@ -463,5 +469,11 @@ export interface OpenAgentsEngineOptions {
   readonly autoTitle?: boolean | undefined
   /** Optional shared Layer-2 Olmicro shadow sidecar coordinator (`Ch 224` / `Ch 274`, #14272). */
   readonly sidecarCoordinator?: OlmicroShadowSidecarCoordinator | undefined
+  /** Optional Sovereign External Delegate Orchestrator for Agent Q `delegate_agent` (#14405). */
+  readonly sovereignDelegateOrchestrator?: QSovereignDelegateOrchestrator | undefined
+  /** Optional getter returning currently enabled external coding delegate targets (`"antigravity" | "claude"`, #14405). */
+  readonly getEnabledExternalDelegates?:
+    | ((sessionID?: string) => ReadonlyArray<QExternalCodingDelegateTarget>)
+    | undefined
 }
 

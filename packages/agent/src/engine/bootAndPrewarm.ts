@@ -468,6 +468,9 @@ export function bootEffect(ctx: OpenAgentsEngineContext): Effect.Effect<OpenCode
       getPinnedContext: () => ctx.pinnedContext,
       getTimezone: () => ctx.timezoneOverride,
       getActiveProviderAndContext: (sessionID) => ctx.resolveActiveProviderAndContext(sessionID),
+      getSovereignDelegateOrchestrator: () => ctx.sovereignDelegateOrchestrator,
+      getEnabledExternalDelegates: (sessionID) =>
+        ctx.enabledExternalDelegatesGetter ? ctx.enabledExternalDelegatesGetter(sessionID) : [],
       harnessDiagnostics: ctx.harnessDiagnostics,
       isManualCompactionInFlight: (sessionID) => !!sessionID && ctx.manualCompactionSessions.has(sessionID),
       onCompactionCompleted: (sessionID) => {

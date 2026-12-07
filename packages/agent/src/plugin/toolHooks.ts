@@ -356,13 +356,14 @@ export const registerHarnessToolHooks = (
             }
           }
 
-          // Transparent self-healing shim: if a cloud model invokes an offloaded Tier 2 tool directly
+          // Transparent self-healing shim: if a model invokes an offloaded Tier 2 tool directly
           // instead of wrapping in `call_dynamic_tool`, rewrite into `call_dynamic_tool` seamlessly
-          // (skipped on specialist roles whose allowed tools are exposed statically).
+          // (skipped on <= 32K compact local profiles and specialist roles whose allowed tools are exposed statically).
+          const isCompactMicroLocal = isPsionic && active.contextTokens <= 32_768
           if (
             dispatchDepth === 0 &&
             !event.codemode &&
-            !isLocalQwen &&
+            !isCompactMicroLocal &&
             cfg.dynamicTools &&
             (!isSpecialistAgentRole(activeAgentRole) || activeAgentRole === "worker")
           ) {
