@@ -65,26 +65,22 @@ export const renderAppSidebar = (
     activeId: model.conversationId
   })
   const nav: ReadonlyArray<SidebarNavItem<AppMsg>> = [
-    ...(isLocalOnly
-      ? []
-      : [
-          {
-            key: "projects",
-            label: "Projects",
-            icon: "layers" as const,
-            current: model.activeView === "projects" || model.activeView === "project",
-            testId: "app-sidebar-projects-btn",
-            onSelect: AppMsg.TpOpenedProjects()
-          },
-          {
-            key: "environments",
-            label: "Environments",
-            icon: "git-branch" as const,
-            current: model.activeView === "environments",
-            testId: "app-sidebar-environments-btn",
-            onSelect: AppMsg.EnvOpenedEnvironments()
-          }
-        ]),
+    {
+      key: "projects",
+      label: "Projects",
+      icon: "layers" as const,
+      current: model.activeView === "projects" || model.activeView === "project",
+      testId: "app-sidebar-projects-btn",
+      onSelect: AppMsg.TpOpenedProjects()
+    },
+    {
+      key: "environments",
+      label: "Environments",
+      icon: "git-branch" as const,
+      current: model.activeView === "environments",
+      testId: "app-sidebar-environments-btn",
+      onSelect: AppMsg.EnvOpenedEnvironments()
+    }
   ]
   const activeTeams = model.tp.teams.filter((team) => team.status !== "archived")
 

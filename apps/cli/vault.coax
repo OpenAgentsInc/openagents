@@ -26,11 +26,36 @@ VT_BUCKET :: "openagentsgemini-openagents-vault";
 
 vault_usage :: () {
   print("%\n", "Vault (files encrypted on this computer, then stored):");
-  print("%\n", "  vault put FILE... [--name NAME]          encrypt here (v2 PQ), upload ciphertext; prints each id");
-  print("%\n", "  vault list                               your files: id, size, name");
-  print("%\n", "  vault get ID [--out PATH] [--force]      download and decrypt to PATH (default ./NAME), mode 0600");
-  print("%\n", "  vault rm ID --yes                        delete a stored file");
+  print("%\n", "  vault put FILE... [--name NAME] [--local] encrypt here (v2 PQ), store locally or upload; prints each id");
+  print("%\n", "  vault list [--local]                      your files: id, size, name");
+  print("%\n", "  vault get ID [--out PATH] [--force] [--local] decrypt to PATH (default ./NAME), mode 0600");
+  print("%\n", "  vault rm ID --yes [--local]               delete a stored file");
   print("%\n", "");
+}
+
+// Local PQ vault backend (~/.openagents/vault/v2/<pq_id>/): zero GCS calls when --local,
+// --backend local, or OPENAGENTS_MODE=local (#14461 Wave T3).
+vt_is_local :: (a: [] Args) -> bool {
+  if args_has(a, "--local") { return true; }
+  b := args_value(a, "--backend", "");
+  if b == "local" { return true; }
+  if b == "cloud" || b == "gcs" { return false; }
+  mb: [32] u8;
+  mode := proc_getenv("OPENAGENTS_MODE", mb[..]);
+  return mode == "local";
+}
+
+vt_local_dir :: (me: [] VtMe, out: [] u8) -> string {
+  hb: [1024] u8; b1: [1400] u8; b2: [1600] u8; b3: [1800] u8;
+  d0 := fs_join(home(hb[..]), ".openagents", b1[..]);
+  _ = fs_mkdir(d0);
+  d1 := fs_join(d0, "vault", b2[..]);
+  _ = fs_mkdir(d1);
+  d2 := fs_join(d1, "v2", b3[..]);
+  _ = fs_mkdir(d2);
+  d3 := fs_join(d2, vt_pub(me), out);
+  _ = fs_mkdir(d3);
+  return d3;
 }
 
 vault_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
@@ -202,9 +227,10 @@ vault_put :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
   first := positional(a, 2);
   if first == "" { return fail(r, EXIT_USAGE, "vault put FILE... [--name NAME]"); }
   if args_has(a, "--name") && positional(a, 3) != "" { return fail(r, EXIT_USAGE, "--name is for one file"); }
+  local_mode := vt_is_local(a);
   tb: [2048] u8;
-  dir := fs_temp("openagents-vault", tb[..]);
-  if dir == "" { return fail(r, EXIT_FAIL, "vault: can't make a temporary folder"); }
+  dir := ifx local_mode then vt_local_dir(me, tb[..]) else fs_temp("openagents-vault", tb[..]);
+  if dir == "" { return fail(r, EXIT_FAIL, "vault: can't make a vault folder"); }
   list: [1] Ln; shown: [1] Ln; count := 0; code := EXIT_OK;
   i := 2;
   while positional(a, i) != "" {
@@ -219,15 +245,15 @@ vault_put :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
     ln_s(shown[..], ln_text(idl[..])); ln_s(shown[..], " "); ln_s(shown[..], name); ln_s(shown[..], " "); ln_i(shown[..], fs_size(path)); ln_s(shown[..], " bytes\n");
     count += 1; i += 1;
   }
-  // One upload for every sealed file and its header.
-  if code == EXIT_OK {
+  // Upload to Pro GCS vault only when not in local backend mode.
+  if code == EXIT_OK && !local_mode {
     src: [1] Ln; ln_s(src[..], dir); ln_s(src[..], "/*");
     ul: [1] Ln; folder := vt_url(me, "", ul[..]);
     args := [6] string.["storage", "cp", "--quiet", "--content-type=application/octet-stream", ln_text(src[..]), folder];
     o: [4096] u8; on: [1] int;
     if vt_gcloud(args[..], o[..], on[..], false) != 0 { code = fail(r, EXIT_FAIL, "vault put: the upload failed (gcloud storage cp)"); }
   }
-  vt_clear(dir);
+  if !local_mode { vt_clear(dir); }
   if code != EXIT_OK { return code; }
   if !r[0].json { print("%", ln_text(shown[..])); }
   if r[0].json { j: [1] Ln; ln_s(j[..], "["); ln_s(j[..], ln_text(list[..])); ln_s(j[..], "]"); rep_raw(r, "files", ln_text(j[..])); }
@@ -312,15 +338,18 @@ VT_LS :: 262144;
 
 vault_list :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
   allow_v1 := args_has(a, "--allow-v1-legacy");
+  local_mode := vt_is_local(a);
   tb: [2048] u8;
-  dir := fs_temp("openagents-vault", tb[..]);
-  if dir == "" { return fail(r, EXIT_FAIL, "vault: can't make a temporary folder"); }
-  ul: [1] Ln;
-  heads := ifx allow_v1 then vt_url_v1(me, "*.head", ul[..]) else vt_url(me, "*.head", ul[..]);
-  args := [5] string.["storage", "cp", "--quiet", heads, dir];
-  o: [4096] u8; on: [1] int;
-  status := vt_gcloud(args[..], o[..], on[..], true);   // no files is a failed cp too
-  if status < 0 { vt_clear(dir); return fail(r, EXIT_MISSING, "vault list: gcloud is missing"); }
+  dir := ifx local_mode then vt_local_dir(me, tb[..]) else fs_temp("openagents-vault", tb[..]);
+  if dir == "" { return fail(r, EXIT_FAIL, "vault: can't make a vault folder"); }
+  if !local_mode {
+    ul: [1] Ln;
+    heads := ifx allow_v1 then vt_url_v1(me, "*.head", ul[..]) else vt_url(me, "*.head", ul[..]);
+    args := [5] string.["storage", "cp", "--quiet", heads, dir];
+    o: [4096] u8; on: [1] int;
+    status := vt_gcloud(args[..], o[..], on[..], true);   // no files is a failed cp too
+    if status < 0 { vt_clear(dir); return fail(r, EXIT_MISSING, "vault list: gcloud is missing"); }
+  }
   l: [1] FsList;
   n := fs_list(dir, l[..]);
   j: [1] Ln; ln_s(j[..], "["); shown: [1] Ln; count := 0;
@@ -342,7 +371,7 @@ vault_list :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
     ln_s(j[..], "}");
     count += 1;
   }
-  vt_clear(dir);
+  if !local_mode { vt_clear(dir); }
   ln_s(j[..], "]");
   if r[0].json { rep_raw(r, "files", ln_text(j[..])); }
   else { print("%", ifx count == 0 then "no files\n" else ln_text(shown[..])); }
@@ -380,6 +409,14 @@ vt_head_lines :: (me: [] VtMe, id: string, text: string, h: [] VtHeadBuf, allow_
 vault_get :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
   id := positional(a, 2);
   if !vt_id_ok(id) { return fail(r, EXIT_USAGE, "vault get ID [--out PATH] [--force] (the id from vault list)"); }
+  allow_v1 := args_has(a, "--allow-v1-legacy");
+  if vt_is_local(a) {
+    lb: [2048] u8; lp: [2400] u8;
+    ldir := vt_local_dir(me, lb[..]);
+    local_sealed := fs_join(ldir, id, lp[..]);
+    if !fs_exists(local_sealed) { return fail(r, EXIT_NOT_FOUND, "vault get: no such file in local vault"); }
+    return vt_open_sealed_file(a, r, me, id, local_sealed, allow_v1);
+  }
   tb: [2048] u8;
   dir := fs_temp("openagents-vault", tb[..]);
   if dir == "" { return fail(r, EXIT_FAIL, "vault: can't make a temporary folder"); }
@@ -446,6 +483,17 @@ vt_open_sealed_file :: (a: [] Args, r: [] Rep, me: [] VtMe, id: string, sealed: 
 vault_rm :: (a: [] Args, r: [] Rep, me: [] VtMe) -> int {
   id := positional(a, 2);
   if !vt_id_ok(id) || !args_has(a, "--yes") { return fail(r, EXIT_USAGE, "vault rm ID --yes"); }
+  if vt_is_local(a) {
+    lb: [2048] u8; lp: [2400] u8;
+    ldir := vt_local_dir(me, lb[..]);
+    local_sealed := fs_join(ldir, id, lp[..]);
+    if !fs_exists(local_sealed) { return fail(r, EXIT_NOT_FOUND, "vault rm: no such file in local vault"); }
+    hl: [1] Ln; ln_s(hl[..], local_sealed); ln_s(hl[..], ".head");
+    _ = fs_remove(local_sealed);
+    _ = fs_remove(ln_text(hl[..]));
+    rep_str(r, "deleted", id);
+    return rep_done(r, EXIT_OK);
+  }
   ul: [1] Ln; url := vt_url(me, id, ul[..]);
   hl: [1] Ln; ln_s(hl[..], url); ln_s(hl[..], ".head");
   args := [5] string.["storage", "rm", "--quiet", url, ln_text(hl[..])];
