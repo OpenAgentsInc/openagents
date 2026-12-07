@@ -962,7 +962,7 @@ tool_main :: () -> int #export_c #effects(all) {
   if verb == "version" { vb: [64] u8; hs_outln(up_daemon_version(vb[..])); return 0; }
   if verb == "fleet-status" { return fl_cmd_status(); }
   if verb == "infer" { return hi_cmd_infer(args, arg); }
-  if verb == "infer-relay" { return ir_cmd_relay(args); }
+  if verb == "infer-relay" || verb == "p2p-relay" { return ir_cmd_relay(args); }
   if verb == "release-sign" { return up_cmd_release_sign(args); }
   if verb == "release-verify" { return up_cmd_release_verify(args); }
   if verb == "rollback" { return up_cmd_rollback(args); }

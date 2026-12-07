@@ -13,22 +13,33 @@
 //   - Exposes private `--health-listen 127.0.0.1:9090` (`GET /healthz` returning aggregate counts only).
 //   - Exposes `GET /gpu` returning the signed cloud GPU bootstrapper script with `--public-url` baked in.
 #load "@coax/net/ws_server.coax";
+#load "@coax/net/udp_wan.coax";
+#load "@coax/crypto/ed25519.coax";
+#load "@coax/p2p/relay_proto.coax";
+#load "@coax/p2p/net_report.coax";
 
 IR_MAX_SLOTS      :: 32;
+IR_V2_MAX_PEERS   :: 32;
+IR_V2_KNOWN_MAX   :: 8;
 IR_MAX_PENDING    :: 16;
 IR_BUF_CAP        :: 98304;
 IR_PENDING_BUF    :: 8192;
 IR_DEFAULT_FRAME  :: 65536;
 IR_IDLE_EXPIRE_MS :: 1800000;
+IR_V2_DEFAULT_RATE_BPS  :: 16777216; // 16 MiB/s default per-endpoint relay budget
+IR_V2_DEFAULT_BURST_B   :: 4194304;  // 4 MiB default burst
 
 IR_SLOT_FREE    :: 0;
 IR_SLOT_WAITING :: 1;
 IR_SLOT_PAIRED  :: 2;
 
-IR_ROUTE_BAD    :: 0;
-IR_ROUTE_HOST   :: 1;
-IR_ROUTE_CLIENT :: 2;
-IR_ROUTE_GPU    :: 3;
+IR_ROUTE_BAD      :: 0;
+IR_ROUTE_HOST     :: 1;
+IR_ROUTE_CLIENT   :: 2;
+IR_ROUTE_GPU      :: 3;
+IR_ROUTE_RELAY_V2 :: 4;
+IR_ROUTE_PING     :: 5;
+IR_ROUTE_GEN204   :: 6;
 
 IrPending :: struct {
   active: bool;
@@ -50,17 +61,38 @@ IrSlot :: struct {
   last_activity_ms: int;
 }
 
+IrV2Peer :: struct {
+  active: bool;
+  authed: bool;
+  fd: int;
+  challenge: [16] u8;
+  endpoint_id: [32] u8;
+  buf: [IR_BUF_CAP] u8;
+  used: int;
+  opened_ms: int;
+  last_activity_ms: int;
+  bucket: P2pRateBucket;
+  rate_limit_notified: bool;
+  known_peers: [IR_V2_KNOWN_MAX][32] u8;
+  known_count: int;
+}
+
 IrRelay :: struct {
   listener: int;
   listen_port: int;
   health_listener: int;
   health_port: int;
+  udp_probe_fd: int;
+  udp_probe_port: int;
   max_tunnels: int;
   max_frame_bytes: int;
+  rate_bytes_per_sec: int;
+  rate_burst_bytes: int;
   public_url: [256] u8; npublic_url: int;
   gpu_script_path: [512] u8; ngpu_script_path: int;
   pending: [IR_MAX_PENDING] IrPending;
   slots: [IR_MAX_SLOTS] IrSlot;
+  v2_peers: [IR_V2_MAX_PEERS] IrV2Peer;
 }
 
 ir_hex_lower :: (c: u8) -> bool {
@@ -84,6 +116,15 @@ ir_parse_route :: (req_head: string, sid_out: [] u8) -> int {
   target := req_head[4..<sp];
   if target == "/gpu" || hs_prefix(target, "/gpu?") {
     return IR_ROUTE_GPU;
+  }
+  if target == "/v2/relay" || hs_prefix(target, "/v2/relay?") || target == "/relay" || hs_prefix(target, "/relay?") {
+    return IR_ROUTE_RELAY_V2;
+  }
+  if target == "/ping" || hs_prefix(target, "/ping?") {
+    return IR_ROUTE_PING;
+  }
+  if target == "/generate_204" || hs_prefix(target, "/generate_204?") {
+    return IR_ROUTE_GEN204;
   }
   prefix := "";
   kind := IR_ROUTE_BAD;
@@ -192,12 +233,193 @@ ir_slot_attach_client :: (slots: [] IrSlot, sid: string, client_fd: int, now_ms:
   return idx;
 }
 
-ir_write_healthz_json :: (active_tunnels: int, paired_tunnels: int, out: [] u8) -> int {
+ir_count_v2_peers :: (peers: [] IrV2Peer) -> int {
+  n := 0;
+  for i: 0..<peers.count { if peers[i].active && peers[i].authed { n += 1; } }
+  return n;
+}
+
+ir_v2_find_peer :: (peers: [] IrV2Peer, ep32: [] u8) -> int #effects(all) {
+  if ep32.count != 32 { return -1; }
+  for i: 0..<peers.count {
+    if peers[i].active && peers[i].authed {
+      pid := peers[i].endpoint_id;
+      if cb_ct_equal(pid[..], ep32) == CB_MAX64 { return i; }
+    }
+  }
+  return -1;
+}
+
+ir_v2_record_known :: (p: [] IrV2Peer, idx: int, other32: [] u8) #effects(all) {
+  if idx < 0 || idx >= p.count || other32.count != 32 { return; }
+  for k: 0..<p[idx].known_count {
+    cur := p[idx].known_peers[k];
+    if cb_ct_equal(cur[..], other32) == CB_MAX64 { return; }
+  }
+  slot := p[idx].known_count;
+  if slot >= IR_V2_KNOWN_MAX { slot = IR_V2_KNOWN_MAX - 1; }
+  for b: 0..<32 { p[idx].known_peers[slot][b] = other32[b]; }
+  if p[idx].known_count < IR_V2_KNOWN_MAX { p[idx].known_count += 1; }
+}
+
+ir_v2_send_ws_bin :: (fd: int, data: [] u8, scratch_out: [] u8) -> bool #effects(all) {
+  if fd < 0 { return false; }
+  wn := wss_frame_write(WS_OP_BINARY, cast(string) data, scratch_out);
+  if wn <= 0 { return false; }
+  return ir_send_raw(fd, cast(string) scratch_out[0..<wn]);
+}
+
+ir_v2_drop_peer :: (peers: [] IrV2Peer, idx: int, notify_gone: bool, scratch_out: [] u8) #effects(all) {
+  if idx < 0 || idx >= peers.count { return; }
+  was_authed := peers[idx].active && peers[idx].authed;
+  gone_id := peers[idx].endpoint_id;
+  if peers[idx].fd >= 0 { _ = cxsock_close(peers[idx].fd); peers[idx].fd = -1; }
+  peers[idx].active = false;
+  peers[idx].authed = false;
+  peers[idx].used = 0;
+  peers[idx].known_count = 0;
+  peers[idx].rate_limit_notified = false;
+  for k: 0..<32 { peers[idx].endpoint_id[k] = 0; }
+  if notify_gone && was_authed {
+    gf: [33] u8;
+    gn := p2p_relay_encode_endpoint_gone(gone_id[..], gf[..]);
+    if gn == 33 {
+      for j: 0..<peers.count {
+        if j == idx || !peers[j].active || !peers[j].authed { continue; }
+        should_notify := false;
+        for m: 0..<peers[j].known_count {
+          kp := peers[j].known_peers[m];
+          if cb_ct_equal(kp[..], gone_id[..]) == CB_MAX64 { should_notify = true; break; }
+        }
+        if should_notify {
+          _ = ir_v2_send_ws_bin(peers[j].fd, gf[0..<33], scratch_out);
+        }
+      }
+    }
+  }
+}
+
+ir_pump_v2_peer :: (
+  r: [] IrRelay,
+  idx: int,
+  now_ms: int,
+  scratch_payload: [] u8,
+  scratch_out: [] u8
+) -> bool #effects(all) {
+  fd := r[0].v2_peers[idx].fd;
+  if fd < 0 { return false; }
+  got := cxsock_read(fd, 0);
+  if got == 0 || (got < 0 && got != CXSOCK_TIMEOUT) { return false; }
+  if got > 0 {
+    r[0].v2_peers[idx].last_activity_ms = now_ms;
+    if r[0].v2_peers[idx].used + got > IR_BUF_CAP { return false; }
+    for b: 0..<got {
+      r[0].v2_peers[idx].buf[r[0].v2_peers[idx].used + b] = cast(u8) cxsock_byte(fd, b);
+    }
+    r[0].v2_peers[idx].used += got;
+  }
+  used_a := [1] int.[r[0].v2_peers[idx].used];
+  while used_a[0] >= 2 {
+    f := wss_frame_read(cast(string) r[0].v2_peers[idx].buf[0..<used_a[0]], r[0].max_frame_bytes);
+    if f.status == WS_FRAME_MORE { break; }
+    if f.status != WS_FRAME_OK { r[0].v2_peers[idx].used = used_a[0]; return false; }
+    plen := wss_unmask(cast(string) r[0].v2_peers[idx].buf[0..<f.total], f, scratch_payload);
+    if plen < 0 { r[0].v2_peers[idx].used = used_a[0]; return false; }
+    ir_buf_drop(r[0].v2_peers[idx].buf[..], used_a[..], f.total);
+    r[0].v2_peers[idx].used = used_a[0];
+    if f.op == WS_OP_CLOSE { return false; }
+    if f.op == WS_OP_PING {
+      pn := wss_frame_write(WS_OP_PONG, cast(string) scratch_payload[0..<plen], scratch_out);
+      if pn > 0 && !ir_send_raw(fd, cast(string) scratch_out[0..<pn]) { return false; }
+      continue;
+    }
+    if f.op == WS_OP_PONG || plen < 1 { continue; }
+    tag := scratch_payload[0];
+    if !r[0].v2_peers[idx].authed {
+      if tag != P2P_RF_CLIENT_AUTH || plen != 97 {
+        den: [32] u8; den[0] = P2P_RF_SERVER_DENIES;
+        rn := hs_cat(den[..], 1, "bad_auth_frame");
+        _ = ir_v2_send_ws_bin(fd, den[0..<rn], scratch_out);
+        return false;
+      }
+      pub_url := ifx r[0].npublic_url > 0 then cast(string) r[0].public_url[0..<r[0].npublic_url] else "http://127.0.0.1:8080";
+      ch := r[0].v2_peers[idx].challenge;
+      dig: [32] u8;
+      if !p2p_relay_v3_challenge_digest(ch[..], pub_url, dig[..]) ||
+         !ed25519_verify(scratch_payload[33..<97], dig[..], scratch_payload[1..<33]) {
+        den: [48] u8; den[0] = P2P_RF_SERVER_DENIES;
+        rn := hs_cat(den[..], 1, "invalid_v3_signature");
+        _ = ir_v2_send_ws_bin(fd, den[0..<rn], scratch_out);
+        return false;
+      }
+      // Evict any existing slot carrying the same EndpointId
+      old_idx := ir_v2_find_peer(r[0].v2_peers[..], scratch_payload[1..<33]);
+      if old_idx >= 0 && old_idx != idx {
+        stf: [2] u8;
+        if p2p_relay_encode_status(P2P_RSTATUS_SAME_ENDPOINT_ID, stf[..]) == 2 {
+          _ = ir_v2_send_ws_bin(r[0].v2_peers[old_idx].fd, stf[..], scratch_out);
+        }
+        ir_v2_drop_peer(r[0].v2_peers[..], old_idx, false, scratch_out);
+      }
+      for b: 0..<32 { r[0].v2_peers[idx].endpoint_id[b] = scratch_payload[1 + b]; }
+      r[0].v2_peers[idx].authed = true;
+      okf := [1] u8.[P2P_RF_SERVER_CONFIRMS];
+      if !ir_v2_send_ws_bin(fd, okf[..], scratch_out) { return false; }
+      continue;
+    }
+    if tag == P2P_RF_PING && plen == 9 {
+      pong: [9] u8; pong[0] = P2P_RF_PONG;
+      for b: 0..<8 { pong[1 + b] = scratch_payload[1 + b]; }
+      if !ir_v2_send_ws_bin(fd, pong[..], scratch_out) { return false; }
+      continue;
+    }
+    if tag == P2P_RF_CLIENT_DATAGRAMS {
+      dv := p2p_relay_decode_datagrams(scratch_payload[0..<plen]);
+      if !dv.ok { continue; }
+      rb_arr := [1] P2pRateBucket.[r[0].v2_peers[idx].bucket];
+      admitted := p2p_rate_bucket_consume(rb_arr[..], now_ms, dv.payload_len);
+      r[0].v2_peers[idx].bucket = rb_arr[0];
+      if !admitted {
+        if !r[0].v2_peers[idx].rate_limit_notified {
+          r[0].v2_peers[idx].rate_limit_notified = true;
+          stf: [2] u8;
+          if p2p_relay_encode_status(P2P_RSTATUS_RATE_LIMITED, stf[..]) == 2 {
+            _ = ir_v2_send_ws_bin(fd, stf[..], scratch_out);
+          }
+        }
+        continue;
+      }
+      r[0].v2_peers[idx].rate_limit_notified = false;
+      dst_id := dv.peer_id;
+      dst_idx := ir_v2_find_peer(r[0].v2_peers[..], dst_id[..]);
+      if dst_idx < 0 {
+        gf: [33] u8;
+        if p2p_relay_encode_endpoint_gone(dst_id[..], gf[..]) == 33 {
+          _ = ir_v2_send_ws_bin(fd, gf[..], scratch_out);
+        }
+        continue;
+      }
+      src_id := r[0].v2_peers[idx].endpoint_id;
+      ir_v2_record_known(r[0].v2_peers[..], idx, dst_id[..]);
+      ir_v2_record_known(r[0].v2_peers[..], dst_idx, src_id[..]);
+      // Rewrite in-place: tag -> RELAY_DATAGRAMS, peer_id -> src_endpoint_id
+      scratch_payload[0] = P2P_RF_RELAY_DATAGRAMS;
+      for b: 0..<32 { scratch_payload[1 + b] = src_id[b]; }
+      _ = ir_v2_send_ws_bin(r[0].v2_peers[dst_idx].fd, scratch_payload[0..<plen], scratch_out);
+    }
+  }
+  return true;
+}
+
+ir_write_healthz_json :: (active_tunnels: int, paired_tunnels: int, active_v2_peers: int, out: [] u8) -> int {
   o: [1] Jo; jo_start(o[..], out);
   jo_obj(o[..]);
   jo_key(o[..], "ok"); jo_bool(o[..], true);
   jo_key(o[..], "active_tunnels"); jo_int(o[..], active_tunnels);
   jo_key(o[..], "paired_tunnels"); jo_int(o[..], paired_tunnels);
+  if active_v2_peers > 0 {
+    jo_key(o[..], "active_v2_peers"); jo_int(o[..], active_v2_peers);
+  }
   jo_end(o[..]);
   return ifx o[0].bad then -1 else o[0].n;
 }
@@ -332,10 +554,13 @@ ir_cmd_relay :: (args: [] Args) -> int #effects(all) {
   r_b: [1] IrRelay; r := r_b[..];
   r[0].listener = -1;
   r[0].health_listener = -1;
+  r[0].udp_probe_fd = -1;
   for i: 0..<IR_MAX_PENDING { r[0].pending[i].fd = -1; }
   for i: 0..<IR_MAX_SLOTS { r[0].slots[i].host_fd = -1; r[0].slots[i].client_fd = -1; }
+  for i: 0..<IR_V2_MAX_PEERS { r[0].v2_peers[i].fd = -1; }
 
   pub := args_value(args, "--public-url", "http://127.0.0.1:8080");
+  while pub.count > 1 && pub[pub.count - 1] == '/' { pub = pub[0..<pub.count - 1]; }
   r[0].npublic_url = hs_set(r[0].public_url[..], pub);
   gsp := args_value(args, "--gpu-script", "");
   if gsp.count > 0 { r[0].ngpu_script_path = hs_set(r[0].gpu_script_path[..], gsp); }
@@ -347,6 +572,13 @@ ir_cmd_relay :: (args: [] Args) -> int #effects(all) {
   mf := hs_atoi(args_value(args, "--max-frame-bytes", "65536"));
   if mf < 1024 || mf > IR_BUF_CAP - 1024 { mf = IR_DEFAULT_FRAME; }
   r[0].max_frame_bytes = mf;
+
+  rbps := hs_atoi(args_value(args, "--rate-bytes-per-sec", "16777216"));
+  if rbps < 512 { rbps = IR_V2_DEFAULT_RATE_BPS; }
+  r[0].rate_bytes_per_sec = rbps;
+  rburst := hs_atoi(args_value(args, "--rate-burst-bytes", "4194304"));
+  if rburst < 512 { rburst = IR_V2_DEFAULT_BURST_B; }
+  r[0].rate_burst_bytes = rburst;
 
   lspec := args_value(args, "--listen", "0.0.0.0:8080");
   lip: [64] u8; nlip := [1] int.[0]; lport := [1] int.[0];
@@ -372,12 +604,28 @@ ir_cmd_relay :: (args: [] Args) -> int #effects(all) {
     }
   }
 
+  upspec := args_value(args, "--udp-probe-port", "-1");
+  if upspec != "-1" && upspec != "off" && upspec != "none" {
+    up := hs_atoi(upspec);
+    if up >= 0 && up <= 65535 {
+      ufd := cxudp2_bind(CXSOCK_IPV4, up, 0);
+      if ufd >= 0 {
+        r[0].udp_probe_fd = ufd;
+        r[0].udp_probe_port = cxudp2_port(ufd);
+      }
+    }
+  }
+
   pfile := args_value(args, "--port-file", "");
   if pfile.count > 0 {
     pb: [128] u8; dg: [32] u8;
     pn := hs_cat(pb[..], 0, hs_itoa(r[0].listen_port, dg[..]));
     pn = hs_cat(pb[..], pn, " ");
     pn = hs_cat(pb[..], pn, hs_itoa(r[0].health_port, dg[..]));
+    if r[0].udp_probe_port > 0 {
+      pn = hs_cat(pb[..], pn, " ");
+      pn = hs_cat(pb[..], pn, hs_itoa(r[0].udp_probe_port, dg[..]));
+    }
     pn = hs_cat(pb[..], pn, "\n");
     _ = fs_write(pfile, cast(string) pb[0..<pn]);
   }
@@ -395,10 +643,21 @@ ir_cmd_relay :: (args: [] Args) -> int #effects(all) {
   scratch_payload: [IR_BUF_CAP] u8;
   scratch_out: [IR_BUF_CAP + 32] u8;
   defer {
+    // Broadcast RESTARTING to active v2 peers before teardown
+    rst: [9] u8;
+    if p2p_relay_encode_restarting(250, 5000, rst[..]) == 9 {
+      for i: 0..<IR_V2_MAX_PEERS {
+        if r[0].v2_peers[i].active && r[0].v2_peers[i].authed {
+          _ = ir_v2_send_ws_bin(r[0].v2_peers[i].fd, rst[..], scratch_out[..]);
+        }
+      }
+    }
     for i: 0..<IR_MAX_PENDING { ir_drop_pending(r[0].pending[..], i, true); }
     for i: 0..<IR_MAX_SLOTS { ir_drop_slot(r[0].slots[..], i); }
+    for i: 0..<IR_V2_MAX_PEERS { ir_v2_drop_peer(r[0].v2_peers[..], i, false, scratch_out[..]); }
     if r[0].listener >= 0 { _ = cxsock_close(r[0].listener); }
     if r[0].health_listener >= 0 { _ = cxsock_close(r[0].health_listener); }
+    if r[0].udp_probe_fd >= 0 { _ = cxudp2_close(r[0].udp_probe_fd); }
   }
 
   prev_did := true;
@@ -407,16 +666,39 @@ ir_cmd_relay :: (args: [] Args) -> int #effects(all) {
     if end_ms > 0 && now_ms >= end_ms { break; }
     did := false;
 
-    // 1. Accept private healthz probes (returns active/paired counts ONLY)
+    // 1. Accept private healthz probes (returns aggregate counts ONLY)
     if r[0].health_listener >= 0 {
       hc := cxsock_accept(r[0].health_listener, 0);
       if hc >= 0 {
         did = true;
         _ = cxsock_read(hc, 50);
         hb: [256] u8;
-        hn := ir_write_healthz_json(ir_count_active(r[0].slots[..]), ir_count_paired(r[0].slots[..]), hb[..]);
+        hn := ir_write_healthz_json(
+          ir_count_active(r[0].slots[..]),
+          ir_count_paired(r[0].slots[..]),
+          ir_count_v2_peers(r[0].v2_peers[..]),
+          hb[..]
+        );
         if hn > 0 { ir_send_http(hc, "200 OK", "application/json", cast(string) hb[0..<hn]); }
         _ = cxsock_close(hc);
+      }
+    }
+
+    // 1b. Pump companion UDP QAD-lite reflexive address echo probes
+    if r[0].udp_probe_fd >= 0 {
+      qrx: [64] u8;
+      rv := udp_recv_ep(r[0].udp_probe_fd, qrx[..]);
+      if rv.status == 0 && rv.bytes == P2P_QAD_REQ_BYTES {
+        tx12: [12] u8;
+        if p2p_qad_decode_req_tx(qrx[0..<rv.bytes], tx12[..]) {
+          fam := ifx rv.from.family == CXSOCK_IPV6 then P2P_QAD_FAM_IPV6 else P2P_QAD_FAM_IPV4;
+          addr16 := rv.from.addr;
+          qresp: [P2P_QAD_RESP_BYTES] u8;
+          if p2p_qad_encode_resp(tx12[..], fam, rv.from.port, addr16[..], qresp[..]) == P2P_QAD_RESP_BYTES {
+            _ = udp_send_ep(r[0].udp_probe_fd, rv.from, qresp[..]);
+            did = true;
+          }
+        }
       }
     }
 
@@ -476,6 +758,16 @@ ir_cmd_relay :: (args: [] Args) -> int #effects(all) {
         ir_drop_pending(r[0].pending[..], i, true);
         continue;
       }
+      if route == IR_ROUTE_PING {
+        ir_send_http(fd, "200 OK", "text/plain", "ok");
+        ir_drop_pending(r[0].pending[..], i, true);
+        continue;
+      }
+      if route == IR_ROUTE_GEN204 {
+        ir_send_http(fd, "204 No Content", "text/plain", "");
+        ir_drop_pending(r[0].pending[..], i, true);
+        continue;
+      }
       if route == IR_ROUTE_BAD {
         ir_send_http(fd, "404 Not Found", "application/json", "{\"ok\":false,\"code\":\"not_found\"}");
         ir_drop_pending(r[0].pending[..], i, true);
@@ -489,6 +781,53 @@ ir_cmd_relay :: (args: [] Args) -> int #effects(all) {
       }
       sid := cast(string) sid_b[..];
       extra_n := r[0].pending[i].used - hello.consumed;
+      if route == IR_ROUTE_RELAY_V2 {
+        vidx := -1;
+        for k: 0..<IR_V2_MAX_PEERS {
+          if !r[0].v2_peers[k].active { vidx = k; break; }
+        }
+        if vidx < 0 {
+          ir_send_http(fd, "503 Service Unavailable", "application/json", "{\"ok\":false,\"code\":\"relay_full\"}");
+          ir_drop_pending(r[0].pending[..], i, true);
+          continue;
+        }
+        acc: [256] u8;
+        an := wss_accept_write(head_s[hello.key_from..<hello.key_to], acc[..]);
+        ch16: [16] u8;
+        if an <= 0 || cxrand_draw(ch16[..], 16) != 0 || !ir_send_raw(fd, cast(string) acc[0..<an]) {
+          ir_drop_pending(r[0].pending[..], i, true);
+          continue;
+        }
+        r[0].v2_peers[vidx].active = true;
+        r[0].v2_peers[vidx].authed = false;
+        r[0].v2_peers[vidx].fd = fd;
+        r[0].v2_peers[vidx].used = 0;
+        r[0].v2_peers[vidx].opened_ms = now_ms;
+        r[0].v2_peers[vidx].last_activity_ms = now_ms;
+        r[0].v2_peers[vidx].known_count = 0;
+        r[0].v2_peers[vidx].rate_limit_notified = false;
+        r[0].v2_peers[vidx].bucket = P2pRateBucket.{
+          tokens_bytes = r[0].rate_burst_bytes,
+          burst_bytes = r[0].rate_burst_bytes,
+          rate_bytes_per_sec = r[0].rate_bytes_per_sec,
+          last_refill_ms = now_ms
+        };
+        for b: 0..<16 { r[0].v2_peers[vidx].challenge[b] = ch16[b]; }
+        if extra_n > 0 && extra_n <= IR_BUF_CAP {
+          for k: 0..<extra_n { r[0].v2_peers[vidx].buf[k] = r[0].pending[i].buf[hello.consumed + k]; }
+          r[0].v2_peers[vidx].used = extra_n;
+        }
+        ch_frame: [17] u8;
+        ch_frame[0] = P2P_RF_SERVER_CHALLENGE;
+        for b: 0..<16 { ch_frame[1 + b] = ch16[b]; }
+        if !ir_v2_send_ws_bin(fd, ch_frame[..], scratch_out[..]) {
+          ir_v2_drop_peer(r[0].v2_peers[..], vidx, false, scratch_out[..]);
+          ir_drop_pending(r[0].pending[..], i, false);
+          continue;
+        }
+        ir_drop_pending(r[0].pending[..], i, false);
+        continue;
+      }
       if route == IR_ROUTE_HOST {
         slot_idx := ir_slot_register_host(r[0].slots[..], r[0].max_tunnels, sid, fd, now_ms);
         if slot_idx == -1 {
@@ -583,6 +922,23 @@ ir_cmd_relay :: (args: [] Args) -> int #effects(all) {
       }
     }
 
+    // 5. Pump active key-routed Relay v2 peers
+    for i: 0..<IR_V2_MAX_PEERS {
+      if !r[0].v2_peers[i].active { continue; }
+      if !r[0].v2_peers[i].authed && now_ms - r[0].v2_peers[i].opened_ms > 5000 {
+        ir_v2_drop_peer(r[0].v2_peers[..], i, false, scratch_out[..]);
+        continue;
+      }
+      if now_ms - r[0].v2_peers[i].last_activity_ms > IR_IDLE_EXPIRE_MS {
+        ir_v2_drop_peer(r[0].v2_peers[..], i, true, scratch_out[..]);
+        continue;
+      }
+      if !ir_pump_v2_peer(r, i, now_ms, scratch_payload[..], scratch_out[..]) {
+        ir_v2_drop_peer(r[0].v2_peers[..], i, true, scratch_out[..]);
+        did = true;
+      }
+    }
+
     prev_did = did;
   }
   return 0;
@@ -599,6 +955,10 @@ ir_cmd_relay :: (args: [] Args) -> int #effects(all) {
   #assert cast(string) sid_out[..] == sid_good;
   #assert ir_parse_route("GET /v1/tunnel/client?sid=0123456789abcdef0123456789abcdef&x=1 HTTP/1.1\r\n\r\n", sid_out[..]) == IR_ROUTE_CLIENT;
   #assert ir_parse_route("GET /gpu HTTP/1.1\r\n\r\n", sid_out[..]) == IR_ROUTE_GPU;
+  #assert ir_parse_route("GET /v2/relay HTTP/1.1\r\n\r\n", sid_out[..]) == IR_ROUTE_RELAY_V2;
+  #assert ir_parse_route("GET /relay HTTP/1.1\r\n\r\n", sid_out[..]) == IR_ROUTE_RELAY_V2;
+  #assert ir_parse_route("GET /ping HTTP/1.1\r\n\r\n", sid_out[..]) == IR_ROUTE_PING;
+  #assert ir_parse_route("GET /generate_204 HTTP/1.1\r\n\r\n", sid_out[..]) == IR_ROUTE_GEN204;
   #assert ir_parse_route("GET /v1/tunnel/client?sid=invalid HTTP/1.1\r\n\r\n", sid_out[..]) == IR_ROUTE_BAD;
   #assert ir_parse_route("POST /v1/tunnel/host?sid=0123456789abcdef0123456789abcdef HTTP/1.1\r\n\r\n", sid_out[..]) == IR_ROUTE_BAD;
 
@@ -622,6 +982,8 @@ ir_cmd_relay :: (args: [] Args) -> int #effects(all) {
   #assert ir_slot_attach_client(slots[..], sid_good, 21, 1004) == -2;
 
   // Healthz JSON exposes counts ONLY (never sid/payloads)
-  hb: [256] u8; hn := ir_write_healthz_json(ir_count_active(slots[..]), ir_count_paired(slots[..]), hb[..]);
+  hb: [256] u8; hn := ir_write_healthz_json(ir_count_active(slots[..]), ir_count_paired(slots[..]), 0, hb[..]);
   #assert cast(string) hb[0..<hn] == "{\"ok\":true,\"active_tunnels\":1,\"paired_tunnels\":1}";
+  hn2 := ir_write_healthz_json(1, 1, 2, hb[..]);
+  #assert cast(string) hb[0..<hn2] == "{\"ok\":true,\"active_tunnels\":1,\"paired_tunnels\":1,\"active_v2_peers\":2}";
 }
