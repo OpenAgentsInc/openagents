@@ -724,6 +724,38 @@ export const SARAH_PUBLIC_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object
 )
 
 /**
+ * Registered static authorization policy for Uniform Action Bus & Catalog Export routes
+ * (`src/server/routes/actionInvokeRoutes.ts`, #14467).
+ */
+export const ACTION_INVOKE_ROUTE_AUTH_SPECS = {
+  invokePost: {
+    method: "POST",
+    path: "/api/v1/invoke",
+    authScope: "authenticated",
+    summary:
+      "Invoke any versioned openagents.<domain>.<verb> workspace action with CAS, idempotency_key, and structured outcome envelopes"
+  },
+  invokeGet: {
+    method: "GET",
+    path: "/api/v1/invoke/:scope/:scopeId/v:version/:action",
+    authScope: "authenticated",
+    summary:
+      "Invoke a side-effect-free openagents.<domain>.<verb> action via cacheable GET (<= 8 KiB) with private ETag / 304 Not Modified"
+  },
+  exportCatalog: {
+    method: "GET",
+    path: "/api/v1/catalog/export",
+    authScope: "authenticated",
+    summary:
+      "Export versioned JSON Schema action contracts, SHA-256 digests, effect levels, and idempotency metadata (?catalog=scoped|all)"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const ACTION_INVOKE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  ACTION_INVOKE_ROUTE_AUTH_SPECS
+)
+
+/**
  * Static route authorization policy registry for `src/mcp/GatewayRoutes.ts`.
  */
 export const MCP_GATEWAY_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
@@ -807,7 +839,8 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "sarahRoutes",
   "stripeCreditsRoutes",
   "proAudioRoutes",
-  "syncPromoteRoutes"
+  "syncPromoteRoutes",
+  "actionInvokeRoutes"
 ]
 
 /**

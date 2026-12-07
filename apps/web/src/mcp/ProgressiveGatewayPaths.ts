@@ -143,7 +143,17 @@ export const OPENAGENTS_TOOL_PATHS: Readonly<Record<string, string>> = {
   docs_get: "openagents.docs.get",
   docs_create: "openagents.docs.create",
   docs_edit: "openagents.docs.edit",
-  docs_update: "openagents.docs.update"
+  docs_update: "openagents.docs.update",
+  // Uniform Action Bus & System Tags (#14467)
+  tag_assign: "openagents.tag.assign",
+  tag_unassign: "openagents.tag.unassign",
+  tag_items: "openagents.tag.items",
+  tag_of: "openagents.tag.of",
+  tag_list: "openagents.tag.list",
+  tag_rename: "openagents.tag.rename",
+  tag_delete: "openagents.tag.delete",
+  read_openagents_docs: "openagents.docs.catalog_read",
+  invoke_workspace_action: "openagents.actions.invoke"
 }
 
 export const OPENAGENTS_NAMESPACES = [
@@ -173,5 +183,7 @@ export const OPENAGENTS_NAMESPACES = [
   "openagents.work",
   "openagents.surfaces",
   "openagents.governance",
-  "openagents.docs"
+  "openagents.docs",
+  "openagents.tag",
+  "openagents.actions"
 ] as const

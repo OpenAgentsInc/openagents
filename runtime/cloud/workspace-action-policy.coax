@@ -1,0 +1,178 @@
+// OpenAgents Workspace Action Bus — 7-Tier Effect Lattice, View/Read Row Redaction,
+// Cacheable GET Admission, CAS Revision Fencing, Policy Hint Suppression & Tag Batch #authority Policy.
+#authority;
+
+WA_EFFECT_VIEW   :: 0;
+WA_EFFECT_READ   :: 1;
+WA_EFFECT_USE    :: 2;
+WA_EFFECT_WRITE  :: 3;
+WA_EFFECT_CREATE :: 4;
+WA_EFFECT_MANAGE :: 5;
+WA_EFFECT_GRANT  :: 6;
+
+WA_IDEMPOTENCY_NO_SIDE_EFFECTS :: 0;
+WA_IDEMPOTENCY_KEY_SUPPORTED   :: 1;
+WA_IDEMPOTENCY_NON_IDEMPOTENT  :: 2;
+
+WA_ROW_HIDDEN        :: 0;
+WA_ROW_VIEW_REDACTED :: 1;
+WA_ROW_READ          :: 2;
+
+WA_GET_ADMIT                 :: 0;
+WA_GET_INVALID_VERSION       :: 1;
+WA_GET_URL_TOO_LONG          :: 2;
+WA_GET_SIDE_EFFECT_FORBIDDEN :: 3;
+
+WA_CAS_OK       :: 0;
+WA_CAS_MISSING  :: 1;
+WA_CAS_CONFLICT :: 2;
+
+WA_MAX_GET_URL_BYTES   :: 8192;
+WA_MAX_TAG_BATCH       :: 200;
+WA_MAX_TAG_NAME_LENGTH :: 128;
+
+wa_effect_valid :: (effect: int) -> bool #export_c #effects(all) {
+  return effect >= WA_EFFECT_VIEW && effect <= WA_EFFECT_GRANT;
+}
+
+wa_effect_satisfies :: (held_max_effect: int, required_effect: int) -> bool #export_c #effects(all) {
+  if !wa_effect_valid(held_max_effect) || !wa_effect_valid(required_effect) {
+    return false;
+  }
+  return held_max_effect >= required_effect;
+}
+
+// List rows authorize by view: callers with read receive full config (WA_ROW_READ),
+// callers with view only receive redacted null config fields (WA_ROW_VIEW_REDACTED),
+// and callers without view see nothing (WA_ROW_HIDDEN).
+wa_row_access_mode :: (can_view: bool, can_read: bool) -> int #export_c #effects(all) {
+  if !can_view {
+    return WA_ROW_HIDDEN;
+  }
+  if can_read {
+    return WA_ROW_READ;
+  }
+  return WA_ROW_VIEW_REDACTED;
+}
+
+// Cacheable GET /api/v1/invoke/... admits only positive contract versions, URLs <= 8,192 bytes,
+// and catalog actions explicitly classified as side-effect-free.
+wa_get_invoke_admit :: (
+  idempotency_kind: int,
+  url_bytes: int,
+  version: int
+) -> int #export_c #effects(all) {
+  if version <= 0 {
+    return WA_GET_INVALID_VERSION;
+  }
+  if url_bytes <= 0 || url_bytes > WA_MAX_GET_URL_BYTES {
+    return WA_GET_URL_TOO_LONG;
+  }
+  if idempotency_kind != WA_IDEMPOTENCY_NO_SIDE_EFFECTS {
+    return WA_GET_SIDE_EFFECT_FORBIDDEN;
+  }
+  return WA_GET_ADMIT;
+}
+
+// Optimistic concurrency compare-and-swap (CAS) check for mutable workspace resources.
+wa_cas_revision_admit :: (
+  requires_cas: bool,
+  has_expected_revision: bool,
+  expected_revision: int,
+  current_revision: int
+) -> int #export_c #effects(all) {
+  if !requires_cas {
+    return WA_CAS_OK;
+  }
+  if !has_expected_revision || expected_revision <= 0 {
+    return WA_CAS_MISSING;
+  }
+  if expected_revision != current_revision {
+    return WA_CAS_CONFLICT;
+  }
+  return WA_CAS_OK;
+}
+
+// Remediation policy_ids hints on 403 permission_denied are emitted ONLY when a grant
+// could actually satisfy the call — never when blocked by a forbid rule, boundary, or
+// owner-opaque protected visibility.
+wa_should_emit_policy_hints :: (
+  is_denied: bool,
+  has_forbid_match: bool,
+  violates_boundary: bool,
+  violates_protected: bool,
+  has_candidate_policies: bool
+) -> bool #export_c #effects(all) {
+  return is_denied && !has_forbid_match && !violates_boundary && !violates_protected && has_candidate_policies;
+}
+
+// Atomic cross-resource tag batch validation (1..200 targets, 1..128 byte tag name).
+wa_tag_batch_admit :: (target_count: int, tag_name_len: int) -> bool #export_c #effects(all) {
+  return target_count >= 1 && target_count <= WA_MAX_TAG_BATCH && tag_name_len >= 1 && tag_name_len <= WA_MAX_TAG_NAME_LENGTH;
+}
+
+#test "7-tier effect hierarchy bounds and satisfaction lattice" {
+  #assert WA_EFFECT_VIEW == 0;
+  #assert WA_EFFECT_GRANT == 6;
+
+  #assert !wa_effect_valid(-1);
+  #assert wa_effect_valid(WA_EFFECT_VIEW);
+  #assert wa_effect_valid(WA_EFFECT_GRANT);
+  #assert !wa_effect_valid(7);
+
+  #assert wa_effect_satisfies(WA_EFFECT_VIEW, WA_EFFECT_VIEW);
+  #assert !wa_effect_satisfies(WA_EFFECT_VIEW, WA_EFFECT_READ);
+  #assert wa_effect_satisfies(WA_EFFECT_READ, WA_EFFECT_VIEW);
+  #assert wa_effect_satisfies(WA_EFFECT_GRANT, WA_EFFECT_MANAGE);
+  #assert wa_effect_satisfies(WA_EFFECT_GRANT, WA_EFFECT_GRANT);
+  #assert !wa_effect_satisfies(-1, WA_EFFECT_VIEW);
+  #assert !wa_effect_satisfies(WA_EFFECT_GRANT, -1);
+  #assert !wa_effect_satisfies(7, WA_EFFECT_VIEW);
+  #assert !wa_effect_satisfies(WA_EFFECT_GRANT, 7);
+}
+
+#test "row-level view vs read redaction and cacheable GET admission" {
+  #assert wa_row_access_mode(false, false) == WA_ROW_HIDDEN;
+  #assert wa_row_access_mode(false, true) == WA_ROW_HIDDEN;
+  #assert wa_row_access_mode(true, false) == WA_ROW_VIEW_REDACTED;
+  #assert wa_row_access_mode(true, true) == WA_ROW_READ;
+
+  #assert WA_MAX_GET_URL_BYTES == 8192;
+  #assert wa_get_invoke_admit(WA_IDEMPOTENCY_NO_SIDE_EFFECTS, 1, 1) == WA_GET_ADMIT;
+  #assert wa_get_invoke_admit(WA_IDEMPOTENCY_NO_SIDE_EFFECTS, 8192, 2) == WA_GET_ADMIT;
+  #assert wa_get_invoke_admit(WA_IDEMPOTENCY_NO_SIDE_EFFECTS, 100, 0) == WA_GET_INVALID_VERSION;
+  #assert wa_get_invoke_admit(WA_IDEMPOTENCY_NO_SIDE_EFFECTS, 100, -1) == WA_GET_INVALID_VERSION;
+  #assert wa_get_invoke_admit(WA_IDEMPOTENCY_NO_SIDE_EFFECTS, 0, 1) == WA_GET_URL_TOO_LONG;
+  #assert wa_get_invoke_admit(WA_IDEMPOTENCY_NO_SIDE_EFFECTS, -5, 1) == WA_GET_URL_TOO_LONG;
+  #assert wa_get_invoke_admit(WA_IDEMPOTENCY_NO_SIDE_EFFECTS, 8193, 1) == WA_GET_URL_TOO_LONG;
+  #assert wa_get_invoke_admit(WA_IDEMPOTENCY_KEY_SUPPORTED, 100, 1) == WA_GET_SIDE_EFFECT_FORBIDDEN;
+  #assert wa_get_invoke_admit(WA_IDEMPOTENCY_NON_IDEMPOTENT, 100, 1) == WA_GET_SIDE_EFFECT_FORBIDDEN;
+}
+
+#test "CAS expected_revision fencing, grant_required hint suppression, and tag batches" {
+  #assert wa_cas_revision_admit(false, false, 0, 5) == WA_CAS_OK;
+  #assert wa_cas_revision_admit(true, false, 5, 5) == WA_CAS_MISSING;
+  #assert wa_cas_revision_admit(true, true, 0, 0) == WA_CAS_MISSING;
+  #assert wa_cas_revision_admit(true, true, -1, -1) == WA_CAS_MISSING;
+  #assert wa_cas_revision_admit(true, true, 1, 1) == WA_CAS_OK;
+  #assert wa_cas_revision_admit(true, true, 4, 5) == WA_CAS_CONFLICT;
+  #assert wa_cas_revision_admit(true, true, 6, 5) == WA_CAS_CONFLICT;
+
+  #assert wa_should_emit_policy_hints(true, false, false, false, true);
+  #assert !wa_should_emit_policy_hints(false, false, false, false, true);
+  #assert !wa_should_emit_policy_hints(true, true, false, false, true);
+  #assert !wa_should_emit_policy_hints(true, false, true, false, true);
+  #assert !wa_should_emit_policy_hints(true, false, false, true, true);
+  #assert !wa_should_emit_policy_hints(true, false, false, false, false);
+
+  #assert WA_MAX_TAG_BATCH == 200;
+  #assert WA_MAX_TAG_NAME_LENGTH == 128;
+  #assert wa_tag_batch_admit(1, 1);
+  #assert wa_tag_batch_admit(200, 128);
+  #assert !wa_tag_batch_admit(0, 10);
+  #assert !wa_tag_batch_admit(-1, 10);
+  #assert !wa_tag_batch_admit(201, 10);
+  #assert !wa_tag_batch_admit(10, 0);
+  #assert !wa_tag_batch_admit(10, -1);
+  #assert !wa_tag_batch_admit(10, 129);
+}

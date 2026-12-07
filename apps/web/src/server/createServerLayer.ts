@@ -41,10 +41,12 @@ import {
 } from "../client/queries/WorkspaceQueries.ts"
 import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../client/queries/WorkspaceFileQueries.ts"
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
+import { ActionCatalogBridgeLive } from "../mcp/ActionCatalogBridgeLive.ts"
 import { McpGatewayRoutes, McpGatewayServicesLive } from "../mcp/GatewayRoutes.ts"
 import { McpHttpRoutes } from "../mcp/HttpRoutes.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { AcpRegistryService } from "./AcpRegistryService.ts"
+import { ActionInvokeService } from "./ActionInvokeService.ts"
 import { AgentReadyRoutes } from "./AgentReadyRoutes.ts"
 import { AgentRuntimeStore } from "./AgentRuntimeStore.ts"
 import { ApiRoutes } from "./apiRoutes.ts"
@@ -100,6 +102,7 @@ import { ProjectWorkspaceStore } from "./ProjectWorkspaceStore.ts"
 import { PublicProjectService } from "./PublicProjectService.ts"
 import { ProviderAccountService } from "./ProviderAccountService.ts"
 import { AuthRateLimitStore } from "./RateLimitService.ts"
+import { ActionInvokeRoutes } from "./routes/actionInvokeRoutes.ts"
 import { AuthWorkosRoutes } from "./routes/authWorkosRoutes.ts"
 import { BriefingRoutes } from "./routes/briefingRoutes.ts"
 import { BrowserSessionRoutes } from "./routes/browserSessionRoutes.ts"
@@ -317,6 +320,10 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   const PlatformV1ManagedServiceLive = PlatformV1ManagedService.layerFromEnv.pipe(
     Layer.provideMerge(InteractionServiceLive)
   )
+  const ActionInvokeServiceLive = ActionInvokeService.layerFromEnv
+  const ActionCatalogBridgeLayer = ActionCatalogBridgeLive.pipe(
+    Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane, InteractionServiceLive))
+  )
 
   const ControlPlaneServices = Layer.mergeAll(
     ProjectCoordinator.layer.pipe(Layer.provideMerge(AutonomousControlPlane)),
@@ -327,6 +334,8 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     ProWorkAndSurfaceServiceLive,
     PlatformV1CoreServiceLive,
     PlatformV1ManagedServiceLive,
+    ActionInvokeServiceLive,
+    ActionCatalogBridgeLayer,
     SlackAgentService.layerFromEnv.pipe(Layer.provideMerge(InteractionServiceLive)),
     WorkflowService.layerFromControlPlane.pipe(
       Layer.provideMerge(WorkflowPersistence.layerFromEnv),
@@ -569,6 +578,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     ProWorkAndSurfaceRoutes,
     PlatformV1CoreRoutes,
     PlatformV1ManagedRoutes,
+    ActionInvokeRoutes,
     SlackAgentRoutes,
     SlackAgentWavesRoutes,
     ProjectAutomationRoutes,

@@ -1,5 +1,6 @@
 import { Duration, Effect, Layer, Schema } from "effect"
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai"
+import { ActionInvokeService } from "../server/ActionInvokeService.ts"
 import { Auth } from "../server/Auth.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
@@ -30,6 +31,10 @@ import { makeProjectsControlPlaneRegistrations } from "./ProjectsControlPlane.ts
 import { makeRuntimesControlPlaneRegistrations } from "./RuntimesControlPlane.ts"
 import { makeTracesControlPlaneRegistrations } from "./TracesControlPlane.ts"
 import { makeWebControlPlaneRegistrations } from "./WebControlPlane.ts"
+import {
+  callerToMcpAccount,
+  makeActionBusControlPlaneRegistrations
+} from "./ActionBusControlPlane.ts"
 import { withMcpSpan } from "./Telemetry.ts"
 
 /**
@@ -693,8 +698,19 @@ export const makeControlPlaneRegistrations = (
       const hub = yield* SessionHub
       const store = yield* SessionEventStore
       const desktopHub = yield* DesktopHostHub
+      const actionInvokeOpt = yield* Effect.serviceOption(ActionInvokeService)
+      const resolveCollaboratorToken =
+        actionInvokeOpt._tag === "Some"
+          ? (raw: string, origin: string) =>
+              actionInvokeOpt.value
+                .resolveBearerCaller(raw, origin)
+                .pipe(Effect.map((c) => (c ? callerToMcpAccount(c) : null)))
+          : undefined
 
-      const authMiddleware = makeMcpAuthMiddleware(auth, options)
+      const authMiddleware = makeMcpAuthMiddleware(auth, {
+        ...options,
+        resolveCollaboratorToken
+      })
 
       const toolkitHandlers = makeOpenAgentsToolkitHandlers({ hub, store, desktopHub })
 
@@ -827,6 +843,7 @@ export const makeControlPlaneRegistrations = (
         makeDocsControlPlaneRegistrations(),
         makeInteractionsControlPlaneRegistrations(),
         makeProPrimitivesControlPlaneRegistrations(),
+        makeActionBusControlPlaneRegistrations(),
         ConversationsListResource,
         DesktopHostsResource,
         ConversationDetailResource,

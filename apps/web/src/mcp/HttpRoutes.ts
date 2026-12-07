@@ -3,6 +3,7 @@ import { Effect, Layer, Schema } from "effect"
 import { McpProtocol, McpServer } from "effect/ai"
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { AcpRegistryService } from "../server/AcpRegistryService.ts"
+import { ActionInvokeService } from "../server/ActionInvokeService.ts"
 import { AgentRuntimeStore } from "../server/AgentRuntimeStore.ts"
 import { Auth } from "../server/Auth.ts"
 import { BriefingService } from "../server/BriefingService.ts"
@@ -29,6 +30,7 @@ import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { TestTimeCapabilityService } from "../server/TestTimeCapabilityService.ts"
 import { TraceArchiveStore } from "../server/TraceArchiveStore.ts"
 import { UrlReaderService } from "../server/UrlReaderService.ts"
+import { callerToMcpAccount } from "./ActionBusControlPlane.ts"
 import {
   makeControlPlaneRegistrations,
   OPENAGENTS_MCP_SERVER_META
@@ -242,10 +244,18 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
       const proContextServiceOpt = yield* Effect.serviceOption(ProContextService)
       const proGovernanceServiceOpt = yield* Effect.serviceOption(ProGovernanceService)
       const proWorkAndSurfaceServiceOpt = yield* Effect.serviceOption(ProWorkAndSurfaceService)
+      const actionInvokeServiceOpt = yield* Effect.serviceOption(ActionInvokeService)
       const syncTokensOpt = yield* Effect.serviceOption(SyncTokenService)
       const isSessionRevoked =
         syncTokensOpt._tag === "Some"
           ? (sid: string) => syncTokensOpt.value.isSessionRevoked(sid)
+          : undefined
+      const resolveCollaboratorToken =
+        actionInvokeServiceOpt._tag === "Some"
+          ? (raw: string, origin: string) =>
+              actionInvokeServiceOpt.value
+                .resolveBearerCaller(raw, origin)
+                .pipe(Effect.map((c) => (c ? callerToMcpAccount(c) : null)))
           : undefined
       const eventsOpt = yield* Effect.serviceOption(McpEvents)
       const eventsService =
@@ -358,6 +368,11 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
       if (proWorkAndSurfaceServiceOpt._tag === "Some") {
         optionalServiceLayers.push(
           Layer.succeed(ProWorkAndSurfaceService, proWorkAndSurfaceServiceOpt.value)
+        )
+      }
+      if (actionInvokeServiceOpt._tag === "Some") {
+        optionalServiceLayers.push(
+          Layer.succeed(ActionInvokeService, actionInvokeServiceOpt.value)
         )
       }
 
@@ -543,7 +558,8 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
           resourcePath: "/mcp",
           mcpMethod: effectiveMethod,
           mcpTarget: effectiveTarget,
-          isSessionRevoked
+          isSessionRevoked,
+          resolveCollaboratorToken
         }).pipe(Effect.result)
 
         if (authResult._tag === "Failure") {
@@ -751,7 +767,8 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
           resourcePath: "/mcp/gateway",
           mcpMethod: effectiveMethod,
           mcpTarget: effectiveTarget,
-          isSessionRevoked
+          isSessionRevoked,
+          resolveCollaboratorToken
         }).pipe(Effect.result)
 
         if (authResult._tag === "Failure") {

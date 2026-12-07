@@ -319,7 +319,7 @@ describe("Phase 1: Effect MCP 2026-07-28 Server (McpTest + Live HTTP + McpClient
       // 1. tools/list emits all 105 tools with outputSchema & MCP annotations
       const toolsRes = yield* client.listTools()
       const byName = new Map(toolsRes.tools.map((t) => [t.name, t]))
-      assert.strictEqual(byName.size, 110)
+      assert.strictEqual(byName.size, 119)
       assert.isDefined(byName.get("docs_create"))
       assert.isDefined(byName.get("docs_edit"))
       assert.isDefined(byName.get("list_conversations")?.outputSchema)
@@ -539,7 +539,7 @@ describe("Phase 1: Effect MCP 2026-07-28 Server (McpTest + Live HTTP + McpClient
 
           // listToolsWithCacheHint returns tools + 2026-07-28 CacheableResult hint
           const { tools, cacheHint } = yield* client.listToolsWithCacheHint()
-          assert.strictEqual(tools.length, 110)
+          assert.strictEqual(tools.length, 119)
           assert.isDefined(cacheHint)
           assert.strictEqual(cacheHint!.ttlMs, 30_000)
           assert.strictEqual(cacheHint!.cacheScope, "private")

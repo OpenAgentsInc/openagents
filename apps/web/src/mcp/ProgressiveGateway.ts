@@ -43,6 +43,8 @@ import {
   ProPrimitivesMcpToolkit,
   resolveProPrimitivesServicesWithFallbacks
 } from "./ProPrimitivesControlPlane.ts"
+import { ActionInvokeService } from "../server/ActionInvokeService.ts"
+import { ActionBusMcpToolkit, makeActionBusToolkitHandlers } from "./ActionBusControlPlane.ts"
 import { DocsMcpToolkit, makeDocsToolkitHandlers } from "./DocsControlPlane.ts"
 import {
   BrowserMcpToolkit,
@@ -713,22 +715,25 @@ const extractPropNames = (schema: unknown): ReadonlyArray<string> => {
   return Object.keys(props as Record<string, unknown>)
 }
 
+export const ALL_BUILTIN_GATEWAY_TOOLS: ReadonlyArray<Tool.Any> = [
+  ...Object.values(OpenAgentsMcpToolkit.tools),
+  ...Object.values(ProjectsMcpToolkit.tools),
+  ...Object.values(PreviewMcpToolkit.tools),
+  ...Object.values(RuntimesMcpToolkit.tools),
+  ...Object.values(CapabilitiesMcpToolkit.tools),
+  ...Object.values(BrowserMcpToolkit.tools),
+  ...Object.values(WebMcpToolkit.tools),
+  ...Object.values(PersonalConnectorsMcpToolkit.tools),
+  ...Object.values(ScopedConnectorsMcpToolkit.tools),
+  ...Object.values(BriefingsMcpToolkit.tools),
+  ...Object.values(InteractionsMcpToolkit.tools),
+  ...Object.values(ProPrimitivesMcpToolkit.tools),
+  ...Object.values(DocsMcpToolkit.tools),
+  ...Object.values(ActionBusMcpToolkit.tools)
+]
+
 const buildBuiltinCatalog = (): ReadonlyArray<IndexedGatewayTool> => {
-  const allTools: ReadonlyArray<Tool.Any> = [
-    ...Object.values(OpenAgentsMcpToolkit.tools),
-    ...Object.values(ProjectsMcpToolkit.tools),
-    ...Object.values(PreviewMcpToolkit.tools),
-    ...Object.values(RuntimesMcpToolkit.tools),
-    ...Object.values(CapabilitiesMcpToolkit.tools),
-    ...Object.values(BrowserMcpToolkit.tools),
-    ...Object.values(WebMcpToolkit.tools),
-    ...Object.values(PersonalConnectorsMcpToolkit.tools),
-    ...Object.values(ScopedConnectorsMcpToolkit.tools),
-    ...Object.values(BriefingsMcpToolkit.tools),
-    ...Object.values(InteractionsMcpToolkit.tools),
-    ...Object.values(ProPrimitivesMcpToolkit.tools),
-    ...Object.values(DocsMcpToolkit.tools)
-  ]
+  const allTools = ALL_BUILTIN_GATEWAY_TOOLS
   return allTools.map((tool) => {
     const flatName = tool.name
     const path = OPENAGENTS_TOOL_PATHS[flatName] ?? `openagents.${flatName}`
@@ -998,7 +1003,13 @@ export class ProgressiveGateway extends Context.Service<
         interactions: interactionService
       })
       const proPrimitivesHandlersLayer = makeProPrimitivesToolkitHandlers(proSvcs)
+      const actionInvokeOpt = yield* Effect.serviceOption(ActionInvokeService)
+      const actionInvoke =
+        actionInvokeOpt._tag === "Some"
+          ? actionInvokeOpt.value
+          : ActionInvokeService.makeMemory()
       const docsHandlersLayer = makeDocsToolkitHandlers({ docs: teamDocStore })
+      const actionBusHandlersLayer = makeActionBusToolkitHandlers({ actionInvoke })
 
       const coreWithHandler = yield* OpenAgentsMcpToolkit.pipe(Effect.provide(coreHandlersLayer))
       const projectsWithHandler = yield* ProjectsMcpToolkit.pipe(
@@ -1033,6 +1044,30 @@ export class ProgressiveGateway extends Context.Service<
         Effect.provide(proPrimitivesHandlersLayer)
       )
       const docsWithHandler = yield* DocsMcpToolkit.pipe(Effect.provide(docsHandlersLayer))
+      const actionBusWithHandler = yield* ActionBusMcpToolkit.pipe(
+        Effect.provide(actionBusHandlersLayer)
+      )
+      type ToolkitHandleFn = (
+        n: string,
+        a: unknown
+      ) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>
+      const toolkitDispatchers: ReadonlyArray<
+        readonly [Record<string, unknown>, { readonly handle: unknown }]
+      > = [
+        [OpenAgentsMcpToolkit.tools, coreWithHandler],
+        [PreviewMcpToolkit.tools, previewWithHandler],
+        [RuntimesMcpToolkit.tools, runtimesWithHandler],
+        [CapabilitiesMcpToolkit.tools, capabilitiesWithHandler],
+        [BrowserMcpToolkit.tools, browserWithHandler],
+        [WebMcpToolkit.tools, webWithHandler],
+        [PersonalConnectorsMcpToolkit.tools, personalConnectorsWithHandler],
+        [ScopedConnectorsMcpToolkit.tools, scopedConnectorsWithHandler],
+        [BriefingsMcpToolkit.tools, briefingsWithHandler],
+        [InteractionsMcpToolkit.tools, interactionsWithHandler],
+        [ProPrimitivesMcpToolkit.tools, proPrimitivesWithHandler],
+        [DocsMcpToolkit.tools, docsWithHandler],
+        [ActionBusMcpToolkit.tools, actionBusWithHandler]
+      ]
 
       const loadDynamicCatalog = (
         account: McpAccountContext,
@@ -1159,118 +1194,12 @@ export class ProgressiveGateway extends Context.Service<
               argsObj["project_id"] = projectId.trim()
             }
 
-            const isCore = Object.prototype.hasOwnProperty.call(
-              OpenAgentsMcpToolkit.tools,
-              found.flatName
+            const matchedDispatcher = toolkitDispatchers.find(([tools]) =>
+              Object.prototype.hasOwnProperty.call(tools, found.flatName)
             )
-            const isPreview = Object.prototype.hasOwnProperty.call(
-              PreviewMcpToolkit.tools,
-              found.flatName
-            )
-            const isRuntimes = Object.prototype.hasOwnProperty.call(
-              RuntimesMcpToolkit.tools,
-              found.flatName
-            )
-            const isCapabilities = Object.prototype.hasOwnProperty.call(
-              CapabilitiesMcpToolkit.tools,
-              found.flatName
-            )
-            const isBrowser = Object.prototype.hasOwnProperty.call(
-              BrowserMcpToolkit.tools,
-              found.flatName
-            )
-            const isWeb = Object.prototype.hasOwnProperty.call(
-              WebMcpToolkit.tools,
-              found.flatName
-            )
-            const isPersonalConnectors = Object.prototype.hasOwnProperty.call(
-              PersonalConnectorsMcpToolkit.tools,
-              found.flatName
-            )
-            const isScopedConnectors = Object.prototype.hasOwnProperty.call(
-              ScopedConnectorsMcpToolkit.tools,
-              found.flatName
-            )
-            const isBriefings = Object.prototype.hasOwnProperty.call(
-              BriefingsMcpToolkit.tools,
-              found.flatName
-            )
-            const isInteractions = Object.prototype.hasOwnProperty.call(
-              InteractionsMcpToolkit.tools,
-              found.flatName
-            )
-            const isProPrimitives = Object.prototype.hasOwnProperty.call(
-              ProPrimitivesMcpToolkit.tools,
-              found.flatName
-            )
-            const isDocs = Object.prototype.hasOwnProperty.call(
-              DocsMcpToolkit.tools,
-              found.flatName
-            )
-            const execEffect = isCore
-              ? (coreWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
-                  found.flatName,
-                  argsObj
-                )
-              : isPreview
-                ? (previewWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
-                    found.flatName,
-                    argsObj
-                  )
-                : isRuntimes
-                  ? (runtimesWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
-                      found.flatName,
-                      argsObj
-                    )
-                  : isCapabilities
-                    ? (capabilitiesWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
-                        found.flatName,
-                        argsObj
-                      )
-                    : isBrowser
-                      ? (browserWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
-                          found.flatName,
-                          argsObj
-                        )
-                      : isWeb
-                        ? (webWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
-                            found.flatName,
-                            argsObj
-                          )
-                        : isPersonalConnectors
-                          ? (personalConnectorsWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
-                              found.flatName,
-                              argsObj
-                            )
-                          : isScopedConnectors
-                            ? (scopedConnectorsWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
-                                found.flatName,
-                                argsObj
-                              )
-                            : isBriefings
-                            ? (briefingsWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
-                                found.flatName,
-                                argsObj
-                              )
-                            : isInteractions
-                            ? (interactionsWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
-                                found.flatName,
-                                argsObj
-                              )
-                            : isProPrimitives
-                            ? (proPrimitivesWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
-                                found.flatName,
-                                argsObj
-                              )
-                            : isDocs
-                            ? (docsWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
-                                found.flatName,
-                                argsObj
-                              )
-                            : (projectsWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
-                                found.flatName,
-                                argsObj
-                              )
+            const targetHandler = (matchedDispatcher?.[1] ?? projectsWithHandler)
+              .handle as ToolkitHandleFn
+            const execEffect = targetHandler(found.flatName, argsObj)
 
             const runRes = yield* execEffect.pipe(
               Effect.flatMap((stream) => Stream.runLast(stream)),

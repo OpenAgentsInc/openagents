@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto"
 import { Context, Data, Effect, Schema } from "effect"
 import { McpSchema, McpServer } from "effect/ai"
+import type { ActionEffectKind, ActionScopeKind } from "@openagentsinc/shared/action-catalog.ts"
 import type { Auth as AuthService, AuthPrincipal } from "../server/Auth.ts"
 import {
   type ClientIdMetadataDocument,
@@ -32,6 +33,14 @@ export interface McpAccountContext {
   readonly sessionId: string
   readonly scopes: ReadonlyArray<string>
   readonly origin: string
+  readonly credentialId?: string | undefined
+  readonly maxEffect?: ActionEffectKind | undefined
+  readonly allowedActions?: ReadonlyArray<string> | undefined
+  readonly allowedTags?: ReadonlyArray<string> | undefined
+  readonly pinnedScope?: {
+    readonly scope: ActionScopeKind
+    readonly scopeId: string
+  } | undefined
 }
 
 export class McpCurrentAccount extends Context.Service<McpCurrentAccount, McpAccountContext>()(
@@ -363,6 +372,14 @@ export const PRO_PRIMITIVES_MCP_WRITE_TOOLS = new Set<string>([
   "pro_acp_consult"
 ])
 
+export const ACTION_BUS_MCP_WRITE_TOOLS = new Set<string>([
+  "tag_assign",
+  "tag_unassign",
+  "tag_rename",
+  "tag_delete",
+  "invoke_workspace_action"
+])
+
 /**
  * Determines minimum required OAuth scopes for an MCP JSON-RPC method + target name.
  */
@@ -390,7 +407,8 @@ export const requiredScopesForMcpCall = (
       BRIEFINGS_MCP_WRITE_TOOLS.has(target) ||
       DOCS_MCP_WRITE_TOOLS.has(target) ||
       INTERACTIONS_MCP_WRITE_TOOLS.has(target) ||
-      PRO_PRIMITIVES_MCP_WRITE_TOOLS.has(target)
+      PRO_PRIMITIVES_MCP_WRITE_TOOLS.has(target) ||
+      ACTION_BUS_MCP_WRITE_TOOLS.has(target)
     ) {
       return ["mcp:write"]
     }
@@ -436,6 +454,9 @@ export const authenticateMcpHttpRequest = (options: {
   readonly mcpMethod?: string | undefined
   readonly mcpTarget?: string | undefined
   readonly isSessionRevoked?: ((sid: string) => boolean) | undefined
+  readonly resolveCollaboratorToken?:
+    | ((rawToken: string, origin: string) => Effect.Effect<McpAccountContext | null>)
+    | undefined
 }): Effect.Effect<McpAccountContext, McpHttpAuthFailure> =>
   Effect.gen(function*() {
     const cleanOrigin = options.origin.replace(/\/+$/, "")
@@ -444,10 +465,50 @@ export const authenticateMcpHttpRequest = (options: {
     const resourceMetadataUrl = `${cleanOrigin}/.well-known/oauth-protected-resource${resourcePath}`
     const requiredScopes = requiredScopesForMcpCall(options.mcpMethod, options.mcpTarget)
 
-    // 1. Check RFC 8707 audience-bound scoped MCP token (`oa_mcp1.*`) if provided.
+    // 1. Check RFC 8707 audience-bound scoped MCP token (`oa_mcp1.*`) or accountless `oa_collab1.*` key if provided.
     const authHeader = options.headers["authorization"]
     if (authHeader && authHeader.startsWith("Bearer ")) {
       const rawToken = authHeader.slice(7).trim()
+      if (rawToken.startsWith("oa_collab1.")) {
+        const collabAcc = options.resolveCollaboratorToken
+          ? yield* options.resolveCollaboratorToken(rawToken, cleanOrigin)
+          : null
+        if (!collabAcc) {
+          const reason = "Invalid, expired, or revoked collaborator credential"
+          return yield* Effect.fail(
+            new McpHttpAuthFailure({
+              status: 401,
+              error: "invalid_token",
+              errorDescription: reason,
+              wwwAuthenticate: formatWwwAuthenticateBearer({
+                realm: "openagents-mcp",
+                resourceMetadata: resourceMetadataUrl,
+                scope: requiredScopes,
+                error: "invalid_token",
+                errorDescription: reason
+              })
+            })
+          )
+        }
+        if (!hasRequiredScopes(collabAcc.scopes, requiredScopes)) {
+          const desc = `Required scope(s): ${requiredScopes.join(" ")}`
+          return yield* Effect.fail(
+            new McpHttpAuthFailure({
+              status: 403,
+              error: "insufficient_scope",
+              errorDescription: desc,
+              wwwAuthenticate: formatWwwAuthenticateBearer({
+                realm: "openagents-mcp",
+                resourceMetadata: resourceMetadataUrl,
+                scope: requiredScopes,
+                error: "insufficient_scope",
+                errorDescription: desc
+              })
+            })
+          )
+        }
+        return collabAcc
+      }
       let mcpCheck = verifyMcpAccessToken(rawToken, options.auth.sessionSecret, resourceUrl)
       if (mcpCheck.status === "invalid" && resourcePath === "/mcp/gateway") {
         // Also accept tokens minted for parent `${origin}/mcp` on `/mcp/gateway`
@@ -589,6 +650,9 @@ export const makeMcpAuthMiddleware = (
     readonly fallbackAccount?: McpAccountContext | undefined
     readonly fallbackOrigin?: string | undefined
     readonly resourcePath?: "/mcp" | "/mcp/gateway" | undefined
+    readonly resolveCollaboratorToken?:
+      | ((rawToken: string, origin: string) => Effect.Effect<McpAccountContext | null>)
+      | undefined
   }
 ) =>
   McpServer.middleware<{ provides: McpCurrentAccount }>()((effect, { headers, method, target }) =>
@@ -623,7 +687,8 @@ export const makeMcpAuthMiddleware = (
         origin,
         resourcePath: options?.resourcePath,
         mcpMethod: method,
-        mcpTarget: target
+        mcpTarget: target,
+        resolveCollaboratorToken: options?.resolveCollaboratorToken
       }).pipe(
         Effect.mapError((err) =>
           err.status === 403
