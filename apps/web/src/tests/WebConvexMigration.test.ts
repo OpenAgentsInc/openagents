@@ -274,6 +274,150 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
           })
       )
 
+      test(
+        "interleaves live thinking_delta streamDeltas chronologically around durable tool_call/tool_result events",
+        () => {
+          const payload = {
+            conversation: {
+              externalId: "cnv_order_1",
+              title: "Doc Read Order",
+              workspace: "/workspace/cnv_order_1",
+              sourceDevice: "web",
+              lastEventSeq: 4,
+              updatedMs: 5000,
+              createdMs: 1000
+            },
+            events: [
+              {
+                conversationId: "cnv_order_1",
+                turnId: "trn_order_1",
+                sequence: 1,
+                kind: "user_message",
+                text: "can you read the doc",
+                toolId: "",
+                toolName: "",
+                toolArgs: "",
+                diff: "",
+                failed: false,
+                approvalStatus: "",
+                compute: "sandbox",
+                model: "google/gemini-4-neon",
+                costMsat: 0,
+                sourceDevice: "web",
+                workspace: "",
+                usage: null,
+                stopReason: "",
+                createdMs: 1000
+              },
+              {
+                conversationId: "cnv_order_1",
+                turnId: "trn_order_1",
+                sequence: 2,
+                kind: "started",
+                text: "",
+                toolId: "",
+                toolName: "",
+                toolArgs: "",
+                diff: "",
+                failed: false,
+                approvalStatus: "",
+                compute: "sandbox",
+                model: "google/gemini-4-neon",
+                costMsat: 0,
+                sourceDevice: "cloud-sandbox",
+                workspace: "",
+                usage: null,
+                stopReason: "",
+                createdMs: 1010
+              },
+              {
+                conversationId: "cnv_order_1",
+                turnId: "trn_order_1",
+                sequence: 3,
+                kind: "tool_call",
+                text: "",
+                toolId: "tool-1",
+                toolName: "Bash",
+                toolArgs: "oa-mcp call openagents.docs.list '{}'",
+                diff: "",
+                failed: false,
+                approvalStatus: "",
+                compute: "sandbox",
+                model: "google/gemini-4-neon",
+                costMsat: 0,
+                sourceDevice: "cloud-sandbox",
+                workspace: "",
+                usage: null,
+                stopReason: "",
+                createdMs: 2000
+              },
+              {
+                conversationId: "cnv_order_1",
+                turnId: "trn_order_1",
+                sequence: 4,
+                kind: "tool_result",
+                text: "{\"docs\":[{\"id\":\"doc_1\"}]}",
+                toolId: "tool-1",
+                toolName: "Bash",
+                toolArgs: "oa-mcp call openagents.docs.list '{}'",
+                diff: "",
+                failed: false,
+                approvalStatus: "",
+                compute: "sandbox",
+                model: "google/gemini-4-neon",
+                costMsat: 0,
+                sourceDevice: "cloud-sandbox",
+                workspace: "",
+                usage: null,
+                stopReason: "0",
+                createdMs: 2500
+              }
+            ],
+            streamDeltas: [
+              {
+                conversationId: "cnv_order_1",
+                turnId: "trn_order_1",
+                deltaSeq: 1,
+                kind: "thinking_delta",
+                text: "**Checking docs** First list the team docs.",
+                createdMs: 1500
+              },
+              {
+                conversationId: "cnv_order_1",
+                turnId: "trn_order_1",
+                deltaSeq: 2,
+                kind: "thinking_delta",
+                text: "**Reading doc** Now fetch doc_1.",
+                createdMs: 3000
+              }
+            ],
+            latestTurn: {
+              turnId: "trn_order_1",
+              state: TURN_STATE_RUNNING,
+              model: "google/gemini-4-neon",
+              compute: "sandbox",
+              workspace: "",
+              createdMs: 1000,
+              updatedMs: 3000
+            }
+          } as unknown as Parameters<typeof foldConvexSnapshotToSessionSnapshot>[1]
+
+          const folded = foldConvexSnapshotToSessionSnapshot("cnv_order_1", payload, {
+            nowMs: 3500
+          })
+          const assistant = folded.messages[1]!
+          expect(assistant.activity?.map((item) => item.kind)).toEqual([
+            "thought",
+            "command",
+            "thought"
+          ])
+          expect(assistant.activity?.[0]?.text).toContain("Checking docs")
+          expect(assistant.activity?.[1]?.command).toContain("openagents.docs.list")
+          expect(assistant.activity?.[2]?.text).toContain("Reading doc")
+          expect(assistant.activity?.[2]?.running).toBe(true)
+        }
+      )
+
       test.effect(
         "follows canonical conversationId via turnId when an in-flight worker appends with a pre-migration legacy conversationId",
         () =>

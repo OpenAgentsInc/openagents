@@ -17,6 +17,8 @@ const MCP_ACTION_LABELS: Readonly<Record<string, string>> = {
   "openagents.library.read": "Read library doc",
   "openagents.library.get": "Read library doc",
   "openagents.docs.create": "Create doc",
+  "openagents.docs.edit": "Edit doc",
+  "openagents.docs.get": "Read doc",
   "openagents.docs.update": "Update doc",
   "openagents.docs.read": "Read doc",
   "openagents.docs.list": "List docs",

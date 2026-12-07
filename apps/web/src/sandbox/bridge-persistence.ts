@@ -488,9 +488,17 @@ export const flushPersistBatchToConvex = async (
           })
           live.hasUncompactedConvexDeltas = true
         } else {
+          const isTerminalKind =
+            kind === "completed" || kind === "failed" || kind === "cancelled"
+          const isBoundaryKind =
+            isTerminalKind ||
+            kind === "tool_call" ||
+            kind === "tool_result" ||
+            kind === "approval"
           if (
-            (kind === "completed" || kind === "failed" || kind === "cancelled") &&
-            (live.hasUncompactedConvexDeltas || live.convexDeltaTurnId === item.turnId)
+            isBoundaryKind &&
+            (live.hasUncompactedConvexDeltas ||
+              (isTerminalKind && live.convexDeltaTurnId === item.turnId))
           ) {
             const compacted = await convexBridge.compactStreamDeltas({
               accountId: item.accountId,

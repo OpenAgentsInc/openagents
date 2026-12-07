@@ -667,6 +667,45 @@ export const foldConvexSnapshotToSessionSnapshot = (
     createdAtMs: delta.createdMs
   }))
 
+  // Interleave ephemeral streamDeltas with same-turn durable events chronologically
+  // by createdAtMs so live thinking traces render before/between tool calls rather
+  // than being dumped at the tail after tool_result events.
+  const mergedEvents: Array<CloudChatEvent> = []
+  if (deltaEvents.length === 0) {
+    mergedEvents.push(...durableEvents)
+  } else {
+    let di = 0
+    let si = 0
+    while (di < durableEvents.length && si < deltaEvents.length) {
+      const durable = durableEvents[di]!
+      const delta = deltaEvents[si]!
+      const sameTurn = durable.turn === delta.turn
+      const isTurnHeader =
+        durable.kind === "user_message" || durable.kind === "started"
+      if (
+        sameTurn &&
+        !isTurnHeader &&
+        delta.createdAtMs > 0 &&
+        durable.createdAtMs > 0 &&
+        delta.createdAtMs < durable.createdAtMs
+      ) {
+        mergedEvents.push(delta)
+        si += 1
+      } else {
+        mergedEvents.push(durable)
+        di += 1
+      }
+    }
+    while (di < durableEvents.length) {
+      mergedEvents.push(durableEvents[di]!)
+      di += 1
+    }
+    while (si < deltaEvents.length) {
+      mergedEvents.push(deltaEvents[si]!)
+      si += 1
+    }
+  }
+
   const effectiveActivityMs = turnAnalysis.effectiveActivityMs
   const effectiveNowMs = opts?.nowMs ?? Date.now()
   const folded = foldCloudEventsToSnapshot(
@@ -681,7 +720,7 @@ export const foldConvexSnapshotToSessionSnapshot = (
           ...(conv.projectId !== undefined ? { projectId: conv.projectId } : {})
         }
       : null,
-    [...durableEvents, ...deltaEvents],
+    mergedEvents,
     {
       defaultCwd: conv?.workspace || latestTurn?.workspace || "",
       defaultModel,

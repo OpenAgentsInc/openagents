@@ -122,8 +122,8 @@ export const DEFAULT_CALLBACK_URL = (process.env["OA_CONTROL_PLANE_EVENTS_URL"] 
 export const MAX_HISTORY_ENTRIES = 4000
 export const PERSIST_DEBOUNCE_MS = 250
 export const PERSIST_DELTA_CHECKPOINT_MS = Math.max(
-  250,
-  Number(process.env["OA_PERSIST_DELTA_CHECKPOINT_MS"] ?? "4000")
+  100,
+  Number(process.env["OA_PERSIST_DELTA_CHECKPOINT_MS"] ?? "250")
 )
 export const PERSIST_DELTA_CHECKPOINT_BYTES = Math.max(
   256,

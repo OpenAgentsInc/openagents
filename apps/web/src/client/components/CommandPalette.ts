@@ -199,7 +199,7 @@ const buildItems = (props: CommandPaletteProps): ReadonlyArray<PaletteActionItem
       keywords: "enter exit zen mode focus timeline",
       group: "View",
       icon: mode === "zen" ? "minimize-2" : "maximize-2",
-      shortcut: "⌘⇧Z",
+      shortcut: "⌘⌥Z",
       ...(mode === "zen" ? { active: true } : {})
     },
     {
@@ -209,7 +209,7 @@ const buildItems = (props: CommandPaletteProps): ReadonlyArray<PaletteActionItem
       keywords: `cycle activity log mode ${mode} timeline`,
       group: "View",
       icon: "sliders",
-      shortcut: "⌘⇧L"
+      shortcut: "⌘⌥L"
     },
     {
       kind: "action",

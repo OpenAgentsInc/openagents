@@ -268,6 +268,12 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       yield* play.click(Locator.testId("thread-find-close"))
       yield* TestClock.adjust("20 millis")
 
+      // Cmd+Shift+Z (macOS Redo) must NOT silently trap the user in Zen mode
+      yield* play.press("z", { meta: true, shift: true })
+      yield* play.expectIgnored()
+      yield* TestClock.adjust("20 millis")
+      yield* play.expect(Locator.attr("data-sidebar-open", "true")).toExist()
+
       // Toggle Zen Mode collapses sidebar
       yield* play.press("k", { meta: true })
       yield* TestClock.adjust("20 millis")
@@ -275,8 +281,8 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.attr("data-sidebar-open", "false")).toExist()
 
-      // Exit Zen mode via mod+shift+z document shortcut
-      yield* play.press("z", { meta: true, shift: true })
+      // Exit Zen mode via mod+alt+z document shortcut
+      yield* play.press("z", { meta: true, alt: true })
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.attr("data-sidebar-open", "true")).toExist()
 

@@ -485,8 +485,8 @@ export const DEFAULT_KEYBINDING_DESCRIPTORS: ReadonlyArray<KeybindingCommandDesc
     command: "view.toggleZenMode",
     label: "Toggle Zen Mode",
     category: "Timeline",
-    defaultKey: "mod+shift+z",
-    defaultWhen: "threadOpen && !modalOpen",
+    defaultKey: "mod+alt+z",
+    defaultWhen: "threadOpen && !modalOpen && !editableFocus",
     description: "Hides side panels and tool activity so you can focus."
   },
   {
@@ -494,7 +494,7 @@ export const DEFAULT_KEYBINDING_DESCRIPTORS: ReadonlyArray<KeybindingCommandDesc
     label: "Cycle Activity Log",
     category: "Timeline",
     defaultKey: "mod+alt+l",
-    defaultWhen: "threadOpen && !modalOpen",
+    defaultWhen: "threadOpen && !modalOpen && !editableFocus",
     description: "Cycles through All, Errors, None and Zen."
   },
   // Composer

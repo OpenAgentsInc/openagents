@@ -377,7 +377,9 @@ export const filterActivityItemsForMode = <T extends ActivityFilterableItem>(
 
 // ---- Preferences Local Persistence ----
 
-const ACTIVITY_MODE_STORAGE_KEY = "openagents:activity-log-mode:v1"
+// Bump to v2 so browsers accidentally trapped in "zen" by the old Cmd+Shift+Z
+// (macOS Redo) shortcut automatically recover to "show_all" on load.
+const ACTIVITY_MODE_STORAGE_KEY = "openagents:activity-log-mode:v2"
 const MINIMAP_STORAGE_KEY = "openagents:timeline-minimap:v1"
 const ADVANCED_PROJECT_VIEW_STORAGE_KEY = "openagents:advanced-project-view:v1"
 const AUTO_SETTLE_DAYS_STORAGE_KEY = "openagents:auto-settle-days:v1"
@@ -390,7 +392,9 @@ export const readLocalActivityLogMode = (): ActivityLogDisplayMode => {
   if (typeof window === "undefined") return "show_all"
   try {
     const raw = window.localStorage.getItem(ACTIVITY_MODE_STORAGE_KEY)
-    if (raw === "show_all" || raw === "hide_successful" || raw === "hide_all" || raw === "zen") {
+    // Focus/zen mode is intentionally session-scoped so fresh tabs/reloads never
+    // silently boot with thinking traces and tool steps hidden.
+    if (raw === "show_all" || raw === "hide_successful" || raw === "hide_all") {
       return raw
     }
   } catch {
@@ -402,6 +406,7 @@ export const readLocalActivityLogMode = (): ActivityLogDisplayMode => {
 export const writeLocalActivityLogMode = (mode: ActivityLogDisplayMode): void => {
   if (typeof window === "undefined") return
   try {
+    if (mode === "zen") return
     window.localStorage.setItem(ACTIVITY_MODE_STORAGE_KEY, mode)
   } catch {
     // ignore storage errors
