@@ -68,7 +68,11 @@ export const QCloudTunnelInvite = Schema.Struct({
   exp: Schema.Number,
   label: Schema.optional(Schema.String),
   zdr: Schema.optional(Schema.Boolean),
-  att: Schema.optional(QCloudAttestationKind)
+  att: Schema.optional(QCloudAttestationKind),
+  /** Optional base64url-encoded 1184-byte FIPS 203 ML-KEM-768 encapsulation key for hybrid PQ KEX (#14442 Wave P2). */
+  pq: Schema.optional(Schema.String),
+  /** If true, host refuses classical X25519-only v1 downgrade and requires hybrid X25519+ML-KEM-768. */
+  pqRequired: Schema.optional(Schema.Boolean)
 })
 export type QCloudTunnelInvite = typeof QCloudTunnelInvite.Type
 
@@ -284,7 +288,9 @@ export const validateCloudTunnelInvite = (
     exp: invite.exp,
     ...(label !== undefined ? { label } : {}),
     ...(typeof invite.zdr === "boolean" ? { zdr: invite.zdr } : {}),
-    ...(invite.att !== undefined ? { att: invite.att } : {})
+    ...(invite.att !== undefined ? { att: invite.att } : {}),
+    ...(typeof invite.pq === "string" && invite.pq.trim().length > 0 ? { pq: invite.pq.trim() } : {}),
+    ...(typeof invite.pqRequired === "boolean" ? { pqRequired: invite.pqRequired } : {})
   }
 }
 
@@ -303,7 +309,7 @@ export const decodeCloudTunnelInvite = (
   opts?: { readonly allowLoopbackRelay?: boolean | undefined }
 ): QCloudTunnelInvite => {
   const trimmed = rawInvite.trim()
-  if (trimmed.length <= CLOUD_TUNNEL_INVITE_PREFIX.length || trimmed.length > 2048) {
+  if (trimmed.length <= CLOUD_TUNNEL_INVITE_PREFIX.length || trimmed.length > 4096) {
     throw new Error("Invalid oat1_ cloud tunnel invite length.")
   }
   if (!trimmed.startsWith(CLOUD_TUNNEL_INVITE_PREFIX)) {

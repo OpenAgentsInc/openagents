@@ -17,11 +17,16 @@
 #load "@coax/crypto/hkdf.coax";
 #load "@coax/crypto/chacha20_poly1305.coax";
 #load "@coax/net/udp_wan.coax";
+#load "@coax/p2p/handshake_pqc_kem.coax";
+#load "@coax/p2p/transport_utp_e2ee.coax";
+#load "@coax/p2p/net_report.coax";
 
-HTUN_MSG_CLAIM_REQ :: cast(u8) 0x10;
-HTUN_MSG_CLAIM_OK  :: cast(u8) 0x11;
-HTUN_MSG_CLAIM_ERR :: cast(u8) 0x12;
-HTUN_MSG_DATA      :: cast(u8) 0x20;
+HTUN_MSG_CLAIM_REQ    :: cast(u8) 0x10;
+HTUN_MSG_CLAIM_OK     :: cast(u8) 0x11;
+HTUN_MSG_CLAIM_ERR    :: cast(u8) 0x12;
+HTUN_MSG_CLAIM_REQ_V2 :: cast(u8) 0x13; // Hybrid X25519 + ML-KEM-768 (1185 bytes)
+HTUN_MSG_DATA         :: cast(u8) 0x20; // Relay WS encrypted frame (nonce[3] = 0)
+HTUN_MSG_DATA_UDP     :: cast(u8) 0x21; // Direct-UDP uTP encrypted frame (nonce[3] = 1)
 
 HTUN_FT_REQ_HEAD       :: cast(u8) 0x01;
 HTUN_FT_REQ_BODY       :: cast(u8) 0x02;
@@ -33,12 +38,24 @@ HTUN_FT_PONG           :: cast(u8) 0x07;
 HTUN_FT_HOST_TELEMETRY :: cast(u8) 0x08;
 HTUN_FT_P2P_OFFER      :: cast(u8) 0x09;
 HTUN_FT_P2P_ANSWER     :: cast(u8) 0x0a;
+HTUN_FT_P2P_FALLBACK   :: cast(u8) 0x0b;
 
 HTUN_FLAG_END_STREAM :: cast(u8) 0x01;
 
-HTUN_MAX_STREAMS :: 4;
-HTUN_REQ_CAP     :: 524288;
-HTUN_CHUNK_MAX   :: 16384;
+HTUN_MAX_STREAMS    :: 4;
+HTUN_REQ_CAP        :: 524288;
+HTUN_CHUNK_MAX      :: 16384;
+HTUN_FAILOVER_SLOTS :: 16;
+
+HtunPendingUdpFrame :: struct {
+  used: bool;
+  udp_seq: u64;
+  stream_id: u32;
+  frame_type: u8;
+  flags: u8;
+  plen: int;
+  payload: [HTUN_CHUNK_MAX] u8;
+}
 
 HtunStream :: struct {
   active: bool;
@@ -80,16 +97,32 @@ HtunSession :: struct {
   att_kind: [16] u8; natt_kind: int;
   att_report_data_hex: [64] u8; natt_report_data: int;
   att_quote_b64: [8192] u8; natt_quote_b64: int;
-  // Optional accountless P2P direct-UDP hole-punch state (#14414 Wave C4)
+  // Hybrid Post-Quantum X25519 + ML-KEM-768 KEX state (#14442 Wave P2)
+  pqc_enabled: bool;
+  require_pqc: bool;
+  kex_mode: int;
+  host_mlkem_ek: [P2P_MLKEM768_EK_LEN] u8;
+  host_mlkem_dk: [P2P_MLKEM768_DK_LEN] u8;
+  // Optional accountless P2P direct-UDP uTP + PathSelector state (#14414 Wave C4 / #14442 Wave P2)
   p2p_udp_fd: int;
   p2p_udp_port: int;
   p2p_advertise_ip: [64] u8; np2p_advertise_ip: int;
+  p2p_probe_host: [64] u8; np2p_probe_host: int;
+  p2p_probe_port: int;
   p2p_client_nonce_hex: [32] u8; np2p_client_nonce: int;
   p2p_host_nonce_hex: [32] u8; np2p_host_nonce: int;
   p2p_expect_cli_mac: [32] u8;
   p2p_host_mac: [32] u8;
   p2p_active: bool;
   p2p_verified: bool;
+  p2p_has_peer: bool;
+  p2p_peer_ep: UdpEndpoint;
+  p2p_utp_ready: bool;
+  p2p_utp: [1] P2pUtpCarrier;
+  udp_tx_seq: u64;
+  udp_last_rx_seq: u64;
+  p2p_failover_next: int;
+  p2p_failover: [HTUN_FAILOVER_SLOTS] HtunPendingUdpFrame;
   streams: [HTUN_MAX_STREAMS] HtunStream;
 }
 
@@ -128,6 +161,42 @@ htun_b64url_encode :: (raw: string, out: [] u8) -> int {
   return n;
 }
 
+// Formats the single-use `oat1_<base64url(json)>` invite with optional hybrid ML-KEM-768 ek (`pq`).
+htun_format_invite_ext :: (
+  relay_origin: string,
+  sid_hex: string,
+  host_pk_hex: string,
+  claim_secret_hex: string,
+  exp_ms: int,
+  label: string,
+  zdr: bool,
+  pq_ek_b64url: string,
+  require_pqc: bool,
+  out: [] u8
+) -> int {
+  jb: [3072] u8; o: [1] Jo; jo_start(o[..], jb[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "v"); jo_int(o[..], 1);
+  jo_key(o[..], "r"); jo_str(o[..], relay_origin);
+  jo_key(o[..], "s"); jo_str(o[..], sid_hex);
+  jo_key(o[..], "h"); jo_str(o[..], host_pk_hex);
+  jo_key(o[..], "k"); jo_str(o[..], claim_secret_hex);
+  jo_key(o[..], "exp"); jo_int(o[..], exp_ms);
+  if label.count > 0 { jo_key(o[..], "label"); jo_str(o[..], label); }
+  jo_key(o[..], "zdr"); jo_bool(o[..], zdr);
+  if pq_ek_b64url.count > 0 {
+    jo_key(o[..], "pq"); jo_str(o[..], pq_ek_b64url);
+    if require_pqc { jo_key(o[..], "pqRequired"); jo_bool(o[..], true); }
+  }
+  jo_end(o[..]);
+  if o[0].bad { return -1; }
+  if out.count < 16 { return -1; }
+  n := hs_cat(out, 0, "oat1_");
+  enc_n := htun_b64url_encode(cast(string) jb[0..<o[0].n], out[n..<out.count]);
+  if enc_n <= 0 { return -1; }
+  return n + enc_n;
+}
+
 // Formats the single-use `oat1_<base64url(json)>` invite matching `packages/shared/src/agent-q-routing.ts`.
 htun_format_invite :: (
   relay_origin: string,
@@ -139,23 +208,7 @@ htun_format_invite :: (
   zdr: bool,
   out: [] u8
 ) -> int {
-  jb: [1024] u8; o: [1] Jo; jo_start(o[..], jb[..]);
-  jo_obj(o[..]);
-  jo_key(o[..], "v"); jo_int(o[..], 1);
-  jo_key(o[..], "r"); jo_str(o[..], relay_origin);
-  jo_key(o[..], "s"); jo_str(o[..], sid_hex);
-  jo_key(o[..], "h"); jo_str(o[..], host_pk_hex);
-  jo_key(o[..], "k"); jo_str(o[..], claim_secret_hex);
-  jo_key(o[..], "exp"); jo_int(o[..], exp_ms);
-  if label.count > 0 { jo_key(o[..], "label"); jo_str(o[..], label); }
-  jo_key(o[..], "zdr"); jo_bool(o[..], zdr);
-  jo_end(o[..]);
-  if o[0].bad { return -1; }
-  if out.count < 16 { return -1; }
-  n := hs_cat(out, 0, "oat1_");
-  enc_n := htun_b64url_encode(cast(string) jb[0..<o[0].n], out[n..<out.count]);
-  if enc_n <= 0 { return -1; }
-  return n + enc_n;
+  return htun_format_invite_ext(relay_origin, sid_hex, host_pk_hex, claim_secret_hex, exp_ms, label, zdr, "", false, out);
 }
 
 // Converts https://host[:p] -> wss://host[:p]/v1/tunnel/host?sid=... (or http:// -> ws://).
@@ -340,13 +393,77 @@ htun_parse_ipv4 :: (s: string, out4: [] u8) -> bool {
   return true;
 }
 
-// Processes a Phase-1 `CLAIM_REQ` (`0x10`, 97 bytes), derives session keys, BURNS `claim_secret` & `host_sk`,
-// and writes the 33-byte `CLAIM_OK` (`0x11`) response into `reply_out`. Returns 33 on success, -1 on refusal.
+// Processes a Phase-1 `CLAIM_REQ` (`0x10`, 97 bytes, classical X25519) or `CLAIM_REQ_V2`
+// (`0x13`, 1185 bytes, hybrid X25519 + ML-KEM-768), enforcing `#authority` `p2p_kex_admit`
+// downgrade refusal, derives directional session keys, BURNS `claim_secret`, `host_sk`, &
+// `host_mlkem_dk`, and writes the 33-byte `CLAIM_OK` (`0x11`) response into `reply_out`.
 htun_handle_claim_req :: (sess: [] HtunSession, raw: [] u8, now_ms: int, reply_out: [] u8) -> int {
-  if sess[0].claimed || raw.count != 97 || raw[0] != HTUN_MSG_CLAIM_REQ || reply_out.count < 33 {
+  if sess[0].claimed || raw.count < 1 || reply_out.count < 33 {
     return -1;
   }
   if sess[0].claim_deadline_ms > 0 && now_ms > sess[0].claim_deadline_ms {
+    return -1;
+  }
+  is_v2 := raw[0] == HTUN_MSG_CLAIM_REQ_V2;
+  if is_v2 {
+    if !sess[0].pqc_enabled || raw.count != 1185 { return -1; }
+    if p2p_kex_admit(sess[0].require_pqc, P2P_KEX_MODE_HYBRID_MLKEM768_V2, true) != P2P_KEX_OK {
+      return -1;
+    }
+    client_pk := raw[1..<33];
+    client_eph_pk := raw[33..<65];
+    mlkem_ct := raw[65..<1153];
+    got_mac := raw[1153..<1185];
+    exp_mac: [32] u8;
+    defer { secure_zero(exp_mac[..]); }
+    if !p2p_hybrid_claim_mac(
+      sess[0].claim_secret[..], sess[0].sid_hex[..], sess[0].host_pk[..],
+      client_pk, client_eph_pk, mlkem_ct, exp_mac[..]
+    ) {
+      return -1;
+    }
+    if cb_ct_equal(got_mac, exp_mac[..]) != CB_MAX64 {
+      return -1;
+    }
+    x_shared: [32] u8;
+    pq_shared: [32] u8;
+    defer { secure_zero(x_shared[..]); secure_zero(pq_shared[..]); }
+    if !x25519_ecdh(sess[0].host_sk[..], client_eph_pk, x_shared[..]) {
+      return -1;
+    }
+    if !p2p_hybrid_host_decaps(sess[0].host_mlkem_dk[..], mlkem_ct, pq_shared[..]) {
+      return -1;
+    }
+    if !p2p_hybrid_derive_keys(
+      sess[0].claim_secret[..], x_shared[..], pq_shared[..], sess[0].sid_hex[..],
+      sess[0].host_pk[..], client_pk, client_eph_pk,
+      sess[0].c2h_key[..], sess[0].h2c_key[..]
+    ) {
+      return -1;
+    }
+    secure_zero(sess[0].claim_secret[..]);
+    secure_zero(sess[0].claim_secret_hex[..]);
+    secure_zero(sess[0].host_sk[..]);
+    secure_zero(sess[0].host_mlkem_dk[..]);
+    for i: 0..<32 { sess[0].pinned_client_pk[i] = client_pk[i]; }
+    sess[0].claimed = true;
+    sess[0].kex_mode = P2P_KEX_MODE_HYBRID_MLKEM768_V2;
+    sess[0].tx_seq = 0;
+    sess[0].last_rx_seq = 0;
+    sess[0].udp_tx_seq = 0;
+    sess[0].udp_last_rx_seq = 0;
+    sess[0].last_activity_ms = now_ms;
+    reply_out[0] = HTUN_MSG_CLAIM_OK;
+    if !p2p_hybrid_confirm_mac(sess[0].h2c_key[..], sess[0].sid_hex[..], sess[0].host_pk[..], sess[0].pinned_client_pk[..], reply_out[1..<33]) {
+      return -1;
+    }
+    return 33;
+  }
+
+  if raw.count != 97 || raw[0] != HTUN_MSG_CLAIM_REQ {
+    return -1;
+  }
+  if p2p_kex_admit(sess[0].require_pqc, P2P_KEX_MODE_X25519_V1, false) != P2P_KEX_OK {
     return -1;
   }
   client_pk := raw[1..<33];
@@ -372,14 +489,18 @@ htun_handle_claim_req :: (sess: [] HtunSession, raw: [] u8, now_ms: int, reply_o
   ) {
     return -1;
   }
-  // Immediately burn one-time claim secret & ephemeral host secret key!
+  // Immediately burn one-time claim secret & ephemeral host secret keys!
   secure_zero(sess[0].claim_secret[..]);
   secure_zero(sess[0].claim_secret_hex[..]);
   secure_zero(sess[0].host_sk[..]);
+  secure_zero(sess[0].host_mlkem_dk[..]);
   for i: 0..<32 { sess[0].pinned_client_pk[i] = client_pk[i]; }
   sess[0].claimed = true;
+  sess[0].kex_mode = P2P_KEX_MODE_X25519_V1;
   sess[0].tx_seq = 0;
   sess[0].last_rx_seq = 0;
+  sess[0].udp_tx_seq = 0;
+  sess[0].udp_last_rx_seq = 0;
   sess[0].last_activity_ms = now_ms;
 
   reply_out[0] = HTUN_MSG_CLAIM_OK;
@@ -432,23 +553,26 @@ HtunParsedFrame :: struct {
   payload_len: int;
 }
 
-// Opens & authenticates a Phase-2 encrypted frame, enforcing strictly monotonic `seq > last_rx_seq`.
+// Opens & authenticates a Phase-2 encrypted frame on path `0` (WS `0x20`, nonce[3]=0) or
+// path `1` (Direct-UDP uTP `0x21`, nonce[3]=1), enforcing strictly monotonic `seq > last_rx_seq`.
 // Plaintext payload lands in `plain_out[10..<10 + payload_len]`.
-htun_open_frame :: (
+htun_open_frame_path :: (
   key32: [] u8,
+  path_id: u8,
   last_rx_seq: u64,
   wire: [] u8,
   plain_out: [] u8
 ) -> HtunParsedFrame {
   res := HtunParsedFrame.{};
-  if wire.count < 9 + 10 + 16 || wire[0] != HTUN_MSG_DATA { return res; }
+  exp_msg := ifx path_id == 1 then HTUN_MSG_DATA_UDP else HTUN_MSG_DATA;
+  if wire.count < 9 + 10 + 16 || wire[0] != exp_msg { return res; }
   seq := htun_get_be64(wire, 1);
   if seq <= last_rx_seq { return res; }
   ct_len := wire.count - 9;
   pt_len := ct_len - 16;
   if plain_out.count < pt_len { return res; }
   nonce: [12] u8;
-  nonce[0] = 0; nonce[1] = 0; nonce[2] = 0; nonce[3] = 0;
+  nonce[0] = 0; nonce[1] = 0; nonce[2] = 0; nonce[3] = path_id;
   htun_put_be64(nonce[..], 4, seq);
   if chacha20_poly1305_open(
     key32[0..<32], nonce[..], wire[0..<9], wire[9..<wire.count],
@@ -470,9 +594,36 @@ htun_open_frame :: (
   return res;
 }
 
-htun_send_enc :: (
+htun_open_frame :: (
+  key32: [] u8,
+  last_rx_seq: u64,
+  wire: [] u8,
+  plain_out: [] u8
+) -> HtunParsedFrame {
+  return htun_open_frame_path(key32, 0, last_rx_seq, wire, plain_out);
+}
+
+// Pumps pending uTP TX segments onto the bound UDP socket toward the verified peer.
+htun_pump_utp_tx :: (sess: [] HtunSession, utp_tx_ring: [] u8, now_us: int) #effects(all) {
+  if !sess[0].p2p_utp_ready || !sess[0].p2p_has_peer || sess[0].p2p_udp_fd < 0 || utp_tx_ring.count < P2P_UTP_RING_LEN {
+    return;
+  }
+  pkt: [2048] u8;
+  for _: 0..<32 {
+    pn := bt_utp_poll_send(sess[0].p2p_utp[0].utp[..], utp_tx_ring, now_us, pkt[..]);
+    if pn <= 0 { break; }
+    _ = udp_send_ep(sess[0].p2p_udp_fd, sess[0].p2p_peer_ep, pkt[0..<pn]);
+    sess[0].p2p_utp[0].direct_packets_tx += 1;
+  }
+}
+
+// Sends an encrypted Phase-2 frame over WS relay (`force_relay = true` or when #authority
+// BiasedRttPathSelector selects Relay) or over direct encrypted BEP 29 uTP UDP when upgraded.
+htun_send_enc_ex :: (
   rc: [] RelayConn,
   sess: [] HtunSession,
+  utp_tx_ring: [] u8,
+  force_relay: bool,
   stream_id: u32,
   frame_type: u8,
   flags: u8,
@@ -480,20 +631,60 @@ htun_send_enc :: (
   plain_scratch: [] u8,
   wire_scratch: [] u8
 ) -> bool #effects(all) {
-  sess[0].tx_seq += 1;
-  pb: [1] u8;
-  // Copy string bytes into slice view via plain_scratch[10..] inside htun_seal_frame?
-  // Convert string safely via temporary slice wrapper
-  pbuf := plain_scratch[10..<10 + payload.count];
   if 10 + payload.count > plain_scratch.count { return false; }
-  for i: 0..<payload.count { pbuf[i] = payload[i]; }
-  // Seal directly (note: htun_seal_frame copies payload -> plain_scratch[10..], so pass a non-overlapping slice or seal in-place)
   inner_len := 10 + payload.count;
   if wire_scratch.count < 9 + inner_len + 16 { return false; }
+  for i: 0..<payload.count { plain_scratch[10 + i] = payload[i]; }
   htun_put_be32(plain_scratch, 0, stream_id);
   plain_scratch[4] = frame_type;
   plain_scratch[5] = flags;
   htun_put_be32(plain_scratch, 6, cast(u32) payload.count);
+
+  now_us := cxsock_now_ms() * 1000;
+  use_direct := false;
+  if !force_relay && sess[0].p2p_verified && sess[0].p2p_has_peer && sess[0].p2p_utp_ready &&
+     sess[0].p2p_udp_fd >= 0 && utp_tx_ring.count >= P2P_UTP_RING_LEN {
+    if p2p_utp_choose_tx_path(sess[0].p2p_utp[..], now_us) == P2P_TX_DIRECT {
+      use_direct = true;
+    }
+  }
+
+  if use_direct {
+    sess[0].udp_tx_seq += 1;
+    seq := sess[0].udp_tx_seq;
+    wire_scratch[0] = HTUN_MSG_DATA_UDP;
+    htun_put_be64(wire_scratch, 1, seq);
+    nonce: [12] u8;
+    nonce[0] = 0; nonce[1] = 0; nonce[2] = 0; nonce[3] = 1;
+    htun_put_be64(nonce[..], 4, seq);
+    if chacha20_poly1305_seal(
+      sess[0].h2c_key[..], nonce[..], wire_scratch[0..<9], plain_scratch[0..<inner_len],
+      wire_scratch[9..<9 + inner_len + 16], false
+    ) != CCP_OK {
+      return false;
+    }
+    wire_len := 9 + inner_len + 16;
+    if p2p_utp_enqueue_frame(sess[0].p2p_utp[..], utp_tx_ring, wire_scratch[0..<wire_len]) > 0 {
+      // Retain in bounded ring for exact zero-loss failover replay on mid-stream UDP drop
+      if payload.count <= HTUN_CHUNK_MAX {
+        slot := sess[0].p2p_failover_next % HTUN_FAILOVER_SLOTS;
+        sess[0].p2p_failover_next += 1;
+        sess[0].p2p_failover[slot].used = true;
+        sess[0].p2p_failover[slot].udp_seq = seq;
+        sess[0].p2p_failover[slot].stream_id = stream_id;
+        sess[0].p2p_failover[slot].frame_type = frame_type;
+        sess[0].p2p_failover[slot].flags = flags;
+        sess[0].p2p_failover[slot].plen = payload.count;
+        for i: 0..<payload.count { sess[0].p2p_failover[slot].payload[i] = payload[i]; }
+      }
+      htun_pump_utp_tx(sess, utp_tx_ring, now_us);
+      return true;
+    }
+    // uTP TX window full -> mark direct degraded and fall through to warm WS relay!
+    p2p_utp_mark_direct_down(sess[0].p2p_utp[..]);
+  }
+
+  sess[0].tx_seq += 1;
   wire_scratch[0] = HTUN_MSG_DATA;
   htun_put_be64(wire_scratch, 1, sess[0].tx_seq);
   nonce: [12] u8;
@@ -505,13 +696,124 @@ htun_send_enc :: (
   ) != CCP_OK {
     return false;
   }
-  _ = pb[0];
+  if sess[0].p2p_utp_ready { sess[0].p2p_utp[0].relay_frames_tx += 1; }
   return relay_conn_send_binary(rc, cast(string) wire_scratch[0..<9 + inner_len + 16]);
+}
+
+htun_send_enc :: (
+  rc: [] RelayConn,
+  sess: [] HtunSession,
+  utp_tx_ring: [] u8,
+  stream_id: u32,
+  frame_type: u8,
+  flags: u8,
+  payload: string,
+  plain_scratch: [] u8,
+  wire_scratch: [] u8
+) -> bool #effects(all) {
+  return htun_send_enc_ex(rc, sess, utp_tx_ring, false, stream_id, frame_type, flags, payload, plain_scratch, wire_scratch);
+}
+
+// Replays any direct-UDP frames with `udp_seq > last_udp_rx_seq` in exact ascending order over WS relay.
+htun_replay_unacked_over_relay :: (
+  rc: [] RelayConn,
+  sess: [] HtunSession,
+  utp_tx_ring: [] u8,
+  last_udp_rx_seq: u64,
+  plain_scratch: [] u8,
+  wire_scratch: [] u8
+) #effects(all) {
+  p2p_utp_mark_direct_down(sess[0].p2p_utp[..]);
+  // Replay in ascending udp_seq order
+  prev_seq := last_udp_rx_seq;
+  for _: 0..<HTUN_FAILOVER_SLOTS {
+    best_idx := -1;
+    best_seq: u64 = 0;
+    for i: 0..<HTUN_FAILOVER_SLOTS {
+      if sess[0].p2p_failover[i].used && sess[0].p2p_failover[i].udp_seq > prev_seq {
+        if best_idx < 0 || sess[0].p2p_failover[i].udp_seq < best_seq {
+          best_idx = i;
+          best_seq = sess[0].p2p_failover[i].udp_seq;
+        }
+      }
+    }
+    if best_idx < 0 { break; }
+    prev_seq = best_seq;
+    f := sess[0].p2p_failover[best_idx..<best_idx + 1];
+    _ = htun_send_enc_ex(
+      rc, sess, utp_tx_ring, true,
+      f[0].stream_id, f[0].frame_type, f[0].flags,
+      cast(string) f[0].payload[0..<f[0].plen],
+      plain_scratch, wire_scratch
+    );
+    f[0].used = false;
+  }
+  for i: 0..<HTUN_FAILOVER_SLOTS { sess[0].p2p_failover[i].used = false; }
+}
+
+// Discovers external reflexive UDP (ip, port) via Wave P1 Relay QAD1 -> QAD2 echo.
+htun_discover_reflexive_udp :: (
+  udp_fd: int,
+  probe_host: string,
+  probe_port: int,
+  out_ip: [] u8,
+  out_port: [] int
+) -> int #effects(all) {
+  ip4: [4] u8;
+  if udp_fd < 0 || probe_port <= 0 || probe_port > 65535 || !htun_parse_ipv4(probe_host, ip4[..]) {
+    return -1;
+  }
+  tx_id: [12] u8;
+  if cxrand_draw(tx_id[..], 12) != 0 { return -1; }
+  req: [P2P_QAD_REQ_BYTES] u8;
+  rn := p2p_qad_encode_req(tx_id[..], 0, req[..]);
+  if rn != P2P_QAD_REQ_BYTES { return -1; }
+  target := udp_ep4(ip4[0], ip4[1], ip4[2], ip4[3], probe_port);
+  _ = udp_send_ep(udp_fd, target, req[..]);
+  deadline := cxsock_now_ms() + 450;
+  rx: [128] u8;
+  while cxsock_now_ms() < deadline {
+    rv := udp_recv_ep(udp_fd, rx[..]);
+    if rv.status == 0 && rv.bytes == P2P_QAD_RESP_BYTES {
+      obs := p2p_qad_decode_resp(rx[0..<rv.bytes], tx_id[..]);
+      if obs.ok && obs.family == P2P_QAD_FAM_IPV4 && obs.port > 0 {
+        dg: [16] u8;
+        n := 0;
+        n = hs_cat(out_ip, n, hs_itoa(cast(int) obs.addr[0], dg[..]));
+        n = hs_cat(out_ip, n, ".");
+        n = hs_cat(out_ip, n, hs_itoa(cast(int) obs.addr[1], dg[..]));
+        n = hs_cat(out_ip, n, ".");
+        n = hs_cat(out_ip, n, hs_itoa(cast(int) obs.addr[2], dg[..]));
+        n = hs_cat(out_ip, n, ".");
+        n = hs_cat(out_ip, n, hs_itoa(cast(int) obs.addr[3], dg[..]));
+        if out_port.count >= 1 { out_port[0] = obs.port; }
+        return n;
+      }
+    }
+    _ = cxproc_sleep_ms(5);
+  }
+  return -1;
+}
+
+// Parses "host:port" into out_host and returns port (or 0 on invalid).
+htun_parse_host_port :: (s: string, out_host: [] u8, out_nhost: [] int) -> int {
+  colon := -1;
+  for i: 0..<s.count {
+    if s[i] == ':' { colon = i; }
+  }
+  if colon <= 0 || colon + 1 >= s.count { return 0; }
+  port := hs_atoi(s[colon + 1..<s.count]);
+  if port <= 0 || port > 65535 { return 0; }
+  if out_nhost.count >= 1 {
+    out_nhost[0] = hs_set(out_host, s[0..<colon]);
+  }
+  return port;
 }
 
 htun_send_json_resp :: (
   rc: [] RelayConn,
   sess: [] HtunSession,
+  utp_tx_ring: [] u8,
   stream_id: u32,
   status: int,
   body: string,
@@ -525,8 +827,8 @@ htun_send_json_resp :: (
   jo_key(o[..], "content-type"); jo_str(o[..], "application/json");
   jo_end(o[..]);
   jo_end(o[..]);
-  _ = htun_send_enc(rc, sess, stream_id, HTUN_FT_RESP_HEAD, 0, cast(string) hb[0..<o[0].n], plain_scratch, wire_scratch);
-  _ = htun_send_enc(rc, sess, stream_id, HTUN_FT_RESP_BODY, HTUN_FLAG_END_STREAM, body, plain_scratch, wire_scratch);
+  _ = htun_send_enc(rc, sess, utp_tx_ring, stream_id, HTUN_FT_RESP_HEAD, 0, cast(string) hb[0..<o[0].n], plain_scratch, wire_scratch);
+  _ = htun_send_enc(rc, sess, utp_tx_ring, stream_id, HTUN_FT_RESP_BODY, HTUN_FLAG_END_STREAM, body, plain_scratch, wire_scratch);
 }
 
 htun_close_stream :: (sess: [] HtunSession, idx: int) #effects(all) {
@@ -582,6 +884,7 @@ htun_write_telemetry_json :: (h: [] HsHost, gw: [] HiGateway, fl: [] FlHost, ses
   jo_key(o[..], "activeModelId"); jo_str(o[..], "qwen4-35b-a3b");
   jo_key(o[..], "queueDepth"); jo_int(o[..], 0);
   jo_key(o[..], "transport"); jo_str(o[..], "e2ee_tunnel");
+  jo_key(o[..], "kexMode"); jo_str(o[..], ifx sess[0].kex_mode == P2P_KEX_MODE_HYBRID_MLKEM768_V2 then "hybrid_x25519_mlkem768_v2" else "x25519_v1");
   jo_key(o[..], "zdr"); jo_bool(o[..], sess[0].zdr);
   att_s := ifx sess[0].natt_kind > 0 then cast(string) sess[0].att_kind[0..<sess[0].natt_kind] else "none";
   jo_key(o[..], "attestationKind"); jo_str(o[..], att_s);
@@ -613,6 +916,7 @@ htun_dispatch_stream :: (
   gw: [] HiGateway,
   fl: [] FlHost,
   sess: [] HtunSession,
+  utp_tx_ring: [] u8,
   idx: int,
   plain_scratch: [] u8,
   wire_scratch: [] u8
@@ -624,7 +928,7 @@ htun_dispatch_stream :: (
   body := cast(string) s[0].req_buf[0..<s[0].req_len];
 
   if !htun_path_allowed(method, path) {
-    htun_send_json_resp(rc, sess, sid, 403, "{\"ok\":false,\"code\":\"path_not_allowed\"}", plain_scratch, wire_scratch);
+    htun_send_json_resp(rc, sess, utp_tx_ring, sid, 403, "{\"ok\":false,\"code\":\"path_not_allowed\"}", plain_scratch, wire_scratch);
     htun_close_stream(sess, idx);
     return;
   }
@@ -633,8 +937,8 @@ htun_dispatch_stream :: (
   if method == "GET" && path == "/v1/infer/info" {
     hi_refresh_status(gw);
     ib: [4096] u8; in_len := htun_write_telemetry_json(h, gw, fl, sess, ib[..]);
-    if in_len > 0 { htun_send_json_resp(rc, sess, sid, 200, cast(string) ib[0..<in_len], plain_scratch, wire_scratch); }
-    else { htun_send_json_resp(rc, sess, sid, 500, "{\"ok\":false,\"code\":\"encode_error\"}", plain_scratch, wire_scratch); }
+    if in_len > 0 { htun_send_json_resp(rc, sess, utp_tx_ring, sid, 200, cast(string) ib[0..<in_len], plain_scratch, wire_scratch); }
+    else { htun_send_json_resp(rc, sess, utp_tx_ring, sid, 500, "{\"ok\":false,\"code\":\"encode_error\"}", plain_scratch, wire_scratch); }
     htun_close_stream(sess, idx);
     return;
   }
@@ -642,8 +946,8 @@ htun_dispatch_stream :: (
   if method == "POST" && path == "/v1/infer/ensure" {
     hi_refresh_status(gw);
     ib: [4096] u8; in_len := htun_write_telemetry_json(h, gw, fl, sess, ib[..]);
-    if in_len > 0 { htun_send_json_resp(rc, sess, sid, 200, cast(string) ib[0..<in_len], plain_scratch, wire_scratch); }
-    else { htun_send_json_resp(rc, sess, sid, 503, "{\"ok\":false,\"code\":\"sidecar_unavailable\"}", plain_scratch, wire_scratch); }
+    if in_len > 0 { htun_send_json_resp(rc, sess, utp_tx_ring, sid, 200, cast(string) ib[0..<in_len], plain_scratch, wire_scratch); }
+    else { htun_send_json_resp(rc, sess, utp_tx_ring, sid, 503, "{\"ok\":false,\"code\":\"sidecar_unavailable\"}", plain_scratch, wire_scratch); }
     htun_close_stream(sess, idx);
     return;
   }
@@ -652,10 +956,10 @@ htun_dispatch_stream :: (
     busy := htun_has_active_chat(sess);
     if !busy { _ = hi_probe_loopback_props(gw, sess[0].upstream_port, 1200); }
     if gw[0].ncached_props > 0 {
-      htun_send_json_resp(rc, sess, sid, 200, cast(string) gw[0].cached_props[0..<gw[0].ncached_props], plain_scratch, wire_scratch);
+      htun_send_json_resp(rc, sess, utp_tx_ring, sid, 200, cast(string) gw[0].cached_props[0..<gw[0].ncached_props], plain_scratch, wire_scratch);
     } else {
       fb: [512] u8; fn := hi_write_fallback_props_json(gw, fb[..]);
-      htun_send_json_resp(rc, sess, sid, 200, cast(string) fb[0..<fn], plain_scratch, wire_scratch);
+      htun_send_json_resp(rc, sess, utp_tx_ring, sid, 200, cast(string) fb[0..<fn], plain_scratch, wire_scratch);
     }
     htun_close_stream(sess, idx);
     return;
@@ -681,19 +985,19 @@ htun_dispatch_stream :: (
     }
     rb: [128] u8; o: [1] Jo; jo_start(o[..], rb[..]);
     jo_obj(o[..]); jo_key(o[..], "ok"); jo_bool(o[..], true); jo_key(o[..], "cancelled"); jo_bool(o[..], cancelled); jo_end(o[..]);
-    htun_send_json_resp(rc, sess, sid, 200, cast(string) rb[0..<o[0].n], plain_scratch, wire_scratch);
+    htun_send_json_resp(rc, sess, utp_tx_ring, sid, 200, cast(string) rb[0..<o[0].n], plain_scratch, wire_scratch);
     htun_close_stream(sess, idx);
     return;
   }
 
   if method == "POST" && path == "/v1/workspace-context" && s[0].req_len > HI_WORKSPACE_CTX_CAP {
-    htun_send_json_resp(rc, sess, sid, 413, "{\"ok\":false,\"code\":\"payload_too_large\"}", plain_scratch, wire_scratch);
+    htun_send_json_resp(rc, sess, utp_tx_ring, sid, 413, "{\"ok\":false,\"code\":\"payload_too_large\"}", plain_scratch, wire_scratch);
     htun_close_stream(sess, idx);
     return;
   }
 
   if method == "POST" && path == "/v1/prefix-prewarm" && htun_has_active_chat(sess) {
-    htun_send_json_resp(rc, sess, sid, 409, "{\"ok\":false,\"code\":\"gpu_busy\"}", plain_scratch, wire_scratch);
+    htun_send_json_resp(rc, sess, utp_tx_ring, sid, 409, "{\"ok\":false,\"code\":\"gpu_busy\"}", plain_scratch, wire_scratch);
     htun_close_stream(sess, idx);
     return;
   }
@@ -706,7 +1010,7 @@ htun_dispatch_stream :: (
   for c: "127.0.0.1" { _ = cxsock_host_push(cast(int) c); }
   up := cxsock_connect(sess[0].upstream_port, 2000);
   if up < 0 {
-    htun_send_json_resp(rc, sess, sid, 503, "{\"ok\":false,\"code\":\"upstream_offline\"}", plain_scratch, wire_scratch);
+    htun_send_json_resp(rc, sess, utp_tx_ring, sid, 503, "{\"ok\":false,\"code\":\"upstream_offline\"}", plain_scratch, wire_scratch);
     htun_close_stream(sess, idx);
     return;
   }
@@ -743,6 +1047,7 @@ htun_dispatch_stream :: (
 htun_emit_upstream_resp_head :: (
   rc: [] RelayConn,
   sess: [] HtunSession,
+  utp_tx_ring: [] u8,
   stream_id: u32,
   hdr_text: string,
   plain_scratch: [] u8,
@@ -769,7 +1074,165 @@ htun_emit_upstream_resp_head :: (
   jo_key(o[..], "content-type"); jo_str(o[..], ct);
   jo_end(o[..]);
   jo_end(o[..]);
-  _ = htun_send_enc(rc, sess, stream_id, HTUN_FT_RESP_HEAD, 0, cast(string) jb[0..<o[0].n], plain_scratch, wire_scratch);
+  _ = htun_send_enc(rc, sess, utp_tx_ring, stream_id, HTUN_FT_RESP_HEAD, 0, cast(string) jb[0..<o[0].n], plain_scratch, wire_scratch);
+}
+
+// Dispatches a decrypted inner Phase-2 frame arriving from EITHER WS relay or Direct-UDP uTP.
+htun_handle_inner_frame :: (
+  rc: [] RelayConn,
+  h: [] HsHost,
+  gw: [] HiGateway,
+  fl: [] FlHost,
+  sess: [] HtunSession,
+  utp_tx_ring: [] u8,
+  pf: HtunParsedFrame,
+  payload_s: string,
+  plain_scratch: [] u8,
+  wire_scratch: [] u8
+) #effects(all) {
+  if pf.frame_type == HTUN_FT_PING {
+    _ = htun_send_enc(rc, sess, utp_tx_ring, 0, HTUN_FT_PONG, 0, payload_s, plain_scratch, wire_scratch);
+  } else if pf.frame_type == HTUN_FT_P2P_FALLBACK {
+    // Client reported mid-stream UDP failure -> replay un-delivered frames over warm WS relay!
+    last_rx: u64 = 0;
+    fnodes: [32] JvNode; fdv: [1] Jv;
+    if jv_parse(fdv[..], payload_s, fnodes[..]) && jv_kind(fdv[0], 0) == JV_OBJECT {
+      ln := jv_get(fdv[0], 0, "lastUdpRxSeq");
+      if ln >= 0 {
+        lv := jv_int(fdv[0], ln, 0);
+        if lv > 0 { last_rx = cast(u64) lv; }
+      }
+    }
+    htun_replay_unacked_over_relay(rc, sess, utp_tx_ring, last_rx, plain_scratch, wire_scratch);
+  } else if pf.frame_type == HTUN_FT_P2P_OFFER {
+    // Accountless P2P Direct-UDP upgrade signaling (#14414 Wave C4 / #14442 Wave P2)
+    pnodes: [64] JvNode; pdv: [1] Jv;
+    if jv_parse(pdv[..], payload_s, pnodes[..]) && jv_kind(pdv[0], 0) == JV_OBJECT {
+      cip_b: [64] u8; cnonce_b: [64] u8;
+      cip_n := hs_jstr(pdv[0], 0, "ip", cip_b[..]);
+      cnonce_n := hs_jstr(pdv[0], 0, "nonceHex", cnonce_b[..]);
+      cport_node := jv_get(pdv[0], 0, "port");
+      cport := ifx cport_node >= 0 then jv_int(pdv[0], cport_node, 0) else 0;
+      if cnonce_n == 32 && cport > 0 && cport <= 65535 {
+        if sess[0].p2p_udp_fd < 0 {
+          uh := cxudp2_bind(CXSOCK_IPV4, 0, 0);
+          if uh >= 0 {
+            sess[0].p2p_udp_fd = uh;
+            sess[0].p2p_udp_port = cxudp2_port(uh);
+            // Auto-discover reflexive external (ip, port) via Wave P1 QAD probe if configured!
+            if sess[0].np2p_probe_host > 0 && sess[0].p2p_probe_port > 0 {
+              disc_ip: [64] u8; disc_port: [1] int;
+              dn := htun_discover_reflexive_udp(
+                uh, cast(string) sess[0].p2p_probe_host[0..<sess[0].np2p_probe_host],
+                sess[0].p2p_probe_port, disc_ip[..], disc_port[..]
+              );
+              if dn > 0 && disc_port[0] > 0 {
+                sess[0].np2p_advertise_ip = hs_set(sess[0].p2p_advertise_ip[..], cast(string) disc_ip[0..<dn]);
+                sess[0].p2p_udp_port = disc_port[0];
+              }
+            }
+          }
+        }
+        hnonce_raw: [16] u8;
+        if sess[0].p2p_udp_fd >= 0 && sess[0].p2p_udp_port > 0 && cxrand_draw(hnonce_raw[..], 16) == 0 {
+          r_hn := hex_encode_checked(cast(string) hnonce_raw[..], sess[0].p2p_host_nonce_hex[..], false);
+          if r_hn.error == NC_OK {
+            for i: 0..<32 { sess[0].p2p_client_nonce_hex[i] = cnonce_b[i]; }
+            sess[0].np2p_client_nonce = 32;
+            sess[0].np2p_host_nonce = 32;
+            ok_c := htun_p2p_probe_mac(sess[0].c2h_key[..], sess[0].sid_hex[..], sess[0].p2p_client_nonce_hex[..], sess[0].p2p_host_nonce_hex[..], sess[0].p2p_expect_cli_mac[..]);
+            ok_h := htun_p2p_probe_mac(sess[0].h2c_key[..], sess[0].sid_hex[..], sess[0].p2p_client_nonce_hex[..], sess[0].p2p_host_nonce_hex[..], sess[0].p2p_host_mac[..]);
+            if ok_c && ok_h {
+              sess[0].p2p_active = true;
+              sess[0].p2p_verified = false;
+              sess[0].p2p_has_peer = false;
+              sess[0].p2p_utp_ready = p2p_utp_carrier_init(sess[0].p2p_utp[..], 2000, 1, 25000, cxsock_now_ms() * 1000);
+              // Proactively punch outbound UDP packet toward offered client IPv4:port
+              ip4: [4] u8;
+              if cip_n > 0 && htun_parse_ipv4(cast(string) cip_b[0..<cip_n], ip4[..]) {
+                pkt: [36] u8;
+                pkt[0] = 'P'; pkt[1] = '2'; pkt[2] = 'P'; pkt[3] = '1';
+                for i: 0..<32 { pkt[4 + i] = sess[0].p2p_host_mac[i]; }
+                _ = udp_send_ep(sess[0].p2p_udp_fd, udp_ep4(ip4[0], ip4[1], ip4[2], ip4[3], cport), pkt[..]);
+              }
+              ans_b: [256] u8; ao: [1] Jo; jo_start(ao[..], ans_b[..]);
+              jo_obj(ao[..]);
+              jo_key(ao[..], "ok"); jo_bool(ao[..], true);
+              jo_key(ao[..], "ip"); jo_str(ao[..], cast(string) sess[0].p2p_advertise_ip[0..<sess[0].np2p_advertise_ip]);
+              jo_key(ao[..], "port"); jo_int(ao[..], sess[0].p2p_udp_port);
+              jo_key(ao[..], "nonceHex"); jo_str(ao[..], cast(string) sess[0].p2p_host_nonce_hex[..]);
+              jo_key(ao[..], "utp"); jo_bool(ao[..], true);
+              jo_end(ao[..]);
+              _ = htun_send_enc_ex(rc, sess, utp_tx_ring, true, 0, HTUN_FT_P2P_ANSWER, 0, cast(string) ans_b[0..<ao[0].n], plain_scratch, wire_scratch);
+            }
+          }
+        } else {
+          _ = htun_send_enc_ex(rc, sess, utp_tx_ring, true, 0, HTUN_FT_P2P_ANSWER, 0, "{\"ok\":false,\"code\":\"udp_bind_failed\"}", plain_scratch, wire_scratch);
+        }
+      }
+    }
+  } else if pf.frame_type == HTUN_FT_CANCEL_STREAM {
+    si := htun_find_stream(sess, pf.stream_id);
+    if si >= 0 { htun_close_stream(sess, si); }
+  } else if pf.frame_type == HTUN_FT_REQ_HEAD {
+    si := htun_find_stream(sess, pf.stream_id);
+    if si < 0 {
+      for k: 0..<HTUN_MAX_STREAMS {
+        if !sess[0].streams[k].active { si = k; break; }
+      }
+    }
+    if si < 0 {
+      htun_send_json_resp(rc, sess, utp_tx_ring, pf.stream_id, 503, "{\"ok\":false,\"code\":\"too_many_streams\"}", plain_scratch, wire_scratch);
+    } else {
+      htun_close_stream(sess, si);
+      sess[0].streams[si].active = true;
+      sess[0].streams[si].stream_id = pf.stream_id;
+      nodes: [256] JvNode; dv: [1] Jv;
+      if !jv_parse(dv[..], payload_s, nodes[..]) || jv_kind(dv[0], 0) != JV_OBJECT {
+        htun_send_json_resp(rc, sess, utp_tx_ring, pf.stream_id, 400, "{\"ok\":false,\"code\":\"bad_req_head\"}", plain_scratch, wire_scratch);
+        htun_close_stream(sess, si);
+      } else {
+        d := dv[0];
+        mb: [16] u8; pb: [256] u8;
+        sess[0].streams[si].nmethod = hs_set(sess[0].streams[si].method[..], cast(string) mb[0..<hs_jstr(d, 0, "method", mb[..])]);
+        sess[0].streams[si].npath   = hs_set(sess[0].streams[si].path[..], cast(string) pb[0..<hs_jstr(d, 0, "path", pb[..])]);
+        hdr_node := jv_get(d, 0, "headers");
+        if hdr_node >= 0 && jv_kind(d, hdr_node) == JV_OBJECT {
+          sk_b: [96] u8; rq_b: [96] u8; ct_b: [96] u8;
+          skn := hs_jstr(d, hdr_node, "x-oa-session-key", sk_b[..]);
+          if skn == 0 { skn = hs_jstr(d, hdr_node, "X-OA-Session-Key", sk_b[..]); }
+          sess[0].streams[si].nsession_key = hs_set(sess[0].streams[si].session_key[..], cast(string) sk_b[0..<skn]);
+          rqn := hs_jstr(d, hdr_node, "x-oa-request-id", rq_b[..]);
+          if rqn == 0 { rqn = hs_jstr(d, hdr_node, "X-OA-Request-Id", rq_b[..]); }
+          sess[0].streams[si].nreq_id = hs_set(sess[0].streams[si].req_id[..], cast(string) rq_b[0..<rqn]);
+          ctn := hs_jstr(d, hdr_node, "content-type", ct_b[..]);
+          if ctn == 0 { ctn = hs_jstr(d, hdr_node, "Content-Type", ct_b[..]); }
+          sess[0].streams[si].ncontent_type = hs_set(sess[0].streams[si].content_type[..], cast(string) ct_b[0..<ctn]);
+        }
+        if (pf.flags & HTUN_FLAG_END_STREAM) != 0 {
+          sess[0].streams[si].req_done = true;
+          htun_dispatch_stream(rc, h, gw, fl, sess, utp_tx_ring, si, plain_scratch, wire_scratch);
+        }
+      }
+    }
+  } else if pf.frame_type == HTUN_FT_REQ_BODY {
+    si := htun_find_stream(sess, pf.stream_id);
+    if si >= 0 && !sess[0].streams[si].req_done {
+      if sess[0].streams[si].req_len + pf.payload_len > HTUN_REQ_CAP {
+        htun_send_json_resp(rc, sess, utp_tx_ring, pf.stream_id, 413, "{\"ok\":false,\"code\":\"request_too_large\"}", plain_scratch, wire_scratch);
+        htun_close_stream(sess, si);
+      } else {
+        for b: 0..<pf.payload_len {
+          sess[0].streams[si].req_buf[sess[0].streams[si].req_len + b] = payload_s[b];
+        }
+        sess[0].streams[si].req_len += pf.payload_len;
+        if (pf.flags & HTUN_FLAG_END_STREAM) != 0 {
+          sess[0].streams[si].req_done = true;
+          htun_dispatch_stream(rc, h, gw, fl, sess, utp_tx_ring, si, plain_scratch, wire_scratch);
+        }
+      }
+    }
+  }
 }
 
 // CLI subcommand: `openagents-host infer share --ephemeral [--relay URL] [--upstream-port 8093] ...`
@@ -791,6 +1254,9 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
   att_kind_arg := args_value(args, "--attestation-kind", "none");
   att_quote_file := args_value(args, "--attestation-quote-file", "");
   p2p_adv_ip := args_value(args, "--p2p-advertise-ip", "127.0.0.1");
+  p2p_probe_addr := args_value(args, "--udp-probe-addr", "");
+  require_pqc := args_has(args, "--require-pqc");
+  pqc_enabled := require_pqc || args_has(args, "--pqc");
 
   h_b: [1] HsHost; h := h_b[..];
   _ = hs_key(h[0].secret[..], h[0].x[..], h[0].xhex[..]);
@@ -809,8 +1275,15 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
   sess[0].p2p_udp_fd = -1;
   sess[0].upstream_port = up_port;
   sess[0].zdr = zdr;
+  sess[0].pqc_enabled = pqc_enabled;
+  sess[0].require_pqc = require_pqc;
   sess[0].nlabel = hs_set(sess[0].label[..], lbl);
   sess[0].np2p_advertise_ip = hs_set(sess[0].p2p_advertise_ip[..], p2p_adv_ip);
+  if p2p_probe_addr.count > 0 {
+    nh: [1] int;
+    sess[0].p2p_probe_port = htun_parse_host_port(p2p_probe_addr, sess[0].p2p_probe_host[..], nh[..]);
+    sess[0].np2p_probe_host = nh[0];
+  }
   sess[0].natt_kind = hs_set(sess[0].att_kind[..], "none");
 
   if att_kind_arg != "none" && att_kind_arg.count > 0 {
@@ -847,6 +1320,22 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
     tool_errln("infer share: X25519 keygen failed");
     return 1;
   }
+  pq_ek_b64_buf: [2048] u8;
+  pq_ek_b64_n := 0;
+  if sess[0].pqc_enabled {
+    pq_seed: [P2P_MLKEM768_SEED_LEN] u8;
+    defer { secure_zero(pq_seed[..]); }
+    if cxrand_draw(pq_seed[..], P2P_MLKEM768_SEED_LEN) != 0 ||
+       !p2p_hybrid_host_keygen(pq_seed[..], sess[0].host_mlkem_ek[..], sess[0].host_mlkem_dk[..]) {
+      tool_errln("infer share: ML-KEM-768 keygen failed");
+      return 1;
+    }
+    pq_ek_b64_n = htun_b64url_encode(cast(string) sess[0].host_mlkem_ek[..], pq_ek_b64_buf[..]);
+    if pq_ek_b64_n <= 0 {
+      tool_errln("infer share: ML-KEM-768 ek encode failed");
+      return 1;
+    }
+  }
   r_sid := hex_encode_checked(cast(string) sid_raw[..], sess[0].sid_hex[..], false);
   r_pk  := hex_encode_checked(cast(string) sess[0].host_pk[..], sess[0].host_pk_hex[..], false);
   r_cs  := hex_encode_checked(cast(string) sess[0].claim_secret[..], sess[0].claim_secret_hex[..], false);
@@ -879,11 +1368,12 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
   sess[0].ttl_deadline_ms = now_ms + ttl_s * 1000;
   sess[0].last_activity_ms = now_ms;
 
-  inv_b: [2048] u8;
-  inv_n := htun_format_invite(
+  inv_b: [4096] u8;
+  inv_n := htun_format_invite_ext(
     relay_origin, cast(string) sess[0].sid_hex[..],
     cast(string) sess[0].host_pk_hex[..], cast(string) sess[0].claim_secret_hex[..],
-    wall_ms + claim_s * 1000, lbl, zdr, inv_b[..]
+    wall_ms + claim_s * 1000, lbl, zdr,
+    cast(string) pq_ek_b64_buf[0..<pq_ek_b64_n], sess[0].require_pqc, inv_b[..]
   );
   if inv_n <= 0 {
     relay_conn_drop(rc);
@@ -903,11 +1393,15 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
   plain_scratch: [HTUN_CHUNK_MAX + 128] u8;
   wire_scratch: [HTUN_CHUNK_MAX + 256] u8;
   rx_plain: [RC_MSG_MAX] u8;
+  utp_tx_ring: [P2P_UTP_RING_LEN] u8;
+  utp_rx_ring: [P2P_UTP_RING_LEN] u8;
+  utp_frame_buf: [P2P_UTP_MAX_FRAME] u8;
 
   defer {
     for i: 0..<HTUN_MAX_STREAMS { htun_close_stream(sess, i); }
     if sess[0].p2p_udp_fd >= 0 { _ = cxudp2_close(sess[0].p2p_udp_fd); sess[0].p2p_udp_fd = -1; }
     secure_zero(sess[0].host_sk[..]);
+    secure_zero(sess[0].host_mlkem_dk[..]);
     secure_zero(sess[0].claim_secret[..]);
     secure_zero(sess[0].claim_secret_hex[..]);
     secure_zero(sess[0].c2h_key[..]);
@@ -923,9 +1417,11 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
     if !sess[0].claimed && now_ms >= sess[0].claim_deadline_ms { break; }
     if sess[0].claimed && now_ms - sess[0].last_activity_ms >= sess[0].idle_timeout_ms { break; }
 
-    has_up := false;
-    for i: 0..<HTUN_MAX_STREAMS {
-      if sess[0].streams[i].active && sess[0].streams[i].upstream_fd >= 0 { has_up = true; break; }
+    has_up := sess[0].p2p_active;
+    if !has_up {
+      for i: 0..<HTUN_MAX_STREAMS {
+        if sess[0].streams[i].active && sess[0].streams[i].upstream_fd >= 0 { has_up = true; break; }
+      }
     }
     ev := relay_conn_poll(rc, ifx has_up then 2 else 15);
     if ev == RC_CLOSED || ev == RC_FAIL { break; }
@@ -945,148 +1441,55 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
         // Immediately push encrypted HOST_TELEMETRY (0x08) after CLAIM_OK
         tb: [4096] u8; tn := htun_write_telemetry_json(h, gw, fl, sess, tb[..]);
         if tn > 0 {
-          _ = htun_send_enc(rc, sess, 0, HTUN_FT_HOST_TELEMETRY, 0, cast(string) tb[0..<tn], plain_scratch[..], wire_scratch[..]);
+          _ = htun_send_enc_ex(rc, sess, utp_tx_ring[..], true, 0, HTUN_FT_HOST_TELEMETRY, 0, cast(string) tb[0..<tn], plain_scratch[..], wire_scratch[..]);
         }
       } else {
-        pf := htun_open_frame(sess[0].c2h_key[..], sess[0].last_rx_seq, rc[0].text[0..<msg_n], rx_plain[..]);
+        pf := htun_open_frame_path(sess[0].c2h_key[..], 0, sess[0].last_rx_seq, rc[0].text[0..<msg_n], rx_plain[..]);
         if !pf.ok { break; }
         sess[0].last_rx_seq = pf.seq;
         payload_s := cast(string) rx_plain[10..<10 + pf.payload_len];
+        htun_handle_inner_frame(rc, h, gw, fl, sess, utp_tx_ring[..], pf, payload_s, plain_scratch[..], wire_scratch[..]);
+      }
+    }
 
-        if pf.frame_type == HTUN_FT_PING {
-          _ = htun_send_enc(rc, sess, 0, HTUN_FT_PONG, 0, payload_s, plain_scratch[..], wire_scratch[..]);
-        } else if pf.frame_type == HTUN_FT_P2P_OFFER {
-          // Accountless P2P Direct-UDP upgrade signaling (#14414 Wave C4)
-          pnodes: [64] JvNode; pdv: [1] Jv;
-          if jv_parse(pdv[..], payload_s, pnodes[..]) && jv_kind(pdv[0], 0) == JV_OBJECT {
-            cip_b: [64] u8; cnonce_b: [64] u8;
-            cip_n := hs_jstr(pdv[0], 0, "ip", cip_b[..]);
-            cnonce_n := hs_jstr(pdv[0], 0, "nonceHex", cnonce_b[..]);
-            cport_node := jv_get(pdv[0], 0, "port");
-            cport := ifx cport_node >= 0 then jv_int(pdv[0], cport_node, 0) else 0;
-            if cnonce_n == 32 && cport > 0 && cport <= 65535 {
-              if sess[0].p2p_udp_fd < 0 {
-                uh := cxudp2_bind(CXSOCK_IPV4, 0, 0);
-                if uh >= 0 {
-                  sess[0].p2p_udp_fd = uh;
-                  sess[0].p2p_udp_port = cxudp2_port(uh);
-                }
-              }
-              hnonce_raw: [16] u8;
-              if sess[0].p2p_udp_fd >= 0 && sess[0].p2p_udp_port > 0 && cxrand_draw(hnonce_raw[..], 16) == 0 {
-                r_hn := hex_encode_checked(cast(string) hnonce_raw[..], sess[0].p2p_host_nonce_hex[..], false);
-                if r_hn.error == NC_OK {
-                  for i: 0..<32 { sess[0].p2p_client_nonce_hex[i] = cnonce_b[i]; }
-                  sess[0].np2p_client_nonce = 32;
-                  sess[0].np2p_host_nonce = 32;
-                  ok_c := htun_p2p_probe_mac(sess[0].c2h_key[..], sess[0].sid_hex[..], sess[0].p2p_client_nonce_hex[..], sess[0].p2p_host_nonce_hex[..], sess[0].p2p_expect_cli_mac[..]);
-                  ok_h := htun_p2p_probe_mac(sess[0].h2c_key[..], sess[0].sid_hex[..], sess[0].p2p_client_nonce_hex[..], sess[0].p2p_host_nonce_hex[..], sess[0].p2p_host_mac[..]);
-                  if ok_c && ok_h {
-                    sess[0].p2p_active = true;
-                    sess[0].p2p_verified = false;
-                    // Proactively punch outbound UDP packet toward offered client IPv4:port
-                    ip4: [4] u8;
-                    if cip_n > 0 && htun_parse_ipv4(cast(string) cip_b[0..<cip_n], ip4[..]) {
-                      pkt: [36] u8;
-                      pkt[0] = 'P'; pkt[1] = '2'; pkt[2] = 'P'; pkt[3] = '1';
-                      for i: 0..<32 { pkt[4 + i] = sess[0].p2p_host_mac[i]; }
-                      _ = udp_send_ep(sess[0].p2p_udp_fd, udp_ep4(ip4[0], ip4[1], ip4[2], ip4[3], cport), pkt[..]);
-                    }
-                    ans_b: [256] u8; ao: [1] Jo; jo_start(ao[..], ans_b[..]);
-                    jo_obj(ao[..]);
-                    jo_key(ao[..], "ok"); jo_bool(ao[..], true);
-                    jo_key(ao[..], "ip"); jo_str(ao[..], cast(string) sess[0].p2p_advertise_ip[0..<sess[0].np2p_advertise_ip]);
-                    jo_key(ao[..], "port"); jo_int(ao[..], sess[0].p2p_udp_port);
-                    jo_key(ao[..], "nonceHex"); jo_str(ao[..], cast(string) sess[0].p2p_host_nonce_hex[..]);
-                    jo_end(ao[..]);
-                    _ = htun_send_enc(rc, sess, 0, HTUN_FT_P2P_ANSWER, 0, cast(string) ans_b[0..<ao[0].n], plain_scratch[..], wire_scratch[..]);
-                  }
-                }
-              } else {
-                _ = htun_send_enc(rc, sess, 0, HTUN_FT_P2P_ANSWER, 0, "{\"ok\":false,\"code\":\"udp_bind_failed\"}", plain_scratch[..], wire_scratch[..]);
-              }
-            }
-          }
-        } else if pf.frame_type == HTUN_FT_CANCEL_STREAM {
-          si := htun_find_stream(sess, pf.stream_id);
-          if si >= 0 { htun_close_stream(sess, si); }
-        } else if pf.frame_type == HTUN_FT_REQ_HEAD {
-          // Allocate stream slot
-          si := htun_find_stream(sess, pf.stream_id);
-          if si < 0 {
-            for k: 0..<HTUN_MAX_STREAMS {
-              if !sess[0].streams[k].active { si = k; break; }
-            }
-          }
-          if si < 0 {
-            htun_send_json_resp(rc, sess, pf.stream_id, 503, "{\"ok\":false,\"code\":\"too_many_streams\"}", plain_scratch[..], wire_scratch[..]);
-          } else {
-            htun_close_stream(sess, si);
-            sess[0].streams[si].active = true;
-            sess[0].streams[si].stream_id = pf.stream_id;
-            nodes: [256] JvNode; dv: [1] Jv;
-            if !jv_parse(dv[..], payload_s, nodes[..]) || jv_kind(dv[0], 0) != JV_OBJECT {
-              htun_send_json_resp(rc, sess, pf.stream_id, 400, "{\"ok\":false,\"code\":\"bad_req_head\"}", plain_scratch[..], wire_scratch[..]);
-              htun_close_stream(sess, si);
-            } else {
-              d := dv[0];
-              mb: [16] u8; pb: [256] u8;
-              sess[0].streams[si].nmethod = hs_set(sess[0].streams[si].method[..], cast(string) mb[0..<hs_jstr(d, 0, "method", mb[..])]);
-              sess[0].streams[si].npath   = hs_set(sess[0].streams[si].path[..], cast(string) pb[0..<hs_jstr(d, 0, "path", pb[..])]);
-              hdr_node := jv_get(d, 0, "headers");
-              if hdr_node >= 0 && jv_kind(d, hdr_node) == JV_OBJECT {
-                sk_b: [96] u8; rq_b: [96] u8; ct_b: [96] u8;
-                skn := hs_jstr(d, hdr_node, "x-oa-session-key", sk_b[..]);
-                if skn == 0 { skn = hs_jstr(d, hdr_node, "X-OA-Session-Key", sk_b[..]); }
-                sess[0].streams[si].nsession_key = hs_set(sess[0].streams[si].session_key[..], cast(string) sk_b[0..<skn]);
-                rqn := hs_jstr(d, hdr_node, "x-oa-request-id", rq_b[..]);
-                if rqn == 0 { rqn = hs_jstr(d, hdr_node, "X-OA-Request-Id", rq_b[..]); }
-                sess[0].streams[si].nreq_id = hs_set(sess[0].streams[si].req_id[..], cast(string) rq_b[0..<rqn]);
-                ctn := hs_jstr(d, hdr_node, "content-type", ct_b[..]);
-                if ctn == 0 { ctn = hs_jstr(d, hdr_node, "Content-Type", ct_b[..]); }
-                sess[0].streams[si].ncontent_type = hs_set(sess[0].streams[si].content_type[..], cast(string) ct_b[0..<ctn]);
-              }
-              if (pf.flags & HTUN_FLAG_END_STREAM) != 0 {
-                sess[0].streams[si].req_done = true;
-                htun_dispatch_stream(rc, h, gw, fl, sess, si, plain_scratch[..], wire_scratch[..]);
-              }
-            }
-          }
-        } else if pf.frame_type == HTUN_FT_REQ_BODY {
-          si := htun_find_stream(sess, pf.stream_id);
-          if si >= 0 && !sess[0].streams[si].req_done {
-            if sess[0].streams[si].req_len + pf.payload_len > HTUN_REQ_CAP {
-              htun_send_json_resp(rc, sess, pf.stream_id, 413, "{\"ok\":false,\"code\":\"request_too_large\"}", plain_scratch[..], wire_scratch[..]);
-              htun_close_stream(sess, si);
-            } else {
-              for b: 0..<pf.payload_len {
-                sess[0].streams[si].req_buf[sess[0].streams[si].req_len + b] = rx_plain[10 + b];
-              }
-              sess[0].streams[si].req_len += pf.payload_len;
-              if (pf.flags & HTUN_FLAG_END_STREAM) != 0 {
-                sess[0].streams[si].req_done = true;
-                htun_dispatch_stream(rc, h, gw, fl, sess, si, plain_scratch[..], wire_scratch[..]);
+    // Pump incoming direct-UDP authenticated hole-punch probes + #authority BEP 29 uTP encrypted frames!
+    if sess[0].claimed && sess[0].p2p_active && sess[0].p2p_udp_fd >= 0 {
+      now_us := cxsock_now_ms() * 1000;
+      udp_rx: [2048] u8;
+      for _: 0..<32 {
+        rv := udp_recv_ep(sess[0].p2p_udp_fd, udp_rx[..]);
+        if rv.status != 0 || rv.bytes <= 0 { break; }
+        if rv.bytes == 36 &&
+           udp_rx[0] == 'P' && udp_rx[1] == '2' && udp_rx[2] == 'P' && udp_rx[3] == '1' &&
+           cb_ct_equal(udp_rx[4..<36], sess[0].p2p_expect_cli_mac[..]) == CB_MAX64 {
+          sess[0].p2p_verified = true;
+          sess[0].p2p_has_peer = true;
+          sess[0].p2p_peer_ep = rv.from;
+          sess[0].last_activity_ms = now_ms;
+          reply_pkt: [36] u8;
+          reply_pkt[0] = 'P'; reply_pkt[1] = '2'; reply_pkt[2] = 'P'; reply_pkt[3] = '1';
+          for i: 0..<32 { reply_pkt[4 + i] = sess[0].p2p_host_mac[i]; }
+          _ = udp_send_ep(sess[0].p2p_udp_fd, rv.from, reply_pkt[..]);
+        } else if sess[0].p2p_verified && sess[0].p2p_utp_ready && bt_udp_packet_kind(udp_rx[0..<rv.bytes]) == BT_UDP_KIND_UTP {
+          sess[0].p2p_peer_ep = rv.from;
+          sess[0].p2p_has_peer = true;
+          got_u := p2p_utp_on_udp(sess[0].p2p_utp[..], utp_rx_ring[..], now_us, udp_rx[0..<rv.bytes]);
+          if got_u >= 0 {
+            sess[0].last_activity_ms = now_ms;
+            for fstep: 0..<16 {
+              fn := p2p_utp_pop_frame(sess[0].p2p_utp[..], utp_frame_buf[..]);
+              if fn <= 0 { break; }
+              pf := htun_open_frame_path(sess[0].c2h_key[..], 1, sess[0].udp_last_rx_seq, utp_frame_buf[0..<fn], rx_plain[..]);
+              if pf.ok {
+                sess[0].udp_last_rx_seq = pf.seq;
+                payload_s := cast(string) rx_plain[10..<10 + pf.payload_len];
+                htun_handle_inner_frame(rc, h, gw, fl, sess, utp_tx_ring[..], pf, payload_s, plain_scratch[..], wire_scratch[..]);
               }
             }
           }
         }
       }
-    }
-
-    // Pump incoming direct-UDP authenticated hole-punch probes
-    if sess[0].claimed && sess[0].p2p_active && sess[0].p2p_udp_fd >= 0 {
-      udp_rx: [128] u8;
-      rv := udp_recv_ep(sess[0].p2p_udp_fd, udp_rx[..]);
-      if rv.status == 0 && rv.bytes == 36 &&
-         udp_rx[0] == 'P' && udp_rx[1] == '2' && udp_rx[2] == 'P' && udp_rx[3] == '1' &&
-         cb_ct_equal(udp_rx[4..<36], sess[0].p2p_expect_cli_mac[..]) == CB_MAX64 {
-        sess[0].p2p_verified = true;
-        sess[0].last_activity_ms = now_ms;
-        reply_pkt: [36] u8;
-        reply_pkt[0] = 'P'; reply_pkt[1] = '2'; reply_pkt[2] = 'P'; reply_pkt[3] = '1';
-        for i: 0..<32 { reply_pkt[4 + i] = sess[0].p2p_host_mac[i]; }
-        _ = udp_send_ep(sess[0].p2p_udp_fd, rv.from, reply_pkt[..]);
-      }
+      htun_pump_utp_tx(sess, utp_tx_ring[..], now_us);
     }
 
     // Pump unbuffered loopback upstream responses -> encrypted RESP_HEAD / RESP_BODY frames
@@ -1112,7 +1515,7 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
                    sess[0].streams[i].resp_hdr_buf[hn - 2] == '\r' &&
                    sess[0].streams[i].resp_hdr_buf[hn - 1] == '\n' {
                   sess[0].streams[i].resp_hdr_done = true;
-                  htun_emit_upstream_resp_head(rc, sess, sid, cast(string) sess[0].streams[i].resp_hdr_buf[0..<hn], plain_scratch[..], wire_scratch[..]);
+                  htun_emit_upstream_resp_head(rc, sess, utp_tx_ring[..], sid, cast(string) sess[0].streams[i].resp_hdr_buf[0..<hn], plain_scratch[..], wire_scratch[..]);
                   body_off = b + 1;
                   break;
                 }
@@ -1126,7 +1529,7 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
                 if take > HTUN_CHUNK_MAX { take = HTUN_CHUNK_MAX; }
                 cb: [HTUN_CHUNK_MAX] u8;
                 for k: 0..<take { cb[k] = cast(u8) cxsock_byte(up, body_off + off + k); }
-                _ = htun_send_enc(rc, sess, sid, HTUN_FT_RESP_BODY, 0, cast(string) cb[0..<take], plain_scratch[..], wire_scratch[..]);
+                _ = htun_send_enc(rc, sess, utp_tx_ring[..], sid, HTUN_FT_RESP_BODY, 0, cast(string) cb[0..<take], plain_scratch[..], wire_scratch[..]);
                 off += take;
               }
             }
@@ -1137,7 +1540,7 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
               if take > HTUN_CHUNK_MAX { take = HTUN_CHUNK_MAX; }
               cb: [HTUN_CHUNK_MAX] u8;
               for k: 0..<take { cb[k] = cast(u8) cxsock_byte(up, off + k); }
-              _ = htun_send_enc(rc, sess, sid, HTUN_FT_RESP_BODY, 0, cast(string) cb[0..<take], plain_scratch[..], wire_scratch[..]);
+              _ = htun_send_enc(rc, sess, utp_tx_ring[..], sid, HTUN_FT_RESP_BODY, 0, cast(string) cb[0..<take], plain_scratch[..], wire_scratch[..]);
               off += take;
             }
           }
@@ -1145,9 +1548,9 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
           // Upstream EOF -> emit END_STREAM and free slot
           sid := sess[0].streams[i].stream_id;
           if !sess[0].streams[i].resp_hdr_done {
-            htun_send_json_resp(rc, sess, sid, 502, "{\"ok\":false,\"code\":\"empty_upstream\"}", plain_scratch[..], wire_scratch[..]);
+            htun_send_json_resp(rc, sess, utp_tx_ring[..], sid, 502, "{\"ok\":false,\"code\":\"empty_upstream\"}", plain_scratch[..], wire_scratch[..]);
           } else {
-            _ = htun_send_enc(rc, sess, sid, HTUN_FT_RESP_BODY, HTUN_FLAG_END_STREAM, "", plain_scratch[..], wire_scratch[..]);
+            _ = htun_send_enc(rc, sess, utp_tx_ring[..], sid, HTUN_FT_RESP_BODY, HTUN_FLAG_END_STREAM, "", plain_scratch[..], wire_scratch[..]);
           }
           htun_close_stream(sess, i);
         }

@@ -27,11 +27,14 @@ import {
   type QCloudAttestationKind,
   type QCloudTunnelInvite
 } from "@openagentsinc/shared/agent-q-routing.ts"
+import { probeReflexiveUdpAddress, UtpFramedPeer } from "./utpPeer.ts"
 
 const HTUN_MSG_CLAIM_REQ = 0x10
 const HTUN_MSG_CLAIM_OK = 0x11
 const HTUN_MSG_CLAIM_ERR = 0x12
+const HTUN_MSG_CLAIM_REQ_V2 = 0x13
 const HTUN_MSG_DATA = 0x20
+const HTUN_MSG_DATA_UDP = 0x21
 
 const HTUN_FT_REQ_HEAD = 0x01
 const HTUN_FT_REQ_BODY = 0x02
@@ -43,12 +46,28 @@ const HTUN_FT_PONG = 0x07
 const HTUN_FT_HOST_TELEMETRY = 0x08
 const HTUN_FT_P2P_OFFER = 0x09
 const HTUN_FT_P2P_ANSWER = 0x0a
+const HTUN_FT_P2P_FALLBACK = 0x0b
 
 const HTUN_FLAG_END_STREAM = 0x01
 const HTUN_REQ_CHUNK_BYTES = 16_384
 const HTUN_KEEPALIVE_MS = 15_000
 
 const X25519_SPKI_PREFIX = Buffer.from("302a300506032b656e032100", "hex")
+const MLKEM768_SPKI_PREFIX = Buffer.from("308204b2300b0609608648016503040402038204a100", "hex")
+const MLKEM768_EK_BYTES = 1184
+const MLKEM768_CT_BYTES = 1088
+
+export type RemoteTunnelKexMode = "x25519_v1" | "hybrid_x25519_mlkem768_v2"
+
+export interface RemoteTunnelTransportStats {
+  readonly kexMode: RemoteTunnelKexMode
+  readonly p2pStatus: "relay" | "direct_udp"
+  readonly relayTxFrames: number
+  readonly relayRxFrames: number
+  readonly directUdpTxFrames: number
+  readonly directUdpRxFrames: number
+  readonly relayDataFramesAfterUpgrade: number
+}
 
 /**
  * Computes canonical Confidential Computing TEE `report_data` binding (#14414 Wave C4):
@@ -259,6 +278,8 @@ export class RemoteTunnelTransport {
   readonly virtualOrigin: string
   readonly hostPubkeyHex: string
   readonly devicePubkeyHex: string
+  private readonly invite: QCloudTunnelInvite
+  private readonly kexMode: RemoteTunnelKexMode
   private readonly ws: WebSocket
   private readonly c2hKey: Buffer
   private readonly h2cKey: Buffer
@@ -268,11 +289,22 @@ export class RemoteTunnelTransport {
   private readonly requireHardwareAttestation?: boolean | undefined
   private txSeq = 0n
   private lastRxSeq = 0n
+  private udpTxSeq = 0n
+  private udpLastRxSeq = 0n
   private nextStreamId = 1
   private closed = false
   private telemetry: RemoteTunnelHostTelemetry
   private p2pStatus: "relay" | "direct_udp" = "relay"
   private p2pPeer: { readonly ip: string; readonly port: number } | null = null
+  private p2pSock: dgram.Socket | null = null
+  private p2pUtp: UtpFramedPeer | null = null
+  private p2pTickTimer: ReturnType<typeof setInterval> | null = null
+  private p2pUpgradedAtMs: number | null = null
+  private relayTxFrames = 0
+  private relayRxFrames = 0
+  private directUdpTxFrames = 0
+  private directUdpRxFrames = 0
+  private relayDataFramesAfterUpgrade = 0
   private p2pAnswerWaiter: ((answer: Record<string, unknown>) => void) | null = null
   private readonly streams = new Map<number, ActiveStreamState>()
   private readonly streamIdByRequestId = new Map<string, number>()
@@ -284,6 +316,7 @@ export class RemoteTunnelTransport {
 
   private constructor(init: {
     readonly invite: QCloudTunnelInvite
+    readonly kexMode: RemoteTunnelKexMode
     readonly devicePubkeyHex: string
     readonly ws: WebSocket
     readonly c2hKey: Buffer
@@ -295,6 +328,8 @@ export class RemoteTunnelTransport {
     readonly onTelemetry?: ((telemetry: RemoteTunnelHostTelemetry) => void) | undefined
     readonly onClose?: ((reason: string) => void) | undefined
   }) {
+    this.invite = init.invite
+    this.kexMode = init.kexMode
     this.sessionId = init.invite.s
     this.relayOrigin = init.invite.r
     this.virtualOrigin = makeE2eeTunnelVirtualOrigin(init.invite.s)
@@ -311,7 +346,7 @@ export class RemoteTunnelTransport {
 
     this.ws.addEventListener("message", (ev) => {
       const buf = Buffer.from(ev.data as ArrayBuffer)
-      this.handleEncryptedWireFrame(buf, init.invite)
+      this.handleEncryptedWireFrame(buf, init.invite, 0)
     })
     this.ws.addEventListener("close", () => {
       this.handleTransportClosed("tunnel_closed")
@@ -433,26 +468,70 @@ export class RemoteTunnelTransport {
       const ephPair = crypto.generateKeyPairSync("x25519")
       const clientEphPk = ephPair.publicKey.export({ format: "der", type: "spki" }).subarray(12)
 
-      const claimMac = crypto
-        .createHmac("sha256", claimSecret)
-        .update(
+      let kexMode: RemoteTunnelKexMode = "x25519_v1"
+      let mlkemShared: Buffer | null = null
+      if (typeof invite.pq === "string" && invite.pq.length > 0) {
+        const ekRaw = Buffer.from(invite.pq, "base64url")
+        if (ekRaw.length !== MLKEM768_EK_BYTES) {
+          throw new Error(`Invalid ML-KEM-768 encapsulation key length in invite (${ekRaw.length}).`)
+        }
+        const pqPubKey = crypto.createPublicKey({
+          key: Buffer.concat([MLKEM768_SPKI_PREFIX, ekRaw]),
+          format: "der",
+          type: "spki"
+        })
+        const encap = crypto.encapsulate(pqPubKey)
+        if (encap.ciphertext.length !== MLKEM768_CT_BYTES || encap.sharedKey.length !== 32) {
+          throw new Error("Unexpected ML-KEM-768 encapsulate output sizes.")
+        }
+        mlkemShared = Buffer.from(encap.sharedKey)
+        const ctHash = crypto.createHash("sha256").update(encap.ciphertext).digest()
+        const claimMacV2 = crypto
+          .createHmac("sha256", claimSecret)
+          .update(
+            Buffer.concat([
+              Buffer.from("oa-infer-tunnel-v2:claim:", "ascii"),
+              sidBytes,
+              hostPk,
+              clientDevicePk,
+              clientEphPk,
+              ctHash
+            ])
+          )
+          .digest()
+        kexMode = "hybrid_x25519_mlkem768_v2"
+        ws.send(
           Buffer.concat([
-            Buffer.from("oa-infer-tunnel-v1:claim:", "ascii"),
-            sidBytes,
-            hostPk,
+            Buffer.from([HTUN_MSG_CLAIM_REQ_V2]),
             clientDevicePk,
-            clientEphPk
+            clientEphPk,
+            encap.ciphertext,
+            claimMacV2
           ])
         )
-        .digest()
-
-      ws.send(Buffer.concat([Buffer.from([HTUN_MSG_CLAIM_REQ]), clientDevicePk, clientEphPk, claimMac]))
+      } else {
+        const claimMac = crypto
+          .createHmac("sha256", claimSecret)
+          .update(
+            Buffer.concat([
+              Buffer.from("oa-infer-tunnel-v1:claim:", "ascii"),
+              sidBytes,
+              hostPk,
+              clientDevicePk,
+              clientEphPk
+            ])
+          )
+          .digest()
+        ws.send(Buffer.concat([Buffer.from([HTUN_MSG_CLAIM_REQ]), clientDevicePk, clientEphPk, claimMac]))
+      }
 
       const claimReply = await waitNextMessage(timeoutMs)
       if (claimReply.length >= 1 && claimReply[0] === HTUN_MSG_CLAIM_ERR) {
-        throw new Error("Cloud GPU host rejected Phase-1 claim (invalid or expired invite).")
+        mlkemShared?.fill(0)
+        throw new Error("Cloud GPU host rejected Phase-1 claim (invalid, downgraded, or expired invite).")
       }
       if (claimReply.length !== 33 || claimReply[0] !== HTUN_MSG_CLAIM_OK) {
+        mlkemShared?.fill(0)
         throw new Error(`Malformed Phase-1 CLAIM_OK frame (${claimReply.length} bytes).`)
       }
 
@@ -465,24 +544,35 @@ export class RemoteTunnelTransport {
         privateKey: ephPair.privateKey,
         publicKey: hostPubKey
       })
+      const ikm = mlkemShared ? Buffer.concat([sharedSecret, mlkemShared]) : sharedSecret
+      const infoPrefix =
+        kexMode === "hybrid_x25519_mlkem768_v2"
+          ? "oa-infer-tunnel-v2:hybrid-mlkem768:keys:"
+          : "oa-infer-tunnel-v1:keys:"
       const info = Buffer.concat([
-        Buffer.from("oa-infer-tunnel-v1:keys:", "ascii"),
+        Buffer.from(infoPrefix, "ascii"),
         sidBytes,
         hostPk,
         clientDevicePk,
         clientEphPk
       ])
-      const okm = Buffer.from(crypto.hkdfSync("sha256", sharedSecret, claimSecret, info, 64))
+      const okm = Buffer.from(crypto.hkdfSync("sha256", ikm, claimSecret, info, 64))
       const c2hKey = Buffer.from(okm.subarray(0, 32))
       const h2cKey = Buffer.from(okm.subarray(32, 64))
       sharedSecret.fill(0)
+      mlkemShared?.fill(0)
+      ikm.fill(0)
       okm.fill(0)
 
+      const confirmPrefix =
+        kexMode === "hybrid_x25519_mlkem768_v2"
+          ? "oa-infer-tunnel-v2:confirm:"
+          : "oa-infer-tunnel-v1:confirm:"
       const expectedConfirm = crypto
         .createHmac("sha256", h2cKey)
         .update(
           Buffer.concat([
-            Buffer.from("oa-infer-tunnel-v1:confirm:", "ascii"),
+            Buffer.from(confirmPrefix, "ascii"),
             sidBytes,
             hostPk,
             clientDevicePk
@@ -552,6 +642,7 @@ export class RemoteTunnelTransport {
 
       const transport = new RemoteTunnelTransport({
         invite,
+        kexMode,
         devicePubkeyHex,
         ws,
         c2hKey,
@@ -566,7 +657,7 @@ export class RemoteTunnelTransport {
       transport.lastRxSeq = initialRxSeq
       // Replay any extra buffered frames arrived during handshake
       while (pendingMessages.length > 0) {
-        transport.handleEncryptedWireFrame(pendingMessages.shift()!, invite)
+        transport.handleEncryptedWireFrame(pendingMessages.shift()!, invite, 0)
       }
       return transport
     } catch (err) {
@@ -592,6 +683,10 @@ export class RemoteTunnelTransport {
     return this.lastPongAtMs
   }
 
+  getKexMode(): RemoteTunnelKexMode {
+    return this.kexMode
+  }
+
   getP2pStatus(): "relay" | "direct_udp" {
     return this.p2pStatus
   }
@@ -600,33 +695,64 @@ export class RemoteTunnelTransport {
     return this.p2pPeer
   }
 
+  getTransportStats(): RemoteTunnelTransportStats {
+    return {
+      kexMode: this.kexMode,
+      p2pStatus: this.p2pStatus,
+      relayTxFrames: this.relayTxFrames,
+      relayRxFrames: this.relayRxFrames,
+      directUdpTxFrames: this.directUdpTxFrames,
+      directUdpRxFrames: this.directUdpRxFrames,
+      relayDataFramesAfterUpgrade: this.relayDataFramesAfterUpgrade
+    }
+  }
+
   /**
-   * Accountless P2P Direct-UDP upgrade signaling (`P2P_OFFER 0x09` / `P2P_ANSWER 0x0A`, #14414 Wave C4).
-   * Exchanges ephemeral UDP endpoints inside the already-authenticated E2EE channel and verifies
-   * bidirectional direct UDP reachability via HMAC-SHA256 session-key probes, falling back cleanly
-   * to the E2EE WebSocket relay when symmetric NAT or cloud firewall blocks UDP.
+   * Accountless P2P Direct-UDP upgrade & real BEP 29 uTP data migration (#14442 Wave P2).
+   * - Optionally discovers reflexive external `(ip, port)` via Wave P1 Relay QAD (`QAD1`->`QAD2`).
+   * - Verifies bidirectional direct UDP reachability via HMAC-SHA256 session-key `P2P1` probes.
+   * - Keeps the UDP socket open and completes a BEP 29 uTP handshake (`ST_SYN`/`ST_STATE`)
+   *   so live `HTUN_MSG_DATA` (`REQ_HEAD`/`REQ_BODY`/`RESP_HEAD`/`RESP_BODY`) migrates off the
+   *   WS relay while the WS relay stays warm as automatic `Backup` failover.
    */
   async attemptP2pDirectUdpUpgrade(opts?: {
     readonly advertiseIp?: string | undefined
+    readonly udpProbeAddr?: { readonly ip: string; readonly port: number } | undefined
     readonly timeoutMs?: number | undefined
     readonly probeTargetPortOverride?: number | undefined
   }): Promise<RemoteTunnelP2pResult> {
     if (this.closed) {
       return { upgraded: false, status: "relay", reason: "tunnel_closed" }
     }
-    const timeoutMs = Math.max(150, Math.min(5_000, opts?.timeoutMs ?? 1_200))
+    this.teardownDirectUdp()
+    const timeoutMs = Math.max(150, Math.min(5_000, opts?.timeoutMs ?? 1_500))
     const clientNonceHex = crypto.randomBytes(16).toString("hex")
     const sock = dgram.createSocket("udp4")
+    let keepSocketOpen = false
     try {
       await new Promise<void>((resolve, reject) => {
         sock.once("error", reject)
         sock.bind(0, "0.0.0.0", () => resolve())
       })
       const localAddr = sock.address()
+      let advIp = opts?.advertiseIp?.trim() || "127.0.0.1"
+      let advPort = localAddr.port
+      if (opts?.udpProbeAddr) {
+        const reflexive = await probeReflexiveUdpAddress(
+          sock,
+          opts.udpProbeAddr.ip,
+          opts.udpProbeAddr.port,
+          Math.min(600, timeoutMs)
+        )
+        if (reflexive) {
+          advIp = reflexive.ip
+          advPort = reflexive.port
+        }
+      }
       const offerPayload = Buffer.from(
         JSON.stringify({
-          ip: opts?.advertiseIp?.trim() || "127.0.0.1",
-          port: localAddr.port,
+          ip: advIp,
+          port: advPort,
           nonceHex: clientNonceHex
         }),
         "utf8"
@@ -642,7 +768,7 @@ export class RemoteTunnelTransport {
           resolve(ans)
         }
       })
-      this.sendEncryptedFrame(0, HTUN_FT_P2P_OFFER, 0, offerPayload)
+      this.sendEncryptedFrameOnPath(0, HTUN_FT_P2P_OFFER, 0, offerPayload, 0)
       const answer = await answerPromise
       if (
         answer["ok"] !== true ||
@@ -671,15 +797,7 @@ export class RemoteTunnelTransport {
       const verified = await new Promise<{ readonly ok: boolean; readonly rttMs: number }>((resolve) => {
         let done = false
         let retryTimer: ReturnType<typeof setInterval> | null = null
-        const finish = (ok: boolean) => {
-          if (done) return
-          done = true
-          if (retryTimer) clearInterval(retryTimer)
-          clearTimeout(deadlineTimer)
-          resolve({ ok, rttMs: Math.max(0, Date.now() - t0) })
-        }
-        const deadlineTimer = setTimeout(() => finish(false), timeoutMs)
-        sock.on("message", (msg) => {
+        const onProbeMsg = (msg: Buffer) => {
           if (
             msg.length === 36 &&
             msg[0] === 0x50 &&
@@ -690,7 +808,17 @@ export class RemoteTunnelTransport {
           ) {
             finish(true)
           }
-        })
+        }
+        const finish = (ok: boolean) => {
+          if (done) return
+          done = true
+          if (retryTimer) clearInterval(retryTimer)
+          clearTimeout(deadlineTimer)
+          sock.off("message", onProbeMsg)
+          resolve({ ok, rttMs: Math.max(0, Date.now() - t0) })
+        }
+        const deadlineTimer = setTimeout(() => finish(false), timeoutMs)
+        sock.on("message", onProbeMsg)
         const sendProbe = () => {
           try {
             sock.send(probePkt, hostPort, hostIp)
@@ -699,26 +827,96 @@ export class RemoteTunnelTransport {
           }
         }
         sendProbe()
-        retryTimer = setInterval(sendProbe, 120)
+        retryTimer = setInterval(sendProbe, 80)
       })
-      if (verified.ok) {
-        this.p2pStatus = "direct_udp"
-        this.p2pPeer = { ip: hostIp, port: hostPort }
+      if (!verified.ok) {
+        this.p2pStatus = "relay"
+        this.p2pPeer = null
         return {
-          upgraded: true,
-          status: "direct_udp",
-          rttMs: verified.rttMs,
-          peer: this.p2pPeer
+          upgraded: false,
+          status: "relay",
+          reason: "udp_unreachable_fallback_relay"
         }
       }
-      this.p2pStatus = "relay"
-      this.p2pPeer = null
+
+      // Establish live BEP 29 uTP stream over the verified direct UDP socket!
+      let utpConnectedResolve: ((ok: boolean) => void) | null = null
+      const utpReadyPromise = new Promise<boolean>((resolve) => {
+        const t = setTimeout(() => {
+          utpConnectedResolve = null
+          resolve(false)
+        }, timeoutMs)
+        utpConnectedResolve = (ok) => {
+          clearTimeout(t)
+          utpConnectedResolve = null
+          resolve(ok)
+        }
+      })
+
+      const utpPeer = new UtpFramedPeer({
+        sendPacket: (pkt) => {
+          if (this.closed || this.p2pSock !== sock) return
+          try {
+            sock.send(pkt, hostPort, hostIp)
+          } catch {
+            // ignore send errors during teardown
+          }
+        },
+        onFrame: (wireFrame) => {
+          this.handleEncryptedWireFrame(wireFrame, this.invite, 1)
+        },
+        onConnected: () => {
+          utpConnectedResolve?.(true)
+        }
+      })
+
+      this.p2pSock = sock
+      this.p2pUtp = utpPeer
+      sock.on("message", (msg) => {
+        if (this.closed || this.p2pUtp !== utpPeer) return
+        // Ignore stale P2P1 echoes; pass BEP 29 uTP datagrams to UtpFramedPeer
+        if (msg.length === 36 && msg[0] === 0x50 && msg[1] === 0x32 && msg[2] === 0x50 && msg[3] === 0x31) {
+          return
+        }
+        utpPeer.onUdpPacket(msg)
+      })
+      sock.on("error", () => {
+        if (this.p2pStatus === "direct_udp") {
+          this.fallbackToRelay("udp_socket_error")
+        }
+      })
+
+      this.p2pTickTimer = setInterval(() => {
+        if (this.closed || this.p2pUtp !== utpPeer) return
+        utpPeer.tick()
+      }, 25)
+      this.p2pTickTimer.unref?.()
+      utpPeer.startConnect()
+
+      const utpConnected = await utpReadyPromise
+      if (!utpConnected) {
+        this.teardownDirectUdp()
+        this.p2pStatus = "relay"
+        this.p2pPeer = null
+        return {
+          upgraded: false,
+          status: "relay",
+          reason: "utp_handshake_timeout_fallback_relay"
+        }
+      }
+
+      keepSocketOpen = true
+      this.p2pStatus = "direct_udp"
+      this.p2pPeer = { ip: hostIp, port: hostPort }
+      this.p2pUpgradedAtMs = Date.now()
       return {
-        upgraded: false,
-        status: "relay",
-        reason: "udp_unreachable_fallback_relay"
+        upgraded: true,
+        status: "direct_udp",
+        rttMs: verified.rttMs,
+        peer: this.p2pPeer
       }
     } catch (err) {
+      this.teardownDirectUdp()
       this.p2pStatus = "relay"
       this.p2pPeer = null
       return {
@@ -727,25 +925,67 @@ export class RemoteTunnelTransport {
         reason: err instanceof Error ? err.message : String(err)
       }
     } finally {
-      try {
-        sock.close()
-      } catch {
-        // ignore
+      if (!keepSocketOpen) {
+        try {
+          sock.close()
+        } catch {
+          // ignore
+        }
       }
     }
   }
 
-  private sendEncryptedFrame(
+  /**
+   * Fails back immediately from Direct-UDP uTP to the warm WS relay, notifying the host of the
+   * exact `udpLastRxSeq` so any un-delivered direct frames are replayed in order with 0 lost tokens.
+   */
+  fallbackToRelay(reason = "udp_path_lost"): void {
+    const wasDirect = this.p2pStatus === "direct_udp"
+    this.teardownDirectUdp()
+    this.p2pStatus = "relay"
+    this.p2pPeer = null
+    if (wasDirect && !this.closed && this.ws.readyState === WebSocket.OPEN) {
+      try {
+        const payload = Buffer.from(
+          JSON.stringify({
+            reason,
+            lastUdpRxSeq: Number(this.udpLastRxSeq)
+          }),
+          "utf8"
+        )
+        this.sendEncryptedFrameOnPath(0, HTUN_FT_P2P_FALLBACK, 0, payload, 0)
+      } catch {
+        // ignore if ws already closing
+      }
+    }
+  }
+
+  private teardownDirectUdp(): void {
+    if (this.p2pTickTimer) {
+      clearInterval(this.p2pTickTimer)
+      this.p2pTickTimer = null
+    }
+    this.p2pUtp = null
+    if (this.p2pSock) {
+      try {
+        this.p2pSock.close()
+      } catch {
+        // ignore
+      }
+      this.p2pSock = null
+    }
+  }
+
+  private sendEncryptedFrameOnPath(
     streamId: number,
     frameType: number,
     flags: number,
-    payload: Uint8Array
-  ): void {
+    payload: Uint8Array,
+    pathId: 0 | 1
+  ): boolean {
     if (this.closed) {
       throw new Error("Cloud GPU E2EE tunnel is closed.")
     }
-    this.txSeq += 1n
-    const seq = this.txSeq
     const inner = Buffer.allocUnsafe(10 + payload.byteLength)
     inner.writeUInt32BE(streamId >>> 0, 0)
     inner[4] = frameType & 0xff
@@ -754,10 +994,13 @@ export class RemoteTunnelTransport {
     if (payload.byteLength > 0) {
       Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength).copy(inner, 10)
     }
+
+    const seq = pathId === 1 ? (this.udpTxSeq += 1n) : (this.txSeq += 1n)
     const aad = Buffer.allocUnsafe(9)
-    aad[0] = HTUN_MSG_DATA
+    aad[0] = pathId === 1 ? HTUN_MSG_DATA_UDP : HTUN_MSG_DATA
     aad.writeBigUInt64BE(seq, 1)
     const nonce = Buffer.alloc(12)
+    nonce[3] = pathId
     nonce.writeBigUInt64BE(seq, 4)
     const cipher = crypto.createCipheriv("chacha20-poly1305", this.c2hKey, nonce, {
       authTagLength: 16
@@ -766,25 +1009,77 @@ export class RemoteTunnelTransport {
     const ct = cipher.update(inner)
     const fin = cipher.final()
     const tag = cipher.getAuthTag()
-    this.ws.send(Buffer.concat([aad, ct, fin, tag]))
+    const wire = Buffer.concat([aad, ct, fin, tag])
+
+    if (pathId === 1) {
+      if (!this.p2pUtp || !this.p2pUtp.isConnected()) {
+        return false
+      }
+      const ok = this.p2pUtp.sendFrame(wire)
+      if (ok) {
+        this.directUdpTxFrames += 1
+      }
+      return ok
+    }
+    this.ws.send(wire)
+    this.relayTxFrames += 1
+    if (
+      this.p2pUpgradedAtMs !== null &&
+      this.p2pStatus === "direct_udp" &&
+      (frameType === HTUN_FT_REQ_HEAD ||
+        frameType === HTUN_FT_REQ_BODY ||
+        frameType === HTUN_FT_RESP_HEAD ||
+        frameType === HTUN_FT_RESP_BODY)
+    ) {
+      this.relayDataFramesAfterUpgrade += 1
+    }
+    return true
   }
 
-  private handleEncryptedWireFrame(wire: Buffer, invite: QCloudTunnelInvite): void {
+  private sendEncryptedFrame(
+    streamId: number,
+    frameType: number,
+    flags: number,
+    payload: Uint8Array
+  ): void {
+    if (this.p2pStatus === "direct_udp" && this.p2pUtp?.isConnected()) {
+      if (this.sendEncryptedFrameOnPath(streamId, frameType, flags, payload, 1)) {
+        return
+      }
+      this.fallbackToRelay("utp_send_failed")
+    }
+    this.sendEncryptedFrameOnPath(streamId, frameType, flags, payload, 0)
+  }
+
+  private handleEncryptedWireFrame(
+    wire: Buffer,
+    invite: QCloudTunnelInvite,
+    pathId: 0 | 1
+  ): void {
     if (this.closed) return
-    if (wire.length < 35 || wire[0] !== HTUN_MSG_DATA) {
-      this.handleTransportClosed("protocol_error")
+    const expectedMsg = pathId === 1 ? HTUN_MSG_DATA_UDP : HTUN_MSG_DATA
+    if (wire.length < 35 || wire[0] !== expectedMsg) {
+      if (pathId === 0) this.handleTransportClosed("protocol_error")
       return
     }
     const seq = wire.readBigUInt64BE(1)
-    if (seq <= this.lastRxSeq) {
-      this.handleTransportClosed("replay_seq_error")
-      return
+    if (pathId === 1) {
+      if (seq <= this.udpLastRxSeq) return
+      this.udpLastRxSeq = seq
+      this.directUdpRxFrames += 1
+    } else {
+      if (seq <= this.lastRxSeq) {
+        this.handleTransportClosed("replay_seq_error")
+        return
+      }
+      this.lastRxSeq = seq
+      this.relayRxFrames += 1
     }
-    this.lastRxSeq = seq
     let inner: Buffer
     try {
       const aad = wire.subarray(0, 9)
       const nonce = Buffer.alloc(12)
+      nonce[3] = pathId
       nonce.writeBigUInt64BE(seq, 4)
       const ct = wire.subarray(9, wire.length - 16)
       const tag = wire.subarray(wire.length - 16)
@@ -795,11 +1090,11 @@ export class RemoteTunnelTransport {
       decipher.setAuthTag(tag)
       inner = Buffer.concat([decipher.update(ct), decipher.final()])
     } catch {
-      this.handleTransportClosed("aead_auth_failed")
+      if (pathId === 0) this.handleTransportClosed("aead_auth_failed")
       return
     }
     if (inner.length < 10) {
-      this.handleTransportClosed("truncated_frame")
+      if (pathId === 0) this.handleTransportClosed("truncated_frame")
       return
     }
     const streamId = inner.readUInt32BE(0)
@@ -807,8 +1102,16 @@ export class RemoteTunnelTransport {
     const flags = inner[5]!
     const plen = inner.readUInt32BE(6)
     if (plen !== inner.length - 10) {
-      this.handleTransportClosed("bad_frame_length")
+      if (pathId === 0) this.handleTransportClosed("bad_frame_length")
       return
+    }
+    if (
+      pathId === 0 &&
+      this.p2pUpgradedAtMs !== null &&
+      this.p2pStatus === "direct_udp" &&
+      (frameType === HTUN_FT_RESP_HEAD || frameType === HTUN_FT_RESP_BODY)
+    ) {
+      this.relayDataFramesAfterUpgrade += 1
     }
     const payload = inner.subarray(10)
 
@@ -939,8 +1242,16 @@ export class RemoteTunnelTransport {
     if (!st) return false
     this.cleanupStreamMap(streamId, st)
     if (!this.closed) {
+      // Dual-path preemption: fire CANCEL_STREAM on BOTH direct UDP (if active) AND warm WS relay!
+      if (this.p2pStatus === "direct_udp" && this.p2pUtp?.isConnected()) {
+        try {
+          this.sendEncryptedFrameOnPath(streamId, HTUN_FT_CANCEL_STREAM, 0, Buffer.alloc(0), 1)
+        } catch {
+          // ignore
+        }
+      }
       try {
-        this.sendEncryptedFrame(streamId, HTUN_FT_CANCEL_STREAM, 0, Buffer.alloc(0))
+        this.sendEncryptedFrameOnPath(streamId, HTUN_FT_CANCEL_STREAM, 0, Buffer.alloc(0), 0)
       } catch {
         // ignore
       }
@@ -1189,6 +1500,7 @@ export class RemoteTunnelTransport {
   private handleTransportClosed(reason: string): void {
     if (this.closed) return
     this.closed = true
+    this.teardownDirectUdp()
     if (this.keepaliveTimer) {
       clearInterval(this.keepaliveTimer)
       this.keepaliveTimer = null
