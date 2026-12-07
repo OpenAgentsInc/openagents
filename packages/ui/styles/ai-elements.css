@@ -9,15 +9,6 @@
   }
 }
 
-@keyframes oa-ai-shimmer {
-  0% {
-    background-position: 100% 0;
-  }
-  100% {
-    background-position: -100% 0;
-  }
-}
-
 .oa-ai-spin {
   animation: oa-ai-spin 0.9s linear infinite;
 }
@@ -275,19 +266,7 @@
 }
 
 [data-slot="trace-line"][data-status="running"] [data-slot="trace-title"] {
-  background: linear-gradient(
-    90deg,
-    var(--color-text-tertiary) 0%,
-    var(--color-text-tertiary) 35%,
-    var(--color-text) 50%,
-    var(--color-text-tertiary) 65%,
-    var(--color-text-tertiary) 100%
-  );
-  background-size: 250% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: oa-ai-shimmer 1.8s linear infinite;
+  color: var(--color-text-secondary);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -907,19 +886,7 @@ mark.oa-find-mark[data-find-active="true"] {
 
 [data-slot="working-label"] {
   flex-shrink: 0;
-  background: linear-gradient(
-    90deg,
-    var(--color-text-secondary) 0%,
-    var(--color-text-secondary) 35%,
-    var(--color-text) 50%,
-    var(--color-text-secondary) 65%,
-    var(--color-text-secondary) 100%
-  );
-  background-size: 240% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: oa-ai-shimmer 1.8s linear infinite;
+  color: var(--color-text-secondary);
 }
 
 [data-slot="working-detail"] {

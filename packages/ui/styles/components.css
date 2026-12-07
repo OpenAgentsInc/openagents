@@ -622,6 +622,32 @@
     padding: 0;
   }
 
+  /* The default icon button is 36px. */
+  .oa-btn[data-uniform][data-size="md"] {
+    --button-size: var(--control-size-lg);
+  }
+
+  /*
+    Touch: every button and close control answers on at least 44px. The hit area
+    grows around the control, so dense toolbars keep their layout.
+  */
+  @media (pointer: coarse) {
+    .oa-btn-inner::before,
+    .oa-toast-close::before {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: max(100%, 44px);
+      height: max(100%, 44px);
+      content: "";
+      transform: translate(-50%, -50%);
+    }
+
+    .oa-toast-close {
+      position: relative;
+    }
+  }
+
   /*
     Darklit looks. Old variant and colour props map onto four:
       primary  solid + primary                          inverted ink, one per view
@@ -2256,47 +2282,9 @@
   /* =============================================
     ShimmerText
   ============================================= */
+  /* Darklit has no shimmer. ShimmerText renders plain text; the class stays for call sites. */
   .oa-shimmer {
-    --shimmer-highlight: var(--gray-200);
-
     display: inline-block;
-    animation-delay: 0.6s;
-    animation-duration: 3s;
-    animation-iteration-count: infinite;
-    animation-name: oa-shimmer;
-    background: currentcolor
-      linear-gradient(to left, currentcolor, var(--shimmer-highlight) 50%, currentcolor);
-    background-clip: text;
-    -webkit-background-clip: text;
-    background-position: -100% top;
-    background-repeat: no-repeat;
-    background-size: 50% 200%;
-    -webkit-text-fill-color: transparent;
-  }
-
-  :where([data-theme="dark"]) .oa-shimmer {
-    --shimmer-highlight: var(--gray-900);
-  }
-
-  .oa-shimmer[data-idle] {
-    animation: none;
-    background: none;
-    background-clip: unset;
-    -webkit-text-fill-color: unset;
-  }
-
-  @keyframes oa-shimmer {
-    0% {
-      background-position: -100% top;
-    }
-
-    70% {
-      background-position: 250% top;
-    }
-
-    100% {
-      background-position: 250% top;
-    }
   }
 
   /* =============================================
@@ -4406,6 +4394,52 @@
 
   .oa-scroll-area-viewport::-webkit-scrollbar {
     display: none;
+  }
+
+  /*
+    EdgeFade: the last --oa-fade of an overflowing edge fades out, so a list
+    never ends in a hard clip. The viewport stamps data-scroll-fade-* itself.
+  */
+  .oa-scroll-area-viewport[data-edge-fade] {
+    --edge-fade-top: 0px;
+    --edge-fade-bottom: 0px;
+
+    mask-image: linear-gradient(
+      to bottom,
+      transparent 0,
+      #000 var(--edge-fade-top),
+      #000 calc(100% - var(--edge-fade-bottom)),
+      transparent 100%
+    );
+  }
+
+  .oa-scroll-area-viewport[data-edge-fade][data-scroll-fade-top] {
+    --edge-fade-top: var(--oa-fade);
+  }
+
+  .oa-scroll-area-viewport[data-edge-fade][data-scroll-fade-bottom] {
+    --edge-fade-bottom: var(--oa-fade);
+  }
+
+  .oa-scroll-area-viewport[data-edge-fade="horizontal"] {
+    --edge-fade-left: 0px;
+    --edge-fade-right: 0px;
+
+    mask-image: linear-gradient(
+      to right,
+      transparent 0,
+      #000 var(--edge-fade-left),
+      #000 calc(100% - var(--edge-fade-right)),
+      transparent 100%
+    );
+  }
+
+  .oa-scroll-area-viewport[data-edge-fade="horizontal"][data-scroll-fade-left] {
+    --edge-fade-left: var(--oa-fade);
+  }
+
+  .oa-scroll-area-viewport[data-edge-fade="horizontal"][data-scroll-fade-right] {
+    --edge-fade-right: var(--oa-fade);
   }
 
   .oa-scroll-area-content {

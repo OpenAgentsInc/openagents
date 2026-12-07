@@ -43,18 +43,6 @@
   }
 }
 
-@keyframes dk-shimmer-text-shine {
-  0%,
-  15% {
-    background-position: 83.333% 0;
-    animation-timing-function: cubic-bezier(0.714, 0.121, 0.211, 0.888);
-  }
-  85%,
-  to {
-    background-position: 16.667% 0;
-  }
-}
-
 @keyframes dk-dframe-dot-pulse {
   0%,
   5% {
@@ -1392,19 +1380,7 @@
 .dk-shimmer-text {
   font-size: var(--dk-font-size-prose);
   font-weight: 500;
-  background: linear-gradient(
-    90deg,
-    var(--dk-text-secondary) 0%,
-    var(--dk-text-secondary) 38%,
-    var(--dk-text-primary) 50%,
-    var(--dk-text-secondary) 62%,
-    var(--dk-text-secondary) 100%
-  );
-  background-size: 300% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: dk-shimmer-text-shine 2.4s infinite;
+  color: var(--dk-text-secondary);
 }
 
 /* Exact [data-cds=TurnStatus] / [data-cds=TurnStatusStep] borderless timeline */

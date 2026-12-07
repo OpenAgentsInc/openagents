@@ -21,6 +21,12 @@ export interface ScrollAreaOptions<Msg, R = never> {
   readonly key?: string | undefined
   readonly orientation?: "vertical" | "horizontal" | "both" | undefined
   readonly keepMountedScrollbars?: boolean | undefined
+  /**
+   * EdgeFade: mask the last `--oa-fade` of each overflowing edge. `true` fades
+   * top and bottom, `"horizontal"` fades left and right.
+   */
+  readonly edgeFade?: boolean | "horizontal" | undefined
+  /** @deprecated Use `edgeFade`. */
   readonly fadeEdges?: boolean | undefined
   readonly className?: string | undefined
   readonly viewportClassName?: string | undefined
@@ -44,6 +50,12 @@ export const ScrollArea = <Msg, R = never>(
   const showVertical = orientation === "vertical" || orientation === "both"
   const showHorizontal = orientation === "horizontal" || orientation === "both"
   const keepMounted = Boolean(options.keepMountedScrollbars)
+  const edgeFade =
+    options.edgeFade === "horizontal"
+      ? "horizontal"
+      : options.edgeFade === true || options.fadeEdges === true
+        ? "vertical"
+        : undefined
 
   return KitScrollArea(h, {
     ...(options.key !== undefined ? { key: options.key } : {}),
@@ -63,8 +75,8 @@ export const ScrollArea = <Msg, R = never>(
         .children(
           scrollArea
             .viewport(
-              (options.fadeEdges
-                ? h.div.onMount(AttachScrollFadeMask())
+              (edgeFade !== undefined
+                ? h.div.onMount(AttachScrollFadeMask()).attrs({ "data-edge-fade": edgeFade })
                 : h.div
               ).class(
                 options.viewportClassName

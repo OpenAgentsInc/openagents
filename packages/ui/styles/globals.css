@@ -92,3 +92,20 @@
     font-weight: var(--font-weight-medium);
   }
 }
+
+/*
+  Reduced motion: every animation and transition in the kit ends at once and
+  doesn't loop. RingGlyph and PresenceOrb also change shape so state still shows.
+*/
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-delay: 0s !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-delay: 0s !important;
+    transition-duration: 0.01ms !important;
+  }
+}
