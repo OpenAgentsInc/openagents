@@ -768,6 +768,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       }
       return $.evolve({
         settingsOpen: true,
+        settingsAdvancedOpen: toggleSettingsAdvanced($.model.settingsAdvancedOpen, "provider-ergo", true),
         modelPickerOpen: false
       })
     },
@@ -842,6 +843,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       }
       return $.evolve({
         settingsOpen: true,
+        settingsAdvancedOpen: toggleSettingsAdvanced($.model.settingsAdvancedOpen, "provider-subq", true),
         modelPickerOpen: false
       })
     },
@@ -916,6 +918,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       }
       return $.evolve({
         settingsOpen: true,
+        settingsAdvancedOpen: toggleSettingsAdvanced($.model.settingsAdvancedOpen, "provider-fireworks", true),
         modelPickerOpen: false
       })
     },
@@ -1059,6 +1062,7 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       }
       return $.evolve({
         settingsOpen: true,
+        settingsAdvancedOpen: toggleSettingsAdvanced($.model.settingsAdvancedOpen, "provider-claude-code", true),
         modelPickerOpen: false
       })
     },

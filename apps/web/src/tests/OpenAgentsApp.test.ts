@@ -4715,14 +4715,18 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.click(Locator.testId("account-menu-item-settings"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-settings-ergo-server")).toExist()
+            yield* play.click(Locator.testId("app-ergo-setup-btn"))
+            yield* TestHost.settle
             yield* play.type(Locator.testId("app-ergo-url-input"), "http://127.0.0.1:8091/v1")
             yield* play.click(Locator.testId("app-ergo-save-btn"))
             yield* TestHost.settle
 
             assert.deepStrictEqual(savedEndpoints, ["http://127.0.0.1:8091/v1"])
-            yield* play.expect(Locator.testId("app-ergo-status-badge")).toHaveText("Connected")
+            yield* play
+              .expect(Locator.testId("app-ergo-status-badge"))
+              .toHaveAttribute("aria-label", "Connected")
             yield* play.expect(Locator.testId("app-ergo-meta")).toHaveText(
-              "Ready: 16× GPU · psionic-cuda-tp16-dspark · DSpark K=7 · 32K ctx · 14ms"
+              "16× GPU · psionic-cuda-tp16-dspark · DSpark K=7 · 32K ctx · 14ms"
             )
 
             // Close Settings, submit a prompt, and complete with exact Ergo tok/s & TTFT stats

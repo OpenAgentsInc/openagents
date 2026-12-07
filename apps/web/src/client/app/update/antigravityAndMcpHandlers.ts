@@ -1,4 +1,5 @@
 // Firm reason: 6 (Focused @effect/ui update handlers for Google Antigravity & centralized MCP settings #14345).
+import { toggleSettingsAdvanced } from "@openagentsinc/ui/workbench"
 import type { AppAntigravityPrefsSnapshot, AppAntigravityUiState } from "../antigravityAndMcpSchemas.ts"
 import {
   cancelAntigravityLoginCmd,
@@ -201,6 +202,7 @@ export const antigravityAndMcpHandlers = defineAppUpdateHandlers({
     }
     return $.evolve({
       settingsOpen: true,
+      settingsAdvancedOpen: toggleSettingsAdvanced($.model.settingsAdvancedOpen, "provider-antigravity", true),
       attachmentError: null
     })
   },

@@ -301,7 +301,10 @@ describe("Google Antigravity & Centralized MCP Settings UI (HtmlPlay, #14345)", 
             yield* play.expect(Locator.testId("app-settings-mcp")).toExist()
             yield* play
               .expect(Locator.testId("app-antigravity-status-badge"))
-              .toHaveText("Not installed")
+              .toHaveAttribute("aria-label", "Not installed")
+            // Folds start closed: only the one row per provider shows.
+            yield* play.expect(Locator.testId("app-antigravity-mode-plan")).toBeAbsent()
+            yield* play.expect(Locator.testId("app-mcp-custom-add-btn")).toBeAbsent()
 
             // 1. Install Antigravity CLI -> Enable -> Switch execution mode to Plan
             yield* play.click(Locator.testId("app-antigravity-install-btn"))
@@ -310,10 +313,17 @@ describe("Google Antigravity & Centralized MCP Settings UI (HtmlPlay, #14345)", 
             yield* TestHost.settle
             yield* play
               .expect(Locator.testId("app-antigravity-status-badge"))
-              .toHaveText("Ready · v1.5.23")
+              .toHaveAttribute("aria-label", "Ready")
             yield* play
               .expect(Locator.testId("app-antigravity-tier-badge"))
               .toHaveText("Google AI Ultra")
+            yield* play.click(
+              Locator.inside(
+                Locator.testId("advanced-provider-antigravity"),
+                Locator.className("oa-advanced-trigger")
+              )
+            )
+            yield* TestHost.settle
             yield* play
               .expect(Locator.testId("app-antigravity-quota-list"))
               .toHaveText(/18% used/)
@@ -329,10 +339,12 @@ describe("Google Antigravity & Centralized MCP Settings UI (HtmlPlay, #14345)", 
             )
 
             // 2. Add GitHub MCP from recommended catalog & toggle per-repository Switch
-            yield* play.expect(Locator.testId("app-mcp-count-badge")).toHaveText("0 configured")
+            yield* play.expect(Locator.testId("app-mcp-count-badge")).toHaveText("0 servers")
+            yield* play.click(Locator.testId("app-mcp-setup-btn"))
+            yield* TestHost.settle
             yield* play.click(Locator.testId("app-mcp-catalog-add-github"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-mcp-count-badge")).toHaveText("1 configured")
+            yield* play.expect(Locator.testId("app-mcp-count-badge")).toHaveText("1 server")
             yield* play.expect(Locator.testId("app-mcp-oauth-btn-github")).toExist()
 
             yield* play.click(Locator.testId("app-mcp-repo-switch-github"))
@@ -354,7 +366,7 @@ describe("Google Antigravity & Centralized MCP Settings UI (HtmlPlay, #14345)", 
             )
             yield* play.click(Locator.testId("app-mcp-custom-add-btn"))
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-mcp-count-badge")).toHaveText("2 configured")
+            yield* play.expect(Locator.testId("app-mcp-count-badge")).toHaveText("2 servers")
 
             // Strict USD-only v1.0 & zero competitor branding checks
             for (const banned of ["sats", "Bitcoin", "Lightning", "Wallet"]) {
