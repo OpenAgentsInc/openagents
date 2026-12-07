@@ -346,6 +346,8 @@ export interface IndexConversationInput {
   readonly body: string
   readonly transcriptPath?: string | undefined
   readonly updatedAt?: number | undefined
+  readonly isSubagent?: boolean | undefined
+  readonly parentConversationId?: string | undefined
 }
 
 export interface ConversationSearchHit {
@@ -358,6 +360,8 @@ export interface ConversationSearchHit {
   readonly updatedAt: number
   readonly snippet: string
   readonly rank: number
+  readonly isSubagent?: boolean | undefined
+  readonly parentConversationId?: string | undefined
 }
 
 export interface SearchConversationsInput {
@@ -366,6 +370,32 @@ export interface SearchConversationsInput {
   readonly scope?: "workspace" | "all" | undefined
   readonly source?: ConversationIndexSource | "all" | undefined
   readonly limit?: number | undefined
+  /** Include child subagent & external delegate (`ext_agy_*`, `ext_claude_*`, `sub-*`) transcripts (default `false`, `#47191`). */
+  readonly includeSubagents?: boolean | undefined
+}
+
+const SUBAGENT_ID_PREFIX_RE = /^(?:sub[-_]|ses_sub[-_]|ext_agy_|ext-agy-|ext_claude_|ext-claude_)/i
+const SUBAGENT_PATH_SEGMENT_RE = /(?:^|[/\\])subagents[/\\][^/\\]+\.jsonl$/i
+
+/**
+ * Classifies whether a conversation or transcript belongs to a child subagent or external
+ * delegate (`isSubagent`, `parentConversationId`, `subagents/*.jsonl`, `sub-*`, `ext_agy_*`, `ext_claude_*`).
+ */
+export const isSubagentOrDelegateConversation = (input: {
+  readonly id: string
+  readonly isSubagent?: boolean | undefined
+  readonly parentConversationId?: string | null | undefined
+  readonly transcriptPath?: string | undefined
+}): boolean => {
+  if (input.isSubagent === true) return true
+  if (typeof input.parentConversationId === "string" && input.parentConversationId.trim().length > 0) {
+    return true
+  }
+  const cleanId = input.id.trim()
+  if (SUBAGENT_ID_PREFIX_RE.test(cleanId)) return true
+  const cleanPath = (input.transcriptPath ?? "").trim()
+  if (cleanPath.length > 0 && SUBAGENT_PATH_SEGMENT_RE.test(cleanPath)) return true
+  return false
 }
 
 export interface SearchConversationsOutput {
@@ -381,10 +411,14 @@ export const computeConversationFingerprint = (input: {
   readonly branch: string
   readonly body: string
   readonly transcriptPath: string
+  readonly isSubagent?: boolean | undefined
+  readonly parentConversationId?: string | undefined
 }): string =>
   crypto
     .createHash("sha256")
-    .update(`${input.title}\0${input.branch}\0${input.transcriptPath}\0${input.body}`)
+    .update(
+      `${input.title}\0${input.branch}\0${input.transcriptPath}\0${input.isSubagent ? "1" : "0"}\0${input.parentConversationId ?? ""}\0${input.body}`
+    )
     .digest("hex")
 
 /**
@@ -430,7 +464,9 @@ export class ConversationSearchIndex {
         transcript_path TEXT NOT NULL DEFAULT '',
         updated_at INTEGER NOT NULL,
         content_fingerprint TEXT NOT NULL,
-        reindex_count INTEGER NOT NULL DEFAULT 1
+        reindex_count INTEGER NOT NULL DEFAULT 1,
+        is_subagent INTEGER NOT NULL DEFAULT 0,
+        parent_conversation_id TEXT NOT NULL DEFAULT ''
       );
 
       CREATE INDEX IF NOT EXISTS idx_conversations_workspace_updated
@@ -443,6 +479,37 @@ export class ConversationSearchIndex {
         tokenize = 'unicode61 remove_diacritics 2',
         prefix = '2 3'
       );
+    `)
+
+    // Idempotent column migration for existing `conversations.db` files created prior to Wave T3-N3 (#47191).
+    const cols = this.db.prepare("PRAGMA table_info(conversations)").all() as Array<{ name: string }>
+    const colNames = new Set(cols.map((c) => c.name))
+    if (!colNames.has("is_subagent")) {
+      this.db.exec("ALTER TABLE conversations ADD COLUMN is_subagent INTEGER NOT NULL DEFAULT 0")
+    }
+    if (!colNames.has("parent_conversation_id")) {
+      this.db.exec(
+        "ALTER TABLE conversations ADD COLUMN parent_conversation_id TEXT NOT NULL DEFAULT ''"
+      )
+    }
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_conversations_subagent_updated
+        ON conversations(is_subagent, updated_at DESC);
+      UPDATE conversations
+         SET is_subagent = 1
+       WHERE is_subagent = 0
+         AND (
+           parent_conversation_id != ''
+           OR id LIKE 'sub-%'
+           OR id LIKE 'sub_%'
+           OR id LIKE 'ses_sub_%'
+           OR id LIKE 'ext_agy_%'
+           OR id LIKE 'ext-agy-%'
+           OR id LIKE 'ext_claude_%'
+           OR id LIKE 'ext-claude-%'
+           OR transcript_path LIKE '%/subagents/%.jsonl'
+           OR transcript_path LIKE '%\\subagents\\%.jsonl'
+         );
     `)
   }
 
@@ -467,12 +534,23 @@ export class ConversationSearchIndex {
     const transcriptPath = (input.transcriptPath ?? "").trim()
     const updatedAt = input.updatedAt ?? Date.now()
     const workspaceRoot = path.resolve(input.workspaceRoot || ".")
+    const parentConversationId = (input.parentConversationId ?? "").trim()
+    const isSubagentFlag = isSubagentOrDelegateConversation({
+      id: input.id,
+      isSubagent: input.isSubagent,
+      parentConversationId,
+      transcriptPath
+    })
+      ? 1
+      : 0
 
     const contentFingerprint = computeConversationFingerprint({
       title: cleanTitle,
       branch: cleanBranch,
       body: cleanBody,
-      transcriptPath
+      transcriptPath,
+      isSubagent: isSubagentFlag === 1,
+      parentConversationId
     })
 
     const existing = this.db
@@ -505,7 +583,9 @@ export class ConversationSearchIndex {
                     transcript_path = ?,
                     updated_at = ?,
                     content_fingerprint = ?,
-                    reindex_count = ?
+                    reindex_count = ?,
+                    is_subagent = ?,
+                    parent_conversation_id = ?
               WHERE fts_rowid = ?`
           )
           .run(
@@ -517,6 +597,8 @@ export class ConversationSearchIndex {
             updatedAt,
             contentFingerprint,
             nextCount,
+            isSubagentFlag,
+            parentConversationId,
             existing.fts_rowid
           )
         this.db.prepare("DELETE FROM conversation_fts WHERE rowid = ?").run(existing.fts_rowid)
@@ -529,8 +611,8 @@ export class ConversationSearchIndex {
         const ins = this.db
           .prepare(
             `INSERT INTO conversations (
-               id, source, workspace_root, title, branch, transcript_path, updated_at, content_fingerprint, reindex_count
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`
+               id, source, workspace_root, title, branch, transcript_path, updated_at, content_fingerprint, reindex_count, is_subagent, parent_conversation_id
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
           )
           .run(
             input.id,
@@ -540,7 +622,9 @@ export class ConversationSearchIndex {
             cleanBranch,
             transcriptPath,
             updatedAt,
-            contentFingerprint
+            contentFingerprint,
+            isSubagentFlag,
+            parentConversationId
           )
         const ftsRowId = Number(ins.lastInsertRowid)
         this.db
@@ -574,8 +658,8 @@ export class ConversationSearchIndex {
       )
       const insConvStmt = this.db.prepare(
         `INSERT INTO conversations (
-           id, source, workspace_root, title, branch, transcript_path, updated_at, content_fingerprint, reindex_count
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`
+           id, source, workspace_root, title, branch, transcript_path, updated_at, content_fingerprint, reindex_count, is_subagent, parent_conversation_id
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
       )
       const updConvStmt = this.db.prepare(
         `UPDATE conversations
@@ -586,7 +670,9 @@ export class ConversationSearchIndex {
                 transcript_path = ?,
                 updated_at = ?,
                 content_fingerprint = ?,
-                reindex_count = ?
+                reindex_count = ?,
+                is_subagent = ?,
+                parent_conversation_id = ?
           WHERE fts_rowid = ?`
       )
       const delFtsStmt = this.db.prepare("DELETE FROM conversation_fts WHERE rowid = ?")
@@ -601,11 +687,22 @@ export class ConversationSearchIndex {
         const transcriptPath = (item.transcriptPath ?? "").trim()
         const updatedAt = item.updatedAt ?? Date.now()
         const workspaceRoot = path.resolve(item.workspaceRoot || ".")
+        const parentConversationId = (item.parentConversationId ?? "").trim()
+        const isSubagentFlag = isSubagentOrDelegateConversation({
+          id: item.id,
+          isSubagent: item.isSubagent,
+          parentConversationId,
+          transcriptPath
+        })
+          ? 1
+          : 0
         const fp = computeConversationFingerprint({
           title: cleanTitle,
           branch: cleanBranch,
           body: cleanBody,
-          transcriptPath
+          transcriptPath,
+          isSubagent: isSubagentFlag === 1,
+          parentConversationId
         })
         const existing = selStmt.get(item.id) as
           | { fts_rowid: number; content_fingerprint: string; reindex_count: number }
@@ -625,6 +722,8 @@ export class ConversationSearchIndex {
             updatedAt,
             fp,
             nextCount,
+            isSubagentFlag,
+            parentConversationId,
             existing.fts_rowid
           )
           delFtsStmt.run(existing.fts_rowid)
@@ -638,7 +737,9 @@ export class ConversationSearchIndex {
             cleanBranch,
             transcriptPath,
             updatedAt,
-            fp
+            fp,
+            isSubagentFlag,
+            parentConversationId
           )
           insFtsStmt.run(Number(ins.lastInsertRowid), cleanTitle, cleanBody, cleanBranch)
         }
@@ -660,6 +761,7 @@ export class ConversationSearchIndex {
     const limit = Math.max(1, Math.min(25, input.limit ?? 10))
     const scope = input.scope ?? "all"
     const sourceFilter = input.source && input.source !== "all" ? input.source : null
+    const includeSubagents = input.includeSubagents === true
     const workspaceFilter =
       scope === "workspace" && input.workspaceRoot ? path.resolve(input.workspaceRoot) : null
     const ftsQuery = normalizeFts5AndQuery(input.query)
@@ -667,6 +769,9 @@ export class ConversationSearchIndex {
     if (!ftsQuery) {
       const whereParts: Array<string> = []
       const params: Array<string | number> = []
+      if (!includeSubagents) {
+        whereParts.push("is_subagent = 0")
+      }
       if (workspaceFilter) {
         whereParts.push("workspace_root = ?")
         params.push(workspaceFilter)
@@ -677,7 +782,7 @@ export class ConversationSearchIndex {
       }
       params.push(limit)
       const sql = `
-        SELECT id, source, workspace_root, title, branch, transcript_path, updated_at
+        SELECT id, source, workspace_root, title, branch, transcript_path, updated_at, is_subagent, parent_conversation_id
           FROM conversations
          ${whereParts.length > 0 ? `WHERE ${whereParts.join(" AND ")}` : ""}
          ORDER BY updated_at DESC
@@ -691,6 +796,8 @@ export class ConversationSearchIndex {
         branch: string
         transcript_path: string
         updated_at: number
+        is_subagent: number
+        parent_conversation_id: string
       }>
       const elapsedMs = Math.round((performance.now() - t0) * 100) / 100
       return {
@@ -707,13 +814,18 @@ export class ConversationSearchIndex {
           transcriptPath: r.transcript_path,
           updatedAt: Number(r.updated_at),
           snippet: r.title,
-          rank: idx + 1
+          rank: idx + 1,
+          ...(r.is_subagent === 1 ? { isSubagent: true } : {}),
+          ...(r.parent_conversation_id ? { parentConversationId: r.parent_conversation_id } : {})
         }))
       }
     }
 
     const whereParts: Array<string> = ["conversation_fts MATCH ?"]
     const params: Array<string | number> = [ftsQuery]
+    if (!includeSubagents) {
+      whereParts.push("c.is_subagent = 0")
+    }
     if (workspaceFilter) {
       whereParts.push("c.workspace_root = ?")
       params.push(workspaceFilter)
@@ -732,6 +844,8 @@ export class ConversationSearchIndex {
              c.branch,
              c.transcript_path,
              c.updated_at,
+             c.is_subagent,
+             c.parent_conversation_id,
              snippet(conversation_fts, 1, '[', ']', ' … ', 24) AS snippet_text,
              bm25(conversation_fts, 5.0, 1.0, 2.0) AS bm25_score
         FROM conversation_fts
@@ -748,6 +862,8 @@ export class ConversationSearchIndex {
       branch: string
       transcript_path: string
       updated_at: number
+      is_subagent: number
+      parent_conversation_id: string
       snippet_text: string
       bm25_score: number
     }>
@@ -767,8 +883,25 @@ export class ConversationSearchIndex {
         transcriptPath: r.transcript_path,
         updatedAt: Number(r.updated_at),
         snippet: r.snippet_text || r.title,
-        rank: Math.round(Number(r.bm25_score) * 1000) / 1000
+        rank: Math.round(Number(r.bm25_score) * 1000) / 1000,
+        ...(r.is_subagent === 1 ? { isSubagent: true } : {}),
+        ...(r.parent_conversation_id ? { parentConversationId: r.parent_conversation_id } : {})
       }))
     }
+  }
+}
+
+/**
+ * Convenience helper opening `ConversationSearchIndex` for a single search query (`#47191`).
+ * Excludes child subagent & external delegate transcripts by default unless `includeSubagents: true`.
+ */
+export const searchConversations = (
+  input: SearchConversationsInput & { readonly dbPath?: string | undefined }
+): SearchConversationsOutput => {
+  const idx = new ConversationSearchIndex(input.dbPath)
+  try {
+    return idx.search(input)
+  } finally {
+    idx.close()
   }
 }

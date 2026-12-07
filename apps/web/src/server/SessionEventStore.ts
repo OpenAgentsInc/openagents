@@ -34,6 +34,7 @@ import {
   shouldAutoWakeThread
 } from "@openagentsinc/shared/thread-hygiene.ts"
 import { canonicalSyncDigest } from "@openagentsinc/shared/sync-digest.ts"
+import { stripStoredToolOutputMedia } from "@openagentsinc/shared/snapshot-compaction.ts"
 import {
   AUTO_RESUME_COOLDOWN_MS,
   AUTO_RESUME_MAX_AGE_MS,
@@ -50,178 +51,38 @@ import {
   type TurnGitCheckpoint,
   type WorkspaceCheckpoint
 } from "@openagentsinc/shared/turn-recovery.ts"
+import {
+  buildCloudEvent,
+  EventStoreError,
+  loadAllConversationEvents,
+  loadConversationSnapshot,
+  parseSnapshotCompactionQuery,
+  syncTurnStateFromEvent,
+  type AppendEventInput,
+  type AutoSettleResult,
+  type ClaimTurnResumeResult,
+  type ConversationSearchHit,
+  type ForkConversationOptions,
+  type ForkConversationResult,
+  type LoadConversationSnapshotOptions,
+  type LoadedConversationSnapshotResult,
+  type RecordTurnStartInput
+} from "./sessionEventCompaction.ts"
 
-export class EventStoreError {
-  readonly _tag = "EventStoreError"
-  readonly status: number
-  readonly message: string
-  constructor(message: string, status = 500) {
-    this.message = message
-    this.status = status
-  }
-}
-
-export interface AppendEventInput {
-  readonly conversation: string
-  readonly turn: string
-  readonly event: CloudSyncEventInput
-  readonly compute?: string | undefined
-  readonly model?: string | undefined
-  readonly costMsat?: number | undefined
-  readonly sourceDevice?: string | undefined
-  readonly workspace?: string | undefined
-}
-
-const buildCloudEvent = (
-  eventId: number,
-  sequence: number,
-  input: AppendEventInput
-): CloudChatEvent => ({
-  schema: CC_EVENT_SCHEMA,
-  eventId,
-  conversation: input.conversation,
-  turn: input.turn,
-  sequence,
-  kind: input.event.kind,
-  text: input.event.text ?? "",
-  toolId: input.event.toolId ?? "",
-  toolName: input.event.toolName ?? "",
-  toolArgs: input.event.toolArgs ?? "",
-  diff: input.event.diff ?? "",
-  failed: input.event.failed ?? false,
-  approvalStatus: input.event.approvalStatus ?? "",
-  ticket: input.event.ticket,
-  question: input.event.question,
-  options: input.event.options,
-  compute: input.compute ?? "cloud",
-  model: input.model ?? "",
-  costMsat: input.costMsat ?? 0,
-  sourceDevice: input.sourceDevice ?? "web",
-  workspace: input.workspace ?? "",
-  usage: input.event.usage ?? null,
-  stopReason: input.event.stopReason ?? "",
-  createdAtMs: input.event.createdAtMs ?? Date.now()
-})
-
-export interface RecordTurnStartInput {
-  readonly id: string
-  readonly conversation: string
-  readonly request: DurableTurnRequest
-  readonly compute?: "cloud" | "local" | "sandbox" | undefined
-  readonly model?: string | undefined
-  readonly sourceDevice?: string | undefined
-  readonly workspace?: string | undefined
-  readonly createdAtMs?: number | undefined
-}
-
-export interface ClaimTurnResumeResult {
-  readonly claimed: boolean
-  readonly reason:
-    | "claimed"
-    | "not_found"
-    | "not_running"
-    | "stop_requested"
-    | "local_compute"
-    | "exhausted"
-    | "cooldown"
-  readonly attempt: number
-  readonly turn: DurableTurnRecord | null
-}
-
-const syncTurnStateFromEvent = (
-  ev: Pick<CloudSyncEventInput, "kind" | "approvalStatus" | "text" | "stopReason">
-): {
-  readonly state?: number | undefined
-  readonly output?: string | undefined
-  readonly stopReason?: string | undefined
-  readonly error?: string | undefined
-} | null => {
-  switch (ev.kind) {
-    case "approval":
-      if (ev.approvalStatus === "requested") {
-        return { state: TURN_STATE_WAITING_APPROVAL }
-      }
-      if (ev.approvalStatus === "approved" || ev.approvalStatus === "denied") {
-        return { state: TURN_STATE_RUNNING }
-      }
-      return null
-    case "completed": {
-      const normalizedStop = (ev.stopReason ?? "").trim().toLowerCase()
-      if (
-        normalizedStop === "error" ||
-        normalizedStop === "failed" ||
-        normalizedStop === "auth_required" ||
-        normalizedStop === "bad_replies" ||
-        normalizedStop === "no_capacity" ||
-        normalizedStop === "dispatch_failed" ||
-        normalizedStop === "usage_limit" ||
-        normalizedStop === "timeout"
-      ) {
-        return {
-          state: TURN_STATE_FAILED,
-          stopReason: ev.stopReason || "error",
-          error: ev.text || ev.stopReason || "error"
-        }
-      }
-      if (
-        normalizedStop === "cancelled" ||
-        normalizedStop === "stopped" ||
-        normalizedStop === "interrupted"
-      ) {
-        return {
-          state: TURN_STATE_CANCELLED,
-          stopReason: ev.stopReason || "cancelled"
-        }
-      }
-      return {
-        state: TURN_STATE_COMPLETED,
-        output: ev.text ?? "",
-        stopReason: ev.stopReason || "finished"
-      }
-    }
-    case "failed":
-      return {
-        state: TURN_STATE_FAILED,
-        stopReason: ev.stopReason || "failed",
-        error: ev.text || ev.stopReason || "failed"
-      }
-    case "cancelled":
-      return {
-        state: TURN_STATE_CANCELLED,
-        stopReason: ev.stopReason || "cancelled"
-      }
-    default:
-      return null
-  }
-}
-
-export interface ForkConversationOptions {
-  readonly turnId?: string | undefined
-  readonly messageId?: string | undefined
-  readonly title?: string | undefined
-  readonly newConversationId?: string | undefined
-}
-
-export interface ForkConversationResult {
-  readonly conversation: ConversationSummary
-  readonly copiedTurns: number
-  readonly copiedEvents: number
-  readonly forkedAtTurnId: string | null
-}
-
-export interface AutoSettleResult {
-  readonly settledCount: number
-  readonly settledConversationIds: ReadonlyArray<string>
-  readonly skippedOptOutCount: number
-}
-
-export interface ConversationSearchHit {
-  readonly conversation: ConversationSummary
-  readonly matchSource: "title" | "message" | "both"
-  readonly snippet: string
-  readonly matchTerm: string
-  readonly matchedTurnId?: string | undefined
-  readonly score: number
+export {
+  EventStoreError,
+  loadAllConversationEvents,
+  loadConversationSnapshot,
+  parseSnapshotCompactionQuery,
+  type AppendEventInput,
+  type AutoSettleResult,
+  type ClaimTurnResumeResult,
+  type ConversationSearchHit,
+  type ForkConversationOptions,
+  type ForkConversationResult,
+  type LoadConversationSnapshotOptions,
+  type LoadedConversationSnapshotResult,
+  type RecordTurnStartInput
 }
 
 export interface SessionEventStoreApi {
@@ -396,35 +257,12 @@ export interface SessionEventStoreApi {
       readonly limit?: number | undefined
     } | undefined
   ) => Effect.Effect<ReadonlyArray<ConversationSearchHit>, EventStoreError>
+  readonly getConversationSnapshot?: (
+    account: string,
+    conversationId: string,
+    opts?: LoadConversationSnapshotOptions | undefined
+  ) => Effect.Effect<LoadedConversationSnapshotResult | null, EventStoreError>
 }
-
-/**
- * Loads all persisted events for a conversation strictly after `afterEventId`
- * by paginating in 2000-row chunks so long multi-turn coding sessions never
- * silently truncate at a single-page SQL LIMIT.
- */
-export const loadAllConversationEvents = (
-  store: Pick<SessionEventStoreApi, "listEvents">,
-  account: string,
-  conversationId: string,
-  afterEventId = 0,
-  maxTotal = 50_000
-): Effect.Effect<ReadonlyArray<CloudChatEvent>, EventStoreError> =>
-  Effect.gen(function*() {
-    const out: Array<CloudChatEvent> = []
-    let cursor = afterEventId
-    const pageSize = 2000
-    while (out.length < maxTotal) {
-      const remaining = Math.min(pageSize, maxTotal - out.length)
-      const chunk = yield* store.listEvents(account, conversationId, cursor, remaining)
-      if (chunk.length === 0) break
-      for (const ev of chunk) out.push(ev)
-      const lastId = chunk[chunk.length - 1]!.eventId
-      if (chunk.length < remaining || lastId <= cursor) break
-      cursor = lastId
-    }
-    return out
-  })
 
 export class SessionEventStore extends Context.Service<
   SessionEventStore,
@@ -1752,7 +1590,26 @@ export class SessionEventStore extends Context.Service<
               return b.conversation.updatedAtMs - a.conversation.updatedAtMs
             })
             return hits.slice(0, limit)
-          })
+          }),
+
+        getConversationSnapshot: (account, conversationId, opts) =>
+          loadConversationSnapshot(
+            {
+              getConversation: (acct, id) =>
+                Effect.sync(() => findMemoryConversation(acct, id)?.conv ?? null),
+              listEvents: (acct, id, afterEventId = 0, limit = 512) =>
+                Effect.sync(() => {
+                  const found = findMemoryConversation(acct, id)
+                  const key = found ? found.key : convKey(acct, id)
+                  const list = eventsByConv.get(key) ?? []
+                  const bounded = Math.min(Math.max(limit, 1), 2000)
+                  return list.filter((ev) => ev.eventId > afterEventId).slice(0, bounded)
+                })
+            },
+            account,
+            conversationId,
+            opts
+          )
       })
     })
   )
@@ -1915,32 +1772,35 @@ export class SessionEventStore extends Context.Service<
       updatedAtMs: doc.updatedMs
     })
 
-    const docToEvent = (doc: ConvexTurnEventDoc): CloudChatEvent => ({
-      schema: CC_EVENT_SCHEMA,
-      eventId: doc.sequence,
-      conversation: doc.conversationId,
-      turn: doc.turnId,
-      sequence: doc.sequence,
-      kind: doc.kind,
-      text: doc.text,
-      toolId: doc.toolId,
-      toolName: doc.toolName,
-      toolArgs: doc.toolArgs,
-      diff: doc.diff,
-      failed: doc.failed,
-      approvalStatus: doc.approvalStatus,
-      ...(doc.ticket !== undefined ? { ticket: doc.ticket } : {}),
-      ...(doc.question !== undefined ? { question: doc.question } : {}),
-      ...(doc.options !== undefined ? { options: [...doc.options] } : {}),
-      compute: doc.compute,
-      model: doc.model,
-      costMsat: doc.costMsat,
-      sourceDevice: doc.sourceDevice,
-      workspace: doc.workspace,
-      usage: doc.usage,
-      stopReason: doc.stopReason,
-      createdAtMs: doc.createdMs
-    })
+    const docToEvent = (doc: ConvexTurnEventDoc): CloudChatEvent => {
+      const built: CloudChatEvent = {
+        schema: CC_EVENT_SCHEMA,
+        eventId: doc.sequence,
+        conversation: doc.conversationId,
+        turn: doc.turnId,
+        sequence: doc.sequence,
+        kind: doc.kind,
+        text: doc.text,
+        toolId: doc.toolId,
+        toolName: doc.toolName,
+        toolArgs: doc.toolArgs,
+        diff: doc.diff,
+        failed: doc.failed,
+        approvalStatus: doc.approvalStatus,
+        ...(doc.ticket !== undefined ? { ticket: doc.ticket } : {}),
+        ...(doc.question !== undefined ? { question: doc.question } : {}),
+        ...(doc.options !== undefined ? { options: [...doc.options] } : {}),
+        compute: doc.compute,
+        model: doc.model,
+        costMsat: doc.costMsat,
+        sourceDevice: doc.sourceDevice,
+        workspace: doc.workspace,
+        usage: doc.usage,
+        stopReason: doc.stopReason,
+        createdAtMs: doc.createdMs
+      }
+      return built.kind === "tool_result" ? stripStoredToolOutputMedia(built) : built
+    }
 
     const docToTurn = (doc: ConvexTurnDoc): DurableTurnRecord => ({
       id: doc.turnId,
@@ -2639,7 +2499,26 @@ export class SessionEventStore extends Context.Service<
           }
           hits.sort((a, b) => (b.score !== a.score ? b.score - a.score : b.conversation.updatedAtMs - a.conversation.updatedAtMs))
           return hits.slice(0, limit)
-        })
+        }),
+      getConversationSnapshot: (account, conversationId, opts) =>
+        loadConversationSnapshot(
+          {
+            getConversation: (acct, id) =>
+              client
+                .query<ConvexConversationDoc | null>("snapshots:getConversationInternal", {
+                  accountId: acct,
+                  externalId: id
+                })
+                .pipe(
+                  Effect.map((doc) => (doc ? docToConv(doc) : null)),
+                  Effect.mapError(mapConvexErr)
+                ),
+            listEvents
+          },
+          account,
+          conversationId,
+          opts
+        )
     })
   }
 

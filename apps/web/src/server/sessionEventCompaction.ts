@@ -1,0 +1,385 @@
+// Firm reason: 1 (Focused SessionEventStore types, media stripping, and cold-open snapshot compaction helpers extracted to stay under 2,690-line ceiling #14418).
+import { Effect } from "effect"
+import {
+  CC_EVENT_SCHEMA,
+  foldCloudEventsToSnapshot,
+  type CloudChatEvent,
+  type CloudSyncEventInput,
+  type ConversationSummary
+} from "@openagentsinc/shared/cloud-wire.ts"
+import {
+  compactThreadSnapshotBodies,
+  hydrateSnapshotItemOnDemand,
+  stripStoredToolOutputMedia,
+  type CompactedThreadSnapshot,
+  type CompactThreadSnapshotOptions,
+  type HydrateSnapshotTarget
+} from "@openagentsinc/shared/snapshot-compaction.ts"
+import {
+  TURN_STATE_CANCELLED,
+  TURN_STATE_COMPLETED,
+  TURN_STATE_FAILED,
+  TURN_STATE_RUNNING,
+  TURN_STATE_WAITING_APPROVAL,
+  type DurableTurnRecord,
+  type DurableTurnRequest
+} from "@openagentsinc/shared/turn-recovery.ts"
+import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
+
+export class EventStoreError {
+  readonly _tag = "EventStoreError"
+  readonly status: number
+  readonly message: string
+  constructor(message: string, status = 500) {
+    this.message = message
+    this.status = status
+  }
+}
+
+export interface AppendEventInput {
+  readonly conversation: string
+  readonly turn: string
+  readonly event: CloudSyncEventInput
+  readonly compute?: string | undefined
+  readonly model?: string | undefined
+  readonly costMsat?: number | undefined
+  readonly sourceDevice?: string | undefined
+  readonly workspace?: string | undefined
+}
+
+export const buildCloudEvent = (
+  eventId: number,
+  sequence: number,
+  input: AppendEventInput
+): CloudChatEvent => {
+  const built: CloudChatEvent = {
+    schema: CC_EVENT_SCHEMA,
+    eventId,
+    conversation: input.conversation,
+    turn: input.turn,
+    sequence,
+    kind: input.event.kind,
+    text: input.event.text ?? "",
+    toolId: input.event.toolId ?? "",
+    toolName: input.event.toolName ?? "",
+    toolArgs: input.event.toolArgs ?? "",
+    diff: input.event.diff ?? "",
+    failed: input.event.failed ?? false,
+    approvalStatus: input.event.approvalStatus ?? "",
+    ticket: input.event.ticket,
+    question: input.event.question,
+    options: input.event.options,
+    compute: input.compute ?? "cloud",
+    model: input.model ?? "",
+    costMsat: input.costMsat ?? 0,
+    sourceDevice: input.sourceDevice ?? "web",
+    workspace: input.workspace ?? "",
+    usage: input.event.usage ?? null,
+    stopReason: input.event.stopReason ?? "",
+    createdAtMs: input.event.createdAtMs ?? Date.now()
+  }
+  return built.kind === "tool_result" ? stripStoredToolOutputMedia(built) : built
+}
+
+export interface RecordTurnStartInput {
+  readonly id: string
+  readonly conversation: string
+  readonly request: DurableTurnRequest
+  readonly compute?: "cloud" | "local" | "sandbox" | undefined
+  readonly model?: string | undefined
+  readonly sourceDevice?: string | undefined
+  readonly workspace?: string | undefined
+  readonly createdAtMs?: number | undefined
+}
+
+export interface ClaimTurnResumeResult {
+  readonly claimed: boolean
+  readonly reason:
+    | "claimed"
+    | "not_found"
+    | "not_running"
+    | "stop_requested"
+    | "local_compute"
+    | "exhausted"
+    | "cooldown"
+  readonly attempt: number
+  readonly turn: DurableTurnRecord | null
+}
+
+export const syncTurnStateFromEvent = (
+  ev: Pick<CloudSyncEventInput, "kind" | "approvalStatus" | "text" | "stopReason">
+): {
+  readonly state?: number | undefined
+  readonly output?: string | undefined
+  readonly stopReason?: string | undefined
+  readonly error?: string | undefined
+} | null => {
+  switch (ev.kind) {
+    case "approval":
+      if (ev.approvalStatus === "requested") {
+        return { state: TURN_STATE_WAITING_APPROVAL }
+      }
+      if (ev.approvalStatus === "approved" || ev.approvalStatus === "denied") {
+        return { state: TURN_STATE_RUNNING }
+      }
+      return null
+    case "completed": {
+      const normalizedStop = (ev.stopReason ?? "").trim().toLowerCase()
+      if (
+        normalizedStop === "error" ||
+        normalizedStop === "failed" ||
+        normalizedStop === "auth_required" ||
+        normalizedStop === "bad_replies" ||
+        normalizedStop === "no_capacity" ||
+        normalizedStop === "dispatch_failed" ||
+        normalizedStop === "usage_limit" ||
+        normalizedStop === "timeout"
+      ) {
+        return {
+          state: TURN_STATE_FAILED,
+          stopReason: ev.stopReason || "error",
+          error: ev.text || ev.stopReason || "error"
+        }
+      }
+      if (
+        normalizedStop === "cancelled" ||
+        normalizedStop === "stopped" ||
+        normalizedStop === "interrupted"
+      ) {
+        return {
+          state: TURN_STATE_CANCELLED,
+          stopReason: ev.stopReason || "cancelled"
+        }
+      }
+      return {
+        state: TURN_STATE_COMPLETED,
+        output: ev.text ?? "",
+        stopReason: ev.stopReason || "finished"
+      }
+    }
+    case "failed":
+      return {
+        state: TURN_STATE_FAILED,
+        stopReason: ev.stopReason || "failed",
+        error: ev.text || ev.stopReason || "failed"
+      }
+    case "cancelled":
+      return {
+        state: TURN_STATE_CANCELLED,
+        stopReason: ev.stopReason || "cancelled"
+      }
+    default:
+      return null
+  }
+}
+
+export interface ForkConversationOptions {
+  readonly turnId?: string | undefined
+  readonly messageId?: string | undefined
+  readonly title?: string | undefined
+  readonly newConversationId?: string | undefined
+}
+
+export interface ForkConversationResult {
+  readonly conversation: ConversationSummary
+  readonly copiedTurns: number
+  readonly copiedEvents: number
+  readonly forkedAtTurnId: string | null
+}
+
+export interface AutoSettleResult {
+  readonly settledCount: number
+  readonly settledConversationIds: ReadonlyArray<string>
+  readonly skippedOptOutCount: number
+}
+
+export interface ConversationSearchHit {
+  readonly conversation: ConversationSummary
+  readonly matchSource: "title" | "message" | "both"
+  readonly snippet: string
+  readonly matchTerm: string
+  readonly matchedTurnId?: string | undefined
+  readonly score: number
+}
+
+export interface LoadConversationSnapshotOptions extends CompactThreadSnapshotOptions {
+  /** Compact settled turns older than `keepRecentTurns` (`?compact=1`). */
+  readonly compact?: boolean | undefined
+  /** Optional raw URL/query string or `URLSearchParams` (supports `?compact=1`, `keepRecentTurns`, `hydrateItemId`, `hydrateTurn`). */
+  readonly query?: string | URL | URLSearchParams | undefined
+  /** Auto-compact cold opens exceeding this many settled turns when `compact` is not explicitly `false` (default `Infinity` unless opted in). */
+  readonly autoCompactAboveTurns?: number | undefined
+  /** Optional single-item or single-turn hydration target (`#48506`). */
+  readonly hydrate?: HydrateSnapshotTarget | undefined
+  readonly nowMs?: number | undefined
+  readonly defaultCwd?: string | undefined
+  readonly defaultModel?: string | undefined
+}
+
+export interface LoadedConversationSnapshotResult {
+  readonly conversation: ConversationSummary
+  readonly snapshot: SessionSnapshot | CompactedThreadSnapshot
+  readonly compacted: boolean
+}
+
+export interface SnapshotReadableStore {
+  readonly getConversation: (
+    account: string,
+    conversationId: string
+  ) => Effect.Effect<ConversationSummary | null, EventStoreError>
+  readonly listEvents: (
+    account: string,
+    conversationId: string,
+    afterEventId?: number | undefined,
+    limit?: number | undefined
+  ) => Effect.Effect<ReadonlyArray<CloudChatEvent>, EventStoreError>
+}
+
+export const parseSnapshotCompactionQuery = (
+  query: string | URL | URLSearchParams | null | undefined
+): {
+  readonly compact?: boolean | undefined
+  readonly keepRecentTurns?: number | undefined
+  readonly hydrate?: HydrateSnapshotTarget | undefined
+} => {
+  if (!query) return {}
+  let params: URLSearchParams
+  if (query instanceof URLSearchParams) {
+    params = query
+  } else if (query instanceof URL) {
+    params = query.searchParams
+  } else {
+    const raw = query.trim()
+    const idx = raw.indexOf("?")
+    params = new URLSearchParams(idx >= 0 ? raw.slice(idx + 1) : raw)
+  }
+
+  const rawCompact = params.get("compact")?.trim().toLowerCase()
+  const compact =
+    rawCompact === "1" || rawCompact === "true"
+      ? true
+      : rawCompact === "0" || rawCompact === "false"
+        ? false
+        : undefined
+  const rawKeep = params.get("keepRecentTurns")
+  const parsedKeep = rawKeep !== null ? Number.parseInt(rawKeep, 10) : Number.NaN
+  const keepRecentTurns = Number.isInteger(parsedKeep) && parsedKeep >= 0 ? parsedKeep : undefined
+
+  const hydrateItemId = params.get("hydrateItemId")?.trim() || undefined
+  const hydrateMessageId = params.get("hydrateMessageId")?.trim() || undefined
+  const rawHydrateTurn = params.get("hydrateTurn")
+  const parsedTurn = rawHydrateTurn !== null ? Number.parseInt(rawHydrateTurn, 10) : Number.NaN
+  const hydrateTurn = Number.isInteger(parsedTurn) && parsedTurn > 0 ? parsedTurn : undefined
+
+  const hasHydrate =
+    hydrateItemId !== undefined || hydrateMessageId !== undefined || hydrateTurn !== undefined
+
+  return {
+    ...(compact !== undefined ? { compact } : {}),
+    ...(keepRecentTurns !== undefined ? { keepRecentTurns } : {}),
+    ...(hasHydrate
+      ? {
+          hydrate: {
+            ...(hydrateItemId !== undefined ? { itemId: hydrateItemId } : {}),
+            ...(hydrateMessageId !== undefined ? { messageId: hydrateMessageId } : {}),
+            ...(hydrateTurn !== undefined ? { turn: hydrateTurn } : {})
+          }
+        }
+      : {})
+  }
+}
+
+/**
+ * Loads all persisted events for a conversation strictly after `afterEventId`
+ * by paginating in 2000-row chunks so long multi-turn coding sessions never
+ * silently truncate at a single-page SQL LIMIT.
+ */
+export const loadAllConversationEvents = (
+  store: Pick<SnapshotReadableStore, "listEvents">,
+  account: string,
+  conversationId: string,
+  afterEventId = 0,
+  maxTotal = 50_000
+): Effect.Effect<ReadonlyArray<CloudChatEvent>, EventStoreError> =>
+  Effect.gen(function*() {
+    const out: Array<CloudChatEvent> = []
+    let cursor = afterEventId
+    const pageSize = 2000
+    while (out.length < maxTotal) {
+      const remaining = Math.min(pageSize, maxTotal - out.length)
+      const chunk = yield* store.listEvents(account, conversationId, cursor, remaining)
+      if (chunk.length === 0) break
+      for (const ev of chunk) out.push(ev)
+      const lastId = chunk[chunk.length - 1]!.eventId
+      if (chunk.length < remaining || lastId <= cursor) break
+      cursor = lastId
+    }
+    return out
+  })
+
+/**
+ * Loads a conversation snapshot from `SessionEventStore`, always stripping stored base64 tool
+ * media (`#49136`), and optionally preview-compacting older settled turns (`?compact=1`, `#48506`)
+ * with on-demand item hydration.
+ */
+export const loadConversationSnapshot = (
+  store: SnapshotReadableStore,
+  account: string,
+  conversationId: string,
+  opts?: LoadConversationSnapshotOptions
+): Effect.Effect<LoadedConversationSnapshotResult | null, EventStoreError> =>
+  Effect.gen(function*() {
+    const conversation = yield* store.getConversation(account, conversationId)
+    if (!conversation) return null
+
+    const rawEvents = yield* loadAllConversationEvents(store, account, conversationId)
+    const cleanEvents = rawEvents.map((ev) =>
+      ev.kind === "tool_result" ? stripStoredToolOutputMedia(ev) : ev
+    )
+    const fullSnapshot = foldCloudEventsToSnapshot(conversationId, conversation, cleanEvents, {
+      nowMs: opts?.nowMs ?? Date.now(),
+      defaultCwd: opts?.defaultCwd,
+      defaultModel: opts?.defaultModel
+    })
+
+    const parsedQuery = parseSnapshotCompactionQuery(opts?.query)
+    const explicitCompact = opts?.compact ?? parsedQuery.compact
+    const keepRecentTurns = opts?.keepRecentTurns ?? parsedQuery.keepRecentTurns ?? 3
+    const hydrateTarget = opts?.hydrate ?? parsedQuery.hydrate
+
+    const turnSet = new Set(fullSnapshot.messages.map((m) => m.turn))
+    const shouldCompact =
+      explicitCompact === true ||
+      (explicitCompact === undefined &&
+        opts?.autoCompactAboveTurns !== undefined &&
+        turnSet.size > opts.autoCompactAboveTurns)
+
+    if (!shouldCompact) {
+      const mediaStripped = compactThreadSnapshotBodies(fullSnapshot, {
+        keepRecentTurns: Math.max(turnSet.size + 1, 1),
+        stripSettledAttachmentData: false
+      })
+      return {
+        conversation,
+        snapshot: {
+          ...fullSnapshot,
+          messages: mediaStripped.messages.map(({ workedFor: _wf, ...m }) => m)
+        },
+        compacted: false
+      }
+    }
+
+    let compacted = compactThreadSnapshotBodies(fullSnapshot, {
+      keepRecentTurns,
+      maxReasoningPreviewChars: opts?.maxReasoningPreviewChars,
+      stripSettledAttachmentData: opts?.stripSettledAttachmentData
+    })
+    if (hydrateTarget) {
+      compacted = hydrateSnapshotItemOnDemand(compacted, fullSnapshot, hydrateTarget)
+    }
+    return {
+      conversation,
+      snapshot: compacted,
+      compacted: true
+    }
+  })

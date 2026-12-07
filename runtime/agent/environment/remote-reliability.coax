@@ -44,6 +44,15 @@ RR_EXEC_ID_MAX :: 64;
 RR_EXEC_CHUNK_DEFAULT :: 65536;
 RR_EXEC_CHUNK_MAX :: 262144;
 
+RR_SHELL_MAX_CHANGES :: 50;
+RR_SHELL_TRIMMED_SETTLED_MAX :: 25;
+
+RR_TREE_DONE :: 0;
+RR_TREE_IDLE :: 1;
+RR_TREE_WORKING :: 2;
+RR_TREE_FAILED :: 3;
+RR_TREE_NEEDS_INPUT :: 4;
+
 RrExecWindow :: struct {
   mode: int;
   read_offset: int;
@@ -248,6 +257,69 @@ rr_exec_can_kill :: (status: int, pid: int) -> bool #effects() {
   return status == RR_EXEC_RUNNING && pid > 0;
 }
 
+// Clamps an arbitrary tree-state integer into [RR_TREE_DONE..RR_TREE_NEEDS_INPUT].
+rr_shell_clamp_tree_state :: (state: int) -> int #effects() {
+  if state < RR_TREE_DONE { return RR_TREE_DONE; } // mutant: equivalent (at RR_TREE_DONE == 0 both return 0)
+  if state > RR_TREE_NEEDS_INPUT { return RR_TREE_NEEDS_INPUT; } // mutant: equivalent (at RR_TREE_NEEDS_INPUT both return RR_TREE_NEEDS_INPUT)
+  return state;
+}
+
+// Priority lattice join across parent/child shell rows:
+// needs_input (4) > failed (3) > working (2) > idle (1) > done (0).
+rr_shell_merge_tree_state :: (a: int, b: int) -> int #effects() {
+  ca := rr_shell_clamp_tree_state(a);
+  cb := rr_shell_clamp_tree_state(b);
+  return ifx ca >= cb then ca else cb; // mutant: equivalent (when ca == cb both branches equal ca)
+}
+
+// Suppresses high-frequency child-subagent token/stdout churn from shell/sidebar sequence bumps
+// unless the aggregate tree-state actually transitioned. Non-subagent events always emit.
+rr_shell_should_emit_subagent_event :: (
+  is_subagent_transcript_delta: bool,
+  prev_tree_state: int,
+  next_tree_state: int
+) -> bool #effects() {
+  if !is_subagent_transcript_delta { return true; }
+  return rr_shell_clamp_tree_state(next_tree_state) != rr_shell_clamp_tree_state(prev_tree_state);
+}
+
+// Advances the ShellChangeLog lower-bound (`covered_after_seq`) across contiguous commits,
+// sequence gaps, out-of-order/duplicate sequences, and 50-aggregate LRU evictions (#14418).
+rr_shell_advance_covered_after :: (
+  prev_head: int,
+  prev_covered_after: int,
+  next_seq: int,
+  evicted_seq: int
+) -> int #effects(traps) {
+  cov := prev_covered_after;
+  if prev_head < 0 {
+    cov = next_seq - 1;
+  } else if next_seq != prev_head + 1 {
+    gap_floor := ifx next_seq - 1 > prev_head then next_seq - 1 else prev_head; // mutant: equivalent (when next_seq - 1 == prev_head this branch is unreachable; when equal both return prev_head)
+    if gap_floor > cov { cov = gap_floor; } // mutant: equivalent (when gap_floor == cov assignment is a no-op)
+  }
+  if evicted_seq > cov { cov = evicted_seq; } // mutant: equivalent (when evicted_seq == cov assignment is a no-op)
+  return cov;
+}
+
+// Plans bounded ShellChangeLog cursor catch-up (#14418, matching T3 MAX_CHANGED_AGGREGATES = 50):
+// returns RR_SYNC_INCREMENTAL only when cursor_seq is non-negative, within [covered_after_seq..head_seq],
+// and changed_count is within [0..RR_SHELL_MAX_CHANGES]; otherwise falls back to RR_SYNC_SNAPSHOT.
+rr_shell_plan_catchup :: (
+  cursor_seq: int,
+  covered_after_seq: int,
+  head_seq: int,
+  changed_count: int
+) -> int #effects() {
+  if cursor_seq < 0 || cursor_seq < covered_after_seq || cursor_seq > head_seq {
+    return RR_SYNC_SNAPSHOT;
+  }
+  if changed_count < 0 || changed_count > RR_SHELL_MAX_CHANGES {
+    return RR_SYNC_SNAPSHOT;
+  }
+  return RR_SYNC_INCREMENTAL;
+}
+
 #test "remote reliability: durable outbox deduplicates, survives reconnect, and enforces bounds" {
   ob: [1] RrOutbox; o := ob[..];
   // Invalid inputs rejected
@@ -385,4 +457,76 @@ rr_exec_can_kill :: (status: int, pid: int) -> bool #effects() {
   #assert rr_exec_is_terminal(RR_EXEC_COMPLETED) && rr_exec_is_terminal(RR_EXEC_FAILED) && rr_exec_is_terminal(RR_EXEC_KILLED) && rr_exec_is_terminal(RR_EXEC_TIMED_OUT);
   #assert rr_exec_can_kill(RR_EXEC_RUNNING, 1) && !rr_exec_can_kill(RR_EXEC_RUNNING, 0) && !rr_exec_can_kill(RR_EXEC_RUNNING, -1);
   #assert !rr_exec_can_kill(RR_EXEC_COMPLETED, 42) && !rr_exec_can_kill(RR_EXEC_KILLED, 42);
+}
+
+#test "remote reliability: ShellChangeLog cursor catch-up, LRU/gap coverage, and subagent tree-state churn filter" {
+  // Constants & strict lattice order: done(0) < idle(1) < working(2) < failed(3) < needs_input(4)
+  #assert RR_SHELL_MAX_CHANGES == 50 && RR_SHELL_TRIMMED_SETTLED_MAX == 25;
+  #assert RR_TREE_DONE == 0 && RR_TREE_IDLE == 1 && RR_TREE_WORKING == 2 && RR_TREE_FAILED == 3 && RR_TREE_NEEDS_INPUT == 4;
+
+  // Clamping & priority lattice join
+  #assert rr_shell_clamp_tree_state(-3) == RR_TREE_DONE;
+  #assert rr_shell_clamp_tree_state(0) == RR_TREE_DONE;
+  #assert rr_shell_clamp_tree_state(2) == RR_TREE_WORKING;
+  #assert rr_shell_clamp_tree_state(4) == RR_TREE_NEEDS_INPUT;
+  #assert rr_shell_clamp_tree_state(9) == RR_TREE_NEEDS_INPUT;
+
+  #assert rr_shell_merge_tree_state(RR_TREE_DONE, RR_TREE_IDLE) == RR_TREE_IDLE;
+  #assert rr_shell_merge_tree_state(RR_TREE_WORKING, RR_TREE_IDLE) == RR_TREE_WORKING;
+  #assert rr_shell_merge_tree_state(RR_TREE_WORKING, RR_TREE_FAILED) == RR_TREE_FAILED;
+  #assert rr_shell_merge_tree_state(RR_TREE_NEEDS_INPUT, RR_TREE_FAILED) == RR_TREE_NEEDS_INPUT;
+  #assert rr_shell_merge_tree_state(-1, -5) == RR_TREE_DONE;
+  #assert rr_shell_merge_tree_state(99, RR_TREE_WORKING) == RR_TREE_NEEDS_INPUT;
+
+  // Subagent transcript churn filter: suppresses token/stdout deltas unless tree-state changed
+  #assert rr_shell_should_emit_subagent_event(false, RR_TREE_WORKING, RR_TREE_WORKING);
+  #assert rr_shell_should_emit_subagent_event(false, RR_TREE_IDLE, RR_TREE_WORKING);
+  #assert !rr_shell_should_emit_subagent_event(true, RR_TREE_WORKING, RR_TREE_WORKING);
+  #assert !rr_shell_should_emit_subagent_event(true, RR_TREE_DONE, RR_TREE_DONE);
+  #assert !rr_shell_should_emit_subagent_event(true, -1, RR_TREE_DONE);
+  #assert !rr_shell_should_emit_subagent_event(true, 99, RR_TREE_NEEDS_INPUT);
+  #assert rr_shell_should_emit_subagent_event(true, RR_TREE_IDLE, RR_TREE_WORKING);
+  #assert rr_shell_should_emit_subagent_event(true, RR_TREE_WORKING, RR_TREE_NEEDS_INPUT);
+  #assert rr_shell_should_emit_subagent_event(true, RR_TREE_WORKING, RR_TREE_FAILED);
+  #assert rr_shell_should_emit_subagent_event(true, RR_TREE_WORKING, RR_TREE_DONE);
+
+  // Coverage watermark across initial commit, contiguous sequence, gaps, repeats, and evictions
+  c0 := rr_shell_advance_covered_after(-1, 999, 10, 0);
+  #assert c0 == 9;
+  // prev_head == 0 boundary (not initial: covered_after stays -1 across 0 -> 1!)
+  c_zero := rr_shell_advance_covered_after(0, -1, 1, -5);
+  #assert c_zero == -1;
+  c_zero_init := rr_shell_advance_covered_after(-1, 50, 0, -5);
+  #assert c_zero_init == -1;
+  // Contiguous commit preserves covered_after
+  c1 := rr_shell_advance_covered_after(10, c0, 11, 0);
+  #assert c1 == 9;
+  // Sequence gap (11 -> 15) advances covered_after to 14
+  c2 := rr_shell_advance_covered_after(11, c1, 15, 0);
+  #assert c2 == 14;
+  // Duplicate/older sequence (15 -> 15 or 12 when cov=10) advances covered_after to prev_head (15)
+  c3 := rr_shell_advance_covered_after(15, 10, 15, 0);
+  #assert c3 == 15;
+  c3b := rr_shell_advance_covered_after(15, 20, 12, 0);
+  #assert c3b == 20;
+  // LRU eviction advances covered_after past evicted sequence
+  c4 := rr_shell_advance_covered_after(15, 14, 16, 15);
+  #assert c4 == 15;
+
+  // Bounded catch-up planner: exact endpoints & out-of-bounds snapshot fallbacks
+  // Valid incremental boundaries: cursor=0, cursor=covered_after, cursor=head, changed=0, changed=50
+  #assert rr_shell_plan_catchup(0, 0, 0, 0) == RR_SYNC_INCREMENTAL;
+  #assert rr_shell_plan_catchup(0, 0, 50, 50) == RR_SYNC_INCREMENTAL;
+  #assert rr_shell_plan_catchup(10, 10, 60, 50) == RR_SYNC_INCREMENTAL;
+  #assert rr_shell_plan_catchup(60, 10, 60, 0) == RR_SYNC_INCREMENTAL;
+  #assert rr_shell_plan_catchup(25, 10, 60, 1) == RR_SYNC_INCREMENTAL;
+
+  // Negative cursor (even if covered_after <= -1), behind covered_after, ahead of head, negative count, or > 50 changes -> SNAPSHOT
+  #assert rr_shell_plan_catchup(-1, -5, 10, 1) == RR_SYNC_SNAPSHOT;
+  #assert rr_shell_plan_catchup(-1, 0, 10, 0) == RR_SYNC_SNAPSHOT;
+  #assert rr_shell_plan_catchup(9, 10, 60, 5) == RR_SYNC_SNAPSHOT;
+  #assert rr_shell_plan_catchup(61, 10, 60, 0) == RR_SYNC_SNAPSHOT;
+  #assert rr_shell_plan_catchup(15, 10, 60, -1) == RR_SYNC_SNAPSHOT;
+  #assert rr_shell_plan_catchup(15, 10, 70, 51) == RR_SYNC_SNAPSHOT;
+  #assert rr_shell_plan_catchup(15, 10, 200, RR_SHELL_MAX_CHANGES + 1) == RR_SYNC_SNAPSHOT;
 }
