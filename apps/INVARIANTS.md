@@ -1,6 +1,6 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Desktop, iOS, Android, web, CLI, daemon & agent worker (5 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Desktop, iOS, Android, web, CLI, daemon & agent worker (7 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Coder reads foreign conversations as bounded inert data
 
@@ -202,3 +202,46 @@ Checks: `./vendor/coax/coax/bin/coax mutate runtime/agent/q_split_routing.coax`,
 Checks: `pnpm --dir apps/web exec vitest run src/tests/AgentDocsContract.test.ts`,
 `pnpm --dir packages/shared test`, `pnpm --dir packages/ui test`,
 `pnpm --dir apps/web check:standalone`, and `pnpm audit:wordiness`.
+
+## Uniform Workspace Action Bus, Non-Transitive Workload Boundaries & Zero-Secret Sandbox Egress (`#14467`–`#14469`)
+
+OpenAgents Web (`apps/web/src/server/`, `apps/web/src/mcp/`, `apps/web/src/sandbox/`),
+`@openagentsinc/shared` (`action-catalog.ts`, `workload-governance.ts`, `autonomous-substrate.ts`),
+and `#authority` cloud policies (`runtime/cloud/workspace-action-policy.coax`,
+`runtime/cloud/workload-boundary-policy.coax`, `runtime/cloud/workflow-cutoff-policy.coax`,
+`runtime/cloud/agent-proxy-policy.coax`) enforce uniform action admission, non-transitive
+workload authority, and zero-secret autonomous execution:
+
+- **Single versioned action bus, `view` vs `read` secret redaction, & CAS/idempotency (`#14467`).**
+  `POST /api/v1/invoke`, `GET /api/v1/invoke` (`no_side_effects` only, `<= 8,192` UTF-8 bytes),
+  `GET /api/v1/catalog/export?catalog=full|scoped`, and MCP (`invoke_workspace_action` +
+  `read_openagents_docs`) share a single canonical `ActionDescriptor` catalog and 7-tier effect
+  lattice (`view < read < use < write < create < manage < grant`, `#authority`
+  `workspace-action-policy.coax`). `view`-only callers receive structural metadata with secrets
+  and configuration payloads stripped (`row_access = "view_redacted"`); mutations require CAS
+  `expected_revision` or replay-safe `options.idempotency_key` (`409 conflict` on payload drift).
+- **Non-transitive workload boundaries, `forbid` precedence, `oa_collab1` keys, & approval replay (`#14468`).**
+  Every action call evaluates the 4-condition gate (`permit` AND zero matching `forbid` AND
+  principal boundary AND credential boundary, `#authority` `workload-boundary-policy.coax`).
+  Matching `forbid` rules suppress `grant_required` `policy_ids` escalation hints so agents do not
+  nag humans for blocked actions. `visibility = "protected"` resources (benchmark holdouts, sealed
+  judges) fail closed (`404`) even for workspace admins unless explicitly granted by the resource
+  owner. Accountless collaborator keys (`oa_collab1.<id>.<secret>`) store only `SHA-256` digests,
+  require explicit expiry and scope/action bindings, and work directly across `/api/v1/invoke` and
+  `/mcp` with zero WorkOS signup. `k-of-n` approval requests (`openagents.access_request.*`)
+  re-verify live `forbid`/permit rules on `resume` and consume the approval atomically once.
+- **Zero-compute `wait` workflows, sealed outbound credential proxy, & 4-tripwire USD cutoffs (`#14469`).**
+  Custom pub/sub events (`<= 64 KiB`, 30-day `idempotency_key` dedupe, delivery loop depth `< 8`)
+  and 4-level JSON-pointer subscriptions resume parked `wait` workflow runs without holding live
+  sandbox VMs. Outbound credential rules (`openagents.egress_policy.*`) seal secrets at rest with
+  `AES-256-GCM` (`ProviderVaultCrypto`) and inject `Authorization` headers strictly outside the
+  guest (`/api/v1/egress-proxy`, `/api/internal/sandbox/egress-proxy`, `/local/egress-proxy`),
+  blocking browser `Sec-Fetch-Site` requests, domain collisions, and unapproved mutating HTTP
+  methods. The zero-LLM 4-tripwire USD cutoff guard (`#authority` `workflow-cutoff-policy.coax`,
+  USD microdollars only) enforces credit events, balance floors, per-tag monthly USD caps (`70%` /
+  `85%` soft tiers, `100%` hard cutoff), and 3-strike lane failure streaks, automatically pausing
+  tagged subscriptions and halting further workflow/event dispatch (`429 cutoff_active`).
+
+Checks: `./vendor/coax/coax/bin/coax mutate runtime/cloud/workspace-action-policy.coax`,
+`runtime/cloud/workload-boundary-policy.coax`, `runtime/cloud/workflow-cutoff-policy.coax`
+(`0` surviving mutants), and `pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts`.

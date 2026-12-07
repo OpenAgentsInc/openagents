@@ -755,5 +755,61 @@ export const handleLocalLoopbackProxies = async (
     return true
   }
 
+  // Session-scoped loopback outbound HTTPS credential proxy (`/local/egress-proxy`, #14469).
+  // Sandbox processes hold only placeholder values (`GH_TOKEN=oa-proxy-injected`); real vault
+  // secrets stay AES-256-GCM sealed in the Control Plane and are injected on the host hop only.
+  if (pathname === "/local/egress-proxy") {
+    if (!isLoopbackAddress(req.socket.remoteAddress)) {
+      sendJson(res, 403, { error: "Loopback access only" })
+      return true
+    }
+    const secHeader = req.headers["x-oa-session-secret"] ?? req.headers["x-oa-egress-secret"]
+    const live = findWorkerByDesktopSecret(typeof secHeader === "string" ? secHeader.trim() : "")
+    if (!live) {
+      sendJson(res, 401, { error: "Invalid session egress secret" })
+      return true
+    }
+    if (!live.accountId) {
+      sendJson(res, 400, { error: "No authenticated account bound to this sandbox session yet" })
+      return true
+    }
+    if (req.method !== "POST") {
+      sendJson(res, 405, { error: "Method not allowed; use POST" })
+      return true
+    }
+    const cpOrigin = resolveControlPlaneOrigin(live.callbackUrl)
+    try {
+      const body = await readBody(req)
+      const upRes = await fetch(`${cpOrigin}/api/internal/sandbox/egress-proxy`, {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          "content-type": "application/json",
+          ...(TOKEN ? { "x-oa-sandbox-token": TOKEN } : {})
+        },
+        body: JSON.stringify({
+          ...body,
+          accountId: live.accountId,
+          scope: live.projectId.length > 0 ? "project" : "account",
+          scope_id: live.projectId.length > 0 ? live.projectId : live.accountId
+        }),
+        signal: AbortSignal.timeout(20_000)
+      })
+      const text = await upRes.text()
+      let parsed: unknown = { error: text }
+      try {
+        parsed = JSON.parse(text)
+      } catch {
+        // preserve fallback error wrapper
+      }
+      sendJson(res, upRes.status, parsed)
+    } catch (err) {
+      sendJson(res, 502, {
+        error: `Control plane egress proxy unreachable: ${err instanceof Error ? err.message : String(err)}`
+      })
+    }
+    return true
+  }
+
   return false
 }

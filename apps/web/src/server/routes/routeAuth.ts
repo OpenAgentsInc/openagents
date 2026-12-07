@@ -756,6 +756,31 @@ export const ACTION_INVOKE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Objec
 )
 
 /**
+ * Registered static authorization policy for Autonomous Substrate Outbound Credential Proxy
+ * routes (`src/server/routes/autonomousSubstrateRoutes.ts`, #14469).
+ */
+export const AUTONOMOUS_SUBSTRATE_ROUTE_AUTH_SPECS = {
+  egressProxy: {
+    method: "POST",
+    path: "/api/v1/egress-proxy",
+    authScope: "authenticated",
+    summary:
+      "Execute an outbound HTTPS request injecting AES-256-GCM sealed headers outside the caller sandbox under outbound_network_policies"
+  },
+  internalSandboxEgressProxy: {
+    method: "POST",
+    path: "/api/internal/sandbox/egress-proxy",
+    authScope: "internal_secret",
+    summary:
+      "Internal sandbox bridge endpoint resolving session-bound outbound_network_policies header injection with zero secret exposure to guest processes"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const AUTONOMOUS_SUBSTRATE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  AUTONOMOUS_SUBSTRATE_ROUTE_AUTH_SPECS
+)
+
+/**
  * Static route authorization policy registry for `src/mcp/GatewayRoutes.ts`.
  */
 export const MCP_GATEWAY_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
@@ -840,7 +865,8 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "stripeCreditsRoutes",
   "proAudioRoutes",
   "syncPromoteRoutes",
-  "actionInvokeRoutes"
+  "actionInvokeRoutes",
+  "autonomousSubstrateRoutes"
 ]
 
 /**

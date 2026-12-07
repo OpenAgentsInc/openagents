@@ -53,6 +53,7 @@ import { ApiRoutes } from "./apiRoutes.ts"
 import { AtifPrivacyService } from "./AtifPrivacyService.ts"
 import { Auth } from "./Auth.ts"
 import { AutonomousOrchestrator } from "./AutonomousOrchestrator.ts"
+import { AutonomousSubstrateService } from "./AutonomousSubstrateService.ts"
 import { BriefingService } from "./BriefingService.ts"
 import { BrowserSessionVault } from "./BrowserSessionVault.ts"
 import { CapabilityGrantService } from "./CapabilityGrantService.ts"
@@ -103,6 +104,7 @@ import { PublicProjectService } from "./PublicProjectService.ts"
 import { ProviderAccountService } from "./ProviderAccountService.ts"
 import { AuthRateLimitStore } from "./RateLimitService.ts"
 import { ActionInvokeRoutes } from "./routes/actionInvokeRoutes.ts"
+import { AutonomousSubstrateRoutes } from "./routes/autonomousSubstrateRoutes.ts"
 import { AuthWorkosRoutes } from "./routes/authWorkosRoutes.ts"
 import { BriefingRoutes } from "./routes/briefingRoutes.ts"
 import { BrowserSessionRoutes } from "./routes/browserSessionRoutes.ts"
@@ -325,6 +327,9 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   const WorkloadGovernanceServiceLive = WorkloadGovernanceService.layerFromEnv.pipe(
     Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, InteractionServiceLive))
   )
+  const AutonomousSubstrateServiceLive = AutonomousSubstrateService.layerFromEnv.pipe(
+    Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane))
+  )
   const ActionCatalogBridgeLayer = ActionCatalogBridgeLive.pipe(
     Layer.provideMerge(Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane, InteractionServiceLive))
   )
@@ -340,6 +345,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     PlatformV1ManagedServiceLive,
     ActionInvokeServiceLive,
     WorkloadGovernanceServiceLive,
+    AutonomousSubstrateServiceLive,
     ActionCatalogBridgeLayer,
     SlackAgentService.layerFromEnv.pipe(Layer.provideMerge(InteractionServiceLive)),
     WorkflowService.layerFromControlPlane.pipe(
@@ -584,6 +590,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     PlatformV1CoreRoutes,
     PlatformV1ManagedRoutes,
     ActionInvokeRoutes,
+    AutonomousSubstrateRoutes,
     SlackAgentRoutes,
     SlackAgentWavesRoutes,
     ProjectAutomationRoutes,

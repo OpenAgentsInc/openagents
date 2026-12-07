@@ -1,0 +1,164 @@
+// OpenAgents Autonomous Substrate — Transient-Only Workflow Retry, Event Loop/Size Guard,
+// and Auto-Recharge-Safe 4-Tripwire USD Cutoff + 70%/85% Soft Degradation #authority Policy (#14469).
+#authority;
+
+WC_ERR_TRANSIENT           :: 0;
+WC_ERR_PERMISSION_DENIED   :: 1;
+WC_ERR_APPROVAL_REQUIRED   :: 2;
+WC_ERR_INVALID_INPUT       :: 3;
+WC_ERR_INSUFFICIENT_CREDIT :: 4;
+WC_ERR_CONFLICT            :: 5;
+
+WC_OK                     :: 0;
+WC_CUTOFF_CREDIT_EVENT    :: 1;
+WC_CUTOFF_BALANCE_FLOOR   :: 2;
+WC_CUTOFF_TAG_SPEND_CAP   :: 3;
+WC_CUTOFF_FAILURE_STREAK  :: 4;
+WC_SOFT_TIER_70_WARN      :: 11;
+WC_SOFT_TIER_85_CONSERVE  :: 12;
+
+WC_MAX_WORKFLOW_STEPS    :: 100;
+WC_MAX_FOR_EACH_ITEMS    :: 1700;
+WC_MAX_PARALLEL_BRANCHES :: 20;
+WC_MAX_RETRY_ATTEMPTS    :: 10;
+WC_MAX_EVENT_BYTES       :: 65536;
+WC_MAX_DELIVERY_DEPTH    :: 8;
+
+// Retry ONLY transient errors within [1, max_attempts) up to WC_MAX_RETRY_ATTEMPTS;
+// deterministic policy, approval, validation, credit, and CAS conflict errors fail fast.
+wc_should_retry_step :: (err_kind: int, attempt: int, max_attempts: int) -> bool #export_c #effects(all) {
+  if err_kind != WC_ERR_TRANSIENT {
+    return false;
+  }
+  if max_attempts < 2 || max_attempts > WC_MAX_RETRY_ATTEMPTS {
+    return false;
+  }
+  return attempt >= 1 && attempt < max_attempts;
+}
+
+wc_workflow_bounds_valid :: (
+  step_count: int,
+  for_each_items: int,
+  max_parallel: int
+) -> bool #export_c #effects(all) {
+  if step_count < 1 || step_count > WC_MAX_WORKFLOW_STEPS {
+    return false;
+  }
+  if for_each_items < 0 || for_each_items > WC_MAX_FOR_EACH_ITEMS {
+    return false;
+  }
+  return max_parallel >= 1 && max_parallel <= WC_MAX_PARALLEL_BRANCHES;
+}
+
+wc_event_dispatch_admit :: (
+  payload_bytes: int,
+  delivery_depth: int,
+  cutoff_tripped: bool
+) -> bool #export_c #effects(all) {
+  if cutoff_tripped {
+    return false;
+  }
+  if payload_bytes < 1 || payload_bytes > WC_MAX_EVENT_BYTES {
+    return false;
+  }
+  return delivery_depth >= 0 && delivery_depth < WC_MAX_DELIVERY_DEPTH;
+}
+
+// Evaluate all four independent zero-LLM cutoff tripwires in integer USD microdollars
+// (1 USD = 1_000_000 micros), plus 70% / 85% soft spend-degradation tiers.
+wc_evaluate_cutoff :: (
+  credit_event_tripped: bool,
+  balance_usd_micros: int,
+  min_balance_floor_micros: int,
+  tag_period_spend_micros: int,
+  tag_monthly_cap_micros: int,
+  consecutive_lane_failures: int,
+  max_consecutive_failures: int
+) -> int #export_c #effects(all) {
+  if credit_event_tripped {
+    return WC_CUTOFF_CREDIT_EVENT;
+  }
+  if min_balance_floor_micros > 0 && balance_usd_micros < min_balance_floor_micros {
+    return WC_CUTOFF_BALANCE_FLOOR;
+  }
+  if tag_monthly_cap_micros > 0 && tag_period_spend_micros >= tag_monthly_cap_micros {
+    return WC_CUTOFF_TAG_SPEND_CAP;
+  }
+  if max_consecutive_failures < 1 || consecutive_lane_failures >= max_consecutive_failures {
+    return WC_CUTOFF_FAILURE_STREAK;
+  }
+  if tag_monthly_cap_micros > 0 { // mutant: equivalent (for cap == 1, spend >= 1 already returned WC_CUTOFF_TAG_SPEND_CAP above, and spend <= 0 cannot satisfy spend * 100 >= 70)
+    if tag_period_spend_micros * 100 >= tag_monthly_cap_micros * 85 {
+      return WC_SOFT_TIER_85_CONSERVE;
+    }
+    if tag_period_spend_micros * 100 >= tag_monthly_cap_micros * 70 {
+      return WC_SOFT_TIER_70_WARN;
+    }
+  }
+  return WC_OK;
+}
+
+#test "transient-only workflow retries, DAG bounds, and event loop/size admission" {
+  #assert wc_should_retry_step(WC_ERR_TRANSIENT, 1, 2);
+  #assert wc_should_retry_step(WC_ERR_TRANSIENT, 9, 10);
+  #assert !wc_should_retry_step(WC_ERR_TRANSIENT, 0, 3);
+  #assert !wc_should_retry_step(WC_ERR_TRANSIENT, 3, 3);
+  #assert !wc_should_retry_step(WC_ERR_TRANSIENT, 1, 1);
+  #assert !wc_should_retry_step(WC_ERR_TRANSIENT, 1, 11);
+  #assert !wc_should_retry_step(WC_ERR_PERMISSION_DENIED, 1, 3);
+  #assert !wc_should_retry_step(WC_ERR_APPROVAL_REQUIRED, 1, 3);
+  #assert !wc_should_retry_step(WC_ERR_INVALID_INPUT, 1, 3);
+  #assert !wc_should_retry_step(WC_ERR_INSUFFICIENT_CREDIT, 1, 3);
+  #assert !wc_should_retry_step(WC_ERR_CONFLICT, 1, 3);
+  #assert !wc_should_retry_step(-1, 1, 3);
+
+  #assert wc_workflow_bounds_valid(1, 0, 1);
+  #assert wc_workflow_bounds_valid(100, 1700, 20);
+  #assert !wc_workflow_bounds_valid(0, 0, 1);
+  #assert !wc_workflow_bounds_valid(101, 0, 1);
+  #assert !wc_workflow_bounds_valid(1, -1, 1);
+  #assert !wc_workflow_bounds_valid(1, 1701, 1);
+  #assert !wc_workflow_bounds_valid(1, 10, 0);
+  #assert !wc_workflow_bounds_valid(1, 10, 21);
+
+  #assert wc_event_dispatch_admit(1, 0, false);
+  #assert wc_event_dispatch_admit(65536, 7, false);
+  #assert !wc_event_dispatch_admit(100, 0, true);
+  #assert !wc_event_dispatch_admit(0, 0, false);
+  #assert !wc_event_dispatch_admit(65537, 0, false);
+  #assert !wc_event_dispatch_admit(100, -1, false);
+  #assert !wc_event_dispatch_admit(100, 8, false);
+}
+
+#test "4-tripwire USD cutoff guard and 70%/85% soft degradation tiers" {
+  // Healthy run (disabled caps = 0, failures 2 < 3)
+  #assert wc_evaluate_cutoff(false, 10_000_000, 5_000_000, 0, 0, 2, 3) == WC_OK;
+  #assert wc_evaluate_cutoff(false, 5_000_000, 5_000_000, 69, 100, 0, 1) == WC_OK;
+  #assert wc_evaluate_cutoff(false, -100, 0, 500, 0, 0, 3) == WC_OK;
+
+  // Tripwire 1: billing credit_low / credit_exhausted event
+  #assert wc_evaluate_cutoff(true, 50_000_000, 1_000_000, 0, 100_000_000, 0, 3) == WC_CUTOFF_CREDIT_EVENT;
+
+  // Tripwire 2: USD balance floor (< floor when floor > 0; floor == 1 boundary)
+  #assert wc_evaluate_cutoff(false, 0, 1, 0, 0, 0, 3) == WC_CUTOFF_BALANCE_FLOOR;
+  #assert wc_evaluate_cutoff(false, 1, 1, 0, 0, 0, 3) == WC_OK;
+  #assert wc_evaluate_cutoff(false, 4_999_999, 5_000_000, 0, 0, 0, 3) == WC_CUTOFF_BALANCE_FLOOR;
+
+  // Tripwire 3: tag-scoped monthly/period USD spend cap (>= cap when cap > 0; cap == 1 boundary)
+  #assert wc_evaluate_cutoff(false, 50_000_000, 5_000_000, 1, 1, 0, 3) == WC_CUTOFF_TAG_SPEND_CAP;
+  #assert wc_evaluate_cutoff(false, 50_000_000, 5_000_000, 0, 1, 0, 3) == WC_OK;
+  #assert wc_evaluate_cutoff(false, 50_000_000, 5_000_000, 100_000_000, 100_000_000, 0, 3) == WC_CUTOFF_TAG_SPEND_CAP;
+  #assert wc_evaluate_cutoff(false, 50_000_000, 5_000_000, 100_000_001, 100_000_000, 0, 3) == WC_CUTOFF_TAG_SPEND_CAP;
+
+  // Tripwire 4: consecutive failure streak (or invalid <1 threshold fails closed)
+  #assert wc_evaluate_cutoff(false, 50_000_000, 5_000_000, 10, 100, 3, 3) == WC_CUTOFF_FAILURE_STREAK;
+  #assert wc_evaluate_cutoff(false, 50_000_000, 5_000_000, 10, 100, 4, 3) == WC_CUTOFF_FAILURE_STREAK;
+  #assert wc_evaluate_cutoff(false, 50_000_000, 5_000_000, 10, 100, 0, 0) == WC_CUTOFF_FAILURE_STREAK;
+
+  // Soft tiers: 70%..84.99% -> warn, 85%..99.99% -> conserve (10,000 scale kills 100->101)
+  #assert wc_evaluate_cutoff(false, 50_000_000, 1_000_000, 6999, 10_000, 0, 3) == WC_OK;
+  #assert wc_evaluate_cutoff(false, 50_000_000, 1_000_000, 7000, 10_000, 0, 3) == WC_SOFT_TIER_70_WARN;
+  #assert wc_evaluate_cutoff(false, 50_000_000, 1_000_000, 8499, 10_000, 0, 3) == WC_SOFT_TIER_70_WARN;
+  #assert wc_evaluate_cutoff(false, 50_000_000, 1_000_000, 8500, 10_000, 0, 3) == WC_SOFT_TIER_85_CONSERVE;
+  #assert wc_evaluate_cutoff(false, 50_000_000, 1_000_000, 9999, 10_000, 0, 3) == WC_SOFT_TIER_85_CONSERVE;
+}
