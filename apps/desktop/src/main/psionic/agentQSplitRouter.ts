@@ -9,6 +9,7 @@ import {
   type ClaimedCloudTunnelSession,
   type ClaimedDirectHttpsSession,
   type DiscoveredInferenceHost,
+  type RemoteTunnelKexMode,
   type ResolvedAgentQInferenceRoute
 } from "@openagentsinc/agent"
 import type {
@@ -44,6 +45,9 @@ export interface ActiveCloudGpuSummary {
   readonly zdr: boolean
   readonly attestationKind: QCloudAttestationKind
   readonly relayOrigin?: string | undefined
+  readonly transportPath?: "direct_udp" | "relay" | "https_pinned" | undefined
+  readonly directUdpRttMs?: number | undefined
+  readonly kexMode?: RemoteTunnelKexMode | undefined
   readonly connectedAtMs: number
 }
 
@@ -147,6 +151,23 @@ export class AgentQSplitRouter {
       allowLoopbackRelay: opts?.allowLoopbackRelay,
       handshakeTimeoutMs: opts?.handshakeTimeoutMs,
       keepaliveMs: opts?.keepaliveMs,
+      autoUpgradeDirectUdp: true,
+      onP2pUpgrade: (p2pRes) => {
+        if (!p2pRes.upgraded) return
+        const cur = this.cloudTunnelsByScope.get(scope)
+        if (cur?.session === claimed) {
+          this.deps.onRouteTelemetry?.({
+            ...(opts?.sessionId ? { sessionId: opts.sessionId } : {}),
+            location: "cloud_e2ee_tunnel",
+            hostId: claimed.route.hostId,
+            hostLabel: claimed.route.hostLabel,
+            backend: claimed.route.backend,
+            ...(claimed.route.gpuName ? { gpuName: claimed.route.gpuName } : {}),
+            zdr: claimed.route.zdr,
+            attestationKind: claimed.route.attestationKind
+          })
+        }
+      },
       onClose: () => {
         const cur = this.cloudTunnelsByScope.get(scope)
         if (cur?.session === claimed) {
@@ -184,6 +205,9 @@ export class AgentQSplitRouter {
       zdr: claimed.route.zdr,
       attestationKind: claimed.route.attestationKind,
       relayOrigin: claimed.transport.relayOrigin,
+      transportPath: claimed.transport.getP2pStatus(),
+      ...(claimed.transport.getP2pRttMs() !== undefined ? { directUdpRttMs: claimed.transport.getP2pRttMs() } : {}),
+      kexMode: claimed.transport.getKexMode(),
       connectedAtMs
     }
   }
@@ -231,6 +255,7 @@ export class AgentQSplitRouter {
       backend: claimed.route.backend,
       zdr: claimed.route.zdr,
       attestationKind: claimed.route.attestationKind,
+      transportPath: "https_pinned",
       connectedAtMs
     }
   }
@@ -277,6 +302,9 @@ export class AgentQSplitRouter {
           zdr: tun.session.route.zdr,
           attestationKind: tun.session.route.attestationKind,
           relayOrigin: tun.session.transport.relayOrigin,
+          transportPath: tun.session.transport.getP2pStatus(),
+          ...(tun.session.transport.getP2pRttMs() !== undefined ? { directUdpRttMs: tun.session.transport.getP2pRttMs() } : {}),
+          kexMode: tun.session.transport.getKexMode(),
           connectedAtMs: tun.connectedAtMs
         }
       }
@@ -290,6 +318,7 @@ export class AgentQSplitRouter {
           backend: httpsSess.session.route.backend,
           zdr: httpsSess.session.route.zdr,
           attestationKind: httpsSess.session.route.attestationKind,
+          transportPath: "https_pinned",
           connectedAtMs: httpsSess.connectedAtMs
         }
       }

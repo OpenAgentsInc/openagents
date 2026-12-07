@@ -65,6 +65,7 @@ export type RemoteTunnelKexMode = "x25519_v1" | "hybrid_x25519_mlkem768_v2"
 export interface RemoteTunnelTransportStats {
   readonly kexMode: RemoteTunnelKexMode
   readonly p2pStatus: "relay" | "direct_udp"
+  readonly p2pRttMs?: number | undefined
   readonly relayTxFrames: number
   readonly relayRxFrames: number
   readonly directUdpTxFrames: number
@@ -140,6 +141,7 @@ export class RemoteTunnelTransport {
   private telemetry: RemoteTunnelHostTelemetry
   private p2pStatus: "relay" | "direct_udp" = "relay"
   private p2pPeer: { readonly ip: string; readonly port: number } | null = null
+  private p2pRttMs: number | undefined = undefined
   private p2pSock: dgram.Socket | null = null
   private p2pUtp: UtpFramedPeer | null = null
   private p2pTickTimer: ReturnType<typeof setInterval> | null = null
@@ -539,10 +541,15 @@ export class RemoteTunnelTransport {
     return this.p2pPeer
   }
 
+  getP2pRttMs(): number | undefined {
+    return this.p2pRttMs
+  }
+
   getTransportStats(): RemoteTunnelTransportStats {
     return {
       kexMode: this.kexMode,
       p2pStatus: this.p2pStatus,
+      ...(this.p2pRttMs !== undefined ? { p2pRttMs: this.p2pRttMs } : {}),
       relayTxFrames: this.relayTxFrames,
       relayRxFrames: this.relayRxFrames,
       directUdpTxFrames: this.directUdpTxFrames,
@@ -752,6 +759,7 @@ export class RemoteTunnelTransport {
       keepSocketOpen = true
       this.p2pStatus = "direct_udp"
       this.p2pPeer = { ip: hostIp, port: hostPort }
+      this.p2pRttMs = verified.rttMs
       this.p2pUpgradedAtMs = Date.now()
       return {
         upgraded: true,
@@ -763,6 +771,7 @@ export class RemoteTunnelTransport {
       this.teardownDirectUdp()
       this.p2pStatus = "relay"
       this.p2pPeer = null
+      this.p2pRttMs = undefined
       return {
         upgraded: false,
         status: "relay",
@@ -788,6 +797,7 @@ export class RemoteTunnelTransport {
     this.teardownDirectUdp()
     this.p2pStatus = "relay"
     this.p2pPeer = null
+    this.p2pRttMs = undefined
     if (wasDirect && !this.closed && this.ws.readyState === WebSocket.OPEN) {
       try {
         const payload = Buffer.from(
@@ -1344,7 +1354,13 @@ export class RemoteTunnelTransport {
   private handleTransportClosed(reason: string): void {
     if (this.closed) return
     this.closed = true
+    if (this.p2pAnswerWaiter) {
+      const waiter = this.p2pAnswerWaiter
+      this.p2pAnswerWaiter = null
+      waiter({ ok: false, reason })
+    }
     this.teardownDirectUdp()
+    this.p2pRttMs = undefined
     if (this.keepaliveTimer) {
       clearInterval(this.keepaliveTimer)
       this.keepaliveTimer = null

@@ -58,7 +58,9 @@ export {
   connectRemoteTunnelInvite,
   RemoteTunnelTransport,
   type ConnectRemoteTunnelOptions,
-  type RemoteTunnelP2pResult
+  type RemoteTunnelKexMode,
+  type RemoteTunnelP2pResult,
+  type RemoteTunnelTransportStats
 } from "./q/remoteTunnelTransport.ts"
 export {
   computeAttestationReportDataSha256,
@@ -1120,6 +1122,10 @@ export {
   type OpenAgentsOsVmmStopRunReply
 } from "./os/openagentsOsBridge.ts"
 export * from "./q/tbench/index.ts"
+export * from "./p2p/addressLookup.ts"
+export * from "./p2p/client.ts"
+export * from "./p2p/sandboxBlobPeer.ts"
+export * from "./p2p/transferCoordinator.ts"
 export {
   type SessionContainerBinding
 } from "./sandbox/containerToolRouter.ts"

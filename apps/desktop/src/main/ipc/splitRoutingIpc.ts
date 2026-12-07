@@ -375,10 +375,18 @@ export async function executeSplitSlashCommandInDesktop(
           summary.attestationKind !== "none"
             ? `\n- **Confidential Attestation:** \`${summary.attestationKind}\` verified`
             : ""
+        const kexLabel =
+          summary.kexMode === "hybrid_x25519_mlkem768_v2"
+            ? "ChaCha20-Poly1305 · X25519+ML-KEM-768"
+            : "ChaCha20-Poly1305 · X25519+HKDF"
+        const pathLabel =
+          summary.transportPath === "direct_udp"
+            ? `Direct UDP${summary.directUdpRttMs !== undefined ? ` (${summary.directUdpRttMs} ms)` : ""}`
+            : "Relay (upgrading Direct UDP in background)"
         emitReply(
           `Connected to Cloud GPU via E2EE Tunnel (invite burned & redacted).\n` +
             `- **Brain:** ${summary.gpuName || summary.hostLabel} (\`${summary.backend}\`, \`ZDR: ${summary.zdr ? "ON (RAM-only)" : "OFF"}\`)\n` +
-            `- **Transport:** \`e2ee_tunnel\` (ChaCha20-Poly1305 · X25519+HKDF) · **Trust Tier:** \`external_cloud\` (Secret Scrubbing **ON**)${attLine}\n` +
+            `- **Transport:** \`${pathLabel}\` (${kexLabel}) · **Trust Tier:** \`external_cloud\` (Secret Scrubbing **ON**)${attLine}\n` +
             `- **Hands:** Local repo (\`${rt.activeCwd}\`, 0 MB local GPU VRAM)\n\n` +
             `Run \`/infer disconnect\` or \`/infer local\` at any time to tear down the tunnel and return to local inference.`
         )
@@ -425,8 +433,20 @@ export async function executeSplitSlashCommandInDesktop(
       if (inferCmd.action === "status") {
         const routing = buildRoutingSnapshotForRuntime(rt, input.conversationId)
         const cloud = rt.agentQSplitRouter?.getActiveCloudSummary(input.conversationId) ?? null
+        const cloudPath =
+          cloud?.transportPath === "direct_udp"
+            ? `Direct UDP${cloud.directUdpRttMs !== undefined ? ` (${cloud.directUdpRttMs} ms)` : ""}`
+            : cloud?.transportPath === "https_pinned"
+              ? "HTTPS Pinned"
+              : "Relay"
+        const cloudKex =
+          cloud?.kexMode === "hybrid_x25519_mlkem768_v2"
+            ? " · `ML-KEM-768`"
+            : cloud?.kexMode === "x25519_v1"
+              ? " · `X25519`"
+              : ""
         const cloudLine = cloud
-          ? `\n- **Cloud GPU Tunnel:** \`${cloud.kind}\` · **${cloud.hostLabel}**${cloud.gpuName ? ` (${cloud.gpuName})` : ""} · \`${cloud.backend}\` · ZDR \`${cloud.zdr ? "ON" : "OFF"}\` · Secret Scrubbing **ON**`
+          ? `\n- **Cloud GPU Tunnel:** \`${cloud.kind}\` · **${cloud.hostLabel}**${cloud.gpuName ? ` (${cloud.gpuName})` : ""} · \`${cloudPath}\`${cloudKex} · \`${cloud.backend}\` · ZDR \`${cloud.zdr ? "ON" : "OFF"}\` · Secret Scrubbing **ON**`
           : ""
         emitReply(
           `Agent Q Split Routing Status:\n- **Brain (Inference):** \`${routing.inferenceTarget}\` ($0.00)${cloudLine}\n- **Tools (Execution):** \`${routing.executionTarget}\` (\`${routing.executionCwd}\`)\n- **Secret Egress Policy:** \`${routing.secretEgressPolicy}\`\n- **Failover Policy:** \`${routing.failoverPolicy}\``

@@ -24,7 +24,8 @@ import { resolvePsionicQwen4Endpoint } from "../providers/qwen4WorkspaceContext.
 import type { RemoteTunnelHostTelemetry } from "./remoteTunnelAttestation.ts"
 import {
   RemoteTunnelTransport,
-  type ConnectRemoteTunnelOptions
+  type ConnectRemoteTunnelOptions,
+  type RemoteTunnelP2pResult
 } from "./remoteTunnelTransport.ts"
 
 export interface CachedRemoteInferGrant {
@@ -297,6 +298,7 @@ export const createSpkiPinnedHttpsFetch = (
 export interface ClaimedCloudTunnelSession {
   readonly transport: RemoteTunnelTransport
   readonly telemetry: RemoteTunnelHostTelemetry
+  readonly p2pUpgradePromise?: Promise<RemoteTunnelP2pResult> | undefined
   readonly route: {
     readonly kind: "cloud_e2ee_tunnel"
     readonly trustTier: "external_cloud"
@@ -753,6 +755,9 @@ export class RemoteQwen4Client {
       readonly allowLoopbackRelay?: boolean | undefined
       readonly handshakeTimeoutMs?: number | undefined
       readonly keepaliveMs?: number | undefined
+      readonly autoUpgradeDirectUdp?: boolean | undefined
+      readonly p2pUpgradeTimeoutMs?: number | undefined
+      readonly onP2pUpgrade?: ((res: RemoteTunnelP2pResult) => void) | undefined
       readonly onTelemetry?: ConnectRemoteTunnelOptions["onTelemetry"]
       readonly onClose?: ConnectRemoteTunnelOptions["onClose"]
     }
@@ -767,6 +772,26 @@ export class RemoteQwen4Client {
     })
     const bridge = await transport.ensureLoopbackBridge()
     const telemetry = transport.getTelemetry()
+    const p2pUpgradePromise =
+      opts.autoUpgradeDirectUdp === false
+        ? undefined
+        : transport
+            .attemptP2pDirectUdpUpgrade({
+              timeoutMs: opts.p2pUpgradeTimeoutMs ?? 1_500
+            })
+            .then((res) => {
+              opts.onP2pUpgrade?.(res)
+              return res
+            })
+            .catch((err): RemoteTunnelP2pResult => {
+              const fallback: RemoteTunnelP2pResult = {
+                upgraded: false,
+                status: "relay",
+                reason: err instanceof Error ? err.message : String(err)
+              }
+              opts.onP2pUpgrade?.(fallback)
+              return fallback
+            })
     const sessionCacheKey = computeRemoteSessionCacheKey({
       deviceId: this.devicePubkey,
       sessionId: opts.sessionId,
@@ -780,6 +805,7 @@ export class RemoteQwen4Client {
     return {
       transport,
       telemetry,
+      ...(p2pUpgradePromise ? { p2pUpgradePromise } : {}),
       route: {
         kind: "cloud_e2ee_tunnel",
         trustTier: "external_cloud",
