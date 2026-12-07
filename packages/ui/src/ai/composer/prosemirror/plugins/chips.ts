@@ -2,6 +2,7 @@ import { keymap } from "prosemirror-keymap"
 import type { Node as PMNode } from "prosemirror-model"
 import { NodeSelection, Plugin, PluginKey } from "prosemirror-state"
 import { Decoration, DecorationSet, type EditorView, type NodeView, type NodeViewConstructor } from "prosemirror-view"
+import { ICON_STROKE_WIDTH, ICON_VIEW_BOX, type IconName, iconPathData } from "../../../../Icon.ts"
 import { isInlineChipNode, renderChipNodeText } from "../schema.ts"
 
 /**
@@ -19,22 +20,51 @@ import { isInlineChipNode, renderChipNodeText } from "../schema.ts"
  *   immediately after a `skillChip` when no trailing arguments have been typed yet.
  */
 
-const chipGlyphForKind = (node: PMNode): string => {
+type ChipGlyph =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "icon"; readonly name: IconName }
+
+// `/`, `#` and `@` are the characters the person types to open the chip, so they
+// stay text. Every other chip glyph is an icon from the kit, never a text glyph.
+const chipGlyphForKind = (node: PMNode): ChipGlyph => {
   switch (node.type.name) {
     case "skillChip":
-      return "/"
+      return { kind: "text", text: "/" }
     case "toolChip":
-      return "⌘"
+      return { kind: "icon", name: "command" }
     case "contextChip": {
       const k = String(node.attrs["chipKind"] ?? "")
-      return k === "url" ? "↗" : "◈"
+      return { kind: "icon", name: k === "url" ? "arrow-up-right" : "paperclip" }
     }
     case "mentionChip":
     default: {
       const k = String(node.attrs["chipKind"] ?? "")
-      return k === "pr" ? "#" : "@"
+      return { kind: "text", text: k === "pr" ? "#" : "@" }
     }
   }
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg"
+const CHIP_ICON_SIZE = "14"
+
+const buildChipIcon = (name: IconName): SVGSVGElement => {
+  const svg = document.createElementNS(SVG_NS, "svg")
+  svg.setAttribute("viewBox", `0 0 ${ICON_VIEW_BOX} ${ICON_VIEW_BOX}`)
+  svg.setAttribute("width", CHIP_ICON_SIZE)
+  svg.setAttribute("height", CHIP_ICON_SIZE)
+  svg.setAttribute("fill", "none")
+  svg.setAttribute("stroke", "currentColor")
+  svg.setAttribute("stroke-width", String(ICON_STROKE_WIDTH))
+  svg.setAttribute("stroke-linecap", "round")
+  svg.setAttribute("stroke-linejoin", "round")
+  svg.setAttribute("aria-hidden", "true")
+  svg.setAttribute("data-icon", name)
+  for (const d of iconPathData(name)) {
+    const path = document.createElementNS(SVG_NS, "path")
+    path.setAttribute("d", d)
+    svg.appendChild(path)
+  }
+  return svg
 }
 
 const buildChipNodeView = (
@@ -76,7 +106,13 @@ const buildChipNodeView = (
   const glyphEl = document.createElement("span")
   glyphEl.className = "oa-inline-chip-glyph"
   glyphEl.setAttribute("aria-hidden", "true")
-  glyphEl.textContent = chipGlyphForKind(node)
+  const glyph = chipGlyphForKind(node)
+  if (glyph.kind === "text") {
+    glyphEl.textContent = glyph.text
+  } else {
+    glyphEl.style.display = "inline-flex"
+    glyphEl.appendChild(buildChipIcon(glyph.name))
+  }
 
   const labelEl = document.createElement("span")
   labelEl.className = "oa-inline-chip-label"

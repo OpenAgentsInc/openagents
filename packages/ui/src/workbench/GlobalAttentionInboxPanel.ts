@@ -540,7 +540,7 @@ export const GlobalAttentionInboxPanel = Html.component({
                               h.div.class("flex items-center gap-2 text-xs font-medium text-primary").children(
                                 h.span(`Match: ${r.senderPattern}`),
                                 r.subjectContains ? Badge(h, { color: "secondary", variant: "soft", size: "sm", children: `topic:${r.subjectContains}` }) : null,
-                                h.span("→"),
+                                Icon(h, { name: "arrow-right", size: 14, label: "routes to" }),
                                 h.span(projectNameById.get(r.targetProjectId) ?? r.targetProjectId),
                                 r.targetConversationId
                                   ? h.span

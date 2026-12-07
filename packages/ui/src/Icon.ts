@@ -1,5 +1,6 @@
 import type { Html } from "effect/ui/html"
 import { Schema } from "effect"
+import { markIconPaths } from "./icons/openagents-mark.ts"
 
 export const IconName = Schema.Literals([
   "check",
@@ -117,13 +118,57 @@ export const IconName = Schema.Literals([
   "undo-2",
   "bell-off",
   "box",
-  "openagents"
+  "openagents",
+  // Feature glyphs (docs/design/DESIGN-SYSTEM.md §3.3 and §3.4).
+  "audio-lines",
+  "gauge",
+  "rings",
+  "rail",
+  "grid-dots",
+  "cpu",
+  "plug",
+  "repeat",
+  "diff",
+  "play",
+  // Task list boxes (Markdown).
+  "square-check"
 ])
 export type IconName = typeof IconName.Type
 
+/**
+ * The documented icon sizes in px (docs/design/DESIGN-SYSTEM.md §3.1).
+ * `inline` 14: inline and compact. `standard` 16: navigation and controls.
+ * `touch` 20: mobile touch targets and primary triggers.
+ */
+export const ICON_SIZES = Object.freeze({
+  inline: 14,
+  standard: 16,
+  touch: 20
+} as const)
+
+/** One of the documented sizes: 14, 16 or 20. */
+export type IconSize = (typeof ICON_SIZES)[keyof typeof ICON_SIZES]
+
+/** The size an icon renders at when none is given. */
+export const DEFAULT_ICON_SIZE: IconSize = ICON_SIZES.standard
+
+/** Stroke width on the 24 viewBox. Round caps and joins. */
+export const ICON_STROKE_WIDTH = 1.5
+
+/** The icon grid: every path is drawn in a 24 by 24 box. */
+export const ICON_VIEW_BOX = 24
+
+export const isIconSize = (size: number): size is IconSize =>
+  size === ICON_SIZES.inline || size === ICON_SIZES.standard || size === ICON_SIZES.touch
+
 export interface IconOptions {
   readonly name: IconName
-  readonly size?: number | undefined
+  /**
+   * Rendered width and height in px. Use `ICON_SIZES`: 14, 16 or 20. Other
+   * numbers still type-check so existing call sites keep working, but they
+   * are off the documented scale.
+   */
+  readonly size?: IconSize | (number & {}) | undefined
   readonly className?: string | undefined
   readonly label?: string | undefined
 }
@@ -604,23 +649,82 @@ const iconPaths: Record<IconName, ReadonlyArray<string>> = {
     "M3.27 6.96L12 12.01l8.73-5.05",
     "M12 22.08V12"
   ],
-  openagents: [
-    "M12 2.5L21.5 12L12 21.5L2.5 12Z",
-    "M12 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 1 0 0-3"
+  // The power symbol, from the one geometry module (docs/design/MARK.md).
+  openagents: markIconPaths(),
+  // Voice: a waveform of six bars.
+  "audio-lines": ["M2 10v3", "M6 6v11", "M10 3v18", "M14 8v7", "M18 5v13", "M22 10v3"],
+  // Credits: a dial open at the bottom with a needle.
+  gauge: ["M3.34 19a10 10 0 1 1 17.32 0", "M12 14l4 -4"],
+  // Team: two linked rings.
+  rings: [
+    "M3 12a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0",
+    "M10 12a5.5 5.5 0 1 0 11 0a5.5 5.5 0 1 0 -11 0"
+  ],
+  // Structure: the thread as a vertical rail with one branch.
+  rail: ["M7 3v18", "M7 7v1a5 5 0 0 0 5 5a5 5 0 0 1 5 5v3"],
+  // Canvas: three by three dots, each a small ring.
+  "grid-dots": [
+    "M4 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+    "M11 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+    "M18 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+    "M4 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+    "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+    "M18 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+    "M4 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+    "M11 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
+    "M18 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"
+  ],
+  // Model.
+  cpu: [
+    "M8 6h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2v-8a2 2 0 0 1 2 -2z",
+    "M10 10h4v4h-4z",
+    "M9 2v4",
+    "M15 2v4",
+    "M9 18v4",
+    "M15 18v4",
+    "M2 9h4",
+    "M2 15h4",
+    "M18 9h4",
+    "M18 15h4"
+  ],
+  // Connector.
+  plug: [
+    "M12 22v-5",
+    "M9 8V2",
+    "M15 8V2",
+    "M6 8h12v5a4 4 0 0 1 -4 4h-4a4 4 0 0 1 -4 -4z"
+  ],
+  // Routine.
+  repeat: [
+    "M17 2l4 4l-4 4",
+    "M3 11v-1a4 4 0 0 1 4 -4h14",
+    "M7 22l-4 -4l4 -4",
+    "M21 13v1a4 4 0 0 1 -4 4H3"
+  ],
+  // Changes.
+  diff: ["M12 3v14", "M5 10h14", "M5 21h14"],
+  // Preview.
+  play: ["M6 3l14 9l-14 9z"],
+  "square-check": [
+    "M4 4h16v16H4z",
+    "M8 12.5l3 3l5 -6"
   ]
 }
 
+/** The path data of an icon, for hosts that build the SVG outside `effect/ui`. */
+export const iconPathData = (name: IconName): ReadonlyArray<string> => iconPaths[name]
+
 export const Icon = <Msg>(h: Html.H<Msg>, options: IconOptions) => {
-  const size = options.size !== undefined ? String(options.size) : "16"
+  const size = String(options.size ?? DEFAULT_ICON_SIZE)
   const paths = iconPaths[options.name]
   const svg = h.svg
     .attrs({
-      viewBox: "0 0 24 24",
+      viewBox: `0 0 ${ICON_VIEW_BOX} ${ICON_VIEW_BOX}`,
       width: size,
       height: size,
       fill: "none",
       stroke: "currentColor",
-      "stroke-width": "2",
+      "stroke-width": String(ICON_STROKE_WIDTH),
       "stroke-linecap": "round",
       "stroke-linejoin": "round",
       "aria-hidden": options.label ? undefined : "true",

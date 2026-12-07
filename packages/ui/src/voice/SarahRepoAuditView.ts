@@ -484,7 +484,10 @@ export const SarahRepoAuditView = <Msg>(
                         "data-native-nav": "true",
                         "data-testid": "sarah-synced-chat-header-link"
                       })
-                      .children(`/chat/${props.linkedConversationId.slice(0, 8)}… ↗`)
+                      .children(
+                        `/chat/${props.linkedConversationId.slice(0, 8)}… `,
+                        Icon(h, { name: "arrow-up-right", size: 14, className: "inline-block align-[-0.125em]" })
+                      )
                   : h.span.class("oa-sarah-arch-meta").children("ATTACHES TO YOUR ACCOUNT")
               ),
               h.div.class("oa-sarah-arch-body").children(

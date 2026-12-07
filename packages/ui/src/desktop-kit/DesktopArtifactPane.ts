@@ -206,11 +206,16 @@ export const DesktopArtifactPane = <Msg>(
           : options.viewMode === "diff"
             ? h.div.key("art-diff").children(
                 h.div.class("dk-diff-stats").children(
-                  h.span(
-                    currentIdx === 0
-                      ? `Initial revision v${current.version}`
-                      : `Comparing v${previous.version} → v${current.version}`
-                  ),
+                  currentIdx === 0
+                    ? h.span(`Initial revision v${current.version}`)
+                    : h.span
+                        .class("inline-flex items-center gap-1")
+                        .attr("aria-label", `Comparing v${previous.version} to v${current.version}`)
+                        .children(
+                          `Comparing v${previous.version}`,
+                          Icon(h, { name: "arrow-right", size: 14 }),
+                          `v${current.version}`
+                        ),
                   DesktopDiffIndicator(h, diff.added, diff.removed, "dk-artifact-diff-stats")
                 ),
                 h.div.class("dk-diff-table").attrs({ "data-testid": "dk-artifact-diff-table" }).children(

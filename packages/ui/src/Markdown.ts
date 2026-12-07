@@ -1,5 +1,6 @@
 import type { View } from "effect/ui"
 import { type Html, Markdown, MarkdownParser } from "effect/ui/html"
+import { Icon, ICON_SIZES } from "./Icon.ts"
 import { splitMarkdownBlocks } from "./streamingMarkdown.ts"
 
 export interface MarkdownViewOptions {
@@ -78,6 +79,14 @@ const RAW_HTML_TOKEN_RE =
   /<(?:!--[\s\S]*?-->|!-->|!--->|\?[\s\S]*?\?|![A-Za-z][^>]*|!\[CDATA\[[\s\S]*?\]\]|\/?[A-Za-z][A-Za-z0-9-]*(?:\s+[a-zA-Z_:][a-zA-Z0-9:._-]*(?:\s*=\s*(?:[^"'=<>`\x00-\x20]+|'[^']*'|"[^"]*"))?)*\s*\/?)>/g
 const LINK_DEF_RE = /^[ ]{0,3}\[([^\]^][^\]]*)\]:[ \t]*<?([^\s>]+)>?(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/
 const FOOTNOTE_DEF_RE = /^[ ]{0,3}\[\^([^\]]+)\]:[ \t]*(.*)$/
+const TASK_BOX_OPEN = "☐"
+const TASK_BOX_DONE = "☑"
+const TASK_MARKER_LENGTH = 2
+
+/** `true` done, `false` open, `null` when the text doesn't start with a task marker. */
+const taskMarkerOf = (value: string): boolean | null =>
+  value.startsWith(`${TASK_BOX_DONE} `) ? true : value.startsWith(`${TASK_BOX_OPEN} `) ? false : null
+
 const TASK_LIST_RE = /^([ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+)\[([ xX])\]([ \t]+)(.*)$/
 const BLOCK_DIRECTIVE_RE = /^([ \t]*)(:{2,})/
 const FENCE_RE = /^[ ]{0,3}(`{3,}|~{3,})/
@@ -271,9 +280,8 @@ export const sanitizeMarkdownForUi = (input: string): string => {
     if (taskMatch) {
       const prefix = taskMatch[1]!
       const checked = taskMatch[2]!.toLowerCase() === "x"
-      const spacing = taskMatch[3]!
       const body = taskMatch[4]!
-      next = `${prefix}${checked ? "☑" : "☐"}${spacing}${body}`
+      next = `${prefix}${checked ? TASK_BOX_DONE : TASK_BOX_OPEN} ${body}`
     }
 
     // Footnote definition: `[^1]: text` -> `**[1]:** text`
@@ -430,20 +438,39 @@ export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) 
     }
   }
 
+  // Task list boxes. `sanitizeMarkdownForUi` marks a GFM task item with a
+  // leading `☐` or `☑`; here that marker is drawn as an icon, never as a text glyph.
+  const renderText = (hh: Html.H<Msg>, value: string) => {
+    const task = taskMarkerOf(value)
+    const text = task === null ? value : value.slice(TASK_MARKER_LENGTH)
+    const parts: ReadonlyArray<View.Content<Msg> | string> = hasHighlight
+      ? renderHighlightedTextNodes(hh, text, {
+          query: highlightQuery,
+          caseSensitive: highlightCaseSensitive,
+          activeOccurrenceIndex: activeHighlightIndex,
+          cursor
+        })
+      : [text]
+    if (task === null) {
+      if (parts.length === 1 && typeof parts[0] === "string") return parts[0]
+      return hh.span.class("contents").children(...parts)
+    }
+    return hh.span.class("contents").children(
+      Icon(hh, {
+        name: task ? "square-check" : "square",
+        size: ICON_SIZES.inline,
+        label: task ? "Done" : "Not done",
+        className: "oa-md-task-box mr-1.5 inline-block align-[-0.125em]"
+      }).attr("data-task-checked", task ? "true" : "false"),
+      ...parts
+    )
+  }
+
   const viewConfig: Markdown.ViewConfig<Msg> = {
     views: hasHighlight
       ? {
           ...tableViews,
-          Text: (hh, { value }) => {
-            const parts = renderHighlightedTextNodes(hh, value, {
-              query: highlightQuery,
-              caseSensitive: highlightCaseSensitive,
-              activeOccurrenceIndex: activeHighlightIndex,
-              cursor
-            })
-            if (parts.length === 1 && typeof parts[0] === "string") return parts[0]
-            return hh.span.class("contents").children(...parts)
-          },
+          Text: (hh, { value }) => renderText(hh, value),
           InlineCode: (hh, { value }) =>
             hh.code.children(
               ...renderHighlightedTextNodes(hh, value, {
@@ -465,7 +492,7 @@ export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) 
               )
             )
         }
-      : tableViews
+      : { ...tableViews, Text: (hh, { value }) => renderText(hh, value) }
   }
 
   // Streaming path: split at closed block boundaries so finished prefix blocks reuse cached parses

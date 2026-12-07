@@ -290,10 +290,16 @@ export const GitActionsBar = Html.component({
                   Icon(h, { name: "git-branch", size: 12 }),
                   h.span.class("max-w-28 truncate font-mono").children(status.branch || "HEAD"),
                   status.ahead > 0
-                    ? h.span.class("text-tertiary font-mono").children(`↑${status.ahead}`)
+                    ? h.span
+                        .class("inline-flex items-center gap-0.5 text-tertiary font-mono")
+                        .attr("aria-label", `${status.ahead} ahead`)
+                        .children(Icon(h, { name: "arrow-up", size: 14 }), String(status.ahead))
                     : null,
                   status.behind > 0
-                    ? h.span.class("text-tertiary font-mono").children(`↓${status.behind}`)
+                    ? h.span
+                        .class("inline-flex items-center gap-0.5 text-tertiary font-mono")
+                        .attr("aria-label", `${status.behind} behind`)
+                        .children(Icon(h, { name: "arrow-down", size: 14 }), String(status.behind))
                     : null,
                   Icon(h, { name: "chevron-down", size: 11 })
                 ),

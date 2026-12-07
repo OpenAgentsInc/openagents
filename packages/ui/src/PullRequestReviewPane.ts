@@ -1747,7 +1747,14 @@ export const PullRequestReviewPane = Html.component({
           h.div.class("space-y-1").children(
             h.h2.class("text-base font-semibold text-primary").children(detail.title),
             h.div.class("flex flex-wrap items-center gap-2 text-xs text-tertiary").children(
-              h.span.class("font-mono").children(`${detail.headBranch} → ${detail.baseBranch}`),
+              h.span
+                .class("inline-flex items-center gap-1 font-mono")
+                .attr("aria-label", `${detail.headBranch} into ${detail.baseBranch}`)
+                .children(
+                  detail.headBranch,
+                  Icon(h, { name: "arrow-right", size: 14 }),
+                  detail.baseBranch
+                ),
               h.span("·"),
               h.span.class("font-mono").children(`+${detail.additions} / -${detail.deletions}`),
               detail.url

@@ -509,8 +509,11 @@ describe("OpenAgents UI Design System", () => {
       const play = yield* HtmlPlay.make(MarkdownHost, {})
       yield* play.expect(Locator.testId("safe-md-host")).toExist()
       yield* play.expect(Locator.text("Psionic Pilot Runbook")).toExist()
-      yield* play.expect(Locator.text("☐ Install GitHub webhook on")).toExist()
-      yield* play.expect(Locator.text("☑ Verify")).toExist()
+      // Task boxes are icons, never the `☐` / `☑` text glyphs.
+      yield* play.expect(Locator.text("Install GitHub webhook on")).toExist()
+      yield* play.expect(Locator.text("Verify")).toExist()
+      yield* play.expect(HtmlLocator.role("img", { name: "Not done" })).toExist()
+      yield* play.expect(HtmlLocator.role("img", { name: "Done" })).toExist()
       yield* play.expect(Locator.text("- [ ] code fence untouched <tag>")).toExist()
     }).pipe(Effect.provide(TestHost.layer())))
 
