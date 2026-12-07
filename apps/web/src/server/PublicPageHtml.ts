@@ -1,8 +1,15 @@
 import { DARKLIT, DARKLIT_FIXED_VIEWPORT_CSS } from "@openagentsinc/shared/darklit.ts"
-import { markSvg } from "@openagentsinc/ui/icons"
+import {
+  SITE_CHROME_CSS,
+  SITE_MARK_SIZE,
+  SITE_MARK_STROKE_PX,
+  siteFooterHtml,
+  siteHeaderHtml
+} from "@openagentsinc/shared/site-chrome.ts"
+import { markSvg, strokeForPx } from "@openagentsinc/ui/icons"
 
 /**
- * The server page template for docs, pricing, about, contact and legal pages
+ * The server page template for docs, pricing, about and legal pages
  * (docs/design/DESIGN-SYSTEM.md §1, §2 and §5.6).
  *
  * Every colour comes from `DARKLIT`, the same values the app's token file
@@ -69,7 +76,7 @@ const renderStatements = (items: ReadonlyArray<readonly [string, string]>): stri
     .join("")
   return (
     `<div class="statements">` +
-    `<div class="spline" aria-hidden="true"><span class="mark">${markSvg({ size: 24 }).trim()}</span>` +
+    `<div class="spline" aria-hidden="true"><span class="mark">${markSvg({ variant: "tile", size: 56 }).trim()}</span>` +
     `<svg viewBox="0 0 ${SPLINE_WIDTH} ${height}" width="${SPLINE_WIDTH}" height="${height}" fill="none">${paths}</svg></div>` +
     `<ul>${rows}</ul></div>`
   )
@@ -210,13 +217,6 @@ const PAGE_CSS = `
       /* Fixed viewport: the page never scrolls or bounces. The body is the one scroll container. */
       ${DARKLIT_FIXED_VIEWPORT_CSS}
       body { margin: 0; display: flex; flex-direction: column; color: var(--oa-ink-body); font-family: var(--font-sans); font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1; font-size: 14px; line-height: 22px; letter-spacing: -0.006em; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
-      header, footer { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; width: 100%; max-width: 1184px; margin: 0 auto; padding: 24px 48px; font-size: 13px; line-height: 18px; }
-      footer { color: var(--oa-ink-muted); font-size: 12px; line-height: 16px; }
-      nav { display: flex; flex-wrap: wrap; gap: 0 24px; }
-      header a, footer a { display: inline-flex; align-items: center; min-height: 36px; color: var(--oa-ink-body); text-decoration: none; transition: color var(--oa-dur-fast) var(--oa-ease); }
-      footer a { color: var(--oa-ink-muted); }
-      header a:hover, footer a:hover, header a[aria-current="page"] { color: var(--oa-ink-primary); }
-      header .brand { gap: 8px; color: var(--oa-ink-primary); font-size: 15px; line-height: 21px; font-weight: 500; letter-spacing: -0.015em; }
       main { flex: 1 0 auto; width: 100%; max-width: 768px; margin: 0 auto; padding: 32px 48px 72px; }
       main a { color: var(--oa-ink-primary); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; text-decoration-color: var(--oa-hairline-strong); transition: text-decoration-color var(--oa-dur-fast) var(--oa-ease); }
       main a:hover { text-decoration-color: var(--oa-ink-primary); }
@@ -244,7 +244,9 @@ const PAGE_CSS = `
       .spline { flex: none; display: flex; align-items: center; gap: 12px; }
       .spline > svg { display: block; flex: none; }
       .spline > svg path { stroke: var(--oa-hairline-strong); stroke-width: 1; }
-      .mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-control); background: var(--oa-surface-0); color: var(--oa-ink-primary); }
+      /* The canonical tile mark, with a hairline so its edge reads on the void. */
+      .mark { flex: none; display: block; width: 56px; height: 56px; border: 1px solid var(--oa-hairline-strong); border-radius: 21.875%; overflow: hidden; box-sizing: content-box; }
+      .mark svg { display: block; width: 100%; height: 100%; }
       .statements ul { min-width: 0; margin: 0; padding: 0; list-style: none; }
       .statements li { display: flex; align-items: center; gap: 0.5em; min-height: ${SPLINE_ROW}px; margin: 0; }
       .statements .thing { flex: none; color: var(--oa-ink-primary); font-weight: 450; }
@@ -255,8 +257,6 @@ const PAGE_CSS = `
       .actions a.primary { border-color: var(--oa-ink-primary); background: var(--oa-ink-primary); color: var(--oa-ink-inverse); }
 
       @media (max-width: 720px) {
-        header, footer { padding: 16px 24px; }
-        nav { gap: 0 16px; }
         main { padding: 24px 24px 48px; }
         body[data-layout="statements"] main { align-items: stretch; padding-top: 32px; }
         .spline { display: none; }
@@ -265,23 +265,12 @@ const PAGE_CSS = `
         .statements li { flex-wrap: wrap; padding: 11px 0; border-bottom: 1px solid var(--oa-hairline-subtle); }
       }
       @media (prefers-reduced-motion: reduce) {
-        header a, footer a, main a, .actions a { transition: none; }
+        main a, .actions a { transition: none; }
       }
+${SITE_CHROME_CSS}
+      /* Inter Variable, the same file the app bundles, served from public/fonts. */
+      @font-face { font-family: "Inter Variable"; font-style: normal; font-display: swap; font-weight: 100 900; src: url(/fonts/inter-latin-wght-normal.woff2) format("woff2-variations"); }
     `
-
-const NAV_LINKS: ReadonlyArray<readonly [string, string]> = [
-  ["Docs", "/docs"],
-  ["Pricing", "/pricing"],
-  ["GitHub", "https://github.com/OpenAgentsInc/openagents"],
-  ["Log in", "/login"]
-]
-
-const FOOTER_LINKS: ReadonlyArray<readonly [string, string]> = [
-  ["About", "/about"],
-  ["Contact", "/contact"],
-  ["Privacy", "/privacy"],
-  ["Terms", "/terms"]
-]
 
 export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
   const o = page.origin
@@ -306,10 +295,10 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
       email: "support@openagents.com"
     }
   })
-  const navLink = ([label, href]: readonly [string, string]): string => {
-    const current = href === page.path || (href === "/docs" && page.path.startsWith("/docs/"))
-    return `<a href="${escapeHtml(href)}"${current ? ' aria-current="page"' : ""}>${label}</a>`
-  }
+  const headerMark = markSvg({
+    size: SITE_MARK_SIZE,
+    stroke: strokeForPx(SITE_MARK_STROKE_PX, SITE_MARK_SIZE)
+  }).trim()
 
   return `<!doctype html>
 <html lang="en" data-theme="dark" data-color-theme="darklit">
@@ -339,15 +328,9 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
     <style>${PAGE_CSS}</style>
   </head>
   <body data-layout="${layout}">
-    <header>
-      <a class="brand" href="/" aria-label="OpenAgents home">${markSvg({ size: 18 }).trim()}<span>OpenAgents</span></a>
-      <nav aria-label="Primary">${NAV_LINKS.map(navLink).join("")}</nav>
-    </header>
+    ${siteHeaderHtml(page.path, headerMark)}
     <main>${bodyHtml}${actions}</main>
-    <footer>
-      <span>© 2026 OpenAgents, Inc.</span>
-      <nav aria-label="Footer">${FOOTER_LINKS.map(navLink).join("")}<a href="${escapeHtml(page.mdPath)}">Markdown</a></nav>
-    </footer>
+    ${siteFooterHtml(page.path)}
   </body>
 </html>
 `

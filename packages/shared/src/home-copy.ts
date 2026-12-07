@@ -1,5 +1,3 @@
-import { STARTER_CREDIT_DOLLARS, STARTER_MAX_CLAIMS } from "./credits.ts"
-
 /**
  * The words of the public home page. The page (`apps/web` `HomePage.ts`) and
  * its Markdown twin (`/index.md`) both read them here, so they can't disagree.
@@ -23,6 +21,5 @@ export const HOME_FEATURES: ReadonlyArray<HomeFeature> = [
   { thing: "Every device", value: "one session, synced live" },
   { thing: "Local or cloud", value: "your folders or cloud sandboxes" },
   { thing: "Usage", value: "USD balance and per-model spend" },
-  { thing: "Credits", value: `$${STARTER_CREDIT_DOLLARS} for the first ${STARTER_MAX_CLAIMS} testers` },
   { thing: "Open source", value: "Apache-2.0, on GitHub" }
 ]

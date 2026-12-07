@@ -623,6 +623,20 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
       buildAgentSkillMd
     )
 
+    // `/contact` and `/contact.md` have no page. They go to the home page.
+    for (const path of ["/contact", "/contact.md"] as const) {
+      yield* addDeclaredRoute(
+        router,
+        { method: "GET", path, authScope: "public", summary: `Redirects ${path} to the home page` },
+        Effect.succeed(
+          HttpServerResponse.empty({
+            status: 302,
+            headers: { location: "/", "cache-control": "public, max-age=300" }
+          })
+        )
+      )
+    }
+
     // 5. Public content pages (HTML + Accept: text/markdown negotiation + *.md mirrors)
     for (const page of PUBLIC_PAGES) {
       yield* addDeclaredRoute(

@@ -1,9 +1,4 @@
 import { createHash } from "node:crypto"
-import {
-  STARTER_CREDIT_DOLLARS,
-  STARTER_CREDIT_EXPIRY_DAYS,
-  STARTER_MAX_CLAIMS
-} from "@openagentsinc/shared/credits.ts"
 import { HOME_FEATURES, HOME_HEADLINE, HOME_SUBTITLE } from "@openagentsinc/shared/home-copy.ts"
 import { escapeHtml, renderPublicPageHtml } from "./PublicPageHtml.ts"
 
@@ -18,7 +13,7 @@ export interface PublicPageEntry {
   readonly mdPath: string
   readonly title: string
   readonly description: string
-  readonly schemaType: "WebPage" | "TechArticle" | "AboutPage" | "ContactPage" | "WebAPI" | "Offer"
+  readonly schemaType: "WebPage" | "TechArticle" | "AboutPage" | "WebAPI" | "Offer"
   readonly keywords: ReadonlyArray<string>
   /**
    * `article` (default) is reading content. `statements` draws the page's
@@ -74,7 +69,7 @@ ${HOME_FEATURES.map((feature) => `- **${feature.thing}** ${feature.value}`).join
 
 ## Company
 
-[About](${o}/about), [Contact](${o}/contact), [Privacy](${o}/privacy), [Terms](${o}/terms), [GitHub](https://github.com/OpenAgentsInc/openagents)`
+[About](${o}/about), [Privacy](${o}/privacy), [Terms](${o}/terms), [GitHub](https://github.com/OpenAgentsInc/openagents)`
   )
 }
 
@@ -308,11 +303,8 @@ Error responses return structured JSON (\`application/problem+json\` or \`applic
 - **Local** $0, Apache-2.0, your own model keys
 - **Cloud** pay-as-you-go USD credits
 - **Teams** usage-based USD credits, shared projects
-- **Starter credits** $${STARTER_CREDIT_DOLLARS} for the first ${STARTER_MAX_CLAIMS} testers, valid ${STARTER_CREDIT_EXPIRY_DAYS} days
 - **Usage** tokens and USD cost for every cloud turn
-- **Budgets** daily project limits in USD
-
-Team pricing: [support@openagents.com](mailto:support@openagents.com)`
+- **Budgets** daily project limits in USD`
   },
   {
     path: "/about",
@@ -329,44 +321,6 @@ Team pricing: [support@openagents.com](mailto:support@openagents.com)`
 - **Open source** Apache-2.0 at [OpenAgentsInc/openagents](https://github.com/OpenAgentsInc/openagents)
 - **Company** OpenAgents, Inc., Austin, Texas
 - **Support** [support@openagents.com](mailto:support@openagents.com)`
-  },
-  {
-    path: "/contact",
-    mdPath: "/contact.md",
-    title: "Contact OpenAgents",
-    description:
-      "How to reach OpenAgents, Inc. for technical support, security disclosures, enterprise inquiries, and open-source collaboration.",
-    schemaType: "ContactPage",
-    keywords: ["contact", "support", "security", "email", "github", "help"],
-    bodyMarkdown: (origin) => {
-      const o = clean(origin)
-      return `# Contact OpenAgents
-
-We welcome bug reports, security disclosures, API/MCP integration questions, and enterprise inquiries.
-
-## Direct channels
-
-- **General & technical support**: [support@openagents.com](mailto:support@openagents.com)
-- **Security & vulnerability reports**: [security@openagents.com](mailto:security@openagents.com)
-- **X / Social**: [@openagents](https://x.com/openagents)
-
-## Open-source repositories
-
-- **Source and issues**: [github.com/OpenAgentsInc/openagents](https://github.com/OpenAgentsInc/openagents)
-- **npm Packages**: [npmjs.com/org/openagentsinc](https://www.npmjs.com/org/openagentsinc)
-- **Agent Skills**: [skills.sh/openagentsinc](https://skills.sh/openagentsinc)
-
-## Headquarters
-
-OpenAgents, Inc.
-Austin, TX, United States
-
-## Related resources
-
-- [Documentation](${o}/docs)
-- [Privacy Policy](${o}/privacy)
-- [Terms of Service](${o}/terms)`
-    }
   },
   {
     path: "/privacy",
@@ -531,7 +485,6 @@ export const buildSitemapXml = (origin: string): string => {
     { loc: `${o}/docs/api`, priority: "0.9" },
     { loc: `${o}/pricing`, priority: "0.8" },
     { loc: `${o}/about`, priority: "0.7" },
-    { loc: `${o}/contact`, priority: "0.7" },
     { loc: `${o}/privacy`, priority: "0.5" },
     { loc: `${o}/terms`, priority: "0.5" },
     { loc: `${o}/AGENTS.md`, priority: "1.0" },
@@ -580,7 +533,7 @@ Local Desktop & Agent Q require zero account; cloud sandboxes and hosted MCP/RES
 - [MCP 2026-07-28 Reference](${o}/docs/mcp) ([Markdown](${o}/docs/mcp.md)) — Control Plane MCP, Progressive Gateway, OAuth 2.1
 - [Control Plane REST API](${o}/docs/api) ([Markdown](${o}/docs/api.md)) — \`/api/v1/\`, RFC 9457 errors, rate limits
 - [Pricing](${o}/pricing) ([Markdown](${o}/pricing.md)) — \$0 open-source local tier and pay-as-you-go cloud USD credits
-- [About](${o}/about) · [Contact](${o}/contact) · [Privacy](${o}/privacy) · [Terms](${o}/terms)
+- [About](${o}/about) · [Privacy](${o}/privacy) · [Terms](${o}/terms)
 
 ## Modular documentation indexes
 
@@ -1333,8 +1286,7 @@ export const buildOpenApiSpec = (origin: string) => {
       termsOfService: `${o}/terms`,
       contact: {
         name: "OpenAgents Support",
-        email: "support@openagents.com",
-        url: `${o}/contact`
+        email: "support@openagents.com"
       },
       license: {
         name: "Apache-2.0",

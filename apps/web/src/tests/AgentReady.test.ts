@@ -437,7 +437,6 @@ describe("AgentReady v2.0 surfaces", () => {
         "/docs/api",
         "/pricing",
         "/about",
-        "/contact",
         "/privacy",
         "/terms"
       ]) {
@@ -459,7 +458,8 @@ describe("AgentReady v2.0 surfaces", () => {
         assert.strictEqual(mdRes.headers.get("vary"), "Accept")
         const md = await mdRes.text()
         assert.isTrue(md.startsWith("---\n"))
-        assert.isAtLeast(md.length, 500)
+        // Short pages are the goal: pricing and about are a few two-tone lines.
+        assert.isAtLeast(md.length, 300)
       }
     } finally {
       await dispose()

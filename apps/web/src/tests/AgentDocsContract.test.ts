@@ -13,6 +13,7 @@ import {
   buildAgentPlaybookMd,
   buildAgentsMd
 } from "../server/AgentOnboardingDocs.ts"
+import { SITE_CHROME_CSS } from "@openagentsinc/shared/site-chrome.ts"
 import { buildHomeMarkdown } from "../server/AgentReadyData.ts"
 import { AgentReadyRoutes } from "../server/AgentReadyRoutes.ts"
 import {
@@ -94,6 +95,22 @@ describe("Canonical /AGENTS.md & /agents/*.md Zero-Drift Contract (#14422, #1442
     const dynamicIndex = buildHomeMarkdown("https://openagents.com")
     if (process.env["UPDATE_AGENT_DOCS"] === "1") fs.writeFileSync(indexPath, dynamicIndex)
     assert.strictEqual(fs.readFileSync(indexPath, "utf8"), dynamicIndex)
+
+    // The public header and footer CSS: `SITE_CHROME_CSS` is the one source for server and client pages.
+    const chromePath = path.join(REPO_ROOT, "apps/web/src/styles/site-chrome.css")
+    const chromeCss =
+      "/* Generated from SITE_CHROME_CSS in packages/shared/src/site-chrome.ts. Don't edit: run\n" +
+      " * UPDATE_AGENT_DOCS=1 vitest run src/tests/AgentDocsContract.test.ts */\n" +
+      `@layer oa.overrides {${SITE_CHROME_CSS}}\n`
+    if (process.env["UPDATE_AGENT_DOCS"] === "1") fs.writeFileSync(chromePath, chromeCss)
+    assert.strictEqual(fs.readFileSync(chromePath, "utf8"), chromeCss)
+
+    // Server pages load Inter from public/fonts: a copy of the file the app bundles.
+    const fontName = "inter-latin-wght-normal.woff2"
+    const fontSource = path.join(REPO_ROOT, "packages/ui/node_modules/@fontsource-variable/inter/files", fontName)
+    const fontCopy = path.join(REPO_ROOT, "apps/web/public/fonts", fontName)
+    if (process.env["UPDATE_AGENT_DOCS"] === "1") fs.copyFileSync(fontSource, fontCopy)
+    assert.isTrue(fs.readFileSync(fontCopy).equals(fs.readFileSync(fontSource)))
   })
 
   it("verifies zero drift for every /agents/*.md link, oa-desktop subcommand, and /v1/* route referenced", () => {

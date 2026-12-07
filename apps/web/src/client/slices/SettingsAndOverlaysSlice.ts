@@ -44,7 +44,6 @@ import {
 import { CommandPalette } from "../components/CommandPalette.ts"
 import { ExternalSessionView } from "../components/ExternalSessionView.ts"
 import { GlobalAttentionInboxHost } from "../components/GlobalAttentionInboxHost.ts"
-import { ClaimCreditsPage } from "../pages/ClaimCreditsPage.ts"
 import { EnvironmentsPage } from "../pages/EnvironmentsPage.ts"
 import { HomePage } from "../pages/HomePage.ts"
 import { LoginPage } from "../pages/LoginPage.ts"
@@ -331,20 +330,12 @@ export const renderEarlyPublicOrAuthRoute = (
     )
   }
 
+  // The starter credits offer is over, so `/claim` has no page: it goes to log in.
   if (model.route._tag === "Claim") {
     return ThemeProvider(h, {
       theme: "dark",
       className: "min-h-screen bg-surface"
-    }).children(
-      ClaimCreditsPage(h, {
-        key: "claim-credits-page",
-        props: {},
-        onEmit: {
-          RequestedWorkspace: () => AppMessage.OpenedChat(),
-          ClaimedCredits: () => AppMessage.RefreshedBalance()
-        }
-      })
-    )
+    }).children(RedirectToLogin(h, { key: "claim-redirect", props: { nextPath: "/chat" } }))
   }
 
   const isAdmin = Boolean(opts.authStatus?.isAdmin || isAdminEmail(opts.authStatus?.email))

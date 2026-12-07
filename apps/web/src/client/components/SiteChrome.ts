@@ -1,0 +1,62 @@
+import type { Html } from "effect/ui/html"
+import {
+  isCurrentSiteLink,
+  SITE_COPYRIGHT,
+  SITE_FOOTER_LINKS,
+  SITE_MARK_SIZE,
+  SITE_MARK_STROKE_PX,
+  SITE_NAME,
+  SITE_NAV_LINKS,
+  type SiteLink
+} from "@openagentsinc/shared/site-chrome.ts"
+import { OpenAgentsMark, strokeForPx } from "@openagentsinc/ui/icons"
+
+/**
+ * The public header and footer for client pages. The links and classes come
+ * from `@openagentsinc/shared/site-chrome.ts`, the same source the server pages
+ * write, so every public page shows one header and one footer. The CSS is
+ * `styles/site-chrome.css`, a checked copy of `SITE_CHROME_CSS`.
+ */
+
+const siteLink = <Msg>(h: Html.H<Msg>, link: SiteLink, path: string) =>
+  h.a
+    .class("oa-site-link")
+    .attrs({
+      href: link.href,
+      target: link.external ? "_blank" : undefined,
+      rel: link.external ? "noopener noreferrer" : undefined,
+      "aria-current": isCurrentSiteLink(link.href, path) ? "page" : undefined,
+      "data-native-nav": link.external || link.client ? undefined : "true",
+      "data-testid": `site-link-${link.label.toLowerCase().replace(/\s+/g, "-")}`
+    })
+    .children(link.label)
+
+/** `path` is the page's own path, which marks its navigation item as current. */
+export const SiteHeader = <Msg>(h: Html.H<Msg>, path: string) =>
+  h.header.class("oa-site-header").children(
+    h.a
+      .class("oa-site-brand")
+      .attrs({ href: "/", "aria-label": `${SITE_NAME} home`, "data-native-nav": "true" })
+      .children(
+        OpenAgentsMark(h, {
+          variant: "glyph",
+          size: SITE_MARK_SIZE,
+          stroke: strokeForPx(SITE_MARK_STROKE_PX, SITE_MARK_SIZE),
+          className: "oa-site-mark"
+        }),
+        h.span(SITE_NAME)
+      ),
+    h.nav
+      .class("oa-site-nav")
+      .attrs({ "aria-label": "Primary" })
+      .children(...SITE_NAV_LINKS.map((link) => siteLink(h, link, path)))
+  )
+
+export const SiteFooter = <Msg>(h: Html.H<Msg>, path: string) =>
+  h.footer.class("oa-site-footer").children(
+    h.span(SITE_COPYRIGHT),
+    h.nav
+      .class("oa-site-nav")
+      .attrs({ "aria-label": "Footer" })
+      .children(...SITE_FOOTER_LINKS.map((link) => siteLink(h, link, path)))
+  )

@@ -43,7 +43,6 @@ const ALLOWED_NAV_PATHS = new Set([
   "/docs/api",
   "/pricing",
   "/about",
-  "/contact",
   "/privacy",
   "/terms",
   "/login",
@@ -258,7 +257,7 @@ export const registerOpenAgentsWebMcp = (
           {
             name: "openagents_navigate",
             description:
-              "Navigate the current OpenAgents browser tab to a canonical same-origin page (such as /docs, /docs/mcp, /docs/api, /pricing, /about, /contact, /login, /chat, /projects, or /settings).",
+              "Navigate the current OpenAgents browser tab to a canonical same-origin page (such as /docs, /docs/mcp, /docs/api, /pricing, /about, /login, /chat, /projects, or /settings).",
             inputSchema: {
               type: "object",
               additionalProperties: false,
@@ -273,7 +272,6 @@ export const registerOpenAgentsWebMcp = (
                     "/docs/api",
                     "/pricing",
                     "/about",
-                    "/contact",
                     "/privacy",
                     "/terms",
                     "/login",
@@ -438,7 +436,7 @@ export const registerOpenAgentsWebMcp = (
           {
             name: "openagents_navigate",
             description:
-              "Navigate the current OpenAgents browser tab to a canonical same-origin page (such as /docs, /docs/mcp, /docs/api, /pricing, /about, /contact, /login, /chat, /projects, or /settings).",
+              "Navigate the current OpenAgents browser tab to a canonical same-origin page (such as /docs, /docs/mcp, /docs/api, /pricing, /about, /login, /chat, /projects, or /settings).",
             inputSchema: {
               type: "object",
               additionalProperties: false,

@@ -2,21 +2,16 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import {
-  STARTER_CREDIT_DOLLARS,
-  STARTER_CREDIT_EXPIRY_DAYS,
-  STARTER_GITHUB_MIN_AGE_DAYS,
-  STARTER_MAX_CLAIMS
-} from "@openagentsinc/shared/credits.ts"
-import { AppleMark, GoogleMark, OpenAgentsMark } from "@openagentsinc/ui/icons"
+import { RingGlyph } from "@openagentsinc/ui"
+import { AppleMark, GoogleMark } from "@openagentsinc/ui/icons"
 import {
   Alert,
-  Avatar,
   Button,
   ButtonLink,
   Input,
   LoadingIndicator
 } from "@openagentsinc/ui/primitives"
+import { AuthCardHead } from "../components/AuthCardHead.ts"
 import {
   CommandAck,
   FocusLoginInputCommand,
@@ -514,11 +509,13 @@ export const LoginPage = Html.component({
     const encodedDest = encodeURIComponent(dest)
 
     const subtitle = isSignedIn
-      ? "Your OpenAgents account is logged in"
+      ? "Logged in"
       : model.screen === "org"
-        ? "Choose an organization to continue"
+        ? "Choose an organization"
         : model.screen === "code"
-          ? "Enter the 6-digit code we sent to your email"
+          ? model.sentEmail.length > 0
+            ? `Enter the code sent to ${model.sentEmail}`
+            : "Enter your 6-digit code"
           : "Log in or create an account"
 
     return h.main
@@ -526,24 +523,17 @@ export const LoginPage = Html.component({
       .attrs({ "data-testid": "login-page" })
       .children(
         h.section.class("lw-box").children(
-          h.header.class("lw-head").children(
-            isDesktop
-              ? h.div
-                .class("lw-brand")
-                .attrs({ "data-testid": "login-brand" })
-                .children(OpenAgentsMark(h), h.span("OpenAgents"))
-              : h.a
-                .class("lw-brand")
-                .attrs({ href: "/", "data-testid": "login-brand" })
-                .children(OpenAgentsMark(h), h.span("OpenAgents")),
-            h.p.class("lw-sub").children(subtitle)
-          ),
+          AuthCardHead(h, {
+            line: subtitle,
+            lineTestId: "login-subtitle",
+            homeHref: isDesktop ? undefined : "/",
+            brandTestId: "login-brand"
+          }),
 
           model.error !== null
             ? Alert(h, {
               color: "danger",
               variant: "soft",
-              title: "Could not log in",
               description: model.error,
               attrs: { "data-testid": "login-error" }
             })
@@ -551,26 +541,17 @@ export const LoginPage = Html.component({
               ? Alert(h, {
                 color: "info",
                 variant: "soft",
-                title: "Code sent",
                 description: model.info,
                 attrs: { "data-testid": "login-info" }
               })
               : null,
 
           isSignedIn
-            ? h.div.class("flex flex-col gap-[10px]").children(
+            ? h.div.class("lw-stack").children(
               h.div.class("lw-in-card").children(
-                Avatar(h, {
-                  name: "Open Agents",
-                  size: 36,
-                  color: "secondary",
-                  variant: "soft"
-                }),
-                h.div.class("lw-in-txt").children(
-                  h.span.class("lw-in-em").children(
-                    authStatus?.email || authStatus?.label || "Logged in"
-                  ),
-                  h.span.class("lw-in-st").children("OpenAgents Cloud session active")
+                RingGlyph(h, { state: "semantic", tone: "ok", size: 10, label: "Logged in" }),
+                h.span.class("lw-in-em").children(
+                  authStatus?.email || authStatus?.label || "Your account"
                 )
               ),
               isDesktop
@@ -582,7 +563,7 @@ export const LoginPage = Html.component({
                   className: "lw-primary",
                   attrs: { "data-testid": "login-open-workspace" },
                   onClick: LoginPageMessage.ClickedBackToWorkspace(),
-                  children: "Open Workspace"
+                  children: "Open workspace"
                 })
                 : ButtonLink(h, {
                   href: dest,
@@ -593,7 +574,7 @@ export const LoginPage = Html.component({
                   block: true,
                   className: "lw-primary",
                   attrs: { "data-testid": "login-open-workspace" },
-                  children: "Open Workspace"
+                  children: "Open workspace"
                 }),
               !isDesktop && !authStatus?.githubConnected
                 ? ButtonLink(h, {
@@ -620,7 +601,7 @@ export const LoginPage = Html.component({
               })
             )
             : model.screen === "org"
-              ? h.div.class("flex flex-col gap-[10px]").children(
+              ? h.div.class("lw-stack").children(
                 h.div.class("lw-oauth").children(
                   ...model.orgChoices.map((org) =>
                     Button(h, {
@@ -650,10 +631,7 @@ export const LoginPage = Html.component({
                 )
               )
               : model.screen === "code"
-                ? h.div.class("flex flex-col gap-[10px]").children(
-                  model.sentEmail.length > 0
-                    ? h.p.class("lw-sub").children(`Sent to ${model.sentEmail}`)
-                    : null,
+                ? h.div.class("lw-stack").children(
                   Input(h, {
                     value: model.code,
                     placeholder: "6-digit code",
@@ -713,7 +691,7 @@ export const LoginPage = Html.component({
                     })
                   )
                 )
-                : h.div.class("flex flex-col gap-[10px]").children(
+                : h.div.class("lw-stack").children(
                   h.div.class("lw-oauth").children(
                     isDesktop
                       ? Button(h, {
@@ -764,7 +742,7 @@ export const LoginPage = Html.component({
                         children: [AppleMark(h), h.span("Continue with Apple")]
                       })
                   ),
-                  h.div.class("lw-or").children("OR"),
+                  h.div.class("lw-or").attrs({ "aria-hidden": "true" }),
                   Input(h, {
                     value: model.email,
                     placeholder: "Email address",
@@ -800,32 +778,28 @@ export const LoginPage = Html.component({
                       ? [LoadingIndicator(h, { size: 14 }), h.span("Sending code…")]
                       : h.span("Log in")
                   }),
-                  h.div.class("flex justify-center pt-1").children(
+                  h.div.class("lw-aux").children(
                     Button(h, {
                       color: "secondary",
                       variant: "ghost",
-                      size: "xs",
+                      size: "sm",
                       disabled: model.busy,
                       className: "lw-ghost-btn",
-                      attrs: { "data-testid": "login-nostr-nip98-link" },
+                      attrs: { "data-testid": "login-nostr-nip98-link", "aria-label": "Log in with Nostr" },
                       onClick: LoginPageMessage.ClickedNostrSignIn(),
-                      children: "Log in with Nostr (NIP-98)"
+                      children: "Use Nostr"
                     })
                   ),
-                  h.div
-                    .class(
-                      "mt-2 rounded-lg border border-border-subtle bg-surface-elevated/60 px-3 py-2.5 text-[11px] leading-relaxed text-secondary"
-                    )
-                    .attrs({ "data-testid": "login-credits-disclosure" })
-                    .children(
-                      isDesktop
-                        ? `Free locally with your own API keys or local models. Open beta hosted cloud credits ($${STARTER_CREDIT_DOLLARS}, expires after ${STARTER_CREDIT_EXPIRY_DAYS} days, first ${STARTER_MAX_CLAIMS} testers) require connecting a GitHub account at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old after logging in.`
-                        : `Open beta hosted cloud credits ($${STARTER_CREDIT_DOLLARS}, expires after ${STARTER_CREDIT_EXPIRY_DAYS} days, first ${STARTER_MAX_CLAIMS} testers) require connecting a GitHub account at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old after logging in. No GitHub? Bring your own provider API keys in Settings or run locally for free on Desktop.`
-                    )
+                  isDesktop
+                    ? h.p
+                      .class("lw-line")
+                      .attrs({ "data-testid": "login-local-line" })
+                      .children("Free with local models or your own keys.")
+                    : null
                 ),
 
           isDesktop && !isSignedIn
-            ? h.div.class("flex justify-center pt-1").children(
+            ? h.div.class("lw-aux").children(
               Button(h, {
                 color: "secondary",
                 variant: "ghost",
@@ -834,7 +808,7 @@ export const LoginPage = Html.component({
                 className: "lw-ghost-btn",
                 attrs: { "data-testid": "login-back-btn" },
                 onClick: LoginPageMessage.ClickedBackToWorkspace(),
-                children: "Back to workspace"
+                children: "Back"
               })
             )
             : null

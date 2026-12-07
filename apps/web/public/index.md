@@ -13,7 +13,6 @@ One coding agent. Every device. A coding workspace for desktop, web, iOS and And
 - **Every device** one session, synced live
 - **Local or cloud** your folders or cloud sandboxes
 - **Usage** USD balance and per-model spend
-- **Credits** $100 for the first 50 testers
 - **Open source** Apache-2.0, on GitHub
 
 ## For agents
@@ -26,4 +25,4 @@ One coding agent. Every device. A coding workspace for desktop, web, iOS and And
 
 ## Company
 
-[About](https://openagents.com/about), [Contact](https://openagents.com/contact), [Privacy](https://openagents.com/privacy), [Terms](https://openagents.com/terms), [GitHub](https://github.com/OpenAgentsInc/openagents)
+[About](https://openagents.com/about), [Privacy](https://openagents.com/privacy), [Terms](https://openagents.com/terms), [GitHub](https://github.com/OpenAgentsInc/openagents)

@@ -3,6 +3,7 @@ import { Html } from "effect/ui/html"
 import { Schema, Stream } from "effect"
 import { InlinePair } from "@openagentsinc/ui"
 import { OpenAgentsMark as KitOpenAgentsMark } from "@openagentsinc/ui/icons"
+import { SiteFooter, SiteHeader } from "../components/SiteChrome.ts"
 import { Button, ButtonLink } from "@openagentsinc/ui/primitives"
 import { HOME_FEATURES, HOME_HEADLINE, HOME_SUBTITLE } from "@openagentsinc/shared/home-copy.ts"
 
@@ -147,9 +148,10 @@ const platformDetectSubscription = Subscription.make(
   })
 )
 
-// The mark comes from the kit's geometry module (docs/design/MARK.md), never redrawn here.
-const MarkGlyph = <Msg>(h: Html.H<Msg>, size: number) =>
-  KitOpenAgentsMark(h, { variant: "glyph", size, className: "oa-brand-glyph" })
+// The canonical tile mark from the kit's geometry module (docs/design/MARK.md): the same
+// drawing as the app icon, never redrawn here. CSS sets its rendered size.
+const MarkTile = <Msg>(h: Html.H<Msg>) =>
+  KitOpenAgentsMark(h, { variant: "tile", size: 112, className: "oa-lp-mark-svg" })
 
 const AppleGlyph = <Msg>(h: Html.H<Msg>) =>
   h.svg
@@ -272,23 +274,11 @@ export const HomePage = Html.component({
       .attrs({ "data-testid": "launch-homepage" })
       .class("oa-lp-shell")
       .children(
-        h.header.class("oa-lp-nav").children(
-          h.a
-            .attrs({ href: "/", "data-native-nav": "true", "aria-label": "OpenAgents home" })
-            .class("oa-lp-brand")
-            .children(MarkGlyph(h, 18), h.span("OpenAgents")),
-          h.nav.attrs({ "aria-label": "Primary" }).class("oa-lp-nav-links").children(
-            navLink(h, "Projects", "/p", { testId: "home-public-projects-link" }),
-            navLink(h, "Docs", "/docs", { native: true }),
-            navLink(h, "Pricing", "/pricing", { native: true }),
-            navLink(h, "GitHub", "https://github.com/OpenAgentsInc/openagents", { external: true }),
-            navLink(h, "Log in", "/login", { native: true, testId: "home-signin-link" })
-          )
-        ),
+        SiteHeader(h, "/"),
 
         h.main.class("oa-lp-main").children(
           h.section.attrs({ "aria-label": "Download OpenAgents" }).class("oa-lp-hero").children(
-            h.div.attrs({ "aria-hidden": "true" }).class("oa-lp-mark").children(MarkGlyph(h, 32)),
+            h.div.attrs({ "aria-hidden": "true" }).class("oa-lp-mark").children(MarkTile(h)),
             h.h1.class("oa-lp-title").children(HOME_HEADLINE),
             h.p.class("oa-lp-subtitle").children(HOME_SUBTITLE),
             h.div
@@ -352,7 +342,7 @@ export const HomePage = Html.component({
             .class("oa-lp-features")
             .children(
               h.div.attrs({ "aria-hidden": "true" }).class("oa-lp-spline").children(
-                h.div.class("oa-lp-mark").children(MarkGlyph(h, 32)),
+                h.div.class("oa-lp-mark").children(MarkTile(h)),
                 h.svg
                   .attrs({
                     viewBox: `0 0 ${SPLINE_WIDTH} ${splineHeight}`,
@@ -376,15 +366,7 @@ export const HomePage = Html.component({
             )
         ),
 
-        h.footer.class("oa-lp-footer").children(
-          h.span("© 2026 OpenAgents, Inc."),
-          h.nav.attrs({ "aria-label": "Footer" }).class("oa-lp-nav-links").children(
-            navLink(h, "About", "/about", { native: true }),
-            navLink(h, "Contact", "/contact", { native: true }),
-            navLink(h, "Privacy", "/privacy", { native: true }),
-            navLink(h, "Terms", "/terms", { native: true })
-          )
-        )
+        SiteFooter(h, "/")
       )
   }
 })

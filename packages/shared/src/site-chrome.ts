@@ -1,0 +1,88 @@
+/**
+ * The header and footer of every public page: home, pricing, about, docs,
+ * legal, login, projects and 404.
+ *
+ * This module is the one source. Server pages write `siteHeaderHtml` and
+ * `siteFooterHtml` into their document. Client pages render the same elements
+ * and classes from the same link lists (`apps/web` `SiteChrome.ts`). Both load
+ * `SITE_CHROME_CSS`, so the mark, type, spacing and navigation are identical
+ * on every page. Don't copy any of it into a page.
+ *
+ * The CSS reads the `--oa-*` tokens and states sizes in px, so it renders the
+ * same whatever else a page loads.
+ */
+
+export interface SiteLink {
+  readonly label: string
+  readonly href: string
+  /** Opens in a new tab. */
+  readonly external?: boolean
+  /** A route the client router owns. Every other link is a full navigation. */
+  readonly client?: boolean
+}
+
+export const SITE_NAV_LINKS: ReadonlyArray<SiteLink> = [
+  { label: "Projects", href: "/p", client: true },
+  { label: "Docs", href: "/docs" },
+  { label: "Pricing", href: "/pricing" },
+  { label: "GitHub", href: "https://github.com/OpenAgentsInc/openagents", external: true },
+  { label: "Log in", href: "/login" }
+]
+
+export const SITE_FOOTER_LINKS: ReadonlyArray<SiteLink> = [
+  { label: "About", href: "/about" },
+  { label: "Privacy", href: "/privacy" },
+  { label: "Terms", href: "/terms" }
+]
+
+export const SITE_NAME = "OpenAgents"
+export const SITE_COPYRIGHT = "© 2026 OpenAgents, Inc."
+
+/** The header mark is the glyph at 16 px, at the icon weight (docs/design/MARK.md §2). */
+export const SITE_MARK_SIZE = 16
+export const SITE_MARK_STROKE_PX = 1.5
+
+/** True when `href` is the page at `path`, or the section it belongs to. */
+export const isCurrentSiteLink = (href: string, path: string): boolean =>
+  href === path || (href !== "/" && !href.startsWith("http") && path.startsWith(`${href}/`))
+
+export const SITE_CHROME_CSS = `
+.oa-site-header, .oa-site-footer { box-sizing: border-box; flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; width: 100%; max-width: 1184px; margin: 0 auto; padding: 24px 48px; font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 400; letter-spacing: -0.004em; font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+.oa-site-footer { color: var(--oa-ink-muted); font-size: 12px; line-height: 16px; letter-spacing: 0; }
+.oa-site-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; margin: 0; padding: 0; }
+.oa-site-link, .oa-site-brand { display: inline-flex; align-items: center; min-height: 36px; margin: 0; padding: 0; text-decoration: none; transition: color 140ms cubic-bezier(0.22, 1, 0.36, 1); }
+.oa-site-link { color: var(--oa-ink-body); font: inherit; }
+.oa-site-footer .oa-site-link { color: var(--oa-ink-muted); }
+.oa-site-link:hover, .oa-site-link:focus-visible, .oa-site-link[aria-current="page"] { color: var(--oa-ink-primary); }
+.oa-site-brand { gap: 8px; color: var(--oa-ink-primary); font-size: 15px; line-height: 21px; font-weight: 500; letter-spacing: -0.015em; }
+.oa-site-brand svg { display: block; flex: none; width: ${SITE_MARK_SIZE}px; height: ${SITE_MARK_SIZE}px; }
+@media (max-width: 720px) {
+  .oa-site-header, .oa-site-footer { padding: 16px 24px; }
+  .oa-site-nav { gap: 0 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .oa-site-link, .oa-site-brand { transition: none; }
+}
+`
+
+const escapeAttr = (value: string): string =>
+  value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")
+
+const linkHtml = (link: SiteLink, path: string): string =>
+  `<a class="oa-site-link" href="${escapeAttr(link.href)}"` +
+  (link.external ? ` target="_blank" rel="noopener noreferrer"` : "") +
+  (isCurrentSiteLink(link.href, path) ? ` aria-current="page"` : "") +
+  `>${link.label}</a>`
+
+/** The header as a string. `markSvg` is the 16 px glyph from the kit's mark module. */
+export const siteHeaderHtml = (path: string, markSvg: string): string =>
+  `<header class="oa-site-header">` +
+  `<a class="oa-site-brand" href="/" aria-label="${SITE_NAME} home">${markSvg}<span>${SITE_NAME}</span></a>` +
+  `<nav class="oa-site-nav" aria-label="Primary">${SITE_NAV_LINKS.map((link) => linkHtml(link, path)).join("")}</nav>` +
+  `</header>`
+
+export const siteFooterHtml = (path: string): string =>
+  `<footer class="oa-site-footer">` +
+  `<span>${SITE_COPYRIGHT}</span>` +
+  `<nav class="oa-site-nav" aria-label="Footer">${SITE_FOOTER_LINKS.map((link) => linkHtml(link, path)).join("")}</nav>` +
+  `</footer>`
