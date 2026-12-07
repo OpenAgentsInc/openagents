@@ -1,6 +1,6 @@
 import { control, defineStories } from "./library/story.ts"
 import { MoreMenu } from "./Menu.ts"
-import { Sidebar, SidebarProfileRow, type SidebarThreadState } from "./Sidebar.ts"
+import { Sidebar, SidebarProfileRow, SidebarTeamSwitcher, type SidebarThreadState } from "./Sidebar.ts"
 
 const titles: ReadonlyArray<readonly [string, string, SidebarThreadState]> = [
   ["fix-login", "Fix login", "working"],
@@ -13,7 +13,7 @@ const titles: ReadonlyArray<readonly [string, string, SidebarThreadState]> = [
 export default defineStories({
   group: "Patterns",
   title: "Sidebar",
-  covers: ["SidebarProfileRow"],
+  covers: ["SidebarProfileRow", "SidebarTeamSwitcher"],
   spec: "COMPONENT-LIBRARY.md#419-sidebar",
   status: "stable",
   tokens: [
@@ -35,6 +35,7 @@ export default defineStories({
     current: control.select(["none", "fix-login", "ship-docs", "release-notes"], "ship-docs"),
     list: control.select(["threads", "empty", "loading"], "threads"),
     places: control.boolean(true),
+    team: control.boolean(false),
     credits: control.text("$48.72")
   },
   render: (h, args, ctx) => {
@@ -62,9 +63,41 @@ export default defineStories({
         testId: "sidebar",
         onNew: ctx.action("New"),
         newTestId: "sidebar-new",
+        ...(args.team
+          ? {
+            team: SidebarTeamSwitcher(h, {
+              key: `${ctx.key}-team`,
+              teams: [{ id: "north", label: "North Studio" }, { id: "field", label: "Field Team" }],
+              activeTeamId: "north",
+              onPickTeam: (id) => ctx.action("Picked team", id ?? "personal"),
+              onAction: (action) => ctx.action("Picked", action),
+              testId: "sidebar-team"
+            }),
+        menu: MoreMenu(h, {
+              key: `${ctx.key}-top-menu`,
+              label: "Sidebar actions",
+              size: "md",
+              align: "end",
+              items: [{ value: "search", label: "Search", icon: "search" }],
+              onPick: (value) => ctx.action("Picked", value)
+            })
+          }
+          : {}),
         nav: args.places
           ? [
-            { key: "projects", label: "Projects", icon: "layers", onSelect: ctx.action("Opened", "projects") },
+            {
+              key: "projects",
+              label: "Projects",
+              icon: "layers",
+              onSelect: ctx.action("Opened", "projects"),
+              menu: !args.team ? undefined : MoreMenu(h, {
+                key: `${ctx.key}-projects-menu`,
+                label: "Pick project",
+                align: "end",
+                items: [{ value: "site", label: "Site" }],
+                onPick: (value) => ctx.action("Picked", value)
+              })
+            },
             { key: "teams", label: "Teams", icon: "rings", onSelect: ctx.action("Opened", "teams") },
             { key: "environments", label: "Environments", icon: "box", onSelect: ctx.action("Opened", "environments") }
           ]
@@ -93,6 +126,11 @@ export default defineStories({
         play.expect(Locator.testId("sidebar-credits-amount")).toHaveText("$48.72")
     },
     NoPlaces: { args: { places: false } },
+    // The team switcher at the top left; New chat moves to its own row.
+    Team: {
+      args: { team: true, list: "empty" },
+      play: ({ play, Locator }) => play.expect(Locator.testId("sidebar-team")).toExist()
+    },
     Empty: { args: { list: "empty" }, budget: { words: 10 } },
     Loading: { args: { list: "loading" }, budget: { words: 10 } },
     Matrix: { matrix: { list: "*", places: "*" } }

@@ -4,6 +4,7 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { Icon, type IconName } from "./Icon.ts"
 import { Kbd } from "./Kbd.ts"
+import { Menu } from "./Menu.ts"
 import type { RingGlyphOptions } from "./RingGlyph.ts"
 import { Row, RowList } from "./Row.ts"
 import type { UiSlot } from "./types.ts"
@@ -80,6 +81,8 @@ export interface SidebarOptions<Msg, R = never> {
   readonly onNew: Msg
   readonly newTestId?: string | undefined
   /** The sidebar's own `···`. */
+  /** The team switcher. With it, the top row is the team and New chat moves to its own row. */
+  readonly team?: UiSlot<Msg> | undefined
   readonly menu?: UiSlot<Msg, R> | undefined
   /** A quiet group of places, at most 4, one word each. */
   readonly nav?: ReadonlyArray<SidebarNavItem<Msg, R>> | undefined
@@ -199,6 +202,11 @@ export const Sidebar = <Msg, R = never>(h: Html.H<Msg>, options: SidebarOptions<
       })
     })
 
+  const newButton = h.button
+    .class("oa-sidebar-new")
+    .attrs({ type: "button", "data-testid": options.newTestId })
+    .on("click", options.onNew)
+    .children(Icon(h, { name: "plus", size: 16 }), h.span("New chat"))
   const aside = h.aside
     .class("oa-sidebar")
     .attrs({
@@ -211,15 +219,16 @@ export const Sidebar = <Msg, R = never>(h: Html.H<Msg>, options: SidebarOptions<
   return keyed.children(
     h.div.class("oa-sidebar-top").attrs({ "data-slot": "sidebar-header" }).children(
       h.div.class("oa-sidebar-top-row").children(
-        h.button
-          .class("oa-sidebar-new")
-          .attrs({ type: "button", "data-testid": options.newTestId })
-          .on("click", options.onNew)
-          .children(Icon(h, { name: "plus", size: 16 }), h.span("New chat")),
+        options.team !== undefined && options.team !== null
+          ? h.span.class("oa-sidebar-team").children(options.team)
+          : newButton,
         options.menu !== undefined
           ? h.span.class("oa-sidebar-top-actions").children(options.menu)
           : null
       ),
+      options.team !== undefined && options.team !== null
+        ? h.div.class("oa-sidebar-top-row").attrs({ "data-row": "new" }).children(newButton)
+        : null,
       nav.length > 0
         ? RowList(h, {
           label: "Places",
@@ -970,3 +979,59 @@ export const SidebarAccountMenu = Html.component({
     })
   }
 })
+
+
+/**
+ * The team switcher at the top left of the sidebar: the mark, the current
+ * team and a chevron. The menu lists Personal and each team, then the team
+ * actions.
+ */
+export type SidebarTeamAction = "settings" | "teams" | "sign-out"
+
+export interface SidebarTeamSwitcherOptions<Msg> {
+  readonly key: string
+  readonly teams: ReadonlyArray<{ readonly id: string; readonly label: string }>
+  /** `null` is Personal. */
+  readonly activeTeamId: string | null
+  readonly onPickTeam: (teamId: string | null) => Msg
+  readonly onAction: (action: SidebarTeamAction) => Msg
+  readonly testId?: string | undefined
+}
+
+const TEAM_VALUE_PREFIX = "team:"
+const TEAM_PERSONAL_VALUE = "team-personal"
+
+export const SidebarTeamSwitcher = <Msg>(h: Html.H<Msg>, options: SidebarTeamSwitcherOptions<Msg>) => {
+  const active = options.teams.find((team) => team.id === options.activeTeamId) ?? null
+  return Menu(h, {
+    key: options.key,
+    props: {
+      triggerLabel: active?.label ?? "Personal",
+      triggerIcon: "openagents",
+      triggerColor: "secondary",
+      triggerVariant: "ghost",
+      triggerSize: "md",
+      align: "start",
+      items: [
+        { value: TEAM_PERSONAL_VALUE, label: "Personal", ...(active === null ? { checked: true } : {}) },
+        ...options.teams.map((team) => ({
+          value: `${TEAM_VALUE_PREFIX}${team.id}`,
+          label: team.label,
+          ...(team.id === active?.id ? { checked: true } : {})
+        })),
+        { value: "teams", label: "Manage teams", separatorBefore: true },
+        { value: "settings", label: "Settings" },
+        { value: "sign-out", label: "Log out", separatorBefore: true }
+      ],
+      ...(options.testId !== undefined ? { testId: options.testId } : {})
+    },
+    onEmit: {
+      Picked: ({ value }) =>
+        value === TEAM_PERSONAL_VALUE
+          ? options.onPickTeam(null)
+          : value.startsWith(TEAM_VALUE_PREFIX)
+            ? options.onPickTeam(value.slice(TEAM_VALUE_PREFIX.length))
+            : options.onAction(value as SidebarTeamAction)
+    }
+  })
+}

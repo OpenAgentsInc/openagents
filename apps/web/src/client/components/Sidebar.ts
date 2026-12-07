@@ -39,6 +39,7 @@ import {
   meaningfulWorkspaceName,
   Sidebar as KitSidebar,
   SidebarAccountMenu,
+  SidebarTeamSwitcher,
   SidebarProfileRow,
   type SidebarThread,
   SidebarUpdateBanner
@@ -1142,6 +1143,18 @@ export const Sidebar = Html.component({
       landmark: true,
       onNew: SidebarMessage.ClickedNew(),
       newTestId: "sidebar-new-chat",
+      ...(authReady && h.props.signedIn === true && teamsProjectsUi
+        ? {
+            team: SidebarTeamSwitcher(h, {
+              key: "sidebar-team-menu",
+              teams: teams.filter((t) => t.status !== "archived").map((t) => ({ id: t.id, label: t.name })),
+              activeTeamId,
+              onPickTeam: (teamId) => SidebarMessage.PickedTeamContext({ value: teamId ?? PERSONAL_VALUE }),
+              onAction: (action) => SidebarMessage.PickedAccountMenuAction({ action }),
+              testId: "sidebar-team-menu"
+            })
+          }
+        : {}),
       menu: MoreMenu(h, {
         key: "sidebar-menu",
         label: "Sidebar actions",

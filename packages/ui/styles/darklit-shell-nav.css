@@ -100,6 +100,33 @@
       transition: none;
     }
   }
+  /* The team switcher: the mark, the team and a chevron, at the top left. */
+  .oa-sidebar-team {
+    display: inline-flex;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .oa-sidebar-team > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .oa-sidebar-team .oa-btn {
+    max-width: 100%;
+    min-height: 32px;
+    padding: 0 8px;
+    gap: 8px;
+    color: var(--oa-ink-primary);
+    font-size: var(--text-ui, 0.8125rem);
+    font-weight: 500;
+  }
+  .oa-sidebar-team .oa-btn > span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .oa-sidebar-top-row[data-row="new"] {
+    min-height: 36px;
+  }
   /* Both menus in the header sit in one 28px column, so their dots line up. */
   .oa-sidebar-top-actions,
   .oa-sidebar-nav .oa-row-control {

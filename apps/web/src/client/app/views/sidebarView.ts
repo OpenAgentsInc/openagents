@@ -5,6 +5,7 @@ import { partitionRecentChats } from "@openagentsinc/shared/workspace-flags.ts"
 import {
   Sidebar,
   SidebarAccountMenu,
+  SidebarTeamSwitcher,
   type SidebarNavItem,
   type SidebarThreadState,
   SidebarUpdateBanner
@@ -104,6 +105,23 @@ export const renderAppSidebar = (
     footerTestId: "app-sidebar-account",
     onNew: AppMsg.StartedNewConversation(),
     newTestId: "app-new-chat",
+    ...(isLocalOnly
+      ? {}
+      : {
+          team: SidebarTeamSwitcher(h, {
+            key: "app-sidebar-team-switcher",
+            teams: activeTeams.map((team) => ({ id: team.id, label: team.name })),
+            activeTeamId: model.tp.activeTeamId,
+            onPickTeam: (teamId) => AppMsg.TpPickedTeamContext({ value: teamId ?? APP_PERSONAL_TEAM_VALUE }),
+            onAction: (action) =>
+              action === "sign-out"
+                ? AppMsg.RequestedLogout()
+                : action === "teams"
+                  ? AppMsg.TpOpenedTeams()
+                  : AppMsg.RequestedOpenSettings(),
+            testId: "app-sidebar-team-switcher"
+          })
+        }),
     nav,
     loading: model.conversationsLoading && model.conversations.length === 0,
     threads: recent.visible.map((conv) => ({
