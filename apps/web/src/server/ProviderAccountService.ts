@@ -1722,7 +1722,7 @@ const buildService = (
       if (!decoded) {
         return yield* Effect.fail(
           new ProviderAccountError(
-            "OpenAI sign-in returned a malformed id_token.",
+            "OpenAI login returned a malformed id_token.",
             502,
             "oauth_exchange_failed"
           )
@@ -2621,7 +2621,7 @@ const buildService = (
       if (!resolvedFlowId) {
         return yield* Effect.fail(
           new ProviderAccountError(
-            "Missing or invalid OAuth sign-in flow identifier.",
+            "Missing or invalid OAuth login flow identifier.",
             400,
             "oauth_invalid_state"
           )
@@ -2637,7 +2637,7 @@ const buildService = (
       if (!previewRow) {
         return yield* Effect.fail(
           new ProviderAccountError(
-            "This sign-in flow has expired, was already used, or belongs to a different account.",
+            "This login flow has expired, was already used, or belongs to a different account.",
             400,
             "oauth_invalid_state"
           )
@@ -2660,7 +2660,7 @@ const buildService = (
       if (pending.provider !== input.provider) {
         return yield* Effect.fail(
           new ProviderAccountError(
-            "OAuth callback provider does not match the pending sign-in flow.",
+            "OAuth callback provider does not match the pending login flow.",
             400,
             "oauth_invalid_state"
           )
@@ -2692,7 +2692,7 @@ const buildService = (
           return yield* Effect.fail(
             new ProviderAccountError(
               validated.callback.errorDescription ||
-                `Sign-in was declined (${validated.callback.error}).`,
+                `Login was declined (${validated.callback.error}).`,
               400,
               "oauth_exchange_failed"
             )
@@ -2708,7 +2708,7 @@ const buildService = (
         if (incomingState !== pending.state) {
           return yield* Effect.fail(
             new ProviderAccountError(
-              "OAuth state mismatch. Please start sign-in again.",
+              "OAuth state mismatch. Please start login again.",
               400,
               "oauth_invalid_state"
             )
@@ -2717,7 +2717,7 @@ const buildService = (
         if (input.error && input.error.trim().length > 0) {
           return yield* Effect.fail(
             new ProviderAccountError(
-              input.errorDescription?.trim() || `Sign-in failed (${input.error.trim()}).`,
+              input.errorDescription?.trim() || `Login failed (${input.error.trim()}).`,
               400,
               "oauth_exchange_failed"
             )
@@ -2753,7 +2753,7 @@ const buildService = (
       if (!consumed) {
         return yield* Effect.fail(
           new ProviderAccountError(
-            "This sign-in flow has expired, was already used, or belongs to a different account.",
+            "This login flow has expired, was already used, or belongs to a different account.",
             400,
             "oauth_invalid_state"
           )

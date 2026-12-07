@@ -309,7 +309,7 @@ export const INFERENCE_ROUTE_AUTH_SPECS = {
     path: "/api/v1/inference",
     authScope: "authenticated",
     summary:
-      "Stream or run OpenAgents Cloud OpenAI-compatible Chat Completions via Vertex AI for signed-in accounts"
+      "Stream or run OpenAgents Cloud OpenAI-compatible Chat Completions via Vertex AI for logged-in accounts"
   },
   prewarmOptions: {
     method: "OPTIONS",
@@ -682,13 +682,13 @@ export const SARAH_PUBLIC_ROUTE_AUTH_SPECS = {
     method: "GET",
     path: "/api/public/sarah/github/repos",
     authScope: "authenticated",
-    summary: "List connected GitHub repositories for a signed-in OpenAgents account on /sarah"
+    summary: "List connected GitHub repositories for a logged-in OpenAgents account on /sarah"
   },
   analyzeRepo: {
     method: "POST",
     path: "/api/public/sarah/repo-analyze",
     authScope: "authenticated",
-    summary: "Run Sarah's PQC repository scanner for a signed-in account and sync findings into OpenAgents Web UI (/chat/:id)"
+    summary: "Run Sarah's PQC repository scanner for a logged-in account and sync findings into OpenAgents Web UI (/chat/:id)"
   },
   repoWorkspaceChat: {
     method: "POST",

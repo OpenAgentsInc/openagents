@@ -1056,7 +1056,7 @@ export const makeRuntimesToolkitHandlers = (deps: RuntimesToolkitDeps) => {
           verifiedSha256,
           fromCache,
           nextAuthHint:
-            "Call runtimes_authenticate if this agent requires an API key, OAuth sign-in, or terminal login, then verify with runtimes_health_check."
+            "Call runtimes_authenticate if this agent requires an API key, OAuth login, or terminal login, then verify with runtimes_health_check."
         }
       }).pipe(withMcpSpan({ method: "tools/call", target: "runtimes_install" })),
 
@@ -1181,7 +1181,7 @@ export const makeRuntimesToolkitHandlers = (deps: RuntimesToolkitDeps) => {
             displayName: runtime.displayName,
             url: parsedUrl.toString(),
             elicitationMode: "url" as const,
-            instructions: `Present an inline OAuth URL elicitation card for "${runtime.displayName}" pointing to ${parsedUrl.origin}. Once the user completes sign-in, run runtimes_health_check.`
+            instructions: `Present an inline OAuth URL elicitation card for "${runtime.displayName}" pointing to ${parsedUrl.origin}. Once the user completes login, run runtimes_health_check.`
           }
         }
 

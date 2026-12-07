@@ -190,7 +190,7 @@ export const registerOpenAgentsWebMcp = (
           {
             name: "openagents_list_conversations",
             description:
-              "List conversations in the currently signed-in OpenAgents browser session via GET /api/v1/conversations, or report sign-in instructions when unauthenticated.",
+              "List conversations in the currently logged-in OpenAgents browser session via GET /api/v1/conversations, or report login instructions when unauthenticated.",
             inputSchema: {
               type: "object",
               additionalProperties: false,
@@ -389,7 +389,7 @@ export const registerOpenAgentsWebMcp = (
           {
             name: "openagents_list_conversations",
             description:
-              "List conversations in the currently signed-in OpenAgents browser session via GET /api/v1/conversations, or report sign-in instructions when unauthenticated.",
+              "List conversations in the currently logged-in OpenAgents browser session via GET /api/v1/conversations, or report login instructions when unauthenticated.",
             inputSchema: {
               type: "object",
               additionalProperties: false,

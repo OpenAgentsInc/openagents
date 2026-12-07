@@ -428,7 +428,7 @@ export const admitSandboxTurn = (opts: {
     return {
       code: "unauth",
       effectiveTtlSeconds: 0,
-      reason: "Sign in with a verified account to use Cloud Sandboxes."
+      reason: "Log in with a verified account to use Cloud Sandboxes."
     }
   }
   if (opts.size !== "small" && opts.size !== "default" && opts.size !== "large") {

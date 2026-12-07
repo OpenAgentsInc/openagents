@@ -89,7 +89,7 @@ describe("OpenAgents OpenCode v2 Effect Engine", () => {
     expect(events).toContainEqual({
       kind: "ended",
       ending: "auth_required",
-      text: "Sign in to OpenAgents to send messages."
+      text: "Log in to OpenAgents to send messages."
     })
   })
 

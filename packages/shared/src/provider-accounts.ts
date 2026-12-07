@@ -375,7 +375,7 @@ export const authKindDisplayLabel = (
   if (backend === "vertex" || authKind === "vertex_adc") return "Vertex AI"
   switch (authKind) {
     case "oauth_subscription":
-      return "OAuth Sign-In"
+      return "OAuth Login"
     case "api_key":
       return "API Key"
     case "setup_token":
@@ -448,10 +448,10 @@ export const validateOAuthCallbackUrl = (
 ): ValidateOAuthCallbackResult => {
   const trimmed = rawValue.trim()
   if (trimmed.length === 0) {
-    return { ok: false, message: "Paste the redirect URL from the sign-in page to continue." }
+    return { ok: false, message: "Paste the redirect URL from the login page to continue." }
   }
   if (trimmed.length > 16_384) {
-    return { ok: false, message: "The sign-in response URL is too long." }
+    return { ok: false, message: "The login response URL is too long." }
   }
 
   // Optional raw authorization code support (for Google manual code paste fallback, e.g. `4/0AeaYSHA...`).
@@ -495,7 +495,7 @@ export const validateOAuthCallbackUrl = (
   ) {
     return {
       ok: false,
-      message: "This redirect URL does not belong to the current sign-in."
+      message: "This redirect URL does not belong to the current login."
     }
   }
 
@@ -503,7 +503,7 @@ export const validateOAuthCallbackUrl = (
   if (states.length !== 1 || states[0] !== expectedState) {
     return {
       ok: false,
-      message: "This redirect URL does not belong to the current sign-in."
+      message: "This redirect URL does not belong to the current login."
     }
   }
 
@@ -514,7 +514,7 @@ export const validateOAuthCallbackUrl = (
   if (!hasCode && !hasError) {
     return {
       ok: false,
-      message: "The redirect URL must contain a single sign-in code or error."
+      message: "The redirect URL must contain a single login code or error."
     }
   }
 

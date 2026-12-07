@@ -1075,7 +1075,7 @@ const buildUnifiedQuotaCards = (input: {
           : prov.status === "stale"
             ? "Stale"
             : prov.status === "signed_out"
-              ? "Not signed in"
+              ? "Not logged in"
               : "Pending",
       statusColor: prov.limited
         ? "danger"

@@ -919,7 +919,7 @@ describe("Quiet Web-First UI: SovereignIdentitySection (/settings/general) & Log
   )
 
   it.effect(
-    "renders quiet optional Sign in with Nostr (NIP-98) link on /login alongside WorkOS",
+    "renders quiet optional Log in with Nostr (NIP-98) link on /login alongside WorkOS",
     () =>
       Effect.gen(function*() {
         let nostrClicked = 0
@@ -948,7 +948,7 @@ describe("Quiet Web-First UI: SovereignIdentitySection (/settings/general) & Log
           yield* play.expect(Locator.testId("login-nostr-nip98-link")).toExist()
           yield* play
             .expect(Locator.testId("login-nostr-nip98-link"))
-            .toHaveText("Sign in with Nostr (NIP-98)")
+            .toHaveText("Log in with Nostr (NIP-98)")
 
           yield* play.click(Locator.testId("login-nostr-nip98-link"))
           yield* TestClock.adjust("50 millis")

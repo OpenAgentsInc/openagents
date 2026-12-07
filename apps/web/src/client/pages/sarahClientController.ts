@@ -437,7 +437,7 @@ export class SarahFunnelClientController {
         this.emit({
           repoScanBusy: false,
           accountSignedIn: false,
-          authError: data.error ?? "Please create or sign into your OpenAgents account first."
+          authError: data.error ?? "Please create or log into your OpenAgents account first."
         })
         return
       }
@@ -488,7 +488,7 @@ export class SarahFunnelClientController {
         this.emit({
           workspaceChatBusy: false,
           accountSignedIn: false,
-          authError: data.error ?? "Sign in to continue workspace chat."
+          authError: data.error ?? "Log in to continue workspace chat."
         })
         return
       }

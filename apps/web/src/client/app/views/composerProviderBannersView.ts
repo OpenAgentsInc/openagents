@@ -32,7 +32,7 @@ export const renderComposerProviderSetupBanner = (
           h.div.class("oa-app-local-composer-banner-title").children(
             Icon(h, { name: "lock", size: 13 }),
             h.span(
-              `Sign in to run ${selectedCloudName} on OpenAgents Cloud, or switch back to Inkling 2 Mini ($0 Local).`
+              `Log in to run ${selectedCloudName} on OpenAgents Cloud, or switch back to Inkling 2 Mini ($0 Local).`
             )
           )
         ),
@@ -43,7 +43,7 @@ export const renderComposerProviderSetupBanner = (
             size: "xs",
             attrs: { "data-testid": "app-local-cloud-signin-btn" },
             onClick: AppMsg.RequestedSignInFromLocalOnly(),
-            children: "Sign in"
+            children: "Log in"
           }),
           Button(h, {
             color: "secondary",

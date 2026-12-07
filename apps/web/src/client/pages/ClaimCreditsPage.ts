@@ -513,7 +513,7 @@ export const ClaimCreditsPage = Html.component({
                     block: true,
                     className: "lw-primary",
                     attrs: { "data-testid": "claim-sign-in-btn" },
-                    children: `Sign in to claim $${STARTER_CREDIT_DOLLARS}`
+                    children: `Log in to claim $${STARTER_CREDIT_DOLLARS}`
                   })
                 )
               : st.starterClaimed && st.balanceUsdMicros > 0

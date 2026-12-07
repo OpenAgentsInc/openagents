@@ -104,8 +104,8 @@ export const ProviderOAuthCallbackForm = Html.component({
     const props = h.props
     const promptCopy =
       props.provider === "openai"
-        ? "If sign-in doesn't return automatically, paste the full redirect URL from the final browser page."
-        : "If sign-in doesn't return automatically, paste the redirect URL or Google authorization code."
+        ? "If login doesn't return automatically, paste the full redirect URL from the final browser page."
+        : "If login doesn't return automatically, paste the redirect URL or Google authorization code."
 
     return h.div
       .attrs({ "data-testid": "provider-oauth-callback-form" })
@@ -161,7 +161,7 @@ export const ProviderOAuthCallbackForm = Html.component({
             onClick: ProviderOAuthCallbackFormMessage.SubmittedCallback(),
             children: [
               Icon(h, { name: "check", size: 12 }),
-              h.span(model.submitting ? "Verifying…" : "Complete sign-in")
+              h.span(model.submitting ? "Verifying…" : "Complete login")
             ]
           })
         )

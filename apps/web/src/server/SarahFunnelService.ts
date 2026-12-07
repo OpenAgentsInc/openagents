@@ -862,7 +862,7 @@ export class SarahFunnelService extends Context.Service<
                   repoSlug,
                   focusNotes,
                   guidance:
-                    "Opened the Repo Audit & Account Workspace drawer on the right so the visitor can sign in / create an OpenAgents account in-page and attach their GitHub repository."
+                    "Opened the Repo Audit & Account Workspace drawer on the right so the visitor can log in / create an OpenAgents account in-page and attach their GitHub repository."
                 },
                 snapshot: toSnapshot(session)
               }

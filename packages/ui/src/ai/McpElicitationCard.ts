@@ -135,7 +135,7 @@ const isSafeExternalUrl = (raw: string | undefined): string | null => {
 const resolvedLabel = (state: McpElicitationResolvedState): string => {
   switch (state) {
     case "signed_in":
-      return "Signed in"
+      return "Logged in"
     case "accepted":
       return "Submitted"
     case "declined":
@@ -316,7 +316,7 @@ export const McpElicitationCard = Html.component({
     const headerTitle =
       props.title ??
       (props.mode === "oauth"
-        ? `Sign in to ${props.serverName ?? "MCP server"}`
+        ? `Log in to ${props.serverName ?? "MCP server"}`
         : props.mode === "url"
           ? "External Authorization Required"
           : "Additional Input Required")
@@ -433,7 +433,7 @@ export const McpElicitationCard = Html.component({
                               attrs: { "data-testid": "mcp-oauth-open-link" },
                               children: h.span.class("inline-flex items-center gap-1.5").children(
                                 Icon(h, { name: "external-link", size: 13 }),
-                                "Open sign-in page"
+                                "Open login page"
                               )
                             }),
                             Button(h, {
@@ -633,7 +633,7 @@ export const McpElicitationCard = Html.component({
                   children:
                     props.mode === "oauth"
                       ? model.callbackUrl.trim().length > 0
-                        ? "Finish sign-in"
+                        ? "Finish login"
                         : "Continue"
                       : props.mode === "url"
                         ? "Continue"

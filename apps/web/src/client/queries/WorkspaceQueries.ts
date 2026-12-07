@@ -167,7 +167,7 @@ export const classifyWorkspaceQueryFailure = (
   if (isUnauthenticated) {
     return {
       kind: "unauthenticated",
-      message: "Sign in to your OpenAgents account to sync cloud workspaces."
+      message: "Log in to your OpenAgents account to sync cloud workspaces."
     }
   }
   return {
@@ -302,7 +302,7 @@ const makeReactiveQueryBridge = <T>(opts: {
         if (opts.isSignedOut !== undefined && (yield* opts.isSignedOut())) {
           return yield* Effect.fail(
             queryError(
-              "Sign in to your OpenAgents account to sync cloud workspaces.",
+              "Log in to your OpenAgents account to sync cloud workspaces.",
               401,
               "unauthenticated"
             )
@@ -1278,7 +1278,7 @@ export class TeamDetailsQuery extends Query.Service<TeamDetailsQuery>()(
               if (opts?.isSignedOut !== undefined && (yield* opts.isSignedOut())) {
                 return yield* Effect.fail(
                   queryError(
-                    "Sign in to your OpenAgents account to sync cloud workspaces.",
+                    "Log in to your OpenAgents account to sync cloud workspaces.",
                     401,
                     "unauthenticated"
                   )
@@ -1340,7 +1340,7 @@ export class ProjectsQuery extends Query.StreamService<ProjectsQuery>()(
                 if (opts?.isSignedOut !== undefined && (yield* opts.isSignedOut())) {
                   return Stream.fail(
                     queryError(
-                      "Sign in to your OpenAgents account to sync cloud workspaces.",
+                      "Log in to your OpenAgents account to sync cloud workspaces.",
                       401,
                       "unauthenticated"
                     )
@@ -1809,7 +1809,7 @@ export class ProjectWorkspaceQuery extends Query.StreamService<ProjectWorkspaceQ
                 if (opts?.isSignedOut !== undefined && (yield* opts.isSignedOut())) {
                   return Stream.fail(
                     queryError(
-                      "Sign in to your OpenAgents account to sync cloud workspaces.",
+                      "Log in to your OpenAgents account to sync cloud workspaces.",
                       401,
                       "unauthenticated"
                     )
@@ -1895,7 +1895,7 @@ export class ProjectMcpStateQuery extends Query.Service<ProjectMcpStateQuery>()(
         if (opts?.isSignedOut !== undefined && (yield* opts.isSignedOut())) {
           return {
             ...EMPTY_PROJECT_MCP_STATE,
-            error: "Sign in to load project connectors."
+            error: "Log in to load project connectors."
           }
         }
         return yield* Effect.promise(async (): Promise<ProjectMcpStateResult> => {
@@ -1909,7 +1909,7 @@ export class ProjectMcpStateQuery extends Query.Service<ProjectMcpStateQuery>()(
                 ...EMPTY_PROJECT_MCP_STATE,
                 error:
                   connRes.status === 401 || connRes.status === 403
-                    ? "Sign in to load project connectors."
+                    ? "Log in to load project connectors."
                     : `Could not load connectors (HTTP ${connRes.status}).`
               }
             }
@@ -2036,7 +2036,7 @@ export class ProjectWorkflowsQuery extends Query.Service<ProjectWorkflowsQuery>(
         if (opts?.isSignedOut !== undefined && (yield* opts.isSignedOut())) {
           return {
             ...EMPTY_PROJECT_WORKFLOWS_SNAPSHOT(clean),
-            error: "Sign in to load durable workflows."
+            error: "Log in to load durable workflows."
           }
         }
         return yield* Effect.promise(async (): Promise<ProjectWorkflowsSnapshot> => {
@@ -2050,7 +2050,7 @@ export class ProjectWorkflowsQuery extends Query.Service<ProjectWorkflowsQuery>(
                 ...EMPTY_PROJECT_WORKFLOWS_SNAPSHOT(clean),
                 error:
                   res.status === 401 || res.status === 403
-                    ? "Sign in to load durable workflows."
+                    ? "Log in to load durable workflows."
                     : `Could not load workflows (HTTP ${res.status}).`
               }
             }

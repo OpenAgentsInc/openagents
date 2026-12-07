@@ -1416,7 +1416,7 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
     })
   )
 
-  it("ConvexBrowserClient handles signed-out 401 cleanly and SessionStream.layerConvex falls back to SSE", async () => {
+  it("ConvexBrowserClient handles logged out 401 cleanly and SessionStream.layerConvex falls back to SSE", async () => {
     const encoder = new TextEncoder()
     const origFetch = globalThis.fetch
     let sseCalls = 0
@@ -1477,7 +1477,7 @@ describe("Phase 2A: Web Confect Snapshots, IndexedDB LocalCache, Server Convex A
     }
   })
 
-  it.effect("ConvexBrowserClient accepts wos_ WorkOS subjects so signed-in team members use live Convex WebSocket sync", () =>
+  it.effect("ConvexBrowserClient accepts wos_ WorkOS subjects so logged-in team members use live Convex WebSocket sync", () =>
     Effect.gen(function*() {
       const fakeWs = {
         url: "https://convex.openagents.com",

@@ -910,16 +910,16 @@ export const ProjectsPage = Html.component({
                   : effectiveCloudState === "unauthenticated"
                   ? EmptyMessage(h, {
                     icon: "briefcase",
-                    title: "Sign in to use Projects",
+                    title: "Log in to use Projects",
                     description:
-                      "Sign in to OpenAgents Cloud to sync projects, parallel branches, PRs, Library artifacts, Routines, and Connectors. Local chat stays available offline.",
+                      "Log in to OpenAgents Cloud to sync projects, parallel branches, PRs, Library artifacts, Routines, and Connectors. Local chat stays available offline.",
                     actions: Button(h, {
                       color: "primary",
                       variant: "solid",
                       size: "sm",
                       attrs: { "data-testid": "projects-signin-btn" },
                       onClick: ProjectsPageMessage.ClickedSignIn(),
-                      children: "Sign in"
+                      children: "Log in"
                     }),
                     attrs: { "data-testid": "projects-signin-state" }
                   })

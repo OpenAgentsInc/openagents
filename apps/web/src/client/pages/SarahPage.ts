@@ -761,7 +761,7 @@ export const SarahPage = Html.component({
                         ? model.repoAudit.repoSlug
                         : model.accountSignedIn
                           ? "READY · ATTACH REPO"
-                          : "SIGN IN · REPO GATE"
+                          : "LOG IN · REPO GATE"
                     )
                   ),
                   h.div.class("oa-sarah-telemetry-cell").children(

@@ -714,7 +714,7 @@ export const notifyRuntimeSupervisionEvent = (
         event.mode === "url"
           ? event.host
             ? `Action required on ${event.host}`
-            : event.message || "Out-of-band sign-in or confirmation required"
+            : event.message || "Out-of-band login or confirmation required"
           : event.containsSensitiveFields
             ? "Secure input required"
             : event.message || "Form input required"

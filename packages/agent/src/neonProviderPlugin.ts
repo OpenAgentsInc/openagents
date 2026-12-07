@@ -33,7 +33,7 @@ import {
 
 export const OPENAGENTS_PROVIDER_ID = "openagents"
 export const DEFAULT_NEON_MODEL_ID = "google/gemini-4-neon"
-export const SESSION_EXPIRED_ERROR_MESSAGE = "Your session expired. Sign in again."
+export const SESSION_EXPIRED_ERROR_MESSAGE = "Your session expired. Log in again."
 export const MIN_INFERENCE_COMPRESS_BYTES = 32 * 1024
 export const SYNC_INFERENCE_COMPRESS_MAX_BYTES = 4 * 1024 * 1024
 /**
@@ -414,7 +414,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                   return yield* Effect.die(new Error(SESSION_EXPIRED_ERROR_MESSAGE))
                 }
                 return yield* Effect.die(
-                  new Error("Sign in to OpenAgents to run Gemini 4 Neon inference.")
+                  new Error("Log in to OpenAgents to run Gemini 4 Neon inference.")
                 )
               }
 

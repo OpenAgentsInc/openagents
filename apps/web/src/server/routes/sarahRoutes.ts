@@ -138,7 +138,7 @@ export const SarahRoutes = HttpRouter.addAll(
       Effect.gen(function*() {
         if (authOpt._tag === "None") {
           return yield* Effect.fail(
-            new AuthError("Sign in or create an OpenAgents account first to attach a repository.", 401)
+            new AuthError("Log in or create an OpenAgents account first to attach a repository.", 401)
           )
         }
         const auth = authOpt.value
@@ -146,7 +146,7 @@ export const SarahRoutes = HttpRouter.addAll(
         // Require a real signed-in session (cookie/bearer/oauth), never anonymous dev_local, unless explicitly overridden in local dev
         if (principal.authMethod === "dev_local") {
           return yield* Effect.fail(
-            new AuthError("Create or sign into an OpenAgents account to attach a repository and sync to your workspace.", 401)
+            new AuthError("Create or log into an OpenAgents account to attach a repository and sync to your workspace.", 401)
           )
         }
         return principal

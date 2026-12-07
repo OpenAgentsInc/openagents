@@ -152,9 +152,9 @@ export const renderAppSettingsPane = (
               opts.accountEmail ??
               (isLocalOnly
                 ? "Offline · Inkling 2 Mini ($0.00)"
-                : "Signed in to OpenAgents"),
+                : "Logged in to OpenAgents"),
             signedIn: !isLocalOnly,
-            signInLabel: "Sign in for Cloud Models & Sync",
+            signInLabel: "Log in for Cloud Models & Sync",
             signInIcon: "cloud",
             signInTestId: "app-settings-signin-btn",
             onSignIn: AppMsg.RequestedSignInFromLocalOnly(),

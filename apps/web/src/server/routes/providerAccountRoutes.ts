@@ -32,7 +32,7 @@ const ROUTE_OAUTH_START: DeclaredRouteSpec = {
   method: "POST",
   path: "/api/provider-accounts/:provider/oauth/start",
   authScope: "authenticated",
-  summary: "Start PKCE S256 OAuth sign-in flow for OpenAI/Codex or Google/Gemini"
+  summary: "Start PKCE S256 OAuth login flow for OpenAI/Codex or Google/Gemini"
 }
 
 const ROUTE_OAUTH_CALLBACK_GET: DeclaredRouteSpec = {
@@ -314,7 +314,7 @@ export const ProviderAccountRoutes = HttpRouter.addAll(
           if (!provider) {
             return yield* Effect.fail(
               new ProviderAccountError(
-                'OAuth sign-in is supported for "openai" and "google" providers.',
+                'OAuth login is supported for "openai" and "google" providers.',
                 400,
                 "invalid_input"
               )

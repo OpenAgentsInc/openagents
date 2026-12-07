@@ -895,7 +895,7 @@ const buildVault = (
         return {
           session: saved,
           signInUrl: norm.url,
-          instructions: `Sign in to ${hostLabel} in the live browser viewport using your passkey, SSO, or 1Password (never paste passwords into chat), then click "Done — Hand back to agent".`,
+          instructions: `Log in to ${hostLabel} in the live browser viewport using your passkey, SSO, or 1Password (never paste passwords into chat), then click "Done — Hand back to agent".`,
           card: {
             sessionId: saved.sessionId,
             origin: saved.origin,
@@ -903,7 +903,7 @@ const buildVault = (
             status: saved.status,
             hostKind: saved.hostKind,
             signInUrl: norm.url,
-            prompt: `Sign in to ${hostLabel} in a secure browser tab`
+            prompt: `Log in to ${hostLabel} in a secure browser tab`
           }
         }
       }),
@@ -920,7 +920,7 @@ const buildVault = (
         if (existing.status === "revoked") {
           return yield* Effect.fail(
             new BrowserSessionVaultError(
-              "Cannot complete sign-in on a revoked browser session.",
+              "Cannot complete login on a revoked browser session.",
               409,
               "session_revoked"
             )
@@ -1044,7 +1044,7 @@ const buildVault = (
         if (existing.expiresAtMs !== null && nowMs > existing.expiresAtMs) {
           return yield* Effect.fail(
             new BrowserSessionVaultError(
-              "Browser session has expired. Please sign in again.",
+              "Browser session has expired. Please log in again.",
               403,
               "session_expired"
             )
@@ -1130,7 +1130,7 @@ const buildVault = (
         if (existing.status !== "active") {
           return yield* Effect.fail(
             new BrowserSessionVaultError(
-              `Browser session is "${existing.status}" — complete sign-in before acting.`,
+              `Browser session is "${existing.status}" — complete login before acting.`,
               409,
               "session_not_active"
             )

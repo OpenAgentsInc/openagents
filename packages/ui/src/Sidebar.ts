@@ -660,14 +660,14 @@ export const SidebarAccountMenu = Html.component({
     if (props.authAction === "sign-in") {
       rawMenuItems.push({
         value: "sign-in",
-        label: "Sign in for Cloud Models & Sync",
+        label: "Log in for Cloud Models & Sync",
         icon: "cloud",
         separatorBefore: rawMenuItems.length > 0
       })
     } else {
       rawMenuItems.push({
         value: "sign-out",
-        label: "Sign out",
+        label: "Log out",
         icon: "log-out",
         separatorBefore: rawMenuItems.length > 0,
         danger: true

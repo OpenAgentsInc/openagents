@@ -665,14 +665,14 @@ export const EnvironmentsPage = Html.component({
               variant: "soft",
               title: "Local workspace active",
               description:
-                "Sign in to sync cloud sandbox environments, remote machines, and GitHub repositories.",
+                "Log in to sync cloud sandbox environments, remote machines, and GitHub repositories.",
               actions: Button(h, {
                 color: "primary",
                 variant: "solid",
                 size: "xs",
                 attrs: { "data-testid": "environments-signin-btn" },
                 onClick: EnvironmentsPageMessage.ClickedSignIn(),
-                children: "Sign in"
+                children: "Log in"
               }),
               attrs: { "data-testid": "environments-signin-alert" }
             })
@@ -985,7 +985,7 @@ export const EnvironmentsPage = Html.component({
                   filteredHosts.length === 0
                     ? h.p.class("text-xs text-tertiary").children(
                       showDesktopSignInAlert
-                        ? "Sign in to view and manage remote machines."
+                        ? "Log in to view and manage remote machines."
                         : showDesktopOfflineAlert
                           ? "Unable to load connected machines while offline."
                           : normalizedFilter.length > 0
@@ -1114,7 +1114,7 @@ export const EnvironmentsPage = Html.component({
                           variant: "solid",
                           size: "xs",
                           attrs: { "data-testid": "connect-github-btn" },
-                          children: props.signedIn ? "Connect" : "Sign in & Connect"
+                          children: props.signedIn ? "Connect" : "Log in & Connect"
                         })
                     ])
                   )

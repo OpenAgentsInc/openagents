@@ -302,7 +302,7 @@ describe("Sarah Quantum Risk Assessment Server Routes, Audio/Text Archive & Repo
     }
   })
 
-  it("enforces account sign-in before repo attachment, scans crypto/schema files, and syncs to SessionEventStore (/chat/:id)", async () => {
+  it("enforces account login before repo attachment, scans crypto/schema files, and syncs to SessionEventStore (/chat/:id)", async () => {
     const scanned = await scanGitHubRepositoryForPqc({
       repoSlug: "acme/payments-api",
       branch: "main",

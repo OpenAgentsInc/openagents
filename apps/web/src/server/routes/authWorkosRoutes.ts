@@ -51,14 +51,14 @@ const ROUTE_WORKOS_CONFIG: DeclaredRouteSpec = {
   method: "GET",
   path: "/api/auth/workos/config",
   authScope: "public",
-  summary: "Return WorkOS AuthKit client configuration and enabled sign-in providers"
+  summary: "Return WorkOS AuthKit client configuration and enabled login providers"
 }
 
 const ROUTE_WORKOS_OAUTH_START: DeclaredRouteSpec = {
   method: "GET",
   path: "/api/auth/workos/oauth/start",
   authScope: "public",
-  summary: "Initiate WorkOS AuthKit OAuth sign-in flow for Google, Apple, or GitHub"
+  summary: "Initiate WorkOS AuthKit OAuth login flow for Google, Apple, or GitHub"
 }
 
 const ROUTE_WORKOS_MAGIC_START: DeclaredRouteSpec = {
@@ -93,7 +93,7 @@ const ROUTE_AUTH_LOGIN: DeclaredRouteSpec = {
   method: "GET",
   path: "/api/auth/login",
   authScope: "public",
-  summary: "Redirect to hosted WorkOS AuthKit sign-in or sign-up screen with CSRF state cookie"
+  summary: "Redirect to hosted WorkOS AuthKit login or sign-up screen with CSRF state cookie"
 }
 
 const ROUTE_WORKOS_ACTION: DeclaredRouteSpec = {
@@ -199,7 +199,7 @@ const withWorkosMagicTimeout = <A>(
         controller.signal.aborted
           ? Effect.fail(
               new WorkOSError(
-                "Sign-in provider timed out. Please try again in a moment.",
+                "Login provider timed out. Please try again in a moment.",
                 504,
                 "workos_timeout"
               )
@@ -218,7 +218,7 @@ const withWorkosMagicTimeout = <A>(
       yield* Effect.logError(`workos.${opName} timed_out after=${timeoutMs}ms`)
       return yield* Effect.fail(
         new WorkOSError(
-          "Sign-in provider timed out. Please try again in a moment.",
+          "Login provider timed out. Please try again in a moment.",
           504,
           "workos_timeout"
         )
@@ -270,12 +270,12 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
               )
             }
             if (auth.sessionSecret.length === 0) {
-              return yield* jsonError(500, "OA_SESSION_SECRET is required for OAuth sign-in.")
+              return yield* jsonError(500, "OA_SESSION_SECRET is required for OAuth login.")
             }
             const url = new URL(req.url, "http://localhost")
             const provider = normalizeOAuthProvider(url.searchParams.get("provider"))
             if (!provider) {
-              return yield* jsonError(400, "Choose Google, Apple, or GitHub to sign in.")
+              return yield* jsonError(400, "Choose Google, Apple, or GitHub to log in.")
             }
             const returnTo = sanitizeReturnTo(
               url.searchParams.get("next") ?? url.searchParams.get("return_to")
@@ -322,7 +322,7 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
               const emailLimit = yield* authRateLimitStore.checkAndConsumeMagicStart(email)
               if (!emailLimit.allowed) {
                 const origin = resolveRequestOrigin(req)
-                const detail = `Too many sign-in codes requested for this email. Wait ${emailLimit.resetSeconds}s before requesting another code.`
+                const detail = `Too many login codes requested for this email. Wait ${emailLimit.resetSeconds}s before requesting another code.`
                 return HttpServerResponse.text(
                   JSON.stringify(
                     {
@@ -384,7 +384,7 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
               return yield* jsonError(503, "That login method isn't enabled here.")
             }
             if (auth.sessionSecret.length === 0) {
-              return yield* jsonError(500, "OA_SESSION_SECRET is required for sign-in.")
+              return yield* jsonError(500, "OA_SESSION_SECRET is required for login.")
             }
             const payload = yield* decodeJsonBody(MagicVerifyRequest, req)
             const rawEmail =
@@ -413,7 +413,7 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
                       detail,
                       error: detail,
                       instance: `${origin}/api/auth/workos/magic/verify`,
-                      resolution: `Wait ${emailLimit.resetSeconds} seconds (see Retry-After) or request a new sign-in code.`,
+                      resolution: `Wait ${emailLimit.resetSeconds} seconds (see Retry-After) or request a new login code.`,
                       documentation_url: `${origin}/docs/api`
                     },
                     null,
@@ -531,7 +531,7 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
               return yield* jsonError(503, "WorkOS is not configured.")
             }
             if (auth.sessionSecret.length === 0) {
-              return yield* jsonError(500, "OA_SESSION_SECRET is required for sign-in.")
+              return yield* jsonError(500, "OA_SESSION_SECRET is required for login.")
             }
             const payload = yield* decodeJsonBody(WorkOSExchangeRequest, req)
             const code = payload.code.trim()
@@ -609,7 +609,7 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
                 detail,
                 instance: `${origin}/api/auth/refresh`,
                 resolution:
-                  'Send Content-Type: application/json with {"refresh_token":"<token>"} obtained from sign-in or exchange.'
+                  'Send Content-Type: application/json with {"refresh_token":"<token>"} obtained from login or exchange.'
               })
 
             if (auth.sessionSecret.length === 0) {
@@ -693,7 +693,7 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
               )
             }
             if (auth.sessionSecret.length === 0) {
-              return yield* jsonError(500, "OA_SESSION_SECRET is required for OAuth sign-in.")
+              return yield* jsonError(500, "OA_SESSION_SECRET is required for OAuth login.")
             }
             const url = new URL(req.url, "http://localhost")
             const returnTo = sanitizeReturnTo(

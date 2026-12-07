@@ -55,7 +55,7 @@ const BrowserActionRiskClassificationSchema = Schema.Struct({
 
 const BrowserOpenSignInTool = Tool.make("browser_open_signin", {
   description:
-    "Open a Human-Supremacy sign-in flow for an external public https:// origin (e.g. https://notion.so). Returns an inline BrowserSignInCard prompt so the user signs in via Take Control (passkey/SSO/1Password) and hands control back. NEVER asks for or captures passwords.",
+    "Open a Human-Supremacy login flow for an external public https:// origin (e.g. https://notion.so). Returns an inline BrowserSignInCard prompt so the user logs in via Take Control (passkey/SSO/1Password) and hands control back. NEVER asks for or captures passwords.",
   parameters: Schema.Struct({
     url: Schema.String,
     label: Schema.optional(Schema.String),

@@ -29,7 +29,7 @@ export const renderAntigravitySettingsCard = (h: Html.H<AppMsg>, model: AppModel
             color: "secondary"
           }
         : !st.configured
-          ? { label: "Sign-in required", color: "warning" }
+          ? { label: "Login required", color: "warning" }
           : hasUpdate
             ? { label: `Update available (${st.latestAvailableVersion})`, color: "info" }
             : st.ready
@@ -111,7 +111,7 @@ export const renderAntigravitySettingsCard = (h: Html.H<AppMsg>, model: AppModel
                 disabled: agy.busy || !st?.installed,
                 attrs: { "data-testid": "app-antigravity-login-btn" },
                 onClick: AppMsg.AntigravityClickedStartLogin(),
-                children: st?.loginInProgress ? "Waiting for Google Sign-In…" : "Sign in with Google"
+                children: st?.loginInProgress ? "Waiting for Google login…" : "Log in with Google"
               })
             : null,
           st?.loginInProgress
@@ -121,7 +121,7 @@ export const renderAntigravitySettingsCard = (h: Html.H<AppMsg>, model: AppModel
                 size: "xs",
                 attrs: { "data-testid": "app-antigravity-cancel-login-btn" },
                 onClick: AppMsg.AntigravityClickedCancelLogin(),
-                children: "Cancel Sign-In"
+                children: "Cancel login"
               })
             : null,
           h.span.class("text-xs text-secondary pl-1").children("Profile:"),
@@ -529,7 +529,7 @@ export const renderCentralizedMcpSettingsCard = (h: Html.H<AppMsg>, model: AppMo
                               color: "success",
                               variant: "soft",
                               size: "sm",
-                              children: "Signed in"
+                              children: "Logged in"
                             })
                           : null
                       ),

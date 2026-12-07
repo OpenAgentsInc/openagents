@@ -114,7 +114,7 @@ export const BrowserSignInCard = Html.component({
       const iconName = props.status === "active" ? "check" : "lock"
       const summaryText =
         props.status === "active"
-          ? `Signed in to ${host} · Encrypted session saved`
+          ? `Logged in to ${host} · Encrypted session saved`
           : props.status === "revoked"
             ? `${host} · Session wiped`
             : `${host} · Session expired`
@@ -141,7 +141,7 @@ export const BrowserSignInCard = Html.component({
     return h.section
       .attrs({
         role: "region",
-        "aria-label": `Sign in to ${host} in a secure browser tab`,
+        "aria-label": `Log in to ${host} in a secure browser tab`,
         "data-testid": testId,
         "data-browser-signin-status": "awaiting_signin",
         "data-browser-in-control": inControl ? "true" : "false"
@@ -154,7 +154,7 @@ export const BrowserSignInCard = Html.component({
             h.span
               .attrs({ "data-testid": "browser-signin-heading" })
               .class("truncate text-sm font-medium text-primary")
-              .children(`Sign in to ${host} in a secure browser tab`)
+              .children(`Log in to ${host} in a secure browser tab`)
           ),
           Badge(h, {
             color: inControl ? "info" : "secondary",
@@ -169,8 +169,8 @@ export const BrowserSignInCard = Html.component({
           .class("text-xs text-secondary break-words")
           .children(
             inControl
-              ? `Complete sign-in on ${host} using your passkey, SSO, or 1Password in the live browser viewport, then hand control back. Write actions still require your approval.`
-              : `Take control of the isolated ${host} browser tab to sign in directly with passkey, SSO, or 1Password. Passwords are never captured or stored.`
+              ? `Complete login on ${host} using your passkey, SSO, or 1Password in the live browser viewport, then hand control back. Write actions still require your approval.`
+              : `Take control of the isolated ${host} browser tab to log in directly with passkey, SSO, or 1Password. Passwords are never captured or stored.`
           ),
 
         props.error !== undefined && props.error !== null

@@ -801,7 +801,7 @@ export const runAppTeamMutationCmd = Command.make(
             : emailDelivered === false && emailError
               ? `Created pending invitation for ${rawBodyEmail} (valid 7 days), but email delivery failed (${emailError}).`
               : emailDelivered === false
-                ? `Created pending invitation for ${rawBodyEmail} (valid 7 days). Share /teams?tab=invitations so they can sign in and accept.`
+                ? `Created pending invitation for ${rawBodyEmail} (valid 7 days). Share /teams?tab=invitations so they can log in and accept.`
                 : `Sent invitation to ${rawBodyEmail} (valid 7 days).`
       }
       return AppMsg.TpTeamMutationSettled({
@@ -1007,7 +1007,7 @@ export class StartAppOAuth extends Command.Service<StartAppOAuth>()(
       )
       if (!res) {
         return AppMsg.LoginAuthSettled({
-          result: { ok: false, message: "Sign-in did not finish. Try again." }
+          result: { ok: false, message: "Login did not finish. Try again." }
         })
       }
       return AppMsg.LoginAuthSettled({

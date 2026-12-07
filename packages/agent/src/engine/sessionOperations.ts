@@ -449,7 +449,7 @@ export async function askSideQuestion(
     targetRef.providerID !== SUBQ_PROVIDER_ID &&
     targetRef.providerID !== FIREWORKS_PROVIDER_ID
   ) {
-    return { ok: false, answer: "", error: "Sign in to OpenAgents to ask side questions." }
+    return { ok: false, answer: "", error: "Log in to OpenAgents to ask side questions." }
   }
   const oc = await ctx.start().catch((err) => {
     throw err

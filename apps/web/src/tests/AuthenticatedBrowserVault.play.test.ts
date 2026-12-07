@@ -591,7 +591,7 @@ describe("ADE-2 Confect browserSessions Table & Zero-Ciphertext Public Isolation
 
 describe("ADE-2 Vault, Authenticated HTTP Routes & 5 MCP Tools (OutputSchemaValidator) (#50)", () => {
   it.effect(
-    "completes full sign-in -> encrypted save -> restore -> read/write approval gate -> revoke lifecycle and enforces HTTP auth & zero password capture",
+    "completes full login -> encrypted save -> restore -> read/write approval gate -> revoke lifecycle and enforces HTTP auth & zero password capture",
     () =>
       Effect.gen(function*() {
         expect(REGISTERED_ROUTE_MODULES).toContain("browserSessionRoutes")
@@ -1108,7 +1108,7 @@ describe("ADE-2 Minimal Monochrome UI: BrowserSignInCard & /settings/accounts Ro
           yield* play.expect(Locator.testId("notion-signin-card")).toExist()
           yield* play
             .expect(Locator.testId("browser-signin-heading"))
-            .toHaveText("Sign in to notion.so in a secure browser tab")
+            .toHaveText("Log in to notion.so in a secure browser tab")
           yield* play.expect(Locator.tag("input")).toBeAbsent()
 
           // Click "Take control" -> switches to active human-control state with "Done — Hand back to agent"

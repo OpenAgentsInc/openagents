@@ -478,7 +478,7 @@ export const TeamsPage = Html.component({
             : result.emailDelivered === false && result.emailError
               ? `Created pending invitation for ${result.email} (valid 7 days), but email delivery failed (${result.emailError}). They can accept at /teams?tab=invitations.`
               : result.emailDelivered === false
-                ? `Created pending invitation for ${result.email} (valid 7 days). Share /teams?tab=invitations so they can sign in and accept.`
+                ? `Created pending invitation for ${result.email} (valid 7 days). Share /teams?tab=invitations so they can log in and accept.`
                 : `Sent invitation to ${result.email} (valid 7 days).`
       return $.evolve({
         busy: false,
@@ -1249,19 +1249,19 @@ export const TeamsPage = Html.component({
               icon: model.tab === "invitations" ? "inbox" : "users",
               title:
                 model.tab === "invitations"
-                  ? "Sign in to accept your team invitation"
-                  : "Sign in to manage Teams",
+                  ? "Log in to accept your team invitation"
+                  : "Log in to manage Teams",
               description:
                 model.tab === "invitations"
-                  ? "Sign in or create an OpenAgents account with the invited email address to accept your team invitation and collaborate on shared projects."
-                  : "Sign in to OpenAgents Cloud to create shared teams, invite collaborators, and sync team projects. Local chat stays available offline.",
+                  ? "Log in or create an OpenAgents account with the invited email address to accept your team invitation and collaborate on shared projects."
+                  : "Log in to OpenAgents Cloud to create shared teams, invite collaborators, and sync team projects. Local chat stays available offline.",
               actions: Button(h, {
                 color: "primary",
                 variant: "solid",
                 size: "sm",
                 attrs: { "data-testid": "teams-signin-btn" },
                 onClick: TeamsPageMessage.ClickedSignIn(),
-                children: "Sign in"
+                children: "Log in"
               }),
               attrs: { "data-testid": "teams-signin-state" }
             })

@@ -26,7 +26,7 @@ const ROUTE_START_BROWSER_SIGNIN: DeclaredRouteSpec = {
   path: "/api/browser-sessions/signin",
   authScope: "authenticated",
   summary:
-    "Initiate a Human-Supremacy browser sign-in flow for an explicit public https:// origin"
+    "Initiate a Human-Supremacy browser login flow for an explicit public https:// origin"
 }
 
 const ROUTE_COMPLETE_BROWSER_SIGNIN: DeclaredRouteSpec = {
@@ -34,7 +34,7 @@ const ROUTE_COMPLETE_BROWSER_SIGNIN: DeclaredRouteSpec = {
   path: "/api/browser-sessions/:id/complete",
   authScope: "authenticated",
   summary:
-    "Persist an AES-256-GCM encrypted browser cookie/storage snapshot after human sign-in handback"
+    "Persist an AES-256-GCM encrypted browser cookie/storage snapshot after human login handback"
 }
 
 const ROUTE_ACT_BROWSER_SESSION: DeclaredRouteSpec = {
@@ -94,7 +94,7 @@ const readJsonBody = <S extends Schema.Top & { readonly DecodingServices: never 
         if ("password" in rec || "passwd" in rec || "rawPassword" in rec) {
           return Effect.fail(
             new BrowserSessionVaultError(
-              "Raw passwords are never accepted by Authenticated Browser Sessions. Sign in directly inside the browser viewport via Take Control.",
+              "Raw passwords are never accepted by Authenticated Browser Sessions. Log in directly inside the browser viewport via Take Control.",
               400,
               "invalid_input"
             )

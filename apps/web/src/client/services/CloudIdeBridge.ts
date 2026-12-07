@@ -85,7 +85,7 @@ export const extractCloudHttpError = (
   if (!res) return fallback
   const msg = res.json?.["error"] ?? res.json?.["message"]
   if (typeof msg === "string" && msg.trim().length > 0) return msg.trim()
-  if (res.status === 401) return "Sign in to OpenAgents to access your Cloud workspace."
+  if (res.status === 401) return "Log in to OpenAgents to access your Cloud workspace."
   if (res.status === 404) return "Start or select a Cloud conversation to inspect its workspace."
   if (res.status === 503) {
     return "No Cloud sandbox or connected Desktop host is attached to this session yet."
@@ -120,7 +120,7 @@ export const askCloudBtwInference = async (
         error:
           typeof customErr === "string" && customErr.trim().length > 0
             ? customErr.trim()
-            : "Sign in to OpenAgents to ask a quick side question."
+            : "Log in to OpenAgents to ask a quick side question."
       }
     }
     return {

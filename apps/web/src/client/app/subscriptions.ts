@@ -908,14 +908,14 @@ export const ensureAppVoiceHostHooks = (): void => {
         return {
           ok: false,
           conversationId: conversationId?.trim() || "",
-          error: "Sign in to OpenAgents (or select a local model) to start a coding chat."
+          error: "Log in to OpenAgents (or select a local model) to start a coding chat."
         }
       }
       if (model.authState === "local_only" && !isAnyPsionicModel(model.selectedModel)) {
         return {
           ok: false,
           conversationId: conversationId?.trim() || "",
-          error: "Sign in to run cloud models, or switch to a local model."
+          error: "Log in to run cloud models, or switch to a local model."
         }
       }
       if (!hasNativeMessageBridge() || !activeAppVoiceMsgDispatch) {

@@ -1058,7 +1058,7 @@ export class OpenAgentsEngine {
         self.emit({
           kind: "ended",
           ending: "auth_required",
-          text: "Sign in to OpenAgents to send messages.",
+          text: "Log in to OpenAgents to send messages.",
           ...convField
         })
         return

@@ -67,7 +67,7 @@ const statusMetaForBrowserSession = (
     case "active":
       return { label: "Active", color: "success" }
     case "awaiting_signin":
-      return { label: "Awaiting sign-in", color: "warning" }
+      return { label: "Awaiting login", color: "warning" }
     case "expired":
       return { label: "Expired", color: "warning" }
     case "revoked":
@@ -224,7 +224,7 @@ export const ConnectedBrowserSessionsSection = Html.component({
                     h.span
                       .class("text-xs text-secondary")
                       .children(
-                        "No saved browser sessions. When an agent needs an authenticated web app, you will sign in once via Take control and approve every write action."
+                        "No saved browser sessions. When an agent needs an authenticated web app, you will log in once via Take control and approve every write action."
                       )
                   ])
                 )

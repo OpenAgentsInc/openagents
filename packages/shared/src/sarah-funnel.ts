@@ -243,7 +243,7 @@ export const SARAH_SERVICE_CATALOG: ReadonlyArray<SarahServiceOffer> = [
     title: "OpenAgents Workspace & Cloud Sandboxes",
     priceUsd: 0,
     priceDisplayUsd: "Free + USD Compute Credits",
-    turnaround: "Instant download / web sign-in",
+    turnaround: "Instant download / web login",
     selfCloseable: true,
     summary:
       "Download OpenAgents Desktop (macOS, Windows, Linux), iOS, Android, or use Web with parallel cloud sandboxes, live Gemini 4 voice, and local Inkling 2 Mini.",

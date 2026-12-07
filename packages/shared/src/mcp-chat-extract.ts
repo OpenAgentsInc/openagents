@@ -208,14 +208,14 @@ export const extractMcpElicitationsFromToolOutput = (
     const reason =
       readNonEmptyString(obj, "reason") ??
       readNonEmptyString(obj, "message") ??
-      `Sign in to ${connectorName ?? "this MCP server"} to continue.`
+      `Log in to ${connectorName ?? "this MCP server"} to continue.`
     const scopes = readStringArray(obj["scopes"])
     const keyBase = connectorId ?? connectorName ?? meta?.toolId ?? "mcp"
     return [
       {
         requestKey: `oauth:${keyBase}`,
         mode: "oauth",
-        title: `Sign in to ${connectorName ?? "MCP Server"}`,
+        title: `Log in to ${connectorName ?? "MCP Server"}`,
         ...(connectorName !== undefined ? { serverName: connectorName } : {}),
         ...(connectorId !== undefined ? { connectorId } : {}),
         ...(toolName !== undefined ? { toolName } : {}),

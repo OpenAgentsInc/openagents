@@ -103,8 +103,8 @@ describe("Wave T3-N1 Antigravity runtime, ACP runner, and subagent/steer quirks 
       syscall: "spawn node",
       path: "node"
     })
-    expect(normalizeAntigravityRuntimeError(enoentErr, "Antigravity sign-in")).toBe(
-      formatAntigravityMissingNodeError("Antigravity sign-in")
+    expect(normalizeAntigravityRuntimeError(enoentErr, "Antigravity login")).toBe(
+      formatAntigravityMissingNodeError("Antigravity login")
     )
     expect(normalizeAntigravityRuntimeError(enoentErr)).toContain("Node.js is required on PATH")
 

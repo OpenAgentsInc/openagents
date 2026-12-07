@@ -121,7 +121,7 @@ export const formatUiError = (
     code = code ?? "HTTP 429"
   } else if (status === 401 || status === 403 || lower.includes("unauthorized")) {
     title = "Authentication required"
-    summary = "Your session expired or lacks access for this action. Refresh or sign in again."
+    summary = "Your session expired or lacks access for this action. Refresh or log in again."
     code = code ?? (status ? `HTTP ${status}` : "AUTH")
   } else if (
     context?.source === "stream" ||

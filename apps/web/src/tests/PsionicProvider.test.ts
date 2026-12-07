@@ -407,12 +407,12 @@ describe("Psionic Local Provider Plugin & OpenAgentsEngine routing", () => {
       expect(events).toContainEqual({
         kind: "ended",
         ending: "auth_required",
-        text: "Sign in to OpenAgents to send messages."
+        text: "Log in to OpenAgents to send messages."
       })
 
       const cloudBtw = await engine.askSideQuestion("Quick cloud question")
       expect(cloudBtw.ok).toBe(false)
-      expect(cloudBtw.error).toContain("Sign in")
+      expect(cloudBtw.error).toContain("Log in")
 
       // Local Psionic model succeeds with no auth header.
       engine.setModel("psionic/inkling-2-mini")

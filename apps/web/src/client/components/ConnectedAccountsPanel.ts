@@ -140,15 +140,15 @@ const formatOAuthRedirectError = (code: string): string => {
       return "Unsupported OAuth provider."
     case "invalid_oauth_state":
     case "oauth_invalid_state":
-      return "Sign-in state could not be verified or expired. Please try connecting again."
+      return "Login state could not be verified or expired. Please try connecting again."
     case "invalid_oauth_issuer":
-      return "Sign-in response came from an unexpected issuer. Please try again."
+      return "Login response came from an unexpected issuer. Please try again."
     case "oauth_not_configured":
-      return "OAuth sign-in is not configured on this server."
+      return "OAuth login is not configured on this server."
     case "oauth_exchange_failed":
-      return "Provider sign-in failed while exchanging the authorization code. Please try again."
+      return "Provider login failed while exchanging the authorization code. Please try again."
     default:
-      return `Provider sign-in failed (${code.trim().slice(0, 64)}). Please try again.`
+      return `Provider login failed (${code.trim().slice(0, 64)}). Please try again.`
   }
 }
 
@@ -596,8 +596,8 @@ export const ConnectedAccountsPanel = Html.component({
               provider === "anthropic"
                 ? "Connect an Anthropic API key, Claude setup-token, Amazon Bedrock, or Vertex AI for Cloud + Local execution. Local `claude auth login` CLI sessions appear automatically as Local only."
                 : provider === "openai"
-                  ? "Sign in with your ChatGPT / OpenAI account (PKCE OAuth) or enter an OpenAI API key for Cloud + Local execution."
-                  : "Sign in with Google OAuth, enter a Gemini API key, or configure Vertex AI for Cloud + Local execution."
+                  ? "Log in with your ChatGPT / OpenAI account (PKCE OAuth) or enter an OpenAI API key for Cloud + Local execution."
+                  : "Log in with Google OAuth, enter a Gemini API key, or configure Vertex AI for Cloud + Local execution."
             )
           ),
 
@@ -636,10 +636,10 @@ export const ConnectedAccountsPanel = Html.component({
                     h.div.class("flex items-center justify-between gap-2").children(
                       h.div.class("flex flex-col gap-0.5").children(
                         h.span.class("text-xs font-medium text-primary").children(
-                          `Waiting for ${providerDisplayName(provider)} sign-in`
+                          `Waiting for ${providerDisplayName(provider)} login`
                         ),
                         h.span.class("text-[11px] text-secondary").children(
-                          "Complete sign-in in your browser, then return here or paste the redirect URL below."
+                          "Complete login in your browser, then return here or paste the redirect URL below."
                         )
                       ),
                       Badge(h, {
@@ -661,14 +661,14 @@ export const ConnectedAccountsPanel = Html.component({
                         }),
                         children: [
                           Icon(h, { name: "external-link", size: 12 }),
-                          h.span("Open sign-in page")
+                          h.span("Open login page")
                         ]
                       }),
                       CopyButton(h, {
                         key: `copy-oauth-${model.pendingOAuth.flowId}`,
                         props: {
                           copyValue: model.pendingOAuth.authorizeUrl,
-                          label: "Copy sign-in link",
+                          label: "Copy login link",
                           copiedLabel: "Copied link",
                           variant: "outline",
                           size: "xs",
@@ -847,7 +847,7 @@ export const ConnectedAccountsPanel = Html.component({
           props.githubConnected && props.githubLogin
             ? Item(h, { variant: "muted" }).children(
                 ItemContent(h, [
-                  ItemDescription(h, "Signed-in GitHub handle"),
+                  ItemDescription(h, "Logged in GitHub handle"),
                   RedactedText(h, {
                     key: "github-login-redacted",
                     props: {
@@ -1127,7 +1127,7 @@ export const ConnectedAccountsPanel = Html.component({
               color: "info",
               variant: "soft",
               description:
-                "Local workstation providers remain available offline. Sign in to sync cloud provider accounts and API credentials across devices.",
+                "Local workstation providers remain available offline. Log in to sync cloud provider accounts and API credentials across devices.",
               attrs: { "data-testid": "connected-accounts-signin-alert" }
             })
           : null,

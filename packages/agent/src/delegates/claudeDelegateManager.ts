@@ -330,7 +330,7 @@ export class ClaudeDelegateManager implements ExternalSubagentAdapter {
       activeRuns,
       error: authConfigured
         ? null
-        : "Local Claude Code CLI login was not detected (~/.claude). Run `claude` once to sign in, or switch to API Key mode.",
+        : "Local Claude Code CLI login was not detected (~/.claude). Run `claude` once to log in, or switch to API Key mode.",
       checkedAtMs
     }
   }

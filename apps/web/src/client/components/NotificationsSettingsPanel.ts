@@ -521,7 +521,7 @@ export const NotificationsSettingsPanel = Html.component({
                   ItemTitle(h, "No mobile devices registered"),
                   ItemDescription(
                     h,
-                    "Sign in to the OpenAgents iOS or Android app to register APNs/FCM tokens and iOS Live Activities for this account."
+                    "Log in to the OpenAgents iOS or Android app to register APNs/FCM tokens and iOS Live Activities for this account."
                   )
                 ])
               )

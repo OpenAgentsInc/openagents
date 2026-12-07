@@ -426,7 +426,7 @@ export const renderLoginGate = (h: Html.H<AppMsg>, model: AppModel) => {
                 className: "lw-local-only-link",
                 attrs: { "data-testid": "app-local-only-btn" },
                 onClick: AppMsg.LoginClickedUseLocally(),
-                children: "Skip sign-in and use local only"
+                children: "Skip login and use local only"
               })
             )
           : null
@@ -665,7 +665,7 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<AppMsg>, model: AppModel) =>
                   description:
                     hw?.reason && hw.reason.trim().length > 0
                       ? hw.reason
-                      : "Sign in to use cloud models, or import a compatible local .gguf file.",
+                      : "Log in to use cloud models, or import a compatible local .gguf file.",
                   attrs: { "data-testid": "app-home-local-unsupported" }
                 }),
 
@@ -824,7 +824,7 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<AppMsg>, model: AppModel) =>
                     block: true,
                     attrs: { "data-testid": "app-home-local-signin-primary-btn" },
                     onClick: AppMsg.RequestedSignInFromLocalOnly(),
-                    children: "Sign in for cloud models"
+                    children: "Log in for cloud models"
                   })
                 )
               : isDownloading
@@ -956,7 +956,7 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<AppMsg>, model: AppModel) =>
               className: "oa-app-local-setup-link",
               attrs: { "data-testid": "app-home-local-signin-link" },
               onClick: AppMsg.RequestedSignInFromLocalOnly(),
-              children: "Sign in instead"
+              children: "Log in instead"
             })
           )
         )

@@ -500,7 +500,7 @@ export const LoginPage = Html.component({
       }
       return $.evolve({
         busy: false,
-        error: result.message || "Nostr sign-in did not finish. Try again.",
+        error: result.message || "Nostr login did not finish. Try again.",
         info: null
       })
     }
@@ -809,7 +809,7 @@ export const LoginPage = Html.component({
                       className: "lw-ghost-btn",
                       attrs: { "data-testid": "login-nostr-nip98-link" },
                       onClick: LoginPageMessage.ClickedNostrSignIn(),
-                      children: "Sign in with Nostr (NIP-98)"
+                      children: "Log in with Nostr (NIP-98)"
                     })
                   ),
                   h.div
@@ -819,8 +819,8 @@ export const LoginPage = Html.component({
                     .attrs({ "data-testid": "login-credits-disclosure" })
                     .children(
                       isDesktop
-                        ? `Free locally with your own API keys or local models. Open beta hosted cloud credits ($${STARTER_CREDIT_DOLLARS}, expires after ${STARTER_CREDIT_EXPIRY_DAYS} days, first ${STARTER_MAX_CLAIMS} testers) require connecting a GitHub account at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old after signing in.`
-                        : `Open beta hosted cloud credits ($${STARTER_CREDIT_DOLLARS}, expires after ${STARTER_CREDIT_EXPIRY_DAYS} days, first ${STARTER_MAX_CLAIMS} testers) require connecting a GitHub account at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old after signing in. No GitHub? Bring your own provider API keys in Settings or run locally for free on Desktop.`
+                        ? `Free locally with your own API keys or local models. Open beta hosted cloud credits ($${STARTER_CREDIT_DOLLARS}, expires after ${STARTER_CREDIT_EXPIRY_DAYS} days, first ${STARTER_MAX_CLAIMS} testers) require connecting a GitHub account at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old after logging in.`
+                        : `Open beta hosted cloud credits ($${STARTER_CREDIT_DOLLARS}, expires after ${STARTER_CREDIT_EXPIRY_DAYS} days, first ${STARTER_MAX_CLAIMS} testers) require connecting a GitHub account at least ${STARTER_GITHUB_MIN_AGE_DAYS} days old after logging in. No GitHub? Bring your own provider API keys in Settings or run locally for free on Desktop.`
                     )
                 ),
 

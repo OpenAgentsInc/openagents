@@ -169,7 +169,7 @@ export const renderSwarmReadOnlyMonitor = <Msg>(
         icon: "globe",
         title: "No connected desktop swarm hosts",
         description:
-          "Sign in on OpenAgents Desktop or connect a Linux workstation to view live BEP 52 model downloads and seeding health here."
+          "Log in on OpenAgents Desktop or connect a Linux workstation to view live BEP 52 model downloads and seeding health here."
       })
     )
   }

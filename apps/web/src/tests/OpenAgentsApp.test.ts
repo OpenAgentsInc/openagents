@@ -3393,7 +3393,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
   )
 
   it.effect(
-    "supports Electron signed-out local_only mode, DSpark 1-click install/toggle/remove UI, live telemetry readout, and Sign in for Cloud upgrade",
+    "supports Electron logged out local_only mode, DSpark 1-click install/toggle/remove UI, live telemetry readout, and Log in for Cloud upgrade",
     () =>
       Effect.gen(function* () {
         const makeLocalSnap = (
@@ -3696,13 +3696,13 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
 
           assert.ok(
             ideCalls.some((c) => c.method === "localModelGetState"),
-            "Electron login screen must fetch localModelGetState before sign-in"
+            "Electron login screen must fetch localModelGetState before login"
           )
           yield* play.expect(Locator.testId("app-login-gate")).toExist()
           yield* play.expect(Locator.testId("app-local-only-btn")).toExist()
           yield* play
             .expect(Locator.testId("app-local-only-btn"))
-            .toHaveText("Skip sign-in and use local only")
+            .toHaveText("Skip login and use local only")
 
           // Click bottom skip text link before base weights are installed -> lands on Home screen with centered guided download widget (NOT Settings)
           yield* play.click(Locator.testId("app-local-only-btn"))
@@ -3791,7 +3791,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* play.expect(Locator.testId("app-settings-signin-btn")).toExist()
           yield* play
             .expect(Locator.testId("app-settings-signin-btn"))
-            .toHaveText("Sign in for Cloud Models & Sync")
+            .toHaveText("Log in for Cloud Models & Sync")
 
           // Verify DSpark switch starts OFF while not installed (never falsely checked)
           yield* play.expect(Locator.testId("app-local-model-dspark")).toExist()
@@ -3938,7 +3938,7 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
           yield* play.expect(Locator.testId("app-local-cloud-auth-banner")).toExist()
           yield* play
             .expect(Locator.testId("app-local-cloud-auth-banner"))
-            .toHaveText(/Sign in to run Gemini 4 Neon on OpenAgents Cloud/)
+            .toHaveText(/Log in to run Gemini 4 Neon on OpenAgents Cloud/)
           yield* play.type(Locator.testId("app-input"), "Refactor foo.ts locally")
           yield* play.expect(Locator.testId("app-submit")).toHaveAttribute("aria-disabled", "true")
           // Clicking "Use Inkling 2 Mini ($0)" switches back to local and preserves the user's draft

@@ -1003,7 +1003,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     const RichComposer = getDesktopComposer()
                     const placeholderText = showLocalOnlyHomeWidget
                       ? model.localModel?.hardware.probed && !model.localModel.hardware.supported
-                        ? "Sign in or import a local model to chat"
+                        ? "Log in or import a local model to chat"
                         : "Download Inkling 2 Mini above to start chatting locally"
                       : "Ask OpenAgents"
                     const contextStrip = h.div

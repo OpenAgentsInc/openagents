@@ -1285,7 +1285,7 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
     }
   })
 
-  it("keeps / accessible in local dev mode without a cookie while redirecting signed-in sessions to /chat", async () => {
+  it("keeps / accessible in local dev mode without a cookie while redirecting logged-in sessions to /chat", async () => {
     const secret = "dev-home-redirect-test-secret-32b!"
     const StubHome = HttpRouter.addAll([
       HttpRouter.route("GET", "/", () => Effect.succeed(HttpServerResponse.text("home", { status: 200 })))

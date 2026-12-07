@@ -2872,7 +2872,7 @@ export class RespondMcpElicitationCommand extends Command.Service<RespondMcpElic
             }
           }
           if (args.sessionId.trim().length > 0) {
-            const note = `Completed MCP OAuth sign-in for ${args.connectorId ?? args.requestKey}. Continue with the previous request.`
+            const note = `Completed MCP OAuth login for ${args.connectorId ?? args.requestKey}. Continue with the previous request.`
             const endpoint = args.running
               ? `/api/sessions/${encodeURIComponent(args.sessionId)}/steer`
               : `/api/sessions/${encodeURIComponent(args.sessionId)}/turn`

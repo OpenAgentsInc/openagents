@@ -38,7 +38,7 @@ const sampleSnapshot = (sessionId: string): SessionSnapshot => ({
 
 describe("Sidebar Account Menu & Settings Pages (@effect/ui Play + SSR)", () => {
   it.effect(
-    "opens upward account menu from sidebar footer instead of logging out, navigates across /settings/* pages without any modal overlay, and logs out only when Sign out is picked",
+    "opens upward account menu from sidebar footer instead of logging out, navigates across /settings/* pages without any modal overlay, and logs out only when Log out is picked",
     () =>
       Effect.gen(function*() {
         let logoutCalls = 0

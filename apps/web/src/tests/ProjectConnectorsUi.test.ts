@@ -267,7 +267,7 @@ describe("ProjectConnectorsPanel UI (HtmlScene & HtmlPlay)", () => {
             connectorId: "sentry",
             connectorName: "Sentry",
             authorizeUrl: "https://sentry.io/oauth/authorize?state=xyz",
-            reason: "Sign in to Sentry to access project issues."
+            reason: "Log in to Sentry to access project issues."
           }
         ]
       })
@@ -275,7 +275,7 @@ describe("ProjectConnectorsPanel UI (HtmlScene & HtmlPlay)", () => {
       const s = yield* HtmlScene.make(ProjectConnectorsPanel, props)
       s.expect(Locator.testId("connector-status-sentry")).toHaveText("Authorization required")
         .expect(Locator.testId("connector-challenge-reason-sentry")).toHaveText(
-          "Sign in to Sentry to access project issues."
+          "Log in to Sentry to access project issues."
         )
         .click(Locator.testId("connector-authorize-sentry"))
         .emitted(

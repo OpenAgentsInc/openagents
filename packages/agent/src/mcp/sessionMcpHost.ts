@@ -887,7 +887,7 @@ export class SessionMcpHost {
           error: "mcp_sign_in_required",
           serverId: srv.id,
           serverName: srv.name,
-          message: `Sign in to ${srv.displayName || srv.name} in OpenAgents, then retry.`
+          message: `Log in to ${srv.displayName || srv.name} in OpenAgents, then retry.`
         })
         return
       }

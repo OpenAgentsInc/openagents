@@ -65,7 +65,7 @@ export class StartProviderOAuthCommand extends Command.Service<StartProviderOAut
         )
         if (!res.ok) {
           return StartProviderOAuthAck.Failed({
-            message: await parseHttpErrorMessage(res, "Could not start sign-in flow")
+            message: await parseHttpErrorMessage(res, "Could not start login flow")
           })
         }
         const data = await decodeResponseJson(res, StartProviderOAuthWireSchema)
@@ -127,7 +127,7 @@ export class CompleteProviderOAuthCommand extends Command.Service<CompleteProvid
         )
         if (!res.ok) {
           return ProviderAccountMutationAck.Failed({
-            message: await parseHttpErrorMessage(res, "Could not complete sign-in")
+            message: await parseHttpErrorMessage(res, "Could not complete login")
           })
         }
         const { account } = await decodeResponseJson(res, ProviderAccountEnvelopeSchema)

@@ -73,9 +73,9 @@ export const SettingsAccountCard = <Msg>(
             children: options.signOutIcon
               ? [
                   Icon(h, { name: options.signOutIcon, size: 12 }),
-                  h.span(options.signOutLabel ?? "Sign out")
+                  h.span(options.signOutLabel ?? "Log out")
                 ]
-              : (options.signOutLabel ?? "Sign out")
+              : (options.signOutLabel ?? "Log out")
           })
         ])
       : !options.signedIn &&
@@ -96,9 +96,9 @@ export const SettingsAccountCard = <Msg>(
                   children: options.signInIcon
                     ? [
                         Icon(h, { name: options.signInIcon, size: 12 }),
-                        h.span(options.signInLabel ?? "Sign in")
+                        h.span(options.signInLabel ?? "Log in")
                       ]
-                    : (options.signInLabel ?? "Sign in")
+                    : (options.signInLabel ?? "Log in")
                 })
               : Button(h, {
                   color: "primary",
@@ -113,9 +113,9 @@ export const SettingsAccountCard = <Msg>(
                   children: options.signInIcon
                     ? [
                         Icon(h, { name: options.signInIcon, size: 12 }),
-                        h.span(options.signInLabel ?? "Sign in")
+                        h.span(options.signInLabel ?? "Log in")
                       ]
-                    : (options.signInLabel ?? "Sign in")
+                    : (options.signInLabel ?? "Log in")
                 })
           ])
         : null

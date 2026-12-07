@@ -1188,7 +1188,7 @@ export const App = AppSpec.make({
           state: "unauthenticated",
           error:
             queryFailure?.message ??
-            "Sign in to your OpenAgents account to sync cloud workspaces."
+            "Log in to your OpenAgents account to sync cloud workspaces."
         }
       }
       if (desktopCloudOffline || queryFailure?.kind === "offline") {

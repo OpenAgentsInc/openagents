@@ -124,7 +124,7 @@ describe("MCP Chat Extractors (src/shared/mcp-chat-extract.ts)", () => {
       resultType: "auth_required",
       connectorId: "conn_linear",
       serverName: "Linear",
-      message: "Sign in to Linear to read project issues.",
+      message: "Log in to Linear to read project issues.",
       authorizationUrl: "https://auth.linear.example/authorize?state=st_linear_1",
       scopes: ["read", "issues:write"]
     })
@@ -333,7 +333,7 @@ describe("Inline McpElicitationCard & McpAppFrame in MessageRow / App (HtmlPlay 
   )
 
   it.effect(
-    "renders live MCP OAuth sign-in McpElicitationCard inside MessageRow, accepts pasted callback URL, and settles to Signed in",
+    "renders live MCP OAuth login McpElicitationCard inside MessageRow, accepts pasted callback URL, and settles to Logged in",
     () =>
       Effect.gen(function* () {
         const dispatchedResponses: Array<{
@@ -347,7 +347,7 @@ describe("Inline McpElicitationCard & McpAppFrame in MessageRow / App (HtmlPlay 
           resultType: "auth_required",
           connectorId: "conn_linear_oauth",
           serverName: "Linear",
-          message: "Sign in to Linear to continue fetching workspace issues.",
+          message: "Log in to Linear to continue fetching workspace issues.",
           authorizationUrl: "https://auth.linear.example/oauth/authorize?state=st_abc",
           scopes: ["read", "write"]
         })
@@ -407,7 +407,7 @@ describe("Inline McpElicitationCard & McpAppFrame in MessageRow / App (HtmlPlay 
           yield* play.expect(Locator.testId("mcp-oauth-open-link")).toExist()
           yield* play.expect(Locator.testId("mcp-oauth-copy-link")).toExist()
           yield* play.expect(Locator.testId("mcp-oauth-callback-input")).toExist()
-          yield* play.expect(Locator.text("Sign in to Linear")).toExist()
+          yield* play.expect(Locator.text("Log in to Linear")).toExist()
 
           const callbackUrl = "http://127.0.0.1:4321/api/mcp/oauth/callback?code=code_99&state=st_abc"
           yield* play.type(Locator.testId("mcp-oauth-callback-input"), callbackUrl)
@@ -425,7 +425,7 @@ describe("Inline McpElicitationCard & McpAppFrame in MessageRow / App (HtmlPlay 
           })
 
           yield* play.expect(Locator.testId("mcp-elicit-resolved")).toExist()
-          yield* play.expect(Locator.text("Signed in")).toExist()
+          yield* play.expect(Locator.text("Logged in")).toExist()
         }).pipe(Effect.scoped, Effect.provide(testLayer))
       })
   )

@@ -164,7 +164,7 @@ export const SarahRepoAuditView = <Msg>(
               h.div.class("oa-sarah-arch-head").children(
                 h.span.class("oa-sarah-arch-head-left").children(
                   h.span.class("oa-sarah-sq oa-sarah-sq-ivory"),
-                  h.span("STEP 01 · CREATE OR SIGN INTO YOUR OPENAGENTS ACCOUNT")
+                  h.span("STEP 01 · CREATE OR LOG INTO YOUR OPENAGENTS ACCOUNT")
                 ),
                 h.span.class("oa-sarah-arch-meta").children("STAYS ON /SARAH")
               ),
@@ -220,7 +220,7 @@ export const SarahRepoAuditView = <Msg>(
                           type: "email",
                           value: props.authEmailDraft,
                           placeholder: "you@company.com",
-                          ariaLabel: "Email address to create or sign into OpenAgents",
+                          ariaLabel: "Email address to create or log into OpenAgents",
                           testId: "sarah-auth-email-input",
                           disabled: props.authBusy,
                           onInput: props.onChangeAuthEmail,

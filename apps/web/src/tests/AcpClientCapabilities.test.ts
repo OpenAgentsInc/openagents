@@ -451,7 +451,7 @@ describe("ACP-2 Full Client Capabilities (#43)", () => {
                   auth: { status: {} }
                 },
                 authMethods: [
-                  { type: "agent", methodId: "oauth_browser", name: "Sign in via Agent" },
+                  { type: "agent", methodId: "oauth_browser", name: "Log in via Agent" },
                   {
                     type: "terminal",
                     methodId: "cli_login",

@@ -265,7 +265,7 @@ describe("ChatFlow Play & SSR", () => {
       assert.include(result.adopted, "/App/Composer[composer-demo]")
     }))
 
-  it.effect("renders product-first Landing Page on / via SSR with clear downloads, feature screenshots, and no forced sign-in", () =>
+  it.effect("renders product-first Landing Page on / via SSR with clear downloads, feature screenshots, and no forced login", () =>
     Effect.gen(function*() {
       const ssrLayer = Layer.mergeAll(
         Router.memory({ routes: AppRoute, url: "/" }),

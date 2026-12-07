@@ -85,7 +85,7 @@ export const probeOpenCodeAuth = (
       ready,
       label: ready
         ? "OpenCode v2 (Effect SDK) · Gemini 4 Neon"
-        : "Sign in to OpenAgents to run Gemini 4 Neon"
+        : "Log in to OpenAgents to run Gemini 4 Neon"
     }
   })
 

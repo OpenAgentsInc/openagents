@@ -302,7 +302,7 @@ export class SignInWithNostrCommand extends Command.Service<SignInWithNostrComma
       try: async (): Promise<NostrSignInAck> => {
         if (typeof window === "undefined") {
           return NostrSignInAck.Failed({
-            message: "Nostr sign-in is only available in an interactive browser."
+            message: "Nostr login is only available in an interactive browser."
           })
         }
         const nostrExt = (window as unknown as Nip07Window).nostr

@@ -1404,16 +1404,16 @@ export const ProjectWorkspacePage = Html.component({
         .children(
           EmptyMessage(h, {
             icon: "briefcase",
-            title: "Sign in to open this project",
+            title: "Log in to open this project",
             description:
-              "Sign in to OpenAgents Cloud to access project workspaces, Coordinator streams, PRs, Library artifacts, Routines, and Connectors. Local chat stays available offline.",
+              "Log in to OpenAgents Cloud to access project workspaces, Coordinator streams, PRs, Library artifacts, Routines, and Connectors. Local chat stays available offline.",
             actions: Button(h, {
               color: "primary",
               variant: "solid",
               size: "sm",
               attrs: { "data-testid": "project-workspace-signin-btn" },
               onClick: ProjectWorkspacePageMessage.ClickedSignIn(),
-              children: "Sign in"
+              children: "Log in"
             })
           })
         )

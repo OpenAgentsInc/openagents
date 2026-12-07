@@ -113,22 +113,22 @@ export const renderSidebarFooter = <Msg>(
           ? SidebarFooterRow(h, {
               onClick: opts.onDesktopSignIn,
               testId: "sidebar-signin-btn",
-              title: "Sign in to OpenAgents Cloud",
+              title: "Log in to OpenAgents Cloud",
               children: [
                 h.div.class("flex min-w-0 items-center gap-2").children(
                   Icon(h, { name: "user", size: 13, className: "text-secondary shrink-0" }),
-                  h.span.class("oa-text-12 truncate text-primary").children("Sign in")
+                  h.span.class("oa-text-12 truncate text-primary").children("Log in")
                 )
               ]
             })
           : SidebarFooterRow(h, {
               href: "/login",
               testId: "sidebar-signin-btn",
-              title: "Sign in to OpenAgents",
+              title: "Log in to OpenAgents",
               children: [
                 h.div.class("flex min-w-0 items-center gap-2").children(
                   Icon(h, { name: "user", size: 13, className: "text-secondary shrink-0" }),
-                  h.span.class("oa-text-12 truncate text-primary").children("Sign in")
+                  h.span.class("oa-text-12 truncate text-primary").children("Log in")
                 )
               ]
             })

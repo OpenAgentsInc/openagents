@@ -432,7 +432,7 @@ Canonical setup and steering manual for coding agents (Antigravity, Claude Code,
 
 1. **Local-first (\`$0.00\`, zero auth):** Local Agent Q (\`agent-q/agent-q\` on \`psionic-qwen4-serve\`) runs offline with no account and no cloud credits. Never force login or paid cloud actions unless the user asks.
 2. **Never leak secrets:** Never echo \`bearerToken\` from \`~/.openagents/desktop-control.json\`, \`OA_DESKTOP_TOKEN\`, or \`oat1_\` GPU tunnel invites into chat, logs, or commits. Pass \`oat1_\` invites via \`--infer-invite-stdin\` only.
-3. **Confirm paid spend & browser auth:** Ask before provisioning paid cloud GPU VMs, invoking metered external APIs, or opening interactive OAuth sign-in (\`${o}/login\`).
+3. **Confirm paid spend & browser auth:** Ask before provisioning paid cloud GPU VMs, invoking metered external APIs, or opening interactive OAuth login (\`${o}/login\`).
 4. **Safe \`agy\` probes:** Prefix diagnostic \`agy\` CLI checks with \`SSH_CONNECTION=1\` so macOS \`open\` never hijacks the user's browser.
 
 ## 1. Detect Current State (Run First)

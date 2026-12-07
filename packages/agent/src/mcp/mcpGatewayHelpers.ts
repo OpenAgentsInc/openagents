@@ -182,7 +182,7 @@ export function verifyMcpOAuthCallbackBinding(opts: {
 }): McpPkceStateBinding {
   const now = opts.nowMs ?? Date.now()
   if (now > opts.binding.expiresAtMs) {
-    throw new Error("MCP OAuth PKCE session expired. Start sign-in again.")
+    throw new Error("MCP OAuth PKCE session expired. Start login again.")
   }
   if (!constantTimeStringEqual(opts.binding.state, opts.returnedState.trim())) {
     throw new Error("MCP OAuth state mismatch.")

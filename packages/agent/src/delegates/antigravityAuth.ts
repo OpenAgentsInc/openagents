@@ -254,7 +254,7 @@ export async function startAntigravityOAuthLogin(opts: {
   readonly requireNodeOnPath?: boolean | undefined
 }): Promise<AntigravityOAuthLoginSession> {
   if (opts.requireNodeOnPath === true && !resolveNodeExecutableOnPath(opts.launchEnv.env)) {
-    throw new Error(formatAntigravityMissingNodeError("Antigravity sign-in"))
+    throw new Error(formatAntigravityMissingNodeError("Antigravity login"))
   }
   const child: ChildProcessWithoutNullStreams = spawn(
     opts.binaryPath,
@@ -279,7 +279,7 @@ export async function startAntigravityOAuthLogin(opts: {
         resolve({
           ok: false,
           error: isMissingNodeRuntimeError(err)
-            ? formatAntigravityMissingNodeError("Antigravity sign-in")
+            ? formatAntigravityMissingNodeError("Antigravity login")
             : err.message
         })
       })
@@ -290,7 +290,7 @@ export async function startAntigravityOAuthLogin(opts: {
           resolve({
             ok: false,
             error: isMissingNodeRuntimeError(tail)
-              ? formatAntigravityMissingNodeError("Antigravity sign-in")
+              ? formatAntigravityMissingNodeError("Antigravity login")
               : tail || `Antigravity login exited with code ${code}`
           })
         }
