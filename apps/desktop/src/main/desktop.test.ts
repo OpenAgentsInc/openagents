@@ -189,6 +189,15 @@ import {
 } from "./windows/scheme.ts"
 import { resolveWindowState } from "./windows/window-state.ts"
 
+const createMockCipher = (prefix = "enc:"): DesktopSecretCipher => ({
+  isEncryptionAvailable: () => true,
+  encryptString: (plain) => Buffer.from(`${prefix}${plain}`, "utf8"),
+  decryptString: (buf) => {
+    const s = buf.toString("utf8")
+    return s.startsWith(prefix) ? s.slice(prefix.length) : s
+  }
+})
+
 const prevChannel = process.env["OA_CHANNEL"]
 const prevTarget = process.env["OA_TARGET"]
 
@@ -759,12 +768,7 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
         expect(store.savePrefs({ localModelVariantId: "" }).localModelVariantId).toBe("")
 
         // Encrypted secret storage via DesktopSecretCipher (mirrors Electron safeStorage)
-        const mockCipher: DesktopSecretCipher = {
-          isEncryptionAvailable: () => true,
-          encryptString: (plain) => Buffer.from(`ENC:${plain}`, "utf8"),
-          decryptString: (buf) => buf.toString("utf8").replace(/^ENC:/, "")
-        }
-        const secretStore = createDesktopSecretStorage(store, "psionic.hf_token", mockCipher)
+        const secretStore = createDesktopSecretStorage(store, "psionic.hf_token", createMockCipher("ENC:"))
         expect(await secretStore.load()).toBeNull()
         await secretStore.save("hf_test_secret_123")
         expect(store.hasSecret("psionic.hf_token")).toBe(true)
@@ -863,11 +867,6 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     const broadcasts: Array<LocalModelSnapshot> = []
     let currentPrefs = store.getPrefs()
 
-    const mockCipher: DesktopSecretCipher = {
-      isEncryptionAvailable: () => true,
-      encryptString: (s) => Buffer.from(`SEALED:${s}`, "utf8"),
-      decryptString: (b) => b.toString("utf8").replace(/^SEALED:/, "")
-    }
     const psionic = new PsionicLocalModelManager({
       defaultVariantId: testVariant.id,
       store: {
@@ -875,7 +874,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
         env: {},
         rootDir: path.join(tmp, "models"),
         catalog: [testVariant, INKLING_2_MINI_CUSTOM],
-        secretStorage: createDesktopSecretStorage(store, "psionic.hf_token", mockCipher),
+        secretStorage: createDesktopSecretStorage(store, "psionic.hf_token", createMockCipher("SEALED:")),
         progressIntervalMs: 10
       },
       hardware: {
@@ -2464,11 +2463,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       expect(subqOpt?.contextLimit).toBe(4_000_000)
       expect(subqOpt?.outputLimit).toBe(128_000)
 
-      const mockCipher = {
-        isEncryptionAvailable: () => true,
-        encryptString: (plain: string) => Buffer.from(`enc:${plain}`, "utf8"),
-        decryptString: (buf: Buffer) => buf.toString("utf8").replace(/^enc:/, "")
-      }
+      const mockCipher = createMockCipher()
       const dbPath = path.join(tmp, "desktop.sqlite")
       const store1 = createDesktopStore(dbPath)
       store1.setSecret(SUBQ_API_KEY_SECRET_NAME, "subq-test-key", mockCipher)
@@ -2547,11 +2542,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       expect(fwOpt?.contextLimit).toBe(1_048_576)
       expect(fwOpt?.outputLimit).toBe(16_000)
 
-      const mockCipher = {
-        isEncryptionAvailable: () => true,
-        encryptString: (plain: string) => Buffer.from(`enc:${plain}`, "utf8"),
-        decryptString: (buf: Buffer) => buf.toString("utf8").replace(/^enc:/, "")
-      }
+      const mockCipher = createMockCipher()
       const dbPath = path.join(tmp, "desktop.sqlite")
       const store1 = createDesktopStore(dbPath)
       store1.setSecret(FIREWORKS_API_KEY_SECRET_NAME, "fw_test_valid_key", mockCipher)
