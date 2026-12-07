@@ -155,56 +155,6 @@
   display: inline;
 }
 
-[data-slot="bubble"] {
-  position: relative;
-  display: flex;
-  width: fit-content;
-  max-width: min(80%, 38rem);
-  min-width: 0;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-[data-slot="bubble"][data-align="end"] {
-  align-self: flex-end;
-}
-
-[data-slot="bubble-content"] {
-  width: fit-content;
-  max-width: 100%;
-  min-width: 0;
-  overflow: hidden;
-  border-radius: var(--oa-radius-card);
-  border: 1px solid transparent;
-  padding: 0.625rem 0.875rem;
-  font-size: 0.9375rem;
-  line-height: 1.6;
-  overflow-wrap: break-word;
-}
-
-[data-slot="bubble"][data-variant="muted"] [data-slot="bubble-content"] {
-  background: var(--oa-surface-2);
-  border-color: var(--oa-hairline);
-  color: var(--oa-ink-primary);
-}
-
-[data-slot="bubble"][data-variant="default"] [data-slot="bubble-content"] {
-  background: var(--color-background-primary-solid);
-  color: var(--color-text-primary-solid);
-}
-
-[data-slot="bubble"][data-variant="outline"] [data-slot="bubble-content"] {
-  background: transparent;
-  border-color: var(--color-border);
-  color: var(--color-text);
-}
-
-[data-slot="bubble"][data-variant="destructive"] [data-slot="bubble-content"] {
-  background: var(--color-background-danger-soft);
-  border-color: var(--color-border-danger-outline);
-  color: var(--color-text-danger);
-}
-
 /* ---- Trace / Reasoning / ChainOfThought / Tool / Task (shadcn base trace) ---- */
 
 [data-slot="trace"] {
@@ -780,17 +730,6 @@ mark.oa-find-mark[data-find-active="true"] {
   font-size: 0.8125rem;
   line-height: 1.25rem;
   color: var(--oa-sb-text-secondary, var(--color-text-secondary));
-}
-
-[data-slot="working-ring"] {
-  display: inline-block;
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-  border-radius: 9999px;
-  border: 1.75px solid rgba(160, 160, 160, 0.35);
-  border-top-color: var(--oa-sem-info);
-  animation: oa-ai-spin 0.85s linear infinite;
 }
 
 [data-slot="working-label"] {
@@ -1508,9 +1447,6 @@ mark.oa-find-mark[data-find-active="true"] {
 }
 
 @media (max-width: 639px) {
-  [data-slot="bubble"] {
-    max-width: 88%;
-  }
 
   [data-transcript-last="true"] {
     padding-bottom: calc(8rem + env(safe-area-inset-bottom));
