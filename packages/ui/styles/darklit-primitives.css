@@ -751,4 +751,256 @@
       transition: none;
     }
   }
+
+  /* =============================================
+    ExecutionRail
+  ============================================= */
+  .oa-rail {
+    --_rail-gap: 20px;
+    --_rail-node: 10px;
+    --_rail-row: 22px;
+    --_rail-indent: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: var(--_rail-gap);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-family: var(--_font);
+    font-size: var(--_text-body);
+    line-height: 22px;
+    color: var(--_ink-body);
+  }
+  .oa-rail[data-form="typed"] {
+    --_rail-gap: 12px;
+    --_rail-node: var(--oa-tile, 36px);
+    --_rail-row: var(--oa-tile, 36px);
+    font-size: var(--_text-ui);
+    line-height: 18px;
+  }
+  .oa-rail-step,
+  .oa-rail-end {
+    position: relative;
+    min-width: 0;
+  }
+  /* The rail: a 1px hairline from under this node to above the next one. */
+  .oa-rail-step:not(:last-child)::before {
+    content: "";
+    position: absolute;
+    left: calc(var(--_rail-node) / 2 - 0.5px);
+    top: calc((var(--_rail-row) + var(--_rail-node)) / 2 + 4px);
+    bottom: calc(-1 * var(--_rail-gap) - (var(--_rail-row) - var(--_rail-node)) / 2 + 4px);
+    width: 1px;
+    background: var(--_hairline);
+  }
+  .oa-rail-step[data-before-gap="true"]::before {
+    bottom: 0;
+  }
+  .oa-rail-head {
+    display: flex;
+    align-items: center;
+    gap: var(--_rail-indent);
+    width: 100%;
+    min-width: 0;
+    min-height: var(--_rail-row);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--_radius-control);
+    outline: 1px solid transparent;
+    outline-offset: 4px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+  }
+  button.oa-rail-head {
+    position: relative;
+    cursor: pointer;
+  }
+  button.oa-rail-head::after {
+    content: "";
+    position: absolute;
+    inset: calc((var(--_rail-row) - var(--_target)) / 2) 0;
+  }
+  .oa-rail[data-form="typed"] button.oa-rail-head::after {
+    inset: calc((var(--_rail-row) - max(var(--_target), var(--_rail-row))) / 2) 0;
+  }
+  button.oa-rail-head:focus-visible {
+    outline-color: var(--_hairline-strong);
+  }
+  .oa-rail-node {
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: var(--_rail-node);
+  }
+  .oa-rail-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: color var(--_dur-fast) var(--_ease);
+  }
+  .oa-rail-step[data-state="pending"] .oa-rail-title,
+  .oa-rail-step[data-state="done"] .oa-rail-title {
+    color: var(--_ink-muted);
+  }
+  .oa-rail-step[data-state="running"] .oa-rail-title {
+    color: var(--_ink-primary);
+  }
+  @media (hover: hover) {
+    button.oa-rail-head:hover .oa-rail-title,
+    button.oa-rail-head:hover .oa-rail-chevron {
+      color: var(--_ink-primary);
+    }
+  }
+
+  /* Typed rows: tile, type word, one line of content, chevron. */
+  .oa-rail-type {
+    flex: none;
+    color: var(--_ink-muted);
+  }
+  .oa-rail-content {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--_ink-primary);
+  }
+  .oa-rail-step[data-state="pending"] .oa-rail-content {
+    color: var(--_ink-body);
+  }
+  .oa-rail-step[data-state="running"] .oa-glyph-tile {
+    border-color: var(--_hairline-strong);
+    color: var(--_ink-primary);
+  }
+  .oa-rail-step[data-state="failed"] .oa-glyph-tile {
+    color: var(--_sem-alert);
+  }
+  .oa-rail-step[data-state="waiting"] .oa-glyph-tile {
+    color: var(--_sem-warn);
+  }
+  .oa-rail-chevron {
+    flex: none;
+    color: var(--_ink-muted);
+    transition: transform var(--_dur-base) var(--_ease),
+      color var(--_dur-fast) var(--_ease);
+  }
+  .oa-rail-step[data-expanded="true"] .oa-rail-chevron {
+    transform: rotate(90deg);
+  }
+
+  /* Layer 1: the step opens in place. Mono is allowed in here only. */
+  .oa-rail-details {
+    min-width: 0;
+    margin-top: 8px;
+    padding-left: calc(var(--_rail-node) + var(--_rail-indent));
+    color: var(--_ink-body);
+    animation: oa-rail-reveal var(--_dur-base) var(--_ease) both;
+  }
+  @keyframes oa-rail-reveal {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  /* Branch: the rail curves into the options. ● chosen, ○ not chosen. */
+  .oa-rail-branch {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 4px 0 0;
+    padding: 0 0 0 calc(var(--_rail-node) / 2 + 20px);
+    list-style: none;
+    font-size: var(--_text-ui);
+    line-height: 22px;
+  }
+  .oa-rail-option {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    color: var(--_ink-muted);
+  }
+  .oa-rail-option::before {
+    content: "";
+    position: absolute;
+    left: -20.5px;
+    top: -15px;
+    width: 14px;
+    height: 26px;
+    border-left: 1px solid var(--_hairline);
+    border-bottom: 1px solid var(--_hairline);
+    border-bottom-left-radius: var(--_radius-control);
+  }
+  .oa-rail-option[data-chosen="true"] {
+    color: var(--_ink-primary);
+  }
+  .oa-rail-option-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Gap: a dotted segment for time that passed. */
+  .oa-rail-gap {
+    height: 24px;
+    margin: calc(-1 * var(--_rail-gap) + 4px) 0 calc(-1 * var(--_rail-gap) + 4px)
+      calc(var(--_rail-node) / 2 - 0.5px);
+    border-left: 1px dotted var(--_hairline-strong);
+  }
+
+  .oa-rail-end {
+    padding-left: calc(var(--_rail-node) + var(--_rail-indent));
+  }
+  .oa-rail-branch-button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 22px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--_radius-control);
+    outline: 1px solid transparent;
+    outline-offset: 4px;
+    background: transparent;
+    color: var(--_ink-muted);
+    font: inherit;
+    font-size: var(--_text-ui);
+    cursor: pointer;
+    transition: color var(--_dur-fast) var(--_ease);
+  }
+  .oa-rail-branch-button::after {
+    content: "";
+    position: absolute;
+    inset: calc((22px - var(--_target)) / 2) -8px;
+  }
+  @media (hover: hover) {
+    .oa-rail-branch-button:hover {
+      color: var(--_ink-primary);
+    }
+  }
+  .oa-rail-branch-button:focus-visible {
+    outline-color: var(--_hairline-strong);
+    color: var(--_ink-primary);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .oa-rail-details {
+      animation: none;
+    }
+    .oa-rail-title,
+    .oa-rail-chevron,
+    .oa-rail-branch-button {
+      transition: none;
+    }
+  }
 }

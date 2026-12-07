@@ -1,0 +1,214 @@
+import type { Html } from "effect/ui/html"
+import { GlyphTileMark } from "./GlyphTile.ts"
+import { Icon, type IconName } from "./Icon.ts"
+import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
+import type { UiChild } from "./types.ts"
+import { checkWordBudget } from "./WordBudget.ts"
+
+/**
+ * The execution rail (docs/design/DESIGN-SYSTEM.md §5.3 and §5.9,
+ * docs/design/COMPONENT-LIBRARY.md §4.22).
+ *
+ * A 1px vertical hairline with a ring and a 2-word title per step. A step
+ * expands in place to show tool output, a diff or a log (Layer 1). In the
+ * Structure view each row is typed: a glyph tile on the rail, a type word and
+ * one line of content. Where the agent offered options the rail branches into
+ * sub-nodes, and a dotted segment marks a gap in time.
+ */
+
+export type RailStepState = "pending" | "running" | "done" | "failed" | "waiting"
+
+export interface RailBranchOption {
+  readonly id: string
+  /** At most 3 words. */
+  readonly label: string
+  readonly chosen: boolean
+}
+
+export interface RailStep<Msg> {
+  readonly kind?: "step" | undefined
+  readonly id: string
+  /** 2 words: `Coding agent`, `Running tests`. In the typed form, the row's accessible fallback. */
+  readonly title: string
+  readonly state: RailStepState
+  /** Typed form: one word, such as `Prompt`, `Plan`, `Edit`, `Test`, `PR`. */
+  readonly type?: string | undefined
+  /** Typed form: the glyph in the tile on the rail. */
+  readonly icon?: IconName | undefined
+  /** Typed form: one line of content. It truncates. */
+  readonly content?: string | undefined
+  /** Layer 1: tool output, a diff or a log. Mono is allowed inside it only. */
+  readonly details?: UiChild<Msg> | undefined
+  /** Whether `details` shows. Setting it makes the step a button. */
+  readonly expanded?: boolean | undefined
+  /** Branch form: the options the agent offered. */
+  readonly options?: ReadonlyArray<RailBranchOption> | undefined
+}
+
+export interface RailGap {
+  readonly kind: "gap"
+  readonly id: string
+  /** The gap for assistive technology: `12 minutes later`. Not shown. */
+  readonly label: string
+}
+
+export type RailItem<Msg> = RailStep<Msg> | RailGap
+
+export interface ExecutionRailOptions<Msg> {
+  /** The accessible name of the list of steps. */
+  readonly label: string
+  readonly items: ReadonlyArray<RailItem<Msg>>
+  /** `linear` shows ring and title. `typed` shows tile, type word and content. */
+  readonly form?: "linear" | "typed" | undefined
+  /** Called when an expandable step is pressed, with the state it should move to. */
+  readonly onToggle?: ((id: string, expanded: boolean) => Msg) | undefined
+  /** Shows `+ Branch` at the end, which forks the thread. */
+  readonly onBranch?: Msg | undefined
+  readonly className?: string | undefined
+  readonly testId?: string | undefined
+}
+
+export const RAIL_TITLE_WORDS = 2
+
+const stateNames: Record<RailStepState, string> = {
+  pending: "Pending",
+  running: "Running",
+  done: "Done",
+  failed: "Failed",
+  waiting: "Waiting on you"
+}
+
+/** The accessible name of a step state. */
+export const railStepStateLabel = (state: RailStepState): string => stateNames[state]
+
+/** The ring that draws a step state. Each state has its own shape or hue and name. */
+export const railStepRing = (state: RailStepState): RingGlyphOptions => {
+  const label = stateNames[state]
+  switch (state) {
+    case "pending":
+      return { state: "idle", label }
+    case "running":
+      return { state: "working", label }
+    case "done":
+      return { state: "idle", settled: true, label }
+    case "failed":
+      return { state: "semantic", tone: "alert", label }
+    case "waiting":
+      return { state: "semantic", tone: "warn", label }
+  }
+}
+
+const isGap = <Msg>(item: RailItem<Msg>): item is RailGap => item.kind === "gap"
+
+export const ExecutionRail = <Msg>(
+  h: Html.H<Msg>,
+  options: ExecutionRailOptions<Msg>
+) => {
+  const typed = options.form === "typed"
+  const prefix = options.testId ?? "rail"
+
+  const step = (item: RailStep<Msg>, beforeGap: boolean) => {
+    if (typed) checkWordBudget("ExecutionRail", "type", item.type, 1)
+    else checkWordBudget("ExecutionRail", "title", item.title, RAIL_TITLE_WORDS)
+    const expandable = item.expanded !== undefined || item.details !== undefined
+    const expanded = item.expanded === true && item.details !== undefined
+    const detailsId = `${prefix}-details-${item.id}`
+    const head = typed
+      ? [
+        h.span.class("oa-rail-node").children(GlyphTileMark(h, { icon: item.icon })),
+        h.span.class("sr-only oa-sr-only").children(stateNames[item.state]),
+        h.span.class("oa-rail-type").children(item.type ?? ""),
+        h.span.class("oa-rail-content").children(item.content ?? item.title),
+        expandable
+          ? Icon(h, { name: "chevron-right", size: 14, className: "oa-rail-chevron" })
+          : null
+      ]
+      : [
+        h.span.class("oa-rail-node").children(RingGlyph(h, railStepRing(item.state))),
+        h.span.class("oa-rail-title").children(item.title)
+      ]
+    const toggle = options.onToggle
+    return h.li
+      .key(item.id)
+      .class("oa-rail-step")
+      .attrs({
+        "data-state": item.state,
+        "data-expanded": expanded ? "true" : undefined,
+        "data-before-gap": beforeGap ? "true" : undefined,
+        "aria-current": item.state === "running" ? "step" : undefined,
+        "data-testid": `${prefix}-step-${item.id}`
+      })
+      .children(
+        expandable && toggle !== undefined
+          ? h.button
+            .class("oa-rail-head")
+            .attrs({
+              type: "button",
+              "aria-expanded": expanded ? "true" : "false",
+              "aria-controls": expanded ? detailsId : undefined,
+              "data-testid": `${prefix}-head-${item.id}`
+            })
+            .on("click", toggle(item.id, !expanded))
+            .children(...head)
+          : h.div.class("oa-rail-head").children(...head),
+        expanded
+          ? h.div
+            .class("oa-rail-details")
+            .attrs({ id: detailsId, "data-testid": detailsId })
+            .children(item.details)
+          : null,
+        item.options !== undefined && item.options.length > 0
+          ? h.ul
+            .class("oa-rail-branch")
+            .attrs({ "aria-label": "Options" })
+            .children(
+              ...item.options.map((option) =>
+                h.li
+                  .key(option.id)
+                  .class("oa-rail-option")
+                  .attrs({ "data-chosen": option.chosen ? "true" : "false" })
+                  .children(
+                    RingGlyph(
+                      h,
+                      option.chosen
+                        ? { state: "active", label: "Chosen" }
+                        : { state: "idle", label: "Not chosen" }
+                    ),
+                    h.span.class("oa-rail-option-label").children(option.label)
+                  )
+              )
+            )
+          : null
+      )
+  }
+
+  const items = options.items
+  return h.ol
+    .class(options.className ? `oa-rail ${options.className}` : "oa-rail")
+    .attrs({
+      "aria-label": options.label,
+      "data-form": typed ? "typed" : "linear",
+      "data-testid": options.testId
+    })
+    .children(
+      ...items.map((item, index) => {
+        if (isGap(item)) {
+          return h.li
+            .key(item.id)
+            .class("oa-rail-gap")
+            .children(h.span.class("sr-only oa-sr-only").children(item.label))
+        }
+        const next = items[index + 1]
+        return step(item, next !== undefined && isGap(next))
+      }),
+      options.onBranch !== undefined
+        ? h.li.key("oa-rail-end").class("oa-rail-end").children(
+          h.button
+            .class("oa-rail-branch-button")
+            .attrs({ type: "button", "data-testid": `${prefix}-branch` })
+            .on("click", options.onBranch)
+            .children(Icon(h, { name: "plus", size: 14 }), h.span("Branch"))
+        )
+        : null
+    )
+}
