@@ -109,7 +109,7 @@ pnpm --filter @openagentsinc/ui test -- library
 ```
 
 - `tests/library-stories.test.ts` renders every story on the server, checks its budget and runs its `play`.
-- `tests/library-coverage.test.ts` compares the exports of `src/index.ts` with the registry. A component without stories must be on the allow-list in that file, and the list can only shrink.
+- `tests/library-coverage.test.ts` compares the exports of `src/index.ts` with the registry. A component without stories must be on the allow-list beside it (`library-coverage.allow.json`), and the list can only shrink. When your stories cover a listed component, delete its name from the list and lower `allowCeiling`.
 
 ## Open the library
 
