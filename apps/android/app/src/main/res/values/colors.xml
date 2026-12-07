@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Darklit, the only theme. Values mirror docs/design/DESIGN-BIBLE.md §3.1. -->
 <resources>
-    <color name="oa_surface_noir">#09090A</color>
-    <color name="oa_ink_primary">#F3F2EE</color>
+    <color name="oa_void">#000000</color>
+    <color name="oa_ink_primary">#F5F5F7</color>
 </resources>

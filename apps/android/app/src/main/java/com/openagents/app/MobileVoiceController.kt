@@ -117,6 +117,16 @@ class MobileVoiceController(context: Context) {
         }
     }
 
+    /** The person refused the microphone, so no recognizer starts. */
+    fun reportMicrophoneDenied() {
+        mainHandler.post {
+            isListening = false
+            isDuplexActive = false
+            errorMessage = "Allow the microphone in Settings to dictate."
+            onStateChanged?.invoke()
+        }
+    }
+
     fun stopDictation() {
         mainHandler.post {
             isListening = false

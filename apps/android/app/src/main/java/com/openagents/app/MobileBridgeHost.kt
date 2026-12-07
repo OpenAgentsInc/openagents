@@ -28,6 +28,8 @@ interface AndroidHostActions {
     fun openExternalUrl(url: String)
     fun shareText(text: String)
     fun openOAuthUrl(url: String)
+    fun ensureMicrophonePermission(onResult: (Boolean) -> Unit)
+    fun applyDarklitSystemBars()
 }
 
 /**
@@ -286,7 +288,10 @@ class MobileBridgeHost(
                 }
             }
             "setColorTheme" -> {
+                // Old theme names are still accepted. Darklit is the only theme, so every
+                // name maps to the same native colours.
                 val themeId = msg.optString("colorTheme", "").trim()
+                hostActions.applyDarklitSystemBars()
                 if (themeId.isNotEmpty()) {
                     hostActions.performHaptic("selection")
                 }
@@ -295,7 +300,7 @@ class MobileBridgeHost(
                     sendAppRpcReply(id, JSONObject().put("ok", true).put("colorTheme", themeId))
                 }
             }
-            "previewColorTheme" -> Unit
+            "previewColorTheme" -> hostActions.applyDarklitSystemBars()
             "setEnvironment" -> {
                 sessionBridge.setEnvironment(
                     rawEnvId = msg.optString("environmentId", ""),
@@ -435,7 +440,9 @@ class MobileBridgeHost(
             }
             "voice.getState" -> voice.buildStatePayload()
             "voice.startDictation" -> {
-                voice.startDictation()
+                hostActions.ensureMicrophonePermission { granted ->
+                    if (granted) voice.startDictation() else voice.reportMicrophoneDenied()
+                }
                 voice.buildStatePayload()
             }
             "voice.stopDictation" -> {
@@ -445,7 +452,9 @@ class MobileBridgeHost(
             "voice.startDuplex" -> {
                 val rate = if (params.has("speechRate")) params.optDouble("speechRate") else null
                 val vad = if (params.has("vadSilenceCommitMs")) params.optLong("vadSilenceCommitMs") else null
-                voice.startDuplex(rate, vad)
+                hostActions.ensureMicrophonePermission { granted ->
+                    if (granted) voice.startDuplex(rate, vad) else voice.reportMicrophoneDenied()
+                }
                 voice.buildStatePayload()
             }
             "voice.stopDuplex" -> {

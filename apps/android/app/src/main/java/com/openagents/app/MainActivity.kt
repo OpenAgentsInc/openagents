@@ -1,7 +1,9 @@
 package com.openagents.app
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -23,6 +25,7 @@ import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -37,7 +40,7 @@ import java.nio.charset.StandardCharsets
  * OpenAgents Android Host Activity (`com.openagents.app`).
  *
  * Hosts the shared `@effect/ui` mobile SPA (`assets/WebUI/`) inside a pure-black
- * Institute Noir (`#09090a`) OLED Chromium WebView served zero-port from
+ * Darklit (`#000000`) Chromium WebView served zero-port from
  * `https://appassets.androidplatform.net/` with full parity to `apps/ios`:
  *   - Bare chat + Gemini 4 Neon Cloud sessions + live Convex sync
  *   - Unified IDE Workbench (Files, Review & Git, Cloud PTY Terminal, Context & Usage,
@@ -54,6 +57,13 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
     private lateinit var bridgeHost: MobileBridgeHost
 
     private var launchingOAuthTab = false
+    private var pendingMicrophoneResult: ((Boolean) -> Unit)? = null
+    private val microphonePermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val callback = pendingMicrophoneResult
+            pendingMicrophoneResult = null
+            callback?.invoke(granted)
+        }
     private val bridgeAuthToken: String = ByteArray(32).let { bytes ->
         java.security.SecureRandom().nextBytes(bytes)
         PkceHelper.base64UrlEncode(bytes)
@@ -64,12 +74,7 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
         super.onCreate(savedInstanceState)
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        window.statusBarColor = Color.TRANSPARENT
-        window.navigationBarColor = Color.TRANSPARENT
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
-        }
+        applyDarklitSystemBars()
 
         if (BuildConfig.DEBUG) {
             WebView.setWebContentsDebuggingEnabled(true)
@@ -90,7 +95,7 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
         applyDebugIntentExtras(intent)
 
         rootContainer = FrameLayout(this).apply {
-            setBackgroundColor(SURFACE_NOIR_COLOR)
+            setBackgroundColor(DARKLIT_GROUND_COLOR)
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -98,7 +103,7 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
         }
 
         webView = WebView(this).apply {
-            setBackgroundColor(SURFACE_NOIR_COLOR)
+            setBackgroundColor(DARKLIT_GROUND_COLOR)
             overScrollMode = WebView.OVER_SCROLL_NEVER
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
@@ -331,6 +336,48 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
         }
     }
 
+    /**
+     * Darklit is the only theme: system bars are always `#000000` with light icons.
+     * Called at launch and again on every theme message from the WebUI.
+     */
+    override fun applyDarklitSystemBars() {
+        runOnUiThread {
+            window.statusBarColor = DARKLIT_GROUND_COLOR
+            window.navigationBarColor = DARKLIT_GROUND_COLOR
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                window.isStatusBarContrastEnforced = false
+                window.isNavigationBarContrastEnforced = false
+            }
+            window.decorView.setBackgroundColor(DARKLIT_GROUND_COLOR)
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = false
+            }
+        }
+    }
+
+    /** Asks for the microphone at run time (required on Android 6+), then reports the answer. */
+    override fun ensureMicrophonePermission(onResult: (Boolean) -> Unit) {
+        runOnUiThread {
+            val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                onResult(true)
+                return@runOnUiThread
+            }
+            if (pendingMicrophoneResult != null) {
+                onResult(false)
+                return@runOnUiThread
+            }
+            pendingMicrophoneResult = onResult
+            try {
+                microphonePermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+            } catch (_: Exception) {
+                pendingMicrophoneResult = null
+                onResult(false)
+            }
+        }
+    }
+
     override fun performHaptic(style: String) {
         runOnUiThread {
             val feedback = when (style) {
@@ -413,7 +460,7 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
 
     companion object {
         private const val TAG = "OpenAgentsAndroid"
-        private const val SURFACE_NOIR_COLOR = 0xFF09090A.toInt()
+        private const val DARKLIT_GROUND_COLOR = Color.BLACK
         private const val ASSET_HOST = ApiSecurity.TRUSTED_WEBUI_HOST
         private const val ASSET_INDEX_URL = "${ApiSecurity.TRUSTED_WEBUI_ORIGIN}/index.html"
         private const val NATIVE_BRIDGE_GLOBAL = "__oaAndroidNativeBridge"
