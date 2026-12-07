@@ -21,10 +21,10 @@ import type {
   QSplitFailoverPolicy
 } from "@openagentsinc/shared/agent-q-routing.ts"
 import { resolvePsionicQwen4Endpoint } from "../providers/qwen4WorkspaceContext.ts"
+import type { RemoteTunnelHostTelemetry } from "./remoteTunnelAttestation.ts"
 import {
   RemoteTunnelTransport,
-  type ConnectRemoteTunnelOptions,
-  type RemoteTunnelHostTelemetry
+  type ConnectRemoteTunnelOptions
 } from "./remoteTunnelTransport.ts"
 
 export interface CachedRemoteInferGrant {

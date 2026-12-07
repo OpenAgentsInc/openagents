@@ -21,12 +21,15 @@ import dgram from "node:dgram"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
 import {
-  admitCloudAttestation,
   decodeCloudTunnelInvite,
   makeE2eeTunnelVirtualOrigin,
-  type QCloudAttestationKind,
   type QCloudTunnelInvite
 } from "@openagentsinc/shared/agent-q-routing.ts"
+import {
+  parseHostTelemetry,
+  type RemoteTunnelAttestationQuoteVerifier,
+  type RemoteTunnelHostTelemetry
+} from "./remoteTunnelAttestation.ts"
 import { probeReflexiveUdpAddress, UtpFramedPeer } from "./utpPeer.ts"
 
 const HTUN_MSG_CLAIM_REQ = 0x10
@@ -69,23 +72,6 @@ export interface RemoteTunnelTransportStats {
   readonly relayDataFramesAfterUpgrade: number
 }
 
-/**
- * Computes canonical Confidential Computing TEE `report_data` binding (#14414 Wave C4):
- *   `lower_hex(SHA-256(host_pk_bytes(32) || sid_ascii_bytes(32)))`
- * Byte-compatible with `apps/daemon/host-tunnel.coax::htun_attestation_report_data_sha256`.
- */
-export const computeAttestationReportDataSha256 = (
-  hostPkHex: string,
-  sidHex: string
-): string => {
-  const hostPk = Buffer.from(hostPkHex.trim().toLowerCase(), "hex")
-  const sidBytes = Buffer.from(sidHex.trim().toLowerCase(), "ascii")
-  if (hostPk.length !== 32 || sidBytes.length !== 32) {
-    throw new Error("Invalid host_pk or sid length for attestation report_data computation.")
-  }
-  return crypto.createHash("sha256").update(Buffer.concat([hostPk, sidBytes])).digest("hex")
-}
-
 export interface RemoteTunnelP2pResult {
   readonly upgraded: boolean
   readonly status: "direct_udp" | "relay"
@@ -94,38 +80,13 @@ export interface RemoteTunnelP2pResult {
   readonly reason?: string | undefined
 }
 
-export interface RemoteTunnelHostTelemetry {
-  readonly hostId: string
-  readonly label: string
-  readonly state: string
-  readonly backend: "cuda" | "metal" | "unknown"
-  readonly gpuName?: string | undefined
-  readonly vramTotalGb?: number | undefined
-  readonly vramFreeGb?: number | undefined
-  readonly contextTokens?: number | undefined
-  readonly mtpReady?: boolean | undefined
-  readonly visionReady?: boolean | undefined
-  readonly zdr: boolean
-  readonly attestationKind: QCloudAttestationKind
-  readonly attestationVerified: boolean
-  readonly attestationClaimedKind?: QCloudAttestationKind | undefined
-  readonly attestationReportDataSha256?: string | undefined
-  readonly raw: Record<string, unknown>
-}
-
 export interface ConnectRemoteTunnelOptions {
   readonly devicePubkeyHex?: string | undefined
   readonly allowLoopbackRelay?: boolean | undefined
   readonly handshakeTimeoutMs?: number | undefined
   readonly keepaliveMs?: number | undefined
   /** Optional hardware root-CA quote verifier (Intel TDX / AMD SEV-SNP / NVIDIA CC). */
-  readonly verifyAttestationQuote?:
-    | ((claim: {
-        readonly kind: "tdx" | "sev_snp" | "nvidia_cc"
-        readonly reportDataSha256: string
-        readonly quoteBytes: Buffer
-      }) => boolean)
-    | undefined
+  readonly verifyAttestationQuote?: RemoteTunnelAttestationQuoteVerifier | undefined
   /** If true, refuse connections unless hardware TEE attestation passes `verifyAttestationQuote`. */
   readonly requireHardwareAttestation?: boolean | undefined
   readonly onTelemetry?: ((telemetry: RemoteTunnelHostTelemetry) => void) | undefined
@@ -153,123 +114,6 @@ const toRelayWsUrl = (relayOrigin: string, sessionId: string): string => {
     return `ws://${clean.slice("http://".length)}/v1/tunnel/client?sid=${sessionId}`
   }
   throw new Error(`Unsupported tunnel relay scheme: ${relayOrigin}`)
-}
-
-const parseHostTelemetry = (
-  rawJson: Record<string, unknown>,
-  invite: QCloudTunnelInvite,
-  verifyAttestationQuote?: ConnectRemoteTunnelOptions["verifyAttestationQuote"],
-  requireHardwareAttestation?: boolean
-): RemoteTunnelHostTelemetry => {
-  const backendRaw = typeof rawJson["backend"] === "string" ? rawJson["backend"].toLowerCase() : ""
-  const backend: "cuda" | "metal" | "unknown" =
-    backendRaw === "cuda" ? "cuda" : backendRaw === "metal" ? "metal" : "unknown"
-  const models = Array.isArray(rawJson["models"]) ? rawJson["models"] : []
-  const firstModel =
-    models.length > 0 && typeof models[0] === "object" && models[0] !== null
-      ? (models[0] as Record<string, unknown>)
-      : null
-  const zdr = typeof rawJson["zdr"] === "boolean" ? rawJson["zdr"] : invite.zdr === true
-
-  // Strict Confidential Computing attestation report_data verification (#14414 Wave C4)
-  const attObj =
-    typeof rawJson["attestation"] === "object" && rawJson["attestation"] !== null
-      ? (rawJson["attestation"] as Record<string, unknown>)
-      : null
-  const rawAttKind =
-    typeof attObj?.["kind"] === "string"
-      ? attObj["kind"]
-      : typeof rawJson["attestationKind"] === "string"
-        ? rawJson["attestationKind"]
-        : invite.att ?? "none"
-  const claimedKind: QCloudAttestationKind =
-    rawAttKind === "tdx" || rawAttKind === "sev_snp" || rawAttKind === "nvidia_cc"
-      ? rawAttKind
-      : "none"
-
-  let attestationKind: QCloudAttestationKind = "none"
-  let attestationVerified = false
-  let attestationReportDataSha256: string | undefined = undefined
-
-  if (claimedKind !== "none" || attObj !== null) {
-    if (claimedKind === "none") {
-      throw new Error("Cloud GPU sent unexpected attestation quote with attestationKind=none.")
-    }
-    const quoteB64 = typeof attObj?.["quoteBase64"] === "string" ? attObj["quoteBase64"].trim() : ""
-    const reportDataHex =
-      typeof attObj?.["reportDataSha256"] === "string"
-        ? attObj["reportDataSha256"].trim().toLowerCase()
-        : ""
-    const quoteBytes = quoteB64.length > 0 ? Buffer.from(quoteB64, "base64") : Buffer.alloc(0)
-    const expectedReportData = computeAttestationReportDataSha256(invite.h, invite.s)
-    const reportDataBound =
-      /^[0-9a-f]{64}$/.test(reportDataHex) &&
-      crypto.timingSafeEqual(Buffer.from(reportDataHex, "hex"), Buffer.from(expectedReportData, "hex"))
-    if (quoteBytes.length === 0 || !reportDataBound) {
-      throw new Error(
-        `Cloud GPU ${claimedKind} attestation refused: missing quote or report_data mismatch (expected ${expectedReportData}).`
-      )
-    }
-    const hwSigVerified = verifyAttestationQuote
-      ? verifyAttestationQuote({
-          kind: claimedKind,
-          reportDataSha256: reportDataHex,
-          quoteBytes
-        }) === true
-      : false
-    const admitted = admitCloudAttestation({
-      attKind: claimedKind,
-      quotePresent: quoteBytes.length > 0,
-      reportDataBoundToHostSid: reportDataBound,
-      hwSigVerified,
-      zdrVerified: zdr
-    })
-    if (admitted === "confidential_cloud") {
-      attestationKind = claimedKind
-      attestationVerified = true
-      attestationReportDataSha256 = reportDataHex
-    } else if (verifyAttestationQuote || requireHardwareAttestation) {
-      throw new Error(
-        `Cloud GPU ${claimedKind} attestation failed verification (hwSigVerified=${String(hwSigVerified)}, zdr=${String(zdr)}).`
-      )
-    } else {
-      // Bound report_data verified, but no local hardware root verifier was supplied;
-      // never claim verified Confidential Cloud GPU without root-CA signature verification.
-      attestationKind = "none"
-      attestationVerified = false
-      attestationReportDataSha256 = reportDataHex
-    }
-  } else if (requireHardwareAttestation) {
-    throw new Error("Cloud GPU did not supply a required Confidential Computing attestation quote.")
-  }
-
-  return {
-    hostId: typeof rawJson["hostId"] === "string" && rawJson["hostId"].length > 0 ? rawJson["hostId"] : invite.h,
-    label:
-      typeof rawJson["label"] === "string" && rawJson["label"].length > 0
-        ? rawJson["label"]
-        : invite.label ?? "Cloud GPU",
-    state: typeof rawJson["state"] === "string" ? rawJson["state"] : "ready",
-    backend,
-    ...(typeof rawJson["gpuName"] === "string" && rawJson["gpuName"].length > 0
-      ? { gpuName: rawJson["gpuName"] }
-      : {}),
-    ...(typeof rawJson["vramTotalGb"] === "number" ? { vramTotalGb: rawJson["vramTotalGb"] } : {}),
-    ...(typeof rawJson["vramFreeGb"] === "number" ? { vramFreeGb: rawJson["vramFreeGb"] } : {}),
-    ...(typeof firstModel?.["contextTokens"] === "number"
-      ? { contextTokens: firstModel["contextTokens"] as number }
-      : {}),
-    ...(typeof firstModel?.["mtpReady"] === "boolean" ? { mtpReady: firstModel["mtpReady"] as boolean } : {}),
-    ...(typeof firstModel?.["visionReady"] === "boolean"
-      ? { visionReady: firstModel["visionReady"] as boolean }
-      : {}),
-    zdr,
-    attestationKind,
-    attestationVerified,
-    ...(claimedKind !== "none" ? { attestationClaimedKind: claimedKind } : {}),
-    ...(attestationReportDataSha256 ? { attestationReportDataSha256 } : {}),
-    raw: rawJson
-  }
 }
 
 export class RemoteTunnelTransport {
