@@ -45,6 +45,13 @@ export interface TeamDocPushArgs {
 
 export type TeamDocsUnwatch = () => void
 
+/** Who a doc can be shared with, and whether this person may write in the team. */
+export interface TeamDocsTeam {
+  readonly members: ReadonlyArray<{ readonly accountId: string; readonly name: string }>
+  /** True when this person's team role is viewer. */
+  readonly viewer: boolean
+}
+
 export interface TeamDocsApi {
   /** Calls `onDocs` now and after every change to the team's docs. */
   readonly watchList: (
@@ -65,6 +72,8 @@ export interface TeamDocsApi {
   readonly create: (args: TeamDocCreateArgs) => Promise<{ readonly docId: string }>
   readonly update: (args: TeamDocUpdateArgs) => Promise<{ readonly ok: boolean }>
   readonly uploadImage: (args: { readonly docId: string; readonly file: Blob }) => Promise<TeamDocImage>
+  /** The team's members, for the share sheet. */
+  readonly team: (teamId: string) => Promise<TeamDocsTeam>
 }
 
 // ---------------------------------------------------------------------------
@@ -134,6 +143,8 @@ export interface MemoryTeamDocsApi extends TeamDocsApi {
   }) => void
   /** Re-reads shared storage and tells every watcher. */
   readonly refresh: () => void
+  /** Sets the members the share sheet offers. */
+  readonly setMembers: (members: TeamDocsTeam["members"]) => void
 }
 
 interface MemoryCore {
@@ -143,6 +154,7 @@ interface MemoryCore {
   readonly now: () => number
   readonly storage: MemoryTeamDocsStorage | undefined
   readonly storageKey: string
+  members: TeamDocsTeam["members"]
 }
 
 const loadState = (core: MemoryCore): MemoryState => {
@@ -323,6 +335,15 @@ const makeClient = (
       saveState(core)
       return image
     },
+    team: async () => ({
+      members: core.members.some((member) => member.accountId === who.accountId)
+        ? core.members
+        : [{ accountId: who.accountId, name: who.accountName }, ...core.members],
+      viewer: who.viewer
+    }),
+    setMembers: (members) => {
+      core.members = members
+    },
     as: (next) =>
       makeClient(core, {
         accountId: next.accountId ?? who.accountId,
@@ -378,7 +399,8 @@ export const createMemoryTeamDocsApi = (options?: MemoryTeamDocsOptions): Memory
     listeners: new Set(),
     now: options?.now ?? (() => Date.now()),
     storage: options?.storage,
-    storageKey: options?.storageKey ?? "oa.teamDocs.memory"
+    storageKey: options?.storageKey ?? "oa.teamDocs.memory",
+    members: []
   }
   return makeClient(core, {
     accountId: options?.accountId ?? "acct_you",
