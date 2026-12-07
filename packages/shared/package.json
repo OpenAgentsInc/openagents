@@ -15,7 +15,9 @@
     "test": "vitest run --config vitest.config.ts"
   },
   "dependencies": {
-    "effect": "catalog:effect"
+    "effect": "catalog:effect",
+    "prosemirror-model": "^1.25.13",
+    "prosemirror-transform": "^1.10.4"
   },
   "devDependencies": {
     "@types/node": "catalog:",
