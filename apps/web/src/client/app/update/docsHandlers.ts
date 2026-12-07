@@ -45,10 +45,11 @@ const ArchiveAppDoc = Command.make(
 
 export const docsHandlers = defineAppUpdateHandlers({
   DocsOpened: ($, { docId }) => {
-    // Docs belong to a team. Keep the open team when moving between its list and a doc.
-    const teamId = $.model.activeView === "docs" && $.model.docs.teamId.length > 0
-      ? $.model.docs.teamId
-      : ($.model.tp.activeTeamId ?? "")
+    // Docs belong to a team: the open doc's team for a doc, the chosen team for the list.
+    const openTeamId = $.model.activeView === "docs" ? $.model.docs.teamId : ""
+    const teamId = docId !== null && openTeamId.length > 0
+      ? openTeamId
+      : ($.model.tp.activeTeamId ?? openTeamId)
     if (teamId.length === 0) return $.model
     return $.evolve({
       settingsOpen: false,

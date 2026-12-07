@@ -73,6 +73,19 @@ export const renderAppSidebar = (
       testId: "app-sidebar-projects-btn",
       onSelect: AppMsg.TpOpenedProjects()
     },
+    // A team's docs. Personal has none, so the place shows once a team is chosen.
+    ...(model.tp.activeTeamId !== null && model.authState !== "local_only"
+      ? [
+          {
+            key: "docs",
+            label: "Docs",
+            icon: "file-text" as const,
+            current: model.activeView === "docs",
+            testId: "app-sidebar-docs-btn",
+            onSelect: AppMsg.DocsOpened({ docId: null })
+          }
+        ]
+      : []),
     {
       key: "environments",
       label: "Environments",

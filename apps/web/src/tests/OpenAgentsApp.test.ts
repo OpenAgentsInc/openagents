@@ -5096,6 +5096,42 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
     ])
   })
 
+  it.effect("shows Docs once a team is chosen and opens the team's docs (#14466)", () => {
+    const testLayer = makeAppTestLayer([])
+    return Effect.gen(function* () {
+      resetAppNativeBridgeForTests()
+      const play = yield* HtmlPlay.make(OpenAgentsApp, {})
+      yield* TestHost.settle
+      dispatchAppWorkerEvent({ kind: "auth", state: "signed_in", accountId: "acct_docs", email: "a@b.co", label: "A" })
+      yield* TestHost.settle
+      // Personal has no docs.
+      yield* play.expect(Locator.testId("app-sidebar-docs-btn")).toBeAbsent()
+      dispatchAppLiveTeams("acct_docs", {
+        teams: [
+          {
+            id: "team_docs",
+            name: "Docs Team",
+            slug: "docs-team",
+            description: "",
+            plan: "pro",
+            status: "active",
+            role: "owner",
+            memberCount: 2,
+            // A team with a project becomes the chosen team.
+            projectCount: 1,
+            updatedAtMs: 1_796_235_000_000
+          }
+        ],
+        pendingInvitations: []
+      })
+      yield* TestHost.settle
+      yield* play.click(Locator.testId("app-sidebar-docs-btn"))
+      yield* TestHost.settle
+      yield* play.expect(Locator.testId("app-header-title")).toHaveText("Docs")
+      yield* play.expect(Locator.testId("team-docs-page")).toExist()
+    }).pipe(Effect.provide(testLayer))
+  })
+
   it.effect(
     "live-syncs teams, projects, project workspace, team details, GitHub status, and account profile",
     () => {
