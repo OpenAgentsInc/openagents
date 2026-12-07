@@ -2,6 +2,7 @@ import { UiSchema } from "effect/ui"
 import { Popover as KitPopover } from "effect/ui/kit"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
+import { DimBehind } from "./DimBehind.ts"
 import { Icon } from "./Icon.ts"
 import { shouldSuppressOutsidePressOnWindowRefocus } from "./dom/outsidePressGuard.ts"
 import { ButtonVariant, ControlSize, SemanticColor, type UiSlot } from "./types.ts"
@@ -58,6 +59,7 @@ export const Popover = Html.component({
       },
       view: (popover) =>
         h.div.class("inline-block").children(
+          DimBehind(h, model.open),
           popover
             .trigger({
               element: h.button.class("oa-btn").attrs({
@@ -143,6 +145,7 @@ export const ControlledPopover = <Msg, R = never>(
     },
     view: (popover) =>
       h.div.class("inline-block").children(
+        DimBehind(h, options.open),
         popover
           .trigger({
             element: h.button.class("oa-btn").attrs({

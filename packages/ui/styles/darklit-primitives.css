@@ -1308,6 +1308,7 @@
   }
 
   /* Dim, don't cover: lower what sits behind an open tree or menu. */
+  [data-oa-dim-behind],
   .oa-dimmed {
     opacity: var(--oa-dim, 0.15);
     transition: opacity var(--oa-dur-base, 220ms) var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1));
@@ -1318,6 +1319,7 @@
       animation: none;
     }
     .oa-tree-row,
+    [data-oa-dim-behind],
     .oa-dimmed {
       transition: none;
     }
