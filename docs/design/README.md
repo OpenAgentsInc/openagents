@@ -1,8 +1,24 @@
 # OpenAgents Design System (`docs/design/`)
 
-Canonical design theory, token spec, and icon-centric anti-wordiness playbook for OpenAgents Desktop, Web, Mobile, Shared UI (`@openagentsinc/ui`), and `openagents.com`.
+Canonical design rules, token spec, component library plan, and transition plan for OpenAgents Desktop, Web, Mobile, Shared UI (`@openagentsinc/ui`), and `openagents.com`.
 
-- **[DESIGN-THEORY.md](DESIGN-THEORY.md)** — UI in the limit: the 7 axioms extracted from `OA-Device.png` & `OpenAgents-Deck.pdf`, plus before→limit transformations for our 5 worst-offending panels.
-- **[DESIGN-SYSTEM.md](DESIGN-SYSTEM.md)** — Full `Inter` + Obsidian (`#000000`) specification: type scale, surface/ink ladders, Ring grammar (`○`/`◠`), icon vocabulary, screen blueprints, and `@openagentsinc/ui` contracts.
-- **[COPY-AND-ICON-PLAYBOOK.md](COPY-AND-ICON-PLAYBOOK.md)** — Operational field guide: 5-second deletion test, text-to-icon substitutions, slot budgets (`pnpm audit:wordiness`), and PR review rules.
-- **[tokens.limit.css](tokens.limit.css)** — Drop-in reference CSS token & primitive layer for `packages/ui/styles/`.
+Start with the bible. It states every rule once and links to the rest.
+
+## The system
+
+- **[DESIGN-BIBLE.md](DESIGN-BIBLE.md)**: every rule in one place: the idea, 12 principles, foundations, words, screens, components, accessibility, platforms, review checklist, governance.
+- **[DESIGN-THEORY.md](DESIGN-THEORY.md)**: UI in the limit: the 7 axioms extracted from `OA-Device.png` and `OpenAgents-Deck.pdf`, the 5 corollaries from the reference study, and before-and-after transformations for our 5 worst panels.
+- **[DESIGN-SYSTEM.md](DESIGN-SYSTEM.md)**: full Darklit (`Inter` on `#000000`) specification: type scale, surface and ink ladders, Ring grammar, icon and feature glyph vocabulary, 11 screen blueprints, and `@openagentsinc/ui` contracts.
+- **[COPY-AND-ICON-PLAYBOOK.md](COPY-AND-ICON-PLAYBOOK.md)**: field guide: the 5-second deletion test, text-to-icon substitutions, slot and screen budgets (`pnpm audit:wordiness`), and PR review rules.
+- **[COMPONENT-LIBRARY.md](COMPONENT-LIBRARY.md)**: the decision to build our own library instead of Storybook, its architecture, the full component catalogue, and the specification of every component.
+- **[tokens.limit.css](tokens.limit.css)**: reference CSS tokens and primitives for `packages/ui/styles/`.
+
+## Where we are and how we get there
+
+- **[2026-12-07-GAP-ANALYSIS.md](2026-12-07-GAP-ANALYSIS.md)**: audit of about 160 user-facing surfaces against the system, with scores, evidence, defects found, and 8 owner decisions.
+- **[2026-12-07-TRANSITION-ROADMAP.md](2026-12-07-TRANSITION-ROADMAP.md)**: the 10-phase plan from about 25% to 100% compliance, with work items, exit tests, word ceilings, gates and risks.
+- **[gap/](gap/index.html)**: the gap analysis as a visual page with side-by-side comparisons. Run `python3 -m http.server 4173 --directory docs/design/gap` and open `http://localhost:4173`.
+
+## Reference
+
+- **[REFERENCE-INTERFACE-STUDY.md](REFERENCE-INTERFACE-STUDY.md)**: frame-by-frame study of 13 interface concept videos: what each shows, 20 repeating patterns, and what we adopt, adapt or decline.

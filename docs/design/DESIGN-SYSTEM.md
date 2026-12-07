@@ -1,4 +1,4 @@
-# OpenAgents Design System — Obsidian & Inter (`v2`)
+# OpenAgents Design System — Darklit (`v2`)
 
 Canonical cross-platform design system for **OpenAgents Desktop (`apps/desktop`)**, **Web (`apps/web`)**, **iOS (`apps/ios`)**, **Android (`apps/android`)**, **Shared UI (`packages/ui`)**, and **openagents.com**.
 
@@ -48,7 +48,7 @@ Replace stacked `Title + Description Paragraph` with a single `Inter` line using
 
 ## 2. Color & Surface Architecture
 
-### 2.1 Obsidian Surface Ladder (Default Dark)
+### 2.1 Darklit Surface Ladder (Default Dark)
 
 | Token | Value | Role |
 |---|---|---|
@@ -66,7 +66,7 @@ No heavy borders or drop shadows. Separation comes from `1px` translucent rims:
 | `--oa-hairline` | `rgba(255, 255, 255, 0.08)` | Default card/panel/composer border, rail & spline strokes |
 | `--oa-hairline-subtle` | `rgba(255, 255, 255, 0.05)` | Internal row dividers (e.g., Deck Slide 4 inspector divider) |
 | `--oa-hairline-strong` | `rgba(255, 255, 255, 0.16)` | Hovered control border, focus ring boundary |
-| `--oa-specular-top` | `linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.03) 100%)` | Machined obsidian rim on primary containers & device frames |
+| `--oa-specular-rim` | `linear-gradient(180deg, rgba(255,255,255,0.12) 0%, rgba(255,255,255,0.03) 100%)` | Machined obsidian rim on primary containers & device frames |
 
 ### 2.3 Ink Ladder (Perceptual Contrast on `#000000` / `#09090B`)
 
@@ -88,9 +88,10 @@ Color is **never** used for decorative buttons, link underlines, or loud filled 
 | `--oa-sem-info` | `#7AA2C4` | Subagent / secondary graph node / info (ice-blue ring — Slide 4) |
 | `--oa-sem-warn` | `#F59E0B` | Pending approval / low credits / paused |
 
-### 2.5 Clean Light Mode Parity
-Light mode preserves identical geometry, `Inter` hierarchy, and icon-centric restraint:
-- `--oa-void: #FFFFFF`, `--oa-surface-0: #FAFAFB`, `--oa-surface-1: #F4F4F6`, `--oa-hairline: rgba(0,0,0,0.08)`, `--oa-ink-primary: #09090B`, `--oa-ink-body: #3F3F46`, `--oa-ink-muted: #71717A`.
+**One inverted element.** A view holds at most one ink-filled element (`--oa-ink-primary` fill, `--oa-ink-inverse` text). It marks either the primary action or the current selection, never both.
+
+### 2.5 One Theme: Darklit
+The theme is named **Darklit**. It is the only theme. OpenAgents doesn't ship a light mode (owner decision, 2026-12-07). Don't add `data-theme="light"` rules, `prefers-color-scheme` branches or light values to any surface, including email and server-rendered pages.
 
 ---
 
@@ -113,6 +114,8 @@ A first-class `@openagentsinc/ui` primitive replacing avatars, status pills, and
 | `active` | `10px` solid dot or crisp white ring | None | Selected thread / current node |
 | `semantic` | `10px` hollow circle, `1.25px` semantic stroke | None | Connected (`#4ADE80`), alert (`#F06458`), branch (`#7AA2C4`) |
 | `mark` | Brushed monochrome torus (`OpenAgentsMark`) | Subtle sheen | App icon, top-left brand, idle orb trigger |
+| `person` | `8px` filled dot, `--oa-ink-body` | None | A human participant. A ring is always an agent or a thread. |
+| `phase` | Up to 3 concentric rings, one per finished phase | Outer ring draws in over `220ms` | Onboarding, multi-phase setup, downloads |
 
 ### 3.3 Canonical Chrome Icon Vocabulary
 Use **these icons instead of words** across all surfaces:
@@ -130,6 +133,31 @@ Use **these icons instead of words** across all surfaces:
 | Usage & USD Credits *(v1.0)* | `gauge` / `layers` | `Credits` (1 word; `$48.72` tabular readout on right) — *no Bitcoin/sats/Wallet in v1.0 UI* |
 | Attachments / context | `+` or `paperclip` | **Icon-only** behind composer left trigger |
 
+### 3.4 Feature Glyph Vocabulary
+Every product noun has one glyph and one name. The glyph is the same in navigation, the view dock, panel headers, history rows and hints. Add a noun here before it ships. Draw new glyphs from circles, lines and arcs at the §3.1 stroke.
+
+| Noun | Glyph (`Icon` name) | Name shown |
+|---|---|---|
+| Agent, thread | Ring (`RingGlyph`) | The thread title |
+| Person | Filled dot (`RingGlyph` `person`) | The person's name |
+| Project | `layers` | `Projects` |
+| Team | `rings` (two linked rings, new) | `Teams` |
+| Environment | `box` | `Environments` |
+| Model | `cpu` | `Models` |
+| Connector | `plug` | `Connectors` |
+| Routine | `repeat` | `Routines` |
+| Structure (thread as a rail) | `rail` (vertical line with a branch, new) | `Structure` |
+| Canvas | `grid-dots` (3 by 3 dots, new) | `Canvas` |
+| Changes | `diff` | `Changes` |
+| Files | `folder` | `Files` |
+| Terminal | `terminal` | `Terminal` |
+| Preview | `play` | `Preview` |
+| Voice | `audio-lines` (new) | none (icon only) |
+| Credits | `gauge` (new) | `Credits` |
+| Settings | `sliders` | `Settings` |
+
+**Glyph tile.** Where a glyph stands alone as a target (dock, hint, history row), it sits in a `GlyphTile`: `36px` square on desktop, `44px` hit area on touch, `8px` radius, `1px` `--oa-hairline`, `16px` glyph. The active tile is the view's one inverted element.
+
 ---
 
 ## 4. Layout, Geometry & Motion
@@ -141,12 +169,16 @@ Use **these icons instead of words** across all surfaces:
   - `8px` — Compact controls, row hover washes, inputs.
   - `12px` — Inspector cards (Deck Slide 4), modals, menus.
   - `18–20px` — Floating composer pill (`OA-Device.png` bottom bar).
+  - `24px` — Device and window shell frame only (`--oa-radius-shell`).
   - `9999px` — Ring glyphs, orb trigger, circular avatars.
+- **Edge fade:** A scroll area masks its last `24px` to transparent. Scrollbars show only while scrolling. Lists never end in a hard clip.
 
 ### 4.2 Motion Principles
 - **Critically damped only (`bounce: 0`):** `cubic-bezier(0.22, 1, 0.36, 1)` (swift exit, silent landing).
 - **Durations:** `140ms` hover/opacity shift · `220ms` sidebar slide / inspector reveal · `1100ms` active ring sweep.
 - **Presence Orb:** Smooth organic liquid-chrome deformation in pure black space; degrades to a calm breathing brushed torus ring under `prefers-reduced-motion: reduce`.
+- **Dim, don't cover:** An open menu or tree lowers the content behind it to `15%` opacity over `220ms`. It adds no scrim colour, blur or shadow.
+- **Skeleton fill:** New cards and rows arrive as a `--oa-surface-2` block that fades to content in `220ms`. They don't show a spinner.
 
 ---
 
@@ -168,6 +200,7 @@ Use **these icons instead of words** across all surfaces:
 - **Messages:** Bubble-free `Inter` `14px/22px` in `#A1A1A6` (assistant) and `#F5F5F7` (user). No avatars, no role labels, no boxes.
 - **Execution Rail:** `1px` vertical hairline (`--oa-hairline`) on the left connecting `◠` (active) and `○` (complete/next) steps with **2-word titles** (`Coding agent..`, `Running tests..`, `Opening PR..`). Clicking a step expands tool output inline (Layer 1).
 - **Composer Pill:** Single `48px` dark bar (`--oa-surface-1`, `1px` `--oa-hairline`, `radius: 18px`): left `waveform` icon, placeholder `Ask anything`, right `↑` arrow. Model/folder selectors sit as whisper-quiet ghost icons or inside `···` — never colorful pill clusters.
+- **Focus mode:** One shortcut hides both sidebars and the header actions. The Ring and the composer stay. The Ring opens the connector tree (§5.7).
 
 ### 5.4 Spatial Graph & Inspector (`OpenAgents-Deck.pdf` Slide 4)
 - **Left rail:** Minimal mode list (`12px Inter`, active item highlighted `#F5F5F7` with `1px` horizontal tick).
@@ -177,6 +210,9 @@ Use **these icons instead of words** across all surfaces:
   - ≤ 4 concise bullets (`≤ 5` words each)
   - 1 single-line summary (`≤ 12` words)
   - 1 full-width state button (`✓ Added`, `Connect`, `Run`)
+- **Labels on demand:** A graph with more than 7 nodes hides node labels while work runs and shows a pill label on hover or focus.
+- **Graph composes input:** Selecting nodes adds them to the composer as context chips. Selection uses `--oa-ink-primary` against `--oa-ink-faint`, not colour.
+- **Dot grid:** A `1px` dot grid on a `24px` pitch marks a surface that pans. Don't use it on a fixed surface.
 
 ### 5.5 Settings & Configuration (Anti-Bloat Contract)
 - **Flat hairline rows**, not stacked boxes-inside-boxes.
@@ -188,6 +224,38 @@ Use **these icons instead of words** across all surfaces:
 - **Hero (`/`):** Pure `#000000`, machined Ring mark, 4–6 word `Inter` display headline (`One agent. Every device.`), 1-line subtitle (`≤ 14` words), single OS-detected download row, quiet secondary links.
 - **Feature & Pricing Sections (`/`, `/pricing`, `/about`):** Adopt the **Deck Slide 5–6 Radial Spline Layout** — central OpenAgents Ring branching via `1px` Bezier curves into 4–6 **two-tone single-line statements** (`Local` `free forever, bring your own keys` · `Cloud` `pay-as-you-go USD credits`). Zero 4-column enterprise prose tables.
 
+### 5.7 Connector Tree Navigation
+Source: [REFERENCE-INTERFACE-STUDY.md](REFERENCE-INTERFACE-STUDY.md) §1.1.
+- **Trigger:** The Ring at the top left, on phone and in focus mode. `⌘K` opens the same tree with a search row.
+- **Structure:** Roots in `--oa-ink-body`. Children hang from a `1px` `--oa-tree-line` connector with an `8px` elbow. Row pitch `22px`, indent `20px`, text `--text-ui`.
+- **Limits:** At most 5 roots, 6 children per level, 3 levels. Labels are 1 or 2 words. One branch is open at a time.
+- **Focus:** The focused row is `--oa-ink-primary`. Nothing else changes. No row background.
+- **Densities:** The same list renders as the tree, as a rail of `GlyphTile` plus label, and as tiles only. The rail fades at both ends.
+- **OpenAgents roots:** `Threads`, `Projects`, `Agents`, `Settings`. `Credits` and `Profile` are children of `Settings` on phone and the sidebar footer on desktop.
+
+### 5.8 Hint Triad
+- **Form:** `GlyphTile`, the item name in `--oa-ink-primary`, and one sentence in `--oa-ink-muted`, at most 12 words and `20ch` wide.
+- **When:** Hover after `300ms`, keyboard focus, or long press. One hint at a time.
+- **Where:** Beside the tree, or in place of a tooltip for settings rows and dock tiles.
+- **Replaces:** `ItemDescription`, section subtitles and multi-sentence tooltips.
+
+### 5.9 Thread Views and the View Dock
+- **Dock:** A row of `GlyphTile`s above the composer on phone and at the right of the header on desktop. At most 6 tiles. The active tile is inverted.
+- **Views:** `Thread` (the stream), `Structure`, `Canvas`, `Changes`, `Files`, `Terminal`. Each replaces the content area. None opens a second column by default.
+- **Panel header:** Glyph, one word, `×`. Nothing else.
+- **Structure view:** An `ExecutionRail` of typed rows: `GlyphTile` on the rail, a type word in `--oa-ink-muted` (`Prompt`, `Plan`, `Edit`, `Test`, `PR`), then the content in `--oa-ink-primary`, truncated to one line, then `>`. Where the agent offered options, the rail curves into sub-nodes: `●` chosen, `○` not chosen. A dotted segment marks a gap of more than 10 minutes. `+ Branch` at the end forks the thread.
+- **Canvas view:** The same rows as cards on a dot grid, joined by `1px` elbows with an `8px` radius. Long content fades at the bottom of its card.
+- **Wide screens:** The views may also appear as a column of cards at the right. The column scrolls as one and fades at its edges.
+
+### 5.10 Value Chips and Word Switchers
+- **Value chip:** A control that shows its own value: `Weekly ⌄`, `Opus ⌄`, `main ⌄`. `1px` hairline, `8px` radius, `--text-ui`, no label, no colour. Use it instead of a labelled select when the value explains itself.
+- **Word switcher:** 2 or 3 one-word modes of a single surface (`Text` `Voice`). The active word is `--oa-ink-primary`. The rest are `--oa-ink-faint`. It is never a global mode switch. OpenAgents has one conversation surface, with no Chat, Work or Code modes.
+
+### 5.11 Suggestion Cards
+- **Form:** `×` on the left, a title of at most 8 words, `>` on the right, and one line of at most 16 words in `--oa-ink-muted`. `--oa-surface-1`, `12px` radius, no border.
+- **Rules:** Always dismissable. Always sourced: the header names where they come from in at most 3 words (`From this repo`). At most 4 visible. No lead-in sentence.
+- **Motion:** A dismissed card slides out and the stack closes in `220ms`.
+
 ---
 
 ## 6. `@openagentsinc/ui` Implementation Contracts
@@ -197,7 +265,7 @@ To enforce this system structurally in code (not just taste):
 1. **Typography base (`packages/ui/styles/variables-semantic.css` & `tokens-standalone.css`):**
    - Bundle/load `Inter Variable` and put `"Inter Variable", "Inter"` first in `--font-sans`.
    - Remove unnecessary `--font-mono` overrides on non-code chrome in `ai-elements.css` and `app-shell.css`.
-2. **Obsidian default theme (`packages/ui/styles/color-themes.css` & `packages/ui/src/Theme.ts`):**
+2. **Darklit default theme (`packages/ui/styles/color-themes.css` & `packages/ui/src/Theme.ts`):**
    - Set default ground to `#000000` (`--oa-void`) with `#09090B` / `#0E0E11` obsidian planes and `rgba(255,255,255,0.08)` hairlines.
 3. **New core primitives (`packages/ui/src/`):**
    - `RingGlyph.ts` (`idle | working | active | semantic`, `10–14px`, `1.25px` stroke).
@@ -209,11 +277,17 @@ To enforce this system structurally in code (not just taste):
    - Cap `Badge` count to **≤ 1** per card header (prefer `RingGlyph` semantic stroke instead of badges).
    - Gate all UI PRs with `pnpm audit:wordiness --baseline docs/audits/2026-12-07-ui-wordiness-baseline.json --max-words <ratchet>`.
 
+5. **Reference-study primitives (`packages/ui/src/`):**
+   - `GlyphTile.ts` (§3.4), `ConnectorTree.ts` (§5.7), `HintTriad.ts` (§5.8), `ViewDock.ts` and `PanelHeader.ts` (§5.9), `ValueChip.ts` and `WordSwitcher.ts` (§5.10), `SuggestionCard.ts` (§5.11), `EdgeFade` (a `ScrollArea` option), `SplineGraph.ts` and `InspectorCard.ts` (§5.4).
+   - `RingGlyph` gains the `person` and `phase` states.
+   - `ExecutionRail` gains typed rows, the branch form and the dotted gap segment.
+6. **Component library:** Every primitive ships with stories in the in-repo library. See [COMPONENT-LIBRARY.md](COMPONENT-LIBRARY.md).
+
 ---
 
 ## 7. Cross-Platform Parity
 
-| Surface | Shell | How Obsidian & Inter Applies |
+| Surface | Shell | How Darklit Applies |
 |---|---|---|
 | **Web (`apps/web`)** | `@effect/ui` + Tailwind | Directly consumes `packages/ui/styles/` + `Inter Variable` |
 | **Desktop (`apps/desktop`)** | Electron + `apps/web` renderer | Identical renderer; frameless `#000000` macOS/Windows titlebar (`windowBackgroundHex: "#000000"`) |

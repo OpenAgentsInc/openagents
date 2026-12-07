@@ -1,12 +1,12 @@
 /* ==========================================================================
-   OpenAgents Design System v2 — Obsidian & Inter Limit-State Token Spec
+   OpenAgents Design System v2 — Darklit Limit-State Token Spec
    Reference stylesheet for packages/ui/styles/ adoption.
    Visual canon: OA-Device.png & OpenAgents-Deck.pdf (Slides 1-8).
    ========================================================================== */
 
 @layer oa.tokens {
-  :root,
-  :root[data-theme="dark"] {
+  /* Darklit is the only theme. There is no light mode. */
+  :root {
     /* Typography — Inter Variable base; monospace strictly for code & tabular data */
     --font-sans: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     --font-mono: "JetBrains Mono", "Commit Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -19,7 +19,7 @@
     --text-micro: 0.75rem;        /* 12px / 16px */
     --text-code: 0.78125rem;      /* 12.5px / 20px */
 
-    /* Obsidian Surface Ladder */
+    /* Darklit Surface Ladder */
     --oa-void: #000000;
     --oa-surface-0: #09090b;
     --oa-surface-1: #0e0e11;
@@ -81,21 +81,6 @@
     --color-border-strong: var(--oa-hairline-strong);
   }
 
-  :root[data-theme="light"] {
-    --oa-void: #ffffff;
-    --oa-surface-0: #fafafb;
-    --oa-surface-1: #f4f4f6;
-    --oa-surface-2: #ececef;
-    --oa-surface-3: #e2e2e7;
-    --oa-hairline-subtle: rgba(0, 0, 0, 0.05);
-    --oa-hairline: rgba(0, 0, 0, 0.09);
-    --oa-hairline-strong: rgba(0, 0, 0, 0.18);
-    --oa-ink-primary: #09090b;
-    --oa-ink-body: #3f3f46;
-    --oa-ink-muted: #71717a;
-    --oa-ink-faint: #a1a1aa;
-    --oa-ink-inverse: #ffffff;
-  }
 }
 
 /* ==========================================================================
@@ -174,7 +159,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  height: 46px;
+  height: 48px;
   padding: 0 12px 0 14px;
   background: var(--oa-surface-1);
   border: 1px solid var(--oa-hairline);
@@ -201,4 +186,145 @@
     animation: none;
     border-top-color: var(--oa-ink-primary);
   }
+}
+
+
+/* ==========================================================================
+   Reference-Study Extensions (REFERENCE-INTERFACE-STUDY.md, DESIGN-SYSTEM
+   §3.4, §4, §5.7-5.11)
+   ========================================================================== */
+
+@layer oa.tokens {
+  :root {
+    --oa-tree-row: 22px;
+    --oa-tree-indent: 20px;
+    --oa-tree-elbow: 8px;
+    --oa-tree-line: rgba(255, 255, 255, 0.3);
+    --oa-tile: 36px;
+    --oa-dock-tile: 32px;
+    --oa-dim: 0.15;
+    --oa-fade: 24px;
+    --oa-grid-pitch: 24px;
+    --oa-grid-dot: rgba(255, 255, 255, 0.08);
+  }
+}
+
+/* Glyph tile: dock, hint, history row */
+.oa-glyph-tile {
+  display: inline-grid;
+  place-items: center;
+  width: var(--oa-tile);
+  height: var(--oa-tile);
+  border: 1px solid var(--oa-hairline);
+  border-radius: var(--oa-radius-control);
+  color: var(--oa-ink-body);
+  transition: color var(--oa-dur-fast) var(--oa-ease),
+    background-color var(--oa-dur-fast) var(--oa-ease);
+}
+.oa-glyph-tile[aria-pressed="true"],
+.oa-glyph-tile[aria-current="true"] {
+  background: var(--oa-ink-primary);
+  border-color: transparent;
+  color: var(--oa-ink-inverse);
+}
+
+/* Connector tree navigation */
+.oa-tree {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-ui);
+  color: var(--oa-ink-muted);
+}
+.oa-tree li {
+  position: relative;
+  min-height: var(--oa-tree-row);
+  line-height: var(--oa-tree-row);
+}
+.oa-tree .oa-tree {
+  padding-left: var(--oa-tree-indent);
+}
+.oa-tree .oa-tree > li::before {
+  content: "";
+  position: absolute;
+  left: calc(var(--oa-tree-indent) * -0.6);
+  top: calc(var(--oa-tree-row) * -0.5);
+  width: calc(var(--oa-tree-indent) * 0.45);
+  height: var(--oa-tree-row);
+  border-left: 1px solid var(--oa-tree-line);
+  border-bottom: 1px solid var(--oa-tree-line);
+  border-bottom-left-radius: var(--oa-tree-elbow);
+}
+.oa-tree [aria-current="true"],
+.oa-tree a:hover,
+.oa-tree a:focus-visible {
+  color: var(--oa-ink-primary);
+}
+
+/* Hint triad: explain on focus */
+.oa-hint {
+  display: grid;
+  grid-template-columns: var(--oa-tile) minmax(0, 20ch);
+  gap: 2px 12px;
+  font-size: var(--text-micro);
+  line-height: 1.35;
+  color: var(--oa-ink-muted);
+}
+.oa-hint > .oa-glyph-tile { grid-row: span 2; }
+.oa-hint > strong { color: var(--oa-ink-primary); font-weight: 500; }
+
+/* Dim, don't cover */
+.oa-dimmed {
+  opacity: var(--oa-dim);
+  transition: opacity var(--oa-dur-base) var(--oa-ease);
+}
+
+/* Edge fade for scroll areas */
+.oa-edge-fade {
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--oa-fade),
+    #000 calc(100% - var(--oa-fade)),
+    transparent 100%
+  );
+}
+
+/* Pannable canvas ground */
+.oa-dot-grid {
+  background-image: radial-gradient(var(--oa-grid-dot) 1px, transparent 1px);
+  background-size: var(--oa-grid-pitch) var(--oa-grid-pitch);
+}
+
+/* Value chip: the value is the control */
+.oa-value-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--oa-hairline);
+  border-radius: var(--oa-radius-control);
+  font-size: var(--text-ui);
+  color: var(--oa-ink-body);
+}
+
+/* Word switcher: 2 or 3 modes of one surface */
+.oa-word-switcher {
+  display: inline-flex;
+  gap: 20px;
+  font-size: var(--text-body);
+  color: var(--oa-ink-faint);
+}
+.oa-word-switcher [aria-selected="true"] { color: var(--oa-ink-primary); }
+
+/* Rail gap: time passed */
+.oa-rail-gap {
+  border-left: 1px dotted var(--oa-hairline-strong);
+  height: 24px;
+  margin-left: 4.5px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oa-dimmed { transition: none; }
 }

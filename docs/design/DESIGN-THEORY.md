@@ -3,7 +3,7 @@
 > **Thesis:** Traditional software UI is a cockpit of forms, cards, and explanatory paragraphs built for humans executing every step manually. As agent intelligence approaches abundance, the interface converges to a **quiet obsidian instrument**: pure void, living presence, hairline geometry, `Inter` typography, and symbols that replace prose.
 
 - **Visual Canon:** `OA-Device.png` (3-screen mobile instrument: Sidebar, Presence Orb, Active Thread) and `OpenAgents-Deck.pdf` (Slides 1–8: Machined Ring mark, Obsidian surfaces, Two-Tone inline typography, Radial Bezier Graph, On-Demand Inspector Card).
-- **Typographic Base:** `Inter` Variable (`300–600`) across Desktop, Web, Mobile, and Website. Monospace strictly for code, diffs, terminal output, and tabular numbers.
+- **Typographic Base:** `Inter` Variable (`300–600`) across Desktop, Web, Mobile, and Website. Monospace strictly for code, diffs, and terminal output. Numbers use `Inter` with `tabular-nums`.
 - **Quantitative Floor:** Coupled directly to [docs/audits/2026-12-07-ui-wordiness-audit.md](../audits/2026-12-07-ui-wordiness-audit.md) (`pnpm audit:wordiness` — target ≥ 50% visible word cut: `17,372 → ≤ 8,686`).
 
 ---
@@ -37,7 +37,7 @@ Adding a helper sentence below a heading almost always *lowers* clarity. Removin
 ### Axiom 2 — The Ring (`○`) Is the Universal Agent Primitive
 - **Reference:** The machined brushed-metal torus mark (Deck Slides 1, 2, 5, 6, 8), every sidebar row in `OA-Device.png`, every graph node on Slide 4, and the section kickers on Slides 5–6.
 - **Rule:** One geometric glyph — a `10–14px` hollow circle (`1.25px` stroke) — unifies agents, threads, timeline steps, and graph nodes:
-  - `○` (dim hairline `rgba(255,255,255,0.32)`): idle thread / ready agent / pending step.
+  - `○` (dim hairline `--oa-ink-faint`, `#48484D`): idle thread / ready agent / pending step.
   - `◠` (bright `#F5F5F7`, rotating open arc): active execution (`Coding..`, `Running..`, `Thinking..`).
   - `●` (soft filled node): active selection or terminal branch point (Slide 4).
   - **Colored `1.25px` ring stroke** (emerald `#4ADE80`, coral `#F06458`, ice-blue `#7AA2C4`): semantic domain or status — replacing filled colored pill badges across the entire product.
@@ -54,7 +54,7 @@ Adding a helper sentence below a heading almost always *lowers* clarity. Removin
 ### Axiom 4 — Two-Tone `Inter` (Luminance *Is* Hierarchy)
 - **Reference:** `OpenAgents-Deck.pdf` Slides 5 & 6 (`Bitcoin's applied AI Lab` in bright white + `based in Austin, Texas` in muted grey on **one single line**), and Slide 3 (`New conversation` muted above `Would you like to learn about what I can do?` bright).
 - **Rule:** `Inter` Variable (`300–600`) is the base typeface everywhere. Instead of bold `18px` headings stacked over `12px` multi-sentence grey descriptions, pair a **bright lead phrase (`#F5F5F7`)** with a **muted inline qualifier (`#6E6E73`)** on a single calm line.
-- **Monospace discipline:** Monospace appears *only* in code blocks, diffs, terminal output, and `tabular-nums` values (`$48.72`, `12/50`, `42ms`). Never use monospace for general UI prose or marketing.
+- **Monospace discipline:** Monospace appears *only* in code blocks, diffs, and terminal output. Numeric values (`$48.72`, `12/50`, `42ms`) use `Inter` with `tabular-nums`. Never use monospace for general UI prose or marketing.
 
 ### Axiom 5 — Kinetic Presence Over Text Status
 - **Reference:** `OA-Device.png` center screen & Deck Slide 3.
@@ -93,8 +93,43 @@ OpenAgents previously drafted [Institute Noir](../web/2026-11-27-institute-noir-
 - **Kept:** True `#000000` obsidian ground, monochrome restraint, hairline `1px` borders, zero blue brand chrome, emerald/semantic restraint, critically damped (`bounce: 0`) motion.
 - **Upgraded:**
   - `Commit Mono` everywhere → **`Inter` Variable as the base UI typeface** (monospace strictly for code/diffs/terminal/numbers).
-  - `0px` rigid boxed grids → **sculptural obsidian planes with subtle radii** (`10px` controls, `14px` inspectors, `20px` composer pill, `9999px` rings/orbs) matching `OA-Device.png` and `OpenAgents-Deck.pdf`.
+  - `0px` rigid boxed grids → **sculptural obsidian planes with subtle radii** (`8px` controls, `12px` inspectors, `18–20px` composer pill, `9999px` rings/orbs) matching `OA-Device.png` and `OpenAgents-Deck.pdf`.
   - Boxed text-heavy sections → **icon-centric chrome, Ring glyphs (`○`/`◠`), hairline rails/splines, and the Presence Orb**.
   - Mandatory subtitles → **two-tone inline typography & progressive disclosure (`···`)**.
 
 For exact tokens, typography scale, icon grammar, component contracts, and CSS implementation, see [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md), [COPY-AND-ICON-PLAYBOOK.md](COPY-AND-ICON-PLAYBOOK.md), and [tokens.limit.css](tokens.limit.css).
+
+
+---
+
+## 5. Extensions from the Reference Interface Study
+
+A frame-by-frame study of 13 concept videos ([REFERENCE-INTERFACE-STUDY.md](REFERENCE-INTERFACE-STUDY.md)) confirms the seven axioms and adds five corollaries. Each corollary extends an axiom. None replaces one.
+
+### Corollary 8: Navigation grows from the Ring (extends Axiom 2)
+- **Observation:** In the references, the brand ring is the menu. A text tree with curved `1px` connectors grows out of it. The same destinations also appear as an icon rail with labels and as icons only.
+- **Rule:** One destination list drives three densities: connector tree, labelled rail, icon rail. A level holds at most 6 items. A label is 1 or 2 words. One branch is open at a time.
+- **Anti-pattern:** A second navigation system (a command list with 30 long labels, a tab bar, a settings sidebar) that names the same places differently.
+
+### Corollary 9: Explain on focus, never by default (extends Axiom 6)
+- **Observation:** The references explain every item, but only the one being pointed at: glyph tile, name, one sentence.
+- **Rule:** Explanation is Layer 1. It appears on hover, keyboard focus or long press, as a `HintTriad` of at most 12 words. A surface never shows two hints at once.
+- **Anti-pattern:** A description under every row. 99 `ItemDescription` calls exist today.
+
+### Corollary 10: One feature, one glyph, one word, one sentence (extends Axiom 3)
+- **Observation:** Each feature in the references has a single glyph, a one-word name and a sentence of 8 to 11 words. The glyph is the same in the menu, the dock, the panel header, the history row and the hint.
+- **Rule:** Every product noun gets exactly one glyph and one name, registered in DESIGN-SYSTEM §3.4. If a feature can't be described in 12 words, it's two features.
+- **Anti-pattern:** "External Delegates — Claude Code (Agent SDK)".
+
+### Corollary 11: One conversation, several views (extends Axiom 7)
+- **Observation:** The references show the same conversation as a stream, a branching rail, a canvas of linked cards and a radial graph, behind one row of glyphs.
+- **Rule:** A thread has views, not side panels. The view dock switches the whole content area. A view has a one-word name and the same header: glyph, word, close.
+- **Anti-pattern:** Seven labelled buttons in a right sidebar, each opening a different pane.
+
+### Corollary 12: Focus dims the rest (extends Axiom 1)
+- **Observation:** When a menu opens in the references, the content behind it drops to about 15% brightness. No panel or coloured scrim appears. When agents work, their labels fade and return on hover.
+- **Rule:** Emphasis comes from dimming what isn't in focus, not from adding surfaces, borders or colour. At most one element on a view is inverted (ink fill).
+- **Anti-pattern:** A modal with a drop shadow and a blur over a grey scrim.
+
+### What we decline
+The references use a photoreal face for presence, tinted control chips, and coloured graph selection. OpenAgents keeps the abstract Orb (Axiom 5), monochrome chips, and luminance for selection (§2.4).

@@ -32,6 +32,31 @@ Before shipping any UI string, run it through this filter in order:
 
 *Accessibility rule:* `aria-label` and `alt` are **protected** and excluded from the word-cut target. Cut *visual* noise, never screen-reader clarity.
 
+### 2.1 Budgets Added by the Reference Study
+
+| Slot | Max Words | Bad (Current) | Good (Limit State) |
+|---|---:|---|---|
+| **Nav or tree label** | **≤ 2** | `Sandbox Environments & Pre-cloned Repos` (5w) | `Environments` (1w) |
+| **Panel header** | **1** | `Inspect — Who Did What (Audit Log)` (6w) | `History` (1w) |
+| **Hint (on focus only)** | **≤ 12** | `Delegate specialized complex tasks to Claude Code via the delegate_claude tool...` (23w, always visible) | `Hand a task to Claude Code.` (6w, on focus) |
+| **Feature sentence** | **≤ 12** | A 58-word mission paragraph | `One coding workspace across cloud and desktop.` (7w) |
+| **Suggestion title / body** | **≤ 8 / ≤ 16** | — | `Fix the failing test?` / `auth.test.ts fails on the token refresh path.` |
+| **History row type word** | **1** | `Worked for 12s · ran 3 commands · edited 2 files` | `Edit` + `auth.ts` |
+| **Value chip** | **≤ 2** | `Execution Mode: Ask (Approval Gated)` | `Ask ⌄` |
+
+**Screen budgets.** Count the words visible at rest, without hover.
+
+| Screen | Budget |
+|---|---:|
+| Voice | 0 |
+| Empty chat | ≤ 5 (plus the sidebar) |
+| Navigation open | ≤ 20 |
+| Settings section | ≤ 4 per row, no subtitles |
+| Inspector card | ≤ 35 |
+| Website hero | ≤ 25 |
+
+**The system names things.** Threads, agents, projects and routines get a generated name of 1 to 3 words. Never ask for a name before work can start. The user can rename later.
+
 ---
 
 ## 3. Text-to-Icon Substitution Table
@@ -62,6 +87,11 @@ Reject UI PRs that introduce any of these:
 - **Instructional placeholders (> 5 words):** Placeholders show an example (`xoxb-...`, `Ask anything`), never a manual.
 - **Long parentheticals (`>= 5` words inside `(...)`):** Move conditions to a hover/footnote or delete them.
 - **Mid-dot cramming (`>= 2` `·` separators in one line):** Keep rows to at most 1 separator (`Primary · Muted`).
+- **Always-visible explanations:** A description that could be a hint on focus (`HintTriad`) must be one.
+- **Lead-in sentences:** `Here are some suggestions based on…` repeats the header. Delete it.
+- **Internals on the surface:** Protocol names (`BEP 52`, `NIP-98`, `PKCE`), ciphers (`AES-256-GCM`), env vars, flags, IDs, engine and hosting names (`Psionic`, `Cloud Run`, `Convex`) belong in `Advanced`, logs or docs.
+- **A second name for the same place:** Navigation, command palette, headers and docs use the one name registered in DESIGN-SYSTEM §3.4.
+- **"Sign in":** The product says `Log in` and `Log out`.
 - **Retired/non-v1 terminology:** Never display `Wallet`, `sats`, `Bitcoin`, or `Lightning` in v1.0 product UI (USD credits only).
 
 ---

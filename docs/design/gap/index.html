@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<title>OpenAgents design gap</title>
+<link rel="preconnect" href="https://rsms.me/">
+<link rel="stylesheet" href="https://rsms.me/inter/inter.css">
+<style>
+:root{
+  --void:#000;--s0:#09090B;--s1:#0E0E11;--s2:#141418;--s3:#1C1C21;
+  --hs:rgba(255,255,255,.05);--h:rgba(255,255,255,.08);--hx:rgba(255,255,255,.16);
+  --p:#F5F5F7;--b:#A1A1A6;--m:#78787E;--f:#48484D;
+  --ok:#4ADE80;--al:#F06458;--in:#7AA2C4;--wa:#F59E0B;
+  --ease:cubic-bezier(.22,1,.36,1);
+}
+*{box-sizing:border-box}
+html{background:var(--void);color:var(--b);font-family:"Inter var",Inter,-apple-system,system-ui,sans-serif;font-feature-settings:"cv02","cv03","cv04","cv11";font-size:14px;line-height:22px;-webkit-font-smoothing:antialiased;scroll-behavior:smooth}
+body{margin:0}
+a{color:var(--p);text-decoration:none;border-bottom:1px solid var(--hx)}
+h1,h2,h3{color:var(--p);font-weight:500;margin:0}
+h1{font-size:32px;line-height:38px;letter-spacing:-.02em}
+h2{font-size:20px;line-height:26px;letter-spacing:-.01em}
+h3{font-size:15px;line-height:21px}
+p{margin:0}
+.num{font-variant-numeric:tabular-nums}
+.wrap{max-width:1240px;margin:0 auto;padding:0 32px}
+nav{position:sticky;top:0;z-index:5;background:rgba(0,0,0,.86);backdrop-filter:blur(8px);border-bottom:1px solid var(--hs)}
+nav .wrap{display:flex;gap:24px;align-items:center;height:48px;font-size:13px}
+nav a{border:0;color:var(--m)}nav a:hover{color:var(--p)}
+.ring{display:inline-block;width:10px;height:10px;border-radius:50%;border:1.25px solid var(--f);flex:none}
+.ring.on{border-color:var(--p)}.ring.ok{border-color:var(--ok)}.ring.al{border-color:var(--al)}.ring.wa{border-color:var(--wa)}.ring.in{border-color:var(--in)}
+.ring.work{border-color:var(--p);border-bottom-color:transparent;animation:spin 1.1s linear infinite}
+.ring.big{width:18px;height:18px;border-width:2px;border-color:var(--p)}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.ring.work{animation:none}}
+section{padding:72px 0;border-bottom:1px solid var(--hs)}
+.lead{color:var(--m);max-width:62ch;margin-top:8px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin-top:40px;border-top:1px solid var(--h)}
+.stat{padding:20px 20px 20px 0;border-bottom:1px solid var(--hs)}
+.stat b{display:block;color:var(--p);font-weight:500;font-size:32px;line-height:38px;letter-spacing:-.02em}
+.stat span{color:var(--m);font-size:13px}
+/* bars */
+.bars{margin-top:32px}
+.bar{display:grid;grid-template-columns:230px 1fr 56px;gap:16px;align-items:center;height:32px;border-bottom:1px solid var(--hs);font-size:13px}
+.bar .n{color:var(--p)}.bar .n small{color:var(--m);font-size:12px;margin-left:8px}
+.track{position:relative;height:6px;background:var(--s2);border-radius:9999px}
+.track i{position:absolute;inset:0 auto 0 0;background:var(--p);border-radius:9999px}
+.track u{position:absolute;top:-4px;bottom:-4px;width:1px;background:var(--b)}
+.bar .v{text-align:right;color:var(--p)}
+.legend{display:flex;gap:24px;color:var(--m);font-size:12px;margin-top:12px}
+.legend i{display:inline-block;width:18px;height:6px;border-radius:9999px;background:var(--p);margin-right:6px;vertical-align:middle}
+.legend i.t{background:var(--s3)}.legend i.l{width:1px;height:12px;background:var(--b)}
+/* comparison */
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--h);border:1px solid var(--h);border-radius:12px;overflow:hidden;margin-top:20px}
+.cmp>div{background:var(--void);min-width:0}
+.cmp .hd{display:flex;justify-content:space-between;padding:10px 16px;font-size:12px;color:var(--m);border-bottom:1px solid var(--hs)}
+.cmp .hd b{color:var(--p);font-weight:450}
+.cmp img{display:block;width:100%;height:auto}
+.case{margin-top:56px}
+.case .meta{display:flex;gap:16px;align-items:baseline;flex-wrap:wrap}
+.case .meta span{color:var(--m);font-size:13px}
+.stage{padding:28px 24px;min-height:150px;display:flex;align-items:center;justify-content:center}
+.fails{padding:10px 16px;border-top:1px solid var(--hs);font-size:12px;color:var(--m)}
+.fails b{color:var(--b);font-weight:400}
+/* ---- "now" look: Institute Noir values from the audit ---- */
+.now{--bg:#0a0a0c;--side:#020203;--bd:#2a2a2e;--tx:#e6e6e6;--mu:#8a8a90;--em:#10b981;--mono:ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--bg)!important;color:var(--tx);font-family:-apple-system,system-ui,sans-serif}
+.now .card{border:1px solid var(--bd);background:#111114;border-radius:6px;box-shadow:0 8px 24px rgba(0,0,0,.5)}
+.now .badge{display:inline-block;font:600 10px/16px var(--mono);text-transform:uppercase;letter-spacing:.06em;padding:1px 6px;border-radius:4px}
+.now .g{background:rgba(16,185,129,.18);color:#34d399}.now .y{background:rgba(245,158,11,.18);color:#fbbf24}.now .r{background:#dc2626;color:#fff}.now .bl{background:rgba(59,130,246,.2);color:#60a5fa}.now .gr{background:#222;color:#aaa}
+.now .btn{font:600 12px/1 -apple-system,sans-serif;padding:8px 12px;border-radius:6px;border:1px solid var(--bd);background:#1a1a1e;color:var(--tx)}
+.now .btn.pri{background:var(--em);border-color:var(--em);color:#04130d}
+.now .mono{font-family:var(--mono);font-size:11px;color:var(--mu)}
+.now .eyebrow{font:600 10px/1 var(--mono);text-transform:uppercase;letter-spacing:.12em;color:var(--mu)}
+.now .spin{width:14px;height:14px;border:2px solid #333;border-top-color:var(--em);border-radius:50%;animation:spin .7s linear infinite;display:inline-block}
+/* ---- v2 pieces ---- */
+.v2 .row{display:flex;align-items:center;gap:10px;height:36px;border-bottom:1px solid var(--hs);font-size:13px}
+.v2 .row b{color:var(--p);font-weight:450}.v2 .row span{color:var(--m)}.v2 .row .sp{flex:1}
+.v2 .btn{font-size:13px;padding:0 12px;height:32px;line-height:30px;border-radius:8px;border:1px solid var(--h);color:var(--p);background:none;display:inline-block}
+.v2 .btn.pri{background:var(--p);color:#000;border-color:transparent}
+.v2 .composer{display:flex;align-items:center;gap:12px;height:48px;padding:0 14px;background:var(--s1);border:1px solid var(--h);border-radius:18px;color:var(--m);width:100%}
+.v2 .up{width:28px;height:28px;border-radius:50%;background:var(--p);color:#000;display:grid;place-items:center;font-size:14px}
+.sw{display:flex;gap:0;border-radius:8px;overflow:hidden;border:1px solid var(--h)}
+.sw i{flex:1;height:44px}
+.col{display:flex;flex-direction:column;gap:10px;width:100%;max-width:440px}
+svg.ic{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;flex:none}
+/* tables */
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:24px}
+th{text-align:left;color:var(--m);font-weight:400;padding:8px 12px 8px 0;border-bottom:1px solid var(--h)}
+td{padding:9px 12px 9px 0;border-bottom:1px solid var(--hs);vertical-align:top}
+td:first-child{color:var(--p)}td.r,th.r{text-align:right}
+td code,p code{font:12.5px/20px "JetBrains Mono",ui-monospace,Menlo,monospace;color:var(--b)}
+/* roadmap */
+.phases{display:grid;grid-template-columns:repeat(10,1fr);gap:1px;background:var(--h);border:1px solid var(--h);border-radius:12px;overflow:hidden;margin-top:32px}
+.ph{background:var(--void);padding:14px 12px 16px;display:flex;flex-direction:column;gap:6px;min-height:230px}
+.ph .k{color:var(--m);font-size:12px}.ph b{color:var(--p);font-weight:450;font-size:13px;line-height:18px}
+.ph .pc{margin-top:auto;color:var(--p);font-size:20px;letter-spacing:-.01em}
+.ph .col2{height:64px;display:flex;align-items:flex-end}
+.ph .col2 i{display:block;width:100%;background:var(--p);border-radius:2px 2px 0 0;opacity:.9}
+.ph small{color:var(--m);font-size:12px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:48px}
+footer{padding:40px 0 80px;color:var(--m);font-size:12px}
+@media (max-width:900px){.stats{grid-template-columns:1fr 1fr}.cmp,.two{grid-template-columns:1fr}.phases{grid-template-columns:repeat(2,1fr)}.bar{grid-template-columns:130px 1fr 44px}.wrap{padding:0 20px}}
+</style>
+</head>
+<body>
+<nav><div class="wrap">
+  <span class="ring big" aria-hidden="true"></span>
+  <a href="#areas">Areas</a><a href="#screens">Screens</a><a href="#parts">Parts</a><a href="#measures">Measures</a><a href="#words">Words</a><a href="#roadmap">Roadmap</a><a href="#defects">Defects</a><a href="#decisions">Decisions</a>
+</div></nav>
+
+<section><div class="wrap">
+  <h1>Design gap</h1>
+  <p class="lead">Where the OpenAgents UI stands against the Darklit system, measured on <code>ee068874ff</code> on December 7, 2026. Left is today. Right is full compliance.</p>
+  <div class="stats">
+    <div class="stat"><b class="num">25%</b><span>compliant today</span></div>
+    <div class="stat"><b class="num">160</b><span>surfaces audited</span></div>
+    <div class="stat"><b class="num">17,372</b><span>visible words, target 8,686</span></div>
+    <div class="stat"><b class="num">0</b><span>v2 tokens in code</span></div>
+  </div>
+</div></section>
+
+<section id="areas"><div class="wrap">
+  <h2>Compliance by area</h2>
+  <p class="lead">The share of the 18 rules each area already meets.</p>
+  <div class="bars" id="areaBars"></div>
+</div></section>
+
+<section id="screens"><div class="wrap">
+  <h2>Five screens</h2>
+  <p class="lead">Screenshots of the live product beside mocks drawn to the system.</p>
+  <div id="cases"></div>
+</div></section>
+
+<section id="parts"><div class="wrap">
+  <h2>Part by part</h2>
+  <p class="lead">Each pair is drawn in this page. The left side uses the values the audit found in the code. It isn't a screenshot.</p>
+
+  <div class="case"><div class="meta"><h3>Ground and ink</h3><span>C1, C3</span></div>
+  <div class="cmp">
+    <div class="now"><div class="hd"><b>Now</b><span>Institute Noir</span></div><div class="stage"><div class="col">
+      <div class="sw"><i style="background:#020203"></i><i style="background:#0a0a0c"></i><i style="background:#111114"></i><i style="background:#222"></i><i style="background:#333"></i></div>
+      <div class="mono">#020203 sidebar · #0a0a0c ground · #222 #333 opaque borders</div>
+      <div class="sw"><i style="background:#e6e6e6"></i><i style="background:#8a8a90"></i><i style="background:#10b981"></i><i style="background:#3b82f6"></i><i style="background:#dc2626"></i></div>
+      <div class="mono">emerald focus · blue links · filled red</div></div></div>
+      <div class="fails">Fails: <b>ground isn't #000 · sidebar darker than ground · 1,302 hex literals</b></div></div>
+    <div class="v2"><div class="hd"><b>v2</b><span>Darklit</span></div><div class="stage"><div class="col">
+      <div class="sw"><i style="background:#000"></i><i style="background:#09090B"></i><i style="background:#0E0E11"></i><i style="background:#141418"></i><i style="background:#1C1C21"></i></div>
+      <div style="font-size:12px;color:var(--m)">void, surface 0 to 3, hairlines at 5, 8 and 16%</div>
+      <div class="sw"><i style="background:#F5F5F7"></i><i style="background:#A1A1A6"></i><i style="background:#6E6E73"></i><i style="background:#48484D"></i><i style="background:#000;display:grid;place-items:center"><span class="ring ok"></span></i></div>
+      <div style="font-size:12px;color:var(--m)">four inks. Colour only as a ring stroke.</div></div></div></div>
+  </div></div>
+
+  <div class="case"><div class="meta"><h3>Type</h3><span>C5, C6</span></div>
+  <div class="cmp">
+    <div class="now"><div class="hd"><b>Now</b><span>system stack, mono chrome</span></div><div class="stage"><div class="col">
+      <div class="eyebrow">Workspace · Settings</div>
+      <div style="font:700 18px/1.3 -apple-system,sans-serif">Connected Accounts</div>
+      <div style="font-size:12px;color:var(--mu)">Manage the provider accounts that OpenAgents can use to run models on your behalf across devices.</div>
+      <div class="mono" style="font-size:10px">3 ACTIVE · 12.4K TOKENS · 9.5PX META</div></div></div>
+      <div class="fails">Fails: <b>Inter not loaded · mono in 135 of 166 font rules · 125 sizes under 12 px · 68 uppercase uses</b></div></div>
+    <div class="v2"><div class="hd"><b>v2</b><span>Inter, two tones</span></div><div class="stage"><div class="col">
+      <div style="font-size:15px;line-height:21px;color:var(--p);font-weight:500">Accounts</div>
+      <div style="font-size:14px"><span style="color:var(--p)">Claude</span> <span style="color:var(--m)">connected</span></div>
+      <div style="font-size:12px;color:var(--m)" class="num">3 active, 12,400 tokens</div></div></div></div>
+  </div></div>
+
+  <div class="case"><div class="meta"><h3>Status</h3><span>C4, C10</span></div>
+  <div class="cmp">
+    <div class="now"><div class="hd"><b>Now</b><span>285 Badge calls, 30 spinners</span></div><div class="stage"><div class="col" style="gap:14px">
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="badge g">Connected</span><span class="badge y">Pending</span><span class="badge r">Failed</span><span class="badge bl">Subagent</span><span class="badge gr">Idle</span></div>
+      <div style="display:flex;gap:10px;align-items:center;font-size:12px"><span class="spin"></span>Working it out… <span class="badge g">Running</span><span class="badge gr">3 tools</span></div></div></div>
+      <div class="fails">Fails: <b>tinted and solid fills · spinner · two badges on one line</b></div></div>
+    <div class="v2"><div class="hd"><b>v2</b><span>one ring</span></div><div class="stage"><div class="col" style="gap:14px">
+      <div style="display:flex;gap:22px;align-items:center;font-size:13px;color:var(--m)"><span><span class="ring ok"></span>&nbsp; Connected</span><span><span class="ring wa"></span>&nbsp; Waiting</span><span><span class="ring al"></span>&nbsp; Failed</span><span><span class="ring in"></span>&nbsp; Subagent</span><span><span class="ring"></span>&nbsp; Idle</span></div>
+      <div style="display:flex;gap:10px;align-items:center;font-size:13px;color:var(--p)"><span class="ring work"></span>Running tests</div></div></div></div>
+  </div></div>
+
+  <div class="case"><div class="meta"><h3>Settings row</h3><span>C11, C12, C13</span></div>
+  <div class="cmp">
+    <div class="now"><div class="hd"><b>Now</b><span>99 descriptions</span></div><div class="stage"><div class="col">
+      <div class="card" style="padding:12px 14px;display:flex;gap:12px;align-items:center;box-shadow:none"><div style="flex:1"><div style="font:600 13px/1.4 -apple-system,system-ui,sans-serif">External Delegates — Claude Code (Agent SDK)</div><div style="font-size:11.5px;color:var(--mu);line-height:1.45">Delegate specialized complex tasks to Claude Code via the delegate_claude tool. Requires the Claude Code CLI to be installed and authenticated on this machine.</div></div><span class="badge g">Enabled</span></div>
+      <div class="card" style="padding:12px 14px;display:flex;gap:12px;align-items:center;box-shadow:none"><div style="flex:1"><div style="font:600 13px/1.4 -apple-system,system-ui,sans-serif">Slack signing secret (AES-256-GCM Encrypted, Write-Only)</div><div class="mono">SLACK_SIGNING_SECRET · https://openagents.com/api/slack/events</div></div><span class="btn">Rotate</span></div></div></div>
+      <div class="fails">Fails: <b>bordered cards · subtitles · cipher, env var and URL on the surface</b></div></div>
+    <div class="v2"><div class="hd"><b>v2</b><span>flat rows, hints on focus</span></div><div class="stage"><div class="col" style="gap:0">
+      <div class="row"><span class="ring ok"></span><b>Claude Code</b><span class="sp"></span><span>On</span></div>
+      <div class="row"><span class="ring ok"></span><b>Slack</b><span>connected</span><span class="sp"></span><span>···</span></div>
+      <div class="row" style="border:0"><span style="color:var(--m)">Advanced</span><span class="sp"></span><span>›</span></div></div></div></div>
+  </div></div>
+
+  <div class="case"><div class="meta"><h3>Sidebar</h3><span>Blueprint 5.1</span></div>
+  <div class="cmp">
+    <div class="now"><div class="hd"><b>Now</b><span>two implementations</span></div><div class="stage" style="background:#020203"><div class="col" style="max-width:280px;gap:6px">
+      <div style="display:flex;gap:6px"><span class="btn pri" style="flex:1;text-align:center">+ New Thread</span><span class="btn">⌘K</span></div>
+      <div class="eyebrow" style="margin-top:10px">Pinned · 2</div>
+      <div style="font-size:12.5px;display:flex;justify-content:space-between"><span>Fix auth token refresh</span><span class="mono">2m</span></div>
+      <div class="eyebrow" style="margin-top:10px">Today · 5</div>
+      <div style="font-size:12.5px;display:flex;justify-content:space-between;gap:6px"><span><span class="spin" style="width:10px;height:10px"></span> Migrate billing</span><span class="badge g">Run</span></div>
+      <div style="font-size:12.5px;display:flex;justify-content:space-between"><span>Design tokens audit</span><span class="mono">1h</span></div>
+      <div class="eyebrow" style="margin-top:10px">Projects · Teams · Environments</div></div></div>
+      <div class="fails">Fails: <b>groups, counts, timestamps, badges, filled primary</b></div></div>
+    <div class="v2"><div class="hd"><b>v2</b><span>rings and titles</span></div><div class="stage" style="background:var(--s0)"><div class="col" style="max-width:280px;gap:0">
+      <div class="row" style="border:0"><b>+ New</b><span class="sp"></span><span>‹</span></div>
+      <div class="row" style="border:0;height:32px"><span class="ring on"></span><b>Fix auth refresh</b></div>
+      <div class="row" style="border:0;height:32px"><span class="ring work"></span><span style="color:var(--b)">Migrate billing</span></div>
+      <div class="row" style="border:0;height:32px"><span class="ring"></span><span style="color:var(--b)">Design tokens audit</span></div>
+      <div class="row" style="border:0;height:32px;margin-top:18px"><span style="color:var(--b)">Credits</span><span class="sp"></span><span class="num">$48.72</span></div></div></div></div>
+  </div></div>
+
+  <div class="case"><div class="meta"><h3>Thread</h3><span>Blueprint 5.3</span></div>
+  <div class="cmp">
+    <div class="now"><div class="hd"><b>Now</b><span>bubbles, badges, summaries</span></div><div class="stage"><div class="col">
+      <div style="align-self:flex-end;background:#1c1c20;border:1px solid var(--bd);border-radius:14px;padding:8px 12px;font-size:13px">Fix the failing auth test</div>
+      <div class="eyebrow">Assistant · Opus · 12:04</div>
+      <div class="card" style="padding:8px 10px;box-shadow:none"><div class="mono">Worked for 12s · ran 3 commands · edited 2 files</div><div style="margin-top:6px;display:flex;gap:6px"><span class="badge gr">bash</span><span class="badge gr">edit</span><span class="badge g">passed</span></div></div>
+      <div style="font-size:13px">The token refresh path now retries once.</div></div></div>
+      <div class="fails">Fails: <b>user bubble · role label · mono summary with two mid-dots · three badges</b></div></div>
+    <div class="v2"><div class="hd"><b>v2</b><span>text and a rail</span></div><div class="stage"><div class="col" style="gap:14px">
+      <div style="color:var(--p)">Fix the failing auth test</div>
+      <div style="border-left:1px solid var(--h);margin-left:4.5px;padding-left:0;display:flex;flex-direction:column;gap:8px;font-size:13px">
+        <div style="margin-left:-5.5px;display:flex;gap:10px;align-items:center;color:var(--m)"><span class="ring" style="background:#000"></span>Read tests</div>
+        <div style="margin-left:-5.5px;display:flex;gap:10px;align-items:center;color:var(--m)"><span class="ring" style="background:#000"></span>Edit auth</div>
+        <div style="margin-left:-5.5px;display:flex;gap:10px;align-items:center;color:var(--p)"><span class="ring ok" style="background:#000"></span>Tests pass</div></div>
+      <div>The token refresh path now retries once.</div></div></div></div>
+  </div></div>
+
+  <div class="case"><div class="meta"><h3>Composer</h3><span>Blueprint 5.3</span></div>
+  <div class="cmp">
+    <div class="now"><div class="hd"><b>Now</b><span>three rows</span></div><div class="stage"><div class="col" style="max-width:520px">
+      <div class="card" style="padding:10px;border-radius:10px">
+        <div style="font-size:13px;color:var(--mu);padding:4px 2px 14px">Ask OpenAgents to build, fix, or explain anything in this workspace…</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center"><span class="btn">＋</span><span class="btn mono">claude-opus ▾</span><span class="btn mono">~/work/app ▾</span><span class="btn mono">Ask ▾</span><span style="flex:1"></span><span class="btn">Queue</span><span class="btn pri">Send ⏎</span></div></div>
+      <div class="mono">Enter to send · Shift+Enter for newline · ⌘K commands</div></div></div>
+      <div class="fails">Fails: <b>seven controls · drop shadow · 10 px radius · hint line · 11-word placeholder</b></div></div>
+    <div class="v2"><div class="hd"><b>v2</b><span>one 48 px row</span></div><div class="stage"><div class="col" style="max-width:520px">
+      <div class="composer"><svg class="ic" viewBox="0 0 24 24"><path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"/></svg><span style="flex:1">Ask anything</span><span class="up">↑</span></div></div></div></div>
+  </div></div>
+
+  <div class="case"><div class="meta"><h3>Alert and buttons</h3><span>C2, C4, C7</span></div>
+  <div class="cmp">
+    <div class="now"><div class="hd"><b>Now</b><span>filled variants, 13 shadow rules</span></div><div class="stage"><div class="col">
+      <div style="background:rgba(220,38,38,.16);border:1px solid #7f1d1d;border-radius:6px;padding:10px 12px;font-size:12.5px;color:#fca5a5"><b>Connection failed.</b> We couldn't reach the provider. Please check your API key and network connection, then try again.</div>
+      <div style="display:flex;gap:8px"><span class="btn pri">Save changes</span><span class="btn" style="background:#dc2626;border-color:#dc2626;color:#fff">Delete</span><span class="btn" style="background:rgba(59,130,246,.2);color:#60a5fa;border-color:transparent">Learn more</span></div></div></div>
+      <div class="fails">Fails: <b>filled alert · 21 words · three coloured buttons · 6 px radius</b></div></div>
+    <div class="v2"><div class="hd"><b>v2</b><span>ring, one line, one inverted button</span></div><div class="stage"><div class="col" style="gap:16px">
+      <div style="display:flex;gap:10px;align-items:center;font-size:13px"><span class="ring al"></span>Can't reach the provider.<span style="flex:1"></span><span style="color:var(--p)">Retry</span></div>
+      <div style="display:flex;gap:8px"><span class="btn pri">Save</span><span class="btn">Cancel</span><span class="btn" style="border:0;color:var(--al)">Delete</span></div></div></div></div>
+  </div></div>
+
+  <div class="case"><div class="meta"><h3>Empty state and voice</h3><span>Blueprint 5.2</span></div>
+  <div class="cmp">
+    <div class="now"><div class="hd"><b>Now</b><span>631-word voice funnel</span></div><div class="stage"><div class="col" style="align-items:center;text-align:center">
+      <div style="width:70px;height:70px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#34d399,#064e3b);box-shadow:0 0 40px rgba(16,185,129,.5)"></div>
+      <div style="font:600 14px/1.3 -apple-system,system-ui,sans-serif">Listening…</div>
+      <div style="font-size:11.5px;color:var(--mu);max-width:34ch">Speak naturally. Sarah can hear you and will respond when you pause. Tap the orb to mute.</div>
+      <div style="display:flex;gap:6px"><span class="badge gr">Preset: Warm</span><span class="badge gr">Thinking: High</span></div></div></div>
+      <div class="fails">Fails: <b>caption · glow · coloured orb · instructions · badges</b></div></div>
+    <div class="v2"><div class="hd"><b>v2</b><span>0 words</span></div><div class="stage" style="min-height:230px"><div style="width:96px;height:96px;border-radius:50%;background:radial-gradient(circle at 38% 28%,#2a2a30 0,#0b0b0d 45%,#000 75%);border:1px solid rgba(255,255,255,.1)"></div></div></div>
+  </div></div>
+</div></section>
+
+<section id="measures"><div class="wrap">
+  <h2>Measured in code</h2>
+  <p class="lead">31 CSS files and 345 TypeScript UI files. Each bar shows how much of the count has to go.</p>
+  <div class="bars" id="measureBars"></div>
+  <div class="legend"><span><i></i>now</span><span><i class="l"></i>target</span></div>
+</div></section>
+
+<section id="words"><div class="wrap">
+  <h2>Words by surface</h2>
+  <p class="lead">Visible words from <code>pnpm audit:wordiness</code>. The line marks the target.</p>
+  <div class="bars" id="wordBars"></div>
+</div></section>
+
+<section id="roadmap"><div class="wrap">
+  <h2>Roadmap</h2>
+  <p class="lead">Ten phases. The number is compliance when the phase ends. The column is the word ceiling the build enforces.</p>
+  <div class="phases" id="phases"></div>
+</div></section>
+
+<section id="defects"><div class="wrap">
+  <h2>Defects</h2>
+  <p class="lead">Bugs and false copy found during the audit. Fix these whatever happens to the design.</p>
+  <table id="defectT"><tr><th>#</th><th>Defect</th><th>Where</th></tr></table>
+</div></section>
+
+<section id="decisions"><div class="wrap">
+  <h2>Owner decisions</h2>
+  <table id="decT"><tr><th>#</th><th>Question</th><th>Recommendation</th></tr></table>
+</div></section>
+
+<footer><div class="wrap">Source: <code>docs/design/2026-12-07-GAP-ANALYSIS.md</code> and <code>2026-12-07-TRANSITION-ROADMAP.md</code>. Scores are judgments, good to about 10 points.</div></footer>
+
+<script>
+const $=(s)=>document.querySelector(s);
+const areas=[["Foundations","45 primitives",20],["Website","19",30],["App shell and thread","24",28],["Settings","22",27],["Projects, Teams, Environments","29",28],["Swarm and Qwen4","7",22],["Workbench","12",45],["Desktop kit","6",35],["Gamebuilder","10",22],["Native shells","18",55],["CLI","1",57],["Outbound","8",35],["Brand mark","6",15]];
+$("#areaBars").innerHTML=areas.map(([n,c,v])=>`<div class="bar"><div class="n">${n}<small>${c}</small></div><div class="track"><i style="width:${v}%"></i></div><div class="v num">${v}%</div></div>`).join("");
+
+const measures=[["Drop shadows",157,0],["Hex literals in CSS",1302,0],["Monospace font rules",135,30],["font-mono class uses",298,30],["Badge calls",285,30],["Row descriptions",99,10],["Sizes under 12 px",125,0],["Off-scale radii",93,0],["Uppercase labels",68,0],["Gradients",33,2],["Spinners",30,0],["Emoji",15,0]];
+$("#measureBars").innerHTML=measures.map(([n,a,t])=>`<div class="bar"><div class="n">${n}</div><div class="track"><i style="width:100%"></i><u style="left:${Math.max(.5,t/a*100)}%"></u></div><div class="v num">${a.toLocaleString()} → ${t}</div></div>`).join("").replaceAll('56px','');
+document.querySelectorAll("#measureBars .bar").forEach(b=>b.style.gridTemplateColumns="230px 1fr 110px");
+
+const words=[["Web app",8568,4086],["UI kit",4081,1900],["Website",2694,1300],["Docs pages",925,700],["Desktop",559,400],["Gamebuilder",426,200],["Mobile",119,100]];
+$("#wordBars").innerHTML=words.map(([n,a,t])=>`<div class="bar" style="grid-template-columns:230px 1fr 130px"><div class="n">${n}</div><div class="track" style="width:${Math.max(4,a/8568*100)}%"><i style="width:100%"></i><u style="left:${t/a*100}%"></u></div><div class="v num">${a.toLocaleString()} → ${t.toLocaleString()}</div></div>`).join("");
+
+const cases=[["01-website-pricing","Pricing page",263,52,"Prose table, stale date, wrong licence → radial statements"],["02-settings-pane","Settings",478,36,"Card subtitles, 8 theme previews → flat rows"],["03-claim-credits","Claim credits",64,15,"39-word legal wall → one line and one button"],["04-connected-accounts","Connected accounts",374,34,"Subtitle, 3 badges, paragraphs → ring rail and one input"],["05-team-slack-agent","Team Slack agent",360,39,"Hero essay, cipher in a heading → two-step rail"]];
+$("#cases").innerHTML=cases.map(([f,t,a,b,d])=>`<div class="case"><div class="meta"><h3>${t}</h3><span class="num">${a} → ${b} words, −${Math.round((1-b/a)*100)}%</span><span>${d}</span></div><div class="cmp"><div><div class="hd"><b>Now</b><span class="num">${a} words</span></div><a href="img/offender-${f}.png" style="border:0"><img loading="lazy" src="img/offender-${f}.png" alt="${t} today"></a></div><div><div class="hd"><b>v2</b><span class="num">${b} words</span></div><a href="img/mock-${f}.png" style="border:0"><img loading="lazy" src="img/mock-${f}.png" alt="${t} in v2"></a></div></div></div>`).join("");
+
+const ph=[["Decisions, guardrails, defects","3 days",25,17372],["Tokens, Inter, Darklit","1 week",35,17372],["Library and primitives","2 weeks",45,17000],["Merge and delete","1.5 weeks",50,15900],["Core shell","3 weeks",65,14300],["Settings","2 weeks",75,11500],["Graphs and thread views","3.5 weeks",85,10600],["Website","2 weeks",92,9100],["Gamebuilder, native, mark","2 weeks",98,8686],["Lock the gates","1 week",100,8686]];
+$("#phases").innerHTML=ph.map(([n,d,c,w],i)=>`<div class="ph"><span class="k">Phase ${i}</span><b>${n}</b><small>${d}</small><div class="pc num">${c}%</div><div class="col2"><i style="height:${w/17372*100}%"></i></div><small class="num">${w.toLocaleString()}</small></div>`).join("");
+
+const defects=[["Pricing says the licence is MIT. It's Apache-2.0.","AgentReadyData.ts:306"],["Home links to /download and /changelog, which don't exist.","HomePage.ts"],["One home source says “Now Live”, the other “Coming Soon”.","AgentReadyData.ts:52"],["Home shows a stale version and TestFlight build.","HomePage.ts:8,141"],["UndoToast has a transparent background.","UndoToast.ts:69"],["Android never asks for the microphone.","AndroidManifest.xml:6"],["The server sends pushes. Neither app registers for them.","notifications.impl.ts:675"],["iOS flashes white at launch in light mode.","project.yml:51"],["ArtifactPreviewCard has no CSS.","packages/ui/src/workbench"],["Android light themes show light bar icons on a light bar.","MainActivity.kt:70"],["“Sign in” appears in 12 places. The rule is “Log in”.","HomePage.ts:507 and others"],["Linux metainfo names a stale model.","metainfo.xml:9"]];
+$("#defectT").insertAdjacentHTML("beforeend",defects.map(([d,w],i)=>`<tr><td>B${i+1}</td><td style="color:var(--b)">${d}</td><td><code>${w}</code></td></tr>`).join(""));
+const dec=[["The mark: torus ring or the power symbol?","Redraw the power symbol as a ring with a gap."],["Does the Ring open navigation?","On phone and in focus mode first."],["Which themes ship?","Decided: Darklit only. No light mode."],["Frameless titlebar on Linux?","Keep the native frame."],["Does CLI help follow word budgets?","Top-level help only."],["Redesign hidden surfaces now?","When the flag turns on, and not before they pass."],["Email dark, light or both?","Decided: Darklit only."],["Muted ink is 4.1:1 on black. Raise it?","Yes, to about #78787E (4.8:1)."]];
+$("#decT").insertAdjacentHTML("beforeend",dec.map(([q,r],i)=>`<tr><td>D${i+1}</td><td style="color:var(--b)">${q}</td><td>${r}</td></tr>`).join(""));
+</script>
+</body>
+</html>
