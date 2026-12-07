@@ -456,6 +456,43 @@
     gap: 4px;
   }
 
+  /* --- Settings toolbar and keybindings (set-keys-voice, #14432) --- */
+  /* A search field and its filters above a settings list. */
+  .oa-settings-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 0 8px 8px;
+  }
+  .oa-settings-toolbar-grow {
+    flex: 1 1 200px;
+    min-width: 0;
+  }
+  .oa-keybindings {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .oa-keybinding-record {
+    width: 128px;
+  }
+  /* A level meter that shows only while a microphone test records. */
+  .oa-voice-meter {
+    width: 64px;
+    height: 4px;
+    overflow: hidden;
+    border-radius: var(--_radius-full);
+    background: var(--_surface-3);
+  }
+  .oa-voice-meter > span {
+    display: block;
+    height: 100%;
+    background: var(--_ink-body);
+  }
+  /* --- end set-keys-voice --- */
+
   /* The settings shell: one section list, two layouts. Only this container
      scrolls. The page never does. */
   .oa-settings-shell {

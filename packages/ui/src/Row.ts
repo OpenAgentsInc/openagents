@@ -46,6 +46,8 @@ export interface RowOptions<Msg, R = never> {
    */
   readonly hint?: RowHint | undefined
   readonly className?: string | undefined
+  /** Extra `data-*` attributes on the row, such as an id a test or a host reads. */
+  readonly attrs?: Readonly<Record<string, string | undefined>> | undefined
   readonly testId?: string | undefined
   /** A test id on the label side: the button or link a test clicks. */
   readonly mainTestId?: string | undefined
@@ -111,6 +113,7 @@ export const Row = <Msg, R = never>(h: Html.H<Msg>, options: RowOptions<Msg, R>)
   const row = h.div
     .class(options.className ? `oa-row ${options.className}` : "oa-row")
     .attrs({
+      ...options.attrs,
       role: "listitem",
       "data-size": options.size ?? "nav",
       "data-selected": selected ? "true" : undefined,

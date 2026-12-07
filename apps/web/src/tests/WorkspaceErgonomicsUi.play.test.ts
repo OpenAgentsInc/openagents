@@ -223,6 +223,13 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       })
       yield* kbPlay.expect(Locator.testId("keybindings-editor")).toExist()
       yield* kbPlay.expect(Locator.testId("keybinding-row-commandPalette.toggle")).toExist()
+      // The command id is not shown, only kept on the row.
+      yield* kbPlay
+        .expect(Locator.testId("keybinding-row-commandPalette.toggle"))
+        .toHaveAttribute("data-command", "commandPalette.toggle")
+      // Reset for one command sits in the row's edit state.
+      yield* kbPlay.expect(Locator.testId("keybinding-reset-commandPalette.toggle")).toBeAbsent()
+      yield* kbPlay.click(Locator.testId("keybinding-edit-commandPalette.toggle"))
       yield* kbPlay.expect(Locator.testId("keybinding-reset-commandPalette.toggle")).toExist()
 
       const srPlay = yield* HtmlPlay.make(ThreadActivityAnnouncer, {

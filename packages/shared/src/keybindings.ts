@@ -127,171 +127,163 @@ export interface KeybindingCommandDescriptor {
   readonly category: KeybindingCategory
   readonly defaultKey: string
   readonly defaultWhen?: string | undefined
-  readonly description: string
+  /** One sentence of at most 12 words, shown as a hint. Left out when the label says it all. */
+  readonly description?: string | undefined
 }
 
 export const DEFAULT_KEYBINDING_DESCRIPTORS: ReadonlyArray<KeybindingCommandDescriptor> = [
   // Focus
   {
     command: "workspace.focusNext",
-    label: "Focus Next Workspace Area",
+    label: "Focus Next Area",
     category: "Focus",
     defaultKey: "f6",
-    description: "Cycle keyboard focus across Sidebar, Timeline, Composer, and Right Panel."
+    description: "Moves focus across the sidebar, thread, composer and panel."
   },
   {
     command: "workspace.focusPrevious",
-    label: "Focus Previous Workspace Area",
+    label: "Focus Previous Area",
     category: "Focus",
     defaultKey: "shift+f6",
-    description: "Cycle keyboard focus backwards across visible workspace areas."
+    description: "Moves focus backwards across the visible areas."
   },
   // Navigation
   {
     command: "commandPalette.toggle",
-    label: "Toggle Command Palette",
+    label: "Command Palette",
     category: "Navigation",
     defaultKey: "mod+k",
-    description: "Search threads, projects, pull requests, settings, and actions."
+    description: "Search threads, projects, pull requests, settings and actions."
   },
   {
     command: "sidebar.toggle",
     label: "Toggle Sidebar",
     category: "Navigation",
     defaultKey: "mod+b",
-    defaultWhen: "!terminalFocus",
-    description: "Show or hide the conversations sidebar."
+    defaultWhen: "!terminalFocus"
   },
   {
     command: "navigation.projects",
     label: "Open Projects",
     category: "Navigation",
-    defaultKey: "mod+alt+1",
-    description: "Jump to the Projects workspace list."
+    defaultKey: "mod+alt+1"
   },
   {
     command: "navigation.teams",
     label: "Open Teams",
     category: "Navigation",
-    defaultKey: "mod+alt+2",
-    description: "Jump to Teams & Members."
+    defaultKey: "mod+alt+2"
   },
   {
     command: "navigation.environments",
     label: "Open Environments",
     category: "Navigation",
-    defaultKey: "mod+alt+3",
-    description: "Jump to Sandbox Environments."
+    defaultKey: "mod+alt+3"
   },
   {
     command: "navigation.settings",
     label: "Open Settings",
     category: "Navigation",
-    defaultKey: "mod+,",
-    description: "Open account and workspace settings."
+    defaultKey: "mod+,"
   },
   {
     command: "navigation.keybindings",
-    label: "Open Keybindings Settings",
+    label: "Open Keybindings",
     category: "Navigation",
-    defaultKey: "mod+alt+k",
-    description: "Customize keyboard shortcuts."
+    defaultKey: "mod+alt+k"
   },
   // Right Panel
   {
     command: "rightPanel.toggle",
     label: "Toggle Right Panel",
     category: "Right Panel",
-    defaultKey: "mod+\\",
-    description: "Show or hide the multi-tab right panel."
+    defaultKey: "mod+\\"
   },
   {
     command: "rightPanel.toggleMaximized",
-    label: "Maximize / Restore Right Panel",
+    label: "Maximize Right Panel",
     category: "Right Panel",
     defaultKey: "mod+shift+m",
     defaultWhen: "rightPanelOpen",
-    description: "Expand the right panel to full width or restore split view."
+    description: "Gives the panel the full width, or restores the split."
   },
   {
     command: "rightPanel.closeTab",
-    label: "Close Active Right Panel Tab",
+    label: "Close Panel Tab",
     category: "Right Panel",
     defaultKey: "alt+w",
     defaultWhen: "rightPanelOpen && !modalOpen",
-    description: "Close the active tab in the right panel."
+    description: "Closes the active tab in the right panel."
   },
   {
     command: "view.reopenClosed",
-    label: "Reopen Closed Right Panel Tab",
+    label: "Reopen Closed Tab",
     category: "Right Panel",
     defaultKey: "mod+shift+t",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Restore the most recently closed right panel tab."
+    description: "Restores the last right panel tab you closed."
   },
   {
     command: "rightPanel.nextTab",
-    label: "Next Right Panel Tab",
+    label: "Next Panel Tab",
     category: "Right Panel",
     defaultKey: "mod+alt+arrowright",
-    defaultWhen: "rightPanelOpen",
-    description: "Focus the next tab in the right panel."
+    defaultWhen: "rightPanelOpen"
   },
   {
     command: "rightPanel.previousTab",
-    label: "Previous Right Panel Tab",
+    label: "Previous Panel Tab",
     category: "Right Panel",
     defaultKey: "mod+alt+arrowleft",
-    defaultWhen: "rightPanelOpen",
-    description: "Focus the previous tab in the right panel."
+    defaultWhen: "rightPanelOpen"
   },
   {
     command: "terminal.toggle",
-    label: "Toggle Interactive Terminal Drawer",
+    label: "Toggle Terminal",
     category: "Right Panel",
     defaultKey: "ctrl+`",
     defaultWhen: "threadOpen",
-    description: "Show or hide the interactive PTY terminal drawer."
+    description: "Shows or hides the terminal drawer."
   },
   {
     command: "diff.toggle",
-    label: "Open Diff Tab",
+    label: "Open Diff",
     category: "Right Panel",
     defaultKey: "mod+shift+d",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Open or focus the Diff tab in the right panel."
+    description: "Opens the diff in the right panel."
   },
   {
     command: "files.toggle",
-    label: "Open Files Tab",
+    label: "Open Files",
     category: "Right Panel",
     defaultKey: "mod+shift+o",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Open or focus the Files explorer tab in the right panel."
+    description: "Opens the file explorer in the right panel."
   },
   {
     command: "preview.toggle",
-    label: "Open Live Preview Tab",
+    label: "Open Preview",
     category: "Right Panel",
     defaultKey: "mod+shift+p",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Open or focus the Live Preview tab in the right panel."
+    description: "Opens the live preview in the right panel."
   },
   {
     command: "pullRequest.toggle",
-    label: "Open Pull Request Tab",
+    label: "Open Pull Request",
     category: "Right Panel",
     defaultKey: "mod+shift+r",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Open or focus the Pull Request review tab in the right panel."
+    description: "Opens the pull request review in the right panel."
   },
   {
     command: "sideChat.open",
-    label: "Open Side Chat (/side)",
+    label: "Open Side Chat",
     category: "Right Panel",
     defaultKey: "mod+shift+s",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Open a side chat tab beside the current thread without interrupting it."
+    description: "Opens a side chat beside the thread without interrupting it."
   },
   // Threads
   {
@@ -299,32 +291,31 @@ export const DEFAULT_KEYBINDING_DESCRIPTORS: ReadonlyArray<KeybindingCommandDesc
     label: "New Thread",
     category: "Threads",
     defaultKey: "ctrl+n",
-    defaultWhen: "!modalOpen",
-    description: "Start a fresh conversation thread."
+    defaultWhen: "!modalOpen"
   },
   {
     command: "thread.fork",
-    label: "Fork Thread from Latest Assistant Reply",
+    label: "Fork Thread",
     category: "Threads",
     defaultKey: "mod+alt+f",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Branch the current thread into a new independent conversation."
+    description: "Branches the thread from the latest reply into a new one."
   },
   {
     command: "thread.settle",
-    label: "Settle / Unsettle Thread",
+    label: "Settle Thread",
     category: "Threads",
     defaultKey: "mod+shift+e",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Mark the current thread settled and close idle terminals."
+    description: "Marks the thread settled and closes idle terminals."
   },
   {
     command: "thread.snooze",
-    label: "Snooze Thread (1 hour)",
+    label: "Snooze Thread",
     category: "Threads",
     defaultKey: "mod+alt+s",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Snooze the active thread until later; auto-wakes on approvals or errors."
+    description: "Hides the thread for an hour; approvals and errors wake it."
   },
   {
     command: "thread.archive",
@@ -332,79 +323,74 @@ export const DEFAULT_KEYBINDING_DESCRIPTORS: ReadonlyArray<KeybindingCommandDesc
     category: "Threads",
     defaultKey: "mod+alt+a",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Move the current thread to the read-only archive."
+    description: "Moves the thread to the read-only archive."
   },
   {
     command: "thread.pin",
-    label: "Pin / Unpin Thread",
+    label: "Pin Thread",
     category: "Threads",
     defaultKey: "mod+alt+p",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Pin or unpin the active thread at the top of the sidebar."
+    description: "Pins or unpins the thread at the top of the sidebar."
   },
   {
     command: "thread.rename",
     label: "Rename Thread",
     category: "Threads",
     defaultKey: "f2",
-    defaultWhen: "sidebarFocus && !editableFocus",
-    description: "Rename the focused thread."
+    defaultWhen: "sidebarFocus && !editableFocus"
   },
   {
     command: "thread.markUnread",
     label: "Mark Thread Unread",
     category: "Threads",
     defaultKey: "mod+alt+u",
-    defaultWhen: "threadOpen && !modalOpen",
-    description: "Mark the active thread unread in the sidebar."
+    defaultWhen: "threadOpen && !modalOpen"
   },
   {
     command: "thread.undo",
-    label: "Undo Last Thread Action",
+    label: "Undo Thread Action",
     category: "Threads",
     defaultKey: "mod+z",
     defaultWhen: "undoAvailable && !editableFocus && !modalOpen",
-    description: "Undo the most recent settle, snooze, archive, or pin within 5 seconds."
+    description: "Undoes a settle, snooze, archive or pin within 5 seconds."
   },
   {
     command: "thread.stop",
     label: "Stop Running Turn",
     category: "Threads",
     defaultKey: "mod+.",
-    defaultWhen: "turnRunning && !modalOpen",
-    description: "Stop the currently streaming turn."
+    defaultWhen: "turnRunning && !modalOpen"
   },
   {
     command: "thread.previous",
     label: "Previous Thread",
     category: "Threads",
     defaultKey: "alt+arrowup",
-    defaultWhen: "!editableFocus && !modalOpen",
-    description: "Switch to the previous visible thread."
+    defaultWhen: "!editableFocus && !modalOpen"
   },
   {
     command: "thread.next",
     label: "Next Thread",
     category: "Threads",
     defaultKey: "alt+arrowdown",
-    defaultWhen: "!editableFocus && !modalOpen",
-    description: "Switch to the next visible thread."
+    defaultWhen: "!editableFocus && !modalOpen"
   },
   {
     command: "thread.mruNext",
-    label: "Switch Recent Thread (MRU Next)",
+    label: "Next Recent Thread",
     category: "Threads",
     defaultKey: "ctrl+tab",
     defaultWhen: "!modalOpen",
-    description: "Open the recent-thread switcher and cycle forward in MRU order."
+    description: "Cycles forward through the threads you opened most recently."
   },
   {
     command: "thread.mruPrevious",
-    label: "Switch Recent Thread (MRU Previous)",
+    label: "Previous Recent Thread",
     category: "Threads",
     defaultKey: "ctrl+shift+tab",
     defaultWhen: "!modalOpen",
-    description: "Open the recent-thread switcher and cycle backward in MRU order."
+    description: "Cycles backward through the threads you opened most recently."
   },
   {
     command: "thread.jump1",
@@ -412,79 +398,71 @@ export const DEFAULT_KEYBINDING_DESCRIPTORS: ReadonlyArray<KeybindingCommandDesc
     category: "Threads",
     defaultKey: "meta+1",
     defaultWhen: "!modalOpen",
-    description: "Jump directly to the 1st top or pinned thread in the sidebar."
+    description: "Opens a top or pinned thread in the sidebar by position."
   },
   {
     command: "thread.jump2",
     label: "Jump to Thread 2",
     category: "Threads",
     defaultKey: "meta+2",
-    defaultWhen: "!modalOpen",
-    description: "Jump directly to the 2nd top or pinned thread in the sidebar."
+    defaultWhen: "!modalOpen"
   },
   {
     command: "thread.jump3",
     label: "Jump to Thread 3",
     category: "Threads",
     defaultKey: "meta+3",
-    defaultWhen: "!modalOpen",
-    description: "Jump directly to the 3rd top or pinned thread in the sidebar."
+    defaultWhen: "!modalOpen"
   },
   {
     command: "thread.jump4",
     label: "Jump to Thread 4",
     category: "Threads",
     defaultKey: "meta+4",
-    defaultWhen: "!modalOpen",
-    description: "Jump directly to the 4th top or pinned thread in the sidebar."
+    defaultWhen: "!modalOpen"
   },
   {
     command: "thread.jump5",
     label: "Jump to Thread 5",
     category: "Threads",
     defaultKey: "meta+5",
-    defaultWhen: "!modalOpen",
-    description: "Jump directly to the 5th top or pinned thread in the sidebar."
+    defaultWhen: "!modalOpen"
   },
   {
     command: "thread.jump6",
     label: "Jump to Thread 6",
     category: "Threads",
     defaultKey: "meta+6",
-    defaultWhen: "!modalOpen",
-    description: "Jump directly to the 6th top or pinned thread in the sidebar."
+    defaultWhen: "!modalOpen"
   },
   {
     command: "thread.jump7",
     label: "Jump to Thread 7",
     category: "Threads",
     defaultKey: "meta+7",
-    defaultWhen: "!modalOpen",
-    description: "Jump directly to the 7th top or pinned thread in the sidebar."
+    defaultWhen: "!modalOpen"
   },
   {
     command: "thread.jump8",
     label: "Jump to Thread 8",
     category: "Threads",
     defaultKey: "meta+8",
-    defaultWhen: "!modalOpen",
-    description: "Jump directly to the 8th top or pinned thread in the sidebar."
+    defaultWhen: "!modalOpen"
   },
   {
     command: "thread.jump9",
     label: "Jump to Thread 9",
     category: "Threads",
     defaultKey: "meta+9",
-    defaultWhen: "!modalOpen",
-    description: "Jump directly to the 9th top or pinned thread in the sidebar."
+    defaultWhen: "!modalOpen"
   },
   {
     command: "thread.toggleSplitCompare",
-    label: "Toggle Split-Thread Compare",
+    label: "Compare Threads",
     category: "Threads",
     defaultKey: "mod+alt+\\",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Compare two conversation threads side-by-side on ultrawide viewports."
+    description: "Shows two threads side by side on wide screens."
   },
   // Timeline
   {
@@ -493,15 +471,15 @@ export const DEFAULT_KEYBINDING_DESCRIPTORS: ReadonlyArray<KeybindingCommandDesc
     category: "Timeline",
     defaultKey: "mod+f",
     defaultWhen: "threadOpen && !terminalFocus && !modalOpen",
-    description: "Open the in-thread find bar to search messages."
+    description: "Searches the messages in this thread."
   },
   {
     command: "timeline.toggleMinimap",
-    label: "Toggle Timeline Minimap",
+    label: "Toggle Minimap",
     category: "Timeline",
     defaultKey: "mod+alt+m",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Show or hide the slim monochrome scroll minimap rail."
+    description: "Shows or hides the scroll map beside the thread."
   },
   {
     command: "view.toggleZenMode",
@@ -509,15 +487,15 @@ export const DEFAULT_KEYBINDING_DESCRIPTORS: ReadonlyArray<KeybindingCommandDesc
     category: "Timeline",
     defaultKey: "mod+shift+z",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Collapse side panels and hide noisy tool activity for focused work."
+    description: "Hides side panels and tool activity so you can focus."
   },
   {
     command: "view.cycleActivityMode",
-    label: "Cycle Activity-Log Display Mode",
+    label: "Cycle Activity Log",
     category: "Timeline",
     defaultKey: "mod+alt+l",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Cycle between Show all, Hide successful, Hide all, and Zen modes."
+    description: "Cycles through All, Errors, None and Zen."
   },
   // Composer
   {
@@ -525,41 +503,40 @@ export const DEFAULT_KEYBINDING_DESCRIPTORS: ReadonlyArray<KeybindingCommandDesc
     label: "Focus Composer",
     category: "Composer",
     defaultKey: "mod+/",
-    defaultWhen: "threadOpen && !modalOpen",
-    description: "Move keyboard focus directly to the message composer."
+    defaultWhen: "threadOpen && !modalOpen"
   },
   {
     command: "composer.stash",
-    label: "Stash Draft Prompt",
+    label: "Stash Draft",
     category: "Composer",
     defaultKey: "mod+s",
     defaultWhen: "composerFocus && !modalOpen",
-    description: "Save the current composer draft to the Prompt Stash."
+    description: "Saves the composer draft to the prompt stash."
   },
   {
     command: "composer.toggleDispatchMode",
-    label: "Toggle Queue vs. Steer Mode",
+    label: "Queue or Steer",
     category: "Composer",
     defaultKey: "mod+shift+q",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Switch mid-turn follow-up behavior between Queue and Steer."
+    description: "Sets whether a mid-turn message waits or steers the turn."
   },
   // Voice
   {
     command: "voice.toggleDictation",
-    label: "Toggle Voice Dictation",
+    label: "Toggle Dictation",
     category: "Voice",
     defaultKey: "alt+space",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Start or stop speech-to-text dictation."
+    description: "Starts or stops speech to text."
   },
   {
     command: "voice.toggleLive",
-    label: "Toggle Live Voice Duplex",
+    label: "Toggle Live Voice",
     category: "Voice",
     defaultKey: "alt+shift+space",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Start or stop full-duplex live voice conversation."
+    description: "Starts or stops a spoken conversation."
   }
 ]
 

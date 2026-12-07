@@ -25,8 +25,14 @@ export interface InputOptions<Msg, R = never> {
   readonly onInput?: ((value: string) => Msg | undefined) | undefined
   readonly onClear?: Msg | undefined
   readonly onKeyDown?:
-    | ((event: { readonly key: string; readonly shift: boolean; readonly composing: boolean }) =>
-      Msg | undefined)
+    | ((event: {
+      readonly key: string
+      readonly shift: boolean
+      readonly meta: boolean
+      readonly ctrl: boolean
+      readonly alt: boolean
+      readonly composing: boolean
+    }) => Msg | undefined)
     | undefined
 }
 
