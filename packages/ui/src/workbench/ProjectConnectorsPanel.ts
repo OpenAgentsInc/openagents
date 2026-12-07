@@ -550,7 +550,7 @@ export const ProjectConnectorsPanel = Html.component({
                   onInput: (value) => ProjectConnectorsPanelMessage.UpdatedCustomUrl({ value })
                 }),
                 h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-                  h.span.class("text-[11px] text-secondary").children("Authentication"),
+                  h.span.class("text-xs text-secondary").children("Authentication"),
                   SegmentedControl(h, {
                     key: "custom-mcp-auth-seg",
                     value: model.customAuthMode,
@@ -712,11 +712,11 @@ export const ProjectConnectorsPanel = Html.component({
                               })
                               : null
                       ),
-                      h.span.class("text-[11px] text-secondary").children(item.description),
+                      h.span.class("text-xs text-secondary").children(item.description),
                       challenge !== undefined && challenge.reason.trim().length > 0
                         ? h.span
                           .attrs({ "data-testid": `connector-challenge-reason-${item.id}` })
-                          .class("text-[11px] text-tertiary")
+                          .class("text-xs text-tertiary")
                           .children(challenge.reason)
                         : null
                     ),
@@ -890,11 +890,11 @@ export const ProjectConnectorsPanel = Html.component({
                             .class("flex flex-col gap-0.5 rounded-lg bg-surface-secondary px-2.5 py-1.5")
                             .children(
                               h.code
-                                .class("font-mono text-[11px] font-medium text-primary")
+                                .class("font-mono text-xs font-medium text-primary")
                                 .children(tool.qualifiedName),
                               tool.description !== undefined && tool.description.length > 0
                                 ? h.span
-                                  .class("text-[11px] text-secondary")
+                                  .class("text-xs text-secondary")
                                   .children(tool.description)
                                 : null
                             )

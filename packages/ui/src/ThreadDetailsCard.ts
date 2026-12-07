@@ -146,7 +146,7 @@ export const ThreadDetailsCard = Html.component({
         // Section 1: Environment — Execution Target & Workspace / Repo / Branch
         h.div.class("flex flex-col gap-0.5 px-2.5 pt-3 pb-2.5").children(
           h.div.class("flex items-center justify-between px-2 pb-1").children(
-            h.span.class("text-[11px] font-medium text-tertiary").children("Environment"),
+            h.span.class("text-xs font-medium text-tertiary").children("Environment"),
             h.button
               .class(
                 "inline-flex h-5 w-5 items-center justify-center rounded-md text-tertiary hover:bg-surface-secondary hover:text-primary transition-colors cursor-pointer"
@@ -209,7 +209,7 @@ export const ThreadDetailsCard = Html.component({
                 .children(
                   h.button
                     .class(
-                      "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-[11px] hover:bg-surface-secondary cursor-pointer"
+                      "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs hover:bg-surface-secondary cursor-pointer"
                     )
                     .attrs({
                       type: "button",
@@ -236,7 +236,7 @@ export const ThreadDetailsCard = Html.component({
                         return h.button
                           .key(host.id)
                           .class(
-                            "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-[11px] hover:bg-surface-secondary cursor-pointer"
+                            "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-xs hover:bg-surface-secondary cursor-pointer"
                           )
                           .attrs({
                             type: "button",
@@ -262,7 +262,7 @@ export const ThreadDetailsCard = Html.component({
                       })
                     : [
                         h.div
-                          .class("px-2 py-1 text-[11px] text-tertiary")
+                          .class("px-2 py-1 text-xs text-tertiary")
                           .attrs({ "data-testid": "thread-details-no-desktop" })
                           .children("No desktop host online")
                       ])
@@ -290,7 +290,7 @@ export const ThreadDetailsCard = Html.component({
               ),
               branch.length > 0
                 ? h.span
-                    .class("inline-flex max-w-[5.5rem] shrink-0 items-center gap-1 font-mono text-[11px] text-tertiary truncate")
+                    .class("inline-flex max-w-[5.5rem] shrink-0 items-center gap-1 font-mono text-xs text-tertiary truncate")
                     .attrs({ "data-testid": "thread-details-branch" })
                     .children(
                       Icon(h, { name: "git-branch", size: 11, className: "shrink-0" }),
@@ -335,7 +335,7 @@ export const ThreadDetailsCard = Html.component({
                   ),
                   changedFilesCount > 0
                     ? h.span
-                        .class("tabular-nums text-[11px] text-tertiary shrink-0")
+                        .class("tabular-nums text-xs text-tertiary shrink-0")
                         .children(String(changedFilesCount))
                     : Icon(h, { name: "chevron-right", size: 12, className: "shrink-0 text-tertiary" })
                 )
@@ -349,7 +349,7 @@ export const ThreadDetailsCard = Html.component({
               .attrs({ "data-testid": "thread-details-knowledge-actions" })
               .children(
                 h.div
-                  .class("px-2 pb-1 text-[11px] font-medium text-tertiary")
+                  .class("px-2 pb-1 text-xs font-medium text-tertiary")
                   .children("Workspace"),
                 h.button
                   .class(
@@ -410,7 +410,7 @@ export const ThreadDetailsCard = Html.component({
               )
           : h.div.class("flex flex-col gap-0.5 border-t border-subtle px-2.5 py-2.5").children(
               h.div
-                .class("px-2 pb-1 text-[11px] font-medium text-tertiary")
+                .class("px-2 pb-1 text-xs font-medium text-tertiary")
                 .children("Workspace"),
               h.button
                 .class(

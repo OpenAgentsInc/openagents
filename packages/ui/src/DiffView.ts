@@ -1103,7 +1103,7 @@ export const DiffPanel = Html.component({
               : null
           ),
           visibleFiles.length > 0
-            ? h.div.class("flex items-center gap-1 text-[11px] text-tertiary shrink-0").children(
+            ? h.div.class("flex items-center gap-1 text-xs text-tertiary shrink-0").children(
                 h.span(`${visibleFiles.length}f`),
                 totalAdds > 0 ? h.span.class("text-primary").children(`+${totalAdds}`) : null,
                 totalDels > 0 ? h.span.class("text-secondary").children(`-${totalDels}`) : null

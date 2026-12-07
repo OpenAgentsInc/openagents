@@ -100,7 +100,7 @@ export const ThreadFindBar = Html.component({
             return undefined
           }),
         h.span
-          .class("tabular-nums text-[11px] text-tertiary shrink-0 px-1 text-right")
+          .class("tabular-nums text-xs text-tertiary shrink-0 px-1 text-right")
           .attrs({
             "aria-live": "polite",
             "data-testid": "thread-find-count"
@@ -109,7 +109,7 @@ export const ThreadFindBar = Html.component({
         primitiveButton(h)
           .class(
             [
-              "inline-flex items-center justify-center h-6 px-1.5 rounded-md border text-[11px] cursor-pointer shrink-0 transition-colors",
+              "inline-flex items-center justify-center h-6 px-1.5 rounded-md border text-xs cursor-pointer shrink-0 transition-colors",
               caseSensitive
                 ? "border-strong bg-surface-secondary text-primary font-semibold"
                 : "border-transparent bg-transparent text-tertiary hover:text-primary hover:bg-surface-secondary"

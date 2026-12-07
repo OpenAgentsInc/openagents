@@ -62,7 +62,7 @@ export const FileDrop = <Msg>(h: Html.H<Msg>, options: FileDropOptions<Msg>) =>
                 options.label ?? "Drop files here"
               ),
               options.hint
-                ? h.div.class("text-[11px] text-secondary").children(options.hint)
+                ? h.div.class("text-xs text-secondary").children(options.hint)
                 : null
             )
           ),

@@ -100,7 +100,7 @@ export const MruThreadSwitcher = Html.component({
                     .class("text-xs font-medium text-primary truncate")
                     .children("Recent threads")
                 ),
-                h.div.class("flex items-center gap-1.5 shrink-0 text-[11px] text-tertiary").children(
+                h.div.class("flex items-center gap-1.5 shrink-0 text-xs text-tertiary").children(
                   Kbd(h, "⌃Tab"),
                   Kbd(h, "↵"),
                   Kbd(h, "Esc")
@@ -157,7 +157,7 @@ export const MruThreadSwitcher = Html.component({
                                 .children(item.title),
                               item.detail
                                 ? h.span
-                                    .class("truncate text-[11px] text-tertiary")
+                                    .class("truncate text-xs text-tertiary")
                                     .children(item.detail)
                                 : null
                             )

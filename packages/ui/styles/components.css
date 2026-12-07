@@ -1795,7 +1795,7 @@
   }
 
   .oa-account-menu-version {
-    font-size: 0.6875rem;
+    font-size: var(--text-micro);
     line-height: 1rem;
     color: var(--color-text-tertiary);
     font-variant-numeric: tabular-nums;
@@ -3030,7 +3030,7 @@
     min-width: 0;
     overflow: hidden;
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: var(--text-micro);
     line-height: 1.3;
   }
 
@@ -3061,7 +3061,7 @@
     max-height: 480px;
     overflow: auto;
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: var(--text-micro);
     line-height: 1.45;
   }
 
@@ -3099,7 +3099,7 @@
     text-align: right;
     color: var(--color-text-tertiary);
     font-variant-numeric: tabular-nums;
-    font-size: 11px;
+    font-size: var(--text-micro);
   }
 
   .oa-diff-code {
@@ -3189,7 +3189,7 @@
     border-radius: var(--radius-xs);
     background-color: var(--color-background-primary-soft-alpha);
     color: var(--color-text-secondary);
-    font-size: 11px;
+    font-size: var(--text-micro);
     line-height: 1;
     white-space: nowrap;
   }
@@ -3293,7 +3293,7 @@
     background-color: var(--color-background-secondary-soft-alpha);
     border: 1px solid var(--color-border-subtle);
     color: var(--color-text);
-    font-size: 10px;
+    font-size: var(--text-micro);
     font-weight: 600;
     letter-spacing: 0.02em;
     flex-shrink: 0;
@@ -3507,7 +3507,7 @@
     border: 1px solid var(--color-border-default);
     background: var(--color-surface-subtle);
     color: var(--color-text-primary);
-    font-size: 11px;
+    font-size: var(--text-micro);
     line-height: 1.3;
   }
 
@@ -3537,7 +3537,7 @@
     cursor: pointer;
     padding: 2px;
     border-radius: 4px;
-    font-size: 11px;
+    font-size: var(--text-micro);
   }
 
   .oa-context-chip-remove:hover,
@@ -3574,7 +3574,7 @@
     border: 0;
     background: transparent;
     color: var(--color-text-secondary);
-    font-size: 11px;
+    font-size: var(--text-micro);
     font-weight: 500;
     padding: 2px 6px;
     border-radius: 4px;
@@ -3605,7 +3605,7 @@
     border: 1px solid var(--color-border-default);
     background: var(--color-surface);
     color: var(--color-text-primary);
-    font-size: 11px;
+    font-size: var(--text-micro);
   }
 
   .oa-diff-controls {
@@ -3626,7 +3626,7 @@
     border: 1px solid var(--color-border-default);
     background: var(--color-surface);
     color: var(--color-text-secondary);
-    font-size: 11px;
+    font-size: var(--text-micro);
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
@@ -3752,7 +3752,7 @@
     min-width: 0;
     cursor: pointer;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--text-micro);
     line-height: 1.5;
   }
 
@@ -3853,7 +3853,7 @@
     max-height: 520px;
     padding: 6px 0;
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: var(--text-micro);
     line-height: 1.5;
     color: var(--color-text-primary);
   }
@@ -3875,7 +3875,7 @@
     text-align: right;
     color: var(--color-text-tertiary);
     font-variant-numeric: tabular-nums;
-    font-size: 11px;
+    font-size: var(--text-micro);
   }
 
   .oa-file-code-text {
@@ -3935,7 +3935,7 @@
     overflow: auto;
     max-height: 440px;
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: var(--text-micro);
     line-height: 1.5;
     color: var(--color-text-primary);
   }
@@ -3951,7 +3951,7 @@
     width: 100%;
     border-collapse: collapse;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--text-micro);
   }
 
   .oa-csv-table th,
@@ -4124,7 +4124,7 @@
     overflow-y: auto;
     padding: 6px 8px;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--text-micro);
     line-height: 1.45;
     display: flex;
     flex-direction: column;
@@ -4143,7 +4143,7 @@
   }
 
   .oa-git-hook-tag {
-    font-size: 10px;
+    font-size: var(--text-micro);
     padding: 0 4px;
     border-radius: 4px;
     border: 1px solid var(--color-border-default);

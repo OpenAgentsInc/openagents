@@ -254,18 +254,18 @@ export const KeybindingsEditor = Html.component({
                 h.div.class("min-w-0 flex-1").children(
                   h.div.class("flex items-center gap-2").children(
                     h.span.class("font-medium text-primary").children(desc.label),
-                    h.span.class("font-mono text-[10px] text-tertiary").children(desc.command),
+                    h.span.class("font-mono text-xs text-tertiary").children(desc.command),
                     isOverridden
                       ? h.span
-                          .class("text-[10px] border border-default rounded px-1 text-secondary")
+                          .class("text-xs border border-default rounded px-1 text-secondary")
                           .children("Modified")
                       : null
                   ),
-                  h.div.class("flex items-center gap-2 mt-0.5 text-[11px] text-tertiary").children(
+                  h.div.class("flex items-center gap-2 mt-0.5 text-xs text-tertiary").children(
                     h.span.class("truncate").children(desc.description),
                     desc.defaultWhen
                       ? h.span
-                          .class("text-[10px] text-tertiary bg-surface-secondary px-1 rounded shrink-0")
+                          .class("text-xs text-tertiary bg-surface-secondary px-1 rounded shrink-0")
                           .children(`when: ${desc.defaultWhen}`)
                       : null
                   )

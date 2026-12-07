@@ -448,7 +448,7 @@ export const FileEditor = Html.component({
                           .on("input", ({ value }) => FileEditorMessage.UpdatedCodeFind({ value })),
                         findLower.length > 0
                           ? h.span
-                              .class("text-[11px] text-tertiary shrink-0")
+                              .class("text-xs text-tertiary shrink-0")
                               .attrs({ "data-testid": "file-code-find-count" })
                               .children(`${matchCount}`)
                           : null,

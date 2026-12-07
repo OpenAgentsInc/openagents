@@ -304,7 +304,7 @@ export const renderAttachmentsTray = <Msg>(
                 .children(
                   h.span.class("truncate max-w-36").children(target.label),
                   target.executionScope === "local_only"
-                    ? h.span.class("text-[10px] text-tertiary").children("Local")
+                    ? h.span.class("text-xs text-tertiary").children("Local")
                     : null,
                   primitiveButton(h)
                     .class("oa-multi-model-chip-remove")

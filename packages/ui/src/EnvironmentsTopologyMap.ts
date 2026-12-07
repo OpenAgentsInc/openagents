@@ -352,7 +352,7 @@ export const EnvironmentsTopologyMap = Html.component({
               h.span
                 .attrs({ "data-testid": "topology-zoom-value" })
                 .class(
-                  "min-w-11 text-center text-[11px] font-medium text-secondary tabular-nums"
+                  "min-w-11 text-center text-xs font-medium text-secondary tabular-nums"
                 )
                 .children(`${model.zoomPct}%`),
               Button(h, {
@@ -499,10 +499,10 @@ export const EnvironmentsTopologyMap = Html.component({
                             .attrs({ "data-route-status": edge.status })
                             .class(
                               edge.status === "in_use"
-                                ? "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-strong bg-surface px-2 py-0.5 text-[10px] font-medium text-primary"
+                                ? "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-strong bg-surface px-2 py-0.5 text-xs font-medium text-primary"
                                 : edge.status === "offline"
-                                  ? "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-default bg-surface px-2 py-0.5 text-[10px] text-tertiary"
-                                  : "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-default bg-surface px-2 py-0.5 text-[10px] text-secondary"
+                                  ? "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-dashed border-default bg-surface px-2 py-0.5 text-xs text-tertiary"
+                                  : "pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border border-default bg-surface px-2 py-0.5 text-xs text-secondary"
                             )
                             .style({
                               left: `${edge.midX}px`,
@@ -549,7 +549,7 @@ export const EnvironmentsTopologyMap = Html.component({
                                 .class("truncate text-xs font-semibold text-primary")
                                 .children(props.clientLabel),
                               h.span
-                                .class("truncate text-[11px] text-tertiary tabular-nums")
+                                .class("truncate text-xs text-tertiary tabular-nums")
                                 .children(`${inUseCount} active · ${props.targets.length} targets`)
                             )
                           ),
@@ -606,12 +606,12 @@ export const EnvironmentsTopologyMap = Html.component({
                                 ),
                                 h.div.class("flex items-center justify-between gap-2").children(
                                   h.span
-                                    .class("truncate text-[11px] text-tertiary")
+                                    .class("truncate text-xs text-tertiary")
                                     .children(target.subtitle),
                                   target.capabilities.length > 0
                                     ? h.span
                                         .class(
-                                          "shrink-0 text-[10px] text-secondary"
+                                          "shrink-0 text-xs text-secondary"
                                         )
                                         .children(target.capabilities.slice(0, 3).join(" · "))
                                     : null
@@ -627,7 +627,7 @@ export const EnvironmentsTopologyMap = Html.component({
         h.div
           .attrs({ "data-testid": "topology-legend" })
           .class(
-            "flex flex-wrap items-center justify-between gap-2 border-t border-subtle pt-2.5 text-[11px] text-tertiary"
+            "flex flex-wrap items-center justify-between gap-2 border-t border-subtle pt-2.5 text-xs text-tertiary"
           )
           .children(
             h.div.class("flex flex-wrap items-center gap-4").children(
@@ -763,7 +763,7 @@ export const EnvironmentsTopologyMap = Html.component({
                   ),
                 selectedTarget.capabilities.length > 0
                   ? h.div.class("flex flex-wrap items-center gap-1.5 pt-0.5").children(
-                      h.span.class("text-[11px] text-tertiary").children("Capabilities:"),
+                      h.span.class("text-xs text-tertiary").children("Capabilities:"),
                       ...selectedTarget.capabilities.map((cap) =>
                         Badge(h, {
                           color: "secondary",
@@ -776,12 +776,12 @@ export const EnvironmentsTopologyMap = Html.component({
                   : null,
                 selectedTarget.workspaceRoots.length > 0
                   ? h.div.class("flex flex-wrap items-center gap-1.5 pt-0.5").children(
-                      h.span.class("text-[11px] text-tertiary").children("Roots:"),
+                      h.span.class("text-xs text-tertiary").children("Roots:"),
                       ...selectedTarget.workspaceRoots.slice(0, 4).map((root) =>
                         h.code
                           .key(`root-${root}`)
                           .class(
-                            "rounded border border-subtle bg-surface px-1.5 py-0.5 text-[11px] text-secondary"
+                            "rounded border border-subtle bg-surface px-1.5 py-0.5 text-xs text-secondary"
                           )
                           .children(root)
                       )

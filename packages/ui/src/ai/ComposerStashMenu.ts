@@ -41,11 +41,11 @@ export const renderComposerStashMenu = <Msg>(
           Icon(h, { name: "bookmark", size: 13, className: "opacity-75" }),
           h.span.class("text-xs font-medium text-primary").children("Stashed prompts"),
           h.span
-            .class("text-[11px] text-tertiary")
+            .class("text-xs text-tertiary")
             .children(`(${opts.entries.length})`)
         ),
         h.div.class("flex items-center gap-2").children(
-          h.span.class("text-[11px] text-tertiary").children("⌘S to stash / restore"),
+          h.span.class("text-xs text-tertiary").children("⌘S to stash / restore"),
           primitiveButton(h)
             .class("oa-stash-icon-btn")
             .attrs({

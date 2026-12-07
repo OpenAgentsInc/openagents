@@ -370,7 +370,7 @@ export const WorkflowRunsPanel = Html.component({
                   })
                 : null
             ),
-            h.span.class("text-[11px] text-tertiary").children(
+            h.span.class("text-xs text-tertiary").children(
               `asked ${formatRelativeAge(q.askedAtMs, nowMs)}`
             )
           ),
@@ -394,7 +394,7 @@ export const WorkflowRunsPanel = Html.component({
                       rel: "noreferrer"
                     })
                     .class(
-                      "inline-flex items-center gap-1 rounded-md border border-default bg-surface-secondary px-2 py-1 text-[11px] text-primary hover:bg-surface-tertiary"
+                      "inline-flex items-center gap-1 rounded-md border border-default bg-surface-secondary px-2 py-1 text-xs text-primary hover:bg-surface-tertiary"
                     )
                     .children(
                       h.span(link.label),
@@ -425,14 +425,14 @@ export const WorkflowRunsPanel = Html.component({
                   children: choice.value
                 }),
                 choice.description
-                  ? h.span.class("max-w-48 text-[11px] text-tertiary").children(
+                  ? h.span.class("max-w-48 text-xs text-tertiary").children(
                       choice.description
                     )
                   : null
               )
             )
           ),
-          h.div.class("flex flex-wrap items-center gap-3 text-[11px] text-secondary").children(
+          h.div.class("flex flex-wrap items-center gap-3 text-xs text-secondary").children(
             !showReason
               ? Button(h, {
                   color: "secondary",
@@ -475,7 +475,7 @@ export const WorkflowRunsPanel = Html.component({
                 requiredFor !== undefined
                   ? h.p
                       .attrs({ "data-testid": `workflow-reason-required-${q.stepName}` })
-                      .class("text-[11px] text-secondary")
+                      .class("text-xs text-secondary")
                       .children(`"${requiredFor}" requires a reason before submitting.`)
                   : null
               )
@@ -540,7 +540,7 @@ export const WorkflowRunsPanel = Html.component({
               })
             ),
             h.div.class("flex items-center gap-1.5").children(
-              h.span.class("text-[11px] text-tertiary tabular-nums").children(
+              h.span.class("text-xs text-tertiary tabular-nums").children(
                 formatWorkflowDuration(durationMs)
               ),
               step.threadId
@@ -623,7 +623,7 @@ export const WorkflowRunsPanel = Html.component({
               )
             : null,
           run.status === "paused" && step.status === "failed"
-            ? h.p.class("text-[11px] text-tertiary").children(
+            ? h.p.class("text-xs text-tertiary").children(
                 "Only this failed step runs again on resume; completed steps before it stay memoized."
               )
             : null
@@ -653,7 +653,7 @@ export const WorkflowRunsPanel = Html.component({
                         h.div.class("flex min-w-0 items-center gap-2").children(
                           h.span
                             .class(
-                              "grid size-5 shrink-0 place-items-center rounded border border-default bg-surface-tertiary text-[10px] font-semibold text-primary"
+                              "grid size-5 shrink-0 place-items-center rounded border border-default bg-surface-tertiary text-xs font-semibold text-primary"
                             )
                             .children(workflowMonogram(wf.name)),
                           h.div.class("flex min-w-0 flex-col").children(
@@ -661,7 +661,7 @@ export const WorkflowRunsPanel = Html.component({
                               `${wf.name} · v${wf.version}`
                             ),
                             wf.description
-                              ? h.span.class("truncate text-[11px] text-secondary").children(
+                              ? h.span.class("truncate text-xs text-secondary").children(
                                   wf.description
                                 )
                               : null
@@ -715,7 +715,7 @@ export const WorkflowRunsPanel = Html.component({
                         .map((trig) =>
                           h.div
                             .key(`hook-${trig.id}`)
-                            .class("rounded-lg border border-subtle bg-surface-secondary px-2.5 py-1.5 text-[11px]")
+                            .class("rounded-lg border border-subtle bg-surface-secondary px-2.5 py-1.5 text-xs")
                             .children(
                               h.div.class("font-mono text-primary break-all").children(
                                 trig.webhookPath ??
@@ -732,7 +732,7 @@ export const WorkflowRunsPanel = Html.component({
           h.div.class("flex flex-col gap-2 border-t border-subtle pt-3").children(
             h.div.class("flex items-center justify-between").children(
               h.span.class("text-xs font-medium text-primary").children("Recent Webhook Deliveries"),
-              h.span.class("text-[11px] text-tertiary").children(
+              h.span.class("text-xs text-tertiary").children(
                 `${snapshot.deliveries.length} recorded`
               )
             ),
@@ -748,7 +748,7 @@ export const WorkflowRunsPanel = Html.component({
                       .class("flex flex-col gap-1 rounded-lg border border-subtle bg-surface p-2.5")
                       .children(
                         h.div.class("flex items-center justify-between gap-2").children(
-                          h.span.class("truncate text-[11px] text-primary").children(
+                          h.span.class("truncate text-xs text-primary").children(
                             `${del.workflowName} / ${del.triggerName}`
                           ),
                           Badge(h, {
@@ -758,17 +758,17 @@ export const WorkflowRunsPanel = Html.component({
                             children: del.status
                           })
                         ),
-                        h.div.class("flex items-center justify-between gap-2 text-[11px] text-tertiary").children(
+                        h.div.class("flex items-center justify-between gap-2 text-xs text-tertiary").children(
                           h.span.class("truncate font-mono").children(del.deliveryId),
                           h.span(formatRelativeAge(del.receivedAtMs, nowMs))
                         ),
                         del.error
-                          ? h.p.class("text-[11px] text-secondary").children(del.error)
+                          ? h.p.class("text-xs text-secondary").children(del.error)
                           : null,
                         del.renderedPreview
                           ? h.pre
                               .class(
-                                "max-h-20 overflow-auto rounded bg-surface-secondary p-1.5 font-mono text-[10px] text-secondary whitespace-pre-wrap break-all"
+                                "max-h-20 overflow-auto rounded bg-surface-secondary p-1.5 font-mono text-xs text-secondary whitespace-pre-wrap break-all"
                               )
                               .children(del.renderedPreview)
                           : null
@@ -796,10 +796,10 @@ export const WorkflowRunsPanel = Html.component({
             h.div.class("flex items-start justify-between gap-2").children(
               h.div.class("flex min-w-0 flex-col gap-0.5").children(
                 h.h3.class("truncate text-xs font-semibold text-primary").children(run.title),
-                h.div.class("flex flex-wrap items-center gap-1.5 text-[11px] text-secondary").children(
+                h.div.class("flex flex-wrap items-center gap-1.5 text-xs text-secondary").children(
                   h.span
                     .class(
-                      "grid size-4 shrink-0 place-items-center rounded border border-default bg-surface-tertiary text-[9px] font-semibold text-primary"
+                      "grid size-4 shrink-0 place-items-center rounded border border-default bg-surface-tertiary text-xs font-semibold text-primary"
                     )
                     .children(workflowMonogram(run.workflowName)),
                   h.span(run.workflowName),
@@ -876,7 +876,7 @@ export const WorkflowRunsPanel = Html.component({
                   run.detail
                     ? h.p.class("text-xs text-secondary break-words").children(run.detail)
                     : null,
-                  h.p.class("text-[11px] text-tertiary").children(
+                  h.p.class("text-xs text-tertiary").children(
                     "Only the failed step runs again; completed steps before it are kept."
                   )
                 )
@@ -930,16 +930,16 @@ export const WorkflowRunsPanel = Html.component({
                                   s.name
                                 ),
                                 s.kind === "agent" && s.model
-                                  ? h.span.class("truncate font-mono text-[10px] text-tertiary").children(
+                                  ? h.span.class("truncate font-mono text-xs text-tertiary").children(
                                       `${providerDisplayLabel(s.provider)} · ${s.model}`
                                     )
                                   : s.kind === "queue" && s.poolName
-                                    ? h.span.class("truncate text-[10px] text-tertiary").children(
+                                    ? h.span.class("truncate text-xs text-tertiary").children(
                                         `pool:${s.poolName}`
                                       )
                                     : null
                               ),
-                              h.span.class("shrink-0 text-[10px] text-secondary").children(
+                              h.span.class("shrink-0 text-xs text-secondary").children(
                                 openQ !== null
                                   ? "Asks you"
                                   : s.status === "running"
@@ -973,7 +973,7 @@ export const WorkflowRunsPanel = Html.component({
           // Final run result output when completed
           ended && run.resultJson && run.resultJson !== "null"
             ? h.div.class("flex flex-col gap-1 border-t border-subtle pt-2.5").children(
-                h.span.class("text-[11px] font-medium text-secondary").children(
+                h.span.class("text-xs font-medium text-secondary").children(
                   "Run Output"
                 ),
                 CodeBlock(h, {
@@ -1111,10 +1111,10 @@ export const WorkflowRunsPanel = Html.component({
                             h.div.class("flex min-w-0 items-center gap-1.5").children(
                               h.span
                                 .class(
-                                  "grid size-4 shrink-0 place-items-center rounded border border-default bg-surface-tertiary text-[9px] font-semibold text-primary"
+                                  "grid size-4 shrink-0 place-items-center rounded border border-default bg-surface-tertiary text-xs font-semibold text-primary"
                                 )
                                 .children(workflowMonogram(run.workflowName)),
-                              h.span.class("truncate text-[11px] text-secondary").children(
+                              h.span.class("truncate text-xs text-secondary").children(
                                 run.workflowName
                               )
                             ),
@@ -1128,7 +1128,7 @@ export const WorkflowRunsPanel = Html.component({
                           h.span.class("truncate text-xs font-medium text-primary").children(
                             run.title
                           ),
-                          h.div.class("flex w-full items-center justify-between gap-2 text-[11px] text-tertiary").children(
+                          h.div.class("flex w-full items-center justify-between gap-2 text-xs text-tertiary").children(
                             h.span.class("truncate").children(runCurrentSummary(run)),
                             h.span.class("shrink-0").children(
                               formatRelativeAge(run.updatedAtMs, nowMs)

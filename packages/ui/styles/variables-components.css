@@ -126,7 +126,7 @@
     --menu-separator-gutter: var(--menu-gutter) calc(-1 * var(--menu-gutter));
     --menu-separator-background-color: var(--color-border);
     --menu-radio-indicator-size: var(--font-text-lg-size);
-    --menu-radio-indicator-hole-size: var(--font-text-3xs-size);
+    --menu-radio-indicator-hole-size: 8px;
     --menu-checkbox-indicator-size: var(--font-text-lg-size);
 
     /* =============================================

@@ -68,7 +68,7 @@ export const DesktopMcpPanel = <Msg>(
           .children(
             h.div.class("grid gap-2.5 sm:grid-cols-3").children(
               h.div.class("flex flex-col gap-1").children(
-                h.label.class("text-[11px] font-medium opacity-75").children("Server Name"),
+                h.label.class("text-xs font-medium opacity-75").children("Server Name"),
                 primitiveInput(h)
                   .class("dk-input-field dk-focus-ring")
                   .attrs({
@@ -80,7 +80,7 @@ export const DesktopMcpPanel = <Msg>(
                   .on("input", ({ value }) => options.onChangeDraftName(value))
               ),
               h.div.class("flex flex-col gap-1").children(
-                h.label.class("text-[11px] font-medium opacity-75").children("Transport"),
+                h.label.class("text-xs font-medium opacity-75").children("Transport"),
                 primitiveSelect(h)
                   .class("dk-input-field dk-focus-ring")
                   .attrs({ "data-testid": "dk-mcp-draft-transport" })
@@ -96,7 +96,7 @@ export const DesktopMcpPanel = <Msg>(
                   )
               ),
               h.div.class("flex flex-col gap-1").children(
-                h.label.class("text-[11px] font-medium opacity-75").children(
+                h.label.class("text-xs font-medium opacity-75").children(
                   options.draft.transport === "stdio" ? "Command" : "Endpoint URL"
                 ),
                 primitiveInput(h)
@@ -163,7 +163,7 @@ export const DesktopMcpPanel = <Msg>(
                 })
               )
             ),
-            h.div.class("text-[11px] font-mono opacity-70 truncate").children(server.target),
+            h.div.class("text-xs font-mono opacity-70 truncate").children(server.target),
             h.div.class("flex flex-wrap gap-1.5").children(
               server.tools.map((tool) =>
                 h.span.key(`tool-${server.id}-${tool}`).class("dk-mcp-tool-chip").children(tool)

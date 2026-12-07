@@ -163,7 +163,7 @@ export const ProjectSurfaceCanvasPanel = Html.component({
         h.div.class("flex items-center justify-between gap-2 px-0.5").children(
           h.div.class("flex items-center gap-1.5").children(
             h.span
-              .class("text-[11px] font-semibold uppercase tracking-wide text-tertiary")
+              .class("text-xs font-semibold text-tertiary")
               .children("Decision Canvas"),
             activeSurface
               ? Badge(h, {
@@ -279,7 +279,7 @@ export const ProjectSurfaceCanvasPanel = Html.component({
                         displayedRevRecord
                           ? h.span
                               .attrs({ "data-testid": "surface-active-rev-id" })
-                              .class("font-mono text-[10px] text-tertiary")
+                              .class("font-mono text-xs text-tertiary")
                               .children(displayedRevRecord.revisionId)
                           : null
                       )
@@ -288,7 +288,7 @@ export const ProjectSurfaceCanvasPanel = Html.component({
                 summaryLine
                   ? h.div
                       .attrs({ "data-testid": "surface-revision-summary" })
-                      .class("truncate text-[11px] text-secondary")
+                      .class("truncate text-xs text-secondary")
                       .children(summaryLine)
                   : null,
 

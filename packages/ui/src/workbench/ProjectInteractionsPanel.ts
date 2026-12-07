@@ -236,7 +236,7 @@ export const ProjectInteractionsPanel = Html.component({
         h.div.class("flex items-center justify-between gap-2 px-0.5").children(
           h.div.class("flex items-center gap-1.5").children(
             h.span
-              .class("text-[11px] font-semibold uppercase tracking-wide text-tertiary")
+              .class("text-xs font-semibold text-tertiary")
               .children("Asks & Decisions"),
             activeItems.length > 0
               ? Badge(h, {
@@ -351,7 +351,7 @@ export const ProjectInteractionsPanel = Html.component({
                 }),
                 h.div.class("flex items-center justify-between gap-2").children(
                   h.span
-                    .class("text-[11px] text-tertiary")
+                    .class("text-xs text-tertiary")
                     .children("Tip: also available in chat via /email, /slack, or /ask"),
                   Button(h, {
                     color: "primary",
@@ -451,7 +451,7 @@ export const ProjectInteractionsPanel = Html.component({
                     .attrs({ "data-testid": `interaction-pending-reply-${ixn.interactionId}` })
                     .class("flex flex-col gap-2 rounded-lg border border-default bg-surface p-2.5")
                     .children(
-                      h.div.class("flex items-center justify-between gap-2 text-[11px] text-secondary").children(
+                      h.div.class("flex items-center justify-between gap-2 text-xs text-secondary").children(
                         h.span
                           .class("font-medium text-primary")
                           .children(`Response from ${pendingReply.respondentLabel}`),
@@ -577,7 +577,7 @@ export const ProjectInteractionsPanel = Html.component({
                   h.div
                     .key(`ixn-resolved-${ixn.interactionId}`)
                     .class(
-                      "flex items-center justify-between gap-2 rounded-lg border border-subtle bg-surface px-2.5 py-1.5 text-[11px]"
+                      "flex items-center justify-between gap-2 rounded-lg border border-subtle bg-surface px-2.5 py-1.5 text-xs"
                     )
                     .children(
                       h.span.class("truncate text-secondary").children(ixn.title),
@@ -622,7 +622,7 @@ export const renderWaitingWorkflowQuestionsSection = <Msg>(
     .children(
       h.div.class("flex items-center justify-between gap-2 px-0.5").children(
         h.span
-          .class("text-[11px] font-semibold uppercase tracking-wide text-tertiary")
+          .class("text-xs font-semibold text-tertiary")
           .children("Waiting on you · Workflows"),
         Badge(h, {
           color: "info",
@@ -644,7 +644,7 @@ export const renderWaitingWorkflowQuestionsSection = <Msg>(
           .children(
             h.div.class("flex items-center justify-between gap-2").children(
               h.span
-                .class("truncate text-[11px] font-medium text-secondary")
+                .class("truncate text-xs font-medium text-secondary")
                 .children(q.workflowName),
               Button(h, {
                 color: "secondary",

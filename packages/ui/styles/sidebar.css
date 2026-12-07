@@ -437,7 +437,7 @@
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
-  font-size: 0.71875rem;
+  font-size: var(--text-micro);
   line-height: 1rem;
   color: var(--oa-sb-text-secondary);
   opacity: 0.85;
@@ -774,7 +774,7 @@
 }
 
 .oa-usage-ctx-chip {
-  font-size: 0.625rem;
+  font-size: var(--text-micro);
   line-height: 0.95rem;
   padding: 0 4px;
   border-radius: 9999px;

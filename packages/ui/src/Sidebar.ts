@@ -349,7 +349,7 @@ export const SidebarSessionRow = <Msg>(
                   h.span.class("truncate").children(options.meta),
                   options.statusTag
                     ? h.span
-                        .class("text-[10px] text-tertiary border border-subtle rounded px-1 leading-4 shrink-0")
+                        .class("text-xs text-tertiary border border-subtle rounded px-1 leading-4 shrink-0")
                         .attrs({ "data-slot": "sidebar-row-status-tag" })
                         .children(options.statusTag)
                     : null,
@@ -417,7 +417,7 @@ export const SidebarLifecycleShelf = <Msg>(
             ),
             h.span.class("inline-flex shrink-0 items-center gap-1 text-tertiary").children(
               h.span
-                .class("tabular-nums text-[11px]")
+                .class("tabular-nums text-xs")
                 .attrs({ "data-testid": `${item.testId}-count` })
                 .children(String(item.count)),
               Icon(h, {
@@ -745,7 +745,7 @@ export const SidebarAccountMenu = Html.component({
                 ...(workspaceMenuItems.length > 0
                   ? [
                       h.div
-                        .class("px-2.5 pt-1.5 pb-0.5 text-[10px] font-medium uppercase tracking-wider text-tertiary")
+                        .class("px-2.5 pt-1.5 pb-0.5 text-xs font-medium text-tertiary")
                         .children("Workspace"),
                       ...workspaceMenuItems.map((ws) =>
                         menu

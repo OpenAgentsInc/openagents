@@ -185,7 +185,7 @@ export const BrowserSignInCard = Html.component({
         h.div.class("flex min-w-0 flex-wrap items-center justify-between gap-2 pt-0.5").children(
           h.span
             .attrs({ "data-testid": "browser-signin-origin" })
-            .class("inline-flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-tertiary")
+            .class("inline-flex min-w-0 items-center gap-1.5 font-mono text-xs text-tertiary")
             .children(
               Icon(h, { name: "lock", size: 12, className: "shrink-0" }),
               h.span.class("truncate").children(props.origin)

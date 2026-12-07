@@ -491,7 +491,7 @@ export const renderVoiceSettingsPanel = <Msg>(
                       ),
                     props.micTestPhase === "recording"
                       ? h.span
-                          .class("text-[11px] text-primary tabular-nums")
+                          .class("text-xs text-primary tabular-nums")
                           .children(`${props.micTestElapsedSec}s / ${maxSec}s`)
                       : null
                   ),
@@ -574,7 +574,7 @@ export const renderVoiceSettingsPanel = <Msg>(
         .class("flex flex-col gap-2")
         .children(
           h.span
-            .class("text-xs font-medium uppercase tracking-wider text-tertiary")
+            .class("text-xs font-medium text-tertiary")
             .children("Transcription & Cleanup"),
           Item(h, { variant: "outline" }).children(
             ItemContent(h, [
@@ -679,7 +679,7 @@ export const renderVoiceSettingsPanel = <Msg>(
                 .children("No custom dictionary terms added yet."),
           remainingSuggestions.length > 0
             ? h.div.class("mt-2 flex flex-wrap items-center gap-1.5").children(
-                h.span.class("text-[11px] text-tertiary").children("Quick add:"),
+                h.span.class("text-xs text-tertiary").children("Quick add:"),
                 ...remainingSuggestions.map((term) =>
                   Button(h, {
                     key: `suggest-${term}`,

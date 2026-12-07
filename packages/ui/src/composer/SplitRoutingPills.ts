@@ -138,7 +138,7 @@ export function renderSplitRoutingPillsBar<Msg>(
     .class("mb-1.5 flex flex-col gap-1.5")
     .children(
       h.div
-        .class("flex flex-wrap items-center gap-1.5 text-[11px]")
+        .class("flex flex-wrap items-center gap-1.5 text-xs")
         .children(
           Button(h, {
             color: props.inferenceTarget !== "local" ? "primary" : "secondary",
@@ -180,7 +180,7 @@ export function renderSplitRoutingPillsBar<Msg>(
           isSplit
             ? h.span
                 .attrs({ "data-testid": "split-provenance-strip" })
-                .class("truncate text-[10px] text-tertiary")
+                .class("truncate text-xs text-tertiary")
                 .children(
                   formatSplitProvenanceStrip({
                     inferenceTarget: props.inferenceTarget,
@@ -230,7 +230,7 @@ export function renderSplitRoutingPillsBar<Msg>(
                     .children(
                       h.span.class("font-medium text-primary").children("This Computer"),
                       h.span
-                        .class("text-[11px] text-tertiary")
+                        .class("text-xs text-tertiary")
                         .children(
                           props.openMenu === "brain"
                             ? "Local loopback Psionic Qwen4 · $0.00"
@@ -304,7 +304,7 @@ export function renderSplitRoutingPillsBar<Msg>(
                             Badge(h, { color: "success", variant: "soft", size: "sm", children: "$0.00" })
                           ),
                         h.span
-                          .class("truncate font-mono text-[10px] text-tertiary")
+                          .class("truncate font-mono text-xs text-tertiary")
                           .children(metaParts.join(" · ") || host.baseUrl)
                       ),
                     h.div
@@ -362,7 +362,7 @@ export function renderStreamInterruptedFailoverBanner<Msg>(
             .class("font-medium text-primary")
             .children(`Inference stream interrupted on ${props.hostLabel}`),
           h.span
-            .class("text-[11px] text-secondary")
+            .class("text-xs text-secondary")
             .children(
               props.detail ??
                 "Your local repository is untouched. Retry on the remote GPU or switch inference to This Computer ($0.00)."

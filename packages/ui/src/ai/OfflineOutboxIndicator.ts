@@ -103,9 +103,9 @@ export const OfflineOutboxIndicator = <M>(
                 .class("flex items-center justify-between gap-2")
                 .children(
                   h.div.class("flex min-w-0 items-center gap-1.5").children(
-                    h.span.class("truncate text-[11px] text-primary").children(item.label),
+                    h.span.class("truncate text-xs text-primary").children(item.label),
                     item.lastError
-                      ? h.span.class("truncate text-[11px] text-tertiary").children(
+                      ? h.span.class("truncate text-xs text-tertiary").children(
                           `· ${item.lastError}`
                         )
                       : null

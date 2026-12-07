@@ -464,15 +464,15 @@
     --font-text-xs-size: var(--text-micro); /* 12px */
     --font-text-xs-line-height: 1.125rem; /* 18px */
     --font-text-xs-weight: var(--font-weight-normal);
-    --font-text-xs-tracking: var(--tracking-wide);
-    --font-text-2xs-size: 0.625rem; /* 10px */
-    --font-text-2xs-line-height: 0.875rem; /* 14px */
+    --font-text-xs-tracking: var(--tracking-normal);
+    --font-text-2xs-size: var(--text-micro); /* 12px: nothing renders smaller */
+    --font-text-2xs-line-height: var(--text-micro--line-height);
     --font-text-2xs-weight: var(--font-weight-normal);
-    --font-text-2xs-tracking: var(--tracking-wide);
-    --font-text-3xs-size: 0.5rem; /* 8px */
-    --font-text-3xs-line-height: 0.75rem; /* 12px */
+    --font-text-2xs-tracking: var(--tracking-normal);
+    --font-text-3xs-size: var(--text-micro); /* 12px: nothing renders smaller */
+    --font-text-3xs-line-height: var(--text-micro--line-height);
     --font-text-3xs-weight: var(--font-weight-normal);
-    --font-text-3xs-tracking: var(--tracking-wide);
+    --font-text-3xs-tracking: var(--tracking-normal);
 
     /* =============================================
       Control sizes

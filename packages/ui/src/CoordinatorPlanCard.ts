@@ -451,7 +451,7 @@ export const CoordinatorPlanCard = Html.component({
               ),
             showCoalescedSummary
               ? h.span
-                  .class("text-[11px] text-tertiary")
+                  .class("text-xs text-tertiary")
                   .attrs({ "data-testid": "coordinator-plan-coalesce-summary" })
                   .children(
                     `Coalesced ${plan.rawIntentCount} items into ${plan.coalescedTaskCount} ${plan.coalescedTaskCount === 1 ? "thread" : "threads"}`
@@ -563,12 +563,12 @@ export const CoordinatorPlanCard = Html.component({
                             .children(task.title),
                           coalescedCount > 1
                             ? h.span
-                                .class("text-[11px] text-tertiary")
+                                .class("text-xs text-tertiary")
                                 .children(`(coalesced ×${coalescedCount})`)
                             : null,
                           isDeferred
                             ? h.span
-                                .class("text-[11px] text-tertiary")
+                                .class("text-xs text-tertiary")
                                 .children("Deferred")
                             : null
                         ),
@@ -635,7 +635,7 @@ export const CoordinatorPlanCard = Html.component({
                         ),
                         effective.executionWarning
                           ? h.p
-                              .class("text-[11px] text-secondary")
+                              .class("text-xs text-secondary")
                               .attrs({ "data-testid": `coordinator-plan-warning-${task.id}` })
                               .children(effective.executionWarning)
                           : null
@@ -690,7 +690,7 @@ export const CoordinatorPlanCard = Html.component({
                   h.span.class("text-xs font-medium text-primary").children(
                     "Compare models in parallel"
                   ),
-                  h.span.class("text-[11px] text-tertiary").children(
+                  h.span.class("text-xs text-tertiary").children(
                     `${selectedCount * model.compareModelValues.length} isolated branches`
                   )
                 ),

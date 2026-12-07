@@ -471,7 +471,7 @@ export const IssuesInboxPane = Html.component({
           // Bidirectional Linked Threads
           h.div.class("rounded-lg border border-subtle bg-surface-secondary p-3 space-y-2").children(
             h.div.class("flex items-center justify-between gap-2").children(
-              h.span.class("text-[11px] font-medium uppercase tracking-wide text-tertiary").children(
+              h.span.class("text-xs font-medium text-tertiary").children(
                 `Linked threads (${selectedIssue.linkedThreads.length})`
               ),
               linkableOptions.length > 0
@@ -541,7 +541,7 @@ export const IssuesInboxPane = Html.component({
           // Linked PRs
           selectedIssue.linkedPullRequests.length > 0
             ? h.div.class("rounded-lg border border-subtle bg-surface-secondary p-3 space-y-1.5").children(
-                h.span.class("text-[11px] font-medium uppercase tracking-wide text-tertiary").children(
+                h.span.class("text-xs font-medium text-tertiary").children(
                   "Linked pull requests"
                 ),
                 h.div.class("flex flex-wrap gap-1.5").children(
@@ -593,7 +593,7 @@ export const IssuesInboxPane = Html.component({
                           })
                         : null
                     ),
-                    h.span.class("text-[11px] text-tertiary").children(c.createdAt)
+                    h.span.class("text-xs text-tertiary").children(c.createdAt)
                   ),
                   MarkdownView(h, { content: c.body, className: "text-xs" })
                 )
@@ -601,7 +601,7 @@ export const IssuesInboxPane = Html.component({
             ...selectedIssue.events.slice(-6).map((ev) =>
               h.div
                 .key(`iev-${ev.id}`)
-                .class("flex items-center justify-between gap-2 rounded border border-subtle bg-surface-secondary px-2.5 py-1.5 text-[11px] text-tertiary")
+                .class("flex items-center justify-between gap-2 rounded border border-subtle bg-surface-secondary px-2.5 py-1.5 text-xs text-tertiary")
                 .children(
                   h.span(`${ev.actor?.login ?? "System"} · ${ev.kind}${ev.detail ? `: ${ev.detail}` : ""}`),
                   h.span(ev.createdAt)
@@ -880,7 +880,7 @@ export const IssuesInboxPane = Html.component({
                           }),
                           children: issue.title
                         }),
-                        h.div.class("flex flex-wrap items-center gap-1.5 text-[11px] text-tertiary").children(
+                        h.div.class("flex flex-wrap items-center gap-1.5 text-xs text-tertiary").children(
                           h.span.class("tabular-nums").children(issue.scope),
                           ...issue.labels.map((l) =>
                             Badge(h, {

@@ -249,7 +249,7 @@ export const renderModelEffortPopover = <Msg>(
               .class("oa-model-picker-multi-footer")
               .attrs({ "data-testid": "oa-model-picker-multi-footer" })
               .children(
-                h.span.class("truncate text-[11px] text-tertiary").children(
+                h.span.class("truncate text-xs text-tertiary").children(
                   isMultiActive
                     ? `Comparing ${opts.selectedModels.length} models in parallel`
                     : "Shift-click to compare models"
@@ -274,9 +274,9 @@ export const renderModelEffortPopover = <Msg>(
         .children(
           h.div.class("oa-model-picker-effort-header").children(
             h.span
-              .class("text-[11px] font-semibold uppercase tracking-wide text-secondary")
+              .class("text-xs font-semibold text-secondary")
               .children("Effort"),
-            h.span.class("truncate text-[11px] text-tertiary").children(opts.activeOption.label)
+            h.span.class("truncate text-xs text-tertiary").children(opts.activeOption.label)
           ),
           supportsEffort
             ? h.div
@@ -303,7 +303,7 @@ export const renderModelEffortPopover = <Msg>(
                         ),
                         h.span.class("inline-flex items-center gap-1").children(
                           lvl.isDefault && !checked
-                            ? h.span.class("text-[10px] text-tertiary").children("Default")
+                            ? h.span.class("text-xs text-tertiary").children("Default")
                             : null,
                           checked ? Icon(h, { name: "check", size: 12 }) : null
                         )
@@ -311,7 +311,7 @@ export const renderModelEffortPopover = <Msg>(
                   })
                 )
             : h.div
-                .class("px-2 py-3 text-[11px] leading-4 text-tertiary")
+                .class("px-2 py-3 text-xs leading-4 text-tertiary")
                 .children("Effort levels are not configurable for this model."),
 
           h.div
@@ -319,7 +319,7 @@ export const renderModelEffortPopover = <Msg>(
             .attrs({ "data-testid": "oa-model-popover-permissions" })
             .children(
               h.span
-                .class("text-[10px] font-semibold uppercase tracking-wide text-tertiary")
+                .class("text-xs font-semibold text-tertiary")
                 .children("Permissions"),
               h.div
                 .class("oa-permissions-track")
@@ -342,7 +342,7 @@ export const renderModelEffortPopover = <Msg>(
                       .children(Icon(h, { name: opt.icon, size: 12 }))
                   )
                 ),
-              h.span.class("truncate text-[11px] text-secondary").children(
+              h.span.class("truncate text-xs text-secondary").children(
                 (RUNTIME_MODES.find((m) => m.mode === opts.activeRuntimeMode) ?? RUNTIME_MODES[0]!)
                   .label
               )
@@ -428,7 +428,7 @@ export const renderPermissionsSection = <Msg>(
             .on("click", () => onSelectDispatchMode("steer"))
             .children("Steer")
         ),
-      h.span.class("text-[11px] leading-4 text-tertiary").children(
+      h.span.class("text-xs leading-4 text-tertiary").children(
         dispatchMode === "queue"
           ? "Enter queues a follow-up; ⌘Enter steers the active turn immediately."
           : "Enter steers immediately; ⌘Enter queues a follow-up for when the turn ends."
@@ -561,7 +561,7 @@ export const renderComposerFooter = <Msg>(
                 .children(
                   renderEffortGlyph(h, opts.activeEffortMeta.bars),
                   h.span
-                    .class("oa-effort-trigger-text text-[11px]")
+                    .class("oa-effort-trigger-text text-xs")
                     .children(opts.activeEffortMeta.label)
                 )
             : null,
@@ -767,7 +767,7 @@ export const renderComposerSubbar = <Msg>(
             })
             .children(
               h.div
-                .class("px-2.5 pb-1.5 pt-2 text-[11px] font-medium text-secondary")
+                .class("px-2.5 pb-1.5 pt-2 text-xs font-medium text-secondary")
                 .children("Move thread & git branch"),
               primitiveButton(h)
                 .class("oa-composer-model-row")
@@ -811,7 +811,7 @@ export const renderComposerSubbar = <Msg>(
                   })
                 : [
                     h.div
-                      .class("px-2.5 py-2 text-[11px] text-tertiary")
+                      .class("px-2.5 py-2 text-xs text-tertiary")
                       .attrs({ "data-testid": "oa-handoff-no-desktop" })
                       .children("No desktop workstation online")
                   ])
@@ -856,7 +856,7 @@ export const renderComposerSubbar = <Msg>(
             opts.branchLabel
               ? h.span
                   .class(
-                    "oa-composer-branch inline-flex shrink-0 items-center gap-1 truncate font-mono text-[11px] text-tertiary"
+                    "oa-composer-branch inline-flex shrink-0 items-center gap-1 truncate font-mono text-xs text-tertiary"
                   )
                   .children(
                     Icon(h, { name: "git-branch", size: 11 }),

@@ -429,7 +429,7 @@ export const McpAppFrame = Html.component({
                   h.div.class("flex min-w-0 items-center gap-2").children(
                     h.span.class("truncate font-medium text-primary").children(props.title),
                     model.lastNotice !== null
-                      ? h.span.class("truncate text-[11px] text-tertiary").children(`· ${model.lastNotice}`)
+                      ? h.span.class("truncate text-xs text-tertiary").children(`· ${model.lastNotice}`)
                       : null
                   ),
                   h.div.class("flex shrink-0 items-center gap-1").children(
@@ -476,7 +476,7 @@ export const McpAppFrame = Html.component({
                 ),
                 h.pre
                   .class(
-                    "max-h-32 overflow-auto rounded-md border border-subtle bg-surface px-2.5 py-1.5 font-mono text-[11px] text-secondary whitespace-pre-wrap"
+                    "max-h-32 overflow-auto rounded-md border border-subtle bg-surface px-2.5 py-1.5 font-mono text-xs text-secondary whitespace-pre-wrap"
                   )
                   .children(formatToolArgumentsPreview(model.pendingToolCall.argumentsJson)),
                 h.div.class("flex items-center justify-end gap-1.5").children(

@@ -242,7 +242,7 @@ export const DraftApprovalCard = Html.component({
           ),
           h.div
             .attrs({ "data-testid": "draft-approval-recipient" })
-            .class("flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-secondary")
+            .class("flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-secondary")
             .children(
               h.span.class("text-tertiary").children("To:"),
               h.span.class("truncate text-primary").children(draft.to),
@@ -313,7 +313,7 @@ export const DraftApprovalCard = Html.component({
         h.div.class("flex min-w-0 flex-wrap items-center justify-between gap-2 pt-0.5").children(
           h.span
             .attrs({ "data-testid": "draft-approval-safety-note" })
-            .class("inline-flex min-w-0 items-center gap-1.5 text-[11px] text-tertiary")
+            .class("inline-flex min-w-0 items-center gap-1.5 text-xs text-tertiary")
             .children(
               Icon(h, { name: "lock", size: 11, className: "shrink-0" }),
               h.span.class("truncate").children("Requires your approval · Never sent automatically")

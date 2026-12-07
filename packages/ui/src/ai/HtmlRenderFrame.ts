@@ -177,13 +177,13 @@ export const HtmlRenderFrame = Html.component({
                 .children(artifact.title),
               h.span
                 .class(
-                  "shrink-0 rounded border border-subtle px-1.5 py-0.5 text-[10px] text-tertiary"
+                  "shrink-0 rounded border border-subtle px-1.5 py-0.5 text-xs text-tertiary"
                 )
                 .attrs({ "data-testid": "html-render-status" })
                 .children(artifact.verifiedBy === "chromium" ? "verified" : "sandboxed"),
               artifact.consoleErrors.length > 0
                 ? h.span
-                  .class("shrink-0 text-[10px] text-secondary")
+                  .class("shrink-0 text-xs text-secondary")
                   .attrs({ "data-testid": "html-render-console-errors" })
                   .children(`${artifact.consoleErrors.length} err`)
                 : null

@@ -254,7 +254,7 @@ export const DesktopMessageActions = <Msg>(
       options.meta !== undefined
         ? h.span
             .key(`meta-${options.id}`)
-            .class("ml-2 text-[11px] opacity-60")
+            .class("ml-2 text-xs opacity-60")
             .attrs({ "data-reveal-on-hover": "true" })
             .children(options.meta)
         : null

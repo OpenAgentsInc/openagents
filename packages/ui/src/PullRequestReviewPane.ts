@@ -596,7 +596,7 @@ export const PullRequestReviewPane = Html.component({
               .key(`tc-${c.id}`)
               .class("rounded-md border border-subtle bg-surface-secondary px-2.5 py-2 space-y-1")
               .children(
-                h.div.class("flex items-center justify-between gap-2 text-[11px] text-tertiary").children(
+                h.div.class("flex items-center justify-between gap-2 text-xs text-tertiary").children(
                   h.span.class("font-medium text-primary").children(c.author?.login ?? "Reviewer"),
                   h.span(c.createdAt)
                 ),
@@ -631,7 +631,7 @@ export const PullRequestReviewPane = Html.component({
         // Metadata strip
         h.div.class("grid grid-cols-1 gap-3 rounded-lg border border-subtle bg-surface-secondary p-3 md:grid-cols-3").children(
           h.div.class("space-y-1").children(
-            h.div.class("text-[11px] font-medium uppercase tracking-wide text-tertiary").children("Reviewers"),
+            h.div.class("text-xs font-medium text-tertiary").children("Reviewers"),
             h.div.class("flex flex-wrap gap-1").children(
               ...(detail.reviewers.length > 0
                 ? detail.reviewers.map((r) =>
@@ -650,7 +650,7 @@ export const PullRequestReviewPane = Html.component({
             )
           ),
           h.div.class("space-y-1").children(
-            h.div.class("text-[11px] font-medium uppercase tracking-wide text-tertiary").children("Labels"),
+            h.div.class("text-xs font-medium text-tertiary").children("Labels"),
             h.div.class("flex flex-wrap gap-1").children(
               ...(detail.labels.length > 0
                 ? detail.labels.map((l) =>
@@ -665,7 +665,7 @@ export const PullRequestReviewPane = Html.component({
             )
           ),
           h.div.class("space-y-1").children(
-            h.div.class("text-[11px] font-medium uppercase tracking-wide text-tertiary").children("Checks"),
+            h.div.class("text-xs font-medium text-tertiary").children("Checks"),
             h.div.class("flex flex-wrap items-center gap-1.5 text-xs text-secondary").children(
               Badge(h, { color: "success", variant: "soft", size: "sm", children: `${detail.ciPassed} passed` }),
               detail.ciInProgress > 0
@@ -708,7 +708,7 @@ export const PullRequestReviewPane = Html.component({
                             })
                           : null
                       ),
-                      h.span.class("text-[11px] text-tertiary").children(c.createdAt)
+                      h.span.class("text-xs text-tertiary").children(c.createdAt)
                     ),
                     MarkdownView(h, { content: c.body, className: "text-xs" })
                   )
@@ -806,7 +806,7 @@ export const PullRequestReviewPane = Html.component({
                   Icon(h, { name: "git-branch", size: 13 }),
                   h.span(item.label)
                 ),
-                h.span.class("text-[11px] text-tertiary").children(item.at)
+                h.span.class("text-xs text-tertiary").children(item.at)
               )
           }
           if (item.kind === "commit") {
@@ -819,7 +819,7 @@ export const PullRequestReviewPane = Html.component({
                   h.span.class("truncate text-primary").children(item.message.split("\n")[0] ?? ""),
                   h.span.class("text-tertiary").children(item.author)
                 ),
-                h.span.class("shrink-0 text-[11px] text-tertiary").children(item.at)
+                h.span.class("shrink-0 text-xs text-tertiary").children(item.at)
               )
           }
           if (item.kind === "comment") {
@@ -834,7 +834,7 @@ export const PullRequestReviewPane = Html.component({
                       ? Badge(h, { color: "secondary", variant: "outline", size: "sm", children: item.state })
                       : null
                   ),
-                  h.span.class("text-[11px] text-tertiary").children(item.at)
+                  h.span.class("text-xs text-tertiary").children(item.at)
                 ),
                 MarkdownView(h, { content: item.body, className: "text-xs" })
               )
@@ -963,7 +963,7 @@ export const PullRequestReviewPane = Html.component({
                 }),
                 model.pendingComments.length > 0
                   ? h.div.class("space-y-1.5").children(
-                      h.div.class("text-[11px] font-medium text-tertiary").children(
+                      h.div.class("text-xs font-medium text-tertiary").children(
                         `Staged inline comments (${model.pendingComments.length})`
                       ),
                       ...model.pendingComments.map((pc) =>
@@ -1170,7 +1170,7 @@ export const PullRequestReviewPane = Html.component({
                                     .class("mx-3 my-2 rounded-lg border border-strong bg-surface p-3 space-y-2")
                                     .attrs({ "data-testid": "inline-comment-composer" })
                                     .children(
-                                      h.div.class("text-[11px] font-mono text-tertiary").children(
+                                      h.div.class("text-xs font-mono text-tertiary").children(
                                         `Inline comment on ${file.path}:${targetLine} (${targetSide})`
                                       ),
                                       Textarea(h, {
@@ -1341,7 +1341,7 @@ export const PullRequestReviewPane = Html.component({
                 onClick: PullRequestReviewPaneMessage.SelectedGuideStop({ index: idx }),
                 children: h.div.class("flex w-full items-center justify-between gap-2").children(
                   h.div.class("min-w-0 flex items-center gap-2").children(
-                    h.span.class("text-[11px] text-tertiary").children(`${idx + 1}.`),
+                    h.span.class("text-xs text-tertiary").children(`${idx + 1}.`),
                     h.span.class("truncate text-xs").children(stop.title)
                   ),
                   h.div.class("flex items-center gap-1 shrink-0").children(
@@ -1360,7 +1360,7 @@ export const PullRequestReviewPane = Html.component({
             activeStop
               ? h.div.class("rounded-lg border border-subtle bg-surface p-4 space-y-3").children(
                   h.div.class("flex items-center justify-between gap-2").children(
-                    h.span.class("text-[11px] uppercase tracking-wide text-tertiary").children(
+                    h.span.class("text-xs text-tertiary").children(
                       `Stop ${clampedIdx + 1} of ${stops.length}`
                     ),
                     h.div.class("flex items-center gap-1.5").children(
@@ -1418,7 +1418,7 @@ export const PullRequestReviewPane = Html.component({
                                 h.div.class("flex items-center justify-between gap-2 border-b border-subtle px-3 py-1.5 text-xs").children(
                                   h.div.class("min-w-0 flex items-center gap-2").children(
                                     h.span.class("truncate font-mono text-primary").children(ex.path),
-                                    h.span.class("font-mono text-[11px] text-tertiary").children(
+                                    h.span.class("font-mono text-xs text-tertiary").children(
                                       `L${ex.start}–L${ex.end}`
                                     )
                                   ),
@@ -1433,7 +1433,7 @@ export const PullRequestReviewPane = Html.component({
                                   })
                                 ),
                                 ex.caption
-                                  ? h.div.class("px-3 py-1 text-[11px] text-secondary border-b border-subtle").children(ex.caption)
+                                  ? h.div.class("px-3 py-1 text-xs text-secondary border-b border-subtle").children(ex.caption)
                                   : null,
                                 excerptLines.length > 0
                                   ? h.div.class("oa-diff-body").children(
@@ -1471,7 +1471,7 @@ export const PullRequestReviewPane = Html.component({
                   // Files in this stop
                   activeStop.files.length > 0
                     ? h.div.class("space-y-1").children(
-                        h.div.class("text-[11px] font-medium uppercase tracking-wide text-tertiary").children(
+                        h.div.class("text-xs font-medium text-tertiary").children(
                           "Files in this stop"
                         ),
                         ...activeStop.files.map((f) =>
@@ -1502,7 +1502,7 @@ export const PullRequestReviewPane = Html.component({
                   // Questions to consider
                   activeStop.questions.length > 0
                     ? h.div.class("space-y-1.5 pt-1").children(
-                        h.div.class("text-[11px] font-medium uppercase tracking-wide text-tertiary").children(
+                        h.div.class("text-xs font-medium text-tertiary").children(
                           "Questions to consider"
                         ),
                         ...activeStop.questions.map((q, qIdx) =>

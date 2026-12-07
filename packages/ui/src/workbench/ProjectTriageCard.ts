@@ -402,7 +402,7 @@ export const ProjectTriageCard = Html.component({
             )
           : null,
 
-        h.div.class("flex flex-wrap items-center gap-1.5 text-[11px]").children(
+        h.div.class("flex flex-wrap items-center gap-1.5 text-xs").children(
           Badge(h, {
             color: "secondary",
             variant: "outline",

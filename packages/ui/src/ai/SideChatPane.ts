@@ -102,7 +102,7 @@ export const SideChatPane = Html.component({
               Icon(h, { name: "message-square", size: 13 }),
               h.span.class("truncate").children(title || "Side chat")
             ),
-            h.div.class("text-[11px] text-tertiary truncate").children(
+            h.div.class("text-xs text-tertiary truncate").children(
               `Context from: ${parentTitle || "Active thread"}`
             )
           ),
@@ -182,7 +182,7 @@ export const SideChatPane = Html.component({
                   msg.role === "assistant" && msg.text.trim().length > 0
                     ? h.div.class("flex items-center justify-end gap-1 pt-1 border-t border-subtle").children(
                         primitiveButton(h)
-                          .class("inline-flex items-center gap-1 text-[11px] text-tertiary hover:text-primary cursor-pointer")
+                          .class("inline-flex items-center gap-1 text-xs text-tertiary hover:text-primary cursor-pointer")
                           .attrs({
                             type: "button",
                             "data-testid": "side-chat-send-to-main"

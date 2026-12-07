@@ -212,7 +212,7 @@ export const CapabilityAdmissionCard = Html.component({
                 .attrs({ "data-testid": "capability-admission-name" })
                 .class("truncate text-sm font-medium text-primary")
                 .children(req.name),
-              h.span.class("shrink-0 font-mono text-[11px] text-tertiary").children(
+              h.span.class("shrink-0 font-mono text-xs text-tertiary").children(
                 `v${req.version}`
               )
             ),
@@ -232,7 +232,7 @@ export const CapabilityAdmissionCard = Html.component({
 
         // Separated NIP-CAP effect grant toggles (`reads`, `writes`, `network`, `process`, `delegates`)
         h.div.class("flex min-w-0 flex-col gap-1.5").children(
-          h.span.class("text-[11px] font-medium uppercase tracking-wide text-tertiary").children(
+          h.span.class("text-xs font-medium text-tertiary").children(
             "Separated authority grants"
           ),
           h.div
@@ -284,7 +284,7 @@ export const CapabilityAdmissionCard = Html.component({
         scopeParts.length > 0
           ? h.p
               .attrs({ "data-testid": "capability-scope-summary" })
-              .class("text-[11px] text-tertiary break-words")
+              .class("text-xs text-tertiary break-words")
               .children(`Scope · ${scopeParts.join(" · ")}`)
           : null,
 
@@ -299,7 +299,7 @@ export const CapabilityAdmissionCard = Html.component({
 
         // Footer: quiet grant contract note + 1-click Reject / Approve operational grant
         h.div.class("flex min-w-0 flex-wrap items-center justify-between gap-2 pt-0.5").children(
-          h.span.class("font-mono text-[11px] text-tertiary").children(
+          h.span.class("font-mono text-xs text-tertiary").children(
             `openagents.grant.v1 · ${req.evalRunId}`
           ),
           h.div.class("ml-auto flex shrink-0 items-center gap-2").children(

@@ -170,7 +170,7 @@
   min-width: 40px;
   justify-content: flex-end;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-micro);
   padding: 0 6px;
   height: 18px;
   color: var(--color-text-tertiary);
@@ -278,7 +278,7 @@
   min-width: 36px;
   justify-content: flex-end;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--text-micro);
   padding: 0 6px;
   height: 18px;
   color: var(--color-text-tertiary);

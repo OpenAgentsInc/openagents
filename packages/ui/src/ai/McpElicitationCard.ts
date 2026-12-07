@@ -456,7 +456,7 @@ export const McpElicitationCard = Html.component({
                           })
                       : null,
                     props.scopes && props.scopes.length > 0
-                      ? h.div.class("text-[11px] text-tertiary").children(
+                      ? h.div.class("text-xs text-tertiary").children(
                           `Scopes: ${props.scopes.join(" ")}`
                         )
                       : null,

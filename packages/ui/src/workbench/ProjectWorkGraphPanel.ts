@@ -127,7 +127,7 @@ export const ProjectWorkGraphPanel = Html.component({
         h.div.class("flex items-center justify-between gap-2 px-0.5").children(
           h.div.class("flex items-center gap-1.5").children(
             h.span
-              .class("text-[11px] font-semibold uppercase tracking-wide text-tertiary")
+              .class("text-xs font-semibold text-tertiary")
               .children("Scope & Capacity"),
             items.length > 0
               ? Badge(h, {
@@ -156,7 +156,7 @@ export const ProjectWorkGraphPanel = Html.component({
         items.length > 0
           ? h.div
               .attrs({ "data-testid": "project-capacity-summary" })
-              .class("flex flex-wrap items-center justify-between gap-2 rounded-lg border border-subtle bg-surface px-2.5 py-1.5 text-[11px] text-secondary")
+              .class("flex flex-wrap items-center justify-between gap-2 rounded-lg border border-subtle bg-surface px-2.5 py-1.5 text-xs text-secondary")
               .children(
                 h.span(
                   cap.overCapacity
@@ -184,7 +184,7 @@ export const ProjectWorkGraphPanel = Html.component({
                 }),
                 h.div.class("flex flex-wrap items-center justify-between gap-2").children(
                   h.div.class("flex items-center gap-1.5").children(
-                    h.span.class("text-[11px] text-tertiary").children("Est. days"),
+                    h.span.class("text-xs text-tertiary").children("Est. days"),
                     h.div.class("w-16").children(
                       Input(h, {
                         size: "sm",
@@ -236,7 +236,7 @@ export const ProjectWorkGraphPanel = Html.component({
                 h.span
                   .class("min-w-0 truncate text-xs font-medium text-primary")
                   .children(item.title),
-                h.div.class("flex shrink-0 items-center gap-1.5 text-[11px] text-tertiary").children(
+                h.div.class("flex shrink-0 items-center gap-1.5 text-xs text-tertiary").children(
                   item.timeboxEstimateDays !== undefined
                     ? h.span(`${item.timeboxEstimateDays}d`)
                     : null,

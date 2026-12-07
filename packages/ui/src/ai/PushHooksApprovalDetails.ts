@@ -47,14 +47,14 @@ export const PushHooksApprovalDetails = <Msg>(
                 row.name
                   ? h.span.class("mr-2 font-medium text-primary").children(row.name)
                   : null,
-                h.code.class("font-mono text-[11px] text-primary").children(row.code)
+                h.code.class("font-mono text-xs text-primary").children(row.code)
               )
             )
           )
         ),
       showNote
         ? h.p
-            .class("flex items-center gap-1.5 text-[11px] text-tertiary")
+            .class("flex items-center gap-1.5 text-xs text-tertiary")
             .children(
               Icon(h, { name: "shield", size: 12 }),
               h.span(t("pushHooks.nonBypassNote", undefined, options.locale))

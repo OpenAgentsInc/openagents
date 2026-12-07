@@ -544,12 +544,12 @@ export const GlobalAttentionInboxPanel = Html.component({
                                 h.span(projectNameById.get(r.targetProjectId) ?? r.targetProjectId),
                                 r.targetConversationId
                                   ? h.span
-                                      .class("font-mono text-[11px] text-tertiary")
+                                      .class("font-mono text-xs text-tertiary")
                                       .children(`(${r.targetConversationId.slice(0, 12)})`)
                                   : null
                               ),
                               h.span
-                                .class("text-[11px] text-tertiary")
+                                .class("text-xs text-tertiary")
                                 .children(`Auto-routed ${r.hitCount} ask(s)`)
                             ),
                             Button(h, {
@@ -608,11 +608,11 @@ export const GlobalAttentionInboxPanel = Html.component({
                           h.span.class("text-xs font-medium text-secondary").children(projLabel),
                           ixn.recipientRef
                             ? h.span
-                                .class("text-[11px] text-tertiary")
+                                .class("text-xs text-tertiary")
                                 .children(`· ${ixn.recipientRef}`)
                             : null,
                           h.span
-                            .class("text-[11px] text-tertiary")
+                            .class("text-xs text-tertiary")
                             .children(`· resume:${ixn.resumeMode}`)
                         ),
                         h.div.class("flex items-center gap-1.5").children(

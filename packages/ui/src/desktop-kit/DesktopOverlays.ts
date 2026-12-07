@@ -44,7 +44,7 @@ export const DesktopQuickEntry = <Msg>(
               h.span(options.mode === "code" ? "Code mode" : "Chat mode")
             )
         ),
-        h.span.class("text-[11px] opacity-65").children("Tab switches mode")
+        h.span.class("text-xs opacity-65").children("Tab switches mode")
       ),
       primitiveInput(h)
         .class("dk-input-bare")
@@ -69,7 +69,7 @@ export const DesktopQuickEntry = <Msg>(
         .class("flex flex-wrap items-center justify-between gap-2 border-t pt-2.5")
         .attrs({ style: "border-color: var(--dk-border-line-muted)" })
         .children(
-          h.div.class("flex items-center gap-2 text-[11px] opacity-75").children(
+          h.div.class("flex items-center gap-2 text-xs opacity-75").children(
             h.span.class("inline-flex items-center gap-1").children(h.span.class("dk-kbd").children("Tab"), h.span("Mode")),
             h.span.class("inline-flex items-center gap-1").children(h.span.class("dk-kbd").children("↵"), h.span("Send")),
             h.span.class("inline-flex items-center gap-1").children(h.span.class("dk-kbd").children("Esc"), h.span("Clear"))
@@ -382,7 +382,7 @@ export const DesktopApprovalDock = <Msg>(
           .children(`${options.risk} risk`)
       ),
       h.div.class("p-3.5 flex flex-col gap-2.5").children(
-        h.div.class("flex items-center gap-2 text-[11px] opacity-70").children(
+        h.div.class("flex items-center gap-2 text-xs opacity-70").children(
           Icon(h, { name: "folder", size: 12 }),
           h.span.class("font-mono").children(options.cwd)
         ),
@@ -462,7 +462,7 @@ export const DesktopApprovalDock = <Msg>(
               .children(
                 h.div.class("flex flex-col gap-0.5").children(
                   h.span.class("text-xs font-semibold").children(opt.label),
-                  h.span.class("text-[11px] opacity-70").children(opt.hint)
+                  h.span.class("text-xs opacity-70").children(opt.hint)
                 ),
                 picked
                   ? h.span

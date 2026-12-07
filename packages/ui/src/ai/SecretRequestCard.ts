@@ -371,7 +371,7 @@ export const SecretRequestCard = Html.component({
                 ]
               }),
               item.url !== undefined
-                ? h.p.class("font-mono text-[11px] text-tertiary break-all").children(item.url)
+                ? h.p.class("font-mono text-xs text-tertiary break-all").children(item.url)
                 : null
             )
           : null,
@@ -436,7 +436,7 @@ export const SecretRequestCard = Html.component({
         h.div.class("flex min-w-0 flex-wrap items-center justify-between gap-2 pt-0.5").children(
           h.p
             .attrs({ "data-testid": "secret-privacy-note" })
-            .class("flex min-w-0 grow basis-52 items-center gap-1.5 text-[11px] text-tertiary")
+            .class("flex min-w-0 grow basis-52 items-center gap-1.5 text-xs text-tertiary")
             .children(
               Icon(h, { name: "shield", size: 13, className: "shrink-0" }),
               h.span(secretRequestPrivacyText(item.delivery, locale))

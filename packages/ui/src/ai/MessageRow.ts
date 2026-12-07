@@ -213,7 +213,7 @@ export const renderMessageRow = <Msg>(
                     "data-testid": "user-message-avatar"
                   })
                   .class(
-                    "mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-default bg-surface-elevated text-[10px] font-semibold tracking-tight text-primary"
+                    "mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-default bg-surface-elevated text-xs font-semibold tracking-tight text-primary"
                   )
                   .children(formatAuthorInitials(author?.name ?? "You")),
             h.div.class("flex min-w-0 flex-1 flex-col gap-1").children(
@@ -299,7 +299,7 @@ export const renderMessageRow = <Msg>(
                 "data-testid": "user-message-author",
                 "data-author-id": author.accountId
               })
-              .class("mb-1 flex items-center justify-end gap-1.5 px-1 text-[11px] font-medium text-secondary")
+              .class("mb-1 flex items-center justify-end gap-1.5 px-1 text-xs font-medium text-secondary")
               .children(
                 h.span
                   .class("truncate max-w-[200px]")
@@ -318,7 +318,7 @@ export const renderMessageRow = <Msg>(
                         "data-testid": "user-message-avatar"
                       })
                       .class(
-                        "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-default bg-surface-secondary text-[9px] font-semibold tracking-tight text-primary"
+                        "inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full border border-default bg-surface-secondary text-xs font-semibold tracking-tight text-primary"
                       )
                       .children(formatAuthorInitials(author.name))
               )

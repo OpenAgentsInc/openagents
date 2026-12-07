@@ -409,7 +409,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                       .children(Avatar(h, { name: "Marcus Kell", size: 22 })),
                     h.span
                       .class(
-                        "relative inline-flex h-[24px] w-[24px] items-center justify-center rounded-full bg-surface-elevated border border-default text-[10px] font-medium text-secondary ring-2 ring-[var(--oa-frame-bg)]"
+                        "relative inline-flex h-[24px] w-[24px] items-center justify-center rounded-full bg-surface-elevated border border-default text-xs font-medium text-secondary ring-2 ring-[var(--oa-frame-bg)]"
                       )
                       .children("+2")
                   ),
@@ -988,7 +988,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                                 variant: "ghost",
                                                 size: "2xs",
                                                 block: true,
-                                                className: "!justify-start !px-2 py-1 text-[11px] text-secondary truncate",
+                                                className: "!justify-start !px-2 py-1 text-xs text-secondary truncate",
                                                 onClick: UiMultiplayerRoomMsg.OpenedArtifactReview({ id: art.id }),
                                                 children: art.countLabel ? `${art.title} · ${art.countLabel}` : art.title
                                               })
@@ -998,7 +998,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                           color: "secondary",
                                           variant: "outline",
                                           size: "xs",
-                                          className: "h-full min-h-[5.25rem] flex-col justify-center rounded-lg border-subtle text-[11px] text-tertiary",
+                                          className: "h-full min-h-[5.25rem] flex-col justify-center rounded-lg border-subtle text-xs text-tertiary",
                                           onClick: UiMultiplayerRoomMsg.SelectedRightTab({ tab: "context" }),
                                           children: "View all"
                                         })
@@ -1047,7 +1047,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                             : // Context tab
                               h.div.class("flex flex-1 flex-col gap-4 overflow-y-auto p-3.5").children(
                                 h.div.class("flex flex-col gap-1.5").children(
-                                  h.div.class("text-[11px] font-medium text-tertiary").children("Environment"),
+                                  h.div.class("text-xs font-medium text-tertiary").children("Environment"),
                                   h.div.class("rounded-xl border border-subtle bg-surface-elevated/50 p-2.5 flex flex-col gap-1.5 oa-text-12").children(
                                     h.div.class("flex items-center justify-between text-primary").children(
                                       h.span("Cloud Sandbox"),
@@ -1057,7 +1057,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                   )
                                 ),
                                 h.div.class("flex flex-col gap-1.5").children(
-                                  h.div.class("text-[11px] font-medium text-tertiary").children("MEMORY.md"),
+                                  h.div.class("text-xs font-medium text-tertiary").children("MEMORY.md"),
                                   h.div.class("rounded-xl border border-subtle bg-surface-elevated/40 p-2.5 oa-text-12 leading-relaxed text-secondary").children(
                                     "SPLICEBOTS uses Hybrid seeded terrain + placed structures with Digger excavation on resource nodes. Parent Approval unlocks via 1-tap SSE."
                                   )

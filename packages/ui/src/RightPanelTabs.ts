@@ -366,7 +366,7 @@ export const RightPanelTabs = Html.component({
                             }),
                             h.span.class("truncate").children(ref.tab.title),
                             h.span
-                              .class("truncate max-w-[56px] text-[10px] text-tertiary")
+                              .class("truncate max-w-[56px] text-xs text-tertiary")
                               .children(`· ${ref.sourceThreadTitle}`)
                           ),
                         h.button
@@ -503,7 +503,7 @@ export const RightPanelTabs = Html.component({
                       Icon(h, { name: iconForTabKind(item.kind), size: 13 }),
                       h.div.class("min-w-0 flex-1").children(
                         h.div.class("font-medium text-primary leading-tight").children(item.label),
-                        h.div.class("text-[11px] text-tertiary truncate").children(item.description)
+                        h.div.class("text-xs text-tertiary truncate").children(item.description)
                       )
                     )
                 ),

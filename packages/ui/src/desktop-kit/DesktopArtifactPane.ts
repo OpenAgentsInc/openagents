@@ -110,7 +110,7 @@ export const DesktopArtifactPane = <Msg>(
           Icon(h, { name: "file-code", size: 15 }),
           h.div.class("min-w-0").children(
             h.div.class("text-xs font-semibold truncate").children(options.title),
-            h.div.class("text-[11px] font-mono opacity-70 truncate").children(
+            h.div.class("text-xs font-mono opacity-70 truncate").children(
               `${options.filename} · ${options.language}`
             )
           )
@@ -191,7 +191,7 @@ export const DesktopArtifactPane = <Msg>(
           ? h.div.key("art-preview").class("p-5 flex flex-col gap-3").children(
               h.div.class("flex items-center justify-between gap-2").children(
                 h.span.class("dk-badge dk-badge--accent").children(`Live Preview · v${current.version}`),
-                h.span.class("text-[11px] opacity-65").children(current.timestamp)
+                h.span.class("text-xs opacity-65").children(current.timestamp)
               ),
               h.div.class("dk-surface-card flex flex-col gap-2").children(
                 h.div.class("text-sm font-semibold").children(current.label),

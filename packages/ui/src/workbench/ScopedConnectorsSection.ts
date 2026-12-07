@@ -728,7 +728,7 @@ export const ScopedConnectorsSection = Html.component({
               .attrs({ "data-testid": "inherited-team-mounts-list" })
               .class("flex flex-col gap-2")
               .children(
-                h.span.class("text-xs font-medium uppercase tracking-wider text-tertiary").children(
+                h.span.class("text-xs font-medium text-tertiary").children(
                   "Inherited from Team"
                 ),
                 ...props.inheritedTeamMounts.map((m) => renderMountCard(m, true))
@@ -742,7 +742,7 @@ export const ScopedConnectorsSection = Html.component({
               .class("flex flex-col gap-2")
               .children(
                 props.scope === "project"
-                  ? h.span.class("text-xs font-medium uppercase tracking-wider text-tertiary").children(
+                  ? h.span.class("text-xs font-medium text-tertiary").children(
                       "Project Mounts"
                     )
                   : null,
