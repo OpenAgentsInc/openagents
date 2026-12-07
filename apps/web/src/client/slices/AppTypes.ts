@@ -1009,6 +1009,24 @@ export type AppUpdateArg<T extends AppMessage["_tag"]> = Parameters<AppUpdateRec
 export const routeTeamIdOf = (route: AppRoute): string | undefined =>
   route._tag === "TeamDocs" || route._tag === "TeamDoc" ? route.params.teamId : undefined
 
+export const isTeamContextResolved = (
+  model: Pick<AppModel, "route" | "invalidations" | "sessionId" | "unsavedDraftSessionId">,
+  teamsResult: AsyncResult.AsyncResult<unknown, unknown>,
+  sessionResult: AsyncResult.AsyncResult<{ readonly sessionId: string }, unknown>
+): boolean => {
+  if (!isBrowserHydrated(model.invalidations)) return false
+  const teamsSettled = AsyncResult.isSuccess(teamsResult) || AsyncResult.isFailure(teamsResult)
+  if (!teamsSettled) return false
+  const awaitingExistingChat =
+    model.route._tag === "Conversation" &&
+    model.sessionId.length > 0 &&
+    model.sessionId !== "demo" &&
+    model.unsavedDraftSessionId !== model.sessionId
+  if (!awaitingExistingChat) return true
+  if (AsyncResult.isFailure(sessionResult)) return true
+  return AsyncResult.isSuccess(sessionResult) && sessionResult.value.sessionId === model.sessionId
+}
+
 export const resolveDesiredTeamId = (
   model: Pick<AppModel, "route" | "activeTeamId" | "sessionId" | "unsavedDraftSessionId">,
   snapshot: {

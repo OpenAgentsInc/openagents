@@ -119,6 +119,7 @@ export const SidebarProps = Schema.Struct({
   activeRouteTag: Schema.optional(Schema.String),
   refreshNonce: Schema.Number,
   activeTeamId: Schema.optional(Schema.NullOr(Schema.String)),
+  teamContextResolved: Schema.optional(Schema.Boolean),
   activeProjectId: Schema.optional(Schema.NullOr(Schema.String)),
   teams: Schema.optional(Schema.Array(TeamSummary)),
   projects: Schema.optional(Schema.Array(ProjectRecord)),
@@ -382,21 +383,27 @@ export const Sidebar = Html.component({
   queries: {
     conversations: {
       query: ConversationsStreamQuery,
-      args: ({ props, model }) => ({
-        archived: false,
-        refresh: props.refreshNonce + model.localRefresh,
-        teamId: props.activeTeamId ?? null,
-        projectId: props.activeProjectId ?? null
-      })
+      args: ({ props, model }) =>
+        props.teamContextResolved === false
+          ? undefined
+          : {
+              archived: false,
+              refresh: props.refreshNonce + model.localRefresh,
+              teamId: props.activeTeamId ?? null,
+              projectId: props.activeProjectId ?? null
+            }
     },
     archivedConversations: {
       query: ConversationsStreamQuery,
-      args: ({ props, model }) => ({
-        archived: true,
-        refresh: props.refreshNonce + model.localRefresh,
-        teamId: props.activeTeamId ?? null,
-        projectId: props.activeProjectId ?? null
-      })
+      args: ({ props, model }) =>
+        props.teamContextResolved === false
+          ? undefined
+          : {
+              archived: true,
+              refresh: props.refreshNonce + model.localRefresh,
+              teamId: props.activeTeamId ?? null,
+              projectId: props.activeProjectId ?? null
+            }
     },
     briefings: {
       query: BriefingsQuery,
@@ -759,24 +766,27 @@ export const Sidebar = Html.component({
       activeTeamName: activeTeamId ? (teamsById.get(activeTeamId) ?? null) : null
     }
 
+    const teamResolved = h.props.teamContextResolved !== false
     const matchesActiveTeam = (convTeamId: string | undefined | null): boolean =>
       (convTeamId?.trim() || null) === activeTeamId
     const archivedIdSet = new Set(model.optimisticArchivedIds)
-    const queriedConvs = AsyncResult.isSuccess(convResult)
-      ? convResult.value.conversations.filter(
-          (c) =>
-            c.archived !== true &&
-            !archivedIdSet.has(c.id) &&
-            isNonEmptyConversation(c) &&
-            c.isSideChat !== true &&
-            matchesActiveTeam(c.teamId)
-        )
-      : []
+    const queriedConvs =
+      teamResolved && AsyncResult.isSuccess(convResult)
+        ? convResult.value.conversations.filter(
+            (c) =>
+              c.archived !== true &&
+              !archivedIdSet.has(c.id) &&
+              isNonEmptyConversation(c) &&
+              c.isSideChat !== true &&
+              matchesActiveTeam(c.teamId)
+          )
+        : []
     const activeSessionMatchesTeam =
       h.props.activeSessionTeamId === undefined
         ? true
         : matchesActiveTeam(h.props.activeSessionTeamId)
     const allConvs: Array<ConversationSummary> =
+      teamResolved &&
       activeId.length > 0 &&
       activeSessionMatchesTeam &&
       h.props.activeSessionHasMessages === true &&
@@ -1153,7 +1163,7 @@ export const Sidebar = Html.component({
     })
 
     const showProjectsNav = teamsProjectsUi && h.props.showProjects !== false
-    const showDocsNav = teamsProjectsUi && activeTeamId !== null
+    const showDocsNav = teamsProjectsUi && teamResolved && activeTeamId !== null
     const displayName = h.props.userLabel || h.props.userEmail || "Account"
     const authReady = h.props.workosEnabled === true && h.props.authChecked === true
 
@@ -1169,6 +1179,7 @@ export const Sidebar = Html.component({
               key: "sidebar-team-menu",
               teams: teams.filter((t) => t.status !== "archived").map((t) => ({ id: t.id, label: t.name })),
               activeTeamId,
+              loading: !teamResolved,
               onPickTeam: (teamId) => SidebarMessage.PickedTeamContext({ value: teamId ?? PERSONAL_VALUE }),
               onAction: (action) => SidebarMessage.PickedAccountMenuAction({ action }),
               testId: "sidebar-team-menu"

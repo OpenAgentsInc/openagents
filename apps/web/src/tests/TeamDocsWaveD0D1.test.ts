@@ -289,6 +289,40 @@ describe("Docs Waves D0 & D1 (#14466)", () => {
         )
       ).toBeNull()
 
+      // While team context is still resolving, never show a provisional "Personal" label or threads
+      const UnresolvedSidebarHost = Html.component({
+        name: "UnresolvedSidebarHost",
+        props: Schema.Struct({}),
+        model: Schema.Struct({}),
+        message: HostMsg
+      }).make({
+        init: () => ({}),
+        update: { Noop: ($) => $.model },
+        view: (h) =>
+          Sidebar(h, {
+            key: "sb-unresolved",
+            props: {
+              activeSessionId: "e4c1006e-4797-4b78-86c3-4060396a7db0",
+              activeSessionTitle: "Reply to Kiki's email",
+              activeSessionHasMessages: true,
+              activeSessionTeamId: null,
+              refreshNonce: 0,
+              activeTeamId: null,
+              teamContextResolved: false,
+              activeProjectId: null,
+              workosEnabled: true,
+              authChecked: true,
+              signedIn: true,
+              teams: []
+            }
+          })
+      })
+      const unresolved = yield* HtmlPlay.make(UnresolvedSidebarHost, {})
+      yield* TestHost.settle
+      yield* unresolved.expect(Locator.testId("sidebar-team-menu")).toHaveAttribute("aria-busy", "true")
+      yield* unresolved.expect(Locator.text("Personal")).toBeAbsent()
+      yield* unresolved.expect(Locator.text("Reply to Kiki's email")).toBeAbsent()
+
       // Fresh unsaved draft keeps the user's selected team
       expect(
         resolveDesiredTeamId(

@@ -98,6 +98,7 @@ import {
   isBrowserHydrated,
   isChatRoute,
   isChatWorkspaceRoute,
+  isTeamContextResolved,
   makeInitialAppModel,
   mintFreshSessionId,
   QueryInvalidations,
@@ -1150,6 +1151,7 @@ export const App = AppSpec.make({
     const pendingInvitations = AsyncResult.isSuccess(teamsResult)
       ? teamsResult.value.pendingInvitations
       : []
+    const teamContextResolved = isTeamContextResolved(model, teamsResult, queryResult)
     const desiredTeamId = resolveDesiredTeamId(model, snapshot)
     const activeTeam =
       desiredTeamId !== null
@@ -1688,6 +1690,7 @@ export const App = AppSpec.make({
                   activeRouteTag: model.route._tag,
                   refreshNonce: invalidationToken(model.invalidations, "sidebar"),
                   activeTeamId: effectiveTeamId,
+                  teamContextResolved,
                   activeProjectId: model.activeProjectId,
                   teams: [...teams],
                   projects: [...projects],

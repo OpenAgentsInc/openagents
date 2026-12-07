@@ -993,6 +993,8 @@ export interface SidebarTeamSwitcherOptions<Msg> {
   readonly teams: ReadonlyArray<{ readonly id: string; readonly label: string }>
   /** `null` is Personal. */
   readonly activeTeamId: string | null
+  /** True while the final team context is still resolving; never shows a provisional "Personal" label. */
+  readonly loading?: boolean | undefined
   readonly onPickTeam: (teamId: string | null) => Msg
   readonly onAction: (action: SidebarTeamAction) => Msg
   readonly testId?: string | undefined
@@ -1003,6 +1005,25 @@ const TEAM_PERSONAL_VALUE = "team-personal"
 
 export const SidebarTeamSwitcher = <Msg>(h: Html.H<Msg>, options: SidebarTeamSwitcherOptions<Msg>) => {
   const active = options.teams.find((team) => team.id === options.activeTeamId) ?? null
+  const unresolved = options.loading === true || (options.activeTeamId !== null && active === null)
+  if (unresolved) {
+    return h.span
+      .key(options.key)
+      .class("oa-btn")
+      .attrs({
+        "data-color": "secondary",
+        "data-variant": "ghost",
+        "data-size": "md",
+        "data-team-loading": "true",
+        "aria-busy": "true",
+        ...(options.testId !== undefined ? { "data-testid": options.testId } : {})
+      })
+      .children(
+        h.span.class("oa-btn-inner").children(
+          Icon(h, { name: "openagents", size: 14 })
+        )
+      )
+  }
   return Menu(h, {
     key: options.key,
     props: {
