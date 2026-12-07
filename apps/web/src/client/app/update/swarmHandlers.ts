@@ -112,6 +112,19 @@ export const swarmHandlers = defineAppUpdateHandlers({
   SwarmToggledAdvanced: ($, { open }) =>
     $.evolve({ swarm: { ...$.model.swarm, advancedOpen: open } }),
 
+  SwarmGraphChanged: ($, { state }) =>
+    $.evolve({ swarm: { ...$.model.swarm, graph: state } }),
+
+  SwarmGraphOpenedTransfer: ($, { torrentId }) =>
+    $.evolve({
+      swarm: {
+        ...$.model.swarm,
+        graph: { ...$.model.swarm.graph, selectedId: null, view: "list" as const },
+        selectedTorrentId: torrentId,
+        inspectorOpen: true
+      }
+    }),
+
   SwarmToggledSheetAdvanced: ($, { open }) =>
     $.evolve({ swarm: { ...$.model.swarm, sheetAdvancedOpen: open } }),
 

@@ -824,6 +824,22 @@ describe("First-Class Desktop BEP 52 Swarm & Torrent Client UI (#14371)", () => 
             yield* TestHost.settle
             yield* play.expect(Locator.testId("swarm-inspector-card")).toBeAbsent()
 
+            // 4b. Graph view: you at the centre, peers as rings, an inspector on selection
+            yield* play.click(HtmlLocator.role("tab", { name: "Graph" }))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("swarm-graph-node-you")).toExist()
+            yield* play.expect(Locator.testId("swarm-graph-node-peer-2")).toHaveAttribute("data-ring", "working")
+            yield* play.expect(Locator.testId("swarm-node-card")).toBeAbsent()
+            yield* play.click(Locator.testId("swarm-graph-node-peer-2"))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("swarm-node-card")).toHaveText(/qBittorrent/)
+            yield* play.click(HtmlLocator.role("button", { name: "Show transfer" }))
+            yield* TestHost.settle
+            yield* play.expect(Locator.testId("swarm-graph-node-you")).toBeAbsent()
+            yield* play.expect(Locator.testId("swarm-inspector-card")).toHaveText(/Qwen3-8B-Q4_K_M\.gguf/)
+            yield* play.click(Locator.testId("swarm-inspector-close"))
+            yield* TestHost.settle
+
             // 5. PirateFace Search modal -> inspect files -> one-click Swarm Download:
             yield* play.click(Locator.testId("swarm-pane-more"))
             yield* TestHost.settle

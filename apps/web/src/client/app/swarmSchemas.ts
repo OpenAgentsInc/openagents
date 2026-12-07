@@ -1,5 +1,6 @@
 // Firm reason: 6 (Effect v4 schemas, snapshot parser helpers, and UI state for the Desktop BitTorrent v1+v2 BEP 52 Swarm Client #14371).
 import { Schema } from "effect"
+import { SplineGraphState } from "@openagentsinc/ui"
 
 export const AppSwarmTorrentState = Schema.Literals([
   "downloading",
@@ -305,7 +306,9 @@ export const AppSwarmUiState = Schema.Struct({
   inspectorOpen: Schema.Boolean,
   detailsOpen: Schema.Boolean,
   advancedOpen: Schema.Boolean,
-  sheetAdvancedOpen: Schema.Boolean
+  sheetAdvancedOpen: Schema.Boolean,
+  /** The topology graph. Its `view` is the List / Graph switch. */
+  graph: SplineGraphState
 })
 export type AppSwarmUiState = typeof AppSwarmUiState.Type
 
@@ -348,7 +351,8 @@ export const INITIAL_APP_SWARM_UI_STATE: AppSwarmUiState = {
   inspectorOpen: false,
   detailsOpen: false,
   advancedOpen: false,
-  sheetAdvancedOpen: false
+  sheetAdvancedOpen: false,
+  graph: { selectedId: null, focusedId: null, view: "list" }
 }
 
 export const redactClientTrackerUrl = (rawUrl: string): string => {

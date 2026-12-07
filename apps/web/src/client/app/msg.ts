@@ -1,5 +1,6 @@
 import { UiSchema } from "effect/ui"
 import { Schema } from "effect"
+import { SplineGraphState } from "@openagentsinc/ui"
 import { ComposerTBenchTaskOption } from "@openagentsinc/shared/composer.ts"
 import {
   ContextChipRecord,
@@ -697,6 +698,8 @@ export const AppMsg = UiSchema.TaggedEnum({
   SwarmToggledDetails: { open: Schema.Boolean },
   SwarmToggledAdvanced: { open: Schema.Boolean },
   SwarmToggledSheetAdvanced: { open: Schema.Boolean },
+  SwarmGraphChanged: { state: SplineGraphState },
+  SwarmGraphOpenedTransfer: { torrentId: Schema.String },
   SwarmInspectorTabSelected: { tab: AppSwarmInspectorTab },
   SwarmSelectedDownloadLimit: { value: Schema.String },
   SwarmCopiedValue: { key: Schema.String, text: Schema.String },

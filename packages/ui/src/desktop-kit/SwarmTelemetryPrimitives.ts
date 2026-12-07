@@ -1,9 +1,17 @@
 // Firm reason: 6 (Swarm primitives: transfer rows, empty state, and the monochrome throughput, piece-map and source details #14371, #14433).
 import type { Html } from "effect/ui/html"
+import { Button } from "../Button.ts"
 import { Icon } from "../Icon.ts"
 import { type MenuActionItem, MoreMenu } from "../Menu.ts"
 import { RingGlyph, type RingGlyphOptions } from "../RingGlyph.ts"
 import { Row, RowList } from "../Row.ts"
+import {
+  SplineGraph,
+  type SplineGraphEdge,
+  type SplineGraphNode,
+  type SplineGraphState
+} from "../SplineGraph.ts"
+import type { UiSlot } from "../types.ts"
 
 export interface SwarmSparklineSample {
   readonly downBps: number
@@ -372,16 +380,19 @@ export const SwarmTransferList = <Msg>(h: Html.H<Msg>, options: SwarmTransferLis
           className: "oa-swarm-row oa-swarm-row-group",
           onSelect: options.onToggle(item.id),
           testId: `swarm-group-${item.id}`,
-          control: h.button
-            .class("oa-swarm-row-toggle")
-            .attrs({
-              type: "button",
+          control: Button(h, {
+            size: "sm",
+            variant: "ghost",
+            color: "secondary",
+            uniform: true,
+            attrs: {
               "aria-expanded": item.open ? "true" : "false",
               "aria-label": item.open ? "Hide shards" : "Show shards",
               "data-testid": `swarm-group-toggle-${item.id}`
-            })
-            .on("click", options.onToggle(item.id))
-            .children(Icon(h, { name: item.open ? "chevron-down" : "chevron-right", size: 14 }))
+            },
+            onClick: options.onToggle(item.id),
+            children: Icon(h, { name: item.open ? "chevron-down" : "chevron-right", size: 14 })
+          })
         })
         : Row(h, {
           key: `transfer-${item.id}`,
@@ -393,13 +404,16 @@ export const SwarmTransferList = <Msg>(h: Html.H<Msg>, options: SwarmTransferLis
           onSelect: options.onSelect(item.id),
           testId: `swarm-row-${item.id}`,
           control: item.actions !== undefined && item.actions.length > 0
-            ? MoreMenu(h, {
-              key: `swarm-row-more-${item.id}`,
-              label: `More for ${item.name}`,
-              items: item.actions,
-              onPick: (action) => options.onPick(item.id, action),
-              testId: `swarm-row-more-${item.id}`
-            })
+            // The menu's items are not visible until it opens.
+            ? h.span.attr("data-words", "skip").children(
+              MoreMenu(h, {
+                key: `swarm-row-more-${item.id}`,
+                label: `More for ${item.name}`,
+                items: item.actions,
+                onPick: (action) => options.onPick(item.id, action),
+                testId: `swarm-row-more-${item.id}`
+              })
+            )
             : undefined
         })
     )
@@ -422,10 +436,75 @@ export const SwarmEmpty = <Msg>(h: Html.H<Msg>, options: SwarmEmptyOptions<Msg>)
       RingGlyph(h, { decorative: true, size: 14 }),
       h.span.class("oa-swarm-empty-words").children(options.words),
       options.action !== undefined
-        ? h.button
-          .class("oa-swarm-empty-action")
-          .attrs({ type: "button", "aria-label": options.action.label })
-          .on("click", options.action.onPress)
-          .children(Icon(h, { name: "plus", size: 14 }))
+        ? Button(h, {
+          size: "sm",
+          variant: "ghost",
+          color: "secondary",
+          uniform: true,
+          attrs: { "aria-label": options.action.label },
+          onClick: options.action.onPress,
+          children: Icon(h, { name: "plus", size: 14 })
+        })
         : null
     )
+
+/** The id of the centre node of the swarm graph: this machine. */
+export const SWARM_TOPOLOGY_SELF_ID = "you"
+
+export interface SwarmTopologyPeer {
+  readonly id: string
+  /** 1 to 3 words: the peer's client name. */
+  readonly label: string
+  /** Bytes are moving to or from this peer now. */
+  readonly active: boolean
+  /** The peer is on the local network. */
+  readonly lan: boolean
+}
+
+/** The swarm as a graph: this machine at the centre, each peer a ring around it. */
+export const swarmTopology = (
+  peers: ReadonlyArray<SwarmTopologyPeer>
+): { readonly nodes: ReadonlyArray<SplineGraphNode>; readonly edges: ReadonlyArray<SplineGraphEdge> } => ({
+  nodes: [
+    { id: SWARM_TOPOLOGY_SELF_ID, label: "You", kind: "person", ring: "current" },
+    ...peers.map((peer): SplineGraphNode => ({
+      id: peer.id,
+      label: peer.label,
+      ring: peer.active ? "working" : peer.lan ? "ok" : "idle",
+      group: peer.lan ? "lan" : "wan",
+      stateLabel: peer.active ? "Transferring" : peer.lan ? "Local network" : "Connected"
+    }))
+  ],
+  edges: peers.map((peer) => ({ from: SWARM_TOPOLOGY_SELF_ID, to: peer.id }))
+})
+
+export interface SwarmTopologyGraphOptions<Msg> {
+  readonly peers: ReadonlyArray<SwarmTopologyPeer>
+  readonly state: SplineGraphState
+  readonly onState: (state: SplineGraphState) => Msg
+  /** The `InspectorCard` of the selected node. */
+  readonly inspector?: UiSlot<Msg> | undefined
+  readonly compact?: boolean | undefined
+  readonly testId?: string | undefined
+}
+
+/**
+ * The swarm topology (docs/design/COMPONENT-LIBRARY.md §4.27): you at the
+ * centre, peers as ring nodes, working arcs while bytes move, and labels on
+ * demand once the graph is busy.
+ */
+export const SwarmTopologyGraph = <Msg>(h: Html.H<Msg>, options: SwarmTopologyGraphOptions<Msg>) => {
+  const { nodes, edges } = swarmTopology(options.peers)
+  return SplineGraph(h, {
+    label: "Swarm",
+    nodes,
+    edges,
+    rootId: SWARM_TOPOLOGY_SELF_ID,
+    state: options.state,
+    onState: options.onState,
+    running: options.peers.some((peer) => peer.active),
+    compact: options.compact,
+    inspector: options.inspector,
+    testId: options.testId ?? "swarm-graph"
+  })
+}

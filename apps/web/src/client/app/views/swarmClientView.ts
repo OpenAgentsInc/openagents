@@ -2,6 +2,7 @@
 import { Html } from "effect/ui/html"
 import {
   Advanced,
+  InspectorCard,
   type MenuActionItem,
   MoreMenu,
   PanelHeader,
@@ -9,10 +10,13 @@ import {
   type RingGlyphOptions,
   Row,
   RowList,
-  type RowOptions
+  type RowOptions,
+  WordSwitcher
 } from "@openagentsinc/ui"
 import {
+  SWARM_TOPOLOGY_SELF_ID,
   SwarmEmpty,
+  SwarmTopologyGraph,
   SwarmThroughputSparkline,
   SwarmTransferList,
   type SwarmTransferItem
@@ -193,6 +197,63 @@ const advancedRow = (
 const rawValue = (h: Html.H<AppMsg>, value: string, testId?: string) =>
   h.span.class("oa-swarm-raw font-mono").attrs({ "data-testid": testId, title: value }).children(value)
 
+const renderGraphInspector = (h: Html.H<AppMsg>, model: AppModel) => {
+  const swarm = model.localModel?.swarmSeeding
+  const selectedId = model.swarm.graph.selectedId
+  if (selectedId === null) return undefined
+  const torrents = swarm?.torrents ?? []
+  const peers = swarm?.peers ?? []
+  if (selectedId === SWARM_TOPOLOGY_SELF_ID) {
+    const pausedAll = swarm?.pausedAll === true
+    const peerCount = swarm?.connectedPeers ?? peers.length
+    return InspectorCard(h, {
+      name: "You",
+      ring: { state: "active", label: "You" },
+      bullets: [
+        `${peerCount} ${peerCount === 1 ? "peer" : "peers"}`,
+        `${torrents.length} ${torrents.length === 1 ? "transfer" : "transfers"}`,
+        `${formatLocalSpeed(swarm?.downloadBytesPerSec ?? 0)} down`,
+        `${formatLocalSpeed(swarm?.uploadBytesPerSec ?? 0)} up`
+      ],
+      summary: pausedAll ? "Every transfer is paused." : "This machine shares with every peer shown.",
+      action: {
+        label: pausedAll ? "Resume all" : "Pause all",
+        disabled: model.swarm.busy,
+        onPress: AppMsg.SwarmClickedAction({ action: pausedAll ? "resumeAll" : "pauseAll" })
+      },
+      testId: "swarm-node-card"
+    })
+  }
+  const peer = peers.find((p) => p.id === selectedId)
+  if (peer === undefined) return undefined
+  const torrent = torrents.find((t) => t.id === peer.torrentId)
+  const active = peer.downloadBytesPerSec > 0 || peer.uploadBytesPerSec > 0
+  return InspectorCard(h, {
+    name: peer.client || "Peer",
+    ring: active
+      ? { state: "working", label: "Transferring" }
+      : peer.isLan
+        ? { state: "semantic", tone: "ok", label: "Local network" }
+        : { state: "idle", label: "Connected" },
+    bullets: [
+      peer.isLan ? "Local network" : "Internet",
+      `${formatLocalSpeed(peer.downloadBytesPerSec)} down`,
+      `${formatLocalSpeed(peer.uploadBytesPerSec)} up`,
+      `${formatLocalBytes(peer.downloadedBytes + peer.uploadedBytes)} moved`
+    ],
+    summary: torrent ? (active ? "Sharing a transfer with you now." : "Shares a transfer with you.") : "Connected to you.",
+    ...(torrent
+      ? {
+          action: {
+            label: "Show transfer",
+            onPress: AppMsg.SwarmGraphOpenedTransfer({ torrentId: torrent.id })
+          }
+        }
+      : {}),
+    testId: "swarm-node-card"
+  })
+}
+
 export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
   const swarm = model.localModel?.swarmSeeding
   const allTorrents = swarm?.torrents ?? []
@@ -277,6 +338,17 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
         .children(
           PanelHeader(h, { icon: "globe", title: "Swarm" }),
           h.div.class("oa-swarm-head-tools").children(
+            WordSwitcher(h, {
+              key: "swarm-view-switcher",
+              label: "View",
+              words: [
+                { value: "list", word: "List" },
+                { value: "graph", word: "Graph" }
+              ],
+              value: model.swarm.graph.view,
+              onSelect: (view) => AppMsg.SwarmGraphChanged({ state: { ...model.swarm.graph, view } }),
+              testId: "swarm-view"
+            }),
             h.span
               .class("oa-swarm-rate")
               .attrs({ "data-testid": "swarm-hud-rate", "aria-label": "Download and upload speed" })
@@ -355,7 +427,20 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
                     })
                   )
               : null,
-            items.length === 0
+            model.swarm.graph.view === "graph"
+              ? SwarmTopologyGraph(h, {
+                  peers: (swarm?.peers ?? []).map((peer) => ({
+                    id: peer.id,
+                    label: peer.client || "Peer",
+                    active: peer.downloadBytesPerSec > 0 || peer.uploadBytesPerSec > 0,
+                    lan: peer.isLan
+                  })),
+                  state: model.swarm.graph,
+                  onState: (state) => AppMsg.SwarmGraphChanged({ state }),
+                  inspector: renderGraphInspector(h, model),
+                  testId: "swarm-graph"
+                })
+              : items.length === 0
               ? SwarmEmpty(h, {
                   words: allTorrents.length === 0 ? "No transfers" : "No matches",
                   ...(allTorrents.length === 0
@@ -548,7 +633,7 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
               })
             })
           ),
-        selectedTorrent !== null
+        selectedTorrent !== null && model.swarm.graph.view === "list"
           ? h.aside
               .class("oa-swarm-side")
               .attrs({ "data-testid": "swarm-inspector-side" })
