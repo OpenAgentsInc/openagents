@@ -8,6 +8,7 @@ import {
   extractMessageMcpApps,
   extractMessageMcpElicitations
 } from "@openagentsinc/shared/mcp-chat-extract.ts"
+import { extractMessageConnectorActions } from "@openagentsinc/shared/connector-chat-extract.ts"
 import { extractHtmlRenderBlocks } from "@openagentsinc/shared/preview.ts"
 import { stripInternalCoordinatorPreamble } from "@openagentsinc/shared/project-chats.ts"
 import {
@@ -16,6 +17,7 @@ import {
 } from "@openagentsinc/shared/thread-hygiene.ts"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 import { ActivityGroup } from "./ActivityGroup.ts"
+import { ConnectorActionCard } from "./ConnectorActionCard.ts"
 import { UserMessageContextChips } from "./ContextChip.ts"
 import { HtmlRenderFrame } from "./HtmlRenderFrame.ts"
 import { MessageAttachmentGallery } from "./ImageAttachments.ts"
@@ -271,9 +273,14 @@ export const renderMessageRow = <Msg>(
   const hasActivity = activity.length > 0
   const mcpApps = extractMessageMcpApps(msg)
   const mcpElicitations = extractMessageMcpElicitations(msg)
+  const extractedConnectorActions = extractMessageConnectorActions(msg, {
+    projectId: options?.projectId
+  })
+  const connectorActions = extractedConnectorActions.actions
   const hasMcpApps = mcpApps.length > 0
   const hasMcpElicitations = mcpElicitations.length > 0
-  const extractedHtmlRenders = extractHtmlRenderBlocks(msg.text)
+  const hasConnectorActions = connectorActions.length > 0
+  const extractedHtmlRenders = extractHtmlRenderBlocks(extractedConnectorActions.textWithoutBlocks)
   const visibleProse = extractedHtmlRenders.textWithoutBlocks
   const inlineHtmlRenders = extractedHtmlRenders.renders
   const hasProse = visibleProse.length > 0
@@ -283,7 +290,12 @@ export const renderMessageRow = <Msg>(
     (item) => item.running === true && (item.kind === "command" || item.kind === "view")
   )
   const hasStartedInference =
-    rawActivity.length > 0 || hasText || msg.thinking.length > 0 || hasMcpApps || hasMcpElicitations
+    rawActivity.length > 0 ||
+    hasText ||
+    msg.thinking.length > 0 ||
+    hasMcpApps ||
+    hasMcpElicitations ||
+    hasConnectorActions
   const activePhase =
     typeof options?.phase === "string" && options.phase.trim().length > 0
       ? options.phase.trim()
@@ -326,6 +338,7 @@ export const renderMessageRow = <Msg>(
       hasActivity ||
       hasMcpApps ||
       hasMcpElicitations ||
+      hasConnectorActions ||
       Boolean(effectiveInfoText) ||
       (canRetry && (isInterrupted || isStopped || isOtherEnding)))
 
@@ -518,6 +531,23 @@ export const renderMessageRow = <Msg>(
           }
         })
       ),
+
+      hasConnectorActions
+        ? h.div
+            .attrs({ "data-testid": `message-connector-actions-${msg.id}` })
+            .class("mt-2.5 flex flex-col gap-2.5")
+            .children(
+              ...connectorActions.map((action, idx) =>
+                ConnectorActionCard(h, {
+                  key: `conn-act-${msg.id}-${action.key}`,
+                  props: {
+                    action,
+                    testId: `message-connector-action-${msg.id}-${idx}`
+                  }
+                })
+              )
+            )
+        : null,
 
       // A running step on the rail already says what the turn is doing.
       msg.streaming && !activity.some((item) => item.running === true)

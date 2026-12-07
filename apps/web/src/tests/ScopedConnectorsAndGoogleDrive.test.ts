@@ -1,8 +1,14 @@
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html, HtmlServer } from "effect/ui/html"
+import { HtmlPlay } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
+import { renderMessageRow } from "@openagentsinc/ui/ai"
 import { describe, expect, it } from "vitest"
+import { resetUiHttpTransportForTests, setUiHttpTransport } from "@openagentsinc/ui/dom"
 import { validateConnectorMountPolicy } from "@openagentsinc/shared/scoped-connectors.ts"
 import { ScopedConnectorService } from "../server/connectors/ScopedConnectorService.ts"
 import {
@@ -862,5 +868,84 @@ describe("Scoped OAuth Connectors & Google Drive Integration", () => {
     } as never)
     expect("_id" in strippedMount).toBe(false)
     expect("_creationTime" in strippedMount).toBe(false)
+  })
+
+  it("renders inline ConnectorActionCard inside MessageRow and starts 1-click Google Drive OAuth via uiFetch", async () => {
+    const oauthStarts: Array<{ url: string; body: Record<string, unknown> }> = []
+    setUiHttpTransport(
+      (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+        if (url.includes("/api/oauth-connections/google_drive/start")) {
+          const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+          oauthStarts.push({ url, body })
+          return new Response(
+            JSON.stringify({
+              provider: "google_drive",
+              authorizeUrl: "https://accounts.google.com/o/oauth2/v2/auth?state=oa_sc_v1.mock",
+              clientConfigured: true
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        return new Response(JSON.stringify({ error: `unexpected ${url}` }), { status: 404 })
+      }) as typeof fetch
+    )
+
+    try {
+      const assistantMsg = {
+        id: "msg-kiki-drive",
+        role: "assistant" as const,
+        turn: 1,
+        thinking: "",
+        text: [
+          "I checked your connected Google Drive mount (`Cakbam`, `mnt_72462c7412f5fac6313a`) and hit a live auth error:",
+          "",
+          "`OAuth token refresh failed for Google Drive (HTTP 400).`",
+          "",
+          "1. **Reconnect Google Drive** in OpenAgents settings (1-click OAuth refresh for `chris@openagents.com`)."
+        ].join("\n"),
+        tools: [],
+        ending: "end_turn" as const,
+        streaming: false
+      }
+
+      const Host = Html.component({
+        name: "ConnectorCardRowHost",
+        model: Schema.Struct({}),
+        message: UiSchema.TaggedEnum({}),
+        restore: false
+      }).make({
+        init: () => ({}),
+        update: {},
+        view: (h) => renderMessageRow(h, assistantMsg, { projectId: "7435540b-021d-4fd3-a4ee-073907892ad4" })
+      })
+
+      const ssr = await Effect.runPromise(HtmlServer.renderToHtml(Host, {}))
+      expect(ssr.html).toContain("Reconnect Google Drive")
+      expect(ssr.html).toContain("Open Connectors")
+      expect(ssr.html).toContain("/teams?tab=connectors")
+      expect(ssr.html).toContain("Cakbam (mnt_72462c7412f5fac6313a)")
+      expect(ssr.html).toContain("chris@openagents.com")
+
+      await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function*() {
+            const play = yield* HtmlPlay.make(Host, {})
+            yield* play.expect(Locator.testId("message-connector-action-msg-kiki-drive-0")).toExist()
+            yield* play.expect(Locator.testId("connector-action-nav-google_drive")).toExist()
+            yield* play.click(Locator.testId("connector-action-oauth-google_drive"))
+            yield* Effect.promise(() => new Promise((r) => setTimeout(r, 30)))
+            yield* play.expect(Locator.testId("connector-action-oauth-link-google_drive")).toExist()
+          })
+        ).pipe(Effect.provide(TestHost.layer()))
+      )
+
+      expect(oauthStarts).toHaveLength(1)
+      expect(oauthStarts[0]?.body["ownerScope"]).toBe("account")
+      expect(oauthStarts[0]?.body["accessMode"]).toBe("read_write")
+      expect(oauthStarts[0]?.body["accountHint"]).toBe("chris@openagents.com")
+    } finally {
+      resetUiHttpTransportForTests()
+    }
   })
 })
