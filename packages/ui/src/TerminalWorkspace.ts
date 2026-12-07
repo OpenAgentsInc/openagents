@@ -7,7 +7,7 @@ import { Alert } from "./Alert.ts"
 import { Button } from "./Button.ts"
 import { EmptyMessage } from "./EmptyMessage.ts"
 import { Icon } from "./Icon.ts"
-import { LoadingIndicator } from "./Indicator.ts"
+import { RingGlyph } from "./RingGlyph.ts"
 import { TerminalMount } from "./TerminalMount.ts"
 
 const TerminalSummarySchema = Schema.Struct({
@@ -527,7 +527,6 @@ export const TerminalWorkspace = Html.component({
                     color: "secondary",
                     variant: isSelected ? "soft" : "ghost",
                     size: "2xs",
-                    className: "font-mono",
                     onClick: TerminalWorkspaceMessage.SelectedTerminal({ terminalId: term.terminalId }),
                     children: [
                       Icon(h, { name: "terminal", size: 11 }),
@@ -640,9 +639,10 @@ export const TerminalWorkspace = Html.component({
 
         // Main interactive PTY viewport (single or horizontal/vertical split)
         model.loading
-          ? h.div.class("flex flex-1 items-center justify-center p-6").children(
-            LoadingIndicator(h, { size: 16, label: "Starting interactive shell" })
-          )
+          ? h.div
+            .class("oa-thread-view-note")
+            .attrs({ role: "status", "data-testid": "terminal-loading" })
+            .children(RingGlyph(h, { state: "working", decorative: true }), h.span("Starting"))
           : model.error !== null && activeTerminal === null
             ? h.div.class("p-3").children(
               Alert(h, {

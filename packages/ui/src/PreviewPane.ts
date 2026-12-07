@@ -22,7 +22,7 @@ import {
   PreviewViewportModeSchema
 } from "@openagentsinc/shared/preview-schema.ts"
 import type { ImageAttachment } from "@openagentsinc/shared/wire.ts"
-import { Badge, Button, EmptyMessage, Input, LoadingIndicator } from "./primitives/index.ts"
+import { Button, EmptyMessage, Input, RingGlyph } from "./primitives/index.ts"
 import { Icon, type IconName } from "./Icon.ts"
 import { dispatchComposerPreviewChip } from "./ai/composer/eventBus.ts"
 
@@ -1184,13 +1184,8 @@ export const PreviewPane = Html.component({
                       .children(
                         h.div.class("flex items-center justify-between gap-2 px-1.5 py-0.5").children(
                           h.div.class("flex items-center gap-1.5 text-xs font-medium text-secondary").children(
-                            h.span("Dev Servers"),
-                            Badge(h, {
-                              color: "secondary",
-                              variant: "soft",
-                              size: "sm",
-                              children: String(devServers.length)
-                            })
+                            h.span("Dev servers"),
+                            h.span.class("oa-file-editor-note").children(String(devServers.length))
                           ),
                           Button(h, {
                             color: "secondary",
@@ -1621,7 +1616,7 @@ export const PreviewPane = Html.component({
                       .attrs({ "data-testid": "preview-stage-placeholder" })
                       .children(
                         session.status === "loading"
-                          ? LoadingIndicator(h, { size: 16, label: "Loading preview" })
+                          ? RingGlyph(h, { state: "working", label: "Loading" })
                           : Icon(h, { name: "globe", size: 20, className: "text-tertiary" }),
                         h.span.class("font-mono text-xs text-primary").children(
                           session.title || session.url
@@ -1713,12 +1708,12 @@ export const PreviewPane = Html.component({
                           : null,
                         h.span
                           .class(
-                            "inline-flex items-center justify-center rounded-full border border-default bg-surface p-0.5 text-primary shadow"
+                            "inline-flex items-center justify-center rounded-full border border-default bg-surface p-0.5 text-primary"
                           )
                           .children(Icon(h, { name: "mouse-pointer", size: 11 })),
                         h.span
                           .class(
-                            "whitespace-nowrap rounded border border-default bg-surface px-1.5 py-0.5 text-xs text-primary shadow"
+                            "whitespace-nowrap rounded border border-default bg-surface px-1.5 py-0.5 text-xs text-primary"
                           )
                           .children(session.agentCursor.label || `Agent · ${session.agentCursor.phase}`)
                       )

@@ -3,7 +3,6 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { parseDelimitedText } from "@openagentsinc/shared/workspace.ts"
 import { Alert } from "./Alert.ts"
-import { Badge } from "./Badge.ts"
 import { CopyButton } from "./Button.ts"
 import { middleTruncateFilePath, renderHighlightedCodeLine } from "./DiffView.ts"
 import { Icon } from "./Icon.ts"
@@ -87,8 +86,7 @@ const renderJsonPreview = <Msg>(h: Html.H<Msg>, content: string) => {
       .attrs({ "data-testid": "file-json-preview" })
       .children(
         h.div.class("oa-file-preview-meta").children(
-          Badge(h, { color: "secondary", variant: "soft", size: "sm", children: summary }),
-          h.span.class("text-xs text-tertiary").children("Formatted JSON")
+          h.span.class("oa-file-editor-note").children(summary)
         ),
         h.pre.class("oa-file-json-pre").children(h.code(formatted))
       )
@@ -316,19 +314,11 @@ export const FileEditor = Html.component({
           h.div.class("flex items-center gap-1.5").children(
             props.canEdit === false
               ? h.span
+                  .class("oa-file-editor-note")
                   .attrs({ "data-testid": "file-readonly-badge" })
-                  .children(
-                    Badge(h, {
-                      color: "secondary",
-                      variant: "soft",
-                      size: "sm",
-                      children: "Read-only"
-                    })
-                  )
+                  .children("Read-only")
               : null,
-            isDirty
-              ? Badge(h, { color: "secondary", variant: "outline", size: "sm", children: "Unsaved" })
-              : null,
+            isDirty ? h.span.class("oa-file-editor-note").children("Unsaved") : null,
             props.isDesktop
               ? h.button
                   .class("oa-diff-ctrl-btn")
@@ -338,7 +328,7 @@ export const FileEditor = Html.component({
                     title: "Open file in desktop editor"
                   })
                   .on("click", () => FileEditorMessage.ClickedOpenInEditor())
-                  .children(Icon(h, { name: "external-link", size: 12 }), h.span("Open in Editor"))
+                  .children(Icon(h, { name: "external-link", size: 12 }), h.span("Open"))
               : null
           )
         ),

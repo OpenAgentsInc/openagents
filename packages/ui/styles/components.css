@@ -3512,6 +3512,7 @@
 
   .oa-diff-controls {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
@@ -3649,6 +3650,14 @@
 
   .oa-thread-view > .oa-thread-view-note {
     padding: 12px 24px;
+  }
+
+  /* A quiet fact beside a control: `Read-only`, `Unsaved`, a count. Text, not a badge. */
+  .oa-file-editor-note {
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
   }
 
   .oa-thread-view-skeleton {
@@ -4066,6 +4075,7 @@
 
   .oa-git-bar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 8px;

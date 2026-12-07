@@ -2,6 +2,7 @@
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { describe, it } from "@effect/vitest"
+import { afterAll, beforeAll } from "vitest"
 import { Effect, Layer } from "effect"
 import { TestClock } from "effect/testing"
 import { ThreadWorkspaceView } from "../client/components/ThreadWorkspaceView.ts"
@@ -55,6 +56,15 @@ const layer = Layer.mergeAll(
 )
 
 describe("ThreadWorkspaceView", () => {
+  // The git status call has no server here. The view shows the diff without the git bar.
+  const realFetch = globalThis.fetch
+  beforeAll(() => {
+    globalThis.fetch = () => Promise.reject(new Error("offline"))
+  })
+  afterAll(() => {
+    globalThis.fetch = realFetch
+  })
+
   it.effect("Changes shows the diff of the thread's workspace", () =>
     Effect.gen(function*() {
       const play = yield* HtmlPlay.make(ThreadWorkspaceView, { sessionId: "sess_1", view: "changes" })
