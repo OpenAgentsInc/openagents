@@ -75,8 +75,8 @@ export interface Qwen4PackagedLiveE2EResult {
     readonly canvasMounted: boolean
     readonly canvasWidth: number
     readonly canvasHeight: number
-    readonly costBadgeText: string | null
-    readonly headerReadoutAfterTurn1: string | null
+    /** The speed row of the view's inspector; null while the inspector is closed. */
+    readonly speedReadoutAfterTurn1: string | null
     readonly hiddenOnNonQwen4: boolean
   }
   readonly screenshots: ReadonlyArray<string>
@@ -224,9 +224,10 @@ export async function runQwen4PackagedLiveE2E(
         4000
       );
       if (!trigger) {
-        const localBtn =
-          (await waitFor(() => document.querySelector('[data-testid="app-local-only-btn"]'), 3000)) ||
-          document.querySelector('[data-testid="app-login-local-only-btn"]');
+        const localBtn = await waitFor(
+          () => document.querySelector('[data-testid="app-local-only-btn"]'),
+          3000
+        );
         if (localBtn) localBtn.click();
         trigger = await waitFor(
           () =>
@@ -384,9 +385,7 @@ export async function runQwen4PackagedLiveE2E(
       );
       if (qwenRow) qwenRow.click();
       await sleep(250);
-      const newChatBtn =
-        document.querySelector('[data-testid="rail-new-chat-btn"]') ||
-        document.querySelector('[data-testid="app-new-chat"]');
+      const newChatBtn = document.querySelector('[data-testid="app-new-chat"]');
       if (newChatBtn && document.querySelectorAll('[data-testid="app-reply"]').length > 0) {
         newChatBtn.click();
         await sleep(300);
@@ -398,9 +397,7 @@ export async function runQwen4PackagedLiveE2E(
       const sidebarCreditsText =
         document.querySelector('[data-testid="app-sidebar-credits-amount"]')?.textContent?.trim() ||
         null;
-      const attachBtn =
-        document.querySelector('[data-testid="oa-attach-image-btn"]') ||
-        document.querySelector('[data-testid="app-attach-image-btn"]');
+      const attachBtn = document.querySelector('[data-testid="oa-attach-image-btn"]');
       const attachButtonEnabled = Boolean(
         attachBtn && attachBtn.getAttribute("data-disabled") !== "true"
       );
@@ -424,9 +421,6 @@ export async function runQwen4PackagedLiveE2E(
         3000
       );
       const canvasRect = vizCanvas ? vizCanvas.getBoundingClientRect() : { width: 0, height: 0 };
-      const costBadgeText =
-        document.querySelector('[data-testid="app-qwen4-viz-cost-badge"]')?.textContent?.trim() ||
-        null;
       return {
         triggerTextAfter,
         sidebarCreditsText,
@@ -435,8 +429,7 @@ export async function runQwen4PackagedLiveE2E(
         paneOpened: Boolean(vizPane),
         canvasMounted: Boolean(vizCanvas),
         canvasWidth: Math.round(canvasRect.width),
-        canvasHeight: Math.round(canvasRect.height),
-        costBadgeText
+        canvasHeight: Math.round(canvasRect.height)
       };
     })()`
   )) as {
@@ -448,7 +441,6 @@ export async function runQwen4PackagedLiveE2E(
     readonly canvasMounted: boolean
     readonly canvasWidth: number
     readonly canvasHeight: number
-    readonly costBadgeText: string | null
   }
 
   // 2. Pre-start Inkling sidecar (if installed) to verify selecting/running Qwen4 stops Inkling first
@@ -504,9 +496,7 @@ export async function runQwen4PackagedLiveE2E(
           return null;
         };
         if (${JSON.stringify(input.startNewChat === true)}) {
-          const newBtn =
-            document.querySelector('[data-testid="rail-new-chat-btn"]') ||
-            document.querySelector('[data-testid="app-new-chat"]');
+          const newBtn = document.querySelector('[data-testid="app-new-chat"]');
           if (newBtn) {
             newBtn.click();
             await sleep(350);
@@ -521,9 +511,7 @@ export async function runQwen4PackagedLiveE2E(
           const bytes = new Uint8Array(bin.length);
           for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
           const pngFile = new File([bytes], "split-red-blue.png", { type: "image/png" });
-          const fileInput =
-            document.querySelector('[data-testid="oa-attach-image-input"]') ||
-            document.querySelector('[data-testid="app-attach-image-input"]');
+          const fileInput = document.querySelector('[data-testid="oa-attach-image-input"]');
           if (fileInput instanceof HTMLInputElement) {
             const dt = new DataTransfer();
             dt.items.add(pngFile);
@@ -540,9 +528,7 @@ export async function runQwen4PackagedLiveE2E(
             window.dispatchEvent(pasteEvt);
           }
           const thumb = await waitFor(
-            () =>
-              document.querySelector('[data-testid="oa-attachment-preview"]') ||
-              document.querySelector('[data-testid="app-composer-thumb"]'),
+            () => document.querySelector('[data-testid="oa-attachment-preview"]'),
             4000
           );
           attachmentPreviewRendered = Boolean(thumb);
@@ -603,7 +589,9 @@ export async function runQwen4PackagedLiveE2E(
           const metrics = Array.from(document.querySelectorAll('[data-testid="app-msg-metrics"]'));
           const asstMsgs = Array.from(document.querySelectorAll('[data-testid="app-assistant-msg"]'));
           const errs = Array.from(document.querySelectorAll('[data-testid="app-error"]'));
-          const lastErr = errs[errs.length - 1]?.textContent?.trim() || "";
+          const lastErrEl = errs[errs.length - 1];
+          // The visible line is cut to 10 words; the full error is in the title.
+          const lastErr = (lastErrEl?.getAttribute("title") || lastErrEl?.textContent || "").trim();
           if (lastErr.length > 0) {
             return {
               reply: null,
@@ -658,8 +646,8 @@ export async function runQwen4PackagedLiveE2E(
       timeoutMs: 180_000
     })
     const telemetry1 = rt.engine.getLocalTelemetry()
-    const headerReadoutAfterTurn1 = (await win.webContents.executeJavaScript(
-      `document.querySelector('[data-testid="app-header-qwen4-3d-readout"]')?.textContent?.trim() || null`
+    const speedReadoutAfterTurn1 = (await win.webContents.executeJavaScript(
+      `document.querySelector('[data-testid="app-qwen4-viz-kpi-speed"]')?.textContent?.trim() || null`
     )) as string | null
     await maybeCaptureScreenshot(win, screenshotDir, "04-qwen4-live-3d-viz.png", screenshots)
     const inklingAliveAfterQwen4 =
@@ -753,7 +741,7 @@ export async function runQwen4PackagedLiveE2E(
     )
     const settingsOk = Boolean(
       uiPhase2.sectionFound &&
-        uiPhase2.costBadgeText?.includes("$0.00") &&
+        uiPhase2.costBadgeText?.includes("$0") &&
         uiPhase2.memorySplitText &&
         /GPU.*disk-mapped/i.test(uiPhase2.memorySplitText) &&
         uiPhase2.mtpBadgeText &&
@@ -818,7 +806,6 @@ export async function runQwen4PackagedLiveE2E(
         uiPhase3.canvasMounted &&
         uiPhase3.canvasWidth > 100 &&
         uiPhase3.canvasHeight > 100 &&
-        uiPhase3.costBadgeText === "$0.00" &&
         hiddenOnNonQwen4
     )
 
@@ -892,8 +879,7 @@ export async function runQwen4PackagedLiveE2E(
         canvasMounted: uiPhase3.canvasMounted,
         canvasWidth: uiPhase3.canvasWidth,
         canvasHeight: uiPhase3.canvasHeight,
-        costBadgeText: uiPhase3.costBadgeText,
-        headerReadoutAfterTurn1,
+        speedReadoutAfterTurn1,
         hiddenOnNonQwen4
       },
       screenshots

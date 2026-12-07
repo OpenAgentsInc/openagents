@@ -17,16 +17,18 @@ export interface SwarmPackagedLiveE2EResult {
   readonly redactedPrivateTrackerPresent: boolean
   readonly snapshotSecretClean: boolean
   readonly ui: {
-    readonly sidebarBtnFound: boolean
+    /** The Open row for the Swarm client, in the Local models Advanced fold. */
+    readonly entryFound: boolean
     readonly paneOpened: boolean
     readonly sparklineRendered: boolean
     readonly transferRowCount: number
     readonly firstRowId: string | null
-    readonly generalTabOk: boolean
+    readonly inspectorOpened: boolean
+    readonly generalOk: boolean
     readonly pieceMapRendered: boolean
-    readonly peersTabOk: boolean
-    readonly trackersTabOk: boolean
-    readonly filesTabOk: boolean
+    readonly peersOk: boolean
+    readonly trackersOk: boolean
+    readonly filesOk: boolean
     readonly pauseTransitioned: boolean
     readonly resumeTransitioned: boolean
     readonly uploadLimitUpdated: boolean
@@ -106,9 +108,8 @@ export async function runSwarmPackagedLiveE2E(
       t.url.includes(":6970/<redacted>/announce")
     )
 
-    // Enter main shell (local-only if signed out) and open Swarm Client view
-    const step1 = (await win.webContents.executeJavaScript(
-      `(async () => {
+    // Shared by every renderer step below.
+    const domHelpers = `
         const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
         const waitFor = async (pred, timeoutMs) => {
           const until = Date.now() + timeoutMs;
@@ -119,51 +120,92 @@ export async function runSwarmPackagedLiveE2E(
           }
           return null;
         };
-
-        let swarmBtn = await waitFor(
-          () => document.querySelector('[data-testid="app-sidebar-swarm-btn"]'),
-          3500
-        );
-        if (!swarmBtn) {
-          const localBtn =
-            (await waitFor(() => document.querySelector('[data-testid="app-local-only-btn"]'), 2500)) ||
-            document.querySelector('[data-testid="app-login-local-only-btn"]');
-          if (localBtn) localBtn.click();
-          swarmBtn = await waitFor(
-            () => document.querySelector('[data-testid="app-sidebar-swarm-btn"]'),
-            6000
+        const byId = (id) => document.querySelector('[data-testid="' + id + '"]');
+        // Opens an Advanced fold (the kit's disclosure) when it is closed.
+        const openFold = async (root) => {
+          const trigger = root ? root.querySelector(".oa-advanced-trigger") : null;
+          if (trigger && trigger.getAttribute("aria-expanded") !== "true") {
+            trigger.click();
+            await sleep(200);
+          }
+        };
+        // Opens a ··· menu and picks the item with this label.
+        const pickMenuItem = async (menuTestId, label) => {
+          const trigger = byId(menuTestId);
+          if (!trigger) return false;
+          trigger.click();
+          const item = await waitFor(
+            () =>
+              Array.from(document.querySelectorAll('[role="menuitem"]')).find(
+                (el) => (el.textContent || "").trim() === label
+              ) || null,
+            2500
           );
+          if (!item) return false;
+          item.click();
+          await sleep(150);
+          return true;
+        };
+        const transferRows = () =>
+          Array.from(document.querySelectorAll('[data-testid^="swarm-row-"]')).filter(
+            (el) => !(el.getAttribute("data-testid") || "").startsWith("swarm-row-more-")
+          );
+    `
+
+    // Enter the main shell (local-only if signed out) and open the Swarm client. Swarm has no
+    // sidebar row: it opens from the Local models Advanced fold, reached from the model picker.
+    const step1 = (await win.webContents.executeJavaScript(
+      `(async () => {
+        ${domHelpers}
+        const findModelTrigger = () => byId("oa-model-picker-trigger") || byId("app-model-trigger");
+        let trigger = await waitFor(findModelTrigger, 3500);
+        if (!trigger) {
+          const localBtn = await waitFor(() => byId("app-local-only-btn"), 2500);
+          if (localBtn) localBtn.click();
+          trigger = await waitFor(findModelTrigger, 6000);
         }
-        if (!swarmBtn) {
-          return { sidebarBtnFound: false, paneOpened: false };
+        if (!trigger) {
+          return { entryFound: false, paneOpened: false };
         }
-        swarmBtn.click();
-        const pane = await waitFor(
-          () => document.querySelector('[data-testid="app-swarm-client-pane"]'),
-          5000
-        );
+        if (trigger.getAttribute("data-testid") === "oa-model-picker-trigger") {
+          window.dispatchEvent(
+            new KeyboardEvent("keydown", { key: "'", metaKey: true, bubbles: true, cancelable: true })
+          );
+        } else {
+          trigger.click();
+        }
+        const manageBtn = await waitFor(() => byId("model-picker-manage-btn"), 4000);
+        if (manageBtn) manageBtn.click();
+        const localAdvanced = await waitFor(() => byId("app-local-model-advanced"), 5000);
+        await openFold(localAdvanced);
+        const openBtn = await waitFor(() => byId("app-local-model-open-swarm-client"), 3000);
+        if (!openBtn) {
+          return { entryFound: false, paneOpened: false };
+        }
+        openBtn.click();
+        const pane = await waitFor(() => byId("app-swarm-client-pane"), 5000);
         if (!pane) {
-          return { sidebarBtnFound: true, paneOpened: false };
+          return { entryFound: true, paneOpened: false };
         }
-        await waitFor(
-          () => document.querySelectorAll('[data-testid="swarm-transfer-row"]').length > 0,
-          8000
-        );
-        const rows = Array.from(document.querySelectorAll('[data-testid="swarm-transfer-row"]'));
-        const sparkline = document.querySelector('[data-testid="swarm-hud-sparkline"]');
-        const generalPane = document.querySelector('[data-testid="swarm-inspector-general"]');
-        const pieceMap = document.querySelector('[data-testid="swarm-inspector-piece-map"]');
-        const actionBtn =
-          document.querySelector('[data-testid^="swarm-row-pause-"]') ||
-          document.querySelector('[data-testid^="swarm-row-resume-"]');
-        const rawTid = actionBtn ? actionBtn.getAttribute("data-testid") || "" : "";
-        const firstRowId = rawTid.startsWith("swarm-row-pause-")
-          ? rawTid.replace("swarm-row-pause-", "")
-          : rawTid.startsWith("swarm-row-resume-")
-            ? rawTid.replace("swarm-row-resume-", "")
-            : null;
+        await waitFor(() => transferRows().length > 0, 8000);
+        const rows = transferRows();
+        // The sparkline sits in the pane's Advanced fold.
+        await openFold(byId("swarm-advanced"));
+        const sparkline = await waitFor(() => byId("swarm-hud-sparkline"), 2000);
+        // A row opens the inspector; its Details fold holds pieces, peers, trackers and files.
+        const firstRow = rows[0] || null;
+        const firstRowId = firstRow
+          ? (firstRow.getAttribute("data-testid") || "").replace("swarm-row-", "")
+          : null;
+        if (firstRow) {
+          (firstRow.querySelector(".oa-row-main") || firstRow).click();
+        }
+        const card = await waitFor(() => byId("swarm-inspector-card"), 4000);
+        if (card) await openFold(byId("swarm-inspector-details"));
+        const generalPane = await waitFor(() => byId("swarm-inspector-general"), 2500);
+        const pieceMap = byId("swarm-inspector-piece-map");
         return {
-          sidebarBtnFound: true,
+          entryFound: true,
           paneOpened: true,
           sparklineRendered: Boolean(
             sparkline &&
@@ -171,26 +213,28 @@ export async function runSwarmPackagedLiveE2E(
           ),
           transferRowCount: rows.length,
           firstRowId,
-          generalTabOk: Boolean(generalPane),
+          inspectorOpened: Boolean(card),
+          generalOk: Boolean(generalPane),
           pieceMapRendered: Boolean(pieceMap)
         };
       })()`,
       true
     )) as {
-      readonly sidebarBtnFound: boolean
+      readonly entryFound: boolean
       readonly paneOpened: boolean
       readonly sparklineRendered?: boolean
       readonly transferRowCount?: number
       readonly firstRowId?: string | null
-      readonly generalTabOk?: boolean
+      readonly inspectorOpened?: boolean
+      readonly generalOk?: boolean
       readonly pieceMapRendered?: boolean
     }
 
     await maybeCaptureScreenshot(win, screenshotDir, "swarm-live-01-overview-general.png", screenshots)
 
-    let peersTabOk = false
-    let trackersTabOk = false
-    let filesTabOk = false
+    let peersOk = false
+    let trackersOk = false
+    let filesOk = false
     let pauseTransitioned = false
     let resumeTransitioned = false
     let uploadLimitUpdated = false
@@ -199,148 +243,93 @@ export async function runSwarmPackagedLiveE2E(
     let bannedCryptoTermsPresent = false
 
     if (step1.paneOpened) {
-      peersTabOk = Boolean(
-        await win.webContents.executeJavaScript(
-          `(async () => {
-            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-            const btn = document.querySelector('[data-testid="swarm-inspector-tab-peers"]');
-            if (!btn) return false;
-            btn.click();
-            await sleep(150);
-            return Boolean(
-              document.querySelector('[data-testid="swarm-inspector-peers"]') ||
-                document.querySelector('[data-testid="swarm-inspector-peers-empty"]')
-            );
-          })()`,
-          true
-        )
-      )
-      await maybeCaptureScreenshot(win, screenshotDir, "swarm-live-02-inspector-peers.png", screenshots)
-
-      const trackersRes = (await win.webContents.executeJavaScript(
+      // Peers, trackers and files are sections of the one Details fold, not tabs.
+      const sectionsRes = (await win.webContents.executeJavaScript(
         `(async () => {
-          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-          const btn = document.querySelector('[data-testid="swarm-inspector-tab-trackers"]');
-          if (!btn) return { ok: false, html: "" };
-          btn.click();
-          await sleep(150);
-          const el = document.querySelector('[data-testid="swarm-inspector-trackers"]');
-          return { ok: Boolean(el), html: document.documentElement.innerHTML };
+          ${domHelpers}
+          return {
+            peers: Boolean(byId("swarm-inspector-peers")),
+            trackers: Boolean(byId("swarm-inspector-trackers")),
+            files: Boolean(
+              byId("swarm-inspector-files") &&
+                document.querySelectorAll('[data-testid="swarm-file-row"]').length > 0
+            ),
+            html: document.documentElement.innerHTML
+          };
         })()`,
         true
-      )) as { readonly ok: boolean; readonly html: string }
-      trackersTabOk = trackersRes.ok
-      domSecretClean = !hasUnredactedPrivateTracker(trackersRes.html)
-      await maybeCaptureScreenshot(
-        win,
-        screenshotDir,
-        "swarm-live-03-inspector-trackers.png",
-        screenshots
-      )
-
-      filesTabOk = Boolean(
-        await win.webContents.executeJavaScript(
-          `(async () => {
-            const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-            const btn = document.querySelector('[data-testid="swarm-inspector-tab-files"]');
-            if (!btn) return false;
-            btn.click();
-            await sleep(150);
-            return Boolean(
-              document.querySelector('[data-testid="swarm-inspector-files"]') &&
-                document.querySelectorAll('[data-testid="swarm-file-row"]').length > 0
-            );
-          })()`,
-          true
-        )
-      )
-      await maybeCaptureScreenshot(win, screenshotDir, "swarm-live-04-inspector-files.png", screenshots)
+      )) as {
+        readonly peers: boolean
+        readonly trackers: boolean
+        readonly files: boolean
+        readonly html: string
+      }
+      peersOk = sectionsRes.peers
+      trackersOk = sectionsRes.trackers
+      filesOk = sectionsRes.files
+      domSecretClean = !hasUnredactedPrivateTracker(sectionsRes.html)
+      await maybeCaptureScreenshot(win, screenshotDir, "swarm-live-02-inspector-details.png", screenshots)
 
       const controlsRes = (await win.webContents.executeJavaScript(
         `(async () => {
-          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-          const waitFor = async (pred, timeoutMs) => {
-            const until = Date.now() + timeoutMs;
-            while (Date.now() < until) {
-              const val = pred();
-              if (val) return val;
-              await sleep(100);
-            }
-            return null;
+          ${domHelpers}
+          // The inspector card's one action is Pause or Resume for the selected transfer.
+          const cardAction = (label) => {
+            const btn = document.querySelector(
+              '[data-testid="swarm-inspector-card"] .oa-inspector-card-action'
+            );
+            return btn && (btn.textContent || "").trim() === label && !btn.disabled ? btn : null;
           };
-
-          const rowId = ${JSON.stringify(step1.firstRowId ?? null)};
           let pausedOk = false;
           let resumedOk = false;
-          if (rowId) {
-            const initialPauseBtn = document.querySelector('[data-testid="swarm-row-pause-' + rowId + '"]');
-            const initialResumeBtn = document.querySelector('[data-testid="swarm-row-resume-' + rowId + '"]');
-            if (initialPauseBtn) {
-              initialPauseBtn.click();
-              const resumeBtn = await waitFor(
-                () => document.querySelector('[data-testid="swarm-row-resume-' + rowId + '"]'),
-                6000
-              );
-              pausedOk = Boolean(resumeBtn);
-              if (resumeBtn) {
-                resumeBtn.click();
-                const restoredPauseBtn = await waitFor(
-                  () => document.querySelector('[data-testid="swarm-row-pause-' + rowId + '"]'),
-                  6000
-                );
-                resumedOk = Boolean(restoredPauseBtn);
-              }
-            } else if (initialResumeBtn) {
-              initialResumeBtn.click();
-              const pauseBtnAfterResume = await waitFor(
-                () => document.querySelector('[data-testid="swarm-row-pause-' + rowId + '"]'),
-                6000
-              );
-              resumedOk = Boolean(pauseBtnAfterResume);
-              if (pauseBtnAfterResume) {
-                pauseBtnAfterResume.click();
-                const restoredResumeBtn = await waitFor(
-                  () => document.querySelector('[data-testid="swarm-row-resume-' + rowId + '"]'),
-                  6000
-                );
-                pausedOk = Boolean(restoredResumeBtn);
-              }
+          const initialPauseBtn = cardAction("Pause");
+          const initialResumeBtn = cardAction("Resume");
+          if (initialPauseBtn) {
+            initialPauseBtn.click();
+            const resumeBtn = await waitFor(() => cardAction("Resume"), 6000);
+            pausedOk = Boolean(resumeBtn);
+            if (resumeBtn) {
+              resumeBtn.click();
+              resumedOk = Boolean(await waitFor(() => cardAction("Pause"), 6000));
+            }
+          } else if (initialResumeBtn) {
+            initialResumeBtn.click();
+            const pauseBtn = await waitFor(() => cardAction("Pause"), 6000);
+            resumedOk = Boolean(pauseBtn);
+            if (pauseBtn) {
+              pauseBtn.click();
+              pausedOk = Boolean(await waitFor(() => cardAction("Resume"), 6000));
             }
           }
 
           let limitOk = false;
-          const upTrigger = document.querySelector('[data-testid="swarm-hud-upload-limit"]');
+          await openFold(byId("swarm-advanced"));
+          const upTrigger = byId("swarm-hud-upload-limit");
           if (upTrigger && upTrigger instanceof HTMLElement) {
             const prevLabel = (upTrigger.textContent || "").trim();
-            const targetLabel = prevLabel.includes("10 MB/s") ? "Up: 50 MB/s" : "Up: 10 MB/s";
+            const targetLabel = prevLabel.includes("10 MB/s") ? "50 MB/s" : "10 MB/s";
             upTrigger.click();
             const opt = await waitFor(() => {
               const items = Array.from(document.querySelectorAll(".oa-select-option"));
-              return items.find((el) => (el.textContent || "").includes(targetLabel)) || null;
+              return items.find((el) => (el.textContent || "").trim() === targetLabel) || null;
             }, 2500);
             if (opt && opt instanceof HTMLElement) {
               opt.click();
               const updated = await waitFor(
-                () => (upTrigger.textContent || "").includes(targetLabel),
+                () => (byId("swarm-hud-upload-limit")?.textContent || "").includes(targetLabel),
                 4000
               );
               limitOk = Boolean(updated);
             }
           }
 
+          // Find models is in the pane's ··· menu.
           let modalOk = false;
-          const openSearch = document.querySelector('[data-testid="swarm-open-search-btn"]');
-          if (openSearch) {
-            openSearch.click();
-            const modal = await waitFor(
-              () => document.querySelector('[data-testid="swarm-modal-search"]'),
-              3000
-            );
-            modalOk = Boolean(modal);
+          if (await pickMenuItem("swarm-pane-more", "Find models")) {
+            modalOk = Boolean(await waitFor(() => byId("swarm-modal-search"), 3000));
           }
 
-          const paneText =
-            document.querySelector('[data-testid="app-swarm-client-pane"]')?.textContent ?? "";
+          const paneText = byId("app-swarm-client-pane")?.textContent ?? "";
           const cryptoPresent = /\\b(sats|Bitcoin|Lightning|Wallet)\\b/i.test(paneText);
           return { pausedOk, resumedOk, limitOk, modalOk, cryptoPresent };
         })()`,
@@ -356,7 +345,7 @@ export async function runSwarmPackagedLiveE2E(
       await maybeCaptureScreenshot(
         win,
         screenshotDir,
-        "swarm-live-05-pirateface-modal.png",
+        "swarm-live-03-pirateface-modal.png",
         screenshots
       )
 
@@ -364,11 +353,13 @@ export async function runSwarmPackagedLiveE2E(
         const closed = Boolean(
           await win.webContents.executeJavaScript(
             `(async () => {
-              const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-              const closeBtn = document.querySelector('[data-testid="swarm-modal-close-btn"]');
+              ${domHelpers}
+              const closeBtn = document.querySelector(
+                '[data-testid="swarm-modal-search"] button[aria-label="Close"]'
+              );
               if (closeBtn) closeBtn.click();
               await sleep(150);
-              return document.querySelector('[data-testid="swarm-modal-search"]') === null;
+              return byId("swarm-modal-search") === null;
             })()`,
             true
           )
@@ -392,15 +383,16 @@ export async function runSwarmPackagedLiveE2E(
       activeTorrents > 0 &&
       torrentRowsCount > 0 &&
       snapshotSecretClean &&
-      step1.sidebarBtnFound &&
+      step1.entryFound &&
       step1.paneOpened &&
       Boolean(step1.sparklineRendered) &&
       (step1.transferRowCount ?? 0) > 0 &&
-      Boolean(step1.generalTabOk) &&
+      Boolean(step1.inspectorOpened) &&
+      Boolean(step1.generalOk) &&
       Boolean(step1.pieceMapRendered) &&
-      peersTabOk &&
-      trackersTabOk &&
-      filesTabOk &&
+      peersOk &&
+      trackersOk &&
+      filesOk &&
       pauseTransitioned &&
       resumeTransitioned &&
       uploadLimitUpdated &&
@@ -419,16 +411,17 @@ export async function runSwarmPackagedLiveE2E(
       redactedPrivateTrackerPresent,
       snapshotSecretClean,
       ui: {
-        sidebarBtnFound: step1.sidebarBtnFound,
+        entryFound: step1.entryFound,
         paneOpened: step1.paneOpened,
         sparklineRendered: Boolean(step1.sparklineRendered),
         transferRowCount: step1.transferRowCount ?? 0,
         firstRowId: step1.firstRowId ?? null,
-        generalTabOk: Boolean(step1.generalTabOk),
+        inspectorOpened: Boolean(step1.inspectorOpened),
+        generalOk: Boolean(step1.generalOk),
         pieceMapRendered: Boolean(step1.pieceMapRendered),
-        peersTabOk,
-        trackersTabOk,
-        filesTabOk,
+        peersOk,
+        trackersOk,
+        filesOk,
         pauseTransitioned,
         resumeTransitioned,
         uploadLimitUpdated,

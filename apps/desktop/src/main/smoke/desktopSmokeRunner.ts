@@ -230,7 +230,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
             document.querySelector('[data-testid="app-model-trigger"]');
           let trigger = await waitFor(findModelTrigger, 6000);
           if (!trigger) {
-            const localBtn = document.querySelector('[data-testid="app-login-local-only-btn"]');
+            const localBtn = document.querySelector('[data-testid="app-local-only-btn"]');
             if (localBtn) localBtn.click();
             trigger = await waitFor(findModelTrigger, 6000);
           }
@@ -305,9 +305,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           };
           let trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="app-model-trigger"]', 4000);
           if (!trigger) {
-            const localBtn =
-              (await waitForSelector('[data-testid="app-local-only-btn"]', 4000)) ||
-              document.querySelector('[data-testid="app-login-local-only-btn"]');
+            const localBtn = await waitForSelector('[data-testid="app-local-only-btn"]', 4000);
             if (localBtn) localBtn.click();
             trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="app-model-trigger"]', 6000);
           }
@@ -343,7 +341,9 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                   const errs = Array.from(document.querySelectorAll('[data-testid="app-error"]'));
                   const lastReply = replies[replies.length - 1]?.textContent?.trim() || "";
                   const lastMetrics = metrics[metrics.length - 1]?.textContent?.trim() || "";
-                  const lastErr = errs[errs.length - 1]?.textContent?.trim() || "";
+                  const lastErrEl = errs[errs.length - 1];
+                  // The visible line is cut to 10 words; the full error is in the title.
+                  const lastErr = (lastErrEl?.getAttribute("title") || lastErrEl?.textContent || "").trim();
                   if (lastErr.length > 0) {
                     replyText = "ERROR: " + lastErr;
                     break;
@@ -384,9 +384,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           };
           let trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="app-model-trigger"]', 4000);
           if (!trigger) {
-            const localBtn =
-              (await waitForSelector('[data-testid="app-local-only-btn"]', 4000)) ||
-              document.querySelector('[data-testid="app-login-local-only-btn"]');
+            const localBtn = await waitForSelector('[data-testid="app-local-only-btn"]', 4000);
             if (localBtn) localBtn.click();
             trigger = await waitForSelector('[data-testid="oa-model-picker-trigger"], [data-testid="app-model-trigger"]', 6000);
           }
@@ -401,9 +399,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
               const rowText = ergoRow.textContent?.trim() || "";
               ergoRow.click();
               await new Promise((r) => setTimeout(r, 250));
-              const newChatBtn =
-                document.querySelector('[data-testid="rail-new-chat-btn"]') ||
-                document.querySelector('[data-testid="app-new-chat"]');
+              const newChatBtn = document.querySelector('[data-testid="app-new-chat"]');
               if (newChatBtn && document.querySelectorAll('[data-testid="app-reply"]').length > 0) {
                 newChatBtn.click();
                 await new Promise((r) => setTimeout(r, 350));
@@ -428,7 +424,9 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                   const replies = Array.from(document.querySelectorAll('[data-testid="app-reply"]'));
                   const metrics = Array.from(document.querySelectorAll('[data-testid="app-msg-metrics"]'));
                   const errs = Array.from(document.querySelectorAll('[data-testid="app-error"]'));
-                  const lastErr = errs[errs.length - 1]?.textContent?.trim() || "";
+                  const lastErrEl = errs[errs.length - 1];
+                  // The visible line is cut to 10 words; the full error is in the title.
+                  const lastErr = (lastErrEl?.getAttribute("title") || lastErrEl?.textContent || "").trim();
                   if (lastErr.length > 0) return { reply: null, metrics: null, err: lastErr };
                   if (!busy && replies.length > prevCount && metrics.length > prevCount) {
                     const rtxt = replies[replies.length - 1]?.textContent?.trim() || "";
@@ -489,7 +487,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           // If signed out on login gate, click local_only button if present or wait for header voice button
           let voiceBtn = await waitFor('[data-testid="app-header-voice-btn"]', 4000);
           if (!voiceBtn) {
-            const localBtn = document.querySelector('[data-testid="app-login-local-only-btn"]');
+            const localBtn = document.querySelector('[data-testid="app-local-only-btn"]');
             if (localBtn) localBtn.click();
             voiceBtn = await waitFor('[data-testid="app-header-voice-btn"]', 4000);
           }
@@ -549,9 +547,9 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
                       const lastAsst = asstEls[asstEls.length - 1];
                       const asstText = lastAsst?.textContent?.trim() || "";
                       lastRawAssistantText = asstText || null;
+                      const bareErrorEl = document.querySelector('[data-testid="app-error"]');
                       bareErrorText =
-                        document.querySelector('[data-testid="app-error"]')?.textContent?.trim() ||
-                        null;
+                        (bareErrorEl?.getAttribute("title") || bareErrorEl?.textContent || "").trim() || null;
                       if (asstText.includes("VOICE_E2E_OK")) {
                         assistantMsgText = asstText;
                         break;
@@ -711,9 +709,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           };
           let oaTrigger = await waitDom(() => document.querySelector('[data-testid="oa-model-picker-trigger"]'), 2500);
           if (!oaTrigger) {
-            const localBtn =
-              document.querySelector('[data-testid="app-local-only-btn"]') ||
-              document.querySelector('[data-testid="app-login-local-only-btn"]');
+            const localBtn = document.querySelector('[data-testid="app-local-only-btn"]');
             if (localBtn) localBtn.click();
             oaTrigger = await waitDom(() => document.querySelector('[data-testid="oa-model-picker-trigger"]'), 4000);
           }

@@ -342,7 +342,7 @@ export async function runAgentQTBenchPackagedE2E(
         let input = await waitFor(() => document.querySelector('[data-testid="app-input"]'), 3500);
         if (!input) {
           if (isVideo) await sleep(500);
-          const localBtn = document.querySelector('[data-testid="app-login-local-only-btn"]');
+          const localBtn = document.querySelector('[data-testid="app-local-only-btn"]');
           if (localBtn) localBtn.click();
           input = await waitFor(() => document.querySelector('[data-testid="app-input"]'), 5000);
         }
@@ -678,7 +678,7 @@ export async function runAgentQTBenchPackagedE2E(
         }
 
         // Expand the completed activity log so the viewer can see all container & git commands too
-        const toggles = Array.from(document.querySelectorAll('summary, [data-testid="activity-group-toggle"], button'));
+        const toggles = Array.from(document.querySelectorAll('summary, button'));
         for (const t of toggles) {
           const txt = (t.textContent || "").trim();
           if (/^Worked for /i.test(txt)) {

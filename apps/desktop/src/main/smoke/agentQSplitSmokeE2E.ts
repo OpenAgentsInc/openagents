@@ -150,7 +150,7 @@ export async function runAgentQPackagedSplitE2E(
           5000
         );
         if (!trigger) {
-          const localBtn = document.querySelector('[data-testid="app-login-local-only-btn"]');
+          const localBtn = document.querySelector('[data-testid="app-local-only-btn"]');
           if (localBtn) localBtn.click();
           trigger = await waitFor(
             () =>
