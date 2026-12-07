@@ -10,6 +10,7 @@ import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 import { EMPTY_PROJECT_WORKFLOWS_SNAPSHOT } from "@openagentsinc/shared/workflows.ts"
 import { ErrorBanner, OfflineOutboxIndicator, renderTodosPanel, renderTranscript } from "@openagentsinc/ui/ai"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import { RingGlyph } from "@openagentsinc/ui"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Alert, Badge, Button, EmptyMessage, Input, LibraryFilePicker, LoadingIndicator, SegmentedControl, Switch, Tabs, Textarea } from "@openagentsinc/ui/primitives"
 import { CoordinatorPlanCard, IssuesInboxPane, ProjectArtifactViewer, ProjectConnectorsPanel, ProjectTriage, PullRequestReviewPane, renderWaitingWorkflowQuestionsSection, WorkflowRunsPanel } from "@openagentsinc/ui/workbench"
@@ -1750,18 +1751,20 @@ export const ProjectWorkspacePage = Html.component({
           h.div.class("flex items-start justify-between gap-2").children(
             h.div.class("flex min-w-0 flex-col gap-1").children(
               h.div.class("flex flex-wrap items-center gap-1.5").children(
-                Badge(h, {
-                  color: pr.status === "merged" ? "discovery" : pr.status === "approved" ? "success" : "info",
-                  variant: "soft",
-                  size: "sm",
-                  pill: true,
-                  children: pr.status
-                }),
-                h.span.class("font-mono text-[11px] text-secondary").children(
+                RingGlyph(
+                  h,
+                  pr.status === "merged"
+                    ? { state: "idle", settled: true, size: 12, label: "Merged" }
+                    : pr.status === "approved"
+                    ? { state: "semantic", tone: "ok", size: 12, label: "Approved" }
+                    : { state: "active", size: 12, label: "Open" }
+                ),
+                h.span.class("text-xs text-secondary").children(pr.status),
+                h.span.class("font-mono text-xs text-secondary").children(
                   `${pr.repoSlug}#${pr.prNumber}`
                 ),
                 pr.additions > 0 || pr.deletions > 0
-                  ? h.span.class("font-mono text-[11px] text-tertiary").children(
+                  ? h.span.class("text-xs text-tertiary").children(
                     `+${pr.additions} -${pr.deletions}`
                   )
                   : null
@@ -1932,20 +1935,12 @@ export const ProjectWorkspacePage = Html.component({
                         : project.description.trim().length > 0
                           ? h.p.class("max-w-lg text-xs text-secondary").children(project.description.trim())
                           : h.p.class("max-w-lg text-xs text-secondary").children(
-                            "Send tasks, ask questions, schedule routines, or update project memory."
+                            "Ask the coordinator"
                           )
                     ),
                     project.repos.length > 0
-                      ? h.div.class("flex flex-wrap items-center justify-center gap-1.5").children(
-                        ...project.repos.map((r) =>
-                          Badge(h, {
-                            color: "secondary",
-                            variant: "soft",
-                            size: "sm",
-                            className: "font-mono",
-                            children: r.slug
-                          })
-                        )
+                      ? h.p.class("text-xs text-tertiary").children(
+                        project.repos.map((r) => r.slug).join(" · ")
                       )
                       : null,
                     h.div.class("grid w-full grid-cols-1 gap-2 pt-2 sm:grid-cols-2").children(
@@ -2635,12 +2630,9 @@ export const ProjectWorkspacePage = Html.component({
                             .children(
                               h.div.class("flex items-center justify-between").children(
                                 h.span.class("oa-text-12 font-medium text-primary").children("Environment"),
-                                Badge(h, {
-                                  color: "secondary",
-                                  variant: "outline",
-                                  size: "sm",
-                                  children: activeEnvObj?.isDefault ? "Default" : "Sandbox"
-                                })
+                                h.span.class("oa-text-12 text-tertiary").children(
+                                  activeEnvObj?.isDefault ? "Default" : "Sandbox"
+                                )
                               ),
                               h.div.class("oa-text-12 text-secondary").children(
                                 activeEnvObj?.name ?? "Default Sandbox"
@@ -2696,13 +2688,10 @@ export const ProjectWorkspacePage = Html.component({
                 h.div.class("flex min-w-0 items-center gap-2").children(
                   h.span.class("text-xs font-semibold text-primary").children("Overview"),
                   attentionCount > 0
-                    ? Badge(h, {
-                      color: "info",
-                      variant: "solid",
-                      size: "sm",
-                      pill: true,
-                      children: String(attentionCount)
-                    })
+                    ? h.span.class("flex items-center gap-1.5 text-xs text-secondary").children(
+                      RingGlyph(h, { state: "semantic", tone: "warn", size: 12, label: "Needs you" }),
+                      String(attentionCount)
+                    )
                     : null
                 ),
                 h.div.class("flex shrink-0 items-center gap-1").children(
