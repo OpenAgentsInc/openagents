@@ -353,6 +353,17 @@ export const AppMsg = UiSchema.TaggedEnum({
 
   // Teams & Projects navigation and CRUD
   TpOpenedTeams: {},
+
+  // Docs: a team's pages
+  /** Opens the active team's docs: the list, or one doc. */
+  DocsOpened: { docId: Schema.NullOr(Schema.String) },
+  DocsChangedHeader: {
+    title: Schema.String,
+    sync: Schema.Literals(["idle", "saving", "offline", "rejected"])
+  },
+  DocsSetShare: { open: Schema.Boolean },
+  DocsCopiedLink: {},
+  DocsArchived: {},
   TpOpenedProjects: {},
   TpOpenedProject: { projectId: Schema.String },
   TpBackToChat: {},

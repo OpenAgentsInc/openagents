@@ -87,6 +87,7 @@ import {
   renderAppThreadViewDock,
   renderAppThreadViewPane
 } from "./threadViewsView.ts"
+import { renderAppDocsPane } from "./docsView.ts"
 
 export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
     setLatestAppVoiceModel(model)
@@ -212,6 +213,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     onOpenHostSwarm: (hostId) => AppMsg.SwarmOpenedView({ hostId })
                   }
                 })
+            : model.activeView === "docs"
+              ? renderAppDocsPane(h, model)
             : model.activeView === "teams"
               ? renderAppTeamsPane(h, model.tp, {
                   onRefresh: () => AppMsg.TpRefreshedAll(),

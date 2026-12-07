@@ -13,6 +13,8 @@ export const appNavTreeTarget = (id: string): AppMsg | null => {
       return AppMsg.ToggledVoiceView()
     case "agents:teams":
       return AppMsg.TpOpenedTeams()
+    case "agents:docs":
+      return AppMsg.DocsOpened({ docId: null })
     case "agents:environments":
       return AppMsg.EnvOpenedEnvironments()
     case "agents:swarm":

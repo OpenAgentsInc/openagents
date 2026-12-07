@@ -122,6 +122,8 @@ import { antigravityAndMcpHandlers } from "./app/update/antigravityAndMcpHandler
 import { swarmHandlers } from "./app/update/swarmHandlers.ts"
 import { workerCreditsAndProviderHandlers } from "./app/update/workerCreditsAndProviderHandlers.ts"
 import { voiceAndTeamsHandlers } from "./app/update/voiceAndTeamsHandlers.ts"
+import { docsHandlers } from "./app/update/docsHandlers.ts"
+import { INITIAL_APP_DOCS_STATE } from "./app/teamsProjectsState.ts"
 import { projectsSubagentsAndLocalModelHandlers } from "./app/update/projectsSubagentsAndLocalModelHandlers.ts"
 import { qwen4VizHandlers } from "./app/update/qwen4VizHandlers.ts"
 import { threadViewsHandlers } from "./app/update/threadViewsHandlers.ts"
@@ -259,6 +261,7 @@ export const OpenAgentsApp = Html.component({
       settingsOpen: false,
       activeView: "chat" as const,
       tp: INITIAL_APP_TEAMS_PROJECTS_STATE,
+      docs: INITIAL_APP_DOCS_STATE,
       env: makeInitialAppEnvironmentsState(),
       voice: makeInitialAppVoiceState(),
       dictation: INITIAL_LOCAL_DICTATION_STATE,
@@ -405,7 +408,8 @@ export const OpenAgentsApp = Html.component({
     ...projectsSubagentsAndLocalModelHandlers,
     ...swarmHandlers,
     ...qwen4VizHandlers,
-    ...threadViewsHandlers
+    ...threadViewsHandlers,
+    ...docsHandlers
   },
   view: renderAppAppView
 })

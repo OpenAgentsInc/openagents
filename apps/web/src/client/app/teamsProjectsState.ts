@@ -58,9 +58,29 @@ export const AppWorkspaceView = Schema.Literals([
   "projects",
   "project",
   "voice",
-  "swarm"
+  "swarm",
+  "docs"
 ])
 export type AppWorkspaceView = typeof AppWorkspaceView.Type
+
+/** The Docs place: the team whose docs are open, the open doc, and what the header shows for it. */
+export const AppDocsState = Schema.Struct({
+  teamId: Schema.String,
+  /** Null shows the list. */
+  docId: Schema.NullOr(Schema.String),
+  title: Schema.String,
+  sync: Schema.Literals(["idle", "saving", "offline", "rejected"]),
+  shareOpen: Schema.Boolean
+})
+export type AppDocsState = typeof AppDocsState.Type
+
+export const INITIAL_APP_DOCS_STATE: AppDocsState = {
+  teamId: "",
+  docId: null,
+  title: "",
+  sync: "idle",
+  shareOpen: false
+}
 
 /**
  * What the Teams map keeps between draws: the graph's selection, the open

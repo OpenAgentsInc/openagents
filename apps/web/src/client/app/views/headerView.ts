@@ -7,6 +7,12 @@ import { type AppModel } from "../schemas.ts"
 import { isAppQwen4InferenceVizEligible } from "../qwen4VizHelpers.ts"
 import { isAppThreadViewDockAvailable, isAppThreadViewSplitWidth } from "../threadViews.ts"
 import { renderAppThreadViewDock } from "./threadViewsView.ts"
+import {
+  appDocsHeaderMenuItems,
+  appDocsHeaderMenuTarget,
+  appDocsHeaderRing,
+  appDocsHeaderTitle
+} from "./docsView.ts"
 
 /** The place named in the header. A thread shows its own title. */
 export const appHeaderTitle = (model: AppModel): string => {
@@ -21,6 +27,8 @@ export const appHeaderTitle = (model: AppModel): string => {
       return "Environments"
     case "teams":
       return "Teams"
+    case "docs":
+      return appDocsHeaderTitle(model)
     case "projects":
       return "Projects"
     case "project":
@@ -48,6 +56,7 @@ export const buildAppHeaderMenu = (model: AppModel): ReadonlyArray<MenuActionIte
       : !inChat
         ? [{ value: "back", label: "Back", icon: "arrow-left" as const, testId: "app-settings-back" }]
         : []),
+    ...appDocsHeaderMenuItems(model),
     {
       value: "voice",
       label: model.activeView === "voice" ? "Close voice" : "Voice",
@@ -140,7 +149,7 @@ const appHeaderMenuTarget = (model: AppModel, value: string): AppMsg | undefined
     case "focus":
       return AppMsg.ToggledFocusMode()
     default:
-      return undefined
+      return appDocsHeaderMenuTarget(value)
   }
 }
 
@@ -180,7 +189,7 @@ export const renderAppHeader = (h: Html.H<AppMsg>, model: AppModel, isBusy: bool
       ? { ring: { state: "active" as const, label: "Voice live", testId: "app-voice-mini-pill" } }
       : model.activeView === "chat" && isBusy
         ? { ring: { state: "working" as const, label: "Working" } }
-        : {}),
+        : appDocsHeaderRing(model)),
     focus: model.focusMode,
     // The view dock: the views of this one thread. On a phone it sits above the composer.
     ...(isNarrowViewport() ? {} : { dock: renderAppThreadViewDock(h, model) }),

@@ -18,6 +18,7 @@ import { UiColorThemeId } from "@openagentsinc/ui/contracts"
 import { AppPendingQuestion } from "./questionSchemas.ts"
 import {
   AppTeamsProjectsState,
+  AppDocsState,
   AppWorkspaceView
 } from "./teamsProjectsState.ts"
 import { AppEnvironmentsState } from "./environmentsState.ts"
@@ -1382,6 +1383,7 @@ export const AppModel = Schema.Struct({
   settingsOpen: Schema.Boolean,
   activeView: AppWorkspaceView,
   tp: AppTeamsProjectsState,
+  docs: AppDocsState,
   env: AppEnvironmentsState,
   voice: AppVoiceState,
   dictation: AppLocalDictationState,

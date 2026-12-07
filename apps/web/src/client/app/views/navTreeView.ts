@@ -63,6 +63,8 @@ export const buildAppNavTree = (model: AppModel): ReadonlyArray<ConnectorTreeNod
           ? []
           : [
               { id: "agents:teams", label: "Teams" },
+              // A team's docs. Personal has none, so the place shows once a team is chosen.
+              ...(model.tp.activeTeamId !== null ? [{ id: "agents:docs", label: "Docs" }] : []),
               { id: "agents:environments", label: "Environments" }
             ]),
         ...(isAppSwarmDestinationVisible(model) ? [{ id: "agents:swarm", label: "Swarm" }] : [])
@@ -93,6 +95,8 @@ export const appNavTreeCurrentId = (model: AppModel): string | undefined => {
       return model.tp.activeProjectId ? `project:${model.tp.activeProjectId}` : "projects:all"
     case "teams":
       return "agents:teams"
+    case "docs":
+      return "agents:docs"
     case "environments":
       return "agents:environments"
     case "swarm":
