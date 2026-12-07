@@ -30,8 +30,8 @@
     "audit:wordiness": "node scripts/wordiness-audit.mjs",
     "audit:wordiness:check": "node scripts/wordiness-audit.mjs --baseline docs/audits/2026-12-07-ui-wordiness-baseline.json --max-words 9330 --top 5",
     "design:lint": "node scripts/design-lint.mjs",
-    "design:lint:check": "node scripts/design-lint.mjs --baseline docs/audits/design-lint-baseline.json",
-    "test:scripts": "node --test scripts/tests/wordiness-audit.test.mjs scripts/tests/design-lint.test.mjs",
+    "design:lint:check": "node scripts/design-lint.mjs --baseline docs/audits/design-lint-baseline.json && node scripts/css-audit.mjs --check",
+    "test:scripts": "node --test scripts/tests/wordiness-audit.test.mjs scripts/tests/design-lint.test.mjs scripts/tests/css-audit.test.mjs",
     "verify": "pnpm audit:wordiness:check && pnpm design:lint:check && pnpm check:packages && pnpm test:packages && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test"
   },
   "devDependencies": {

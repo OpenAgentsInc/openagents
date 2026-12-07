@@ -1,0 +1,278 @@
+{
+  "files": {
+    "packages/ui/styles/ai-elements.css": {
+      "bytes": 31913,
+      "rules": 189,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/app-shell.css": {
+      "bytes": 36651,
+      "rules": 210,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/app.css": {
+      "bytes": 1068,
+      "rules": 0,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/base.css": {
+      "bytes": 2219,
+      "rules": 12,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/color-themes.css": {
+      "bytes": 1203,
+      "rules": 1,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/components.css": {
+      "bytes": 115104,
+      "rules": 601,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/darklit-primitives.css": {
+      "bytes": 66797,
+      "rules": 374,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 2
+    },
+    "packages/ui/styles/darklit-shell-nav.css": {
+      "bytes": 11485,
+      "rules": 57,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/darklit-shell.css": {
+      "bytes": 7300,
+      "rules": 39,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/darklit-thread.css": {
+      "bytes": 27502,
+      "rules": 159,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/desktop-chrome.css": {
+      "bytes": 3153,
+      "rules": 4,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 3
+    },
+    "packages/ui/styles/desktop-kit.css": {
+      "bytes": 45223,
+      "rules": 176,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/fonts.css": {
+      "bytes": 508,
+      "rules": 0,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/globals.css": {
+      "bytes": 2856,
+      "rules": 12,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 1
+    },
+    "packages/ui/styles/ide-workbench.css": {
+      "bytes": 4031,
+      "rules": 21,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/index.css": {
+      "bytes": 1827,
+      "rules": 0,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/layers.css": {
+      "bytes": 260,
+      "rules": 0,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/library.css": {
+      "bytes": 14798,
+      "rules": 94,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/mobile.css": {
+      "bytes": 1063,
+      "rules": 0,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/oa-composer.css": {
+      "bytes": 45522,
+      "rules": 243,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/sidebar.css": {
+      "bytes": 24406,
+      "rules": 122,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/tailwind-utilities.css": {
+      "bytes": 34091,
+      "rules": 0,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/tokens-standalone.css": {
+      "bytes": 3206,
+      "rules": 1,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/variables-components.css": {
+      "bytes": 9678,
+      "rules": 2,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/variables-primitive.css": {
+      "bytes": 10157,
+      "rules": 3,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/variables-semantic.css": {
+      "bytes": 33362,
+      "rules": 3,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "packages/ui/styles/voice-funnel.css": {
+      "bytes": 26189,
+      "rules": 182,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "apps/web/src/styles/landing.css": {
+      "bytes": 5042,
+      "rules": 32,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "apps/web/src/styles/login.css": {
+      "bytes": 5287,
+      "rules": 29,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "apps/web/src/styles/public-projects.css": {
+      "bytes": 3119,
+      "rules": 20,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "apps/web/src/styles/qwen4-viz.css": {
+      "bytes": 1850,
+      "rules": 14,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "apps/web/src/styles/site-chrome.css": {
+      "bytes": 1758,
+      "rules": 12,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "apps/web/src/styles/swarm-client.css": {
+      "bytes": 7153,
+      "rules": 62,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "apps/web/src/styles.app.css": {
+      "bytes": 333,
+      "rules": 0,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "apps/web/src/styles.css": {
+      "bytes": 375,
+      "rules": 0,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    },
+    "apps/web/src/styles.mobile.css": {
+      "bytes": 5065,
+      "rules": 19,
+      "deadRules": 0,
+      "deadBytes": 0,
+      "deadSelectors": 0
+    }
+  },
+  "overlap": [
+    ".oa-composer-editor-wrap",
+    ".oa-composer-ghost-overlay",
+    ".oa-composer-host",
+    ".oa-composer-host::after",
+    ".oa-composer-main",
+    ".oa-composer-pm-host",
+    ".oa-composer-popover",
+    ".oa-composer-send-btn",
+    ".oa-composer-send-btn:focus-visible",
+    ".oa-composer-shell",
+    ".oa-composer-textarea",
+    ".oa-pm-editor",
+    ".oa-pm-editor p.is-editor-empty:first-child::before",
+    ".oa-pm-editor.ProseMirror"
+  ],
+  "tokenResets": [
+    "packages/ui/styles/tailwind-utilities.css: --color-* in @theme"
+  ],
+  "orphans": [],
+  "shadowed": 0,
+  "importOrder": []
+}

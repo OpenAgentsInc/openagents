@@ -1,24 +1,52 @@
-/* Full Web + Desktop IDE stylesheet entrypoint (@openagentsinc/ui/styles/index.css). */
+/* Full Web + Desktop IDE stylesheet entrypoint (@openagentsinc/ui/styles/index.css).
+ *
+ * Import order: tokens, reset, primitives, components, shell.
+ * `node scripts/css-audit.mjs --check` (part of `pnpm design:lint:check`)
+ * fails when a sheet is imported before a sheet of an earlier tier.
+ *
+ * 1. Tokens declare custom properties and nothing else. No later sheet may
+ *    declare a `--text-*`, `--oa-*` or `--color-*` token again, and only
+ *    variables-semantic.css may clear a namespace (`--text-*: initial`).
+ * 2. Reset styles bare elements.
+ * 3. Primitives are the kit: components.css, then the Darklit rules for it.
+ * 4. Components are the larger pieces built from primitives.
+ * 5. Shell lays the pieces out on a screen. The Darklit sheet of a tier comes
+ *    after the older sheet it replaces, so it wins inside a shared layer.
+ *
+ * Each component has one source of truth. When a Darklit sheet and an older
+ * sheet style the same selector, move the rule to the Darklit sheet and delete
+ * the older one (`node scripts/css-audit.mjs --overlap`).
+ */
 @import "./layers.css";
+
+/* 1. Tokens */
 @import "./fonts.css";
-@import "./base.css";
 @import "./variables-primitive.css";
 @import "./variables-semantic.css";
 @import "./variables-components.css";
 @import "./tailwind-utilities.css";
+@import "./color-themes.css";
+
+/* 2. Reset */
+@import "./base.css";
 @import "./globals.css";
+
+/* 3. Primitives */
 @import "./components.css";
 @import "./darklit-primitives.css";
+
+/* 4. Components */
 @import "./library.css";
 @import "./ai-elements.css";
 @import "./oa-composer.css";
-@import "./sidebar.css";
-@import "./darklit-shell-nav.css";
 @import "./ide-workbench.css";
 @import "./voice-funnel.css";
-@import "./darklit-shell.css";
 @import "./desktop-kit.css";
-@import "./desktop-chrome.css";
+
+/* 5. Shell */
+@import "./sidebar.css";
+@import "./darklit-shell-nav.css";
 @import "./darklit-thread.css";
+@import "./darklit-shell.css";
+@import "./desktop-chrome.css";
 @import "./darklit-showcase.css";
-@import "./color-themes.css";

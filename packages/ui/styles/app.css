@@ -1,23 +1,36 @@
 /* Canonical OpenAgents App stylesheet entrypoint (@openagentsinc/ui/styles/app.css).
- * Shared across Desktop & Web App (excludes public-marketing and countdown route styles). */
+ * Shared across Desktop & Web App (excludes public-marketing and countdown route styles).
+ *
+ * Import order: tokens, reset, primitives, components, shell. The rules are
+ * written out in index.css and checked by `node scripts/css-audit.mjs --check`. */
 @import "./layers.css";
+
+/* 1. Tokens */
 @import "./fonts.css";
-@import "./base.css";
 @import "./variables-primitive.css";
 @import "./variables-semantic.css";
 @import "./variables-components.css";
 @import "./tailwind-utilities.css";
+@import "./color-themes.css";
+
+/* 2. Reset */
+@import "./base.css";
 @import "./globals.css";
+
+/* 3. Primitives */
 @import "./components.css";
 @import "./darklit-primitives.css";
-@import "./sidebar.css";
-@import "./darklit-shell-nav.css";
+
+/* 4. Components */
 @import "./ai-elements.css";
 @import "./oa-composer.css";
 @import "./ide-workbench.css";
+@import "./voice-funnel.css";
+
+/* 5. Shell */
+@import "./sidebar.css";
+@import "./darklit-shell-nav.css";
 @import "./app-shell.css";
 @import "./darklit-thread.css";
-@import "./voice-funnel.css";
 @import "./darklit-shell.css";
 @import "./desktop-chrome.css";
-@import "./color-themes.css";

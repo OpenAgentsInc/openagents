@@ -82,7 +82,8 @@ export const SHEET_TIER = {
   "app-shell.css": "shell",
   "darklit-thread.css": "shell",
   "darklit-shell.css": "shell",
-  "desktop-chrome.css": "shell"
+  "desktop-chrome.css": "shell",
+  "darklit-showcase.css": "shell"
 }
 export const ENTRY_POINTS = ["packages/ui/styles/index.css", "packages/ui/styles/app.css", "packages/ui/styles/mobile.css"]
 

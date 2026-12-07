@@ -38,6 +38,8 @@ Browse every primitive at `/library` in the web dev server.
 
 - `@openagentsinc/ui/styles/layers.css` — Single-source `@layer oa.reset, oa.tokens, oa.themes, oa.primitives, oa.ai, oa.composer, oa.workbench, oa.utilities, ..., oa.overrides;`
 - `@openagentsinc/ui/styles/index.css` — Full Web + IDE stylesheet
+
+Every entry point imports its sheets in one order: tokens, reset, primitives, components, shell. `index.css` states the rules. `node scripts/css-audit.mjs --check` (part of `pnpm design:lint:check`) fails on a sheet out of order, a rule no source file can produce, a selector styled in both a Darklit sheet and an older sheet, and a token declared again after the token sheets.
 - `@openagentsinc/ui/styles/app.css` — Canonical OpenAgents App stylesheet (Desktop & Web App; `styles/bare.css` is a backwards-compatible alias)
 - `@openagentsinc/ui/styles/mobile.css` — Lean iOS/Android WKWebView stylesheet (excludes `desktop-kit`, `ide-workbench`, and Electron drag chrome)
 - `@openagentsinc/ui/styles/tokens-standalone.css` — Zero-Tailwind Darklit CSS custom properties for standalone HTML, React examples, and Wasm hosts
