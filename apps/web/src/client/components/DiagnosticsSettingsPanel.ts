@@ -20,26 +20,20 @@ import {
   t
 } from "@openagentsinc/shared/i18n.ts"
 import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemMedia,
-  ItemTitle
-} from "@openagentsinc/ui/ai"
-import {
-  Icon,
-  type IconName
-} from "@openagentsinc/ui/icons"
-import {
-  Alert,
-  Badge,
   Button,
   Input,
-  LoadingIndicator,
+  type RingGlyphOptions,
   SegmentedControl,
+  Select,
   Switch
 } from "@openagentsinc/ui/primitives"
+import {
+  SettingsAdvanced,
+  SettingsNote,
+  SettingsRow,
+  SettingsSection,
+  toggleSettingsAdvanced
+} from "@openagentsinc/ui/workbench"
 import {
   DiagnosticsOtlpMutationAck,
   DiagnosticsQuery,
@@ -63,6 +57,7 @@ const DiagnosticsSettingsPanelModel = Schema.Struct({
   savedOtlp: Schema.NullOr(OtlpExportConfig),
   savingOtlp: Schema.Boolean,
   locale: SupportedLocale,
+  advancedOpen: Schema.Array(Schema.String),
   error: Schema.NullOr(Schema.String),
   notice: Schema.NullOr(Schema.String)
 })
@@ -77,7 +72,8 @@ const DiagnosticsSettingsPanelMessage = UiSchema.TaggedEnum({
   SelectedOtlpProtocol: { protocol: Schema.String },
   ClickedSaveOtlp: {},
   SettledSaveOtlp: { result: DiagnosticsOtlpMutationAck },
-  SelectedLocale: { locale: Schema.String }
+  SelectedLocale: { locale: Schema.String },
+  ToggledAdvanced: { id: Schema.String, open: Schema.Boolean }
 })
 
 const autoFetchDiagnosticsSubscription = Subscription.make(
@@ -109,44 +105,49 @@ const CopyTraceIdCommand = Command.make(
 const shortenTraceId = (traceId: string): string =>
   traceId.length <= 28 ? traceId : `${traceId.slice(0, 16)}…${traceId.slice(-8)}`
 
-const connectionMeta = (
-  entry: ConnectionHealthEntry,
-  locale: SupportedLocale
-): { readonly label: string; readonly icon: IconName } => {
+const connectionLabel = (entry: ConnectionHealthEntry, locale: SupportedLocale): string => {
   switch (entry.id) {
     case "convex":
-      return { label: t("diagnostics.connections.convex", undefined, locale), icon: "database" }
+      return t("diagnostics.connections.convex", undefined, locale)
     case "sandbox":
-      return { label: t("diagnostics.connections.sandbox", undefined, locale), icon: "cloud" }
+      return t("diagnostics.connections.sandbox", undefined, locale)
     case "desktop":
-      return { label: t("diagnostics.connections.desktop", undefined, locale), icon: "laptop" }
+      return t("diagnostics.connections.desktop", undefined, locale)
   }
 }
 
-const healthBadge = (
+const healthRing = (
   status: ConnectionHealthEntry["status"],
   locale: SupportedLocale
-): { readonly label: string; readonly color: "success" | "warning" | "danger" | "secondary" } => {
+): RingGlyphOptions => {
   switch (status) {
     case "healthy":
-      return { label: t("diagnostics.connections.healthy", undefined, locale), color: "success" }
-    case "degraded":
-      return { label: t("diagnostics.connections.degraded", undefined, locale), color: "warning" }
-    case "offline":
-      return { label: t("diagnostics.connections.offline", undefined, locale), color: "danger" }
-    case "unconfigured":
       return {
-        label: t("diagnostics.connections.unconfigured", undefined, locale),
-        color: "secondary"
+        state: "semantic",
+        tone: "ok",
+        label: t("diagnostics.connections.healthy", undefined, locale)
       }
+    case "degraded":
+      return {
+        state: "semantic",
+        tone: "warn",
+        label: t("diagnostics.connections.degraded", undefined, locale)
+      }
+    case "offline":
+      return {
+        state: "semantic",
+        tone: "alert",
+        label: t("diagnostics.connections.offline", undefined, locale)
+      }
+    case "unconfigured":
+      return { label: t("diagnostics.connections.unconfigured", undefined, locale) }
   }
 }
 
 /**
- * Monochrome Diagnostics, Enterprise Managed Policy & i18n Settings Panel
- * mounted under `/settings/diagnostics` in `SettingsPage.ts`.
- *
- * Strictly uses `src/ui/` controls and semantic monochrome tokens.
+ * Diagnostics on the settings page: connections, host, policy, traces,
+ * trace export and language, as flat rows. Technical fields sit in one
+ * Advanced fold.
  */
 export const DiagnosticsSettingsPanel = Html.component({
   name: "DiagnosticsSettingsPanel",
@@ -179,6 +180,7 @@ export const DiagnosticsSettingsPanel = Html.component({
     savedOtlp: null,
     savingOtlp: false,
     locale: getActiveLocale(),
+    advancedOpen: [],
     error: null,
     notice: null
   }),
@@ -237,7 +239,7 @@ export const DiagnosticsSettingsPanel = Html.component({
       const protocol = $.model.otlpDraftProtocol ?? base.protocol
       if (!isValidOtlpEndpoint(endpoint)) {
         return $.evolve({
-          error: "OTLP endpoint must be a valid http:// or https:// URL."
+          error: "Enter an http or https URL."
         })
       }
       return $.evolve({
@@ -279,7 +281,10 @@ export const DiagnosticsSettingsPanel = Html.component({
       const next: SupportedLocale = isSupportedLocale(locale) ? locale : "en"
       setActiveLocale(next)
       return $.evolve({ locale: next })
-    }
+    },
+
+    ToggledAdvanced: ($, { id, open }) =>
+      $.evolve({ advancedOpen: toggleSettingsAdvanced($.model.advancedOpen, id, open) })
   },
   view: (h, model) => {
     const locale = model.locale
@@ -306,97 +311,78 @@ export const DiagnosticsSettingsPanel = Html.component({
     const resources = data.resources
     const policy = data.policy
 
+    const value = (text: string, testId?: string) =>
+      h.span
+        .class("oa-settings-value oa-inline-pair-primary")
+        .attrs({ "data-testid": testId })
+        .children(text)
+
     return h.div
       .attrs({ "data-testid": "account-diagnostics-panel", "data-locale": locale })
-      .class("flex flex-col gap-5")
+      .class("oa-settings-shell-section")
       .children(
         model.error !== null
-          ? Alert(h, { color: "danger", variant: "soft", description: model.error })
+          ? SettingsNote(h, { text: model.error, tone: "alert" })
           : queryError !== null
-            ? Alert(h, { color: "warning", variant: "soft", description: queryError })
+            ? SettingsNote(h, { text: queryError, tone: "alert" })
             : null,
-        model.notice !== null
-          ? Alert(h, { color: "success", variant: "soft", description: model.notice })
-          : null,
+        model.notice !== null ? SettingsNote(h, { text: model.notice }) : null,
 
-        // 1. Live Connection Health (Convex / Sandbox / Desktop)
-        h.section
-          .attrs({ "data-testid": "diagnostics-connections-section" })
-          .class("flex flex-col gap-2.5")
-          .children(
-            h.div.class("flex items-center justify-between gap-2").children(
-              h.span
-                .class("text-xs font-medium uppercase tracking-wider text-tertiary")
-                .children(t("diagnostics.connections.title", undefined, locale)),
-              Button(h, {
-                color: "secondary",
-                variant: "outline",
-                size: "xs",
-                disabled: loading,
-                attrs: { "data-testid": "diagnostics-refresh-btn" },
-                onClick: DiagnosticsSettingsPanelMessage.ClickedRefresh(),
-                children: [
-                  loading
-                    ? LoadingIndicator(h, { size: 12 })
-                    : Icon(h, { name: "refresh", size: 12 }),
-                  h.span(
-                    loading
-                      ? t("common.refreshing", undefined, locale)
-                      : t("common.refresh", undefined, locale)
-                  )
-                ]
+        SettingsSection(h, {
+          key: "diagnostics-connections",
+          title: t("diagnostics.connections.title", undefined, locale),
+          testId: "diagnostics-connections-section",
+          rows: [
+            ...data.connections.map((conn) =>
+              SettingsRow(h, {
+                key: `diag-conn-${conn.id}`,
+                ring: healthRing(conn.status, locale),
+                label: connectionLabel(conn, locale),
+                ...(conn.detail !== ""
+                  ? { hint: { id: `diagnostics-conn-hint-${conn.id}`, sentence: conn.detail } }
+                  : {}),
+                control: h.span
+                  .class("oa-settings-value oa-inline-pair-muted")
+                  .attrs({ "data-testid": `diagnostics-conn-${conn.id}`, "data-status": conn.status })
+                  .children(conn.latencyMs !== null ? `${conn.latencyMs}ms` : "")
               })
             ),
-            h.div.class("grid grid-cols-1 gap-2 sm:grid-cols-3").children(
-              ...data.connections.map((conn) => {
-                const meta = connectionMeta(conn, locale)
-                const badge = healthBadge(conn.status, locale)
-                return Item(h, { variant: "outline" })
-                  .key(`diag-conn-${conn.id}`)
-                  .attrs({ "data-testid": `diagnostics-conn-${conn.id}`, "data-status": conn.status })
-                  .children(
-                    ItemMedia(h, { icon: meta.icon, size: 15 }),
-                    ItemContent(h, [
-                      ItemTitle(
-                        h,
-                        h.span.class("inline-flex flex-wrap items-center gap-2").children(
-                          h.span(meta.label),
-                          Badge(h, {
-                            color: badge.color,
-                            variant: "soft",
-                            size: "sm",
-                            children: badge.label
-                          })
-                        )
-                      ),
-                      ItemDescription(
-                        h,
-                        conn.latencyMs !== null
-                          ? `${conn.detail} · ${conn.latencyMs}ms`
-                          : conn.detail
-                      )
-                    ])
-                  )
-              })
-            )
-          ),
+            SettingsRow(h, {
+              key: "diag-refresh",
+              ...(loading ? { ring: { state: "working" } as const } : { icon: "refresh" as const }),
+              label: t("common.refresh", undefined, locale),
+              disabled: loading,
+              onSelect: DiagnosticsSettingsPanelMessage.ClickedRefresh(),
+              mainTestId: "diagnostics-refresh-btn"
+            })
+          ]
+        }),
 
-        // 2. Host CPU / RAM Resource Pressure
-        h.section
-          .attrs({
-            "data-testid": "diagnostics-resources-section",
-            "data-pressure": resources.pressureLevel
-          })
-          .class("flex flex-col gap-2.5")
-          .children(
-            h.span
-              .class("text-xs font-medium uppercase tracking-wider text-tertiary")
-              .children(t("diagnostics.resources.title", undefined, locale)),
+        SettingsSection(h, {
+          key: "diagnostics-resources",
+          title: t("diagnostics.resources.title", undefined, locale),
+          testId: "diagnostics-resources-section",
+          attrs: { "data-pressure": resources.pressureLevel },
+          rows: [
+            SettingsRow(h, {
+              key: "diag-cpu",
+              label: t("diagnostics.resources.cpuLoad", undefined, locale),
+              control: value(
+                `${resources.loadAvg1m.toFixed(2)} (${resources.cpuCount}c)`,
+                "diagnostics-cpu-load"
+              )
+            }),
+            SettingsRow(h, {
+              key: "diag-mem",
+              label: t("diagnostics.resources.memoryUsed", undefined, locale),
+              control: value(`${resources.usedMemoryPct}%`, "diagnostics-mem-pct")
+            })
+          ],
+          after: [
             resources.pressureLevel !== "normal"
-              ? Alert(h, {
-                  color: resources.pressureLevel === "critical" ? "danger" : "warning",
-                  variant: "soft",
-                  description: t(
+              ? SettingsNote(h, {
+                  tone: "alert",
+                  text: t(
                     resources.pressureLevel === "critical"
                       ? "diagnostics.resources.pressureCritical"
                       : "diagnostics.resources.pressureElevated",
@@ -404,242 +390,173 @@ export const DiagnosticsSettingsPanel = Html.component({
                     locale
                   )
                 })
-              : null,
-            h.div
-              .class(
-                "grid grid-cols-2 divide-y divide-border-subtle rounded-xl border border-default bg-surface-secondary sm:grid-cols-4 sm:divide-x sm:divide-y-0"
-              )
-              .children(
-                h.div.class("flex flex-col gap-1 px-4 py-3").children(
-                  h.span.class("text-[11px] uppercase tracking-wider text-tertiary").children(
-                    t("diagnostics.resources.cpuLoad", undefined, locale)
-                  ),
-                  h.span
-                    .attrs({ "data-testid": "diagnostics-cpu-load" })
-                    .class("font-mono text-base font-semibold text-primary tabular-nums")
-                    .children(`${resources.loadAvg1m.toFixed(2)} (${resources.cpuCount}c)`)
-                ),
-                h.div.class("flex flex-col gap-1 px-4 py-3").children(
-                  h.span.class("text-[11px] uppercase tracking-wider text-tertiary").children(
-                    t("diagnostics.resources.memoryUsed", undefined, locale)
-                  ),
-                  h.span
-                    .attrs({ "data-testid": "diagnostics-mem-pct" })
-                    .class("font-mono text-base font-semibold text-primary tabular-nums")
-                    .children(`${resources.usedMemoryPct}%`)
-                ),
-                h.div.class("flex flex-col gap-1 px-4 py-3").children(
-                  h.span.class("text-[11px] uppercase tracking-wider text-tertiary").children(
-                    t("diagnostics.resources.processRss", undefined, locale)
-                  ),
-                  h.span
-                    .class("font-mono text-base font-semibold text-primary tabular-nums")
-                    .children(formatBytesCompact(resources.processRssBytes))
-                ),
-                h.div.class("flex flex-col gap-1 px-4 py-3").children(
-                  h.span.class("text-[11px] uppercase tracking-wider text-tertiary").children(
-                    t("diagnostics.resources.uptime", undefined, locale)
-                  ),
-                  h.span
-                    .class("font-mono text-base font-semibold text-primary tabular-nums")
-                    .children(formatUptimeCompact(resources.uptimeSeconds))
-                )
-              )
-          ),
+              : null
+          ]
+        }),
 
-        // 3. Enterprise Managed Policy Summary
-        h.section
-          .attrs({
-            "data-testid": "diagnostics-policy-section",
-            "data-managed": policy.managed ? "true" : "false"
-          })
-          .class("flex flex-col gap-2.5")
-          .children(
-            h.span
-              .class("text-xs font-medium uppercase tracking-wider text-tertiary")
-              .children(t("diagnostics.policy.title", undefined, locale)),
-            Item(h, { variant: "outline" }).children(
-              ItemMedia(h, { icon: "shield", size: 15 }),
-              ItemContent(h, [
-                ItemTitle(
-                  h,
-                  h.span.class("inline-flex flex-wrap items-center gap-2").children(
-                    h.span(
-                      policy.managed && policy.organization
-                        ? policy.organization
-                        : t("common.unmanaged", undefined, locale)
-                    ),
-                    policy.fingerprint
-                      ? Badge(h, {
-                          color: "secondary",
-                          variant: "soft",
-                          size: "sm",
-                          children: policy.fingerprint
-                        })
-                      : null
-                  )
-                ),
-                !policy.managed
-                  ? ItemDescription(h, t("diagnostics.policy.unmanagedDescription", undefined, locale))
-                  : h.dl
-                      .class(
-                        "mt-1.5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-xs text-secondary"
-                      )
-                      .children(
-                        h.dt.class("text-tertiary").children(
-                          t("diagnostics.policy.maxRuntimeMode", undefined, locale)
-                        ),
-                        h.dd.class("font-mono text-primary").children(
-                          policy.maxRuntimeMode ?? "auto"
-                        ),
-                        h.dt.class("text-tertiary").children(
-                          t("diagnostics.policy.allowedProviders", undefined, locale)
-                        ),
-                        h.dd.class("font-mono text-primary").children(
-                          policy.allowedProviders
-                            ? policy.allowedProviders.join(", ")
-                            : t("diagnostics.policy.allAllowed", undefined, locale)
-                        ),
-                        h.dt.class("text-tertiary").children(
-                          t("diagnostics.policy.webhooks", undefined, locale)
-                        ),
-                        h.dd.class("text-primary").children(
-                          policy.disableWebhooks
-                            ? t("diagnostics.policy.blocked", undefined, locale)
-                            : t("diagnostics.policy.allowed", undefined, locale)
-                        ),
-                        h.dt.class("text-tertiary").children(
-                          t("diagnostics.policy.previewTunnel", undefined, locale)
-                        ),
-                        h.dd.class("text-primary").children(
-                          policy.disablePreviewTunnel
-                            ? t("diagnostics.policy.blocked", undefined, locale)
-                            : t("diagnostics.policy.allowed", undefined, locale)
-                        ),
-                        policy.lockedSettings.length > 0
-                          ? h.dt.class("text-tertiary").children(
-                              t("diagnostics.policy.lockedSettings", undefined, locale)
-                            )
-                          : null,
-                        policy.lockedSettings.length > 0
-                          ? h.dd.class("font-mono text-primary").children(
-                              policy.lockedSettings.join(", ")
-                            )
-                          : null
-                      )
-              ])
-            )
-          ),
-
-        // 4. Recent Trace IDs
-        h.section
-          .attrs({ "data-testid": "diagnostics-traces-section" })
-          .class("flex flex-col gap-2.5")
-          .children(
-            h.span
-              .class("text-xs font-medium uppercase tracking-wider text-tertiary")
-              .children(t("diagnostics.traces.title", undefined, locale)),
-            data.recentTraces.length === 0
-              ? Item(h, { variant: "muted" }).children(
-                  ItemContent(h, [
-                    ItemDescription(h, t("diagnostics.traces.empty", undefined, locale))
-                  ])
-                )
-              : h.div.class("flex flex-col gap-1.5").children(
-                  ...data.recentTraces.map((trace) => {
-                    const copied = model.copiedTraceId === trace.traceId
-                    return Item(h, { variant: "outline" })
-                      .key(`trace-${trace.traceId}`)
-                      .attrs({ "data-testid": `diagnostics-trace-${trace.traceId}` })
-                      .children(
-                        ItemContent(h, [
-                          ItemTitle(
-                            h,
-                            h.span.class("inline-flex flex-wrap items-center gap-2").children(
-                              h.code
-                                .class("font-mono text-xs text-primary")
-                                .children(shortenTraceId(trace.traceId)),
-                              Badge(h, {
-                                color: trace.hasError ? "danger" : "secondary",
-                                variant: "soft",
-                                size: "sm",
-                                children: trace.source
-                              })
-                            )
-                          ),
-                          ItemDescription(
-                            h,
-                            `${t("diagnostics.traces.stepsCount", { count: trace.stepCount }, locale)}${trace.model ? ` · ${trace.model}` : ""}`
-                          )
-                        ]),
-                        ItemActions(h, [
-                          Button(h, {
-                            color: "secondary",
-                            variant: "ghost",
-                            size: "xs",
-                            attrs: {
-                              "aria-label": t(
-                                "diagnostics.traces.copyAria",
-                                { traceId: trace.traceId },
-                                locale
-                              ),
-                              "data-testid": `diagnostics-copy-trace-${trace.traceId}`
-                            },
-                            onClick: DiagnosticsSettingsPanelMessage.ClickedCopyTraceId({
-                              traceId: trace.traceId
-                            }),
-                            children: [
-                              Icon(h, { name: copied ? "check" : "copy", size: 12 }),
-                              h.span(
-                                copied
-                                  ? t("common.copied", undefined, locale)
-                                  : t("common.copy", undefined, locale)
-                              )
-                            ]
-                          })
-                        ])
-                      )
+        SettingsSection(h, {
+          key: "diagnostics-policy",
+          title: t("diagnostics.policy.title", undefined, locale),
+          testId: "diagnostics-policy-section",
+          attrs: { "data-managed": policy.managed ? "true" : "false" },
+          rows: [
+            SettingsRow(h, {
+              key: "diag-policy",
+              ring: policy.managed ? { state: "semantic", tone: "ok" } : {},
+              label:
+                policy.managed && policy.organization
+                  ? policy.organization
+                  : t("common.unmanaged", undefined, locale)
+            }),
+            ...(policy.managed
+              ? [
+                  SettingsRow(h, {
+                    key: "diag-policy-mode",
+                    label: t("diagnostics.policy.maxRuntimeMode", undefined, locale),
+                    control: value(policy.maxRuntimeMode ?? "auto")
+                  }),
+                  SettingsRow(h, {
+                    key: "diag-policy-providers",
+                    label: t("diagnostics.policy.allowedProviders", undefined, locale),
+                    control: value(
+                      policy.allowedProviders
+                        ? policy.allowedProviders.join(", ")
+                        : t("diagnostics.policy.allAllowed", undefined, locale)
+                    )
+                  }),
+                  SettingsRow(h, {
+                    key: "diag-policy-webhooks",
+                    label: t("diagnostics.policy.webhooks", undefined, locale),
+                    control: value(
+                      policy.disableWebhooks
+                        ? t("diagnostics.policy.blocked", undefined, locale)
+                        : t("diagnostics.policy.allowed", undefined, locale)
+                    )
+                  }),
+                  SettingsRow(h, {
+                    key: "diag-policy-tunnel",
+                    label: t("diagnostics.policy.previewTunnel", undefined, locale),
+                    control: value(
+                      policy.disablePreviewTunnel
+                        ? t("diagnostics.policy.blocked", undefined, locale)
+                        : t("diagnostics.policy.allowed", undefined, locale)
+                    )
                   })
-                )
-          ),
+                ]
+              : [])
+          ]
+        }),
 
-        // 5. OpenTelemetry (OTLP) Export Configuration
-        h.section
-          .attrs({ "data-testid": "diagnostics-otlp-section" })
-          .class("flex flex-col gap-2.5")
-          .children(
-            h.span
-              .class("text-xs font-medium uppercase tracking-wider text-tertiary")
-              .children(t("diagnostics.otlp.title", undefined, locale)),
+        SettingsSection(h, {
+          key: "diagnostics-traces",
+          title: t("diagnostics.traces.title", undefined, locale),
+          testId: "diagnostics-traces-section",
+          rows: data.recentTraces.map((trace) => {
+            const copied = model.copiedTraceId === trace.traceId
+            return SettingsRow(h, {
+              key: `trace-${trace.traceId}`,
+              testId: `diagnostics-trace-${trace.traceId}`,
+              ring: trace.hasError ? { state: "semantic", tone: "alert" } : {},
+              pair: {
+                primary: shortenTraceId(trace.traceId),
+                muted: t("diagnostics.traces.stepsCount", { count: trace.stepCount }, locale)
+              },
+              control: Button(h, {
+                color: "secondary",
+                variant: "ghost",
+                size: "xs",
+                attrs: {
+                  "aria-label": t("diagnostics.traces.copyAria", { traceId: trace.traceId }, locale),
+                  "data-testid": `diagnostics-copy-trace-${trace.traceId}`
+                },
+                onClick: DiagnosticsSettingsPanelMessage.ClickedCopyTraceId({
+                  traceId: trace.traceId
+                }),
+                children: copied
+                  ? t("common.copied", undefined, locale)
+                  : t("common.copy", undefined, locale)
+              })
+            })
+          }),
+          after: [
+            data.recentTraces.length === 0
+              ? SettingsNote(h, { text: t("diagnostics.traces.empty", undefined, locale) })
+              : null
+          ]
+        }),
+
+        SettingsSection(h, {
+          key: "diagnostics-export",
+          title: t("diagnostics.otlp.title", undefined, locale),
+          testId: "diagnostics-otlp-section",
+          rows: [
+            SettingsRow(h, {
+              key: "diag-otlp",
+              label: t("diagnostics.otlp.enableLabel", undefined, locale),
+              hint: {
+                id: "diagnostics-otlp-hint",
+                sentence: t("diagnostics.otlp.description", undefined, locale)
+              },
+              control: Switch(h, {
+                checked: otlpEnabled,
+                disabled: otlpLocked || model.savingOtlp,
+                ariaLabel: t("diagnostics.otlp.enableLabel", undefined, locale),
+                testId: "diagnostics-otlp-switch",
+                onCheckedChange: (enabled) =>
+                  DiagnosticsSettingsPanelMessage.ToggledOtlpEnabled({ enabled })
+              })
+            }),
+            SettingsRow(h, {
+              key: "diag-locale",
+              icon: "globe",
+              label: t("diagnostics.locale.title", undefined, locale),
+              control: Select(h, {
+                key: "diagnostics-locale-control",
+                props: {
+                  value: locale,
+                  items: SUPPORTED_LOCALES.map((loc) => ({
+                    value: loc.code,
+                    label: loc.nativeLabel
+                  })),
+                  size: "sm",
+                  variant: "outline",
+                  ariaLabel: t("diagnostics.locale.title", undefined, locale),
+                  testId: "diagnostics-locale-control"
+                },
+                onEmit: {
+                  Picked: ({ value: nextLocale }) =>
+                    DiagnosticsSettingsPanelMessage.SelectedLocale({ locale: nextLocale })
+                }
+              })
+            })
+          ],
+          after: [
             otlpLocked
-              ? Alert(h, {
-                  color: "warning",
-                  variant: "soft",
-                  description: t("diagnostics.otlp.lockedNotice", undefined, locale)
-                })
+              ? SettingsNote(h, { text: t("diagnostics.otlp.lockedNotice", undefined, locale) })
               : null,
-            Item(h, { variant: "outline" }).children(
-              ItemContent(h, [
-                ItemTitle(h, t("diagnostics.otlp.enableLabel", undefined, locale)),
-                ItemDescription(h, t("diagnostics.otlp.description", undefined, locale)),
-                h.div.class("mt-3 flex flex-col gap-3").children(
-                  h.div.class("flex flex-col gap-1").children(
-                    h.span.class("text-xs font-medium text-secondary").children(
-                      t("diagnostics.otlp.endpointLabel", undefined, locale)
-                    ),
-                    Input(h, {
-                      value: otlpEndpoint,
-                      size: "sm",
-                      placeholder: t("diagnostics.otlp.endpointPlaceholder", undefined, locale),
-                      disabled: otlpLocked || model.savingOtlp,
-                      ariaLabel: t("diagnostics.otlp.endpointLabel", undefined, locale),
-                      testId: "diagnostics-otlp-endpoint-input",
-                      className: "font-mono",
-                      onInput: (endpoint) =>
-                        DiagnosticsSettingsPanelMessage.UpdatedOtlpEndpoint({ endpoint })
-                    })
-                  ),
-                  h.div.class("flex flex-wrap items-center justify-between gap-2").children(
+            SettingsAdvanced(h, {
+              id: "diagnostics",
+              openIds: model.advancedOpen,
+              onToggle: (id, open) => DiagnosticsSettingsPanelMessage.ToggledAdvanced({ id, open }),
+              rows: [
+                SettingsRow(h, {
+                  key: "diag-otlp-endpoint",
+                  label: t("diagnostics.otlp.endpointLabel", undefined, locale),
+                  control: Input(h, {
+                    value: otlpEndpoint,
+                    size: "sm",
+                    placeholder: t("diagnostics.otlp.endpointPlaceholder", undefined, locale),
+                    disabled: otlpLocked || model.savingOtlp,
+                    ariaLabel: t("diagnostics.otlp.endpointLabel", undefined, locale),
+                    testId: "diagnostics-otlp-endpoint-input",
+                    onInput: (endpoint) =>
+                      DiagnosticsSettingsPanelMessage.UpdatedOtlpEndpoint({ endpoint })
+                  })
+                }),
+                SettingsRow(h, {
+                  key: "diag-otlp-protocol",
+                  label: t("diagnostics.otlp.protocolLabel", undefined, locale),
+                  control: h.span.class("oa-settings-value").children(
                     SegmentedControl(h, {
                       key: "diagnostics-otlp-protocol",
                       value: otlpProtocol,
@@ -648,15 +565,15 @@ export const DiagnosticsSettingsPanel = Html.component({
                       testId: "diagnostics-otlp-protocol-control",
                       disabled: otlpLocked || model.savingOtlp,
                       options: [
-                        { value: "http/protobuf", label: "HTTP / Protobuf" },
-                        { value: "http/json", label: "HTTP / JSON" }
+                        { value: "http/protobuf", label: "Protobuf" },
+                        { value: "http/json", label: "JSON" }
                       ],
                       onChange: (protocol) =>
                         DiagnosticsSettingsPanelMessage.SelectedOtlpProtocol({ protocol })
                     }),
                     Button(h, {
-                      color: "primary",
-                      variant: "solid",
+                      color: "secondary",
+                      variant: "outline",
                       size: "xs",
                       disabled: otlpLocked || model.savingOtlp,
                       loading: model.savingOtlp,
@@ -664,55 +581,38 @@ export const DiagnosticsSettingsPanel = Html.component({
                       onClick: DiagnosticsSettingsPanelMessage.ClickedSaveOtlp(),
                       children: model.savingOtlp
                         ? t("common.saving", undefined, locale)
-                        : t("diagnostics.otlp.save", undefined, locale)
+                        : t("common.save", undefined, locale)
                     })
                   )
-                )
-              ]),
-              ItemActions(h, [
-                Switch(h, {
-                  checked: otlpEnabled,
-                  disabled: otlpLocked || model.savingOtlp,
-                  ariaLabel: t("diagnostics.otlp.enableLabel", undefined, locale),
-                  testId: "diagnostics-otlp-switch",
-                  onCheckedChange: (enabled) =>
-                    DiagnosticsSettingsPanelMessage.ToggledOtlpEnabled({ enabled })
-                })
-              ])
-            )
-          ),
-
-        // 6. Display Language / i18n Groundwork
-        h.section
-          .attrs({ "data-testid": "diagnostics-locale-section" })
-          .class("flex flex-col gap-2.5")
-          .children(
-            h.span
-              .class("text-xs font-medium uppercase tracking-wider text-tertiary")
-              .children(t("diagnostics.locale.title", undefined, locale)),
-            Item(h, { variant: "outline" }).children(
-              ItemMedia(h, { icon: "globe", size: 15 }),
-              ItemContent(h, [
-                ItemTitle(h, t("diagnostics.locale.title", undefined, locale)),
-                ItemDescription(h, t("diagnostics.locale.description", undefined, locale)),
-                h.div.class("pt-2").children(
-                  SegmentedControl(h, {
-                    key: "diagnostics-locale-control",
-                    value: locale,
-                    size: "sm",
-                    ariaLabel: t("diagnostics.locale.title", undefined, locale),
-                    testId: "diagnostics-locale-control",
-                    options: SUPPORTED_LOCALES.map((loc) => ({
-                      value: loc.code,
-                      label: loc.nativeLabel
-                    })),
-                    onChange: (nextLocale) =>
-                      DiagnosticsSettingsPanelMessage.SelectedLocale({ locale: nextLocale })
-                  })
-                )
-              ])
-            )
-          )
+                }),
+                SettingsRow(h, {
+                  key: "diag-rss",
+                  label: t("diagnostics.resources.processRss", undefined, locale),
+                  control: value(formatBytesCompact(resources.processRssBytes))
+                }),
+                SettingsRow(h, {
+                  key: "diag-uptime",
+                  label: t("diagnostics.resources.uptime", undefined, locale),
+                  control: value(formatUptimeCompact(resources.uptimeSeconds))
+                }),
+                policy.fingerprint
+                  ? SettingsRow(h, {
+                      key: "diag-policy-fingerprint",
+                      label: t("diagnostics.policy.title", undefined, locale),
+                      control: value(policy.fingerprint)
+                    })
+                  : null,
+                policy.lockedSettings.length > 0
+                  ? SettingsRow(h, {
+                      key: "diag-policy-locked",
+                      label: t("diagnostics.policy.lockedSettings", undefined, locale),
+                      control: value(policy.lockedSettings.join(", "))
+                    })
+                  : null
+              ]
+            })
+          ]
+        })
       )
   }
 })

@@ -348,6 +348,8 @@ describe("Diagnostics UI, SecretRequestCard & PushHooksApprovalDetails (@effect/
           ).toHaveText("Copied")
 
           // Save OTLP config
+          yield* play.click(Locator.className("oa-advanced-trigger"))
+          yield* TestClock.adjust("20 millis")
           yield* play.type(
             Locator.testId("diagnostics-otlp-endpoint-input"),
             "https://collector.acme.dev/v1/traces"
@@ -358,6 +360,8 @@ describe("Diagnostics UI, SecretRequestCard & PushHooksApprovalDetails (@effect/
           expect(savedOtlpCalls[0]?.endpoint).toBe("https://collector.acme.dev/v1/traces")
 
           // Switch display language via i18n locale switcher -> panel data-locale updates
+          yield* play.click(Locator.testId("diagnostics-locale-control"))
+          yield* TestClock.adjust("20 millis")
           yield* play.click(Locator.text("Español"))
           yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.testId("account-diagnostics-panel")).toHaveAttribute(
