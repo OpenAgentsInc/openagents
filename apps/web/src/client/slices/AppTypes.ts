@@ -334,11 +334,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   SelectedThreadView: { view: ThreadViewName },
   ToggledThreadViewSplit: {},
   OpenedStructurePoint: { messageId: Schema.String, messageIndex: Schema.Number },
-  RequestedDetailsHandoff: {
-    target: Schema.Literals(["cloud", "desktop"]),
-    desktopHostId: Schema.optional(Schema.String)
-  },
-  SettledDetailsHandoff: { result: CommandAck },
   ToggledTerminalDrawer: {},
   ResizedTerminalDrawer: { height: Schema.Number },
   SentDrawerTerminalSelection: {

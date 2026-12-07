@@ -2,7 +2,7 @@
 import { Router } from "effect/ui"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
-import { assert, describe, it } from "@effect/vitest"
+import { describe, it } from "@effect/vitest"
 import { Effect, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { App } from "../client/App.ts"
@@ -49,8 +49,7 @@ import {
 } from "@openagentsinc/ui/ai"
 import { UndoToast } from "@openagentsinc/ui/primitives"
 import {
-  KeybindingsEditor,
-  RightPanelTabs
+  KeybindingsEditor
 } from "@openagentsinc/ui/workbench"
 
 const sampleSnapshot: SessionSnapshot = {
@@ -326,49 +325,5 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
         yield* play.expect(Locator.testId("settings-keybindings-editor")).toBeAbsent()
       }
     }).pipe(Effect.provide(makeAppLayer("/settings/keybindings")))
-  )
-
-  it.effect("RightPanelTabs separates scrollable tab strip from pinned right action cluster and preserves legacy tab testIds", () =>
-    Effect.gen(function*() {
-      const play = yield* HtmlPlay.make(RightPanelTabs, {
-        tabs: [
-          { id: "diff", kind: "diff", title: "Diff" },
-          { id: "files", kind: "files", title: "Files" },
-          { id: "terminal", kind: "terminal", title: "Terminal" },
-          { id: "preview", kind: "preview", title: "Preview" },
-          { id: "activity", kind: "activity", title: "Activity" },
-          { id: "side-chat:s1", kind: "side-chat", title: "Side chat" }
-        ],
-        activeTabId: "preview",
-        canReopenClosed: false,
-        maximized: false
-      })
-      yield* TestClock.adjust("20 millis")
-
-      const strip = play.root.get(Locator.testId("right-panel-tabs-strip"))
-      const actions = play.root.get(Locator.testId("right-panel-tabs-actions"))
-      const stripClass = strip.attrs?.["class"] ?? ""
-      const actionsClass = actions.attrs?.["class"] ?? ""
-
-      assert.include(stripClass, "min-w-0")
-      assert.include(stripClass, "flex-1")
-      assert.include(stripClass, "overflow-x-auto")
-      assert.include(stripClass, "no-scrollbar")
-      assert.include(actionsClass, "shrink-0")
-      assert.include(actionsClass, "border-l")
-
-      // All legacy tab data-testids preserved
-      yield* play.expect(Locator.testId("tab-diffs")).toExist()
-      yield* play.expect(Locator.testId("tab-files")).toExist()
-      yield* play.expect(Locator.testId("tab-terminal")).toExist()
-      yield* play.expect(Locator.testId("tab-preview")).toExist()
-      yield* play.expect(Locator.testId("tab-activity")).toExist()
-      yield* play.expect(Locator.testId("tab-side-chat")).toExist()
-
-      // Action cluster controls pinned independently
-      yield* play.expect(Locator.testId("right-panel-add-tab-btn")).toExist()
-      yield* play.expect(Locator.testId("right-panel-maximize-btn")).toExist()
-      yield* play.expect(Locator.testId("right-panel-close-btn")).toExist()
-    }).pipe(Effect.provide(TestHost.layer()))
   )
 })

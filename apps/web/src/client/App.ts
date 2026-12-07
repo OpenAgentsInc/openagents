@@ -54,7 +54,6 @@ import { SidebarBackdrop } from "@openagentsinc/ui/workbench"
 import {
   CreateConversationCommand,
   FocusComposerCommand,
-  HandoffTargetCommand,
   LogoutCommand,
   NavigateLocationCommand,
   PersistWorkspaceContextCommand,
@@ -590,26 +589,6 @@ export const App = AppSpec.make({
         sidebarOpen: !$.model.sidebarOpen
       }),
     ClosedSidebar: ($) => $.evolve({ sidebarOpen: false }),
-    RequestedDetailsHandoff: ($, { target, desktopHostId }) =>
-      $.run(
-        Command.map(
-          HandoffTargetCommand.make({
-            sessionId: $.model.sessionId,
-            target,
-            ...(desktopHostId !== undefined ? { desktopHostId } : {})
-          }),
-          (result) => AppMessage.SettledDetailsHandoff({ result })
-        )
-      ),
-    SettledDetailsHandoff: ($, { result }) =>
-      result._tag === "Ok"
-        ? $.evolve({
-            invalidations: invalidateQueryDomains($.model.invalidations, ["sidebar"]),
-            announcerPolite: "Updated thread execution target."
-          })
-        : $.evolve({
-            announcerAssertive: result.message
-          }),
     OpenedChat: ($) => {
       const minted = !($.model.sessionId && $.model.sessionId !== "demo")
       const nextSessionId = minted ? mintFreshSessionId() : $.model.sessionId
