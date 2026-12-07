@@ -74,7 +74,7 @@
    the screen sits in each still (scripts/home-frames). */
 .oa-lp-demo {
   position: relative;
-  padding: 0 15% 8% 0;
+  padding: 0 6% 4% 0;
   text-align: left;
 }
 
@@ -84,14 +84,14 @@
 }
 
 .oa-lp-demo-mac {
-  aspect-ratio: 1800 / 1330;
+  aspect-ratio: 1400 / 1083;
 }
 
 .oa-lp-demo-phone {
   position: absolute;
   right: 0;
   bottom: 0;
-  width: 27%;
+  width: 23%;
   aspect-ratio: 700 / 1356;
 }
 
@@ -108,9 +108,17 @@
   background: var(--oa-void);
 }
 
+/* The MacBook is seen from an angle. Its screen is a flat page of the app's
+   size, laid onto the screen in the still by the matrix that
+   scripts/home-frames/render_angled.py prints, then scaled with the picture. */
 .oa-lp-demo-mac .oa-lp-demo-screen {
-  inset: 3.46% 2.84% 13.6%;
+  top: 0;
+  left: 0;
+  width: 760px;
+  height: 494px;
   border-radius: var(--oa-radius-control, 8px) var(--oa-radius-control, 8px) 0 0;
+  transform-origin: 0 0;
+  transform: scale(tan(atan2(100cqw, 1400px))) matrix3d(1.1575395, 0.080213006, 0, -6.9561194e-05, -0.15636796, 1.2825408, 0, -9.1641797e-06, 0, 0, 1, 0, 417.99309, 23.082545, 0, 1);
 }
 
 .oa-lp-demo-phone .oa-lp-demo-screen {
@@ -129,7 +137,6 @@
   width: 760px;
   height: 494px;
   padding: 24px 0 0 56px;
-  transform: scale(tan(atan2(94.32cqw, 760px)));
 }
 
 .oa-lp-demo-phone .oa-lp-demo-app {

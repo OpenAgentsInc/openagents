@@ -280,21 +280,30 @@ const navLink = <Msg>(
 // position. It is a picture, so it is inert and assistive technology skips it.
 const DEMO_REQUEST = "The login test fails on CI. Fix it."
 const DEMO_ANSWER = "The test raced the token refresh. It now waits for the refresh. All 12 tests pass."
-const DEMO_ANSWER_WORDS = DEMO_ANSWER.split(" ")
-const DEMO_TICK_MS = 380
-const DEMO_ANSWER_TICK = 16
-const DEMO_DONE_TICK = DEMO_ANSWER_TICK + DEMO_ANSWER_WORDS.length
+// The script runs on a 40 ms clock. The answer streams at about 100 tokens a
+// second, the speed of a real reply: 16 characters a tick.
+const DEMO_TICK_MS = 40
+const DEMO_ANSWER_CHARS_PER_TICK = 16
+const demoAt = (ms: number) => Math.round(ms / DEMO_TICK_MS)
+const DEMO_REPLY_TICK = demoAt(500)
+const DEMO_READ_TICK = demoAt(1300)
+const DEMO_TEST_1_TICK = demoAt(1700)
+const DEMO_TEST_1_DONE_TICK = demoAt(2900)
+const DEMO_TEST_2_TICK = demoAt(3300)
+const DEMO_TEST_2_DONE_TICK = demoAt(4700)
+const DEMO_ANSWER_TICK = demoAt(4800)
+const DEMO_DONE_TICK = DEMO_ANSWER_TICK + Math.ceil(DEMO_ANSWER.length / DEMO_ANSWER_CHARS_PER_TICK)
 /** The finished session holds this long, then the script starts again. */
-const DEMO_LOOP_TICKS = DEMO_DONE_TICK + 16
+const DEMO_LOOP_TICKS = DEMO_DONE_TICK + demoAt(5000)
 
 const demoActivity = (tick: number, device: string): ReadonlyArray<ActivityItem> => {
   const items: Array<ActivityItem> = []
-  if (tick >= 2) {
-    items.push({ id: `${device}-think`, kind: "thought", text: "Read the test and the session code.", running: tick < 4 })
+  if (tick >= DEMO_REPLY_TICK) {
+    items.push({ id: `${device}-think`, kind: "thought", text: "Read the test and the session code.", running: tick < DEMO_READ_TICK })
   }
-  if (tick >= 4) items.push({ id: `${device}-read-test`, kind: "view", path: "tests/login.test.ts", found: true, output: "", running: false })
-  if (tick >= 6) {
-    const done = tick >= 8
+  if (tick >= DEMO_READ_TICK) items.push({ id: `${device}-read-test`, kind: "view", path: "tests/login.test.ts", found: true, output: "", running: false })
+  if (tick >= DEMO_TEST_1_TICK) {
+    const done = tick >= DEMO_TEST_1_DONE_TICK
     items.push({
       id: `${device}-test-1`,
       kind: "command",
@@ -306,8 +315,8 @@ const demoActivity = (tick: number, device: string): ReadonlyArray<ActivityItem>
       running: !done
     })
   }
-  if (tick >= 12) {
-    const done = tick >= 15
+  if (tick >= DEMO_TEST_2_TICK) {
+    const done = tick >= DEMO_TEST_2_DONE_TICK
     items.push({
       id: `${device}-test-2`,
       kind: "command",
@@ -327,15 +336,15 @@ const demoActivity = (tick: number, device: string): ReadonlyArray<ActivityItem>
 const demoMessages = (tick: number, device: string): ReadonlyArray<ChatMessage> => {
   const base = { thinking: "", tools: [], ending: null, turn: 1 }
   const user: ChatMessage = { ...base, id: `demo-${device}-user`, role: "user", text: DEMO_REQUEST, streaming: false }
-  if (tick < 2) return [user]
-  const words = Math.max(0, Math.min(DEMO_ANSWER_WORDS.length, tick - DEMO_ANSWER_TICK + 1))
+  if (tick < DEMO_REPLY_TICK) return [user]
+  const chars = Math.max(0, (tick - DEMO_ANSWER_TICK + 1) * DEMO_ANSWER_CHARS_PER_TICK)
   return [
     user,
     {
       ...base,
       id: `demo-${device}-reply`,
       role: "assistant",
-      text: DEMO_ANSWER_WORDS.slice(0, words).join(" "),
+      text: DEMO_ANSWER.slice(0, chars),
       activity: demoActivity(tick, device),
       streaming: tick < DEMO_DONE_TICK
     }
@@ -363,7 +372,7 @@ const demoDevice = <Msg>(h: Html.H<Msg>, device: "mac" | "phone", tick: number) 
             props: {
               models: DEMO_MODELS,
               model: "agent-q",
-              running: tick >= 2 && tick < DEMO_DONE_TICK,
+              running: tick >= DEMO_REPLY_TICK && tick < DEMO_DONE_TICK,
               showContextStrip: false,
               allowMultiModel: false,
               testId: `home-demo-composer-${device}`
@@ -393,7 +402,7 @@ export const HomePage = Html.component({
 }).make({
   // The page is served with the finished session, so it reads whole before
   // the script starts and without JavaScript.
-  init: () => ({ platform: "macos" as HomePlatform, otherPlatformsOpen: false, demoTick: DEMO_DONE_TICK + 8 }),
+  init: () => ({ platform: "macos" as HomePlatform, otherPlatformsOpen: false, demoTick: DEMO_DONE_TICK + demoAt(2000) }),
   subscriptions: () => [platformDetectSubscription, demoTickSubscription],
   update: {
     DetectedPlatform: ($, { platform }) => ({ ...$.model, platform }),
