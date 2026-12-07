@@ -666,9 +666,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                       ? expired
                         ? `Your $${STARTER_CREDIT_DOLLARS} starter credits have expired.`
                         : "Your OpenAgents credit balance is $0.00."
-                      : summary.starterCapReached
-                        ? `All ${summary.starterClaimsCap} open beta $${STARTER_CREDIT_DOLLARS} starter credit spots have been claimed.`
-                        : `Claim your $${STARTER_CREDIT_DOLLARS} of starter credits (connect GitHub) to use OpenAgents.`,
+                      : "Your OpenAgents credit balance is $0.00.",
                     code: summary.starterClaimed
                       ? "credits_exhausted_or_expired"
                       : summary.starterCapReached
