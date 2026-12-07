@@ -1,7 +1,7 @@
 /**
  * The component library shell (docs/design/COMPONENT-LIBRARY.md §2.3).
  *
- * Left: a tree of groups, components and stories. The ring at the top left
+ * Left: a tree of groups, components and stories. The mark at the top left
  * toggles it. Centre: one story, or its matrix, on the void. Right: an
  * inspector with the controls generated from the story's args, the tokens the
  * component reads and its word count. Top right: viewport, ground and reduced
@@ -15,6 +15,7 @@ import { Effect, Schema, Stream } from "effect"
 import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Button } from "../Button.ts"
+import { OpenAgentsMark } from "../icons/brand-marks.ts"
 import { RingGlyph } from "../RingGlyph.ts"
 import { LibraryCanvas, libraryFrameAttribute } from "./Canvas.ts"
 import { ControlsPanel } from "./Controls.ts"
@@ -417,7 +418,7 @@ export const LibraryShell = Html.component({
                 "data-testid": "library-nav-toggle"
               })
               .on("click", LibraryShellMessage.ToggledNav())
-              .children(RingGlyph(h, { state: "active", activeForm: "ring", size: 14, decorative: true })),
+              .children(OpenAgentsMark(h, { variant: "glyph", size: 20, className: "oa-lib-mark" })),
             tree
           ),
         h.main.class("oa-lib-main").children(
