@@ -56,7 +56,7 @@ export const PushHooksApprovalDetails = <Msg>(
         ? h.p
             .class("flex items-center gap-1.5 text-xs text-tertiary")
             .children(
-              Icon(h, { name: "shield", size: 12 }),
+              Icon(h, { name: "shield", size: 14 }),
               h.span(t("pushHooks.nonBypassNote", undefined, options.locale))
             )
         : null

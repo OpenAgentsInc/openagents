@@ -142,7 +142,7 @@ export const QueuedRunsBar = Html.component({
                           })
                           .on("click", () => QueuedRunsBarMessage.ClickedSendNow({ id: item.id }))
                           .children(
-                            Icon(h, { name: "corner-down-left", size: 11 }),
+                            Icon(h, { name: "corner-down-left", size: 14 }),
                             h.span("Send now")
                           ),
                         primitiveButton(h)
@@ -155,7 +155,7 @@ export const QueuedRunsBar = Html.component({
                           })
                           .on("click", () => QueuedRunsBarMessage.ClickedEdit({ id: item.id }))
                           .children(
-                            Icon(h, { name: "square-pen", size: 11 }),
+                            Icon(h, { name: "square-pen", size: 14 }),
                             h.span("Edit")
                           ),
                         primitiveButton(h)
@@ -167,7 +167,7 @@ export const QueuedRunsBar = Html.component({
                             "data-testid": "queued-remove-btn"
                           })
                           .on("click", () => QueuedRunsBarMessage.ClickedRemove({ id: item.id }))
-                          .children(Icon(h, { name: "x", size: 12 }))
+                          .children(Icon(h, { name: "x", size: 14 }))
                       )
                 )
               )

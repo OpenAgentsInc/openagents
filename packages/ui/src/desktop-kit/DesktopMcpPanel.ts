@@ -54,7 +54,7 @@ export const DesktopMcpPanel = <Msg>(
         testId: "dk-mcp-add-toggle",
         onClick: options.onToggleAddForm,
         children: [
-          Icon(h, { name: options.showAddForm ? "x" : "plus", size: 13 }),
+          Icon(h, { name: options.showAddForm ? "x" : "plus", size: 14 }),
           h.span(options.showAddForm ? "Cancel" : "Add Server")
         ]
       })
@@ -121,7 +121,7 @@ export const DesktopMcpPanel = <Msg>(
                   options.draft.name.trim().length === 0 || options.draft.target.trim().length === 0,
                 testId: "dk-mcp-draft-submit",
                 onClick: options.onSubmitDraft,
-                children: [Icon(h, { name: "plus", size: 12 }), h.span("Connect Server")]
+                children: [Icon(h, { name: "plus", size: 14 }), h.span("Connect Server")]
               })
             )
           )
@@ -159,7 +159,7 @@ export const DesktopMcpPanel = <Msg>(
                   ariaLabel: `Remove ${server.name}`,
                   testId: `dk-mcp-remove-${server.id}`,
                   onClick: () => options.onRemoveServer(server.id),
-                  children: Icon(h, { name: "trash", size: 12 })
+                  children: Icon(h, { name: "trash", size: 14 })
                 })
               )
             ),

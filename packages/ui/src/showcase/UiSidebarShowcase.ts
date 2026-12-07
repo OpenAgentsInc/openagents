@@ -390,7 +390,7 @@ export const UiSidebarShowcase = Html.component({
                               size: "xs",
                               variant: "outline",
                               clearable: true,
-                              startAdornment: Icon(h, { name: "filter", size: 13 }),
+                              startAdornment: Icon(h, { name: "filter", size: 14 }),
                               ariaLabel: "Filter demo sessions",
                               testId: "showcase-search-input",
                               onInput: (value) => UiSidebarShowcaseMessage.UpdatedSearch({ value }),
@@ -459,7 +459,7 @@ export const UiSidebarShowcase = Html.component({
                   color: "secondary",
                   variant: "ghost",
                   size: "xs",
-                  children: [Icon(h, { name: "palette", size: 13 }), h.span("Design System")]
+                  children: [Icon(h, { name: "palette", size: 14 }), h.span("Design System")]
                 }),
                 ButtonLink(h, {
                   href: AppRoute.print(AppRoute.ChatIndex()),
@@ -467,7 +467,7 @@ export const UiSidebarShowcase = Html.component({
                   variant: "soft",
                   size: "xs",
                   pill: true,
-                  children: [Icon(h, { name: "terminal", size: 13 }), h.span("Open Workspace")]
+                  children: [Icon(h, { name: "terminal", size: 14 }), h.span("Open Workspace")]
                 })
               )
             ),
@@ -494,7 +494,7 @@ export const UiSidebarShowcase = Html.component({
                       variant: "solid",
                       size: "xs",
                       onClick: UiSidebarShowcaseMessage.CreatedDemoSession(),
-                      children: [Icon(h, { name: "plus", size: 13 }), h.span("New Demo Session")]
+                      children: [Icon(h, { name: "plus", size: 14 }), h.span("New Demo Session")]
                     }),
                     archivedCount > 0
                       ? Button(h, {
@@ -559,19 +559,19 @@ export const UiSidebarShowcase = Html.component({
                   h.h3.class("oa-text-13 font-medium text-primary mb-2").children("Interaction Checklist"),
                   h.ul.class("space-y-1.5 oa-text-13 text-secondary").children(
                     h.li.class("flex items-center gap-2").children(
-                      Icon(h, { name: "check", size: 13, className: "text-success shrink-0" }),
+                      Icon(h, { name: "check", size: 14, className: "text-success shrink-0" }),
                       h.span("Hover any session row to reveal Pin & Archive actions with a smooth right-edge title fade mask.")
                     ),
                     h.li.class("flex items-center gap-2").children(
-                      Icon(h, { name: "check", size: 13, className: "text-success shrink-0" }),
+                      Icon(h, { name: "check", size: 14, className: "text-success shrink-0" }),
                       h.span("Hover section headers (Pinned, Recent) to reveal disclosure chevrons and quick-add buttons.")
                     ),
                     h.li.class("flex items-center gap-2").children(
-                      Icon(h, { name: "check", size: 13, className: "text-success shrink-0" }),
+                      Icon(h, { name: "check", size: 14, className: "text-success shrink-0" }),
                       h.span("Use the 52px left service rail to toggle the sidebar, switch themes, or launch a new session.")
                     ),
                     h.li.class("flex items-center gap-2").children(
-                      Icon(h, { name: "check", size: 13, className: "text-success shrink-0" }),
+                      Icon(h, { name: "check", size: 14, className: "text-success shrink-0" }),
                       h.span("Hover primary rows like New Session to reveal keyboard hints "),
                       Kbd(h, "⌃N")
                     )

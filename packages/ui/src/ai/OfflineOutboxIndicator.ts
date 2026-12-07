@@ -90,7 +90,7 @@ export const OfflineOutboxIndicator = <M>(
               disabled: options.syncing,
               attrs: { "data-testid": "offline-outbox-sync-btn" },
               onClick: options.onSyncNow,
-              children: [Icon(h, { name: "refresh", size: 11 }), h.span("Sync now")]
+              children: [Icon(h, { name: "refresh", size: 14 }), h.span("Sync now")]
             })
           : null
       ),

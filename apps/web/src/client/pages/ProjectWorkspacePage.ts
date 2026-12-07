@@ -2070,7 +2070,7 @@ export const ProjectWorkspacePage = Html.component({
                             className: "shrink-0 max-w-[13.5rem]",
                             attrs: { title: t.title },
                             onClick: onPick,
-                            children: [Icon(h, { name: "git-branch", size: 11, className: "shrink-0" }), h.span.class("truncate").children(t.title)]
+                            children: [Icon(h, { name: "git-branch", size: 14, className: "shrink-0" }), h.span.class("truncate").children(t.title)]
                           })
                         }),
                         ...(isWebExtendedWorkspaceUiEnabled()
@@ -2269,7 +2269,7 @@ export const ProjectWorkspacePage = Html.component({
                             tab: "threads"
                           }),
                           children: [
-                            Icon(h, { name: "message-square", size: 12 }),
+                            Icon(h, { name: "message-square", size: 14 }),
                             h.span("Threads")
                           ]
                         }),
@@ -2281,7 +2281,7 @@ export const ProjectWorkspacePage = Html.component({
                           onClick: ProjectWorkspacePageMessage.SelectedAdvancedRightTab({
                             tab: "context"
                           }),
-                          children: [Icon(h, { name: "file-text", size: 12 }), h.span("Context")]
+                          children: [Icon(h, { name: "file-text", size: 14 }), h.span("Context")]
                         }),
                         Button(h, {
                           color: "secondary",
@@ -2294,7 +2294,7 @@ export const ProjectWorkspacePage = Html.component({
                             "data-testid": "overview-new-thread-btn"
                           },
                           onClick: ProjectWorkspacePageMessage.ToggledNewThreadForm(),
-                          children: Icon(h, { name: "plus", size: 13 })
+                          children: Icon(h, { name: "plus", size: 14 })
                         })
                       ),
                       h.div.class("flex shrink-0 items-center gap-0.5").children(
@@ -2313,7 +2313,7 @@ export const ProjectWorkspacePage = Html.component({
                               onClick: ProjectWorkspacePageMessage.ToggledOverviewExpanded(),
                               children: Icon(h, {
                                 name: model.overviewExpanded ? "minimize-2" : "maximize-2",
-                                size: 12
+                                size: 14
                               })
                             })
                       )
@@ -2360,7 +2360,7 @@ export const ProjectWorkspacePage = Html.component({
                             size: "xs",
                             variant: "outline",
                             clearable: true,
-                            startAdornment: Icon(h, { name: "search", size: 12 }),
+                            startAdornment: Icon(h, { name: "search", size: 14 }),
                             ariaLabel: "Search threads",
                             testId: "advanced-thread-search-input",
                             onInput: (value) =>
@@ -2385,7 +2385,7 @@ export const ProjectWorkspacePage = Html.component({
                                     name: model.advancedActiveCollapsed
                                       ? "chevron-right"
                                       : "chevron-down",
-                                    size: 11
+                                    size: 14
                                   })
                                 ]
                               })
@@ -2484,7 +2484,7 @@ export const ProjectWorkspacePage = Html.component({
                                       name: model.advancedArtifactsCollapsed
                                         ? "chevron-right"
                                         : "chevron-down",
-                                      size: 11
+                                      size: 14
                                     })
                                   ]
                                 }),
@@ -2537,7 +2537,7 @@ export const ProjectWorkspacePage = Html.component({
                                     name: model.advancedResolvedExpanded
                                       ? "chevron-down"
                                       : "chevron-right",
-                                    size: 11
+                                    size: 14
                                   })
                                 ]
                               }),
@@ -2710,7 +2710,7 @@ export const ProjectWorkspacePage = Html.component({
                                 size: "2xs",
                                 attrs: { "data-testid": "overview-new-thread-btn" },
                                 onClick: ProjectWorkspacePageMessage.ToggledNewThreadForm(),
-                                children: [Icon(h, { name: "plus", size: 12 }), h.span("New")]
+                                children: [Icon(h, { name: "plus", size: 14 }), h.span("New")]
                               })
                             ),
                             ProjectInteractionsHost(h, {
@@ -2865,7 +2865,7 @@ export const ProjectWorkspacePage = Html.component({
                                     size: "2xs",
                                     attrs: { "data-testid": "overview-sync-prs-btn" },
                                     onClick: ProjectWorkspacePageMessage.ClickedSyncPrs(),
-                                    children: [Icon(h, { name: "refresh", size: 12 }), h.span("Sync")]
+                                    children: [Icon(h, { name: "refresh", size: 14 }), h.span("Sync")]
                                   })
                                   : null,
                                 Button(h, {
@@ -2874,7 +2874,7 @@ export const ProjectWorkspacePage = Html.component({
                                   size: "2xs",
                                   attrs: { "data-testid": "overview-track-pr-btn" },
                                   onClick: ProjectWorkspacePageMessage.ToggledNewPrForm(),
-                                  children: [Icon(h, { name: "plus", size: 12 }), h.span("Track")]
+                                  children: [Icon(h, { name: "plus", size: 14 }), h.span("Track")]
                                 })
                               )
                             ),
@@ -3018,7 +3018,7 @@ export const ProjectWorkspacePage = Html.component({
                                   size: "2xs",
                                   attrs: { "data-testid": "library-add-btn" },
                                   onClick: ProjectWorkspacePageMessage.ToggledNewLibForm(),
-                                  children: [Icon(h, { name: "plus", size: 12 }), h.span("Add")]
+                                  children: [Icon(h, { name: "plus", size: 14 }), h.span("Add")]
                                 })
                               )
                             ),
@@ -3137,7 +3137,7 @@ export const ProjectWorkspacePage = Html.component({
                                   size: "2xs",
                                   attrs: { "data-testid": "routine-new-btn" },
                                   onClick: ProjectWorkspacePageMessage.ToggledNewRoutineForm(),
-                                  children: [Icon(h, { name: "plus", size: 12 }), h.span("New Routine")]
+                                  children: [Icon(h, { name: "plus", size: 14 }), h.span("New Routine")]
                                 })
                               ),
                             model.newRoutineOpen

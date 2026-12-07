@@ -7,13 +7,13 @@ afterEach(() => {
 })
 
 describe("ValueChip (#14429, COMPONENT-LIBRARY §4.6)", () => {
-  it("shows its value and a 12px chevron, with no visible label", async () => {
+  it("shows its value and a 14px chevron, with no visible label", async () => {
     const html = await renderView((h) => ValueChip(h, { value: "Opus", label: "Model" }))
     expect(html).toMatch(/<button[^>]*class="oa-value-chip"/)
     expect(html).toContain('aria-haspopup="menu"')
     expect(html).toContain('aria-expanded="false"')
     expect(html).toContain('aria-label="Model: Opus"')
-    expect(html).toContain('width="12"')
+    expect(html).toContain('width="14"')
     expect(visibleText(html)).toBe("Opus")
   })
 

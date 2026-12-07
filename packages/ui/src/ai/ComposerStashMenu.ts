@@ -38,7 +38,7 @@ export const renderComposerStashMenu = <Msg>(
     .children(
       h.div.class("oa-stash-header").children(
         h.div.class("flex items-center gap-1.5").children(
-          Icon(h, { name: "bookmark", size: 13, className: "opacity-75" }),
+          Icon(h, { name: "bookmark", size: 14, className: "opacity-75" }),
           h.span.class("text-xs font-medium text-primary").children("Stashed prompts"),
           h.span
             .class("text-xs text-tertiary")
@@ -54,7 +54,7 @@ export const renderComposerStashMenu = <Msg>(
               "data-testid": "composer-stash-close-btn"
             })
             .on("click", () => opts.onClose())
-            .children(Icon(h, { name: "x", size: 12 }))
+            .children(Icon(h, { name: "x", size: 14 }))
         )
       ),
       opts.entries.length === 0
@@ -99,7 +99,7 @@ export const renderComposerStashMenu = <Msg>(
                       "data-testid": "composer-stash-delete-btn"
                     })
                     .on("click", () => opts.onDelete(entry.id))
-                    .children(Icon(h, { name: "trash", size: 12 }))
+                    .children(Icon(h, { name: "trash", size: 14 }))
                 )
             })
           )

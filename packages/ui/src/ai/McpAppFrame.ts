@@ -442,7 +442,7 @@ export const McpAppFrame = Html.component({
                         "data-testid": "mcp-app-expand-fullscreen"
                       },
                       onClick: McpAppFrameMessage.ClickedToggleFullscreen(),
-                      children: Icon(h, { name: "maximize-2", size: 12 })
+                      children: Icon(h, { name: "maximize-2", size: 14 })
                     }),
                     Button(h, {
                       color: "secondary",
@@ -453,7 +453,7 @@ export const McpAppFrame = Html.component({
                         "data-testid": "mcp-app-close"
                       },
                       onClick: McpAppFrameMessage.ClickedCloseApp(),
-                      children: Icon(h, { name: "x", size: 12 })
+                      children: Icon(h, { name: "x", size: 14 })
                     })
                   )
                 )
@@ -471,7 +471,7 @@ export const McpAppFrame = Html.component({
               )
               .children(
                 h.div.class("flex items-center gap-2 text-primary font-medium").children(
-                  Icon(h, { name: "shield", size: 13, className: "shrink-0 text-secondary" }),
+                  Icon(h, { name: "shield", size: 14, className: "shrink-0 text-secondary" }),
                   h.span(`Allow ${serverLabel} to run ${model.pendingToolCall.name}?`)
                 ),
                 h.pre

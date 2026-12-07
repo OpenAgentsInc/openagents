@@ -138,7 +138,7 @@ export const ApprovalCardView = <Msg>(
                   attrs: { "data-testid": "approve-allow" },
                   onClick: options.onAllow,
                   children: [
-                    Icon(h, { name: "check", size: 13 }),
+                    Icon(h, { name: "check", size: 14 }),
                     h.span(status === "submitting" && decision === "allow" ? "Allowing…" : "Allow")
                   ]
                 })

@@ -1127,7 +1127,7 @@ const ActivitySubagentRow = Html.component({
       canOpenPane
         ? h.span
             .attrs({ "data-slot": "act-subagent-open-icon", "aria-hidden": "true" })
-            .children(Icon(h, { name: "chevron-right", size: 12 }))
+            .children(Icon(h, { name: "chevron-right", size: 14 }))
         : null
     ]
 
@@ -1176,7 +1176,7 @@ const ActivitySubagentRow = Html.component({
                     "data-testid": `act-subagent-stop-${subId}`
                   })
                   .on("click", ActivitySubagentRowMessage.ClickedStop())
-                  .children(Icon(h, { name: "square", size: 10 }), h.span("Stop"))
+                  .children(Icon(h, { name: "square", size: 14 }), h.span("Stop"))
               : null
           ),
           hasInlineDetail && model.open

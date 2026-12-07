@@ -279,7 +279,7 @@ export const FileEditor = Html.component({
                 "data-testid": "file-mode-code"
               })
               .on("click", () => FileEditorMessage.SwitchedMode({ mode: "code" }))
-              .children(Icon(h, { name: "code", size: 12 }), h.span("Code")),
+              .children(Icon(h, { name: "code", size: 14 }), h.span("Code")),
             hasRichPreview
               ? h.button
                   .class("oa-diff-ctrl-btn")
@@ -290,7 +290,7 @@ export const FileEditor = Html.component({
                   })
                   .on("click", () => FileEditorMessage.SwitchedMode({ mode: "preview" }))
                   .children(
-                    Icon(h, { name: kind === "csv" || kind === "tsv" ? "table" : "eye", size: 12 }),
+                    Icon(h, { name: kind === "csv" || kind === "tsv" ? "table" : "eye", size: 14 }),
                     h.span("Preview")
                   )
               : null,
@@ -308,7 +308,7 @@ export const FileEditor = Html.component({
               })
               .prop("disabled", !canEdit)
               .on("click", () => FileEditorMessage.SwitchedMode({ mode: "edit" }))
-              .children(Icon(h, { name: "square-pen", size: 12 }), h.span("Edit"))
+              .children(Icon(h, { name: "square-pen", size: 14 }), h.span("Edit"))
           ),
 
           h.div.class("flex items-center gap-1.5").children(
@@ -328,7 +328,7 @@ export const FileEditor = Html.component({
                     title: "Open file in desktop editor"
                   })
                   .on("click", () => FileEditorMessage.ClickedOpenInEditor())
-                  .children(Icon(h, { name: "external-link", size: 12 }), h.span("Open"))
+                  .children(Icon(h, { name: "external-link", size: 14 }), h.span("Open"))
               : null
           )
         ),
@@ -386,7 +386,7 @@ export const FileEditor = Html.component({
                     .prop("disabled", Boolean(props.saving) || !isDirty)
                     .on("click", () => FileEditorMessage.RequestedSave())
                     .children(
-                      Icon(h, { name: "save", size: 12 }),
+                      Icon(h, { name: "save", size: 14 }),
                       h.span(props.saving ? "Saving…" : "Save")
                     )
                 )

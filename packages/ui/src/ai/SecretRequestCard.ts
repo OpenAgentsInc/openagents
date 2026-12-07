@@ -244,7 +244,7 @@ export const SecretRequestCard = Html.component({
           "flex min-w-0 items-center gap-2 rounded-lg border border-subtle bg-surface-secondary px-3 py-2 text-xs text-secondary"
         )
         .children(
-          Icon(h, { name: statusIcon, size: 13, className: "shrink-0 text-tertiary" }),
+          Icon(h, { name: statusIcon, size: 14, className: "shrink-0 text-tertiary" }),
           h.span.class("truncate font-medium text-primary").children(item.label),
           h.span.class("text-tertiary").children("·"),
           h.span.class("truncate text-secondary").children(secretRequestStatusLabel(item.status, locale))
@@ -315,7 +315,7 @@ export const SecretRequestCard = Html.component({
                 "data-testid": `secret-toggle-reveal-${field.key}`
               },
               onClick: SecretRequestCardMessage.ToggledRevealField({ key: field.key }),
-              children: Icon(h, { name: revealed ? "eye-off" : "eye", size: 13 })
+              children: Icon(h, { name: revealed ? "eye-off" : "eye", size: 14 })
             })
           : undefined
       })
@@ -367,7 +367,7 @@ export const SecretRequestCard = Html.component({
                 attrs: { "data-testid": "secret-external-link" },
                 children: [
                   h.span(t("secretRequest.openHost", { host: link.host }, locale)),
-                  Icon(h, { name: "external-link", size: 12 })
+                  Icon(h, { name: "external-link", size: 14 })
                 ]
               }),
               item.url !== undefined
@@ -438,7 +438,7 @@ export const SecretRequestCard = Html.component({
             .attrs({ "data-testid": "secret-privacy-note" })
             .class("flex min-w-0 grow basis-52 items-center gap-1.5 text-xs text-tertiary")
             .children(
-              Icon(h, { name: "shield", size: 13, className: "shrink-0" }),
+              Icon(h, { name: "shield", size: 14, className: "shrink-0" }),
               h.span(secretRequestPrivacyText(item.delivery, locale))
             ),
           h.div.class("ml-auto flex shrink-0 items-center gap-2").children(
@@ -460,7 +460,7 @@ export const SecretRequestCard = Html.component({
               attrs: { "data-testid": "secret-save-btn" },
               onClick: SecretRequestCardMessage.ClickedSubmit(),
               children: [
-                Icon(h, { name: "lock", size: 12 }),
+                Icon(h, { name: "lock", size: 14 }),
                 h.span(t("secretRequest.saveSecurely", undefined, locale))
               ]
             })

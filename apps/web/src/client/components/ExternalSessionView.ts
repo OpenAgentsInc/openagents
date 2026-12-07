@@ -193,7 +193,7 @@ export const ExternalSessionView = Html.component({
         h.div.class("flex flex-wrap items-center justify-between gap-2 border-b border-subtle px-4 py-3").children(
           h.div.class("flex min-w-0 flex-col gap-1").children(
             h.div.class("flex flex-wrap items-center gap-2").children(
-              Icon(h, { name: s.kind === "remote" ? "globe" : "terminal", size: 15 }),
+              Icon(h, { name: s.kind === "remote" ? "globe" : "terminal", size: 16 }),
               h.h2
                 .class("truncate text-sm font-semibold text-primary")
                 .attrs({ "data-testid": "external-session-title" })
@@ -235,7 +235,7 @@ export const ExternalSessionView = Html.component({
               disabled: model.loading,
               attrs: { "data-testid": "external-session-refresh-btn" },
               onClick: ExternalSessionMessage.ClickedRefresh(),
-              children: [Icon(h, { name: "refresh", size: 12 }), h.span("Refresh")]
+              children: [Icon(h, { name: "refresh", size: 14 }), h.span("Refresh")]
             }),
             Button(h, {
               color: "danger",
@@ -244,7 +244,7 @@ export const ExternalSessionView = Html.component({
               disabled: model.stopping,
               attrs: { "data-testid": "external-session-stop-btn" },
               onClick: ExternalSessionMessage.ClickedStop(),
-              children: [Icon(h, { name: "stop", size: 12 }), h.span(isTmux ? "Ctrl-C" : "Stop")]
+              children: [Icon(h, { name: "stop", size: 14 }), h.span(isTmux ? "Ctrl-C" : "Stop")]
             }),
             Button(h, {
               color: "secondary",
@@ -252,7 +252,7 @@ export const ExternalSessionView = Html.component({
               size: "xs",
               attrs: { "data-testid": "external-session-close-btn" },
               onClick: ExternalSessionMessage.ClickedClose(),
-              children: [Icon(h, { name: "arrow-left", size: 12 }), h.span("Back to Chat")]
+              children: [Icon(h, { name: "arrow-left", size: 14 }), h.span("Back to Chat")]
             })
           )
         ),
@@ -341,7 +341,7 @@ export const ExternalSessionView = Html.component({
                 disabled: model.sending || model.prompt.trim().length === 0,
                 attrs: { "data-testid": "external-session-send-btn" },
                 onClick: ExternalSessionMessage.ClickedSend(),
-                children: [Icon(h, { name: "send", size: 13 }), h.span(model.sending ? "Sending…" : "Send")]
+                children: [Icon(h, { name: "send", size: 14 }), h.span(model.sending ? "Sending…" : "Send")]
               })
             )
           )

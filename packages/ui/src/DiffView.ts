@@ -491,7 +491,7 @@ export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions) => {
     .children(
       h.div.class("oa-diff-header").children(
         h.div.class("oa-diff-path").children(
-          Icon(h, { name: "file-text", size: 12, className: "shrink-0" }),
+          Icon(h, { name: "file-text", size: 14, className: "shrink-0" }),
           renderMiddleTruncatedPath(h, options.path)
         ),
         h.div.class("oa-diff-stats").children(
@@ -908,7 +908,7 @@ export const DiffPanel = Html.component({
           .attrs({ "data-testid": "diff-comment-annotation" })
           .children(
             h.div.class("flex min-w-0 flex-1 items-center gap-2").children(
-              Icon(h, { name: "message-square", size: 12, className: "shrink-0 text-tertiary" }),
+              Icon(h, { name: "message-square", size: 14, className: "shrink-0 text-tertiary" }),
               h.span.class("oa-diff-comment-target shrink-0").children(range),
               h.span.class("text-xs text-primary truncate").children(c.comment)
             ),
@@ -920,7 +920,7 @@ export const DiffPanel = Html.component({
                 "data-testid": "diff-comment-remove"
               })
               .on("click", () => DiffPanelMessage.RemovedSavedComment({ id: c.id }))
-              .children(Icon(h, { name: "x", size: 11 }))
+              .children(Icon(h, { name: "x", size: 14 }))
           )
       })
     }
@@ -1107,7 +1107,7 @@ export const DiffPanel = Html.component({
               .class("oa-diff-find-bar")
               .attrs({ "data-testid": "diff-find-bar" })
               .children(
-                Icon(h, { name: "search", size: 12, className: "shrink-0 text-tertiary" }),
+                Icon(h, { name: "search", size: 14, className: "shrink-0 text-tertiary" }),
                 h.input
                   .class("oa-diff-find-input")
                   .attrs({
@@ -1146,18 +1146,18 @@ export const DiffPanel = Html.component({
                   .attrs({ type: "button", "aria-label": "Previous match", "data-testid": "diff-find-prev" })
                   .prop("disabled", matches.length === 0)
                   .on("click", () => DiffPanelMessage.SteppedFind({ delta: -1 }))
-                  .children(Icon(h, { name: "chevron-up", size: 12 })),
+                  .children(Icon(h, { name: "chevron-up", size: 14 })),
                 h.button
                   .class("oa-diff-ctrl-icon-btn")
                   .attrs({ type: "button", "aria-label": "Next match", "data-testid": "diff-find-next" })
                   .prop("disabled", matches.length === 0)
                   .on("click", () => DiffPanelMessage.SteppedFind({ delta: 1 }))
-                  .children(Icon(h, { name: "chevron-down", size: 12 })),
+                  .children(Icon(h, { name: "chevron-down", size: 14 })),
                 h.button
                   .class("oa-diff-ctrl-icon-btn")
                   .attrs({ type: "button", "aria-label": "Close find", "data-testid": "diff-find-close" })
                   .on("click", () => DiffPanelMessage.ClosedFind())
-                  .children(Icon(h, { name: "x", size: 12 }))
+                  .children(Icon(h, { name: "x", size: 14 }))
               )
           : null,
 
@@ -1217,7 +1217,7 @@ export const DiffPanel = Html.component({
                               "data-testid": "diff-open-file-btn"
                             })
                             .on("click", () => DiffPanelMessage.ClickedOpenFile({ path: file.path }))
-                            .children(Icon(h, { name: "file-code", size: 12 })),
+                            .children(Icon(h, { name: "file-code", size: 14 })),
                           CopyButton(h, {
                             key: `dp-copy-${fileIdx}-${file.path}`,
                             props: {

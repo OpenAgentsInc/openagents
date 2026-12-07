@@ -133,7 +133,7 @@ export const TraceCollapsible = <Msg, R = never>(
               options.trigger,
               h.span
                 .attrs({ "data-slot": "trace-chevron", "aria-hidden": "true" })
-                .children(Icon(h, { name: "chevron-right", size: 13 }))
+                .children(Icon(h, { name: "chevron-right", size: 14 }))
             ),
           collapsible.panel(
             h.div.attrs({ "data-slot": "trace-collapsible-content" }).children(

@@ -1060,7 +1060,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                                   uniform: true,
                                   attrs: { "aria-label": "Dismiss attachment error" },
                                   onClick: AppMsg.DismissedAttachmentError(),
-                                  children: Icon(h, { name: "x", size: 12 })
+                                  children: Icon(h, { name: "x", size: 14 })
                                 })
                               )
                           : null,

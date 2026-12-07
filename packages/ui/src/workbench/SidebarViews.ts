@@ -97,7 +97,7 @@ export const SidebarTeamContextHeader = <Msg>(
           .class("min-w-0 flex-1 pr-1 flex items-center gap-1.5 text-xs font-medium text-primary")
           .attrs({ "data-testid": options.localBadgeTestId ?? "app-sidebar-local-mode-badge" })
           .children(
-            Icon(h, { name: "laptop", size: 13 }),
+            Icon(h, { name: "laptop", size: 14 }),
             h.span.class("truncate").children(options.titleText ?? "Local Mode")
           )
       : options.mode === "switcher"
@@ -258,7 +258,7 @@ export const SidebarUpdateBanner = <Msg>(
               ? LoadingIndicator(h, { size: 12, label: "Updating" })
               : Icon(h, {
                   name: options.status === "error" ? "alert-circle" : "download",
-                  size: 13
+                  size: 14
                 }),
             h.span.class("truncate").children(heading)
           ),

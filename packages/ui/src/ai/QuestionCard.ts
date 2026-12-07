@@ -535,7 +535,7 @@ export const QuestionCard = Html.component({
               onClick: QuestionCardMessage.ToggledCollapsed(),
               children: Icon(h, {
                 name: model.collapsed ? "chevron-down" : "chevron-up",
-                size: 13
+                size: 14
               })
             })
           ),
@@ -594,7 +594,7 @@ export const QuestionCard = Html.component({
                               size: "sm",
                               attrs: { "data-testid": `question-field-external-link-${field.key}` },
                               children: h.span.class("inline-flex items-center gap-1.5").children(
-                                Icon(h, { name: "external-link", size: 13 }),
+                                Icon(h, { name: "external-link", size: 14 }),
                                 "Open link"
                               )
                             })

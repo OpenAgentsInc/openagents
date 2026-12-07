@@ -59,7 +59,7 @@ export const DesktopThinkingDisclosure = <Msg>(
                 Icon(h, { name: "brain", size: 14 }),
                 h.span(options.summary)
               ),
-          Icon(h, { name: options.open ? "chevron-down" : "chevron-right", size: 13 })
+          Icon(h, { name: options.open ? "chevron-down" : "chevron-right", size: 14 })
         ),
       h.div.class("dk-turn-step-body-wrap").children(
         h.div.class("dk-turn-step-body-inner").children(
@@ -119,7 +119,7 @@ export const DesktopToolCallDisclosure = <Msg>(
         .on("click", () => options.onToggle())
         .children(
           h.span.class("inline-flex items-center gap-2 min-w-0").children(
-            Icon(h, { name: "terminal", size: 13 }),
+            Icon(h, { name: "terminal", size: 14 }),
             h.span.class("font-mono font-medium").children(options.name),
             h.span.class("truncate opacity-70").children(options.summary)
           ),
@@ -128,7 +128,7 @@ export const DesktopToolCallDisclosure = <Msg>(
               ? DesktopDiffIndicator(h, options.diffAdded, options.diffRemoved)
               : null,
             h.span.class(statusClass).children(statusLabel),
-            Icon(h, { name: options.open ? "chevron-down" : "chevron-right", size: 13 })
+            Icon(h, { name: options.open ? "chevron-down" : "chevron-right", size: 14 })
           )
         ),
       h.div.class("dk-turn-step-body-wrap").children(
@@ -169,7 +169,7 @@ export const DesktopUserBubble = <Msg>(
         options.attachmentLabel !== undefined
           ? h.div.key(`att-${options.id}`).class("mb-2").children(
               h.span.class("dk-attachment-chip").children(
-                Icon(h, { name: "file-code", size: 12 }),
+                Icon(h, { name: "file-code", size: 14 }),
                 h.span(options.attachmentLabel)
               )
             )
@@ -182,7 +182,7 @@ export const DesktopUserBubble = <Msg>(
               .class("dk-msg-action-btn dk-focus-ring")
               .attrs({ type: "button", "data-testid": `dk-user-edit-${options.id}` })
               .on("click", () => options.onEdit!())
-              .children(Icon(h, { name: "pencil", size: 12 }), h.span("Edit"))
+              .children(Icon(h, { name: "pencil", size: 14 }), h.span("Edit"))
           )
         : null
     )
@@ -221,14 +221,14 @@ export const DesktopMessageActions = <Msg>(
         })
         .on("click", () => options.onCopy())
         .children(
-          Icon(h, { name: options.copied ? "check" : "copy", size: 12 }),
+          Icon(h, { name: options.copied ? "check" : "copy", size: 14 }),
           h.span(options.copied ? "Copied" : "Copy")
         ),
       primitiveButton(h)
         .class("dk-msg-action-btn dk-focus-ring")
         .attrs({ type: "button", "data-testid": `dk-msg-retry-${options.id}` })
         .on("click", () => options.onRetry())
-        .children(Icon(h, { name: "refresh", size: 12 }), h.span("Retry")),
+        .children(Icon(h, { name: "refresh", size: 14 }), h.span("Retry")),
       primitiveButton(h)
         .class("dk-msg-action-btn dk-focus-ring")
         .attrs({
@@ -239,7 +239,7 @@ export const DesktopMessageActions = <Msg>(
           "data-testid": `dk-msg-vote-up-${options.id}`
         })
         .on("click", () => options.onVote(options.vote === "up" ? "none" : "up"))
-        .children(Icon(h, { name: "arrow-up", size: 12 })),
+        .children(Icon(h, { name: "arrow-up", size: 14 })),
       primitiveButton(h)
         .class("dk-msg-action-btn dk-focus-ring")
         .attrs({
@@ -250,7 +250,7 @@ export const DesktopMessageActions = <Msg>(
           "data-testid": `dk-msg-vote-down-${options.id}`
         })
         .on("click", () => options.onVote(options.vote === "down" ? "none" : "down"))
-        .children(Icon(h, { name: "arrow-down", size: 12 })),
+        .children(Icon(h, { name: "arrow-down", size: 14 })),
       options.meta !== undefined
         ? h.span
             .key(`meta-${options.id}`)

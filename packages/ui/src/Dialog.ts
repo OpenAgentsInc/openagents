@@ -80,7 +80,7 @@ export const Dialog = <Msg, R = never>(h: Html.H<Msg>, options: DialogOptions<Ms
                                 "data-uniform": ""
                               })
                           )
-                          .children(Icon(h, { name: "x", size: 15 }))
+                          .children(Icon(h, { name: "x", size: 16 }))
                       ),
                     h.div.class("oa-dialog-body").children(options.children)
                   )

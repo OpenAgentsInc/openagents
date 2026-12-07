@@ -295,7 +295,7 @@ export const renderLocalModelsSettingsCard = (
             muted: ink.downloading || ink.verifying || ink.paused
               ? `${ink.pct}%`
               : activeVariant?.installed
-                ? "$0"
+                ? "Local"
                 : activeVariant !== null && activeVariant.expectedBytes > 0
                   ? formatLocalBytes(activeVariant.expectedBytes)
                   : undefined,
@@ -391,7 +391,7 @@ export const renderLocalModelsSettingsCard = (
           muted: q4View.downloading || q4View.verifying || q4View.paused
             ? `${q4View.pct}%`
             : activeQwen4Variant?.installed
-              ? "$0"
+              ? "Local"
               : activeQwen4Variant !== null && activeQwen4Variant.expectedBytes > 0
                 ? formatLocalBytes(activeQwen4Variant.expectedBytes)
                 : undefined,

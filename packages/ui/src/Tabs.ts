@@ -63,7 +63,7 @@ export const Tabs = <Msg, R = never>(h: Html.H<Msg>, options: TabsOptions<Msg, R
                     value: t.value
                   })
                   .children(
-                    t.icon ? Icon(h, { name: t.icon, size: 13 }) : null,
+                    t.icon ? Icon(h, { name: t.icon, size: 14 }) : null,
                     h.span(t.label),
                     t.badge !== undefined
                       ? h.span.class("oa-tabs-badge").children(String(t.badge))

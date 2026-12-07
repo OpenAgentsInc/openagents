@@ -701,7 +701,7 @@ export const SarahPage = Html.component({
               href: "https://github.com/OpenAgentsInc/pqc",
               external: true,
               attrs: { "data-testid": "sarah-pqc-repo-link" },
-              children: [h.span("OpenAgentsInc/pqc"), Icon(h, { name: "external-link", size: 11 })]
+              children: [h.span("OpenAgentsInc/pqc"), Icon(h, { name: "external-link", size: 14 })]
             })
           )
         ),

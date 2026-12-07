@@ -370,13 +370,13 @@ export const UiMultiplayerRoomShowcase = Html.component({
                   onClick: UiMultiplayerRoomMsg.SelectedViewMode({ mode: "team-hub" }),
                   children: [
                     h.span("Graphene Grotto"),
-                    Icon(h, { name: "chevron-down", size: 12, className: "text-tertiary" })
+                    Icon(h, { name: "chevron-down", size: 14, className: "text-tertiary" })
                   ]
                 }),
                 model.viewMode === "room"
                   ? Icon(h, {
                       name: "chevron-right",
-                      size: 12,
+                      size: 14,
                       className: "shrink-0 text-tertiary/70"
                     })
                   : null,
@@ -432,7 +432,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                       variant: "solid",
                       size: "xs",
                       onClick: UiMultiplayerRoomMsg.SelectedViewMode({ mode: "room" }),
-                      children: [Icon(h, { name: "plus", size: 13 }), h.span("New Project")]
+                      children: [Icon(h, { name: "plus", size: 14 }), h.span("New Project")]
                     })
               )
             ),
@@ -523,7 +523,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                 uniform: true,
                                 pill: true,
                                 onClick: UiMultiplayerRoomMsg.SelectedViewMode({ mode: "room" }),
-                                children: Icon(h, { name: "arrow-up", size: 13 })
+                                children: Icon(h, { name: "arrow-up", size: 14 })
                               })
                             )
                           )
@@ -560,7 +560,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                 .class(
                                   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface-elevated text-primary"
                                 )
-                                .children(Icon(h, { name: "sparkles", size: 13 })),
+                                .children(Icon(h, { name: "sparkles", size: 14 })),
                               h.div.class("min-w-0 flex-1 flex flex-col gap-1.5").children(
                                 h.div.class("flex items-center gap-2").children(
                                   h.span.class("oa-text-13 font-medium text-primary").children("OpenAgents"),
@@ -587,7 +587,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                 .class(
                                   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface-elevated text-primary"
                                 )
-                                .children(Icon(h, { name: "sparkles", size: 13 })),
+                                .children(Icon(h, { name: "sparkles", size: 14 })),
                               h.div.class("min-w-0 flex-1 flex flex-col gap-2.5").children(
                                 h.div.class("flex items-center gap-2").children(
                                   h.span.class("oa-text-13 font-medium text-primary").children("OpenAgents"),
@@ -692,7 +692,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                 .class(
                                   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-subtle bg-surface-elevated text-primary"
                                 )
-                                .children(Icon(h, { name: "sparkles", size: 13 })),
+                                .children(Icon(h, { name: "sparkles", size: 14 })),
                               h.div.class("min-w-0 flex-1 flex flex-col gap-2").children(
                                 h.div.class("flex items-center gap-2").children(
                                   h.span.class("oa-text-13 font-medium text-primary").children("OpenAgents"),
@@ -764,7 +764,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                       size: "2xs",
                                       uniform: true,
                                       onClick: UiMultiplayerRoomMsg.SelectedRightTab({ tab: "context" }),
-                                      children: Icon(h, { name: "plus", size: 13 })
+                                      children: Icon(h, { name: "plus", size: 14 })
                                     }),
                                     Button(h, {
                                       color: "secondary",
@@ -782,7 +782,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                       size: "xs",
                                       uniform: true,
                                       onClick: UiMultiplayerRoomMsg.SelectedRightTab({ tab: "context" }),
-                                      children: Icon(h, { name: "paperclip", size: 13 })
+                                      children: Icon(h, { name: "paperclip", size: 14 })
                                     }),
                                     Button(h, {
                                       color: "primary",
@@ -791,7 +791,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                       uniform: true,
                                       pill: true,
                                       onClick: UiMultiplayerRoomMsg.UpdatedDraft({ value: "" }),
-                                      children: Icon(h, { name: "arrow-up", size: 13 })
+                                      children: Icon(h, { name: "arrow-up", size: 14 })
                                     })
                                   )
                                 )
@@ -829,7 +829,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                   size: "xs",
                                   attrs: { "data-testid": "mockup-tab-threads" },
                                   onClick: UiMultiplayerRoomMsg.SelectedRightTab({ tab: "threads" }),
-                                  children: [Icon(h, { name: "layers", size: 12 }), h.span("Threads")]
+                                  children: [Icon(h, { name: "layers", size: 14 }), h.span("Threads")]
                                 }),
                                 Button(h, {
                                   color: "secondary",
@@ -837,7 +837,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                   size: "xs",
                                   attrs: { "data-testid": "mockup-tab-context" },
                                   onClick: UiMultiplayerRoomMsg.SelectedRightTab({ tab: "context" }),
-                                  children: [Icon(h, { name: "file-text", size: 12 }), h.span("Context")]
+                                  children: [Icon(h, { name: "file-text", size: 14 }), h.span("Context")]
                                 }),
                                 Button(h, {
                                   color: "secondary",
@@ -846,7 +846,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                   uniform: true,
                                   attrs: { title: "New Thread", "aria-label": "New Thread" },
                                   onClick: UiMultiplayerRoomMsg.SelectedRightTab({ tab: "threads" }),
-                                  children: Icon(h, { name: "plus", size: 13 })
+                                  children: Icon(h, { name: "plus", size: 14 })
                                 })
                               ),
                               h.div.class("flex items-center gap-0.5").children(
@@ -862,7 +862,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                   onClick: UiMultiplayerRoomMsg.ToggledRightExpanded(),
                                   children: Icon(h, {
                                     name: model.rightExpanded ? "minimize-2" : "maximize-2",
-                                    size: 12
+                                    size: 14
                                   })
                                 })
                               )
@@ -876,7 +876,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                   size: "xs",
                                   variant: "outline",
                                   clearable: true,
-                                  startAdornment: Icon(h, { name: "search", size: 12 }),
+                                  startAdornment: Icon(h, { name: "search", size: 14 }),
                                   ariaLabel: "Search threads",
                                   onInput: (value) => UiMultiplayerRoomMsg.UpdatedThreadSearch({ value }),
                                   onClear: UiMultiplayerRoomMsg.UpdatedThreadSearch({ value: "" })
@@ -895,7 +895,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                         h.span(`Active · ${activeThreads.length}`),
                                         Icon(h, {
                                           name: model.activeCollapsed ? "chevron-right" : "chevron-down",
-                                          size: 11
+                                          size: 14
                                         })
                                       ]
                                     })
@@ -963,7 +963,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                       h.span("Artifacts"),
                                       Icon(h, {
                                         name: model.artifactsCollapsed ? "chevron-right" : "chevron-down",
-                                        size: 11
+                                        size: 14
                                       })
                                     ]
                                   }),
@@ -1019,7 +1019,7 @@ export const UiMultiplayerRoomShowcase = Html.component({
                                         h.span(`Resolved · ${resolvedThreads.length}`),
                                         Icon(h, {
                                           name: model.resolvedExpanded ? "chevron-down" : "chevron-right",
-                                          size: 11
+                                          size: 14
                                         })
                                       ]
                                     }),

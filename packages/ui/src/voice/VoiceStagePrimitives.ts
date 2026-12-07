@@ -60,7 +60,7 @@ export const VoiceStageOrb = <Msg>(h: Html.H<Msg>, props: VoiceStageOrbProps) =>
             ? LoadingIndicator(h, { size: 22 })
             : Icon(h, {
                 name: props.muted ? "mic-off" : props.isSpeaking ? "volume-2" : "radio",
-                size: 26
+                size: 20
               })
         )
       ),
@@ -133,7 +133,7 @@ export const VoiceActionRail = <Msg>(h: Html.H<Msg>, props: VoiceActionRailProps
                       projectId: action.targetProjectId,
                       conversationId: action.targetConversationId
                     }),
-                  children: [h.span("Open"), Icon(h, { name: "arrow-right", size: 11 })]
+                  children: [h.span("Open"), Icon(h, { name: "arrow-right", size: 14 })]
                 })
               : null
           )
@@ -244,7 +244,7 @@ export const VoiceControlDock = <Msg>(h: Html.H<Msg>, props: VoiceControlDockPro
             attrs: { "data-testid": `${prefix}-mute-btn` },
             onClick: props.onToggleMute,
             children: [
-              Icon(h, { name: props.muted ? "mic-off" : "mic", size: 15 }),
+              Icon(h, { name: props.muted ? "mic-off" : "mic", size: 16 }),
               h.span(props.muted ? "Unmute" : "Mute")
             ]
           })
@@ -257,7 +257,7 @@ export const VoiceControlDock = <Msg>(h: Html.H<Msg>, props: VoiceControlDockPro
             color: "secondary",
             attrs: { "data-testid": `${prefix}-interrupt-btn` },
             onClick: props.onInterrupt,
-            children: [Icon(h, { name: "stop", size: 13 }), h.span("Interrupt")]
+            children: [Icon(h, { name: "stop", size: 14 }), h.span("Interrupt")]
           })
         : null,
       props.isConnected || props.isConnecting
@@ -269,7 +269,7 @@ export const VoiceControlDock = <Msg>(h: Html.H<Msg>, props: VoiceControlDockPro
             attrs: { "data-testid": `${prefix}-disconnect-btn` },
             onClick: props.onDisconnect,
             children: [
-              Icon(h, { name: "stop", size: 13 }),
+              Icon(h, { name: "stop", size: 14 }),
               h.span(props.disconnectLabel ?? "End voice")
             ]
           })
@@ -280,7 +280,7 @@ export const VoiceControlDock = <Msg>(h: Html.H<Msg>, props: VoiceControlDockPro
             variant: "solid",
             attrs: { "data-testid": `${prefix}-connect-btn` },
             onClick: props.onConnect,
-            children: [Icon(h, { name: "mic", size: 15 }), h.span(props.connectLabel)]
+            children: [Icon(h, { name: "mic", size: 16 }), h.span(props.connectLabel)]
           })
     ),
     h.div.class("oa-voice-dock-prompt").children(
@@ -306,7 +306,7 @@ export const VoiceControlDock = <Msg>(h: Html.H<Msg>, props: VoiceControlDockPro
         disabled: !canSend,
         attrs: { "data-testid": `${prefix}-prompt-send` },
         onClick: props.onSendPrompt,
-        children: [Icon(h, { name: "arrow-up", size: 13 }), h.span("Send")]
+        children: [Icon(h, { name: "arrow-up", size: 14 }), h.span("Send")]
       })
     )
   )

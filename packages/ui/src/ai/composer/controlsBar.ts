@@ -110,7 +110,7 @@ export const renderModelEffortPopover = <Msg>(
     .children(
       h.div.class("oa-model-picker-list-pane").children(
         h.div.class("oa-model-picker-search-wrap").children(
-          Icon(h, { name: "search", size: 13, className: "shrink-0 text-tertiary" }),
+          Icon(h, { name: "search", size: 14, className: "shrink-0 text-tertiary" }),
           primitiveInput(h)
             .class("oa-composer-popover-search")
             .attrs({
@@ -146,7 +146,7 @@ export const renderModelEffortPopover = <Msg>(
                       .children(
                         h.div.class("oa-model-picker-group-header").children(
                           h.span.class("inline-flex min-w-0 items-center gap-1.5 truncate").children(
-                            Icon(h, { name: group.icon, size: 12, className: "shrink-0 opacity-75" }),
+                            Icon(h, { name: group.icon, size: 14, className: "shrink-0 opacity-75" }),
                             h.span.class("truncate").children(group.label)
                           ),
                           group.badge
@@ -204,10 +204,10 @@ export const renderModelEffortPopover = <Msg>(
                                     h.span
                                       .class("inline-flex w-3.5 shrink-0 items-center justify-center")
                                       .children(
-                                        isSelected ? Icon(h, { name: "check", size: 12 }) : null
+                                        isSelected ? Icon(h, { name: "check", size: 14 }) : null
                                       ),
                                     option.providerIcon === "openagents"
-                                      ? Icon(h, { name: "openagents", size: 13, className: "shrink-0 opacity-90" })
+                                      ? Icon(h, { name: "openagents", size: 14, className: "shrink-0 opacity-90" })
                                       : null,
                                     h.span.class("truncate font-medium").children(option.label)
                                   ),
@@ -241,7 +241,7 @@ export const renderModelEffortPopover = <Msg>(
                                     .children(
                                       Icon(h, {
                                         name: isMultiActive && isSelected ? "check" : "plus",
-                                        size: 11
+                                        size: 14
                                       })
                                     )
                                 : null
@@ -312,7 +312,7 @@ export const renderModelEffortPopover = <Msg>(
                           lvl.isDefault && !checked
                             ? h.span.class("text-xs text-tertiary").children("Default")
                             : null,
-                          checked ? Icon(h, { name: "check", size: 12 }) : null
+                          checked ? Icon(h, { name: "check", size: 14 }) : null
                         )
                       )
                   })
@@ -346,7 +346,7 @@ export const renderModelEffortPopover = <Msg>(
                       })
                       .class("oa-permissions-segment")
                       .on("click", () => opts.onSelectRuntimeMode(opt.mode))
-                      .children(Icon(h, { name: opt.icon, size: 12 }))
+                      .children(Icon(h, { name: opt.icon, size: 14 }))
                   )
                 ),
               h.span.class("truncate text-xs text-secondary").children(
@@ -690,7 +690,7 @@ export const renderComposerPopovers = <Msg>(
                 Icon(h, { name: "cloud", size: 14, className: "shrink-0" }),
                 h.span.class("truncate").children("Cloud")
               ),
-              context.executionTarget !== "desktop" ? Icon(h, { name: "check", size: 12 }) : null
+              context.executionTarget !== "desktop" ? Icon(h, { name: "check", size: 14 }) : null
             ),
           ...(context.onlineDesktopHosts.length > 0
             ? context.onlineDesktopHosts.map((host) => {
@@ -712,7 +712,7 @@ export const renderComposerPopovers = <Msg>(
                       Icon(h, { name: "laptop", size: 14, className: "shrink-0" }),
                       h.span.class("truncate").children(host.label)
                     ),
-                    isCurrent ? Icon(h, { name: "check", size: 12 }) : null
+                    isCurrent ? Icon(h, { name: "check", size: 14 }) : null
                   )
               })
             : [

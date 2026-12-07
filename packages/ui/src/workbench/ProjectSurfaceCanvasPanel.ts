@@ -185,7 +185,7 @@ export const ProjectSurfaceCanvasPanel = Html.component({
             attrs: { "data-testid": "new-surface-toggle-btn" },
             onClick: ProjectSurfaceCanvasPanelMessage.ToggledComposer(),
             children: [
-              Icon(h, { name: "plus", size: 11 }),
+              Icon(h, { name: "plus", size: 14 }),
               h.span(model.composerOpen ? "Close" : "Surface")
             ]
           })

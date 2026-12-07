@@ -84,7 +84,7 @@ export const LibraryFilePicker = <Msg>(
 
   return labelEl.children(
     h.span.class("oa-btn-inner").children(
-      Icon(h, { name: "paperclip", size: 13 }),
+      Icon(h, { name: "paperclip", size: 14 }),
       h.span(labelText)
     ),
     inputEl

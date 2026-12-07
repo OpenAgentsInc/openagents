@@ -133,6 +133,29 @@ body {
   gap: 6px;
 }
 
+@media (max-width: 520px) {
+  .gb-topbar {
+    align-items: center;
+    gap: 6px;
+  }
+
+  .gb-name {
+    max-width: 124px;
+    padding: 0 8px;
+  }
+
+  .gb-tiles {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 4px;
+  }
+
+  .gb-tiles::-webkit-scrollbar {
+    display: none;
+  }
+}
+
 /* ---------- Text ---------- */
 
 .gb-muted {

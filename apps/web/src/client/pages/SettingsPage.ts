@@ -1561,7 +1561,8 @@ export const SettingsPage = Html.component({
           onToggleAutoSpeak: (enabled) => SettingsPageMessage.ToggledVoiceAutoSpeak({ enabled }),
           onSelectSpeechRate: (rate) => SettingsPageMessage.SelectedVoiceSpeechRate({ rate }),
           onSelectVadSilence: (ms) => SettingsPageMessage.SelectedVoiceVadSilence({ ms }),
-          onToggleAdvanced
+          onToggleAdvanced,
+          onOpenProviderKey: SettingsPageMessage.SelectedSection({ section: "accounts" })
         }
       )
 
@@ -2015,7 +2016,7 @@ export const SettingsPage = Html.component({
             ariaLabel: "Search settings",
             testId: "settings-nav-search",
             clearable: true,
-            startAdornment: Icon(h, { name: "search", size: 12 }),
+            startAdornment: Icon(h, { name: "search", size: 14 }),
             onInput: (value) => SettingsPageMessage.UpdatedNavSearch({ value }),
             onClear: SettingsPageMessage.ClearedNavSearch(),
             onKeyDown: ({ key, composing }) => {

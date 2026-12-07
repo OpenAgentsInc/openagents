@@ -18,13 +18,15 @@ const referenceValue = (name: string): string | undefined =>
   new RegExp(`${name}:\\s*([^;]+);`).exec(referenceCss)?.[1]?.trim()
 
 describe("component library: foundations (#14429)", () => {
-  it("has the six foundations pages, first in the tree", () => {
+  it("has the eight foundations pages, first in the tree", () => {
     expect(storyTree[0]?.group).toBe("Foundations")
     expect(storyTree[0]?.files.map((file) => file.title)).toEqual([
+      "Blueprints",
       "Colour",
       "Copy",
       "Icons",
       "Motion",
+      "Ring",
       "Space and radius",
       "Type"
     ])

@@ -308,7 +308,7 @@ export const ProjectArtifactViewer = Html.component({
                     rel: "noopener noreferrer",
                     "data-testid": "artifact-viewer-download-link"
                   },
-                  children: [Icon(h, { name: "arrow-down", size: 12 }), h.span("Download")]
+                  children: [Icon(h, { name: "arrow-down", size: 14 }), h.span("Download")]
                 })
                 : null
             )
@@ -330,7 +330,7 @@ export const ProjectArtifactViewer = Html.component({
               size: "xs",
               attrs: { "data-testid": "artifact-viewer-source-thread-btn" },
               onClick: ProjectArtifactViewerMessage.ClickedOpenSourceThread(),
-              children: [Icon(h, { name: "git-branch", size: 12 }), h.span("View source thread")]
+              children: [Icon(h, { name: "git-branch", size: 14 }), h.span("View source thread")]
             })
             : null,
           h.span.class("text-xs font-medium text-primary").children(

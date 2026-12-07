@@ -100,7 +100,7 @@ export const Input = <Msg, R = never>(
           pill: true,
           onClick: options.onClear,
           attrs: { "aria-label": "Clear input" },
-          children: Icon(h, { name: "x", size: 12 })
+          children: Icon(h, { name: "x", size: 14 })
         })
         : null,
       options.endAdornment !== undefined && options.endAdornment !== null

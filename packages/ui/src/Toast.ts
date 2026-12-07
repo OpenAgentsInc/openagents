@@ -95,7 +95,7 @@ const renderToastViewport = <Msg>(
                       }),
                     toast
                   })
-                  .children(Icon(h, { name: "x", size: 13 }))
+                  .children(Icon(h, { name: "x", size: 14 }))
               )
           )
       )

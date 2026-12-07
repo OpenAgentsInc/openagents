@@ -128,7 +128,7 @@ export const BrowserSignInCard = Html.component({
           "flex min-w-0 items-center gap-2 rounded-lg border border-subtle bg-surface-secondary px-3 py-2 text-xs text-secondary"
         )
         .children(
-          Icon(h, { name: iconName, size: 13, className: "shrink-0 text-tertiary" }),
+          Icon(h, { name: iconName, size: 14, className: "shrink-0 text-tertiary" }),
           h.span.class("truncate font-medium text-primary").children(displayLabel),
           h.span.class("text-tertiary").children("·"),
           h.span.class("truncate text-secondary").children(summaryText)
@@ -187,7 +187,7 @@ export const BrowserSignInCard = Html.component({
             .attrs({ "data-testid": "browser-signin-origin" })
             .class("inline-flex min-w-0 items-center gap-1.5 font-mono text-xs text-tertiary")
             .children(
-              Icon(h, { name: "lock", size: 12, className: "shrink-0" }),
+              Icon(h, { name: "lock", size: 14, className: "shrink-0" }),
               h.span.class("truncate").children(props.origin)
             ),
           h.div.class("ml-auto flex shrink-0 items-center gap-2").children(
@@ -210,7 +210,7 @@ export const BrowserSignInCard = Html.component({
                   attrs: { "data-testid": "browser-signin-handback-btn" },
                   onClick: BrowserSignInCardMessage.ClickedHandBack(),
                   children: [
-                    Icon(h, { name: "check", size: 12 }),
+                    Icon(h, { name: "check", size: 14 }),
                     h.span("Done — Hand back to agent")
                   ]
                 })
@@ -223,7 +223,7 @@ export const BrowserSignInCard = Html.component({
                   attrs: { "data-testid": "browser-signin-take-control-btn" },
                   onClick: BrowserSignInCardMessage.ClickedTakeControl(),
                   children: [
-                    Icon(h, { name: "hand", size: 12 }),
+                    Icon(h, { name: "hand", size: 14 }),
                     h.span("Take control")
                   ]
                 })

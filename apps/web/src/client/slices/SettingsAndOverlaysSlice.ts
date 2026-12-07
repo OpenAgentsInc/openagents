@@ -468,7 +468,7 @@ export const renderUiShowcaseOrNotFoundView = (
                 variant: isUiDesktopKitRoute ? "soft" : "ghost",
                 size: "xs",
                 pill: true,
-                children: [Icon(h, { name: "monitor", size: 13 }), h.span("Desktop Kit")]
+                children: [Icon(h, { name: "monitor", size: 14 }), h.span("Desktop Kit")]
               })
             : null,
           isScrollableUiShowcase
@@ -478,7 +478,7 @@ export const renderUiShowcaseOrNotFoundView = (
                 variant: "ghost",
                 size: "xs",
                 pill: true,
-                children: [Icon(h, { name: "panel-left", size: 13 }), h.span("Sidebar")]
+                children: [Icon(h, { name: "panel-left", size: 14 }), h.span("Sidebar")]
               })
             : null,
           ButtonLink(h, {
@@ -488,7 +488,7 @@ export const renderUiShowcaseOrNotFoundView = (
             size: "xs",
             pill: true,
             attrs: { "data-testid": "nav-chat-link" },
-            children: [Icon(h, { name: "terminal", size: 13 }), h.span("Chat")]
+            children: [Icon(h, { name: "terminal", size: 14 }), h.span("Chat")]
           })
         )
       ),

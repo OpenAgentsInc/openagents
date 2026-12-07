@@ -297,7 +297,7 @@ export const DraftApprovalCard = Html.component({
             .attrs({ "data-testid": "draft-approval-safety-note" })
             .class("inline-flex min-w-0 items-center gap-1.5 text-xs text-tertiary")
             .children(
-              Icon(h, { name: "lock", size: 12, className: "shrink-0" }),
+              Icon(h, { name: "lock", size: 14, className: "shrink-0" }),
               h.span.class("truncate").children("Never sent automatically")
             ),
           h.div.class("ml-auto flex flex-wrap shrink-0 items-center gap-1.5").children(
@@ -309,7 +309,7 @@ export const DraftApprovalCard = Html.component({
               attrs: { "data-testid": "draft-archive-btn" },
               onClick: DraftApprovalCardMessage.ClickedArchive(),
               children: [
-                Icon(h, { name: "archive", size: 12 }),
+                Icon(h, { name: "archive", size: 14 }),
                 h.span("Archive")
               ]
             }),
@@ -321,7 +321,7 @@ export const DraftApprovalCard = Html.component({
               attrs: { "data-testid": "draft-snooze-btn" },
               onClick: DraftApprovalCardMessage.ClickedSnooze(),
               children: [
-                Icon(h, { name: "clock", size: 12 }),
+                Icon(h, { name: "clock", size: 14 }),
                 h.span("Snooze")
               ]
             }),
@@ -333,7 +333,7 @@ export const DraftApprovalCard = Html.component({
               attrs: { "data-testid": "draft-edit-btn" },
               onClick: DraftApprovalCardMessage.ClickedToggleEdit(),
               children: [
-                Icon(h, { name: "pencil", size: 12 }),
+                Icon(h, { name: "pencil", size: 14 }),
                 h.span(model.editing ? "Preview" : "Edit")
               ]
             }),
@@ -346,7 +346,7 @@ export const DraftApprovalCard = Html.component({
               attrs: { "data-testid": "draft-approve-send-btn" },
               onClick: DraftApprovalCardMessage.ClickedApproveAndSend(),
               children: [
-                Icon(h, { name: "send", size: 12 }),
+                Icon(h, { name: "send", size: 14 }),
                 h.span("Approve & Send")
               ]
             })

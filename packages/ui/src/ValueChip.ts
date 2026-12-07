@@ -56,7 +56,7 @@ export const ValueChip = <Msg>(h: Html.H<Msg>, options: ValueChipOptions<Msg>) =
     })
     .children(
       h.span.class("oa-value-chip-value").children(options.value),
-      Icon(h, { name: "chevron-down", size: 12, className: "oa-value-chip-chevron" })
+      Icon(h, { name: "chevron-down", size: 14, className: "oa-value-chip-chevron" })
     )
   const keyed = options.key !== undefined ? button.key(options.key) : button
   return options.onPress !== undefined ? keyed.on("click", options.onPress) : keyed

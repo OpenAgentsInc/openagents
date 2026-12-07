@@ -335,7 +335,7 @@ export const BriefingsPanel = Html.component({
                             attrs: { "data-testid": `briefing-talk-${item.itemId}` },
                             onClick: BriefingsPanelMessage.ClickedTalkToItem({ item }),
                             children: [
-                              Icon(h, { name: "message-square", size: 11 }),
+                              Icon(h, { name: "message-square", size: 14 }),
                               "Talk to it"
                             ]
                           }),
@@ -346,7 +346,7 @@ export const BriefingsPanel = Html.component({
                             attrs: { "data-testid": `briefing-five-versions-${item.itemId}` },
                             onClick: BriefingsPanelMessage.ClickedFiveVersions({ item }),
                             children: [
-                              Icon(h, { name: "layers", size: 11 }),
+                              Icon(h, { name: "layers", size: 14 }),
                               "5 versions"
                             ]
                           }),
@@ -357,7 +357,7 @@ export const BriefingsPanel = Html.component({
                             attrs: { "data-testid": `briefing-save-${item.itemId}` },
                             onClick: BriefingsPanelMessage.ClickedSaveToLibrary({ item }),
                             children: [
-                              Icon(h, { name: isSaved ? "check" : "bookmark", size: 11 }),
+                              Icon(h, { name: isSaved ? "check" : "bookmark", size: 14 }),
                               isSaved ? "Saved" : "Save to Library"
                             ]
                           }),
@@ -374,7 +374,7 @@ export const BriefingsPanel = Html.component({
                               topic: muteTarget
                             }),
                             children: [
-                              Icon(h, { name: "bell-off", size: 11 }),
+                              Icon(h, { name: "bell-off", size: 14 }),
                               "Mute topic"
                             ]
                           })

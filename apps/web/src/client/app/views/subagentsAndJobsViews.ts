@@ -208,7 +208,7 @@ export const renderSubagentsLiveStrip = (h: Html.H<AppMsg>, model: AppModel) => 
                           "data-testid": `app-subagent-stop-${sub.id}`
                         },
                         onClick: AppMsg.RequestedStopSubagent({ id: sub.id }),
-                        children: Icon(h, { name: "square", size: 10 })
+                        children: Icon(h, { name: "square", size: 14 })
                       })
                     : null
                 )
@@ -347,7 +347,7 @@ export const renderSubagentTranscriptPane = (
                   attrs: { "data-testid": "app-subagent-pane-stop" },
                   onClick: AppMsg.RequestedStopSubagent({ id: sub.id }),
                   children: [
-                    Icon(h, { name: "square", size: 10 }),
+                    Icon(h, { name: "square", size: 14 }),
                     h.span(stopping ? "Stopping" : "Stop")
                   ]
                 })
@@ -369,7 +369,7 @@ export const renderSubagentTranscriptPane = (
                   onClick: AppMsg.ToggledRightPaneExpanded(),
                   children: Icon(h, {
                     name: model.rightPaneExpanded ? "minimize-2" : "maximize-2",
-                    size: 13
+                    size: 14
                   })
                 })
               : null,
@@ -393,7 +393,7 @@ export const renderSubagentTranscriptPane = (
             .attrs({ "data-status": sub.status })
             .children(statusLabel),
           h.span.class("oa-subagent-meta-chip").children(
-            Icon(h, { name: "bot", size: 11 }),
+            Icon(h, { name: "bot", size: 14 }),
             h.span(agentBadge)
           ),
           sub.runtime
@@ -406,7 +406,7 @@ export const renderSubagentTranscriptPane = (
             ? h.span
                 .class("oa-subagent-meta-chip")
                 .attrs({ title: sub.worktreePath || sub.directory })
-                .children(Icon(h, { name: "git-branch", size: 11 }), h.span(wt))
+                .children(Icon(h, { name: "git-branch", size: 14 }), h.span(wt))
             : null,
           sub.toolCount > 0
             ? h.span.class("oa-subagent-meta-text").children(
@@ -521,7 +521,7 @@ export const renderSubagentTranscriptPane = (
               "aria-label": "Send message to subagent",
               "data-testid": "app-subagent-send"
             },
-            children: Icon(h, { name: "arrow-up", size: 13 })
+            children: Icon(h, { name: "arrow-up", size: 14 })
           })
         )
     )
@@ -703,7 +703,7 @@ export const renderBackgroundJobsLiveStrip = (h: Html.H<AppMsg>, model: AppModel
                           "data-testid": `app-job-stop-${job.id}`
                         },
                         onClick: AppMsg.RequestedStopJob({ id: job.id }),
-                        children: Icon(h, { name: "square", size: 10 })
+                        children: Icon(h, { name: "square", size: 14 })
                       })
                     : null
                 )
@@ -848,7 +848,7 @@ export const renderBackgroundJobPane = (
               onClick: AppMsg.RefreshedJobDetail({ id: job.id }),
               children: Icon(h, {
                 name: "refresh",
-                size: 12,
+                size: 14,
                 ...(refreshing ? { className: "oa-ai-spin" } : {})
               })
             }),
@@ -861,7 +861,7 @@ export const renderBackgroundJobPane = (
                   attrs: { "data-testid": "app-job-pane-stop" },
                   onClick: AppMsg.RequestedStopJob({ id: job.id }),
                   children: [
-                    Icon(h, { name: "square", size: 10 }),
+                    Icon(h, { name: "square", size: 14 }),
                     h.span(stopping ? "Stopping" : "Stop")
                   ]
                 })
@@ -883,7 +883,7 @@ export const renderBackgroundJobPane = (
                   onClick: AppMsg.ToggledRightPaneExpanded(),
                   children: Icon(h, {
                     name: model.rightPaneExpanded ? "minimize-2" : "maximize-2",
-                    size: 13
+                    size: 14
                   })
                 })
               : null,
@@ -920,7 +920,7 @@ export const renderBackgroundJobPane = (
             ? h.span
                 .class("oa-subagent-meta-chip")
                 .attrs({ title: job.cwd })
-                .children(Icon(h, { name: "folder", size: 11 }), h.span(cwdLeaf))
+                .children(Icon(h, { name: "folder", size: 14 }), h.span(cwdLeaf))
             : null,
           elapsed.length > 0
             ? h.span.class("oa-subagent-meta-text").children(elapsed)
@@ -1037,7 +1037,7 @@ export const renderRightSplitPane = (
     onClick: AppMsg.ToggledRightPaneExpanded(),
     children: Icon(h, {
       name: model.rightPaneExpanded ? "minimize-2" : "maximize-2",
-      size: 12
+      size: 14
     })
   })
 
@@ -1102,7 +1102,7 @@ export const renderRightSplitPane = (
                         "data-testid": "app-right-pane-tab-qwen4"
                       },
                       onClick: AppMsg.SwitchedRightPaneMode({ mode: "qwen4_inference" }),
-                      children: [Icon(h, { name: "box", size: 11 }), h.span("3D Qwen4")]
+                      children: [Icon(h, { name: "box", size: 14 }), h.span("3D Qwen4")]
                     })
                   : null,
                 hasJobs
@@ -1121,7 +1121,7 @@ export const renderRightSplitPane = (
                       },
                       onClick: AppMsg.SwitchedRightPaneMode({ mode: "jobs" }),
                       children: [
-                        Icon(h, { name: "terminal", size: 11 }),
+                        Icon(h, { name: "terminal", size: 14 }),
                         h.span(`Jobs (${model.jobs.length})`)
                       ]
                     })
@@ -1142,7 +1142,7 @@ export const renderRightSplitPane = (
                       },
                       onClick: AppMsg.SwitchedRightPaneMode({ mode: "subagent" }),
                       children: [
-                        Icon(h, { name: "bot", size: 11 }),
+                        Icon(h, { name: "bot", size: 14 }),
                         h.span(`Subagents (${model.subagents.length})`)
                       ]
                     })

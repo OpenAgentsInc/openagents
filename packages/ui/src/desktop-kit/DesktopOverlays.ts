@@ -40,7 +40,7 @@ export const DesktopQuickEntry = <Msg>(
             })
             .on("click", () => options.onToggleMode())
             .children(
-              Icon(h, { name: options.mode === "code" ? "code" : "message-square", size: 11 }),
+              Icon(h, { name: options.mode === "code" ? "code" : "message-square", size: 14 }),
               h.span(options.mode === "code" ? "Code mode" : "Chat mode")
             )
         ),
@@ -80,7 +80,7 @@ export const DesktopQuickEntry = <Msg>(
             disabled: options.prompt.trim().length === 0,
             testId: "dk-quick-submit",
             onClick: options.onSubmit,
-            children: [Icon(h, { name: "arrow-up", size: 13 }), h.span("Launch")]
+            children: [Icon(h, { name: "arrow-up", size: 14 }), h.span("Launch")]
           })
         ),
       options.lastSubmitted !== undefined && options.lastSubmitted !== null
@@ -137,7 +137,7 @@ export const DesktopCommandPalette = <Msg>(
       .class("flex items-center gap-2.5 border-b px-3.5 py-2.5")
       .attrs({ style: "border-color: var(--dk-border-line-muted)" })
       .children(
-        Icon(h, { name: "search", size: 15 }),
+        Icon(h, { name: "search", size: 16 }),
         primitiveInput(h)
           .class("dk-input-bare text-sm")
           .attrs({
@@ -189,7 +189,7 @@ export const DesktopCommandPalette = <Msg>(
                   .on("click", () => options.onSelect(item))
                   .children(
                     h.span.class("inline-flex items-center gap-2 min-w-0").children(
-                      Icon(h, { name: item.icon, size: 13 }),
+                      Icon(h, { name: item.icon, size: 14 }),
                       h.span.class("truncate font-medium").children(item.label),
                       item.subtitle !== undefined
                         ? h.span.class("truncate text-xs opacity-60").children(item.subtitle)
@@ -311,7 +311,7 @@ export const DesktopFindBar = <Msg>(
         disabled: total === 0,
         testId: "dk-find-prev",
         onClick: options.onPrev,
-        children: Icon(h, { name: "arrow-up", size: 13 })
+        children: Icon(h, { name: "arrow-up", size: 14 })
       }),
       DesktopButton(h, {
         variant: "ghost",
@@ -321,7 +321,7 @@ export const DesktopFindBar = <Msg>(
         disabled: total === 0,
         testId: "dk-find-next",
         onClick: options.onNext,
-        children: Icon(h, { name: "arrow-down", size: 13 })
+        children: Icon(h, { name: "arrow-down", size: 14 })
       }),
       DesktopButton(h, {
         variant: "ghost",
@@ -330,7 +330,7 @@ export const DesktopFindBar = <Msg>(
         ariaLabel: "Clear find",
         testId: "dk-find-clear",
         onClick: options.onClear,
-        children: Icon(h, { name: "x", size: 13 })
+        children: Icon(h, { name: "x", size: 14 })
       })
     ),
     h.div
@@ -368,7 +368,7 @@ export const DesktopApprovalDock = <Msg>(
     h.section.class("dk-dock-card").attrs({ "data-testid": "dk-approval-card" }).children(
       h.header.class("dk-dock-card-head").children(
         h.div.class("flex items-center gap-2").children(
-          Icon(h, { name: "shield", size: 15 }),
+          Icon(h, { name: "shield", size: 16 }),
           h.span.class("text-xs font-semibold").children(`Allow ${options.toolName}?`)
         ),
         h.span
@@ -383,7 +383,7 @@ export const DesktopApprovalDock = <Msg>(
       ),
       h.div.class("p-3.5 flex flex-col gap-2.5").children(
         h.div.class("flex items-center gap-2 text-xs opacity-70").children(
-          Icon(h, { name: "folder", size: 12 }),
+          Icon(h, { name: "folder", size: 14 }),
           h.span.class("font-mono").children(options.cwd)
         ),
         h.div.class("dk-code-block").children(h.pre.children(options.command)),
@@ -440,7 +440,7 @@ export const DesktopApprovalDock = <Msg>(
     h.section.class("dk-dock-card").attrs({ "data-testid": "dk-question-card" }).children(
       h.header.class("dk-dock-card-head").children(
         h.div.class("flex items-center gap-2").children(
-          Icon(h, { name: "sparkles", size: 15 }),
+          Icon(h, { name: "sparkles", size: 16 }),
           h.span.class("text-xs font-semibold").children("Clarification Needed")
         ),
         h.span.class("dk-badge").children("Single choice")
@@ -468,7 +468,7 @@ export const DesktopApprovalDock = <Msg>(
                   ? h.span
                       .key(`picked-${opt.id}`)
                       .class("inline-flex h-4 w-4 items-center justify-center rounded bg-[var(--dk-fill-accent)] text-white shrink-0")
-                      .children(Icon(h, { name: "check", size: 11 }))
+                      .children(Icon(h, { name: "check", size: 14 }))
                   : null
               )
           })

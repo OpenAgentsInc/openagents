@@ -374,7 +374,7 @@ export const UiShowcase = Html.component({
                 placeholder: "Search components…",
                 variant: "outline",
                 clearable: true,
-                startAdornment: Icon(h, { name: "search", size: 15 }),
+                startAdornment: Icon(h, { name: "search", size: 16 }),
                 attrs: { "aria-label": "Showcase input", "data-testid": "showcase-input" },
                 onInput: (value) => UiShowcaseMessage.UpdatedInput({ value }),
                 onClear: UiShowcaseMessage.ClearedInput()

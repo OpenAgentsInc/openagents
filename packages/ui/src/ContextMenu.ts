@@ -92,7 +92,7 @@ export const ContextMenu = <Msg, R = never>(
                     value: item.value
                   })
                   .children(
-                    item.icon ? Icon(h, { name: item.icon, size: 13 }) : null,
+                    item.icon ? Icon(h, { name: item.icon, size: 14 }) : null,
                     h.span(item.label)
                   )
               ])

@@ -43,7 +43,7 @@ export function createDesktopEngineEventHandler(
         showBackgroundNotification(
           windowBus.primaryWindow(),
           curRt.prefs.notificationsEnabled,
-          "OpenAgents finished",
+          "Finished",
           preview
         )
       }
@@ -65,7 +65,7 @@ export function createDesktopEngineEventHandler(
       showBackgroundNotification(
         windowBus.primaryWindow(),
         curRt.prefs.notificationsEnabled,
-        "OpenAgents needs approval",
+        "Approval needed",
         event.message || `${event.action}: ${event.resources.join(", ")}`
       )
       logger.info("permission", `Asked ${event.action} (${event.id})`)
@@ -92,8 +92,8 @@ export function createDesktopEngineEventHandler(
       showBackgroundNotification(
         windowBus.primaryWindow(),
         curRt.prefs.notificationsEnabled,
-        "OpenAgents has a question",
-        event.title || "Question waiting for your answer."
+        "Question waiting",
+        event.title || "Waiting for your answer."
       )
       return
     }
@@ -136,8 +136,8 @@ export function createDesktopEngineEventHandler(
         showBackgroundNotification(
           windowBus.primaryWindow(),
           curRt.prefs.notificationsEnabled,
-          "OpenAgents finished",
-          finishedPreview.trim() || "Turn completed."
+          "Finished",
+          finishedPreview.trim() || "Turn finished."
         )
       }
       if (event.ending === "auth_required" && !curRt.localOnlyMode) {

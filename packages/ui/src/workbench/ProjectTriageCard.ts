@@ -519,7 +519,7 @@ export const ProjectTriage = Html.component({
                   "data-testid": `triage-quick-reply-send-${id}`
                 },
                 onClick: ProjectTriageMessage.SubmittedQuickReply({ conversationId: id }),
-                children: Icon(h, { name: "send", size: 12 })
+                children: Icon(h, { name: "send", size: 14 })
               })
             )
             : null

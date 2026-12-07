@@ -863,14 +863,14 @@ export const UiDesktopKitPage = Html.component({
                     DesktopButton(h, { variant: "primary", children: "Primary" }),
                     DesktopButton(h, { variant: "secondary", shortcut: "⌘K", children: "Secondary" }),
                     DesktopButton(h, { variant: "ghost", children: "Ghost" }),
-                    DesktopButton(h, { variant: "brand", children: [Icon(h, { name: "arrow-up", size: 13 }), h.span("Send")] }),
+                    DesktopButton(h, { variant: "brand", children: [Icon(h, { name: "arrow-up", size: 14 }), h.span("Send")] }),
                     DesktopButton(h, { variant: "danger", children: "Deny" }),
                     DesktopButton(h, { variant: "secondary", disabled: true, children: "Disabled" })
                   ),
                   h.div.class("flex flex-wrap items-center gap-3").children(
                     h.div.class("dk-btn-group").children(
                       DesktopButton(h, { variant: "secondary", size: "sm", children: "Commit" }),
-                      DesktopButton(h, { variant: "secondary", size: "sm", iconOnly: true, ariaLabel: "More commit actions", children: Icon(h, { name: "chevron-down", size: 13 }) })
+                      DesktopButton(h, { variant: "secondary", size: "sm", iconOnly: true, ariaLabel: "More commit actions", children: Icon(h, { name: "chevron-down", size: 14 }) })
                     ),
                     DesktopSwitch(h, {
                       checked: model.demoSwitchA,

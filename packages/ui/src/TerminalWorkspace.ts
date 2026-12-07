@@ -531,7 +531,7 @@ export const TerminalWorkspace = Html.component({
                     size: "2xs",
                     onClick: TerminalWorkspaceMessage.SelectedTerminal({ terminalId: term.terminalId }),
                     children: [
-                      Icon(h, { name: "terminal", size: 11 }),
+                      Icon(h, { name: "terminal", size: 14 }),
                       h.span(term.label)
                     ]
                   }),
@@ -545,7 +545,7 @@ export const TerminalWorkspace = Html.component({
                       "data-testid": `terminal-close-${term.terminalId}`
                     },
                     onClick: TerminalWorkspaceMessage.ClickedCloseTerminal({ terminalId: term.terminalId }),
-                    children: Icon(h, { name: "x", size: 11 })
+                    children: Icon(h, { name: "x", size: 14 })
                   })
                 )
             })
@@ -562,7 +562,7 @@ export const TerminalWorkspace = Html.component({
                 },
                 onClick: TerminalWorkspaceMessage.ClickedSendSelection(),
                 children: [
-                  Icon(h, { name: "arrow-up-right", size: 11 }),
+                  Icon(h, { name: "arrow-up-right", size: 14 }),
                   h.span("Send to composer")
                 ]
               })
@@ -579,7 +579,7 @@ export const TerminalWorkspace = Html.component({
                 "data-testid": "terminal-new-btn"
               },
               onClick: TerminalWorkspaceMessage.ClickedNewTerminal(),
-              children: Icon(h, { name: "plus", size: 12 })
+              children: Icon(h, { name: "plus", size: 14 })
             }),
             Button(h, {
               color: "secondary",
@@ -593,7 +593,7 @@ export const TerminalWorkspace = Html.component({
                 "data-testid": "terminal-split-horizontal-btn"
               },
               onClick: TerminalWorkspaceMessage.ClickedSplitHorizontal(),
-              children: Icon(h, { name: "panel-right", size: 12 })
+              children: Icon(h, { name: "panel-right", size: 14 })
             }),
             Button(h, {
               color: "secondary",
@@ -607,7 +607,7 @@ export const TerminalWorkspace = Html.component({
                 "data-testid": "terminal-split-vertical-btn"
               },
               onClick: TerminalWorkspaceMessage.ClickedSplitVertical(),
-              children: Icon(h, { name: "layers", size: 12 })
+              children: Icon(h, { name: "layers", size: 14 })
             }),
             Button(h, {
               color: "secondary",
@@ -621,7 +621,7 @@ export const TerminalWorkspace = Html.component({
                 "data-testid": "terminal-clear-btn"
               },
               onClick: TerminalWorkspaceMessage.ClickedClearTerminal(),
-              children: Icon(h, { name: "trash", size: 12 })
+              children: Icon(h, { name: "trash", size: 14 })
             }),
             h.props.dockToggle === false ? null : Button(h, {
               color: "secondary",
@@ -634,7 +634,7 @@ export const TerminalWorkspace = Html.component({
                 "data-testid": "terminal-dock-toggle-btn"
               },
               onClick: TerminalWorkspaceMessage.ClickedToggleDock(),
-              children: Icon(h, { name: dockMode === "drawer" ? "panel-right" : "panel-left", size: 12 })
+              children: Icon(h, { name: dockMode === "drawer" ? "panel-right" : "panel-left", size: 14 })
             })
           )
         ),
@@ -682,7 +682,7 @@ export const TerminalWorkspace = Html.component({
                     size: "xs",
                     attrs: { "data-testid": "terminal-launch-btn" },
                     onClick: TerminalWorkspaceMessage.ClickedNewTerminal(),
-                    children: [Icon(h, { name: "terminal", size: 12 }), h.span("New shell")]
+                    children: [Icon(h, { name: "terminal", size: 14 }), h.span("New shell")]
                   })
                 })
               )

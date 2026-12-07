@@ -47,9 +47,9 @@ export const Checkbox = <Msg>(h: Html.H<Msg>, options: CheckboxOptions<Msg>) =>
             .indicator(h.span.class("oa-checkbox-indicator"))
             .children(
               checkbox.indeterminate
-                ? Icon(h, { name: "minus", size: 12 })
+                ? Icon(h, { name: "minus", size: 14 })
                 : checkbox.checked
-                  ? Icon(h, { name: "check", size: 12 })
+                  ? Icon(h, { name: "check", size: 14 })
                   : null
             )
         )

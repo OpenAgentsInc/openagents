@@ -108,7 +108,7 @@ export const ComposerIconControl = <Msg>(
       "data-testid": options.testId
     })
     .on("click", options.onClick)
-    .children(Icon(h, { name: options.icon, size: 15 }))
+    .children(Icon(h, { name: options.icon, size: 16 }))
 
 export const ComposerSendButton = <Msg>(
   h: Html.H<Msg>,
@@ -128,7 +128,7 @@ export const ComposerSendButton = <Msg>(
       "data-testid": options.testId ?? "composer-send"
     })
     .prop("disabled", Boolean(options.disabled))
-    .children(Icon(h, { name: "arrow-up", size: 15 }))
+    .children(Icon(h, { name: "arrow-up", size: 16 }))
 
 /**
  * Desktop circular Red Stop button (#fb414a with centered 10x10 white r=3 square).
@@ -190,7 +190,7 @@ export const ComposerFootChip = <Msg>(
     btn = btn.on("click", options.onClick)
   }
   return btn.children(
-    options.icon ? Icon(h, { name: options.icon, size: 12 }) : null,
+    options.icon ? Icon(h, { name: options.icon, size: 14 }) : null,
     h.span.class("truncate").children(options.label)
   )
 }

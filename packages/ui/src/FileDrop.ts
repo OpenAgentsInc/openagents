@@ -56,7 +56,7 @@ export const FileDrop = <Msg>(h: Html.H<Msg>, options: FileDropOptions<Msg>) =>
         )
         .children(
           h.div.class("oa-file-drop-copy").children(
-            Icon(h, { name: "paperclip", size: 15, className: "shrink-0 text-tertiary" }),
+            Icon(h, { name: "paperclip", size: 16, className: "shrink-0 text-tertiary" }),
             h.div.class("min-w-0").children(
               h.div.class("text-xs font-medium text-primary").children(
                 options.label ?? "Drop files here"

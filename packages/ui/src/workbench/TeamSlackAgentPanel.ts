@@ -567,7 +567,7 @@ export const TeamSlackAgentPanel = Html.component({
             size: "xs",
             attrs: { "data-testid": "slack-open-builder-btn" },
             onClick: TeamSlackAgentPanelMessage.ClickedOpenAppBuilder(),
-            children: [h.span("Open Slack"), Icon(h, { name: "external-link", size: 12 })]
+            children: [h.span("Open Slack"), Icon(h, { name: "external-link", size: 14 })]
           })
         },
         {

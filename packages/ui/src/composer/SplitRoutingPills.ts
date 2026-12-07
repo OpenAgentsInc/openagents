@@ -150,7 +150,7 @@ export function renderSplitRoutingPillsBar<Msg>(
             },
             onClick: props.onToggleBrain,
             children: [
-              Icon(h, { name: "zap", size: 11 }),
+              Icon(h, { name: "zap", size: 14 }),
               h.span(`Brain: ${brainLabel}`),
               activeInfHost?.backend && activeInfHost.backend !== "none"
                 ? Badge(h, {
@@ -173,7 +173,7 @@ export function renderSplitRoutingPillsBar<Msg>(
             },
             onClick: props.onToggleTools,
             children: [
-              Icon(h, { name: "terminal", size: 11 }),
+              Icon(h, { name: "terminal", size: 14 }),
               h.span(`Tools: ${toolsLabel}`)
             ]
           }),
@@ -215,7 +215,7 @@ export function renderSplitRoutingPillsBar<Msg>(
                     size: "xs",
                     attrs: { "data-testid": "split-refresh-hosts-btn" },
                     onClick: props.onRefreshHosts,
-                    children: [Icon(h, { name: "refresh", size: 11 }), h.span("Refresh")]
+                    children: [Icon(h, { name: "refresh", size: 14 }), h.span("Refresh")]
                   })
                 ),
 

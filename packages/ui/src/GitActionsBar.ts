@@ -338,9 +338,9 @@ export const GitActionsBar = Html.component({
                             .children(
                               h.span.class("truncate").children(br.name),
                               br.current
-                                ? Icon(h, { name: "check", size: 12, className: "shrink-0" })
+                                ? Icon(h, { name: "check", size: 14, className: "shrink-0" })
                                 : br.isRemote
-                                  ? Icon(h, { name: "cloud", size: 12, className: "shrink-0 text-tertiary" })
+                                  ? Icon(h, { name: "cloud", size: 14, className: "shrink-0 text-tertiary" })
                                   : null
                             )
                         )
@@ -469,7 +469,7 @@ export const GitActionsBar = Html.component({
                       .class("oa-diff-ctrl-icon-btn")
                       .attrs({ type: "button", "aria-label": "Close form" })
                       .on("click", () => GitActionsBarMessage.ClosedActionForm())
-                      .children(Icon(h, { name: "x", size: 12 }))
+                      .children(Icon(h, { name: "x", size: 14 }))
                   )
                 ),
 
@@ -606,7 +606,7 @@ export const GitActionsBar = Html.component({
                     h.span("Output"),
                     Icon(h, {
                       name: model.hookLogExpanded ? "chevron-up" : "chevron-down",
-                      size: 11
+                      size: 14
                     })
                   ),
                 model.hookLogExpanded

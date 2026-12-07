@@ -5,9 +5,8 @@ The OpenAgents command line, in Coax. The plan for v1.0.0 is
 Its domains include `nostr`, your NIP-06 identity and a relay client;
 `pylon`, which starts and stops this computer's Pylon; `project`, the
 project queue at openagents.com/projects/SLUG; `projects`, account-owned private
-Projects, instructions, knowledge and saved chats; `transcribe`, speech to
-text on this computer; and `labs`, repeatable shots, clips, decks, cuts and
-playtests.
+Projects, instructions, knowledge and saved chats; and `transcribe`, speech to
+text on this computer.
 
 ## Build
 
@@ -213,37 +212,6 @@ found. `project` (singular) remains the existing public work queue.
 These preserve the server's original response format (including the index's
 line format), even with `--json`. They make existing account Projects inspectable
 without converting their published identities into canonical private Project IDs.
-
-## Generated authoring help
-
-`openagents help anim`, `help film`, `help realm-edit` and `help appearance`
-print short, local pages with complete examples. Add `--all` for the catalogue,
-or ask for one exact field:
-
-```sh
-openagents help film
-openagents help anim --all
-openagents help field 'anim.scene.cameras[].fov'
-openagents help field appearance.eye_color
-```
-
-No identity or connection is required. Film help describes the current offline
-WebGPU capture profile; the advanced film renderer is separate work.
-
-The reader key lists in `metaverse/engine/anim/field-catalog.coax`, reflected capture/edit/
-appearance records, and frozen wardrobe tables generate `help-generated.coax`.
-Do not edit that output. After a catalogue change, regenerate and check:
-
-```sh
-coax/web/tool.sh metaverse/engine/tools/agent-help-build.coax
-coax/web/tool.sh metaverse/engine/tools/agent-help-build.coax --check
-coax/web/tool.sh apps/cli/tests/agent-help-count.coax
-```
-
-The CLI build refuses stale generated help. The generator admits its examples
-through the real readers. The count check uses the pinned ordinary-text Harmony
-tokenizer and enforces 2,500 tokens per first page. See the
-[verification record](../../docs/verification/agent-help-13013/README.md).
 
 ## Identity
 
@@ -526,98 +494,6 @@ the events are [docs/protocol/2026-10-28-projects.md](../../docs/protocol/2026-1
   never load a key. They write a file only when its bytes change, ignoring
   the snapshot time.
 
-## Realms
-
-```sh
-openagents realm list                              # your realms: SLUG VISIBILITY REV PUBLISHED NAME columns, then the worlds you may edit as the side lists them (--json: {realms, worlds})
-openagents realm show SLUG                         # its spec lines and its page
-openagents realm new "a koi garden at dusk"        # plan it from words and make it, private
-openagents realm new "WORDS" --style flat --time night --camera top --ground snow   # fix the setup; the rest is the model's pick
-openagents realm new --from PLAN                   # make a plan you have
-openagents realm visibility SLUG private|unlisted|public
-openagents realm publish SLUG [--rev N]            # visitors see this revision
-openagents realm fork SLUG [--name NAME]           # a copy you own, private
-openagents realm doc SLUG                          # the versioned document and SHA-256
-openagents realm asks SLUG | proposals SLUG | panes SLUG
-openagents realm world-switch SLUG ROW on|off      # a board row: a cell edit of the realm's world (one undo step)
-openagents realm revise SLUG "WORDS" [--rev N]
-openagents realm ask SLUG "WORDS" [--rev N]         # or --doc FILE, at most 360 KiB
-openagents realm ask-delete SLUG ID [--rev N]
-openagents realm ask-done SLUG ID --commit HASH [--rev N]
-openagents realm row-delete SLUG ROW [--rev N]
-openagents realm move SLUG ENTITY X Z [--rev N]     # trees:3; metres within +/-40, up to two decimals
-openagents realm world-place SLUG KIND X Z [--yaw DEG]   # KIND from realm world SLUG's kinds table; centimetres
-openagents realm world-tools SLUG --tools build,talk   # the tools visitors get: cell edits of the world's tools table
-openagents realm lore SLUG WHO "TEXT" [--rev N]     # empty forgets it; at most 400 bytes
-openagents realm quest SLUG GIVER --ask A --step S1 --step S2 --reward R [--rev N]
-openagents realm accept SLUG ID | decline SLUG ID [--rev N]
-openagents realm undo SLUG [--rev N]
-openagents realm apply SLUG FILE [--rev N]          # at most 64 KiB / 256 JSON-line operations
-```
-
-`realm apply`'s FILE is one JSON object a line, `{"op":OP, ...}` with the
-op's fields (`?` optional): `move entity x z`, `switch row on`, `place thing x
-z yaw?`, `revise prompt`, `ask words` or `ask doc`, `ask-delete id`, `ask-done
-id commit`, `row-delete row`, `settings tools`, `lore who text`, `quest giver
-ask steps reward?` (`steps` an array of at most three strings), `accept id`,
-`decline id`, `undo`, `publish listed?`, `visibility visibility`. Numbers are
-JSON numbers, `on` and `listed` are `true` or `false`, and a revision goes in
-`--rev`, never in a line. `openagents help` prints the same list. A bad line
-is named with its field: `line 2: field "on" must be true or false`.
-
-Setup: `--style lowpoly|painterly|flat`, `--time day|dawn|dusk|night`,
-`--camera third|first|top|side`, `--ground
-meadow|forest|desert|snow|stone|beach` (the server's `verse.builder_setup`).
-They go with words, not `--from`. There is no route to change a made realm's
-setup, its palette or an anime style yet (see the spec's "Not built yet").
-
-The catalogue in `commands.coax` supplies realm help and checks bounded
-arguments before requests. Each edit reads the current revision unless
-`--rev N` names one. A stale revision returns exit 5 and the revision now.
-Move saves preserve every existing move; adjacent batch moves share one
-save and undo step. Other batch operations run separately. The first refusal
-stops the batch and reports `applied`, the failing line and the known revision.
-A batch is not atomic.
-
-Every row says its effect and who must agree (`[write; the owner]`), and the
-help and the MCP tool's description print it. A two-step row (`publish`,
-`ask-delete`, `row-delete`, `world-publish`) does nothing without `--yes`.
-Every command that is not a read takes `--dry-run` and `--key K`
-([the result shape](../../docs/protocol/realm-result-v1.md)).
-
-A world with an ID (Splice Bots is the first) is edited by the `world` rows:
-`realm world ID`, `world-place`, `world-move`, `world-turn`, `world-set`,
-`world-remove`, `world-undo`, `world-redo`, `world-original`, `world-apply`,
-`world-publish`, `world-why` and `world-open`
-([the list](../../docs/protocol/world-edit-v1.md)). Places are whole
-centimetres. A `world-apply` batch is atomic: all its edits are saved or none.
-`--origin http://127.0.0.1:PORT` sends them to `coax serve`.
-
-New edit routes require migration 0102 and the `edit-v1` server family;
-older servers refuse them before effects, including in rolling deployments.
-Side-table edits (lore, quests and asks) consume revisions for ordering;
-their undo remains the existing realm document's scope. The broader
-invertible edit log is #12629.
-
-The end-to-end check drives the built CLI with a throwaway in-memory identity:
-`coax/web/tool.sh cli-journey --cli apps/cli/build/openagents --fixture`,
-then the same command with `--origin https://staging.openagents.com`.
-It refuses production origins.
-
-- Each request is signed with NIP-98 by the profile's key, so the key's
-  account is the caller (`--profile NAME`, or `OPENAGENTS_NSEC`). A key no
-  account linked is its own account, `n-<pubkey>`.
-- A realm is `private`, `unlisted` or `public`. A new realm and a new fork
-  start private: only its owner and site admins see it, and everyone else
-  gets 404. Unlisted opens by its link. Public is also on `/realms` and
-  `/og`. While realm making is invite only, only approved creators and site
-  admins change it.
-- A private realm opens at `/realms/built#SLUG`; unlisted and public realms
-  have a page at `/realms/SLUG`.
-- There is no delete. To take a realm down, make it private.
-- The server is the one the profile logged in to, or `--origin URL`, such as
-  `https://staging.openagents.com` or `http://127.0.0.1:PORT`.
-
 ## Admin
 
 ```sh
@@ -776,39 +652,6 @@ The Linux build also creates `build/openagents-dictate-stream`. Focused checks
 and recorded-capture reproduction are in the
 [streaming CLI qualification](../../docs/verification/dictate-stream-2026-11-03/README.md).
 Physical microphone acceptance remains in `NEEDS_OWNER.md`.
-
-## Labs
-
-`labs` makes files from pages, cut lists and games, the same way every time
-([the spec](../../docs/cli/2026-11-01-openagents-labs.md)). Chrome is always
-headless and muted. Each command checks its input first, writes a label
-beside its output (`OUT.json`: how it was made, and the digest of
-everything it read), and does nothing when the label says the output is
-already there. `--fresh` makes it again.
-
-```sh
-openagents labs shot /realms/orbit-league home.png --phone        # a PNG of a page; realm shot SLUG is the short name
-openagents labs clip /realms/hold-the-stair stair.mp4 --stage highlight --seconds 6
-openagents labs deck docs/decks/demo.deck demo.pdf                # --check prints slides, scenes and images
-openagents labs cut episode.cut episode.mp4 --quality review      # .cut lines or cut.v1 JSON; --check, --captions
-openagents labs frames episode.mp4 frames --strip 8               # or --at 1.5,4 or --every 2
-openagents labs compare a.mp4 b.mp4 side.mp4                      # what differs in the labels, and side by side
-openagents labs board site.board shots                            # every page at each size and theme, with index.html
-openagents labs playtest icecream --set walk=3 --against base.json
-```
-
-- The cut format is in [docs/cli/cut-format.md](../../docs/cli/cut-format.md).
-  Titles and captions are drawn in Filament. `--captions` runs
-  `openagents transcribe --json` on the voice. `--quality master` adds a
-  ProRes `.mov` beside the MP4.
-- `playtest icecream` plays Ice Cream Man's bot on 24 seeded houses (as
-  Game Lab did), prints each run and a summary, and `--json` writes a result
-  that `--against` and `labs compare` read. `--tunables` lists what `--set`
-  can change.
-- A `.board` file is `board NAME`, `base URL`, `sizes desktop phone`,
-  `themes light dark`, and `page PATH NAME [wait=MS]` lines.
-- Needs Chrome and ffmpeg; exit 8 names the install command when one is
-  missing. `--as-me` (a page signed in as the profile) is not built yet.
 
 ## Output and exit codes
 

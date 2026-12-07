@@ -69,7 +69,7 @@ export const DesktopModeSegmented = <Msg>(
             "data-testid": `${options.testId ?? "dk-mode-segmented"}-${item.id}`
           })
           .on("click", () => options.onChange(item.id))
-          .children(Icon(h, { name: item.icon, size: 13 }), h.span(item.label))
+          .children(Icon(h, { name: item.icon, size: 14 }), h.span(item.label))
       )
     )
 
@@ -161,7 +161,7 @@ export const DesktopFrame = <Msg>(
               "data-testid": `dk-thread-delete-${thread.id}`
             })
             .on("click", () => options.onDeleteThread(thread.id))
-            .children(Icon(h, { name: "trash", size: 12 }))
+            .children(Icon(h, { name: "trash", size: 14 }))
         )
       )
 
@@ -174,7 +174,7 @@ export const DesktopFrame = <Msg>(
             const items = visibleThreads.filter((t) => (t.repoName ?? "openagents/web") === repo)
             return h.div.key(`repo-${repo}`).class("flex flex-col").children(
               h.div.class("dk-sidebar-group-label flex items-center gap-1.5").children(
-                Icon(h, { name: "folder", size: 12 }),
+                Icon(h, { name: "folder", size: 14 }),
                 h.span.class("tabular-nums").children(repo)
               ),
               ...items.map(renderThreadRow)
@@ -235,7 +235,7 @@ export const DesktopFrame = <Msg>(
                   ariaLabel: "Expand sidebar",
                   testId: "dk-sidebar-expand",
                   onClick: options.onToggleSidebar,
-                  children: Icon(h, { name: "panel-left", size: 15 })
+                  children: Icon(h, { name: "panel-left", size: 16 })
                 }),
                 DesktopButton(h, {
                   variant: "ghost",
@@ -277,7 +277,7 @@ export const DesktopFrame = <Msg>(
                       ariaLabel: "Collapse sidebar",
                       testId: "dk-sidebar-collapse",
                       onClick: options.onToggleSidebar,
-                      children: Icon(h, { name: "panel-left", size: 15 })
+                      children: Icon(h, { name: "panel-left", size: 16 })
                     })
                   )
                 ),
@@ -392,7 +392,7 @@ export const DesktopFrame = <Msg>(
                   shortcut: "⌘K",
                   testId: "dk-open-palette-btn",
                   onClick: options.onOpenCommandPalette,
-                  children: Icon(h, { name: "search", size: 13 })
+                  children: Icon(h, { name: "search", size: 14 })
                 })
               : null,
             DesktopButton(h, {
@@ -400,7 +400,7 @@ export const DesktopFrame = <Msg>(
               size: "sm",
               testId: "dk-toggle-artifact",
               onClick: options.onToggleArtifactPane,
-              children: [Icon(h, { name: "columns", size: 13 }), h.span("Artifact")]
+              children: [Icon(h, { name: "columns", size: 14 }), h.span("Artifact")]
             })
           )
         ),

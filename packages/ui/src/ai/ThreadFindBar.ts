@@ -77,7 +77,7 @@ export const ThreadFindBar = Html.component({
         "data-testid": h.props.testId ?? "thread-find-bar"
       })
       .children(
-        Icon(h, { name: "search", size: 13, className: "text-tertiary shrink-0 ml-0.5" }),
+        Icon(h, { name: "search", size: 14, className: "text-tertiary shrink-0 ml-0.5" }),
         primitiveInput(h)
           .class("min-w-0 flex-1 h-7 bg-transparent border-0 px-1.5 text-xs text-primary placeholder:text-tertiary focus:outline-none")
           .attrs({
@@ -134,7 +134,7 @@ export const ThreadFindBar = Html.component({
           })
           .prop("disabled", matchCount === 0)
           .on("click", ThreadFindBarMessage.ClickedPrev())
-          .children(Icon(h, { name: "chevron-up", size: 13 })),
+          .children(Icon(h, { name: "chevron-up", size: 14 })),
         primitiveButton(h)
           .class("inline-flex items-center justify-center w-6 h-6 rounded-md text-tertiary hover:text-primary hover:bg-surface-secondary disabled:opacity-35 cursor-pointer shrink-0")
           .attrs({
@@ -145,7 +145,7 @@ export const ThreadFindBar = Html.component({
           })
           .prop("disabled", matchCount === 0)
           .on("click", ThreadFindBarMessage.ClickedNext())
-          .children(Icon(h, { name: "chevron-down", size: 13 })),
+          .children(Icon(h, { name: "chevron-down", size: 14 })),
         primitiveButton(h)
           .class("inline-flex items-center justify-center w-6 h-6 rounded-md text-tertiary hover:text-primary hover:bg-surface-secondary cursor-pointer shrink-0")
           .attrs({
@@ -155,7 +155,7 @@ export const ThreadFindBar = Html.component({
             "data-testid": "thread-find-close"
           })
           .on("click", ThreadFindBarMessage.ClickedClose())
-          .children(Icon(h, { name: "x", size: 13 }))
+          .children(Icon(h, { name: "x", size: 14 }))
       )
   }
 })

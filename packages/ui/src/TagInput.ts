@@ -106,7 +106,7 @@ export const TagInput = Html.component({
               })
               .prop("disabled", disabled)
               .on("click", TagInputMessage.RemovedTag({ tag }))
-              .children(Icon(h, { name: "x", size: 12 }))
+              .children(Icon(h, { name: "x", size: 14 }))
           )
         ),
         h.input

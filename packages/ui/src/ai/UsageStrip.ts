@@ -102,7 +102,7 @@ export const UsageStrip = <Msg>(
           onClick: options.onOpenDetails,
           children: [
             h.span.class("inline-flex min-w-0 items-center gap-1.5 truncate").children(
-              Icon(h, { name: "activity", size: 11, className: "shrink-0 text-secondary" }),
+              Icon(h, { name: "activity", size: 14, className: "shrink-0 text-secondary" }),
               h.span
                 .class("truncate text-xs font-medium text-primary tabular-nums")
                 .attrs({ "data-testid": "usage-strip-credits" })
@@ -129,7 +129,7 @@ export const UsageStrip = <Msg>(
               "data-testid": "usage-strip-refresh"
             },
             onClick: options.onRefresh,
-            children: Icon(h, { name: "refresh", size: 10 })
+            children: Icon(h, { name: "refresh", size: 14 })
           })
           : null
       ),

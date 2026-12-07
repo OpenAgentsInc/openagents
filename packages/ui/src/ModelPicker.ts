@@ -736,7 +736,7 @@ export const ModelPicker = Html.component({
               .children(
                 Icon(h, {
                   name: currentOption ? providerIconName(currentOption) : "sparkles",
-                  size: 12,
+                  size: 14,
                   className: "oa-model-trigger-icon"
                 }),
                 h.span.class("oa-model-trigger-copy").children(
@@ -758,7 +758,7 @@ export const ModelPicker = Html.component({
                       children: chipBadge
                     })
                   : null,
-                Icon(h, { name: "chevron-down", size: 12, className: "oa-model-trigger-chevron" })
+                Icon(h, { name: "chevron-down", size: 14, className: "oa-model-trigger-chevron" })
               ),
 
       // OpenCode-style searchable grouped model picker dialog
@@ -828,7 +828,7 @@ export const ModelPicker = Html.component({
                       "data-testid": "model-picker-clear-btn"
                     })
                     .on("click", () => ModelPickerMessage.UpdatedQuery({ value: "" }))
-                    .children(Icon(h, { name: "x", size: 13 }))
+                    .children(Icon(h, { name: "x", size: 14 }))
                 : null,
               props.showManageButton !== false
                 ? h.button
@@ -1019,7 +1019,7 @@ export const ModelPicker = Html.component({
                                     .on("click", () =>
                                       ModelPickerMessage.ClickedRowFavorite({ modelId: item.id })
                                     )
-                                    .children(Icon(h, { name: "bookmark", size: 12 }))
+                                    .children(Icon(h, { name: "bookmark", size: 14 }))
                             )
                         })
                       )
@@ -1113,7 +1113,7 @@ export const ModelPicker = Html.component({
                               "data-testid": "model-picker-contention-warning"
                             })
                             .children(
-                              Icon(h, { name: "warning", size: 12 }),
+                              Icon(h, { name: "warning", size: 14 }),
                               h.span(activeContentionWarning)
                             )
                         : null
@@ -1128,7 +1128,7 @@ export const ModelPicker = Html.component({
                             modelId: activeRow.id
                           }),
                           children: [
-                            Icon(h, { name: "download", size: 12 }),
+                            Icon(h, { name: "download", size: 14 }),
                             h.span("Download")
                           ]
                         })

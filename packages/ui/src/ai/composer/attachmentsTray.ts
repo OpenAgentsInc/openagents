@@ -110,7 +110,7 @@ export const renderAttachmentsTray = <Msg>(
                         h.span.class("oa-composer-voice-meter-bar").style({ height })
                       )
                     )
-                : Icon(h, { name: "alert-circle", size: 13 }),
+                : Icon(h, { name: "alert-circle", size: 14 }),
               h.span
                 .class("shrink-0 font-medium text-primary")
                 .attrs({ "data-testid": "composer-voice-status" })
@@ -131,7 +131,7 @@ export const renderAttachmentsTray = <Msg>(
               })
               .on("click", () => opts.onStopVoice())
               .children(
-                Icon(h, { name: isSpeaking ? "volume-x" : "x", size: 11 }),
+                Icon(h, { name: isSpeaking ? "volume-x" : "x", size: 14 }),
                 h.span(isSpeaking ? "Interrupt" : "Stop")
               )
           )
@@ -180,7 +180,7 @@ export const renderAttachmentsTray = <Msg>(
               .class("oa-composer-attach-error-dismiss")
               .attrs({ type: "button", "aria-label": "Dismiss paste notice" })
               .on("click", () => opts.onDismissPasteNotice())
-              .children(Icon(h, { name: "x", size: 12 }))
+              .children(Icon(h, { name: "x", size: 14 }))
           )
       : null,
 
@@ -199,7 +199,7 @@ export const renderAttachmentsTray = <Msg>(
                   "data-testid": `composer-context-chip-${chip.id}`
                 })
                 .children(
-                  Icon(h, { name: "terminal", size: 11, className: "shrink-0 opacity-80" }),
+                  Icon(h, { name: "terminal", size: 14, className: "shrink-0 opacity-80" }),
                   h.span
                     .class("truncate max-w-52 font-mono text-2xs")
                     .children(formatTerminalContextChipLabel(chip)),
@@ -211,7 +211,7 @@ export const renderAttachmentsTray = <Msg>(
                       "data-testid": `composer-context-chip-remove-${chip.id}`
                     })
                     .on("click", () => opts.onRemoveContextChip(chip.id))
-                    .children(Icon(h, { name: "x", size: 10 }))
+                    .children(Icon(h, { name: "x", size: 14 }))
                 )
             )
           )
@@ -243,7 +243,7 @@ export const renderAttachmentsTray = <Msg>(
                       "data-testid": "oa-remove-attachment-btn"
                     })
                     .on("click", () => opts.onRemoveAttachment(att.id))
-                    .children(Icon(h, { name: "x", size: 11 }))
+                    .children(Icon(h, { name: "x", size: 14 }))
                 )
             ),
             opts.processingImages
@@ -267,7 +267,7 @@ export const renderAttachmentsTray = <Msg>(
                         "aria-label": "Dismiss image error"
                       })
                       .on("click", () => opts.onDismissAttachmentError())
-                      .children(Icon(h, { name: "x", size: 12 }))
+                      .children(Icon(h, { name: "x", size: 14 }))
                   )
               : null
           )
@@ -307,7 +307,7 @@ export const renderAttachmentsTray = <Msg>(
                       "data-testid": `oa-multi-model-remove-${idx + 1}`
                     })
                     .on("click", () => opts.onRemoveMultiModel(key))
-                    .children(Icon(h, { name: "x", size: 10 }))
+                    .children(Icon(h, { name: "x", size: 14 }))
                 )
             }),
             primitiveButton(h)

@@ -123,7 +123,7 @@ export const Drawer = <Msg, R = never>(h: Html.H<Msg>, options: DrawerOptions<Ms
                                 "data-uniform": ""
                               })
                           )
-                          .children(Icon(h, { name: "x", size: 15 }))
+                          .children(Icon(h, { name: "x", size: 16 }))
                       ),
                     drawer.content(h.div.class("oa-drawer-body")).children(options.children)
                   )

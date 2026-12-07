@@ -567,7 +567,7 @@ export const ProjectsPage = Html.component({
                       uniform: true,
                       attrs: { "aria-label": `Remove ${repo.slug}` },
                       onClick: ProjectsPageMessage.RemovedRepo({ slug: repo.slug }),
-                      children: Icon(h, { name: "x", size: 12 })
+                      children: Icon(h, { name: "x", size: 14 })
                     })
                   })
                 )
@@ -592,7 +592,7 @@ export const ProjectsPage = Html.component({
                 size: "sm",
                 attrs: { "data-testid": "project-add-repo-btn" },
                 onClick: ProjectsPageMessage.AddedRepo(),
-                children: [Icon(h, { name: "plus", size: 13 }), h.span("Add")]
+                children: [Icon(h, { name: "plus", size: 14 }), h.span("Add")]
               })
             ),
             props.cachedRepos.length > 0
@@ -604,7 +604,7 @@ export const ProjectsPage = Html.component({
                     variant: "ghost",
                     size: "2xs",
                     onClick: ProjectsPageMessage.QuickAddedRepo({ slug }),
-                    children: [Icon(h, { name: "plus", size: 12 }), h.span(slug)]
+                    children: [Icon(h, { name: "plus", size: 14 }), h.span(slug)]
                   })
                 )
               )
@@ -845,7 +845,7 @@ export const ProjectsPage = Html.component({
                   placeholder: "Search",
                   size: "xs",
                   clearable: true,
-                  startAdornment: Icon(h, { name: "search", size: 12 }),
+                  startAdornment: Icon(h, { name: "search", size: 14 }),
                   ariaLabel: "Search projects",
                   testId: "projects-search-input",
                   onInput: (value) => ProjectsPageMessage.UpdatedSearch({ value }),

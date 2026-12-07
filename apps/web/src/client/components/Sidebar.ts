@@ -1296,7 +1296,7 @@ export const Sidebar = Html.component({
             size: "xs",
             variant: "outline",
             clearable: true,
-            startAdornment: Icon(h, { name: "filter", size: 13 }),
+            startAdornment: Icon(h, { name: "filter", size: 14 }),
             ariaLabel: "Filter threads",
             testId: "sidebar-search",
             onInput: (value) => SidebarMessage.UpdatedSearch({ value }),

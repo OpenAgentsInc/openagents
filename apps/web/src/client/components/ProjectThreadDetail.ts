@@ -556,7 +556,7 @@ export const ProjectThreadDetail = Html.component({
               size: "2xs",
               attrs: { "data-testid": "thread-detail-back-btn" },
               onClick: ProjectThreadDetailMessage.ClickedBack(),
-              children: [Icon(h, { name: "chevron-left", size: 13 }), h.span("Threads")]
+              children: [Icon(h, { name: "chevron-left", size: 14 }), h.span("Threads")]
             }),
             h.span.class("text-xs text-tertiary").children("/"),
             h.span.class("truncate text-xs font-medium text-primary").children(thread.title)
@@ -590,7 +590,7 @@ export const ProjectThreadDetail = Html.component({
               size: "2xs",
               attrs: { "data-testid": "thread-open-full-btn", title: "Open full session view" },
               onClick: ProjectThreadDetailMessage.ClickedOpenFullSession(),
-              children: Icon(h, { name: "external-link", size: 12 })
+              children: Icon(h, { name: "external-link", size: 14 })
             })
           )
         ),
@@ -610,7 +610,7 @@ export const ProjectThreadDetail = Html.component({
               ? h.div.class("flex flex-1 flex-col items-center justify-center gap-2 px-6 py-8 text-center").children(
                 thread.triageState === "working" || running
                   ? LoadingIndicator(h, { size: 16, label: "Starting" })
-                  : Icon(h, { name: "git-branch", size: 18, className: "text-tertiary" }),
+                  : Icon(h, { name: "git-branch", size: 16, className: "text-tertiary" }),
                 h.span.class("text-xs font-medium text-primary").children(thread.title),
                 h.span.class("text-xs text-tertiary").children(thread.branchName),
                 h.p.class("max-w-sm text-xs text-secondary").children(
@@ -796,7 +796,7 @@ export const ProjectThreadDetail = Html.component({
                     size: "2xs",
                     attrs: { "data-testid": "thread-create-pr-btn" },
                     onClick: ProjectThreadDetailMessage.ToggledCreatePrForm(),
-                    children: [Icon(h, { name: "git-branch", size: 12 }), h.span("Create PR")]
+                    children: [Icon(h, { name: "git-branch", size: 14 }), h.span("Create PR")]
                   })
                   : null
               )
@@ -864,7 +864,7 @@ export const ProjectThreadDetail = Html.component({
                   uniform: true,
                   attrs: { "aria-label": "Stop thread" },
                   onClick: ProjectThreadDetailMessage.ClickedStop(),
-                  children: Icon(h, { name: "stop", size: 13 })
+                  children: Icon(h, { name: "stop", size: 14 })
                 })
                 : null,
               Button(h, {

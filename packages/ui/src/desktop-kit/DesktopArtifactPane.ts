@@ -107,7 +107,7 @@ export const DesktopArtifactPane = <Msg>(
     .children(
       h.header.class("dk-pane-strip").children(
         h.div.class("flex items-center gap-2 min-w-0").children(
-          Icon(h, { name: "file-code", size: 15 }),
+          Icon(h, { name: "file-code", size: 16 }),
           h.div.class("min-w-0").children(
             h.div.class("text-xs font-semibold truncate").children(options.title),
             h.div.class("text-xs font-mono opacity-70 truncate").children(
@@ -159,7 +159,7 @@ export const DesktopArtifactPane = <Msg>(
             testId: "dk-artifact-copy",
             onClick: options.onCopy,
             children: [
-              Icon(h, { name: options.copied ? "check" : "copy", size: 12 }),
+              Icon(h, { name: options.copied ? "check" : "copy", size: 14 }),
               h.span(options.copied ? "Copied" : "Copy")
             ]
           }),
@@ -169,7 +169,7 @@ export const DesktopArtifactPane = <Msg>(
             testId: "dk-artifact-save",
             onClick: options.onSave,
             children: [
-              Icon(h, { name: options.saved ? "check" : "save", size: 12 }),
+              Icon(h, { name: options.saved ? "check" : "save", size: 14 }),
               h.span(options.saved ? "Saved" : "Save")
             ]
           }),

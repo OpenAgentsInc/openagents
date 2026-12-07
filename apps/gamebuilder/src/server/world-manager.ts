@@ -408,7 +408,7 @@ export class WorldManager {
             this.sendWs(sess.ws, {
               type: "LockCountdown",
               secondsRemaining: 3,
-              message: `World locked by ${cmd.actorName}. Saving your inventory & disconnecting...`
+              message: `${cmd.actorName} locked the world.`
             })
             this.sendWs(sess.ws, {
               type: "Kicked",
@@ -630,7 +630,7 @@ export class WorldManager {
           this.sendWs(sess.ws, {
             type: "LockCountdown",
             secondsRemaining: 2,
-            message: "World host saving snapshot and migrating..."
+            message: "Migrating world host…"
           })
           try {
             sess.ws.close(1012, "draining")

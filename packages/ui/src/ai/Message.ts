@@ -154,7 +154,7 @@ export const MessageLaneButton = <Msg>(
       "data-testid": options.testId
     })
     .on("click", options.onClick)
-    .children(Icon(h, { name: options.icon, size: 13 }))
+    .children(Icon(h, { name: options.icon, size: 14 }))
 
 const MessageInfoToggleProps = Schema.Struct({
   infoText: Schema.String,
@@ -323,7 +323,7 @@ export const MessageInfoToggle = Html.component({
               title: "Model info"
             })
             .on("click", MessageInfoToggleMessage.Toggled())
-            .children(Icon(h, { name: "info", size: 13 })),
+            .children(Icon(h, { name: "info", size: 14 })),
           h.span
             .attrs({
               "data-slot": "message-info-meta",

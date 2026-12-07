@@ -39,6 +39,8 @@ export interface VoiceSettingsPanelProps {
   readonly autoSpeak: boolean
   readonly speechRate: number
   readonly vadSilenceMs: number
+  /** Optional provider key status for deep-linking from the voice panel. */
+  readonly providerKeyStatus?: string | undefined
   /** The ids of the open `Advanced` folds on the host surface. */
   readonly advancedOpen: ReadonlyArray<string>
 }
@@ -60,6 +62,7 @@ export interface VoiceSettingsPanelCallbacks<Msg> {
   readonly onSelectSpeechRate: (rate: string) => Msg
   readonly onSelectVadSilence: (ms: string) => Msg
   readonly onToggleAdvanced: (id: string, open: boolean) => Msg
+  readonly onOpenProviderKey?: Msg | undefined
 }
 
 /** The id of the voice section's `Advanced` fold. */
@@ -288,6 +291,34 @@ export const renderVoiceSettingsPanel = <Msg>(
               testId: "voice-remove-filler-words-switch",
               onCheckedChange: cb.onToggleRemoveFillerWords
             })
+          }),
+          SettingsRow(h, {
+            key: "voice-row-provider-key",
+            icon: "key",
+            label: "Provider key",
+            testId: "voice-provider-key-row",
+            hint: {
+              id: "voice-hint-provider-key",
+              sentence: "API key for cloud speech and live voice."
+            },
+            control: h.span.class("oa-settings-value").children(
+              props.providerKeyStatus !== undefined
+                ? h.span.class("oa-settings-note").children(props.providerKeyStatus)
+                : null,
+              cb.onOpenProviderKey !== undefined
+                ? Button(h, {
+                  color: "secondary",
+                  variant: "ghost",
+                  size: "xs",
+                  attrs: { "data-testid": "voice-provider-key-btn" },
+                  onClick: cb.onOpenProviderKey,
+                  children: "Manage"
+                })
+                : h.a
+                  .class("oa-settings-link")
+                  .attrs({ href: "/settings/accounts", "data-testid": "voice-provider-key-link" })
+                  .children("Manage")
+            )
           }),
           SettingsRow(h, {
             key: "voice-row-dictionary",

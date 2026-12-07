@@ -119,7 +119,7 @@ export const TimelineMinimap = Html.component({
             "data-testid": "minimap-prev-turn"
           })
           .on("click", TimelineMinimapMessage.ClickedPrev())
-          .children(Icon(h, { name: "chevron-up", size: 12 })),
+          .children(Icon(h, { name: "chevron-up", size: 14 })),
 
         h.div
           .class("flex-1 min-h-0 w-full flex flex-col items-end justify-center gap-1 py-1 overflow-y-auto no-scrollbar")
@@ -170,7 +170,7 @@ export const TimelineMinimap = Html.component({
             "data-testid": "minimap-next-turn"
           })
           .on("click", TimelineMinimapMessage.ClickedNext())
-          .children(Icon(h, { name: "chevron-down", size: 12 })),
+          .children(Icon(h, { name: "chevron-down", size: 14 })),
 
         hovered
           ? h.div

@@ -764,7 +764,7 @@ export const PullRequestReviewPane = Html.component({
               .class("flex items-center justify-between gap-2 rounded-md border border-subtle bg-surface-secondary px-3 py-2 text-xs")
               .children(
                 h.div.class("flex items-center gap-2 text-primary").children(
-                  Icon(h, { name: "git-branch", size: 13 }),
+                  Icon(h, { name: "git-branch", size: 14 }),
                   h.span(item.label)
                 ),
                 h.span.class("text-xs text-tertiary").children(item.at)
@@ -942,7 +942,7 @@ export const PullRequestReviewPane = Html.component({
                               size: "2xs",
                               uniform: true,
                               onClick: PullRequestReviewPaneMessage.RemovedPendingComment({ id: pc.id }),
-                              children: Icon(h, { name: "x", size: 12 })
+                              children: Icon(h, { name: "x", size: 14 })
                             })
                           )
                       )
@@ -1004,9 +1004,9 @@ export const PullRequestReviewPane = Html.component({
                         size: "2xs",
                         uniform: true,
                         onClick: PullRequestReviewPaneMessage.ToggledFileCollapsed({ path: file.path }),
-                        children: Icon(h, { name: collapsed ? "chevron-right" : "chevron-down", size: 13 })
+                        children: Icon(h, { name: collapsed ? "chevron-right" : "chevron-down", size: 14 })
                       }),
-                      Icon(h, { name: "file-text", size: 13 }),
+                      Icon(h, { name: "file-text", size: 14 }),
                       h.span.class("truncate font-mono text-xs text-primary").children(file.path)
                     ),
                     h.div.class("oa-diff-stats").children(
@@ -1094,7 +1094,7 @@ export const PullRequestReviewPane = Html.component({
                                         line: targetLine,
                                         side: targetSide
                                       }),
-                                      children: Icon(h, { name: "plus", size: 11 })
+                                      children: Icon(h, { name: "plus", size: 14 })
                                     })
                                   )
                                 : h.span.class("w-6 shrink-0"),
@@ -1236,7 +1236,7 @@ export const PullRequestReviewPane = Html.component({
                   attrs: { "data-testid": "pr-guide-generate-btn" },
                   onClick: PullRequestReviewPaneMessage.ClickedGenerateGuide(),
                   children: h.span.class("inline-flex items-center gap-1.5").children(
-                    Icon(h, { name: "sparkles", size: 13 }),
+                    Icon(h, { name: "sparkles", size: 14 }),
                     h.span("Generate review guide")
                   )
                 })
@@ -1267,7 +1267,7 @@ export const PullRequestReviewPane = Html.component({
         h.div.class("flex flex-wrap items-start justify-between gap-3 rounded-lg border border-subtle bg-surface-secondary p-3").children(
           h.div.class("space-y-1 max-w-2xl").children(
             h.div.class("flex items-center gap-2 text-xs text-tertiary").children(
-              Icon(h, { name: "sparkles", size: 13 }),
+              Icon(h, { name: "sparkles", size: 14 }),
               h.span(`${stops.length} stops`),
               h.span("·"),
               h.span.class("font-mono").children(`${guide.modelProvider}/${guide.model}`)
@@ -1307,9 +1307,9 @@ export const PullRequestReviewPane = Html.component({
                   ),
                   h.div.class("flex items-center gap-1 shrink-0").children(
                     stop.attention !== null
-                      ? Icon(h, { name: "warning", size: 12 })
+                      ? Icon(h, { name: "warning", size: 14 })
                       : null,
-                    seen ? Icon(h, { name: "check", size: 12 }) : null
+                    seen ? Icon(h, { name: "check", size: 14 }) : null
                   )
                 )
               })
@@ -1547,7 +1547,7 @@ export const PullRequestReviewPane = Html.component({
                                   ? h.a
                                       .class("text-tertiary hover:text-primary")
                                       .attrs({ href: c.url, target: "_blank", rel: "noopener noreferrer" })
-                                      .children(Icon(h, { name: "external-link", size: 12 }))
+                                      .children(Icon(h, { name: "external-link", size: 14 }))
                                   : null
                               )
                             )
@@ -1722,7 +1722,7 @@ export const PullRequestReviewPane = Html.component({
                 ? h.a
                     .class("inline-flex items-center gap-1 text-secondary hover:text-primary")
                     .attrs({ href: detail.url, target: "_blank", rel: "noopener noreferrer" })
-                    .children(h.span(`Open on ${forgeLabel}`), Icon(h, { name: "external-link", size: 11 }))
+                    .children(h.span(`Open on ${forgeLabel}`), Icon(h, { name: "external-link", size: 14 }))
                 : null
             )
           )

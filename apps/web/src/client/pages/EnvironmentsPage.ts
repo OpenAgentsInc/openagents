@@ -329,7 +329,7 @@ const environmentSheet = <Msg>(h: Html.H<Msg>, options: EnvironmentSheetOptions<
                   "data-testid": `${p}-remove-repo-${repo.slug}`
                 },
                 onClick: options.onRemoveRepo(repo.slug),
-                children: Icon(h, { name: "x", size: 12 })
+                children: Icon(h, { name: "x", size: 14 })
               })
             )
         ),
@@ -399,7 +399,7 @@ const environmentSheet = <Msg>(h: Html.H<Msg>, options: EnvironmentSheetOptions<
                   size: "2xs",
                   attrs: { "data-testid": `${p}-quick-repo-${slug}` },
                   onClick: quick(slug),
-                  children: [Icon(h, { name: "plus", size: 11 }), h.span(slug)]
+                  children: [Icon(h, { name: "plus", size: 14 }), h.span(slug)]
                 })
               )
             )

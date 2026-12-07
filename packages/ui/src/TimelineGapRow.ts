@@ -84,7 +84,7 @@ export const renderTimelineGapRow = <Msg>(
           },
           onClick,
           children: [
-            !isLoading ? Icon(h, { name: "chevron-up", size: 12 }) : null,
+            !isLoading ? Icon(h, { name: "chevron-up", size: 14 }) : null,
             h.span.class("font-medium text-primary").children(label),
             h.span.class("text-xs text-tertiary").children(rangeLabel)
           ]

@@ -229,7 +229,7 @@ export const renderActiveSessionChatMain = (
             })
             .children(
               h.span.class("inline-flex min-w-0 items-center gap-1.5 truncate").children(
-                Icon(h, { name: "git-branch", size: 12, className: "shrink-0 text-tertiary" }),
+                Icon(h, { name: "git-branch", size: 14, className: "shrink-0 text-tertiary" }),
                 h.span
                   .class("truncate")
                   .children(`Previous environment unavailable · using ${activeEnv.name}`)
@@ -788,7 +788,7 @@ export const renderActiveSessionChatMain = (
               h.div.class("flex items-center gap-2 min-w-0 flex-1").children(
                 Icon(h, {
                   name: "columns",
-                  size: 13,
+                  size: 14,
                   className: "shrink-0 text-tertiary"
                 }),
                 Select(h, {
@@ -819,7 +819,7 @@ export const renderActiveSessionChatMain = (
                     "data-testid": "split-thread-swap-btn"
                   },
                   onClick: AppMessage.SwappedSplitThreads(),
-                  children: Icon(h, { name: "rotate-cw", size: 13 })
+                  children: Icon(h, { name: "rotate-cw", size: 14 })
                 }),
                 Button(h, {
                   color: "secondary",
@@ -832,7 +832,7 @@ export const renderActiveSessionChatMain = (
                     "data-testid": "split-thread-close-btn"
                   },
                   onClick: AppMessage.ClosedSplitThread(),
-                  children: Icon(h, { name: "x", size: 13 })
+                  children: Icon(h, { name: "x", size: 14 })
                 })
               )
             ),

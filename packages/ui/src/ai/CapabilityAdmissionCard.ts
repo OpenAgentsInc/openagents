@@ -164,7 +164,7 @@ export const CapabilityAdmissionCard = Html.component({
           h.div.class("flex min-w-0 items-center gap-2").children(
             Icon(h, {
               name: req.status === "approved" ? "check" : "minus",
-              size: 13,
+              size: 14,
               className: "shrink-0 text-tertiary"
             }),
             h.span.class("truncate font-medium text-primary").children(req.name),
@@ -321,7 +321,7 @@ export const CapabilityAdmissionCard = Html.component({
               attrs: { "data-testid": "capability-approve-btn" },
               onClick: CapabilityAdmissionCardMessage.ClickedApprove(),
               children: [
-                Icon(h, { name: "check", size: 12 }),
+                Icon(h, { name: "check", size: 14 }),
                 h.span("Approve operational grant")
               ]
             })

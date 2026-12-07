@@ -648,7 +648,7 @@ export const ProjectConnectorsPanel = Html.component({
                 "data-testid": "custom-mcp-close-btn"
               },
               onClick: ProjectConnectorsPanelMessage.ClickedCancelCustomForm(),
-              children: Icon(h, { name: "x", size: 12 })
+              children: Icon(h, { name: "x", size: 14 })
             })
           ),
           Input(h, {
@@ -767,7 +767,7 @@ export const ProjectConnectorsPanel = Html.component({
               placeholder: "Search connectors",
               size: "sm",
               clearable: true,
-              startAdornment: Icon(h, { name: "search", size: 13 }),
+              startAdornment: Icon(h, { name: "search", size: 14 }),
               ariaLabel: "Search connectors",
               testId: "connector-search-input",
               onInput: (value) => ProjectConnectorsPanelMessage.UpdatedSearch({ value }),

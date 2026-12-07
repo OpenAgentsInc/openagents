@@ -183,7 +183,7 @@ export const renderMentionPopover = <Msg>(
             h.span.class("oa-mention-row-main").children(
               Icon(h, {
                 name: popoverItemIcon(item),
-                size: 13,
+                size: 14,
                 className: "shrink-0 opacity-75"
               }),
               h.span.class("oa-mention-row-label").children(item.label)

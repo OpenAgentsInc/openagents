@@ -100,7 +100,7 @@ export const SideChatPane = Html.component({
         h.div.class("flex items-center justify-between gap-2 px-3 py-2 border-b border-subtle shrink-0").children(
           h.div.class("min-w-0 flex-1").children(
             h.div.class("flex items-center gap-1.5 text-xs font-medium text-primary truncate").children(
-              Icon(h, { name: "message-square", size: 13 }),
+              Icon(h, { name: "message-square", size: 14 }),
               h.span.class("truncate").children(title || "Side chat")
             ),
             h.div.class("text-xs text-tertiary truncate").children(
@@ -122,7 +122,7 @@ export const SideChatPane = Html.component({
                     })
                   )
                   .children(
-                    Icon(h, { name: "arrow-up-right", size: 12 }),
+                    Icon(h, { name: "arrow-up-right", size: 14 }),
                     "Open thread"
                   )
               : primitiveButton(h)
@@ -135,7 +135,7 @@ export const SideChatPane = Html.component({
                   .prop("disabled", Boolean(promoting) || !hasMessages)
                   .on("click", SideChatPaneMessage.ClickedPromote())
                   .children(
-                    Icon(h, { name: "git-fork", size: 12 }),
+                    Icon(h, { name: "git-fork", size: 14 }),
                     promoting ? "Promoting…" : "Promote to thread"
                   ),
             hasMessages
@@ -148,7 +148,7 @@ export const SideChatPane = Html.component({
                     "data-testid": "side-chat-clear-btn"
                   })
                   .on("click", SideChatPaneMessage.ClickedClear())
-                  .children(Icon(h, { name: "trash", size: 12 }))
+                  .children(Icon(h, { name: "trash", size: 14 }))
               : null
           )
         ),
@@ -190,7 +190,7 @@ export const SideChatPane = Html.component({
                           })
                           .on("click", SideChatPaneMessage.ClickedSendToMain({ text: msg.text }))
                           .children(
-                            Icon(h, { name: "corner-down-left", size: 11 }),
+                            Icon(h, { name: "corner-down-left", size: 14 }),
                             "Insert in main chat"
                           )
                       )
@@ -245,7 +245,7 @@ export const SideChatPane = Html.component({
               })
               .prop("disabled", model.draft.trim().length === 0 || Boolean(streaming))
               .on("click", SideChatPaneMessage.Submitted())
-              .children(Icon(h, { name: "arrow-up", size: 13 }))
+              .children(Icon(h, { name: "arrow-up", size: 14 }))
           )
         )
       )

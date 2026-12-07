@@ -1274,7 +1274,7 @@ export const PreviewPane = Html.component({
                 uniform: true,
                 attrs: { "aria-label": "Dismiss preview error" },
                 onClick: PreviewPaneMessage.DismissedError(),
-                children: Icon(h, { name: "x", size: 11 })
+                children: Icon(h, { name: "x", size: 14 })
               })
             )
           : null,
@@ -1286,7 +1286,7 @@ export const PreviewPane = Html.component({
             )
             .attrs({ role: "status", "data-testid": "preview-attached-status" })
             .children(
-              Icon(h, { name: "check", size: 12 }),
+              Icon(h, { name: "check", size: 14 }),
               h.span(model.lastAttachedSummary)
             )
           : null,
@@ -1305,7 +1305,7 @@ export const PreviewPane = Html.component({
                     size: "2xs",
                     attrs: { "data-testid": "preview-mode-pick" },
                     onClick: PreviewPaneMessage.SelectedInteractionMode({ mode: "pick" }),
-                    children: [Icon(h, { name: "crosshair", size: 11 }), h.span("Element")]
+                    children: [Icon(h, { name: "crosshair", size: 14 }), h.span("Element")]
                   }),
                   Button(h, {
                     color: model.interactionMode === "region" ? "primary" : "secondary",
@@ -1313,7 +1313,7 @@ export const PreviewPane = Html.component({
                     size: "2xs",
                     attrs: { "data-testid": "preview-mode-region" },
                     onClick: PreviewPaneMessage.SelectedInteractionMode({ mode: "region" }),
-                    children: [Icon(h, { name: "square", size: 11 }), h.span("Region")]
+                    children: [Icon(h, { name: "square", size: 14 }), h.span("Region")]
                   }),
                   Button(h, {
                     color: model.interactionMode === "stroke" ? "primary" : "secondary",
@@ -1321,7 +1321,7 @@ export const PreviewPane = Html.component({
                     size: "2xs",
                     attrs: { "data-testid": "preview-mode-stroke" },
                     onClick: PreviewPaneMessage.SelectedInteractionMode({ mode: "stroke" }),
-                    children: [Icon(h, { name: "pencil", size: 11 }), h.span("Stroke")]
+                    children: [Icon(h, { name: "pencil", size: 14 }), h.span("Stroke")]
                   })
                 ),
                 h.div.class("flex items-center gap-1").children(
@@ -1562,7 +1562,7 @@ export const PreviewPane = Html.component({
                           .class(
                             "inline-flex items-center justify-center rounded-full border border-default bg-surface p-0.5 text-primary"
                           )
-                          .children(Icon(h, { name: "mouse-pointer", size: 11 })),
+                          .children(Icon(h, { name: "mouse-pointer", size: 14 })),
                         h.span
                           .class(
                             "whitespace-nowrap rounded border border-default bg-surface px-1.5 py-0.5 text-xs text-primary"
@@ -1712,7 +1712,7 @@ export const PreviewMiniPlayer = Html.component({
           )
           .children(
             h.div.class("flex min-w-0 items-center gap-1.5").children(
-              Icon(h, { name: "monitor", size: 12, className: "shrink-0 text-tertiary" }),
+              Icon(h, { name: "monitor", size: 14, className: "shrink-0 text-tertiary" }),
               h.span.class("truncate font-mono text-xs text-primary").children(
                 session.title || session.url
               )
@@ -1728,7 +1728,7 @@ export const PreviewMiniPlayer = Html.component({
                   "data-testid": "mini-player-expand-btn"
                 },
                 onClick: PreviewMiniPlayerMessage.ClickedExpand(),
-                children: Icon(h, { name: "maximize-2", size: 11 })
+                children: Icon(h, { name: "maximize-2", size: 14 })
               }),
               Button(h, {
                 color: "secondary",
@@ -1740,7 +1740,7 @@ export const PreviewMiniPlayer = Html.component({
                   "data-testid": "mini-player-close-btn"
                 },
                 onClick: PreviewMiniPlayerMessage.ClickedClose(),
-                children: Icon(h, { name: "x", size: 11 })
+                children: Icon(h, { name: "x", size: 14 })
               })
             )
           ),

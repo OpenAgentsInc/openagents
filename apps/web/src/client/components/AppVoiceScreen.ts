@@ -667,7 +667,7 @@ export const renderAppVoiceMiniPill = <Msg>(
               title: voice.muted ? "Unmute" : "Mute"
             },
             onClick: cb.onToggleMute,
-            children: Icon(h, { name: voice.muted ? "mic-off" : "mic", size: 12 })
+            children: Icon(h, { name: voice.muted ? "mic-off" : "mic", size: 14 })
           })
         : null,
       Button(h, {
@@ -682,7 +682,7 @@ export const renderAppVoiceMiniPill = <Msg>(
           title: "End voice"
         },
         onClick: cb.onDisconnect,
-        children: Icon(h, { name: "stop", size: 11 })
+        children: Icon(h, { name: "stop", size: 14 })
       })
     )
 }

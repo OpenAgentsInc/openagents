@@ -239,7 +239,7 @@ export const AssistantSelectionToolbar = Html.component({
                   .on("mousedown", () => undefined, { preventDefault: true })
                   .on("click", () => AssistantSelectionToolbarMessage.ClickedCite())
                   .children(
-                    Icon(h, { name: "quote", size: 12 }),
+                    Icon(h, { name: "quote", size: 14 }),
                     h.span(sel.tooLong ? "Shorten selection" : "Cite in composer")
                   )
               )

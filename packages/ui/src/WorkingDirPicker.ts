@@ -144,9 +144,9 @@ export const WorkingDirPicker = Html.component({
               })
             })
             .children(
-              Icon(h, { name: "folder", size: 12, className: "oa-cwd-trigger-icon" }),
+              Icon(h, { name: "folder", size: 14, className: "oa-cwd-trigger-icon" }),
               h.span.class("oa-cwd-trigger-label").children(triggerLabel),
-              Icon(h, { name: "chevron-down", size: 12, className: "oa-cwd-trigger-chevron" })
+              Icon(h, { name: "chevron-down", size: 14, className: "oa-cwd-trigger-chevron" })
             ),
           menu.positioner(h.div.class("oa-positioner")).children(
             menu
@@ -170,7 +170,7 @@ export const WorkingDirPicker = Html.component({
                       value: dir
                     })
                     .children(
-                      Icon(h, { name: "folder", size: 13, className: "oa-cwd-item-icon" }),
+                      Icon(h, { name: "folder", size: 14, className: "oa-cwd-item-icon" }),
                       h.span.class("oa-cwd-item-main").children(
                         h.span.class("oa-cwd-item-name").children(label),
                         prettyPath !== label
@@ -178,7 +178,7 @@ export const WorkingDirPicker = Html.component({
                           : null
                       ),
                       isActive
-                        ? Icon(h, { name: "check", size: 13, className: "oa-cwd-item-check" })
+                        ? Icon(h, { name: "check", size: 14, className: "oa-cwd-item-check" })
                         : null
                     )
                 }),
@@ -193,7 +193,7 @@ export const WorkingDirPicker = Html.component({
                     value: BROWSE_VALUE
                   })
                   .children(
-                    Icon(h, { name: "folder-plus", size: 13, className: "oa-cwd-item-icon" }),
+                    Icon(h, { name: "folder-plus", size: 14, className: "oa-cwd-item-icon" }),
                     h.span.class("oa-cwd-item-name").children("Choose folder…")
                   )
               )

@@ -168,7 +168,7 @@ export const renderContextChip = <Msg>(
           : isWebReader
             ? "globe"
             : contextChipIconName(chip.kind),
-        size: 12,
+        size: 14,
         className: "shrink-0 opacity-75"
       }),
       thumbDataUrl && thumbDataUrl.startsWith("data:image/")
@@ -188,7 +188,7 @@ export const renderContextChip = <Msg>(
               "data-testid": "composer-context-chip-remove"
             })
             .on("click", () => onRemove(chip.id))
-            .children(Icon(h, { name: "x", size: 11 }))
+            .children(Icon(h, { name: "x", size: 14 }))
         : null
     )
 }
@@ -248,7 +248,7 @@ export const renderFileAttachmentChip = <Msg>(
               "data-testid": "composer-file-attachment-remove"
             })
             .on("click", () => onRemove(file.id))
-            .children(Icon(h, { name: "x", size: 11 }))
+            .children(Icon(h, { name: "x", size: 14 }))
         : null
     )
 }

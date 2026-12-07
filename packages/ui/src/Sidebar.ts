@@ -453,7 +453,7 @@ export const SidebarPrimaryAction = <Msg>(
         h.div.attrs({ "data-slot": "sidebar-menu-button-content" }).children(
           h.span
             .attrs({ "data-slot": "sidebar-menu-button-icon" })
-            .children(Icon(h, { name: options.icon, size: 15 })),
+            .children(Icon(h, { name: options.icon, size: 16 })),
           hasSubtitle
             ? h.div.attrs({ "data-slot": "sidebar-menu-button-two-line-content" }).children(
                 h.div
@@ -514,7 +514,7 @@ export const SidebarGroup = <Msg>(
             ? h.span
               .attrs({ "data-slot": "sidebar-group-icon" })
               .class("inline-flex w-5 shrink-0 items-center justify-center")
-              .children(Icon(h, { name: options.icon, size: 13 }))
+              .children(Icon(h, { name: options.icon, size: 14 }))
             : null,
           h.span.class("oa-text-12 font-medium truncate").children(options.label),
           h.span
@@ -522,7 +522,7 @@ export const SidebarGroup = <Msg>(
               "data-slot": "sidebar-group-chevron",
               "data-collapsed": String(isCollapsed)
             })
-            .children(Icon(h, { name: "chevron-right", size: 12 }))
+            .children(Icon(h, { name: "chevron-right", size: 14 }))
         ),
         options.actions && options.actions.length > 0
           ? h.div
@@ -918,7 +918,7 @@ export const SidebarAccountMenu = Html.component({
                             h.span.class("inline-flex min-w-0 items-center gap-2").children(
                               Icon(h, {
                                 name: ws.icon,
-                                size: 13,
+                                size: 14,
                                 className: "shrink-0 text-secondary"
                               }),
                               h.span.class("truncate").children(ws.label)
@@ -926,7 +926,7 @@ export const SidebarAccountMenu = Html.component({
                             ws.active
                               ? Icon(h, {
                                   name: "check",
-                                  size: 13,
+                                  size: 14,
                                   className: "shrink-0 text-primary"
                                 })
                               : null

@@ -135,7 +135,7 @@ export const renderAppProjectForm = <Msg>(
                   uniform: true,
                   attrs: { "aria-label": `Remove ${repo}` },
                   onClick: cb.onRemoveRepo(repo),
-                  children: Icon(h, { name: "x", size: 12 })
+                  children: Icon(h, { name: "x", size: 14 })
                 })
               })
             )
@@ -160,7 +160,7 @@ export const renderAppProjectForm = <Msg>(
             disabled: state.projectRepoInput.trim().length === 0,
             attrs: { "data-testid": "app-project-add-repo-btn" },
             onClick: cb.onAddRepo(),
-            children: [Icon(h, { name: "plus", size: 13 }), h.span("Add")]
+            children: [Icon(h, { name: "plus", size: 14 }), h.span("Add")]
           })
         ),
         quickRepos.length > 0
@@ -173,7 +173,7 @@ export const renderAppProjectForm = <Msg>(
                 color: "secondary",
                 attrs: { "data-testid": `app-project-quick-repo-${slug}` },
                 onClick: cb.onQuickAddRepo(slug),
-                children: [Icon(h, { name: "plus", size: 12 }), h.span(slug)]
+                children: [Icon(h, { name: "plus", size: 14 }), h.span(slug)]
               })
             )
           )
@@ -368,7 +368,7 @@ export const renderAppProjectsPane = <Msg>(
                   value: state.projectSearch,
                   placeholder: "Search",
                   size: "xs",
-                  startAdornment: Icon(h, { name: "search", size: 12 }),
+                  startAdornment: Icon(h, { name: "search", size: 14 }),
                   ariaLabel: "Search projects",
                   testId: "app-projects-search-input",
                   onInput: (v) => cb.onSearchChange(v)

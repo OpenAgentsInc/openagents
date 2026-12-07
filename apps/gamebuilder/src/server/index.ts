@@ -371,13 +371,13 @@ export const createGameBuilderServer = async (
           }
           const simState = fromWorldSnapshot(snap)
           if (isActorBanned(simState, actorId, pubKey)) {
-            sendJson(res, 403, { error: "You are banned from this world.", code: "BANNED" })
+            sendJson(res, 403, { error: "Access denied.", code: "BANNED" })
             return
           }
           const role = getActorRole(simState, actorId)
           if (simState.manifest.accessState === "locked" && !isAdminRole(role)) {
             sendJson(res, 403, {
-              error: "This world is currently locked by the owner.",
+              error: "World is locked.",
               code: "WORLD_LOCKED"
             })
             return
@@ -454,7 +454,7 @@ export const createGameBuilderServer = async (
         const requestId = decodeURIComponent(parentGetMatch[1]!)
         const par = await db.getParentApproval(requestId)
         if (!par) {
-          sendJson(res, 404, { error: "Parent approval request not found" })
+          sendJson(res, 404, { error: "Approval request not found." })
           return
         }
         sendJson(res, 200, { request: par })
@@ -467,7 +467,7 @@ export const createGameBuilderServer = async (
         const decision = body.decision === "denied" ? "denied" : "approved"
         const resolved = await manager.resolveParentRequest(requestId, decision)
         if (!resolved) {
-          sendJson(res, 404, { error: "Parent approval request not found" })
+          sendJson(res, 404, { error: "Approval request not found." })
           return
         }
         sendJson(res, 200, { ok: true, request: resolved })

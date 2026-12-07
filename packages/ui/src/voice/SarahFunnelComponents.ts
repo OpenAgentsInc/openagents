@@ -89,7 +89,7 @@ export const SarahEmployeeCardView = <Msg>(h: Html.H<Msg>) =>
         h.ul.class("oa-sarah-employee-list").children(
           ...SARAH_EMPLOYEE_CARD.canDo.map((line, i) =>
             h.li.key(`can-${i}`).class("oa-sarah-employee-item oa-sarah-employee-can").children(
-              Icon(h, { name: "check", size: 12 }),
+              Icon(h, { name: "check", size: 14 }),
               h.span(line)
             )
           )
@@ -97,7 +97,7 @@ export const SarahEmployeeCardView = <Msg>(h: Html.H<Msg>) =>
         h.ul.class("oa-sarah-employee-list").children(
           ...SARAH_EMPLOYEE_CARD.cannotDo.map((line, i) =>
             h.li.key(`cant-${i}`).class("oa-sarah-employee-item oa-sarah-employee-cant").children(
-              Icon(h, { name: "x", size: 12 }),
+              Icon(h, { name: "x", size: 14 }),
               h.span(line)
             )
           )
@@ -153,7 +153,7 @@ export const TlsProbeBarView = <Msg>(h: Html.H<Msg>, props: TlsProbeBarProps<Msg
             disabled: props.domainDraft.trim().length === 0,
             attrs: { "data-testid": "sarah-tls-probe-btn" },
             onClick: props.onRunProbe,
-            children: [Icon(h, { name: "globe", size: 12 }), h.span("Probe TLS")]
+            children: [Icon(h, { name: "globe", size: 14 }), h.span("Probe TLS")]
           })
         ),
         props.probes.length > 0
@@ -220,7 +220,7 @@ function renderSurfaceCard<Msg>(h: Html.H<Msg>, surface: ExposureSurfaceAssessme
       h.p.class("oa-sarah-surface-summary").children(surface.summary),
       surface.alreadySafe
         ? h.div.class("oa-sarah-surface-safe").children(
-            Icon(h, { name: "check-circle", size: 12 }),
+            Icon(h, { name: "check-circle", size: 14 }),
             h.span(surface.alreadySafe)
           )
         : null,
@@ -272,7 +272,7 @@ export const QuantumExposureScorecardView = <Msg>(
               color: "secondary",
               attrs: { "data-testid": "sarah-download-brief-btn" },
               onClick: props.onDownloadBrief,
-              children: [Icon(h, { name: "arrow-down", size: 11 }), h.span("Brief (.md)")]
+              children: [Icon(h, { name: "arrow-down", size: 14 }), h.span("Brief (.md)")]
             })
           )
         ),
@@ -287,7 +287,7 @@ export const QuantumExposureScorecardView = <Msg>(
               attrs: { "data-testid": "sarah-open-repo-audit-btn" },
               onClick: props.onOpenRepoAudit,
               children: [
-                Icon(h, { name: "git-branch", size: 13 }),
+                Icon(h, { name: "git-branch", size: 14 }),
                 h.span(
                   props.repoConnectedSlug
                     ? `Repo Attached (${props.repoConnectedSlug}) · Open Workspace Chat`
@@ -304,7 +304,7 @@ export const QuantumExposureScorecardView = <Msg>(
                   onClick: () => props.onViewRecommendedOffer(recOffer.id),
                   children: [
                     h.span(`${recOffer.title} (${recOffer.priceDisplayUsd})`),
-                    Icon(h, { name: "arrow-up-right", size: 11 })
+                    Icon(h, { name: "arrow-up-right", size: 14 })
                   ]
                 })
               : null
@@ -433,7 +433,7 @@ export const SarahServiceCatalogView = <Msg>(
             h.p.class("oa-sarah-deal-summary").children(selected.summary),
             h.ul.class("oa-sarah-deal-deliverables").children(
               ...selected.deliverables.map((item, idx) =>
-                h.li.key(`deliv-${idx}`).children(Icon(h, { name: "check", size: 12 }), h.span(item))
+                h.li.key(`deliv-${idx}`).children(Icon(h, { name: "check", size: 14 }), h.span(item))
               )
             ),
             props.activeQuote
@@ -485,7 +485,7 @@ export const SarahServiceCatalogView = <Msg>(
                 attrs: { "data-testid": "sarah-send-brief-btn" },
                 onClick: props.onSaveLeadAndSendBrief,
                 children: [
-                  Icon(h, { name: "file-text", size: 12 }),
+                  Icon(h, { name: "file-text", size: 14 }),
                   h.span(props.leadSaved ? "Update & Email Brief" : "Email Quantum Brief")
                 ]
               }),
@@ -505,7 +505,7 @@ export const SarahServiceCatalogView = <Msg>(
                           ? "Open OpenAgentsInc/pqc"
                           : "Open OpenAgents"
                       ),
-                      Icon(h, { name: "arrow-up-right", size: 12 })
+                      Icon(h, { name: "arrow-up-right", size: 14 })
                     ]
                   })
                 : selected.selfCloseable
@@ -517,7 +517,7 @@ export const SarahServiceCatalogView = <Msg>(
                       attrs: { "data-testid": "sarah-create-checkout-btn" },
                       onClick: props.onRequestCheckoutLink,
                       children: [
-                        Icon(h, { name: "credit-card", size: 12 }),
+                        Icon(h, { name: "credit-card", size: 14 }),
                         h.span(`Lock In (${selected.priceDisplayUsd} USD)`)
                       ]
                     })
@@ -529,7 +529,7 @@ export const SarahServiceCatalogView = <Msg>(
                       attrs: { "data-testid": "sarah-escalate-founder-btn" },
                       onClick: props.onEscalateToFounder,
                       children: [
-                        Icon(h, { name: "user", size: 12 }),
+                        Icon(h, { name: "user", size: 14 }),
                         h.span("Escalate to Founder (Chris)")
                       ]
                     })
@@ -554,7 +554,7 @@ export const SarahServiceCatalogView = <Msg>(
                       attrs: { "data-testid": "sarah-stripe-payment-anchor" },
                       children: [
                         h.span(`Proceed to USD Checkout (${selected.priceDisplayUsd})`),
-                        Icon(h, { name: "external-link", size: 12 })
+                        Icon(h, { name: "external-link", size: 14 })
                       ]
                     })
                   )
@@ -677,7 +677,7 @@ export const SarahPqcKnowledgeSourcesView = <Msg>(
                     color: "secondary",
                     href: cit.url,
                     external: true,
-                    children: [h.span(cit.label), Icon(h, { name: "external-link", size: 11 })]
+                    children: [h.span(cit.label), Icon(h, { name: "external-link", size: 14 })]
                   })
                 )
               )

@@ -170,7 +170,7 @@ export const HtmlRenderFrame = Html.component({
           )
           .children(
             h.div.class("flex min-w-0 items-center gap-2").children(
-              Icon(h, { name: "eye", size: 13, className: "shrink-0 text-tertiary" }),
+              Icon(h, { name: "eye", size: 14, className: "shrink-0 text-tertiary" }),
               h.span
                 .class("truncate text-xs font-medium text-primary")
                 .attrs({ "data-testid": "html-render-title" })
@@ -198,7 +198,7 @@ export const HtmlRenderFrame = Html.component({
               },
               onClick: HtmlRenderFrameMessage.OpenedFullscreen(),
               children: [
-                Icon(h, { name: "maximize-2", size: 12 }),
+                Icon(h, { name: "maximize-2", size: 14 }),
                 h.span("Expand")
               ]
             })
@@ -244,7 +244,7 @@ export const HtmlRenderFrame = Html.component({
                       "data-testid": "html-render-zoom-out"
                     },
                     onClick: HtmlRenderFrameMessage.ZoomedOut(),
-                    children: Icon(h, { name: "minus", size: 12 })
+                    children: Icon(h, { name: "minus", size: 14 })
                   }),
                   Button(h, {
                     color: "secondary",
@@ -270,7 +270,7 @@ export const HtmlRenderFrame = Html.component({
                       "data-testid": "html-render-zoom-in"
                     },
                     onClick: HtmlRenderFrameMessage.ZoomedIn(),
-                    children: Icon(h, { name: "plus", size: 12 })
+                    children: Icon(h, { name: "plus", size: 14 })
                   })
                 )
               ),

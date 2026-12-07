@@ -1056,7 +1056,7 @@ export const ProjectSettingsModal = Html.component({
                 uniform: true,
                 attrs: { "aria-label": `Remove ${repo.slug}` },
                 onClick: ProjectSettingsModalMessage.RemovedRepo({ slug: repo.slug }),
-                children: Icon(h, { name: "x", size: 12 })
+                children: Icon(h, { name: "x", size: 14 })
               })
             })
           }),

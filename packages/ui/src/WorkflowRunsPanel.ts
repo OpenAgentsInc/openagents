@@ -398,7 +398,7 @@ export const WorkflowRunsPanel = Html.component({
                     )
                     .children(
                       h.span(link.label),
-                      Icon(h, { name: "external-link", size: 11 })
+                      Icon(h, { name: "external-link", size: 14 })
                     )
                 )
               )
@@ -453,7 +453,7 @@ export const WorkflowRunsPanel = Html.component({
                   onClick: WorkflowRunsPanelMessage.ClickedOpenThread({
                     threadId: q.threadId
                   }),
-                  children: [h.span("Open thread"), Icon(h, { name: "arrow-up-right", size: 11 })]
+                  children: [h.span("Open thread"), Icon(h, { name: "arrow-up-right", size: 14 })]
                 })
               : null
           ),
@@ -509,7 +509,7 @@ export const WorkflowRunsPanel = Html.component({
         .class(
           `relative z-10 flex size-5 shrink-0 items-center justify-center rounded-full border ${ringClass}`
         )
-        .children(Icon(h, { name: iconName, size: 11 }))
+        .children(Icon(h, { name: iconName, size: 14 }))
     }
 
     const renderStepDetailCard = (run: WorkflowRunView, step: WorkflowStepView) => {
@@ -529,7 +529,7 @@ export const WorkflowRunsPanel = Html.component({
                       : step.kind === "sleep" || step.kind === "queue" || step.kind === "wait"
                         ? "clock"
                         : "code",
-                size: 13
+                size: 14
               }),
               h.span.class("truncate text-xs font-semibold text-primary").children(step.name),
               Badge(h, {
@@ -554,7 +554,7 @@ export const WorkflowRunsPanel = Html.component({
                     }),
                     children: [
                       h.span(step.status === "running" ? "Watch live" : "Transcript"),
-                      Icon(h, { name: "arrow-up-right", size: 11 })
+                      Icon(h, { name: "arrow-up-right", size: 14 })
                     ]
                   })
                 : null
@@ -826,7 +826,7 @@ export const WorkflowRunsPanel = Html.component({
                       onClick: WorkflowRunsPanelMessage.ClickedCancelRun({
                         runId: run.runId
                       }),
-                      children: [Icon(h, { name: "stop", size: 10 }), h.span("Stop")]
+                      children: [Icon(h, { name: "stop", size: 14 }), h.span("Stop")]
                     })
                   : null
               )
@@ -855,7 +855,7 @@ export const WorkflowRunsPanel = Html.component({
                 .children(
                   h.div.class("flex items-center justify-between gap-2").children(
                     h.div.class("flex items-center gap-1.5").children(
-                      Icon(h, { name: "alert-circle", size: 13 }),
+                      Icon(h, { name: "alert-circle", size: 14 }),
                       h.span.class("text-xs font-semibold text-primary").children(
                         `Paused (${run.pauses} pause${run.pauses === 1 ? "" : "s"})`
                       )

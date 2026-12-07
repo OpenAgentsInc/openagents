@@ -397,7 +397,7 @@ export const McpElicitationCard = Html.component({
               onClick: McpElicitationCardMessage.ToggledCollapsed(),
               children: Icon(h, {
                 name: model.collapsed ? "chevron-down" : "chevron-up",
-                size: 13
+                size: 14
               })
             })
           )
@@ -432,7 +432,7 @@ export const McpElicitationCard = Html.component({
                               size: "sm",
                               attrs: { "data-testid": "mcp-oauth-open-link" },
                               children: h.span.class("inline-flex items-center gap-1.5").children(
-                                Icon(h, { name: "external-link", size: 13 }),
+                                Icon(h, { name: "external-link", size: 14 }),
                                 "Open login page"
                               )
                             }),
@@ -444,7 +444,7 @@ export const McpElicitationCard = Html.component({
                               attrs: { "data-testid": "mcp-oauth-copy-link" },
                               onClick: McpElicitationCardMessage.ClickedCopyUrl({ url: safeUrl }),
                               children: h.span.class("inline-flex items-center gap-1.5").children(
-                                Icon(h, { name: model.copiedUrl ? "check" : "copy", size: 13 }),
+                                Icon(h, { name: model.copiedUrl ? "check" : "copy", size: 14 }),
                                 model.copiedUrl ? "Copied link" : "Copy link"
                               )
                             })
@@ -489,7 +489,7 @@ export const McpElicitationCard = Html.component({
                               variant: "soft",
                               size: "sm",
                               children: h.span.class("inline-flex items-center gap-1.5").children(
-                                Icon(h, { name: "external-link", size: 13 }),
+                                Icon(h, { name: "external-link", size: 14 }),
                                 "Open consent page"
                               )
                             }),
@@ -500,7 +500,7 @@ export const McpElicitationCard = Html.component({
                               disabled: busy,
                               onClick: McpElicitationCardMessage.ClickedCopyUrl({ url: safeUrl }),
                               children: h.span.class("inline-flex items-center gap-1.5").children(
-                                Icon(h, { name: model.copiedUrl ? "check" : "copy", size: 13 }),
+                                Icon(h, { name: model.copiedUrl ? "check" : "copy", size: 14 }),
                                 model.copiedUrl ? "Copied link" : "Copy link"
                               )
                             })

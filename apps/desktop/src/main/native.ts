@@ -72,9 +72,11 @@ export function showBackgroundNotification(
   if (win && !win.isDestroyed() && win.isFocused()) return
   if (!Notification.isSupported()) return
 
+  const cleanTitle = title.replace(/^OpenAgents\s+/i, "").trim() || title
+  const normalizedBody = body.replace(/\s+/g, " ").trim()
   const notification = new Notification({
-    title,
-    body: body.length > 180 ? `${body.slice(0, 177).trimEnd()}...` : body,
+    title: cleanTitle,
+    body: normalizedBody.length > 80 ? `${normalizedBody.slice(0, 79).trimEnd()}…` : normalizedBody,
     silent: false
   })
   notification.on("click", () => {

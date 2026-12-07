@@ -272,7 +272,7 @@ export const ProjectInteractionsPanel = Html.component({
               attrs: { "data-testid": "new-interaction-toggle-btn" },
               onClick: ProjectInteractionsPanelMessage.ToggledComposer(),
               children: [
-                Icon(h, { name: "plus", size: 11 }),
+                Icon(h, { name: "plus", size: 14 }),
                 h.span(model.composerOpen ? "Close" : "Ask")
               ]
             })
@@ -361,7 +361,7 @@ export const ProjectInteractionsPanel = Html.component({
                     disabled: !canSubmitAsk,
                     attrs: { "data-testid": "ask-submit-btn" },
                     onClick: ProjectInteractionsPanelMessage.SubmittedNewAsk(),
-                    children: [Icon(h, { name: "send", size: 11 }), h.span("Send [ASK]")]
+                    children: [Icon(h, { name: "send", size: 14 }), h.span("Send [ASK]")]
                   })
                 )
               )
@@ -418,7 +418,7 @@ export const ProjectInteractionsPanel = Html.component({
                         }),
                         children: [
                           h.span("Session"),
-                          Icon(h, { name: "chevron-right", size: 11 })
+                          Icon(h, { name: "chevron-right", size: 14 })
                         ]
                       })
                     : null,
@@ -434,7 +434,7 @@ export const ProjectInteractionsPanel = Html.component({
                     onClick: ProjectInteractionsPanelMessage.ClickedWithdraw({
                       interactionId: ixn.interactionId
                     }),
-                    children: Icon(h, { name: "x", size: 11 })
+                    children: Icon(h, { name: "x", size: 14 })
                   })
                 )
               ),
@@ -481,7 +481,7 @@ export const ProjectInteractionsPanel = Html.component({
                             interactionId: ixn.interactionId
                           }),
                           children: [
-                            Icon(h, { name: "check", size: 11 }),
+                            Icon(h, { name: "check", size: 14 }),
                             h.span("Feed into Session")
                           ]
                         })
@@ -560,7 +560,7 @@ export const ProjectInteractionsPanel = Html.component({
                             onClick: ProjectInteractionsPanelMessage.SubmittedFreeformNote({
                               interactionId: ixn.interactionId
                             }),
-                            children: [Icon(h, { name: "send", size: 11 }), h.span("Feed")]
+                            children: [Icon(h, { name: "send", size: 14 }), h.span("Feed")]
                           })
                         )
                       : null

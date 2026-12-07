@@ -236,7 +236,7 @@ export const DesktopComposerDock = <Msg>(
                 ariaLabel: "Cancel queued turn",
                 testId: "dk-composer-queued-dismiss",
                 onClick: options.onDismissQueued,
-                children: Icon(h, { name: "x", size: 12 })
+                children: Icon(h, { name: "x", size: 14 })
               })
             : null
         )
@@ -244,7 +244,7 @@ export const DesktopComposerDock = <Msg>(
     options.quoteText !== undefined && options.quoteText !== null
       ? h.div.key("dock-quote").class("dk-composer-quote").attrs({ "data-testid": "dk-composer-quote" }).children(
           h.div.class("flex items-center gap-2 min-w-0").children(
-            Icon(h, { name: "quote", size: 12 }),
+            Icon(h, { name: "quote", size: 14 }),
             h.span.class("truncate").children(options.quoteText)
           ),
           options.onDismissQuote !== undefined
@@ -255,7 +255,7 @@ export const DesktopComposerDock = <Msg>(
                 ariaLabel: "Remove quote",
                 testId: "dk-composer-quote-dismiss",
                 onClick: options.onDismissQuote,
-                children: Icon(h, { name: "x", size: 12 })
+                children: Icon(h, { name: "x", size: 14 })
               })
             : null
         )
@@ -268,7 +268,7 @@ export const DesktopComposerDock = <Msg>(
               .class("dk-attachment-chip")
               .attrs({ "data-testid": `dk-attachment-${att.id}` })
               .children(
-                Icon(h, { name: att.kind === "image" ? "image" : "file-code", size: 12 }),
+                Icon(h, { name: att.kind === "image" ? "image" : "file-code", size: 14 }),
                 h.span(att.label),
                 options.onRemoveAttachment !== undefined
                   ? primitiveButton(h)
@@ -279,7 +279,7 @@ export const DesktopComposerDock = <Msg>(
                         "data-testid": `dk-attachment-remove-${att.id}`
                       })
                       .on("click", () => options.onRemoveAttachment!(att.id))
-                      .children(Icon(h, { name: "x", size: 11 }))
+                      .children(Icon(h, { name: "x", size: 14 }))
                   : null
               )
           )
@@ -289,11 +289,11 @@ export const DesktopComposerDock = <Msg>(
     h.div.key("dock-chin").class("dk-composer-chin").attrs({ "data-testid": "dk-composer-chin" }).children(
       h.div.class("flex flex-wrap items-center gap-2").children(
         h.span.class("inline-flex items-center gap-1.5").children(
-          Icon(h, { name: "folder", size: 12 }),
+          Icon(h, { name: "folder", size: 14 }),
           h.span.class("font-mono").children(options.workspaceLabel)
         ),
         h.span.class("inline-flex items-center gap-1").children(
-          Icon(h, { name: "git-branch", size: 12 }),
+          Icon(h, { name: "git-branch", size: 14 }),
           h.span.class("font-mono").children(options.branchLabel)
         ),
         DesktopDiffIndicator(h, options.diffAdded, options.diffRemoved, "dk-chin-diff")

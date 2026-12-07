@@ -459,7 +459,7 @@ export const IssuesInboxPane = Html.component({
                       .attrs({ href: selectedIssue.url, target: "_blank", rel: "noopener noreferrer" })
                       .children(
                         h.span(`Open in ${trackerDisplayLabel(selectedIssue.tracker)}`),
-                        Icon(h, { name: "external-link", size: 11 })
+                        Icon(h, { name: "external-link", size: 14 })
                       )
                   : null
               )
@@ -531,7 +531,7 @@ export const IssuesInboxPane = Html.component({
                           onClick: IssuesInboxPaneMessage.ClickedUnlinkThread({
                             conversationId: lt.conversationId
                           }),
-                          children: Icon(h, { name: "x", size: 11 })
+                          children: Icon(h, { name: "x", size: 14 })
                         })
                       )
                   )
@@ -706,7 +706,7 @@ export const IssuesInboxPane = Html.component({
               uniform: true,
               attrs: { "data-testid": "issues-refresh-btn", "aria-label": "Refresh issues" },
               onClick: IssuesInboxPaneMessage.ClickedRefresh(),
-              children: Icon(h, { name: "refresh", size: 13 })
+              children: Icon(h, { name: "refresh", size: 14 })
             }),
             Button(h, {
               color: "primary",

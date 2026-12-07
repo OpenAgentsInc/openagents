@@ -48,7 +48,7 @@ export const AgentSetupAction = <Msg>(
       title: options.copied ? "Copied" : baseLabel
     },
     children: [
-      Icon(h, { name: options.copied ? "check" : "copy", size: 13 }),
+      Icon(h, { name: options.copied ? "check" : "copy", size: 14 }),
       options.iconOnly ? null : h.span.children(activeLabel)
     ]
   })
@@ -73,7 +73,7 @@ export const AgentSetupAction = <Msg>(
       title: "Run"
     },
     children: [
-      Icon(h, { name: "terminal", size: 13 }),
+      Icon(h, { name: "terminal", size: 14 }),
       options.iconOnly ? null : h.span.children("Run")
     ]
   })
