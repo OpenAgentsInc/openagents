@@ -298,7 +298,7 @@ footer{padding:40px 0 80px;color:var(--m);font-size:12px}
 
 <script>
 const $=(s)=>document.querySelector(s);
-const areas=[["Foundations","45 primitives",20],["Website","19",30],["App shell and thread","24",28],["Settings","22",27],["Projects, Teams, Environments","29",28],["Swarm and Qwen4","7",22],["Workbench","12",45],["Desktop kit","6",35],["Gamebuilder","10",22],["Native shells","18",55],["CLI","1",57],["Outbound","8",35],["Brand mark","6",15]];
+const areas=[["Foundations","45 primitives",20],["Website","19",30],["App shell and thread","24",28],["Settings","22",27],["Projects, Teams, Environments","29",28],["Swarm and Qwen4","7",22],["Workbench","12",45],["Desktop kit","6",35],["Gamebuilder","10",22],["Native shells","18",55],["CLI","1",57],["Outbound","8",35],["Brand mark","6",60]];
 $("#areaBars").innerHTML=areas.map(([n,c,v])=>`<div class="bar"><div class="n">${n}<small>${c}</small></div><div class="track"><i style="width:${v}%"></i></div><div class="v num">${v}%</div></div>`).join("");
 
 const measures=[["Drop shadows",157,0],["Hex literals in CSS",1302,0],["Monospace font rules",135,30],["font-mono class uses",298,30],["Badge calls",285,30],["Row descriptions",99,10],["Sizes under 12 px",125,0],["Off-scale radii",93,0],["Uppercase labels",68,0],["Gradients",33,2],["Spinners",30,0],["Emoji",15,0]];
