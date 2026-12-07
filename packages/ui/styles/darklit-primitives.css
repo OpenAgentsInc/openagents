@@ -1147,4 +1147,28 @@
       transition: none;
     }
   }
+
+  /* =============================================
+    ViewDock
+  ============================================= */
+  .oa-view-dock {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  /* The kit marks the open view `aria-selected`. It is the one inverted tile. */
+  .oa-view-dock > .oa-glyph-tile[aria-selected="true"],
+  .oa-view-dock > .oa-glyph-tile[aria-selected="true"]:hover {
+    border-color: transparent;
+    background: var(--_ink-primary);
+    color: var(--_ink-inverse);
+  }
+  .oa-view-dock > .oa-glyph-tile[aria-selected="true"]:focus-visible {
+    outline: 1px solid var(--_hairline-strong);
+    outline-offset: 2px;
+  }
+  .oa-view-dock > .oa-glyph-tile[aria-disabled="true"] {
+    color: var(--_ink-faint);
+    cursor: default;
+  }
 }
