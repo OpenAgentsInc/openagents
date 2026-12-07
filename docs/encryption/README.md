@@ -1,5 +1,8 @@
 # OpenAgents Encryption Architecture, Post-Quantum Strategy & Multi-Device Sync Spec
 
+> [!NOTE]
+> **Public Request for Comment Open:** Start with **[RFC-001 · Securing OpenAgents](./RFC-001-openagents-encryption-and-pqc.md)** for a newcomer-friendly overview of our mission to build the most secure AI system for local and cloud workflows, a complete codebase map for human and AI agent reviewers, open cryptographic design questions, and how to submit feedback.
+
 This directory defines OpenAgents' target encryption architecture across all platforms (**Desktop, Web, iOS, Android, CLI, Daemon, and Pro Cloud / Convex**), unifying:
 
 1. **Four Cryptographic Assurance Levels (`L0` → `L3`)** — progressive defense-in-depth from hardened baseline and hybrid post-quantum transport/identity up to application-layer at-rest encryption, zero-knowledge multi-device E2EE, and hardware-attested Confidential Compute.
@@ -27,6 +30,7 @@ This directory defines OpenAgents' target encryption architecture across all pla
 
 | Document | Scope |
 | :--- | :--- |
+| [RFC-001-openagents-encryption-and-pqc.md](./RFC-001-openagents-encryption-and-pqc.md) | **Public Request for Comment (start here):** Mission, plain-English primer for newcomers, full codebase map for human & AI security agent review, 7 open cryptographic/UX questions, honest milestone table, and disclosure process. |
 | [01-assurance-levels-and-pqc-architecture.md](./01-assurance-levels-and-pqc-architecture.md) | The 4 Cryptographic Assurance Levels (`L0`–`L3`), hybrid PQ standards for TLS/tunnels/updates/identity/JWTs, the `openagents.e2ee.v3` (`OA3E`) streaming key-committing multi-recipient wire format, and password KDF standards (`Argon2id` / `scrypt`). |
 | [02-cloud-kms-and-cmek-spec.md](./02-cloud-kms-and-cmek-spec.md) | GCP Cloud KMS Envelope Encryption (`VaultCryptoV2`), DEK/KEK hierarchy, 5-minute zeroized RAM cache, 90-day auto-rotation, Enterprise BYOK/CMEK (`cmkKeyId`) cryptographic kill-switch, HSM-backed PQ release signing, and Confect schema additions. |
 | [03-at-rest-encryption-and-synced-devices.md](./03-at-rest-encryption-and-synced-devices.md) | Platform-by-platform Layer 1 local at-rest storage design (Desktop SQLite encryption VFS / AEAD, iOS, Android, Web, CLI/Daemon), Layer 2 hybrid PQ multi-device key hierarchy, Passkey PRF / SAS device onboarding, all 5 offline/desynced device protocols, and Local vs. Pro compatibility matrix. |
