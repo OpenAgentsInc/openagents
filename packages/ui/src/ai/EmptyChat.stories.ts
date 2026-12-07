@@ -20,7 +20,7 @@ export default defineStories({
       ),
   stories: {
     Default: {
-      play: ({ play, Locator }) => play.expect(Locator.testId("empty-chat-orb")).toExist()
+      play: ({ play, Locator }) => play.expect(Locator.testId("transcript-empty")).toExist()
     }
   },
   // The orb has no words.

@@ -3,6 +3,7 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { AttachAutoResizeTextarea, autosizeValueSignature } from "../autoResizeTextarea.ts"
 import { Icon } from "../Icon.ts"
+import { RingGlyph } from "../RingGlyph.ts"
 import { primitiveButton, primitiveTextarea } from "../primitives/ControlPrimitives.ts"
 
 export const SideChatMessage = Schema.Struct({
@@ -201,7 +202,7 @@ export const SideChatPane = Html.component({
                   .class("self-start inline-flex items-center gap-1.5 text-xs text-tertiary px-1")
                   .attrs({ "data-testid": "side-chat-streaming" })
                   .children(
-                    Icon(h, { name: "loader", size: 12, className: "animate-spin" }),
+                    RingGlyph(h, { state: "working", size: 12, decorative: true }),
                     "Thinking in side chat…"
                   )
               : null,

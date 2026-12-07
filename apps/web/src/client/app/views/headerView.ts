@@ -191,6 +191,8 @@ export const renderAppHeader = (h: Html.H<AppMsg>, model: AppModel, isBusy: bool
         ? { ring: { state: "working" as const, label: "Working" } }
         : appDocsHeaderRing(model)),
     focus: model.focusMode,
+    onExitFocus: AppMsg.ToggledFocusMode(),
+    exitFocusTestId: "app-exit-focus-btn",
     // The view dock: the views of this one thread. On a phone it sits above the composer.
     ...(isNarrowViewport() ? {} : { dock: renderAppThreadViewDock(h, model) }),
     menu: MoreMenu(h, {

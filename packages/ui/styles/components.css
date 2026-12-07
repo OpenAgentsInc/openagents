@@ -750,7 +750,7 @@
     opacity: 0;
   }
 
-  .oa-btn-loader {
+  .oa-btn-working {
     position: absolute;
     inset: 0;
     z-index: 3;
@@ -1166,7 +1166,7 @@
   }
 
   /* Inside a button the working ring takes the button's text colour. */
-  .oa-btn-loader .oa-ring[data-state="working"] {
+  .oa-btn-working .oa-ring[data-state="working"] {
     border-color: currentcolor;
     border-top-color: transparent;
   }

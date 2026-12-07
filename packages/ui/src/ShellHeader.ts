@@ -36,8 +36,11 @@ export interface ShellHeaderOptions<Msg> {
     | undefined
   /** The one `···`. A `MoreMenu`. */
   readonly menu?: UiSlot<Msg> | undefined
-  /** Focus mode: the menu is hidden. The leading control and the title stay. */
+  /** Focus mode: the menu is hidden. The leading control, title, and exit control stay. */
   readonly focus?: boolean | undefined
+  /** Exits focus mode. Shown at the top right while `focus` is true. */
+  readonly onExitFocus?: Msg | undefined
+  readonly exitFocusTestId?: string | undefined
   readonly className?: string | undefined
   readonly testId?: string | undefined
   /** Extra attributes for the shell that hosts it, such as a slot name. */
@@ -91,12 +94,23 @@ export const ShellHeader = <Msg>(h: Html.H<Msg>, options: ShellHeaderOptions<Msg
           .attrs({ "data-testid": options.titleTestId, title: options.titleHidden === true ? undefined : options.title })
           .children(options.title)
       ),
-      !focus && (options.menu !== undefined || options.dock !== undefined)
+      focus && options.onExitFocus !== undefined
         ? h.div.class("oa-shell-header-end").children(
-          options.dock ?? null,
-          options.menu ?? null
+          h.button
+            .class("oa-shell-header-exit-focus")
+            .attrs({
+              type: "button",
+              "data-testid": options.exitFocusTestId ?? "exit-focus-btn"
+            })
+            .on("click", options.onExitFocus)
+            .children(Icon(h, { name: "minimize-2", size: 14 }), h.span("Exit focus"))
         )
-        : null
+        : !focus && (options.menu !== undefined || options.dock !== undefined)
+          ? h.div.class("oa-shell-header-end").children(
+            options.dock ?? null,
+            options.menu ?? null
+          )
+          : null
     )
   return options.key !== undefined ? header.key(options.key) : header
 }

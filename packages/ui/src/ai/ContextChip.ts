@@ -11,6 +11,7 @@ import {
   type DiffReviewCommentChip
 } from "@openagentsinc/shared/workspace.ts"
 import { Icon, type IconName } from "../Icon.ts"
+import { RingGlyph } from "../RingGlyph.ts"
 import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 
 export const diffReviewCommentToContextChip = (
@@ -229,10 +230,10 @@ export const renderFileAttachmentChip = <Msg>(
     })
     .children(
       file.status === "uploading"
-        ? Icon(h, { name: "loader", size: 12, className: "shrink-0 animate-spin opacity-75" })
+        ? RingGlyph(h, { state: "working", size: 12, decorative: true })
         : Icon(h, {
             name: fileAttachmentIconName(file.category),
-            size: 12,
+            size: 14,
             className: "shrink-0 opacity-75"
           }),
       h.span.class("oa-context-chip-label").children(displayName),

@@ -17,9 +17,9 @@ import {
   Dialog,
   EmptyMessage,
   Input,
-  Kbd,
-  LoadingIndicator
+  Kbd
 } from "@openagentsinc/ui/primitives"
+import { ConnectorTree, type ConnectorTreeNode, RingGlyph } from "@openagentsinc/ui"
 
 export const PaletteActionId = Schema.Literals([
   "new-chat",
@@ -299,6 +299,50 @@ const buildUnifiedEntries = (
   return [...serverHits, ...matchingActions]
 }
 
+const buildPaletteNavTree = (props: CommandPaletteProps): ReadonlyArray<ConnectorTreeNode> => [
+  {
+    id: "threads",
+    label: "Threads",
+    icon: "message-square",
+    children: [
+      { id: "new-chat", label: "New chat" },
+      { id: "find-in-thread", label: "Find" },
+      { id: "open-btw", label: "Side question" },
+      { id: "fork-thread", label: "Fork thread" },
+      { id: "toggle-sidebar", label: props.sidebarOpen ? "Hide sidebar" : "Show sidebar" }
+    ]
+  },
+  { id: "manage-projects", label: "Projects", icon: "layers" },
+  {
+    id: "agents",
+    label: "Agents",
+    icon: "bot",
+    children: [
+      { id: "manage-teams", label: "Teams" },
+      { id: "manage-environments", label: "Environments" },
+      { id: "toggle-live-voice", label: "Live voice" },
+      { id: "toggle-dictation", label: "Dictation" }
+    ]
+  },
+  {
+    id: "settings",
+    label: "Settings",
+    icon: "sliders",
+    children: [
+      { id: "open-settings", label: "General" },
+      { id: "open-credits", label: "Credits" },
+      { id: "open-keybindings", label: "Shortcuts" },
+      {
+        id: "toggle-zen-mode",
+        label: props.activityLogMode === "zen" ? "Exit focus" : "Focus mode"
+      }
+    ]
+  }
+]
+
+const isPaletteActionId = (value: string): value is PaletteActionId =>
+  Schema.is(PaletteActionId)(value)
+
 const iconForSearchHit = (kind: GlobalSearchHit["kind"]): IconName => {
   switch (kind) {
     case "conversation":
@@ -483,8 +527,8 @@ export const CommandPalette = Html.component({
             variant: "soft",
             clearable: true,
             startAdornment: model.searching
-              ? LoadingIndicator(h, { size: 14, label: "Searching" })
-              : Icon(h, { name: "search", size: 15 }),
+              ? RingGlyph(h, { state: "working", size: 14, label: "Searching" })
+              : Icon(h, { name: "search", size: 16 }),
             endAdornment: Kbd(h, "Esc"),
             ariaLabel: "Command palette search",
             testId: "command-palette-input",
@@ -500,16 +544,38 @@ export const CommandPalette = Html.component({
           }),
           !parsed.isEmpty && model.searchResponse !== null
             ? h.div
-                .class("flex items-center gap-2 text-xs tabular-nums text-tertiary px-0.5")
+                .class("flex flex-wrap items-center gap-3 text-xs tabular-nums text-tertiary px-0.5")
                 .attrs({ "data-testid": "command-palette-search-counts" })
                 .children(
-                  `${model.searchResponse.counts.conversations} threads · ${model.searchResponse.counts.projects} projects · ${model.searchResponse.counts.pullRequests} PRs · ${model.searchResponse.counts.settings} settings`,
+                  h.span(`${model.searchResponse.counts.conversations} threads`),
+                  h.span(`${model.searchResponse.counts.projects} projects`),
+                  h.span(`${model.searchResponse.counts.pullRequests} PRs`),
+                  h.span(`${model.searchResponse.counts.settings} settings`),
                   parsed.phrases.length > 0
-                    ? ` · exact: ${parsed.phrases.map((p) => `"${p}"`).join(", ")}`
-                    : ""
+                    ? h.span(`exact: ${parsed.phrases.map((p) => `"${p}"`).join(", ")}`)
+                    : null
                 )
             : null
         ),
+        parsed.isEmpty
+          ? h.div
+              .class("border-b border-subtle px-3 py-2")
+              .attrs({ "data-testid": "command-palette-nav-tree" })
+              .children(
+                ConnectorTree(h, {
+                  key: `command-palette-tree-${props.sidebarOpen}-${props.activityLogMode ?? "show_all"}`,
+                  props: {
+                    label: "Places",
+                    nodes: buildPaletteNavTree(props) as ReadonlyArray<never>,
+                    testId: "command-palette-tree"
+                  },
+                  onEmit: {
+                    Selected: ({ id }) =>
+                      isPaletteActionId(id) ? CommandPaletteMessage.ClickedAction({ action: id }) : undefined
+                  }
+                })
+              )
+          : null,
         h.div
           .class("flex flex-col gap-1 p-2 max-h-96 overflow-y-auto")
           .attrs({ "data-testid": "command-palette-results" })

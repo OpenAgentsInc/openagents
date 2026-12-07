@@ -77,10 +77,12 @@ export const buildAppNavTree = (model: AppModel): ReadonlyArray<ConnectorTreeNod
       children: [
         { id: "settings:profile", label: "Profile" },
         ...(isLocalOnly ? [] : [{ id: "settings:credits", label: "Credits" }]),
-        isLocalOnly ? { id: "settings:login", label: "Log in" } : { id: "settings:logout", label: "Log out" },
-        ...(model.focusMode ? [{ id: "settings:focus", label: "Exit focus" }] : [])
+        isLocalOnly ? { id: "settings:login", label: "Log in" } : { id: "settings:logout", label: "Log out" }
       ]
     },
+    ...(model.focusMode
+      ? [{ id: "settings:focus", label: "Exit focus", icon: "minimize-2" as const }]
+      : [])
   ]
 }
 

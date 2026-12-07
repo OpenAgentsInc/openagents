@@ -65,7 +65,7 @@ export const Button = <Msg, C extends UiChild<Msg>>(
 
   return el.children(
     options.loading
-      ? h.span.class("oa-btn-loader").children(LoadingIndicator(h, { size: 14 }))
+      ? h.span.class("oa-btn-working").children(LoadingIndicator(h, { size: 14 }))
       : null,
     h.span.class("oa-btn-inner").children(options.children)
   )

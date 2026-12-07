@@ -1028,6 +1028,8 @@ export const renderWorkspaceHeader = (
       }
       : {}),
     focus,
+    onExitFocus: AppMessage.ToggledZenMode(),
+    exitFocusTestId: "workspace-exit-focus-btn",
     // The view dock: the views of this one thread.
     ...(ctx.onChatScreen && !model.isMobile
       ? {
@@ -1101,10 +1103,12 @@ export const buildWorkspaceNavTree = (
       children: [
         { id: "settings:general", label: "General" },
         { id: "settings:credits", label: "Credits" },
-        ...(signedIn ? [{ id: "settings:logout", label: "Log out" }] : []),
-        ...(model.activityLogMode === "zen" ? [{ id: "settings:focus", label: "Exit focus" }] : [])
+        ...(signedIn ? [{ id: "settings:logout", label: "Log out" }] : [])
       ]
-    }
+    },
+    ...(model.activityLogMode === "zen"
+      ? [{ id: "settings:focus", label: "Exit focus", icon: "minimize-2" as const }]
+      : [])
   ]
 }
 

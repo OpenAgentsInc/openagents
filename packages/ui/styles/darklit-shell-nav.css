@@ -10,7 +10,8 @@
   /* =============================================
     Icon-only shell controls and `···` menu items
   ============================================= */
-  .oa-shell-header-leading {
+  .oa-shell-header-leading,
+  .oa-shell-header-exit-focus {
     display: inline-flex;
     flex: none;
     align-items: center;
@@ -30,19 +31,34 @@
     transition: background-color var(--oa-dur-fast) var(--oa-ease),
       color var(--oa-dur-fast) var(--oa-ease);
   }
+  .oa-shell-header-exit-focus {
+    width: auto;
+    height: 32px;
+    padding: 0 10px;
+    gap: 6px;
+    font-family: var(--font-sans);
+    font-size: var(--text-ui, 0.8125rem);
+    font-weight: 400;
+    line-height: 18px;
+  }
   @media (pointer: coarse) {
-      .oa-shell-header-leading {
-      width: 44px;
+    .oa-shell-header-leading,
+    .oa-shell-header-exit-focus {
       height: 44px;
+    }
+    .oa-shell-header-leading {
+      width: 44px;
     }
   }
   @media (hover: hover) {
-    .oa-shell-header-leading:hover {
+    .oa-shell-header-leading:hover,
+    .oa-shell-header-exit-focus:hover {
       background: var(--oa-surface-2);
       color: var(--oa-ink-primary);
     }
   }
   .oa-shell-header-leading:focus-visible,
+  .oa-shell-header-exit-focus:focus-visible,
   .oa-sidebar-new:focus-visible {
     outline-color: var(--oa-hairline-strong);
   }

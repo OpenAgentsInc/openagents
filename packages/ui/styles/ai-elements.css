@@ -870,16 +870,6 @@ mark.oa-find-mark[data-find-active="true"] {
   outline-offset: 2px;
 }
 
-[data-slot="act-head-loader"] {
-  display: inline-flex;
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  color: var(--color-text-tertiary);
-}
-
 [data-slot="act-head-summary"] {
   min-width: 0;
   overflow: hidden;

@@ -158,6 +158,23 @@ describe("ShellHeader (#14431, DESIGN-SYSTEM §5.3)", () => {
     expect(html).not.toContain('data-testid="menu"')
   })
 
+  it("shows an Exit focus button in the header when focus is active and onExitFocus is given", async () => {
+    const html = await renderView((h) =>
+      ShellHeader(h, {
+        title: "Fix login",
+        leading: "mark",
+        focus: true,
+        onLeading: noop,
+        onExitFocus: noop,
+        exitFocusTestId: "exit-focus",
+        menu: h.span.attr("data-testid", "menu").children("m")
+      })
+    )
+    expect(html).toContain('data-testid="exit-focus"')
+    expect(visibleText(html)).toContain("Exit focus")
+    expect(html).not.toContain('data-testid="menu"')
+  })
+
   it("has no leading control while the sidebar is open, and can hide its title from sight", async () => {
     const html = await renderView((h) => ShellHeader(h, { title: "OpenAgents", titleHidden: true }))
     expect(html).not.toContain("oa-shell-header-leading")

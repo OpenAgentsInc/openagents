@@ -4,6 +4,7 @@ import { formatVoiceStateLabel } from "@openagentsinc/shared/voice.ts"
 import type { DetectedPasteableWebUrl } from "@openagentsinc/shared/web-reader.ts"
 import type { ContextChipRecord, FileAttachmentRef, ImageAttachment } from "@openagentsinc/shared/wire.ts"
 import { Icon } from "../../Icon.ts"
+import { RingGlyph } from "../../RingGlyph.ts"
 import { renderContextChip, renderFileAttachmentChip } from "../ContextChip.ts"
 import { attachmentPreviewUrl } from "../ImageAttachments.ts"
 import {
@@ -161,11 +162,7 @@ export const renderAttachmentsTray = <Msg>(
                   .class("oa-context-chip")
                   .attrs({ role: "status" })
                   .children(
-                    Icon(h, {
-                      name: "loader",
-                      size: 12,
-                      className: "animate-spin opacity-75"
-                    }),
+                    RingGlyph(h, { state: "working", size: 12, decorative: true }),
                     h.span.class("oa-context-chip-label").children("Extracting file…")
                   )
               : null
@@ -254,11 +251,7 @@ export const renderAttachmentsTray = <Msg>(
                   .class("oa-composer-thumb-loading")
                   .attrs({ role: "status" })
                   .children(
-                    Icon(h, {
-                      name: "loader",
-                      size: 14,
-                      className: "animate-spin text-tertiary"
-                    })
+                    RingGlyph(h, { state: "working", size: 14, decorative: true })
                   )
               : null,
             opts.attachmentError !== null
@@ -342,13 +335,13 @@ export const renderAttachmentsTray = <Msg>(
             .prop("disabled", opts.isIngestingDetectedUrl)
             .on("click", () => opts.onIngestUrl(opts.detectedPasteableUrl!.url))
             .children(
-              Icon(h, {
-                name: opts.isIngestingDetectedUrl ? "loader" : "globe",
-                size: 12,
-                className: opts.isIngestingDetectedUrl
-                  ? "shrink-0 animate-spin opacity-75"
-                  : "shrink-0 opacity-75"
-              }),
+              opts.isIngestingDetectedUrl
+                ? RingGlyph(h, { state: "working", size: 12, decorative: true })
+                : Icon(h, {
+                    name: "globe",
+                    size: 14,
+                    className: "shrink-0 opacity-75"
+                  }),
               h.span.class("oa-context-chip-label").children(
                 opts.isIngestingDetectedUrl
                   ? `Reading ${opts.detectedPasteableUrl.displayPath}…`

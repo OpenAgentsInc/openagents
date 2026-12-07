@@ -2,6 +2,7 @@ import type { Html } from "effect/ui/html"
 import { Badge } from "../Badge.ts"
 import { Button } from "../Button.ts"
 import { Icon } from "../Icon.ts"
+import { RingGlyph } from "../RingGlyph.ts"
 
 export interface OfflineOutboxIndicatorItem {
   readonly id: string
@@ -58,11 +59,13 @@ export const OfflineOutboxIndicator = <M>(
     .children(
       h.div.class("flex flex-wrap items-center justify-between gap-2").children(
         h.div.class("flex min-w-0 items-center gap-2").children(
-          Icon(h, {
-            name: options.syncing ? "loader" : "clock",
-            size: 13,
-            className: options.syncing ? "animate-spin text-primary" : "text-secondary"
-          }),
+          options.syncing
+            ? RingGlyph(h, { state: "working", size: 12, decorative: true })
+            : Icon(h, {
+                name: "clock",
+                size: 14,
+                className: "text-secondary"
+              }),
           h.span.class("truncate font-medium text-primary").children(headline),
           Badge(h, {
             color: failedCount > 0 ? "danger" : "secondary",
