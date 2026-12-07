@@ -590,6 +590,19 @@ export const createStartTurnHandler = (
           MAX_PINNED_CONTEXT_BYTES
         )
       }
+      if (activeTeam !== null) {
+        const teamDocsHint = [
+          "## Team Docs (Living Collaborative Documents)",
+          `Active team: ${activeTeam.name} (teamId: \`${activeTeam.id}\`).`,
+          "You can read, create, and collaboratively edit this team's living docs without locking the user out using the OpenAgents MCP gateway tools (`openagents.docs.list`, `openagents.docs.get`, `openagents.docs.create`, `openagents.docs.edit`, `openagents.docs.update`) via the `openagents-gateway` MCP server or `oa-mcp call openagents.docs.<op> '<json>'`.",
+          "Always call `openagents.docs.get` before `openagents.docs.edit` so edits build cleanly on the latest doc state, and share the returned `/teams/<teamId>/docs/<docId>` link."
+        ].join("\n")
+        pinnedContext = appendExtraPinnedContext(
+          pinnedContext,
+          teamDocsHint,
+          MAX_PINNED_CONTEXT_BYTES
+        )
+      }
       const recall = baseRecall
       const persistedSessionEnvId =
         cur.environmentId && cur.environmentId.trim().length > 0
@@ -1002,8 +1015,23 @@ export const createStartTurnHandler = (
         isMultiplayer && speakerAuthor !== undefined
           ? formatMultiplayerSpeakerTask(task, speakerAuthor)
           : task
+      const needsTeamDocTools =
+        /\b(?:openagents\.docs\.[a-z_]+|docs_(?:list|get|create|edit|update)|doc_[a-f0-9]{8,})\b/i.test(
+          task
+        ) ||
+        /\/teams\/[^/\s]+\/docs\/doc_[a-f0-9]+/i.test(task) ||
+        (activeTeam !== null &&
+          (/\b(?:team\s+docs?|living\s+docs?)\b/i.test(task) ||
+            /\b(?:create|draft|write|edit|update|revise|read|open|append|add\s+to|summarize|review)\b[\s\S]{0,60}\b(?:doc|document)\b/i.test(
+              task
+            )))
+      if (needsTeamDocTools && executionRoute === "simple_chat") {
+        executionRoute = "cloud_sandbox"
+        managed.activeRoute = executionRoute
+      }
       const canUseDirectSimpleChat =
         !isLocalWorker &&
+        !needsTeamDocTools &&
         executionRoute === "simple_chat" &&
         !bootSandbox &&
         !loadDesktopHosts &&

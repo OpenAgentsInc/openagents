@@ -280,18 +280,52 @@ export const voiceUpdateHandlers = defineAppUpdateHandlers({
     }
     return evolved
   },
-  UpdatedSessionAssistantVoice: ($, { sessionId, messageId, text, complete }) =>
-    ($.model.voiceDuplexActive || $.model.voiceAutoSpeak) &&
-    sessionId === $.model.sessionId &&
-    text.length > 0
-      ? $.run(
-          FeedVoiceAssistantStreamCommand.make({
-            itemId: messageId,
-            fullText: text,
-            complete
-          })
-        )
-      : $.model,
+  UpdatedSessionAssistantVoice: (
+    $,
+    {
+      sessionId,
+      messageId,
+      text,
+      complete,
+      detectedDocId,
+      detectedDocTeamId,
+      detectedDocFromWriteTool
+    }
+  ) => {
+    const isCurrent = sessionId === $.model.sessionId
+    let nextModel = $.model
+    if (isCurrent && detectedDocId && detectedDocId.length > 0) {
+      const autoKey = `${messageId}:${detectedDocId}`
+      const shouldBind =
+        $.model.lastAutoOpenedDocKey !== autoKey &&
+        ($.model.threadView === "doc" || detectedDocFromWriteTool === true)
+      if (shouldBind) {
+        const split = $.model.isWide && !$.model.isMobile
+        nextModel = {
+          ...$.model,
+          lastAutoOpenedDocKey: autoKey,
+          threadDocId: detectedDocId,
+          ...(detectedDocTeamId && !$.model.activeTeamId
+            ? { activeTeamId: detectedDocTeamId }
+            : {}),
+          ...(detectedDocFromWriteTool === true && $.model.threadView !== "doc"
+            ? { threadView: "doc" as const, threadViewSplit: split }
+            : {})
+        }
+      }
+    }
+    const needsVoice =
+      ($.model.voiceDuplexActive || $.model.voiceAutoSpeak) && isCurrent && text.length > 0
+    if (needsVoice) {
+      const voiceCmd = FeedVoiceAssistantStreamCommand.make({
+        itemId: messageId,
+        fullText: text,
+        complete
+      })
+      return nextModel === $.model ? $.run(voiceCmd) : $.evolve(nextModel).run(voiceCmd)
+    }
+    return nextModel === $.model ? $.model : $.evolve(nextModel)
+  },
   ReceivedVoiceFinalTranscript: ($, { text }) =>
     text.trim().length > 0
       ? $.run(PrefillComposerCommand.make({ text: text.trim(), append: true }))

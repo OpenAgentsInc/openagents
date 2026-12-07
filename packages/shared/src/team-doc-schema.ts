@@ -463,3 +463,69 @@ const serializeBlocks = (parent: ProseMirrorNode): string => {
 /** Serializes a stored `teamDocSchema` ProseMirror JSON document to Markdown. */
 export const teamDocJsonToMarkdown = (docJson: string): string =>
   serializeBlocks(parseTeamDocJson(docJson))
+
+export interface DetectedDocRef {
+  readonly docId: string
+  readonly teamId: string | null
+  readonly fromWriteTool: boolean
+}
+
+const DOC_WRITE_TOOL_RE =
+  /\b(?:openagents\.docs\.(?:create|edit|update)|docs_(?:create|edit|update))\b/i
+const DOC_URL_RE = /\/teams\/([^/\s)\]"'<>]+)\/docs\/(doc_[a-f0-9]{8,})/i
+const DOC_ID_JSON_RE = /"docId"\s*:\s*"(doc_[a-f0-9]{8,})"/i
+const TEAM_ID_JSON_RE = /"teamId"\s*:\s*"([^"\\]+)"/i
+
+/**
+ * Extracts the latest created/edited team doc reference from an assistant
+ * message's tool outputs (`openagents.docs.*` / `docs_*`) or reply links so
+ * chat UI can bind the docked Doc side-panel automatically.
+ */
+export const extractLatestDocFromAssistantMessage = (message: {
+  readonly text: string
+  readonly tools: ReadonlyArray<{ readonly command: string; readonly output: string }>
+}): DetectedDocRef | null => {
+  for (let i = message.tools.length - 1; i >= 0; i--) {
+    const tool = message.tools[i]!
+    const hay = `${tool.command}\n${tool.output}`
+    if (!DOC_WRITE_TOOL_RE.test(hay)) continue
+    const urlMatch = DOC_URL_RE.exec(tool.output)
+    if (urlMatch) {
+      let decodedTeam = urlMatch[1]!
+      try {
+        decodedTeam = decodeURIComponent(decodedTeam)
+      } catch {
+        // Keep raw team segment if malformed.
+      }
+      return {
+        docId: urlMatch[2]!,
+        teamId: decodedTeam,
+        fromWriteTool: true
+      }
+    }
+    const idMatch = DOC_ID_JSON_RE.exec(tool.output)
+    if (idMatch) {
+      const teamMatch = TEAM_ID_JSON_RE.exec(tool.output)
+      return {
+        docId: idMatch[1]!,
+        teamId: teamMatch?.[1] ?? null,
+        fromWriteTool: true
+      }
+    }
+  }
+  const textUrl = DOC_URL_RE.exec(message.text)
+  if (textUrl) {
+    let decodedTeam = textUrl[1]!
+    try {
+      decodedTeam = decodeURIComponent(decodedTeam)
+    } catch {
+      // Keep raw team segment if malformed.
+    }
+    return {
+      docId: textUrl[2]!,
+      teamId: decodedTeam,
+      fromWriteTool: false
+    }
+  }
+  return null
+}

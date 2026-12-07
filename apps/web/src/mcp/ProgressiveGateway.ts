@@ -25,6 +25,7 @@ import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SecretProviderRegistry } from "../server/secrets/SecretProvider.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
+import { TeamDocStore } from "../server/TeamDocStore.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { TestTimeCapabilityService } from "../server/TestTimeCapabilityService.ts"
 import { UrlReaderService } from "../server/UrlReaderService.ts"
@@ -42,6 +43,7 @@ import {
   ProPrimitivesMcpToolkit,
   resolveProPrimitivesServicesWithFallbacks
 } from "./ProPrimitivesControlPlane.ts"
+import { DocsMcpToolkit, makeDocsToolkitHandlers } from "./DocsControlPlane.ts"
 import {
   BrowserMcpToolkit,
   makeBrowserToolkitHandlers
@@ -724,7 +726,8 @@ const buildBuiltinCatalog = (): ReadonlyArray<IndexedGatewayTool> => {
     ...Object.values(ScopedConnectorsMcpToolkit.tools),
     ...Object.values(BriefingsMcpToolkit.tools),
     ...Object.values(InteractionsMcpToolkit.tools),
-    ...Object.values(ProPrimitivesMcpToolkit.tools)
+    ...Object.values(ProPrimitivesMcpToolkit.tools),
+    ...Object.values(DocsMcpToolkit.tools)
   ]
   return allTools.map((tool) => {
     const flatName = tool.name
@@ -938,6 +941,15 @@ export class ProgressiveGateway extends Context.Service<
         eventStore: store,
         hub
       })
+      const teamDocStoreOpt = yield* Effect.serviceOption(TeamDocStore)
+      const teamDocStore =
+        teamDocStoreOpt._tag === "Some"
+          ? teamDocStoreOpt.value
+          : TeamDocStore.makeMemory(
+              teamProjectStoreOpt._tag === "Some"
+                ? teamProjectStoreOpt.value
+                : TeamProjectStore.makeMemory()
+            )
 
       const coreHandlersLayer = makeOpenAgentsToolkitHandlers({ hub, store, desktopHub })
       const projectsHandlersLayer = makeProjectsToolkitHandlers({
@@ -986,6 +998,7 @@ export class ProgressiveGateway extends Context.Service<
         interactions: interactionService
       })
       const proPrimitivesHandlersLayer = makeProPrimitivesToolkitHandlers(proSvcs)
+      const docsHandlersLayer = makeDocsToolkitHandlers({ docs: teamDocStore })
 
       const coreWithHandler = yield* OpenAgentsMcpToolkit.pipe(Effect.provide(coreHandlersLayer))
       const projectsWithHandler = yield* ProjectsMcpToolkit.pipe(
@@ -1019,6 +1032,7 @@ export class ProgressiveGateway extends Context.Service<
       const proPrimitivesWithHandler = yield* ProPrimitivesMcpToolkit.pipe(
         Effect.provide(proPrimitivesHandlersLayer)
       )
+      const docsWithHandler = yield* DocsMcpToolkit.pipe(Effect.provide(docsHandlersLayer))
 
       const loadDynamicCatalog = (
         account: McpAccountContext,
@@ -1189,6 +1203,10 @@ export class ProgressiveGateway extends Context.Service<
               ProPrimitivesMcpToolkit.tools,
               found.flatName
             )
+            const isDocs = Object.prototype.hasOwnProperty.call(
+              DocsMcpToolkit.tools,
+              found.flatName
+            )
             const execEffect = isCore
               ? (coreWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
                   found.flatName,
@@ -1241,6 +1259,11 @@ export class ProgressiveGateway extends Context.Service<
                               )
                             : isProPrimitives
                             ? (proPrimitivesWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
+                                found.flatName,
+                                argsObj
+                              )
+                            : isDocs
+                            ? (docsWithHandler.handle as (n: string, a: unknown) => Effect.Effect<Stream.Stream<any, any, McpCurrentAccount>, any, McpCurrentAccount>)(
                                 found.flatName,
                                 argsObj
                               )

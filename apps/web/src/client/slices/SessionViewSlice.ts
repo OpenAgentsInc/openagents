@@ -395,11 +395,11 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
         })
       }
       const docPrompt = [
-        `Create or update a living team doc using the docs tools (docs_create / docs_edit).`,
+        `Create or update a living team doc using the OpenAgents Docs tools (\`openagents.docs.create\` / \`openagents.docs.edit\` / \`openagents.docs.get\` via the \`openagents-gateway\` MCP server or \`oa-mcp call openagents.docs.<op> '<json>'\`).`,
         $.model.activeTeamId ? `Target teamId: ${$.model.activeTeamId}.` : "Ask which team to publish into if none is active.",
         $.model.threadDocId ? `Currently open docId: ${$.model.threadDocId}.` : "",
         `Request: ${trimmed}`,
-        `Use concise clarifying questions only if essential, otherwise draft immediately with Markdown and share the doc link.`
+        `Use concise clarifying questions only if essential, otherwise draft or edit immediately with Markdown and share the returned /teams/<teamId>/docs/<docId> link.`
       ]
         .filter((line) => line.length > 0)
         .join("\n")

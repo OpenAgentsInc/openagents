@@ -48,6 +48,7 @@ import {
 } from "../queries/DesktopQueries.ts"
 import { ProviderAccountsQuery } from "../queries/ProviderAccountQueries.ts"
 import { RuntimesQuery } from "../queries/RuntimeQueries.ts"
+import { extractLatestDocFromAssistantMessage } from "@openagentsinc/shared/team-doc-schema.ts"
 import { SessionStream } from "../queries/SessionStream.ts"
 import {
   AccountBalancesQuery,
@@ -221,6 +222,7 @@ export const AppModel = Schema.Struct({
   threadViewSplit: Schema.Boolean,
   /** Doc open inside the docked thread Doc side panel, or null for the team list. */
   threadDocId: Schema.NullOr(Schema.String),
+  lastAutoOpenedDocKey: Schema.NullOr(Schema.String),
   terminalDrawerOpen: Schema.Boolean,
   terminalDrawerHeight: Schema.Number,
   previewMiniPlayerOpen: Schema.Boolean,
@@ -497,7 +499,10 @@ export const AppMessage = UiSchema.TaggedEnum({
     sessionId: Schema.String,
     messageId: Schema.String,
     text: Schema.String,
-    complete: Schema.Boolean
+    complete: Schema.Boolean,
+    detectedDocId: Schema.optional(Schema.String),
+    detectedDocTeamId: Schema.optional(Schema.NullOr(Schema.String)),
+    detectedDocFromWriteTool: Schema.optional(Schema.Boolean)
   },
   OpenedExternalSession: { session: IntrospectSessionRecord },
   ClosedExternalSession: {},
@@ -741,6 +746,7 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     threadView: "thread" as const,
     threadViewSplit: false,
     threadDocId: null,
+    lastAutoOpenedDocKey: null,
     terminalDrawerOpen: false,
     terminalDrawerHeight: 260,
     previewMiniPlayerOpen: false,
@@ -830,12 +836,21 @@ export const AppSpec = Html.component({
       onChange: (result) => {
         if (!AsyncResult.isSuccess(result)) return undefined
         const last = findLastAssistantMessage(result.value.messages)
-        return last && last.text.length > 0
+        if (!last) return undefined
+        const detectedDoc = extractLatestDocFromAssistantMessage(last)
+        return last.text.length > 0 || detectedDoc !== null
           ? AppMessage.UpdatedSessionAssistantVoice({
               sessionId: result.value.sessionId,
               messageId: last.id,
               text: last.text,
-              complete: !last.streaming
+              complete: !last.streaming,
+              ...(detectedDoc !== null
+                ? {
+                    detectedDocId: detectedDoc.docId,
+                    detectedDocTeamId: detectedDoc.teamId,
+                    detectedDocFromWriteTool: detectedDoc.fromWriteTool
+                  }
+                : {})
             })
           : undefined
       }

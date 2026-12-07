@@ -322,6 +322,7 @@ See \`references/workflows.md\` for full task lifecycle, Projects v2 orchestrati
 - **Library & Routines**: Manage artifacts/comments (\`list_project_library\`, \`add_project_library_item\`, \`comment_project_library_item\`, \`delete_project_library_item\`) and scheduled routines (\`list_project_routines\`, \`create_project_routine\`, \`update_project_routine\`, \`run_project_routine\`, \`delete_project_routine\`).
 - **Memory & Hash-Chained Ledger (#14172)**: Read/update project \`memoryDoc\` (\`get_project_memory\`, \`update_project_memory\`) and manage verifiable facts (\`list_memory_facts\`, \`upsert_memory_fact\`, \`delete_memory_fact\`, \`verify_memory_ledger\`). Secret-like values are rejected fail-closed.
 - **Project MCP Connectors**: Inspect mounted connectors (\`list_project_connectors\`), discover deferred tools (\`list_project_connector_tools\`), and call them safely through the encrypted Gateway (\`call_project_connector_tool\`).
+- **Team Docs (#14466)**: Collaboratively read, create, and edit living team documents without locking human co-editors (\`docs_list\` / \`openagents.docs.list\`, \`docs_get\` / \`openagents.docs.get\`, \`docs_create\` / \`openagents.docs.create\`, \`docs_edit\` / \`openagents.docs.edit\`, \`docs_update\` / \`openagents.docs.update\`). Always read with \`docs_get\` before \`docs_edit\`.
 
 ## Durable Tasks (SEP-2663)
 - Every \`send_message\` call returns a \`taskId\` (\`turn:<conversationId>:<turnId>\`).

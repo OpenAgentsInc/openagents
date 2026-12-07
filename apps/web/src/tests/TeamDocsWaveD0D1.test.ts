@@ -6,7 +6,10 @@ import { Html } from "effect/ui/html"
 import { HtmlPlay, ssr } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import { markdownToTeamDocJson } from "@openagentsinc/shared/team-doc-schema.ts"
+import {
+  extractLatestDocFromAssistantMessage,
+  markdownToTeamDocJson
+} from "@openagentsinc/shared/team-doc-schema.ts"
 import { parseLeadingSlashCommand } from "../../../../packages/ui/src/ai/composer/types.ts"
 import { LoginPage } from "../client/pages/LoginPage.ts"
 import { Sidebar } from "../client/components/Sidebar.ts"
@@ -19,6 +22,16 @@ import { TeamDocStore } from "../server/TeamDocStore.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { DocsMcpToolkit, makeDocsToolkitHandlers } from "../mcp/DocsControlPlane.ts"
 import { McpCurrentAccount } from "../mcp/OAuthServer.ts"
+import {
+  OPENAGENTS_NAMESPACES,
+  OPENAGENTS_TOOL_PATHS,
+  ProgressiveGateway
+} from "../mcp/ProgressiveGateway.ts"
+import { DesktopHostHub } from "../server/DesktopHostHub.ts"
+import { GoalVerifier } from "../server/GoalVerifier.ts"
+import { SessionEventStore } from "../server/SessionEventStore.ts"
+import { SessionHub } from "../server/SessionHub.ts"
+import { WorkerBackend } from "../server/SandboxBridge.ts"
 
 describe("Docs Waves D0 & D1 (#14466)", () => {
   it("registers all Team Docs REST routes (including /steps and /edit) in API_ROUTE_AUTH_POLICY", () => {
@@ -294,4 +307,140 @@ describe("Docs Waves D0 & D1 (#14466)", () => {
       expect(applied.stepsApplied).toBeGreaterThan(0)
     })
   )
+
+  it.effect(
+    "exposes openagents.docs.* through ProgressiveGateway for Agent Q and Neon chat turns with ACL enforcement",
+    () =>
+      Effect.gen(function*() {
+        expect(OPENAGENTS_NAMESPACES).toContain("openagents.docs")
+        expect(OPENAGENTS_TOOL_PATHS["docs_list"]).toBe("openagents.docs.list")
+        expect(OPENAGENTS_TOOL_PATHS["docs_get"]).toBe("openagents.docs.get")
+        expect(OPENAGENTS_TOOL_PATHS["docs_create"]).toBe("openagents.docs.create")
+        expect(OPENAGENTS_TOOL_PATHS["docs_edit"]).toBe("openagents.docs.edit")
+        expect(OPENAGENTS_TOOL_PATHS["docs_update"]).toBe("openagents.docs.update")
+
+        const teams = TeamProjectStore.makeMemory()
+        const team = yield* teams.createTeam("acct_owner", { name: "Arena Hall", description: "" })
+        const invite = yield* teams.inviteMember("acct_owner", team.id, {
+          email: "viewer@example.com",
+          role: "viewer"
+        })
+        yield* teams.acceptInvitation("acct_viewer", invite.invitation!.id, {
+          email: "viewer@example.com",
+          displayName: "Viewer"
+        })
+        const docs = TeamDocStore.makeMemory(teams)
+
+        const baseStores = Layer.mergeAll(
+          Layer.succeed(TeamProjectStore, teams),
+          Layer.succeed(TeamDocStore, docs),
+          SessionEventStore.layerMemory,
+          GoalVerifier.layerFromEnv,
+          DesktopHostHub.layerMemory,
+          WorkerBackend.layerUnattached()
+        )
+        const hubLayer = SessionHub.layer.pipe(Layer.provideMerge(baseStores))
+        const gwLayer = ProgressiveGateway.layer.pipe(Layer.provide(hubLayer))
+
+        yield* Effect.gen(function*() {
+          const gw = yield* ProgressiveGateway
+          const ownerAcct = {
+            accountId: "acct_owner",
+            kind: "person" as const,
+            label: "acct_owner",
+            sessionId: "sess_owner",
+            origin: "https://openagents.com",
+            scopes: ["mcp:read", "mcp:write"]
+          }
+          const viewerAcct = {
+            accountId: "acct_viewer",
+            kind: "person" as const,
+            label: "acct_viewer",
+            sessionId: "sess_viewer",
+            origin: "https://openagents.com",
+            scopes: ["mcp:read", "mcp:write"]
+          }
+
+          // 1. Agent discovers openagents.docs.* via ProgressiveGateway search
+          const found = yield* gw.search(ownerAcct, { namespace: "openagents.docs" })
+          const paths = found.items.map((t) => t.path)
+          expect(paths).toContain("openagents.docs.list")
+          expect(paths).toContain("openagents.docs.get")
+          expect(paths).toContain("openagents.docs.create")
+          expect(paths).toContain("openagents.docs.edit")
+          expect(paths).toContain("openagents.docs.update")
+
+          // 2. Agent creates a living doc via openagents.docs.create
+          const created = yield* gw.call(ownerAcct, {
+            calls: {
+              path: "openagents.docs.create",
+              input: {
+                teamId: team.id,
+                title: "Chat Co-Edited Spec",
+                markdown: "# Spec\n\nDrafted from chat."
+              }
+            }
+          })
+          const createdItem = created.results[0]!
+          expect(createdItem.ok).toBe(true)
+          const createdVal = createdItem.value as { readonly docId: string; readonly docUrl: string }
+          expect(createdVal.docId.startsWith("doc_")).toBe(true)
+
+          // 3. Agent edits the doc non-lockingly via openagents.docs.edit
+          const edited = yield* gw.call(ownerAcct, {
+            calls: {
+              path: "openagents.docs.edit",
+              input: {
+                docId: createdVal.docId,
+                markdown: "# Spec\n\nDrafted from chat.\n\n## Milestones\n\n- Live in chat",
+                actorLabel: "Neon"
+              }
+            }
+          })
+          const editedItem = edited.results[0]!
+          expect(editedItem.ok).toBe(true)
+          const editedVal = editedItem.value as { readonly stepsApplied: number; readonly version: number }
+          expect(editedVal.stepsApplied).toBeGreaterThan(0)
+
+          // 4. Viewer cannot edit via ProgressiveGateway (inherits viewer permission ceiling)
+          const viewerEdited = yield* gw.call(viewerAcct, {
+            calls: {
+              path: "openagents.docs.edit",
+              input: {
+                docId: createdVal.docId,
+                markdown: "# Unauthorized"
+              }
+            }
+          })
+          expect(viewerEdited.results[0]?.ok).toBe(false)
+        }).pipe(Effect.provide(gwLayer))
+      })
+  )
+
+  it("extracts created/edited doc references from Agent Q (oa-mcp) and Neon (MCP gateway) tool outputs", () => {
+    const fromOaMcp = extractLatestDocFromAssistantMessage({
+      text: "",
+      tools: [
+        {
+          command: `oa-mcp call openagents.docs.create '{"teamId":"team_1","title":"Launch"}'`,
+          output: `{"ok":true,"result":{"docId":"doc_abcdef123456","teamId":"team_1","docUrl":"/teams/team_1/docs/doc_abcdef123456"}}`
+        }
+      ]
+    })
+    expect(fromOaMcp).toEqual({
+      docId: "doc_abcdef123456",
+      teamId: "team_1",
+      fromWriteTool: true
+    })
+
+    const fromTextLink = extractLatestDocFromAssistantMessage({
+      text: "Updated the spec at /teams/arena-hall/docs/doc_11223344aabb.",
+      tools: []
+    })
+    expect(fromTextLink).toEqual({
+      docId: "doc_11223344aabb",
+      teamId: "arena-hall",
+      fromWriteTool: false
+    })
+  })
 })

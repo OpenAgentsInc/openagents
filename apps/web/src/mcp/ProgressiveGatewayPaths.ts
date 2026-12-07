@@ -137,7 +137,13 @@ export const OPENAGENTS_TOOL_PATHS: Readonly<Record<string, string>> = {
   pro_work_list: "openagents.work.list",
   pro_work_upsert: "openagents.work.upsert",
   pro_surface_publish: "openagents.surfaces.publish",
-  pro_acp_consult: "openagents.governance.acp_consult"
+  pro_acp_consult: "openagents.governance.acp_consult",
+  // Team Docs (#14466)
+  docs_list: "openagents.docs.list",
+  docs_get: "openagents.docs.get",
+  docs_create: "openagents.docs.create",
+  docs_edit: "openagents.docs.edit",
+  docs_update: "openagents.docs.update"
 }
 
 export const OPENAGENTS_NAMESPACES = [
@@ -166,5 +172,6 @@ export const OPENAGENTS_NAMESPACES = [
   "openagents.context",
   "openagents.work",
   "openagents.surfaces",
-  "openagents.governance"
+  "openagents.governance",
+  "openagents.docs"
 ] as const

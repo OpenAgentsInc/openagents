@@ -17,6 +17,16 @@ export interface RecommendedMcpCatalogEntry {
 
 export const RECOMMENDED_LOCAL_MCP_CATALOG: ReadonlyArray<RecommendedMcpCatalogEntry> = [
   {
+    catalogId: "openagents",
+    name: "openagents",
+    displayName: "OpenAgents Cloud",
+    description: "Team Docs, projects, memory, and cloud control-plane tools.",
+    transport: "http",
+    url: "https://openagents.com/mcp/gateway",
+    supportsOAuth: true,
+    oauthScopes: ["mcp:read", "mcp:write"]
+  },
+  {
     catalogId: "github",
     name: "github",
     displayName: "GitHub",
