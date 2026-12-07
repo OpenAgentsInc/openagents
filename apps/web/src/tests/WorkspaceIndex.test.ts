@@ -214,6 +214,54 @@ describe("Merkle + 256-bit SimHash workspace structural index & worktree seeding
     }
   })
 
+  it("re-indexes a large repository whose submodule moved without reading the submodule directory as a file", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-ws-gitlink-"))
+    const ws = path.join(tmp, "repo")
+    const sub = path.join(ws, "vendor", "sub")
+    const idx = path.join(tmp, "idx")
+    const git = (cwd: string, ...args: ReadonlyArray<string>) =>
+      execFileSync("git", ["-c", "user.email=test@openagents.com", "-c", "user.name=Tester", ...args], {
+        cwd,
+        stdio: "ignore"
+      })
+    try {
+      fs.mkdirSync(sub, { recursive: true })
+      git(sub, "init", "-q")
+      fs.writeFileSync(path.join(sub, "lib.ts"), "export const a = 1\n", "utf8")
+      git(sub, "add", ".")
+      git(sub, "commit", "-q", "-m", "sub one")
+      const subOne = execFileSync("git", ["rev-parse", "HEAD"], { cwd: sub }).toString("utf8").trim()
+      fs.writeFileSync(path.join(sub, "lib.ts"), "export const a = 2\n", "utf8")
+      git(sub, "commit", "-q", "-am", "sub two")
+
+      // The warm git fast path only runs above 4,000 indexed files.
+      for (let d = 0; d < 42; d++) {
+        const dir = path.join(ws, "src", `m${d}`)
+        fs.mkdirSync(dir, { recursive: true })
+        for (let f = 0; f < 100; f++) {
+          fs.writeFileSync(path.join(dir, `f${f}.ts`), `export const v = ${d * 100 + f}\n`, "utf8")
+        }
+      }
+      git(ws, "init", "-q")
+      // Adding a nested repository records it as a gitlink, as a submodule is.
+      git(ws, "add", "src", "vendor/sub")
+      // The recorded commit is behind the checkout, as after a pull: git reports `vendor/sub` as modified.
+      git(ws, "update-index", "--cacheinfo", `160000,${subOne},vendor/sub`)
+      git(ws, "commit", "-q", "-m", "initial")
+
+      const cold = indexWorkspace(ws, { indexRootDir: idx })
+      expect(cold.mode).toBe("cold")
+      expect(cold.fileCount).toBeGreaterThan(4_000)
+
+      const warm = indexWorkspace(ws, { indexRootDir: idx })
+      expect(warm.mode).not.toBe("cold")
+      expect(warm.fileCount).toBe(cold.fileCount)
+      expect(warm.merkleRoot).toBe(cold.merkleRoot)
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  }, 60_000)
+
   it("indexes the ~30,000-file OpenAgents repository in < 1,000 ms cold and < 100 ms warm no-op with <= 1,500-byte landmarks", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-ws-bench30k-"))
     try {

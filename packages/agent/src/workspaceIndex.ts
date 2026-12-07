@@ -852,7 +852,7 @@ const readGitDirtyTrackedSet = (
   timeoutMs: number
 ): { modifiedOrDeleted: Set<string>; deleted: Set<string> } | null => {
   try {
-    const out = execFileSync("git", ["--no-optional-locks", "diff-files", "--name-status", "-z"], {
+    const out = execFileSync("git", ["--no-optional-locks", "diff-files", "--ignore-submodules", "--name-status", "-z"], {
       cwd: canonicalCwd,
       maxBuffer: 16 * 1024 * 1024,
       timeout: Math.max(250, timeoutMs),

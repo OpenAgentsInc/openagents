@@ -1515,7 +1515,7 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
   })
 
   it.effect(
-    "renders Project Coordinator user bubble and live Starting… status at 0ms before POST settles using standard OAComposer",
+    "renders Project Coordinator user bubble and live Starting status at 0ms before POST settles using standard OAComposer",
     () =>
       Effect.gen(function*() {
         const bundle = sampleWorkspaceBundle()
@@ -1558,7 +1558,8 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
 
           expect(sentTexts).toEqual(["tell me about the tinygrad comparisons"])
           yield* play.expect(Locator.text("tell me about the tinygrad comparisons")).toExist()
-          yield* play.expect(Locator.text("Starting…")).toExist()
+          // A status line is plain words with no ellipsis (#14431).
+          yield* play.expect(Locator.text("Starting")).toExist()
           yield* play.expect(Locator.text("[OpenAgents Project Coordinator")).toBeAbsent()
           yield* play.expect(Locator.text("Coordinator · low")).toBeAbsent()
           yield* play.expect(Locator.testId("coordinator-stop-btn")).toExist()
