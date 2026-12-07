@@ -21,6 +21,8 @@ export const MenuProps = Schema.Struct({
   triggerColor: Schema.optional(SemanticColor),
   triggerVariant: Schema.optional(ButtonVariant),
   triggerSize: Schema.optional(ControlSize),
+  /** Shows the icon alone. `triggerLabel` becomes the accessible name. */
+  iconOnly: Schema.optional(Schema.Boolean),
   disabled: Schema.optional(Schema.Boolean),
   testId: Schema.optional(Schema.String)
 })
@@ -88,15 +90,21 @@ export const Menu = Html.component({
                 "data-color": props.triggerColor ?? "secondary",
                 "data-variant": props.triggerVariant ?? "outline",
                 "data-size": props.triggerSize ?? "sm",
+                "data-uniform": props.iconOnly ? "" : undefined,
+                "aria-label": props.iconOnly ? props.triggerLabel : undefined,
                 "data-testid": props.testId
               })
             })
             .children(
-              h.span.class("oa-btn-inner").children(
-                props.triggerIcon ? Icon(h, { name: props.triggerIcon, size: 14 }) : null,
-                h.span(props.triggerLabel),
-                Icon(h, { name: "chevron-down", size: 14 })
-              )
+              props.iconOnly
+                ? h.span.class("oa-btn-inner").children(
+                  Icon(h, { name: props.triggerIcon ?? "more-horizontal", size: 14 })
+                )
+                : h.span.class("oa-btn-inner").children(
+                  props.triggerIcon ? Icon(h, { name: props.triggerIcon, size: 14 }) : null,
+                  h.span(props.triggerLabel),
+                  Icon(h, { name: "chevron-down", size: 14 })
+                )
             ),
           menu.positioner(h.div.class("oa-positioner")).children(
             menu.popup(h.div.class("oa-menu-popup")).children(
@@ -117,3 +125,33 @@ export const Menu = Html.component({
     })
   }
 })
+
+/**
+ * The `···` menu: every action of a row or a card except its one main action.
+ * `label` is the accessible name. It is never shown.
+ */
+export interface MoreMenuOptions<Msg> {
+  readonly key: string
+  readonly label: string
+  readonly items: ReadonlyArray<MenuActionItem>
+  readonly onPick: (value: string) => Msg | undefined
+  readonly disabled?: boolean | undefined
+  readonly testId?: string | undefined
+}
+
+export const MoreMenu = <Msg>(h: Html.H<Msg>, options: MoreMenuOptions<Msg>) =>
+  Menu(h, {
+    key: options.key,
+    props: {
+      triggerLabel: options.label,
+      triggerIcon: "more-horizontal",
+      triggerColor: "secondary",
+      triggerVariant: "ghost",
+      triggerSize: "xs",
+      iconOnly: true,
+      items: [...options.items],
+      ...(options.disabled !== undefined ? { disabled: options.disabled } : {}),
+      ...(options.testId !== undefined ? { testId: options.testId } : {})
+    },
+    onEmit: { Picked: ({ value }) => options.onPick(value) }
+  })

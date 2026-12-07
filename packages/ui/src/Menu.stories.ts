@@ -1,9 +1,10 @@
 import { control, defineStories } from "./library/story.ts"
-import { Menu } from "./Menu.ts"
+import { Menu, MoreMenu } from "./Menu.ts"
 
 export default defineStories({
   group: "Primitives",
   title: "Menu",
+  covers: ["MoreMenu"],
   spec: "COMPONENT-LIBRARY.md#412-menu-select-popover",
   status: "draft",
   tokens: ["--oa-surface-1", "--oa-hairline", "--oa-radius-card", "--oa-sem-alert"],
@@ -35,6 +36,21 @@ export default defineStories({
   stories: {
     Default: {},
     Disabled: { args: { disabled: true } },
+    More: {
+      render: (h, _args, ctx) =>
+        MoreMenu(h, {
+          key: ctx.key,
+          label: "More",
+          testId: "story-more-menu",
+          items: [
+            { value: "edit", label: "Edit" },
+            { value: "archive", label: "Archive" },
+            { value: "delete", label: "Delete", separatorBefore: true }
+          ],
+          onPick: (value) => ctx.action("Picked", value)
+        }),
+      play: ({ play, Locator }) => play.expect(Locator.testId("story-more-menu")).toExist()
+    },
     Matrix: { matrix: { triggerVariant: "*", triggerSize: "*" } }
   },
   // One trigger word and four one-word items.
