@@ -238,87 +238,10 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   width: 100%;
   min-width: 0;
   max-width: 100%;
-  color: var(--color-text);
-  font-size: 14.5px;
-  line-height: 1.65;
-  overflow-wrap: break-word;
   word-break: normal;
 }
 
-.oa-app-reply p {
-  margin: 0 0 0.7em;
-}
-
-.oa-app-reply p:last-child {
-  margin-bottom: 0;
-}
-
-.oa-app-reply pre {
-  margin: 0.6em 0;
-  padding: 12px 14px;
-  border-radius: var(--oa-radius-control);
-  background-color: var(--color-surface-secondary);
-  border: 1px solid var(--color-border-subtle);
-  overflow-x: auto;
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  line-height: 1.5;
-}
-
-.oa-app-reply code {
-  font-family: var(--font-mono);
-  font-size: 0.9em;
-}
-
-.oa-app-reply :not(pre) > code {
-  padding: 1px 5px;
-  border-radius: var(--oa-radius-control);
-  background-color: var(--color-surface-elevated);
-  border: 1px solid var(--color-border-subtle);
-  box-shadow: none;
-}
-
-.oa-app-reply .oa-markdown-table-wrap {
-  margin: 0.85em 0;
-  border-radius: var(--oa-radius-control);
-  background-color: var(--color-surface-secondary);
-  border: 1px solid var(--color-border);
-}
-
-.oa-app-reply table,
-.oa-app-reply th,
-.oa-app-reply td {
-  overflow-wrap: normal;
-  word-break: normal;
-}
-
-.oa-app-reply table {
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.oa-app-reply th {
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.oa-app-reply th code,
-.oa-app-reply td code {
-  white-space: nowrap;
-  font-size: 0.86em;
-  padding: 1px 5px;
-}
-
-.oa-app-reply ul,
-.oa-app-reply ol {
-  margin: 0.4em 0 0.7em;
-  padding-left: 1.4em;
-}
-
-.oa-app-reply li {
-  margin: 0.2em 0;
-}
+/* Prose, code and tables in a reply are styled in darklit-thread.css. */
 
 /* Paragraphs, lists, and code blocks arrive at Markdown boundaries while a response
    streams. Fade each newly inserted block in once so chunks do not pop.
@@ -1870,23 +1793,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-.oa-app-local-warmup {
-  width: 100%;
-  max-width: 720px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
-  padding: 6px 12px;
-  border-radius: 999px;
-  border: 1px solid var(--color-border-subtle);
-  background-color: var(--color-surface-elevated);
-  color: var(--color-text-secondary);
-  font-size: 12px;
-  line-height: 1.3;
-  box-sizing: border-box;
 }
 
 .oa-app-local-composer-banner {

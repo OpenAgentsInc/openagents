@@ -1,5 +1,6 @@
 import type { View } from "effect/ui"
 import { type Html, Markdown, MarkdownParser } from "effect/ui/html"
+import { CopyButton } from "./Button.ts"
 import { Icon, ICON_SIZES } from "./Icon.ts"
 import { splitMarkdownBlocks } from "./streamingMarkdown.ts"
 
@@ -10,6 +11,11 @@ export interface MarkdownViewOptions {
   readonly highlightQuery?: string | undefined
   readonly highlightCaseSensitive?: boolean | undefined
   readonly activeHighlightIndex?: number | null | undefined
+  /**
+   * A key that is unique among the views of one parent, such as the message
+   * id. When set, each code block gets a copy action that shows on hover.
+   */
+  readonly copyKey?: string | undefined
 }
 
 export interface HighlightCursor {
@@ -466,6 +472,43 @@ export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) 
     )
   }
 
+  // A code block: surface-1, hairline, 12px radius. With `copyKey` it carries a
+  // copy action in its top right corner, shown on hover and on focus.
+  let codeBlockIndex = 0
+  const renderCodeBlock = (hh: Html.H<Msg>, value: string) => {
+    const pre = hh.pre.children(
+      hh.code.children(
+        ...(hasHighlight
+          ? renderHighlightedTextNodes(hh, value, {
+              query: highlightQuery,
+              caseSensitive: highlightCaseSensitive,
+              activeOccurrenceIndex: activeHighlightIndex,
+              cursor
+            })
+          : [value])
+      )
+    )
+    if (options.copyKey === undefined) return pre
+    const index = codeBlockIndex
+    codeBlockIndex += 1
+    return hh.div.class("oa-md-code").children(
+      pre,
+      hh.div.class("oa-md-code-copy").children(
+        CopyButton(hh, {
+          key: `${options.copyKey}-code-${index}`,
+          props: {
+            copyValue: value,
+            size: "2xs",
+            variant: "ghost",
+            color: "secondary",
+            uniform: true,
+            ariaLabel: "Copy code"
+          }
+        })
+      )
+    )
+  }
+
   const viewConfig: Markdown.ViewConfig<Msg> = {
     views: hasHighlight
       ? {
@@ -480,19 +523,13 @@ export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) 
                 cursor
               })
             ),
-          CodeBlock: (hh, { value }) =>
-            hh.pre.children(
-              hh.code.children(
-                ...renderHighlightedTextNodes(hh, value, {
-                  query: highlightQuery,
-                  caseSensitive: highlightCaseSensitive,
-                  activeOccurrenceIndex: activeHighlightIndex,
-                  cursor
-                })
-              )
-            )
+          CodeBlock: (hh, { value }) => renderCodeBlock(hh, value)
         }
-      : { ...tableViews, Text: (hh, { value }) => renderText(hh, value) }
+      : {
+          ...tableViews,
+          Text: (hh, { value }) => renderText(hh, value),
+          CodeBlock: (hh, { value }) => renderCodeBlock(hh, value)
+        }
   }
 
   // Streaming path: split at closed block boundaries so finished prefix blocks reuse cached parses

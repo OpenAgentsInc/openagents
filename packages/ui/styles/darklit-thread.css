@@ -401,6 +401,10 @@
     align-items: stretch;
     gap: 12px;
   }
+  /* A turn with no actions row keeps the same space before the next prompt. */
+  .oa-app-msg[data-role="assistant"]:not(:has(.oa-app-msg-footer)) + .oa-app-msg[data-role="user"] {
+    margin-top: 36px;
+  }
   [data-slot="message-text"],
   .oa-app-user-text {
     margin: 0;
@@ -497,11 +501,12 @@
     display: inline;
   }
 
-  /* An error: a coral ring, one line, Retry. */
+  /* An error: a coral ring, one line, Retry. The ring sits in the rail's ring
+     column, so the line starts where step titles start. */
   [data-slot="message-error"] {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 12px;
     min-width: 0;
     color: var(--oa-ink-body);
     font-family: var(--font-sans);
@@ -542,12 +547,14 @@
     }
   }
 
-  /* A turn that has not answered yet: a working ring and what it is doing. */
+  /* A turn that has not answered yet: a working ring and at most three words.
+     The ring sits in the rail's ring column, so the words line up with step titles. */
   [data-slot="working-row"] {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 12px;
     padding: 0;
+    color: var(--oa-ink-muted);
     font-family: var(--font-sans);
     font-size: var(--text-ui);
     line-height: 22px;
@@ -558,10 +565,243 @@
     animation: none;
     -webkit-text-fill-color: currentColor;
   }
-  [data-slot="working-detail"] {
-    color: var(--oa-ink-faint);
+
+  /* A dismissible error: the banner line, then the full text when opened. */
+  .oa-error-banner {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  [data-slot="error-banner-body"] {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 0 4px 8px 22px;
+  }
+  [data-slot="error-banner-summary"] {
+    margin: 0;
+    color: var(--oa-ink-body);
     font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    line-height: 18px;
+  }
+  [data-slot="error-banner-raw"] {
+    position: relative;
+  }
+  [data-slot="error-banner-details"] {
+    box-sizing: border-box;
+    max-height: 160px;
+    margin: 0;
+    padding: 12px 40px 12px 14px;
+    overflow: auto;
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-card);
+    background-color: var(--oa-surface-1);
+    color: var(--oa-ink-body);
+    font-family: var(--font-mono);
     font-size: var(--text-micro);
+    line-height: 18px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  [data-slot="error-banner-copy"] {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+  }
+
+  /* =============================================
+    Prose in a thread: one type scale, mono for code only
+  ============================================= */
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown {
+    min-width: 0;
+    max-width: 100%;
+    color: var(--oa-ink-body);
+    font-family: var(--font-sans);
+    font-size: var(--text-body);
+    line-height: 22px;
+    overflow-wrap: anywhere;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown :is(p, ul, ol, pre, blockquote),
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown > :is(.oa-md-code, .oa-markdown-table-wrap) {
+    margin: 12px 0;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown :is(h1, h2, h3, h4, h5, h6) {
+    margin: 24px 0 8px;
+    color: var(--oa-ink-primary);
+    font-size: var(--text-body);
+    font-weight: 500;
+    line-height: 22px;
+    letter-spacing: 0;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown h1 {
+    font-size: var(--text-title);
+    line-height: 26px;
+    letter-spacing: -0.02em;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown h2 {
+    font-size: var(--text-heading);
+    line-height: 21px;
+    letter-spacing: -0.015em;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown > :first-child {
+    margin-top: 0;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown > :last-child {
+    margin-bottom: 0;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown strong {
+    color: var(--oa-ink-primary);
+    font-weight: 500;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown a {
+    color: var(--oa-ink-primary);
+    text-decoration: underline;
+    text-decoration-color: var(--oa-hairline-strong);
+    text-underline-offset: 3px;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown :is(ul, ol) {
+    padding-left: 20px;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown li {
+    margin: 4px 0;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown li > :is(p, ul, ol) {
+    margin: 4px 0;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown li::marker {
+    color: var(--oa-ink-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown blockquote {
+    padding: 0 0 0 12px;
+    border-left: 1px solid var(--oa-hairline-strong);
+    color: var(--oa-ink-body);
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown blockquote::before {
+    content: none;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown blockquote > :first-child {
+    margin-top: 0;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown blockquote > :last-child {
+    margin-bottom: 0;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown hr {
+    margin: 24px 0;
+    border: 0;
+    border-top: 1px solid var(--oa-hairline);
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-card);
+  }
+
+  /* Inline code: mono at 13px in primary ink. No fill, no border. */
+  :is(.oa-ai-prose, .oa-app-reply, .oa-act-thought-prose, .oa-act-said-prose).oa-markdown
+    code:not(pre code) {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    color: var(--oa-ink-primary);
+    font-size: var(--text-ui);
+    font-weight: 400;
+  }
+
+  /* A code block: surface-1, hairline, 12px radius, no shadow. */
+  :is(.oa-ai-prose, .oa-app-reply, .oa-act-thought-prose, .oa-act-said-prose).oa-markdown pre {
+    box-sizing: border-box;
+    max-width: 100%;
+    padding: 12px 14px;
+    overflow-x: auto;
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-card);
+    background: var(--oa-surface-1);
+    box-shadow: none;
+    color: var(--oa-ink-primary);
+    font-family: var(--font-mono);
+    font-size: var(--text-code);
+    line-height: 20px;
+    white-space: pre;
+    overflow-wrap: normal;
+  }
+  :is(.oa-ai-prose, .oa-app-reply, .oa-act-thought-prose, .oa-act-said-prose).oa-markdown pre code {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+  }
+  /* Copy sits in the block's top right corner and shows on hover, focus and touch. */
+  .oa-md-code {
+    position: relative;
+  }
+  .oa-markdown .oa-md-code > pre {
+    margin: 0;
+  }
+  .oa-md-code-copy {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    opacity: 0;
+    transition: opacity var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-md-code:is(:hover, :focus-within) > .oa-md-code-copy {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .oa-md-code-copy {
+      opacity: 1;
+    }
+  }
+
+  /* A table: hairline rows, no box, no zebra, no header fill. */
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown .oa-markdown-table-wrap {
+    overflow-x: auto;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown table {
+    width: 100%;
+    margin: 0;
+    border-collapse: collapse;
+    font-size: var(--text-ui);
+    line-height: 18px;
+    font-variant-numeric: tabular-nums;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown :is(th, td) {
+    padding: 8px 16px 8px 0;
+    border: 0;
+    border-bottom: 1px solid var(--oa-hairline);
+    background: transparent;
+    color: var(--oa-ink-body);
+    font-size: var(--text-ui);
+    font-weight: 400;
+    vertical-align: top;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown th {
+    color: var(--oa-ink-muted);
+    vertical-align: bottom;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown :is(th, td):last-child {
+    padding-right: 0;
+  }
+  :is(.oa-ai-prose, .oa-app-reply).oa-markdown tbody tr:last-child td {
+    border-bottom: 0;
   }
 
   /* =============================================
@@ -604,6 +844,44 @@
     line-height: 20px;
   }
 
+  /* An open step: the command, then its output in one box. The box is the
+     only border, mono is for the command and the output, and long output
+     scrolls inside the box. The ring carries a failure, so the box stays hairline. */
+  .oa-rail-details [data-slot="act-detail-box"],
+  .oa-rail-details [data-slot="act-detail-box"][data-failed="true"] {
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-card);
+    background: var(--oa-surface-1);
+    box-shadow: none;
+  }
+  .oa-rail-details [data-slot="act-detail-pre"] {
+    max-height: 320px;
+    padding: 12px 14px;
+    overflow: auto;
+    color: var(--oa-ink-body);
+    font-size: var(--text-micro);
+    line-height: 18px;
+  }
+  .oa-rail-details [data-slot="act-fold-btn"] {
+    height: 24px;
+    padding: 0;
+    border-radius: 0;
+    background: transparent;
+    font-weight: 400;
+    line-height: 16px;
+    transition: color var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-rail-details [data-slot="act-fold-btn"]:focus-visible {
+    outline: 1px solid var(--oa-hairline-strong);
+    outline-offset: 2px;
+  }
+  @media (hover: hover) {
+    .oa-rail-details [data-slot="act-fold-btn"]:hover {
+      background: transparent;
+      color: var(--oa-ink-primary);
+    }
+  }
+
   /* Subagents and background jobs above the composer: rail nodes, no strip. */
   .oa-subagents-strip,
   .oa-subagents-strip[data-running="true"] {
@@ -626,6 +904,19 @@
   }
   .oa-subagents-strip .oa-subagents-strip-inspect {
     margin: 8px 0 0 22px;
+  }
+
+  /* On a phone there is no tooltip, so an error line wraps instead of being cut. */
+  @media (max-width: 640px) {
+    [data-slot="message-error"] {
+      align-items: flex-start;
+    }
+    [data-slot="message-error"] > .oa-ring {
+      margin-top: 4px;
+    }
+    [data-slot="message-error-text"] {
+      white-space: normal;
+    }
   }
 
   /* Touch: 16px text stops the page zooming on focus, and targets are 44px. */
@@ -670,7 +961,8 @@
     .oa-composer-send-btn,
     .oa-composer-more-action,
     [data-slot="message-actions-more"],
-    [data-slot="message-error-retry"] {
+    [data-slot="message-error-retry"],
+    .oa-md-code-copy {
       transition: none;
     }
   }
