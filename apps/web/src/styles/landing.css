@@ -54,9 +54,9 @@
 
 .oa-lp-hero {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
   align-items: center;
-  gap: 64px;
+  gap: 56px;
   width: 100%;
 }
 
@@ -68,32 +68,55 @@
   text-align: left;
 }
 
-/* The example session: a window, and the same session on a phone. */
+/* The example session: a Mac window and, beside it, the same session on a
+   phone. It loops every 18 seconds. */
 .oa-lp-demo {
-  position: relative;
-  padding: 0 32px 84px 0;
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
   font-size: var(--text-ui, 0.8125rem);
   line-height: 20px;
 }
 
 .oa-lp-demo-window,
 .oa-lp-demo-phone {
+  display: flex;
+  flex-direction: column;
   border: 1px solid var(--oa-hairline);
-  border-radius: var(--oa-radius-card, 12px);
   background: var(--oa-surface-0);
 }
 
 .oa-lp-demo-window {
-  min-height: 300px;
+  min-width: 0;
+  flex: 1 1 auto;
+  height: 372px;
+  border-radius: var(--oa-radius-card, 12px);
+}
+
+.oa-lp-demo-phone {
+  width: 184px;
+  height: 332px;
+  flex: none;
+  margin-bottom: -28px;
+  border-color: var(--oa-hairline-strong);
+  border-radius: calc(var(--oa-radius-card, 12px) * 2);
+  font-size: var(--text-micro, 0.75rem);
+  line-height: 18px;
 }
 
 .oa-lp-demo-head {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
   height: 40px;
   padding: 0 14px;
   border-bottom: 1px solid var(--oa-hairline-subtle);
+}
+
+.oa-lp-demo-phone .oa-lp-demo-head {
+  height: 44px;
+  padding: 0 16px;
 }
 
 .oa-lp-demo-ring {
@@ -121,15 +144,18 @@
 
 .oa-lp-demo-thread {
   display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
   flex-direction: column;
-  gap: 8px;
-  padding: 16px 14px 18px;
+  gap: 10px;
+  padding: 16px 14px 0;
+  overflow: hidden;
 }
 
 .oa-lp-demo-user {
   align-self: flex-end;
-  max-width: 82%;
-  margin-bottom: 4px;
+  max-width: 88%;
+  margin-bottom: 2px;
   padding: 8px 12px;
   border-radius: var(--oa-radius-card, 12px);
   background: var(--oa-surface-2);
@@ -140,6 +166,14 @@
   color: var(--oa-ink-muted);
 }
 
+.oa-lp-demo-tools {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-left: 12px;
+  border-left: 1px solid var(--oa-hairline);
+}
+
 .oa-lp-demo-tool {
   display: flex;
   align-items: center;
@@ -148,7 +182,7 @@
 }
 
 .oa-lp-demo-verb {
-  width: 34px;
+  width: 30px;
   flex: none;
   color: var(--oa-ink-muted);
 }
@@ -173,54 +207,214 @@
 }
 
 .oa-lp-demo-answer {
-  margin: 6px 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin: 2px 0 0;
   color: var(--oa-ink-primary);
 }
 
-.oa-lp-demo-phone {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 208px;
+.oa-lp-demo-window .oa-lp-demo-answer > span {
+  white-space: nowrap;
+}
+
+.oa-lp-demo-composer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: 36px;
+  margin: 12px;
+  padding: 0 6px 0 12px;
+  border: 1px solid var(--oa-hairline);
+  border-radius: var(--oa-radius-card, 12px);
   background: var(--oa-surface-1);
+  color: var(--oa-ink-faint, var(--oa-ink-muted));
 }
 
-.oa-lp-demo-phone .oa-lp-demo-tool,
-.oa-lp-demo-phone .oa-lp-demo-answer {
-  margin: 0;
-  padding: 10px 14px 0;
+.oa-lp-demo-phone .oa-lp-demo-composer {
+  margin: 10px 10px 14px;
+  border-radius: var(--oa-radius-full, 999px);
 }
 
-.oa-lp-demo-phone .oa-lp-demo-answer {
-  padding-bottom: 12px;
-  color: var(--oa-ink-muted);
+.oa-lp-demo-send {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--oa-surface-2);
 }
 
-@keyframes oa-lp-demo-in {
-  from {
+@keyframes oa-lp-demo-0 {
+  0%, 3.3% {
     opacity: 0;
     transform: translateY(4px);
   }
-}
-
-@keyframes oa-lp-demo-word {
-  from {
+  5.3%, 94% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
     opacity: 0;
+    transform: none;
   }
 }
 
-.oa-lp-demo-step {
-  animation: oa-lp-demo-in 320ms var(--oa-ease, ease-out) both;
-  animation-delay: calc(600ms + var(--i) * 750ms);
+@keyframes oa-lp-demo-1 {
+  0%, 8.3% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  10.3%, 94% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: none;
+  }
 }
 
-.oa-lp-demo-word {
-  animation: oa-lp-demo-word 160ms linear both;
-  animation-delay: calc(600ms + var(--i) * 750ms + var(--w) * 70ms);
+@keyframes oa-lp-demo-2 {
+  0%, 13.3% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  15.3%, 94% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: none;
+  }
 }
 
-/* The canonical tile mark, as on the app icon, with a hairline so its edge
-   reads on the void. The corner is the mark's own 14/64. */
+@keyframes oa-lp-demo-3 {
+  0%, 17.8% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  19.7%, 94% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+@keyframes oa-lp-demo-4 {
+  0%, 22.2% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  24.2%, 94% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+@keyframes oa-lp-demo-5 {
+  0%, 26.7% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  28.6%, 94% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+@keyframes oa-lp-demo-6 {
+  0%, 32.2% {
+    opacity: 1;
+    clip-path: inset(0 100% 0 0);
+  }
+  37.2%, 94% {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+  }
+  100% {
+    opacity: 0;
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes oa-lp-demo-7 {
+  0%, 37.8% {
+    opacity: 1;
+    clip-path: inset(0 100% 0 0);
+  }
+  42.8%, 94% {
+    opacity: 1;
+    clip-path: inset(0 0 0 0);
+  }
+  100% {
+    opacity: 0;
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@keyframes oa-lp-demo-8 {
+  0%, 46.7% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  48.6%, 94% {
+    opacity: 1;
+    transform: none;
+  }
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+
+.oa-lp-demo [data-step="0"] {
+  animation: oa-lp-demo-0 18s var(--oa-ease, ease-out) infinite;
+}
+
+.oa-lp-demo [data-step="1"] {
+  animation: oa-lp-demo-1 18s var(--oa-ease, ease-out) infinite;
+}
+
+.oa-lp-demo [data-step="2"] {
+  animation: oa-lp-demo-2 18s var(--oa-ease, ease-out) infinite;
+}
+
+.oa-lp-demo [data-step="3"] {
+  animation: oa-lp-demo-3 18s var(--oa-ease, ease-out) infinite;
+}
+
+.oa-lp-demo [data-step="4"] {
+  animation: oa-lp-demo-4 18s var(--oa-ease, ease-out) infinite;
+}
+
+.oa-lp-demo [data-step="5"] {
+  animation: oa-lp-demo-5 18s var(--oa-ease, ease-out) infinite;
+}
+
+.oa-lp-demo [data-step="6"] {
+  animation: oa-lp-demo-6 18s linear infinite;
+}
+
+.oa-lp-demo [data-step="7"] {
+  animation: oa-lp-demo-7 18s linear infinite;
+}
+
+.oa-lp-demo [data-step="8"] {
+  animation: oa-lp-demo-8 18s var(--oa-ease, ease-out) infinite;
+}
+
 .oa-lp-mark {
   box-sizing: content-box;
   display: block;
@@ -239,7 +433,7 @@
 }
 
 .oa-lp-title {
-  margin: 28px 0 0;
+  margin: 0;
   color: var(--oa-ink-primary);
   font-size: var(--text-display, 2rem);
   font-weight: 500;
@@ -350,9 +544,23 @@
     gap: 48px;
   }
 
+  .oa-lp-demo {
+    padding-bottom: 28px;
+  }
+
   /* Stacked, the words come first. */
   .oa-lp-hero-copy {
     order: 0;
+  }
+}
+
+@media (max-width: 520px) {
+  .oa-lp-demo-phone {
+    display: none;
+  }
+
+  .oa-lp-demo {
+    padding-bottom: 0;
   }
 }
 
@@ -415,8 +623,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .oa-lp-demo-step,
-  .oa-lp-demo-word {
+  .oa-lp-demo [data-step] {
     animation: none;
   }
 
@@ -424,4 +631,13 @@
     transition: none;
   }
 }
+}
+
+/* On the phone the answer wraps as one paragraph. */
+.oa-lp-demo-phone .oa-lp-demo-answer {
+  display: block;
+}
+
+.oa-lp-demo-phone .oa-lp-demo-answer > span::after {
+  content: " ";
 }
