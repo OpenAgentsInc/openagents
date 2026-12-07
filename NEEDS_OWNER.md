@@ -8,6 +8,9 @@
   - `STRIPE_SECRET_KEY` — live Stripe secret key (`sk_live_...`) for creating Checkout sessions.
   - `STRIPE_WEBHOOK_SECRET` — webhook signing secret (`whsec_...`) registered for `checkout.session.completed` pointing at `https://openagents.com/api/webhooks/stripe-credits`.
   - `OA_PUBLIC_ORIGIN` — canonical origin (`https://openagents.com`) for safe Checkout `success_url` / `cancel_url` redirects.
+- [ ] Optional Pro cloud audio/voice env vars (`#14460`, `#14464`):
+  - `GEMINI_API_KEY` — enables `POST /api/voice/token` Pro Gemini 4 Live ephemeral voice token minting billed to USD credits.
+  - `OA_PRO_ASR_URL` — hosted `psionic-transcribe-serve` 2B worker URL for `POST /api/audio/transcriptions` long-form diarized cloud transcription.
 
 ## Optional production SaaS credentials for `@OpenAgents` Slack Marketplace install & inbound `[ASK]` email webhooks (#14387, 2026-12-06)
 
