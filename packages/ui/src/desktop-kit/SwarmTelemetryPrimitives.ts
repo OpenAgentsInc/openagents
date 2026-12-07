@@ -381,7 +381,7 @@ export const SwarmTransferList = <Msg>(h: Html.H<Msg>, options: SwarmTransferLis
           onSelect: options.onToggle(item.id),
           testId: `swarm-group-${item.id}`,
           control: Button(h, {
-            size: "sm",
+            size: "xs",
             variant: "ghost",
             color: "secondary",
             uniform: true,
@@ -485,6 +485,8 @@ export interface SwarmTopologyGraphOptions<Msg> {
   /** The `InspectorCard` of the selected node. */
   readonly inspector?: UiSlot<Msg> | undefined
   readonly compact?: boolean | undefined
+  /** The width the graph must fit, in px. */
+  readonly fitWidth?: number | undefined
   readonly testId?: string | undefined
 }
 
@@ -504,6 +506,7 @@ export const SwarmTopologyGraph = <Msg>(h: Html.H<Msg>, options: SwarmTopologyGr
     onState: options.onState,
     running: options.peers.some((peer) => peer.active),
     compact: options.compact,
+    fitWidth: options.fitWidth,
     inspector: options.inspector,
     testId: options.testId ?? "swarm-graph"
   })

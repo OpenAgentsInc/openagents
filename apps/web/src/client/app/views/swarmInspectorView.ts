@@ -360,31 +360,34 @@ export const renderSwarmDetailInspector = (
         },
         testId: "swarm-inspector-card"
       }),
-      h.div.class("oa-swarm-control-row").children(
-        MoreMenu(h, {
-          key: `swarm-inspector-more-${torrent.id}`,
-          label: `More for ${torrent.displayName}`,
-          items: actions,
-          onPick: (action) => swarmRowActionMsg(torrent, action),
-          testId: "swarm-inspector-more"
+      // Details open on the left; the other actions and Close keep the right edge.
+      h.div.class("oa-swarm-inspect-more").children(
+        Advanced(h, {
+          key: `swarm-details-${torrent.id}`,
+          label: "Details",
+          open: model.swarm.detailsOpen,
+          onOpenChange: (open) => AppMsg.SwarmToggledDetails({ open }),
+          testId: "swarm-inspector-details",
+          children: renderDetails(h, model, torrent)
         }),
-        Button(h, {
-          size: "xs",
-          variant: "ghost",
-          color: "secondary",
-          uniform: true,
-          attrs: { "aria-label": "Close", "data-testid": "swarm-inspector-close" },
-          onClick: AppMsg.SwarmClosedInspector(),
-          children: Icon(h, { name: "x", size: 14 })
-        })
-      ),
-      Advanced(h, {
-        key: `swarm-details-${torrent.id}`,
-        label: "Details",
-        open: model.swarm.detailsOpen,
-        onOpenChange: (open) => AppMsg.SwarmToggledDetails({ open }),
-        testId: "swarm-inspector-details",
-        children: renderDetails(h, model, torrent)
-      })
+        h.div.class("oa-swarm-control-row").children(
+          MoreMenu(h, {
+            key: `swarm-inspector-more-${torrent.id}`,
+            label: `More for ${torrent.displayName}`,
+            items: actions,
+            onPick: (action) => swarmRowActionMsg(torrent, action),
+            testId: "swarm-inspector-more"
+          }),
+          Button(h, {
+            size: "xs",
+            variant: "ghost",
+            color: "secondary",
+            uniform: true,
+            attrs: { "aria-label": "Close", "data-testid": "swarm-inspector-close" },
+            onClick: AppMsg.SwarmClosedInspector(),
+            children: Icon(h, { name: "x", size: 14 })
+          })
+        )
+      )
     )
 }

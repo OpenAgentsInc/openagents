@@ -5,7 +5,6 @@ import {
   InspectorCard,
   type MenuActionItem,
   MoreMenu,
-  PanelHeader,
   RingGlyph,
   type RingGlyphOptions,
   Row,
@@ -23,6 +22,7 @@ import {
 } from "@openagentsinc/ui/desktop-kit"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Button, Input, Select, Switch } from "@openagentsinc/ui/primitives"
+import { graphFitWidth, narrowViewport } from "../../components/graphPage.ts"
 import { formatLocalBytes, formatLocalSpeed } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
 import type {
@@ -74,6 +74,13 @@ const PANE_MENU_ITEMS: ReadonlyArray<MenuActionItem> = [
   { value: "publish", label: "Publish model" },
   { value: "pauseAll", label: "Pause all", separatorBefore: true },
   { value: "resumeAll", label: "Resume all" }
+]
+
+/** With nothing to pause, the menu keeps what an empty pane can still do. */
+const EMPTY_PANE_MENU_ITEMS: ReadonlyArray<MenuActionItem> = [
+  { value: "search", label: "Find models" },
+  { value: "publish", label: "Publish model" },
+  { value: "advanced", label: "Advanced", separatorBefore: true }
 ]
 
 const computeShareRatio = (row: AppSwarmTorrentRow): number => {
@@ -298,76 +305,93 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
   })
 
   const notice = model.swarm.error ?? model.swarm.notice
+  const hasTransfers = allTorrents.length > 0
+  const addButton = (size: "xs" | "sm") =>
+    Button(h, {
+      size,
+      variant: "solid",
+      color: "primary",
+      attrs: { "data-testid": "swarm-open-add-btn" },
+      onClick: AppMsg.SwarmOpenedModal({ modal: "add" }),
+      children: [Icon(h, { name: "plus", size: 14 }), h.span("Add")]
+    })
 
   return h.div
     .class("oa-swarm-pane")
     .attrs({ "data-testid": "app-swarm-client-pane" })
     .children(
+      // The window header already names the pane. The tools show once there is
+      // a transfer to switch, measure or filter; an empty pane keeps one `···`.
       h.header
         .class("oa-swarm-head")
-        .attrs({ "data-testid": "swarm-client-hud" })
+        .attrs({ "data-testid": "swarm-client-hud", "data-empty": hasTransfers ? undefined : "true" })
         .children(
-          PanelHeader(h, { icon: "globe", title: "Swarm" }),
+          hasTransfers
+            ? h.div.class("oa-swarm-head-lead").children(
+                WordSwitcher(h, {
+                  key: "swarm-view-switcher",
+                  label: "View",
+                  words: [
+                    { value: "list", word: "List" },
+                    { value: "graph", word: "Graph" }
+                  ],
+                  value: model.swarm.graph.view,
+                  onSelect: (view) => AppMsg.SwarmGraphChanged({ state: { ...model.swarm.graph, view } }),
+                  testId: "swarm-view"
+                }),
+                h.span
+                  .class("oa-swarm-rate")
+                  .attrs({ "data-testid": "swarm-hud-rate", "aria-label": "Download and upload speed" })
+                  .children(`↓ ${formatLocalSpeed(downBps)}  ↑ ${formatLocalSpeed(upBps)}`)
+              )
+            : null,
           h.div.class("oa-swarm-head-tools").children(
-            WordSwitcher(h, {
-              key: "swarm-view-switcher",
-              label: "View",
-              words: [
-                { value: "list", word: "List" },
-                { value: "graph", word: "Graph" }
-              ],
-              value: model.swarm.graph.view,
-              onSelect: (view) => AppMsg.SwarmGraphChanged({ state: { ...model.swarm.graph, view } }),
-              testId: "swarm-view"
-            }),
-            h.span
-              .class("oa-swarm-rate")
-              .attrs({ "data-testid": "swarm-hud-rate", "aria-label": "Download and upload speed" })
-              .children(`↓ ${formatLocalSpeed(downBps)}  ↑ ${formatLocalSpeed(upBps)}`),
-            h.div.class("oa-swarm-filter").children(
-              Input(h, {
-                size: "xs",
-                value: model.swarm.searchFilter,
-                placeholder: "Filter",
-                ariaLabel: "Filter transfers",
-                testId: "swarm-table-filter-input",
-                onInput: (value) => AppMsg.SwarmSearchFilterChanged({ value })
-              })
-            ),
-            Select(h, {
-              key: "swarm-filter-select",
-              props: {
-                value: model.swarm.filterTab,
-                items: FILTER_ITEMS,
-                size: "xs",
-                variant: "ghost",
-                ariaLabel: "Show",
-                testId: "swarm-filter-select"
-              },
-              onEmit: {
-                Picked: ({ value }) => {
-                  const tab = FILTER_ITEMS.find((item) => item.value === value)?.value
-                  return tab ? AppMsg.SwarmFilterTabSelected({ tab }) : undefined
-                }
-              }
-            }),
-            Button(h, {
-              size: "xs",
-              variant: "solid",
-              color: "primary",
-              attrs: { "data-testid": "swarm-open-add-btn" },
-              onClick: AppMsg.SwarmOpenedModal({ modal: "add" }),
-              children: [Icon(h, { name: "plus", size: 14 }), h.span("Add")]
-            }),
+            hasTransfers
+              ? h.div.class("oa-swarm-filter").children(
+                  Input(h, {
+                    size: "xs",
+                    value: model.swarm.searchFilter,
+                    placeholder: "Filter",
+                    ariaLabel: "Filter transfers",
+                    testId: "swarm-table-filter-input",
+                    onInput: (value) => AppMsg.SwarmSearchFilterChanged({ value })
+                  })
+                )
+              : null,
+            hasTransfers
+              ? Select(h, {
+                  key: "swarm-filter-select",
+                  props: {
+                    value: model.swarm.filterTab,
+                    items: FILTER_ITEMS,
+                    size: "xs",
+                    variant: "ghost",
+                    ariaLabel: "Show",
+                    testId: "swarm-filter-select"
+                  },
+                  onEmit: {
+                    Picked: ({ value }) => {
+                      const tab = FILTER_ITEMS.find((item) => item.value === value)?.value
+                      return tab ? AppMsg.SwarmFilterTabSelected({ tab }) : undefined
+                    }
+                  }
+                })
+              : null,
+            hasTransfers ? addButton("xs") : null,
             MoreMenu(h, {
               key: "swarm-pane-more",
               label: "More swarm actions",
-              items: PANE_MENU_ITEMS.map((item) =>
-                item.value === "pauseAll" || item.value === "resumeAll"
-                  ? { ...item, disabled: model.swarm.busy }
-                  : item
-              ),
-              onPick: pickPaneMenu,
+              items: hasTransfers
+                ? PANE_MENU_ITEMS.map((item) =>
+                    item.value === "pauseAll" || item.value === "resumeAll"
+                      ? { ...item, disabled: model.swarm.busy }
+                      : item
+                  )
+                : EMPTY_PANE_MENU_ITEMS,
+              onPick: (value) =>
+                value === "advanced"
+                  ? AppMsg.SwarmToggledAdvanced({ open: !model.swarm.advancedOpen })
+                  : pickPaneMenu(value),
               testId: "swarm-pane-more"
             })
           )
@@ -375,7 +399,7 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
       h.div.class("oa-swarm-body").children(
         h.div
           .class("oa-swarm-main")
-          .attrs({ "data-testid": "swarm-transfer-table-wrap" })
+          .attrs({ "data-testid": "swarm-transfer-table-wrap", "data-empty": hasTransfers ? undefined : "true" })
           .children(
             notice
               ? h.div
@@ -398,7 +422,12 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
                     })
                   )
               : null,
-            model.swarm.graph.view === "graph"
+            !hasTransfers
+              ? h.div
+                  .class("oa-swarm-rest")
+                  .attrs({ "data-testid": "swarm-empty" })
+                  .children(h.p.class("oa-swarm-rest-line").children("No transfers"), addButton("sm"))
+              : model.swarm.graph.view === "graph"
               ? SwarmTopologyGraph(h, {
                   peers: (swarm?.peers ?? []).map((peer) => ({
                     id: peer.id,
@@ -409,16 +438,12 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
                   state: model.swarm.graph,
                   onState: (state) => AppMsg.SwarmGraphChanged({ state }),
                   inspector: renderGraphInspector(h, model),
+                  compact: narrowViewport(),
+                  fitWidth: graphFitWidth(48),
                   testId: "swarm-graph"
                 })
               : items.length === 0
-              ? SwarmEmpty(h, {
-                  words: allTorrents.length === 0 ? "No transfers" : "No matches",
-                  ...(allTorrents.length === 0
-                    ? { action: { label: "Add", onPress: AppMsg.SwarmOpenedModal({ modal: "add" }) } }
-                    : {}),
-                  testId: "swarm-empty"
-                })
+              ? SwarmEmpty(h, { words: "No matches", testId: "swarm-empty" })
               : SwarmTransferList(h, {
                   items,
                   onSelect: (id) => AppMsg.SwarmSelectedTorrent({ torrentId: id }),
@@ -429,7 +454,8 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
                   },
                   testId: "swarm-transfer-table"
                 }),
-            Advanced(h, {
+            // An empty pane shows its settings only when asked through `···`.
+            !hasTransfers && !model.swarm.advancedOpen ? null : Advanced(h, {
               key: "swarm-advanced",
               open: model.swarm.advancedOpen,
               onOpenChange: (open) => AppMsg.SwarmToggledAdvanced({ open }),

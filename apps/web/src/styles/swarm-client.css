@@ -19,8 +19,16 @@
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  padding: 16px 32px 12px;
+  /* 8px inside the body's edge, so the tools line up with a row's ring and its `···`. */
+  padding: 16px 40px 12px;
   flex-shrink: 0;
+}
+
+.oa-swarm-head-lead {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
 }
 
 .oa-swarm-head-tools {
@@ -28,6 +36,12 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+  margin-left: auto;
+}
+
+/* Nothing to switch, measure or filter: only the `···` stays, in the corner. */
+.oa-swarm-head[data-empty="true"] {
+  padding-bottom: 0;
 }
 
 .oa-swarm-filter {
@@ -64,7 +78,20 @@
 
 @media (max-width: 720px) {
   .oa-swarm-head {
-    padding: 12px 24px 8px;
+    padding: 12px 32px 8px;
+  }
+  .oa-swarm-head:not([data-empty="true"]) .oa-swarm-head-tools {
+    width: 100%;
+    margin-left: 0;
+    flex-wrap: nowrap;
+  }
+  .oa-swarm-filter {
+    flex: 1 1 auto;
+    width: auto;
+    max-width: none;
+  }
+  .oa-swarm-main[data-empty="true"] {
+    flex: 1 1 auto;
   }
   .oa-swarm-body {
     flex-direction: column;
@@ -81,8 +108,8 @@
 
 .oa-swarm-rate {
   color: var(--oa-ink-muted);
-  font-size: var(--text-ui);
-  line-height: var(--text-ui--line-height);
+  font-size: var(--text-micro, 12px);
+  line-height: 16px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
@@ -102,6 +129,26 @@
   padding: 24px 8px;
   color: var(--oa-ink-muted);
   font-size: 13px;
+}
+
+/* The pane at rest: one quiet line and the one action, in the middle. */
+.oa-swarm-main[data-empty="true"] {
+  justify-content: center;
+}
+
+.oa-swarm-rest {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 24px 8px 72px;
+}
+
+.oa-swarm-rest-line {
+  margin: 0;
+  color: var(--oa-ink-muted);
+  font-size: var(--text-ui, 13px);
+  line-height: 18px;
 }
 
 .oa-swarm-notice {
@@ -147,6 +194,23 @@
   flex-direction: column;
   gap: 4px;
   min-width: 0;
+}
+
+.oa-swarm-inspect-more {
+  position: relative;
+  min-width: 0;
+}
+
+.oa-swarm-inspect-more > .oa-swarm-control-row {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: 36px;
+  gap: 2px;
+}
+
+.oa-swarm-side .oa-inspector-card {
+  width: 100%;
 }
 
 .oa-swarm-control-row {
