@@ -74,13 +74,13 @@ export const SHEET_TIER = {
   "library.css": "components",
   "ai-elements.css": "components",
   "oa-composer.css": "components",
-  "darklit-thread.css": "components",
   "voice-funnel.css": "components",
   "desktop-kit.css": "components",
   "ide-workbench.css": "components",
   "sidebar.css": "shell",
   "darklit-shell-nav.css": "shell",
   "app-shell.css": "shell",
+  "darklit-thread.css": "shell",
   "darklit-shell.css": "shell",
   "desktop-chrome.css": "shell"
 }
@@ -92,7 +92,7 @@ const TOKEN_SHEETS = new Set(
   Object.entries(SHEET_TIER)
     .filter(([, tier]) => tier === "tokens")
     .map(([file]) => file)
-    .concat(["tokens-standalone.css", "theme-bridge.css"])
+    .concat(["tokens-standalone.css"])
 )
 
 /** The one sheet that may clear a token namespace (`--text-*: initial`), before it declares the tokens. */
