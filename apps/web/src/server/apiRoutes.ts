@@ -19,6 +19,7 @@ import { PreviewRoutes } from "./routes/previewRoutes.ts"
 import { ProjectAutomationRoutes } from "./routes/projectAutomationRoutes.ts"
 import { ProjectsRoutes } from "./routes/projectsRoutes.ts"
 import { SessionControlRoutes } from "./routes/sessionControlRoutes.ts"
+import { TeamDocsRoutes } from "./routes/teamDocsRoutes.ts"
 import { TeamsRoutes } from "./routes/teamsRoutes.ts"
 import { TraceRoutes } from "./routes/traceRoutes.ts"
 
@@ -278,6 +279,7 @@ export const ApiRoutes = Layer.mergeAll(
   ConversationSyncRoutes,
   SessionControlRoutes,
   TeamsRoutes,
+  TeamDocsRoutes,
   ProjectsRoutes,
   ProjectAutomationRoutes,
   DesktopHostRoutes,

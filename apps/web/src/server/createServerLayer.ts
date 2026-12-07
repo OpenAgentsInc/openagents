@@ -138,6 +138,7 @@ import { RuntimeRoutes } from "./routes/runtimeRoutes.ts"
 import { SecretRoutes } from "./routes/secretRoutes.ts"
 import { SessionControlRoutes } from "./routes/sessionControlRoutes.ts"
 import { SourceControlRoutes } from "./routes/sourceControlRoutes.ts"
+import { TeamDocsRoutes } from "./routes/teamDocsRoutes.ts"
 import { TeamsRoutes } from "./routes/teamsRoutes.ts"
 import { TerminalRoutes } from "./routes/terminalRoutes.ts"
 import { ThreadHygieneRoutes } from "./routes/threadHygieneRoutes.ts"
@@ -161,6 +162,7 @@ import {
 } from "./sourceControl/index.ts"
 import { SyncTokenService } from "./SyncTokenService.ts"
 import { TeamEmailService } from "./TeamEmailService.ts"
+import { TeamDocStore } from "./TeamDocStore.ts"
 import { TeamProjectStore } from "./TeamProjectStore.ts"
 import { TerminalService } from "./TerminalService.ts"
 import { TestTimeCapabilityService } from "./TestTimeCapabilityService.ts"
@@ -227,7 +229,9 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     sarahBrokerLayer,
     WorkerBackend.layerFromEnv,
     DesktopHostHub.layerFromEnv.pipe(Layer.provideMerge(SyncTokenService.layerFromEnv)),
-    ProjectWorkspaceStore.layerFromEnv.pipe(Layer.provideMerge(TeamProjectStore.layerFromEnv))
+    Layer.mergeAll(ProjectWorkspaceStore.layerFromEnv, TeamDocStore.layerFromEnv).pipe(
+      Layer.provideMerge(TeamProjectStore.layerFromEnv)
+    )
   )
 
   const CoreStoresWithGitHub = GitHubPrService.layer.pipe(
@@ -555,6 +559,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     ConversationSyncRoutes,
     SessionControlRoutes,
     TeamsRoutes,
+    TeamDocsRoutes,
     ProjectsRoutes,
     InteractionsRoutes,
     ProContextRoutes,

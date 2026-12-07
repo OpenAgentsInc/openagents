@@ -133,3 +133,65 @@ them.
 
 Comments, version history, presence cursors, tables, embeds of live app
 screens, and export. The step log keeps what history needs.
+
+## Operating
+
+### What the server adds to the contract above
+
+- REST response bodies: list returns `{ docs }`; create returns `201` with
+  `{ docId, doc }`; detail returns `{ doc }`; `PATCH` returns `{ ok, doc }`
+  (`doc` is null when you removed yourself from a `people` doc); `PUT .../content`
+  returns `{ ok, version }`; images returns `201` with `{ imageId, url }`.
+  Errors are `{ error }` with `400` (not valid), `403` (viewer, or not a
+  member of the team), `404` (not found or not visible), `413` (image too big).
+- Limits: a document is at most 900,000 bytes of JSON; one `pushSteps` call
+  carries at most 200 steps; a `people` doc lists at most 200 accounts. These
+  are in `packages/shared/src/team-doc-access.ts`, with the access rule that
+  the Convex functions and the in-memory server store both use.
+- A step that does not apply fails the mutation with `InvalidTeamDocError`.
+  `{ ok: false, version }` only ever means the version was stale.
+- `stepsSince` returns a single `reset` step when the log no longer reaches
+  back to the version asked for, so a client that fell far behind reloads.
+- `createInternal` takes an optional `docJson`. The public `create` does not.
+- Editing metadata (`update`) also sets who changed the doc last and when.
+- `attachImage` trusts the type and size the caller states, after checking
+  that the upload exists. The REST route measures the real bytes itself.
+
+### Where it runs
+
+- The functions are in `apps/web/confect/teamDocs.spec.ts` and
+  `teamDocs.impl.ts`; the tables are in `apps/web/confect/tables/teamDoc*.ts`.
+  They run in the default Convex runtime, not Node. `prosemirror-model` and
+  `prosemirror-transform` bundle for it and need no DOM.
+- The HTTP server uses `apps/web/src/server/TeamDocStore.ts`. With `CONVEX_URL`
+  and a deploy key set, it calls the `teamDocs:*Internal` functions. Without
+  them it keeps docs in memory, and they are lost when the server stops.
+- Tests: `pnpm --dir apps/web exec vitest run src/tests/TeamDocs.test.ts`.
+
+### Reaching production
+
+Nothing here is deployed by merging. Two things must ship, in this order:
+
+1. **The Convex functions and tables.** Production is a self-hosted Convex
+   backend (`oa-convex-1`, see `apps/web/docs/ARCHITECTURE.md`). After a
+   change to a table or spec, run `pnpm --dir apps/web confect:codegen` and
+   commit the generated files. Then push `apps/web/convex` to the backend with
+   the Convex CLI (`npx convex deploy` from `apps/web`, pointed at the
+   self-hosted backend with its URL and admin key). This repo has no script or
+   runbook for that step, so confirm the exact command with whoever last
+   deployed Convex. The three tables are new and nothing else reads them, so
+   the push only adds; there is no data to migrate.
+2. **The web server**, through the normal web release, so the REST routes
+   exist. If the server ships first, the routes answer with a server error
+   until the functions are there.
+
+To check after a deploy: create a doc in a team, type in it from two
+accounts, and open it as a team member who is not listed on a `people` doc
+(it must not load).
+
+### Known limits
+
+- `list` reads whole docs, content included, so a team with many very large
+  docs could reach Convex's per-query read limit. It reads at most 500 docs.
+  If that becomes real, move `docJson` to its own table.
+- Images are never deleted from storage, even when a doc no longer uses them.
