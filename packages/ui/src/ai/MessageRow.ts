@@ -206,7 +206,7 @@ export const renderMessageRow = <Msg>(
         : null
     ]
     // One form for every thread: plain text at the left edge. In a shared
-    // thread the author's name sits before the text in muted ink.
+    // thread the author's name stacks cleanly above the text in muted micro ink.
     return Message(h, {
       align: "start",
       attrs: {
@@ -231,9 +231,9 @@ export const renderMessageRow = <Msg>(
             })
           : null,
         hasText || senderName !== undefined
-          ? h.p.attrs({ "data-slot": "message-text" }).children(
+          ? h.div.attrs({ "data-slot": "message-user-body" }).children(
               senderName !== undefined
-                ? h.span
+                ? h.div
                     .attrs({
                       "data-slot": "message-author",
                       "data-testid": "user-message-author",
@@ -241,19 +241,23 @@ export const renderMessageRow = <Msg>(
                     })
                     .children(senderName)
                 : null,
-              ...(activeHighlightQuery.length > 0
-                ? renderHighlightedTextNodes(h, displayUserText, {
-                    query: activeHighlightQuery,
-                    caseSensitive: options?.findCaseSensitive,
-                    activeOccurrenceIndex: options?.isActiveFindMatch
-                      ? options?.activeFindOccurrenceIndex
-                      : null
-                  })
-                : mentionParts.map((part) =>
-                    options?.roomMode && part.startsWith("@") && part.length > 1
-                      ? h.span.attrs({ "data-slot": "message-mention" }).children(part)
-                      : part
-                  ))
+              hasText
+                ? h.p.attrs({ "data-slot": "message-text" }).children(
+                    ...(activeHighlightQuery.length > 0
+                      ? renderHighlightedTextNodes(h, displayUserText, {
+                          query: activeHighlightQuery,
+                          caseSensitive: options?.findCaseSensitive,
+                          activeOccurrenceIndex: options?.isActiveFindMatch
+                            ? options?.activeFindOccurrenceIndex
+                            : null
+                        })
+                      : mentionParts.map((part) =>
+                          options?.roomMode && part.startsWith("@") && part.length > 1
+                            ? h.span.attrs({ "data-slot": "message-mention" }).children(part)
+                            : part
+                        ))
+                  )
+                : null
             )
           : null,
         userActions.some((action) => action !== null)
@@ -498,7 +502,7 @@ export const renderMessageRow = <Msg>(
             .attrs({ "data-assistant-citation-source": msg.id })
             .children(
               options?.roomMode
-                ? h.span
+                ? h.div
                     .attrs({
                       "data-slot": "message-author",
                       "data-testid": "orchestrator-message-header"

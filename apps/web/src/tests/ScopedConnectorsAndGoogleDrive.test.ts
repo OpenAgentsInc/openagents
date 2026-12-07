@@ -934,11 +934,43 @@ describe("Scoped OAuth Connectors & Google Drive Integration", () => {
             yield* play.expect(Locator.testId("message-connector-action-msg-kiki-drive-0")).toExist()
             yield* play.expect(Locator.testId("connector-action-nav-google_drive")).toExist()
             yield* play.click(Locator.testId("connector-action-oauth-google_drive"))
+            // Button is immediately replaced by the loading indicator and stays loading through redirect
+            yield* play.expect(Locator.testId("connector-action-oauth-google_drive")).toBeAbsent()
+            yield* play.expect(Locator.testId("connector-action-loading-google_drive")).toExist()
             yield* Effect.promise(() => new Promise((r) => setTimeout(r, 30)))
+            yield* play.expect(Locator.testId("connector-action-oauth-google_drive")).toBeAbsent()
+            yield* play.expect(Locator.testId("connector-action-loading-google_drive")).toExist()
             yield* play.expect(Locator.testId("connector-action-oauth-link-google_drive")).toExist()
           })
         ).pipe(Effect.provide(TestHost.layer()))
       )
+
+      // Also verify user message author stacks above message text (not inline inside <p data-slot="message-text">)
+      const userMsg = {
+        id: "msg-user-try-again",
+        role: "user" as const,
+        turn: 2,
+        thinking: "",
+        text: "try again",
+        author: { accountId: "acc_1", name: "Christopher David" },
+        tools: [],
+        ending: "end_turn" as const,
+        streaming: false
+      }
+      const UserHost = Html.component({
+        name: "UserAuthorRowHost",
+        model: Schema.Struct({}),
+        message: UiSchema.TaggedEnum({}),
+        restore: false
+      }).make({
+        init: () => ({}),
+        update: {},
+        view: (h) => renderMessageRow(h, userMsg, { showUserAuthor: true })
+      })
+      const userSsr = await Effect.runPromise(HtmlServer.renderToHtml(UserHost, {}))
+      expect(userSsr.html).toContain('data-slot="message-user-body"')
+      expect(userSsr.html).toMatch(/<div[^>]*data-slot="message-author"[^>]*>Christopher David<\/div>/)
+      expect(userSsr.html).toMatch(/<p[^>]*data-slot="message-text"[^>]*>try again<\/p>/)
 
       expect(oauthStarts).toHaveLength(1)
       expect(oauthStarts[0]?.body["ownerScope"]).toBe("account")

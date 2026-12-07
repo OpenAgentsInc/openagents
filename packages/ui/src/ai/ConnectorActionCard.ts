@@ -5,6 +5,7 @@ import { ConnectorActionCardData } from "@openagentsinc/shared/connector-chat-ex
 import { Alert } from "../Alert.ts"
 import { Button, ButtonLink } from "../Button.ts"
 import { Icon } from "../Icon.ts"
+import { RingGlyph } from "../RingGlyph.ts"
 import { Card, StatusDot } from "../Surface.ts"
 import { uiFetch } from "../dom/httpTransport.ts"
 
@@ -25,6 +26,7 @@ export type ConnectorActionCardProps = typeof ConnectorActionCardProps.Type
 
 const ConnectorActionCardModel = Schema.Struct({
   startingOAuth: Schema.Boolean,
+  redirecting: Schema.Boolean,
   authorizeUrl: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
   reconnectedFromReturn: Schema.Boolean
@@ -157,6 +159,7 @@ export const ConnectorActionCard = Html.component({
 }).make({
   init: ({ props }) => ({
     startingOAuth: false,
+    redirecting: false,
     authorizeUrl: null,
     error: null,
     reconnectedFromReturn: detectReturnedConnection(props.action.provider)
@@ -165,6 +168,7 @@ export const ConnectorActionCard = Html.component({
     ClickedStartOAuth: ($) =>
       $.evolve({
         startingOAuth: true,
+        redirecting: false,
         error: null
       }).run(
         StartInlineConnectorOAuthCmd.make({
@@ -179,6 +183,7 @@ export const ConnectorActionCard = Html.component({
     SettledStartOAuth: ($, { ok, authorizeUrl, error }) =>
       $.evolve({
         startingOAuth: false,
+        redirecting: ok,
         authorizeUrl: ok ? authorizeUrl : null,
         error: ok ? null : error
       })
@@ -187,12 +192,21 @@ export const ConnectorActionCard = Html.component({
     const props = h.props
     const action = props.action
     const isReconnected = model.reconnectedFromReturn
+    const isBusy = model.startingOAuth || model.redirecting
     const dotStatus = isReconnected
       ? "ready"
-      : action.actionKind === "reconnect"
-        ? "error"
-        : "waiting_approval"
-    const badgeText = isReconnected ? "Connected" : action.statusLabel
+      : isBusy
+        ? "running"
+        : action.actionKind === "reconnect"
+          ? "error"
+          : "waiting_approval"
+    const badgeText = isReconnected
+      ? "Connected"
+      : model.redirecting
+        ? "Redirecting…"
+        : model.startingOAuth
+          ? "Connecting…"
+          : action.statusLabel
     const primaryLabel =
       action.actionKind === "reconnect"
         ? `Reconnect ${action.providerLabel}`
@@ -263,27 +277,42 @@ export const ConnectorActionCard = Html.component({
         h.div.class("flex flex-wrap items-center justify-between gap-2 pt-0.5").children(
           h.div.class("flex flex-wrap items-center gap-2").children(
             !isReconnected && action.canStartOAuth
-              ? Button(h, {
-                  variant: "solid",
-                  color: "primary",
-                  size: "sm",
-                  loading: model.startingOAuth,
-                  attrs: { "data-testid": `connector-action-oauth-${action.provider}` },
-                  onClick: ConnectorActionCardMessage.ClickedStartOAuth(),
-                  children: h.span.class("inline-flex items-center gap-1.5").children(
-                    Icon(h, {
-                      name: action.actionKind === "reconnect" ? "refresh" : "external-link",
-                      size: 13
-                    }),
-                    model.startingOAuth ? `Opening ${action.providerLabel}…` : primaryLabel
-                  )
-                })
+              ? isBusy
+                ? h.span
+                    .attrs({
+                      role: "status",
+                      "aria-live": "polite",
+                      "data-testid": `connector-action-loading-${action.provider}`
+                    })
+                    .class(
+                      "inline-flex h-8 items-center gap-2 rounded-[var(--radius-sm)] border border-subtle bg-[var(--oa-surface-3,var(--color-surface-elevated))] px-3 text-xs font-medium text-primary"
+                    )
+                    .children(
+                      RingGlyph(h, { state: "working", size: 14, decorative: true }),
+                      model.redirecting
+                        ? `Redirecting to ${action.providerLabel}…`
+                        : `Connecting ${action.providerLabel}…`
+                    )
+                : Button(h, {
+                    variant: "solid",
+                    color: "primary",
+                    size: "sm",
+                    attrs: { "data-testid": `connector-action-oauth-${action.provider}` },
+                    onClick: ConnectorActionCardMessage.ClickedStartOAuth(),
+                    children: h.span.class("inline-flex items-center gap-1.5").children(
+                      Icon(h, {
+                        name: action.actionKind === "reconnect" ? "refresh" : "external-link",
+                        size: 13
+                      }),
+                      primaryLabel
+                    )
+                  })
               : null,
 
-            model.authorizeUrl !== null
+            model.authorizeUrl !== null && !isReconnected
               ? ButtonLink(h, {
                   href: model.authorizeUrl,
-                  variant: "outline",
+                  variant: "ghost",
                   color: "secondary",
                   size: "sm",
                   attrs: {

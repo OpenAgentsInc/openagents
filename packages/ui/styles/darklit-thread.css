@@ -557,13 +557,23 @@
     white-space: pre-wrap;
     overflow-wrap: anywhere;
   }
-  /* A shared thread: the author's name before the text, in muted ink. */
+  /* A shared thread: the author's name stacks cleanly above the message text. */
+  [data-slot="message-user-body"] {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
   [data-slot="message-author"] {
-    margin-right: 8px;
+    display: block;
+    margin: 0;
+    font-size: var(--text-micro);
+    line-height: 16px;
+    font-weight: 500;
     color: var(--oa-ink-muted);
   }
   [data-slot="message"][data-role="assistant"] [data-slot="message-author"] {
-    float: left;
+    margin-bottom: 4px;
   }
   [data-slot="message-mention"] {
     color: var(--oa-ink-primary);
