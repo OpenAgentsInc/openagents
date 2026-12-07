@@ -32,6 +32,7 @@ import type {
   AppSwarmTorrentRow
 } from "../schemas.ts"
 import { renderSwarmDetailInspector } from "./swarmInspectorView.ts"
+import { computeSwarmProgressRatio, swarmRowActionMsg, swarmRowActions } from "./swarmRowActions.ts"
 import { renderSwarmActiveModal } from "./swarmModalsView.ts"
 import { groupSwarmTorrentRows } from "./swarmShardGrouping.ts"
 
@@ -74,11 +75,6 @@ const PANE_MENU_ITEMS: ReadonlyArray<MenuActionItem> = [
   { value: "pauseAll", label: "Pause all", separatorBefore: true },
   { value: "resumeAll", label: "Resume all" }
 ]
-
-export const computeSwarmProgressRatio = (row: AppSwarmTorrentRow): number => {
-  if (row.totalBytes <= 0) return row.state === "seeding" ? 1 : 0
-  return Math.min(1, Math.max(0, row.verifiedBytes / row.totalBytes))
-}
 
 const computeShareRatio = (row: AppSwarmTorrentRow): number => {
   const denom = Math.max(1, row.verifiedBytes || row.totalBytes)
@@ -147,31 +143,6 @@ export const swarmRowValue = (row: AppSwarmTorrentRow): string => {
   const pct = Math.round(computeSwarmProgressRatio(row) * 100)
   return pct >= 100 ? formatLocalBytes(row.totalBytes) : `${pct}%`
 }
-
-/** The `···` actions of a transfer. The primary one is also the inspector's button. */
-export const swarmRowActions = (row: AppSwarmTorrentRow): ReadonlyArray<MenuActionItem> => [
-  row.state === "paused" ? { value: "resume", label: "Resume" } : { value: "pause", label: "Pause" },
-  ...(row.state === "seeding" || row.state === "paused"
-    ? [{ value: "verify", label: "Check file" }]
-    : []),
-  { value: "reannounce", label: "Ask peers" },
-  { value: "revealInFinder", label: "Open folder" },
-  { value: "detach", label: "Stop seeding", separatorBefore: true }
-]
-
-const SWARM_ACTIONS = ["pause", "resume", "verify", "reannounce", "detach", "revealInFinder"] as const
-type SwarmRowAction = typeof SWARM_ACTIONS[number]
-const isSwarmRowAction = (value: string): value is SwarmRowAction =>
-  (SWARM_ACTIONS as ReadonlyArray<string>).includes(value)
-
-export const swarmRowActionMsg = (row: AppSwarmTorrentRow, action: string) =>
-  isSwarmRowAction(action)
-    ? AppMsg.SwarmClickedAction({
-        action,
-        torrentId: row.id,
-        ...(action === "verify" || action === "reannounce" ? {} : { filePath: row.filePath })
-      })
-    : undefined
 
 const pickPaneMenu = (value: string) => {
   switch (value) {

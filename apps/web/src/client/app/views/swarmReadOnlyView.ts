@@ -8,7 +8,7 @@ import type {
 import { Advanced, PanelHeader, Row, RowList } from "@openagentsinc/ui"
 import { SwarmEmpty, swarmTransferRing } from "@openagentsinc/ui/desktop-kit"
 import { Icon } from "@openagentsinc/ui/icons"
-import { CopyButton } from "@openagentsinc/ui/primitives"
+import { Button, CopyButton } from "@openagentsinc/ui/primitives"
 import { formatLocalBytes, formatLocalSpeed } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
 import type { AppModel } from "../schemas.ts"
@@ -179,15 +179,15 @@ export const renderSwarmReadOnlyMonitor = <Msg>(
       testId: hosts.length > 1 ? `swarm-readonly-host-pill-${entry.id}` : "swarm-readonly-host",
       control:
         selected && onRefresh
-          ? h.button
-              .class("oa-swarm-row-toggle")
-              .attrs({
-                type: "button",
-                "aria-label": "Refresh",
-                "data-testid": "swarm-readonly-refresh-btn"
-              })
-              .on("click", onRefresh())
-              .children(Icon(h, { name: "refresh", size: 14 }))
+          ? Button(h, {
+              size: "sm",
+              variant: "ghost",
+              color: "secondary",
+              uniform: true,
+              attrs: { "aria-label": "Refresh", "data-testid": "swarm-readonly-refresh-btn" },
+              onClick: onRefresh(),
+              children: Icon(h, { name: "refresh", size: 14 })
+            })
           : undefined
     })
   }
@@ -255,16 +255,19 @@ export const renderSwarmReadOnlyMonitor = <Msg>(
                     size: "settings",
                     onSelect: onToggleRow(row.id),
                     testId: `swarm-readonly-name-${row.id}`,
-                    control: h.button
-                      .class("oa-swarm-row-toggle")
-                      .attrs({
-                        type: "button",
+                    control: Button(h, {
+                      size: "sm",
+                      variant: "ghost",
+                      color: "secondary",
+                      uniform: true,
+                      attrs: {
                         "aria-expanded": expanded ? "true" : "false",
                         "aria-label": expanded ? "Hide details" : "Show details",
                         "data-testid": `swarm-readonly-expand-${row.id}`
-                      })
-                      .on("click", onToggleRow(row.id))
-                      .children(Icon(h, { name: expanded ? "chevron-down" : "chevron-right", size: 14 }))
+                      },
+                      onClick: onToggleRow(row.id),
+                      children: Icon(h, { name: expanded ? "chevron-down" : "chevron-right", size: 14 })
+                    })
                   }),
                   expanded
                     ? h.div

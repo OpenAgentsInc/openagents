@@ -20,7 +20,7 @@ import {
   computeSwarmProgressRatio,
   swarmRowActionMsg,
   swarmRowActions
-} from "./swarmClientView.ts"
+} from "./swarmRowActions.ts"
 
 const truncateHash = (value: string, head = 12, tail = 8): string => {
   if (!value) return "—"
