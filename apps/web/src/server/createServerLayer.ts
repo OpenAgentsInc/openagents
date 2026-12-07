@@ -126,6 +126,7 @@ import { MemoryChatInternalRoutes } from "./routes/memoryChatInternalRoutes.ts"
 import { MobilePushRoutes } from "./routes/mobilePushRoutes.ts"
 import { StripeCreditsRoutes } from "./routes/stripeCreditsRoutes.ts"
 import { ProAudioRoutes } from "./routes/proAudioRoutes.ts"
+import { SyncPromoteRoutes } from "./routes/syncPromoteRoutes.ts"
 import { NostrIdentityRoutes } from "./routes/nostrIdentityRoutes.ts"
 import { ProjectAutomationRoutes } from "./routes/projectAutomationRoutes.ts"
 import { ProjectsRoutes } from "./routes/projectsRoutes.ts"
@@ -577,6 +578,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     MobilePushRoutes,
     StripeCreditsRoutes,
     ProAudioRoutes,
+    SyncPromoteRoutes,
     ComposerRoutes,
     HandoffRoutes,
     ThreadHygieneRoutes,

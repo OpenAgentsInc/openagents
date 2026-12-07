@@ -433,6 +433,8 @@ export const API_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
   "POST /api/audio/transcriptions": "authenticated",
   "GET /api/audio/transcripts": "authenticated",
   "POST /api/audio/transcripts": "authenticated",
+  "POST /api/sync/promote": "authenticated",
+  "GET /api/sync/promoted": "authenticated",
   "GET /api/auth/logout": "public",
   "POST /api/auth/logout": "public",
   "POST /api/auth/revoke": "public",
@@ -798,7 +800,8 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "publicProjectRoutes",
   "sarahRoutes",
   "stripeCreditsRoutes",
-  "proAudioRoutes"
+  "proAudioRoutes",
+  "syncPromoteRoutes"
 ]
 
 /**

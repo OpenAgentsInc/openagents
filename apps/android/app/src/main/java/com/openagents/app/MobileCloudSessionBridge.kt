@@ -37,7 +37,22 @@ class MobileCloudSessionBridge(
     )
 
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val origin = apiOrigin.trimEnd('/')
+    private val cloudOrigin = apiOrigin.trimEnd('/')
+    @Volatile var localPairedOrigin: String? =
+        prefs.getString(KEY_LOCAL_PAIRED_ORIGIN, null)?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+        private set
+    @Volatile var localPairingToken: String? =
+        prefs.getString(KEY_LOCAL_PAIRING_TOKEN, null)?.trim()?.takeIf { it.isNotEmpty() }
+        private set
+
+    val isLocalDirectPaired: Boolean
+        get() = !localPairedOrigin.isNullOrBlank()
+
+    val runtimeTrack: String
+        get() = if (isLocalDirectPaired) "local" else "pro"
+
+    private val origin: String
+        get() = localPairedOrigin ?: cloudOrigin
 
     var onAppEvent: ((JSONObject) -> Unit)? = null
     var onIdeEvent: ((JSONObject) -> Unit)? = null
@@ -95,6 +110,47 @@ class MobileCloudSessionBridge(
         if (trimmed !in ALLOWED_NEON_MODELS) return
         selectedModel = trimmed
         prefs.edit().putString(KEY_SELECTED_MODEL, trimmed).apply()
+    }
+
+    /**
+     * Pair directly to the user's Desktop host over LAN / Tailscale / @coax/p2p
+     * so mobile enters Local track without requiring Pro Cloud login (#14462 Wave T4).
+     */
+    fun setLocalPairedHost(rawOrigin: String, pairingToken: String? = null) {
+        val trimmed = rawOrigin.trim().trimEnd('/')
+        if (!trimmed.startsWith("http://") && !trimmed.startsWith("https://")) return
+        localPairedOrigin = trimmed
+        localPairingToken = pairingToken?.trim()?.takeIf { it.isNotEmpty() }
+        activeExecutionTarget = "desktop"
+        val editor = prefs.edit().putString(KEY_LOCAL_PAIRED_ORIGIN, trimmed)
+        if (localPairingToken != null) {
+            editor.putString(KEY_LOCAL_PAIRING_TOKEN, localPairingToken)
+        } else {
+            editor.remove(KEY_LOCAL_PAIRING_TOKEN)
+        }
+        editor.apply()
+        onAppEvent?.invoke(
+            JSONObject()
+                .put("kind", "mode_state")
+                .put("track", "local")
+                .put("appMode", "local_only")
+                .put("localPairedOrigin", trimmed)
+        )
+    }
+
+    fun clearLocalPairedHost() {
+        localPairedOrigin = null
+        localPairingToken = null
+        prefs.edit()
+            .remove(KEY_LOCAL_PAIRED_ORIGIN)
+            .remove(KEY_LOCAL_PAIRING_TOKEN)
+            .apply()
+        onAppEvent?.invoke(
+            JSONObject()
+                .put("kind", "mode_state")
+                .put("track", "pro")
+                .put("appMode", "cloud_only")
+        )
     }
 
     fun setInteractiveApprovals(enabled: Boolean) {
@@ -1267,6 +1323,8 @@ class MobileCloudSessionBridge(
         private const val KEY_ACTIVE_ENVIRONMENT = "OAMobileActiveEnvironment"
         private const val KEY_ACTIVE_EXECUTION_TARGET = "OAMobileActiveExecutionTarget"
         private const val KEY_ACTIVE_DESKTOP_HOST = "OAMobileActiveDesktopHost"
+        private const val KEY_LOCAL_PAIRED_ORIGIN = "OAMobileLocalPairedOrigin"
+        private const val KEY_LOCAL_PAIRING_TOKEN = "OAMobileLocalPairingToken"
         private const val DEFAULT_CONVEX_URL = "https://convex.openagents.com"
         private const val OAUTH_REDIRECT_URI = "openagents://auth/callback"
         private const val DEFAULT_MODEL_ID = "agent-q/agent-q"

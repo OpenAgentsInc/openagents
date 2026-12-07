@@ -601,7 +601,25 @@ final class MobileCloudSessionBridge {
 
     let account: MobileAccountController
     private let urlSession: URLSession
-    private let apiOrigin: String
+    private let cloudApiOrigin: String
+    private(set) var localPairedOrigin: String?
+    private(set) var localPairingToken: String?
+
+    var isLocalDirectPaired: Bool {
+        guard let host = localPairedOrigin else { return false }
+        return !host.isEmpty
+    }
+
+    var runtimeTrack: String {
+        isLocalDirectPaired ? "local" : "pro"
+    }
+
+    private var apiOrigin: String {
+        if let local = localPairedOrigin, !local.isEmpty {
+            return local
+        }
+        return cloudApiOrigin
+    }
 
     var onAppEvent: (([String: Any]) -> Void)?
     var onIdeEvent: (([String: Any]) -> Void)?
@@ -643,6 +661,8 @@ final class MobileCloudSessionBridge {
     private static let activeEnvironmentDefaultsKey = "OAMobileActiveEnvironmentId"
     private static let activeExecutionTargetDefaultsKey = "OAMobileActiveExecutionTarget"
     private static let activeDesktopHostDefaultsKey = "OAMobileActiveDesktopHostId"
+    private static let localPairedOriginDefaultsKey = "OAMobileLocalPairedOrigin"
+    private static let localPairingTokenDefaultsKey = "OAMobileLocalPairingToken"
     static let allowedPermissionModes: Set<String> = ["default", "accept-edits", "auto", "plan"]
     static let allowedNeonModels: Set<String> = [
         "agent-q/agent-q",
@@ -655,7 +675,11 @@ final class MobileCloudSessionBridge {
     ) {
         self.account = account
         self.urlSession = urlSession
-        self.apiOrigin = apiOrigin.hasSuffix("/") ? String(apiOrigin.dropLast()) : apiOrigin
+        self.cloudApiOrigin = apiOrigin.hasSuffix("/") ? String(apiOrigin.dropLast()) : apiOrigin
+        let storedLocalOrigin = (UserDefaults.standard.string(forKey: Self.localPairedOriginDefaultsKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.localPairedOrigin = storedLocalOrigin.isEmpty ? nil : (storedLocalOrigin.hasSuffix("/") ? String(storedLocalOrigin.dropLast()) : storedLocalOrigin)
+        let storedLocalToken = (UserDefaults.standard.string(forKey: Self.localPairingTokenDefaultsKey) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.localPairingToken = storedLocalToken.isEmpty ? nil : storedLocalToken
         let storedModel = UserDefaults.standard.string(forKey: Self.selectedModelDefaultsKey) ?? Self.defaultModelId
         self.selectedModel = Self.allowedNeonModels.contains(storedModel) ? storedModel : Self.defaultModelId
         self.interactiveApprovals = UserDefaults.standard.bool(forKey: Self.interactiveApprovalsDefaultsKey)
@@ -690,6 +714,47 @@ final class MobileCloudSessionBridge {
         guard Self.allowedNeonModels.contains(trimmed) else { return }
         selectedModel = trimmed
         UserDefaults.standard.set(trimmed, forKey: Self.selectedModelDefaultsKey)
+    }
+
+    /// Pair directly to the user's Desktop host over LAN / Tailscale / @coax/p2p
+    /// so mobile enters Local track without requiring Pro Cloud login (#14462 Wave T4).
+    func setLocalPairedHost(origin rawOrigin: String, pairingToken: String? = nil) {
+        let trimmed = rawOrigin.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              (scheme == "http" || scheme == "https"),
+              let host = url.host, !host.isEmpty else {
+            return
+        }
+        let cleanOrigin = trimmed.hasSuffix("/") ? String(trimmed.dropLast()) : trimmed
+        localPairedOrigin = cleanOrigin
+        let cleanToken = pairingToken?.trimmingCharacters(in: .whitespacesAndNewlines)
+        localPairingToken = (cleanToken?.isEmpty == false) ? cleanToken : nil
+        activeExecutionTarget = "desktop"
+        UserDefaults.standard.set(cleanOrigin, forKey: Self.localPairedOriginDefaultsKey)
+        if let tok = localPairingToken {
+            UserDefaults.standard.set(tok, forKey: Self.localPairingTokenDefaultsKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: Self.localPairingTokenDefaultsKey)
+        }
+        onAppEvent?([
+            "kind": "mode_state",
+            "track": "local",
+            "appMode": "local_only",
+            "localPairedOrigin": cleanOrigin,
+        ])
+    }
+
+    func clearLocalPairedHost() {
+        localPairedOrigin = nil
+        localPairingToken = nil
+        UserDefaults.standard.removeObject(forKey: Self.localPairedOriginDefaultsKey)
+        UserDefaults.standard.removeObject(forKey: Self.localPairingTokenDefaultsKey)
+        onAppEvent?([
+            "kind": "mode_state",
+            "track": "pro",
+            "appMode": "cloud_only",
+        ])
     }
 
     func setInteractiveApprovals(_ enabled: Bool) {

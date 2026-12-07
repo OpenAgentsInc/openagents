@@ -119,6 +119,7 @@ export type OutboxEntrySummary = typeof OutboxEntrySummary.Type
 export interface OutboxSnapshot {
   readonly accountId: string
   readonly online: boolean
+  readonly offlineForced?: boolean | undefined
   readonly syncing: boolean
   readonly entries: ReadonlyArray<OutboxEntry>
   readonly summaries: ReadonlyArray<OutboxEntrySummary>
@@ -345,6 +346,8 @@ export interface OfflineOutboxApi {
   readonly subscribe: (listener: (snapshot: OutboxSnapshot) => void) => () => void
   readonly load: (accountId?: string) => Promise<OutboxSnapshot>
   readonly setOnline: (online: boolean) => Promise<void>
+  readonly setOfflineForced: (forced: boolean) => Promise<void>
+  readonly isOfflineForced: () => boolean
   readonly enqueueMessage: (
     payload: OutboxSendMessagePayload,
     opts?: { readonly idempotencyKey?: string | undefined }
@@ -382,6 +385,7 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
 
   let activeAccountId = options.defaultAccountId?.trim() || DEFAULT_OUTBOX_ACCOUNT_ID
   let online = readOnline()
+  let offlineForced = false
   let syncing = false
   let nextSeq = 0
   let entries: Array<OutboxEntry> = []
@@ -411,7 +415,8 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
     }
     return {
       accountId: activeAccountId,
-      online,
+      online: online && !offlineForced,
+      offlineForced,
       syncing,
       entries: ordered,
       summaries: ordered.map(summarizeEntry),
@@ -569,6 +574,14 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
   }
 
   const flushInternal = async (forceRetry: boolean): Promise<OutboxFlushResult> => {
+    if (offlineForced) {
+      return {
+        flushed: 0,
+        remaining: entries.length,
+        failed: entries.filter((e) => e.status === "failed").length,
+        skippedOffline: true
+      }
+    }
     if (!online || !readOnline()) {
       online = false
       emit()
@@ -763,10 +776,20 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
       const changed = online !== nextOnline
       online = nextOnline
       if (changed) emit()
-      if (nextOnline) {
+      if (nextOnline && !offlineForced) {
         await flush({ forceRetry: false })
       }
     },
+    setOfflineForced: async (forced) => {
+      const next = Boolean(forced)
+      const changed = offlineForced !== next
+      offlineForced = next
+      if (changed) emit()
+      if (!next && online && readOnline()) {
+        await flush({ forceRetry: false })
+      }
+    },
+    isOfflineForced: () => offlineForced,
     enqueueMessage: (payload, opts) =>
       enqueueGeneric(
         "send_message",
