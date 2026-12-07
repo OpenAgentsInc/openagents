@@ -1,0 +1,223 @@
+// #authority Agent Q Rung 0.5 Zero-Rollout Evaluation, Closing-Token Prior
+// Guard, AP-GATE-BOUNDARY Scope Law, and Queue-Age-Preserving Swarm Ticket
+// Policy (`docs/agent-q/AGENTIC_PRETRAINING_SPEC.md` §2, §4.3, §5.5).
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/agent/q_agentic_bpb.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/agent/q_agentic_bpb.coax --changed origin/main --library
+#authority;
+
+// Candidate change regimes (`AP-GATE-BOUNDARY`, Spec §2.4)
+QA_EVAL_CHANGE_PRETRAIN_QUANT :: 1; // L1/L2.5/L4 pre-train, mid-train, SFT, LoRA, quantization
+QA_EVAL_CHANGE_RLVR_HARNESS   :: 2; // RLVR (GSPO/GRPO) or L3 symbolic harness / Step-0
+
+// Rung 0.5 evaluation verdicts
+QA_EVAL_VERDICT_PROMOTE_TO_RUNG1    :: 0;
+QA_EVAL_VERDICT_REQUIRE_LIVE_DOCKER :: 1;
+QA_EVAL_VERDICT_REJECT              :: 2;
+
+// Fixed-point thresholds (millibits = 1e-3 bits, millinats = 1e-3 nats, micro = 1e-6)
+QA_OBS_GAIN_MIN_MB      :: 500;  // > 0.500 bits observation-gain selection threshold
+QA_OBS_REF_MAX_MB       :: 4000; // <= 4.000 bits reference-model manageability ceiling
+QA_SPAN_CAP_MB          :: 2000; // 2.000 bits per-element and per-range AgenticPPL cap
+QA_C2_MAX_REGRESSION_MB :: 3;    // <= +0.003 BPB allowed regression on c2_bpb_full
+QA_CLOSE_MIN_DELTA_MNAT :: -150; // >= -0.150 nats allowed shift on closing </tool_call> log-odds
+QA_CAUSAL_MAX_MICRO     :: 100;  // <= 1e-4 (100e-6) future-perturbation logit drift ceiling
+
+// 1. Contrastive Observation-Gain Byte Admission (`AgenticPPL` `obsgain-easy`):
+//    Selects action/argument positions whose reference NLL is manageable
+//    (`0 <= nll_full_mb <= 4000`) and drops by strictly more than `500` millibits
+//    when real prior `<tool_response>` outputs are visible vs. `[output hidden]`.
+q_agentic_obs_gain_admit :: (nll_full_mb: int, nll_masked_mb: int) -> bool #effects(all) {
+  if nll_full_mb < 0 || nll_full_mb > QA_OBS_REF_MAX_MB {
+    return false;
+  }
+  return nll_masked_mb - nll_full_mb > QA_OBS_GAIN_MIN_MB;
+}
+
+// 2. Two-Stage `2.0`-Bit Capped Span Bits-Per-Byte (`AgenticPPL` span scorer):
+//    Clamps each token/chunk contribution to `QA_SPAN_CAP_MB` (`2000` mb), divides
+//    by exact UTF-8 `byte_len`, and clamps the resulting span average to `2000` mb
+//    so high-entropy UUIDs/hashes cannot dominate trajectory rankings.
+q_agentic_capped_span_bpb_mb :: (span_millibits: [] const int, byte_len: int) -> int #effects(all) {
+  if byte_len <= 0 || span_millibits.count == 0 {
+    return -1;
+  }
+  total := 0;
+  for i: 0..<span_millibits.count {
+    v := span_millibits[i];
+    if v < 0 {
+      return -1;
+    }
+    capped := ifx v > QA_SPAN_CAP_MB then QA_SPAN_CAP_MB else v; // mutant: equivalent — at v == QA_SPAN_CAP_MB both branches yield QA_SPAN_CAP_MB
+    total += capped;
+  }
+  mean_mb := total / byte_len;
+  return ifx mean_mb > QA_SPAN_CAP_MB then QA_SPAN_CAP_MB else mean_mb; // mutant: equivalent — at mean_mb == QA_SPAN_CAP_MB both branches yield QA_SPAN_CAP_MB
+}
+
+// 3. Cross-Ladder `c2_bpb_full` (`Tool args + 0.1 * thinking` BPB in millibits/byte):
+//    Prevents Goodharting pure `bpb_tool_args` by weighting `<think>` NLL and
+//    UTF-8 byte length at `0.1` (`1 / 10` exact integer scaling).
+q_agentic_c2_bpb_mb :: (arg_nll_mb: int, think_nll_mb: int, arg_bytes: int, think_bytes: int) -> int #effects(all) {
+  if arg_nll_mb < 0 || think_nll_mb < 0 || arg_bytes <= 0 || think_bytes < 0 {
+    return -1;
+  }
+  num := 10 * arg_nll_mb + think_nll_mb;
+  den := 10 * arg_bytes + think_bytes;
+  return num / den;
+}
+
+// 4. Rung 0.5 Soundness & `AP-GATE-BOUNDARY` Admission Verdict:
+//    - Fails closed (`REJECT`) on unknown `change_kind`, failed UTF-8 round-trip,
+//      invalid byte offsets, or future-token causality violation (`> 100` micro).
+//    - Returns `REQUIRE_LIVE_DOCKER` for `RLVR` / `L3` harness changes so teacher-forced
+//      perplexity is never misused to reject multi-turn RL or symbolic ledger wins.
+//    - Gates `PRETRAIN_QUANT` candidates on both `c2_bpb_full` (`<= +3` mb) and
+//      closing-delimiter log-odds (`>= -150` mnats, catching Menon prior shift).
+q_agentic_gate_verdict :: (
+  change_kind: int,
+  roundtrip_ok: bool,
+  offsets_ok: bool,
+  causal_diff_micro: int,
+  c2_delta_mb: int,
+  close_delta_mnats: int
+) -> int #effects(all) {
+  if change_kind < QA_EVAL_CHANGE_PRETRAIN_QUANT || change_kind > QA_EVAL_CHANGE_RLVR_HARNESS {
+    return QA_EVAL_VERDICT_REJECT;
+  }
+  if !roundtrip_ok || !offsets_ok {
+    return QA_EVAL_VERDICT_REJECT;
+  }
+  if causal_diff_micro < 0 || causal_diff_micro > QA_CAUSAL_MAX_MICRO {
+    return QA_EVAL_VERDICT_REJECT;
+  }
+  if change_kind == QA_EVAL_CHANGE_RLVR_HARNESS {
+    return QA_EVAL_VERDICT_REQUIRE_LIVE_DOCKER;
+  }
+  if c2_delta_mb > QA_C2_MAX_REGRESSION_MB || close_delta_mnats < QA_CLOSE_MIN_DELTA_MNAT {
+    return QA_EVAL_VERDICT_REJECT;
+  }
+  return QA_EVAL_VERDICT_PROMOTE_TO_RUNG1;
+}
+
+// 5. Swarm GPU Queue Ticket Timestamp (`SWE-PreTrain` 70.5% Queue-Waste Fix):
+//    Requires `< 30 s` pre-queue smoke pass; preserves `first_queued_ms` when a
+//    `Proposer` hot-swaps a bugfixed or rebased commit while waiting in FIFO queue.
+q_agentic_queue_ticket_timestamp :: (
+  has_existing_ticket: bool,
+  first_queued_ms: int,
+  now_ms: int,
+  smoke_passed: bool
+) -> int #effects(all) {
+  if !smoke_passed || now_ms <= 0 {
+    return -1;
+  }
+  if !has_existing_ticket {
+    return now_ms;
+  }
+  if first_queued_ms <= 0 || first_queued_ms > now_ms {
+    return -1;
+  }
+  return first_queued_ms;
+}
+
+#test "q_agentic_bpb: observation-gain byte admission boundaries" {
+  // Negative or > 4000 mb full NLL rejected even when gain > 500
+  #assert !q_agentic_obs_gain_admit(-1, 600);
+  #assert q_agentic_obs_gain_admit(0, 501);
+  #assert !q_agentic_obs_gain_admit(0, 500);
+  #assert q_agentic_obs_gain_admit(4000, 4501);
+  #assert !q_agentic_obs_gain_admit(4001, 4600);
+  // Exact 500 mb boundary rejected; 501 mb admitted
+  #assert !q_agentic_obs_gain_admit(1200, 1700);
+  #assert q_agentic_obs_gain_admit(1200, 1701);
+  #assert !q_agentic_obs_gain_admit(1200, 900);
+}
+
+#test "q_agentic_bpb: 2-bit per-element and per-range capped span BPB" {
+  one := [1] int.[1500];
+  #assert q_agentic_capped_span_bpb_mb(one[0..<0], 4) == -1;
+  #assert q_agentic_capped_span_bpb_mb(one[..], 0) == -1;
+  #assert q_agentic_capped_span_bpb_mb(one[..], -2) == -1;
+
+  neg := [2] int.[500, -1];
+  zero_ok := [2] int.[500, 0];
+  #assert q_agentic_capped_span_bpb_mb(neg[..], 2) == -1;
+  #assert q_agentic_capped_span_bpb_mb(zero_ok[..], 2) == 250;
+
+  // Per-element cap at 2000 mb when range mean stays < 2000
+  elem_exact := [2] int.[2000, 200];
+  elem_over := [2] int.[2800, 200];
+  elem_off_by_one := [2] int.[2001, 1];
+  #assert q_agentic_capped_span_bpb_mb(elem_exact[..], 2) == 1100;
+  #assert q_agentic_capped_span_bpb_mb(elem_over[..], 2) == 1100;
+  #assert q_agentic_capped_span_bpb_mb(elem_off_by_one[..], 2) == 1000;
+
+  // Per-range cap at 2000 mb when multiple tokens overlap fewer UTF-8 bytes
+  range_under := [1] int.[1999];
+  range_exact := [1] int.[2000];
+  range_off_by_one := [2] int.[1001, 1000];
+  range_over := [2] int.[1500, 1500];
+  #assert q_agentic_capped_span_bpb_mb(range_under[..], 1) == 1999;
+  #assert q_agentic_capped_span_bpb_mb(range_exact[..], 1) == 2000;
+  #assert q_agentic_capped_span_bpb_mb(range_off_by_one[..], 1) == 2000;
+  #assert q_agentic_capped_span_bpb_mb(range_over[..], 1) == 2000;
+}
+
+#test "q_agentic_bpb: c2_bpb_full exact 0.1 thinking weighting" {
+  #assert q_agentic_c2_bpb_mb(-1, 100, 10, 10) == -1;
+  #assert q_agentic_c2_bpb_mb(100, -1, 10, 10) == -1;
+  #assert q_agentic_c2_bpb_mb(100, 100, 0, 10) == -1;
+  #assert q_agentic_c2_bpb_mb(100, 100, -1, 10) == -1;
+  #assert q_agentic_c2_bpb_mb(100, 100, 10, -1) == -1;
+
+  // Zero NLLs and zero think_bytes are valid
+  #assert q_agentic_c2_bpb_mb(0, 0, 1, 0) == 0;
+  // arg=2000 mb over 10 B (200 mb/B), think=10000 mb over 100 B (1000 mb/B):
+  // num = 20000 + 10000 = 30000; den = 100 + 100 = 200 -> 150 mb/B? Wait:
+  // arg_nll_mb is TOTAL millibits: 2000 mb / 10 B = 200 mb/B; 10000 mb / 100 B = 100 mb/B -> (20000+10000)/(100+100) = 150 mb/B!
+  #assert q_agentic_c2_bpb_mb(2000, 10000, 10, 100) == 150;
+}
+
+#test "q_agentic_bpb: AP-GATE-BOUNDARY verdict and closing-token prior guard" {
+  // Invalid change_kind, roundtrip, offsets, or causality fail closed across ALL kinds
+  #assert q_agentic_gate_verdict(0, true, true, 0, 0, 0) == QA_EVAL_VERDICT_REJECT;
+  #assert q_agentic_gate_verdict(3, true, true, 0, 0, 0) == QA_EVAL_VERDICT_REJECT;
+  #assert q_agentic_gate_verdict(QA_EVAL_CHANGE_PRETRAIN_QUANT, false, true, 0, 0, 0) == QA_EVAL_VERDICT_REJECT;
+  #assert q_agentic_gate_verdict(QA_EVAL_CHANGE_PRETRAIN_QUANT, true, false, 0, 0, 0) == QA_EVAL_VERDICT_REJECT;
+  #assert q_agentic_gate_verdict(QA_EVAL_CHANGE_RLVR_HARNESS, false, true, 0, 0, 0) == QA_EVAL_VERDICT_REJECT;
+  #assert q_agentic_gate_verdict(QA_EVAL_CHANGE_PRETRAIN_QUANT, true, true, -1, 0, 0) == QA_EVAL_VERDICT_REJECT;
+  #assert q_agentic_gate_verdict(QA_EVAL_CHANGE_PRETRAIN_QUANT, true, true, 100, 0, 0) == QA_EVAL_VERDICT_PROMOTE_TO_RUNG1;
+  #assert q_agentic_gate_verdict(QA_EVAL_CHANGE_PRETRAIN_QUANT, true, true, 101, 0, 0) == QA_EVAL_VERDICT_REJECT;
+
+  // RLVR / L3 harness routes to live Docker rollouts even when teacher-forced BPB shifts
+  #assert q_agentic_gate_verdict(QA_EVAL_CHANGE_RLVR_HARNESS, true, true, 25, 50, -500) == QA_EVAL_VERDICT_REQUIRE_LIVE_DOCKER;
+
+  // Pre-train / quant checks c2_delta_mb <= 3 and close_delta_mnats >= -150
+  #assert q_agentic_gate_verdict(QA_EVAL_CHANGE_PRETRAIN_QUANT, true, true, 0, 3, -150) == QA_EVAL_VERDICT_PROMOTE_TO_RUNG1;
+  #assert q_agentic_gate_verdict(QA_EVAL_CHANGE_PRETRAIN_QUANT, true, true, 0, 4, -150) == QA_EVAL_VERDICT_REJECT;
+  #assert q_agentic_gate_verdict(QA_EVAL_CHANGE_PRETRAIN_QUANT, true, true, 0, -12, -151) == QA_EVAL_VERDICT_REJECT;
+  // Menon closing-token collapse (-2920 mnats) rejected despite -12 mb BPB improvement!
+  #assert q_agentic_gate_verdict(QA_EVAL_CHANGE_PRETRAIN_QUANT, true, true, 0, -12, -2920) == QA_EVAL_VERDICT_REJECT;
+}
+
+#test "q_agentic_bpb: queue-age preservation and pre-queue smoke gate" {
+  // Failed smoke or non-positive clock rejected
+  #assert q_agentic_queue_ticket_timestamp(false, 0, 1000, false) == -1;
+  #assert q_agentic_queue_ticket_timestamp(true, 500, 1000, false) == -1;
+  #assert q_agentic_queue_ticket_timestamp(false, 0, 0, true) == -1;
+  #assert q_agentic_queue_ticket_timestamp(false, 0, -5, true) == -1;
+
+  // Fresh ticket stamps now_ms
+  #assert q_agentic_queue_ticket_timestamp(false, 0, 1, true) == 1;
+  #assert q_agentic_queue_ticket_timestamp(false, 0, 5000, true) == 5000;
+
+  // Hot-swapped existing ticket preserves first_queued_ms if 1 <= first_queued_ms <= now_ms
+  #assert q_agentic_queue_ticket_timestamp(true, 0, 5000, true) == -1;
+  #assert q_agentic_queue_ticket_timestamp(true, -1, 5000, true) == -1;
+  #assert q_agentic_queue_ticket_timestamp(true, 5001, 5000, true) == -1;
+  #assert q_agentic_queue_ticket_timestamp(true, 5000, 5000, true) == 5000;
+  #assert q_agentic_queue_ticket_timestamp(true, 1, 5000, true) == 1;
+  #assert q_agentic_queue_ticket_timestamp(true, 1200, 5000, true) == 1200;
+}

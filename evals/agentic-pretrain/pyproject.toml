@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "q-agentic-pretrain"
+version = "0.1.0"
+description = "Standalone Agent Q Agentic Pre-Training, DualSurface Q-Inkling, AgenticPPL/c2_bpb_full Evaluator & Sandbox Rollout Suite"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+  "torch>=2.2.0",
+  "numpy>=1.26.0",
+  "safetensors>=0.4.0",
+  "tokenizers>=0.19.0",
+  "huggingface_hub>=0.24.0",
+  "pyarrow>=15.0.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0"]
+
+[project.scripts]
+q-agentic-pretrain = "q_agentic_pretrain.run_suite:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
