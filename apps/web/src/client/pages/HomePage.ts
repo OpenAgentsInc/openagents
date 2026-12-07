@@ -344,25 +344,34 @@ const demoMessages = (tick: number, device: string): ReadonlyArray<ChatMessage> 
 
 const DEMO_MODELS = [{ id: "agent-q", label: "Agent Q", provider: "OpenAgents", providerIcon: "sparkles" as const }]
 
+// A device is a still of the launch film's model (scripts/home-frames) with
+// the app's components laid over its screen at the device's own size.
+const DEMO_FRAMES = { mac: "/home/macbook.webp", phone: "/home/iphone.webp" } as const
+
 const demoDevice = <Msg>(h: Html.H<Msg>, device: "mac" | "phone", tick: number) =>
   h.div.class(`oa-lp-demo-device oa-lp-demo-${device}`).children(
-    h.div
-      .class("oa-lp-demo-thread")
-      .attrs({ "data-slot": "message-group" })
-      .children(...demoMessages(tick, device).map((message) => renderMessageRow(h, message, {}))),
-    h.div.class("oa-lp-demo-composer").children(
-      OAComposer(h, {
-        key: `home-demo-composer-${device}`,
-        props: {
-          models: DEMO_MODELS,
-          model: "agent-q",
-          running: tick >= 2 && tick < DEMO_DONE_TICK,
-          showContextStrip: false,
-          allowMultiModel: false,
-          testId: `home-demo-composer-${device}`
-        },
-        onEmit: () => undefined
-      })
+    h.img.attrs({ src: DEMO_FRAMES[device], alt: "", decoding: "async", class: "oa-lp-demo-frame" }),
+    h.div.class("oa-lp-demo-screen").children(
+      h.div.class("oa-lp-demo-app").children(
+        h.div
+          .class("oa-lp-demo-thread")
+          .attrs({ "data-slot": "message-group" })
+          .children(...demoMessages(tick, device).map((message) => renderMessageRow(h, message, {}))),
+        h.div.class("oa-lp-demo-composer").children(
+          OAComposer(h, {
+            key: `home-demo-composer-${device}`,
+            props: {
+              models: DEMO_MODELS,
+              model: "agent-q",
+              running: tick >= 2 && tick < DEMO_DONE_TICK,
+              showContextStrip: false,
+              allowMultiModel: false,
+              testId: `home-demo-composer-${device}`
+            },
+            onEmit: () => undefined
+          })
+        )
+      )
     )
   )
 

@@ -68,59 +68,93 @@
   text-align: left;
 }
 
-/* The example session: the app's own thread and composer, in a Mac window
-   and beside it on a phone. Only the frames are styled here. */
+/* The example session: the app's own thread and composer on the screens of
+   the launch film's MacBook and iPhone. Each screen holds the app at the
+   device's own size and scales it to the picture; the inset values are where
+   the screen sits in each still (scripts/home-frames). */
 .oa-lp-demo {
-  display: flex;
-  align-items: flex-end;
-  gap: 16px;
+  position: relative;
+  padding: 0 15% 8% 0;
   text-align: left;
 }
 
 .oa-lp-demo-device {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  overflow: hidden;
-  border: 1px solid var(--oa-hairline);
-  background: var(--oa-void);
+  position: relative;
+  container-type: inline-size;
 }
 
 .oa-lp-demo-mac {
-  flex: 1 1 auto;
-  height: 480px;
-  border-radius: var(--oa-radius-card, 12px);
+  aspect-ratio: 1800 / 1330;
 }
 
 .oa-lp-demo-phone {
-  width: 220px;
-  height: 480px;
-  flex: none;
-  margin-bottom: -28px;
-  border-color: var(--oa-hairline-strong);
-  border-radius: calc(var(--oa-radius-card, 12px) * 2);
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 27%;
+  aspect-ratio: 700 / 1356;
+}
+
+.oa-lp-demo-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.oa-lp-demo-screen {
+  position: absolute;
+  overflow: hidden;
+  background: var(--oa-void);
+}
+
+.oa-lp-demo-mac .oa-lp-demo-screen {
+  inset: 3.46% 2.84% 13.6%;
+  border-radius: var(--oa-radius-control, 8px) var(--oa-radius-control, 8px) 0 0;
+}
+
+.oa-lp-demo-phone .oa-lp-demo-screen {
+  inset: 4.52% 9.49%;
+  border-radius: 14cqw;
+}
+
+.oa-lp-demo-app {
+  display: flex;
+  flex-direction: column;
+  transform-origin: 0 0;
+}
+
+/* tan(atan2(a, b)) is a / b: the screen's width over the app's width. */
+.oa-lp-demo-mac .oa-lp-demo-app {
+  width: 760px;
+  height: 494px;
+  padding: 24px 0 0 56px;
+  transform: scale(tan(atan2(94.32cqw, 760px)));
+}
+
+.oa-lp-demo-phone .oa-lp-demo-app {
+  width: 250px;
+  height: 544px;
+  padding: 40px 0 12px;
+  transform: scale(tan(atan2(81.02cqw, 250px)));
 }
 
 .oa-lp-demo-thread {
   display: flex;
+  width: 100%;
+  max-width: 500px;
   min-height: 0;
   flex: 1 1 auto;
   flex-direction: column;
   justify-content: flex-end;
-  padding: 16px 16px 8px;
+  padding: 12px 12px 8px;
   overflow: hidden;
 }
 
-.oa-lp-demo-phone .oa-lp-demo-thread {
-  padding: 16px 12px 8px;
-}
-
 .oa-lp-demo-composer {
+  width: 100%;
+  max-width: 500px;
   flex: none;
-  padding: 0 12px 12px;
-}
-
-.oa-lp-demo-phone .oa-lp-demo-composer {
   padding: 0 8px 12px;
 }
 
@@ -253,25 +287,12 @@
     gap: 48px;
   }
 
-  .oa-lp-demo {
-    padding-bottom: 28px;
-  }
-
   /* Stacked, the words come first. */
   .oa-lp-hero-copy {
     order: 0;
   }
 }
 
-@media (max-width: 520px) {
-  .oa-lp-demo-phone {
-    display: none;
-  }
-
-  .oa-lp-demo {
-    padding-bottom: 0;
-  }
-}
 
 @media (max-width: 720px) {
   .oa-lp-main {
