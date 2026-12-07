@@ -1305,3 +1305,76 @@
   gap: 6px;
 }
 }
+
+/* Sarah at rest: the orb alone under the public header. No caption, no glow,
+   no fill. Tokens only. */
+@layer oa.overrides {
+.oa-sarah-rest {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--oa-void);
+  color: var(--oa-ink-body);
+  font-family: var(--font-sans);
+}
+
+.oa-sarah-rest-stage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 32px;
+  min-height: 0;
+  padding: 24px;
+}
+
+.oa-sarah-rest-orb,
+.oa-sarah-rest-type {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--oa-ink-muted);
+  cursor: pointer;
+}
+
+.oa-sarah-rest-orb {
+  border-radius: 50%;
+}
+
+.oa-sarah-rest-type {
+  width: 44px;
+  height: 44px;
+  border-radius: var(--oa-radius-control);
+  transition: color var(--oa-dur-fast) var(--oa-ease);
+}
+
+.oa-sarah-rest-type:hover,
+.oa-sarah-rest-type:focus-visible {
+  color: var(--oa-ink-primary);
+}
+
+.oa-sarah-rest-orb:focus-visible,
+.oa-sarah-rest-type:focus-visible {
+  outline: 1px solid var(--oa-ink-primary);
+  outline-offset: 4px;
+}
+
+.oa-sarah-left-stage > .oa-orb {
+  flex: none;
+  margin: 24px auto 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .oa-sarah-rest-type {
+    transition: none;
+  }
+}
+}

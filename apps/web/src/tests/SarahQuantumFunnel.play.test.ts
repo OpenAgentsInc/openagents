@@ -279,6 +279,11 @@ describe("SarahPage Interactive Voice, In-Page Account Creation & Synced Repo Ch
           yield* flushAsync
 
           // 1. Disclosed AI badge & architectural telemetry strip visible; ZERO "Sulafat" anywhere in DOM
+          // At rest the page is the orb alone. The workspace opens on request.
+          yield* play.expect(Locator.testId("sarah-voice-orb")).toExist()
+          yield* play.expect(Locator.testId("sarah-telemetry-strip")).toBeAbsent()
+          yield* play.click(Locator.testId("sarah-open-workbench"))
+          yield* flushAsync
           yield* play.expect(Locator.testId("sarah-ai-disclosure-badge")).toExist()
           yield* play.expect(Locator.testId("sarah-telemetry-strip")).toExist()
           yield* play.expect(Locator.testId("sarah-employee-card")).toExist()
@@ -298,7 +303,8 @@ describe("SarahPage Interactive Voice, In-Page Account Creation & Synced Repo Ch
           // 3. Connect Live Voice via Vercel AI Gateway -> zero "Sulafat" in live heading + WAV turn persisted
           yield* play.click(Locator.testId("sarah-voice-connect-btn"))
           yield* flushAsync
-          yield* play.expect(Locator.text("Live with Sarah")).toExist()
+          // The orb carries the state. Its words reach screen readers only.
+          yield* play.expect(Locator.text("Listening")).toExist()
           assert.notInclude(document.body.textContent ?? "", "Sulafat")
           assert.isNotNull(socketBox.current)
 

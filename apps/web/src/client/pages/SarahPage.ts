@@ -20,6 +20,7 @@ import {
   VoiceTranscriptEntry,
   formatVoiceDisplayName
 } from "@openagentsinc/voice"
+import { PresenceOrb, type PresenceOrbState } from "@openagentsinc/ui"
 import { Icon, OpenAgentsMark } from "@openagentsinc/ui/icons"
 import { Alert, Button, ButtonLink, Select } from "@openagentsinc/ui/primitives"
 import {
@@ -31,9 +32,9 @@ import {
   SarahServiceCatalogView,
   VoiceActionRail,
   VoiceControlDock,
-  VoiceStageOrb,
   overallTierTag
 } from "@openagentsinc/ui/voice"
+import { SiteHeader } from "../components/SiteChrome.ts"
 import {
   sarahFunnelController,
   setSarahVoiceTestOverrides,
@@ -177,7 +178,9 @@ const SarahPageModel = Schema.Struct({
   linkedConversationId: Schema.NullOr(Schema.String),
   workspaceMessages: Schema.Array(WorkspaceMessageSchema),
   workspaceChatDraft: Schema.String,
-  workspaceChatBusy: Schema.Boolean
+  workspaceChatBusy: Schema.Boolean,
+  /** The person opened the workspace by hand. At rest the page is the orb alone. */
+  workbenchOpen: Schema.Boolean
 })
 export type SarahPageModel = typeof SarahPageModel.Type
 
@@ -216,7 +219,8 @@ export const SarahPageMessage = UiSchema.TaggedEnum({
   ChangeRepoNotes: { value: Schema.String },
   RunRepoAudit: {},
   ChangeWorkspaceChatDraft: { value: Schema.String },
-  SendWorkspaceChat: {}
+  SendWorkspaceChat: {},
+  OpenWorkbench: {}
 })
 export type SarahPageMessage = typeof SarahPageMessage.Type
 
@@ -326,7 +330,8 @@ const initialSarahModel = (props: SarahPageProps): SarahPageModel => {
     linkedConversationId: null,
     workspaceMessages: [],
     workspaceChatDraft: "",
-    workspaceChatBusy: false
+    workspaceChatBusy: false,
+    workbenchOpen: false
   }
 }
 
@@ -568,7 +573,8 @@ export const SarahPage = Html.component({
       if (!msg) return $.model
       void sarahFunnelController.sendWorkspaceChat(msg)
       return $.evolve({ workspaceChatDraft: "", workspaceChatBusy: true })
-    }
+    },
+    OpenWorkbench: ($) => $.evolve({ workbenchOpen: true })
   },
 
   view: (h, model) => {
@@ -581,6 +587,57 @@ export const SarahPage = Html.component({
       ? lookupPqcKnowledge(model.kbQuery)
       : PQC_KNOWLEDGE_FACTS
     const effectiveTextCount = Math.max(model.textTurnCount, model.transcripts.length)
+
+    // At rest the page is the orb alone: no caption, no instructions, no badges.
+    // The orb starts the call. Its state reaches screen readers through aria-live.
+    const atRest =
+      !model.workbenchOpen && model.transcripts.length === 0 && !isConnected && !isConnecting
+    if (atRest) {
+      return h.div
+        .class("oa-sarah-rest")
+        .attrs({
+          "data-testid": "sarah-funnel-page",
+          "data-voice-status": model.voiceStatus,
+          "data-rest": "true"
+        })
+        .children(
+          SiteHeader(h, "/sarah"),
+          h.main.class("oa-sarah-rest-stage").children(
+            h.button
+              .class("oa-sarah-rest-orb")
+              .attrs({
+                type: "button",
+                "aria-label": "Talk to Sarah, an AI advisor",
+                "data-testid": "sarah-voice-connect-btn"
+              })
+              .on("click", SarahPageMessage.ConnectVoice())
+              .children(PresenceOrb(h, { state: "idle", size: 200, testId: "sarah-voice-orb" })),
+            h.button
+              .class("oa-sarah-rest-type")
+              .attrs({
+                type: "button",
+                "aria-label": "Type instead",
+                title: "Type instead",
+                "data-testid": "sarah-open-workbench"
+              })
+              .on("click", SarahPageMessage.OpenWorkbench())
+              .children(Icon(h, { name: "keyboard", size: 16 })),
+            model.voiceError
+              ? Alert(h, { color: "warning", variant: "soft", description: model.voiceError })
+              : null
+          )
+        )
+    }
+
+    const orbState: PresenceOrbState = model.muted
+      ? "muted"
+      : pres.orbState === "speaking"
+        ? "speaking"
+        : pres.orbState === "listening"
+          ? "listening"
+          : pres.orbState === "connecting"
+            ? "thinking"
+            : "idle"
 
     return h.div
       .class("oa-sarah-page")
@@ -679,15 +736,10 @@ export const SarahPage = Html.component({
                 : null,
 
               h.div.class("oa-sarah-left-stage").children(
-                VoiceStageOrb(h, {
-                  orbState: pres.orbState,
-                  inputLevel: model.inputLevel,
-                  outputLevel: model.outputLevel,
-                  isConnecting,
-                  muted: model.muted,
-                  isSpeaking: model.voiceActivity === "speaking",
-                  heading: pres.heading,
-                  subtitle: pres.subtitle,
+                PresenceOrb(h, {
+                  state: orbState,
+                  level: Math.max(model.inputLevel, model.outputLevel),
+                  size: 160,
                   testId: "sarah-voice-orb"
                 }),
 
