@@ -1,4 +1,4 @@
-// Firm reason: 6 (Approved apps/web @effect/ui component — Settings Tailscale Agent Q Inference Sharing, idle unload, policy controls & Linux GPU setup drawer #14393 Wave S4).
+// Firm reason: 6 (Approved apps/web @effect/ui component — Settings Tailscale Agent Q Inference Sharing, idle unload, policy controls & Linux GPU setup drawer #14393 Wave S4; Darklit section with one row per host and an Advanced fold #14432).
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
@@ -8,8 +8,16 @@ import {
   type SplitRoutingHostOption
 } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Badge, Button } from "@openagentsinc/ui/primitives"
+import { Button, type RingGlyphOptions, Select, Switch } from "@openagentsinc/ui/primitives"
+import {
+  SettingsAdvanced,
+  SettingsNote,
+  SettingsRow,
+  SettingsSection,
+  toggleSettingsAdvanced
+} from "@openagentsinc/ui/workbench"
 import { invokeDesktopRpc } from "../services/DesktopBridge.ts"
+import { SettingsRowAction } from "../settings/settingsSections.ts"
 
 const LINUX_SETUP_CMD =
   "curl -fsSL https://openagents.com/install-host.sh | bash -s -- --with-psionic-cuda"
@@ -35,7 +43,9 @@ const TailnetShareModel = Schema.Struct({
   setupDrawerOpen: Schema.Boolean,
   copiedSetupCmd: Schema.Boolean,
   qualifyingHostId: Schema.NullOr(Schema.String),
-  notice: Schema.NullOr(Schema.String)
+  notice: Schema.NullOr(Schema.String),
+  /** Open Advanced folds, by id. */
+  advancedOpen: Schema.Array(Schema.String)
 })
 
 const TailnetShareMessage = UiSchema.TaggedEnum({
@@ -50,7 +60,8 @@ const TailnetShareMessage = UiSchema.TaggedEnum({
   ClickedRefreshHosts: {},
   ClickedQualifyHost: { hostId: Schema.String },
   ClickedRevokeHost: { hostId: Schema.String },
-  SettledQualify: { summary: Schema.String }
+  SettledQualify: { summary: Schema.String },
+  ToggledAdvanced: { id: Schema.String, open: Schema.Boolean }
 })
 type TailnetShareMessage = typeof TailnetShareMessage.Type
 
@@ -156,7 +167,7 @@ const UpdateShareSettingsCommand = Command.make(
             ok: true,
             ...args,
             hosts: parseHostList(res["hosts"]),
-            notice: "Saved Tailscale inference sharing settings."
+            notice: "Saved."
           }
         })
       } catch (err) {
@@ -214,6 +225,51 @@ const RevokeSettingsHostCommand = Command.make(
     })
 )
 
+const IDLE_UNLOAD_ITEMS = [
+  { value: "5", label: "5 min" },
+  { value: "15", label: "15 min" },
+  { value: "30", label: "30 min" },
+  { value: "0", label: "Never" }
+]
+
+const EGRESS_ITEMS = [
+  { value: "scrub_secrets", label: "Scrub secrets" },
+  { value: "raw_owner_only", label: "Send as typed" }
+]
+
+const FAILOVER_ITEMS = [
+  { value: "ask", label: "Ask" },
+  { value: "fallback_local", label: "Run here" },
+  { value: "fail_closed", label: "Stop" }
+]
+
+/** The host's state as a ring: green ready, working while it starts or tests. */
+const hostRing = (
+  host: SplitRoutingHostOption,
+  r: ReturnType<typeof formatSplitHostReadiness>,
+  testing: boolean
+): RingGlyphOptions =>
+  testing || (host.online && host.state === "starting")
+    ? { state: "working", label: testing ? "Testing" : r.label, decorative: false }
+    : r.color === "success"
+      ? { state: "semantic", tone: "ok", label: r.label, decorative: false }
+      : r.color === "warning"
+        ? { state: "semantic", tone: "warn", label: r.label, decorative: false }
+        : r.color === "danger"
+          ? { state: "semantic", tone: "alert", label: r.label, decorative: false }
+          : { label: r.label, decorative: false }
+
+/** GPU, backend, context and round trip: the technical line for the fold. */
+const hostDetail = (host: SplitRoutingHostOption): string | undefined => {
+  const parts: Array<string> = []
+  if (host.gpuName) parts.push(host.gpuName)
+  if (host.backend !== "none") parts.push(host.backend.toUpperCase())
+  if (host.contextTokens) parts.push(`${Math.round(host.contextTokens / 1024)}K ctx`)
+  if (host.rttMs !== undefined) parts.push(`${host.rttMs} ms`)
+  if (host.tailnetIpv4) parts.push(host.tailnetIpv4)
+  return parts.length > 0 ? parts.join(" · ") : undefined
+}
+
 const autoLoadSub = Subscription.make(
   "openagents/TailnetShareAutoLoad",
   Stream.callback<TailnetShareMessage>((queue) =>
@@ -246,7 +302,8 @@ export const TailnetInferenceSharingCard = Html.component({
     setupDrawerOpen: false,
     copiedSetupCmd: false,
     qualifyingHostId: null,
-    notice: null
+    notice: null,
+    advancedOpen: []
   }),
   subscriptions: ({ model }) => (model.loaded ? [] : [autoLoadSub]),
   update: {
@@ -305,7 +362,7 @@ export const TailnetInferenceSharingCard = Html.component({
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
         void navigator.clipboard.writeText(LINUX_SETUP_CMD).catch(() => undefined)
       }
-      return $.evolve({ copiedSetupCmd: true, notice: "Copied Linux CUDA host setup command." })
+      return $.evolve({ copiedSetupCmd: true, notice: "Copied." })
     },
     ClickedRefreshHosts: ($) =>
       $.evolve({ notice: null }).run(LoadShareSettingsCommand.make({ force: true })),
@@ -313,255 +370,175 @@ export const TailnetInferenceSharingCard = Html.component({
       $.evolve({ qualifyingHostId: hostId }).run(QualifySettingsHostCommand.make({ hostId })),
     ClickedRevokeHost: ($, { hostId }) =>
       $.evolve({ qualifyingHostId: hostId }).run(RevokeSettingsHostCommand.make({ hostId })),
-    SettledQualify: ($, { summary }) => $.evolve({ qualifyingHostId: null, notice: summary })
+    SettledQualify: ($, { summary }) => $.evolve({ qualifyingHostId: null, notice: summary }),
+    ToggledAdvanced: ($, { id, open }) =>
+      $.evolve({ advancedOpen: toggleSettingsAdvanced($.model.advancedOpen, id, open) })
   },
   view: (h, model) => {
     if (!model.desktopAvailable) return h.div.class("hidden")
-    return h.div
-      .attrs({ "data-testid": "tailnet-inference-sharing-card" })
-      .class("mt-4 rounded-lg border border-default bg-surface p-3 flex flex-col gap-3 text-xs")
-      .children(
-        h.div
-          .class("flex flex-wrap items-center justify-between gap-2")
-          .children(
-            h.div
-              .class("flex flex-col gap-0.5")
-              .children(
-                h.div
-                  .class("flex items-center gap-1.5 font-medium text-primary")
-                  .children(
-                    Icon(h, { name: "shield", size: 13 }),
-                    h.span("Agent Q Split Inference & Tailscale Sharing"),
-                    Badge(h, { color: "success", variant: "soft", size: "sm", children: "$0.00" })
-                  ),
-                h.span
-                  .class("text-[11px] text-tertiary")
-                  .children(
-                    "Stream Qwen4 inference from your Tailscale GPU hosts while keeping tools in your chosen repo."
-                  )
-              ),
-            h.div
-              .class("flex items-center gap-1.5")
-              .children(
-                Button(h, {
-                  color: model.shareInferenceOverTailnet ? "primary" : "secondary",
-                  variant: "soft",
+    return SettingsSection(h, {
+      title: "Sharing",
+      testId: "tailnet-inference-sharing-card",
+      rows: [
+        SettingsRow(h, {
+          key: "tailnet-share",
+          icon: "shield",
+          label: "Share over Tailscale",
+          hint: {
+            id: "tailnet-share-hint",
+            sentence: "Your Tailscale devices can use this computer's local models."
+          },
+          control: Switch(h, {
+            checked: model.shareInferenceOverTailnet,
+            ariaLabel: "Share local inference over Tailscale",
+            testId: "tailnet-share-toggle-btn",
+            onCheckedChange: () => TailnetShareMessage.ToggledShare()
+          })
+        }),
+        ...model.hosts.map((host) => {
+          const r = formatSplitHostReadiness(host)
+          const testing = model.qualifyingHostId === host.hostId
+          return SettingsRow(h, {
+            key: `settings-ts-host-${host.hostId}`,
+            ring: hostRing(host, r, testing),
+            pair: {
+              primary: host.hostLabel,
+              muted: r.color === "success" ? host.gpuName : r.label
+            },
+            testId: `settings-ts-host-${host.hostLabel}`,
+            control: SettingsRowAction(h, {
+              label: testing ? "Testing…" : "Test",
+              disabled: testing,
+              onClick: TailnetShareMessage.ClickedQualifyHost({ hostId: host.hostId }),
+              testId: `settings-qualify-host-${host.hostLabel}`
+            })
+          })
+        })
+      ],
+      after: [
+        model.notice ? SettingsNote(h, { text: model.notice }) : null,
+        SettingsAdvanced(h, {
+          id: "tailnet-sharing",
+          openIds: model.advancedOpen,
+          onToggle: (id, open) => TailnetShareMessage.ToggledAdvanced({ id, open }),
+          testId: "tailnet-sharing-advanced",
+          rows: [
+            SettingsRow(h, {
+              key: "tailnet-scan",
+              label: "Find hosts",
+              control: SettingsRowAction(h, {
+                label: "Scan",
+                onClick: TailnetShareMessage.ClickedRefreshHosts(),
+                testId: "tailnet-hosts-refresh-btn"
+              })
+            }),
+            SettingsRow(h, {
+              key: "tailnet-idle-unload",
+              label: "Free GPU memory after",
+              control: Select(h, {
+                key: "tailnet-idle-unload-select",
+                props: {
+                  value: String(model.idleUnloadMin),
+                  items: IDLE_UNLOAD_ITEMS,
                   size: "xs",
-                  attrs: {
-                    "data-testid": "tailnet-share-toggle-btn",
-                    "aria-pressed": model.shareInferenceOverTailnet ? "true" : "false"
-                  },
-                  onClick: TailnetShareMessage.ToggledShare(),
-                  children: model.shareInferenceOverTailnet
-                    ? "Sharing Over Tailscale: ON"
-                    : "Share Inference Over Tailscale: OFF"
-                }),
-                Button(h, {
-                  color: "secondary",
-                  variant: "ghost",
+                  variant: "outline",
+                  ariaLabel: "Idle VRAM unload",
+                  testId: "tailnet-idle-unload-select"
+                },
+                onEmit: {
+                  Picked: ({ value }) =>
+                    TailnetShareMessage.SelectedIdleUnload({ minutes: Number(value) })
+                }
+              })
+            }),
+            SettingsRow(h, {
+              key: "tailnet-egress",
+              label: "Secrets in prompts",
+              control: Select(h, {
+                key: "tailnet-egress-select",
+                props: {
+                  value: model.secretEgressPolicy,
+                  items: EGRESS_ITEMS,
                   size: "xs",
-                  attrs: { "data-testid": "tailnet-hosts-refresh-btn" },
-                  onClick: TailnetShareMessage.ClickedRefreshHosts(),
-                  children: [Icon(h, { name: "refresh", size: 11 }), h.span("Scan Tailnet")]
+                  variant: "outline",
+                  ariaLabel: "Egress policy",
+                  testId: "tailnet-egress-select"
+                },
+                onEmit: {
+                  Picked: ({ value }) =>
+                    TailnetShareMessage.SelectedSecretPolicy({
+                      policy: value === "raw_owner_only" ? "raw_owner_only" : "scrub_secrets"
+                    })
+                }
+              })
+            }),
+            SettingsRow(h, {
+              key: "tailnet-failover",
+              label: "If a host fails",
+              control: Select(h, {
+                key: "tailnet-failover-select",
+                props: {
+                  value: model.failoverPolicy,
+                  items: FAILOVER_ITEMS,
+                  size: "xs",
+                  variant: "outline",
+                  ariaLabel: "Failover policy",
+                  testId: "tailnet-failover-select"
+                },
+                onEmit: {
+                  Picked: ({ value }) =>
+                    TailnetShareMessage.SelectedFailoverPolicy({
+                      policy: value === "fallback_local" || value === "fail_closed" ? value : "ask"
+                    })
+                }
+              })
+            }),
+            ...model.hosts.map((host) =>
+              SettingsRow(h, {
+                key: `settings-ts-host-detail-${host.hostId}`,
+                icon: "monitor",
+                pair: { primary: host.hostLabel, muted: hostDetail(host) },
+                control: SettingsRowAction(h, {
+                  label: "Revoke",
+                  disabled: model.qualifyingHostId === host.hostId,
+                  onClick: TailnetShareMessage.ClickedRevokeHost({ hostId: host.hostId }),
+                  testId: `settings-revoke-host-${host.hostLabel}`
                 })
-              )
-          ),
-
-        // Policy selectors row
-        h.div
-          .class("flex flex-wrap items-center gap-3 text-[11px]")
-          .children(
-            h.div
-              .class("flex items-center gap-1")
-              .children(
-                h.span.class("text-tertiary").children("Idle VRAM Unload:"),
-                ...[5, 15, 30, 0].map((m) =>
-                  Button(h, {
-                    color: model.idleUnloadMin === m ? "primary" : "secondary",
-                    variant: model.idleUnloadMin === m ? "soft" : "ghost",
-                    size: "xs",
-                    onClick: TailnetShareMessage.SelectedIdleUnload({ minutes: m }),
-                    children: m === 0 ? "Never" : `${m}m`
-                  })
-                )
-              ),
-            h.div
-              .class("flex items-center gap-1")
-              .children(
-                h.span.class("text-tertiary").children("Egress:"),
-                Button(h, {
-                  color: model.secretEgressPolicy === "scrub_secrets" ? "primary" : "secondary",
-                  variant: model.secretEgressPolicy === "scrub_secrets" ? "soft" : "ghost",
-                  size: "xs",
-                  onClick: TailnetShareMessage.SelectedSecretPolicy({ policy: "scrub_secrets" }),
-                  children: "Scrub Secrets"
-                }),
-                Button(h, {
-                  color: model.secretEgressPolicy === "raw_owner_only" ? "primary" : "secondary",
-                  variant: model.secretEgressPolicy === "raw_owner_only" ? "soft" : "ghost",
-                  size: "xs",
-                  onClick: TailnetShareMessage.SelectedSecretPolicy({ policy: "raw_owner_only" }),
-                  children: "Raw Tailnet"
-                })
-              ),
-            h.div
-              .class("flex items-center gap-1")
-              .children(
-                h.span.class("text-tertiary").children("Failover:"),
-                Button(h, {
-                  color: model.failoverPolicy === "ask" ? "primary" : "secondary",
-                  variant: model.failoverPolicy === "ask" ? "soft" : "ghost",
-                  size: "xs",
-                  onClick: TailnetShareMessage.SelectedFailoverPolicy({ policy: "ask" }),
-                  children: "Ask"
-                }),
-                Button(h, {
-                  color: model.failoverPolicy === "fallback_local" ? "primary" : "secondary",
-                  variant: model.failoverPolicy === "fallback_local" ? "soft" : "ghost",
-                  size: "xs",
-                  onClick: TailnetShareMessage.SelectedFailoverPolicy({
-                    policy: "fallback_local"
-                  }),
-                  children: "Auto Local"
-                }),
-                Button(h, {
-                  color: model.failoverPolicy === "fail_closed" ? "primary" : "secondary",
-                  variant: model.failoverPolicy === "fail_closed" ? "soft" : "ghost",
-                  size: "xs",
-                  onClick: TailnetShareMessage.SelectedFailoverPolicy({ policy: "fail_closed" }),
-                  children: "Fail Closed"
-                })
-              )
-          ),
-
-        // Discovered Tailscale GPU hosts
-        model.hosts.length > 0
-          ? h.div
-              .class("flex flex-col gap-1.5")
-              .children(
-                ...model.hosts.map((host) => {
-                  const r = formatSplitHostReadiness(host)
-                  return h.div
-                    .key(`settings-ts-host-${host.hostId}`)
-                    .class(
-                      "flex flex-wrap items-center justify-between gap-2 rounded-md border border-subtle px-2.5 py-1.5"
-                    )
-                    .children(
-                      h.div
-                        .class("flex flex-wrap items-center gap-1.5")
-                        .children(
-                          h.span.class("font-medium text-primary").children(host.hostLabel),
-                          Badge(h, {
-                            color: r.color,
-                            variant: "soft",
-                            size: "sm",
-                            children: r.label
-                          }),
-                          host.gpuName
-                            ? h.span
-                                .class("font-mono text-[10px] text-secondary")
-                                .children(host.gpuName)
-                            : null,
-                          Badge(h, {
-                            color: "secondary",
-                            variant: "soft",
-                            size: "sm",
-                            children: "Infer"
-                          }),
-                          Badge(h, {
-                            color: "secondary",
-                            variant: "soft",
-                            size: "sm",
-                            children: "Read"
-                          }),
-                          Badge(h, {
-                            color: "secondary",
-                            variant: "soft",
-                            size: "sm",
-                            children: "Operate"
-                          }),
-                          Badge(h, {
-                            color: "secondary",
-                            variant: "soft",
-                            size: "sm",
-                            children: "Terminal"
-                          })
-                        ),
-                      h.div
-                        .class("flex items-center gap-1")
-                        .children(
-                          Button(h, {
-                            color: "secondary",
-                            variant: "ghost",
-                            size: "xs",
-                            disabled: model.qualifyingHostId === host.hostId,
-                            attrs: { "data-testid": `settings-qualify-host-${host.hostLabel}` },
-                            onClick: TailnetShareMessage.ClickedQualifyHost({ hostId: host.hostId }),
-                            children:
-                              model.qualifyingHostId === host.hostId ? "Testing…" : "Test & Qualify"
-                          }),
-                          Button(h, {
-                            color: "danger",
-                            variant: "ghost",
-                            size: "xs",
-                            disabled: model.qualifyingHostId === host.hostId,
-                            attrs: { "data-testid": `settings-revoke-host-${host.hostLabel}` },
-                            onClick: TailnetShareMessage.ClickedRevokeHost({ hostId: host.hostId }),
-                            children: "Revoke"
-                          })
-                        )
-                    )
-                })
-              )
-          : null,
-
-        // Headless Linux CUDA Setup Drawer
-        h.div
-          .class("flex flex-col gap-1.5 border-t border-subtle pt-2")
-          .children(
-            h.div
-              .class("flex items-center justify-between")
-              .children(
-                h.span
-                  .class("text-[11px] font-medium text-secondary")
-                  .children("Add Headless Linux GPU Box"),
-                Button(h, {
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "xs",
-                  attrs: { "data-testid": "linux-gpu-setup-toggle" },
-                  onClick: TailnetShareMessage.ToggledSetupDrawer(),
-                  children: model.setupDrawerOpen ? "Hide Setup" : "Show Setup Command"
-                })
-              ),
+              })
+            ),
+            SettingsRow(h, {
+              key: "tailnet-linux-setup",
+              label: "Add a Linux GPU host",
+              control: SettingsRowAction(h, {
+                label: model.setupDrawerOpen ? "Hide" : "Show",
+                onClick: TailnetShareMessage.ToggledSetupDrawer(),
+                testId: "linux-gpu-setup-toggle"
+              })
+            })
+          ],
+          children: [
             model.setupDrawerOpen
               ? h.div
+                  .class("oa-settings-value")
                   .attrs({ "data-testid": "linux-gpu-setup-drawer" })
-                  .class(
-                    "flex items-center justify-between gap-2 rounded-md border border-subtle bg-canvas px-2.5 py-2"
-                  )
                   .children(
-                    h.code
-                      .class("truncate font-mono text-[11px] text-primary")
-                      .children(LINUX_SETUP_CMD),
+                    h.code.class("min-w-0 flex-1 truncate font-mono").children(LINUX_SETUP_CMD),
                     Button(h, {
                       color: "secondary",
-                      variant: "soft",
+                      variant: "ghost",
                       size: "xs",
                       attrs: { "data-testid": "copy-linux-setup-btn" },
                       onClick: TailnetShareMessage.ClickedCopySetup(),
                       children: [
-                        Icon(h, { name: model.copiedSetupCmd ? "check" : "copy", size: 11 }),
+                        Icon(h, { name: model.copiedSetupCmd ? "check" : "copy", size: 14 }),
                         h.span(model.copiedSetupCmd ? "Copied" : "Copy")
                       ]
                     })
                   )
               : null
-          ),
-
-        model.notice
-          ? h.span.class("font-mono text-[10px] text-secondary").children(model.notice)
-          : null
-      )
+          ]
+        })
+      ]
+    })
   }
 })
