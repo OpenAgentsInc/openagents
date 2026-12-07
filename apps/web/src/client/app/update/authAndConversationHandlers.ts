@@ -77,37 +77,8 @@ import { reconcileAutonomousWakeups } from "../workerEventReducer.ts"
 import { bareMessagesEquivalent } from "../views/subagentsAndJobsViews.ts"
 import { fetchAppEnvironmentsCmd } from "../environmentCommands.ts"
 import { defineAppUpdateHandlers } from "./types.ts"
+import { formatRichAttachmentsAndChips } from "./promptFormat.ts"
 import { type AppMsg } from "../msg.ts"
-
-const formatRichAttachmentsAndChips = (
-  prompt: string,
-  fileAttachments?: ReadonlyArray<FileAttachmentRef> | undefined,
-  chips?: ReadonlyArray<ContextChipRecord> | undefined
-): string => {
-  const blocks: Array<string> = []
-  if (prompt.length > 0) blocks.push(prompt)
-  if (fileAttachments && fileAttachments.length > 0) {
-    for (const file of fileAttachments) {
-      const snippet = file.extractedText?.trim()
-      if (snippet && snippet.length > 0) {
-        blocks.push(`[Attached file: ${file.name}]\n${snippet}`)
-      } else {
-        blocks.push(`[Attached file: ${file.name} (${file.mimeType})]`)
-      }
-    }
-  }
-  if (chips && chips.length > 0) {
-    for (const chip of chips) {
-      const detail = chip.detail?.trim()
-      if (detail && detail.length > 0) {
-        blocks.push(`[Context: ${chip.label}]\n${detail}`)
-      } else if (chip.label.trim().length > 0) {
-        blocks.push(`[Context: ${chip.label.trim()}]`)
-      }
-    }
-  }
-  return blocks.join("\n\n").trim()
-}
 
 const submitAppPromptTransition = <Tag extends AppMsg["_tag"]>(
   $: Component.Update<AppModel, AppMsg, never, {}, {}, Extract<AppMsg, { readonly _tag: Tag }>>,

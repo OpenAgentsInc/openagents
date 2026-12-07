@@ -46,6 +46,7 @@ import { diffReviewCommentToContextChip } from "./ContextChip.ts"
 import { attachmentPreviewUrl, processImageFiles } from "./ImageAttachments.ts"
 import { QueuedRunsBar } from "./QueuedRunsBar.ts"
 import { renderAttachmentsTray } from "./composer/attachmentsTray.ts"
+import { nextLocalId } from "./composer/localId.ts"
 import {
   renderComposerActions,
   renderComposerMore,
@@ -265,16 +266,6 @@ const OAComposerMessage = UiSchema.TaggedEnum({
   ClickedLiveVoice: {},
   ClickedStopVoice: {}
 })
-
-const nextLocalId = (prefix: string): string => {
-  if (
-    typeof globalThis.crypto !== "undefined" &&
-    typeof globalThis.crypto.randomUUID === "function"
-  ) {
-    return `${prefix}_${globalThis.crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`
-  }
-  return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
-}
 
 const InsertInlineChipCommand = Command.make(
   "oa-composer/InsertInlineChip",
