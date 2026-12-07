@@ -2261,8 +2261,9 @@
     display: inline-flex;
     align-items: center;
     gap: var(--switch-label-gap);
-    font-size: var(--font-text-sm-size);
-    line-height: var(--font-text-sm-line-height);
+    /* The label is UI text, the size of the controls beside it. */
+    font-size: var(--text-ui, 0.8125rem);
+    line-height: 18px;
     user-select: none;
     cursor: pointer;
   }

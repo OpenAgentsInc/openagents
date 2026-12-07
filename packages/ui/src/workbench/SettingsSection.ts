@@ -166,6 +166,8 @@ export interface SettingsShellOptions<Msg, R = never> {
    * section in one column, for a narrow pane. The sections are the same.
    */
   readonly layout: "split" | "stack"
+  /** False when the window around a `stack` already shows the `Settings` title. */
+  readonly titled?: boolean | undefined
   readonly sections: ReadonlyArray<SettingsShellSection>
   /** The section shown in `split`. */
   readonly activeId?: string | undefined
@@ -203,7 +205,7 @@ export const SettingsShell = <Msg, R = never>(
   if (options.layout === "stack") {
     return root.children(
       h.div.class("oa-settings-shell-body").children(
-        h.h1.class("oa-settings-shell-title").children("Settings"),
+        options.titled === false ? null : h.h1.class("oa-settings-shell-title").children("Settings"),
         ...options.sections.map((section) => {
           const body = options.body(section)
           return body === null

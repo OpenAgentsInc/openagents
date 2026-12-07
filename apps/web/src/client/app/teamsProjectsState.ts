@@ -133,7 +133,8 @@ export const AppTeamsProjectsState = Schema.Struct({
   coordinatorDraft: Schema.String,
   coordinatorReply: Schema.NullOr(Schema.String),
   threadDraftTitle: Schema.String,
-  threadDraftPrompt: Schema.String
+  threadDraftPrompt: Schema.String,
+  threadFormOpen: Schema.Boolean
 })
 export type AppTeamsProjectsState = typeof AppTeamsProjectsState.Type
 
@@ -182,7 +183,8 @@ export const INITIAL_APP_TEAMS_PROJECTS_STATE: AppTeamsProjectsState = {
   coordinatorDraft: "",
   coordinatorReply: null,
   threadDraftTitle: "",
-  threadDraftPrompt: ""
+  threadDraftPrompt: "",
+  threadFormOpen: false
 }
 
 export interface AppCloudApiReply {

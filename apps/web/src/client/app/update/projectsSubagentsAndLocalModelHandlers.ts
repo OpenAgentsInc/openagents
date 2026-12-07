@@ -312,6 +312,9 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
         }
       }),
 
+    TpThreadFormToggled: ($, { open }) =>
+      $.evolve({ tp: { ...$.model.tp, threadFormOpen: open, error: null } }),
+
     TpSpawnedProjectThread: ($) => {
       const pid = $.model.tp.activeProjectId
       const title = $.model.tp.threadDraftTitle.trim()
@@ -352,7 +355,8 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
             busy: false,
             error: null,
             threadDraftTitle: "",
-            threadDraftPrompt: ""
+            threadDraftPrompt: "",
+            threadFormOpen: false
           }
         }).run(
           SetAppConversation.make({ conversationId: convId }),
@@ -371,7 +375,8 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
           error: null,
           notice: "Thread started.",
           threadDraftTitle: "",
-          threadDraftPrompt: ""
+          threadDraftPrompt: "",
+          threadFormOpen: false
         }
       })
       return pid ? tr.run(fetchAppProjectWorkspaceCmd.make({ projectId: pid })) : tr

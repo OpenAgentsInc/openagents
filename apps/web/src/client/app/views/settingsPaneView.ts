@@ -373,6 +373,8 @@ export const renderAppSettingsPane = (
 
   return SettingsShell(h, {
     layout: "stack",
+    // The window header already says Settings.
+    titled: false,
     sections: SETTINGS_SECTIONS.filter((section) => APP_PANE_SECTIONS.includes(section.id)),
     body: (section) => body(section.id as SettingsSectionId),
     testId: "app-settings-view"

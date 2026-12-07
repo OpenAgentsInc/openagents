@@ -308,6 +308,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                       onChangeThreadPrompt: (value) =>
                         AppMsg.TpThreadDraftChanged({ field: "prompt", value }),
                       onSpawnThread: () => AppMsg.TpSpawnedProjectThread(),
+                      onToggleThreadForm: (open) => AppMsg.TpThreadFormToggled({ open }),
                       onChangeName: (value) =>
                         AppMsg.TpProjectDraftChanged({ field: "name", value }),
                       onChangeGoal: (value) =>

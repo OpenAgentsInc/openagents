@@ -2409,6 +2409,8 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
             yield* play.click(Locator.testId("app-project-tabs-threads"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-project-thread-conv_thread_1")).toExist()
+            yield* play.click(Locator.testId("app-project-thread-new"))
+            yield* TestHost.settle
             yield* play.type(Locator.testId("app-project-thread-title"), "Wire GPU kernels")
             yield* play.type(Locator.testId("app-project-thread-prompt"), "Add CUDA smoke check")
             yield* play.click(Locator.testId("app-project-thread-spawn-btn"))

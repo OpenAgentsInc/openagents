@@ -39,6 +39,7 @@ export interface AppProjectsPaneState {
   readonly coordinatorReply: string | null
   readonly threadDraftTitle: string
   readonly threadDraftPrompt: string
+  readonly threadFormOpen: boolean
 }
 
 export interface AppProjectFormCallbacks<Msg> {
@@ -311,11 +312,12 @@ export const renderAppProjectsPane = <Msg>(
                 children: Icon(h, { name: "arrow-left", size: 14 })
               })
               : null,
-            h.h1.class("text-xl font-medium text-primary").children(
-              editing
-                ? state.projectFormMode === "create" ? "New project" : "Edit project"
-                : "Projects"
-            ),
+            // The window header names the pane. Only a form names itself here.
+            editing
+              ? h.h2.class("text-ui font-medium text-primary").children(
+                state.projectFormMode === "create" ? "New project" : "Edit project"
+              )
+              : null,
             editing
               ? null
               : Button(h, {

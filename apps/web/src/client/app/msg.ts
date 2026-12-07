@@ -564,6 +564,7 @@ export const AppMsg = UiSchema.TaggedEnum({
     field: Schema.Literals(["title", "prompt"]),
     value: Schema.String
   },
+  TpThreadFormToggled: { open: Schema.Boolean },
   TpSpawnedProjectThread: {},
   TpSpawnedThreadSettled: {
     ok: Schema.Boolean,
