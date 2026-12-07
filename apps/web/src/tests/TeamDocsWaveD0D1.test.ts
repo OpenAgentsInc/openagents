@@ -13,7 +13,11 @@ import {
 import { parseLeadingSlashCommand } from "../../../../packages/ui/src/ai/composer/types.ts"
 import { LoginPage } from "../client/pages/LoginPage.ts"
 import { Sidebar } from "../client/components/Sidebar.ts"
-import { computeTeamSwitchReset, makeInitialAppModel } from "../client/slices/AppTypes.ts"
+import {
+  computeTeamSwitchReset,
+  makeInitialAppModel,
+  resolveDesiredTeamId
+} from "../client/slices/AppTypes.ts"
 import { renderWorkspaceHeader } from "../client/slices/SessionViewSlice.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
@@ -228,6 +232,75 @@ describe("Docs Waves D0 & D1 (#14466)", () => {
       expect(reset.patch.sessionId).toBeDefined()
       expect(reset.patch.sessionId).not.toBe("e4c1006e-4797-4b78-86c3-4060396a7db0")
       expect(reset.nextRoute?._tag).toBe("Conversation")
+
+      // Direct navigation to another team's chat URL auto-resolves active team to that chat's team
+      expect(
+        resolveDesiredTeamId(
+          {
+            route: AppRoute.Conversation({ params: { id: "e4c1006e-4797-4b78-86c3-4060396a7db0" } }),
+            activeTeamId: "team_arena",
+            sessionId: "e4c1006e-4797-4b78-86c3-4060396a7db0",
+            unsavedDraftSessionId: null
+          },
+          {
+            sessionId: "e4c1006e-4797-4b78-86c3-4060396a7db0",
+            messages: [
+              {
+                id: "m1",
+                role: "user",
+                turn: 1,
+                thinking: "",
+                text: "hi",
+                tools: [],
+                ending: null,
+                streaming: false
+              }
+            ],
+            teamId: "team_graphene"
+          }
+        )
+      ).toBe("team_graphene")
+
+      // Direct navigation to a personal chat while a team is selected resolves to Personal (null)
+      expect(
+        resolveDesiredTeamId(
+          {
+            route: AppRoute.Conversation({ params: { id: "personal-chat-1" } }),
+            activeTeamId: "team_arena",
+            sessionId: "personal-chat-1",
+            unsavedDraftSessionId: null
+          },
+          {
+            sessionId: "personal-chat-1",
+            messages: [
+              {
+                id: "m1",
+                role: "user",
+                turn: 1,
+                thinking: "",
+                text: "hi",
+                tools: [],
+                ending: null,
+                streaming: false
+              }
+            ],
+            teamId: undefined
+          }
+        )
+      ).toBeNull()
+
+      // Fresh unsaved draft keeps the user's selected team
+      expect(
+        resolveDesiredTeamId(
+          {
+            route: AppRoute.Conversation({ params: { id: "fresh-draft-1" } }),
+            activeTeamId: "team_arena",
+            sessionId: "fresh-draft-1",
+            unsavedDraftSessionId: "fresh-draft-1"
+          },
+          null
+        )
+      ).toBe("team_arena")
     }).pipe(Effect.provide(Layer.mergeAll(TestHost.layer(), WorkspaceQueriesSsr, SessionCommandsNoop)))
   )
 

@@ -6,6 +6,7 @@ import {
   resolveActiveEnvironment
 } from "@openagentsinc/shared/environments.ts"
 import {
+  PersistWorkspaceContextCommand,
   PrefillComposerCommand,
   StartTurnCommand,
   SteerCommand
@@ -287,6 +288,9 @@ export const voiceUpdateHandlers = defineAppUpdateHandlers({
       messageId,
       text,
       complete,
+      hasExistingThread,
+      sessionTeamId,
+      sessionProjectId,
       detectedDocId,
       detectedDocTeamId,
       detectedDocFromWriteTool
@@ -294,35 +298,76 @@ export const voiceUpdateHandlers = defineAppUpdateHandlers({
   ) => {
     const isCurrent = sessionId === $.model.sessionId
     let nextModel = $.model
+    let persistTeamCmd: ReturnType<typeof PersistWorkspaceContextCommand.make> | null = null
+
+    // Lock active team context to the requested chat's owning team so navigating directly
+    // to another team's chat URL automatically switches teams (and environments/projects/sidebar)
+    // instead of rendering a cross-team chat under the wrong team.
+    if (
+      isCurrent &&
+      hasExistingThread === true &&
+      $.model.unsavedDraftSessionId !== sessionId &&
+      sessionTeamId !== undefined &&
+      sessionTeamId !== $.model.activeTeamId
+    ) {
+      const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
+      const acctKey = auth?.accountId ?? auth?.email ?? null
+      const nextProjectId = sessionProjectId ?? null
+      nextModel = {
+        ...nextModel,
+        activeTeamId: sessionTeamId,
+        activeProjectId: nextProjectId,
+        activeEnvId: null,
+        invalidations: invalidateQueryDomains(nextModel.invalidations, [
+          "projects",
+          "sidebar",
+          "environments"
+        ])
+      }
+      persistTeamCmd = PersistWorkspaceContextCommand.make({
+        activeTeamId: sessionTeamId,
+        activeProjectId: nextProjectId,
+        activeEnvId: null,
+        accountId: acctKey
+      })
+    }
+
     if (isCurrent && detectedDocId && detectedDocId.length > 0) {
       const autoKey = `${messageId}:${detectedDocId}`
       const shouldBind =
-        $.model.lastAutoOpenedDocKey !== autoKey &&
-        ($.model.threadView === "doc" || detectedDocFromWriteTool === true)
+        nextModel.lastAutoOpenedDocKey !== autoKey &&
+        (nextModel.threadView === "doc" || detectedDocFromWriteTool === true)
       if (shouldBind) {
-        const split = $.model.isWide && !$.model.isMobile
+        const split = nextModel.isWide && !nextModel.isMobile
         nextModel = {
-          ...$.model,
+          ...nextModel,
           lastAutoOpenedDocKey: autoKey,
           threadDocId: detectedDocId,
-          ...(detectedDocTeamId && !$.model.activeTeamId
+          ...(detectedDocTeamId && !nextModel.activeTeamId
             ? { activeTeamId: detectedDocTeamId }
             : {}),
-          ...(detectedDocFromWriteTool === true && $.model.threadView !== "doc"
+          ...(detectedDocFromWriteTool === true && nextModel.threadView !== "doc"
             ? { threadView: "doc" as const, threadViewSplit: split }
             : {})
         }
       }
     }
     const needsVoice =
-      ($.model.voiceDuplexActive || $.model.voiceAutoSpeak) && isCurrent && text.length > 0
-    if (needsVoice) {
-      const voiceCmd = FeedVoiceAssistantStreamCommand.make({
-        itemId: messageId,
-        fullText: text,
-        complete
-      })
-      return nextModel === $.model ? $.run(voiceCmd) : $.evolve(nextModel).run(voiceCmd)
+      (nextModel.voiceDuplexActive || nextModel.voiceAutoSpeak) && isCurrent && text.length > 0
+    const cmds = [
+      ...(persistTeamCmd !== null ? [persistTeamCmd] : []),
+      ...(needsVoice
+        ? [
+            FeedVoiceAssistantStreamCommand.make({
+              itemId: messageId,
+              fullText: text,
+              complete
+            })
+          ]
+        : [])
+    ]
+    if (cmds.length > 0) {
+      return nextModel === $.model ? $.run(...cmds) : $.evolve(nextModel).run(...cmds)
     }
     return nextModel === $.model ? $.model : $.evolve(nextModel)
   },

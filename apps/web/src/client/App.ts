@@ -101,7 +101,9 @@ import {
   makeInitialAppModel,
   mintFreshSessionId,
   QueryInvalidations,
+  resolveDesiredTeamId,
   routeForSettingsSection,
+  routeTeamIdOf,
   sessionIdFromRoute,
   settingsSectionFromRoute
 } from "./slices/AppTypes.ts"
@@ -406,6 +408,8 @@ export const App = AppSpec.make({
       const nextSessionId = sessionIdFromRoute(route, $.model.sessionId)
       const nextProjectId =
         route._tag === "ProjectWorkspace" ? route.params.id : $.model.activeProjectId
+      const routeTeamId = routeTeamIdOf(route)
+      const teamChanged = routeTeamId !== undefined && routeTeamId !== $.model.activeTeamId
       const projectChanged = nextProjectId !== $.model.activeProjectId
       const nextMru =
         isChatRoute(route) && nextSessionId.length > 0 && nextSessionId !== "demo"
@@ -416,8 +420,12 @@ export const App = AppSpec.make({
         sessionId: nextSessionId,
         mruThreadIds: nextMru,
         ...(nextSessionId === $.model.splitThreadId ? { splitThreadId: null } : {}),
-        activeProjectId: nextProjectId,
-        ...(projectChanged ? { activeEnvId: null } : {}),
+        activeTeamId: teamChanged ? routeTeamId : $.model.activeTeamId,
+        activeProjectId: teamChanged ? null : nextProjectId,
+        ...(teamChanged || projectChanged ? { activeEnvId: null } : {}),
+        ...(teamChanged
+          ? { invalidations: invalidateQueryDomains($.model.invalidations, ["projects", "sidebar"]) }
+          : {}),
         projectSettingsOpen:
           route._tag === "ProjectWorkspace" ? $.model.projectSettingsOpen : false,
         pendingPrompt: nextSessionId === $.model.sessionId ? $.model.pendingPrompt : null,
@@ -469,7 +477,7 @@ export const App = AppSpec.make({
         autoSettleInactiveDays: readLocalAutoSettleDays(),
         announcerLevel: readLocalAnnouncerLevel(),
         keybindingOverrides: overridesRecordToArray(readLocalKeybindingOverrides()),
-        activeTeamId: savedCtx.activeTeamId,
+        activeTeamId: routeTeamIdOf($.model.route) ?? savedCtx.activeTeamId,
         activeProjectId: routeProjectId ?? savedCtx.activeProjectId,
         activeEnvId:
           readSessionEnvHint(nextSessionId) ??
@@ -922,7 +930,6 @@ export const App = AppSpec.make({
     },
     SelectedTeam: ($, { teamId }) => {
       const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
-      const acctKey = auth?.accountId ?? auth?.email ?? null
       const { patch, nextRoute } = computeTeamSwitchReset($.model, teamId)
       const evolved = $.evolve({
         activeTeamId: teamId,
@@ -935,37 +942,34 @@ export const App = AppSpec.make({
         activeTeamId: teamId,
         activeProjectId: null,
         activeEnvId: null,
-        accountId: acctKey
+        accountId: auth?.accountId ?? auth?.email ?? null
       })
       return nextRoute !== null
         ? evolved.run(persistCmd, Command.map(Router.push(AppRoute, nextRoute), () => Component.noop))
         : evolved.run(persistCmd)
     },
     RefreshedTeams: ($, { selectTeamId }) => {
-      if (selectTeamId !== undefined) {
-        const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
-        const acctKey = auth?.accountId ?? auth?.email ?? null
-        const { patch, nextRoute } = computeTeamSwitchReset($.model, selectTeamId)
-        const evolved = $.evolve({
-          activeTeamId: selectTeamId,
-          activeProjectId: null,
-          activeEnvId: null,
-          ...patch,
-          invalidations: invalidateQueryDomains($.model.invalidations, ["teams", "projects", "sidebar"])
-        })
-        const persistCmd = PersistWorkspaceContextCommand.make({
-          activeTeamId: selectTeamId,
-          activeProjectId: null,
-          activeEnvId: null,
-          accountId: acctKey
-        })
-        return nextRoute !== null
-          ? evolved.run(persistCmd, Command.map(Router.push(AppRoute, nextRoute), () => Component.noop))
-          : evolved.run(persistCmd)
+      if (selectTeamId === undefined) {
+        return $.evolve({ invalidations: invalidateQueryDomains($.model.invalidations, ["teams"]) })
       }
-      return $.evolve({
-        invalidations: invalidateQueryDomains($.model.invalidations, ["teams"])
+      const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
+      const { patch, nextRoute } = computeTeamSwitchReset($.model, selectTeamId)
+      const evolved = $.evolve({
+        activeTeamId: selectTeamId,
+        activeProjectId: null,
+        activeEnvId: null,
+        ...patch,
+        invalidations: invalidateQueryDomains($.model.invalidations, ["teams", "projects", "sidebar"])
       })
+      const persistCmd = PersistWorkspaceContextCommand.make({
+        activeTeamId: selectTeamId,
+        activeProjectId: null,
+        activeEnvId: null,
+        accountId: auth?.accountId ?? auth?.email ?? null
+      })
+      return nextRoute !== null
+        ? evolved.run(persistCmd, Command.map(Router.push(AppRoute, nextRoute), () => Component.noop))
+        : evolved.run(persistCmd)
     },
     SelectedProject: ($, { projectId, defaultEnvironmentId, defaultModel }) => {
       const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
@@ -1146,16 +1150,17 @@ export const App = AppSpec.make({
     const pendingInvitations = AsyncResult.isSuccess(teamsResult)
       ? teamsResult.value.pendingInvitations
       : []
+    const desiredTeamId = resolveDesiredTeamId(model, snapshot)
     const activeTeam =
-      model.activeTeamId !== null
-        ? (teams.find((t) => t.id === model.activeTeamId) ?? null)
+      desiredTeamId !== null
+        ? (teams.find((t) => t.id === desiredTeamId) ?? null)
         : null
     const effectiveTeamId =
       activeTeam !== null
         ? activeTeam.id
         : AsyncResult.isSuccess(teamsResult)
           ? null
-          : model.activeTeamId
+          : desiredTeamId
 
     const projectsResult = h.queries.projects
     const projects = AsyncResult.isSuccess(projectsResult) ? projectsResult.value.projects : []

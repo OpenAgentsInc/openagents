@@ -500,6 +500,9 @@ export const AppMessage = UiSchema.TaggedEnum({
     messageId: Schema.String,
     text: Schema.String,
     complete: Schema.Boolean,
+    hasExistingThread: Schema.optional(Schema.Boolean),
+    sessionTeamId: Schema.optional(Schema.NullOr(Schema.String)),
+    sessionProjectId: Schema.optional(Schema.NullOr(Schema.String)),
     detectedDocId: Schema.optional(Schema.String),
     detectedDocTeamId: Schema.optional(Schema.NullOr(Schema.String)),
     detectedDocFromWriteTool: Schema.optional(Schema.Boolean)
@@ -835,15 +838,22 @@ export const AppSpec = Html.component({
         isChatRoute(model.route) ? { sessionId: model.sessionId } : undefined,
       onChange: (result) => {
         if (!AsyncResult.isSuccess(result)) return undefined
-        const last = findLastAssistantMessage(result.value.messages)
-        if (!last) return undefined
-        const detectedDoc = extractLatestDocFromAssistantMessage(last)
-        return last.text.length > 0 || detectedDoc !== null
+        const snap = result.value
+        const hasExistingThread =
+          snap.messages.length > 0 || Boolean(snap.teamId?.trim()) || Boolean(snap.projectId?.trim())
+        const sessionTeamId = snap.teamId?.trim() || null
+        const sessionProjectId = snap.projectId?.trim() || null
+        const last = findLastAssistantMessage(snap.messages)
+        const detectedDoc = last ? extractLatestDocFromAssistantMessage(last) : null
+        return hasExistingThread || (last !== undefined && last.text.length > 0) || detectedDoc !== null
           ? AppMessage.UpdatedSessionAssistantVoice({
-              sessionId: result.value.sessionId,
-              messageId: last.id,
-              text: last.text,
-              complete: !last.streaming,
+              sessionId: snap.sessionId,
+              messageId: last?.id ?? "",
+              text: last?.text ?? "",
+              complete: last ? !last.streaming : true,
+              hasExistingThread,
+              sessionTeamId,
+              sessionProjectId,
               ...(detectedDoc !== null
                 ? {
                     detectedDocId: detectedDoc.docId,
@@ -995,6 +1005,31 @@ export type AppViewH = Parameters<AppViewFn>[0]
 
 export type AppUpdateCtx<T extends AppMessage["_tag"]> = Parameters<AppUpdateRecord[T]>[0]
 export type AppUpdateArg<T extends AppMessage["_tag"]> = Parameters<AppUpdateRecord[T]>[1]
+
+export const routeTeamIdOf = (route: AppRoute): string | undefined =>
+  route._tag === "TeamDocs" || route._tag === "TeamDoc" ? route.params.teamId : undefined
+
+export const resolveDesiredTeamId = (
+  model: Pick<AppModel, "route" | "activeTeamId" | "sessionId" | "unsavedDraftSessionId">,
+  snapshot: {
+    readonly sessionId: string
+    readonly messages: ReadonlyArray<unknown>
+    readonly teamId?: string | null | undefined
+  } | null
+): string | null => {
+  const fromRoute = routeTeamIdOf(model.route)
+  if (fromRoute !== undefined) return fromRoute
+  const isExistingLoadedChat =
+    isChatRoute(model.route) &&
+    snapshot !== null &&
+    snapshot.sessionId === model.sessionId &&
+    model.unsavedDraftSessionId !== model.sessionId &&
+    (snapshot.messages.length > 0 || Boolean(snapshot.teamId?.trim()))
+  if (isExistingLoadedChat) {
+    return snapshot!.teamId?.trim() || null
+  }
+  return model.activeTeamId
+}
 
 export const computeTeamSwitchReset = (
   model: Pick<AppModel, "activeTeamId" | "sessionId" | "route">,

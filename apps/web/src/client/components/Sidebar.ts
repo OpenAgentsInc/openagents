@@ -759,6 +759,8 @@ export const Sidebar = Html.component({
       activeTeamName: activeTeamId ? (teamsById.get(activeTeamId) ?? null) : null
     }
 
+    const matchesActiveTeam = (convTeamId: string | undefined | null): boolean =>
+      (convTeamId?.trim() || null) === activeTeamId
     const archivedIdSet = new Set(model.optimisticArchivedIds)
     const queriedConvs = AsyncResult.isSuccess(convResult)
       ? convResult.value.conversations.filter(
@@ -767,13 +769,13 @@ export const Sidebar = Html.component({
             !archivedIdSet.has(c.id) &&
             isNonEmptyConversation(c) &&
             c.isSideChat !== true &&
-            (activeTeamId === null || !c.teamId || c.teamId === activeTeamId)
+            matchesActiveTeam(c.teamId)
         )
       : []
     const activeSessionMatchesTeam =
       h.props.activeSessionTeamId === undefined
         ? true
-        : (h.props.activeSessionTeamId ?? null) === activeTeamId
+        : matchesActiveTeam(h.props.activeSessionTeamId)
     const allConvs: Array<ConversationSummary> =
       activeId.length > 0 &&
       activeSessionMatchesTeam &&
@@ -825,7 +827,14 @@ export const Sidebar = Html.component({
     >()
     if (AsyncResult.isSuccess(archivedResult)) {
       for (const c of archivedResult.value.conversations) {
-        if (c.archived !== true || !isNonEmptyConversation(c) || c.isSideChat === true) continue
+        if (
+          c.archived !== true ||
+          !isNonEmptyConversation(c) ||
+          c.isSideChat === true ||
+          !matchesActiveTeam(c.teamId)
+        ) {
+          continue
+        }
         if (restoredIdSet.has(c.id)) continue
         archivedById.set(c.id, {
           id: c.id,
