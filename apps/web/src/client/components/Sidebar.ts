@@ -1142,8 +1142,6 @@ export const Sidebar = Html.component({
       landmark: true,
       onNew: SidebarMessage.ClickedNew(),
       newTestId: "sidebar-new-chat",
-      onCollapse: SidebarMessage.ClickedClose(),
-      collapseTestId: "sidebar-collapse-btn",
       menu: MoreMenu(h, {
         key: "sidebar-menu",
         label: "Sidebar actions",

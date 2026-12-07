@@ -150,14 +150,14 @@ export const renderAppHeader = (h: Html.H<AppMsg>, model: AppModel, isBusy: bool
           leadingLabel: "Open navigation",
           leadingTestId: "app-nav-mark"
         }
-      : model.sidebarOpen
-        ? { leading: "none" as const }
-        : {
-            leading: "expand" as const,
-            onLeading: AppMsg.ToggledSidebar(),
-            leadingLabel: "Show sidebar",
-            leadingTestId: "app-sidebar-toggle"
-          }),
+      : {
+          leading: "none" as const,
+          sidebarToggle: {
+            open: model.sidebarOpen,
+            onToggle: AppMsg.ToggledSidebar(),
+            testId: "app-sidebar-toggle"
+          }
+        }),
     title: appHeaderTitle(model),
     titleTestId: "app-header-title",
     ...(voiceLive && model.activeView !== "voice"

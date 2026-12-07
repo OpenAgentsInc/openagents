@@ -182,6 +182,7 @@ export const AppMsg = UiSchema.TaggedEnum({
   RequestedCheckForUpdate: {},
   RequestedApplyUpdate: {},
   RequestedOpenSettings: {},
+  RequestedOpenCredits: {},
   RequestedOpenLocalModelsSettings: {},
   ToggledSettings: {},
   ClosedSettings: {},

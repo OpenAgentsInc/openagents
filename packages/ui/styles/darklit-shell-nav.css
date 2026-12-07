@@ -10,7 +10,6 @@
   /* =============================================
     Icon-only shell controls and `···` menu items
   ============================================= */
-  .oa-sidebar-collapse,
   .oa-shell-header-leading {
     display: inline-flex;
     flex: none;
@@ -32,20 +31,17 @@
       color var(--oa-dur-fast) var(--oa-ease);
   }
   @media (pointer: coarse) {
-    .oa-sidebar-collapse,
-    .oa-shell-header-leading {
+      .oa-shell-header-leading {
       width: 44px;
       height: 44px;
     }
   }
   @media (hover: hover) {
-    .oa-sidebar-collapse:hover,
     .oa-shell-header-leading:hover {
       background: var(--oa-surface-2);
       color: var(--oa-ink-primary);
     }
   }
-  .oa-sidebar-collapse:focus-visible,
   .oa-shell-header-leading:focus-visible,
   .oa-sidebar-new:focus-visible {
     outline-color: var(--oa-hairline-strong);
@@ -272,6 +268,39 @@
   .oa-sidebar .oa-sidebar-new > span {
     font-size: 0.8125rem;
     line-height: 18px;
+  }
+
+  /* The sidebar switch sits in the header beside `···`. */
+  .oa-shell-header-toggle {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--oa-radius-control);
+    outline: 1px solid transparent;
+    outline-offset: -1px;
+    background: transparent;
+    color: var(--oa-ink-muted);
+    cursor: pointer;
+    -webkit-app-region: no-drag;
+    transition: color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-shell-header-toggle[aria-pressed="true"] {
+    color: var(--oa-ink-body);
+  }
+  .oa-shell-header-toggle:focus-visible {
+    outline-color: var(--oa-hairline-strong);
+  }
+  @media (hover: hover) {
+    .oa-shell-header-toggle:hover {
+      background: var(--oa-surface-2);
+      color: var(--oa-ink-primary);
+    }
   }
 
   /* =============================================

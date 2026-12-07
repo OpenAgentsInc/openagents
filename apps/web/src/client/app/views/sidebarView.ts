@@ -95,8 +95,6 @@ export const renderAppSidebar = (
     footerTestId: "app-sidebar-account",
     onNew: AppMsg.StartedNewConversation(),
     newTestId: "app-new-chat",
-    onCollapse: AppMsg.ToggledSidebar(),
-    collapseTestId: "app-sidebar-toggle",
     nav,
     loading: model.conversationsLoading && model.conversations.length === 0,
     threads: recent.visible.map((conv) => ({
@@ -166,7 +164,7 @@ export const renderAppSidebar = (
         Picked: ({ action }) => {
           if (action === "sign-out") return AppMsg.RequestedLogout()
           if (action === "sign-in") return AppMsg.RequestedSignInFromLocalOnly()
-          if (action === "credits") return AppMsg.RequestedOpenSettings()
+          if (action === "credits") return AppMsg.RequestedOpenCredits()
           if (action === "settings") return AppMsg.RequestedOpenSettings()
           if (action === "environments") return AppMsg.EnvOpenedEnvironments()
           if (action === "teams") return AppMsg.TpOpenedTeams()
@@ -182,14 +180,21 @@ export const renderAppSidebar = (
       testId: "app-sidebar-settings"
     },
     ...(isLocalOnly
-      ? { credits: { amount: "$0.00", testId: "app-sidebar-credits", amountTestId: "app-sidebar-credits-amount" } }
+      ? {
+          credits: {
+            amount: "$0.00",
+            onSelect: AppMsg.RequestedOpenCredits(),
+            testId: "app-sidebar-credits",
+            amountTestId: "app-sidebar-credits-amount"
+          }
+        }
       : model.credits.loaded || activeModelIsLocal
         ? {
             credits: {
               amount: model.credits.loaded
                 ? formatUsdCredits(Math.max(0, model.credits.balanceUsdMicros))
                 : "$0.00",
-              onSelect: AppMsg.RequestedOpenSettings(),
+              onSelect: AppMsg.RequestedOpenCredits(),
               testId: "app-sidebar-credits",
               amountTestId: "app-sidebar-credits-amount"
             }

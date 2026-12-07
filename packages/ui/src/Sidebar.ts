@@ -79,8 +79,6 @@ export interface SidebarOptions<Msg, R = never> {
   readonly landmark?: boolean | undefined
   readonly onNew: Msg
   readonly newTestId?: string | undefined
-  readonly onCollapse: Msg
-  readonly collapseTestId?: string | undefined
   /** The sidebar's own `···`. */
   readonly menu?: UiSlot<Msg, R> | undefined
   /** A quiet group of places, at most 4, one word each. */
@@ -217,19 +215,10 @@ export const Sidebar = <Msg, R = never>(h: Html.H<Msg>, options: SidebarOptions<
           .class("oa-sidebar-new")
           .attrs({ type: "button", "data-testid": options.newTestId })
           .on("click", options.onNew)
-          .children(Icon(h, { name: "plus", size: 16 }), h.span("New")),
-        h.span.class("oa-sidebar-top-actions").children(
-          options.menu ?? null,
-          h.button
-            .class("oa-sidebar-collapse")
-            .attrs({
-              type: "button",
-              "aria-label": "Hide sidebar",
-              "data-testid": options.collapseTestId
-            })
-            .on("click", options.onCollapse)
-            .children(Icon(h, { name: "chevron-left", size: 16 }))
-        )
+          .children(Icon(h, { name: "plus", size: 16 }), h.span("New chat")),
+        options.menu !== undefined
+          ? h.span.class("oa-sidebar-top-actions").children(options.menu)
+          : null
       ),
       nav.length > 0
         ? RowList(h, {
@@ -273,7 +262,6 @@ export const Sidebar = <Msg, R = never>(h: Html.H<Msg>, options: SidebarOptions<
       .class("oa-sidebar-footer")
       .attrs({ "data-slot": "sidebar-footer", "data-testid": options.footerTestId })
       .children(
-        options.profile,
         Row(h, {
           label: "Settings",
           icon: "sliders",
@@ -294,7 +282,8 @@ export const Sidebar = <Msg, R = never>(h: Html.H<Msg>, options: SidebarOptions<
               .children(credits.amount),
             mainTestId: credits.testId
           })
-          : null
+          : null,
+        options.profile
       )
   )
 }

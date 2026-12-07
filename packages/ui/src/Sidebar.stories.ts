@@ -62,8 +62,6 @@ export default defineStories({
         testId: "sidebar",
         onNew: ctx.action("New"),
         newTestId: "sidebar-new",
-        onCollapse: ctx.action("Collapsed"),
-        collapseTestId: "sidebar-collapse",
         nav: args.places
           ? [
             { key: "projects", label: "Projects", icon: "layers", onSelect: ctx.action("Opened", "projects") },

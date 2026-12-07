@@ -42,9 +42,9 @@ describe("Sidebar (#14431, COMPONENT-LIBRARY §4.19)", () => {
   it("renders the top row, a flat list of ring and title, and a 3-item footer", async () => {
     const html = await render()
     expect(html).toContain('data-slot="sidebar"')
-    expect(html).toContain('aria-label="Hide sidebar"')
+    expect(html).not.toContain("Hide sidebar")
     expect(visibleText(html)).toBe(
-      "New Projects Fix login Ship docs Rename tokens Flaky test More Profile Settings Credits $48.72"
+      "New chat Projects Fix login Ship docs Rename tokens Flaky test More Settings Credits $48.72 Profile"
     )
     // No group, count, badge, timestamp or divider.
     expect(html).not.toMatch(/sidebar-group|oa-badge|sidebar-row-meta/)
@@ -169,8 +169,7 @@ describe("ShellHeader (#14431, DESIGN-SYSTEM §5.3)", () => {
     const title = cssRule(css, ".oa-shell-header-title")
     expect(title).toContain("font-size: var(--text-heading, 0.9375rem)")
     expect(title).toContain("font-weight: 500")
-    expect(cssRule(css, ".oa-sidebar-collapse,")).toContain("width: 36px")
-    expect(css).toMatch(/@media \(pointer: coarse\) \{[^}]*\.oa-sidebar-collapse,[\s\S]*?width: 44px/)
+    expect(cssRule(css, ".oa-shell-header-toggle")).toContain("width: 28px")
   })
 })
 

@@ -393,6 +393,30 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       return cmds.length > 0 ? tr.run(...cmds) : tr
     },
 
+    // Credits in the sidebar opens Settings at its Usage section.
+    RequestedOpenCredits: ($) => {
+      const closeAfter = isNarrowViewport()
+      if (typeof window !== "undefined" && typeof document !== "undefined") {
+        window.setTimeout(() => {
+          const el = document.querySelector<HTMLElement>('[data-testid="app-settings-usage"]')
+          if (el && typeof el.scrollIntoView === "function") {
+            el.scrollIntoView({ behavior: "auto", block: "start" })
+          }
+        }, 60)
+      }
+      const cmds = [
+        ...($.model.authState === "signed_in" ? [fetchAppCreditsCmd.make()] : []),
+        ...(isElectronLocalModelHost() ? [fetchLocalModelStateCmd.make()] : [])
+      ]
+      const tr = $.evolve({
+        settingsOpen: true,
+        activeView: "settings" as const,
+        modelPickerOpen: false,
+        ...(closeAfter ? { sidebarOpen: false } : {})
+      })
+      return cmds.length > 0 ? tr.run(...cmds) : tr
+    },
+
     RequestedOpenLocalModelsSettings: ($) => {
       const closeAfter = isNarrowViewport()
       const lm = $.model.localModel

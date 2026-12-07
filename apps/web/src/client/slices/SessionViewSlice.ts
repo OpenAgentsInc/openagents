@@ -923,14 +923,14 @@ export const renderWorkspaceHeader = (
           leadingLabel: "Open navigation",
           leadingTestId: "workspace-nav-mark"
         }
-      : model.sidebarOpen
-        ? { leading: "none" as const }
-        : {
-            leading: "expand" as const,
-            onLeading: AppMessage.ToggledSidebar(),
-            leadingLabel: "Show sidebar",
-            leadingTestId: "toggle-sidebar-btn"
-          }),
+      : {
+          leading: "none" as const,
+          sidebarToggle: {
+            open: model.sidebarOpen,
+            onToggle: AppMessage.ToggledSidebar(),
+            testId: "toggle-sidebar-btn"
+          }
+        }),
     title,
     titleHidden,
     titleTestId: "workspace-header-title",
