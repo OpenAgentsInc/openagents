@@ -149,7 +149,7 @@ const jsonResponse = (
 export const makeSyncPromoteRoutes = (
   store: SyncPromoteMemoryStore = sharedSyncPromoteStore
 ) =>
-  HttpRouter.use((router) =>
+  HttpRouter.addAll(
     Effect.gen(function*() {
       const auth = yield* Auth
 
@@ -159,169 +159,168 @@ export const makeSyncPromoteRoutes = (
           request.method
         )
 
-      yield* router.add(
-        ROUTE_SYNC_PROMOTE.method,
-        ROUTE_SYNC_PROMOTE.path,
-        (request: HttpServerRequest.HttpServerRequest) =>
-          Effect.gen(function*() {
-            const principal = yield* resolvePrincipal(request)
-            const raw = yield* request.json.pipe(Effect.catch(() => Effect.succeed(null)))
-            const parsed = Schema.decodeUnknownOption(SyncPromoteHttpBodySchema)(raw)
-            if (parsed._tag === "None") {
-              return yield* jsonResponse(
-                {
-                  ok: false,
-                  error:
-                    "Expected { scopeKind, itemIds, explicitUserConsent, idempotencyKey }."
-                },
-                400
+      return [
+        declareRoute(
+          ROUTE_SYNC_PROMOTE,
+          (request: HttpServerRequest.HttpServerRequest) =>
+            Effect.gen(function*() {
+              const principal = yield* resolvePrincipal(request)
+              const raw = yield* request.json.pipe(Effect.catch(() => Effect.succeed(null)))
+              const parsed = Schema.decodeUnknownOption(SyncPromoteHttpBodySchema)(raw)
+              if (parsed._tag === "None") {
+                return yield* jsonResponse(
+                  {
+                    ok: false,
+                    error:
+                      "Expected { scopeKind, itemIds, explicitUserConsent, idempotencyKey }."
+                  },
+                  400
+                )
+              }
+              const body = parsed.value
+              const idempotencyKey = body.idempotencyKey.trim()
+              if (!idempotencyKey) {
+                return yield* jsonResponse({ ok: false, error: "idempotencyKey is required." }, 400)
+              }
+
+              if (!body.explicitUserConsent) {
+                return yield* jsonResponse(
+                  {
+                    ok: false,
+                    verdict: "deny_consent",
+                    error:
+                      "Explicit user consent is required before promoting Local items to Pro cloud sync."
+                  },
+                  400
+                )
+              }
+
+              if (body.offlineForced === true) {
+                return yield* jsonResponse(
+                  {
+                    ok: false,
+                    verdict: "deny_mode",
+                    error: "Sync promotion is blocked while offlineForced is enabled."
+                  },
+                  403
+                )
+              }
+
+              const existing = store.getReceipt(principal.accountId, idempotencyKey)
+              if (existing) {
+                return yield* jsonResponse({ ...existing, replayed: true })
+              }
+
+              const payloadById = new Map(
+                (body.items ?? []).map((item) => [item.id, item] as const)
               )
-            }
-            const body = parsed.value
-            const idempotencyKey = body.idempotencyKey.trim()
-            if (!idempotencyKey) {
-              return yield* jsonResponse({ ok: false, error: "idempotencyKey is required." }, 400)
-            }
+              const uniqueIds = [...new Set(body.itemIds.map((id) => id.trim()).filter(Boolean))]
+              if (uniqueIds.length === 0) {
+                return yield* jsonResponse(
+                  { ok: false, error: "At least one itemId is required for selective promotion." },
+                  400
+                )
+              }
 
-            if (!body.explicitUserConsent) {
-              return yield* jsonResponse(
-                {
-                  ok: false,
-                  verdict: "deny_consent",
-                  error:
-                    "Explicit user consent is required before promoting Local items to Pro cloud sync."
-                },
-                400
-              )
-            }
+              const promotionId = `prom_${crypto.randomUUID().slice(0, 12)}`
+              const nowMs = Date.now()
+              const results: Array<PromotedItemResult> = []
+              let promotedCount = 0
+              let skippedCount = 0
 
-            if (body.offlineForced === true) {
-              return yield* jsonResponse(
-                {
-                  ok: false,
-                  verdict: "deny_mode",
-                  error: "Sync promotion is blocked while offlineForced is enabled."
-                },
-                403
-              )
-            }
-
-            const existing = store.getReceipt(principal.accountId, idempotencyKey)
-            if (existing) {
-              return yield* jsonResponse({ ...existing, replayed: true })
-            }
-
-            const payloadById = new Map(
-              (body.items ?? []).map((item) => [item.id, item] as const)
-            )
-            const uniqueIds = [...new Set(body.itemIds.map((id) => id.trim()).filter(Boolean))]
-            if (uniqueIds.length === 0) {
-              return yield* jsonResponse(
-                { ok: false, error: "At least one itemId is required for selective promotion." },
-                400
-              )
-            }
-
-            const promotionId = `prom_${crypto.randomUUID().slice(0, 12)}`
-            const nowMs = Date.now()
-            const results: Array<PromotedItemResult> = []
-            let promotedCount = 0
-            let skippedCount = 0
-
-            for (const itemId of uniqueIds) {
-              const payload = payloadById.get(itemId)
-              const textToScan = `${payload?.title ?? ""}\n${payload?.content ?? ""}`
-              const secretHit = detectSecretInSyncPayload(textToScan)
-              const verdict = admitSyncPromotion({
-                track: "pro",
-                offlineForced: false,
-                explicitUserConsent: body.explicitUserConsent,
-                itemMarkedLocalOnly: payload?.markedLocalOnly === true,
-                secretScanClean: secretHit === null,
-                scopeKind: body.scopeKind
-              })
-              if (verdict !== "allow") {
-                skippedCount += 1
+              for (const itemId of uniqueIds) {
+                const payload = payloadById.get(itemId)
+                const textToScan = `${payload?.title ?? ""}\n${payload?.content ?? ""}`
+                const secretHit = detectSecretInSyncPayload(textToScan)
+                const verdict = admitSyncPromotion({
+                  track: "pro",
+                  offlineForced: false,
+                  explicitUserConsent: body.explicitUserConsent,
+                  itemMarkedLocalOnly: payload?.markedLocalOnly === true,
+                  secretScanClean: secretHit === null,
+                  scopeKind: body.scopeKind
+                })
+                if (verdict !== "allow") {
+                  skippedCount += 1
+                  results.push({
+                    itemId,
+                    scopeKind: body.scopeKind,
+                    verdict,
+                    promoted: false,
+                    reason: secretHit ? `secret_detected:${secretHit}` : verdict
+                  })
+                  continue
+                }
+                promotedCount += 1
+                store.upsertRecord({
+                  accountId: principal.accountId,
+                  itemId,
+                  scopeKind: body.scopeKind,
+                  title: payload?.title?.trim() || itemId,
+                  content: payload?.content ?? "",
+                  targetProjectId: body.targetProjectId?.trim() || null,
+                  promotionId,
+                  promotedMs: nowMs
+                })
                 results.push({
                   itemId,
                   scopeKind: body.scopeKind,
-                  verdict,
-                  promoted: false,
-                  reason: secretHit ? `secret_detected:${secretHit}` : verdict
+                  verdict: "allow",
+                  promoted: true
                 })
-                continue
               }
-              promotedCount += 1
-              store.upsertRecord({
-                accountId: principal.accountId,
-                itemId,
-                scopeKind: body.scopeKind,
-                title: payload?.title?.trim() || itemId,
-                content: payload?.content ?? "",
-                targetProjectId: body.targetProjectId?.trim() || null,
+
+              const receipt: SyncPromoteReceipt = {
+                schema: OA_SCHEMA_SYNC_PROMOTE,
+                ok: promotedCount > 0,
                 promotionId,
-                promotedMs: nowMs
-              })
-              results.push({
-                itemId,
+                idempotencyKey,
                 scopeKind: body.scopeKind,
-                verdict: "allow",
-                promoted: true
+                promotedCount,
+                skippedCount,
+                results,
+                createdMs: nowMs
+              }
+              store.saveReceipt(principal.accountId, receipt)
+              return yield* jsonResponse(receipt, promotedCount > 0 ? 200 : 422)
+            }).pipe(
+              Effect.catch((err) => {
+                if (err instanceof AuthError) {
+                  return jsonResponse({ ok: false, error: err.message }, err.status)
+                }
+                return jsonResponse({ ok: false, error: String(err) }, 500)
               })
-            }
+            )
+        ),
 
-            const receipt: SyncPromoteReceipt = {
-              schema: OA_SCHEMA_SYNC_PROMOTE,
-              ok: promotedCount > 0,
-              promotionId,
-              idempotencyKey,
-              scopeKind: body.scopeKind,
-              promotedCount,
-              skippedCount,
-              results,
-              createdMs: nowMs
-            }
-            store.saveReceipt(principal.accountId, receipt)
-            return yield* jsonResponse(receipt, promotedCount > 0 ? 200 : 422)
-          }).pipe(
-            Effect.catch((err) => {
-              if (err instanceof AuthError) {
-                return jsonResponse({ ok: false, error: err.message }, err.status)
-              }
-              return jsonResponse({ ok: false, error: String(err) }, 500)
-            })
-          )
-      )
-
-      yield* router.add(
-        ROUTE_LIST_SYNC_PROMOTED.method,
-        ROUTE_LIST_SYNC_PROMOTED.path,
-        (request: HttpServerRequest.HttpServerRequest) =>
-          Effect.gen(function*() {
-            const principal = yield* resolvePrincipal(request)
-            const url = new URL(request.url, "http://localhost")
-            const rawScope = url.searchParams.get("scope")
-            const parsedScope = rawScope
-              ? Schema.decodeUnknownOption(SyncScopeKindSchema)(rawScope)
-              : null
-            const scope = parsedScope && parsedScope._tag === "Some" ? parsedScope.value : undefined
-            const items = store.listRecords(principal.accountId, scope)
-            return yield* jsonResponse({
-              ok: true,
-              count: items.length,
-              items
-            })
-          }).pipe(
-            Effect.catch((err) => {
-              if (err instanceof AuthError) {
-                return jsonResponse({ ok: false, error: err.message }, err.status)
-              }
-              return jsonResponse({ ok: false, error: String(err) }, 500)
-            })
-          )
-      )
+        declareRoute(
+          ROUTE_LIST_SYNC_PROMOTED,
+          (request: HttpServerRequest.HttpServerRequest) =>
+            Effect.gen(function*() {
+              const principal = yield* resolvePrincipal(request)
+              const url = new URL(request.url, "http://localhost")
+              const rawScope = url.searchParams.get("scope")
+              const parsedScope = rawScope
+                ? Schema.decodeUnknownOption(SyncScopeKindSchema)(rawScope)
+                : null
+              const scope = parsedScope && parsedScope._tag === "Some" ? parsedScope.value : undefined
+              const items = store.listRecords(principal.accountId, scope)
+              return yield* jsonResponse({
+                ok: true,
+                count: items.length,
+                items
+              })
+            }).pipe(
+              Effect.catch((err) => {
+                if (err instanceof AuthError) {
+                  return jsonResponse({ ok: false, error: err.message }, err.status)
+                }
+                return jsonResponse({ ok: false, error: String(err) }, 500)
+              })
+            )
+        )
+      ]
     })
   )
 
 export const SyncPromoteRoutes = makeSyncPromoteRoutes()
-export const _syncPromoteRouteDeclRef = declareRoute
