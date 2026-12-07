@@ -811,7 +811,9 @@
   flex-shrink: 0;
   padding: 0 14px;
   box-sizing: border-box;
-  overflow: hidden;
+  /* Not clipped: the buttons' hover names hang below the bar. The title
+     truncates itself. */
+  overflow: visible;
   border-bottom: var(--oa-thin-pixel, 1px) solid var(--oa-border-divider);
   background-color: var(--oa-frame-bg);
   transition: border-color 140ms ease;
