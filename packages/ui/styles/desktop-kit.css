@@ -1600,42 +1600,12 @@
   box-shadow: inset 0 0 0 1.5px var(--dk-fill-accent);
 }
 
-.dk-resolve-square {
-  fill: var(--dk-fill-accent);
-  stroke: var(--dk-fill-accent);
-  stroke-width: 1.5px;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-dasharray: 52;
-  stroke-dashoffset: 0;
-  fill-opacity: 1;
-  animation: dk-resolve-square calc(2 * var(--dk-dur-snap)) linear both;
-}
-
 /* Settings Theme Preview Mini-Tiles (M30) & Surface Cards */
 .dk-surface-card {
   padding: var(--dk-pad-md);
   border-radius: var(--oa-radius-card);
   background: var(--dk-surface-2);
   box-shadow: inset 0 0 0 var(--dk-ring-hairline) var(--dk-border-line);
-}
-
-.dk-theme-tile {
-  padding: 8px;
-  border: none;
-  border-radius: var(--dk-radius);
-  background: var(--dk-surface-1);
-  box-shadow: inset 0 0 0 var(--dk-ring-hairline) var(--dk-border-line);
-  cursor: pointer;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  text-align: left;
-  transition: box-shadow var(--dk-dur-snap) var(--dk-ease-out), transform var(--dk-dur-fast) var(--dk-ease-out);
-}
-
-.dk-theme-tile[aria-pressed="true"] {
-  box-shadow: inset 0 0 0 2px var(--dk-fill-accent);
 }
 
 .dk-starter-stage {
