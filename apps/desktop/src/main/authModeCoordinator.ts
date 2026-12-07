@@ -2,6 +2,7 @@
 import type { DesktopAuthManager, DesktopAuthSession } from "./auth.ts"
 import type { DesktopRuntime } from "./desktopRuntime.ts"
 import {
+  AGENT_Q_MODEL_OPTION_ID,
   ERGO_LOCAL_MODEL_OPTION_ID,
   LOCAL_MODEL_OPTION_ID,
   QWEN4_LOCAL_MODEL_OPTION_ID,
@@ -133,15 +134,15 @@ export function createAuthModeCoordinator(
         opts?.ergoLocalInstalled ?? rt.ergoLocal.resolvePaths().installed
       const qwen4Installed =
         opts?.qwen4LocalInstalled ?? (rt.qwen4Local?.resolvePaths().installed ?? false)
-      const defaultLocalModel = rt.localModels.hasAnyInstalledVariant()
+      const defaultLocalModel = AGENT_Q_MODEL_OPTION_ID || (rt.localModels.hasAnyInstalledVariant()
         ? LOCAL_MODEL_OPTION_ID
         : ergoInstalled
           ? ERGO_LOCAL_MODEL_OPTION_ID
           : qwen4Installed
             ? QWEN4_LOCAL_MODEL_OPTION_ID
-            : LOCAL_MODEL_OPTION_ID
+            : LOCAL_MODEL_OPTION_ID)
       rt.prefs = rt.store.savePrefs({
-        ...(persistFlag ? { localOnlyMode: true } : {}),
+        ...(persistFlag ? { localOnlyMode: true, runtimeTrack: "local" } : {}),
         ...(needsModel ? { selectedModel: defaultLocalModel } : {})
       })
       if (needsModel) {
@@ -161,8 +162,12 @@ export function createAuthModeCoordinator(
     lastVerifyAtMs = nowMs()
     rt.authVerified = true
     rt.localOnlyMode = false
-    if (rt.prefs.localOnlyMode) {
-      rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
+    if (rt.prefs.localOnlyMode || rt.prefs.runtimeTrack !== "pro") {
+      rt.prefs = rt.store.savePrefs({
+        localOnlyMode: false,
+        runtimeTrack: "pro",
+        egressPolicy: "pro_cloud"
+      })
       windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
     }
     rt.engine.setAccessToken(session.accessToken)
@@ -297,8 +302,14 @@ export function createAuthModeCoordinator(
         if (wasAlreadyVerified) {
           void Promise.resolve(rt.engine.interruptAll()).catch(() => undefined)
           rt.replyPreviewByConv.clear()
+          pushAuthStateToWeb(null)
+        } else {
+          // Zero-gate Desktop boot (#14459 Wave T1): unauthenticated Desktop boots directly into Local ($0)
+          rt.localOnlyMode = true
+          ensureLocalFallbackModelSelected({ persistLocalOnlyFlag: true })
+          pushAuthLocalOnlyToWeb()
+          void rt.engine.start().catch(() => undefined)
         }
-        pushAuthStateToWeb(null)
       }
       if (!background) {
         windowBus.focusWebInput()
@@ -325,17 +336,20 @@ export function createAuthModeCoordinator(
     logoutInFlight = true
     try {
       rt.authVerified = false
-      rt.localOnlyMode = false
-      if (rt.prefs.localOnlyMode) {
-        rt.prefs = rt.store.savePrefs({ localOnlyMode: false })
-        windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
-      }
+      // Logging out of Pro falls back cleanly into Local mode ($0) instead of a login wall (#14459 Wave T1)
+      rt.localOnlyMode = true
+      rt.prefs = rt.store.savePrefs({
+        localOnlyMode: true,
+        runtimeTrack: "local",
+        egressPolicy: rt.prefs.offlineForced ? "strict_local" : "local_with_byo"
+      })
+      windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
       rt.engine.setAccessToken(null)
       await rt.engine.interruptAll()
       rt.replyPreviewByConv.clear()
-      pushAuthStateToWeb(null)
+      ensureLocalFallbackModelSelected({ persistLocalOnlyFlag: true })
       await rt.authManager.logout()
-      pushAuthStateToWeb(null)
+      pushAuthLocalOnlyToWeb()
       rt.logger.info("auth", "Logged out")
       windowBus.focusWebInput()
     } finally {

@@ -602,6 +602,20 @@ export const TeamRoleSchema = Schema.Literals([
 ]);
 export type TeamRole = typeof TeamRoleSchema.Type;
 
+export const AccountPlanSchema = Schema.Literals([
+  "local",
+  "pro",
+  "enterprise",
+]);
+export type AccountPlan = typeof AccountPlanSchema.Type;
+
+export const OfflineSyncPreferenceSchema = Schema.Literals([
+  "local_only",
+  "selective",
+  "all",
+]);
+export type OfflineSyncPreference = typeof OfflineSyncPreferenceSchema.Type;
+
 export const TeamPlanSchema = Schema.Literals([
   "personal",
   "free",

@@ -64,6 +64,9 @@ export interface DesktopPrefs {
   readonly localModelLastVerifiedSelection: LocalModelLastVerifiedSelection | null
   readonly localModelBootstrapEnabled: boolean
   readonly localOnlyMode: boolean
+  readonly runtimeTrack?: "local" | "pro" | undefined
+  readonly egressPolicy?: "strict_local" | "local_with_byo" | "pro_cloud" | undefined
+  readonly offlineForced?: boolean | undefined
   readonly ergoEndpointUrl: string
   readonly claudeDelegateEnabled: boolean
   readonly claudeDelegateBinaryPath: string
@@ -105,7 +108,7 @@ export interface DesktopPrefs {
 }
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
-  selectedModel: "google/gemini-4-neon",
+  selectedModel: "agent-q/agent-q",
   colorTheme: "darklit",
   panelOpen: false,
   activePanelTab: "review",
@@ -137,7 +140,10 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   },
   localModelLastVerifiedSelection: null,
   localModelBootstrapEnabled: true,
-  localOnlyMode: false,
+  localOnlyMode: true,
+  runtimeTrack: "local",
+  egressPolicy: "local_with_byo",
+  offlineForced: false,
   ergoEndpointUrl: "",
   claudeDelegateEnabled: false,
   claudeDelegateBinaryPath: "",
@@ -736,6 +742,20 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof raw["localOnlyMode"] === "boolean"
           ? raw["localOnlyMode"]
           : DEFAULT_DESKTOP_PREFS.localOnlyMode,
+      runtimeTrack:
+        raw["runtimeTrack"] === "pro" || raw["runtimeTrack"] === "local"
+          ? raw["runtimeTrack"]
+          : DEFAULT_DESKTOP_PREFS.runtimeTrack,
+      egressPolicy:
+        raw["egressPolicy"] === "strict_local" ||
+        raw["egressPolicy"] === "local_with_byo" ||
+        raw["egressPolicy"] === "pro_cloud"
+          ? raw["egressPolicy"]
+          : DEFAULT_DESKTOP_PREFS.egressPolicy,
+      offlineForced:
+        typeof raw["offlineForced"] === "boolean"
+          ? raw["offlineForced"]
+          : DEFAULT_DESKTOP_PREFS.offlineForced,
       ergoEndpointUrl:
         typeof raw["ergoEndpointUrl"] === "string"
           ? raw["ergoEndpointUrl"].trim()
@@ -1156,6 +1176,20 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof patch.localOnlyMode === "boolean"
           ? patch.localOnlyMode
           : prev.localOnlyMode,
+      runtimeTrack:
+        patch.runtimeTrack === "pro" || patch.runtimeTrack === "local"
+          ? patch.runtimeTrack
+          : (prev.runtimeTrack ?? DEFAULT_DESKTOP_PREFS.runtimeTrack),
+      egressPolicy:
+        patch.egressPolicy === "strict_local" ||
+        patch.egressPolicy === "local_with_byo" ||
+        patch.egressPolicy === "pro_cloud"
+          ? patch.egressPolicy
+          : (prev.egressPolicy ?? DEFAULT_DESKTOP_PREFS.egressPolicy),
+      offlineForced:
+        typeof patch.offlineForced === "boolean"
+          ? patch.offlineForced
+          : (prev.offlineForced ?? DEFAULT_DESKTOP_PREFS.offlineForced),
       ergoEndpointUrl:
         typeof patch.ergoEndpointUrl === "string"
           ? patch.ergoEndpointUrl.trim()

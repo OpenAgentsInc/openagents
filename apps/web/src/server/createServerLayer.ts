@@ -124,6 +124,7 @@ import { SlackAgentRoutes } from "./routes/slackAgentRoutes.ts"
 import { SlackAgentWavesRoutes } from "./routes/slackAgentWavesRoutes.ts"
 import { MemoryChatInternalRoutes } from "./routes/memoryChatInternalRoutes.ts"
 import { MobilePushRoutes } from "./routes/mobilePushRoutes.ts"
+import { StripeCreditsRoutes } from "./routes/stripeCreditsRoutes.ts"
 import { NostrIdentityRoutes } from "./routes/nostrIdentityRoutes.ts"
 import { ProjectAutomationRoutes } from "./routes/projectAutomationRoutes.ts"
 import { ProjectsRoutes } from "./routes/projectsRoutes.ts"
@@ -568,6 +569,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     MemoryChatInternalRoutes,
     TraceRoutes,
     MobilePushRoutes,
+    StripeCreditsRoutes,
     ComposerRoutes,
     HandoffRoutes,
     ThreadHygieneRoutes,

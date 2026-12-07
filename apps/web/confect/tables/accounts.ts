@@ -1,6 +1,10 @@
 import { Table } from "@confect/core";
 import * as Schema from "effect/Schema";
-import { AccountPreferencesSchema } from "../shared/schemas";
+import {
+  AccountPlanSchema,
+  AccountPreferencesSchema,
+  OfflineSyncPreferenceSchema,
+} from "../shared/schemas";
 
 export default Table.make(() =>
   Schema.Struct({
@@ -9,6 +13,8 @@ export default Table.make(() =>
     displayName: Schema.optional(Schema.String),
     avatarUrl: Schema.optional(Schema.String),
     workosOrgId: Schema.optional(Schema.String),
+    plan: Schema.optional(AccountPlanSchema),
+    offlineSyncPreference: Schema.optional(OfflineSyncPreferenceSchema),
     preferences: Schema.optional(AccountPreferencesSchema),
     updatedMs: Schema.Number,
   }),

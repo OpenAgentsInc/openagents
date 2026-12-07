@@ -184,16 +184,25 @@ export function isTextOnlyModelSelection(
   )
 }
 
-export function shouldBypassCloudAuthForSubmit(selectedModel: string): boolean {
+export function isStrictLocalModelSelection(selectedModel: string): boolean {
   return (
     isAgentQModelSelection(selectedModel) ||
     isLocalModelSelection(selectedModel) ||
-    isErgoModelSelection(selectedModel) ||
     isErgoLocalModelSelection(selectedModel) ||
-    isQwen4LocalModelSelection(selectedModel) ||
+    isQwen4LocalModelSelection(selectedModel)
+  )
+}
+
+export function isByoRemoteModelSelection(selectedModel: string): boolean {
+  return (
+    isErgoModelSelection(selectedModel) ||
     isSubqModelSelection(selectedModel) ||
     isFireworksModelSelection(selectedModel)
   )
+}
+
+export function shouldBypassCloudAuthForSubmit(selectedModel: string): boolean {
+  return isStrictLocalModelSelection(selectedModel) || isByoRemoteModelSelection(selectedModel)
 }
 
 export function resolveFireworksApiKey(

@@ -2,6 +2,13 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
+## Optional production Stripe credentials for self-serve Pro USD-credit top-up (`#14459`, 2026-12-07)
+
+- [ ] `POST /api/credits/checkout` and `POST /api/webhooks/stripe-credits` are implemented and fail closed (`503 stripe_not_configured`) until owner-provisioned Stripe keys are set on production Cloud Run (`OpenAgentsInc/openagents.com`):
+  - `STRIPE_SECRET_KEY` — live Stripe secret key (`sk_live_...`) for creating Checkout sessions.
+  - `STRIPE_WEBHOOK_SECRET` — webhook signing secret (`whsec_...`) registered for `checkout.session.completed` pointing at `https://openagents.com/api/webhooks/stripe-credits`.
+  - `OA_PUBLIC_ORIGIN` — canonical origin (`https://openagents.com`) for safe Checkout `success_url` / `cancel_url` redirects.
+
 ## Optional production SaaS credentials for `@OpenAgents` Slack Marketplace install & inbound `[ASK]` email webhooks (#14387, 2026-12-06)
 
 - [ ] Waves 1–5 + `@OpenAgents` Slack Agent + Global Attention Routing Confect schemas and functions are deployed to both `https://convex-staging.openagents.com` and `https://convex.openagents.com`, with full deterministic local fallbacks active. To enable public workspace Slack installs and live inbound email reply webhooks on production Cloud Run (`OpenAgentsInc/openagents.com`), set the following owner-provisioned SaaS secrets when ready:

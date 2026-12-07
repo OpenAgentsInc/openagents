@@ -67,6 +67,17 @@ export interface DeductCreditsResult {
   readonly nearestExpiryMs: number | null
 }
 
+export interface GrantCreditsResult {
+  readonly ok: boolean
+  readonly alreadyGranted: boolean
+  readonly grantId: string
+  readonly amountMicros: number
+  readonly expiresAtMs: number
+  readonly code?: string | undefined
+  readonly message?: string | undefined
+  readonly status: AccountCreditSummary
+}
+
 export interface BumpStarterCreditsAccountResult {
   readonly accountId: string
   readonly githubLogin: string
@@ -107,6 +118,15 @@ export interface CreditLedgerServiceApi {
     readonly dryRun?: boolean | undefined
     readonly nowMs?: number | undefined
   }) => Effect.Effect<BumpStarterCreditsResult>
+  readonly grantCredits?: (input: {
+    readonly accountId: string
+    readonly grantId: string
+    readonly amountMicros: number
+    readonly expiresAtMs: number
+    readonly grantType?: string | undefined
+    readonly reason?: string | undefined
+    readonly nowMs?: number | undefined
+  }) => Effect.Effect<GrantCreditsResult>
   readonly deduct: (input: {
     readonly accountId: string
     readonly amountMicros: number
@@ -359,6 +379,105 @@ export class CreditLedgerService extends Context.Service<
           upgradedAccounts: []
         }),
 
+      grantCredits: ({
+        accountId,
+        amountMicros,
+        expiresAtMs,
+        grantId,
+        grantType,
+        nowMs,
+        reason
+      }) =>
+        Effect.sync(() => {
+          const now = nowMs ?? Date.now()
+          const cleanAccount = accountId.trim()
+          const cleanGrantId = grantId.trim()
+          const micros = Number.isFinite(amountMicros) ? Math.trunc(amountMicros) : 0
+          const expiry = Number.isFinite(expiresAtMs) ? Math.trunc(expiresAtMs) : 0
+          const cleanType = (grantType ?? "").trim() || "manual_grant"
+          const cleanReason = (reason ?? "").trim() || cleanType
+          if (!cleanAccount || !cleanGrantId || micros <= 0 || expiry <= now) {
+            return {
+              ok: false,
+              alreadyGranted: false,
+              grantId: cleanGrantId,
+              amountMicros: Math.max(0, micros),
+              expiresAtMs: Math.max(0, expiry),
+              code: "invalid_grant",
+              message: "accountId, grantId, positive amountMicros, and future expiresAtMs are required.",
+              status: computeSummary(cleanAccount, now)
+            }
+          }
+          if (isStarterGrantType(cleanType)) {
+            return {
+              ok: false,
+              alreadyGranted: false,
+              grantId: cleanGrantId,
+              amountMicros: micros,
+              expiresAtMs: expiry,
+              code: "reserved_grant_type",
+              message: "Starter credit grant types are disabled.",
+              status: computeSummary(cleanAccount, now)
+            }
+          }
+          const existing = grantsByAccount.get(cleanAccount) ?? []
+          if (existing.some((g) => g.grantId === cleanGrantId)) {
+            return {
+              ok: true,
+              alreadyGranted: true,
+              grantId: cleanGrantId,
+              amountMicros: micros,
+              expiresAtMs: expiry,
+              status: computeSummary(cleanAccount, now)
+            }
+          }
+          grantsByAccount.set(cleanAccount, [
+            ...existing,
+            {
+              grantId: cleanGrantId,
+              accountId: cleanAccount,
+              grantType: cleanType,
+              initialMicros: micros,
+              remainingMicros: micros,
+              grantedAtMs: now,
+              expiresAtMs: expiry,
+              githubUserId: "",
+              githubLogin: "",
+              updatedMs: now
+            }
+          ])
+          const status = syncBalance(cleanAccount, now)
+          const ledger = ledgerByAccount.get(cleanAccount) ?? []
+          ledger.push({
+            entryId: `cr_${cleanGrantId}`,
+            accountId: cleanAccount,
+            kind: "grant",
+            deltaMicros: micros,
+            amountMicros: micros,
+            balanceAfterMicros: status.balanceUsdMicros,
+            reason: cleanReason,
+            model: null,
+            conversationId: null,
+            turnId: null,
+            grantId: cleanGrantId,
+            stopReason: null,
+            inputTokens: 0,
+            outputTokens: 0,
+            cachedTokens: 0,
+            reasoningTokens: 0,
+            createdAtMs: now
+          })
+          ledgerByAccount.set(cleanAccount, ledger)
+          return {
+            ok: true,
+            alreadyGranted: false,
+            grantId: cleanGrantId,
+            amountMicros: micros,
+            expiresAtMs: expiry,
+            status
+          }
+        }),
+
       deduct: ({
         accountId,
         amountMicros,
@@ -563,6 +682,48 @@ export class CreditLedgerService extends Context.Service<
           totalDeltaMicros: 0,
           upgradedAccounts: []
         }),
+
+      grantCredits: ({
+        accountId,
+        amountMicros,
+        expiresAtMs,
+        grantId,
+        grantType,
+        nowMs,
+        reason
+      }) =>
+        convex
+          .mutation<GrantCreditsResult>("accounts:grantCreditsInternal", {
+            accountId,
+            grantId,
+            amountMicros: Math.max(0, Math.trunc(amountMicros)),
+            expiresAtMs: Math.trunc(expiresAtMs),
+            ...(grantType !== undefined ? { grantType } : {}),
+            ...(reason !== undefined ? { reason } : {}),
+            ...(nowMs !== undefined ? { nowMs } : {})
+          })
+          .pipe(
+            Effect.orElseSucceed(() => ({
+              ok: false,
+              alreadyGranted: false,
+              grantId,
+              amountMicros: Math.max(0, Math.trunc(amountMicros)),
+              expiresAtMs: Math.trunc(expiresAtMs),
+              code: "convex_error",
+              message: "Failed to persist credit grant.",
+              status: {
+                accountId,
+                balanceUsdMicros: 0,
+                starterClaimed: false,
+                starterGrant: null,
+                starterClaimsUsed: 0,
+                starterClaimsCap: maxStarterClaims,
+                starterCapReached: true,
+                nearestExpiryMs: null,
+                updatedMs: nowMs ?? Date.now()
+              }
+            }))
+          ),
 
       deduct: ({
         accountId,

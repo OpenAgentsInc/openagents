@@ -940,6 +940,8 @@ describe("Desktop auth session-lost & recovery (#14332)", () => {
       await coord2.performLogout()
       expect(authManager2.currentSession).toBeNull()
       expect(rt2.authVerified).toBe(false)
+      expect(rt2.localOnlyMode).toBe(true)
+      expect(rt2.prefs.runtimeTrack).toBe("local")
       expect(logger2.getRecentEntries().some((e) => e.message === "Logged out")).toBe(true)
       expect(
         logger2.getRecentEntries().some((e) => e.message === "Session lost (refresh rejected)")

@@ -426,6 +426,9 @@ export const API_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
   "POST /api/auth/github/disconnect": "authenticated",
   "GET /api/credits/status": "authenticated",
   "POST /api/credits/claim": "authenticated",
+  "GET /api/mode": "authenticated",
+  "POST /api/credits/checkout": "authenticated",
+  "POST /api/webhooks/stripe-credits": "public",
   "GET /api/auth/logout": "public",
   "POST /api/auth/logout": "public",
   "POST /api/auth/revoke": "public",
@@ -782,7 +785,8 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "inferenceRoutes",
   "updateRoutes",
   "publicProjectRoutes",
-  "sarahRoutes"
+  "sarahRoutes",
+  "stripeCreditsRoutes"
 ]
 
 /**
