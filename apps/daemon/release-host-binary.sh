@@ -8,8 +8,8 @@ REPO="$(cd "$HERE/../.." && pwd)"
 VERSION=""
 URL=""
 OUT_DIR=""
-KEY_ID="openagents-desktop-2026-v1"
-KEY_HEX="${OA_UPDATE_SIGN_SEED_HEX:-}"
+KEY_ID=""
+KEY_HEX="${OA_UPDATE_SIGN_KEY_HEX:-${OA_UPDATE_SIGN_SEED_HEX:-}}"
 MLDSA65_SEED_HEX="${OA_UPDATE_SIGN_MLDSA65_SEED_HEX:-}"
 USE_V2=1
 EPHEMERAL=0
@@ -26,6 +26,10 @@ signs the openagents.desktop.update.v1 or hybrid openagents.desktop.update.v2
 manifest (Ed25519 + ML-DSA-65) via host.coax's native update.coax codec, and
 self-verifies signature(s) and SHA-256 checksum.
 
+Production signing seeds live in GCP Secret Manager (project: openagentsgemini):
+  OA_UPDATE_SIGN_KEY_HEX           <- secret: oa-update-sign-ed25519-seed-hex
+  OA_UPDATE_SIGN_MLDSA65_SEED_HEX  <- secret: oa-update-sign-mldsa65-seed-hex
+
 Options:
   --version X.Y.Z          SemVer version string (required)
   --url URL                Download URL embedded in signed manifest (required)
@@ -33,8 +37,8 @@ Options:
   --binary PATH            Package an already-compiled binary instead of rebuilding
   --v2                     Dual-sign hybrid Ed25519 + ML-DSA-65 (openagents.desktop.update.v2, default)
   --legacy-v1              Opt-in classical-only Ed25519 (openagents.desktop.update.v1)
-  --key-id ID              Trusted key ID (default: openagents-desktop-2026-v1)
-  --key-hex HEX64          64-hex Ed25519 seed (or OA_UPDATE_SIGN_SEED_HEX)
+  --key-id ID              Trusted key ID (default: openagents-desktop-2026-v2 for --v2, openagents-desktop-2026-v1 for --legacy-v1)
+  --key-hex HEX64          64-hex Ed25519 seed (or OA_UPDATE_SIGN_KEY_HEX / OA_UPDATE_SIGN_SEED_HEX)
   --mldsa65-seed-hex HEX64 64-hex ML-DSA-65 seed for --v2 (or OA_UPDATE_SIGN_MLDSA65_SEED_HEX)
   --ephemeral-test-key     Generate ephemeral keypair(s) for local/CI drills
   --build N                Optional integer build number
@@ -93,6 +97,14 @@ MANIFEST="${OUT_DIR}/openagents-host-${VERSION}-${OS_TAG}-${ARCH_TAG}.update.jso
 
 tar -C "$WORK" -czf "$ARCHIVE" openagents-host version
 
+if [[ -z "$KEY_ID" ]]; then
+  if [[ "$USE_V2" == "1" ]]; then
+    KEY_ID="openagents-desktop-2026-v2"
+  else
+    KEY_ID="openagents-desktop-2026-v1"
+  fi
+fi
+
 sign_args=(
   release-sign
   --version "$VERSION"
@@ -105,17 +117,18 @@ sign_args=(
 if [[ "$USE_V2" == "1" ]]; then
   sign_args+=(--v2)
 fi
-if [[ "$EPHEMERAL" == "1" ]]; then
-  sign_args+=(--ephemeral-test-key)
-else
-  [[ -n "$KEY_HEX" ]] || { echo "release-host-binary.sh: provide --key-hex, OA_UPDATE_SIGN_SEED_HEX, or --ephemeral-test-key" >&2; exit 2; }
-  sign_args+=(--key-hex "$KEY_HEX")
-  if [[ "$USE_V2" == "1" ]]; then
-    [[ -n "$MLDSA65_SEED_HEX" ]] || { echo "release-host-binary.sh: --v2 requires --mldsa65-seed-hex, OA_UPDATE_SIGN_MLDSA65_SEED_HEX, or --ephemeral-test-key" >&2; exit 2; }
-    sign_args+=(--mldsa65-seed-hex "$MLDSA65_SEED_HEX")
-  fi
-fi
 [[ -n "$BUILD_NUM" ]] && sign_args+=(--build "$BUILD_NUM")
 [[ -n "$NOTES" ]] && sign_args+=(--notes "$NOTES")
 
-"$HOST_BIN" "${sign_args[@]}"
+if [[ "$EPHEMERAL" == "1" ]]; then
+  sign_args+=(--ephemeral-test-key)
+  OA_UPDATE_SIGN_KEY_HEX="" OA_UPDATE_SIGN_SEED_HEX="" OA_UPDATE_SIGN_MLDSA65_SEED_HEX="" "$HOST_BIN" "${sign_args[@]}"
+else
+  [[ -n "$KEY_HEX" ]] || { echo "release-host-binary.sh: provide --key-hex, OA_UPDATE_SIGN_KEY_HEX, OA_UPDATE_SIGN_SEED_HEX, or --ephemeral-test-key" >&2; exit 2; }
+  if [[ "$USE_V2" == "1" ]]; then
+    [[ -n "$MLDSA65_SEED_HEX" ]] || { echo "release-host-binary.sh: --v2 requires --mldsa65-seed-hex, OA_UPDATE_SIGN_MLDSA65_SEED_HEX, or --ephemeral-test-key" >&2; exit 2; }
+    OA_UPDATE_SIGN_KEY_HEX="$KEY_HEX" OA_UPDATE_SIGN_MLDSA65_SEED_HEX="$MLDSA65_SEED_HEX" "$HOST_BIN" "${sign_args[@]}"
+  else
+    OA_UPDATE_SIGN_KEY_HEX="$KEY_HEX" OA_UPDATE_SIGN_MLDSA65_SEED_HEX="" "$HOST_BIN" "${sign_args[@]}"
+  fi
+fi

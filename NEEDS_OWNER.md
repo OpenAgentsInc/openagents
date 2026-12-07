@@ -2,9 +2,10 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
-## Provision offline-generated production hybrid Ed25519 + ML-DSA-65 release signing public key pin (2026-12-07)
+## Provision production hybrid Ed25519 + ML-DSA-65 release signing public key pin (2026-12-07 — PROVISIONED)
 
-- [ ] `runtime/agent/desktop/update.coax` (`dc_update_default_keys`) now fails closed (`0` default keys) after removing the placeholder RFC 8032 test vector seed. Generate an offline production hybrid **Ed25519 + ML-DSA-65** release signing keypair (keeping private seeds strictly offline / in HSM/secret manager, never committed), and pin the resulting public keys in `dc_update_default_keys` (`dc_key_hybrid_mldsa65`) so default production release verification accepts official hybrid v2 manifests out of the box. Until pinned, operators supply trusted keys explicitly via `--key-hex`/`--mldsa65-key`, `OA_UPDATE_TRUSTED_KEY_*`, or `~/.openagents/environment/trusted-keys.json`.
+- [x] Provisioned a real OS-CSPRNG production hybrid **Ed25519 + ML-DSA-65** release signing keypair (`key_id = "openagents-desktop-2026-v2"`) with private seeds stored strictly in GCP Secret Manager (`openagentsgemini`: `oa-update-sign-ed25519-seed-hex`, `oa-update-sign-mldsa65-seed-hex`, version 1 enabled) and ONLY the public keys pinned in `runtime/agent/desktop/update.coax` (`DC_UPDATE_KEY_ID_V2`, `DC_UPDATE_ED25519_PUB_V2`, `DC_UPDATE_MLDSA65_PUB_V2`, `dc_update_default_keys`). Public key SHA-256 fingerprints: Ed25519 `01b22024dbed1079db4c14f916c66646ebe556ce35ab04f1939ad70b5a8a7b00`, ML-DSA-65 `b7ba33782e73c373dd927fb28dd4a48d0e185b55a03cb55689cde66c603f56a1`. Verified end-to-end with `openagents-host release-sign` + `release-verify` (zero key flags) and downgrade/tamper refusal.
+- [ ] Optional future Wave E0 hardening: rotate `openagents-desktop-2026-v2` to Cloud KMS HSM-backed signing (`ED25519` + `ML_DSA_65` / `SLH_DSA` offline backup) once `gcloud auth login` grants Cloud KMS IAM in `openagentsgemini`.
 
 ## Optional production Stripe credentials for self-serve Pro USD-credit top-up (`#14459`, 2026-12-07)
 

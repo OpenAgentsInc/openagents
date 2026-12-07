@@ -963,12 +963,12 @@ up_cmd_release_sign :: (args: [] Args) -> int {
   out_path := args_value(args, "--out", "");
   bundle := args_value(args, "--bundle-id", DC_UPDATE_DAEMON_BUNDLE);
   team := args_value(args, "--team-id", DC_UPDATE_TEAM);
-  key_id := args_value(args, "--key-id", DC_UPDATE_KEY_ID);
   key_hex := args_value(args, "--key-hex", "");
   pq_seed_arg := args_value(args, "--mldsa65-seed-hex", "");
   pq_env_b: [128] u8;
   pq_seed_env := dc_trim(proc_getenv("OA_UPDATE_SIGN_MLDSA65_SEED_HEX", pq_env_b[..]));
   use_v2 := args_has(args, "--v2") || pq_seed_arg.count > 0 || pq_seed_env.count > 0;
+  key_id := args_value(args, "--key-id", ifx use_v2 then DC_UPDATE_KEY_ID_V2 else DC_UPDATE_KEY_ID);
   notes := args_value(args, "--notes", "");
   ephemeral := args_has(args, "--ephemeral-test-key");
   build_s := args_value(args, "--build", "");
@@ -989,9 +989,11 @@ up_cmd_release_sign :: (args: [] Args) -> int {
     if !dcos_random(seed[..]) { tool_errln("release-sign: entropy failed"); return 1; }
   } else {
     eb: [128] u8;
-    use_hex := ifx key_hex.count > 0 then key_hex else proc_getenv("OA_UPDATE_SIGN_SEED_HEX", eb[..]);
+    use_hex := dc_trim(key_hex);
+    if use_hex.count == 0 { use_hex = dc_trim(proc_getenv("OA_UPDATE_SIGN_KEY_HEX", eb[..])); }
+    if use_hex.count == 0 { use_hex = dc_trim(proc_getenv("OA_UPDATE_SIGN_SEED_HEX", eb[..])); }
     if !up_hex_decode_32(use_hex, seed[..]) {
-      tool_errln("release-sign: need 64-hex Ed25519 seed via --key-hex, OA_UPDATE_SIGN_SEED_HEX, or --ephemeral-test-key");
+      tool_errln("release-sign: need 64-hex Ed25519 seed via --key-hex, OA_UPDATE_SIGN_KEY_HEX, OA_UPDATE_SIGN_SEED_HEX, or --ephemeral-test-key");
       return 2;
     }
   }

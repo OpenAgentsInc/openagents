@@ -25,7 +25,10 @@ DC_UPDATE_MLDSA_CTX :: "openagents.desktop.update.v2";
 DC_UPDATE_BUNDLE :: "com.openagents.desktop";   // UpdateVerifier.pinnedBundleID
 DC_UPDATE_DAEMON_BUNDLE :: "com.openagents.environment"; // Headless fleet daemon prebuilt binary bundle
 DC_UPDATE_TEAM :: "HQWSG26L43";                 // UpdateVerifier.pinnedTeamID
-DC_UPDATE_KEY_ID :: "openagents-desktop-2026-v1";   // Default release signing key identifier
+DC_UPDATE_KEY_ID :: "openagents-desktop-2026-v1";   // Legacy classical v1 release signing key identifier
+DC_UPDATE_KEY_ID_V2 :: "openagents-desktop-2026-v2"; // Production hybrid Ed25519 + ML-DSA-65 release signing key identifier
+DC_UPDATE_ED25519_PUB_V2 :: "fb4023b2e3914300ed83e898cb15c6b07ba7ea46670c16470160e539703ac580";
+DC_UPDATE_MLDSA65_PUB_V2 :: "b55a00ad624630360b0a38590fe2fda5c6dae090e0378d33f9deb1c9920e6127d2ebd458bd91adc50e0989dda889eac2da159bf51a019821b767f41bb483ddc575a7a3d7e481ab31c4a8a5b68808ff2c35e19e4c77decf7d01e446258afbed59bad0cd8975329c88d216c5f16b88e217504ff5e7eefaddb53f29a713ef0907810388cafb9ab3889a1ebdc8ea6b70f06d04588284cebed70dd66e67b0f99df5eadba1a71a7fe882bee680b15b9edd535666b827e8d2847dcc25f28722fca8930a02095896b2821c639326630a88f7b843e9ef862dccc2b66bbedd7bf173fb2833143c4f033cd13238477d923fce405cf9f4d8ca28b3b088b4a86e4de25fe44d5ab781022d231c9a501a1ccfd22ed2d28b04959a0232947c824bb492cb44c5a1c1f1ab22ecc63731a8c3dcfffe742480c24cba6b98fd76dc32373c4d8b9012f44d9c90d10eebf77815526934ab1d8a734abd7036cd2ac7aad9c652b139109ce100ff40738851929b913e150bd36809371f1ce8bfae9a4700db96e9641bc3f2d0d30850f27e8fc96646eeb7a6832e4d86b9f65a4dfb4ee38e9d21a380850c16146f7d461588a0a16c39f98cde5f6e7f2d9f8b59cc5a59f68f4f0d07d7a524cbe7ae7e0bb2db675cfe12b409053524cb36e5dd3bfcf8d1d33bfb5f25fcd2ceffd3de00b3ce6bdfe184c83666a8b8e0457536c57966ea68302e525f3a82a45ab909daa1fe72ea09b7264bd2d772d6b82cd1fbd3e3cc4d0dd88a044b0a1f191b59a8cc407554b0e0629ca7df4735201f60de4c1c28e4cd2524067ff22be34c8d0a9d171dae289b2c8adfb9d275714783500fc8e26955f3d504e1f059cb3cd1c8ffe170ce1fb9defbf935fc9163b550487122a875ff75c0d6bd2a246dfffa87bcee21054d9546f4e8ac69591f9e9f3b2573452b1c05a7a7f885427a426d4f64c896059488d4b9bd7a53e78846b91d7072cd7082c18ebed30558e3cd55ff3404b49ad36a84c744e14e98b93db217908bcab493ced002ed44de8887df6beccb37ff8522cdec9fc2bbf74fb92fbaef72fd4033390d0e9d589d50788be4ae28e0ca6316fecaf95f880bccd3cc2eb689b7159b7d0a4565f1ec984f1d042ca093b5fd28a0742fcb09f23f8b802b91c13827fb948432fda378cb717ede79f4981af35166f4c946467e8d6daa6ee302785028af027260d7cc725e68b616ad6e62471a141f68b09cbda735550977b445e07f6d71e8f4436185566f9d0a3266960275521f56ba40b0659591587d77a158064552cdb6b9f281c9d53417445f893c4de007c02ca4882db7407daad12676a6ae5e0bb0a5f295501766e52e3e43ff0cd18cd48676fa742d0a2e355e4ea919b906ae64dae346528cbea90e4dbb15b3c7b2eeb327b95396ac293403f0130957d51f1561de8a9eacccde45dfe6566837dc1cdf4fc9788aacb783a56694cdcf25fc89fc9e808f2af49e58542f5e78e4ba092fbfa39bda7951f16aa0b4449d7388d1f704fba873a027d15b8358b1392b1a41df3072ccd441165b7b21dbd65b2a456fa4a458af42ea54d683e7bd4b4b6dea21fee4ff58e19879bc70b6f0c06d7be6a6c701af64091cc9b3c4cf26edcdce898c41c3c233ea5af1288119073a08697d417d705253eee9f46842aecbad0838db9d666000182409fa069897b1faaf93e700c9818f8af47de6849c7f954631a01b7d5a1f4f8eb2a9129ed18c009df507259e3abfef9cc219e0750e54e017d73e39f72d4a0a4cfc72d22e29e3ed6e60c675930d18041044f548b870b9482b7cfdf1e60291a767c8eee018b5d3b1afb76a8e861ae20f1fff982b8e4de0d4d05af4e9245abef8cb3b7853d2bd73206f3b639677a11b73393fe6136b48f5a84bde48efb17f0a6e8ff711442caf4088d66b1a5259f25847155c6c5c999092b03b24a5eb23a2fc5f8504bfcc910c017845cb8768ef21dbbc1df9e7a9e79d84c14bc12d7bf2ecd2facbb54db1daccd49ba47756d2f28a8da0ee41336029cfdde1bf320de66b00c99c9024d7bedb216bf46b58f2c153764f44d3dea3f776bbf3794d9f8c9b8e5ce4b062713e5e6893499bfe0d31363a56f057bc8a20e8ed3bf9ea156a646caf925a6889acfcc062473659657b46cc307e957a2bb3aa3e87a84003a1919d7e8fdea5606f9d561427ff11e024d0d00ab927cab3336779f1ebe1ce435dfc86a62e91e2ce8050fc145e2c24bf19bf5d36ed058c72ef316ff7d768c78121c8d745461e1e8f2414b88d6ad5bc4c7c32cd3d3bff8bdc0524c5852d290c0da649ab9ab96c1ce6257bee44c3881e95dfde5d8eb029de35bb712eb7255fdd6a9bd5d1cca6e68255f8d02317a1e49ae3b851f01a52decf0e23ef492a182091829282e4d83e333e572e33779bb92a69163843cfd0fe7b88d8113f63e64521d980e4781ebaf01e338583e6dab641e7022697e02f45c31e5538c344dc350d3e6a859f753cfda9341aa25f6cc7152e59012583f373105ebda728351a5cae9295c8c204218cb20efa07bd9066a20c991af759a9df3c6cb4eb801d14fdd2d8acccd5b4644dbb3fcb6458de4d91f26813a31bba0715dd71c8da6a22a2abde16809f38378427f3d46ce6d2d29c7cf29a5890932e981a0e235972d858a8a9344e687c6eb3d84149111d26286d1b69e33f71861460190785f0862ebcb9d3a26adf81fee8e1b4be373fac03f21726e939a66b6f95d7910288bfb601d98d9954ab386f85e3bb50b9322399eb10f9a658d89aac";
 DC_UPDATE_URL :: "https://github.com/OpenAgentsInc/openagents/releases/latest/download/openagents-desktop-update.json";
 DC_UPDATE_MAX :: 65536;
 DC_UPDATE_HEALTH_DEFAULT_MS :: 60000;
@@ -125,10 +128,15 @@ dc_key_hybrid_mldsa65 :: (k: [] DcKey, id: string, ed_material: string, mldsa65_
     k[0].ok = true;
   }
 }
-// Default release keys fail closed (0 keys) until an offline-generated production
-// hybrid Ed25519 + ML-DSA-65 public key is pinned (see NEEDS_OWNER.md). Operators
-// supply trusted keys explicitly via --key-hex/--mldsa65-key, env vars, or trusted-keys.json.
-dc_update_default_keys :: (keys: [] DcKey) -> int { _ = keys; return 0; }
+// Default production release signing key: hybrid Ed25519 + ML-DSA-65 ("openagents-desktop-2026-v2").
+// Only public keys are pinned here; private seeds live in GCP Secret Manager (openagentsgemini:
+// oa-update-sign-ed25519-seed-hex, oa-update-sign-mldsa65-seed-hex). Because has_pq is true,
+// dc_update_verify_policy automatically refuses any v1 classical downgrade for this key ID (DC_UPD_DOWNGRADE).
+dc_update_default_keys :: (keys: [] DcKey) -> int {
+  if keys.count < 1 { return 0; } // mutant: equivalent (slice count >= 0, so < 1 and <= 0 and == 0 are identical)
+  dc_key_hybrid_mldsa65(keys[0..<1], DC_UPDATE_KEY_ID_V2, DC_UPDATE_ED25519_PUB_V2, DC_UPDATE_MLDSA65_PUB_V2);
+  return 1;
+}
 
 // ---- versions (SemVer) ----
 DcSemVer :: struct { ok: bool; major: int; minor: int; patch: int; pre: [64] u8; pre_n: int; }
@@ -545,9 +553,16 @@ DC_UPDATE_TEST_ENVELOPE :: "{\"schema\":\"openagents.desktop.update.v1\",\"key\"
   #assert dc_update_verify(DC_UPDATE_TEST_ENVELOPE, keys[..], "1.2.3", 42, false, m[..]) == DC_UPD_NOT_NEWER;
   #assert dc_update_verify(DC_UPDATE_TEST_ENVELOPE, keys[..], "1.2.3", 41, false, m[..]) == DC_UPD_OK;
   release: [1] DcKey;
+  #assert dc_update_default_keys(release[0..<0]) == 0;
   nrel := dc_update_default_keys(release[..]);
-  #assert nrel == 0;
+  #assert nrel == 1 && release[0].ok && release[0].has_pq && release[0].pq_n == MLDSA65_PK_BYTES;
+  #assert cast(string) release[0].id[0..<release[0].id_n] == DC_UPDATE_KEY_ID_V2;
+  #assert ed25519_public_key_ok(release[0].raw[..]) && release[0].raw[0] == 0xfb && release[0].raw[31] == 0x80;
+  #assert release[0].pq[0] == 0xb5 && release[0].pq[MLDSA65_PK_BYTES - 1] == 0xac;
   #assert dc_update_verify(DC_UPDATE_TEST_ENVELOPE, release[0..<nrel], "1.0.0", 0, false, m[..]) == DC_UPD_UNTRUSTED_KEY;
+  // Classical v1 envelope claiming the pinned hybrid v2 key ID MUST be refused with DC_UPD_DOWNGRADE.
+  v1_downgrade := "{\"schema\":\"openagents.desktop.update.v1\",\"key\":\"openagents-desktop-2026-v2\",\"payload\":\"e30=\",\"signature\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==\"}";
+  #assert dc_update_verify(v1_downgrade, release[0..<nrel], "1.0.0", 0, false, m[..]) == DC_UPD_DOWNGRADE;
   // one payload byte changed: the base64 still decodes, the signature no longer holds
   t: [2048] u8; n := dc_copy(t[..], DC_UPDATE_TEST_ENVELOPE); at := 0;
   for i: 0..<n - 10 { if cast(string) t[i..<i + 10] == "\"payload\":" { at = i + 12; break; } }
@@ -585,7 +600,7 @@ DC_UPDATE_TEST_ENVELOPE :: "{\"schema\":\"openagents.desktop.update.v1\",\"key\"
   #assert en > 0;
   release: [1] DcKey;
   nrel := dc_update_default_keys(release[..]);
-  #assert nrel == 0;
+  #assert nrel == 1 && release[0].ok && release[0].has_pq;
   #assert dc_update_verify(cast(string) eb[0..<en], release[0..<nrel], "2.0.0", 0, false, m[..]) == DC_UPD_UNTRUSTED_KEY;
   j: [1] Jv; nodes: [64] JvNode;
   #assert jv_parse(j[..], cast(string) eb[0..<en], nodes[..]);
