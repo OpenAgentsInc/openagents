@@ -90,12 +90,12 @@ function extractErrorMessage(json: Record<string, unknown> | null, fallback: str
 import { buildThemedHtmlDocument } from "@openagentsinc/ui/tokens"
 
 const OAUTH_HTML_DONE = buildThemedHtmlDocument({
-  title: "Signed in to OpenAgents",
+  title: "Logged in to OpenAgents",
   bodyPadding: "0",
   extraCss:
     "body{min-height:100vh;display:flex;align-items:center;justify-content:center}.oa-auth-done{text-align:center;max-width:360px;padding:32px}.oa-auth-done h1{font-size:18px;font-weight:500;margin:0 0 8px}.oa-auth-done p{font-size:13px;color:var(--color-text-secondary);margin:0}",
   bodyHtml:
-    '<div class="oa-auth-done"><h1>Signed in to OpenAgents</h1><p>You can close this tab and return to OpenAgents Desktop.</p></div>'
+    '<div class="oa-auth-done"><h1>Logged in to OpenAgents</h1><p>You can close this tab and return to OpenAgents Desktop.</p></div>'
 })
 
 export interface DesktopAuthManagerOptions {
@@ -652,7 +652,7 @@ export class DesktopAuthManager {
         : ""
     if (!clientId) {
       return {
-        ack: { ok: false, message: "WorkOS sign-in is not available right now." },
+        ack: { ok: false, message: "Login is not available right now." },
         session: null
       }
     }
@@ -761,7 +761,7 @@ export class DesktopAuthManager {
       return {
         ack: {
           ok: false,
-          message: callbackUrl.searchParams.get("error_description") ?? "Sign-in was denied."
+          message: callbackUrl.searchParams.get("error_description") ?? "Login was denied."
         },
         session: null
       }
@@ -769,13 +769,13 @@ export class DesktopAuthManager {
 
     const gotState = callbackUrl.searchParams.get("state") ?? ""
     if (!constantTimeStringEqual(gotState, state)) {
-      return { ack: { ok: false, message: "Sign-in state did not match. Try again." }, session: null }
+      return { ack: { ok: false, message: "Login state did not match. Try again." }, session: null }
     }
 
     const code = callbackUrl.searchParams.get("code") ?? ""
     if (!code) {
       return {
-        ack: { ok: false, message: "Sign-in did not return an authorization code." },
+        ack: { ok: false, message: "Login did not return an authorization code." },
         session: null
       }
     }
@@ -811,7 +811,7 @@ export class DesktopAuthManager {
     }
 
     let sess = this.session
-    if (!sess) return { ok: false, message: "Not signed in." }
+    if (!sess) return { ok: false, message: "Not logged in." }
     if (sess.expiresAtMs <= this.nowMs() + 90_000) {
       const refreshed = await this.refreshTokensWithStatus(sess)
       if (!this.session) return { ok: false, message: "Session expired." }
@@ -860,7 +860,7 @@ export class DesktopAuthManager {
     body?: Record<string, unknown>
   ): Promise<{ readonly status: number; readonly json: Record<string, unknown> | null }> {
     let sess = this.session
-    if (!sess) return { status: 401, json: { ok: false, error: "Not signed in." } }
+    if (!sess) return { status: 401, json: { ok: false, error: "Not logged in." } }
     if (sess.expiresAtMs <= this.nowMs() + 90_000) {
       const refreshed = await this.refreshTokensWithStatus(sess)
       if (!this.session) return { status: 401, json: { ok: false, error: "Session expired." } }

@@ -174,7 +174,8 @@ import {
   resetDesktopCspHeadersForTests
 } from "./windows/csp.ts"
 import {
-  INSTITUTE_NOIR_BG,
+  DARKLIT_GROUND,
+  DARKLIT_SYMBOL,
   applyColorThemeToBrowserWindow,
   isValidDesktopColorTheme,
   normalizeDesktopColorTheme,
@@ -320,8 +321,9 @@ describe("OpenAgents Electron Desktop full parity suite", () => {
     }
   })
 
-  it("uses OpenAgents Institute Noir background color and clamps off-screen window bounds", () => {
-    expect(INSTITUTE_NOIR_BG).toBe("#09090a")
+  it("uses the Darklit #000000 ground and clamps off-screen window bounds", () => {
+    expect(DARKLIT_GROUND).toBe("#000000")
+    expect(DARKLIT_SYMBOL).toBe("#f5f5f7")
     const display = { x: 0, y: 0, width: 1728, height: 1080 }
     const provider = {
       all: () => [display],
@@ -2630,7 +2632,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     }
   })
 
-  it("persists and validates all 8 Appearance color themes in DesktopStore with Institute Noir as default and resolves exact window chrome colors", () => {
+  it("keeps accepting all 8 legacy theme ids in DesktopStore and resolves every one to Darklit window chrome", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-desktop-themes-"))
     const store = createDesktopStore(path.join(tmp, "desktop.db"))
     try {
@@ -2639,33 +2641,28 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
       expect(resolveDesktopThemeWindowColors()).toEqual({
         id: "institute-noir",
         polarity: "dark",
-        backgroundColor: "#09090a",
-        symbolColor: "#f3f2ee"
+        backgroundColor: "#000000",
+        symbolColor: "#f5f5f7"
       })
 
-      const expectedThemes: ReadonlyArray<{
-        readonly id:
-          | "institute-noir"
-          | "dark"
-          | "dark-midnight"
-          | "dark-high-contrast"
-          | "dark-colorblind"
-          | "light"
-          | "light-high-contrast"
-          | "light-colorblind"
-        readonly backgroundColor: string
-        readonly symbolColor: string
-        readonly polarity: "dark" | "light"
-      }> = [
-        { id: "institute-noir", backgroundColor: "#09090a", symbolColor: "#f3f2ee", polarity: "dark" },
-        { id: "dark", backgroundColor: "#191919", symbolColor: "#f5f5f5", polarity: "dark" },
-        { id: "dark-midnight", backgroundColor: "#1e2127", symbolColor: "#d8dee9", polarity: "dark" },
-        { id: "dark-high-contrast", backgroundColor: "#0a0a0a", symbolColor: "#f0f0f0", polarity: "dark" },
-        { id: "dark-colorblind", backgroundColor: "#191919", symbolColor: "#f5f5f5", polarity: "dark" },
-        { id: "light", backgroundColor: "#ffffff", symbolColor: "#1c1c1c", polarity: "light" },
-        { id: "light-high-contrast", backgroundColor: "#fcfcfc", symbolColor: "#0f0f0f", polarity: "light" },
-        { id: "light-colorblind", backgroundColor: "#ffffff", symbolColor: "#1c1c1c", polarity: "light" }
-      ]
+      // Darklit is the only theme. Old ids stay valid so prefs keep loading; none changes native colours.
+      const expectedThemes = (
+        [
+          "institute-noir",
+          "dark",
+          "dark-midnight",
+          "dark-high-contrast",
+          "dark-colorblind",
+          "light",
+          "light-high-contrast",
+          "light-colorblind"
+        ] as const
+      ).map((id) => ({
+        id,
+        backgroundColor: "#000000",
+        symbolColor: "#f5f5f7",
+        polarity: "dark" as const
+      }))
 
       for (const entry of expectedThemes) {
         expect(isValidDesktopColorTheme(entry.id)).toBe(true)
@@ -2693,13 +2690,18 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
 
       applyColorThemeToBrowserWindow(fakeWindow, "institute-noir")
       applyColorThemeToBrowserWindow(fakeWindow, "dark-midnight")
-      applyColorThemeToBrowserWindow(fakeWindow, "light-high-contrast")
-      expect(bgCalls).toEqual(["#09090a", "#1e2127", "#fcfcfc"])
+      // A light override from an older renderer is accepted and ignored.
+      applyColorThemeToBrowserWindow(fakeWindow, "light-high-contrast", {
+        isDark: false,
+        backgroundColor: "#fcfcfc",
+        symbolColor: "#0f0f0f"
+      })
+      expect(bgCalls).toEqual(["#000000", "#000000", "#000000"])
       if (process.platform === "win32") {
         expect(overlayCalls).toEqual([
-          { color: "#00000000", symbolColor: "#f3f2ee", height: 44 },
-          { color: "#00000000", symbolColor: "#d8dee9", height: 44 },
-          { color: "#00000000", symbolColor: "#0f0f0f", height: 44 }
+          { color: "#00000000", symbolColor: "#f5f5f7", height: 44 },
+          { color: "#00000000", symbolColor: "#f5f5f7", height: 44 },
+          { color: "#00000000", symbolColor: "#f5f5f7", height: 44 }
         ])
       }
     } finally {

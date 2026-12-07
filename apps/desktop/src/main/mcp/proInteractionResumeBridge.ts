@@ -56,7 +56,7 @@ export class ProInteractionResumeBridge {
   ): Promise<{ readonly ok: boolean; readonly status: number; readonly data: T | null; readonly error?: string | undefined }> {
     const session = this.#deps.getAuthSession()
     if (!session || !session.accessToken || !session.origin) {
-      return { ok: false, status: 401, data: null, error: "Not signed in to OpenAgents Cloud" }
+      return { ok: false, status: 401, data: null, error: "Not logged in to OpenAgents Cloud" }
     }
     const base = session.origin.replace(/\/+$/, "")
     const controller = new AbortController()

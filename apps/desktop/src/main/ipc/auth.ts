@@ -272,7 +272,7 @@ export function handleDesktopAuthMessage(
         .startMagicAuth(email)
         .then((res) => replyRpc(id, res))
         .catch((err: unknown) => {
-          const message = formatAsyncRpcError(err, "Could not start email sign-in.")
+          const message = formatAsyncRpcError(err, "Could not start email login.")
           replyRpc(id, { ok: false, message, error: message })
         })
       return true
@@ -290,7 +290,7 @@ export function handleDesktopAuthMessage(
           replyRpc(id, ack)
         })
         .catch((err: unknown) => {
-          const message = formatAsyncRpcError(err, "Could not verify sign-in code.")
+          const message = formatAsyncRpcError(err, "Could not verify login code.")
           replyRpc(id, { ok: false, message, error: message })
         })
       return true
@@ -309,7 +309,7 @@ export function handleDesktopAuthMessage(
           replyRpc(id, ack)
         })
         .catch((err: unknown) => {
-          const message = formatAsyncRpcError(err, "OAuth sign-in failed.")
+          const message = formatAsyncRpcError(err, "Login failed.")
           replyRpc(id, { ok: false, message, error: message })
         })
       return true
@@ -318,7 +318,7 @@ export function handleDesktopAuthMessage(
     case "authSyncToken": {
       const forceRefresh = body["forceRefresh"] === true
       if (!rt.authVerified) {
-        replyRpc(id, { ok: false, message: "Not signed in." })
+        replyRpc(id, { ok: false, message: "Not logged in." })
         return true
       }
       void rt.authManager
@@ -345,7 +345,7 @@ export function handleDesktopAuthMessage(
 
     case "creditsStatus":
       if (!rt.authVerified) {
-        replyRpc(id, { ok: false, error: "Not signed in." })
+        replyRpc(id, { ok: false, error: "Not logged in." })
         return true
       }
       void rt.authManager
@@ -359,7 +359,7 @@ export function handleDesktopAuthMessage(
 
     case "creditsClaim":
       if (!rt.authVerified) {
-        replyRpc(id, { ok: false, error: "Not signed in." })
+        replyRpc(id, { ok: false, error: "Not logged in." })
         return true
       }
       void rt.authManager
@@ -373,7 +373,7 @@ export function handleDesktopAuthMessage(
 
     case "connectGitHub":
       if (!rt.authVerified) {
-        replyRpc(id, { ok: false, message: "Not signed in." })
+        replyRpc(id, { ok: false, message: "Not logged in." })
         return true
       }
       void rt.authManager
@@ -387,7 +387,7 @@ export function handleDesktopAuthMessage(
 
     case "cloudApi": {
       if (!rt.authVerified) {
-        replyRpc(id, { ok: false, status: 401, error: "Not signed in." })
+        replyRpc(id, { ok: false, status: 401, error: "Not logged in." })
         return true
       }
       const reqMethod = typeof body["httpMethod"] === "string" ? body["httpMethod"] : "GET"

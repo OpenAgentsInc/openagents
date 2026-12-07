@@ -341,7 +341,7 @@ export async function handleAntigravityProviderInvoke(
       const status = await broadcastAgyStatus({ forceQuotaRefresh: true })
       return {
         ok: submitted,
-        ...(submitted ? {} : { error: "No active Antigravity OAuth sign-in session." }),
+        ...(submitted ? {} : { error: "No active Antigravity login session." }),
         antigravityDelegateStatus: status,
         prefs: rt.prefs
       }

@@ -192,7 +192,7 @@ export function handleDesktopMessageWithContext(
 
     case "stopSubagent": {
       if (!isAuthorizedOrLocal) {
-        replyRpc(id, { ok: false, error: "Not signed in." })
+        replyRpc(id, { ok: false, error: "Not logged in." })
         return
       }
       const subagentId = typeof body["subagentId"] === "string" ? body["subagentId"] : ""
@@ -210,7 +210,7 @@ export function handleDesktopMessageWithContext(
 
     case "sendSubagentMessage": {
       if (!isAuthorizedOrLocal) {
-        replyRpc(id, { ok: false, error: "Not signed in." })
+        replyRpc(id, { ok: false, error: "Not logged in." })
         return
       }
       const subagentId = typeof body["subagentId"] === "string" ? body["subagentId"] : ""
@@ -256,7 +256,7 @@ export function handleDesktopMessageWithContext(
 
     case "stopJob": {
       if (!isAuthorizedOrLocal) {
-        replyRpc(id, { ok: false, error: "Not signed in." })
+        replyRpc(id, { ok: false, error: "Not logged in." })
         return
       }
       const jobId = typeof body["jobId"] === "string" ? body["jobId"] : ""
@@ -287,7 +287,7 @@ export function handleDesktopMessageWithContext(
           ctx.pushEventToWeb({
             kind: "error",
             message:
-              "Sign in to run OpenAgents Cloud models, or switch to Agent Q (Local · $0), Inkling 2 Mini (Local · $0), Fireworks AI, or SubQ Savant."
+              "Log in for cloud models, or pick a local model."
           })
         } else {
           ctx.pushAuthStateToWeb(null)
@@ -365,7 +365,7 @@ export function handleDesktopMessageWithContext(
           ctx.pushEventToWeb({
             kind: "error",
             message:
-              "Sign in to run OpenAgents Cloud models, or switch to Agent Q (Local · $0), Inkling 2 Mini (Local · $0), Fireworks AI, or SubQ Savant."
+              "Log in for cloud models, or pick a local model."
           })
         } else {
           ctx.pushAuthStateToWeb(null)

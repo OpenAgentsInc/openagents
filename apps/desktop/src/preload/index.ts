@@ -32,8 +32,8 @@ const fallbackBootstrapState: DesktopBootstrapState = {
   theme: {
     id: "institute-noir",
     isDark: true,
-    backgroundColor: "#09090a",
-    symbolColor: "#f3f2ee"
+    backgroundColor: "#000000",
+    symbolColor: "#f5f5f7"
   },
   nativeTheme: {
     shouldUseDarkColors: true,

@@ -48,7 +48,7 @@ export function createQwen4InferencePopoutController(
       kind: "additional",
       offsetPx: 42,
       entryHtml: "index.html?mode=qwen4-3d-popout",
-      title: "OpenAgents — Qwen4-35B-A3B 3D Inference HUD",
+      title: "Inference HUD",
       width: 860,
       height: 740
     })

@@ -47,7 +47,7 @@ export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
               },
               { type: "separator" as const },
               {
-                label: "Sign Out",
+                label: "Log Out",
                 click: () => callbacks.logout()
               },
               { type: "separator" as const },
@@ -95,16 +95,13 @@ export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
           click: () => callbacks.revealFolder()
         },
         { type: "separator" },
-        {
-          label: "Export Diagnostics…",
-          click: () => callbacks.exportDiagnostics()
-        },
-        { type: "separator" },
         ...(isMac
           ? [{ role: "close" as const }]
           : [
+              { label: "Export Diagnostics…", click: () => callbacks.exportDiagnostics() },
+              { type: "separator" as const },
               { label: "Check for Updates…", click: () => callbacks.checkForUpdates() },
-              { label: "Sign Out", click: () => callbacks.logout() },
+              { label: "Log Out", click: () => callbacks.logout() },
               { type: "separator" as const },
               { role: "quit" as const }
             ])
@@ -150,7 +147,7 @@ export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
         ...(callbacks.toggleQwen4InferenceHud
           ? [
               {
-                label: "Toggle Qwen4 3D Inference HUD",
+                label: "Toggle Inference HUD",
                 accelerator: "CmdOrCtrl+Shift+I",
                 click: () => callbacks.toggleQwen4InferenceHud?.()
               }

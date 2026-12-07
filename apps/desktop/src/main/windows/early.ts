@@ -127,15 +127,12 @@ function readNativeThemeSnapshot(): DesktopNativeThemeSnapshot {
 
 function resolveInitialThemeSnapshot(): DesktopBootstrapTheme {
   const store = getSharedDesktopStore()
+  // A snapshot saved by an older build may hold a light or grey ground. Keep its id, never its colours.
   const persisted = store.getThemeSnapshot?.() ?? null
-  if (persisted) {
-    return persisted
-  }
-  const colorTheme = store.getPrefs().colorTheme
-  const resolved = resolveDesktopThemeWindowColors(colorTheme)
+  const resolved = resolveDesktopThemeWindowColors(persisted?.id ?? store.getPrefs().colorTheme)
   return {
-    id: resolved.id,
-    isDark: resolved.polarity === "dark",
+    id: persisted?.id ?? resolved.id,
+    isDark: true,
     backgroundColor: resolved.backgroundColor,
     symbolColor: resolved.symbolColor
   }
@@ -277,14 +274,21 @@ function registerShellIpcHandlers(): void {
     if (!isTrustedIpcSender(event)) return
     const validatedTheme = validateThemeChangePayload(raw)
     if (!validatedTheme) return
-    const { id, isDark, backgroundColor, symbolColor } = validatedTheme
+    const { id } = validatedTheme
+    // Darklit is the only theme: keep the reported id, store and apply the Darklit colours.
+    const darklit = resolveDesktopThemeWindowColors(id)
 
     const store = getSharedDesktopStore()
-    store.saveThemeSnapshot?.({ id, isDark, backgroundColor, symbolColor })
+    store.saveThemeSnapshot?.({
+      id,
+      isDark: true,
+      backgroundColor: darklit.backgroundColor,
+      symbolColor: darklit.symbolColor
+    })
     if (isValidDesktopColorTheme(id)) {
       store.savePrefs({ colorTheme: id })
     }
-    applyColorThemeToAllWindows(id, { isDark, backgroundColor, symbolColor })
+    applyColorThemeToAllWindows(id)
   })
 
   ipcMain.on(OA_IPC.NAV_GO_BACK, (event) => {

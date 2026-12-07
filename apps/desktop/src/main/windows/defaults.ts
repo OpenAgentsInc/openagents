@@ -5,16 +5,17 @@ import {
   systemPreferences,
   type BrowserWindowConstructorOptions
 } from "electron"
-import {
-  DEFAULT_COLOR_THEME_ID,
-  getColorThemeSpec,
-  UI_COLOR_THEMES
-} from "@openagentsinc/ui/tokens"
+import { DEFAULT_COLOR_THEME_ID, UI_COLOR_THEMES } from "@openagentsinc/ui/tokens"
 import type { UiColorThemeId } from "@openagentsinc/ui/contracts"
 import type { DesktopOsName } from "../../shared/ipc.ts"
 
-/** OpenAgents default dark surface (`#09090a` Institute Noir from `@openagentsinc/ui/tokens`). */
-export const INSTITUTE_NOIR_BG = getColorThemeSpec(DEFAULT_COLOR_THEME_ID).windowBackgroundHex
+/**
+ * Darklit native window colours (docs/design/DESIGN-BIBLE.md §3.1, Part 8).
+ * Darklit is the only theme and there is no light mode, so every theme id the
+ * renderer or an old prefs file names resolves to these two values.
+ */
+export const DARKLIT_GROUND = "#000000"
+export const DARKLIT_SYMBOL = "#f5f5f7"
 export const TITLEBAR_HEIGHT = 44
 
 export type DesktopColorThemeId = UiColorThemeId
@@ -32,9 +33,9 @@ const DESKTOP_THEME_WINDOW_COLORS: Record<DesktopColorThemeId, DesktopThemeWindo
       spec.id,
       {
         id: spec.id,
-        polarity: spec.polarity,
-        backgroundColor: spec.windowBackgroundHex,
-        symbolColor: spec.windowSymbolHex
+        polarity: "dark" as const,
+        backgroundColor: DARKLIT_GROUND,
+        symbolColor: DARKLIT_SYMBOL
       }
     ])
   ) as Record<DesktopColorThemeId, DesktopThemeWindowColors>
@@ -44,7 +45,7 @@ export function isValidDesktopColorTheme(raw: unknown): raw is DesktopColorTheme
 }
 
 export function normalizeDesktopColorTheme(raw: unknown): DesktopColorThemeId {
-  return isValidDesktopColorTheme(raw) ? raw : "institute-noir"
+  return isValidDesktopColorTheme(raw) ? raw : DEFAULT_COLOR_THEME_ID
 }
 
 export function resolveDesktopThemeWindowColors(raw?: unknown): DesktopThemeWindowColors {
@@ -92,43 +93,34 @@ export function platformWindowFrame(colorTheme?: unknown): BrowserWindowConstruc
   }
 }
 
+/** Shape older renderers still send. Accepted and ignored: native chrome is always Darklit. */
+export interface DesktopThemeOverride {
+  readonly isDark?: boolean
+  readonly backgroundColor?: string
+  readonly symbolColor?: string
+}
+
 export function applyColorThemeToBrowserWindow(
   win: BrowserWindow,
   colorTheme: unknown,
-  override?: { readonly isDark?: boolean; readonly backgroundColor?: string; readonly symbolColor?: string }
+  _override?: DesktopThemeOverride
 ): void {
   if (win.isDestroyed()) return
   const base = resolveDesktopThemeWindowColors(colorTheme)
-  const polarity: "dark" | "light" =
-    typeof override?.isDark === "boolean" ? (override.isDark ? "dark" : "light") : base.polarity
-  const backgroundColor =
-    typeof override?.backgroundColor === "string" && /^#[0-9a-f]{6}$/i.test(override.backgroundColor.trim())
-      ? override.backgroundColor.trim()
-      : base.backgroundColor
-  const symbolColor =
-    typeof override?.symbolColor === "string" && /^#[0-9a-f]{6}$/i.test(override.symbolColor.trim())
-      ? override.symbolColor.trim()
-      : base.symbolColor
 
   try {
-    nativeTheme.themeSource = polarity
+    nativeTheme.themeSource = "dark"
   } catch {
     // ignore in headless test stubs without nativeTheme setter
   }
   try {
-    win.setBackgroundColor(backgroundColor)
+    win.setBackgroundColor(base.backgroundColor)
   } catch {
     // ignore
   }
   if (process.platform === "win32" && typeof win.setTitleBarOverlay === "function") {
     try {
-      win.setTitleBarOverlay({
-        ...titlebarOverlay(base.id),
-        symbolColor:
-          nativeTheme.shouldUseHighContrastColors
-            ? systemPreferences.getColor("window-text")
-            : symbolColor
-      })
+      win.setTitleBarOverlay(titlebarOverlay(base.id))
     } catch {
       // ignore
     }
@@ -137,19 +129,17 @@ export function applyColorThemeToBrowserWindow(
 
 export function applyColorThemeToAllWindows(
   colorTheme: unknown,
-  override?: { readonly isDark?: boolean; readonly backgroundColor?: string; readonly symbolColor?: string }
+  _override?: DesktopThemeOverride
 ): void {
   const base = resolveDesktopThemeWindowColors(colorTheme)
-  const polarity: "dark" | "light" =
-    typeof override?.isDark === "boolean" ? (override.isDark ? "dark" : "light") : base.polarity
   try {
-    nativeTheme.themeSource = polarity
+    nativeTheme.themeSource = "dark"
   } catch {
     // ignore
   }
   try {
     for (const win of BrowserWindow.getAllWindows()) {
-      applyColorThemeToBrowserWindow(win, base.id, override)
+      applyColorThemeToBrowserWindow(win, base.id)
     }
   } catch {
     // ignore in unit tests when BrowserWindow is mocked

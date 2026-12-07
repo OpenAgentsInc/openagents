@@ -219,9 +219,9 @@ export function initAutoUpdater(listener?: (snapshot: DesktopUpdateSnapshot) => 
     void dialog
       .showMessageBox({
         type: "info",
-        title: "OpenAgents Update Ready",
-        message: `OpenAgents ${info.version} has been downloaded.`,
-        detail: "Restart now to apply the update.",
+        title: "Update Ready",
+        message: `OpenAgents ${info.version} is ready.`,
+        detail: "Restart to update.",
         buttons: ["Restart & Update", "Later"],
         defaultId: 0,
         cancelId: 1

@@ -174,9 +174,9 @@ export function buildWorkingDirectoryConfirmDialogOptions(
 ): Electron.MessageBoxOptions {
   return {
     type: "warning",
-    title: "Change Working Directory",
-    message: "Allow OpenAgents to switch to a new workspace folder?",
-    detail: `OpenAgents was asked to change the active working directory to:\n\n${canonicalPath}\n\nOnly allow this if you recognize this folder.`,
+    title: "Switch Folder",
+    message: "Switch to this folder?",
+    detail: `${canonicalPath}\n\nAllow only if you recognize it.`,
     buttons: ["Cancel", "Switch Folder"],
     defaultId: 0,
     cancelId: 0,
