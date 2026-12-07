@@ -252,7 +252,7 @@ export const renderModelEffortPopover = <Msg>(
               .class("oa-model-picker-multi-footer")
               .attrs({ "data-testid": "oa-model-picker-multi-footer" })
               .children(
-                h.span.class("truncate text-[11px] text-tertiary").children(
+                h.span.class("truncate text-xs text-tertiary").children(
                   isMultiActive
                     ? `Comparing ${opts.selectedModels.length} models in parallel`
                     : "Shift-click to compare models"
@@ -277,9 +277,9 @@ export const renderModelEffortPopover = <Msg>(
         .children(
           h.div.class("oa-model-picker-effort-header").children(
             h.span
-              .class("text-[11px] font-semibold uppercase tracking-wide text-secondary")
+              .class("text-xs font-semibold text-secondary")
               .children("Effort"),
-            h.span.class("truncate text-[11px] text-tertiary").children(opts.activeOption.label)
+            h.span.class("truncate text-xs text-tertiary").children(opts.activeOption.label)
           ),
           supportsEffort
             ? h.div
@@ -306,7 +306,7 @@ export const renderModelEffortPopover = <Msg>(
                         ),
                         h.span.class("inline-flex items-center gap-1").children(
                           lvl.isDefault && !checked
-                            ? h.span.class("text-[10px] text-tertiary").children("Default")
+                            ? h.span.class("text-xs text-tertiary").children("Default")
                             : null,
                           checked ? Icon(h, { name: "check", size: 12 }) : null
                         )
@@ -314,7 +314,7 @@ export const renderModelEffortPopover = <Msg>(
                   })
                 )
             : h.div
-                .class("px-2 py-3 text-[11px] leading-4 text-tertiary")
+                .class("px-2 py-3 text-xs leading-4 text-tertiary")
                 .children("Effort levels are not configurable for this model."),
 
           h.div
@@ -322,7 +322,7 @@ export const renderModelEffortPopover = <Msg>(
             .attrs({ "data-testid": "oa-model-popover-permissions" })
             .children(
               h.span
-                .class("text-[10px] font-semibold uppercase tracking-wide text-tertiary")
+                .class("text-xs font-semibold text-tertiary")
                 .children("Permissions"),
               h.div
                 .class("oa-permissions-track")
@@ -345,7 +345,7 @@ export const renderModelEffortPopover = <Msg>(
                       .children(Icon(h, { name: opt.icon, size: 12 }))
                   )
                 ),
-              h.span.class("truncate text-[11px] text-secondary").children(
+              h.span.class("truncate text-xs text-secondary").children(
                 (RUNTIME_MODES.find((m) => m.mode === opts.activeRuntimeMode) ?? RUNTIME_MODES[0]!)
                   .label
               )

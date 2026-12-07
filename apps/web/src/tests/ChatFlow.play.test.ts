@@ -162,7 +162,7 @@ describe("ChatFlow Play & SSR", () => {
         yield* TestClock.adjust("50 millis")
 
         // Verify ApprovalCard, TodosPanel (TaskList), and running Composer controls (Steer + Stop)
-        yield* play.expect(Locator.text("Run shell command (#7)")).toExist()
+        yield* play.expect(Locator.testId("approval-title")).toHaveText("Run shell command")
         yield* play.expect(Locator.text("Inspect workspace")).toExist()
         yield* play.expect(HtmlLocator.role("button", { name: "Stop" })).toExist()
 
