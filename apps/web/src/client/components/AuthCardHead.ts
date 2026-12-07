@@ -1,8 +1,4 @@
 import type { Html } from "effect/ui/html"
-import {
-  STARTER_CREDIT_DOLLARS,
-  STARTER_CREDIT_EXPIRY_DAYS
-} from "@openagentsinc/shared/credits.ts"
 import { OpenAgentsMark } from "@openagentsinc/ui/icons"
 
 /**
@@ -53,10 +49,3 @@ export const AuthCardHead = <Msg>(h: Html.H<Msg>, options: AuthCardHeadOptions) 
       : null
   )
 }
-
-/** The claim title: the amount and what it is. */
-export const STARTER_CREDITS_TITLE = `$${STARTER_CREDIT_DOLLARS} starter credits`
-
-/** The claim line: how many claims are left and how long the credits last. */
-export const starterPoolLine = (remaining: number, cap: number): string =>
-  `${Math.max(0, remaining)} of ${cap} left · valid ${STARTER_CREDIT_EXPIRY_DAYS} days`

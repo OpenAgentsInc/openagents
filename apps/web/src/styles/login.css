@@ -154,6 +154,17 @@
   background: var(--oa-hairline);
 }
 
+/* The in-app gate still writes a word there. Show it as a muted line. */
+.lw-or:not(:empty) {
+  height: auto;
+  margin: 4px 0;
+  background: none;
+  color: var(--oa-ink-muted);
+  font-size: var(--text-micro, 0.75rem);
+  line-height: 16px;
+  text-align: center;
+}
+
 /* Quiet actions under the primary button. */
 .lw-aux {
   display: flex;
