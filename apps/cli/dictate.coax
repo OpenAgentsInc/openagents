@@ -45,6 +45,7 @@ cxdict_mac_device_uid :: (i: int, out: [] u8) -> int #foreign #effects(all);
 cxdict_mac_default :: () -> int #foreign #effects(all);
 cxdict_mac_open :: (i: int) -> int #foreign #effects(all);
 cxdict_model_open :: (dir: [] u8, gpu: int, err: [] u8) -> int #foreign #effects(all);
+cxdict_cohere_open :: (bin: [] u8, dir: [] u8, mode: [] u8, lang: [] u8, quant: [] u8, err: [] u8) -> int #foreign #effects(all);
 cxdict_model_start :: (samples: [] f32) -> int #foreign #effects(all);
 cxdict_model_poll :: (out: [] u8, timeout_ms: int) -> int #foreign #effects(all);
 cxdict_model_clear :: () -> int #foreign #effects(all);
@@ -82,7 +83,7 @@ DictFixture :: struct {
   fault: string; control: string; text: string; recognizer: bool; paced: bool;
 }
 Dict :: struct {
-  out: int; capture: int; gpu: int; format: int; terms: int; raw: [8000] u8; raw_n: int; raw_bad: bool; seconds: int; wait: bool; input: string; model: string;
+  out: int; capture: int; backend: int; mode: int; tier: int; lang: string; quant: string; gpu: int; format: int; terms: int; raw: [8000] u8; raw_n: int; raw_bad: bool; seconds: int; wait: bool; input: string; model: string;
   tty: bool; opened: int; anchor: int; delivered: int; rate: int; last_audio: int; any: bool;
   segments: int; limited: bool; samples: int;
   error: int; message: [600] u8; message_n: int; reason: string;
@@ -117,7 +118,9 @@ dict_finish :: (d: [] Dict, result: int, transcript: string) -> int {
   // With a vocabulary the model's own words (before rescoring) are the raw text.
   if d[0].terms > 0 && !d[0].raw_bad { raw = cast(string) d[0].raw[0..<d[0].raw_n]; }
   if result == DC_FINAL && d[0].format == DC_CODE { n := dtx_draft(transcript, fb[..]); if n >= 0 { text = cast(string) fb[0..<n]; } }
-  recognizer := ifx d[0].model == "" then "fixture" else "parakeet";
+  recognizer := ifx d[0].model == "" then "fixture" else ifx d[0].backend == DC_BACKEND_COHERE then "cohere-transcribe-2" else "parakeet";
+  model_name := ifx d[0].backend == DC_BACKEND_COHERE then (ifx d[0].tier == DC_TIER_2B then "cohere-transcribe-2-2b" else "cohere-transcribe-2-nano") else "parakeet-tdt-0.6b-v3";
+  model_rev := ifx d[0].backend == DC_BACKEND_COHERE then "cohere-transcribe-2.0" else "541d1f99c6b0c3cd0b11a95167540bb8edefd82b";
   if d[0].out == DC_OUT_TEXT {
     if result == DC_FINAL { print("%\n", text); }
     else if result == DC_NO_SPEECH { tool_err("openagents: no speech detected ("); tool_err(d[0].reason); tool_errln(")"); }
@@ -129,7 +132,7 @@ dict_finish :: (d: [] Dict, result: int, transcript: string) -> int {
   dict_event_out(DwEvent.{type = kind, text = text, has_raw = d[0].format == DC_CODE || d[0].terms > 0, raw_text = raw, code = d[0].format == DC_CODE, terms = d[0].terms,
     reason = d[0].reason, error = dc_error_name(d[0].error), message = cast(string) d[0].message[0..<d[0].message_n], exit = code,
     samples = d[0].samples, audio_ms = d[0].samples / 16, segments = d[0].segments, limited = d[0].limited,
-    recognizer = recognizer, model = "parakeet-tdt-0.6b-v3", revision = "541d1f99c6b0c3cd0b11a95167540bb8edefd82b",
+    recognizer = recognizer, model = model_name, revision = model_rev,
     device = ifx d[0].gpu == 1 then "gpu" else "cpu", capture = dc_capture_name(d[0].capture)});
   return code;
 }
@@ -182,12 +185,41 @@ dict_fixture_at :: (script: string, name: string) -> int {
   #assert dict_fixture_at("stopper@1,stop@2", "stop") == 2 && dict_fixture_at("stop@x", "stop") == -1;
 }
 
-// The pinned model's directory: OPENAGENTS_PARAKEET_MODEL, else the cache
-// path `openagents transcribe` uses (psionic/docs/parakeet.md).
-dict_model_dir :: (out: [] u8) -> string {
-  env: [1024] u8; s := proc_getenv("OPENAGENTS_PARAKEET_MODEL", env[..]);
+// The pinned model's directory: Cohere Transcribe 2 (default) or Parakeet.
+dict_model_dir :: (backend: int, tier: int, out: [] u8) -> string {
+  env: [1024] u8;
+  if backend == DC_BACKEND_COHERE {
+    s := proc_getenv("OPENAGENTS_COHERE_MODEL", env[..]);
+    if s != "" { n := copy(s, out); return ifx n < 0 then "" else cast(string) out[0..<n]; }
+    sub := ifx tier == DC_TIER_2B then "cohere-transcribe-2/2b" else "cohere-transcribe-2/nano";
+    h: [1024] u8; cache: [1024] u8; return oa_models_path(home(h[..]), proc_getenv("OPENAGENTS_MODEL_CACHE", cache[..]), sub, out);
+  }
+  s := proc_getenv("OPENAGENTS_PARAKEET_MODEL", env[..]);
   if s != "" { n := copy(s, out); return ifx n < 0 then "" else cast(string) out[0..<n]; }
   h: [1024] u8; cache: [1024] u8; return oa_models_path(home(h[..]), proc_getenv("OPENAGENTS_MODEL_CACHE", cache[..]), OA_PARAKEET_FOLDER, out);
+}
+
+// Finds psionic-transcribe-serve beside openagents-dictate, in repo build, or ~/.openagents/bin.
+dict_cohere_bin :: (out: [] u8) -> string {
+  env := proc_getenv("OPENAGENTS_TRANSCRIBE_CLI", out);
+  if env != "" && fs_kind(env) == FS_FILE { return env; }
+  exe: [4096] u8; en := cxcli_exe_path(exe[..]);
+  if en > 0 {
+    cut := en; while cut > 0 && exe[cut - 1] != '/' { cut -= 1; }
+    sib := fs_join(cast(string) exe[0..<cut], "psionic-transcribe-serve", out);
+    if fs_kind(sib) == FS_FILE { return sib; }
+  }
+  cw: [1024] u8; root := fs_cwd(cw[..]);
+  if root != "" {
+    b0 := fs_join(root, "apps/desktop/resources/psionic/darwin-arm64/psionic-transcribe-serve", out);
+    if fs_kind(b0) == FS_FILE { return b0; }
+    b1 := fs_join(root, "vendor/psionic/psionic/build/psionic-transcribe-serve", out);
+    if fs_kind(b1) == FS_FILE { return b1; }
+  }
+  h: [1024] u8;
+  inst := oa_path(home(h[..]), "bin/psionic-transcribe-serve", out);
+  if fs_kind(inst) == FS_FILE { return inst; }
+  return "";
 }
 
 // ---- the session ----
@@ -379,6 +411,14 @@ dictate_main :: (a: [] Args, r: [] Rep) -> int {
   if d[0].capture == DC_UNKNOWN { return fail(r, EXIT_USAGE, "--capture is pipewire, pulse or alsa on Linux, coreaudio on macOS"); }
   if d[0].capture == DC_ELSEWHERE { return fail(r, EXIT_USAGE, "that capture backend is not available on this system"); }
   if d[0].capture == DC_NO_FIXTURE { return fail(r, EXIT_USAGE, "--capture fixture is for checks and needs OPENAGENTS_DICTATE_FIXTURE=FILE.wav"); }
+  d[0].backend = dc_backend(args_value(a, "--backend", ""));
+  if d[0].backend == DC_BACKEND_UNKNOWN { return fail(r, EXIT_USAGE, "--backend is cohere (default) or parakeet"); }
+  d[0].mode = dc_mode(args_value(a, "--mode", ""));
+  if d[0].mode < 0 { return fail(r, EXIT_USAGE, "--mode is clean or verbatim"); }
+  d[0].tier = dc_model_tier(args_value(a, "--model", ""));
+  if d[0].tier < 0 { return fail(r, EXIT_USAGE, "--model is nano (default) or 2b"); }
+  d[0].lang = args_value(a, "--language", "auto");
+  d[0].quant = args_value(a, "--quant", "bf16");
   d[0].gpu = dc_device(args_value(a, "--device", ""));
   if d[0].gpu < 0 { return fail(r, EXIT_USAGE, "--device is gpu or cpu; a GPU failure never silently selects the CPU"); }
   d[0].format = dc_format(args_value(a, "--format", ""));
@@ -388,8 +428,13 @@ dictate_main :: (a: [] Args, r: [] Rep) -> int {
   d[0].input = args_value(a, "--input", "");
   if !dc_input(d[0].input) { return fail(r, EXIT_USAGE, "--input is a printable device name or UID of at most 256 bytes"); }
   if d[0].capture == DC_FIXTURE && d[0].input != "" { return fail(r, EXIT_USAGE, "--input names a real device; the fixture backend has none"); }
-  for flag: [4] string.["--words", "--prompt", "--language", "--model"] {
-    if args_has(a, flag) { return fail(r, EXIT_USAGE, "Parakeet dictation detects its language; --words, --prompt, --language and --model are not dictation options (--terms FILE gives it a vocabulary)"); }
+  for flag: [2] string.["--words", "--prompt"] {
+    if args_has(a, flag) { return fail(r, EXIT_USAGE, "--words and --prompt are not dictation options"); }
+  }
+  if d[0].backend == DC_BACKEND_PARAKEET {
+    for flag: [3] string.["--language", "--model", "--mode"] {
+      if args_has(a, flag) { return fail(r, EXIT_USAGE, "Parakeet dictation detects its language; --language, --model and --mode require --backend cohere"); }
+    }
   }
   d[0].wait = args_has(a, "--wait-for-enter");
   d[0].tty = cxcli_isatty(2) == 1;
@@ -411,22 +456,39 @@ dictate_main :: (a: [] Args, r: [] Rep) -> int {
   }
   // The model first: the microphone opens only once recognition is ready.
   mb: [1200] u8; model := args_value(a, "--model-dir", "");
-  if model == "" { model = dict_model_dir(mb[..]); }
+  if model == "" { model = dict_model_dir(d[0].backend, d[0].tier, mb[..]); }
   if !f[0].recognizer {
     d[0].model = model;
     a1: [1300] u8; a2: [1300] u8;
     if fs_kind(model) != FS_DIR || fs_kind(fs_join(model, "model.safetensors", a1[..])) != FS_FILE || fs_kind(fs_join(model, "tokenizer.json", a2[..])) != FS_FILE {
-      dict_note(d[..], DC_E_MODEL_MISSING, "the pinned Parakeet model is not installed: see psionic/docs/parakeet.md, or use --model-dir DIR");
+      dict_note(d[..], DC_E_MODEL_MISSING, ifx d[0].backend == DC_BACKEND_COHERE then "Cohere Transcribe 2 model is not installed: download via OpenAgents Desktop or use --model-dir DIR" else "the pinned Parakeet model is not installed: see psionic/docs/parakeet.md, or use --model-dir DIR");
       return dict_finish(d[..], DC_ERROR, "");
     }
-    dict_status(d[..], "loading_model", ifx d[0].gpu == 1 then "loading Parakeet (GPU)" else "loading Parakeet (CPU)");
     db: [1300] u8; k := copy(model, db[..]); err: [512] u8;
-    got := ifx k > 0 then cxdict_model_open(db[0..<k], d[0].gpu, err[..]) else -1;
+    got := -1;
+    if d[0].backend == DC_BACKEND_COHERE {
+      if tn > 0 { return fail(r, EXIT_USAGE, "--terms vocabulary rescoring requires --backend parakeet"); }
+      cb: [1300] u8; bin := dict_cohere_bin(cb[..]);
+      if bin == "" {
+        dict_note(d[..], DC_E_MODEL, "psionic-transcribe-serve not found beside openagents-dictate");
+        return dict_finish(d[..], DC_ERROR, "");
+      }
+      dict_status(d[..], "loading_model", "loading Cohere Transcribe 2");
+      bb: [1300] u8; bk := copy(bin, bb[..]);
+      mode_s := ifx d[0].mode == DC_MODE_VERBATIM then "verbatim" else "clean";
+      mb2: [32] u8; mk2 := copy(mode_s, mb2[..]);
+      lb2: [32] u8; lk2 := copy(d[0].lang, lb2[..]);
+      qb2: [32] u8; qk2 := copy(d[0].quant, qb2[..]);
+      got = ifx k > 0 && bk > 0 then cxdict_cohere_open(bb[0..<bk], db[0..<k], mb2[0..<mk2], lb2[0..<lk2], qb2[0..<qk2], err[..]) else -1;
+    } else {
+      dict_status(d[..], "loading_model", ifx d[0].gpu == 1 then "loading Parakeet (GPU)" else "loading Parakeet (CPU)");
+      got = ifx k > 0 then cxdict_model_open(db[0..<k], d[0].gpu, err[..]) else -1;
+    }
     if got != 0 {
       dict_note(d[..], DC_E_MODEL, ifx got < -1 then cast(string) err[0..<-got - 1] else "the model could not be opened");
       return dict_finish(d[..], DC_ERROR, "");
     }
-    if tn > 0 {
+    if tn > 0 && d[0].backend == DC_BACKEND_PARAKEET {
       ve: [512] u8; vn := cxdict_model_vocabulary(tb[0..<tn], ve[..]);
       if vn < 0 { m := cxdict_model_close(); return fail(r, EXIT_USAGE, ifx vn < -1 then cast(string) ve[0..<-vn - 1] else "the vocabulary was refused"); }
       d[0].terms = vn;

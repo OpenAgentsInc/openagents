@@ -1,21 +1,44 @@
-// Explicit local Parakeet selection. Reject options the TDT engine does not
-// implement; a request must never silently run Whisper or force a language.
+// Explicit local ASR backend selection (#14456): Cohere Transcribe 2 is the
+// default, while Parakeet TDT v3, legacy Psionic Whisper, and whisper.cpp
+// require explicit `--backend` names. A request must never silently swap backends.
 #authority;
 
-#test "Parakeet is the default and legacy engines require explicit names" {
-  #assert tr_speech_backend("")==0 && tr_speech_backend("parakeet")==0;
+#test "Cohere Transcribe 2 is the default and legacy engines require explicit names" {
+  #assert tr_speech_backend("")==3 && tr_speech_backend("cohere")==3;
+  #assert tr_speech_backend("parakeet")==0;
   #assert tr_speech_backend("psionic")==1 && tr_speech_backend("whispercpp")==2;
-  for name: [5]string.["whisper","auto","Parakeet","cuda","remote"] {
+  for name: [6]string.["whisper","auto","Parakeet","Cohere","cuda","remote"] {
     #assert tr_speech_backend(name)== -1;
   }
 }
 
-// 0 Parakeet default, 1 explicit legacy Psionic Whisper, 2 explicit oracle.
+// 3 Cohere Transcribe 2 default, 0 Parakeet, 1 explicit legacy Psionic Whisper, 2 explicit oracle.
 tr_speech_backend :: (requested:string)->int #effects(all) {
-  if requested=="" || requested=="parakeet" { return 0; }
+  if requested=="" || requested=="cohere" { return 3; }
+  if requested=="parakeet" { return 0; }
   if requested=="psionic" { return 1; }
   if requested=="whispercpp" { return 2; }
   return -1;
+}
+
+#test "Cohere Transcribe 2 validates format, clean/verbatim mode, quantization, and tier" {
+  for format: [4]int.[0,1,2,3] {
+    #assert tr_cohere_options(format,"clean","bf16","nano")==0;
+    #assert tr_cohere_options(format,"verbatim","q8_0","2b")==0;
+  }
+  #assert tr_cohere_options(-1,"clean","bf16","nano")==1 && tr_cohere_options(4,"clean","bf16","nano")==1;
+  #assert tr_cohere_options(0,"raw","bf16","nano")==2 && tr_cohere_options(0,"","bf16","nano")==2;
+  #assert tr_cohere_options(0,"clean","fp16","nano")==3 && tr_cohere_options(0,"clean","","nano")==3;
+  #assert tr_cohere_options(0,"clean","bf16","large")==4 && tr_cohere_options(0,"clean","bf16","")==4;
+}
+
+// 0 supported; 1 format; 2 mode; 3 quant; 4 model tier.
+tr_cohere_options :: (format:int,mode:string,quant:string,tier:string)->int #effects(all) {
+  if format<0 || format>3 { return 1; }
+  if mode!="clean" && mode!="verbatim" { return 2; }
+  if quant!="bf16" && quant!="q8_0" { return 3; }
+  if tier!="nano" && tier!="2b" { return 4; }
+  return 0;
 }
 
 #test "Parakeet admits all four offline file outputs and an explicitly named device" {

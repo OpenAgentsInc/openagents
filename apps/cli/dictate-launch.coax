@@ -6,11 +6,13 @@
 
 dictate_usage :: () {
   print("%\n", "Dictate (your microphone to text, on this computer):");
-  print("%\n", "  dictate [--seconds N] [--wait-for-enter] [--json|--events] [--device gpu|cpu]");
+  print("%\n", "  dictate [--backend cohere|parakeet] [--model nano|2b] [--mode clean|verbatim] [--language auto|CODE]");
+  print("%\n", "          [--seconds N] [--wait-for-enter] [--json|--events] [--device gpu|cpu]");
   print("%\n", "          [--capture pipewire|pulse|alsa|coreaudio] [--input ID] [--model-dir DIR]");
   print("%\n", "          [--format plain|code] [--terms FILE]   code: spoken symbols, casing, no fillers;");
-  print("%\n", "                                     FILE: TERM<TAB>SOUNDS|LIKE lines, rescored by Parakeet (JSON keeps raw_text)");
-  print("%\n", "                                     Enter stops, Esc or Ctrl-C cancels; at most 60 s; pinned local Parakeet v3");
+  print("%\n", "                                     default backend: Psionic Cohere Transcribe 2 Nano (14 languages);");
+  print("%\n", "                                     --backend parakeet keeps Parakeet v3 + --terms FILE rescoring");
+  print("%\n", "                                     Enter stops, Esc or Ctrl-C cancels; at most 60 s;");
   print("%\n", "                                     prints the final text; nothing is pasted, typed, sent or saved");
   print("%\n", "  dictate --stream [--events] [--seconds N] [--capture pipewire|pulse|alsa] [--model-dir DIR]");
   print("%\n", "                                     Linux CUDA, separate English streaming model; partials on stderr or JSONL");

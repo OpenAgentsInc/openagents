@@ -24,6 +24,7 @@
 // either backend reads.
 #load "transcribe-rules.coax";
 #load "parakeet.coax";
+#load "cohere-transcribe.coax";
 #load "@psionic/whisper/score.coax";
 
 TR_HF :: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-";
@@ -34,11 +35,11 @@ TR_ENGINE_SOURCES :: [12] string.["psionic/lib/whisper/search.coax", "psionic/li
 
 transcribe_usage :: () {
   print("%\n", "Transcribe (speech to text, on this computer):");
-  print("%\n", "  transcribe FILE [--model-dir DIR] [--device gpu|cpu] [--text|--json|--srt|--vtt]");
-  print("%\n", "                                     default: pinned local Parakeet v3; automatic language");
-  print("%\n", "                                     exact bounded offline windows; coarse TDT emission cues, not word alignment");
-  print("%\n", "  transcribe models                  the default Parakeet checkpoint and pinned cache");
-  print("%\n", "                                     setup: vendor/psionic/psionic/docs/parakeet.md; no automatic download");
+  print("%\n", "  transcribe FILE [--model nano|2b] [--mode clean|verbatim] [--language auto|CODE]");
+  print("%\n", "                  [--quant bf16|q8_0] [--timestamps] [--model-dir DIR] [--text|--json|--srt|--vtt]");
+  print("%\n", "                                     default: Psionic Cohere Transcribe 2 Nano (Apache 2.0, 14 languages)");
+  print("%\n", "  transcribe models                  installed Cohere Transcribe 2 (or --backend parakeet|psionic) models");
+  print("%\n", "  transcribe FILE --backend parakeet [--model-dir DIR] [--device gpu|cpu] [--text|--json|--srt|--vtt]");
   print("%\n", "  transcribe FILE --backend psionic|whispercpp [--model SIZE] [--language CODE]");
   print("%\n", "                  [--text|--srt|--vtt|--json] [--threads N]  explicit legacy Whisper");
   print("%\n", "  transcribe fetch MODEL --backend psionic   fetch a legacy Whisper model explicitly");
@@ -178,14 +179,19 @@ tr_decode :: (file: string, wav: string, err: [] u8) -> int {
 transcribe_main :: (a: [] Args, r: [] Rep, verb: string) -> int {
   if verb == "" { transcribe_usage(); return EXIT_USAGE; }
   selected:=tr_speech_backend(args_value(a,"--backend",""));
-  if selected<0 {return fail(r,EXIT_USAGE,"--backend is parakeet (default), psionic or whispercpp");}
-  if selected!=0 && args_has(a,"--model-dir") {return fail(r,EXIT_USAGE,"--model-dir selects the pinned Parakeet checkpoint; explicit Whisper backends use --model");}
+  if selected<0 {return fail(r,EXIT_USAGE,"--backend is cohere (default), parakeet, psionic or whispercpp");}
+  if selected!=0 && selected!=3 && args_has(a,"--model-dir") {return fail(r,EXIT_USAGE,"--model-dir selects a Cohere Transcribe 2 or Parakeet checkpoint; explicit Whisper backends use --model");}
   if verb == "models" {
+    if selected==3 {return tr_cohere_models(r);}
     if selected==0 {return tr_pk_models(r);}
     return transcribe_models(r);
   }
   if verb == "compare" { return transcribe_compare(a, r); }
   if verb == "corpus" { return transcribe_corpus(r, positional(a, 2)); }
+  if selected==3 {
+    if verb=="fetch" {return fail(r,EXIT_USAGE,"Cohere Transcribe 2 weights live under ~/.openagents/models/cohere-transcribe-2/nano (download via OpenAgents Desktop or Hugging Face)");}
+    return tr_cohere(a,r,verb);
+  }
   if selected==0 {
     if verb=="fetch" {return fail(r,EXIT_USAGE,"Parakeet uses pinned safetensors data; install it with vendor/psionic/psionic/docs/parakeet.md (no implicit download)");}
     return tr_parakeet(a,r,verb);

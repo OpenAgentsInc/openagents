@@ -87,6 +87,11 @@ mkdir -p "$here/build"
   "$repo/vendor/psionic/psionic/build/parakeet/libpsionic-parakeet.a" "${libs[@]}" ${dlibs[@]+"${dlibs[@]}"} -lpthread -lm
 mv -f "$work/openagents" "$here/build/openagents"
 mv -f "$work/openagents-dictate" "$here/build/openagents-dictate"
+if [[ -f "$repo/vendor/psionic/psionic/platform/transcribe-build.sh" && "$(uname -s)" == Darwin ]]; then
+  COAX="$coax" bash "$repo/vendor/psionic/psionic/platform/transcribe-build.sh" "$repo/vendor/psionic/psionic/build" > /dev/null
+  cp -f "$repo/vendor/psionic/psionic/build/psionic-transcribe-serve" "$here/build/psionic-transcribe-serve"
+  [[ -f "$repo/vendor/psionic/psionic/build/cohere-asr-kernels.metal" ]] && cp -f "$repo/vendor/psionic/psionic/build/cohere-asr-kernels.metal" "$here/build/cohere-asr-kernels.metal"
+fi
 COAX="$coax" "$repo/runtime/local/swarm-build.sh" "$here/build" > /dev/null
 if [[ "$(uname -s)" == Linux ]]; then
   (cd "$repo" && COAX="$coax" vendor/coax/coax/web/tool.sh apps/cli/dictate-stream-build.coax) > /dev/null

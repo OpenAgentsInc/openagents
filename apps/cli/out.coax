@@ -100,7 +100,7 @@ copy :: (s: string, out: [] u8) -> int {
 // ---- arguments: flags anywhere, positionals in order ----------------------
 
 // Flags that take a value, a domain's on its own line ("" pads the array).
-VALUE_FLAGS :: [145] string.["--profile", "--interaction", "--command-file", "--reader-id", "--read-id", "--sha256", "--provider-account",
+VALUE_FLAGS :: [146] string.["--profile", "--interaction", "--command-file", "--reader-id", "--read-id", "--sha256", "--provider-account",
   "--socket", "--domain", "--epoch", "--ttl", "--created-at", "--amount-cents", "--memo", "--state-dir", "--run-id", "--vm-id", "--cid", "--unix-sock", "--cmd", "--path", "--host", "--message", // OpenAgents OS bridge (os, nostr --os-signer)
   "--repo", "--quant", "--revision", "--license", "--index-dir", "--max-upload-mbps", "--duration-ms", "--peer", // models swarm (#14369)
   "--project-rev", "--legacy-thread", "--legacy-rev", // durable chat
@@ -113,7 +113,7 @@ VALUE_FLAGS :: [145] string.["--profile", "--interaction", "--command-file", "--
   "--header", "--redirects", "--origin", "--machine", "--note", "--contact", "--poll",   // http, account
   "--if-older", "--out", "--api", "--from", "--to",   // project snapshot, index, landing, adopt, review report
   "--rev", "--name", "--uses", "--days", "--visibility",   // realm, admin
-  "--language", "--backend", "--threads", "--models", "--prompt", "--words", "--model-dir",   // transcribe (--model is pylon's)
+  "--language", "--backend", "--mode", "--threads", "--models", "--prompt", "--words", "--model-dir",   // transcribe (--model, --quant above)
   "--capture", "--input", "--format", "--terms",   // dictate (--seconds, --device and --model-dir above)
   "--size", "--eval", "--seconds", "--fps", "--skip", "--stage", "--frames",   // labs (--wait, --from above)
   "--quality", "--at", "--every", "--strip", "--set", "--seeds", "--against",   // labs

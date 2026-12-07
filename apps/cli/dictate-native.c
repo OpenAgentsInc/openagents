@@ -24,8 +24,10 @@
 #if !defined(OPENAGENTS_DICTATE_STREAM)
 #include "psionic-parakeet.h"
 #endif
+#include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <netinet/in.h>
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
@@ -33,6 +35,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <termios.h>
@@ -198,19 +202,205 @@ static void wipe(void *p, size_t n) { if (p && n) { memset(p, 0, n); __asm__ __v
 #if !defined(OPENAGENTS_DICTATE_STREAM)
 enum { TEXT = 8193, MAX_SAMPLES = 327520 };
 static psionic_parakeet *engine;
+static pid_t cohere_pid = -1;
+static int cohere_port = 0;
+static char cohere_token[64], cohere_mode[32], cohere_lang[32];
 static pthread_mutex_t job_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t job_done = PTHREAD_COND_INITIALIZER;
 static int job_state;   /* 0 idle, 1 running, 2 done, 3 failed */
 static float *job_audio; static int64_t job_n; static char job_text[TEXT], job_error[512];
 /* The last call's text before vocabulary rescoring (GitHub #12670). */
 static char job_raw[TEXT];
+
+static int cohere_connect(int port) {
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) return -1;
+  struct timeval tv = { 30, 0 };
+  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+  struct sockaddr_in a; memset(&a, 0, sizeof a);
+  a.sin_family = AF_INET; a.sin_port = htons((uint16_t)port);
+  a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  if (connect(fd, (struct sockaddr *)&a, sizeof a) != 0) { close(fd); return -1; }
+  return fd;
+}
+static int cohere_send_all(int fd, const void *buf, size_t n) {
+  const unsigned char *p = (const unsigned char *)buf;
+  while (n > 0) {
+    ssize_t w = send(fd, p, n, 0);
+    if (w <= 0) { if (w < 0 && errno == EINTR) continue; return -1; }
+    p += w; n -= (size_t)w;
+  }
+  return 0;
+}
+static int cohere_transcribe_pcm(const float *pcm, int64_t n, char *text, size_t text_cap, char *err, size_t err_cap) {
+  int fd = cohere_connect(cohere_port);
+  if (fd < 0) { snprintf(err, err_cap, "cannot connect to psionic-transcribe-serve"); return 0; }
+  size_t body_len = (size_t)n * sizeof(float);
+  char hdr[1024];
+  int hn = snprintf(hdr, sizeof hdr,
+    "POST /v1/audio/transcriptions?mode=%s&language=%s&response_format=text HTTP/1.1\r\n"
+    "Host: 127.0.0.1:%d\r\n"
+    "Authorization: Bearer %s\r\n"
+    "Content-Type: audio/pcm\r\n"
+    "Content-Length: %zu\r\n"
+    "Connection: close\r\n\r\n",
+    cohere_mode[0] ? cohere_mode : "clean",
+    cohere_lang[0] ? cohere_lang : "auto",
+    cohere_port, cohere_token, body_len);
+  if (hn <= 0 || (size_t)hn >= sizeof hdr ||
+      cohere_send_all(fd, hdr, (size_t)hn) != 0 ||
+      cohere_send_all(fd, pcm, body_len) != 0) {
+    close(fd); snprintf(err, err_cap, "failed sending audio to psionic-transcribe-serve"); return 0;
+  }
+  char resp[16384]; size_t got = 0;
+  while (got + 1 < sizeof resp) {
+    ssize_t r = recv(fd, resp + got, sizeof resp - 1 - got, 0);
+    if (r < 0) { if (errno == EINTR) continue; break; }
+    if (r == 0) break;
+    got += (size_t)r;
+  }
+  close(fd);
+  resp[got] = 0;
+  char *body = strstr(resp, "\r\n\r\n");
+  if (!body || strncmp(resp, "HTTP/1.", 7) != 0 || strstr(resp, " 200 ") == NULL || strstr(resp, " 200 ") > body) {
+    snprintf(err, err_cap, "Cohere Transcribe 2 sidecar returned an error");
+    return 0;
+  }
+  body += 4;
+  size_t blen = got - (size_t)(body - resp);
+  while (blen > 0 && (body[blen - 1] == '\n' || body[blen - 1] == '\r')) blen--;
+  if (blen >= text_cap) blen = text_cap - 1;
+  memcpy(text, body, blen); text[blen] = 0;
+  return 1;
+}
+static int cohere_pick_port(void) {
+  int fd = socket(AF_INET, SOCK_STREAM, 0);
+  if (fd < 0) return -1;
+  struct sockaddr_in a; memset(&a, 0, sizeof a);
+  a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); a.sin_port = 0;
+  if (bind(fd, (struct sockaddr *)&a, sizeof a) != 0) { close(fd); return -1; }
+  socklen_t al = sizeof a;
+  if (getsockname(fd, (struct sockaddr *)&a, &al) != 0) { close(fd); return -1; }
+  int port = ntohs(a.sin_port);
+  close(fd);
+  return port;
+}
+static void cohere_gen_token(char *out, size_t cap) {
+  unsigned char rnd[16]; int ok = 0;
+  int fd = open("/dev/urandom", O_RDONLY);
+  if (fd >= 0) { if (read(fd, rnd, sizeof rnd) == (ssize_t)sizeof rnd) ok = 1; close(fd); }
+  if (!ok) {
+    uint64_t t = (uint64_t)cxdict_now_ms() ^ ((uint64_t)getpid() << 24);
+    for (int i = 0; i < 16; i++) { t = t * 6364136223846793005ULL + 1; rnd[i] = (unsigned char)(t >> 32); }
+  }
+  static const char hex[] = "0123456789abcdef";
+  size_t j = 0;
+  for (int i = 0; i < 16 && j + 2 < cap; i++) { out[j++] = hex[rnd[i] >> 4]; out[j++] = hex[rnd[i] & 15]; }
+  out[j] = 0;
+}
+int64_t cxdict_cohere_open(coax_v_u8 bin, coax_v_u8 dir, coax_v_u8 mode, coax_v_u8 lang, coax_v_u8 quant, coax_v_u8 err) {
+  char bin_s[4096], dir_s[4096], quant_s[32], e[512]; e[0] = 0;
+  if (cohere_pid > 0) return 0;
+  if (bin.count < 1 || (size_t)bin.count >= sizeof bin_s || dir.count < 1 || (size_t)dir.count >= sizeof dir_s) return -1;
+  memcpy(bin_s, bin.data, (size_t)bin.count); bin_s[bin.count] = 0;
+  memcpy(dir_s, dir.data, (size_t)dir.count); dir_s[dir.count] = 0;
+  size_t mn = (size_t)mode.count < sizeof cohere_mode - 1 ? (size_t)mode.count : sizeof cohere_mode - 1;
+  memcpy(cohere_mode, mode.data, mn); cohere_mode[mn] = 0;
+  size_t ln = (size_t)lang.count < sizeof cohere_lang - 1 ? (size_t)lang.count : sizeof cohere_lang - 1;
+  memcpy(cohere_lang, lang.data, ln); cohere_lang[ln] = 0;
+  size_t qn = (size_t)quant.count < sizeof quant_s - 1 ? (size_t)quant.count : sizeof quant_s - 1;
+  memcpy(quant_s, quant.data, qn); quant_s[qn] = 0;
+  if (!quant_s[0]) strcpy(quant_s, "bf16");
+
+  char st_path[4200]; snprintf(st_path, sizeof st_path, "%s/model.safetensors", dir_s);
+  struct stat st;
+  if (stat(st_path, &st) != 0 || st.st_size < 16) {
+    snprintf(e, sizeof e, "cannot map model.safetensors");
+    int64_t n = (int64_t)strlen(e); if (n > err.count) n = err.count;
+    memcpy(err.data, e, (size_t)n); return -(n + 1);
+  }
+  if (!job_audio) job_audio = calloc(MAX_SAMPLES, sizeof *job_audio);
+  if (!job_audio) return -1;
+  int port = cohere_pick_port();
+  if (port <= 0) { snprintf(e, sizeof e, "cannot allocate loopback port"); goto fail; }
+  cohere_gen_token(cohere_token, sizeof cohere_token);
+  char port_s[16]; snprintf(port_s, sizeof port_s, "%d", port);
+
+  int ep[2];
+  if (pipe(ep) != 0) { snprintf(e, sizeof e, "pipe failed"); goto fail; }
+  pid_t pid = fork();
+  if (pid < 0) { close(ep[0]); close(ep[1]); snprintf(e, sizeof e, "fork failed"); goto fail; }
+  if (pid == 0) {
+#if defined(__linux__)
+    prctl(PR_SET_PDEATHSIG, SIGTERM);
+#endif
+    int null = open("/dev/null", O_RDWR);
+    if (null >= 0) { dup2(null, STDIN_FILENO); dup2(null, STDOUT_FILENO); close(null); }
+    dup2(ep[1], STDERR_FILENO); close(ep[0]); close(ep[1]);
+    execl(bin_s, bin_s, "--model-dir", dir_s, "--host", "127.0.0.1", "--port", port_s,
+          "--token", cohere_token, "--quant", quant_s, "--idle-unload", "0", (char *)NULL);
+    _exit(127);
+  }
+  close(ep[1]);
+  fcntl(ep[0], F_SETFL, O_NONBLOCK);
+  int64_t deadline = cxdict_now_ms() + 60000;
+  int ready = 0;
+  while (cxdict_now_ms() < deadline) {
+    int st_w = 0;
+    if (waitpid(pid, &st_w, WNOHANG) == pid) {
+      ssize_t rn = read(ep[0], e, sizeof e - 1);
+      if (rn > 0) { e[rn] = 0; char *nl = strchr(e, '\n'); if (nl) *nl = 0; }
+      else snprintf(e, sizeof e, "psionic-transcribe-serve exited during startup");
+      close(ep[0]); goto fail;
+    }
+    int fd = cohere_connect(port);
+    if (fd >= 0) {
+      char req[256];
+      int rn = snprintf(req, sizeof req,
+        "GET /health HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nAuthorization: Bearer %s\r\nConnection: close\r\n\r\n",
+        port, cohere_token);
+      if (cohere_send_all(fd, req, (size_t)rn) == 0) {
+        char resp[2048]; size_t rgot = 0;
+        while (rgot + 1 < sizeof resp) {
+          ssize_t r = recv(fd, resp + rgot, sizeof resp - 1 - rgot, 0);
+          if (r < 0) { if (errno == EINTR) continue; break; }
+          if (r == 0) break;
+          rgot += (size_t)r;
+        }
+        resp[rgot] = 0;
+        if (strstr(resp, "\"ok\":true")) ready = 1;
+      }
+      close(fd);
+      if (ready) break;
+    }
+    usleep(50000);
+  }
+  close(ep[0]);
+  if (!ready) {
+    kill(pid, SIGTERM); waitpid(pid, NULL, 0);
+    snprintf(e, sizeof e, "psionic-transcribe-serve did not become ready");
+    goto fail;
+  }
+  cohere_pid = pid; cohere_port = port;
+  return 0;
+fail:;
+  int64_t n = (int64_t)strlen(e); if (n > err.count) n = err.count;
+  memcpy(err.data, e, (size_t)n);
+  return -(n + 1);
+}
 /* memset, kept by an empty asm that may read *p (explicit_bzero's method). */
 static void *job_run(void *unused) {
   (void)unused;
   char text[TEXT], err[512]; text[0] = 0; err[0] = 0;
-  int ok = psionic_parakeet_text(engine, job_audio, job_n, text, sizeof text, err, sizeof err);
+  int ok = 0;
   char raw[TEXT]; raw[0] = 0;
-  if (ok && !psionic_parakeet_raw_text(engine, raw, sizeof raw)) raw[0] = 0;
+  if (cohere_pid > 0) {
+    ok = cohere_transcribe_pcm(job_audio, job_n, text, sizeof text, err, sizeof err);
+  } else {
+    ok = psionic_parakeet_text(engine, job_audio, job_n, text, sizeof text, err, sizeof err);
+    if (ok && !psionic_parakeet_raw_text(engine, raw, sizeof raw)) raw[0] = 0;
+  }
   pthread_mutex_lock(&job_lock);
   memcpy(job_raw, raw, sizeof raw); wipe(raw, sizeof raw);
   memcpy(job_text, text, sizeof text); memcpy(job_error, err, sizeof err);
@@ -235,7 +425,7 @@ int64_t cxdict_model_open(coax_v_u8 dir, int64_t gpu, coax_v_u8 err) {
   return -(n + 1);
 }
 int64_t cxdict_model_start(coax_v_f32 samples) {
-  if (!engine || samples.count < 320 || samples.count > MAX_SAMPLES) return -1;
+  if ((!engine && cohere_pid <= 0) || samples.count < 320 || samples.count > MAX_SAMPLES) return -1;
   pthread_mutex_lock(&job_lock);
   if (job_state == 1) { pthread_mutex_unlock(&job_lock); return -1; }
   memcpy(job_audio, samples.data, (size_t)samples.count * sizeof *job_audio); job_n = samples.count;
@@ -290,10 +480,23 @@ int64_t cxdict_model_raw(coax_v_u8 out) {
   return n;
 }
 /* Discard the engine's resident utterance work (psionic_parakeet_clear). */
-int64_t cxdict_model_clear(void) { return engine && psionic_parakeet_clear(engine) ? 0 : -1; }
+int64_t cxdict_model_clear(void) {
+  if (cohere_pid > 0) return 0;
+  return engine && psionic_parakeet_clear(engine) ? 0 : -1;
+}
 int64_t cxdict_model_close(void) {
   pthread_mutex_lock(&job_lock); int busy = job_state == 1; pthread_mutex_unlock(&job_lock);
   /* A cancelled call still running ends with the process; its audio goes with it. */
+  if (cohere_pid > 0) {
+    kill(cohere_pid, SIGTERM);
+    int st = 0;
+    for (int i = 0; i < 40; i++) {
+      if (waitpid(cohere_pid, &st, WNOHANG) == cohere_pid) { cohere_pid = -1; break; }
+      usleep(25000);
+    }
+    if (cohere_pid > 0) { kill(cohere_pid, SIGKILL); waitpid(cohere_pid, &st, 0); cohere_pid = -1; }
+    cohere_port = 0;
+  }
   if (engine && !busy) { psionic_parakeet_close(engine); engine = NULL; }
   return 0;
 }

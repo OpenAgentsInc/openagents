@@ -1,0 +1,134 @@
+// Local Cohere Transcribe 2 (Nano 450M & 2B) via Psionic's `psionic-transcribe-serve` CLI mode (#14456).
+#load "parakeet-rules.coax";
+#load "@coax/sys/openagents-paths.coax";
+
+tr_cohere_engine :: (out: [] u8) -> string {
+  override := proc_getenv("OPENAGENTS_TRANSCRIBE_CLI", out);
+  if override != "" { return override; }
+  sr: [1024] u8; root := source_root(sr[..]);
+  if root != "" {
+    p0: [1200] u8;
+    b0 := fs_join(root, "apps/desktop/resources/psionic/darwin-arm64/psionic-transcribe-serve", p0[..]);
+    if fs_kind(b0) == FS_FILE {
+      if b0.count <= out.count { for i: 0..<b0.count { out[i] = b0[i]; } return cast(string) out[0..<b0.count]; }
+    }
+    p1: [1200] u8;
+    b1 := fs_join(root, "vendor/psionic/psionic/build/psionic-transcribe-serve", p1[..]);
+    if fs_kind(b1) == FS_FILE {
+      if b1.count <= out.count { for i: 0..<b1.count { out[i] = b1[i]; } return cast(string) out[0..<b1.count]; }
+    }
+  }
+  h: [1024] u8;
+  installed := oa_path(home(h[..]), "bin/psionic-transcribe-serve", out);
+  if fs_kind(installed) == FS_FILE { return installed; }
+  if root != "" {
+    p2: [1200] u8;
+    script := fs_join(root, "vendor/psionic/psionic/platform/transcribe-build.sh", p2[..]);
+    if fs_kind(script) == FS_FILE {
+      d: [1200] u8; dir := fs_join(root, "vendor/psionic/psionic/build", d[..]);
+      tool_errln("transcribe: building Psionic Cohere Transcribe 2");
+      argv := [3] string.["bash", script, dir];
+      o: [4096] u8; e: [8192] u8;
+      got := proc_run(argv[..], 600000, o[..], e[..]);
+      if got.started == 0 && got.status == 0 && !got.timed_out {
+        return fs_join(dir, "psionic-transcribe-serve", out);
+      }
+    }
+  }
+  return "";
+}
+
+tr_cohere_model :: (tier: string, out: [] u8) -> string {
+  env: [1024] u8;
+  s := proc_getenv("OPENAGENTS_COHERE_MODEL", env[..]);
+  if s != "" {
+    if s.count > out.count { return ""; }
+    for i: 0..<s.count { out[i] = s[i]; }
+    return cast(string) out[0..<s.count];
+  }
+  sub := ifx tier == "2b" then "cohere-transcribe-2/2b" else "cohere-transcribe-2/nano";
+  h: [1024] u8; c: [1024] u8;
+  return oa_models_path(home(h[..]), proc_getenv("OPENAGENTS_MODEL_CACHE", c[..]), sub, out);
+}
+
+tr_cohere_models :: (r: [] Rep) -> int {
+  pn: [1200] u8; nano := tr_cohere_model("nano", pn[..]);
+  p2: [1200] u8; big := tr_cohere_model("2b", p2[..]);
+  a: [1300] u8; b: [1300] u8; c: [1300] u8; d: [1300] u8;
+  nano_ok := fs_kind(fs_join(nano, "model.safetensors", a[..])) == FS_FILE && fs_kind(fs_join(nano, "tokenizer.json", b[..])) == FS_FILE;
+  big_ok := fs_kind(fs_join(big, "model.safetensors", c[..])) == FS_FILE && fs_kind(fs_join(big, "tokenizer.json", d[..])) == FS_FILE;
+  rep_str(r, "backend", "cohere");
+  rep_str(r, "default_model", "cohere-transcribe-2.0-nano");
+  rep_str(r, "nano_path", nano);
+  rep_str(r, "nano_status", ifx nano_ok then "installed" else "missing (download via OpenAgents Desktop or Hugging Face CohereLabs/cohere-transcribe-2.0-nano)");
+  rep_str(r, "2b_path", big);
+  rep_str(r, "2b_status", ifx big_ok then "installed" else "missing (optional; CohereLabs/cohere-transcribe-2.0)");
+  return rep_done(r, EXIT_OK);
+}
+
+tr_cohere :: (a: [] Args, r: [] Rep, file: string) -> int {
+  format := tr_format(args_has(a, "--text"), args_has(a, "--srt"), args_has(a, "--vtt"), r[0].json);
+  mode := args_value(a, "--mode", "clean");
+  quant := args_value(a, "--quant", "bf16");
+  tier := args_value(a, "--model", "nano");
+  language := args_value(a, "--language", "auto");
+  st := tr_cohere_options(format, mode, quant, tier);
+  if st == 1 { return fail(r, EXIT_USAGE, "Cohere Transcribe 2 supports --text, --json, --srt or --vtt; pick at most one"); }
+  if st == 2 { return fail(r, EXIT_USAGE, "--mode is clean or verbatim"); }
+  if st == 3 { return fail(r, EXIT_USAGE, "--quant is bf16 or q8_0"); }
+  if st == 4 { return fail(r, EXIT_USAGE, "--model is nano (default, 450M) or 2b"); }
+  if !tr_language_ok(language) { return fail(r, EXIT_USAGE, "--language is auto or a supported 2-letter code (en, es, fr, de, it, pt, nl, pl, el, zh, ja, ko, vi, ar)"); }
+  if fs_kind(file) != FS_FILE { return fail(r, EXIT_NOT_FOUND, "no such audio file"); }
+
+  mb: [1200] u8;
+  model := args_value(a, "--model-dir", "");
+  if model == "" { model = tr_cohere_model(tier, mb[..]); }
+  if fs_kind(model) != FS_DIR {
+    return fail(r, EXIT_NOT_FOUND, "Cohere Transcribe 2 model directory missing: use --model-dir DIR or OPENAGENTS_COHERE_MODEL");
+  }
+  eb: [1200] u8;
+  engine := tr_cohere_engine(eb[..]);
+  if engine == "" {
+    return fail(r, EXIT_FAIL, "psionic-transcribe-serve not found (set OPENAGENTS_TRANSCRIBE_CLI or build with psionic/platform/transcribe-build.sh)");
+  }
+
+  is_wav := file.count > 4 && (cast(string) file[file.count - 4..<file.count] == ".wav" || cast(string) file[file.count - 4..<file.count] == ".WAV");
+  temp: [1024] u8; wav: [1200] u8; tmp := ""; input := file; err: [8192] u8;
+  if !is_wav {
+    tmp = fs_temp("openagents-cohere", temp[..]);
+    if tmp == "" { return fail(r, EXIT_FAIL, "cannot make a temporary audio directory"); }
+    input = fs_join(tmp, "audio.wav", wav[..]);
+    code := tr_decode(file, input, err[..]);
+    if code != EXIT_OK {
+      rm := fs_remove(tmp);
+      return fail(r, code, "ffmpeg could not decode audio for Cohere Transcribe 2");
+    }
+  }
+
+  argv: [16] string;
+  np := 0;
+  argv[np] = engine; np += 1;
+  argv[np] = "--model-dir"; np += 1; argv[np] = model; np += 1;
+  argv[np] = "--transcribe"; np += 1; argv[np] = input; np += 1;
+  argv[np] = "--mode"; np += 1; argv[np] = mode; np += 1;
+  argv[np] = "--language"; np += 1; argv[np] = language; np += 1;
+  argv[np] = "--quant"; np += 1; argv[np] = quant; np += 1;
+  if args_has(a, "--timestamps") || format == 1 || format == 2 {
+    argv[np] = "--timestamps"; np += 1;
+  }
+  if format == 3 { argv[np] = "--json"; np += 1; }
+  else if format == 1 { argv[np] = "--srt"; np += 1; }
+  else if format == 2 { argv[np] = "--vtt"; np += 1; }
+
+  output: [4194304] u8;
+  got := proc_run(argv[0..<np], 840000, output[..], err[..]);
+  if tmp != "" { rm := fs_remove(tmp); }
+  if got.started != 0 || got.status != 0 || got.timed_out || got.cut {
+    if got.err_n > 0 { tool_err(cast(string) err[0..<got.err_n]); }
+    return fail(r, EXIT_FAIL, "psionic-transcribe-serve failed");
+  }
+  if got.err_n > 0 { tool_err(cast(string) err[0..<got.err_n]); }
+  print("%", cast(string) output[0..<got.out_n]);
+  if got.out_n > 0 && output[got.out_n - 1] != '\n' { print("\n"); }
+  return EXIT_OK;
+}

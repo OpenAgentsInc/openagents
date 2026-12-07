@@ -49,6 +49,42 @@ dc_capture_name :: (kind: int) -> string #effects(all) {
   #assert dc_capture_name(0) == "" && dc_capture_name(6) == "" && dc_capture_name(-1) == "";
 }
 
+// ---- speech recognition backend (#14456) ----
+// "" and "cohere" select Psionic Cohere Transcribe 2 (default).
+// "parakeet" keeps the pinned Parakeet v3 recognizer (and --terms).
+DC_BACKEND_PARAKEET :: 0; DC_BACKEND_COHERE :: 1; DC_BACKEND_UNKNOWN :: -1;
+dc_backend :: (name: string) -> int #effects(all) {
+  if name == "" || name == "cohere" { return DC_BACKEND_COHERE; }
+  if name == "parakeet" { return DC_BACKEND_PARAKEET; }
+  return DC_BACKEND_UNKNOWN;
+}
+
+DC_MODE_CLEAN :: 0; DC_MODE_VERBATIM :: 1;
+dc_mode :: (name: string) -> int #effects(all) {
+  if name == "" || name == "clean" { return DC_MODE_CLEAN; }
+  if name == "verbatim" { return DC_MODE_VERBATIM; }
+  return -1;
+}
+
+DC_TIER_NANO :: 0; DC_TIER_2B :: 1;
+dc_model_tier :: (name: string) -> int #effects(all) {
+  if name == "" || name == "nano" { return DC_TIER_NANO; }
+  if name == "2b" { return DC_TIER_2B; }
+  return -1;
+}
+
+#test "dictation backend defaults to cohere with parakeet compatibility" {
+  #assert dc_backend("") == DC_BACKEND_COHERE && dc_backend("cohere") == DC_BACKEND_COHERE && dc_backend("parakeet") == DC_BACKEND_PARAKEET;
+  #assert DC_BACKEND_COHERE == 1 && DC_BACKEND_PARAKEET == 0 && DC_BACKEND_UNKNOWN == -1;
+  for bad: [4] string.["Cohere", "whisper", "psionic", "auto"] { #assert dc_backend(bad) == DC_BACKEND_UNKNOWN; }
+  #assert dc_mode("") == DC_MODE_CLEAN && dc_mode("clean") == DC_MODE_CLEAN && dc_mode("verbatim") == DC_MODE_VERBATIM;
+  #assert DC_MODE_CLEAN == 0 && DC_MODE_VERBATIM == 1;
+  for bad: [3] string.["Clean", "raw", "plain"] { #assert dc_mode(bad) == -1; }
+  #assert dc_model_tier("") == DC_TIER_NANO && dc_model_tier("nano") == DC_TIER_NANO && dc_model_tier("2b") == DC_TIER_2B;
+  #assert DC_TIER_NANO == 0 && DC_TIER_2B == 1;
+  for bad: [3] string.["Nano", "2B", "large"] { #assert dc_model_tier(bad) == -1; }
+}
+
 // ---- recognition device ----
 // "" is the GPU everywhere: Metal on macOS, CUDA on Linux (GitHub #12672).
 // The CPU is slow there (8 to 15 times the audio's length) and is used only
