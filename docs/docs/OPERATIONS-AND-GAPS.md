@@ -57,11 +57,12 @@ Merging to `OpenAgentsInc/openagents` `main` does **not** deploy Docs to product
 - **Staging Convex (`convex-staging.openagents.com`):** Deployed additively; live CRUD, step application, stale-version refusal, image upload + retrieval, and `people` ACL isolation verified against the real backend.
 - **Real-storage web rendering:** Local web server backed by staging Convex rendered the published Arena Hall showcase doc (`"The system you described"`, all 8 screenshots, headings, lists, captions) cleanly at `1440px`.
 - **Production Convex & `openagents.com`:** Additive Convex deploy succeeded; `openagents.com` pinned core `714006dae1` (commit `65d3412`) and built cleanly on Vercel; Arena Hall doc published live in production with `access: "people"` restricted to 2 accounts (verified non-member gets `"not found"`).
+- **Live production browser persistence & edge auth (verified 2026-12-07):** Unauthenticated page requests return `302` → `/login?next=...` (`cache-control: no-store`); unauthenticated REST calls return `401`; all 8 signed image URLs return `HTTP 200`; and 4 real browser ProseMirror `replace` steps (`v2`–`v5`) persisted cleanly to `teamDocSteps` and `teamDocs.docJson`.
 - **Automated tests:** All Docs-specific unit, Convex/server, DOM play, and shell tests pass (1,249 web tests passing at release; the 1 red test on `main`, `MultiRuntimeOrchestration.play.test.ts`, was unrelated and caused by `#14457` locking Agent Q).
 
 ### Not Yet Verified
 
-- **Live browser Convex WebSocket push (`TeamDocsLayersConvex`):** Because the deployment agent could not log in as a real user on `openagents.com` and local testing fell back to 2-second REST polling, the push-based Convex subscription path (`reactiveQuery` on `teamDocs:list` and `teamDocs:stepsSince`, plus direct browser `generateImageUploadUrl` → `attachImage`) has **not** yet been verified end-to-end in a real signed-in browser session.
+- **Simultaneous two-browser Convex WebSocket push (`TeamDocsLayersConvex`):** Single-browser live editing (`v2`–`v5`) is confirmed in production, while concurrent two-user real-time WebSocket step push has not yet been observed with two simultaneous `clientId`s.
 - **Built iOS / Android binaries:** Mobile shell integration shares `OpenAgentsApp`, but native iOS/Android builds were not run for `#14466`.
 
 ---
@@ -78,28 +79,23 @@ Merging to `OpenAgentsInc/openagents` `main` does **not** deploy Docs to product
    - `GET /api/teams/:id/docs/:docId/steps` and `POST /api/teams/:id/docs/:docId/steps` are declared with `authScope: "team_member"` in `TEAM_DOCS_ROUTE_SPECS` ([apps/web/src/server/routes/teamDocsRoutes.ts](../../apps/web/src/server/routes/teamDocsRoutes.ts)), but were not added alongside the original 6 routes in `API_ROUTE_AUTH_POLICY` in [apps/web/src/server/routes/routeAuth.ts](../../apps/web/src/server/routes/routeAuth.ts).
 4. **Presence rings not built:**
    - The initial product goal specified showing active viewers/editors as rings in the header, but no presence heartbeat table, query, or header ring UI exists yet.
+5. **Pre-hydration `/login?next=...` SSR race:**
+   - Raw SSR HTML on `/login?next=/teams/:teamId/docs/:docId` renders `next=%2Fchat` on the Google/Apple OAuth links until `LoginPage.ts` hydrates and reads `window.location.search`. Clicking OAuth before JS hydrates redirects to `/chat` instead of the doc.
 
 ### P1 — Architectural & Security Hardening Limits
 
-5. **`list` reads full `docJson` payloads (scaling ceiling):**
-   - `teamDocs:list` queries `teamDocs` via `by_team_updated` (`.take(500)`), reading every doc's full `docJson` (up to `900 KB` each). Large teams with many large docs could hit Convex's per-query read byte limit. **Mitigation path:** split `docJson` out into a separate `teamDocBodies` table keyed by `docId` so `teamDocs` remains a lightweight metadata table.
-6. **Orphaned image blobs are never garbage-collected:**
-   - Images uploaded to `teamDocImages` / Convex `_storage` remain stored forever even if removed from the document or if the doc is archived. **Mitigation path:** periodic GC job checking `teamDocImageIds(docJson)` (with a grace window for in-flight uploads and archived docs).
-7. **`attachImage` trusts client-reported `mimeType` and `byteLength`:**
-   - The REST route (`POST /api/teams/:id/docs/:docId/images`) validates actual decoded bytes before uploading, but direct Convex `teamDocs:attachImage` validates only the caller-supplied `mimeType` and `byteLength` arguments after verifying the blob exists. **Mitigation path:** inspect `_storage` system table metadata (`storage.getMetadata(storageId)`) inside `attachImageForAccount` to enforce authoritative `contentType` and `size`.
-8. **Desktop & Phone shells poll REST every 2 seconds instead of subscribing via Convex:**
-   - `AppTeamDocsLayers` tunnels REST calls through native `cloudApi` RPC and polls at `2000ms` (backing off to `8000ms`), adding up to 2s latency compared to Web's live Convex WebSocket push.
-9. **Staging housekeeping & secret hygiene follow-up:**
+6. **`list` reads full `docJson` payloads (scaling ceiling):**
+   - `teamDocs:list` queries `teamDocs` via `by_team_updated` (`.take(500)`), reading every doc's full `docJson` (up to `900 KB` each). Large teams with many large docs could hit Convex's per-query read byte limit. **Mitigation path:** split `docJson` out into a separate `teamDocBodies` table keyed by `docId` so `teamDocs` remains a lightweight metadata table (Wave D5).
+7. **Orphaned image blobs are never garbage-collected:**
+   - Images uploaded to `teamDocImages` / Convex `_storage` remain stored forever even if removed from the document or if the doc is archived. **Mitigation path:** periodic GC job checking `teamDocImageIds(docJson)` with a grace window (Wave D5).
+8. **`attachImage` trusts client-reported `mimeType` and `byteLength`:**
+   - The REST route (`POST /api/teams/:id/docs/:docId/images`) validates actual decoded bytes before uploading, but direct Convex `teamDocs:attachImage` validates only the caller-supplied `mimeType` and `byteLength` arguments after verifying the blob exists. **Mitigation path:** inspect `_storage` system table metadata (`storage.getMetadata(storageId)`) inside `attachImageForAccount` (Wave D0).
+9. **Desktop & Phone shells poll REST every 2 seconds instead of subscribing via Convex:**
+   - `AppTeamDocsLayers` tunnels REST calls through native `cloudApi` RPC and polls at `2000ms` (backing off to `8000ms`), adding up to 2s latency compared to Web's live Convex WebSocket push (Wave D5).
+10. **Staging housekeeping & secret hygiene follow-up:**
    - Two throwaway teams and three test docs remain on `convex-staging.openagents.com` from the 2026-12-07 rehearsal.
    - Part of the staging admin key was echoed into a local agent transcript during rehearsal; rotating the staging Convex instance secret invalidates it if desired.
 
-### P2 — Intentionally Deferred Beyond v1 (Roadmap)
+### P2 — Post-v1 Roadmap
 
-- **Archive management UI:** The API supports `archived: false` (unarchive) and `get` still loads archived docs by ID, but the UI has no "Archived docs" view or restore control.
-- **Personal (non-team) docs:** Docs currently require a `teamId`; Personal workspaces hide the Docs surface.
-- **Version history UI:** `teamDocSteps` already stores the newest 2,000 steps per doc (with `accountId` and `createdMs`), laying the foundation for a revision history viewer, which is not yet built.
-- **Comments & inline discussions**
-- **Live presence cursors & selections**
-- **Richer block types:** Tables, checklists/task items, callouts, and embeds of live OpenAgents app screens
-- **Import / Export:** Markdown import/export and PDF export
-- **CLI & Agent SDK ergonomics:** First-class `openagents docs` CLI subcommands and an Agent Q built-in tool wrapping the REST API (currently agents call the REST routes directly).
+All planned post-v1 capabilities—chat-native living docs & non-locking concurrent agent co-editing, inline comments & `@Agent` threads, presence & version history UI, multi-tab docs, tables, data-backed charts/diagrams/timelines, page width toggle, templates, personal docs, per-doc `viewer`/`commenter`/`editor`/`owner` roles, external/group/link sharing, org governance, multi-format export (`.md`, `.pdf`, `.docx`, Google Docs, slides), and full keyboard/screen-reader accessibility—are specified in **[ROADMAP-AND-PLAN.md](ROADMAP-AND-PLAN.md)** (Waves D0–D5).

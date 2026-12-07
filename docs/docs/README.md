@@ -16,7 +16,8 @@
 | **[DATA-AND-SCHEMA.md](DATA-AND-SCHEMA.md)** | Access-control rules, numeric limits, wire types, Convex/Confect tables and indexes, and the shared ProseMirror document schema |
 | **[SYNC-AND-API.md](SYNC-AND-API.md)** | Server-authoritative live editing protocol (`prosemirror-collab`), conflict/reset/offline state machine, dual-transport client layer, Convex functions (`teamDocs:*`), and REST API (`/api/teams/:id/docs*`) |
 | **[UI-AND-SURFACES.md](UI-AND-SURFACES.md)** | Darklit visual design contract, ProseMirror editor UX, screens and components, platform surface matrix (Web, Desktop, Phone, `/library`), and header/navigation integration |
-| **[OPERATIONS-AND-GAPS.md](OPERATIONS-AND-GAPS.md)** | Test suites, production deployment runbook, staging/production verification receipts, known bugs and architectural limits, and prioritized post-v1 roadmap |
+| **[OPERATIONS-AND-GAPS.md](OPERATIONS-AND-GAPS.md)** | Test suites, production deployment runbook, staging/production verification receipts, and known v1 bugs & architectural limits |
+| **[ROADMAP-AND-PLAN.md](ROADMAP-AND-PLAN.md)** | Phased post-v1 engineering plan (Waves D0–D5): launch polish, chat-native agent co-editing, inline comments & presence, multi-tab docs/tables/visuals, personal scope & external sharing, export, scale, and full keyboard accessibility |
 
 ---
 
@@ -162,10 +163,6 @@ All initial v1 implementation commits landed on `main` on 2026-12-07:
 
 ## 5. High-Level Status Summary
 
-- **Live in production:** Convex tables/functions deployed to staging and production (`openagents.com` pinned at `714006dae1`); REST API, image storage, ACL isolation, and rendering verified end-to-end against real Convex; Arena Hall showcase doc published live.
-- **Unverified in production:** Browser-native Convex WebSocket push (`TeamDocsLayersConvex`) under a real logged-in user session has not yet been exercised end-to-end (only the REST server path and unit/memory tests have been verified).
-- **Immediate known gaps (see [OPERATIONS-AND-GAPS.md](OPERATIONS-AND-GAPS.md) for details):**
-  1. Web header omits the doc title when the sidebar is open / before team context readiness settles.
-  2. Web sidebar has no `Docs` row (unlike Desktop/Phone shells, which do).
-  3. The two REST steps routes (`GET/POST /api/teams/:id/docs/:docId/steps`) are not yet listed in `API_ROUTE_AUTH_POLICY` in `routeAuth.ts`.
-  4. Header presence rings are not yet implemented.
+- **Live in production:** Convex tables/functions deployed to staging and production (`openagents.com` pinned at `714006dae1`); REST API, all 8 signed image URLs (`HTTP 200`), ACL isolation, and live single-browser ProseMirror step persistence (`v2`–`v5`) verified on the live Arena Hall doc.
+- **Unverified in production:** Simultaneous two-browser real-time Convex WebSocket push (`TeamDocsLayersConvex`) and native iOS/Android builds.
+- **Immediate P0 gaps & post-v1 plan:** See [OPERATIONS-AND-GAPS.md](OPERATIONS-AND-GAPS.md) for current defects (Web header title visibility with sidebar open, missing Web sidebar `Docs` row, missing `API_ROUTE_AUTH_POLICY` entries for `/steps`, `/login?next=...` pre-hydration SSR race, and unbuilt header presence rings) and **[ROADMAP-AND-PLAN.md](ROADMAP-AND-PLAN.md)** for the complete Waves D0–D5 execution plan.
