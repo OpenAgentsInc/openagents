@@ -81,6 +81,9 @@
 
 .oa-swarm-rate {
   color: var(--oa-ink-muted);
+  font-size: var(--text-ui);
+  line-height: var(--text-ui--line-height);
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
