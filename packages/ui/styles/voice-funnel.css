@@ -11,26 +11,6 @@
   overflow: hidden;
 }
 
-.oa-voice-topbar {
-  flex: 0 0 auto;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--color-border-subtle);
-  background-color: var(--color-surface);
-}
-
-.oa-voice-identity {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
 .oa-voice-title {
   font-size: 14px;
   font-weight: 600;
@@ -83,17 +63,6 @@
 .oa-voice-banner {
   flex: 0 0 auto;
   margin: 10px 20px 0;
-}
-
-.oa-voice-stage {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 18px;
-  padding: 28px 20px 16px;
-  overflow: hidden;
 }
 
 .oa-voice-orb-section {
@@ -427,7 +396,6 @@
 .oa-sarah-page .oa-voice-transcript,
 .oa-sarah-page .oa-voice-turn,
 .oa-sarah-page .oa-voice-action-card,
-.oa-sarah-page .oa-input-root,
 .oa-sarah-page .oa-select-control,
 .oa-sarah-page button,
 .oa-sarah-page a[data-testid],
