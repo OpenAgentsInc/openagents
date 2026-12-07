@@ -66,7 +66,10 @@ interface NodeBase {
   readonly icon?: IconName | undefined
   readonly disabled?: boolean | undefined
 }
-export interface ConnectorTreeLeafNode extends NodeBase {}
+/** Level 3. `children` is refused: the tree has 3 levels. */
+export interface ConnectorTreeLeafNode extends NodeBase {
+  readonly children?: never
+}
 export interface ConnectorTreeBranchNode extends NodeBase {
   readonly children?: AtMost6<ConnectorTreeLeafNode> | undefined
 }
