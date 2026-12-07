@@ -675,7 +675,8 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* play.expect(Locator.testId("environment-picker-btn")).toExist()
           const teamEnvText = textOf(play.root.get(Locator.testId("environment-picker-btn")))
           expect(teamEnvText).toContain("Graphene Grotto")
-          expect(teamEnvText).toContain("3 repos")
+          // The repo count sits beside the folder chip, not inside it.
+          expect(textOf(play.root.get(Locator.testId("oa-composer-subbar")))).toContain("3 repos")
 
           // 4. Open /environments inside Graphene Grotto team: shows team envs, hides Personal Lab,
           //    and creating a new environment scopes it to team_graphene
