@@ -3,13 +3,13 @@ import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { formatUsdFromMicros } from "@openagentsinc/shared/slack-agent.ts"
+import { RingGlyph } from "../RingGlyph.ts"
 import {
-  Badge,
   Button,
-  EmptyMessage,
   Input,
   SegmentedControl
 } from "../primitives/index.ts"
+import { SettingsAdvanced, SettingsNote, toggleSettingsAdvanced } from "./SettingsSection.ts"
 
 export const SlackOpsAutomationSummary = Schema.Struct({
   automationId: Schema.String,
@@ -121,7 +121,9 @@ export const TeamSlackOperationsSubpanelModel = Schema.Struct({
   wsRepo: Schema.String,
   wsVcpus: Schema.String,
   memSubject: Schema.String,
-  memText: Schema.String
+  memText: Schema.String,
+  /** Open `Advanced` folds, by id. The fold's trigger is `advanced-slack-ops`. */
+  advancedOpen: Schema.Array(Schema.String)
 })
 
 export const TeamSlackOperationsSubpanelMessage = UiSchema.TaggedEnum({
@@ -146,7 +148,8 @@ export const TeamSlackOperationsSubpanelMessage = UiSchema.TaggedEnum({
   UpdatedMemText: { value: Schema.String },
   ClickedStoreMemory: {},
   ClickedForgetMemory: { memoryId: Schema.String },
-  ClickedRestoreMemory: { memoryId: Schema.String }
+  ClickedRestoreMemory: { memoryId: Schema.String },
+  ToggledAdvanced: { id: Schema.String, open: Schema.Boolean }
 })
 
 export const TeamSlackOperationsSubpanelEvents = UiSchema.TaggedEnum({
@@ -186,7 +189,8 @@ export const TeamSlackOperationsSubpanel = Html.component({
     wsRepo: "openagentsinc/openagents",
     wsVcpus: "4",
     memSubject: "",
-    memText: ""
+    memText: "",
+    advancedOpen: []
   }),
 
   update: {
@@ -258,7 +262,9 @@ export const TeamSlackOperationsSubpanel = Html.component({
     ClickedForgetMemory: ($, { memoryId }) =>
       $.emit(TeamSlackOperationsSubpanelEvents.RequestedForgetMemory({ memoryId })),
     ClickedRestoreMemory: ($, { memoryId }) =>
-      $.emit(TeamSlackOperationsSubpanelEvents.RequestedRestoreMemory({ memoryId }))
+      $.emit(TeamSlackOperationsSubpanelEvents.RequestedRestoreMemory({ memoryId })),
+    ToggledAdvanced: ($, { id, open }) =>
+      $.evolve({ advancedOpen: toggleSettingsAdvanced($.model.advancedOpen, id, open) })
   },
 
   view: (h, model) => {
@@ -268,17 +274,14 @@ export const TeamSlackOperationsSubpanel = Html.component({
 
     return h.div
       .attrs({ "data-testid": "slack-operations-subpanel" })
-      .class("flex flex-col gap-4 rounded-xl border border-subtle bg-surface-secondary p-4")
-      .children(
-        h.div.class("flex flex-wrap items-center justify-between gap-2").children(
-          h.div.class("flex flex-col gap-0.5").children(
-            h.span.class("text-xs font-semibold text-primary").children(
-              "Autonomous Operations, Memory, Snapshots & Provider Catalog"
-            ),
-            h.span.class("text-xs text-tertiary").children(
-              "Manage Watches & Automations, Zero-Secret Service Accounts, Prewarmed Workspace Snapshots, Scoped Memories, and Code ROI."
-            )
-          ),
+      .class("oa-slack-ops")
+      .children(SettingsAdvanced(h, {
+        id: "slack-ops",
+        label: "Operations",
+        openIds: model.advancedOpen,
+        onToggle: (id, open) => TeamSlackOperationsSubpanelMessage.ToggledAdvanced({ id, open }),
+        children: [
+        h.div.class("oa-slack-ops-tabs").children(
           SegmentedControl(h, {
             key: "ops-tabs",
             value: model.activeTab,
@@ -354,30 +357,25 @@ export const TeamSlackOperationsSubpanel = Html.component({
                       disabled: props.busy,
                       attrs: { "data-testid": "slack-ops-create-auto-btn" },
                       onClick: TeamSlackOperationsSubpanelMessage.ClickedCreateAutomation(),
-                      children: "Save Scheduled Automation"
+                      children: "Save automation"
                     })
                   )
                 : null,
               ops.automations.length === 0 && ops.watches.length === 0
-                ? EmptyMessage(h, {
-                    description: "No active automations or thread watches yet."
-                  })
+                ? SettingsNote(h, { text: "No automations or watches yet." })
                 : h.div.class("flex flex-col gap-1.5").children(
                     ...ops.automations.map((a) =>
                       h.div
                         .key(a.automationId)
                         .class(
-                          "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-subtle bg-surface-primary px-3 py-2 text-xs"
+                          "oa-slack-ops-row"
                         )
                         .children(
                           h.div.class("flex flex-wrap items-center gap-2").children(
-                            Badge(h, {
-                              color: a.status === "active" ? "success" : "warning",
-                              variant: "soft",
-                              size: "sm",
-                              children: a.status
-                            }),
-                            h.span.class("font-medium text-primary").children(a.title),
+                            RingGlyph(h, a.status === "active"
+                              ? { state: "semantic", tone: "ok", label: a.status }
+                              : { state: "semantic", tone: "warn", label: a.status }),
+                            h.span.class("oa-slack-ops-name").children(a.title),
                             h.span.class("text-secondary").children(`-> ${a.destinationChannelId}`),
                             h.span.class("text-tertiary").children(`(${a.credentialMode})`)
                           ),
@@ -398,17 +396,12 @@ export const TeamSlackOperationsSubpanel = Html.component({
                       h.div
                         .key(w.watchId)
                         .class(
-                          "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-subtle bg-surface-primary px-3 py-2 text-xs"
+                          "oa-slack-ops-row"
                         )
                         .children(
                           h.div.class("flex flex-wrap items-center gap-2").children(
-                            Badge(h, {
-                              color: "info",
-                              variant: "soft",
-                              size: "sm",
-                              children: `watch:${w.provider}`
-                            }),
-                            h.span.class("font-medium text-primary").children(w.resourceId),
+                            RingGlyph(h, { state: "working", label: `Watching ${w.provider}` }),
+                            h.span.class("oa-slack-ops-name").children(w.resourceId),
                             h.span.class("text-tertiary").children(w.intent)
                           ),
                           props.canManage
@@ -419,7 +412,7 @@ export const TeamSlackOperationsSubpanel = Html.component({
                                 onClick: TeamSlackOperationsSubpanelMessage.ClickedCancelWatch({
                                   watchId: w.watchId
                                 }),
-                                children: "Cancel Watch"
+                                children: "Cancel"
                               })
                             : null
                         )
@@ -450,7 +443,7 @@ export const TeamSlackOperationsSubpanel = Html.component({
                     }),
                     Input(h, {
                       value: model.wsVcpus,
-                      placeholder: "vCPUs (2 GB RAM each)",
+                      placeholder: "4",
                       size: "sm",
                       ariaLabel: "Sandbox vCPUs",
                       onInput: (value) =>
@@ -467,7 +460,7 @@ export const TeamSlackOperationsSubpanel = Html.component({
                       disabled: props.busy,
                       attrs: { "data-testid": "slack-ops-create-snapshot-btn" },
                       onClick: TeamSlackOperationsSubpanelMessage.ClickedCreateWorkspaceRecipe(),
-                      children: "Warm Zero-Secret Workspace Snapshot"
+                      children: "Warm snapshot"
                     })
                   )
                 : null,
@@ -475,17 +468,12 @@ export const TeamSlackOperationsSubpanel = Html.component({
                 h.div
                   .key(w.workspaceId)
                   .class(
-                    "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-subtle bg-surface-primary px-3 py-2 text-xs"
+                    "oa-slack-ops-row"
                   )
                   .children(
                     h.div.class("flex flex-wrap items-center gap-2").children(
-                      h.span.class("font-medium text-primary").children(w.name),
-                      Badge(h, {
-                        color: "secondary",
-                        variant: "outline",
-                        size: "sm",
-                        children: `${w.vcpus} vCPU (${w.vcpus * 2} GB)`
-                      }),
+                      h.span.class("oa-slack-ops-name").children(w.name),
+                      h.span.class("text-tertiary").children(`${w.vcpus} vCPU, ${w.vcpus * 2} GB`),
                       w.snapshotId
                         ? h.span.class("text-tertiary").children(
                             `snapshot ${w.snapshotId} · profile ${w.profileHash ?? ""}`
@@ -495,8 +483,8 @@ export const TeamSlackOperationsSubpanel = Html.component({
                   )
               ),
               h.div.class("flex flex-col gap-2 pt-2").children(
-                h.span.class("text-xs font-medium text-primary").children(
-                  "Shared Service Accounts (Host-Only Token Injection)"
+                h.h4.class("oa-slack-agent-subhead").children(
+                  "Service accounts"
                 ),
                 props.canManage
                   ? h.div.class("flex flex-wrap items-center gap-2").children(
@@ -522,7 +510,7 @@ export const TeamSlackOperationsSubpanel = Html.component({
                         variant: "outline",
                         size: "xs",
                         onClick: TeamSlackOperationsSubpanelMessage.ClickedConnectServiceAccount(),
-                        children: "Connect Service Account"
+                        children: "Connect"
                       })
                     )
                   : null,
@@ -530,7 +518,7 @@ export const TeamSlackOperationsSubpanel = Html.component({
                   h.div
                     .key(sa.pluginName)
                     .class(
-                      "flex items-center justify-between rounded-lg border border-subtle bg-surface-primary px-3 py-2 text-xs"
+                      "oa-slack-ops-row"
                     )
                     .children(
                       h.span.class("text-primary").children(
@@ -596,7 +584,7 @@ export const TeamSlackOperationsSubpanel = Html.component({
                       size: "xs",
                       disabled: props.busy,
                       onClick: TeamSlackOperationsSubpanelMessage.ClickedStoreMemory(),
-                      children: "Save & Retire Contradictions"
+                      children: "Save memory"
                     })
                   )
                 : null,
@@ -605,11 +593,11 @@ export const TeamSlackOperationsSubpanel = Html.component({
                   h.div
                     .key(m.memoryId)
                     .class(
-                      "flex flex-wrap items-center justify-between gap-2 rounded-lg border border-subtle bg-surface-primary px-3 py-2 text-xs"
+                      "oa-slack-ops-row"
                     )
                     .children(
                       h.div.class("flex flex-col gap-0.5").children(
-                        h.span.class("font-medium text-primary").children(
+                        h.span.class("oa-slack-ops-name").children(
                           `[${m.subjectKey}] ${m.text}`
                         ),
                         m.archivedReason
@@ -646,30 +634,30 @@ export const TeamSlackOperationsSubpanel = Html.component({
 
         model.activeTab === "code"
           ? h.div.class("flex flex-col gap-3").children(
-              h.div.class("grid grid-cols-2 gap-3 sm:grid-cols-4").children(
-                h.div.class("rounded-lg border border-subtle bg-surface-primary p-3").children(
-                  h.span.class("text-xs text-tertiary").children("Pull Requests"),
-                  h.div.class("text-sm font-semibold text-primary").children(
+              h.div.class("oa-slack-ops-stats").children(
+                h.div.class("oa-slack-ops-stat").children(
+                  h.span.class("text-xs text-tertiary").children("Pull requests"),
+                  h.div.class("oa-slack-ops-value").children(
                     `${ops.codeAnalytics.mergedPullRequests} / ${ops.codeAnalytics.totalPullRequests} merged`
                   )
                 ),
-                h.div.class("rounded-lg border border-subtle bg-surface-primary p-3").children(
-                  h.span.class("text-xs text-tertiary").children("Merge Rate"),
-                  h.div.class("text-sm font-semibold text-primary").children(
+                h.div.class("oa-slack-ops-stat").children(
+                  h.span.class("text-xs text-tertiary").children("Merge rate"),
+                  h.div.class("oa-slack-ops-value").children(
                     `${ops.codeAnalytics.overallMergeRatePct}%`
                   )
                 ),
-                h.div.class("rounded-lg border border-subtle bg-surface-primary p-3").children(
-                  h.span.class("text-xs text-tertiary").children("Median Merge Time"),
-                  h.div.class("text-sm font-semibold text-primary").children(
+                h.div.class("oa-slack-ops-stat").children(
+                  h.span.class("text-xs text-tertiary").children("Median merge"),
+                  h.div.class("oa-slack-ops-value").children(
                     ops.codeAnalytics.overallMedianMergeTimeMs !== null
                       ? `${Math.round(ops.codeAnalytics.overallMedianMergeTimeMs / 60_000)}m`
                       : "—"
                   )
                 ),
-                h.div.class("rounded-lg border border-subtle bg-surface-primary p-3").children(
-                  h.span.class("text-xs text-tertiary").children("Code Change Spend"),
-                  h.div.class("text-sm font-semibold text-primary").children(
+                h.div.class("oa-slack-ops-stat").children(
+                  h.span.class("text-xs text-tertiary").children("Spend"),
+                  h.div.class("oa-slack-ops-value").children(
                     formatUsdFromMicros(ops.codeAnalytics.totalCostUsdMicros)
                   )
                 )
@@ -678,10 +666,10 @@ export const TeamSlackOperationsSubpanel = Html.component({
                 h.div
                   .key(r.repo)
                   .class(
-                    "flex items-center justify-between rounded-lg border border-subtle bg-surface-primary px-3 py-2 text-xs"
+                    "oa-slack-ops-row"
                   )
                   .children(
-                    h.span.class("font-medium text-primary").children(r.repo),
+                    h.span.class("oa-slack-ops-name").children(r.repo),
                     h.span.class("text-secondary").children(
                       `${r.mergedPullRequests}/${r.totalPullRequests} merged (${r.mergeRatePct}%) · ${formatUsdFromMicros(r.totalCostUsdMicros)}`
                     )
@@ -696,23 +684,21 @@ export const TeamSlackOperationsSubpanel = Html.component({
                 h.div
                   .key(p.pluginName)
                   .class(
-                    "flex flex-col gap-1 rounded-lg border border-subtle bg-surface-primary p-3 text-xs"
+                    "oa-slack-ops-row"
                   )
                   .children(
                     h.div.class("flex items-center justify-between gap-2").children(
-                      h.span.class("font-semibold text-primary").children(p.displayName),
-                      Badge(h, {
-                        color: p.readOnlyByDefault ? "success" : "secondary",
-                        variant: "outline",
-                        size: "sm",
-                        children: p.readOnlyByDefault ? "read-only default" : p.authModel
-                      })
+                      h.span.class("oa-slack-ops-name").children(p.displayName),
+                      h.span.class("text-tertiary").children(
+                        p.readOnlyByDefault ? "read-only default" : p.authModel
+                      )
                     ),
                     h.span.class("text-tertiary").children(p.summary)
                   )
               )
             )
           : null
-      )
+        ]
+      }))
   }
 })

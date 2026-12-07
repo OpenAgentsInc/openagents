@@ -1259,6 +1259,11 @@ describe("Slack Agent Waves S2–S8 End-to-End Verification", () => {
         })
 
         yield* play.expect(Locator.testId("slack-operations-subpanel")).toExist()
+        // Operations sit in a closed fold at rest.
+        yield* play.expect(Locator.text("Morning Triage")).toBeAbsent()
+        yield* play.click(
+          Locator.inside(Locator.testId("advanced-slack-ops"), Locator.className("oa-advanced-trigger"))
+        )
         yield* play.expect(Locator.text("Morning Triage")).toExist()
         yield* play.expect(Locator.text("OpenAgentsInc/openagents#42")).toExist()
 
