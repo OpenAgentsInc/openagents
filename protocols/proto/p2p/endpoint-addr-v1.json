@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.p2p.endpoint-addr.v1",
+  "title": "OpenAgents P2P Dial-by-EndpointId Address Descriptor",
+  "note": "Dial-by-EndpointId + Relay/IP/Custom transport address descriptor with optional ML-KEM-768 PQ key-binding digest (#14440 Wave P0).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "endpointIdHex",
+    "addrs"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.p2p.endpoint-addr.v1" },
+    "version": { "const": 1 },
+    "endpointIdHex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "pqKemSha256Hex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "addrs": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind"],
+        "properties": {
+          "kind": { "enum": ["ipv4", "ipv6", "relay", "custom"] },
+          "ip": { "type": "string", "maxLength": 64 },
+          "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+          "relayUrl": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "customAddr": { "type": "string", "pattern": "^[0-9a-f]{1,16}_[0-9a-f]{0,60}$" }
+        }
+      }
+    }
+  },
+  "golden": {
+    "schema": "openagents.p2p.endpoint-addr.v1",
+    "version": 1,
+    "endpointIdHex": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "pqKemSha256Hex": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+    "addrs": [
+      { "kind": "relay", "relayUrl": "https://relay.openagents.com" },
+      { "kind": "ipv4", "ip": "34.153.29.239", "port": 51457 }
+    ]
+  }
+}

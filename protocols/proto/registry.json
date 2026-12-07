@@ -2912,6 +2912,78 @@
         "packages/agent/tests/openagents-os-bridge.test.ts"
       ],
       "note": "OpenAgents OS update policy grant materialized at /etc/openagents-os/updates.json (OpenAgentsInc/openagents-os#15)."
+    },
+    {
+      "id": "openagents.p2p.endpoint-addr.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/p2p/endpoint-addr-v1.json",
+      "codec": "runtime/cloud/sandbox-p2p-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/cloud/sandbox-p2p-policy.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/p2p-endpoint.ts",
+        "runtime/cloud/sandbox-p2p-policy.coax"
+      ],
+      "tests": [
+        "runtime/cloud/sandbox-p2p-policy.coax",
+        "packages/shared/tests/p2p-endpoint.test.ts"
+      ],
+      "note": "Dial-by-EndpointId address descriptor with Relay/IP/Custom transports and optional PQ ML-KEM-768 key binding (#14440 Wave P0)."
+    },
+    {
+      "id": "openagents.p2p.relay-frame.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/p2p/relay-frame-v1.json",
+      "codec": "runtime/cloud/sandbox-p2p-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/cloud/sandbox-p2p-policy.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/p2p-endpoint.ts",
+        "runtime/cloud/sandbox-p2p-policy.coax"
+      ],
+      "tests": [
+        "runtime/cloud/sandbox-p2p-policy.coax",
+        "packages/shared/tests/p2p-endpoint.test.ts"
+      ],
+      "note": "Key-routed stateless P2P Relay v2 wire frame descriptor with v3 URL-bound challenge auth, EndpointGone, Status, and Restarting (#14440 Wave P0)."
+    },
+    {
+      "id": "openagents.p2p.transfer-permit.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/p2p/transfer-permit-v1.json",
+      "codec": "runtime/cloud/sandbox-p2p-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/cloud/sandbox-p2p-policy.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/p2p-endpoint.ts",
+        "runtime/cloud/sandbox-p2p-policy.coax"
+      ],
+      "tests": [
+        "runtime/cloud/sandbox-p2p-policy.coax",
+        "packages/shared/tests/p2p-endpoint.test.ts"
+      ],
+      "note": "Bilateral Brain-signed untrusted sandbox P2P transfer permit enforced in #authority before_connect and after_handshake hooks (#14440 Wave P0)."
+    },
+    {
+      "id": "openagents.p2p.blob-stream.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/p2p/blob-stream-v1.json",
+      "codec": "runtime/cloud/sandbox-p2p-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/cloud/sandbox-p2p-policy.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/p2p-endpoint.ts",
+        "runtime/cloud/sandbox-p2p-policy.coax"
+      ],
+      "tests": [
+        "runtime/cloud/sandbox-p2p-policy.coax",
+        "packages/shared/tests/p2p-endpoint.test.ts"
+      ],
+      "note": "Verified content-addressed P2P blob stream manifest supporting BEP 52 16 KiB SHA-256 Merkle and BLAKE3 Bao streaming (#14440 Wave P0)."
     }
   ]
 }

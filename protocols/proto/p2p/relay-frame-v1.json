@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.p2p.relay-frame.v1",
+  "title": "OpenAgents Key-Routed Stateless P2P Relay v2 Frame Descriptor",
+  "note": "Key-routed stateless relay frames including v3 URL-bound challenge auth, batched datagrams, EndpointGone, Status, and Restarting (#14440 Wave P0 / #14441 Wave P1).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "frameKind"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.p2p.relay-frame.v1" },
+    "version": { "const": 1 },
+    "frameKind": {
+      "enum": [
+        "server_challenge",
+        "client_auth",
+        "server_confirms_auth",
+        "server_denies_auth",
+        "datagrams",
+        "endpoint_gone",
+        "status",
+        "restarting",
+        "ping",
+        "pong"
+      ]
+    },
+    "endpointIdHex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "segmentSize": { "type": "integer", "minimum": 0, "maximum": 65535 },
+    "statusCode": { "enum": ["healthy", "same_endpoint_id_connected", "rate_limited"] },
+    "reconnectInMs": { "type": "integer", "minimum": 0 },
+    "tryForMs": { "type": "integer", "minimum": 0 }
+  },
+  "golden": {
+    "schema": "openagents.p2p.relay-frame.v1",
+    "version": 1,
+    "frameKind": "datagrams",
+    "endpointIdHex": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+    "segmentSize": 1380
+  }
+}

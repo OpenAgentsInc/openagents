@@ -1,0 +1,127 @@
+// #authority Bilateral Untrusted Sandbox-to-Sandbox P2P Transfer Admission Policy
+// (`docs/audits/2026-12-07-iroh-p2p-transport-port-audit.md` §4.1, #14440 Wave P0).
+//
+// Enforces the "Brain coordinates, both sides accept" invariant for untrusted compute
+// sandboxes completely off Tailscale:
+//   - Both Sandbox A (sender) and Sandbox B (receiver) independently verify a Brain-signed
+//     TransferPermit in `before_connect` and `after_handshake`.
+//   - Fails closed on: cross-tenant/cross-project mismatch, wrong peer EndpointId, wrong role,
+//     non-blob ALPN, expired permit, oversized payload (> max_bytes or > 8 GiB ceiling),
+//     tainted session attempting raw secret/private egress without explicit approval, or
+//     invalid Ed25519 Brain signature.
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/cloud/sandbox-p2p-policy.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/cloud/sandbox-p2p-policy.coax --changed origin/main
+#authority;
+
+SP2P_SCHEMA_ENDPOINT_ADDR   :: "openagents.p2p.endpoint-addr.v1";
+SP2P_SCHEMA_RELAY_FRAME     :: "openagents.p2p.relay-frame.v1";
+SP2P_SCHEMA_TRANSFER_PERMIT :: "openagents.p2p.transfer-permit.v1";
+SP2P_SCHEMA_BLOB_STREAM     :: "openagents.p2p.blob-stream.v1";
+
+SP2P_ROLE_SEND :: 1;
+SP2P_ROLE_RECV :: 2;
+
+SP2P_DECISION_ALLOW :: 0;
+SP2P_DECISION_ASK   :: 1;
+SP2P_DECISION_DENY  :: 2;
+
+SP2P_MAX_TRANSFER_BYTES :: 8589934592; // 8 GiB hard per-permit ceiling
+SP2P_MAX_TTL_MS         :: 300000;     // 5 min max permit lifetime
+
+// Evaluates bilateral TransferPermit admission on either sandbox endpoint.
+// Both sender (expected_role == SP2P_ROLE_SEND) and receiver (expected_role == SP2P_ROLE_RECV)
+// MUST run this gate before streaming any blob bytes.
+sp2p_admit_transfer_permit :: (
+  brain_sig_valid: bool,
+  same_project_scope: bool,
+  peer_id_matches_permit: bool,
+  permit_role: int,
+  expected_role: int,
+  alpn_is_blob: bool,
+  has_valid_bep52_root: bool,
+  requested_bytes: int,
+  permit_max_bytes: int,
+  now_ms: int,
+  issued_ms: int,
+  expires_ms: int,
+  session_tainted: bool,
+  contains_secret_files: bool,
+  taint_explicitly_approved: bool
+) -> int #effects(all) {
+  if !brain_sig_valid || !same_project_scope || !peer_id_matches_permit {
+    return SP2P_DECISION_DENY;
+  }
+  if expected_role != SP2P_ROLE_SEND && expected_role != SP2P_ROLE_RECV {
+    return SP2P_DECISION_DENY;
+  }
+  if permit_role != expected_role {
+    return SP2P_DECISION_DENY;
+  }
+  if !alpn_is_blob || !has_valid_bep52_root {
+    return SP2P_DECISION_DENY;
+  }
+  if contains_secret_files {
+    return SP2P_DECISION_DENY;
+  }
+  if permit_max_bytes > SP2P_MAX_TRANSFER_BYTES {
+    return SP2P_DECISION_DENY;
+  }
+  if requested_bytes <= 0 || requested_bytes > permit_max_bytes {
+    return SP2P_DECISION_DENY;
+  }
+  if issued_ms <= 0 || expires_ms <= issued_ms {
+    return SP2P_DECISION_DENY;
+  }
+  if expires_ms - issued_ms > SP2P_MAX_TTL_MS {
+    return SP2P_DECISION_DENY;
+  }
+  if now_ms < issued_ms || now_ms > expires_ms {
+    return SP2P_DECISION_DENY;
+  }
+  if session_tainted && !taint_explicitly_approved {
+    return SP2P_DECISION_ASK;
+  }
+  return SP2P_DECISION_ALLOW;
+}
+
+#test "sandbox-p2p-policy: bilateral TransferPermit admission, TTL/size caps, taint narrowing & secret refusal" {
+  // Clean valid send & recv permits admitted
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 1024, 4096, 1500, 1000, 301000, false, false, false) == SP2P_DECISION_ALLOW;
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_RECV, SP2P_ROLE_RECV, true, true, SP2P_MAX_TRANSFER_BYTES, SP2P_MAX_TRANSFER_BYTES, 1000, 1000, 1001, false, false, false) == SP2P_DECISION_ALLOW;
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 1, 1, 1, 1, 2, false, false, false) == SP2P_DECISION_ALLOW;
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 1, 1, 301000, 1000, 301000, false, false, false) == SP2P_DECISION_ALLOW;
+
+  // Signature, tenant/project, and peer EndpointId failures -> DENY
+  #assert sp2p_admit_transfer_permit(false, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 1024, 4096, 1500, 1000, 5000, false, false, false) == SP2P_DECISION_DENY;
+  #assert sp2p_admit_transfer_permit(true, false, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 1024, 4096, 1500, 1000, 5000, false, false, false) == SP2P_DECISION_DENY;
+  #assert sp2p_admit_transfer_permit(true, true, false, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 1024, 4096, 1500, 1000, 5000, false, false, false) == SP2P_DECISION_DENY;
+
+  // Role mismatch & invalid role -> DENY
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_RECV, true, true, 1024, 4096, 1500, 1000, 5000, false, false, false) == SP2P_DECISION_DENY;
+  #assert sp2p_admit_transfer_permit(true, true, true, 0, 0, true, true, 1024, 4096, 1500, 1000, 5000, false, false, false) == SP2P_DECISION_DENY;
+  #assert sp2p_admit_transfer_permit(true, true, true, 3, 3, true, true, 1024, 4096, 1500, 1000, 5000, false, false, false) == SP2P_DECISION_DENY;
+
+  // ALPN, Merkle root, and secret-file refusal -> DENY
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, false, true, 1024, 4096, 1500, 1000, 5000, false, false, false) == SP2P_DECISION_DENY;
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, false, 1024, 4096, 1500, 1000, 5000, false, false, false) == SP2P_DECISION_DENY;
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 1024, 4096, 1500, 1000, 5000, false, true, true) == SP2P_DECISION_DENY;
+
+  // Byte size limits -> DENY
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 0, 4096, 1500, 1000, 5000, false, false, false) == SP2P_DECISION_DENY;
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 4097, 4096, 1500, 1000, 5000, false, false, false) == SP2P_DECISION_DENY;
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 1, 0, 1500, 1000, 5000, false, false, false) == SP2P_DECISION_DENY;
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 1, SP2P_MAX_TRANSFER_BYTES + 1, 1500, 1000, 5000, false, false, false) == SP2P_DECISION_DENY;
+
+  // Time window & TTL limits -> DENY
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 100, 4096, 1500, 0, 5000, false, false, false) == SP2P_DECISION_DENY;
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 100, 4096, 1000, 1000, 1000, false, false, false) == SP2P_DECISION_DENY;
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 100, 4096, 1500, 1000, 301001, false, false, false) == SP2P_DECISION_DENY;
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 100, 4096, 999, 1000, 5000, false, false, false) == SP2P_DECISION_DENY;
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 100, 4096, 5001, 1000, 5000, false, false, false) == SP2P_DECISION_DENY;
+
+  // Tainted session narrows ALLOW -> ASK unless explicitly approved
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 100, 4096, 1500, 1000, 5000, true, false, false) == SP2P_DECISION_ASK;
+  #assert sp2p_admit_transfer_permit(true, true, true, SP2P_ROLE_SEND, SP2P_ROLE_SEND, true, true, 100, 4096, 1500, 1000, 5000, true, false, true) == SP2P_DECISION_ALLOW;
+}

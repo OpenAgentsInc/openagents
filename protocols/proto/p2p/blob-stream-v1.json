@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.p2p.blob-stream.v1",
+  "title": "OpenAgents Verified Content-Addressed P2P Blob Stream Manifest",
+  "note": "16 KiB BEP 52 SHA-256 Merkle or 1 KiB BLAKE3 Bao verified streaming blob transfer envelope over /openagents/blob/1 (#14440 Wave P0 / #14443 Wave P3).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "version",
+    "hashKind",
+    "rootHex",
+    "totalBytes",
+    "chunkBytes",
+    "chunkCount"
+  ],
+  "properties": {
+    "schema": { "const": "openagents.p2p.blob-stream.v1" },
+    "version": { "const": 1 },
+    "hashKind": { "enum": ["bep52_sha256", "blake3_bao"] },
+    "rootHex": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "totalBytes": { "type": "integer", "minimum": 1, "maximum": 8589934592 },
+    "chunkBytes": { "enum": [1024, 16384] },
+    "chunkCount": { "type": "integer", "minimum": 1 },
+    "fileName": { "type": "string", "maxLength": 256 }
+  },
+  "golden": {
+    "schema": "openagents.p2p.blob-stream.v1",
+    "version": 1,
+    "hashKind": "bep52_sha256",
+    "rootHex": "88709e467cd1ca8e88709e467cd1ca8e88709e467cd1ca8e88709e467cd1ca8e",
+    "totalBytes": 65536,
+    "chunkBytes": 16384,
+    "chunkCount": 4,
+    "fileName": "workspace-snapshot.tar.zst"
+  }
+}
