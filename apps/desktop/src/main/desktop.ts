@@ -43,6 +43,7 @@ import {
   type LocalModelController,
   type LocalModelControllerDeps
 } from "./psionic/localModelController.ts"
+import { AgentQSplitRouter } from "./psionic/agentQSplitRouter.ts"
 import { createDesktopCollaborators, exportDesktopRuntimeDiagnostics } from "./runtimeFactory.ts"
 import { buildDesktopModelsList } from "./providers/byokDesktopHelpers.ts"
 import {
@@ -130,11 +131,18 @@ function ensureRuntime(): DesktopRuntime {
     claudeDelegate,
     antigravityDelegate
   } = c
+  const agentQSplitRouter = new AgentQSplitRouter({
+    getPrefs: () => c.getCurrentPrefs(),
+    getActiveCwd: () => rt?.activeCwd ?? c.persistedCwd.cwd
+  })
   const sidecarMutex = createDesktopSidecarMutualExclusion({
     psionic,
     localModels,
     ergoLocal,
-    qwen4Local
+    qwen4Local,
+    isRemoteQwen4Active: () =>
+      isAgentQModelSelection(c.getCurrentPrefs().selectedModel) &&
+      agentQSplitRouter.isRemoteInferenceActive(engineRef?.getDiagnostics().activeSessionId ?? undefined)
   })
 
   const engine = new OpenAgentsEngine({
@@ -206,6 +214,27 @@ function ensureRuntime(): DesktopRuntime {
       getBaseUrl: () => FIREWORKS_DEFAULT_BASE_URL,
       onTelemetry: () => {
         windowBus.pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
+      }
+    },
+    agentQ: {
+      resolveInferenceRoute: (sessionId) => agentQSplitRouter.resolveInferenceRoute(sessionId),
+      onRouteTelemetry: (ev) => {
+        qwen4TelemetryHub.setRemoteInferenceRoute(
+          ev.location === "local"
+            ? { location: "local" }
+            : {
+                location: ev.location,
+                hostId: ev.hostId,
+                hostLabel: ev.hostLabel,
+                ...(ev.backend ? { backend: ev.backend } : {}),
+                ...(ev.gpuName ? { gpuName: ev.gpuName } : {}),
+                ...(ev.rttMs !== undefined ? { rttMs: ev.rttMs } : {}),
+                ...(ev.queuePosition !== undefined ? { queuePosition: ev.queuePosition } : {}),
+                ...(ev.scrubbedSecretsCount !== undefined
+                  ? { scrubbedSecretsCount: ev.scrubbedSecretsCount }
+                  : {})
+              }
+        )
       }
     },
     onEvent: createDesktopEngineEventHandler({
@@ -313,6 +342,7 @@ function ensureRuntime(): DesktopRuntime {
     ergoLocal,
     qwen4Local,
     qwen4TelemetryHub,
+    agentQSplitRouter,
     qwen4Popout,
     localModels,
     desktopHostSwarmSync: c.desktopHostSwarmSync,

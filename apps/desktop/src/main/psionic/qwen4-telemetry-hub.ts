@@ -1,8 +1,9 @@
 // Firm reason: 6 (Electron main Qwen4-35B-A3B exclusive live telemetry hub projecting Psionic Qwen4 server & SSE math metrics to the 3D HUD).
-import type {
-  OpenAgentsEngineEvent,
-  PsionicStreamProgress,
-  PsionicTurnTelemetry
+import {
+  isAgentQModelSelection,
+  type OpenAgentsEngineEvent,
+  type PsionicStreamProgress,
+  type PsionicTurnTelemetry
 } from "@openagentsinc/agent"
 import {
   QWEN4_ARCH_CONSTANTS,
@@ -51,15 +52,51 @@ export class Qwen4TelemetryHub {
   private activeToolName: string | null = null
   private latestTokenPreview = ""
   private lastBroadcastAtMs = 0
+  private remoteLocation: "local" | "remote_tailnet" | "remote_relay" = "local"
+  private remoteHostId: string | undefined = undefined
+  private remoteHostLabel: string | undefined = undefined
+  private remoteBackend: "metal" | "cuda" | undefined = undefined
+  private remoteGpuName: string | undefined = undefined
+  private remoteRttMs: number | undefined = undefined
+  private remoteQueuePosition: number | undefined = undefined
+  private executionHostLabel: string | undefined = undefined
 
   constructor(deps: Qwen4TelemetryHubDeps) {
     this.deps = deps
   }
 
+  public setRemoteInferenceRoute(info: {
+    readonly location: "local" | "remote_tailnet" | "remote_relay"
+    readonly hostId?: string | undefined
+    readonly hostLabel?: string | undefined
+    readonly backend?: "metal" | "cuda" | "unknown" | undefined
+    readonly gpuName?: string | undefined
+    readonly rttMs?: number | undefined
+    readonly queuePosition?: number | undefined
+    readonly executionHostLabel?: string | undefined
+  }): void {
+    this.remoteLocation = info.location
+    this.remoteHostId = info.hostId
+    this.remoteHostLabel = info.hostLabel
+    this.remoteBackend =
+      info.backend === "metal" || info.backend === "cuda" ? info.backend : undefined
+    this.remoteGpuName = info.gpuName
+    this.remoteRttMs = info.rttMs
+    this.remoteQueuePosition = info.queuePosition
+    if (info.executionHostLabel !== undefined) {
+      this.executionHostLabel = info.executionHostLabel
+    }
+    this.maybeBroadcast(true)
+  }
+
+  private isQwen4OrAgentQ(modelId: string): boolean {
+    return isQwen4ModelId(modelId) || isAgentQModelSelection(modelId)
+  }
+
   public isQwen4Active(): boolean {
     return (
-      isQwen4ModelId(this.deps.getSelectedModel()) ||
-      (this.phase !== "idle" && isQwen4ModelId(this.activeTurnModelId))
+      this.isQwen4OrAgentQ(this.deps.getSelectedModel()) ||
+      (this.phase !== "idle" && this.isQwen4OrAgentQ(this.activeTurnModelId))
     )
   }
 
@@ -256,11 +293,13 @@ export class Qwen4TelemetryHub {
       catalog.find((v) => resolveVariantModelFamily(v) === "qwen4-35b-a3b")
 
     const backend =
-      paths.backend === "metal" || paths.backend === "cuda"
-        ? paths.backend
-        : hw?.backend === "metal" || hw?.backend === "cuda"
-          ? hw.backend
-          : "none"
+      this.remoteLocation !== "local" && this.remoteBackend
+        ? this.remoteBackend
+        : paths.backend === "metal" || paths.backend === "cuda"
+          ? paths.backend
+          : hw?.backend === "metal" || hw?.backend === "cuda"
+            ? hw.backend
+            : "none"
     const gpuResidentMb =
       variant?.gpuResidentBytes !== undefined && variant.gpuResidentBytes > 0
         ? Math.round(variant.gpuResidentBytes / (1024 * 1024))
@@ -289,7 +328,10 @@ export class Qwen4TelemetryHub {
       serverState: srv.state,
       hardware: {
         backend,
-        deviceName: hw?.deviceName || "Local GPU",
+        deviceName:
+          (this.remoteLocation !== "local" && this.remoteGpuName) ||
+          hw?.deviceName ||
+          "Local GPU",
         quantization: variant?.quantization || "Q4_K_M",
         gpuResidentMb,
         pleMmapMb,
@@ -297,6 +339,16 @@ export class Qwen4TelemetryHub {
         gdnStateMb: QWEN4_ARCH_CONSTANTS.gdnTotalStateMb,
         contextMaxTokens: srv.ctx ?? this.deps.qwen4Local.getEffectiveContextTokens()
       },
+      ...(this.remoteLocation ? { inferenceLocation: this.remoteLocation } : {}),
+      ...(this.remoteHostId ? { inferenceHostId: this.remoteHostId } : {}),
+      ...(this.remoteHostLabel ? { inferenceHostLabel: this.remoteHostLabel } : {}),
+      ...(this.remoteBackend ? { inferenceBackend: this.remoteBackend } : {}),
+      ...(this.remoteGpuName ? { inferenceGpuName: this.remoteGpuName } : {}),
+      ...(this.remoteRttMs !== undefined ? { networkRttMs: this.remoteRttMs } : {}),
+      ...(this.remoteQueuePosition !== undefined
+        ? { remoteQueuePosition: this.remoteQueuePosition }
+        : {}),
+      ...(this.executionHostLabel ? { executionHostLabel: this.executionHostLabel } : {}),
       metrics: computeQwen4DerivedMathMetrics({
         promptTokens: this.promptTokens,
         cachedTokens: this.cachedTokens,

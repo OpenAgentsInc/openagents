@@ -9,6 +9,10 @@ import {
   type Qwen4FocusId,
   type Qwen4ViewerAccent
 } from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
+import type {
+  QSecretEgressPolicy,
+  QSplitFailoverPolicy
+} from "@openagentsinc/shared/agent-q-routing.ts"
 import type { WindowState } from "./windows/window-state.ts"
 
 export type DesktopPanelTab = "files" | "review" | "terminal" | "context"
@@ -96,6 +100,13 @@ export interface DesktopPrefs {
   readonly localModelMaxUploadMbps?: number | undefined
   readonly localModelMaxDownloadMbps?: number | undefined
   readonly localModelHfFirst?: boolean | undefined
+  readonly agentQInferenceTarget?: string | undefined
+  readonly agentQExecutionTarget?: string | undefined
+  readonly agentQSecretEgressPolicy?: QSecretEgressPolicy | undefined
+  readonly agentQFailoverPolicy?: QSplitFailoverPolicy | undefined
+  readonly agentQManualInferenceUrls?: ReadonlyArray<string> | undefined
+  readonly tailnetInferenceShareEnabled?: boolean | undefined
+  readonly tailnetInferenceIdleUnloadMin?: number | undefined
 }
 
 export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
@@ -160,7 +171,14 @@ export const DEFAULT_DESKTOP_PREFS: DesktopPrefs = {
   localModelSeedSwarm: true,
   localModelMaxUploadMbps: 10,
   localModelMaxDownloadMbps: 0,
-  localModelHfFirst: false
+  localModelHfFirst: false,
+  agentQInferenceTarget: "local",
+  agentQExecutionTarget: "local",
+  agentQSecretEgressPolicy: "scrub_secrets",
+  agentQFailoverPolicy: "ask",
+  agentQManualInferenceUrls: [],
+  tailnetInferenceShareEnabled: false,
+  tailnetInferenceIdleUnloadMin: 15
 }
 
 export interface PersistedThemeSnapshot {
@@ -856,7 +874,34 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
       localModelHfFirst:
         typeof raw["localModelHfFirst"] === "boolean"
           ? raw["localModelHfFirst"]
-          : false
+          : false,
+      agentQInferenceTarget:
+        typeof raw["agentQInferenceTarget"] === "string" && raw["agentQInferenceTarget"].trim().length > 0
+          ? raw["agentQInferenceTarget"].trim()
+          : "local",
+      agentQExecutionTarget:
+        typeof raw["agentQExecutionTarget"] === "string" && raw["agentQExecutionTarget"].trim().length > 0
+          ? raw["agentQExecutionTarget"].trim()
+          : "local",
+      agentQSecretEgressPolicy:
+        raw["agentQSecretEgressPolicy"] === "raw_owner_only"
+          ? "raw_owner_only"
+          : "scrub_secrets",
+      agentQFailoverPolicy:
+        raw["agentQFailoverPolicy"] === "fallback_local" || raw["agentQFailoverPolicy"] === "fail_closed"
+          ? raw["agentQFailoverPolicy"]
+          : "ask",
+      agentQManualInferenceUrls: Array.isArray(raw["agentQManualInferenceUrls"])
+        ? raw["agentQManualInferenceUrls"].filter((u): u is string => typeof u === "string" && u.trim().length > 0).map((u) => u.trim())
+        : [],
+      tailnetInferenceShareEnabled:
+        typeof raw["tailnetInferenceShareEnabled"] === "boolean"
+          ? raw["tailnetInferenceShareEnabled"]
+          : false,
+      tailnetInferenceIdleUnloadMin: (() => {
+        const m = Number(raw["tailnetInferenceIdleUnloadMin"])
+        return Number.isFinite(m) && m >= 0 ? Math.min(1440, Math.round(m)) : 15
+      })()
     }
   }
 
@@ -1085,6 +1130,40 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
         typeof patch.localModelHfFirst === "boolean"
           ? patch.localModelHfFirst
           : (prev.localModelHfFirst ?? false),
+      agentQInferenceTarget:
+        typeof patch.agentQInferenceTarget === "string" && patch.agentQInferenceTarget.trim().length > 0
+          ? patch.agentQInferenceTarget.trim()
+          : (prev.agentQInferenceTarget ?? "local"),
+      agentQExecutionTarget:
+        typeof patch.agentQExecutionTarget === "string" && patch.agentQExecutionTarget.trim().length > 0
+          ? patch.agentQExecutionTarget.trim()
+          : (prev.agentQExecutionTarget ?? "local"),
+      agentQSecretEgressPolicy:
+        patch.agentQSecretEgressPolicy === "scrub_secrets" ||
+        patch.agentQSecretEgressPolicy === "raw_owner_only"
+          ? patch.agentQSecretEgressPolicy
+          : (prev.agentQSecretEgressPolicy ?? "scrub_secrets"),
+      agentQFailoverPolicy:
+        patch.agentQFailoverPolicy === "ask" ||
+        patch.agentQFailoverPolicy === "fallback_local" ||
+        patch.agentQFailoverPolicy === "fail_closed"
+          ? patch.agentQFailoverPolicy
+          : (prev.agentQFailoverPolicy ?? "ask"),
+      agentQManualInferenceUrls: Array.isArray(patch.agentQManualInferenceUrls)
+        ? patch.agentQManualInferenceUrls
+            .filter((u): u is string => typeof u === "string" && u.trim().length > 0)
+            .map((u) => u.trim())
+        : (prev.agentQManualInferenceUrls ?? []),
+      tailnetInferenceShareEnabled:
+        typeof patch.tailnetInferenceShareEnabled === "boolean"
+          ? patch.tailnetInferenceShareEnabled
+          : (prev.tailnetInferenceShareEnabled ?? false),
+      tailnetInferenceIdleUnloadMin:
+        typeof patch.tailnetInferenceIdleUnloadMin === "number" &&
+        Number.isFinite(patch.tailnetInferenceIdleUnloadMin) &&
+        patch.tailnetInferenceIdleUnloadMin >= 0
+          ? Math.min(1440, Math.round(patch.tailnetInferenceIdleUnloadMin))
+          : (prev.tailnetInferenceIdleUnloadMin ?? 15),
       localOnlyMode:
         typeof patch.localOnlyMode === "boolean"
           ? patch.localOnlyMode

@@ -282,6 +282,13 @@ export const forwardPsionicQwen4WorkspaceContext = async (
     readonly timeoutMs?: number | undefined
     readonly allowRemote?: boolean | undefined
     readonly extraHeaders?: Readonly<Record<string, string>> | undefined
+    readonly signRequest?:
+      | ((req: {
+          readonly method: string
+          readonly path: string
+          readonly body: string
+        }) => { readonly headers: Readonly<Record<string, string>> })
+      | undefined
   }
 ): Promise<Qwen4WorkspaceContextPushResult> => {
   let targetUrl: string
@@ -301,13 +308,21 @@ export const forwardPsionicQwen4WorkspaceContext = async (
   }
   const fetchFn = opts?.fetchImpl ?? globalThis.fetch
   const timeoutMs = Math.max(50, Math.min(2_500, Math.floor(opts?.timeoutMs ?? 400)))
+  const signedHeaders = opts?.signRequest
+    ? opts.signRequest({
+        method: "POST",
+        path: new URL(targetUrl).pathname,
+        body
+      }).headers
+    : undefined
   try {
     const resp = await fetchFn(targetUrl, {
       method: "POST",
       headers: {
         "content-type": "application/json",
         "x-openagents-client": "opencode-v2-effect",
-        ...(opts?.extraHeaders ?? {})
+        ...(opts?.extraHeaders ?? {}),
+        ...(signedHeaders ?? {})
       },
       body,
       signal: AbortSignal.timeout(timeoutMs)
@@ -479,6 +494,13 @@ export const createQwen4WorkspaceContextTracker = (opts?: {
         readonly allowRemote?: boolean | undefined
         readonly extraHeaders?: Readonly<Record<string, string>> | undefined
         readonly scrubText?: ((text: string) => string) | undefined
+        readonly signRequest?:
+          | ((req: {
+              readonly method: string
+              readonly path: string
+              readonly body: string
+            }) => { readonly headers: Readonly<Record<string, string>> })
+          | undefined
       }
     ): void {
       if (!sessionID) return
@@ -508,7 +530,8 @@ export const createQwen4WorkspaceContextTracker = (opts?: {
       void forwardPsionicQwen4WorkspaceContext(rawBaseUrl, payload, {
         fetchImpl: opts?.fetchImpl,
         allowRemote: pushOpts?.allowRemote,
-        extraHeaders: pushOpts?.extraHeaders
+        extraHeaders: pushOpts?.extraHeaders,
+        signRequest: pushOpts?.signRequest
       })
         .then((res) => {
           if (res.status === 404 || res.status === 405 || res.status === 501) {

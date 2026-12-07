@@ -31,9 +31,11 @@ import {
 import {
   createQwen4WorkspaceContextTracker,
   deriveLocalPsionicSessionTitle,
-  resolvePsionicQwen4ChatCompletionsUrl,
+  resolvePsionicQwen4Endpoint,
   resolvePsionicQwen4PrefixPrewarmUrl
 } from "./providers/qwen4WorkspaceContext.ts"
+import { scrubSplitEgressText, scrubSplitMessages } from "./q/secretScrubber.ts"
+import type { QSecretEgressPolicy, QSplitFailoverPolicy } from "@openagentsinc/shared/agent-q-routing.ts"
 import {
   extractQwen4ToolParamTypes,
   wrapPsionicQwen4ResponseForToolCalls,
@@ -66,8 +68,50 @@ export const DEFAULT_AGENT_Q_QWEN4_OUTPUT_TOKENS = 16_384
 
 export type AgentQBackendMode = "auto" | "psionic-qwen4" | "scaffold"
 
+export interface ResolvedAgentQInferenceRoute {
+  readonly kind: "local" | "remote_tailnet" | "remote_relay"
+  readonly hostId: string
+  readonly hostLabel: string
+  readonly baseUrl: string
+  readonly cancelUrl?: string | undefined
+  readonly sessionCacheKey?: string | undefined
+  readonly contextLimit?: number | undefined
+  readonly visionReady?: boolean | undefined
+  readonly mtpActive?: boolean | undefined
+  readonly backend?: "metal" | "cuda" | "unknown" | undefined
+  readonly gpuName?: string | undefined
+  readonly rttMs?: number | undefined
+  readonly secretEgressPolicy?: QSecretEgressPolicy | undefined
+  readonly failoverPolicy?: QSplitFailoverPolicy | undefined
+  readonly signRequest?:
+    | ((req: {
+        readonly method: string
+        readonly path: string
+        readonly body: string | Uint8Array
+        readonly requestId?: string | undefined
+      }) => { readonly requestId: string; readonly headers: Readonly<Record<string, string>> })
+    | undefined
+  readonly cancelRequest?: ((requestId: string) => Promise<boolean>) | undefined
+}
+
+export interface AgentQRouteTelemetryEvent {
+  readonly sessionId?: string | undefined
+  readonly location: "local" | "remote_tailnet" | "remote_relay"
+  readonly hostId: string
+  readonly hostLabel: string
+  readonly backend?: "metal" | "cuda" | "unknown" | undefined
+  readonly gpuName?: string | undefined
+  readonly rttMs?: number | undefined
+  readonly queuePosition?: number | undefined
+  readonly scrubbedSecretsCount?: number | undefined
+}
+
 export interface AgentQProviderPluginOptions {
   readonly mode?: AgentQBackendMode | undefined
+  readonly resolveInferenceRoute?:
+    | ((sessionId: string | undefined) => Promise<ResolvedAgentQInferenceRoute | null | undefined>)
+    | undefined
+  readonly onRouteTelemetry?: ((ev: AgentQRouteTelemetryEvent) => void) | undefined
   readonly ensureQwen4ServerBaseUrl?: (() => Promise<string>) | undefined
   readonly restartQwen4Server?: (() => Promise<string>) | undefined
   readonly getContextLimit?: (() => number) | undefined
@@ -279,27 +323,37 @@ export const prewarmAgentQSystemPrefix = async (
   systemMessages: ReadonlyArray<unknown>,
   tools?: unknown,
   reasoningEffort: QReasoningEffortLevel = "low",
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  remoteOpts?: {
+    readonly allowRemote?: boolean | undefined
+    readonly signRequest?: ResolvedAgentQInferenceRoute["signRequest"] | undefined
+  }
 ): Promise<boolean> => {
   if (systemMessages.length === 0) return false
   let targetUrl: string
   try {
-    targetUrl = resolvePsionicQwen4PrefixPrewarmUrl(rawBaseUrl)
+    targetUrl = resolvePsionicQwen4PrefixPrewarmUrl(rawBaseUrl, {
+      allowRemote: remoteOpts?.allowRemote
+    })
   } catch {
     return false
   }
+  const body = JSON.stringify({
+    model: PSIONIC_QWEN4_MODEL_ID,
+    reasoning_effort: reasoningEffort,
+    messages: systemMessages,
+    ...(Array.isArray(tools) && tools.length > 0 ? { tools } : {})
+  })
+  const extraHeaders = remoteOpts?.signRequest
+    ? remoteOpts.signRequest({ method: "POST", path: "/v1/prefix-prewarm", body }).headers
+    : {}
   const ctrl = new AbortController()
   const timer = setTimeout(() => ctrl.abort(), 1_500)
   try {
     const res = await fetchImpl(targetUrl, {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        model: PSIONIC_QWEN4_MODEL_ID,
-        reasoning_effort: reasoningEffort,
-        messages: systemMessages,
-        ...(Array.isArray(tools) && tools.length > 0 ? { tools } : {})
-      }),
+      headers: { "content-type": "application/json", ...extraHeaders },
+      body,
       signal: ctrl.signal
     })
     return res.ok
@@ -358,6 +412,11 @@ const AGENT_Q_ZERO_COST: Model.Info["cost"] = [
 
 interface AgentQRequestMeta {
   readonly isQwen4Backend: boolean
+  readonly isRemoteRoute: boolean
+  readonly remoteHostLabel?: string | undefined
+  readonly remoteRequestId?: string | undefined
+  readonly cancelRemoteRequest?: ((requestId: string) => Promise<boolean>) | undefined
+  readonly failoverPolicy?: QSplitFailoverPolicy | undefined
   readonly modelId: string
   readonly sessionId?: string | undefined
   readonly toolParamTypes?: Qwen4ToolParamSchemaMap | undefined
@@ -372,7 +431,10 @@ export const shouldUseAgentQQwen4Backend = (
   const mode = options?.mode ?? "auto"
   if (mode === "scaffold") return false
   if (mode === "psionic-qwen4") return true
-  return typeof options?.ensureQwen4ServerBaseUrl === "function"
+  return (
+    typeof options?.ensureQwen4ServerBaseUrl === "function" ||
+    typeof options?.resolveInferenceRoute === "function"
+  )
 }
 
 export const createAgentQProviderPlugin = (
@@ -395,6 +457,8 @@ export const createAgentQProviderPlugin = (
           options.enableClassEStream === false
             ? null
             : new QClassEModuleRegistry(options.modulesRootDir ?? DEFAULT_OPENAGENTS_MODULES_DIR)
+        const activeRouteBySession = new Map<string, ResolvedAgentQInferenceRoute>()
+        let lastActiveRoute: ResolvedAgentQInferenceRoute | null = null
         let lastQwen4BaseUrl = ""
         let prewarmedSignature = ""
 
@@ -452,7 +516,18 @@ export const createAgentQProviderPlugin = (
             if (!useQwen4 || event.status !== "completed" || !event.sessionID) return
             const sid = String(event.sessionID)
             if (!workspaceTracker.recordToolCompletion(sid, event)) return
-            if (lastQwen4BaseUrl.length > 0) {
+            const activeRoute = activeRouteBySession.get(sid) ?? lastActiveRoute
+            if (activeRoute && activeRoute.kind !== "local") {
+              const scrubEnabled = (activeRoute.secretEgressPolicy ?? "scrub_secrets") === "scrub_secrets"
+              workspaceTracker.schedulePush(activeRoute.baseUrl, sid, {
+                allowRemote: true,
+                ...(activeRoute.sessionCacheKey
+                  ? { extraHeaders: { "x-oa-session-key": activeRoute.sessionCacheKey } }
+                  : {}),
+                ...(activeRoute.signRequest ? { signRequest: activeRoute.signRequest } : {}),
+                ...(scrubEnabled ? { scrubText: (t) => scrubSplitEgressText(t).text } : {})
+              })
+            } else if (lastQwen4BaseUrl.length > 0) {
               workspaceTracker.schedulePush(lastQwen4BaseUrl, sid)
             }
           })
@@ -485,8 +560,19 @@ export const createAgentQProviderPlugin = (
                 return
               }
 
-              let baseUrl = "http://127.0.0.1:8093/v1"
-              if (options.ensureQwen4ServerBaseUrl) {
+              let resolvedRoute: ResolvedAgentQInferenceRoute | null = null
+              if (options.resolveInferenceRoute) {
+                const candidate = yield* Effect.promise(() => options.resolveInferenceRoute!(sid))
+                if (candidate) {
+                  resolvedRoute = candidate
+                  lastActiveRoute = candidate
+                  if (sid) activeRouteBySession.set(sid, candidate)
+                }
+              }
+
+              const isRemoteRoute = resolvedRoute !== null && resolvedRoute.kind !== "local"
+              let baseUrl = resolvedRoute?.baseUrl ?? "http://127.0.0.1:8093/v1"
+              if (!isRemoteRoute && options.ensureQwen4ServerBaseUrl) {
                 try {
                   baseUrl = yield* Effect.promise(() => options.ensureQwen4ServerBaseUrl!())
                 } catch (err) {
@@ -509,8 +595,9 @@ export const createAgentQProviderPlugin = (
                 }
               }
 
-              lastQwen4BaseUrl = baseUrl
-              const targetUrl = resolvePsionicQwen4ChatCompletionsUrl(baseUrl)
+              lastQwen4BaseUrl = isRemoteRoute ? "" : baseUrl
+              const endpoint = resolvePsionicQwen4Endpoint(baseUrl, { allowRemote: isRemoteRoute })
+              const targetUrl = endpoint.chatCompletionsUrl
 
               const attemptIndex = sid ? (cappedAttemptBySession.get(sid) ?? 0) : 0
               const policy =
@@ -530,64 +617,139 @@ export const createAgentQProviderPlugin = (
 
               let toolParamTypes: Qwen4ToolParamSchemaMap | undefined
               let toolDfa: Qwen4XmlToolDfa | undefined
+              let scrubbedSecretsCount = 0
               if (parsedBody !== null) {
                 toolParamTypes = extractQwen4ToolParamTypes(parsedBody["tools"])
                 toolDfa = new Qwen4XmlToolDfa(parsedBody["tools"])
 
+                let effectiveParsedBody = parsedBody
                 if (
-                  options.enablePrefixPrewarm !== false &&
+                  isRemoteRoute &&
+                  (resolvedRoute?.secretEgressPolicy ?? "scrub_secrets") === "scrub_secrets" &&
                   Array.isArray(parsedBody["messages"])
                 ) {
-                  const sysMsgs = (parsedBody["messages"] as Array<unknown>).filter(
+                  const scrubRes = scrubSplitMessages(parsedBody["messages"] as Array<unknown>)
+                  scrubbedSecretsCount = scrubRes.redactedCount
+                  if (scrubRes.redactedCount > 0) {
+                    effectiveParsedBody = { ...parsedBody, messages: scrubRes.messages }
+                  }
+                }
+
+                if (
+                  options.enablePrefixPrewarm !== false &&
+                  Array.isArray(effectiveParsedBody["messages"])
+                ) {
+                  const sysMsgs = (effectiveParsedBody["messages"] as Array<unknown>).filter(
                     (m) =>
                       typeof m === "object" &&
                       m !== null &&
                       (m as Record<string, unknown>)["role"] === "system"
                   )
-                  const sig = `${baseUrl}::${effectiveEffort}::${sysMsgs.length}`
+                  const sig = `${baseUrl}::${resolvedRoute?.sessionCacheKey ?? "local"}::${effectiveEffort}::${sysMsgs.length}`
                   if (sysMsgs.length > 0 && prewarmedSignature !== sig) {
                     prewarmedSignature = sig
                     void prewarmAgentQSystemPrefix(
                       baseUrl,
                       sysMsgs,
-                      parsedBody["tools"],
+                      effectiveParsedBody["tools"],
                       effectiveEffort,
-                      options.fetchImpl
+                      options.fetchImpl,
+                      isRemoteRoute
+                        ? { allowRemote: true, signRequest: resolvedRoute?.signRequest }
+                        : undefined
                     )
                   }
                 }
 
                 bodyText = JSON.stringify(
-                  normalizeAgentQQwen4RequestBody(parsedBody, {
+                  normalizeAgentQQwen4RequestBody(effectiveParsedBody, {
                     reasoningEffort: effectiveEffort
                   })
                 )
               }
 
               if (!isAuxiliary && sid) {
-                workspaceTracker.schedulePush(baseUrl, sid)
+                if (isRemoteRoute && resolvedRoute) {
+                  const scrubEnabled =
+                    (resolvedRoute.secretEgressPolicy ?? "scrub_secrets") === "scrub_secrets"
+                  workspaceTracker.schedulePush(baseUrl, sid, {
+                    allowRemote: true,
+                    ...(resolvedRoute.sessionCacheKey
+                      ? { extraHeaders: { "x-oa-session-key": resolvedRoute.sessionCacheKey } }
+                      : {}),
+                    ...(resolvedRoute.signRequest ? { signRequest: resolvedRoute.signRequest } : {}),
+                    ...(scrubEnabled ? { scrubText: (t) => scrubSplitEgressText(t).text } : {})
+                  })
+                } else {
+                  workspaceTracker.schedulePush(baseUrl, sid)
+                }
               }
 
               const headers = buildOpenAiCompatibleHeaders(event.request.headers, {
                 stripAuthorization: true,
                 ensureJsonContentType: true,
                 hasBody: bodyText !== undefined,
-                clientHeader: "agent-q-psionic-v1"
+                clientHeader: isRemoteRoute ? "agent-q-psionic-split-v1" : "agent-q-psionic-v1"
               })
+
+              let remoteRequestId: string | undefined
+              if (isRemoteRoute && resolvedRoute) {
+                if (resolvedRoute.signRequest) {
+                  const signed = resolvedRoute.signRequest({
+                    method: "POST",
+                    path: "/v1/chat/completions",
+                    body: bodyText ?? ""
+                  })
+                  remoteRequestId = signed.requestId
+                  for (const [k, v] of Object.entries(signed.headers)) {
+                    headers.set(k, v)
+                  }
+                }
+                if (resolvedRoute.sessionCacheKey && !headers.has("x-oa-session-key")) {
+                  headers.set("x-oa-session-key", resolvedRoute.sessionCacheKey)
+                }
+                if (!isAuxiliary) {
+                  options.onRouteTelemetry?.({
+                    ...(sid ? { sessionId: sid } : {}),
+                    location: resolvedRoute.kind,
+                    hostId: resolvedRoute.hostId,
+                    hostLabel: resolvedRoute.hostLabel,
+                    ...(resolvedRoute.backend ? { backend: resolvedRoute.backend } : {}),
+                    ...(resolvedRoute.gpuName ? { gpuName: resolvedRoute.gpuName } : {}),
+                    ...(resolvedRoute.rttMs !== undefined ? { rttMs: resolvedRoute.rttMs } : {}),
+                    scrubbedSecretsCount
+                  })
+                }
+              } else if (!isAuxiliary) {
+                options.onRouteTelemetry?.({
+                  ...(sid ? { sessionId: sid } : {}),
+                  location: "local",
+                  hostId: "local",
+                  hostLabel: "This Computer"
+                })
+              }
 
               const reqAbort = new AbortController()
               const mergedSignal = event.request.signal
                 ? AbortSignal.any([event.request.signal, reqAbort.signal])
                 : reqAbort.signal
 
+              const triggerRemoteCancel = () => {
+                if (isRemoteRoute && remoteRequestId && resolvedRoute?.cancelRequest) {
+                  void resolvedRoute.cancelRequest(remoteRequestId).catch(() => undefined)
+                }
+              }
+
               if (!isAuxiliary && sid) {
                 options.onStreamPhaseChange?.(sid, "no_output")
                 options.registerActiveStreamCanceller?.(sid, () => {
+                  triggerRemoteCancel()
                   reqAbort.abort(new Error("steer_preempted_idle_sample"))
                 })
                 mergedSignal.addEventListener(
                   "abort",
                   () => {
+                    triggerRemoteCancel()
                     options.registerActiveStreamCanceller?.(sid, null)
                   },
                   { once: true }
@@ -596,6 +758,15 @@ export const createAgentQProviderPlugin = (
 
               const meta: AgentQRequestMeta = {
                 isQwen4Backend: true,
+                isRemoteRoute,
+                ...(resolvedRoute?.hostLabel ? { remoteHostLabel: resolvedRoute.hostLabel } : {}),
+                ...(remoteRequestId ? { remoteRequestId } : {}),
+                ...(resolvedRoute?.cancelRequest
+                  ? { cancelRemoteRequest: resolvedRoute.cancelRequest }
+                  : {}),
+                ...(resolvedRoute?.failoverPolicy
+                  ? { failoverPolicy: resolvedRoute.failoverPolicy }
+                  : {}),
                 modelId: AGENT_Q_MODEL_OPTION_ID,
                 ...(sid ? { sessionId: sid } : {}),
                 ...(toolParamTypes ? { toolParamTypes } : {}),
@@ -653,6 +824,9 @@ export const createAgentQProviderPlugin = (
                   void upstreamReader.cancel().catch(() => undefined)
                 }
                 options.registerActiveStreamCanceller(sid, () => {
+                  if (meta.isRemoteRoute && meta.remoteRequestId && meta.cancelRemoteRequest) {
+                    void meta.cancelRemoteRequest(meta.remoteRequestId).catch(() => undefined)
+                  }
                   cancelUpstream()
                   reqAbort?.abort(new Error("steer_preempted_idle_sample"))
                 })
@@ -746,8 +920,9 @@ export const createAgentQProviderPlugin = (
                 cappedAttemptBySession.delete(sid)
               }
 
+              const remoteInlineClassE = rawResponse.headers.get("x-oa-classe-inline") === "1"
               const classEWrapped =
-                classERegistry !== null && !suppressAuxiliary
+                classERegistry !== null && !suppressAuxiliary && !remoteInlineClassE
                   ? wrapResponseWithClassEStreamInterception(capWrapped, classERegistry, {
                       onReceipt: options.onClassEExecReceipt
                     })
@@ -773,6 +948,28 @@ export const createAgentQProviderPlugin = (
                 errMsg.includes("AbortError") ||
                 event.error.status === 400
               ) {
+                event.decision = { retry: false }
+                return
+              }
+              const activeRemote = event.sessionID
+                ? activeRouteBySession.get(String(event.sessionID))
+                : undefined
+              if (activeRemote && activeRemote.kind !== "local") {
+                // Never restart local GPU sidecar when a remote Tailscale inference route failed;
+                // obey failoverPolicy fail-closed / 1 fast reconnect for transient 502/503.
+                if (activeRemote.failoverPolicy === "fail_closed" || event.error.status === 403) {
+                  event.decision = { retry: false }
+                  return
+                }
+                if (
+                  event.attempt <= 1 &&
+                  (event.error.status === undefined ||
+                    event.error.status === 502 ||
+                    event.error.status === 503)
+                ) {
+                  event.decision = { retry: true, delay: 500 }
+                  return
+                }
                 event.decision = { retry: false }
                 return
               }

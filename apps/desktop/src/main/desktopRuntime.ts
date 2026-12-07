@@ -27,6 +27,7 @@ import type { PsionicLocalModelManager } from "./psionic/index.ts"
 import type { LocalModelController } from "./psionic/localModelController.ts"
 import type { Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
 import type { Qwen4TelemetryHub } from "./psionic/qwen4-telemetry-hub.ts"
+import type { AgentQSplitRouter } from "./psionic/agentQSplitRouter.ts"
 import type { DesktopPrefs, getSharedDesktopStore } from "./storage.ts"
 import type { CoworkVmManager } from "./vm/coworkVmManager.ts"
 import type { Qwen4InferencePopoutController } from "./windows/qwen4-inference-window.ts"
@@ -48,6 +49,8 @@ export interface DesktopSidecarMutualExclusionDeps {
     Qwen4LocalSupervisor,
     "ensureServerBaseUrl" | "restartServerBaseUrl" | "dispose"
   >
+  /** When true, Agent Q is streaming from a connected remote inference host so local GPU sidecars are not booted (#14391). */
+  readonly isRemoteQwen4Active?: (() => boolean) | undefined
 }
 
 export interface DesktopSidecarMutualExclusion {
@@ -96,10 +99,16 @@ export function createDesktopSidecarMutualExclusion(
       return await deps.ergoLocal.restartServerBaseUrl()
     },
     ensureQwen4ServerBaseUrl: async () => {
+      if (deps.isRemoteQwen4Active?.()) {
+        throw new Error("Local Qwen4 sidecar bypassed while remote Tailscale inference host is active.")
+      }
       await stopNonQwen4Sidecars()
       return await deps.qwen4Local.ensureServerBaseUrl()
     },
     restartQwen4Server: async () => {
+      if (deps.isRemoteQwen4Active?.()) {
+        throw new Error("Local Qwen4 restart bypassed while remote Tailscale inference host is active.")
+      }
       await stopNonQwen4Sidecars()
       return await deps.qwen4Local.restartServerBaseUrl()
     },
@@ -119,6 +128,7 @@ export interface DesktopRuntime {
   readonly ergoLocal: ErgoLocalSupervisor
   readonly qwen4Local: Qwen4LocalSupervisor
   readonly qwen4TelemetryHub: Qwen4TelemetryHub
+  readonly agentQSplitRouter?: AgentQSplitRouter | undefined
   readonly qwen4Popout: Qwen4InferencePopoutController
   readonly localModels: LocalModelController
   readonly desktopHostSwarmSync?: DesktopHostSwarmSync | undefined

@@ -20,8 +20,34 @@ export {
   prewarmAgentQSystemPrefix,
   shouldUseAgentQQwen4Backend,
   type AgentQBackendMode,
-  type AgentQProviderPluginOptions
+  type AgentQProviderPluginOptions,
+  type AgentQRouteTelemetryEvent,
+  type ResolvedAgentQInferenceRoute
 } from "./agentQProviderPlugin.ts"
+export {
+  scrubSplitEgressText,
+  scrubSplitMessages,
+  type ScrubResult
+} from "./q/secretScrubber.ts"
+export {
+  discoverConnectedInferenceHosts,
+  parseSameOwnerTailscalePeers,
+  probeRemoteInferenceGatewayInfo,
+  readLocalTailscaleStatusJson,
+  resolveTailscaleCliBinary,
+  type DiscoveredInferenceHost,
+  type DiscoveredInferenceHostSource,
+  type DiscoverInferenceHostsOptions,
+  type TailscalePeerEntry
+} from "./q/remoteInferenceDiscovery.ts"
+export {
+  computeRemoteSessionCacheKey,
+  RemoteQwen4Client,
+  signRemoteInferRequestHeaders,
+  type CachedRemoteInferGrant,
+  type RemoteQwen4ClientOptions,
+  type SignRemoteInferRequestInput
+} from "./q/remoteQwen4Client.ts"
 export * from "./q/index.ts"
 export {
   buildOpenAgentsSystemNotice,
