@@ -2,7 +2,6 @@ import { Html } from "effect/ui/html"
 import { Badge } from "../Badge.ts"
 import { Button, ButtonLink } from "../Button.ts"
 import { Icon, type IconName } from "../Icon.ts"
-import { Input } from "../Input.ts"
 import {
   Item,
   ItemActions,
