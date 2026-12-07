@@ -5,6 +5,7 @@ import { stripInternalCoordinatorPreamble } from "@openagentsinc/shared/project-
 import type { ActivityLogDisplayMode } from "@openagentsinc/shared/thread-hygiene.ts"
 import type { ChatMessage, InferenceStats } from "@openagentsinc/shared/wire.ts"
 import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar.ts"
+import { EmptyChat } from "./EmptyChat.ts"
 import { type McpElicitationResolvedState } from "./McpElicitationCard.ts"
 import { formatTurnInfoText } from "./Message.ts"
 import { TimelineMinimap, type TimelineMinimapMarker } from "./TimelineMinimap.ts"
@@ -24,7 +25,7 @@ const shortModelLabel = (raw: string | undefined): string | undefined => {
 }
 
 /**
- * Quiet Desktop empty-chat hero standing directly over the vertically centered composer.
+ * The empty chat above the vertically centered composer: the orb and no words.
  */
 export const renderEmptyHero = <Msg>(
   h: Html.H<Msg>,
@@ -32,9 +33,7 @@ export const renderEmptyHero = <Msg>(
     readonly projectName?: string | null | undefined
   }
 ) =>
-  h.div
-    .attrs({ "data-testid": "transcript-empty" })
-    .class("flex-1")
+  EmptyChat(h)
 
 export const renderTranscript = <Msg>(
   h: Html.H<Msg>,
