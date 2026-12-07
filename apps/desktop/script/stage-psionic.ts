@@ -12,6 +12,8 @@ import {
   type DesktopTarget
 } from "./utils.ts"
 import { stageSwarmHelperIfPossible } from "./stage-swarm-helper.ts"
+import { buildTranscribeIfPresent, resolveTranscribeStagePlan, stageTranscribeFallbackIfMissing, stageTranscribeMetalIfPresent } from "./stage-transcribe.ts"
+export { resolveTranscribeStagePlan }
 
 export type PsionicBackendKind = "metal" | "cuda" | "none"
 export type PsionicBinaryFormat = "macho-arm64" | "pe-x64" | "elf-x64" | "elf-arm64"
@@ -929,6 +931,11 @@ function stageFromArtifactDir(opts: {
         }
       }
     }
+    stageTranscribeMetalIfPresent({
+      sourceDir, stagingDir, target: plan.target, hostPlatform, execFileSyncFn, stagedFiles,
+      validateBinary: (fp, fmt) => validateStagedBinaryFile(fp, fmt, { hostPlatform, execFileSyncFn }),
+      validateKernel: (kp) => validateKernelFile(kp)
+    })
   } else if (plan.backend === "cuda") {
     const ptxbPath = path.join(sourceDir, plan.primaryKernel)
     const cuPath = plan.fallbackKernel ? path.join(sourceDir, plan.fallbackKernel) : ""
@@ -1220,6 +1227,15 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
           }
         }
       }
+      if (plan.backend === "metal") {
+        stageTranscribeFallbackIfMissing({
+          target, stagingDir, hostPlatform, env, runExec, stagedFiles,
+          resolveScript: (scriptRelPath) => resolvePsionicScriptAndRoot({ repoRoot, psionicDirOverride: undefined, scriptRelPath }),
+          resolveToolchain: (sourceRepoRoot) => resolveCoaxToolchain({ repoRoot, sourceRepoRoot, env, execFileSyncFn: runExec }),
+          validateBinary: (fp, fmt) => validateStagedBinaryFile(fp, fmt, { hostPlatform, execFileSyncFn: runExec }),
+          validateKernel: (kp) => validateKernelFile(kp)
+        })
+      }
       stageSwarmHelperIfPossible({
         repoRoot,
         stagingDir,
@@ -1324,6 +1340,10 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
         warn(qwen4SkipWarning)
       }
     }
+    buildTranscribeIfPresent({
+      target, workBuildDir, runExec, env: { ...env, COAX: coaxBin, COAX_LIB_DIR: coaxLibDir },
+      resolveScript: (scriptRelPath) => resolvePsionicScriptAndRoot({ repoRoot, psionicDirOverride, scriptRelPath })
+    })
     const { stagedFiles: baseMetalStaged, warning } = stageFromArtifactDir({
       sourceDir: workBuildDir,
       stagingDir,
