@@ -143,9 +143,14 @@ describe("OpenAgents Protocol v1 Interaction Primitives (@openagentsinc/shared)"
     })
 
     expect(digest.subject).toBe("[ASK] Core Platform: Select migration rollout strategy")
-    expect(digest.html).toContain("Recommended")
+    expect(digest.html).toContain('title="Recommended"')
     expect(digest.html).toContain("choice=opt_dual")
-    expect(digest.html).toContain("Supporting Session Context")
+    expect(digest.html).toContain("Zero downtime required")
+    expect(digest.html).toContain('<meta name="color-scheme" content="dark">')
+    expect(digest.html).toContain("https://openagents.com/email/mark.png")
+    expect(digest.html).not.toContain("text-transform")
+    expect(digest.html).not.toContain("ixn_demo_01")
+    expect(digest.text).not.toContain("ixn_demo_01")
     expect(digest.text).toContain("1. Dual-write for 7 days (Recommended)")
 
     const slack = renderInteractionSlackPayload({

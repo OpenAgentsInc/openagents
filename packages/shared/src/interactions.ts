@@ -9,6 +9,7 @@
  * minting and verification live in `@openagentsinc/shared/node/interaction-tokens.ts`.
  */
 import { Schema } from "effect"
+import { renderDarklitEmail } from "./outbound-layout.ts"
 
 export const InteractionTargetKind = Schema.Literals([
   "conversation",
@@ -918,14 +919,6 @@ export const formatInteractionWithdrawnPrompt = (
 
 // ---- `[ASK]` Newsletter HTML Email & Slack Block Kit Digest Renderers ----
 
-const escapeHtml = (raw: string): string =>
-  raw
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;")
-
 export const formatInteractionAskSubject = (
   projectName: string | undefined,
   title: string,
@@ -980,108 +973,50 @@ export const renderInteractionEmailDigest = (
     return input.workspaceUrl
   }
 
-  const textLines: Array<string> = [
-    subject,
-    `From: ${safeSender} · Project: ${safeProject} · Ref: ${input.interactionId}`,
-    "",
-    "QUESTION (NEEDS DECISION):",
-    safePrompt,
-    ""
-  ]
+  const recommendedIndex = input.choices.findIndex((choice) => choice.recommended === true)
+  const metaLine = `${safeSender} · ${safeProject}`
+  const footer = "Reply with a number, or open"
 
-  if (input.choices.length > 0) {
-    textLines.push("OPTIONS (reply with option number or click a link):")
-    input.choices.forEach((choice, idx) => {
-      const recTag = choice.recommended ? " (Recommended)" : ""
-      textLines.push(`  ${idx + 1}. ${redactInteractionSecrets(choice.label)}${recTag}`)
-      if (choice.description) {
-        textLines.push(`     ${redactInteractionSecrets(choice.description)}`)
-      }
-      textLines.push(`     Select: ${buildChoiceHref(choice.id)}`)
-    })
-    textLines.push("")
-  }
-
+  const textLines: Array<string> = [safeTitle, metaLine, "", safePrompt, ""]
+  input.choices.forEach((choice, idx) => {
+    const recTag = choice.recommended ? " (Recommended)" : ""
+    textLines.push(`${idx + 1}. ${redactInteractionSecrets(choice.label)}${recTag}`)
+    if (choice.description) {
+      textLines.push(`   ${redactInteractionSecrets(choice.description)}`)
+    }
+    textLines.push(`   ${buildChoiceHref(choice.id)}`)
+  })
+  if (input.choices.length > 0) textLines.push("")
   if (safeContext.trim().length > 0) {
-    textLines.push("SUPPORTING SESSION CONTEXT:")
     textLines.push(safeContext.trim())
     textLines.push("")
   }
+  textLines.push(`${footer} OpenAgents: ${input.workspaceUrl}`)
 
-  textLines.push(`Open in workspace: ${input.workspaceUrl}`)
-  textLines.push(`Correlation ID: ${input.interactionId}`)
+  let markOrigin: string | undefined = undefined
+  try {
+    markOrigin = new URL(input.workspaceUrl).origin
+  } catch {
+    // the layout falls back to the public origin
+  }
 
-  const choicesHtml =
-    input.choices.length > 0
-      ? `<div style="margin:18px 0 8px;">
-          ${input.choices
-            .map((choice, idx) => {
-              const href = buildChoiceHref(choice.id)
-              const label = escapeHtml(redactInteractionSecrets(choice.label))
-              const desc = choice.description
-                ? `<div style="font-size:12px;color:#52525b;margin-top:3px;">${escapeHtml(
-                    redactInteractionSecrets(choice.description)
-                  )}</div>`
-                : ""
-              const recBadge = choice.recommended
-                ? `<span style="display:inline-block;margin-left:8px;padding:1px 7px;border-radius:999px;background:#18181b;color:#ffffff;font-size:10px;font-weight:600;vertical-align:middle;">Recommended</span>`
-                : ""
-              const borderStyle = choice.recommended
-                ? "border:1.5px solid #09090b;background:#fafafa;"
-                : "border:1px solid #e4e4e7;background:#ffffff;"
-              return `<div style="margin-bottom:10px;padding:12px 14px;border-radius:10px;${borderStyle}">
-                <a href="${escapeHtml(href)}" style="text-decoration:none;color:#09090b;font-size:14px;font-weight:600;display:block;">
-                  ${idx + 1}. ${label}${recBadge}
-                </a>
-                ${desc}
-              </div>`
-            })
-            .join("")}
-        </div>`
-      : ""
-
-  const contextHtml =
-    safeContext.trim().length > 0
-      ? `<div style="margin-top:22px;padding-top:18px;border-top:1px solid #e4e4e7;">
-          <div style="font-size:11px;font-weight:600;letter-spacing:0.05em;text-transform:uppercase;color:#71717a;margin-bottom:8px;">
-            Supporting Session Context
-          </div>
-          <pre style="margin:0;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:12px;line-height:1.55;color:#3f3f46;background:#fafafa;border:1px solid #e4e4e7;border-radius:8px;padding:12px;">${escapeHtml(
-            safeContext.trim()
-          )}</pre>
-        </div>`
-      : ""
-
-  const html = `<!doctype html>
-<html lang="en">
-  <body style="margin:0;padding:24px;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#09090b;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:580px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:14px;padding:28px;">
-      <tr>
-        <td>
-          <div style="margin-bottom:14px;">
-            <span style="display:inline-block;padding:3px 8px;border-radius:6px;background:#09090b;color:#ffffff;font-size:11px;font-weight:700;letter-spacing:0.05em;">ASK</span>
-            <span style="margin-left:8px;font-size:12px;color:#71717a;">${escapeHtml(safeProject)} · from ${escapeHtml(safeSender)}</span>
-          </div>
-          <h1 style="margin:0 0 12px;font-size:19px;line-height:1.35;font-weight:600;color:#09090b;">${escapeHtml(
-            safeTitle
-          )}</h1>
-          <div style="padding:14px 16px;border-radius:10px;background:#fafafa;border:1px solid #d4d4d8;font-size:14px;line-height:1.6;color:#09090b;white-space:pre-wrap;">${escapeHtml(
-            safePrompt
-          )}</div>
-          ${choicesHtml}
-          <p style="margin:14px 0 0;font-size:12px;line-height:1.5;color:#71717a;">
-            Click an option above, reply with an option number (<code>1</code>, <code>2</code>, …) or notes, or <a href="${escapeHtml(
-              input.workspaceUrl
-            )}" style="color:#09090b;font-weight:500;">open in OpenAgents</a>. Ref: <code>${escapeHtml(
-              input.interactionId
-            )}</code>
-          </p>
-          ${contextHtml}
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`
+  const html = renderDarklitEmail({
+    origin: markOrigin,
+    preview: subject,
+    meta: metaLine,
+    line: safeTitle,
+    body: safePrompt,
+    actions: input.choices.map((choice, idx) => ({
+      label: `${idx + 1}. ${redactInteractionSecrets(choice.label)}`,
+      href: buildChoiceHref(choice.id),
+      primary: idx === recommendedIndex,
+      ...(idx === recommendedIndex ? { hint: "Recommended" } : {}),
+      ...(choice.description ? { note: redactInteractionSecrets(choice.description) } : {})
+    })),
+    ...(safeContext.trim().length > 0 ? { quote: safeContext.trim() } : {}),
+    footer,
+    footerLink: { label: "OpenAgents", href: input.workspaceUrl }
+  })
 
   return { subject, text: textLines.join("\n"), html }
 }

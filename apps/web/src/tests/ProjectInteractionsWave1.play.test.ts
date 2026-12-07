@@ -192,7 +192,7 @@ describe("Wave 1 Closed-Loop Interactions, [ASK] Digests, HMAC Webhooks & Attent
       const emailDigest = sentEmails[0]!
       expect(emailDigest.to).toBe("reviewer@example.org")
       expect(emailDigest.subject).toContain("[ASK] Platform Core:")
-      expect(emailDigest.html).toContain("Recommended")
+      expect(emailDigest.html).toContain('<meta name="color-scheme" content="dark">')
       expect(emailDigest.replyToken.startsWith("oair1.")).toBe(true)
 
       // 3. Verify Project Interactions list & Attention Inbox projection
@@ -316,8 +316,10 @@ describe("Wave 1 Closed-Loop Interactions, [ASK] Digests, HMAC Webhooks & Attent
       )
       expect(oneClickRes.status).toBe(200)
       const oneClickHtml = await oneClickRes.text()
-      expect(oneClickHtml).toContain("Response Recorded")
-      expect(oneClickHtml).toContain("fed straight into the waiting agent session")
+      expect(oneClickHtml).toContain("We sent your answer to the agent.")
+      expect(oneClickHtml).toContain("overscroll-behavior:none")
+      expect(oneClickHtml).not.toContain("text-transform")
+      expect(oneClickHtml).not.toContain("Ref:")
 
       // 8. Verify `#authority` sessionTainted holds external send in `state: "draft"`
       const taintedRes = await jsonReq<CreateInteractionResponse>(

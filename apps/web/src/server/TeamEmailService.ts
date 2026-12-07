@@ -9,6 +9,7 @@
  * environments without email credentials so callers never lie about delivery.
  */
 import { Context, Effect, Layer } from "effect"
+import { renderDarklitEmail } from "@openagentsinc/shared/outbound-layout.ts"
 import type { TeamRole } from "@openagentsinc/shared/teams-projects.ts"
 
 export interface TeamEmailInput {
@@ -53,14 +54,6 @@ const EMAIL_TIMEOUT_MS = 8_000
 
 const sanitizeSingleLine = (raw: string, maxLen = 160): string =>
   raw.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLen)
-
-const escapeHtml = (raw: string): string =>
-  raw
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;")
 
 export const resolveTeamEmailOrigin = (
   requestOrigin: string,
@@ -111,91 +104,38 @@ export const renderTeamMembershipEmail = (
   const rawInviterLabel = sanitizeSingleLine(input.inviterLabel || "", 100)
   const rawInviterEmail = sanitizeSingleLine(input.inviterEmail ?? "", 120)
   const inviterDisplay = rawInviterLabel || rawInviterEmail || "A teammate"
-  const inviterWithEmail =
-    rawInviterLabel && rawInviterEmail && rawInviterLabel.toLowerCase() !== rawInviterEmail.toLowerCase()
-      ? `${rawInviterLabel} (${rawInviterEmail})`
-      : inviterDisplay
   const recipientEmail = sanitizeSingleLine(input.recipientEmail.toLowerCase(), 200)
-  const roleLabel = sanitizeSingleLine(input.role, 32) || "member"
+  const roleName = sanitizeSingleLine(input.role, 32) || "member"
+  const roleLabel = `${/^[aeiou]/i.test(roleName) ? "an" : "a"} ${roleName}`
+
+  const origin = resolveTeamEmailOrigin(input.origin, configuredOrigin)
 
   if (input.kind === "invited") {
     const subject = `${inviterDisplay} invited you to join ${teamName} on OpenAgents`
-    const text = [
-      `Join ${teamName} on OpenAgents`,
-      "",
-      `${inviterWithEmail} invited ${recipientEmail} to join the "${teamName}" team on OpenAgents as ${roleLabel}.`,
-      "",
-      `Accept your invitation: ${actionUrl}`,
-      "",
-      `Sign in or create an OpenAgents account using ${recipientEmail} to accept and collaborate on shared projects and sessions. This invitation is valid for 7 days.`
-    ].join("\n")
-
-    const html = `<!doctype html>
-<html lang="en">
-  <body style="margin:0;padding:24px;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#09090b;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;padding:28px;">
-      <tr>
-        <td>
-          <div style="font-size:12px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:#71717a;margin-bottom:12px;">OpenAgents Teams</div>
-          <h1 style="margin:0 0 12px;font-size:20px;line-height:1.35;font-weight:600;color:#09090b;">Join ${escapeHtml(teamName)} on OpenAgents</h1>
-          <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#3f3f46;">
-            <strong>${escapeHtml(inviterWithEmail)}</strong> invited <strong>${escapeHtml(recipientEmail)}</strong> to join the <strong>${escapeHtml(teamName)}</strong> team as <strong>${escapeHtml(roleLabel)}</strong>.
-          </p>
-          <p style="margin:0 0 24px;">
-            <a href="${escapeHtml(actionUrl)}" style="display:inline-block;padding:10px 18px;background:#09090b;color:#ffffff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:500;">Accept Invitation</a>
-          </p>
-          <p style="margin:0 0 12px;font-size:12px;line-height:1.5;color:#71717a;">
-            Sign in or create an OpenAgents account with <strong>${escapeHtml(recipientEmail)}</strong> to accept this invitation. Valid for 7 days.
-          </p>
-          <p style="margin:0;font-size:12px;line-height:1.5;color:#a1a1aa;word-break:break-all;">
-            ${escapeHtml(actionUrl)}
-          </p>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`
-
+    const line = `${inviterDisplay} invited you to join ${teamName} as ${roleLabel}.`
+    const footer = `Log in with ${recipientEmail} within 7 days.`
+    const text = [line, "", `Accept invite: ${actionUrl}`, "", footer].join("\n")
+    const html = renderDarklitEmail({
+      origin,
+      preview: subject,
+      line,
+      actions: [{ label: "Accept invite", href: actionUrl }],
+      footer
+    })
     return { actionUrl, subject, text, html }
   }
 
   const subject = `${inviterDisplay} added you to ${teamName} on OpenAgents`
-  const text = [
-    `You've been added to ${teamName} on OpenAgents`,
-    "",
-    `${inviterWithEmail} added ${recipientEmail} to the "${teamName}" team on OpenAgents as ${roleLabel}.`,
-    "",
-    `Open team workspace: ${actionUrl}`,
-    "",
-    `Sign in with ${recipientEmail} on OpenAgents to collaborate on shared team projects and sessions.`
-  ].join("\n")
-
-  const html = `<!doctype html>
-<html lang="en">
-  <body style="margin:0;padding:24px;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#09090b;">
-    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;padding:28px;">
-      <tr>
-        <td>
-          <div style="font-size:12px;font-weight:600;letter-spacing:0.04em;text-transform:uppercase;color:#71717a;margin-bottom:12px;">OpenAgents Teams</div>
-          <h1 style="margin:0 0 12px;font-size:20px;line-height:1.35;font-weight:600;color:#09090b;">You've been added to ${escapeHtml(teamName)}</h1>
-          <p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#3f3f46;">
-            <strong>${escapeHtml(inviterWithEmail)}</strong> added <strong>${escapeHtml(recipientEmail)}</strong> to the <strong>${escapeHtml(teamName)}</strong> team on OpenAgents as <strong>${escapeHtml(roleLabel)}</strong>.
-          </p>
-          <p style="margin:0 0 24px;">
-            <a href="${escapeHtml(actionUrl)}" style="display:inline-block;padding:10px 18px;background:#09090b;color:#ffffff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:500;">Open Team Workspace</a>
-          </p>
-          <p style="margin:0 0 12px;font-size:12px;line-height:1.5;color:#71717a;">
-            Sign in with <strong>${escapeHtml(recipientEmail)}</strong> on OpenAgents to access shared team projects and sessions.
-          </p>
-          <p style="margin:0;font-size:12px;line-height:1.5;color:#a1a1aa;word-break:break-all;">
-            ${escapeHtml(actionUrl)}
-          </p>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`
-
+  const line = `${inviterDisplay} added you to ${teamName} as ${roleLabel}.`
+  const footer = `Log in with ${recipientEmail}.`
+  const text = [line, "", `Open team: ${actionUrl}`, "", footer].join("\n")
+  const html = renderDarklitEmail({
+    origin,
+    preview: subject,
+    line,
+    actions: [{ label: "Open team", href: actionUrl }],
+    footer
+  })
   return { actionUrl, subject, text, html }
 }
 

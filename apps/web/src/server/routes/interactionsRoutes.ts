@@ -12,6 +12,7 @@ import {
   RouteInteractionRequest,
   WithdrawInteractionRequest
 } from "@openagentsinc/shared/interactions.ts"
+import { renderDarklitNoticePage } from "@openagentsinc/shared/outbound-layout.ts"
 import { AttentionRoutingService } from "../AttentionRoutingService.ts"
 import { Auth } from "../Auth.ts"
 import {
@@ -183,14 +184,6 @@ const mapInteractionRouteError = (err: unknown) => {
   }
   return mapAnyError(err)
 }
-
-const escapeHtml = (raw: string): string =>
-  raw
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;")
 
 export const InteractionsRoutes = HttpRouter.addAll(
   Effect.gen(function*() {
@@ -496,7 +489,10 @@ export const InteractionsRoutes = HttpRouter.addAll(
             const note = (url.searchParams.get("note") ?? "").trim()
             if (!token || !choiceId) {
               return HttpServerResponse.text(
-                `<!doctype html><html><body style="font-family:sans-serif;padding:32px;"><h2>Invalid response link</h2><p>Missing reply token or choice parameter.</p></body></html>`,
+                renderDarklitNoticePage({
+                  title: "Link not valid",
+                  line: "Open the message and choose again."
+                }),
                 {
                   status: 400,
                   contentType: "text/html; charset=utf-8"
@@ -511,21 +507,13 @@ export const InteractionsRoutes = HttpRouter.addAll(
               },
               { origin: resolveOriginFromRequest(req) }
             )
-            const statusText =
-              out.status === "auto_resumed"
-                ? "Your decision was recorded and fed straight into the waiting agent session."
-                : "Your decision was recorded and highlighted on the session dashboard for confirmation."
-            const html = `<!doctype html>
-<html lang="en">
-  <body style="margin:0;padding:32px;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#09090b;">
-    <div style="max-width:480px;margin:24px auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;padding:28px;">
-      <div style="font-size:11px;font-weight:700;letter-spacing:0.05em;text-transform:uppercase;color:#71717a;margin-bottom:8px;">OpenAgents · Response Recorded</div>
-      <h1 style="margin:0 0 10px;font-size:18px;font-weight:600;">${escapeHtml(out.interaction.title)}</h1>
-      <p style="margin:0 0 16px;font-size:14px;line-height:1.55;color:#3f3f46;">${escapeHtml(statusText)}</p>
-      <p style="margin:0;font-size:12px;color:#71717a;">Ref: <code>${escapeHtml(out.interaction.interactionId)}</code></p>
-    </div>
-  </body>
-</html>`
+            const html = renderDarklitNoticePage({
+              title: out.interaction.title,
+              line:
+                out.status === "auto_resumed"
+                  ? "We sent your answer to the agent."
+                  : "We saved your answer for confirmation."
+            })
             return HttpServerResponse.text(html, {
               status: 200,
               contentType: "text/html; charset=utf-8",

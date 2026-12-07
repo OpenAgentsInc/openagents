@@ -1186,6 +1186,13 @@ describe("Teams & Projects (Confect Domain + REST API)", () => {
       expect(escaped.subject).not.toContain("\n")
       expect(escaped.html).not.toContain("<script>")
       expect(escaped.html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;")
+      expect(escaped.html).toContain('<meta name="color-scheme" content="dark">')
+      expect(escaped.html).toContain("https://openagents.com/email/mark.png")
+      expect(escaped.html).toContain("Accept invite")
+      expect(escaped.html).not.toContain("text-transform")
+      expect(escaped.html).not.toContain("Sign in")
+      expect(escaped.text).toContain("Log in with bob@example.com within 7 days.")
+      expect(escaped.text).toContain("https://openagents.com/teams?tab=invitations&invite=inv_123")
     } finally {
       await dispose()
     }
