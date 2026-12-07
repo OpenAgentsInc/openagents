@@ -31,6 +31,7 @@
     "./slots": "./src/slots/SlotRegistry.ts",
     "./terminal": "./src/terminal/index.ts",
     "./showcase": "./src/showcase/index.ts",
+    "./library": "./src/library/index.ts",
     "./DESIGN.md": "./DESIGN.md",
     "./styles/layers.css": "./styles/layers.css",
     "./styles/tokens.css": "./styles/variables-semantic.css",
