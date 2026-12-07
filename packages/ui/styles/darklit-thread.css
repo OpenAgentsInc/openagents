@@ -376,9 +376,22 @@
   /* =============================================
     Messages: plain text, no bubbles
   ============================================= */
+  .oa-app-thread-inner {
+    width: 100%;
+    min-width: 0;
+    max-width: 720px;
+    display: flex;
+    flex-direction: column;
+  }
   [data-slot="message-group"],
   .oa-app-thread-inner {
     gap: 24px;
+  }
+  .oa-app-msg {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    max-width: 100%;
   }
   [data-slot="message"],
   .oa-app-msg {
@@ -427,6 +440,12 @@
     font-size: var(--text-micro);
     line-height: 16px;
   }
+  .oa-app-reply {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+    word-break: normal;
+  }
   [data-slot="message"] .oa-ai-prose,
   .oa-app-reply {
     color: var(--oa-ink-body);
@@ -435,6 +454,12 @@
   }
 
   /* Actions sit behind `···`, which shows on hover, on focus and on touch. */
+  .oa-app-msg-footer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--oa-ink-muted);
+  }
   [data-slot="message-footer"],
   .oa-app-msg-footer {
     min-height: 24px;
@@ -883,6 +908,11 @@
   }
 
   /* Subagents and background jobs above the composer: rail nodes, no strip. */
+  .oa-subagents-strip {
+    width: 100%;
+    -webkit-user-select: none;
+    user-select: none;
+  }
   .oa-subagents-strip,
   .oa-subagents-strip[data-running="true"] {
     padding: 0 6px 4px;
