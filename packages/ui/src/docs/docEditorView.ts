@@ -14,6 +14,7 @@ import {
   type TeamDocImage,
   type TeamDocStepsSince
 } from "@openagentsinc/shared/team-docs.ts"
+import { openImageLightbox, type ImageLightboxItem } from "./imageLightbox.ts"
 import {
   DOC_REMOTE_META,
   createDocEditorState,
@@ -112,6 +113,13 @@ class DocImageView implements NodeView {
     this.img = document.createElement("img")
     this.img.className = "oa-doc-image"
     this.img.draggable = false
+    this.img.title = "Click to zoom"
+    this.img.addEventListener("click", (event) => {
+      if (this.shownUrl.length === 0) return
+      event.preventDefault()
+      event.stopPropagation()
+      this.openLightbox()
+    })
     this.img.addEventListener("error", () => {
       this.dom.setAttribute("data-state", "waiting")
       this.askForUrl()
@@ -139,6 +147,32 @@ class DocImageView implements NodeView {
     this.dom.append(this.img, this.wait, this.caption)
     registry.views.add(this)
     this.sync()
+  }
+
+  private openLightbox(): void {
+    const items: Array<ImageLightboxItem> = []
+    let initialIndex = 0
+    const figures = Array.from(this.view.dom.querySelectorAll<HTMLElement>("figure.oa-doc-figure"))
+    for (const figure of figures) {
+      const imageEl = figure.querySelector<HTMLImageElement>("img.oa-doc-image")
+      const src = imageEl?.getAttribute("src") ?? ""
+      if (src.length === 0) continue
+      if (figure === this.dom) initialIndex = items.length
+      const captionEl = figure.querySelector<HTMLElement>("figcaption.oa-doc-caption")
+      items.push({
+        src,
+        alt: imageEl?.alt ?? "",
+        caption: captionEl?.textContent?.trim() ?? ""
+      })
+    }
+    if (items.length === 0) {
+      items.push({
+        src: this.shownUrl,
+        alt: this.img.alt,
+        caption: String(this.node.attrs["caption"] ?? "")
+      })
+    }
+    openImageLightbox({ items, initialIndex })
   }
 
   private askForUrl(): void {
@@ -198,7 +232,10 @@ class DocImageView implements NodeView {
   }
 
   stopEvent(event: Event): boolean {
-    return event.target instanceof Node && this.caption.contains(event.target)
+    if (!(event.target instanceof Node)) return false
+    if (this.caption.contains(event.target)) return true
+    if (event.type === "click" && event.target === this.img && this.shownUrl.length > 0) return true
+    return false
   }
 
   ignoreMutation(): boolean {
