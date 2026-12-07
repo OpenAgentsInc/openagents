@@ -1415,6 +1415,7 @@ export const AppModel = Schema.Struct({
   qwen4VizSelectedLayer: Schema.Number,
   qwen4VizAccent: Qwen4ViewerAccent,
   qwen4VizFrozen: Schema.Boolean,
+  qwen4VizDetailsOpen: Schema.Boolean,
   qwen4VizPoppedOut: Schema.Boolean,
   qwen4VizSeq: Schema.Number,
   qwen4VizNativeFrame: Schema.NullOr(Qwen4InferenceTelemetryFrame),

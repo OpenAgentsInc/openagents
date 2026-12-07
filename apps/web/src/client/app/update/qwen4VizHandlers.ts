@@ -68,6 +68,8 @@ export const qwen4VizHandlers = defineAppUpdateHandlers({
     }
   },
 
+  Qwen4VizToggledDetails: ($, { open }) => ({ ...$.model, qwen4VizDetailsOpen: open }),
+
   Qwen4VizToggledFreeze: ($) => ({
     ...$.model,
     qwen4VizFrozen: !$.model.qwen4VizFrozen

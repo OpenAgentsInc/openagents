@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // Firm reason: 6 (HtmlPlay & Effect 3D integration suite verifying Qwen4-only 3D HUD gating, real 3D scene rendering, and live math inspector).
 import { BrowserHost } from "effect/ui/html"
-import { HtmlPlay } from "effect/ui/html/testing"
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Layer } from "effect"
@@ -468,44 +468,61 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
               yield* TestHost.settle
               yield* play.expect(Locator.testId("app-qwen4-viz-pane")).toExist()
               yield* play.expect(Locator.testId("app-qwen4-viz-canvas-host")).toExist()
-              yield* play.expect(Locator.testId("app-qwen4-viz-cost-badge")).toHaveText("$0.00")
+              yield* play.expect(Locator.testId("app-qwen4-viz-status")).toHaveText(/\$0\.00/)
+              // Overview shows no inspector; it appears when a mode is picked
+              yield* play.expect(Locator.testId("app-qwen4-viz-inspector")).toBeAbsent()
 
-              // Inspect each unique Qwen4 mathematical subsystem via bookmark tabs
-              yield* play.click(Locator.testId("app-qwen4-viz-focus-hc_streams"))
+              // Inspect each Qwen4 subsystem from the mode rail and the ··· menu
+              yield* play.click(HtmlLocator.role("tab", { name: "Streams" }))
+              yield* TestHost.settle
+              yield* play.expect(Locator.testId("app-qwen4-viz-inspector")).toExist()
+              yield* play.click(HtmlLocator.role("button", { name: "Details" }))
               yield* TestHost.settle
               yield* play
                 .expect(Locator.testId("app-qwen4-viz-math-eq-primary"))
                 .toHaveText(/hc_mix/)
 
-              yield* play.click(Locator.testId("app-qwen4-viz-focus-ple_ngram"))
+              yield* play.click(Locator.testId("app-qwen4-viz-more"))
+              yield* TestHost.settle
+              yield* play.click(HtmlLocator.role("menuitem", { name: "Memory" }))
               yield* TestHost.settle
               yield* play
                 .expect(Locator.testId("app-qwen4-viz-math-title"))
                 .toHaveText(/Zero-VRAM Disk-Mapped 20B PLE/)
 
-              yield* play.click(Locator.testId("app-qwen4-viz-focus-hybrid_stack"))
+              yield* play.click(HtmlLocator.role("tab", { name: "Layers" }))
               yield* TestHost.settle
               yield* play
                 .expect(Locator.testId("app-qwen4-viz-math-eq-primary"))
                 .toHaveText(/softplus\(alpha_t \+ dt_bias\)/)
 
-              yield* play.click(Locator.testId("app-qwen4-viz-focus-moe_256"))
+              yield* play.click(HtmlLocator.role("tab", { name: "Experts" }))
               yield* TestHost.settle
               yield* play
                 .expect(Locator.testId("app-qwen4-viz-math-title"))
                 .toHaveText(/256-Expert Routed \+ 1 Shared SwiGLU MoE/)
 
-              yield* play.click(Locator.testId("app-qwen4-viz-focus-mtp_nextn"))
+              yield* play.click(Locator.testId("app-qwen4-viz-more"))
+              yield* TestHost.settle
+              yield* play.click(HtmlLocator.role("menuitem", { name: "Draft" }))
               yield* TestHost.settle
               yield* play
                 .expect(Locator.testId("app-qwen4-viz-math-eq-primary"))
                 .toHaveText(/blk\.40\.nextn/)
 
-              yield* play.click(Locator.testId("app-qwen4-viz-focus-vision_mmproj"))
+              yield* play.click(HtmlLocator.role("tab", { name: "Vision" }))
               yield* TestHost.settle
               yield* play
                 .expect(Locator.testId("app-qwen4-viz-math-eq-primary"))
                 .toHaveText(/248056/)
+
+              // The inspector's one state button freezes and resumes the view
+              yield* play.click(HtmlLocator.role("button", { name: "Freeze" }))
+              yield* TestHost.settle
+              yield* play.expect(Locator.testId("app-qwen4-viz-pane")).toHaveAttribute("data-frozen", "true")
+              yield* play.click(HtmlLocator.role("button", { name: "Resume" }))
+              yield* TestHost.settle
+              yield* play.expect(Locator.testId("app-qwen4-viz-pane")).toHaveAttribute("data-frozen", "false")
 
               // Stream live Qwen4 <think> reasoning + decode telemetry
               dispatchAppWorkerEvent({
@@ -519,8 +536,8 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
               })
               yield* TestHost.settle
               yield* play
-                .expect(Locator.testId("app-qwen4-viz-phase-badge"))
-                .toHaveText(/THINKING/)
+                .expect(Locator.testId("app-qwen4-viz-status"))
+                .toHaveText(/Thinking/)
 
               dispatchAppWorkerEvent({
                 kind: "ended",

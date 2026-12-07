@@ -334,6 +334,7 @@ export const OpenAgentsApp = Html.component({
       qwen4VizSelectedLayer: 1,
       qwen4VizAccent: "cyan" as const,
       qwen4VizFrozen: false,
+      qwen4VizDetailsOpen: false,
       qwen4VizPoppedOut: false,
       qwen4VizSeq: 0,
       qwen4VizNativeFrame: null,

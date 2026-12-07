@@ -653,6 +653,7 @@ export const AppMsg = UiSchema.TaggedEnum({
   },
   Qwen4VizSelectedLayer: { layerIndex: Schema.Number },
   Qwen4VizToggledFreeze: {},
+  Qwen4VizToggledDetails: { open: Schema.Boolean },
   Qwen4VizToggledAccent: {},
   Qwen4VizRequestedPopout: { poppedOut: Schema.Boolean },
   Qwen4VizPopoutSettled: { poppedOut: Schema.Boolean },

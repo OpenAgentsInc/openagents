@@ -1,8 +1,20 @@
-// Firm reason: 6 (Qwen4-35B-A3B Effect 3D Inference HUD header pill, split-pane viewer, 40-layer hybrid scrubber, and live math inspector).
+// Firm reason: 6 (Qwen4 3D view: a ghost header button with a ring, a five-mode rail, the canvas, and an on-demand inspector with raw math under Details, Darklit #14433).
 import { Mount } from "effect/ui"
 import { Html } from "effect/ui/html"
+import {
+  Advanced,
+  InlinePair,
+  InspectorCard,
+  MoreMenu,
+  PanelHeader,
+  RingGlyph,
+  type RingGlyphOptions,
+  Row,
+  RowList,
+  Tabs
+} from "@openagentsinc/ui"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Button } from "@openagentsinc/ui/primitives"
+import { Button, Select } from "@openagentsinc/ui/primitives"
 import {
   QWEN4_ARCH_CONSTANTS,
   QWEN4_FOCUS_IDS,
@@ -22,20 +34,29 @@ import {
 } from "../qwen4VizHelpers.ts"
 import type { AppModel } from "../schemas.ts"
 
-const PHASE_BADGE_LABELS: Readonly<Record<string, string>> = {
-  idle: "IDLE",
-  booting: "BOOTING",
-  prefill: "PREFILL",
-  reasoning: "THINKING <think>",
-  tool_call: "TOOL CALL",
-  streaming: "DECODE",
-  verifying: "MTP VERIFY",
-  error: "FAULT"
+/** One word for each phase, in sentence case. */
+const PHASE_WORDS: Readonly<Record<string, string>> = {
+  idle: "Idle",
+  booting: "Starting",
+  prefill: "Reading",
+  reasoning: "Thinking",
+  tool_call: "Tool call",
+  streaming: "Writing",
+  verifying: "Checking",
+  error: "Failed"
 }
 
+const phaseRing = (phase: string): RingGlyphOptions =>
+  phase === "error"
+    ? { state: "semantic", tone: "alert", label: "Failed" }
+    : phase === "idle"
+      ? { state: "idle", label: "Idle" }
+      : { state: "working", label: PHASE_WORDS[phase] ?? "Working" }
+
 /**
- * Header pill button rendered ONLY when Qwen4 (`psionic/qwen4-35b-a3b` or a Qwen4 local session)
+ * Header button rendered ONLY when Qwen4 (`psionic/qwen4-35b-a3b` or a Qwen4 local session)
  * is active. Returns `null` for Inkling, Ergo, Claude, GPT, Gemini, SubQ, and Fireworks.
+ * A ghost icon with a ring: a cloud on a cloud GPU, a shield when it is attested.
  */
 export const renderQwen4HeaderHudPill = (h: Html.H<AppMsg>, model: AppModel) => {
   if (!isAppQwen4InferenceVizEligible(model)) {
@@ -60,63 +81,91 @@ export const renderQwen4HeaderHudPill = (h: Html.H<AppMsg>, model: AppModel) => 
     isCloudGpu &&
     frame.inferenceAttestationKind !== undefined &&
     frame.inferenceAttestationKind !== "none"
-  const pillLabel = isCloudGpu
+  const name = isCloudGpu
     ? isConfidentialCloud
-      ? "Confidential Cloud GPU"
-      : frame.inferenceLocation === "cloud_https_pinned"
-        ? "Cloud GPU · Pinned HTTPS"
-        : "Cloud GPU · E2EE Scrubbed"
-    : "3D Qwen4"
-  const readout =
-    frame.metrics.decodeTokPerSec > 0
-      ? `${frame.metrics.decodeTokPerSec.toFixed(1)} tok/s`
-      : isCloudGpu
-        ? frame.inferenceZdr
-          ? "ZDR"
-          : "Cloud"
-        : "35B·A3B"
+      ? "Qwen4 on a private cloud GPU"
+      : "Qwen4 on a cloud GPU"
+    : "Qwen4 view"
 
   return Button(h, {
     key: "app-header-qwen4-3d-btn",
     color: "secondary",
-    variant: "outline",
+    variant: "ghost",
     size: "xs",
-    pill: true,
     selected: isOpen,
     className: isCloudGpu
-      ? "oa-subagents-header-pill oa-qwen4-header-pill oa-cloud-gpu-pill"
-      : "oa-subagents-header-pill oa-qwen4-header-pill",
+      ? "oa-qwen4-header-pill oa-cloud-gpu-pill"
+      : "oa-qwen4-header-pill",
     attrs: {
+      "aria-label": name,
+      "aria-pressed": isOpen ? "true" : "false",
       "data-active": isOpen ? "true" : undefined,
       "data-streaming": isStreaming ? "true" : undefined,
       "data-cloud-gpu": isCloudGpu ? frame.inferenceLocation : undefined,
       "data-zdr": frame.inferenceZdr ? "true" : undefined,
       "data-testid": "app-header-qwen4-3d-btn",
-      title: isCloudGpu
-        ? `${pillLabel} (${frame.inferenceGpuName || frame.inferenceHostLabel || "Remote GPU"} · ${frame.inferenceZdr ? "ZDR RAM-only" : "Standard"} · Secret Scrubbing ON)`
-        : "Toggle Qwen4-35B-A3B 3D Inference & Live Math HUD (⌘⇧I)"
+      title: isCloudGpu ? "Qwen4 on cloud GPU" : "Qwen4 view"
     },
     onClick: AppMsg.ToggledQwen4InferenceViz(),
     children: [
-      isConfidentialCloud
-        ? Icon(h, { name: "shield", size: 12 })
-        : isCloudGpu
-          ? Icon(h, { name: "cloud", size: 12 })
-          : isStreaming
-            ? Icon(h, { name: "activity", size: 12 })
-            : Icon(h, { name: "box", size: 12 }),
-      h.span(pillLabel),
-      h.span
-        .class("oa-qwen4-header-readout")
-        .attrs({ "data-testid": "app-header-qwen4-3d-readout" })
-        .children(readout)
+      Icon(h, { name: isConfidentialCloud ? "shield" : isCloudGpu ? "cloud" : "box", size: 16 }),
+      RingGlyph(h, {
+        ...(isStreaming ? { state: "working" as const } : isOpen ? { state: "active" as const } : {}),
+        decorative: true
+      }),
+      frame.metrics.decodeTokPerSec > 0
+        ? h.span
+            .class("oa-qwen4-header-readout")
+            .attrs({ "data-testid": "app-header-qwen4-3d-readout" })
+            .children(`${frame.metrics.decodeTokPerSec.toFixed(1)} tok/s`)
+        : null
     ]
   })
+}
+
+/** The mode rail holds five one-word modes. The other two are in the pane's ··· menu. */
+const RAIL_MODES: ReadonlyArray<Qwen4FocusId> = [
+  "overview",
+  "hc_streams",
+  "hybrid_stack",
+  "moe_256",
+  "vision_mmproj"
+]
+
+const MODE_WORDS: Readonly<Record<Qwen4FocusId, string>> = {
+  overview: "Overview",
+  hc_streams: "Streams",
+  ple_ngram: "Memory",
+  hybrid_stack: "Layers",
+  moe_256: "Experts",
+  mtp_nextn: "Draft",
+  vision_mmproj: "Vision"
+}
+
+/** One line per mode, at most 12 words. */
+const MODE_SUMMARIES: Readonly<Record<Qwen4FocusId, string>> = {
+  overview: "Six parts of one sparse model.",
+  hc_streams: "Four residual streams carry every token.",
+  ple_ngram: "A 20B table streams from disk, not the GPU.",
+  hybrid_stack: "Three linear layers, then one sparse attention layer.",
+  moe_256: "Each token uses 8 of 256 experts, plus one shared.",
+  mtp_nextn: "A draft head guesses ahead and the model checks it.",
+  vision_mmproj: "A 27-layer encoder turns images into tokens."
 }
 
 const KEY_INSPECTABLE_LAYERS: ReadonlyArray<number> = [
   0, 1, 2, 3, 7, 11, 15, 19, 23, 27, 31, 35, 39, 40
 ]
+
+const raw = (h: Html.H<AppMsg>, value: string, testId?: string) =>
+  h.span.class("oa-qwen4-viz-raw font-mono").attrs({ "data-testid": testId }).children(value)
+
+const kpiRow = (h: Html.H<AppMsg>, label: string, value: string, testId: string) =>
+  Row(h, {
+    key: testId,
+    label,
+    control: raw(h, value, testId)
+  })
 
 export const renderQwen4VizPane = (
   h: Html.H<AppMsg>,
@@ -136,11 +185,132 @@ export const renderQwen4VizPane = (
     frozen: model.qwen4VizFrozen
   })
 
-  const activeSpec = QWEN4_SUBSYSTEM_SPECS[model.qwen4VizFocus]
+  const focus = model.qwen4VizFocus
+  const activeSpec = QWEN4_SUBSYSTEM_SPECS[focus]
   const layerDesc = describeQwen4Layer(model.qwen4VizSelectedLayer)
   const isPopout = isQwen4PopoutWindowMode()
-  const phaseLabel = PHASE_BADGE_LABELS[frame.phase] ?? frame.phase.toUpperCase()
   const cachePct = Math.round(frame.metrics.cacheHitRate * 100)
+  const railValue = RAIL_MODES.includes(focus) ? focus : "overview"
+
+  const menuItems = [
+    ...QWEN4_FOCUS_IDS.filter((id) => !RAIL_MODES.includes(id)).map((id) => ({
+      value: `focus:${id}`,
+      label: MODE_WORDS[id]
+    })),
+    { value: "freeze", label: model.qwen4VizFrozen ? "Resume" : "Freeze", separatorBefore: true },
+    { value: "accent", label: "Switch palette" },
+    ...(isElectronLocalModelHost() && !isPopout ? [{ value: "popout", label: "Pop out" }] : []),
+    ...(showStandaloneControls && !isPopout
+      ? [{ value: "expand", label: model.rightPaneExpanded ? "Restore width" : "Expand" }]
+      : [])
+  ]
+  const pickMenu = (value: string) => {
+    if (value.startsWith("focus:")) {
+      const focusId = QWEN4_FOCUS_IDS.find((id) => `focus:${id}` === value)
+      return focusId ? AppMsg.Qwen4VizSelectedFocus({ focusId }) : undefined
+    }
+    switch (value) {
+      case "freeze":
+        return AppMsg.Qwen4VizToggledFreeze()
+      case "accent":
+        return AppMsg.Qwen4VizToggledAccent()
+      case "popout":
+        return AppMsg.Qwen4VizRequestedPopout({ poppedOut: true })
+      case "expand":
+        return AppMsg.ToggledRightPaneExpanded()
+      default:
+        return undefined
+    }
+  }
+
+  const details = h.div.class("oa-qwen4-viz-details").children(
+    h.span
+      .class("oa-qwen4-viz-details-title")
+      .attrs({ "data-testid": "app-qwen4-viz-math-title" })
+      .children(activeSpec.fullTitle),
+    raw(h, activeSpec.headlineShape),
+    h.pre
+      .class("oa-qwen4-viz-math-eq font-mono")
+      .attrs({ "data-testid": "app-qwen4-viz-math-eq-primary" })
+      .children(`${activeSpec.equationPrimary}\n${activeSpec.equationSecondary}`),
+    Row(h, {
+      label: "Layer",
+      control: Select(h, {
+        key: "qwen4-layer-select",
+        props: {
+          value: String(model.qwen4VizSelectedLayer),
+          items: KEY_INSPECTABLE_LAYERS.map((layerIdx) => ({
+            value: String(layerIdx),
+            label:
+              layerIdx === 40
+                ? "40 · MTP"
+                : layerIdx === 1
+                  ? "1 · PLE"
+                  : isQwen4QsaLayer(layerIdx)
+                    ? `${layerIdx} · QSA`
+                    : `${layerIdx} · GDN`
+          })),
+          size: "xs",
+          variant: "ghost",
+          ariaLabel: "Layer",
+          testId: "app-qwen4-viz-layer-select"
+        },
+        onEmit: {
+          Picked: ({ value }) => AppMsg.Qwen4VizSelectedLayer({ layerIndex: Number(value) })
+        }
+      })
+    }),
+    raw(h, "10×(3 GDN → 1 QSA) + nextn"),
+    raw(h, layerDesc.title, "app-qwen4-viz-layer-title"),
+    h.code.class("oa-qwen4-viz-math-eq font-mono").children(layerDesc.equation),
+    raw(h, layerDesc.memoryNote),
+    h.p.class("oa-qwen4-viz-details-note").children(activeSpec.whyUnique),
+    RowList(h, {
+      label: "Live numbers",
+      testId: "app-qwen4-viz-kpis",
+      children: [
+        kpiRow(h, "Speed", `${frame.metrics.decodeTokPerSec.toFixed(1)} tok/s · ${frame.metrics.ttftMs} ms`, "app-qwen4-viz-kpi-speed"),
+        kpiRow(
+          h,
+          "Memory",
+          `${(frame.hardware.pleMmapMb / 1024).toFixed(1)} GB · 0 MB VRAM (${frame.metrics.pleStreamedKb} KB)`,
+          "app-qwen4-viz-kpi-ple"
+        ),
+        kpiRow(
+          h,
+          "Attention",
+          `60 MB S_t · ${frame.metrics.qsaActiveBlocks}/512 blk (${cachePct}% cache)`,
+          "app-qwen4-viz-kpi-qsa"
+        ),
+        kpiRow(
+          h,
+          "Experts",
+          frame.metrics.mtpActive
+            ? `8+1/256 (${QWEN4_ARCH_CONSTANTS.activeWeightsGbPerToken} GB) · K=${frame.metrics.draftK} (${frame.metrics.speculativeSpeedup.toFixed(2)}x)`
+            : `8+1/256 (${QWEN4_ARCH_CONSTANTS.activeWeightsGbPerToken} GB) · MTP standby`,
+          "app-qwen4-viz-kpi-mtp"
+        ),
+        kpiRow(
+          h,
+          "Tokens",
+          `in ${frame.metrics.promptTokens} · think ${frame.metrics.reasoningTokens} · out ${frame.metrics.completionTokens}`,
+          "app-qwen4-viz-kpi-tokens"
+        ),
+        kpiRow(
+          h,
+          "Vision",
+          `${
+            frame.metrics.visionTokens > 0
+              ? `${frame.metrics.visionTokens} image tokens`
+              : frame.metrics.visionReady
+                ? "mmproj ready"
+                : "text mode"
+          } · ${frame.metrics.toolCallCount} tools`,
+          "app-qwen4-viz-kpi-vision"
+        )
+      ]
+    })
+  )
 
   return h.section
     .key("app-qwen4-viz-pane")
@@ -148,147 +318,46 @@ export const renderQwen4VizPane = (
     .attrs({
       "data-testid": "app-qwen4-viz-pane",
       "data-accent": model.qwen4VizAccent,
-      "data-focus": model.qwen4VizFocus,
+      "data-focus": focus,
       "data-phase": frame.phase,
       "data-expanded": model.rightPaneExpanded || isPopout ? "true" : "false",
       "data-frozen": model.qwen4VizFrozen ? "true" : "false",
-      "aria-label": "Qwen4-35B-A3B 3D Inference Visualizer"
+      "aria-label": "Qwen4 view"
     })
     .children(
-      // 1. Top Header & Controls
       h.div.class("oa-qwen4-viz-topbar").children(
-        h.div.class("oa-qwen4-viz-title-group").children(
-          Icon(h, { name: "box", size: 13 }),
-          h.span
-            .class("oa-qwen4-viz-title")
-            .attrs({ "data-testid": "app-qwen4-viz-title" })
-            .children("Qwen4-35B-A3B · 3D Inference"),
-          h.span
-            .class("oa-qwen4-viz-phase-badge")
-            .attrs({
-              "data-phase": frame.phase,
-              "data-testid": "app-qwen4-viz-phase-badge"
-            })
-            .children(phaseLabel),
-          h.span
-            .class("oa-qwen4-viz-cost-badge")
-            .attrs({ "data-testid": "app-qwen4-viz-cost-badge" })
-            .children("$0.00")
-        ),
-        h.div.class("oa-qwen4-viz-toolbar").children(
-          Button(h, {
-            key: "qwen4-viz-freeze",
-            size: "2xs",
-            variant: "ghost",
-            color: "secondary",
-            selected: model.qwen4VizFrozen,
-            attrs: {
-              "data-testid": "app-qwen4-viz-freeze-btn",
-              title: "Freeze / resume 3D telemetry animation (Space)"
-            },
-            onClick: AppMsg.Qwen4VizToggledFreeze(),
-            children: h.span(model.qwen4VizFrozen ? "Frozen" : "Live")
-          }),
-          Button(h, {
-            key: "qwen4-viz-accent",
-            size: "2xs",
-            variant: "ghost",
-            color: "secondary",
-            attrs: {
-              "data-testid": "app-qwen4-viz-accent-btn",
-              title: "Switch Grid Cyan / Monochrome palette (C)"
-            },
-            onClick: AppMsg.Qwen4VizToggledAccent(),
-            children: h.span(model.qwen4VizAccent === "cyan" ? "Cyan" : "Mono")
-          }),
-          isElectronLocalModelHost() && !isPopout
-            ? Button(h, {
-                key: "qwen4-viz-popout",
-                size: "2xs",
-                variant: "ghost",
-                color: "secondary",
-                uniform: true,
-                attrs: {
-                  "aria-label": "Pop out Qwen4 3D HUD window",
-                  title: "Pop out into floating window",
-                  "data-testid": "app-qwen4-viz-popout-btn"
-                },
-                onClick: AppMsg.Qwen4VizRequestedPopout({ poppedOut: true }),
-                children: Icon(h, { name: "picture-in-picture", size: 12 })
-              })
-            : null,
-          showStandaloneControls && !isPopout
-            ? Button(h, {
-                key: "qwen4-viz-expand",
-                size: "2xs",
-                variant: "ghost",
-                color: "secondary",
-                uniform: true,
-                attrs: {
-                  "aria-label": model.rightPaneExpanded
-                    ? "Restore 3D pane width"
-                    : "Expand 3D pane to 75%",
-                  title: model.rightPaneExpanded ? "Restore width" : "Expand to 75%",
-                  "data-testid": "app-qwen4-viz-expand-btn"
-                },
-                onClick: AppMsg.ToggledRightPaneExpanded(),
-                children: Icon(h, {
-                  name: model.rightPaneExpanded ? "minimize-2" : "maximize-2",
-                  size: 12
-                })
-              })
-            : null,
-          !isPopout
-            ? Button(h, {
-                key: "qwen4-viz-close",
-                size: "2xs",
-                variant: "ghost",
-                color: "secondary",
-                uniform: true,
-                attrs: {
-                  "aria-label": "Close Qwen4 3D Inference HUD",
-                  title: "Close 3D Inference HUD",
-                  "data-testid": "app-qwen4-viz-close-btn"
-                },
-                onClick: AppMsg.ClosedQwen4InferenceViz(),
-                children: Icon(h, { name: "x", size: 12 })
-              })
-            : null
-        )
-      ),
-
-      // 2. 7 Camera Focus Bookmarks (Overview + All 6 Unique Qwen4 Subsystems)
-      h.div
-        .class("oa-qwen4-viz-bookmarks")
-        .attrs({
-          role: "tablist",
-          "aria-label": "Qwen4 3D architectural subsystems",
-          "data-testid": "app-qwen4-viz-bookmarks"
+        PanelHeader(h, {
+          ring: phaseRing(frame.phase),
+          title: "Qwen4",
+          titleId: "app-qwen4-viz-title",
+          ...(!isPopout ? { onClose: AppMsg.ClosedQwen4InferenceViz() } : {}),
+          testId: "app-qwen4-viz-header"
+        }),
+        InlinePair(h, {
+          primary: PHASE_WORDS[frame.phase] ?? "Working",
+          muted: "$0.00",
+          testId: "app-qwen4-viz-status"
+        }),
+        MoreMenu(h, {
+          key: "qwen4-viz-more",
+          label: "More Qwen4 actions",
+          items: menuItems,
+          onPick: pickMenu,
+          testId: "app-qwen4-viz-more"
         })
-        .children(
-          ...QWEN4_FOCUS_IDS.map((focusId: Qwen4FocusId) => {
-            const spec = QWEN4_SUBSYSTEM_SPECS[focusId]
-            const active = model.qwen4VizFocus === focusId
-            return Button(h, {
-              key: `qwen4-focus-${focusId}`,
-              size: "2xs",
-              variant: active ? "solid" : "outline",
-              color: active ? "primary" : "secondary",
-              className: "oa-qwen4-viz-bookmark-btn",
-              attrs: {
-                role: "tab",
-                "aria-selected": String(active),
-                "data-active": active ? "true" : undefined,
-                "data-testid": `app-qwen4-viz-focus-${focusId}`,
-                title: spec.fullTitle
-              },
-              onClick: AppMsg.Qwen4VizSelectedFocus({ focusId }),
-              children: h.span(`${spec.badge.split("·")[0]?.trim()} · ${spec.shortTitle}`)
-            })
-          })
-        ),
-
-      // 3. Unobstructed Effect 3D WebGPU / Canvas2D Viewport (stable key so ResizeObserver smoothly updates WebGPU aspect!)
+      ),
+      Tabs(h, {
+        key: "qwen4-viz-modes",
+        value: railValue,
+        tabs: RAIL_MODES.map((id) => ({ value: id, label: MODE_WORDS[id], panel: () => null })),
+        onSelect: (value) => {
+          const focusId = RAIL_MODES.find((id) => id === value) ?? "overview"
+          return AppMsg.Qwen4VizSelectedFocus({ focusId })
+        },
+        size: "sm",
+        className: "oa-qwen4-viz-rail",
+        testId: "app-qwen4-viz-modes"
+      }),
       h.div
         .key(
           isPopout ? "app-qwen4-viz-canvas-host-popout" : "app-qwen4-viz-canvas-host"
@@ -307,171 +376,33 @@ export const renderQwen4VizPane = (
             })
           )
         ),
-
-      // 3b. Clean Color-Coded Subsystem Legend Strip (below viewport — zero canvas obstruction)
-      h.div
-        .class("oa-qwen4-viz-legend")
-        .attrs({ "data-testid": "app-qwen4-viz-legend" })
-        .children(
-          ...(
-            [
-              { focusId: "hc_streams", dot: "cyan", label: "4×2048 HC Trunk" },
-              { focusId: "ple_ngram", dot: "amber", label: "20B PLE (0 MB VRAM)" },
-              { focusId: "hybrid_stack", dot: "cobalt", label: "30 GDN · 10 QSA 1M" },
-              { focusId: "moe_256", dot: "cyan", label: "256+1 Sparse MoE" },
-              { focusId: "mtp_nextn", dot: "emerald", label: "blk.40 MTP Rollback" },
-              { focusId: "vision_mmproj", dot: "violet", label: "27L Vision M-RoPE" }
-            ] as const
-          ).map((item) =>
-            Button(h, {
-              key: `qwen4-legend-${item.focusId}`,
-              size: "2xs",
-              variant: "ghost",
-              color: "secondary",
-              selected: model.qwen4VizFocus === item.focusId,
-              className: "oa-qwen4-viz-legend-item",
-              onClick: AppMsg.Qwen4VizSelectedFocus({ focusId: item.focusId }),
-              children: [
-                h.span.class(`oa-qwen4-viz-dot oa-qwen4-viz-dot-${item.dot}`).attrs({
-                  "aria-hidden": "true"
-                }),
-                h.span(item.label)
-              ]
+      focus !== "overview"
+        ? h.div.class("oa-qwen4-viz-inspector").children(
+            InspectorCard(h, {
+              name: MODE_WORDS[focus],
+              ring: phaseRing(frame.phase),
+              bullets: [
+                `${frame.metrics.decodeTokPerSec.toFixed(1)} tok/s`,
+                `${frame.metrics.ttftMs} ms to start`,
+                `${cachePct}% cache hits`,
+                `${frame.metrics.completionTokens} tokens out`
+              ],
+              summary: MODE_SUMMARIES[focus],
+              action: {
+                label: model.qwen4VizFrozen ? "Resume" : "Freeze",
+                onPress: AppMsg.Qwen4VizToggledFreeze()
+              },
+              testId: "app-qwen4-viz-inspector"
+            }),
+            Advanced(h, {
+              key: "qwen4-viz-details",
+              label: "Details",
+              open: model.qwen4VizDetailsOpen,
+              onOpenChange: (open) => AppMsg.Qwen4VizToggledDetails({ open }),
+              testId: "app-qwen4-viz-details",
+              children: details
             })
           )
-        ),
-
-      // 4. Live Inference Telemetry KPI Grid
-      h.div
-        .class("oa-qwen4-viz-kpis")
-        .attrs({ "data-testid": "app-qwen4-viz-kpis" })
-        .children(
-          h.div.class("oa-qwen4-viz-kpi").children(
-            h.span.class("oa-qwen4-viz-kpi-label").children("DECODE / TTFT"),
-            h.span
-              .class("oa-qwen4-viz-kpi-value")
-              .attrs({ "data-testid": "app-qwen4-viz-kpi-speed" })
-              .children(
-                `${frame.metrics.decodeTokPerSec.toFixed(1)} tok/s · ${frame.metrics.ttftMs} ms`
-              )
-          ),
-          h.div.class("oa-qwen4-viz-kpi").children(
-            h.span.class("oa-qwen4-viz-kpi-label").children("PLE 20B MMAP"),
-            h.span
-              .class("oa-qwen4-viz-kpi-value")
-              .attrs({ "data-testid": "app-qwen4-viz-kpi-ple" })
-              .children(
-                `${(frame.hardware.pleMmapMb / 1024).toFixed(1)} GB · 0 MB VRAM (${frame.metrics.pleStreamedKb} KB)`
-              )
-          ),
-          h.div.class("oa-qwen4-viz-kpi").children(
-            h.span.class("oa-qwen4-viz-kpi-label").children("30 GDN + 10 QSA"),
-            h.span
-              .class("oa-qwen4-viz-kpi-value")
-              .attrs({ "data-testid": "app-qwen4-viz-kpi-qsa" })
-              .children(
-                `60 MB S_t · ${frame.metrics.qsaActiveBlocks}/512 blk (${cachePct}% cache)`
-              )
-          ),
-          h.div.class("oa-qwen4-viz-kpi").children(
-            h.span.class("oa-qwen4-viz-kpi-label").children("256+1 MOE / MTP"),
-            h.span
-              .class("oa-qwen4-viz-kpi-value")
-              .attrs({ "data-testid": "app-qwen4-viz-kpi-mtp" })
-              .children(
-                frame.metrics.mtpActive
-                  ? `8+1/256 (${QWEN4_ARCH_CONSTANTS.activeWeightsGbPerToken} GB) · K=${frame.metrics.draftK} (${frame.metrics.speculativeSpeedup.toFixed(2)}x)`
-                  : `8+1/256 (${QWEN4_ARCH_CONSTANTS.activeWeightsGbPerToken} GB) · MTP standby`
-              )
-          ),
-          h.div.class("oa-qwen4-viz-kpi").children(
-            h.span.class("oa-qwen4-viz-kpi-label").children("TOKENS / THINK"),
-            h.span
-              .class("oa-qwen4-viz-kpi-value")
-              .attrs({ "data-testid": "app-qwen4-viz-kpi-tokens" })
-              .children(
-                `in ${frame.metrics.promptTokens} · <think> ${frame.metrics.reasoningTokens} · out ${frame.metrics.completionTokens}`
-              )
-          ),
-          h.div.class("oa-qwen4-viz-kpi").children(
-            h.span.class("oa-qwen4-viz-kpi-label").children("27L VISION / TOOLS"),
-            h.span
-              .class("oa-qwen4-viz-kpi-value")
-              .attrs({ "data-testid": "app-qwen4-viz-kpi-vision" })
-              .children(
-                `${
-                  frame.metrics.visionTokens > 0
-                    ? `${frame.metrics.visionTokens} <|image_pad|>`
-                    : frame.metrics.visionReady
-                      ? "mmproj ready"
-                      : "text mode"
-                } · ${frame.metrics.toolCallCount} tools`
-              )
-          )
-        ),
-
-      // 5. Interactive 40-Layer + blk.40.nextn Hybrid Stack Selector
-      h.div
-        .class("oa-qwen4-viz-layer-strip")
-        .attrs({ "data-testid": "app-qwen4-viz-layer-strip" })
-        .children(
-          h.span
-            .class("oa-qwen4-viz-layer-strip-label")
-            .children("10×(3 GDN → 1 QSA) + nextn:"),
-          h.div.class("oa-qwen4-viz-layer-pills").children(
-            ...KEY_INSPECTABLE_LAYERS.map((layerIdx) => {
-              const selected = model.qwen4VizSelectedLayer === layerIdx
-              const label =
-                layerIdx === 40
-                  ? "40·MTP"
-                  : layerIdx === 1
-                    ? "1·PLE"
-                    : isQwen4QsaLayer(layerIdx)
-                      ? `${layerIdx}·QSA`
-                      : `${layerIdx}·GDN`
-              return Button(h, {
-                key: `qwen4-layer-${layerIdx}`,
-                size: "2xs",
-                variant: selected ? "solid" : "ghost",
-                color: selected ? "primary" : "secondary",
-                className: "oa-qwen4-viz-layer-btn",
-                attrs: {
-                  "data-active": selected ? "true" : undefined,
-                  "data-testid": `app-qwen4-viz-layer-${layerIdx}`,
-                  title: describeQwen4Layer(layerIdx).title
-                },
-                onClick: AppMsg.Qwen4VizSelectedLayer({ layerIndex: layerIdx }),
-                children: h.span(label)
-              })
-            })
-          )
-        ),
-
-      // 6. Live Mathematical Formula & Innovation Inspector
-      h.div
-        .class("oa-qwen4-viz-math-card")
-        .attrs({ "data-testid": "app-qwen4-viz-math-inspector" })
-        .children(
-          h.div.class("oa-qwen4-viz-math-head").children(
-            h.span
-              .class("oa-qwen4-viz-math-title")
-              .attrs({ "data-testid": "app-qwen4-viz-math-title" })
-              .children(activeSpec.fullTitle),
-            h.span.class("oa-qwen4-viz-math-shape").children(activeSpec.headlineShape)
-          ),
-          h.pre
-            .class("oa-qwen4-viz-math-eq")
-            .attrs({ "data-testid": "app-qwen4-viz-math-eq-primary" })
-            .children(`${activeSpec.equationPrimary}\n${activeSpec.equationSecondary}`),
-          h.div.class("oa-qwen4-viz-math-layer-box").children(
-            h.span
-              .class("oa-qwen4-viz-math-layer-title")
-              .attrs({ "data-testid": "app-qwen4-viz-layer-title" })
-              .children(layerDesc.title),
-            h.code.class("oa-qwen4-viz-math-layer-eq").children(layerDesc.equation),
-            h.span.class("oa-qwen4-viz-math-layer-note").children(layerDesc.memoryNote)
-          ),
-          h.p.class("oa-qwen4-viz-math-why").children(activeSpec.whyUnique)
-        )
+        : null
     )
 }
