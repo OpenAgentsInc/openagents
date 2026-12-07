@@ -14,8 +14,7 @@ export default defineStories({
   render: (h, _args, ctx) =>
     UiDesktopKitPage(h, {
       key: ctx.key,
-      props: { theme: "dark" },
-      onEmit: { RequestedToggleTheme: () => ctx.action("Theme") }
+      props: { theme: "dark" }
     }),
   stories: { Default: {} }
 })

@@ -476,11 +476,6 @@ export const App = AppSpec.make({
           ? { sidebarOpen: false, projectOverviewOpen: false }
           : {})
       }),
-    ToggledTheme: ($) => {
-      // Darklit is the only theme: a toggle request from an older surface re-applies it.
-      const next = "dark" as const
-      return $.evolve({ theme: next }).run(ApplyThemeCommand.make({ theme: next }))
-    },
     SelectedModel: ($, { model, providerAccountId, harness, runtimeId, hasMessages }) => {
       const nextModel = model === "local" ? "" : model
       const nextRuntimeId = runtimeId ?? null

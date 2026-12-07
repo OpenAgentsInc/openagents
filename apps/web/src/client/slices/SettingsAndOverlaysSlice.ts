@@ -387,10 +387,7 @@ export const renderEarlyPublicOrAuthRoute = (
     }).children(
       UiSidebarShowcase(h, {
         key: "ui-sidebar-showcase",
-        props: { theme: model.theme },
-        onEmit: {
-          RequestedToggleTheme: () => AppMessage.ToggledTheme()
-        }
+        props: { theme: model.theme }
       })
     )
   }
@@ -477,26 +474,17 @@ export const renderUiShowcaseOrNotFoundView = (
     isUiRoute
       ? UiShowcase(h, {
           key: "ui-showcase",
-          props: { theme: model.theme },
-          onEmit: {
-            RequestedToggleTheme: () => AppMessage.ToggledTheme()
-          }
+          props: { theme: model.theme }
         })
       : isUiComposerRoute
         ? UiComposerPage(h, {
             key: "ui-composer-page",
-            props: { theme: model.theme },
-            onEmit: {
-              RequestedToggleTheme: () => AppMessage.ToggledTheme()
-            }
+            props: { theme: model.theme }
           })
         : isUiDesktopKitRoute
           ? UiDesktopKitPage(h, {
               key: "ui-desktop-kit-page",
-              props: { theme: model.theme },
-              onEmit: {
-                RequestedToggleTheme: () => AppMessage.ToggledTheme()
-              }
+              props: { theme: model.theme }
             })
           : isNotFound
             ? h.main.class("flex flex-1 items-center justify-center p-8").children(

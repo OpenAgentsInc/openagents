@@ -17,17 +17,11 @@ import {
   Card,
   Switch
 } from "../primitives/index.ts"
-import { ThemeToggle } from "../tokens/index.ts"
 
 export const UiComposerPageProps = Schema.Struct({
   theme: UiThemeMode
 })
 export type UiComposerPageProps = typeof UiComposerPageProps.Type
-
-export const UiComposerPageEvents = UiSchema.TaggedEnum({
-  RequestedToggleTheme: {}
-})
-export type UiComposerPageEvents = typeof UiComposerPageEvents.Type
 
 const SubmittedEntry = Schema.Struct({
   prompt: Schema.String,
@@ -46,7 +40,6 @@ const UiComposerPageModel = Schema.Struct({
 })
 
 const UiComposerPageMessage = UiSchema.TaggedEnum({
-  ClickedToggleTheme: {},
   ToggledControlSize: {},
   ToggledEditorEngine: {},
   ToggledCompactNotch: { checked: Schema.Boolean },
@@ -78,7 +71,6 @@ export const UiComposerPage = Html.component({
   props: UiComposerPageProps,
   model: UiComposerPageModel,
   message: UiComposerPageMessage,
-  events: UiComposerPageEvents,
   restore: false
 }).make({
   init: () => ({
@@ -90,7 +82,6 @@ export const UiComposerPage = Html.component({
     submissions: []
   }),
   update: {
-    ClickedToggleTheme: ($) => $.emit(UiComposerPageEvents.RequestedToggleTheme()),
     ToggledControlSize: ($) =>
       $.evolve({ controlSize: $.model.controlSize === "sm" ? "xs" : "sm" }),
     ToggledEditorEngine: ($) =>
@@ -109,7 +100,6 @@ export const UiComposerPage = Html.component({
     ClearedLog: ($) => $.evolve({ submissions: [] })
   },
   view: (h, model) => {
-    const theme = h.props.theme
     return h.main
       .attrs({ "data-testid": "ui-composer-page" })
       .class("mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 py-8")
@@ -127,12 +117,6 @@ export const UiComposerPage = Html.component({
             )
           ),
           h.div.class("flex items-center gap-2").children(
-            ThemeToggle(h, {
-              theme,
-              showLabel: true,
-              testId: "ui-composer-theme-toggle",
-              onToggle: UiComposerPageMessage.ClickedToggleTheme()
-            }),
             ButtonLink(h, {
               href: "/ui/desktop-kit",
               color: "secondary",

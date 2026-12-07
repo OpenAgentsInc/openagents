@@ -254,20 +254,6 @@ export const ApplyColorThemeCommand = Command.make(
     })
 )
 
-export interface ThemeToggleOptions<Msg> {
-  readonly theme: UiTheme
-  readonly onToggle: Msg
-  readonly size?: "2xs" | "xs" | "sm" | "md" | undefined
-  readonly showLabel?: boolean | undefined
-  readonly testId?: string | undefined
-}
-
-/**
- * Retired. Darklit is the only theme, so there is nothing to toggle and this
- * renders nothing. It stays exported until its call sites are removed.
- */
-export const ThemeToggle = <Msg>(_h: Html.H<Msg>, _options: ThemeToggleOptions<Msg>): null => null
-
 export const ThemeProvider = <Msg>(
   h: Html.H<Msg>,
   options: {

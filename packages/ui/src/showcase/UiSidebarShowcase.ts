@@ -15,8 +15,7 @@ import {
   StatusDot
 } from "../primitives/index.ts"
 import {
-  resolveTheme,
-  ThemeToggle
+  resolveTheme
 } from "../tokens/index.ts"
 import {
   AccountMenuAction,
@@ -107,11 +106,6 @@ export const UiSidebarShowcaseProps = Schema.Struct({
 })
 export type UiSidebarShowcaseProps = typeof UiSidebarShowcaseProps.Type
 
-export const UiSidebarShowcaseEvents = UiSchema.TaggedEnum({
-  RequestedToggleTheme: {}
-})
-export type UiSidebarShowcaseEvents = typeof UiSidebarShowcaseEvents.Type
-
 const UiSidebarShowcaseModel = Schema.Struct({
   sidebarOpen: Schema.Boolean,
   activeRail: Schema.Literals(["sessions", "environments", "activity"]),
@@ -136,7 +130,6 @@ const UiSidebarShowcaseMessage = UiSchema.TaggedEnum({
   ToggledPinSession: { id: Schema.String },
   ArchivedSession: { id: Schema.String },
   ResetDemo: {},
-  ClickedToggleTheme: {},
   PickedAccountMenu: { action: AccountMenuAction }
 })
 
@@ -145,7 +138,6 @@ export const UiSidebarShowcase = Html.component({
   props: UiSidebarShowcaseProps,
   model: UiSidebarShowcaseModel,
   message: UiSidebarShowcaseMessage,
-  events: UiSidebarShowcaseEvents
 }).make({
   init: () => ({
     sidebarOpen: true,
@@ -211,7 +203,6 @@ export const UiSidebarShowcase = Html.component({
         counter: 0,
         sessions: [...INITIAL_DEMO_SESSIONS]
       }),
-    ClickedToggleTheme: ($) => $.emit(UiSidebarShowcaseEvents.RequestedToggleTheme()),
     PickedAccountMenu: ($, { action }) =>
       action === "environments"
         ? $.evolve({ activeRail: "environments" as const, sidebarOpen: true })
@@ -317,15 +308,6 @@ export const UiSidebarShowcase = Html.component({
               icon: "palette",
               label: "Design System",
               href: AppRoute.print(AppRoute.Ui())
-            }),
-            ServiceRailButton(h, {
-              icon: resolveTheme(h.props.theme) === "dark" ? "sun" : "moon",
-              label:
-                resolveTheme(h.props.theme) === "dark"
-                  ? "Switch to light mode"
-                  : "Switch to dark mode",
-              testId: "showcase-rail-theme-toggle",
-              onClick: UiSidebarShowcaseMessage.ClickedToggleTheme()
             })
           ]
         }),
@@ -472,13 +454,6 @@ export const UiSidebarShowcase = Html.component({
                 })
               ),
               h.div.class("flex items-center gap-1.5").children(
-                ThemeToggle(h, {
-                  theme: h.props.theme,
-                  size: "xs",
-                  showLabel: true,
-                  testId: "showcase-sidebar-theme-toggle",
-                  onToggle: UiSidebarShowcaseMessage.ClickedToggleTheme()
-                }),
                 ButtonLink(h, {
                   href: AppRoute.print(AppRoute.Ui()),
                   color: "secondary",

@@ -61,13 +61,10 @@ describe("Fixed viewport & Decompiled Desktop Kit UI", () => {
 
       yield* play.expect(Locator.testId("ui-desktop-kit-page")).toExist()
       yield* play.expect(Locator.testId("dk-desktop-frame")).toExist()
-      yield* play.expect(Locator.testId("dk-surface")).toHaveAttribute("data-dk-palette", "ion")
       yield* play.expect(Locator.testId("dk-surface")).toHaveAttribute("data-dk-density", "default")
       yield* play.expect(Locator.testId("dk-surface")).toHaveAttribute("data-window-active", "true")
 
-      // Switch palette (Ion -> Warm Paper), density, and window focus dimming
-      yield* play.click(Locator.testId("dk-palette-control-warm"))
-      yield* play.expect(Locator.testId("dk-surface")).toHaveAttribute("data-dk-palette", "warm")
+      // Switch density and window focus dimming
       yield* play.click(Locator.testId("dk-density-control-compact"))
       yield* play.expect(Locator.testId("dk-surface")).toHaveAttribute("data-dk-density", "compact")
       yield* play.click(Locator.testId("dk-window-active-toggle"))

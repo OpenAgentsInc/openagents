@@ -45,20 +45,13 @@ import {
   SegmentedControl,
   Switch
 } from "../primitives/index.ts"
-import { ThemeToggle } from "../tokens/index.ts"
 
 export const UiDesktopKitPageProps = Schema.Struct({
   theme: UiThemeMode
 })
 export type UiDesktopKitPageProps = typeof UiDesktopKitPageProps.Type
 
-export const UiDesktopKitPageEvents = UiSchema.TaggedEnum({
-  RequestedToggleTheme: {}
-})
-export type UiDesktopKitPageEvents = typeof UiDesktopKitPageEvents.Type
-
 const DesktopModeSchema = Schema.Literals(["chat", "cowork", "code"])
-const DesktopPaletteSchema = Schema.Literals(["ion", "warm"])
 const DesktopDensitySchema = Schema.Literals(["compact", "default", "comfortable"])
 const ArtifactViewModeSchema = Schema.Literals(["preview", "diff", "raw"])
 const FeedbackVoteSchema = Schema.Literals(["none", "up", "down"])
@@ -96,7 +89,6 @@ const McpServerRowSchema = Schema.Struct({
 })
 
 const UiDesktopKitPageModel = Schema.Struct({
-  palette: DesktopPaletteSchema,
   density: DesktopDensitySchema,
   windowActive: Schema.Boolean,
   sidebarCollapsed: Schema.Boolean,
@@ -139,8 +131,6 @@ const UiDesktopKitPageModel = Schema.Struct({
 })
 
 const UiDesktopKitPageMessage = UiSchema.TaggedEnum({
-  ClickedToggleTheme: {},
-  ChangedPalette: { palette: DesktopPaletteSchema },
   ChangedDensity: { density: DesktopDensitySchema },
   ToggledWindowActive: { checked: Schema.Boolean },
   ToggledSidebar: {},
@@ -418,11 +408,9 @@ export const UiDesktopKitPage = Html.component({
   props: UiDesktopKitPageProps,
   model: UiDesktopKitPageModel,
   message: UiDesktopKitPageMessage,
-  events: UiDesktopKitPageEvents,
   restore: false
 }).make({
   init: () => ({
-    palette: "ion" as const,
     density: "default" as const,
     windowActive: true,
     sidebarCollapsed: false,
@@ -464,8 +452,6 @@ export const UiDesktopKitPage = Html.component({
     mcpDraftTarget: ""
   }),
   update: {
-    ClickedToggleTheme: ($) => $.emit(UiDesktopKitPageEvents.RequestedToggleTheme()),
-    ChangedPalette: ($, { palette }) => $.evolve({ palette }),
     ChangedDensity: ($, { density }) => $.evolve({ density }),
     ToggledWindowActive: ($, { checked }) => $.evolve({ windowActive: checked }),
     ToggledSidebar: ($) => $.evolve({ sidebarCollapsed: !$.model.sidebarCollapsed }),
@@ -629,12 +615,6 @@ export const UiDesktopKitPage = Html.component({
             )
           ),
           h.div.class("flex flex-wrap items-center gap-2").children(
-            ThemeToggle(h, {
-              theme,
-              showLabel: true,
-              testId: "ui-desktop-kit-theme-toggle",
-              onToggle: UiDesktopKitPageMessage.ClickedToggleTheme()
-            }),
             ButtonLink(h, {
               href: "/ui/composer",
               color: "secondary",
@@ -658,24 +638,6 @@ export const UiDesktopKitPage = Html.component({
         Card(h, { elevation: "secondary", className: "p-4" }).children(
           h.div.class("flex flex-wrap items-center justify-between gap-4").children(
             h.div.class("flex flex-wrap items-center gap-4").children(
-              h.div.class("flex items-center gap-2").children(
-                h.span.class("text-xs font-medium text-secondary").children("Palette"),
-                SegmentedControl(h, {
-                  key: "dk-palette-control",
-                  value: model.palette,
-                  size: "sm",
-                  ariaLabel: "Desktop kit palette",
-                  testId: "dk-palette-control",
-                  options: [
-                    { value: "ion", label: "Ion (35-Step)" },
-                    { value: "warm", label: "Warm Paper" }
-                  ],
-                  onChange: (value) =>
-                    value === "ion" || value === "warm"
-                      ? UiDesktopKitPageMessage.ChangedPalette({ palette: value })
-                      : undefined
-                })
-              ),
               h.div.class("flex items-center gap-2").children(
                 h.span.class("text-xs font-medium text-secondary").children("Density"),
                 SegmentedControl(h, {
@@ -711,7 +673,6 @@ export const UiDesktopKitPage = Html.component({
           .class("dk-surface space-y-6")
           .attrs({
             "data-dk-theme": theme,
-            "data-dk-palette": model.palette,
             "data-dk-density": model.density,
             "data-window-active": model.windowActive ? "true" : "false",
             "data-testid": "dk-surface"

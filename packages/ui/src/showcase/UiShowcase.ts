@@ -62,17 +62,11 @@ import {
   TransitionBox,
   TransitionGroup
 } from "../primitives/index.ts"
-import { ThemeToggle } from "../tokens/index.ts"
 
 export const UiShowcaseProps = Schema.Struct({
   theme: UiThemeMode
 })
 export type UiShowcaseProps = typeof UiShowcaseProps.Type
-
-export const UiShowcaseEvents = UiSchema.TaggedEnum({
-  RequestedToggleTheme: {}
-})
-export type UiShowcaseEvents = typeof UiShowcaseEvents.Type
 
 const UiShowcaseModel = Schema.Struct({
   inputText: Schema.String,
@@ -94,7 +88,6 @@ const UiShowcaseModel = Schema.Struct({
 })
 
 const UiShowcaseMessage = UiSchema.TaggedEnum({
-  ClickedToggleTheme: {},
   UpdatedInput: { value: Schema.String },
   ClearedInput: {},
   UpdatedTextarea: { value: Schema.String },
@@ -154,7 +147,6 @@ export const UiShowcase = Html.component({
   props: UiShowcaseProps,
   model: UiShowcaseModel,
   message: UiShowcaseMessage,
-  events: UiShowcaseEvents
 }).make({
   init: () => ({
     inputText: "OpenAgents",
@@ -175,7 +167,6 @@ export const UiShowcase = Html.component({
     shimmerActive: true
   }),
   update: {
-    ClickedToggleTheme: ($) => $.emit(UiShowcaseEvents.RequestedToggleTheme()),
     UpdatedInput: ($, { value }) => $.evolve({ inputText: value }),
     ClearedInput: ($) => $.evolve({ inputText: "" }),
     UpdatedTextarea: ($, { value }) => $.evolve({ textareaText: value }),
@@ -195,7 +186,6 @@ export const UiShowcase = Html.component({
     ToggledShimmer: ($) => $.evolve({ shimmerActive: !$.model.shimmerActive })
   },
   view: (h, model) => {
-    const theme = h.props.theme
     return h.main
       .attrs({ "data-testid": "ui-showcase" })
       .class("mx-auto w-full max-w-5xl flex-1 space-y-6 px-4 py-8")
@@ -235,12 +225,6 @@ export const UiShowcase = Html.component({
                 Icon(h, { name: "monitor", size: 14 }),
                 h.span("Desktop Kit")
               ]
-            }),
-            ThemeToggle(h, {
-              theme,
-              showLabel: true,
-              testId: "showcase-theme-toggle",
-              onToggle: UiShowcaseMessage.ClickedToggleTheme()
             }),
             ButtonLink(h, {
               href: "/ui/sidebar",
