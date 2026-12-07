@@ -37,6 +37,11 @@ const baseProps = (
   ...overrides
 })
 
+const openAdvanced = Locator.inside(
+  Locator.testId("advanced-connectors-prj_mcp_ui_test"),
+  Locator.className("oa-advanced-trigger")
+)
+
 const makePlayHost = (
   props: ProjectConnectorsPanelProps,
   captured: Array<ProjectConnectorsPanelEvents>
@@ -157,21 +162,25 @@ describe("Project Connectors Shared Schemas & URL Policy", () => {
 describe("ProjectConnectorsPanel UI (HtmlScene & HtmlPlay)", () => {
   it.effect("renders Discover catalog with search and category filtering", () =>
     Effect.gen(function*() {
-      const s = yield* HtmlScene.make(ProjectConnectorsPanel, baseProps())
+      const play = yield* HtmlPlay.make(ProjectConnectorsPanel, baseProps())
+      yield* TestClock.adjust("10 millis")
 
-      s.expect(Locator.testId("connector-card-sentry")).toExist()
-        .expect(Locator.testId("connector-card-linear")).toExist()
-        .expect(Locator.testId("connector-card-stripe")).toExist()
-        // Filter by category "Payments & billing"
-        .click(Locator.testId("connector-category-payments-billing"))
-        .expect(Locator.testId("connector-card-stripe")).toExist()
-        .expect(Locator.testId("connector-card-sentry")).toBeAbsent()
-        // Reset to All and search by keyword
-        .click(Locator.testId("connector-category-all"))
-        .type(Locator.testId("connector-search-input"), "vercel")
-        .expect(Locator.testId("connector-card-vercel")).toExist()
-        .expect(Locator.testId("connector-card-stripe")).toBeAbsent()
-    }))
+      yield* play.expect(Locator.testId("connector-card-sentry")).toExist()
+      yield* play.expect(Locator.testId("connector-card-linear")).toExist()
+      yield* play.expect(Locator.testId("connector-card-stripe")).toExist()
+      // Categories sit in the Advanced fold
+      yield* play.click(openAdvanced)
+      yield* TestClock.adjust("10 millis")
+      // Filter by category "Payments & billing"
+      yield* play.click(Locator.testId("connector-category-payments-billing"))
+      yield* play.expect(Locator.testId("connector-card-stripe")).toExist()
+      yield* play.expect(Locator.testId("connector-card-sentry")).toBeAbsent()
+      // Reset to All and search by keyword
+      yield* play.click(Locator.testId("connector-category-all"))
+      yield* play.type(Locator.testId("connector-search-input"), "vercel")
+      yield* play.expect(Locator.testId("connector-card-vercel")).toExist()
+      yield* play.expect(Locator.testId("connector-card-stripe")).toBeAbsent()
+    }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("keeps catalog connector-toggle-* compatible and also emits MCP upsert for hosted endpoints", () =>
     Effect.gen(function*() {
@@ -208,7 +217,9 @@ describe("ProjectConnectorsPanel UI (HtmlScene & HtmlPlay)", () => {
         const play = yield* HtmlPlay.make(Host, {})
         yield* TestClock.adjust("20 millis")
 
-        // Open Custom MCP form
+        // Open Custom MCP form from the Advanced fold
+        yield* play.click(openAdvanced)
+        yield* TestClock.adjust("10 millis")
         yield* play.click(Locator.testId("connectors-add-custom-btn"))
         yield* TestClock.adjust("10 millis")
         yield* play.expect(Locator.testId("custom-mcp-form")).toExist()
@@ -221,8 +232,8 @@ describe("ProjectConnectorsPanel UI (HtmlScene & HtmlPlay)", () => {
         yield* play.expect(Locator.testId("connectors-error-alert")).toExist()
         expect(captured.length).toBe(0)
 
-        // Switch auth mode to Bearer via SegmentedControl and verify password-masked token input
-        yield* play.click(HtmlLocator.role("button", { name: "Bearer" }))
+        // Switch auth mode to Token via SegmentedControl and verify password-masked token input
+        yield* play.click(HtmlLocator.role("button", { name: "Token" }))
         yield* TestClock.adjust("10 millis")
         yield* play.expect(Locator.testId("custom-mcp-bearer-input")).toHaveAttributes({
           type: "password"
@@ -273,10 +284,11 @@ describe("ProjectConnectorsPanel UI (HtmlScene & HtmlPlay)", () => {
       })
 
       const s = yield* HtmlScene.make(ProjectConnectorsPanel, props)
-      s.expect(Locator.testId("connector-status-sentry")).toHaveText("Authorization required")
-        .expect(Locator.testId("connector-challenge-reason-sentry")).toHaveText(
-          "Log in to Sentry to access project issues."
-        )
+      s.expect(Locator.testId("connector-status-sentry")).toHaveAttributes({
+        "aria-label": "Needs login"
+      })
+        // The challenge reason is the row's hint
+        .expect(Locator.text("Log in to Sentry to access project issues.")).toExist()
         .click(Locator.testId("connector-authorize-sentry"))
         .emitted(
           ProjectConnectorsPanelEvents.RequestedStartOAuth({
@@ -319,20 +331,30 @@ describe("ProjectConnectorsPanel UI (HtmlScene & HtmlPlay)", () => {
         ]
       })
 
-      const s = yield* HtmlScene.make(ProjectConnectorsPanel, props)
-      s.expect(Locator.testId("connector-status-sentry")).toHaveText("Connected")
-        .expect(Locator.testId("connector-tools-toggle-sentry")).toHaveText("2 tools")
-        .expect(Locator.testId("connector-tools-list-sentry")).toBeAbsent()
-        // Click "2 tools" to expand discovered tools
-        .click(Locator.testId("connector-tools-toggle-sentry"))
-        .expect(Locator.testId("connector-tools-list-sentry")).toExist()
-        .expect(Locator.testId("connector-tool-row-sentry__list_issues")).toExist()
-        .expect(Locator.text("sentry__list_issues")).toExist()
-        .expect(Locator.text("List unresolved Sentry issues for a project.")).toExist()
-        // Click Refresh to trigger live MCP tool refresh
-        .click(Locator.testId("connectors-refresh-tools-btn"))
-        .emitted(ProjectConnectorsPanelEvents.RequestedRefreshTools({}))
-    }))
+      const play = yield* HtmlPlay.make(ProjectConnectorsPanel, props)
+      yield* TestClock.adjust("10 millis")
+      yield* play.expect(Locator.testId("connector-status-sentry")).toHaveAttributes({
+        "aria-label": "Connected"
+      })
+      yield* play.expect(Locator.text("2 tools")).toExist()
+      yield* play.expect(Locator.testId("connector-tools-list-sentry")).toBeAbsent()
+      // "2 tools" in the row's more menu expands the discovered tools
+      yield* play.click(Locator.testId("connector-more-sentry"))
+      yield* TestClock.adjust("10 millis")
+      yield* play.expect(Locator.testId("connector-tools-toggle-sentry")).toHaveText("2 tools")
+      yield* play.click(Locator.testId("connector-tools-toggle-sentry"))
+      yield* TestClock.adjust("10 millis")
+      yield* play.expect(Locator.testId("connector-tools-list-sentry")).toExist()
+      yield* play.expect(Locator.testId("connector-tool-row-sentry__list_issues")).toExist()
+      yield* play.expect(Locator.text("sentry__list_issues")).toExist()
+      yield* play.expect(Locator.text("List unresolved Sentry issues for a project.")).toExist()
+      // Refresh in the Advanced fold triggers a live MCP tool refresh
+      yield* play.click(openAdvanced)
+      yield* TestClock.adjust("10 millis")
+      yield* play.click(Locator.testId("connectors-refresh-tools-btn"))
+      yield* TestClock.adjust("10 millis")
+      expect(play.root.emitted).toContainEqual(ProjectConnectorsPanelEvents.RequestedRefreshTools({}))
+    }).pipe(Effect.provide(TestHost.layer())))
 
   it.effect("shows connected MCP connectors in Yours tab and emits RequestedDeleteMcpConnector on Disconnect", () =>
     Effect.gen(function*() {
@@ -373,6 +395,8 @@ describe("ProjectConnectorsPanel UI (HtmlScene & HtmlPlay)", () => {
         yield* play.expect(Locator.testId("connector-card-stripe")).toBeAbsent()
 
         // Reconfiguring a saved bearer connector NEVER displays the saved token back
+        yield* play.click(Locator.testId("connector-more-internal-docs"))
+        yield* TestClock.adjust("10 millis")
         yield* play.click(Locator.testId("connector-configure-internal-docs"))
         yield* TestClock.adjust("10 millis")
         yield* play.expect(Locator.testId("custom-mcp-bearer-input")).toHaveValue("")
@@ -380,6 +404,8 @@ describe("ProjectConnectorsPanel UI (HtmlScene & HtmlPlay)", () => {
         yield* TestClock.adjust("10 millis")
 
         // Click Disconnect on custom MCP connector
+        yield* play.click(Locator.testId("connector-more-internal-docs"))
+        yield* TestClock.adjust("10 millis")
         yield* play.click(Locator.testId("connector-disconnect-internal-docs"))
         yield* TestClock.adjust("10 millis")
 
