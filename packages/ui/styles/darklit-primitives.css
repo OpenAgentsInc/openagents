@@ -1480,4 +1480,210 @@
       transition: none;
     }
   }
+
+  /* =============================================
+    PresenceOrb
+    A liquid obsidian form: blurred ink inside a black body. No icon, no
+    caption. State is motion. The level arrives as --oa-orb-level, 0 to 1.
+  ============================================= */
+  .oa-orb {
+    --_orb-size: clamp(160px, var(--oa-orb-size, 200px), 240px);
+    --_orb-level: var(--oa-orb-level, 0);
+    --_orb-drift: calc(var(--_dur-ring) * 12);
+    --_orb-reach: 0.08;
+    position: relative;
+    display: inline-grid;
+    flex: none;
+    place-items: center;
+    width: var(--_orb-size);
+    height: var(--_orb-size);
+    transition: opacity var(--_dur-base) var(--_ease);
+  }
+  /* Dim, don't cover. */
+  .oa-orb[data-dimmed="true"] {
+    opacity: var(--oa-dim, 0.15);
+  }
+  .oa-orb-form {
+    position: absolute;
+    inset: 8%;
+    animation: oa-orb-breathe calc(var(--_dur-ring) * 4) ease-in-out infinite alternate;
+  }
+  .oa-orb-body {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    isolation: isolate;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-full);
+    background: var(--_surface-0);
+    transform: scale(calc(1 + var(--_orb-level) * var(--_orb-reach)));
+    transition: transform var(--_dur-fast) var(--_ease);
+    animation: oa-orb-morph calc(var(--_orb-drift) / 2) ease-in-out infinite alternate;
+  }
+  .oa-orb-blobs {
+    position: absolute;
+    inset: 0;
+    animation: oa-orb-turn var(--_orb-drift) linear infinite;
+  }
+  .oa-orb-blob {
+    position: absolute;
+    border-radius: var(--_radius-full);
+    filter: blur(calc(var(--_orb-size) * 0.08));
+  }
+  /* The highlight: follows the level. */
+  .oa-orb-blob-a {
+    left: 4%;
+    top: -8%;
+    width: 58%;
+    height: 52%;
+    background: var(--_ink-body);
+    opacity: calc(0.4 + var(--_orb-level) * 0.5);
+    transition: opacity var(--_dur-fast) var(--_ease);
+    animation: oa-orb-drift-a calc(var(--_orb-drift) / 2) ease-in-out infinite alternate;
+  }
+  .oa-orb-blob-b {
+    right: -6%;
+    bottom: -4%;
+    width: 46%;
+    height: 50%;
+    background: var(--_ink-faint);
+    opacity: 0.7;
+    animation: oa-orb-drift-b calc(var(--_orb-drift) / 3) ease-in-out infinite alternate;
+  }
+  /* The dark core keeps the light at the rim. */
+  .oa-orb-blob-core {
+    left: 16%;
+    top: 18%;
+    width: 68%;
+    height: 68%;
+    background: var(--_void);
+    opacity: 0.92;
+    filter: blur(calc(var(--_orb-size) * 0.11));
+  }
+
+  /* Listening: quicker, and it follows the input level. */
+  .oa-orb[data-state="listening"] {
+    --_orb-drift: calc(var(--_dur-ring) * 4);
+    --_orb-reach: 0.1;
+  }
+  /* Thinking: the light draws inward. */
+  .oa-orb[data-state="thinking"] {
+    --_orb-drift: calc(var(--_dur-ring) * 2);
+  }
+  .oa-orb[data-state="thinking"] .oa-orb-form {
+    animation: oa-orb-inward calc(var(--_dur-ring) * 2) ease-in-out infinite alternate;
+  }
+  .oa-orb[data-state="thinking"] .oa-orb-blob-core {
+    animation: oa-orb-core calc(var(--_dur-ring) * 2) ease-in-out infinite alternate;
+  }
+  /* Speaking: larger swings, and it follows the output level. */
+  .oa-orb[data-state="speaking"] {
+    --_orb-drift: calc(var(--_dur-ring) * 2);
+    --_orb-reach: 0.16;
+  }
+  .oa-orb[data-state="speaking"] .oa-orb-blob-a {
+    background: var(--_ink-primary);
+  }
+  /* Muted: still and dim. */
+  .oa-orb[data-state="muted"] .oa-orb-form {
+    opacity: 0.4;
+  }
+  .oa-orb[data-state="muted"] .oa-orb-form,
+  .oa-orb[data-state="muted"] .oa-orb-body,
+  .oa-orb[data-state="muted"] .oa-orb-blobs,
+  .oa-orb[data-state="muted"] .oa-orb-blob {
+    animation: none;
+  }
+
+  /* The still form. Shown only under reduced motion. */
+  .oa-orb-ring {
+    display: none;
+    position: absolute;
+    inset: 12%;
+    box-sizing: border-box;
+    border: 2px solid var(--_ink-primary);
+    border-radius: var(--_radius-full);
+    outline: 1px solid var(--_hairline-strong);
+    outline-offset: 4px;
+    opacity: 0.4;
+  }
+
+  @keyframes oa-orb-breathe {
+    from {
+      transform: scale(0.97);
+    }
+    to {
+      transform: scale(1.02);
+    }
+  }
+  @keyframes oa-orb-inward {
+    from {
+      transform: scale(1);
+    }
+    to {
+      transform: scale(0.92);
+    }
+  }
+  @keyframes oa-orb-core {
+    from {
+      transform: scale(1);
+    }
+    to {
+      transform: scale(0.62);
+    }
+  }
+  @keyframes oa-orb-morph {
+    from {
+      border-radius: 50% 50% 50% 50% / 50% 50% 50% 50%;
+    }
+    to {
+      border-radius: 54% 46% 52% 48% / 47% 53% 46% 54%;
+    }
+  }
+  @keyframes oa-orb-turn {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @keyframes oa-orb-drift-a {
+    from {
+      transform: translate(0, 0) scale(1);
+    }
+    to {
+      transform: translate(14%, 10%) scale(1.12);
+    }
+  }
+  @keyframes oa-orb-drift-b {
+    from {
+      transform: translate(0, 0) scale(1);
+    }
+    to {
+      transform: translate(-16%, -12%) scale(0.9);
+    }
+  }
+
+  /* Reduced motion: a still ring. Its brightness carries the state. */
+  @media (prefers-reduced-motion: reduce) {
+    .oa-orb {
+      transition: none;
+    }
+    .oa-orb-form {
+      display: none;
+    }
+    .oa-orb-ring {
+      display: block;
+    }
+    .oa-orb[data-state="listening"] .oa-orb-ring {
+      opacity: 0.7;
+    }
+    .oa-orb[data-state="thinking"] .oa-orb-ring {
+      opacity: 0.55;
+    }
+    .oa-orb[data-state="speaking"] .oa-orb-ring {
+      opacity: 1;
+    }
+    .oa-orb[data-state="muted"] .oa-orb-ring {
+      opacity: 0.15;
+    }
+  }
 }

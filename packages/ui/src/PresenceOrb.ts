@@ -1,0 +1,101 @@
+import type { Html } from "effect/ui/html"
+
+/**
+ * The presence orb (docs/design/DESIGN-SYSTEM.md §5.2 and §4.2,
+ * docs/design/COMPONENT-LIBRARY.md §4.24).
+ *
+ * A liquid obsidian form in black space. Presence is motion: the orb breathes
+ * when idle, follows the input level when listening, draws inward when
+ * thinking, follows the output level when speaking, and holds still and dim
+ * when muted. It has no icon and no caption.
+ *
+ * It is CSS only. Under reduced motion it is a still ring whose brightness
+ * carries the state. Every state change is announced to screen readers.
+ */
+
+export type PresenceOrbState = "idle" | "listening" | "thinking" | "speaking" | "muted"
+
+export interface PresenceOrbOptions {
+  /** Defaults to `idle`. */
+  readonly state?: PresenceOrbState | undefined
+  /**
+   * The audio level, 0 to 1: the input level while listening and the output
+   * level while speaking. Other states ignore it.
+   */
+  readonly level?: number | undefined
+  /** Diameter in px, 160 to 240. Defaults to 200. */
+  readonly size?: number | undefined
+  /** Lowers the orb to 15% while a menu or tree is open. */
+  readonly dimmed?: boolean | undefined
+  /** What a screen reader hears for each state. */
+  readonly labels?: Partial<Record<PresenceOrbState, string>> | undefined
+  readonly className?: string | undefined
+  readonly testId?: string | undefined
+}
+
+export const PRESENCE_ORB_MIN_SIZE = 160
+export const PRESENCE_ORB_MAX_SIZE = 240
+
+const stateLabels: Record<PresenceOrbState, string> = {
+  idle: "Ready",
+  listening: "Listening",
+  thinking: "Thinking",
+  speaking: "Speaking",
+  muted: "Muted"
+}
+
+/** What a screen reader hears for a state. */
+export const presenceOrbLabel = (
+  state: PresenceOrbState,
+  labels?: Partial<Record<PresenceOrbState, string>> | undefined
+): string => labels?.[state] ?? stateLabels[state]
+
+/** The level the orb moves to: 0 to 1, and 0 in states that ignore the level. */
+export const presenceOrbLevel = (state: PresenceOrbState, level: number | undefined): number => {
+  if (state !== "listening" && state !== "speaking") return 0
+  if (level === undefined || !Number.isFinite(level)) return 0
+  return Math.max(0, Math.min(1, level))
+}
+
+const clampSize = (size: number | undefined): number =>
+  Math.max(
+    PRESENCE_ORB_MIN_SIZE,
+    Math.min(PRESENCE_ORB_MAX_SIZE, Math.round(size !== undefined && Number.isFinite(size) ? size : 200))
+  )
+
+export const PresenceOrb = <Msg>(
+  h: Html.H<Msg>,
+  options?: PresenceOrbOptions | undefined
+) => {
+  const state = options?.state ?? "idle"
+  const level = presenceOrbLevel(state, options?.level)
+  return h.div
+    .class(options?.className ? `oa-orb ${options.className}` : "oa-orb")
+    .style({
+      "--oa-orb-size": `${clampSize(options?.size)}px`,
+      "--oa-orb-level": level.toFixed(3)
+    })
+    .attrs({
+      "data-state": state,
+      "data-dimmed": options?.dimmed ? "true" : undefined,
+      "data-testid": options?.testId
+    })
+    .children(
+      // The moving form. Hidden under reduced motion.
+      h.span.class("oa-orb-form").attr("aria-hidden", "true").children(
+        h.span.class("oa-orb-body").children(
+          h.span.class("oa-orb-blobs").children(
+            h.span.class("oa-orb-blob oa-orb-blob-a"),
+            h.span.class("oa-orb-blob oa-orb-blob-b"),
+            h.span.class("oa-orb-blob oa-orb-blob-core")
+          )
+        )
+      ),
+      // The still form: a ring whose brightness carries the state.
+      h.span.class("oa-orb-ring").attr("aria-hidden", "true"),
+      h.span
+        .class("sr-only oa-sr-only")
+        .attrs({ role: "status", "aria-live": "polite", "aria-atomic": "true" })
+        .children(presenceOrbLabel(state, options?.labels))
+    )
+}
