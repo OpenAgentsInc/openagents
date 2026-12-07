@@ -262,7 +262,7 @@ describe("Mobile & Web Read-Only Swarm Monitor (#14372)", () => {
             yield* play.click(Locator.testId("app-nav-row-threads:more"))
             yield* TestHost.settle
             yield* play.expect(Locator.testId("app-nav-tree")).toBeAbsent()
-            yield* play.expect(Locator.testId("app-sidebar-swarm-btn")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-swarm-btn")).toBeAbsent()
             // The row is a name only: no badge.
             yield* play.expect(Locator.testId("app-sidebar-swarm-badge")).toBeAbsent()
 
@@ -436,7 +436,7 @@ describe("Mobile & Web Read-Only Swarm Monitor (#14372)", () => {
               }
             ])
             yield* TestHost.settle
-            yield* play.expect(Locator.testId("app-sidebar-swarm-btn")).toExist()
+            yield* play.expect(Locator.testId("app-sidebar-swarm-btn")).toBeAbsent()
           }).pipe(Effect.provide(makeReadOnlySwarmTestLayer()))
         } finally {
           delete win["__oaDesktopPostMessage"]

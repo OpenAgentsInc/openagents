@@ -14,7 +14,6 @@ import { type AppModel } from "../schemas.ts"
 import { formatAppConversationTitle } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
 import { readBakedBuildVersionLabel, readNativeInitVersionLabel } from "../bridge.ts"
-import { isAppSwarmDestinationVisible } from "./navTreeView.ts"
 
 export interface AppSidebarViewContext {
   readonly isLocalOnly: boolean
@@ -86,18 +85,6 @@ export const renderAppSidebar = (
             onSelect: AppMsg.EnvOpenedEnvironments()
           }
         ]),
-    ...(isAppSwarmDestinationVisible(model)
-      ? [
-          {
-            key: "swarm",
-            label: "Swarm",
-            icon: "globe" as const,
-            current: model.activeView === "swarm",
-            testId: "app-sidebar-swarm-btn",
-            onSelect: AppMsg.SwarmOpenedView({})
-          }
-        ]
-      : [])
   ]
   const activeTeams = model.tp.teams.filter((team) => team.status !== "archived")
 
