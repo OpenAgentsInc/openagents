@@ -1,5 +1,5 @@
-// Firm reason: 6 (Electron main-process SQLite persistence for centralized MCP servers, per-repo exclusions, external sessions, and diff comments #14345).
-import { randomUUID } from "node:crypto"
+// Firm reason: 6 (Electron main-process SQLite persistence for centralized MCP servers, encrypted Vault secrets, local MCP discovery/import, per-repo exclusions, external sessions, and diff comments #14345 #14417).
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -12,6 +12,47 @@ import {
   type ManagedMcpTransportKind,
   type McpRepositoryExclusion
 } from "@openagentsinc/agent"
+import {
+  discoverLocalAgentMcpServers,
+  isPureEnvReference,
+  type DiscoverLocalAgentMcpOptions,
+  type DiscoveredLocalMcpServer,
+  type DiscoveredMcpVariable
+} from "@openagentsinc/agent/mcp/localMcpDiscovery.ts"
+
+export interface McpSecretCipher {
+  readonly isEncryptionAvailable: () => boolean
+  readonly encryptString: (plainText: string) => Buffer
+  readonly decryptString: (encrypted: Buffer) => string
+}
+
+export interface ImportableMcpServerCandidate extends DiscoveredLocalMcpServer {
+  readonly alreadyManaged: boolean
+}
+
+export interface ImportDiscoveredMcpServerItem {
+  readonly server?: DiscoveredLocalMcpServer | undefined
+  readonly name?: string | undefined
+  readonly displayName?: string | undefined
+  readonly transport?: "stdio" | "http" | "sse" | undefined
+  readonly unsupported?: "sse" | undefined
+  readonly command?: string | undefined
+  readonly args?: ReadonlyArray<string> | undefined
+  readonly url?: string | undefined
+  readonly headers?:
+    | ReadonlyArray<DiscoveredMcpVariable>
+    | Readonly<Record<string, string>>
+    | undefined
+  readonly env?:
+    | ReadonlyArray<DiscoveredMcpVariable>
+    | Readonly<Record<string, string>>
+    | undefined
+  readonly enteredValues?: Readonly<Record<string, string>> | undefined
+  readonly secrets?: Readonly<Record<string, string>> | undefined
+  readonly accessToken?: string | undefined
+  readonly oauth?: ManagedMcpOAuthMetadata | undefined
+  readonly enabled?: boolean | undefined
+}
 
 export function defaultDesktopMcpDbPath(homeDir = os.homedir()): string {
   return path.join(homeDir, ".openagents", "desktop", "mcp-and-reviews.sqlite")
@@ -29,10 +70,19 @@ const canonicalRepoKey = (repoRoot: string): string => {
 
 export class DesktopMcpAndReviewStore {
   readonly dbPath: string
+  private readonly homeDir: string
   private readonly db: DatabaseSync
+  private readonly defaultCipher: McpSecretCipher | undefined
+  private fallbackAesKey: Buffer | null = null
 
-  constructor(opts?: { readonly dbPath?: string | undefined; readonly homeDir?: string | undefined }) {
-    this.dbPath = opts?.dbPath ?? defaultDesktopMcpDbPath(opts?.homeDir)
+  constructor(opts?: {
+    readonly dbPath?: string | undefined
+    readonly homeDir?: string | undefined
+    readonly cipher?: McpSecretCipher | undefined
+  }) {
+    this.homeDir = opts?.homeDir ?? os.homedir()
+    this.dbPath = opts?.dbPath ?? defaultDesktopMcpDbPath(this.homeDir)
+    this.defaultCipher = opts?.cipher
     if (this.dbPath !== ":memory:") {
       const dir = path.dirname(this.dbPath)
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -46,6 +96,35 @@ export class DesktopMcpAndReviewStore {
       }
     }
     this.initSchema()
+  }
+
+  private getOrInitFallbackAesKey(): Buffer {
+    if (this.fallbackAesKey) return this.fallbackAesKey
+    if (this.dbPath === ":memory:") {
+      this.fallbackAesKey = randomBytes(32)
+      return this.fallbackAesKey
+    }
+    const keyPath = `${this.dbPath}.vault.key`
+    try {
+      if (fs.existsSync(keyPath)) {
+        const raw = fs.readFileSync(keyPath)
+        if (raw.byteLength === 32) {
+          this.fallbackAesKey = raw
+          return raw
+        }
+      }
+    } catch {
+      // regenerate below
+    }
+    const fresh = randomBytes(32)
+    try {
+      fs.writeFileSync(keyPath, fresh, { mode: 0o600 })
+      fs.chmodSync(keyPath, 0o600)
+    } catch {
+      // keep in-memory key if filesystem write fails
+    }
+    this.fallbackAesKey = fresh
+    return fresh
   }
 
   private initSchema(): void {
@@ -67,6 +146,18 @@ export class DesktopMcpAndReviewStore {
         has_access_token INTEGER NOT NULL DEFAULT 0,
         created_at_ms INTEGER NOT NULL,
         updated_at_ms INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS mcp_server_secrets (
+        server_id TEXT NOT NULL,
+        secret_kind TEXT NOT NULL,
+        secret_key TEXT NOT NULL,
+        enc_mode TEXT NOT NULL,
+        ciphertext_b64 TEXT NOT NULL,
+        iv_b64 TEXT,
+        auth_tag_b64 TEXT,
+        updated_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (server_id, secret_kind, secret_key)
       );
 
       CREATE TABLE IF NOT EXISTS mcp_server_repository_exclusions (
@@ -134,6 +225,167 @@ export class DesktopMcpAndReviewStore {
     return row?.revision ?? 0
   }
 
+  setServerSecret(opts: {
+    readonly serverId: string
+    readonly kind: "token" | "header" | "env" | "oauth_client_secret"
+    readonly key: string
+    readonly value: string
+    readonly cipher?: McpSecretCipher | undefined
+  }): void {
+    const serverId = opts.serverId.trim()
+    const key = opts.key.trim()
+    const value = opts.value
+    if (!serverId || !key || !value) return
+    const cipher = opts.cipher ?? this.defaultCipher
+    const now = Date.now()
+
+    if (cipher && cipher.isEncryptionAvailable()) {
+      const encrypted = cipher.encryptString(value).toString("base64")
+      this.db
+        .prepare(
+          `INSERT INTO mcp_server_secrets (
+            server_id, secret_kind, secret_key, enc_mode, ciphertext_b64, iv_b64, auth_tag_b64, updated_at_ms
+          ) VALUES (?, ?, ?, 'safe_storage', ?, NULL, NULL, ?)
+          ON CONFLICT(server_id, secret_kind, secret_key) DO UPDATE SET
+            enc_mode = excluded.enc_mode,
+            ciphertext_b64 = excluded.ciphertext_b64,
+            iv_b64 = NULL,
+            auth_tag_b64 = NULL,
+            updated_at_ms = excluded.updated_at_ms`
+        )
+        .run(serverId, opts.kind, key, encrypted, now)
+      return
+    }
+
+    const aesKey = this.getOrInitFallbackAesKey()
+    const iv = randomBytes(12)
+    const aes = createCipheriv("aes-256-gcm", aesKey, iv)
+    const ciphertext = Buffer.concat([aes.update(value, "utf8"), aes.final()])
+    const authTag = aes.getAuthTag()
+    this.db
+      .prepare(
+        `INSERT INTO mcp_server_secrets (
+          server_id, secret_kind, secret_key, enc_mode, ciphertext_b64, iv_b64, auth_tag_b64, updated_at_ms
+        ) VALUES (?, ?, ?, 'aes_256_gcm', ?, ?, ?, ?)
+        ON CONFLICT(server_id, secret_kind, secret_key) DO UPDATE SET
+          enc_mode = excluded.enc_mode,
+          ciphertext_b64 = excluded.ciphertext_b64,
+          iv_b64 = excluded.iv_b64,
+          auth_tag_b64 = excluded.auth_tag_b64,
+          updated_at_ms = excluded.updated_at_ms`
+      )
+      .run(
+        serverId,
+        opts.kind,
+        key,
+        ciphertext.toString("base64"),
+        iv.toString("base64"),
+        authTag.toString("base64"),
+        now
+      )
+  }
+
+  getServerSecret(opts: {
+    readonly serverId: string
+    readonly kind: "token" | "header" | "env" | "oauth_client_secret"
+    readonly key: string
+    readonly cipher?: McpSecretCipher | undefined
+  }): string | null {
+    const row = this.db
+      .prepare(
+        `SELECT enc_mode, ciphertext_b64, iv_b64, auth_tag_b64
+         FROM mcp_server_secrets
+         WHERE server_id = ? AND secret_kind = ? AND secret_key = ?`
+      )
+      .get(opts.serverId.trim(), opts.kind, opts.key.trim()) as
+      | {
+          enc_mode?: string
+          ciphertext_b64?: string
+          iv_b64?: string | null
+          auth_tag_b64?: string | null
+        }
+      | undefined
+    if (!row || !row.ciphertext_b64) return null
+
+    try {
+      if (row.enc_mode === "safe_storage") {
+        const cipher = opts.cipher ?? this.defaultCipher
+        if (!cipher || !cipher.isEncryptionAvailable()) return null
+        return cipher.decryptString(Buffer.from(row.ciphertext_b64, "base64"))
+      }
+      if (row.enc_mode === "aes_256_gcm" && row.iv_b64 && row.auth_tag_b64) {
+        const aesKey = this.getOrInitFallbackAesKey()
+        const decipher = createDecipheriv(
+          "aes-256-gcm",
+          aesKey,
+          Buffer.from(row.iv_b64, "base64")
+        )
+        decipher.setAuthTag(Buffer.from(row.auth_tag_b64, "base64"))
+        const plain = Buffer.concat([
+          decipher.update(Buffer.from(row.ciphertext_b64, "base64")),
+          decipher.final()
+        ])
+        return plain.toString("utf8")
+      }
+      return null
+    } catch {
+      return null
+    }
+  }
+
+  getAccessTokenForServer(serverId: string, cipher?: McpSecretCipher): string | null {
+    return this.getServerSecret({
+      serverId,
+      kind: "token",
+      key: "access_token",
+      cipher
+    })
+  }
+
+  getSecretHeadersForServer(
+    serverId: string,
+    cipher?: McpSecretCipher
+  ): Readonly<Record<string, string>> {
+    const rows = this.db
+      .prepare(
+        `SELECT secret_key FROM mcp_server_secrets WHERE server_id = ? AND secret_kind = 'header'`
+      )
+      .all(serverId.trim()) as Array<{ secret_key: string }>
+    const out: Record<string, string> = {}
+    for (const r of rows) {
+      const val = this.getServerSecret({
+        serverId,
+        kind: "header",
+        key: r.secret_key,
+        cipher
+      })
+      if (val !== null) out[r.secret_key] = val
+    }
+    return out
+  }
+
+  getSecretEnvForServer(
+    serverId: string,
+    cipher?: McpSecretCipher
+  ): Readonly<Record<string, string>> {
+    const rows = this.db
+      .prepare(
+        `SELECT secret_key FROM mcp_server_secrets WHERE server_id = ? AND secret_kind = 'env'`
+      )
+      .all(serverId.trim()) as Array<{ secret_key: string }>
+    const out: Record<string, string> = {}
+    for (const r of rows) {
+      const val = this.getServerSecret({
+        serverId,
+        kind: "env",
+        key: r.secret_key,
+        cipher
+      })
+      if (val !== null) out[r.secret_key] = val
+    }
+    return out
+  }
+
   listServers(): ReadonlyArray<ManagedMcpServerRecord> {
     const rows = this.db
       .prepare(`SELECT * FROM mcp_servers ORDER BY created_at_ms ASC`)
@@ -148,6 +400,15 @@ export class DesktopMcpAndReviewStore {
     return row ? this.mapServerRow(row) : null
   }
 
+  getServerByName(name: string): ManagedMcpServerRecord | null {
+    const cleanName = name.trim().replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase()
+    if (!cleanName) return null
+    const row = this.db
+      .prepare(`SELECT * FROM mcp_servers WHERE name = ?`)
+      .get(cleanName) as Record<string, unknown> | undefined
+    return row ? this.mapServerRow(row) : null
+  }
+
   private mapServerRow(r: Record<string, unknown>): ManagedMcpServerRecord {
     const parseJson = <T>(raw: unknown): T | undefined => {
       if (typeof raw !== "string" || !raw.trim()) return undefined
@@ -157,6 +418,7 @@ export class DesktopMcpAndReviewStore {
         return undefined
       }
     }
+    const id = String(r["id"])
     const args = parseJson<ReadonlyArray<string>>(r["args_json"])
     const headers = parseJson<Readonly<Record<string, string>>>(r["headers_json"])
     const env = parseJson<Readonly<Record<string, string>>>(r["env_json"])
@@ -165,8 +427,19 @@ export class DesktopMcpAndReviewStore {
     const transport: ManagedMcpTransportKind =
       transportRaw === "stdio" || transportRaw === "sse" ? transportRaw : "http"
 
+    const secretRows = this.db
+      .prepare(`SELECT secret_kind, secret_key FROM mcp_server_secrets WHERE server_id = ?`)
+      .all(id) as Array<{ secret_kind: string; secret_key: string }>
+    const secretHeaderKeys = secretRows
+      .filter((s) => s.secret_kind === "header")
+      .map((s) => s.secret_key)
+    const secretEnvKeys = secretRows
+      .filter((s) => s.secret_kind === "env")
+      .map((s) => s.secret_key)
+    const hasVaultToken = secretRows.some((s) => s.secret_kind === "token")
+
     return {
-      id: String(r["id"]),
+      id,
       name: String(r["name"]),
       displayName: String(r["display_name"]),
       transport,
@@ -178,7 +451,9 @@ export class DesktopMcpAndReviewStore {
       enabled: Number(r["enabled"]) !== 0,
       ...(typeof r["catalog_id"] === "string" && r["catalog_id"] ? { catalogId: r["catalog_id"] } : {}),
       ...(oauth ? { oauth } : {}),
-      hasAccessToken: Number(r["has_access_token"]) !== 0,
+      hasAccessToken: Number(r["has_access_token"]) !== 0 || hasVaultToken,
+      ...(secretHeaderKeys.length > 0 ? { secretHeaderKeys } : {}),
+      ...(secretEnvKeys.length > 0 ? { secretEnvKeys } : {}),
       createdAtMs: Number(r["created_at_ms"]),
       updatedAtMs: Number(r["updated_at_ms"])
     }
@@ -214,6 +489,34 @@ export class DesktopMcpAndReviewStore {
     })
   }
 
+  /**
+   * Separates pure `${ENV_VAR}` references (safe for JSON columns) from literal secrets
+   * (sealed into `mcp_server_secrets` — never written in plaintext JSON).
+   */
+  private splitSafeRefsAndSecrets(
+    record: Readonly<Record<string, string>> | undefined
+  ): {
+    readonly safeRefs: Record<string, string> | undefined
+    readonly literalSecrets: Array<readonly [string, string]>
+  } {
+    if (!record) return { safeRefs: undefined, literalSecrets: [] }
+    const safeRefs: Record<string, string> = {}
+    const literalSecrets: Array<readonly [string, string]> = []
+    for (const [rawKey, rawVal] of Object.entries(record)) {
+      const key = rawKey.trim()
+      if (!key || typeof rawVal !== "string") continue
+      if (isPureEnvReference(rawVal)) {
+        safeRefs[key] = rawVal
+      } else if (rawVal.length > 0) {
+        literalSecrets.push([key, rawVal] as const)
+      }
+    }
+    return {
+      safeRefs: Object.keys(safeRefs).length > 0 ? safeRefs : undefined,
+      literalSecrets
+    }
+  }
+
   upsertServer(input: {
     readonly id?: string | undefined
     readonly name: string
@@ -228,16 +531,61 @@ export class DesktopMcpAndReviewStore {
     readonly catalogId?: string | undefined
     readonly oauth?: ManagedMcpOAuthMetadata | undefined
     readonly hasAccessToken?: boolean | undefined
+    readonly cipher?: McpSecretCipher | undefined
   }): { readonly server: ManagedMcpServerRecord; readonly revision: number } {
     const cleanName = input.name.trim().replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase()
     if (!cleanName) throw new Error("MCP server name is required.")
     const now = Date.now()
-    const existingById = input.id ? this.getServer(input.id) : null
+    const existingById = input.id ? this.getServer(input.id) : this.getServerByName(cleanName)
     const id = existingById?.id ?? input.id?.trim() ?? `mcp_${randomUUID().slice(0, 12)}`
     const createdAtMs = existingById?.createdAtMs ?? now
     const enabled = input.enabled ?? existingById?.enabled ?? true
-    const hasAccessToken = input.hasAccessToken ?? existingById?.hasAccessToken ?? false
     const oauth = input.oauth ?? existingById?.oauth
+
+    const splitHeaders =
+      input.headers !== undefined
+        ? this.splitSafeRefsAndSecrets(input.headers)
+        : { safeRefs: existingById?.headers, literalSecrets: [] }
+    const splitEnv =
+      input.env !== undefined
+        ? this.splitSafeRefsAndSecrets(input.env)
+        : { safeRefs: existingById?.env, literalSecrets: [] }
+
+    let hasAccessToken = input.hasAccessToken ?? existingById?.hasAccessToken ?? false
+
+    for (const [hdrKey, hdrVal] of splitHeaders.literalSecrets) {
+      if (hdrKey.toLowerCase() === "authorization" && /^bearer\s+/i.test(hdrVal)) {
+        const rawBearer = hdrVal.replace(/^bearer\s+/i, "").trim()
+        if (rawBearer) {
+          this.setServerSecret({
+            serverId: id,
+            kind: "token",
+            key: "access_token",
+            value: rawBearer,
+            cipher: input.cipher
+          })
+          hasAccessToken = true
+          continue
+        }
+      }
+      this.setServerSecret({
+        serverId: id,
+        kind: "header",
+        key: hdrKey,
+        value: hdrVal,
+        cipher: input.cipher
+      })
+    }
+
+    for (const [envKey, envVal] of splitEnv.literalSecrets) {
+      this.setServerSecret({
+        serverId: id,
+        kind: "env",
+        key: envKey,
+        value: envVal,
+        cipher: input.cipher
+      })
+    }
 
     this.db
       .prepare(
@@ -270,12 +618,8 @@ export class DesktopMcpAndReviewStore {
           ? JSON.stringify(input.args ?? existingById?.args)
           : null,
         input.url?.trim() ?? existingById?.url ?? null,
-        (input.headers ?? existingById?.headers)
-          ? JSON.stringify(input.headers ?? existingById?.headers)
-          : null,
-        (input.env ?? existingById?.env)
-          ? JSON.stringify(input.env ?? existingById?.env)
-          : null,
+        splitHeaders.safeRefs ? JSON.stringify(splitHeaders.safeRefs) : null,
+        splitEnv.safeRefs ? JSON.stringify(splitEnv.safeRefs) : null,
         enabled ? 1 : 0,
         input.catalogId ?? existingById?.catalogId ?? null,
         oauth ? JSON.stringify(oauth) : null,
@@ -288,8 +632,193 @@ export class DesktopMcpAndReviewStore {
     return { server: this.getServer(id)!, revision }
   }
 
+  /**
+   * Read-only scan of local agent MCP configs (`~/.claude.json`, `.mcp.json`,
+   * `~/.gemini/*`, `~/.cursor/mcp.json`, `.cursor/mcp.json`, `~/.codex/config.toml`),
+   * annotated with whether OpenAgents already manages each server.
+   */
+  discoverImportableMcpServers(
+    opts?: DiscoverLocalAgentMcpOptions & {
+      readonly includeAlreadyManaged?: boolean | undefined
+    }
+  ): ReadonlyArray<ImportableMcpServerCandidate> {
+    const existingNames = new Set(
+      this.listServers().map((s) => s.name.trim().toLowerCase())
+    )
+    const discovered = discoverLocalAgentMcpServers({
+      homeDir: opts?.homeDir ?? this.homeDir,
+      workspaceDir: opts?.workspaceDir,
+      geminiHome: opts?.geminiHome,
+      env: opts?.env
+    })
+    const annotated = discovered.map((srv) => {
+      const normalized = srv.name.trim().replace(/[^a-zA-Z0-9_-]/g, "-").toLowerCase()
+      return {
+        ...srv,
+        alreadyManaged: existingNames.has(normalized)
+      }
+    })
+    if (opts?.includeAlreadyManaged === false) {
+      return annotated.filter((c) => !c.alreadyManaged)
+    }
+    return annotated
+  }
+
+  /**
+   * Imports selected discovered MCP servers into `DesktopMcpAndReviewStore`, keeping
+   * plain `${ENV_VAR}` references in config while sealing any user-entered secrets
+   * (`enteredValues` / `secrets` / `accessToken`) into `safeStorage` / encrypted Vault
+   * — NEVER writing plaintext secrets into SQLite JSON columns!
+   */
+  importDiscoveredMcpServers(input: {
+    readonly servers: ReadonlyArray<ImportDiscoveredMcpServerItem>
+    readonly cipher?: McpSecretCipher | undefined
+    readonly onStoreExternalSecret?: ((secretKey: string, value: string) => void) | undefined
+  }): {
+    readonly imported: ReadonlyArray<ManagedMcpServerRecord>
+    readonly skipped: ReadonlyArray<{ readonly name: string; readonly reason: string }>
+    readonly revision: number
+  } {
+    const imported: Array<ManagedMcpServerRecord> = []
+    const skipped: Array<{ readonly name: string; readonly reason: string }> = []
+
+    const normalizeVarsToSafeMap = (
+      raw:
+        | ReadonlyArray<DiscoveredMcpVariable>
+        | Readonly<Record<string, string>>
+        | undefined
+    ): Record<string, string> | undefined => {
+      if (!raw) return undefined
+      const safe: Record<string, string> = {}
+      if (Array.isArray(raw)) {
+        for (const v of raw) {
+          if (v && typeof v.name === "string" && typeof v.value === "string" && !v.sensitive) {
+            if (isPureEnvReference(v.value)) {
+              safe[v.name.trim()] = v.value
+            }
+          }
+        }
+      } else {
+        for (const [k, v] of Object.entries(raw)) {
+          if (typeof v === "string" && isPureEnvReference(v)) {
+            safe[k.trim()] = v
+          }
+        }
+      }
+      return Object.keys(safe).length > 0 ? safe : undefined
+    }
+
+    for (const item of input.servers) {
+      const base = item.server
+      const rawName = (item.name ?? base?.name ?? "").trim()
+      if (!rawName) {
+        skipped.push({ name: "<unnamed>", reason: "missing_name" })
+        continue
+      }
+
+      const unsupported = item.unsupported ?? base?.unsupported
+      const transport = item.transport ?? base?.transport
+      if (unsupported === "sse" || transport === "sse") {
+        skipped.push({ name: rawName, reason: "unsupported_sse" })
+        continue
+      }
+      if (transport !== "stdio" && transport !== "http") {
+        skipped.push({ name: rawName, reason: "unsupported_transport" })
+        continue
+      }
+
+      const command = item.command ?? base?.command
+      const args = item.args ?? base?.args
+      const url = item.url ?? base?.url
+      const safeHeaders = normalizeVarsToSafeMap(item.headers ?? base?.headers)
+      const safeEnv = normalizeVarsToSafeMap(item.env ?? base?.env)
+      const enabled = item.enabled ?? (base ? !base.disabled : true)
+
+      const { server } = this.upsertServer({
+        name: rawName,
+        displayName: item.displayName ?? rawName,
+        transport,
+        ...(command ? { command } : {}),
+        ...(args ? { args } : {}),
+        ...(url ? { url } : {}),
+        ...(safeHeaders ? { headers: safeHeaders } : {}),
+        ...(safeEnv ? { env: safeEnv } : {}),
+        enabled,
+        ...(item.oauth ? { oauth: item.oauth } : {}),
+        cipher: input.cipher
+      })
+
+      const entered = {
+        ...(item.secrets ?? {}),
+        ...(item.enteredValues ?? {})
+      }
+
+      let storedBearerToken: string | null = item.accessToken?.trim() || null
+
+      for (const [rawKey, rawSecret] of Object.entries(entered)) {
+        const cleanKey = rawKey.replace(/\s+header$/i, "").trim()
+        const secretVal = typeof rawSecret === "string" ? rawSecret.trim() : ""
+        if (!cleanKey || !secretVal) continue
+
+        if (transport === "http") {
+          if (cleanKey.toLowerCase() === "authorization") {
+            const strippedBearer = secretVal.replace(/^bearer\s+/i, "").trim()
+            if (/^bearer\s+/i.test(secretVal) || !/^(basic|token)\s+/i.test(secretVal)) {
+              storedBearerToken = strippedBearer
+              continue
+            }
+          }
+          this.setServerSecret({
+            serverId: server.id,
+            kind: "header",
+            key: cleanKey,
+            value: secretVal,
+            cipher: input.cipher
+          })
+          input.onStoreExternalSecret?.(`mcp.header.${server.id}.${cleanKey}`, secretVal)
+        } else {
+          this.setServerSecret({
+            serverId: server.id,
+            kind: "env",
+            key: cleanKey,
+            value: secretVal,
+            cipher: input.cipher
+          })
+          input.onStoreExternalSecret?.(`mcp.env.${server.id}.${cleanKey}`, secretVal)
+        }
+      }
+
+      if (storedBearerToken) {
+        this.setServerSecret({
+          serverId: server.id,
+          kind: "token",
+          key: "access_token",
+          value: storedBearerToken,
+          cipher: input.cipher
+        })
+        input.onStoreExternalSecret?.(`mcp.oauth.${server.id}`, storedBearerToken)
+        this.upsertServer({
+          id: server.id,
+          name: server.name,
+          transport: server.transport,
+          hasAccessToken: true,
+          cipher: input.cipher
+        })
+      }
+
+      imported.push(this.getServer(server.id) ?? server)
+    }
+
+    return {
+      imported,
+      skipped,
+      revision: this.getRevision()
+    }
+  }
+
   removeServer(serverId: string): { readonly ok: boolean; readonly revision: number } {
     const clean = serverId.trim()
+    this.db.prepare(`DELETE FROM mcp_server_secrets WHERE server_id = ?`).run(clean)
     this.db.prepare(`DELETE FROM mcp_server_repository_exclusions WHERE server_id = ?`).run(clean)
     const res = this.db.prepare(`DELETE FROM mcp_servers WHERE id = ?`).run(clean)
     const revision = this.bumpRevision()
@@ -450,3 +979,5 @@ export class DesktopMcpAndReviewStore {
     }
   }
 }
+
+export { DesktopMcpAndReviewStore as DesktopMcpStore }

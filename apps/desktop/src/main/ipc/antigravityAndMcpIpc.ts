@@ -7,9 +7,12 @@ import {
   RECOMMENDED_LOCAL_MCP_CATALOG,
   syncExternalAgentDelegatesNamespace,
   verifyMcpOAuthCallbackBinding,
+  type ManagedMcpOAuthMetadata,
   type ManagedMcpTransportKind,
   type McpPkceStateBinding
 } from "@openagentsinc/agent"
+import { exchangeMcpOAuthAuthorizationCode } from "@openagentsinc/agent/mcp/sessionMcpHost.ts"
+import type { ImportDiscoveredMcpServerItem, McpSecretCipher } from "../mcp/desktopMcpStore.ts"
 import { verifyArtifactFrameProcessIsolation } from "../security/artifactFrameAndTls.ts"
 import type { DesktopPrefs } from "../storage.ts"
 import type { IdeInvokeContext } from "./ipcTypes.ts"
@@ -34,11 +37,118 @@ const MCP_AND_REVIEW_SESSION_METHODS = new Set<string>([
   "mcpSetRepoEnabled",
   "mcpStartOAuth",
   "mcpCompleteOAuth",
+  "discoverImportableMcpServers",
+  "mcpDiscoverImportableServers",
+  "importDiscoveredMcpServers",
+  "mcpImportDiscoveredServers",
   "diffCommentsList",
   "diffCommentsAdd",
   "diffCommentsResolve",
   "artifactVerifyFrameIsolation"
 ])
+
+const getAvailableSafeCipher = (): McpSecretCipher | undefined =>
+  safeStorage && typeof safeStorage.isEncryptionAvailable === "function"
+    ? safeStorage
+    : undefined
+
+const asStringRecord = (val: unknown): Record<string, string> | undefined => {
+  if (typeof val !== "object" || val === null || Array.isArray(val)) return undefined
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(val as Record<string, unknown>)) {
+    if (typeof v === "string") out[k] = v
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
+const parseOAuthMetadataParam = (val: unknown): ManagedMcpOAuthMetadata | undefined => {
+  if (typeof val !== "object" || val === null || Array.isArray(val)) return undefined
+  const raw = val as Record<string, unknown>
+  const scopes = Array.isArray(raw["scopes"])
+    ? raw["scopes"].filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+    : undefined
+  return {
+    ...(typeof raw["issuer"] === "string" && raw["issuer"].trim()
+      ? { issuer: raw["issuer"].trim() }
+      : {}),
+    ...(typeof raw["authorizationEndpoint"] === "string" && raw["authorizationEndpoint"].trim()
+      ? { authorizationEndpoint: raw["authorizationEndpoint"].trim() }
+      : {}),
+    ...(typeof raw["tokenEndpoint"] === "string" && raw["tokenEndpoint"].trim()
+      ? { tokenEndpoint: raw["tokenEndpoint"].trim() }
+      : {}),
+    ...(typeof raw["clientId"] === "string" && raw["clientId"].trim()
+      ? { clientId: raw["clientId"].trim() }
+      : {}),
+    ...(scopes ? { scopes } : {})
+  }
+}
+
+export function discoverImportableMcpServers(
+  ctx: IdeInvokeContext,
+  params: Record<string, unknown> = {}
+) {
+  const rt = ctx.ensureRuntime()
+  const workspaceDir =
+    typeof params["workspaceDir"] === "string" && params["workspaceDir"].trim().length > 0
+      ? params["workspaceDir"].trim()
+      : typeof params["repoRoot"] === "string" && params["repoRoot"].trim().length > 0
+        ? params["repoRoot"].trim()
+        : rt.activeCwd
+  const homeDir =
+    typeof params["homeDir"] === "string" && params["homeDir"].trim().length > 0
+      ? params["homeDir"].trim()
+      : undefined
+  const geminiHome =
+    typeof params["geminiHome"] === "string" && params["geminiHome"].trim().length > 0
+      ? params["geminiHome"].trim()
+      : undefined
+  const includeAlreadyManaged = params["includeAlreadyManaged"] !== false
+
+  const servers = rt.mcpStore.discoverImportableMcpServers({
+    workspaceDir,
+    ...(homeDir ? { homeDir } : {}),
+    ...(geminiHome ? { geminiHome } : {}),
+    includeAlreadyManaged
+  })
+  return {
+    ok: true,
+    servers,
+    mcpState: buildMcpStateSnapshot(ctx, workspaceDir)
+  }
+}
+
+export function importDiscoveredMcpServers(
+  ctx: IdeInvokeContext,
+  params: Record<string, unknown>
+) {
+  const rt = ctx.ensureRuntime()
+  const cipher = getAvailableSafeCipher()
+  const rawItems = Array.isArray(params["servers"]) ? params["servers"] : []
+  const items: Array<ImportDiscoveredMcpServerItem> = rawItems.filter(
+    (entry): entry is ImportDiscoveredMcpServerItem =>
+      typeof entry === "object" && entry !== null && !Array.isArray(entry)
+  )
+
+  const res = rt.mcpStore.importDiscoveredMcpServers({
+    servers: items,
+    cipher,
+    onStoreExternalSecret: (secretKey, value) => {
+      rt.store.setSecret(secretKey, value, cipher)
+    }
+  })
+
+  rt.sessionMcpHost?.revokeAllOnPolicyChange?.()
+  const mcpState = buildMcpStateSnapshot(ctx)
+  ctx.pushIdeEventToWeb({ kind: "mcp_state", mcpState })
+  return {
+    ok: true,
+    imported: res.imported,
+    skipped: res.skipped,
+    revision: res.revision,
+    mcpState
+  }
+}
 
 const pendingMcpOAuthByState = new Map<string, McpPkceStateBinding>()
 
@@ -310,6 +420,10 @@ export async function handleMcpOrReviewSessionInvoke(
       const args = Array.isArray(params["args"])
         ? params["args"].filter((a): a is string => typeof a === "string")
         : undefined
+      const headers = asStringRecord(params["headers"])
+      const env = asStringRecord(params["env"])
+      const oauth = parseOAuthMetadataParam(params["oauth"])
+      const cipher = getAvailableSafeCipher()
       try {
         const { server } = rt.mcpStore.upsertServer({
           ...(typeof params["id"] === "string" && params["id"].trim()
@@ -323,17 +437,31 @@ export async function handleMcpOrReviewSessionInvoke(
           ...(typeof params["command"] === "string" ? { command: params["command"] } : {}),
           ...(args ? { args } : {}),
           ...(typeof params["url"] === "string" ? { url: params["url"] } : {}),
-          ...(typeof params["enabled"] === "boolean" ? { enabled: params["enabled"] } : {})
+          ...(headers ? { headers } : {}),
+          ...(env ? { env } : {}),
+          ...(oauth ? { oauth } : {}),
+          ...(typeof params["enabled"] === "boolean" ? { enabled: params["enabled"] } : {}),
+          cipher
         })
         if (typeof params["accessToken"] === "string" && params["accessToken"].trim().length > 0) {
-          rt.store.setSecret(mcpTokenSecretKey(server.id), params["accessToken"].trim(), safeStorage)
+          const cleanToken = params["accessToken"].trim()
+          rt.store.setSecret(mcpTokenSecretKey(server.id), cleanToken, cipher)
+          rt.mcpStore.setServerSecret({
+            serverId: server.id,
+            kind: "token",
+            key: "access_token",
+            value: cleanToken,
+            cipher
+          })
           rt.mcpStore.upsertServer({
             id: server.id,
             name: server.name,
             transport: server.transport,
-            hasAccessToken: true
+            hasAccessToken: true,
+            cipher
           })
         }
+        rt.sessionMcpHost?.revokeServerRelays?.(server.id)
         const mcpState = broadcastMcpState()
         return { ok: true, server: rt.mcpStore.getServer(server.id) ?? server, mcpState }
       } catch (err) {
@@ -344,6 +472,7 @@ export async function handleMcpOrReviewSessionInvoke(
     case "mcpRemoveServer": {
       const serverId = typeof params["serverId"] === "string" ? params["serverId"].trim() : ""
       if (!serverId) return { ok: false, error: "serverId is required." }
+      rt.sessionMcpHost?.revokeServerRelays?.(serverId)
       rt.store.deleteSecret(mcpTokenSecretKey(serverId))
       const res = rt.mcpStore.removeServer(serverId)
       const mcpState = broadcastMcpState()
@@ -359,8 +488,19 @@ export async function handleMcpOrReviewSessionInvoke(
           : rt.activeCwd
       if (!serverId) return { ok: false, error: "serverId is required." }
       rt.mcpStore.setServerEnabledForRepo({ repoRoot, serverId, enabled })
+      rt.sessionMcpHost?.revokeAllOnPolicyChange?.()
       const mcpState = broadcastMcpState(repoRoot)
       return { ok: true, mcpState }
+    }
+
+    case "discoverImportableMcpServers":
+    case "mcpDiscoverImportableServers": {
+      return discoverImportableMcpServers(ctx, params)
+    }
+
+    case "importDiscoveredMcpServers":
+    case "mcpImportDiscoveredServers": {
+      return importDiscoveredMcpServers(ctx, params)
     }
 
     case "mcpStartOAuth": {
@@ -371,10 +511,17 @@ export async function handleMcpOrReviewSessionInvoke(
         typeof params["authorizationEndpoint"] === "string" && params["authorizationEndpoint"].trim()
           ? params["authorizationEndpoint"].trim()
           : srv.oauth?.authorizationEndpoint
+      const tokenEndpoint =
+        typeof params["tokenEndpoint"] === "string" && params["tokenEndpoint"].trim()
+          ? params["tokenEndpoint"].trim()
+          : srv.oauth?.tokenEndpoint
       const clientId =
         typeof params["clientId"] === "string" && params["clientId"].trim()
           ? params["clientId"].trim()
           : srv.oauth?.clientId ?? "openagents-desktop"
+      const scopes = Array.isArray(params["scopes"])
+        ? params["scopes"].filter((s): s is string => typeof s === "string" && s.trim().length > 0)
+        : srv.oauth?.scopes
       const redirectUri =
         typeof params["redirectUri"] === "string" && params["redirectUri"].trim()
           ? params["redirectUri"].trim()
@@ -395,6 +542,25 @@ export async function handleMcpOrReviewSessionInvoke(
         }
       }
       try {
+        if (
+          typeof params["clientId"] === "string" ||
+          typeof params["authorizationEndpoint"] === "string" ||
+          typeof params["tokenEndpoint"] === "string" ||
+          Array.isArray(params["scopes"])
+        ) {
+          rt.mcpStore.upsertServer({
+            id: srv.id,
+            name: srv.name,
+            transport: srv.transport,
+            oauth: {
+              ...srv.oauth,
+              authorizationEndpoint,
+              ...(tokenEndpoint ? { tokenEndpoint } : {}),
+              clientId,
+              ...(scopes ? { scopes } : {})
+            }
+          })
+        }
         const binding = createMcpOAuthPkceBinding({
           serverId: srv.id,
           organizationId,
@@ -402,9 +568,10 @@ export async function handleMcpOrReviewSessionInvoke(
           redirectUri
         })
         const authorizeUrl = buildMcpOAuthAuthorizeUrl({
+          server: rt.mcpStore.getServer(srv.id) ?? srv,
           authorizationEndpoint,
           clientId,
-          scopes: srv.oauth?.scopes,
+          scopes,
           binding
         })
         pendingMcpOAuthByState.set(binding.state, binding)
@@ -414,6 +581,7 @@ export async function handleMcpOrReviewSessionInvoke(
         return {
           ok: true,
           state: binding.state,
+          clientId,
           authorizeUrl,
           codeChallenge: binding.codeChallenge
         }
@@ -424,8 +592,9 @@ export async function handleMcpOrReviewSessionInvoke(
 
     case "mcpCompleteOAuth": {
       const returnedState = typeof params["state"] === "string" ? params["state"].trim() : ""
-      const accessToken =
+      let accessToken =
         typeof params["accessToken"] === "string" ? params["accessToken"].trim() : ""
+      const code = typeof params["code"] === "string" ? params["code"].trim() : ""
       const expectedOrgId =
         typeof params["expectedOrganizationId"] === "string"
           ? params["expectedOrganizationId"].trim() || null
@@ -435,27 +604,57 @@ export async function handleMcpOrReviewSessionInvoke(
         return { ok: false, error: "Unknown or expired MCP OAuth state." }
       }
       try {
-        verifyMcpOAuthCallbackBinding({
-          binding,
-          returnedState,
-          ...(expectedOrgId !== undefined ? { expectedOrganizationId: expectedOrgId } : {}),
-          expectedUserId:
-            rt.authManager.currentSession?.workosUserId ??
-            rt.authManager.currentSession?.accountId ??
-            null
-        })
+        const expectedUserId =
+          rt.authManager.currentSession?.workosUserId ??
+          rt.authManager.currentSession?.accountId ??
+          null
+        const existing = rt.mcpStore.getServer(binding.serverId)
+
+        if (!accessToken && code) {
+          const exchanged = await exchangeMcpOAuthAuthorizationCode({
+            server: existing ?? undefined,
+            binding,
+            code,
+            returnedState,
+            ...(typeof params["tokenEndpoint"] === "string"
+              ? { tokenEndpoint: params["tokenEndpoint"] }
+              : {}),
+            ...(typeof params["clientId"] === "string" ? { clientId: params["clientId"] } : {}),
+            ...(expectedOrgId !== undefined ? { expectedOrganizationId: expectedOrgId } : {}),
+            expectedUserId
+          })
+          accessToken = exchanged.accessToken
+        } else {
+          verifyMcpOAuthCallbackBinding({
+            binding,
+            returnedState,
+            ...(expectedOrgId !== undefined ? { expectedOrganizationId: expectedOrgId } : {}),
+            expectedUserId
+          })
+        }
+
         pendingMcpOAuthByState.delete(returnedState)
+        const cipher = getAvailableSafeCipher()
         if (accessToken.length > 0) {
-          rt.store.setSecret(mcpTokenSecretKey(binding.serverId), accessToken, safeStorage)
-          const existing = rt.mcpStore.getServer(binding.serverId)
+          rt.store.setSecret(mcpTokenSecretKey(binding.serverId), accessToken, cipher)
+          rt.mcpStore.setServerSecret({
+            serverId: binding.serverId,
+            kind: "token",
+            key: "access_token",
+            value: accessToken,
+            cipher
+          })
           if (existing) {
             rt.mcpStore.upsertServer({
               id: existing.id,
               name: existing.name,
               transport: existing.transport,
-              hasAccessToken: true
+              hasAccessToken: true,
+              cipher
             })
           }
+          rt.sessionMcpHost?.clearSignInRequired?.(binding.serverId)
+          rt.sessionMcpHost?.revokeServerRelays?.(binding.serverId)
         }
         const mcpState = broadcastMcpState()
         return { ok: true, serverId: binding.serverId, mcpState }

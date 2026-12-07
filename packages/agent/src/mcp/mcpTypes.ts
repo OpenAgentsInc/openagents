@@ -86,9 +86,11 @@ export const RECOMMENDED_LOCAL_MCP_CATALOG: ReadonlyArray<RecommendedMcpCatalogE
 ]
 
 export interface ManagedMcpOAuthMetadata {
+  readonly issuer?: string | undefined
   readonly authorizationEndpoint?: string | undefined
   readonly tokenEndpoint?: string | undefined
   readonly clientId?: string | undefined
+  readonly hasClientSecret?: boolean | undefined
   readonly scopes?: ReadonlyArray<string> | undefined
   readonly organizationId?: string | null | undefined
   readonly userId?: string | null | undefined
@@ -110,8 +112,69 @@ export interface ManagedMcpServerRecord {
   readonly catalogId?: string | undefined
   readonly oauth?: ManagedMcpOAuthMetadata | undefined
   readonly hasAccessToken: boolean
+  readonly signInRequired?: boolean | undefined
+  readonly secretHeaderKeys?: ReadonlyArray<string> | undefined
+  readonly secretEnvKeys?: ReadonlyArray<string> | undefined
   readonly createdAtMs: number
   readonly updatedAtMs: number
+}
+
+export interface SessionMcpToolOverrides {
+  /** Server IDs or names explicitly enabled for this session (overrides repo exclusions). */
+  readonly enabledServerIds?: ReadonlyArray<string> | undefined
+  /** Server IDs or names explicitly disabled for this session. */
+  readonly disabledServerIds?: ReadonlyArray<string> | undefined
+  /** Skill names disabled for this session. */
+  readonly disabledSkillNames?: ReadonlyArray<string> | undefined
+}
+
+export interface ScopedMcpGatewayBinding {
+  readonly credentialId: string
+  readonly bearerToken: string
+  readonly sessionId: string
+  readonly harness: string
+  readonly repoRoot: string
+  readonly allowedServerIds: ReadonlyArray<string> | null
+  readonly overrides?: SessionMcpToolOverrides | undefined
+  readonly createdAtMs: number
+}
+
+export interface DiscoveredMcpVariable {
+  readonly name: string
+  readonly value: string
+  readonly sensitive: boolean
+}
+
+export type LocalMcpSourceAgent =
+  | "claude"
+  | "antigravity"
+  | "gemini"
+  | "cursor"
+  | "codex"
+  | "workspace"
+
+export interface DiscoveredMcpSource {
+  readonly agent: LocalMcpSourceAgent
+  readonly filePath: string
+  readonly displayPath: string
+  readonly project?: string | undefined
+  readonly disabled?: boolean | undefined
+}
+
+export interface DiscoveredLocalMcpServer {
+  readonly key: string
+  readonly name: string
+  readonly transport?: "stdio" | "http" | undefined
+  readonly unsupported?: "sse" | undefined
+  readonly command?: string | undefined
+  readonly args?: ReadonlyArray<string> | undefined
+  readonly env?: ReadonlyArray<DiscoveredMcpVariable> | undefined
+  readonly url?: string | undefined
+  readonly headers?: ReadonlyArray<DiscoveredMcpVariable> | undefined
+  readonly valuesToEnter: ReadonlyArray<string>
+  readonly dropped: ReadonlyArray<string>
+  readonly disabled: boolean
+  readonly sources: ReadonlyArray<DiscoveredMcpSource>
 }
 
 export interface McpPkceStateBinding {

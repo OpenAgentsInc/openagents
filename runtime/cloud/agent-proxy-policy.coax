@@ -14,6 +14,16 @@ AP_DENY_GOOGLE_WRITE_SCOPE :: 6;
 AP_DENY_OIDC_NON_PROD :: 7;
 AP_DENY_SERVICE_ACCOUNT_COLLISION :: 8;
 AP_DENY_OPERATION_UNLISTED :: 9;
+AP_DENY_MCP_INVALID_SESSION_CRED :: 10;
+AP_DENY_MCP_ROUTE_REVOKED :: 11;
+AP_DENY_MCP_REPO_EXCLUDED :: 12;
+AP_DENY_MCP_INSECURE_UPSTREAM :: 13;
+AP_DENY_MCP_SIGN_IN_REQUIRED :: 14;
+
+ap_starts_with :: (s: string, pre: string) -> bool #effects(all) {
+  if s.count < pre.count { return false; }
+  return (cast(string) s[0..<pre.count]) == pre;
+}
 
 ap_ends_with :: (s: string, suf: string) -> bool #effects(all) {
   if suf.count == 0 || s.count < suf.count { return false; }
@@ -74,6 +84,61 @@ ap_admit_egress_request :: (
   return AP_INJECT;
 }
 
+ap_env_ident_start :: (c: u8) -> bool #effects(all) {
+  return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+}
+
+ap_env_ident_cont :: (c: u8) -> bool #effects(all) {
+  return ap_env_ident_start(c) || (c >= '0' && c <= '9');
+}
+
+// Pure #authority byte parser matching ^(?:(?:Bearer|Basic|Token) )?\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]*\}$.
+// Plain env references pass through; literal tokens, empty strings, shell fallback defaults
+// (${TOKEN:-sk-secret}, ${TOKEN:=x}), trailing text, and malformed braces are rejected.
+ap_is_pure_env_ref :: (val: string) -> bool #export_c #effects(all) {
+  rest := val;
+  if ap_starts_with(rest, "Bearer ") {
+    rest = cast(string) rest[7..<rest.count];
+  } else if ap_starts_with(rest, "Basic ") {
+    rest = cast(string) rest[6..<rest.count];
+  } else if ap_starts_with(rest, "Token ") {
+    rest = cast(string) rest[6..<rest.count];
+  }
+  if !ap_starts_with(rest, "${") || !ap_ends_with(rest, "}") {
+    return false;
+  }
+  inner := cast(string) rest[2..<rest.count - 1];
+  if ap_starts_with(inner, "env:") {
+    inner = cast(string) inner[4..<inner.count];
+  }
+  if inner.count == 0 {
+    return false;
+  }
+  for c, i: inner {
+    ok := ifx i == 0 then ap_env_ident_start(c) else ap_env_ident_cont(c);
+    if !ok {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Gate last-hop loopback MCP gateway (/mcp/up/<serverId>) requests before attaching upstream OAuth/Vault credentials.
+ap_admit_mcp_gateway_route :: (
+  session_cred_valid: bool,
+  route_active: bool,
+  repo_excluded: bool,
+  upstream_https_or_loopback: bool,
+  has_upstream_grant: bool
+) -> int #export_c #effects(all) {
+  if !session_cred_valid { return AP_DENY_MCP_INVALID_SESSION_CRED; }
+  if !route_active { return AP_DENY_MCP_ROUTE_REVOKED; }
+  if repo_excluded { return AP_DENY_MCP_REPO_EXCLUDED; }
+  if !upstream_https_or_loopback { return AP_DENY_MCP_INSECURE_UPSTREAM; }
+  if !has_upstream_grant { return AP_DENY_MCP_SIGN_IN_REQUIRED; }
+  return AP_INJECT;
+}
+
 #test "suffix matching, googleapis host confinement, and workload identity OIDC admission" {
   // Suffix boundaries (empty, shorter, exact length, first-byte mismatch, last-byte mismatch)
   #assert !ap_ends_with("abc", "");
@@ -124,4 +189,72 @@ ap_admit_egress_request :: (
   #assert ap_admit_egress_request(true, true, false, true, false, false, false, false, false, false) == AP_INJECT;
   #assert ap_admit_egress_request(true, true, false, true, false, false, false, true, true, false) == AP_DENY_OPERATION_UNLISTED;
   #assert ap_admit_egress_request(true, true, false, true, false, false, false, true, true, true) == AP_INJECT;
+}
+
+#test "last-hop MCP gateway admission and secret-safe pure env-reference parser" {
+  // Prefix helper boundary cases
+  #assert ap_starts_with("Bearer ", "Bearer ");
+  #assert !ap_starts_with("Bearer", "Bearer ");
+
+  // MCP gateway last-hop admission
+  #assert ap_admit_mcp_gateway_route(false, true, false, true, true) == AP_DENY_MCP_INVALID_SESSION_CRED;
+  #assert ap_admit_mcp_gateway_route(true, false, false, true, true) == AP_DENY_MCP_ROUTE_REVOKED;
+  #assert ap_admit_mcp_gateway_route(true, true, true, true, true) == AP_DENY_MCP_REPO_EXCLUDED;
+  #assert ap_admit_mcp_gateway_route(true, true, false, false, true) == AP_DENY_MCP_INSECURE_UPSTREAM;
+  #assert ap_admit_mcp_gateway_route(true, true, false, true, false) == AP_DENY_MCP_SIGN_IN_REQUIRED;
+  #assert ap_admit_mcp_gateway_route(true, true, false, true, true) == AP_INJECT;
+
+  // Accepted pure env references (bare, env:, Bearer/Basic/Token, ASCII boundary chars)
+  #assert ap_is_pure_env_ref("${API_KEY}");
+  #assert ap_is_pure_env_ref("${env:API_KEY}");
+  #assert ap_is_pure_env_ref("Bearer ${API_KEY}");
+  #assert ap_is_pure_env_ref("Bearer ${env:API_KEY}");
+  #assert ap_is_pure_env_ref("Basic ${A}");
+  #assert ap_is_pure_env_ref("Token ${Z}");
+  #assert ap_is_pure_env_ref("${a}");
+  #assert ap_is_pure_env_ref("${z}");
+  #assert ap_is_pure_env_ref("${_}");
+  #assert ap_is_pure_env_ref("${A0}");
+  #assert ap_is_pure_env_ref("${A9}");
+  #assert ap_is_pure_env_ref("${_aZ09_}");
+  #assert ap_is_pure_env_ref("${env:a}");
+
+  // Rejected empty, literal secrets, shell fallbacks, malformed braces, wrong schemes, and ASCII neighbors
+  #assert !ap_is_pure_env_ref("");
+  #assert !ap_is_pure_env_ref("sk-123");
+  #assert !ap_is_pure_env_ref("Bearer sk-live-secret");
+  #assert !ap_is_pure_env_ref("Bearer ");
+  #assert !ap_is_pure_env_ref("Basic ");
+  #assert !ap_is_pure_env_ref("Token ");
+  #assert !ap_is_pure_env_ref("bearer ${API_KEY}");
+  #assert !ap_is_pure_env_ref("Bearer  ${API_KEY}");
+  #assert !ap_is_pure_env_ref("$");
+  #assert !ap_is_pure_env_ref("${");
+  #assert !ap_is_pure_env_ref("$}");
+  #assert !ap_is_pure_env_ref("}");
+  #assert !ap_is_pure_env_ref("${}");
+  #assert !ap_is_pure_env_ref("${env:}");
+  #assert !ap_is_pure_env_ref("${0A}");
+  #assert !ap_is_pure_env_ref("${9A}");
+  #assert !ap_is_pure_env_ref("${0}");
+  #assert !ap_is_pure_env_ref("${9}");
+  #assert !ap_is_pure_env_ref("${@}");
+  #assert !ap_is_pure_env_ref("${[}");
+  #assert !ap_is_pure_env_ref("${^}");
+  #assert !ap_is_pure_env_ref("${`}");
+  #assert !ap_is_pure_env_ref("${{}");
+  #assert !ap_is_pure_env_ref("${X@}");
+  #assert !ap_is_pure_env_ref("${X[}");
+  #assert !ap_is_pure_env_ref("${X^}");
+  #assert !ap_is_pure_env_ref("${X`}");
+  #assert !ap_is_pure_env_ref("${X{}");
+  #assert !ap_is_pure_env_ref("${X/}");
+  #assert !ap_is_pure_env_ref("${X:}");
+  #assert !ap_is_pure_env_ref("${X-1}");
+  #assert !ap_is_pure_env_ref("${TOKEN:-sk-secret}");
+  #assert !ap_is_pure_env_ref("${TOKEN:-}");
+  #assert !ap_is_pure_env_ref("${TOKEN:=x}");
+  #assert !ap_is_pure_env_ref("${A}${B}");
+  #assert !ap_is_pure_env_ref("${API_KEY} trailing");
+  #assert !ap_is_pure_env_ref("prefix ${API_KEY}");
 }
