@@ -469,6 +469,24 @@ fl_write_capabilities :: (o: [] Jo, h: [] HsHost, fl: [] FlHost, st: [] UpState,
   fn = hs_cat(ft[..], fn, ",uptimeMs="); fn = hs_cat(ft[..], fn, hs_itoa(uptime_ms, tb[..]));
   jo_str(o, cast(string) ft[0..<fn]);
 
+  // Advertise Tailscale inference capability tags when infer.json is enabled (#14390)
+  icfg: [1] HiConfig;
+  if hi_cfg_load(icfg[..]) && icfg[0].enabled {
+    jo_str(o, "infer");
+    ts_tmp: [1] HtTailnetServer; ht_srv_load_owner(ts_tmp[..]);
+    if ts_tmp[0].nowner_ip > 0 {
+      tn: [192] u8; tlen := 0;
+      tlen = hs_cat(tn[..], tlen, "tailnet:v1:ipv4=");
+      tlen = hs_cat(tn[..], tlen, cast(string) ts_tmp[0].owner_ip[0..<ts_tmp[0].nowner_ip]);
+      tlen = hs_cat(tn[..], tlen, ",inferPort=");
+      tlen = hs_cat(tn[..], tlen, hs_itoa(icfg[0].port, tb[..]));
+      jo_str(o, cast(string) tn[0..<tlen]);
+    }
+    in_tag: [192] u8; ilen := 0;
+    ilen = hs_cat(in_tag[..], ilen, "infer:v1:model=qwen4-35b-a3b,state=enabled,ctx=262144");
+    jo_str(o, cast(string) in_tag[0..<ilen]);
+  }
+
   jo_end(o);
 }
 

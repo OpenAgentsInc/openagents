@@ -26,6 +26,7 @@
 #authority;
 #load "@coax/nostr/host/admit.coax";
 
+HA_INFER :: 7;              // dedicated inference-only right (#14390); never implies observe/operate/terminal
 HG_WAIT :: 600;             // a pairing request waits ten minutes (browser.coax HB_PAIRING_WAIT)
 HG_WAITING_MAX :: 8;        // at most eight wait (HB_PAIRING_MAX)
 HG_LIFETIME :: 604800;      // a browser grant lasts seven days (HB_GRANT_LIFETIME)
@@ -36,7 +37,7 @@ HG_ASKED :: 0; HG_ALLOWED :: 1; HG_DENIED :: 2; HG_EXPIRED :: 3;   // asked is 0
 HS_PAIRINGS :: 32; HS_GRANTS :: 64; HS_EPOCHS :: 64; HS_THREADS :: 128;
 
 HsPairing :: struct { id: [64] u8; key: [64] u8; label: [80] u8; nlabel: int; at: int; state: int; }
-HsGrant :: struct { grant: [64] u8; device: [64] u8; label: [80] u8; nlabel: int; epoch: int; issued: int; expires: int; revoked: bool; }
+HsGrant :: struct { grant: [64] u8; device: [64] u8; label: [80] u8; nlabel: int; epoch: int; issued: int; expires: int; revoked: bool; infer_only: bool; has_infer: bool; }
 HsEpoch :: struct { device: [64] u8; epoch: int; }
 HsThread :: struct { thread: [32] u8; request: [64] u8; device: [64] u8; session: [40] u8; nsession: int; realm: [64] u8; nrealm: int; at: int; }
 HsState :: struct {
@@ -184,14 +185,64 @@ hs_thread_add :: (st: [] HsState, thread: string, request: string, device: strin
   st[0].nt += 1;
 }
 
-// The host's record as admit.coax reads it: every grant observe and operate. The strings view st.
+// The host's record as admit.coax reads it: browser grants carry observe+operate;
+// infer_only grants carry strictly HA_INFER (never observe/operate/terminal).
 hs_records :: (st: [] HsState, g: [] HostGrantRecord, e: [] HostEpoch) #effects(all) {
   for i: 0..<st[0].ng {
     g[i].grant = cast(string) st[0].grants[i].grant[..]; g[i].device = cast(string) st[0].grants[i].device[..];
     g[i].epoch = st[0].grants[i].epoch; g[i].issued_at = st[0].grants[i].issued; g[i].expires_at = st[0].grants[i].expires;
-    g[i].rights = (1 << HA_OBSERVE) | (1 << HA_OPERATE); g[i].revoked = st[0].grants[i].revoked;
+    if st[0].grants[i].infer_only {
+      g[i].rights = 1 << HA_INFER;
+    } else {
+      g[i].rights = (1 << HA_OBSERVE) | (1 << HA_OPERATE);
+      if st[0].grants[i].has_infer { g[i].rights |= 1 << HA_INFER; } // mutant: equivalent // bit 0 (HA_OBSERVE) is already set in g[i].rights so 128 | 3 == 129 | 3
+    }
+    g[i].revoked = st[0].grants[i].revoked;
   }
   for i: 0..<st[0].ne { e[i].device = cast(string) st[0].epochs[i].device[..]; e[i].epoch = st[0].epochs[i].epoch; }
+}
+
+// Issues a least-privilege inference-only grant (HA_INFER only; zero fs/shell rights)
+// at the device's current epoch. Returns the grant index, or -1 if invalid or full.
+hs_allow_infer :: (st: [] HsState, device: string, label: string, grant_id: string, now: int) -> int #effects(all) {
+  if !hs_hex64(device) || !hs_hex64(grant_id) { return -1; }
+  if st[0].ng == HS_GRANTS {
+    k := -1;
+    for j: 0..<st[0].ng { if !hs_current(st, j, now) && (k < 0 || st[0].grants[j].expires < st[0].grants[k].expires) { k = j; } }
+    if k < 0 { return -1; }
+    for j: k..<st[0].ng - 1 { st[0].grants[j] = st[0].grants[j + 1]; }
+    st[0].ng -= 1;
+  }
+  n := st[0].ng; fresh: HsGrant; st[0].grants[n] = fresh;
+  _ = hs_set(st[0].grants[n].grant[..], grant_id);
+  _ = hs_set(st[0].grants[n].device[..], device);
+  st[0].grants[n].nlabel = hs_set(st[0].grants[n].label[..], label);
+  st[0].grants[n].epoch = hs_epoch_of(st, device);
+  st[0].grants[n].issued = now;
+  st[0].grants[n].expires = now + HG_LIFETIME;
+  st[0].grants[n].infer_only = true;
+  st[0].grants[n].has_infer = true;
+  st[0].ng += 1;
+  return n;
+}
+
+// Admits a remote inference request against st[0].grants: requires valid hex64 grant & device,
+// unrevoked, current epoch, unexpired, and explicit infer permission (infer_only or has_infer).
+hs_admit_infer_grant :: (st: [] HsState, grant_id: string, device: string, epoch: int, now: int) -> u32 #effects(all) {
+  if !hs_hex64(grant_id) || !hs_hex64(device) || epoch < 0 { return HA_MALFORMED; }
+  for i: 0..<st[0].ng {
+    g := st[0].grants[i];
+    gid := g.grant; dev := g.device;
+    if cast(string) gid[..] == grant_id && cast(string) dev[..] == device {
+      if g.revoked { return HA_REVOKED; }
+      cur_epoch := hs_epoch_of(st, device);
+      if epoch != cur_epoch || g.epoch != cur_epoch { return HA_STALE; }
+      if now >= g.expires { return HA_EXPIRED; }
+      if !g.has_infer && !g.infer_only { return HA_NOT_ADMITTED; }
+      return HA_OK;
+    }
+  }
+  return HA_NOT_ADMITTED;
 }
 
 // browser.status for pairing, asked by signer: only the key that asked reads
@@ -222,7 +273,7 @@ hs_refusal :: (st: [] HsState, verdict: u32, grant: string, signer: string, righ
   if verdict == HA_NOT_ADMITTED {
     for i: 0..<st[0].ng {
       if cast(string) st[0].grants[i].grant[..] == grant && cast(string) st[0].grants[i].device[..] == signer {
-        r.code = "missing_right"; r.missing = ifx right == HA_OBSERVE then "observe" else "operate";
+        r.code = "missing_right"; r.missing = ifx right == HA_OBSERVE then "observe" else ifx right == HA_INFER then "infer" else "operate";
       }
     }
   }
@@ -484,4 +535,80 @@ hst_key :: (c: u8, out: [] u8) -> string #effects(all) { for j: 0..<64 { out[j] 
   #assert st[0].threads[HS_THREADS - 2].at == HST_T0 + HS_THREADS - 1 && st[0].threads[HS_THREADS - 1].request[1] == 0 && st[0].threads[HS_THREADS - 1].session[1] == 0;
   #assert st[0].nt == HS_THREADS && hs_thread_find(st[..], "44444444444444444444444444444444") == -1 && hs_thread_find(st[..], "55555555555555555555555555555555") == 0;
   #assert hs_thread_find(st[..], "77777777777777777777777777777777") == HS_THREADS - 1;
+}
+
+#test "host grants: HA_INFER is strictly isolated from observe/operate/terminal and honors revocation/epoch/expiry" {
+  st: [1] HsState;
+  // Standard browser grant does NOT admit inference
+  pi := hs_pairing_add(st[..], HST_P1, HST_A, "Browser", HST_T0);
+  gi := hs_allow(st[..], pi, HST_G1, HST_T0 + 1);
+  #assert gi == 0;
+  #assert hs_admit_infer_grant(st[..], HST_G1, HST_A, 0, HST_T0 + 10) == HA_NOT_ADMITTED;
+  r := hs_refusal(st[..], HA_NOT_ADMITTED, HST_G1, HST_A, HA_INFER);
+  #assert r.code == "missing_right" && r.missing == "infer";
+  // Adding has_infer on standard grant admits both standard rights and infer
+  st[0].grants[0].has_infer = true;
+  ga: [HS_GRANTS] HostGrantRecord; ea: [HS_EPOCHS] HostEpoch;
+  hs_records(st[..], ga[..], ea[..]);
+  #assert (ga[0].rights & (1 << HA_INFER)) != 0 && (ga[0].rights & (1 << HA_OPERATE)) != 0;
+  #assert hs_admit_infer_grant(st[..], HST_G1, HST_A, 0, HST_T0 + 10) == HA_OK;
+  // Resetting has_infer back to false blocks infer again
+  st[0].grants[0].has_infer = false;
+  #assert hs_admit_infer_grant(st[..], HST_G1, HST_A, 0, HST_T0 + 10) == HA_NOT_ADMITTED;
+
+  // Dedicated infer_only grant admits ONLY HA_INFER — never HA_OBSERVE, HA_OPERATE, HA_TERMINAL
+  #assert hs_allow_infer(st[..], "bad", "Laptop", HST_G2, HST_T0 + 2) == -1;
+  #assert hs_allow_infer(st[..], HST_B, "Laptop", "bad", HST_T0 + 2) == -1;
+  ig := hs_allow_infer(st[..], HST_B, "MacBook", HST_G2, HST_T0 + 2);
+  #assert ig == 1 && st[0].grants[1].infer_only && st[0].grants[1].has_infer;
+  #assert st[0].grants[1].nlabel == 7 && cast(string) st[0].grants[1].label[0..<7] == "MacBook";
+  #assert st[0].grants[1].issued == HST_T0 + 2 && st[0].grants[1].epoch == 0;
+  hs_records(st[..], ga[..], ea[..]);
+  #assert ga[1].rights == (1 << HA_INFER);
+  #assert (ga[1].rights & (1 << HA_OBSERVE)) == 0 && (ga[1].rights & (1 << HA_OPERATE)) == 0 && (ga[1].rights & (1 << HA_TERMINAL)) == 0;
+  #assert hs_admit_infer_grant(st[..], HST_G2, HST_B, 0, HST_T0 + 10) == HA_OK;
+  // Malformed inputs fail closed
+  #assert hs_admit_infer_grant(st[..], "bad", HST_B, 0, HST_T0 + 10) == HA_MALFORMED;
+  #assert hs_admit_infer_grant(st[..], HST_G2, "bad", 0, HST_T0 + 10) == HA_MALFORMED;
+  #assert hs_admit_infer_grant(st[..], HST_G2, HST_B, -1, HST_T0 + 10) == HA_MALFORMED;
+  // Wrong device / unknown grant denied
+  #assert hs_admit_infer_grant(st[..], HST_G2, HST_A, 0, HST_T0 + 10) == HA_NOT_ADMITTED;
+  #assert hs_admit_infer_grant(st[..], HST_P2, HST_B, 0, HST_T0 + 10) == HA_NOT_ADMITTED;
+  // Stale epoch denied
+  #assert hs_admit_infer_grant(st[..], HST_G2, HST_B, 1, HST_T0 + 10) == HA_STALE;
+  // Expiry boundary enforced
+  #assert hs_admit_infer_grant(st[..], HST_G2, HST_B, 0, HST_T0 + 2 + HG_LIFETIME - 1) == HA_OK;
+  #assert hs_admit_infer_grant(st[..], HST_G2, HST_B, 0, HST_T0 + 2 + HG_LIFETIME) == HA_EXPIRED;
+  // infer_only alone (even if has_infer flipped false) still admits infer
+  st[0].grants[1].has_infer = false;
+  #assert hs_admit_infer_grant(st[..], HST_G2, HST_B, 0, HST_T0 + 10) == HA_OK;
+  // Revocation + epoch bump refuses immediately, and new grant inherits epoch 1
+  _ = hs_revoke(st[..], HST_B);
+  #assert hs_admit_infer_grant(st[..], HST_G2, HST_B, 0, HST_T0 + 10) == HA_REVOKED;
+  ig2 := hs_allow_infer(st[..], HST_B, "MacBook2", HST_P2, HST_T0 + 20);
+  #assert ig2 == 2 && st[0].grants[2].epoch == 1 && !st[0].grants[2].revoked;
+  #assert hs_admit_infer_grant(st[..], HST_P2, HST_B, 1, HST_T0 + 25) == HA_OK;
+  // Stale grant record (unrevoked but older epoch than current device epoch) returns HA_STALE
+  st[0].grants[1].revoked = false;
+  #assert hs_admit_infer_grant(st[..], HST_G2, HST_B, 1, HST_T0 + 10) == HA_STALE;
+
+  // Table-full eviction in hs_allow_infer reclaims slot 0 (and ties keep earliest index), shifts tail, and resets fresh fields
+  st2: [1] HsState;
+  for k: 0..<HS_GRANTS {
+    #assert hs_allow_infer(st2[..], HST_A, "d", HST_G1, HST_T0 + k) == k;
+  }
+  #assert hs_allow_infer(st2[..], HST_A, "full", HST_G2, HST_T0 + 100) == -1;
+  st2[0].grants[0].expires = HST_T0 + 20;
+  st2[0].grants[5].expires = HST_T0 + 20;
+  st2[0].grants[HS_GRANTS - 1].revoked = false;
+  st2[0].grants[HS_GRANTS - 1].issued = HST_T0 + 999;
+  ev0 := hs_allow_infer(st2[..], HST_B, "ev0", HST_G2, HST_T0 + 100);
+  // Slot 0 was evicted and every slot shifted left by 1 (so old slot 5 is now at 4 with expires == T0+20, old slot 63 is at 62 with issued == T0+999)
+  #assert ev0 == HS_GRANTS - 1 && st2[0].grants[4].expires == HST_T0 + 20 && st2[0].grants[HS_GRANTS - 2].issued == HST_T0 + 999;
+  #assert cast(string) st2[0].grants[ev0].device[..] == HST_B && !st2[0].grants[ev0].revoked && st2[0].grants[ev0].issued == HST_T0 + 100;
+  // Reclaim stale/revoked slot at index 4 and verify fresh zeroing of revoked bit
+  st2[0].grants[HS_GRANTS - 1].revoked = true;
+  st2[0].grants[4].expires = HST_T0 + 10;
+  ev1 := hs_allow_infer(st2[..], HST_A, "ev1", HST_P2, HST_T0 + 120);
+  #assert ev1 == HS_GRANTS - 1 && !st2[0].grants[ev1].revoked && st2[0].grants[HS_GRANTS - 2].revoked;
 }

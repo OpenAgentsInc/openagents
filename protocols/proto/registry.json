@@ -92,7 +92,8 @@
       "step": "new",
       "files": [
         "packages/shared/src/desktop-host.ts",
-        "packages/shared/src/agent-q-routing.ts"
+        "packages/shared/src/agent-q-routing.ts",
+        "apps/daemon/host-infer.coax"
       ],
       "note": "openagents-host Tailscale authenticated inference gateway descriptor and DesktopHostInferenceSummary telemetry (#14389)."
     },

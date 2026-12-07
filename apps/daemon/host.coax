@@ -68,6 +68,7 @@
 #load "host-exec.coax";
 #load "host-update.coax";
 #load "host-fleet.coax";
+#load "host-infer.coax";
 
 cxterm_write :: (s: [] u8) -> int #foreign #effects(all);
 #load "@coax/sys/clock.coax";
@@ -211,7 +212,10 @@ hs_state_write :: (st: [] HsState, out: [] u8) -> int {
     jo_obj(o[..]); jo_key(o[..], "grant"); jo_str(o[..], cast(string) gid[..]); jo_key(o[..], "device"); jo_str(o[..], cast(string) dev[..]);
     jo_key(o[..], "label"); jo_str(o[..], cast(string) lb[0..<g.nlabel]); jo_key(o[..], "epoch"); jo_int(o[..], g.epoch);
     jo_key(o[..], "issued_at"); jo_int(o[..], g.issued); jo_key(o[..], "expires_at"); jo_int(o[..], g.expires);
-    jo_key(o[..], "revoked"); jo_bool(o[..], g.revoked); jo_end(o[..]);
+    jo_key(o[..], "revoked"); jo_bool(o[..], g.revoked);
+    if g.infer_only { jo_key(o[..], "infer_only"); jo_bool(o[..], true); }
+    if g.has_infer { jo_key(o[..], "has_infer"); jo_bool(o[..], true); }
+    jo_end(o[..]);
   }
   jo_end(o[..]);
   jo_key(o[..], "epochs"); jo_arr(o[..]);
@@ -260,6 +264,8 @@ hs_state_read :: (text: string, st: [] HsState) {
       st[0].grants[n].nlabel = hs_jstr(d, k, "label", st[0].grants[n].label[..]);
       st[0].grants[n].epoch = hs_jint(d, k, "epoch"); st[0].grants[n].issued = hs_jint(d, k, "issued_at");
       st[0].grants[n].expires = hs_jint(d, k, "expires_at"); st[0].grants[n].revoked = jv_kind(d, jv_get(d, k, "revoked")) != JV_FALSE;
+      st[0].grants[n].infer_only = jv_kind(d, jv_get(d, k, "infer_only")) == JV_TRUE;
+      st[0].grants[n].has_infer = jv_kind(d, jv_get(d, k, "has_infer")) == JV_TRUE;
       st[0].ng += 1;
     }
     k = d.nodes[k].next;
@@ -711,12 +717,16 @@ hs_serve :: (args: [] Args) -> int {
   defer { sc_webhook_close(h[0].sched[..]); }
   fl_b: [1] FlHost;
   fl_init(h, fl_b[..], args);
+  hi_b: [1] HiGateway;
+  hi_start(h, hi_b[..], tailnet_srv[..], args);
+  defer { hi_close(hi_b[..]); }
   while end_at == 0 || hs_now() < end_at {
     es_tick(h);pa_tick(h);xt_tick(h);xo_tick(h);dr_tick(h);ph_tick(h);sc_tick(h);fl_tick(h, fl_b[..]);
     if fl_b[0].should_exit { break; }
     handled_local := false;
     for lk: 0..<8 { if !es_local_tick(h,local_listener,w_b[..],st_b[..],statebuf[..],file[..],out[..]) { break; } handled_local = true; }
     for tk: 0..<8 { if !ht_srv_tick(h, tailnet_srv[..], w_b[..], st_b[..], statebuf[..], file[..], out[..]) { break; } handled_local = true; }
+    for hk: 0..<16 { if !hi_tick(h, hi_b[..], tailnet_srv[..], fl_b[..], st_b[..], statebuf[..]) { break; } handled_local = true; }
     // Warm phone agent facts once on the first idle tick so a phone's first DescribeEnvironment answers immediately.
     if !handled_local && !h[0].phone[0].known { _ = ph_facts(h); }
     // while a worker run is going its lines reach Coder within a few tens of milliseconds
@@ -946,6 +956,7 @@ tool_main :: () -> int #export_c #effects(all) {
   if verb == "supervise" { return up_cmd_supervise(args); }
   if verb == "version" { vb: [64] u8; hs_outln(up_daemon_version(vb[..])); return 0; }
   if verb == "fleet-status" { return fl_cmd_status(); }
+  if verb == "infer" { return hi_cmd_infer(args, arg); }
   if verb == "release-sign" { return up_cmd_release_sign(args); }
   if verb == "release-verify" { return up_cmd_release_verify(args); }
   if verb == "rollback" { return up_cmd_rollback(args); }

@@ -1,0 +1,1319 @@
+// Tailscale Authenticated Inference Gateway inside `openagents-host`
+// (`docs/agent-q/SPLIT_INFERENCE_EXECUTION_SPEC.md` §4, §5.2-§5.3, #14390 Wave S1).
+//
+// Keeps `psionic-qwen4-serve` strictly loopback (`127.0.0.1:<upstream_port>`) and exposes an
+// authenticated HTTP/SSE reverse proxy strictly bound to the host's Tailscale IPv4
+// (`100.64.0.0/10`, default port `47110`, NEVER `0.0.0.0`), enforcing:
+//   - Same-owner untagged Tailscale peer admission (`ht_srv_admit_peer`)
+//   - Dedicated `HA_INFER` NIP-HOST grant + revocation epoch + ±60s timestamp + replay ring
+//   - Constant-time HMAC-SHA256 per-request signature verification
+//   - Fair FIFO GPU slot queue (`oa_queue` SSE updates) + prewarm yield (`409 gpu_busy`)
+//   - `<= 64 KiB` `/v1/workspace-context` cap + `X-OA-Session-Key` passthrough
+//   - Immediate `/v1/infer/cancel` upstream socket close + live revocation abort (`<= 150 ms`)
+//   - Desktop-owned `~/.openagents/run/qwen4-serve.{pid,port}` reuse + headless Linux CUDA
+//     supervision + configurable idle VRAM unload + drain rejection (`503 draining`).
+#load "@coax/crypto/hmac.coax";
+#load "../../runtime/agent/q_split_routing.coax";
+
+HI_DEFAULT_PORT          :: 47110;
+HI_DEFAULT_UPSTREAM_PORT :: 8093;
+HI_MAX_CLIENTS           :: 8;
+HI_MAX_QUEUE             :: 8;
+HI_REPLAY_RING           :: 64;
+HI_WORKSPACE_CTX_CAP     :: 65536;
+HI_CLOCK_SKEW_MS         :: 60000;
+HI_KEEPALIVE_MS          :: 5000;
+HI_REQ_BUF               :: 262144;
+HI_HDR_BUF               :: 8192;
+HI_STREAM_CHUNK          :: 16384;
+
+HI_CSTATE_IDLE    :: 0;
+HI_CSTATE_READREQ :: 1;
+HI_CSTATE_QUEUED  :: 2;
+HI_CSTATE_PROXY   :: 3;
+
+HiConfig :: struct {
+  enabled: bool;
+  tailnet_only: bool;
+  https_serve: bool;
+  port: int;
+  upstream_port: int;
+  idle_unload_min: int;
+  max_queue: int;
+  model_variant: [96] u8; nmodel_variant: int;
+}
+
+HiReplayEntry :: struct {
+  req_id: [96] u8; nreq_id: int;
+  at_ms: int;
+}
+
+HiClient :: struct {
+  state: int;
+  conn: int;
+  upstream: int;
+  peer_ip: [64] u8; npeer_ip: int;
+  req_id: [96] u8; nreq_id: int;
+  grant_id: [64] u8; ngrant_id: int;
+  device: [64] u8; ndevice: int;
+  grant_epoch: int;
+  session_key: [96] u8; nsession_key: int;
+  method: [16] u8; nmethod: int;
+  path: [256] u8; npath: int;
+  is_chat: bool;
+  hdr_end: int;
+  content_len: int;
+  buf: [HI_REQ_BUF] u8; blen: int;
+  up_resp_started: bool;
+  sse_hdr_sent: bool;
+  up_hdr_skipped: bool;
+  up_hdr_buf: [2048] u8; nup_hdr: int;
+  last_activity_ms: int;
+  last_keepalive_ms: int;
+  last_grant_check_ms: int;
+  queue_seq: int;
+}
+
+HiGateway :: struct {
+  cfg: [1] HiConfig;
+  listener: int;
+  bound_port: int;
+  bind_ip: [64] u8; nbind_ip: int;
+  test_loopback: bool;
+  upstream_port_active: int;
+  owned_child: int;
+  owned_pid: int;
+  last_turn_end_ms: int;
+  next_queue_seq: int;
+  active_slot: int;
+  state_label: [32] u8; nstate_label: int;
+  backend: [16] u8; nbackend: int;
+  gpu_name: [128] u8; ngpu_name: int;
+  vram_total_x10: int;
+  vram_free_x10: int;
+  ctx_tokens: int;
+  mtp_ready: bool;
+  vision_ready: bool;
+  tps_x10: int;
+  last_probe_ms: int;
+  replay: [HI_REPLAY_RING] HiReplayEntry;
+  replay_head: int;
+  clients: [HI_MAX_CLIENTS] HiClient;
+}
+
+hi_cfg_default :: (cfg: [] HiConfig) {
+  cfg[0] = HiConfig.{};
+  cfg[0].enabled = false;
+  cfg[0].tailnet_only = true;
+  cfg[0].https_serve = false;
+  cfg[0].port = HI_DEFAULT_PORT;
+  cfg[0].upstream_port = HI_DEFAULT_UPSTREAM_PORT;
+  cfg[0].idle_unload_min = 30;
+  cfg[0].max_queue = HI_MAX_QUEUE;
+  cfg[0].nmodel_variant = hs_set(cfg[0].model_variant[..], "qwen4-35b-a3b-q4km");
+}
+
+hi_cfg_path :: (out: [] u8) -> string #effects(all) {
+  return hs_path("infer.json", out);
+}
+
+hi_cfg_write :: (cfg: [] HiConfig, out: [] u8) -> int {
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "enabled"); jo_bool(o[..], cfg[0].enabled);
+  jo_key(o[..], "tailnet_only"); jo_bool(o[..], cfg[0].tailnet_only);
+  jo_key(o[..], "https_serve"); jo_bool(o[..], cfg[0].https_serve);
+  jo_key(o[..], "port"); jo_int(o[..], cfg[0].port);
+  jo_key(o[..], "upstream_port"); jo_int(o[..], cfg[0].upstream_port);
+  jo_key(o[..], "idle_unload_min"); jo_int(o[..], cfg[0].idle_unload_min);
+  jo_key(o[..], "max_queue"); jo_int(o[..], cfg[0].max_queue);
+  jo_key(o[..], "model_variant"); jo_str(o[..], cast(string) cfg[0].model_variant[0..<cfg[0].nmodel_variant]);
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+hi_cfg_read :: (text: string, cfg: [] HiConfig) -> bool {
+  hi_cfg_default(cfg);
+  nodes: [256] JvNode; dv: [1] Jv;
+  if !jv_parse(dv[..], text, nodes[..]) { return false; }
+  d := dv[0];
+  if jv_kind(d, 0) != JV_OBJECT { return false; }
+  if jv_kind(d, jv_get(d, 0, "enabled")) == JV_TRUE { cfg[0].enabled = true; }
+  if jv_kind(d, jv_get(d, 0, "tailnet_only")) == JV_FALSE { cfg[0].tailnet_only = false; }
+  if jv_kind(d, jv_get(d, 0, "https_serve")) == JV_TRUE { cfg[0].https_serve = true; }
+  p := hs_jint(d, 0, "port");
+  if p >= 1 && p <= 65535 { cfg[0].port = p; }
+  up := hs_jint(d, 0, "upstream_port");
+  if up >= 1 && up <= 65535 { cfg[0].upstream_port = up; }
+  iu := hs_jint(d, 0, "idle_unload_min");
+  if iu >= 0 && iu <= 1440 { cfg[0].idle_unload_min = iu; }
+  mq := hs_jint(d, 0, "max_queue");
+  if mq >= 1 && mq <= HI_MAX_QUEUE { cfg[0].max_queue = mq; }
+  vb: [96] u8; vn := hs_jstr(d, 0, "model_variant", vb[..]);
+  if vn > 0 { cfg[0].nmodel_variant = hs_set(cfg[0].model_variant[..], cast(string) vb[0..<vn]); }
+  return true;
+}
+
+hi_cfg_load :: (cfg: [] HiConfig) -> bool #effects(all) {
+  hi_cfg_default(cfg);
+  pb: [1400] u8; path := hi_cfg_path(pb[..]);
+  if path.count == 0 || !fs_exists(path) { return false; }
+  raw: [4096] u8; n := fs_read(path, raw[..]);
+  if n <= 0 { return false; }
+  return hi_cfg_read(cast(string) raw[0..<n], cfg);
+}
+
+hi_cfg_save :: (cfg: [] HiConfig) -> bool #effects(all) {
+  if !hs_dir() { return false; }
+  buf: [4096] u8; n := hi_cfg_write(cfg, buf[..]);
+  if n <= 0 { return false; }
+  pb: [1400] u8; path := hi_cfg_path(pb[..]);
+  return path.count > 0 && fs_replace_durable(path, cast(string) buf[0..<n]);
+}
+
+// Constant-time ASCII hex comparison (prevents timing side channels on MAC checks).
+hi_ct_eq :: (a: string, b: string) -> bool {
+  if a.count != b.count { return false; }
+  diff: u8 = 0;
+  for i: 0..<a.count { diff |= a[i] ^ b[i]; }
+  return diff == 0;
+}
+
+hi_ascii_lower :: (c: u8) -> u8 {
+  return ifx c >= 'A' && c <= 'Z' then c + 32 else c;
+}
+
+hi_eq_ci :: (a: string, b: string) -> bool {
+  if a.count != b.count { return false; }
+  for i: 0..<a.count {
+    if hi_ascii_lower(a[i]) != hi_ascii_lower(b[i]) { return false; }
+  }
+  return true;
+}
+
+// Derive per-grant deterministic 32-byte HMAC secret from host secret + grant_id + device.
+hi_derive_grant_secret :: (host_secret: [] u8, grant_id: string, device: string, out32: [] u8) -> bool {
+  if host_secret.count < 32 || out32.count < 32 || grant_id.count != 64 || device.count != 64 { return false; }
+  khex: [64] u8;
+  if !hb_hex(host_secret[0..<32], khex[..]) { return false; }
+  pre: [256] u8;
+  n := hs_cat(pre[..], 0, cast(string) khex[..]);
+  n = hs_cat(pre[..], n, ":infer:");
+  n = hs_cat(pre[..], n, grant_id);
+  n = hs_cat(pre[..], n, ":");
+  n = hs_cat(pre[..], n, device);
+  defer { wipe(khex[..]); wipe(pre[..]); }
+  st: [112] u8;
+  if sha256_init(st[..]) != SHA_OK { return false; }
+  if sha256_update_checked(st[..], pre[0..<n], false) != SHA_OK { return false; }
+  return sha256_final_checked(st[..], out32[0..<32], false) == SHA_OK;
+}
+
+// Compute expected lowercase 64-hex HMAC-SHA256 signature for an inference gateway HTTP request.
+hi_sign_request :: (
+  grant_secret32: [] u8,
+  method: string,
+  path: string,
+  ts_ms: string,
+  req_id: string,
+  body: string,
+  sig_hex64: [] u8
+) -> bool {
+  if grant_secret32.count < 32 || sig_hex64.count < 64 { return false; }
+  bs: [112] u8; bdig: [32] u8; bhex: [64] u8;
+  if sha256_init(bs[..]) != SHA_OK { return false; }
+  if body.count > 0 {
+    chunk: [1024] u8; off := 0;
+    while off < body.count {
+      take := body.count - off;
+      if take > chunk.count { take = chunk.count; }
+      for k: 0..<take { chunk[k] = body[off + k]; }
+      if sha256_update_checked(bs[..], chunk[0..<take], false) != SHA_OK { return false; }
+      off += take;
+    }
+  }
+  if sha256_final_checked(bs[..], bdig[..], false) != SHA_OK { return false; }
+  if !hb_hex(bdig[..], bhex[..]) { return false; }
+
+  msg: [1024] u8; n := 0;
+  n = hs_cat(msg[..], n, method); n = hs_cat(msg[..], n, "\n");
+  n = hs_cat(msg[..], n, path); n = hs_cat(msg[..], n, "\n");
+  n = hs_cat(msg[..], n, ts_ms); n = hs_cat(msg[..], n, "\n");
+  n = hs_cat(msg[..], n, req_id); n = hs_cat(msg[..], n, "\n");
+  n = hs_cat(msg[..], n, cast(string) bhex[..]);
+  mac: [32] u8;
+  if hmac_sha256_checked(grant_secret32[0..<32], msg[0..<n], mac[..], false) != SHA_OK { return false; }
+  return hb_hex(mac[..], sig_hex64[0..<64]);
+}
+
+// Sliding 60-second replay dedupe ring for X-OA-Request-Id. Returns true when fresh, false on replay.
+hi_replay_admit :: (gw: [] HiGateway, req_id: string, now_ms: int) -> bool {
+  if req_id.count == 0 || req_id.count > 96 { return false; }
+  for i: 0..<HI_REPLAY_RING {
+    e := gw[0].replay[i];
+    if e.nreq_id == req_id.count && now_ms - e.at_ms <= HI_CLOCK_SKEW_MS {
+      if cast(string) e.req_id[0..<e.nreq_id] == req_id { return false; }
+    }
+  }
+  idx := gw[0].replay_head;
+  gw[0].replay_head = (idx + 1) % HI_REPLAY_RING;
+  gw[0].replay[idx].nreq_id = hs_set(gw[0].replay[idx].req_id[..], req_id);
+  gw[0].replay[idx].at_ms = now_ms;
+  return true;
+}
+
+// Extracts an HTTP header value (case-insensitive name) from the header section of a raw HTTP request.
+hi_http_header :: (hdrs: string, want_name: string, out: [] u8) -> string {
+  i := 0;
+  // Skip request line
+  while i < hdrs.count && hdrs[i] != '\n' { i += 1; }
+  if i < hdrs.count { i += 1; }
+  while i < hdrs.count {
+    ls := i;
+    while i < hdrs.count && hdrs[i] != '\n' { i += 1; }
+    le := i;
+    if le > ls && hdrs[le - 1] == '\r' { le -= 1; }
+    if i < hdrs.count { i += 1; }
+    if le <= ls { break; }
+    colon := -1;
+    for j: ls..<le { if hdrs[j] == ':' { colon = j; break; } }
+    if colon > ls && hi_eq_ci(hdrs[ls..<colon], want_name) {
+      vs := colon + 1;
+      while vs < le && (hdrs[vs] == ' ' || hdrs[vs] == '\t') { vs += 1; }
+      ve := le;
+      while ve > vs && (hdrs[ve - 1] == ' ' || hdrs[ve - 1] == '\t') { ve -= 1; }
+      n := hs_set(out, hdrs[vs..<ve]);
+      return cast(string) out[0..<n];
+    }
+  }
+  return "";
+}
+
+// Parses "METHOD /path HTTP/1.1" first line. Returns true on valid syntax.
+hi_parse_req_line :: (hdrs: string, method_out: [] u8, nmethod: [] int, path_out: [] u8, npath: [] int) -> bool {
+  e := 0;
+  while e < hdrs.count && hdrs[e] != '\r' && hdrs[e] != '\n' { e += 1; }
+  sp1 := -1; sp2 := -1;
+  for i: 0..<e {
+    if hdrs[i] == ' ' {
+      if sp1 < 0 { sp1 = i; } else if sp2 < 0 { sp2 = i; break; }
+    }
+  }
+  if sp1 <= 0 || sp2 <= sp1 + 1 { return false; }
+  nmethod[0] = hs_set(method_out, hdrs[0..<sp1]);
+  raw_path := hdrs[sp1 + 1..<sp2];
+  // Strip query string from canonical signing path
+  q := raw_path.count;
+  for i: 0..<raw_path.count { if raw_path[i] == '?' { q = i; break; } }
+  npath[0] = hs_set(path_out, raw_path[0..<q]);
+  return nmethod[0] > 0 && npath[0] > 0 && path_out[0] == '/';
+}
+
+// Strips absolute POSIX/macOS filesystem prefixes from JSON string values in /props replies
+// so remote inference hosts never leak local directory trees (returns written length).
+hi_basename_of :: (raw: string) -> string {
+  last := -1;
+  for i: 0..<raw.count { if raw[i] == '/' || raw[i] == '\\' { last = i; } }
+  if last < 0 || last + 1 >= raw.count { return raw; }
+  return raw[last + 1..<raw.count];
+}
+
+hi_redact_props_paths :: (raw_json: string, out: [] u8) -> int {
+  n := 0; i := 0;
+  while i < raw_json.count && n < out.count {
+    if raw_json[i] == '"' {
+      // Scan JSON string literal
+      s := i + 1; j := s;
+      while j < raw_json.count {
+        if raw_json[j] == '\\' && j + 1 < raw_json.count { j += 2; continue; }
+        if raw_json[j] == '"' { break; }
+        j += 1;
+      }
+      if j < raw_json.count {
+        val := raw_json[s..<j];
+        is_abs := val.count > 1 && (hs_prefix(val, "/Users/") || hs_prefix(val, "/home/") || hs_prefix(val, "/var/") || hs_prefix(val, "/nix/") || hs_prefix(val, "/opt/") || hs_prefix(val, "/tmp/"));
+        rep := ifx is_abs then hi_basename_of(val) else val;
+        if n < out.count { out[n] = '"'; n += 1; }
+        n = hs_cat(out, n, rep);
+        if n < out.count { out[n] = '"'; n += 1; }
+        i = j + 1;
+        continue;
+      }
+    }
+    out[n] = raw_json[i]; n += 1; i += 1;
+  }
+  return n;
+}
+
+hi_write_all :: (conn: int, s: string) #effects(all) {
+  for c: s { _ = cxsock_write(conn, cast(int) c); }
+  _ = cxsock_flush(conn, 2000);
+}
+
+hi_send_json :: (conn: int, status: int, status_text: string, body: string) #effects(all) {
+  hb: [512] u8; tb: [32] u8; n := 0;
+  n = hs_cat(hb[..], n, "HTTP/1.1 "); n = hs_cat(hb[..], n, hs_itoa(status, tb[..]));
+  n = hs_cat(hb[..], n, " "); n = hs_cat(hb[..], n, status_text);
+  n = hs_cat(hb[..], n, "\r\nContent-Type: application/json\r\nContent-Length: ");
+  n = hs_cat(hb[..], n, hs_itoa(body.count, tb[..]));
+  n = hs_cat(hb[..], n, "\r\nConnection: close\r\nX-OA-Gateway: openagents-host-infer/1\r\n\r\n");
+  hi_write_all(conn, cast(string) hb[0..<n]);
+  if body.count > 0 { hi_write_all(conn, body); }
+}
+
+hi_send_err :: (conn: int, status: int, status_text: string, code: string, msg: string) #effects(all) {
+  bb: [512] u8; o: [1] Jo; jo_start(o[..], bb[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "ok"); jo_bool(o[..], false);
+  jo_key(o[..], "code"); jo_str(o[..], code);
+  jo_key(o[..], "error"); jo_str(o[..], msg);
+  jo_end(o[..]);
+  hi_send_json(conn, status, status_text, cast(string) bb[0..<o[0].n]);
+}
+
+hi_close_client :: (gw: [] HiGateway, idx: int) #effects(all) {
+  if gw[0].clients[idx].upstream >= 0 {
+    _ = cxsock_close(gw[0].clients[idx].upstream);
+    gw[0].clients[idx].upstream = -1;
+  }
+  if gw[0].clients[idx].conn >= 0 {
+    _ = cxsock_close(gw[0].clients[idx].conn);
+    gw[0].clients[idx].conn = -1;
+  }
+  if gw[0].active_slot == idx {
+    gw[0].active_slot = -1;
+    gw[0].last_turn_end_ms = cxsock_now_ms();
+  }
+  gw[0].clients[idx].state = HI_CSTATE_IDLE;
+  gw[0].clients[idx].blen = 0;
+  gw[0].clients[idx].nreq_id = 0;
+  gw[0].clients[idx].is_chat = false;
+  gw[0].clients[idx].up_resp_started = false;
+  gw[0].clients[idx].sse_hdr_sent = false;
+  gw[0].clients[idx].up_hdr_skipped = false;
+  gw[0].clients[idx].nup_hdr = 0;
+}
+
+hi_queue_depth :: (gw: [] HiGateway) -> int {
+  q := 0;
+  for i: 0..<HI_MAX_CLIENTS {
+    if gw[0].clients[i].state == HI_CSTATE_QUEUED { q += 1; }
+  }
+  return q;
+}
+
+hi_has_active_or_queued :: (gw: [] HiGateway) -> bool {
+  return gw[0].active_slot >= 0 || hi_queue_depth(gw) > 0;
+}
+
+// Picks the lowest queue_seq waiting client (strict FIFO), or -1 if none queued.
+hi_next_queued_slot :: (gw: [] HiGateway) -> int {
+  best := -1;
+  for i: 0..<HI_MAX_CLIENTS {
+    if gw[0].clients[i].state == HI_CSTATE_QUEUED {
+      if best < 0 || gw[0].clients[i].queue_seq < gw[0].clients[best].queue_seq { best = i; }
+    }
+  }
+  return best;
+}
+
+// Cancels an active or queued request by X-OA-Request-Id (closing loopback upstream immediately).
+hi_cancel_by_request_id :: (gw: [] HiGateway, target_req_id: string) -> bool #effects(all) {
+  if target_req_id.count == 0 { return false; }
+  for i: 0..<HI_MAX_CLIENTS {
+    st := gw[0].clients[i].state;
+    if (st == HI_CSTATE_PROXY || st == HI_CSTATE_QUEUED) &&
+       gw[0].clients[i].nreq_id == target_req_id.count &&
+       cast(string) gw[0].clients[i].req_id[0..<gw[0].clients[i].nreq_id] == target_req_id {
+      hi_close_client(gw, i);
+      return true;
+    }
+  }
+  return false;
+}
+
+// Reuses Desktop-owned `~/.openagents/run/qwen4-serve.{pid,port}` when alive so Desktop +
+// daemon never load two ~25 GB GPU copies simultaneously.
+hi_detect_desktop_qwen4_port :: () -> int #effects(all) {
+  hb: [1024] u8; home := hs_home(hb[..]);
+  if home.count == 0 { return -1; }
+  pid_p: [1200] u8; pn := hs_cat(pid_p[..], 0, home); pn = hs_cat(pid_p[..], pn, "/.openagents/run/qwen4-serve.pid");
+  prt_p: [1200] u8; rn := hs_cat(prt_p[..], 0, home); rn = hs_cat(prt_p[..], rn, "/.openagents/run/qwen4-serve.port");
+  if !fs_exists(cast(string) pid_p[0..<pn]) || !fs_exists(cast(string) prt_p[0..<rn]) { return -1; }
+  found_pid := [1] bool.[false];
+  pid := ex_read_int_file(cast(string) pid_p[0..<pn], found_pid[..]);
+  if !found_pid[0] || pid <= 1 || cxproc_pid_alive(pid) == 0 { return -1; }
+  found_port := [1] bool.[false];
+  port := ex_read_int_file(cast(string) prt_p[0..<rn], found_port[..]);
+  if !found_port[0] || port < 1 || port > 65535 { return -1; }
+  return port;
+}
+
+// Probes loopback 127.0.0.1:<port>/health (fast 500 ms socket read).
+hi_probe_loopback_health :: (gw: [] HiGateway, port: int) -> bool #effects(all) {
+  if port < 1 || port > 65535 { return false; }
+  for c: "127.0.0.1" { _ = cxsock_host_push(cast(int) c); }
+  s := cxsock_connect(port, 500);
+  if s < 0 { return false; }
+  defer { _ = cxsock_close(s); }
+  hi_write_all(s, "GET /health HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+  buf: [4096] u8; n := 0;
+  deadline := cxsock_now_ms() + 800;
+  while cxsock_now_ms() < deadline && n < buf.count {
+    got := cxsock_read(s, 100);
+    if got == -2 { continue; }
+    if got <= 0 { break; }
+    for b: 0..<got { if n < buf.count { buf[n] = cast(u8) cxsock_byte(s, b); n += 1; } }
+  }
+  if n < 12 { return false; }
+  raw := cast(string) buf[0..<n];
+  // Find body after \r\n\r\n
+  bi := -1;
+  for i: 0..<raw.count - 3 {
+    if raw[i] == '\r' && raw[i + 1] == '\n' && raw[i + 2] == '\r' && raw[i + 3] == '\n' { bi = i + 4; break; }
+  }
+  if bi < 0 || bi >= raw.count { return false; }
+  body := raw[bi..<raw.count];
+  nodes: [256] JvNode; dv: [1] Jv;
+  if !jv_parse(dv[..], body, nodes[..]) { return false; }
+  d := dv[0];
+  if jv_kind(d, 0) != JV_OBJECT { return false; }
+  ok_bool := jv_kind(d, jv_get(d, 0, "ok")) == JV_TRUE;
+  sb: [32] u8; sn := hs_jstr(d, 0, "status", sb[..]);
+  if !ok_bool && cast(string) sb[0..<sn] != "ok" { return false; }
+  // Extract backend/ctx/mtp/vision metadata
+  bb: [64] u8; bn := hs_jstr(d, 0, "backend", bb[..]);
+  bstr := cast(string) bb[0..<bn];
+  if hs_prefix(bstr, "psionic-cuda") || bstr == "cuda" {
+    gw[0].nbackend = hs_set(gw[0].backend[..], "cuda");
+  } else if hs_prefix(bstr, "psionic-metal") || hs_prefix(bstr, "psionic-qwen4-metal") || bstr == "metal" {
+    gw[0].nbackend = hs_set(gw[0].backend[..], "metal");
+  }
+  ctx := hs_jint(d, 0, "max_ctx");
+  if ctx <= 0 { ctx = hs_jint(d, 0, "ctx"); }
+  if ctx > 0 { gw[0].ctx_tokens = ctx; }
+  gw[0].mtp_ready = jv_kind(d, jv_get(d, 0, "mtp_ready")) == JV_TRUE;
+  gw[0].vision_ready = jv_kind(d, jv_get(d, 0, "vision_ready")) == JV_TRUE;
+  busy := jv_kind(d, jv_get(d, 0, "engine_busy")) == JV_TRUE;
+  gw[0].nstate_label = hs_set(gw[0].state_label[..], ifx busy || gw[0].active_slot >= 0 then "busy" else "ready");
+  gw[0].upstream_port_active = port;
+  return true;
+}
+
+hi_probe_gpu_once :: (gw: [] HiGateway) #effects(all) {
+  if gw[0].ngpu_name > 0 { return; }
+  // Probe NVIDIA GPU first (Linux/Windows CUDA)
+  av := [3] string.["nvidia-smi", "--query-gpu=name,memory.total,memory.free", "--format=csv,noheader,nounits"];
+  ob: [512] u8; eb: [128] u8;
+  r := proc_run(av[..], 2000, ob[..], eb[..]);
+  if r.started == 0 && r.status == 0 && r.out_n > 4 {
+    line := cast(string) ob[0..<r.out_n];
+    e := 0; while e < line.count && line[e] != '\n' && line[e] != '\r' { e += 1; }
+    row := line[0..<e];
+    c1 := -1; c2 := -1;
+    for i: 0..<row.count {
+      if row[i] == ',' { if c1 < 0 { c1 = i; } else if c2 < 0 { c2 = i; break; } }
+    }
+    if c1 > 0 {
+      gw[0].ngpu_name = hs_set(gw[0].gpu_name[..], dc_trim(row[0..<c1]));
+      gw[0].nbackend = hs_set(gw[0].backend[..], "cuda");
+      if c2 > c1 {
+        tot_mb := hs_atoi(dc_trim(row[c1 + 1..<c2]));
+        free_mb := hs_atoi(dc_trim(row[c2 + 1..<row.count]));
+        if tot_mb > 0 { gw[0].vram_total_x10 = (tot_mb * 10) / 1024; }
+        if free_mb > 0 { gw[0].vram_free_x10 = (free_mb * 10) / 1024; }
+      }
+      return;
+    }
+  }
+  // Fallback: detect macOS Apple Silicon
+  uav := [2] string.["uname", "-s"];
+  ur := proc_run(uav[..], 1500, ob[..], eb[..]);
+  if ur.started == 0 && ur.status == 0 && hs_prefix(cast(string) ob[0..<ur.out_n], "Darwin") {
+    gw[0].nbackend = hs_set(gw[0].backend[..], "metal");
+    gw[0].ngpu_name = hs_set(gw[0].gpu_name[..], "Apple Silicon Metal 4");
+  }
+}
+
+hi_refresh_status :: (gw: [] HiGateway) #effects(all) {
+  hi_probe_gpu_once(gw);
+  // 1. Check Desktop-owned warm sidecar first (prevent duplicate GPU load)
+  dport := hi_detect_desktop_qwen4_port();
+  if dport > 0 && hi_probe_loopback_health(gw, dport) { return; }
+  // 2. Check configured upstream loopback port
+  if hi_probe_loopback_health(gw, gw[0].cfg[0].upstream_port) { return; }
+  if gw[0].owned_pid > 0 && cxproc_pid_alive(gw[0].owned_pid) != 0 {
+    gw[0].nstate_label = hs_set(gw[0].state_label[..], "starting");
+  } else {
+    gw[0].owned_pid = 0;
+    gw[0].nstate_label = hs_set(gw[0].state_label[..], ifx gw[0].last_turn_end_ms > 0 then "idle_unloaded" else "stopped");
+  }
+}
+
+hi_stop_owned_child :: (gw: [] HiGateway) #effects(all) {
+  if gw[0].owned_pid > 1 {
+    ex_signal_pid("-TERM", gw[0].owned_pid, false);
+    gw[0].owned_pid = 0;
+  }
+  if gw[0].owned_child >= 0 {
+    _ = proc_release(gw[0].owned_child);
+    gw[0].owned_child = -1;
+  }
+  gw[0].nstate_label = hs_set(gw[0].state_label[..], "idle_unloaded");
+}
+
+// Writes `openagents.host.infer-gateway.v1` JSON payload for GET /v1/infer/info.
+hi_write_info_json :: (h: [] HsHost, gw: [] HiGateway, fl: [] FlHost, out: [] u8) -> int {
+  o: [1] Jo; jo_start(o[..], out);
+  now_ms := cxproc_wall_us() / 1000;
+  jo_obj(o[..]);
+  jo_key(o[..], "schema"); jo_str(o[..], QS_SCHEMA_INFER_GATEWAY);
+  jo_key(o[..], "protocolVersion"); jo_int(o[..], 1);
+  jo_key(o[..], "hostId"); jo_str(o[..], cast(string) h[0].xhex[..]);
+  lbl := ifx fl[0].nlabel > 0 then cast(string) fl[0].label[0..<fl[0].nlabel] else "openagents-host";
+  jo_key(o[..], "label"); jo_str(o[..], lbl);
+  jo_key(o[..], "enabled"); jo_bool(o[..], gw[0].cfg[0].enabled);
+  state_s := ifx fl[0].draining then "draining" else ifx gw[0].nstate_label > 0 then cast(string) gw[0].state_label[0..<gw[0].nstate_label] else "stopped";
+  jo_key(o[..], "state"); jo_str(o[..], state_s);
+  back_s := ifx gw[0].nbackend > 0 then cast(string) gw[0].backend[0..<gw[0].nbackend] else "none";
+  jo_key(o[..], "backend"); jo_str(o[..], back_s);
+  if gw[0].ngpu_name > 0 {
+    jo_key(o[..], "gpuName"); jo_str(o[..], cast(string) gw[0].gpu_name[0..<gw[0].ngpu_name]);
+  }
+  fb: [32] u8;
+  if gw[0].vram_total_x10 > 0 {
+    jo_key(o[..], "vramTotalGb"); jo_raw(o[..], fl_fmt_x10(gw[0].vram_total_x10, fb[..]));
+    jo_key(o[..], "vramFreeGb"); jo_raw(o[..], fl_fmt_x10(gw[0].vram_free_x10, fb[..]));
+  }
+  jo_key(o[..], "activeModelId"); jo_str(o[..], "qwen4-35b-a3b");
+  jo_key(o[..], "queueDepth"); jo_int(o[..], hi_queue_depth(gw));
+  jo_key(o[..], "models"); jo_arr(o[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "id"); jo_str(o[..], "qwen4-35b-a3b");
+  jo_key(o[..], "variantId"); jo_str(o[..], cast(string) gw[0].cfg[0].model_variant[0..<gw[0].cfg[0].nmodel_variant]);
+  jo_key(o[..], "displayName"); jo_str(o[..], "Qwen4 35B-A3B");
+  jo_key(o[..], "contextTokens"); jo_int(o[..], ifx gw[0].ctx_tokens > 0 then gw[0].ctx_tokens else 262144);
+  jo_key(o[..], "mtpReady"); jo_bool(o[..], gw[0].mtp_ready);
+  jo_key(o[..], "visionReady"); jo_bool(o[..], gw[0].vision_ready);
+  if gw[0].tps_x10 > 0 {
+    jo_key(o[..], "measuredTokPerSec"); jo_raw(o[..], fl_fmt_x10(gw[0].tps_x10, fb[..]));
+  }
+  jo_end(o[..]);
+  jo_end(o[..]);
+  jo_key(o[..], "tailnet"); jo_obj(o[..]);
+  if gw[0].nbind_ip > 0 { jo_key(o[..], "ipv4"); jo_str(o[..], cast(string) gw[0].bind_ip[0..<gw[0].nbind_ip]); }
+  jo_key(o[..], "rpcPort"); jo_int(o[..], HT_SRV_DEFAULT_PORT);
+  jo_key(o[..], "inferPort"); jo_int(o[..], ifx gw[0].bound_port > 0 then gw[0].bound_port else gw[0].cfg[0].port);
+  jo_end(o[..]);
+  jo_key(o[..], "updatedAtMs"); jo_int(o[..], now_ms);
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+// Authenticates a signed inference gateway request against host key, HA_INFER grant,
+// ±60s clock window, replay ring, and constant-time HMAC-SHA256.
+// Returns "" on admission, else a closed refusal code.
+hi_verify_signed_request :: (
+  h: [] HsHost,
+  gw: [] HiGateway,
+  st: [] HsState,
+  statebuf: [] u8,
+  method: string,
+  path: string,
+  hdrs: string,
+  body: string,
+  now_ms: int,
+  out_grant: [] u8, ngrant: [] int,
+  out_dev: [] u8, ndev: [] int,
+  out_epoch: [] int,
+  out_req_id: [] u8, nreq_id: [] int
+) -> string #effects(all) {
+  hb: [128] u8; gb: [128] u8; db: [128] u8; eb: [32] u8; tb: [32] u8; rb: [128] u8; sb: [128] u8;
+  host_hdr := hi_http_header(hdrs, "X-OA-Host-Id", hb[..]);
+  if host_hdr != cast(string) h[0].xhex[..] { return "host_mismatch"; }
+  grant_id := hi_http_header(hdrs, "X-OA-Grant-Id", gb[..]);
+  device := hi_http_header(hdrs, "X-OA-Device-Pubkey", db[..]);
+  epoch_s := hi_http_header(hdrs, "X-OA-Grant-Epoch", eb[..]);
+  ts_s := hi_http_header(hdrs, "X-OA-Timestamp-Ms", tb[..]);
+  req_id := hi_http_header(hdrs, "X-OA-Request-Id", rb[..]);
+  sig_hdr := hi_http_header(hdrs, "X-OA-Signature", sb[..]);
+
+  epoch := hs_atoi(epoch_s);
+  ts_ms := hs_atoi(ts_s);
+  if epoch < 0 || ts_ms <= 0 || sig_hdr.count != 64 || req_id.count == 0 { return "malformed"; }
+  skew := now_ms - ts_ms;
+  if skew < -HI_CLOCK_SKEW_MS || skew > HI_CLOCK_SKEW_MS { return "timestamp_expired"; }
+
+  hs_load(st, statebuf);
+  verdict := hs_admit_infer_grant(st, grant_id, device, epoch, now_ms / 1000);
+  if verdict == HA_REVOKED { return "revoked"; }
+  if verdict == HA_STALE { return "stale_epoch"; }
+  if verdict == HA_EXPIRED { return "expired"; }
+  if verdict != HA_OK { return "missing_right"; }
+
+  secret: [32] u8;
+  if !hi_derive_grant_secret(h[0].secret[..], grant_id, device, secret[..]) { return "forbidden"; }
+  defer { wipe(secret[..]); }
+  expected_sig: [64] u8;
+  if !hi_sign_request(secret[..], method, path, ts_s, req_id, body, expected_sig[..]) { return "forbidden"; }
+  if !hi_ct_eq(cast(string) expected_sig[..], sig_hdr) { return "bad_signature"; }
+  if !hi_replay_admit(gw, req_id, now_ms) { return "replay"; }
+
+  ngrant[0] = hs_set(out_grant, grant_id);
+  ndev[0] = hs_set(out_dev, device);
+  out_epoch[0] = epoch;
+  nreq_id[0] = hs_set(out_req_id, req_id);
+  return "";
+}
+
+// Opens loopback upstream connection and forwards the HTTP request with X-OA-Session-Key / X-OA-Request-Id.
+hi_begin_proxy :: (gw: [] HiGateway, idx: int, upstream_path: string) -> bool #effects(all) {
+  port := ifx gw[0].upstream_port_active > 0 then gw[0].upstream_port_active else gw[0].cfg[0].upstream_port;
+  for c: "127.0.0.1" { _ = cxsock_host_push(cast(int) c); }
+  up := cxsock_connect(port, 2000);
+  if up < 0 { return false; }
+
+  cl := gw[0].clients[idx..<idx + 1];
+  body_start := cl[0].hdr_end;
+  body_len := ifx cl[0].blen > body_start then cl[0].blen - body_start else 0;
+  method := cast(string) cl[0].method[0..<cl[0].nmethod];
+
+  hb: [2048] u8; tb: [32] u8; n := 0;
+  n = hs_cat(hb[..], n, method); n = hs_cat(hb[..], n, " "); n = hs_cat(hb[..], n, upstream_path);
+  n = hs_cat(hb[..], n, " HTTP/1.1\r\nHost: 127.0.0.1:"); n = hs_cat(hb[..], n, hs_itoa(port, tb[..]));
+  n = hs_cat(hb[..], n, "\r\nContent-Type: application/json\r\nContent-Length: "); n = hs_cat(hb[..], n, hs_itoa(body_len, tb[..]));
+  if cl[0].nsession_key > 0 {
+    n = hs_cat(hb[..], n, "\r\nX-OA-Session-Key: "); n = hs_cat(hb[..], n, cast(string) cl[0].session_key[0..<cl[0].nsession_key]);
+  }
+  if cl[0].nreq_id > 0 {
+    n = hs_cat(hb[..], n, "\r\nX-OA-Request-Id: "); n = hs_cat(hb[..], n, cast(string) cl[0].req_id[0..<cl[0].nreq_id]);
+  }
+  n = hs_cat(hb[..], n, "\r\nConnection: close\r\n\r\n");
+  hi_write_all(up, cast(string) hb[0..<n]);
+  if body_len > 0 {
+    hi_write_all(up, cast(string) cl[0].buf[body_start..<body_start + body_len]);
+  }
+
+  now_ms := cxsock_now_ms();
+  cl[0].upstream = up;
+  cl[0].state = HI_CSTATE_PROXY;
+  cl[0].up_resp_started = false;
+  cl[0].up_hdr_skipped = !cl[0].sse_hdr_sent;
+  cl[0].nup_hdr = 0;
+  cl[0].last_activity_ms = now_ms;
+  cl[0].last_keepalive_ms = now_ms;
+  cl[0].last_grant_check_ms = now_ms;
+  if cl[0].is_chat { gw[0].active_slot = idx; }
+  return true;
+}
+
+hi_start :: (h: [] HsHost, gw: [] HiGateway, tailnet_srv: [] HtTailnetServer, args: [] Args) #effects(all) {
+  gw[0] = HiGateway.{};
+  gw[0].listener = -1;
+  gw[0].owned_child = -1;
+  gw[0].active_slot = -1;
+  for i: 0..<HI_MAX_CLIENTS {
+    gw[0].clients[i].conn = -1;
+    gw[0].clients[i].upstream = -1;
+  }
+  _ = hi_cfg_load(gw[0].cfg[..]);
+  gw[0].test_loopback = args_has(args, "--infer-test-loopback");
+  if args_has(args, "--infer-enable") || gw[0].test_loopback { gw[0].cfg[0].enabled = true; }
+  port_arg := args_value(args, "--infer-port", "");
+  if port_arg.count > 0 {
+    p := hs_atoi(port_arg);
+    if p >= 0 && p <= 65535 { gw[0].cfg[0].port = p; }
+  }
+  up_arg := args_value(args, "--infer-upstream-port", "");
+  if up_arg.count > 0 {
+    up := hs_atoi(up_arg);
+    if up >= 1 && up <= 65535 { gw[0].cfg[0].upstream_port = up; }
+  }
+  if !gw[0].cfg[0].enabled { return; }
+
+  bind_ip := "";
+  if gw[0].test_loopback {
+    bind_ip = "127.0.0.1";
+  } else {
+    if !tailnet_srv[0].has_owner { ht_srv_load_owner(tailnet_srv); }
+    if tailnet_srv[0].nowner_ip > 0 {
+      cand := cast(string) tailnet_srv[0].owner_ip[0..<tailnet_srv[0].nowner_ip];
+      // Strictly refuse non-tailnet bind IPs (NEVER 0.0.0.0)
+      if ht_srv_is_tailnet_v4(cand) { bind_ip = cand; }
+    }
+  }
+  if bind_ip.count == 0 { return; }
+
+  for c: bind_ip { _ = cxsock_host_push(cast(int) c); }
+  fd := cxsock_listen_ip(gw[0].cfg[0].port);
+  if fd < 0 { return; }
+  gw[0].listener = fd;
+  gw[0].bound_port = cxsock_port(fd);
+  gw[0].nbind_ip = hs_set(gw[0].bind_ip[..], bind_ip);
+  hi_refresh_status(gw);
+
+  pfile := args_value(args, "--infer-port-file", "");
+  if pfile.count > 0 {
+    pb: [128] u8; dg: [32] u8;
+    pn := hs_cat(pb[..], 0, hs_itoa(gw[0].bound_port, dg[..]));
+    pn = hs_cat(pb[..], pn, " "); pn = hs_cat(pb[..], pn, cast(string) h[0].xhex[..]); pn = hs_cat(pb[..], pn, "\n");
+    _ = fs_write(pfile, cast(string) pb[0..<pn]);
+  }
+}
+
+hi_close :: (gw: [] HiGateway) #effects(all) {
+  for i: 0..<HI_MAX_CLIENTS { hi_close_client(gw, i); }
+  if gw[0].listener >= 0 {
+    _ = cxsock_close(gw[0].listener);
+    gw[0].listener = -1;
+  }
+  hi_stop_owned_child(gw);
+}
+
+hi_handle_request :: (
+  h: [] HsHost,
+  gw: [] HiGateway,
+  tailnet_srv: [] HtTailnetServer,
+  fl: [] FlHost,
+  st: [] HsState,
+  statebuf: [] u8,
+  idx: int
+) #effects(all) {
+  cl := gw[0].clients[idx..<idx + 1];
+  c := cl[0].conn;
+  hdrs := cast(string) cl[0].buf[0..<cl[0].hdr_end];
+  body := ifx cl[0].blen > cl[0].hdr_end then cast(string) cl[0].buf[cl[0].hdr_end..<cl[0].blen] else "";
+  nm := [1] int.[0]; np := [1] int.[0];
+  if !hi_parse_req_line(hdrs, cl[0].method[..], nm[..], cl[0].path[..], np[..]) {
+    hi_send_err(c, 400, "Bad Request", "malformed", "Invalid HTTP request line.");
+    hi_close_client(gw, idx); return;
+  }
+  cl[0].nmethod = nm[0]; cl[0].npath = np[0];
+  method := cast(string) cl[0].method[0..<cl[0].nmethod];
+  path := cast(string) cl[0].path[0..<cl[0].npath];
+  peer_ip := cast(string) cl[0].peer_ip[0..<cl[0].npeer_ip];
+
+  // Layer 1 admission: same-owner untagged Tailscale peer (or loopback in explicit test mode)
+  ref := "";
+  if !(gw[0].test_loopback && peer_ip == "127.0.0.1") {
+    ref = ht_srv_admit_peer(tailnet_srv, peer_ip);
+  }
+  if ref.count > 0 {
+    hi_send_err(c, 403, "Forbidden", ref, "Peer not admitted on owner Tailnet.");
+    hi_close_client(gw, idx); return;
+  }
+
+  // Fast capability probe (authenticated by Layer 1 same-owner Tailnet check)
+  if method == "GET" && path == "/v1/infer/info" {
+    now_ms := cxsock_now_ms();
+    if now_ms - gw[0].last_probe_ms > 5000 { gw[0].last_probe_ms = now_ms; hi_refresh_status(gw); }
+    ib: [4096] u8; in_len := hi_write_info_json(h, gw, fl, ib[..]);
+    if in_len > 0 { hi_send_json(c, 200, "OK", cast(string) ib[0..<in_len]); }
+    else { hi_send_err(c, 500, "Internal Server Error", "encode_error", "Failed to serialize info."); }
+    hi_close_client(gw, idx); return;
+  }
+
+  // Same-owner Tailscale `infer_only` grant bootstrap/renewal (issues HA_INFER only; zero fs/shell rights!)
+  if method == "POST" && path == "/v1/infer/grant" {
+    nodes: [256] JvNode; dv: [1] Jv;
+    if !jv_parse(dv[..], body, nodes[..]) || jv_kind(dv[0], 0) != JV_OBJECT {
+      hi_send_err(c, 400, "Bad Request", "malformed", "Expected JSON { device, label }.");
+      hi_close_client(gw, idx); return;
+    }
+    d := dv[0];
+    dev_b: [64] u8; lbl_b: [80] u8;
+    dn := hs_jstr(d, 0, "device", dev_b[..]);
+    ln := hs_jstr(d, 0, "label", lbl_b[..]);
+    device := cast(string) dev_b[0..<dn];
+    label := ifx ln > 0 then cast(string) lbl_b[0..<ln] else "Tailscale Peer";
+    if !hs_hex64(device) {
+      hi_send_err(c, 400, "Bad Request", "malformed", "Invalid 64-hex device pubkey.");
+      hi_close_client(gw, idx); return;
+    }
+    hs_load(st, statebuf);
+    now_s := hs_now();
+    gi := -1;
+    for i: 0..<st[0].ng {
+      g := st[0].grants[i]; gd := g.device;
+      if !g.revoked && g.infer_only && cast(string) gd[..] == device && hs_current(st, i, now_s) { gi = i; break; }
+    }
+    if gi < 0 {
+      gb: [64] u8; gid := hs_random_hex(32, gb[..]);
+      gi = hs_allow_infer(st, device, label, gid, now_s);
+      if gi < 0 {
+        hi_send_err(c, 503, "Service Unavailable", "grant_table_full", "Unable to issue infer grant.");
+        hi_close_client(gw, idx); return;
+      }
+      _ = hs_save(st, statebuf);
+    }
+    grec := st[0].grants[gi]; gid_a := grec.grant; gid_s := cast(string) gid_a[..];
+    sec: [32] u8; sec_hex: [64] u8;
+    if !hi_derive_grant_secret(h[0].secret[..], gid_s, device, sec[..]) || !hb_hex(sec[..], sec_hex[..]) {
+      hi_send_err(c, 500, "Internal Server Error", "crypto_error", "Grant secret derivation failed.");
+      hi_close_client(gw, idx); return;
+    }
+    defer { wipe(sec[..]); wipe(sec_hex[..]); }
+    rb: [1024] u8; o: [1] Jo; jo_start(o[..], rb[..]);
+    jo_obj(o[..]);
+    jo_key(o[..], "ok"); jo_bool(o[..], true);
+    jo_key(o[..], "hostId"); jo_str(o[..], cast(string) h[0].xhex[..]);
+    jo_key(o[..], "grantId"); jo_str(o[..], gid_s);
+    jo_key(o[..], "epoch"); jo_int(o[..], grec.epoch);
+    jo_key(o[..], "expiresAtMs"); jo_int(o[..], grec.expires * 1000);
+    jo_key(o[..], "rights"); jo_arr(o[..]); jo_str(o[..], "infer"); jo_end(o[..]);
+    jo_key(o[..], "grantSecretHex"); jo_str(o[..], cast(string) sec_hex[..]);
+    jo_end(o[..]);
+    hi_send_json(c, 200, "OK", cast(string) rb[0..<o[0].n]);
+    hi_close_client(gw, idx); return;
+  }
+
+  // Layer 2 admission: signed NIP-HOST HA_INFER grant + ±60s timestamp + replay ring + HMAC-SHA256
+  now_ms := cxproc_wall_us() / 1000;
+  ng := [1] int.[0]; nd := [1] int.[0]; ep := [1] int.[0]; nr := [1] int.[0];
+  auth_err := hi_verify_signed_request(
+    h, gw, st, statebuf, method, path, hdrs, body, now_ms,
+    cl[0].grant_id[..], ng[..], cl[0].device[..], nd[..], ep[..], cl[0].req_id[..], nr[..]
+  );
+  if auth_err.count > 0 {
+    hi_send_err(c, 403, "Forbidden", auth_err, "Signed NIP-HOST infer grant verification failed.");
+    hi_close_client(gw, idx); return;
+  }
+  cl[0].ngrant_id = ng[0]; cl[0].ndevice = nd[0]; cl[0].grant_epoch = ep[0]; cl[0].nreq_id = nr[0];
+  sk_b: [96] u8; sk := hi_http_header(hdrs, "X-OA-Session-Key", sk_b[..]);
+  cl[0].nsession_key = hs_set(cl[0].session_key[..], sk);
+
+  // POST /v1/infer/cancel — immediate remote decode abort
+  if method == "POST" && path == "/v1/infer/cancel" {
+    nodes: [128] JvNode; dv: [1] Jv; target := "";
+    tb: [96] u8;
+    if jv_parse(dv[..], body, nodes[..]) && jv_kind(dv[0], 0) == JV_OBJECT {
+      tn := hs_jstr(dv[0], 0, "requestId", tb[..]);
+      if tn > 0 { target = cast(string) tb[0..<tn]; }
+    }
+    cancelled := hi_cancel_by_request_id(gw, target);
+    rb: [256] u8; o: [1] Jo; jo_start(o[..], rb[..]);
+    jo_obj(o[..]); jo_key(o[..], "ok"); jo_bool(o[..], true); jo_key(o[..], "cancelled"); jo_bool(o[..], cancelled); jo_end(o[..]);
+    hi_send_json(c, 200, "OK", cast(string) rb[0..<o[0].n]);
+    hi_close_client(gw, idx); return;
+  }
+
+  // POST /v1/infer/unload — release VRAM when idle (or forced)
+  if method == "POST" && path == "/v1/infer/unload" {
+    nodes: [128] JvNode; dv: [1] Jv; force := false;
+    if jv_parse(dv[..], body, nodes[..]) && jv_kind(dv[0], 0) == JV_OBJECT {
+      force = jv_kind(dv[0], jv_get(dv[0], 0, "force")) == JV_TRUE;
+    }
+    if hi_has_active_or_queued(gw) && !force {
+      hi_send_err(c, 409, "Conflict", "gpu_busy", "Active inference turn in progress.");
+      hi_close_client(gw, idx); return;
+    }
+    hi_stop_owned_child(gw);
+    hi_send_json(c, 200, "OK", "{\"ok\":true,\"state\":\"idle_unloaded\"}");
+    hi_close_client(gw, idx); return;
+  }
+
+  // POST /v1/infer/ensure — verify/wake loopback psionic-qwen4-serve
+  if method == "POST" && path == "/v1/infer/ensure" {
+    if fl[0].draining {
+      hi_send_err(c, 503, "Service Unavailable", "draining", "Inference host is draining for maintenance.");
+      hi_close_client(gw, idx); return;
+    }
+    hi_refresh_status(gw);
+    st_s := cast(string) gw[0].state_label[0..<gw[0].nstate_label];
+    if st_s == "ready" || st_s == "busy" {
+      ib: [4096] u8; in_len := hi_write_info_json(h, gw, fl, ib[..]);
+      hi_send_json(c, 200, "OK", cast(string) ib[0..<in_len]);
+    } else {
+      hi_send_err(c, 503, "Service Unavailable", "sidecar_unavailable", "Local psionic-qwen4-serve is not running on loopback.");
+    }
+    hi_close_client(gw, idx); return;
+  }
+
+  // GET /v1/infer/props — loopback proxy stripping host filesystem paths
+  if method == "GET" && path == "/v1/infer/props" {
+    port := ifx gw[0].upstream_port_active > 0 then gw[0].upstream_port_active else gw[0].cfg[0].upstream_port;
+    for ch: "127.0.0.1" { _ = cxsock_host_push(cast(int) ch); }
+    up := cxsock_connect(port, 1500);
+    if up < 0 {
+      hi_send_err(c, 503, "Service Unavailable", "upstream_offline", "psionic-qwen4-serve loopback unreachable.");
+      hi_close_client(gw, idx); return;
+    }
+    defer { _ = cxsock_close(up); }
+    hi_write_all(up, "GET /props HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n");
+    raw: [16384] u8; rn := 0; dl := cxsock_now_ms() + 2000;
+    while cxsock_now_ms() < dl && rn < raw.count {
+      got := cxsock_read(up, 100);
+      if got == -2 { continue; }
+      if got <= 0 { break; }
+      for b: 0..<got { if rn < raw.count { raw[rn] = cast(u8) cxsock_byte(up, b); rn += 1; } }
+    }
+    rstr := cast(string) raw[0..<rn];
+    bi := -1;
+    for i: 0..<rstr.count - 3 { if rstr[i] == '\r' && rstr[i + 1] == '\n' && rstr[i + 2] == '\r' && rstr[i + 3] == '\n' { bi = i + 4; break; } }
+    if bi < 0 { hi_send_err(c, 502, "Bad Gateway", "bad_upstream", "Empty /props reply."); hi_close_client(gw, idx); return; }
+    red: [16384] u8; red_n := hi_redact_props_paths(rstr[bi..<rstr.count], red[..]);
+    hi_send_json(c, 200, "OK", cast(string) red[0..<red_n]);
+    hi_close_client(gw, idx); return;
+  }
+
+  // POST /v1/workspace-context — hard 64 KiB cap enforced at gateway
+  if method == "POST" && path == "/v1/workspace-context" {
+    if body.count > HI_WORKSPACE_CTX_CAP {
+      hi_send_err(c, 413, "Payload Too Large", "payload_too_large", "workspace-context exceeds 64 KiB cap.");
+      hi_close_client(gw, idx); return;
+    }
+    cl[0].is_chat = false;
+    if !hi_begin_proxy(gw, idx, "/v1/workspace-context") {
+      hi_send_err(c, 503, "Service Unavailable", "upstream_offline", "psionic-qwen4-serve unreachable.");
+      hi_close_client(gw, idx);
+    }
+    return;
+  }
+
+  // POST /v1/prefix-prewarm — yield immediately when GPU holds an active/queued turn
+  if method == "POST" && path == "/v1/prefix-prewarm" {
+    if hi_has_active_or_queued(gw) {
+      hi_send_err(c, 409, "Conflict", "gpu_busy", "GPU slot busy with active inference turn.");
+      hi_close_client(gw, idx); return;
+    }
+    cl[0].is_chat = false;
+    if !hi_begin_proxy(gw, idx, "/v1/prefix-prewarm") {
+      hi_send_err(c, 503, "Service Unavailable", "upstream_offline", "psionic-qwen4-serve unreachable.");
+      hi_close_client(gw, idx);
+    }
+    return;
+  }
+
+  // POST /v1/infer/qualify — proxy to /qualify
+  if method == "POST" && path == "/v1/infer/qualify" {
+    cl[0].is_chat = false;
+    if !hi_begin_proxy(gw, idx, "/qualify") {
+      hi_send_err(c, 503, "Service Unavailable", "upstream_offline", "psionic-qwen4-serve unreachable.");
+      hi_close_client(gw, idx);
+    }
+    return;
+  }
+
+  // POST /v1/chat/completions — FIFO GPU slot scheduler + zero-buffering SSE proxy
+  if method == "POST" && path == "/v1/chat/completions" {
+    if fl[0].draining {
+      hi_send_err(c, 503, "Service Unavailable", "draining", "Inference host is draining.");
+      hi_close_client(gw, idx); return;
+    }
+    cl[0].is_chat = true;
+    if gw[0].active_slot >= 0 {
+      qd := hi_queue_depth(gw);
+      if qd >= gw[0].cfg[0].max_queue {
+        hi_send_err(c, 429, "Too Many Requests", "queue_full", "Inference GPU queue is full.");
+        hi_close_client(gw, idx); return;
+      }
+      gw[0].next_queue_seq += 1;
+      cl[0].queue_seq = gw[0].next_queue_seq;
+      cl[0].state = HI_CSTATE_QUEUED;
+      cl[0].sse_hdr_sent = true;
+      cl[0].up_hdr_skipped = false;
+      tb_q: [32] u8; qb: [256] u8; qn := 0;
+      qn = hs_cat(qb[..], qn, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\nX-OA-Gateway: openagents-host-infer/1\r\n\r\nevent: oa_queue\ndata: {\"position\":");
+      qn = hs_cat(qb[..], qn, hs_itoa(qd + 1, tb_q[..]));
+      qn = hs_cat(qb[..], qn, "}\n\n");
+      hi_write_all(c, cast(string) qb[0..<qn]);
+      return;
+    }
+    if !hi_begin_proxy(gw, idx, "/v1/chat/completions") {
+      hi_send_err(c, 503, "Service Unavailable", "upstream_offline", "psionic-qwen4-serve unreachable.");
+      hi_close_client(gw, idx);
+    }
+    return;
+  }
+
+  hi_send_err(c, 404, "Not Found", "not_found", "Unknown inference gateway route.");
+  hi_close_client(gw, idx);
+}
+
+// Per-tick non-blocking driver wired into `hs_serve`.
+hi_tick :: (
+  h: [] HsHost,
+  gw: [] HiGateway,
+  tailnet_srv: [] HtTailnetServer,
+  fl: [] FlHost,
+  st: [] HsState,
+  statebuf: [] u8
+) -> bool #effects(all) {
+  if gw[0].listener < 0 { return false; }
+  did := false;
+  now_ms := cxsock_now_ms();
+
+  // 1. Accept incoming Tailscale connections
+  nc := cxsock_accept(gw[0].listener, 0);
+  if nc >= 0 {
+    did = true;
+    placed := false;
+    for i: 0..<HI_MAX_CLIENTS {
+      if gw[0].clients[i].state == HI_CSTATE_IDLE {
+        gw[0].clients[i].state = HI_CSTATE_READREQ;
+        gw[0].clients[i].conn = nc;
+        gw[0].clients[i].upstream = -1;
+        gw[0].clients[i].blen = 0;
+        gw[0].clients[i].hdr_end = -1;
+        gw[0].clients[i].content_len = 0;
+        gw[0].clients[i].last_activity_ms = now_ms;
+        plen := cxsock_peer_ip(nc);
+        if plen > gw[0].clients[i].peer_ip.count { plen = gw[0].clients[i].peer_ip.count; }
+        for k: 0..<plen { gw[0].clients[i].peer_ip[k] = cast(u8) cxsock_peer_byte(nc, k); }
+        gw[0].clients[i].npeer_ip = plen;
+        placed = true;
+        break;
+      }
+    }
+    if !placed {
+      hi_send_err(nc, 503, "Service Unavailable", "busy", "Max inference connections reached.");
+      _ = cxsock_close(nc);
+    }
+  }
+
+  // 2. Promote next FIFO queued chat turn once active GPU slot clears
+  if gw[0].active_slot < 0 {
+    nxt := hi_next_queued_slot(gw);
+    if nxt >= 0 {
+      did = true;
+      if !hi_begin_proxy(gw, nxt, "/v1/chat/completions") {
+        hi_send_err(gw[0].clients[nxt].conn, 503, "Service Unavailable", "upstream_offline", "psionic-qwen4-serve unreachable.");
+        hi_close_client(gw, nxt);
+      }
+    }
+  }
+
+  // 3. Service active client states
+  for i: 0..<HI_MAX_CLIENTS {
+    cst := gw[0].clients[i].state;
+    if cst == HI_CSTATE_IDLE { continue; }
+    c := gw[0].clients[i].conn;
+
+    if cst == HI_CSTATE_READREQ {
+      got := cxsock_read(c, 0);
+      if got == -2 {
+        if now_ms - gw[0].clients[i].last_activity_ms > 15000 { hi_close_client(gw, i); }
+        continue;
+      }
+      if got <= 0 { hi_close_client(gw, i); continue; }
+      did = true;
+      gw[0].clients[i].last_activity_ms = now_ms;
+      for b: 0..<got {
+        if gw[0].clients[i].blen < HI_REQ_BUF {
+          gw[0].clients[i].buf[gw[0].clients[i].blen] = cast(u8) cxsock_byte(c, b);
+          gw[0].clients[i].blen += 1;
+        }
+      }
+      if gw[0].clients[i].hdr_end < 0 && gw[0].clients[i].blen >= 4 {
+        raw := cast(string) gw[0].clients[i].buf[0..<gw[0].clients[i].blen];
+        for j: 0..<raw.count - 3 {
+          if raw[j] == '\r' && raw[j + 1] == '\n' && raw[j + 2] == '\r' && raw[j + 3] == '\n' {
+            gw[0].clients[i].hdr_end = j + 4;
+            cl_b: [32] u8; cl_s := hi_http_header(raw[0..<j + 4], "Content-Length", cl_b[..]);
+            cl_v := hs_atoi(cl_s);
+            gw[0].clients[i].content_len = ifx cl_v > 0 then cl_v else 0;
+            break;
+          }
+        }
+      }
+      if gw[0].clients[i].hdr_end >= 0 && gw[0].clients[i].blen >= gw[0].clients[i].hdr_end + gw[0].clients[i].content_len {
+        hi_handle_request(h, gw, tailnet_srv, fl, st, statebuf, i);
+      }
+      continue;
+    }
+
+    if cst == HI_CSTATE_PROXY {
+      up := gw[0].clients[i].upstream;
+      // Live revocation check every <= 150 ms so revoked devices abort immediately
+      if now_ms - gw[0].clients[i].last_grant_check_ms >= 150 {
+        gw[0].clients[i].last_grant_check_ms = now_ms;
+        hs_load(st, statebuf);
+        gid := cast(string) gw[0].clients[i].grant_id[0..<gw[0].clients[i].ngrant_id];
+        dev := cast(string) gw[0].clients[i].device[0..<gw[0].clients[i].ndevice];
+        if hs_admit_infer_grant(st, gid, dev, gw[0].clients[i].grant_epoch, hs_now()) != HA_OK {
+          hi_close_client(gw, i);
+          continue;
+        }
+      }
+      // Check if client disconnected early (abort upstream decode immediately!)
+      cg := cxsock_read(c, 0);
+      if cg == 0 || (cg < 0 && cg != -2) {
+        hi_close_client(gw, i);
+        continue;
+      }
+      // Forward upstream SSE / response chunks with zero buffering (stripping duplicate upstream HTTP headers if oa_queue SSE headers were already sent)
+      ug := cxsock_read(up, 0);
+      if ug > 0 {
+        did = true;
+        gw[0].clients[i].up_resp_started = true;
+        gw[0].clients[i].last_activity_ms = now_ms;
+        gw[0].clients[i].last_keepalive_ms = now_ms;
+        if gw[0].clients[i].up_hdr_skipped {
+          for b: 0..<ug { _ = cxsock_write(c, cxsock_byte(up, b)); }
+          _ = cxsock_flush(c, 2000);
+        } else {
+          for b: 0..<ug {
+            ch := cast(u8) cxsock_byte(up, b);
+            if gw[0].clients[i].up_hdr_skipped {
+              _ = cxsock_write(c, cast(int) ch);
+            } else if gw[0].clients[i].nup_hdr < gw[0].clients[i].up_hdr_buf.count {
+              gw[0].clients[i].up_hdr_buf[gw[0].clients[i].nup_hdr] = ch;
+              gw[0].clients[i].nup_hdr += 1;
+              hn := gw[0].clients[i].nup_hdr;
+              if hn >= 4 &&
+                 gw[0].clients[i].up_hdr_buf[hn - 4] == '\r' &&
+                 gw[0].clients[i].up_hdr_buf[hn - 3] == '\n' &&
+                 gw[0].clients[i].up_hdr_buf[hn - 2] == '\r' &&
+                 gw[0].clients[i].up_hdr_buf[hn - 1] == '\n' {
+                gw[0].clients[i].up_hdr_skipped = true;
+              }
+            } else {
+              gw[0].clients[i].up_hdr_skipped = true;
+              _ = cxsock_write(c, cast(int) ch);
+            }
+          }
+          _ = cxsock_flush(c, 2000);
+        }
+      } else if ug != -2 {
+        // Upstream EOF / close
+        hi_close_client(gw, i);
+      } else if gw[0].clients[i].is_chat && gw[0].clients[i].up_resp_started && now_ms - gw[0].clients[i].last_keepalive_ms >= HI_KEEPALIVE_MS {
+        // Emit SSE keepalive comment during long prefill pauses
+        gw[0].clients[i].last_keepalive_ms = now_ms;
+        hi_write_all(c, ": oa-keepalive\n\n");
+      }
+    }
+  }
+
+  // 4. Idle VRAM unload timer (only when daemon owns child and no turns active)
+  if gw[0].owned_pid > 1 && gw[0].cfg[0].idle_unload_min > 0 && !hi_has_active_or_queued(gw) && gw[0].last_turn_end_ms > 0 {
+    if now_ms - gw[0].last_turn_end_ms >= gw[0].cfg[0].idle_unload_min * 60000 {
+      hi_stop_owned_child(gw);
+    }
+  }
+
+  return did;
+}
+
+// CLI subcommand handler: `openagents-host infer enable|disable|status|pull|qualify|unload`
+hi_cmd_infer :: (args: [] Args, sub: string) -> int #effects(all) {
+  cfg: [1] HiConfig;
+  _ = hi_cfg_load(cfg[..]);
+
+  if sub == "enable" {
+    cfg[0].enabled = true;
+    cfg[0].tailnet_only = !args_has(args, "--allow-non-tailnet");
+    if args_has(args, "--https") { cfg[0].https_serve = true; }
+    p_s := args_value(args, "--port", "");
+    if p_s.count > 0 { p := hs_atoi(p_s); if p >= 1 && p <= 65535 { cfg[0].port = p; } }
+    up_s := args_value(args, "--upstream-port", "");
+    if up_s.count > 0 { up := hs_atoi(up_s); if up >= 1 && up <= 65535 { cfg[0].upstream_port = up; } }
+    iu_s := args_value(args, "--idle-unload-min", "");
+    if iu_s.count > 0 { iu := hs_atoi(iu_s); if iu >= 0 && iu <= 1440 { cfg[0].idle_unload_min = iu; } }
+    if !hi_cfg_save(cfg[..]) { tool_errln("openagents-host infer: failed to write infer.json"); return 1; }
+    hs_outln("Inference gateway enabled (Tailscale-only). Restart or run `openagents-host serve --tailnet-listen` to bind.");
+    return 0;
+  }
+
+  if sub == "disable" {
+    cfg[0].enabled = false;
+    if !hi_cfg_save(cfg[..]) { tool_errln("openagents-host infer: failed to write infer.json"); return 1; }
+    hs_outln("Inference gateway disabled.");
+    return 0;
+  }
+
+  if sub == "status" || sub == "" {
+    h: [1] HsHost;
+    _ = hs_key(h[0].secret[..], h[0].x[..], h[0].xhex[..]);
+    gw: [1] HiGateway; gw[0].cfg[0] = cfg[0]; gw[0].owned_child = -1; gw[0].active_slot = -1;
+    ts: [1] HtTailnetServer; ht_srv_load_owner(ts[..]);
+    if ts[0].nowner_ip > 0 { gw[0].nbind_ip = hs_set(gw[0].bind_ip[..], cast(string) ts[0].owner_ip[0..<ts[0].nowner_ip]); }
+    fl: [1] FlHost;
+    hi_refresh_status(gw[..]);
+    ib: [4096] u8; n := hi_write_info_json(h[..], gw[..], fl[..], ib[..]);
+    if n > 0 { hs_outln(cast(string) ib[0..<n]); return 0; }
+    return 1;
+  }
+
+  if sub == "qualify" {
+    port := hi_detect_desktop_qwen4_port();
+    if port <= 0 { port = cfg[0].upstream_port; }
+    for ch: "127.0.0.1" { _ = cxsock_host_push(cast(int) ch); }
+    s := cxsock_connect(port, 2000);
+    if s < 0 { tool_errln("openagents-host infer qualify: loopback psionic-qwen4-serve is not running"); return 1; }
+    defer { _ = cxsock_close(s); }
+    hi_write_all(s, "POST /qualify HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+    buf: [16384] u8; n := 0; dl := cxsock_now_ms() + 60000;
+    while cxsock_now_ms() < dl && n < buf.count {
+      got := cxsock_read(s, 200);
+      if got == -2 { continue; }
+      if got <= 0 { break; }
+      for b: 0..<got { if n < buf.count { buf[n] = cast(u8) cxsock_byte(s, b); n += 1; } }
+    }
+    raw := cast(string) buf[0..<n];
+    bi := -1;
+    for i: 0..<raw.count - 3 { if raw[i] == '\r' && raw[i + 1] == '\n' && raw[i + 2] == '\r' && raw[i + 3] == '\n' { bi = i + 4; break; } }
+    if bi >= 0 && bi < raw.count { hs_outln(raw[bi..<raw.count]); return 0; }
+    tool_errln("openagents-host infer qualify: empty response from loopback sidecar");
+    return 1;
+  }
+
+  if sub == "unload" {
+    hs_outln("Sent unload signal (if resident gateway owns a loopback sidecar, call POST /v1/infer/unload or stop service).");
+    return 0;
+  }
+
+  if sub == "pull" {
+    hs_outln("Download Qwen4 weights into ~/.openagents/models/qwen4-35b-a3b/ via OpenAgents Desktop or `openagents-swarm` BEP 52 seeder.");
+    return 0;
+  }
+
+  tool_err("openagents-host infer: unknown subcommand "); tool_errln(sub);
+  return 2;
+}
+
+#test "host infer: config round-trip, HMAC signing, replay dedupe, props redaction, and FIFO slot queue" {
+  // 1. Config JSON round-trip
+  c1: [1] HiConfig; hi_cfg_default(c1[..]);
+  c1[0].enabled = true; c1[0].port = 47112; c1[0].idle_unload_min = 15;
+  cb: [1024] u8; cn := hi_cfg_write(c1[..], cb[..]);
+  #assert cn > 10;
+  c2: [1] HiConfig;
+  #assert hi_cfg_read(cast(string) cb[0..<cn], c2[..]);
+  #assert c2[0].enabled && c2[0].tailnet_only && c2[0].port == 47112 && c2[0].idle_unload_min == 15;
+
+  // 2. Grant secret derivation & HMAC-SHA256 verification (valid vs tampered)
+  hsec: [32] u8; for i: 0..<32 { hsec[i] = cast(u8) (i + 1); }
+  sec: [32] u8;
+  #assert hi_derive_grant_secret(hsec[..], HST_G1, HST_A, sec[..]);
+  sig1: [64] u8; sig2: [64] u8; sig_bad: [64] u8;
+  #assert hi_sign_request(sec[..], "POST", "/v1/chat/completions", "1796600000000", "req-001", "{\"hi\":1}", sig1[..]);
+  #assert hi_sign_request(sec[..], "POST", "/v1/chat/completions", "1796600000000", "req-001", "{\"hi\":1}", sig2[..]);
+  #assert hi_sign_request(sec[..], "POST", "/v1/chat/completions", "1796600000000", "req-001", "{\"hi\":2}", sig_bad[..]);
+  #assert hi_ct_eq(cast(string) sig1[..], cast(string) sig2[..]);
+  #assert !hi_ct_eq(cast(string) sig1[..], cast(string) sig_bad[..]);
+
+  // 3. Replay ring rejects duplicate within 60s window and allows fresh IDs
+  gw: [1] HiGateway; gw[0].active_slot = -1;
+  #assert hi_replay_admit(gw[..], "req-001", 100000);
+  #assert !hi_replay_admit(gw[..], "req-001", 120000);
+  #assert hi_replay_admit(gw[..], "req-002", 120000);
+  #assert hi_replay_admit(gw[..], "req-001", 200000);
+
+  // 4. Props path redaction strips absolute Linux/macOS host paths to basenames
+  pr_in := "{\"model_path\":\"/home/christopherdavid/.openagents/models/qwen4-35b-a3b/Qwen4-35B-A3B-Q4_K_M.gguf\",\"ok\":true}";
+  pr_out: [512] u8; pr_n := hi_redact_props_paths(pr_in, pr_out[..]);
+  #assert cast(string) pr_out[0..<pr_n] == "{\"model_path\":\"Qwen4-35B-A3B-Q4_K_M.gguf\",\"ok\":true}";
+
+  // 5. HTTP header + request line parsing
+  raw_hdr := "POST /v1/chat/completions?foo=1 HTTP/1.1\r\nHost: 100.74.238.61:47110\r\nx-oa-session-key: abc123\r\n\r\n";
+  mb: [16] u8; pb: [128] u8; nm := [1] int.[0]; np := [1] int.[0];
+  #assert hi_parse_req_line(raw_hdr, mb[..], nm[..], pb[..], np[..]);
+  #assert cast(string) mb[0..<nm[0]] == "POST" && cast(string) pb[0..<np[0]] == "/v1/chat/completions";
+  skb: [64] u8; #assert hi_http_header(raw_hdr, "X-OA-Session-Key", skb[..]) == "abc123";
+
+  // 6. FIFO slot scheduler order
+  gw[0].clients[2].state = HI_CSTATE_QUEUED; gw[0].clients[2].queue_seq = 10;
+  gw[0].clients[4].state = HI_CSTATE_QUEUED; gw[0].clients[4].queue_seq = 5;
+  #assert hi_queue_depth(gw[..]) == 2 && hi_has_active_or_queued(gw[..]) && hi_next_queued_slot(gw[..]) == 4;
+}

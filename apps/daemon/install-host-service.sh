@@ -9,6 +9,8 @@ Usage: install-host-service.sh [install|uninstall|status] [options]
 Options:
   --bin PATH            Path to openagents-host / coder-host binary (default: ~/.openagents/environment/bin/current/openagents-host)
   --port PORT           Tailscale direct port (default: 47109)
+  --infer-port PORT     Tailscale authenticated inference gateway port (default: 47110)
+  --with-psionic-cuda   Enable Tailscale-only Agent Q inference gateway on Linux CUDA host (#14390)
   --origin URL          OpenAgents control plane origin (e.g. https://openagents.com)
   --token TOKEN         Enrolled host Bearer token (written mode 600 to ~/.openagents/environment/fleet.json)
   --workspace DIR       Admitted NIP-WS workspace root (repeatable or comma-separated)
@@ -30,6 +32,8 @@ fi
 ENV_DIR="${CODER_HOME:-$HOME}/.openagents/environment"
 BIN="${OPENAGENTS_HOST_BIN:-$ENV_DIR/bin/current/openagents-host}"
 PORT="${OPENAGENTS_TAILNET_PORT:-47109}"
+INFER_PORT="${OA_INFER_PORT:-47110}"
+WITH_PSIONIC_CUDA=0
 ORIGIN="${OA_DESKTOP_ORIGIN:-}"
 TOKEN="${OA_DESKTOP_TOKEN:-}"
 LABEL="${OA_DESKTOP_LABEL:-$(hostname 2>/dev/null || echo openagents-host)}"
@@ -43,6 +47,8 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --bin) BIN="$2"; shift 2 ;;
     --port) PORT="$2"; shift 2 ;;
+    --infer-port) INFER_PORT="$2"; shift 2 ;;
+    --with-psionic-cuda) WITH_PSIONIC_CUDA=1; shift ;;
     --origin) ORIGIN="$2"; shift 2 ;;
     --token) TOKEN="$2"; shift 2 ;;
     --label) LABEL="$2"; shift 2 ;;
@@ -178,6 +184,10 @@ emit_linux_systemd() {
     wanted="multi-user.target"
     user_line="User=${SERVICE_USER}"
   fi
+  local infer_flags=""
+  if [[ "$WITH_PSIONIC_CUDA" == "1" ]]; then
+    infer_flags=" --infer-enable --infer-port ${INFER_PORT}"
+  fi
   cat <<EOF
 [Unit]
 Description=OpenAgents Zero-VNC Fleet Environment Host Daemon
@@ -187,7 +197,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 ${user_line:+${user_line}
-}ExecStart=${BIN} supervise --no-relay --tailnet-listen --tailnet-port ${PORT}
+}ExecStart=${BIN} supervise --no-relay --tailnet-listen --tailnet-port ${PORT}${infer_flags}
 Restart=always
 RestartSec=2
 Environment=PATH=${service_path}

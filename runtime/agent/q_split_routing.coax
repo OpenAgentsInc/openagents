@@ -12,6 +12,11 @@
 //   ./vendor/coax/coax/bin/coax mutate runtime/agent/q_split_routing.coax --changed origin/main
 #authority;
 
+// Canonical wire schema IDs (single codec source of truth verified by `wire-check`)
+QS_SCHEMA_SPLIT_ROUTE    :: "openagents.agent-q.split-route.v1";
+QS_SCHEMA_INFER_GATEWAY  :: "openagents.host.infer-gateway.v1";
+QS_SCHEMA_WORKSPACE_TOOL :: "openagents.host.workspace-tool.v1";
+
 // Target URL classes for Psionic Qwen4 / Agent Q inference routes
 QS_TARGET_DENY           :: 0;
 QS_TARGET_LOOPBACK       :: 1; // http://127.0.0.1:<p> or http://localhost:<p>
