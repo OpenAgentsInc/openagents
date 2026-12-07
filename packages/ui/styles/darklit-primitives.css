@@ -468,7 +468,7 @@
     padding: 0 8px 8px;
   }
   .oa-settings-toolbar-grow {
-    flex: 1 1 200px;
+    flex: 1 1 120px;
     min-width: 0;
   }
   .oa-keybindings {
@@ -512,6 +512,10 @@
     border: 1px solid var(--_hairline);
     border-radius: var(--_radius-control);
     color: var(--_ink-primary);
+  }
+  /* A pair of values that read as one, such as a time range. */
+  .oa-settings-value[data-tight] {
+    gap: 0;
   }
   /* --- end set-keys-voice --- */
 

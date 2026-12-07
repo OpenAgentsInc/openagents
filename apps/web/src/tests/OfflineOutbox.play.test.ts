@@ -814,7 +814,13 @@ describe("WP-4.4 Durable Offline Draft & Triage Outbox, MobileBridge & Settings 
           yield* play.expect(Locator.testId("account-notifications-panel")).toExist()
           yield* play.expect(Locator.testId("notif-device-ios_play_1")).toExist()
           yield* play.expect(Locator.text("Chris iPhone")).toExist()
-          yield* play.expect(Locator.text("Live Activity active")).toExist()
+          // Push and Live Activity state are the device row's hint, not badges.
+          yield* play
+            .expect(
+              Locator.inside(Locator.testId("notif-device-ios_play_1"), Locator.text("Live Activity active"))
+            )
+            .toExist()
+          yield* play.expect(Locator.text("APNs")).toBeAbsent()
 
           // Enable quiet hours -> reveals start/end Select controls
           yield* play.expect(Locator.testId("notif-quiet-hours-controls")).toBeAbsent()

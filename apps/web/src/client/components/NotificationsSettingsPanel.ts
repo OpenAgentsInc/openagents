@@ -10,22 +10,18 @@ import {
   normalizeNotificationPreferences
 } from "@openagentsinc/shared/mobile-notifications.ts"
 import {
-  Item,
-  ItemActions,
-  ItemContent,
-  ItemDescription,
-  ItemMedia,
-  ItemTitle
-} from "@openagentsinc/ui/ai"
-import { Icon } from "@openagentsinc/ui/icons"
-import {
-  Alert,
-  Badge,
   Button,
   LoadingIndicator,
   Select,
   Switch
 } from "@openagentsinc/ui/primitives"
+import {
+  SettingsAdvanced,
+  SettingsNote,
+  SettingsRow,
+  SettingsSection,
+  toggleSettingsAdvanced
+} from "@openagentsinc/ui/workbench"
 import {
   MobilePushDeviceRemoveAck,
   MobilePushMutationAck,
@@ -61,7 +57,8 @@ const NotificationsSettingsPanelModel = Schema.Struct({
   removingDeviceId: Schema.NullOr(Schema.String),
   optimisticPrefs: Schema.NullOr(NotificationPreferences),
   error: Schema.NullOr(Schema.String),
-  notice: Schema.NullOr(Schema.String)
+  notice: Schema.NullOr(Schema.String),
+  advancedOpen: Schema.Array(Schema.String)
 })
 
 const NotificationsSettingsPanelMessage = UiSchema.TaggedEnum({
@@ -71,7 +68,8 @@ const NotificationsSettingsPanelMessage = UiSchema.TaggedEnum({
   ClickedSyncThisDevice: {},
   ClickedRemoveDevice: { deviceId: Schema.String },
   SettledUpdate: { result: MobilePushMutationAck },
-  SettledRemoveDevice: { result: MobilePushDeviceRemoveAck }
+  SettledRemoveDevice: { result: MobilePushDeviceRemoveAck },
+  ToggledAdvanced: { id: Schema.String, open: Schema.Boolean }
 })
 
 const HOUR_OPTIONS = Array.from({ length: 24 }, (_, hour) => ({
@@ -102,12 +100,12 @@ const detectLocalTimezonePatch = (): {
 const formatRelativeSeen = (lastSeenMs: number): string => {
   if (!Number.isFinite(lastSeenMs) || lastSeenMs <= 0) return "Recently"
   const deltaMin = Math.max(0, Math.round((Date.now() - lastSeenMs) / 60_000))
-  if (deltaMin < 1) return "Active just now"
-  if (deltaMin < 60) return `Seen ${deltaMin}m ago`
+  if (deltaMin < 1) return "Now"
+  if (deltaMin < 60) return `${deltaMin}m ago`
   const deltaHours = Math.round(deltaMin / 60)
-  if (deltaHours < 24) return `Seen ${deltaHours}h ago`
+  if (deltaHours < 24) return `${deltaHours}h ago`
   const deltaDays = Math.round(deltaHours / 24)
-  return `Seen ${deltaDays}d ago`
+  return `${deltaDays}d ago`
 }
 
 export const NotificationsSettingsPanel = Html.component({
@@ -129,9 +127,13 @@ export const NotificationsSettingsPanel = Html.component({
     removingDeviceId: null,
     optimisticPrefs: null,
     error: null,
-    notice: null
+    notice: null,
+    advancedOpen: []
   }),
   update: {
+    ToggledAdvanced: ($, { id, open }) =>
+      $.evolve({ advancedOpen: toggleSettingsAdvanced($.model.advancedOpen, id, open) }),
+
     ToggledPref: ($, { key, value }) => {
       const currentPrefs =
         $.model.optimisticPrefs ??
@@ -243,7 +245,7 @@ export const NotificationsSettingsPanel = Html.component({
             optimisticPrefs: result.settings.preferences,
             refresh: $.model.refresh + 1,
             error: null,
-            notice: "Notification preferences saved."
+            notice: "Saved."
           })
         : $.evolve({
             saving: false,
@@ -259,7 +261,7 @@ export const NotificationsSettingsPanel = Html.component({
             removingDeviceId: null,
             refresh: $.model.refresh + 1,
             error: null,
-            notice: "Mobile device removed."
+            notice: "Device removed."
           })
         : $.evolve({
             removingDeviceId: null,
@@ -284,315 +286,267 @@ export const NotificationsSettingsPanel = Html.component({
         .children(LoadingIndicator(h, { size: 16, label: "Loading notification settings" }))
     }
 
+    const toggle = (key: NotificationToggleKey) => (value: boolean) =>
+      NotificationsSettingsPanelMessage.ToggledPref({ key, value })
+    const alertsOff = !prefs.notificationsEnabled
+    const quietTimes = h.span
+      .class("oa-settings-value")
+      .attrs({ "data-testid": "notif-quiet-hours-controls", "data-tight": "" })
+      .children(
+        Select(h, {
+          key: "quiet-hours-start",
+          props: {
+            value: startHourValue,
+            items: HOUR_OPTIONS,
+            size: "xs",
+            variant: "ghost",
+            ariaLabel: "Quiet hours start",
+            testId: "notif-quiet-start-select"
+          },
+          onEmit: {
+            Picked: ({ value }) =>
+              NotificationsSettingsPanelMessage.PickedQuietHoursStart({ minute: value })
+          }
+        }),
+        h.span.attrs({ "aria-hidden": "true" }).children("–"),
+        Select(h, {
+          key: "quiet-hours-end",
+          props: {
+            value: endHourValue,
+            items: HOUR_OPTIONS,
+            size: "xs",
+            variant: "ghost",
+            ariaLabel: "Quiet hours end",
+            testId: "notif-quiet-end-select"
+          },
+          onEmit: {
+            Picked: ({ value }) =>
+              NotificationsSettingsPanelMessage.PickedQuietHoursEnd({ minute: value })
+          }
+        })
+      )
+
+    const deviceName = (dev: (typeof devices)[number]) =>
+      dev.deviceName?.trim() || (dev.platform === "ios" ? "iPhone" : "Android phone")
+    const deviceHint = (dev: (typeof devices)[number]) => {
+      const app = `${dev.platform === "ios" ? "iOS" : "Android"} app${dev.appVersion ? ` ${dev.appVersion}` : ""}`
+      const push = dev.hasPushToken ? "push ready" : "no push yet"
+      const live = dev.hasLiveActivityUpdateToken
+        ? ", Live Activity active"
+        : dev.hasLiveActivityPushToStartToken
+        ? ", Live Activity armed"
+        : ""
+      return `${app}, ${push}${live}.`
+    }
+
     return h.div
       .attrs({ "data-testid": "account-notifications-panel" })
-      .class("flex flex-col gap-4")
+      .class("oa-settings-shell-section")
       .children(
-        model.error !== null
-          ? Alert(h, { color: "danger", variant: "soft", description: model.error })
-          : null,
-
-        model.notice !== null
-          ? Alert(h, { color: "success", variant: "soft", description: model.notice })
-          : null,
-
-        h.div.class("flex flex-col gap-2.5").children(
-          Item(h, { variant: "outline" }).children(
-            ItemMedia(h, { icon: "bell", size: 15 }),
-            ItemContent(h, [
-              ItemTitle(h, "Mobile push notifications"),
-              ItemDescription(
-                h,
-                "Deliver coalesced APNs and FCM alerts when an agent needs approval, asks a question, finishes review-ready work, or fails."
-              )
-            ]),
-            ItemActions(h, [
-              Switch(h, {
+        SettingsSection(h, {
+          title: "Notifications",
+          hideTitle: true,
+          rows: [
+            SettingsRow(h, {
+              key: "notif-row-push",
+              icon: "bell",
+              label: "Push",
+              hint: {
+                id: "notif-hint-push",
+                sentence: "Alerts your phone when an agent needs you or finishes."
+              },
+              control: Switch(h, {
                 checked: prefs.notificationsEnabled,
-                ariaLabel: "Enable mobile push notifications",
+                ariaLabel: "Push notifications",
                 testId: "notif-master-switch",
-                onCheckedChange: (value) =>
-                  NotificationsSettingsPanelMessage.ToggledPref({
-                    key: "notificationsEnabled",
-                    value
-                  })
+                onCheckedChange: toggle("notificationsEnabled")
               })
-            ])
-          ),
-
-          Item(h, { variant: "outline" }).children(
-            ItemMedia(h, { icon: "activity", size: 15 }),
-            ItemContent(h, [
-              ItemTitle(h, "iOS Live Activities"),
-              ItemDescription(
-                h,
-                "Keep active threads and pending approvals visible on your iOS Lock Screen and Dynamic Island."
-              )
-            ]),
-            ItemActions(h, [
-              Switch(h, {
+            }),
+            SettingsRow(h, {
+              key: "notif-row-live",
+              icon: "activity",
+              label: "Live Activities",
+              hint: {
+                id: "notif-hint-live",
+                sentence: "Shows active threads on your iPhone Lock Screen."
+              },
+              control: Switch(h, {
                 checked: prefs.liveActivitiesEnabled,
-                ariaLabel: "Enable iOS Live Activities",
+                ariaLabel: "Live Activities",
                 testId: "notif-live-activity-switch",
-                onCheckedChange: (value) =>
-                  NotificationsSettingsPanelMessage.ToggledPref({
-                    key: "liveActivitiesEnabled",
-                    value
-                  })
+                onCheckedChange: toggle("liveActivitiesEnabled")
               })
-            ])
-          )
-        ),
-
-        h.div.class("flex flex-col gap-2").children(
-          h.span.class("oa-text-12 font-medium text-secondary").children("Alert categories"),
-          Item(h, { variant: "outline" }).children(
-            ItemContent(h, [
-              ItemTitle(h, "Approvals"),
-              ItemDescription(h, "Notify immediately when an agent is blocked on command or edit approval.")
-            ]),
-            ItemActions(h, [
-              Switch(h, {
+            }),
+            SettingsRow(h, {
+              key: "notif-row-approvals",
+              icon: "shield",
+              label: "Approvals",
+              disabled: alertsOff,
+              hint: { id: "notif-hint-approvals", sentence: "When an agent waits for your approval." },
+              control: Switch(h, {
                 checked: prefs.notifyOnApproval,
-                disabled: !prefs.notificationsEnabled,
-                ariaLabel: "Notify on approvals",
+                disabled: alertsOff,
+                ariaLabel: "Approvals",
                 testId: "notif-approvals-switch",
-                onCheckedChange: (value) =>
-                  NotificationsSettingsPanelMessage.ToggledPref({
-                    key: "notifyOnApproval",
-                    value
-                  })
+                onCheckedChange: toggle("notifyOnApproval")
               })
-            ])
-          ),
-          Item(h, { variant: "outline" }).children(
-            ItemContent(h, [
-              ItemTitle(h, "Questions & user input"),
-              ItemDescription(h, "Notify when a thread moves to waiting on you for an answer.")
-            ]),
-            ItemActions(h, [
-              Switch(h, {
+            }),
+            SettingsRow(h, {
+              key: "notif-row-questions",
+              icon: "message-square",
+              label: "Questions",
+              disabled: alertsOff,
+              hint: { id: "notif-hint-questions", sentence: "When a thread waits for your answer." },
+              control: Switch(h, {
                 checked: prefs.notifyOnQuestion,
-                disabled: !prefs.notificationsEnabled,
-                ariaLabel: "Notify on questions",
+                disabled: alertsOff,
+                ariaLabel: "Questions",
                 testId: "notif-questions-switch",
-                onCheckedChange: (value) =>
-                  NotificationsSettingsPanelMessage.ToggledPref({
-                    key: "notifyOnQuestion",
-                    value
-                  })
+                onCheckedChange: toggle("notifyOnQuestion")
               })
-            ])
-          ),
-          Item(h, { variant: "outline" }).children(
-            ItemContent(h, [
-              ItemTitle(h, "Completions & review"),
-              ItemDescription(h, "Notify when a run completes or a thread becomes ready for review.")
-            ]),
-            ItemActions(h, [
-              Switch(h, {
+            }),
+            SettingsRow(h, {
+              key: "notif-row-completions",
+              icon: "check-circle",
+              label: "Completions",
+              disabled: alertsOff,
+              hint: {
+                id: "notif-hint-completions",
+                sentence: "When a run finishes or is ready for review."
+              },
+              control: Switch(h, {
                 checked: prefs.notifyOnCompletion,
-                disabled: !prefs.notificationsEnabled,
-                ariaLabel: "Notify on completions",
+                disabled: alertsOff,
+                ariaLabel: "Completions",
                 testId: "notif-completions-switch",
-                onCheckedChange: (value) =>
-                  NotificationsSettingsPanelMessage.ToggledPref({
-                    key: "notifyOnCompletion",
-                    value
-                  })
+                onCheckedChange: toggle("notifyOnCompletion")
               })
-            ])
-          ),
-          Item(h, { variant: "outline" }).children(
-            ItemContent(h, [
-              ItemTitle(h, "Failures"),
-              ItemDescription(h, "Notify when an agent turn fails so you can inspect and retry.")
-            ]),
-            ItemActions(h, [
-              Switch(h, {
+            }),
+            SettingsRow(h, {
+              key: "notif-row-failures",
+              icon: "alert-circle",
+              label: "Failures",
+              disabled: alertsOff,
+              hint: { id: "notif-hint-failures", sentence: "When an agent turn fails." },
+              control: Switch(h, {
                 checked: prefs.notifyOnFailure,
-                disabled: !prefs.notificationsEnabled,
-                ariaLabel: "Notify on failures",
+                disabled: alertsOff,
+                ariaLabel: "Failures",
                 testId: "notif-failures-switch",
-                onCheckedChange: (value) =>
-                  NotificationsSettingsPanelMessage.ToggledPref({
-                    key: "notifyOnFailure",
-                    value
-                  })
+                onCheckedChange: toggle("notifyOnFailure")
               })
-            ])
-          )
-        ),
-
-        h.div.class("flex flex-col gap-2").children(
-          h.span.class("oa-text-12 font-medium text-secondary").children("Quiet hours"),
-          Item(h, { variant: "outline" }).children(
-            ItemMedia(h, { icon: "clock", size: 15 }),
-            ItemContent(h, [
-              ItemTitle(h, "Suppress audible alerts during quiet hours"),
-              ItemDescription(
-                h,
-                prefs.quietHoursEnabled
-                  ? `Muted from ${formatMinuteOfDay(prefs.quietHoursStartMinute)} to ${formatMinuteOfDay(prefs.quietHoursEndMinute)}${prefs.timezone ? ` (${prefs.timezone})` : ""}. Live Activities continue updating silently.`
-                  : "Silence push banners overnight while keeping Lock Screen Live Activities quietly up to date."
-              ),
-              prefs.quietHoursEnabled
-                ? h.div
-                    .attrs({ "data-testid": "notif-quiet-hours-controls" })
-                    .class("mt-2.5 flex flex-wrap items-center gap-3")
-                    .children(
-                      h.div.class("flex items-center gap-1.5").children(
-                        h.span.class("text-xs text-secondary").children("Start"),
-                        Select(h, {
-                          key: "quiet-hours-start",
-                          props: {
-                            value: startHourValue,
-                            items: HOUR_OPTIONS,
-                            size: "xs",
-                            ariaLabel: "Quiet hours start time",
-                            testId: "notif-quiet-start-select"
-                          },
-                          onEmit: {
-                            Picked: ({ value }) =>
-                              NotificationsSettingsPanelMessage.PickedQuietHoursStart({
-                                minute: value
-                              })
-                          }
-                        })
-                      ),
-                      h.div.class("flex items-center gap-1.5").children(
-                        h.span.class("text-xs text-secondary").children("End"),
-                        Select(h, {
-                          key: "quiet-hours-end",
-                          props: {
-                            value: endHourValue,
-                            items: HOUR_OPTIONS,
-                            size: "xs",
-                            ariaLabel: "Quiet hours end time",
-                            testId: "notif-quiet-end-select"
-                          },
-                          onEmit: {
-                            Picked: ({ value }) =>
-                              NotificationsSettingsPanelMessage.PickedQuietHoursEnd({
-                                minute: value
-                              })
-                          }
-                        })
-                      )
-                    )
-                : null
-            ]),
-            ItemActions(h, [
-              Switch(h, {
-                checked: prefs.quietHoursEnabled,
-                ariaLabel: "Enable quiet hours",
-                testId: "notif-quiet-hours-switch",
-                onCheckedChange: (value) =>
-                  NotificationsSettingsPanelMessage.ToggledPref({
-                    key: "quietHoursEnabled",
-                    value
+            }),
+            SettingsRow(h, {
+              key: "notif-row-quiet",
+              icon: "clock",
+              label: "Quiet hours",
+              hint: {
+                id: "notif-hint-quiet",
+                sentence: prefs.quietHoursEnabled && prefs.timezone
+                  ? `Silences alerts in ${prefs.timezone}; Live Activities still update.`
+                  : "Silences alerts overnight; Live Activities still update."
+              },
+              control: h.span.class("oa-settings-value").children(
+                prefs.quietHoursEnabled ? quietTimes : null,
+                Switch(h, {
+                  checked: prefs.quietHoursEnabled,
+                  ariaLabel: "Quiet hours",
+                  testId: "notif-quiet-hours-switch",
+                  onCheckedChange: toggle("quietHoursEnabled")
+                })
+              )
+            })
+          ],
+          after: [
+            model.error !== null
+              ? SettingsNote(h, { text: model.error, tone: "alert", testId: "notif-error" })
+              : model.notice !== null
+              ? SettingsNote(h, { text: model.notice, testId: "notif-notice" })
+              : null
+          ]
+        }),
+        SettingsSection(h, {
+          title: "Devices",
+          testId: "notif-devices-list",
+          rows: [
+            ...(devices.length === 0
+              ? [
+                SettingsRow(h, {
+                  key: "notif-row-no-devices",
+                  ring: { size: 12 },
+                  label: "No devices",
+                  testId: "notif-devices-empty",
+                  hint: {
+                    id: "notif-hint-no-devices",
+                    sentence: "Log in on the OpenAgents phone app to add one."
+                  }
+                })
+              ]
+              : devices.map((dev) =>
+                SettingsRow(h, {
+                  key: `push-dev-${dev.deviceId}`,
+                  ring: dev.hasPushToken ? { state: "semantic", tone: "ok", size: 12 } : { size: 12 },
+                  pair: { primary: deviceName(dev), muted: formatRelativeSeen(dev.lastSeenMs) },
+                  testId: `notif-device-${dev.deviceId}`,
+                  attrs: { "data-platform": dev.platform },
+                  hint: {
+                    id: `notif-hint-device-${dev.deviceId}`,
+                    name: "Device",
+                    icon: "smartphone",
+                    sentence: deviceHint(dev)
+                  },
+                  control: Button(h, {
+                    color: "secondary",
+                    variant: "ghost",
+                    size: "xs",
+                    disabled: model.removingDeviceId === dev.deviceId,
+                    loading: model.removingDeviceId === dev.deviceId,
+                    attrs: { "data-testid": `notif-remove-device-${dev.deviceId}` },
+                    onClick: NotificationsSettingsPanelMessage.ClickedRemoveDevice({
+                      deviceId: dev.deviceId
+                    }),
+                    children: "Remove"
                   })
-              })
-            ])
-          )
-        ),
-
-        h.div.class("flex flex-col gap-2").children(
-          h.div.class("flex items-center justify-between gap-2").children(
-            h.span.class("oa-text-12 font-medium text-secondary").children(
-              `Registered mobile devices (${devices.length})`
-            ),
+                })
+              )),
             mobileNative
-              ? Button(h, {
+              ? SettingsRow(h, {
+                key: "notif-row-this-device",
+                icon: "smartphone",
+                label: "This device",
+                hint: { id: "notif-hint-this-device", sentence: "Sends alerts to this phone." },
+                control: Button(h, {
                   color: "secondary",
-                  variant: "outline",
+                  variant: "ghost",
                   size: "xs",
                   loading: model.syncingDevice,
                   disabled: model.syncingDevice,
                   attrs: { "data-testid": "notif-register-device-btn" },
                   onClick: NotificationsSettingsPanelMessage.ClickedSyncThisDevice(),
-                  children: [Icon(h, { name: "bell", size: 12 }), h.span("Register this device")]
+                  children: "Register"
                 })
+              })
               : null
-          ),
-          devices.length === 0
-            ? Item(h, { variant: "muted" }).children(
-                ItemContent(h, [
-                  ItemTitle(h, "No mobile devices registered"),
-                  ItemDescription(
-                    h,
-                    "Log in to the OpenAgents iOS or Android app to register APNs/FCM tokens and iOS Live Activities for this account."
+          ],
+          after: devices.some((dev) => dev.pushTokenSuffix)
+            ? [
+              SettingsAdvanced(h, {
+                id: "notif-devices",
+                openIds: model.advancedOpen,
+                onToggle: (id, open) => NotificationsSettingsPanelMessage.ToggledAdvanced({ id, open }),
+                rows: devices
+                  .filter((dev) => dev.pushTokenSuffix)
+                  .map((dev) =>
+                    SettingsRow(h, {
+                      key: `push-token-${dev.deviceId}`,
+                      pair: { primary: deviceName(dev), muted: `Push token …${(dev.pushTokenSuffix ?? "").replace(/^…+/, "")}` },
+                      testId: `notif-device-token-${dev.deviceId}`
+                    })
                   )
-                ])
-              )
-            : h.div
-                .attrs({ "data-testid": "notif-devices-list" })
-                .class("flex flex-col gap-2")
-                .children(
-                  ...devices.map((dev) =>
-                    Item(h, { variant: "outline" })
-                      .key(`push-dev-${dev.deviceId}`)
-                      .attrs({ "data-testid": `notif-device-${dev.deviceId}` })
-                      .children(
-                        ItemContent(h, [
-                          ItemTitle(
-                            h,
-                            h.span.class("inline-flex flex-wrap items-center gap-2").children(
-                              h.span(
-                                dev.deviceName?.trim() ||
-                                  (dev.platform === "ios" ? "iOS device" : "Android device")
-                              ),
-                              Badge(h, {
-                                color: "secondary",
-                                variant: "outline",
-                                size: "sm",
-                                children: dev.platform === "ios" ? "iOS" : "Android"
-                              }),
-                              dev.hasPushToken
-                                ? Badge(h, {
-                                    color: "secondary",
-                                    variant: "soft",
-                                    size: "sm",
-                                    children: dev.pushTokenSuffix
-                                      ? `Push · …${dev.pushTokenSuffix}`
-                                      : "Push ready"
-                                  })
-                                : null,
-                              dev.hasLiveActivityUpdateToken || dev.hasLiveActivityPushToStartToken
-                                ? Badge(h, {
-                                    color: "secondary",
-                                    variant: "soft",
-                                    size: "sm",
-                                    children: dev.hasLiveActivityUpdateToken
-                                      ? "Live Activity active"
-                                      : "Live Activity armed"
-                                  })
-                                : null
-                            )
-                          ),
-                          ItemDescription(
-                            h,
-                            `${formatRelativeSeen(dev.lastSeenMs)}${dev.appVersion ? ` · v${dev.appVersion}` : ""}`
-                          )
-                        ]),
-                        ItemActions(h, [
-                          Button(h, {
-                            color: "secondary",
-                            variant: "ghost",
-                            size: "xs",
-                            disabled: model.removingDeviceId === dev.deviceId,
-                            loading: model.removingDeviceId === dev.deviceId,
-                            attrs: { "data-testid": `notif-remove-device-${dev.deviceId}` },
-                            onClick: NotificationsSettingsPanelMessage.ClickedRemoveDevice({
-                              deviceId: dev.deviceId
-                            }),
-                            children: "Remove"
-                          })
-                        ])
-                      )
-                  )
-                )
-        )
+              })
+            ]
+            : []
+        })
       )
   }
 })
