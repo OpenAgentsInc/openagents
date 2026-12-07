@@ -507,6 +507,7 @@ export interface AppEnvironmentsHandlers<Msg> {
   readonly onPairLocalTokenChanged?: ((value: string) => Msg) | undefined
   readonly onSubmitLocalPair?: (() => Msg) | undefined
   readonly onClearLocalPair?: (() => Msg) | undefined
+  readonly onScanPairQr?: (() => Msg) | undefined
   readonly onRevokeHost: (hostId: string) => Msg
   readonly onOpenHostSwarm?: ((hostId: string) => Msg) | undefined
   readonly onManageHost?: ((hostId: string) => Msg) | undefined
@@ -701,7 +702,10 @@ export const renderAppEnvironmentsPane = <Msg>(
           onChangeLocalOrigin: handlers.onPairLocalOriginChanged,
           onChangeLocalToken: handlers.onPairLocalTokenChanged,
           onSubmitLocalPair: handlers.onSubmitLocalPair,
-          onClearLocalPair: handlers.onClearLocalPair
+          onClearLocalPair: handlers.onClearLocalPair,
+          ...(isMobileHost() && handlers.onScanPairQr
+            ? { onScanQr: handlers.onScanPairQr }
+            : {})
         })
         : null,
       handlers.onCloseManageHost &&

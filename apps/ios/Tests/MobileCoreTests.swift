@@ -688,6 +688,12 @@ final class MobileCoreTests: XCTestCase {
         XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/desktop/hosts"))
         XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/desktop/pair/approve"))
         XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/sync/promote"))
+
+        // APNs device token hex encoding (#14438) & generated Darklit tokens (#14439).
+        XCTAssertEqual(TurnNotifications.encodeDeviceTokenHex(Data([0xde, 0xad, 0xbe, 0xef, 0x01])), "deadbeef01")
+        XCTAssertEqual(DarklitTokens.voidRgb.red, 0.0)
+        XCTAssertEqual(DarklitTokens.voidRgb.green, 0.0)
+        XCTAssertEqual(DarklitTokens.voidRgb.blue, 0.0)
         XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/desktop/token"))
         XCTAssertTrue(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/sessions/conv_1/handoff-target"))
         XCTAssertFalse(MobileCloudSessionBridge.isAllowedCloudApiPath("/api/admin/secret"))

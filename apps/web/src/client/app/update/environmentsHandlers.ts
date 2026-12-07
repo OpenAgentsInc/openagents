@@ -4,6 +4,7 @@ import {
   ensureBuiltInEnvironments,
   parseRepoSpec
 } from "@openagentsinc/shared/environments.ts"
+import { parseOpenAgentsDeepLink } from "@openagentsinc/shared/mobile-notifications.ts"
 import { APP_PERSONAL_TEAM_VALUE } from "../teamsProjectsState.ts"
 import { persistAppEnvironmentPrefs } from "../environmentsState.ts"
 import { isNarrowViewport } from "../helpers.ts"
@@ -21,6 +22,7 @@ import {
   renewAppDesktopHostGrantCmd,
   revokeAppDesktopHostCmd,
   saveAppEnvironmentCmd,
+  scanAppPairQrCmd,
   setAppLocalPairedHostCmd,
   shareAppConnectCommandCmd
 } from "../environmentCommands.ts"
@@ -514,6 +516,100 @@ export const environmentsHandlers = defineAppUpdateHandlers({
     return $.evolve({
       env: { ...$.model.env, busy: true, error: null, notice: null }
     }).run(approveAppDesktopPairCodeCmd.make({ code: digits }))
+  },
+
+  EnvRequestedScanPairQr: ($) =>
+    $.evolve({
+      env: { ...$.model.env, busy: true, error: null, notice: null }
+    }).run(scanAppPairQrCmd.make({})),
+
+  EnvScanPairQrSettled: ($, { cancelled, error, ok, value }) => {
+    if (!ok || !value) {
+      return $.evolve({
+        env: {
+          ...$.model.env,
+          busy: false,
+          error: cancelled ? null : (error ?? "Could not scan QR code.")
+        }
+      })
+    }
+    const parsed = parseOpenAgentsDeepLink(value)
+    if (parsed.kind === "pair") {
+      if (parsed.code) {
+        const digits = parsed.code.replace(/[^0-9]/g, "")
+        if (digits.length === 6) {
+          return $.evolve({
+            env: {
+              ...$.model.env,
+              pairMode: "code" as const,
+              pairCodeInput: digits,
+              ...(parsed.localOrigin ? { pairLocalOriginInput: parsed.localOrigin } : {}),
+              busy: true,
+              error: null,
+              notice: null
+            }
+          }).run(approveAppDesktopPairCodeCmd.make({ code: digits }))
+        }
+      }
+      if (parsed.localOrigin) {
+        return $.evolve({
+          env: {
+            ...$.model.env,
+            pairMode: "local" as const,
+            pairLocalOriginInput: parsed.localOrigin,
+            busy: true,
+            error: null,
+            notice: null
+          }
+        }).run(
+          setAppLocalPairedHostCmd.make({
+            origin: parsed.localOrigin,
+            ...($.model.env.pairLocalTokenInput.trim()
+              ? { pairingToken: $.model.env.pairLocalTokenInput.trim() }
+              : {})
+          })
+        )
+      }
+    }
+    const rawDigits = value.replace(/[^0-9]/g, "")
+    if (rawDigits.length === 6 && !value.includes("://")) {
+      return $.evolve({
+        env: {
+          ...$.model.env,
+          pairMode: "code" as const,
+          pairCodeInput: rawDigits,
+          busy: true,
+          error: null,
+          notice: null
+        }
+      }).run(approveAppDesktopPairCodeCmd.make({ code: rawDigits }))
+    }
+    if (/^https?:\/\//i.test(value)) {
+      return $.evolve({
+        env: {
+          ...$.model.env,
+          pairMode: "local" as const,
+          pairLocalOriginInput: value,
+          busy: true,
+          error: null,
+          notice: null
+        }
+      }).run(
+        setAppLocalPairedHostCmd.make({
+          origin: value,
+          ...($.model.env.pairLocalTokenInput.trim()
+            ? { pairingToken: $.model.env.pairLocalTokenInput.trim() }
+            : {})
+        })
+      )
+    }
+    return $.evolve({
+      env: {
+        ...$.model.env,
+        busy: false,
+        error: "Unsupported QR code."
+      }
+    })
   },
 
   EnvPairCodeSettled: ($, { error, notice, ok }) => {

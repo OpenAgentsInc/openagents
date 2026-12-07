@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 import { parseOpenAgentsDeepLink } from "@openagentsinc/shared/mobile-notifications.ts"
 import { parsePairArgs, runPairSubcommand } from "../standalone/oa-desktop/pair.ts"
+import { encodeQrMatrix, renderTerminalQr } from "../standalone/oa-desktop/qr.ts"
 
 describe("oa-desktop pair CLI & mobile machine/pair deep links (#14351, #14355)", () => {
   it("parses oa-desktop pair CLI arguments", () => {
@@ -95,6 +96,7 @@ describe("oa-desktop pair CLI & mobile machine/pair deep links (#14351, #14355)"
       expect(joined).toContain("482-910")
       expect(joined).toContain("openagents://pair?code=482910")
       expect(joined).toContain("http://100.64.0.12:47110")
+      expect(joined).toMatch(/[█▀▄]/)
 
       const content = readFileSync(envPath, "utf8")
       expect(content).toContain(`OA_ORIGIN="https://openagents.com"`)
@@ -127,5 +129,22 @@ describe("oa-desktop pair CLI & mobile machine/pair deep links (#14351, #14355)"
       kind: "machine",
       hostId: "host_4080"
     })
+  })
+
+  it("encodes valid QR matrices and renders Unicode half-block terminal QR codes (#14351)", () => {
+    const payload = "openagents://pair?code=482910&origin=https%3A%2F%2Fopenagents.com"
+    const mat = encodeQrMatrix(payload)
+    expect(mat.version).toBeGreaterThanOrEqual(4)
+    expect(mat.size).toBe(17 + mat.version * 4)
+    // Top-left finder outer border is dark
+    expect(mat.modules[0]![0]).toBe(true)
+    expect(mat.modules[0]![6]).toBe(true)
+    expect(mat.modules[6]![0]).toBe(true)
+    // Center of 7x7 finder pattern is dark
+    expect(mat.modules[3]![3]).toBe(true)
+    const ascii = renderTerminalQr(payload)
+    const lines = ascii.split("\n")
+    expect(lines.length).toBe(Math.ceil((mat.size + 4) / 2))
+    expect(lines[0]!.length).toBe(mat.size + 4)
   })
 })

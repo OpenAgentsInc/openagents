@@ -17,6 +17,7 @@ import {
   type DesktopInitialState,
   type DesktopRpcPayload
 } from "../shared/ipc.ts"
+import { GENERATED_DARKLIT_TOKENS } from "../shared/generatedDarklitTokens.ts"
 
 const fallbackBootstrapState: DesktopBootstrapState = {
   bridgeVersion: DESKTOP_BRIDGE_VERSION,
@@ -32,8 +33,8 @@ const fallbackBootstrapState: DesktopBootstrapState = {
   theme: {
     id: "darklit",
     isDark: true,
-    backgroundColor: "#000000",
-    symbolColor: "#f5f5f7"
+    backgroundColor: GENERATED_DARKLIT_TOKENS.void,
+    symbolColor: GENERATED_DARKLIT_TOKENS.inkPrimary
   },
   nativeTheme: {
     shouldUseDarkColors: true,

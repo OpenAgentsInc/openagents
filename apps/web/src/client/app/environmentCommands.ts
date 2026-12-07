@@ -188,6 +188,51 @@ export const shareAppConnectCommandCmd = Command.make(
     })
 )
 
+export const scanAppPairQrCmd = Command.make(
+  "openagents/ScanAppPairQr",
+  { args: {} },
+  () =>
+    Effect.promise<AppMsg>(async () => {
+      if (!isMobileHost()) {
+        return AppMsg.EnvScanPairQrSettled({
+          ok: false,
+          value: null,
+          cancelled: false,
+          error: "QR scanner is available on mobile."
+        })
+      }
+      try {
+        const res = await invokeMobileRpc<{
+          readonly ok?: boolean
+          readonly value?: string
+          readonly cancelled?: boolean
+          readonly error?: string
+        }>("mobile.scanPairQr", {}, 60_000)
+        if (res?.ok && typeof res.value === "string" && res.value.trim().length > 0) {
+          return AppMsg.EnvScanPairQrSettled({
+            ok: true,
+            value: res.value.trim(),
+            cancelled: false,
+            error: null
+          })
+        }
+        return AppMsg.EnvScanPairQrSettled({
+          ok: false,
+          value: null,
+          cancelled: Boolean(res?.cancelled),
+          error: res?.cancelled ? null : (res?.error ?? "Could not scan QR code.")
+        })
+      } catch (err) {
+        return AppMsg.EnvScanPairQrSettled({
+          ok: false,
+          value: null,
+          cancelled: false,
+          error: err instanceof Error ? err.message : "Could not scan QR code."
+        })
+      }
+    })
+)
+
 export const approveAppDesktopPairCodeCmd = Command.make(
   "openagents/ApproveAppDesktopPairCode",
   { args: { code: Schema.String } },

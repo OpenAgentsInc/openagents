@@ -2,6 +2,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { renderTerminalQr } from "./qr.ts"
 
 export interface PairCliOptions {
   readonly origin: string
@@ -145,16 +146,25 @@ export const runPairSubcommand = async (
   }
   const init = (await initResp.json()) as PairInitResponse
 
+  const qrBlock = (() => {
+    try {
+      return `${renderTerminalQr(init.qrPayload)}\n`
+    } catch {
+      return ""
+    }
+  })()
+
   if (opts.noPoll) {
     if (opts.json) {
       writeOut(`${JSON.stringify({ ok: true, ...init }, null, 2)}\n`)
     } else {
       writeOut(
-        `Pair code: ${init.formattedCode}\n` +
+        `${qrBlock}` +
+          `Pair code: ${init.formattedCode}\n` +
           `QR / deep link: ${init.qrPayload}\n` +
           (opts.localOrigin ? `Local Direct: ${opts.localOrigin}\n` : "") +
           (opts.p2pEndpointId ? `P2P EndpointId: ${opts.p2pEndpointId}\n` : "") +
-          `Open OpenAgents on your phone -> Environments -> + -> Pair -> Code.\n`
+          `Open OpenAgents on your phone -> Environments -> + -> Pair -> Scan QR or enter code.\n`
       )
     }
     return 0
@@ -162,7 +172,8 @@ export const runPairSubcommand = async (
 
   if (!opts.json) {
     writeOut(
-      `Pair code: ${init.formattedCode}\n` +
+      `${qrBlock}` +
+        `Pair code: ${init.formattedCode}\n` +
         `QR / deep link: ${init.qrPayload}\n` +
         (opts.localOrigin ? `Local Direct: ${opts.localOrigin}\n` : "") +
         (opts.p2pEndpointId ? `P2P EndpointId: ${opts.p2pEndpointId}\n` : "") +

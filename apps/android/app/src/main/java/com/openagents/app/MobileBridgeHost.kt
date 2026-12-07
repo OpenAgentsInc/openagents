@@ -12,7 +12,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -29,6 +31,9 @@ interface AndroidHostActions {
     fun shareText(text: String)
     fun openOAuthUrl(url: String)
     fun ensureMicrophonePermission(onResult: (Boolean) -> Unit)
+    fun ensureNotificationPermission(onResult: (Boolean) -> Unit)
+    fun notificationPermissionStatus(): String
+    fun scanPairQr(onResult: (value: String?, cancelled: Boolean, error: String?) -> Unit)
     fun applyDarklitSystemBars()
 }
 
@@ -58,6 +63,18 @@ class MobileBridgeHost(
         sessionBridge.onLaunchOAuthUrl = { url -> hostActions.openOAuthUrl(url) }
 
         voice.onStateChanged = { pushEvent("voice.stateChanged", voice.buildStatePayload()) }
+        MobilePushRegistry.onTokenRotated = { token ->
+            val androidId = runCatching {
+                Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+            }.getOrNull().orEmpty().ifEmpty { "android-device" }
+            pushEvent(
+                "mobile.pushTokenRotated",
+                JSONObject()
+                    .put("deviceId", "android-$androidId")
+                    .put("pushToken", token)
+                    .put("bundleId", BuildConfig.APPLICATION_ID),
+            )
+        }
         voice.onAudioLevel = { lvl -> pushEvent("voice.level", JSONObject().put("level", lvl)) }
         voice.onPartialTranscript = { text -> pushEvent("voice.partialTranscript", JSONObject().put("text", text)) }
         voice.onFinalTranscript = { text -> pushEvent("voice.finalTranscript", JSONObject().put("text", text)) }
@@ -458,7 +475,35 @@ class MobileBridgeHost(
                     JSONObject().put("ok", true)
                 }
             }
+            "mobile.scanPairQr" -> {
+                suspendCancellableCoroutine { cont ->
+                    hostActions.scanPairQr { value, cancelled, error ->
+                        val res = JSONObject()
+                            .put("ok", value != null && value.isNotEmpty())
+                            .put("cancelled", cancelled)
+                        if (value != null && value.isNotEmpty()) {
+                            res.put("value", value)
+                        }
+                        if (error != null && error.isNotEmpty()) {
+                            res.put("error", error)
+                        }
+                        if (cont.isActive) cont.resume(res)
+                    }
+                }
+            }
             "mobile.push.getTokens", "mobile.push.register" -> {
+                MobilePushRegistry.ensureNotificationChannel(context)
+                val shouldRequest = method == "mobile.push.register" &&
+                    params.optBoolean("requestPermission", true)
+                if (shouldRequest) {
+                    suspendCancellableCoroutine<Unit> { cont ->
+                        hostActions.ensureNotificationPermission { _ ->
+                            if (cont.isActive) cont.resume(Unit)
+                        }
+                    }
+                }
+                val permStatus = hostActions.notificationPermissionStatus()
+                val fcmToken = MobilePushRegistry.fetchCurrentToken(context)
                 val androidId = runCatching {
                     Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
                 }.getOrNull().orEmpty().ifEmpty { "android-device" }
@@ -468,7 +513,10 @@ class MobileBridgeHost(
                     .put("deviceName", Build.MODEL ?: "Android")
                     .put("appVersion", BuildConfig.VERSION_NAME)
                     .put("bundleId", BuildConfig.APPLICATION_ID)
-                    .put("permissionStatus", "not_determined")
+                    .put("permissionStatus", permStatus)
+                    .apply {
+                        if (!fcmToken.isNullOrEmpty()) put("pushToken", fcmToken)
+                    }
             }
             "app.logError" -> {
                 val text = params.optString("message", "Unknown JS error")

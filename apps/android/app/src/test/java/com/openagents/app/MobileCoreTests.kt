@@ -306,5 +306,22 @@ class MobileCoreTests {
         assertEquals(3, ApiSecurity.utf8SafeFlushPrefixLength(waveBytes.copyOfRange(0, 6)))
         assertEquals(7, ApiSecurity.utf8SafeFlushPrefixLength(waveBytes.copyOfRange(0, 7)))
         assertEquals(8, ApiSecurity.utf8SafeFlushPrefixLength(waveBytes))
+
+        // Generated Darklit tokens (#14439) & ZXing QR YUV decoder (#14351).
+        assertEquals(0xFF000000.toInt(), DarklitTokens.VOID)
+        assertEquals(0xFFF5F5F7.toInt(), DarklitTokens.INK_PRIMARY)
+        val qrPayload = "openagents://pair?code=482910"
+        val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(
+            qrPayload,
+            com.google.zxing.BarcodeFormat.QR_CODE,
+            240,
+            240,
+        )
+        val yuv = ByteArray(240 * 240) { i ->
+            val x = i % 240
+            val y = i / 240
+            if (matrix.get(x, y)) 16.toByte() else 235.toByte()
+        }
+        assertEquals(qrPayload, PairCodeScanActivity.decodeQrFromYuv(yuv, 240, 240))
     }
 }

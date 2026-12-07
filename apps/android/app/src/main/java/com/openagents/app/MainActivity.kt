@@ -64,6 +64,33 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
             pendingMicrophoneResult = null
             callback?.invoke(granted)
         }
+    private var pendingNotificationResult: ((Boolean) -> Unit)? = null
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val callback = pendingNotificationResult
+            pendingNotificationResult = null
+            callback?.invoke(granted)
+        }
+    private var pendingCameraForScan: ((Boolean) -> Unit)? = null
+    private val cameraPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            val callback = pendingCameraForScan
+            pendingCameraForScan = null
+            callback?.invoke(granted)
+        }
+    private var pendingPairScanResult: ((String?, Boolean, String?) -> Unit)? = null
+    private val pairScanActivityLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val callback = pendingPairScanResult
+            pendingPairScanResult = null
+            if (result.resultCode == RESULT_OK) {
+                val value = result.data?.getStringExtra(PairCodeScanActivity.EXTRA_SCANNED_VALUE)?.trim()
+                callback?.invoke(value, false, if (value.isNullOrEmpty()) "Empty QR code." else null)
+            } else {
+                val err = result.data?.getStringExtra(PairCodeScanActivity.EXTRA_SCAN_ERROR)
+                callback?.invoke(null, err.isNullOrEmpty(), err)
+            }
+        }
     private val bridgeAuthToken: String = ByteArray(32).let { bytes ->
         java.security.SecureRandom().nextBytes(bytes)
         PkceHelper.base64UrlEncode(bytes)
@@ -436,6 +463,77 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
         }
     }
 
+    override fun notificationPermissionStatus(): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            return "authorized"
+        }
+        return if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+            "authorized"
+        } else {
+            "denied"
+        }
+    }
+
+    override fun ensureNotificationPermission(onResult: (Boolean) -> Unit) {
+        runOnUiThread {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                onResult(true)
+                return@runOnUiThread
+            }
+            val granted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                onResult(true)
+                return@runOnUiThread
+            }
+            if (pendingNotificationResult != null) {
+                onResult(false)
+                return@runOnUiThread
+            }
+            pendingNotificationResult = onResult
+            try {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } catch (_: Exception) {
+                pendingNotificationResult = null
+                onResult(false)
+            }
+        }
+    }
+
+    override fun scanPairQr(onResult: (value: String?, cancelled: Boolean, error: String?) -> Unit) {
+        runOnUiThread {
+            if (pendingPairScanResult != null) {
+                onResult(null, true, null)
+                return@runOnUiThread
+            }
+            val launchScanner = {
+                pendingPairScanResult = onResult
+                try {
+                    pairScanActivityLauncher.launch(Intent(this, PairCodeScanActivity::class.java))
+                } catch (e: Exception) {
+                    pendingPairScanResult = null
+                    onResult(null, false, e.message ?: "Could not open QR scanner.")
+                }
+            }
+            if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                launchScanner()
+                return@runOnUiThread
+            }
+            pendingCameraForScan = { granted ->
+                if (granted) {
+                    launchScanner()
+                } else {
+                    onResult(null, false, "Camera permission denied.")
+                }
+            }
+            try {
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            } catch (_: Exception) {
+                pendingCameraForScan = null
+                onResult(null, false, "Camera permission denied.")
+            }
+        }
+    }
+
     inner class AndroidBridgeJsInterface {
         @JavascriptInterface
         fun postMessage(authToken: String, jsonEnvelope: String) {
@@ -460,7 +558,7 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
 
     companion object {
         private const val TAG = "OpenAgentsAndroid"
-        private const val DARKLIT_GROUND_COLOR = Color.BLACK
+        private const val DARKLIT_GROUND_COLOR = DarklitTokens.VOID
         private const val ASSET_HOST = ApiSecurity.TRUSTED_WEBUI_HOST
         private const val ASSET_INDEX_URL = "${ApiSecurity.TRUSTED_WEBUI_ORIGIN}/index.html"
         private const val NATIVE_BRIDGE_GLOBAL = "__oaAndroidNativeBridge"

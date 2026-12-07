@@ -23,7 +23,11 @@ struct MobileColorThemeSpec: Equatable, Sendable {
 
     /// Darklit is the only theme. Ground is `#000000` (DESIGN-BIBLE §3.1). There is no light mode.
     static let darklit = MobileColorThemeSpec(
-        id: "darklit", isDark: true, red: 0.0, green: 0.0, blue: 0.0
+        id: "darklit",
+        isDark: true,
+        red: DarklitTokens.voidRgb.red,
+        green: DarklitTokens.voidRgb.green,
+        blue: DarklitTokens.voidRgb.blue
     )
 
     /// Theme names older builds and the WebUI may still send. Every one maps to Darklit.
@@ -72,8 +76,29 @@ final class MobileShellState: ObservableObject {
     }
 }
 
+final class OpenAgentsAppDelegate: NSObject, UIApplicationDelegate {
+    func application(
+        _ application: UIApplication,
+        didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data
+    ) {
+        Task { @MainActor in
+            TurnNotifications.shared.didRegisterRemoteDeviceToken(deviceToken)
+        }
+    }
+
+    func application(
+        _ application: UIApplication,
+        didFailToRegisterForRemoteNotificationsWithError error: Error
+    ) {
+        Task { @MainActor in
+            TurnNotifications.shared.didFailRemoteRegistration(error)
+        }
+    }
+}
+
 @main
 struct OpenAgentsApp: App {
+    @UIApplicationDelegateAdaptor(OpenAgentsAppDelegate.self) private var appDelegate
     @StateObject private var account = MobileAccountController.shared
     @StateObject private var shell = MobileShellState()
     @Environment(\.scenePhase) private var scenePhase

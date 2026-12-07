@@ -1,4 +1,5 @@
 // Firm reason: 6 (iOS WKWebView MobileBridge host implementing oa.mobile.bridge.v1: AppAuth-authorized Cloud REST & SSE proxy, native logout/GitHub/sheets, and haptics).
+import AVFoundation
 import Foundation
 import UIKit
 import WebKit
@@ -45,6 +46,23 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
         self.sessionBridge = sessionBridge ?? MobileCloudSessionBridge(account: account)
         super.init()
         setupVoiceBridge()
+        NotificationCenter.default.addObserver(
+            forName: .oaPushTokenRotated,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let token = note.object as? String, !token.isEmpty else { return }
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let deviceId = "ios-\(UIDevice.current.identifierForVendor?.uuidString ?? "device")"
+                self.pushEvent(topic: "mobile.pushTokenRotated", payload: [
+                    "deviceId": deviceId,
+                    "pushToken": token,
+                    "apsEnvironment": TurnNotifications.shared.apsEnvironment,
+                    "bundleId": Bundle.main.bundleIdentifier ?? "com.openagents.app",
+                ])
+            }
+        }
     }
 
     func attach(to webView: WKWebView) {
@@ -203,6 +221,58 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             popover.permittedArrowDirections = []
         }
         presenter.present(sheet, animated: true)
+    }
+
+    private func buildPushRegistrationPayload(requestPermission: Bool) async -> [String: Any] {
+        let status = await TurnNotifications.shared.requestPushRegistration(requestPermission: requestPermission)
+        let vendorId = UIDevice.current.identifierForVendor?.uuidString ?? "device"
+        let appVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String) ?? "1.0.0"
+        var out: [String: Any] = [
+            "deviceId": "ios-\(vendorId)",
+            "platform": "ios",
+            "deviceName": UIDevice.current.name,
+            "appVersion": appVersion,
+            "bundleId": Bundle.main.bundleIdentifier ?? "com.openagents.app",
+            "apsEnvironment": TurnNotifications.shared.apsEnvironment,
+            "permissionStatus": status,
+        ]
+        if let token = TurnNotifications.shared.apnsDeviceTokenHex, !token.isEmpty {
+            out["pushToken"] = token
+        }
+        return out
+    }
+
+    private func presentPairCodeScanner() async -> [String: Any] {
+        let authStatus = AVCaptureDevice.authorizationStatus(for: .video)
+        if authStatus == .denied || authStatus == .restricted {
+            return ["ok": false, "cancelled": false, "error": "Camera permission denied."]
+        }
+        if authStatus == .notDetermined {
+            let granted = await AVCaptureDevice.requestAccess(for: .video)
+            if !granted {
+                return ["ok": false, "cancelled": false, "error": "Camera permission denied."]
+            }
+        }
+        guard let window = webView?.window ?? Self.keyWindow(),
+              var presenter = window.rootViewController else {
+            return ["ok": false, "cancelled": false, "error": "No active window."]
+        }
+        while let presented = presenter.presentedViewController {
+            presenter = presented
+        }
+        return await withCheckedContinuation { continuation in
+            let scanner = PairCodeCameraViewController { result in
+                switch result {
+                case .success(let value):
+                    continuation.resume(returning: ["ok": true, "value": value, "cancelled": false])
+                case .failure(.cancelled):
+                    continuation.resume(returning: ["ok": false, "cancelled": true])
+                case .failure(.unavailable(let message)):
+                    continuation.resume(returning: ["ok": false, "cancelled": false, "error": message])
+                }
+            }
+            presenter.present(scanner, animated: true)
+        }
     }
 
     func pushEvent(topic: String, payload: [String: Any]) {
@@ -618,6 +688,12 @@ final class MobileBridgeHost: NSObject, WKScriptMessageHandler {
             guard !text.isEmpty else { return ["ok": false] }
             presentShareSheet(text: text)
             return ["ok": true]
+        case "mobile.scanPairQr":
+            return await presentPairCodeScanner()
+        case "mobile.push.getTokens", "mobile.push.register":
+            let requestPermission = method == "mobile.push.register"
+                && ((params["requestPermission"] as? Bool) ?? true)
+            return await buildPushRegistrationPayload(requestPermission: requestPermission)
         case "app.logError":
             let text = (params["message"] as? String) ?? "Unknown JS error"
             NSLog("[OpenAgents MobileWebUI] %@", text)

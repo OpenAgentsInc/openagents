@@ -12,6 +12,7 @@ export interface MobilePairingSheetHandlers<Msg> {
   readonly onChangeLocalToken: (value: string) => Msg
   readonly onSubmitLocalPair: () => Msg
   readonly onClearLocalPair: () => Msg
+  readonly onScanQr?: (() => Msg) | undefined
 }
 
 /**
@@ -50,7 +51,18 @@ export const renderMobilePairingSheet = <Msg>(
           attrs: { "data-testid": "app-pair-mode-local" },
           onClick: handlers.onChangeMode("local"),
           children: "Direct"
-        })
+        }),
+        handlers.onScanQr
+          ? Button(h, {
+              size: "sm",
+              variant: "outline",
+              color: "secondary",
+              disabled: state.busy,
+              attrs: { "data-testid": "app-pair-scan-qr" },
+              onClick: handlers.onScanQr(),
+              children: "Scan QR"
+            })
+          : null
       ),
       isLocal
         ? h.div.class("flex flex-col gap-3").children(

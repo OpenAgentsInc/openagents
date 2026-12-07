@@ -225,6 +225,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                     onPairLocalTokenChanged: (value) => AppMsg.EnvPairDraftChanged({ field: "token", value }),
                     onSubmitLocalPair: () => AppMsg.EnvSubmittedLocalPair(),
                     onClearLocalPair: () => AppMsg.EnvClearedLocalPair(),
+                    onScanPairQr: () => AppMsg.EnvRequestedScanPairQr(),
                     onRevokeHost: (hostId) => AppMsg.EnvRevokedHost({ hostId }),
                     onOpenHostSwarm: (hostId) => AppMsg.SwarmOpenedView({ hostId }),
                     onManageHost: (hostId) => AppMsg.EnvOpenedManageHost({ hostId }),
@@ -1223,7 +1224,10 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                               onChangeLocalOrigin: (value) => AppMsg.EnvPairDraftChanged({ field: "origin", value }),
                               onChangeLocalToken: (value) => AppMsg.EnvPairDraftChanged({ field: "token", value }),
                               onSubmitLocalPair: () => AppMsg.EnvSubmittedLocalPair(),
-                              onClearLocalPair: () => AppMsg.EnvClearedLocalPair()
+                              onClearLocalPair: () => AppMsg.EnvClearedLocalPair(),
+                              ...(isMobileHost()
+                                ? { onScanQr: () => AppMsg.EnvRequestedScanPairQr() }
+                                : {})
                             })
                           : null
                       )

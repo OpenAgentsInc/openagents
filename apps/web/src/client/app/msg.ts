@@ -430,6 +430,13 @@ export const AppMsg = UiSchema.TaggedEnum({
     value: Schema.String
   },
   EnvSubmittedPairCode: {},
+  EnvRequestedScanPairQr: {},
+  EnvScanPairQrSettled: {
+    ok: Schema.Boolean,
+    value: Schema.NullOr(Schema.String),
+    cancelled: Schema.Boolean,
+    error: Schema.NullOr(Schema.String)
+  },
   EnvPairCodeSettled: {
     ok: Schema.Boolean,
     notice: Schema.NullOr(Schema.String),
