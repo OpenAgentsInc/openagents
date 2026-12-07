@@ -3,7 +3,7 @@ import type { Html } from "effect/ui/html"
 import { GlyphTile } from "./GlyphTile.ts"
 import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
 import { Row, RowList } from "./Row.ts"
-import type { UiChild } from "./types.ts"
+import type { UiSlot } from "./types.ts"
 
 /**
  * The spline graph (docs/design/DESIGN-SYSTEM.md §5.4,
@@ -635,11 +635,11 @@ export interface SplineGraphOptions<Msg> {
   /** A tighter radial layout for a phone. */
   readonly compact?: boolean | undefined
   /** The `InspectorCard` of the selected node. Drawn only while a node is selected. */
-  readonly inspector?: UiChild<Msg> | undefined
+  readonly inspector?: UiSlot<Msg> | undefined
   /** The mode rail at the left: a `WordSwitcher` or a `ConnectorTree` of at most 5 one-word modes. */
-  readonly rail?: UiChild<Msg> | undefined
+  readonly rail?: UiSlot<Msg> | undefined
   /** Glyph tiles in the top right corner, such as `+`. */
-  readonly corner?: UiChild<Msg> | undefined
+  readonly corner?: UiSlot<Msg> | undefined
   /** Draws the halo behind the centre. Defaults to true for a radial layout. */
   readonly halo?: boolean | undefined
   /**

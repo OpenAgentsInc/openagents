@@ -2,7 +2,7 @@ import type { Html } from "effect/ui/html"
 import { GlyphTileMark } from "./GlyphTile.ts"
 import { Icon, type IconName } from "./Icon.ts"
 import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
-import type { UiChild } from "./types.ts"
+import type { UiSlot } from "./types.ts"
 import { checkWordBudget } from "./WordBudget.ts"
 
 /**
@@ -38,7 +38,7 @@ export interface RailStep<Msg> {
   /** Typed form: one line of content. It truncates. */
   readonly content?: string | undefined
   /** Layer 1: tool output, a diff or a log. Mono is allowed inside it only. */
-  readonly details?: UiChild<Msg> | undefined
+  readonly details?: UiSlot<Msg> | undefined
   /** Whether `details` shows. Setting it makes the step a button. */
   readonly expanded?: boolean | undefined
   /** Branch form: the options the agent offered. */

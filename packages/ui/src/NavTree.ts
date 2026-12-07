@@ -1,6 +1,6 @@
 import type { Html } from "effect/ui/html"
 import { RingGlyph } from "./RingGlyph.ts"
-import type { UiChild } from "./types.ts"
+import type { UiSlot } from "./types.ts"
 
 /**
  * Navigation from the mark (docs/design/DESIGN-SYSTEM.md §5.7).
@@ -16,7 +16,7 @@ export interface NavTreeOptions<Msg> {
   /** The accessible name of the overlay. Defaults to "Navigation". */
   readonly label?: string | undefined
   /** A `ConnectorTree` of the destinations. */
-  readonly tree: UiChild<Msg>
+  readonly tree: UiSlot<Msg>
   readonly testId?: string | undefined
 }
 

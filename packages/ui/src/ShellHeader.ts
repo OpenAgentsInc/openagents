@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html"
 import { Icon } from "./Icon.ts"
 import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
-import type { UiChild } from "./types.ts"
+import type { UiSlot } from "./types.ts"
 
 /**
  * The one header (docs/design/DESIGN-SYSTEM.md §5.3).
@@ -30,7 +30,7 @@ export interface ShellHeaderOptions<Msg> {
   /** The state of the thing in the title, such as the working arc. */
   readonly ring?: RingGlyphOptions | undefined
   /** The one `···`. A `MoreMenu`. */
-  readonly menu?: UiChild<Msg> | undefined
+  readonly menu?: UiSlot<Msg> | undefined
   /** Focus mode: the menu is hidden. The leading control and the title stay. */
   readonly focus?: boolean | undefined
   readonly className?: string | undefined

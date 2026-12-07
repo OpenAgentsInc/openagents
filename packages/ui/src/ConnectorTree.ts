@@ -3,7 +3,7 @@ import { Html } from "effect/ui/html"
 import { Schema } from "effect"
 import { GlyphTileMark } from "./GlyphTile.ts"
 import { type IconName, IconName as IconNameSchema } from "./Icon.ts"
-import type { UiChild } from "./types.ts"
+import type { UiSlot } from "./types.ts"
 import { checkWordBudget, warnDarklitLimit } from "./WordBudget.ts"
 
 /**
@@ -409,7 +409,7 @@ export const ConnectorTree = Html.component({
       level: number,
       index: number,
       size: number
-    ): UiChild<typeof ConnectorTreeMessage.Type> => {
+    ): UiSlot<typeof ConnectorTreeMessage.Type> => {
       const children = node.children ?? []
       const hasChildren = children.length > 0
       const open = hasChildren && model.openPath[level - 1] === node.id

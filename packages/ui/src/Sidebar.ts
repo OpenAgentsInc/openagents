@@ -6,7 +6,7 @@ import { Icon, type IconName } from "./Icon.ts"
 import { Kbd } from "./Kbd.ts"
 import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
 import { Row, RowList } from "./Row.ts"
-import type { UiChild, UiSlot } from "./types.ts"
+import type { UiSlot } from "./types.ts"
 import { checkWordBudget, warnDarklitLimit } from "./WordBudget.ts"
 
 // ---------------------------------------------------------------------------
@@ -51,9 +51,9 @@ export interface SidebarThread<Msg> {
   readonly unread?: boolean | undefined
   readonly onSelect: Msg
   /** The row's `···`, shown on hover and focus. */
-  readonly menu?: UiChild<Msg> | undefined
+  readonly menu?: UiSlot<Msg> | undefined
   /** Layer 1 content that opens under the row. */
-  readonly below?: UiChild<Msg> | undefined
+  readonly below?: UiSlot<Msg> | undefined
   readonly testId?: string | undefined
 }
 
@@ -80,11 +80,11 @@ export interface SidebarOptions<Msg> {
   readonly onCollapse: Msg
   readonly collapseTestId?: string | undefined
   /** The sidebar's own `···`. */
-  readonly menu?: UiChild<Msg> | undefined
+  readonly menu?: UiSlot<Msg> | undefined
   /** A quiet group of places, at most 4, one word each. */
   readonly nav?: ReadonlyArray<SidebarNavItem<Msg>> | undefined
   /** Layer 1 content above the list, such as a filter field opened from `···`. */
-  readonly top?: UiChild<Msg> | undefined
+  readonly top?: UiSlot<Msg> | undefined
   /** Pinned threads come first. The caller orders them. */
   readonly threads: ReadonlyArray<SidebarThread<Msg>>
   /** Shows skeleton rows in place of the list. */
@@ -92,13 +92,13 @@ export interface SidebarOptions<Msg> {
   /** Two words for an empty list. Defaults to "No threads". */
   readonly emptyLabel?: string | undefined
   /** Replaces the list. */
-  readonly body?: UiChild<Msg> | undefined
+  readonly body?: UiSlot<Msg> | undefined
   /** A last row that loads older threads. */
   readonly more?: { readonly onSelect: Msg; readonly testId?: string | undefined } | undefined
   /** One line above the footer, such as an update that is ready. */
-  readonly notice?: UiChild<Msg> | undefined
+  readonly notice?: UiSlot<Msg> | undefined
   /** The Profile row: an account menu trigger, or a `SidebarProfileRow`. */
-  readonly profile: UiChild<Msg>
+  readonly profile: UiSlot<Msg>
   readonly settings: {
     readonly onSelect?: Msg | undefined
     readonly href?: string | undefined
