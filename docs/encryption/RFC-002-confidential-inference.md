@@ -2,7 +2,7 @@
 
 - **Status:** Normative Draft — Decisive Specification Ready for Adversarial Security Review (Human & AI Agents Welcome)
 - **Date:** 2026-12-08
-- **Supersedes / Completes:** [`RFC-001`](./RFC-001-openagents-encryption-and-pqc.md) `L3` (`pro_tee`) preview & Open Question #7 (browser/mobile TEE verification)
+- **Supersedes / Completes:** [`RFC-001`](./RFC-001-openagents-encryption-and-pqc.md) `L3` (`pro_tee`) confidential-compute layer & browser/mobile attestation verification
 - **Repositories:** `OpenAgentsInc/openagents` · `OpenAgentsInc/psionic` · `OpenAgentsInc/coax` · `OpenAgentsInc/openagents-os`
 - **Companion Specs:**
   - [`RFC-001 · Securing OpenAgents`](./RFC-001-openagents-encryption-and-pqc.md) · [`01 · Assurance Levels & PQC`](./01-assurance-levels-and-pqc-architecture.md) · [`05 · Current Implementation Reference`](./05-implementation-reference.md)
@@ -16,7 +16,7 @@
 
 [`RFC-001`](./RFC-001-openagents-encryption-and-pqc.md) secured **data at rest, data in transit, and multi-device sync** (`oa_loc1:`, `oa_wloc1:`, `oa_v2:`, `OA3E`). **RFC-002 specifies how OpenAgents secures data in use during AI inference (`OACI v1`)** — allowing any client (Desktop, Web, iOS, Android, CLI) to stream prompts and completions over untrusted relays to remote or peer-owned compute providers (**Apple Metal 4, NVIDIA CUDA / CC, AMD ROCm/Vulkan, Google Cloud TPU, and CPU**) with cryptographically verified privacy, weight integrity, memory hygiene, and compute honesty.
 
-Unlike `RFC-001`, which intentionally left seven foundational design questions open for public polling, **RFC-002 locks down every foundational engineering decision upfront**: wire format, KEM/PSK combiner, 4-tier evidence-graded trust ladder, attestation binding formula, provider admission state machine, host/GPU memory zeroization, encrypted L3 cache format, sealed multi-node collectives, compute-integrity receipts, and zero-`.wasm` client verification. External cryptographers and AI security review agents are invited to **attack these concrete specifications** (§12) rather than choose between vague alternatives.
+**RFC-002 specifies every foundational engineering decision upfront** — wire format, KEM/PSK combiner, 4-tier evidence-graded trust ladder, attestation binding formula, provider admission state machine, host/GPU memory zeroization, encrypted L3 cache format, sealed multi-node collectives, compute-integrity receipts, and zero-`.wasm` client verification — so external cryptographers and AI security review agents can directly stress-test and attack concrete specifications (§12).
 
 ### 1.1 Non-Negotiable Principles
 
@@ -270,9 +270,9 @@ Hardware attestation proves **which binary and weights started** — not that ev
 
 ---
 
-## 10. Zero-`.wasm` Cross-Platform Client Verification (Resolving `RFC-001` Question #7)
+## 10. Zero-`.wasm` Cross-Platform Client Verification
 
-`RFC-001` §4 Question #7 asked how browsers and mobile apps should verify hardware attestation quotes locally without trusting an intermediate proxy. **RFC-002 locks down the architecture:**
+To let browsers and mobile apps verify hardware attestation quotes locally without trusting an intermediate attestation proxy or shipping WebAssembly on iOS (`AGENTS.md`), **RFC-002 standardizes a dual-verified client architecture:**
 
 - **Desktop Native / CLI / Daemon / `OpenAgents OS`:** Verify quotes via `#authority` Coax `@coax/att` (`coax/lib/nostr/att.coax` extended with `coax#10` P-256/P-384 + `rsa_verify.coax` + `cbor.coax`).
 - **Web Browser / iOS `WKWebView` / Android:** Verify quotes locally via **zero-`.wasm` pure isomorphic TypeScript** (`packages/shared/src/att-verifier.ts`, promoting and generalizing the already-shipped `packages/agent/src/q/teeQuoteVerifier.ts` for TDX DCAP v4, SEV-SNP v2+, NVIDIA CC SPDM/RIM, Apple App Attest v3 CBOR, and TPM 2.0 quotes/TCG event logs) using standard WebCrypto + `@noble/curves` P-256/P-384.
@@ -300,7 +300,7 @@ Hardware attestation proves **which binary and weights started** — not that ev
 
 ## 12. Adversarial Review Checklist (Attack Surface for Human & AI Security Auditors)
 
-Instead of open foundational polls, we ask external cryptographers, systems engineers, and AI security review agents to try to **break** these concrete claims and report findings (public GitHub Issues tagged `[RFC-002]` for spec attacks; GitHub Private Security Advisories for live vulnerabilities):
+We invite external cryptographers, systems engineers, and AI security review agents to try to **break** these concrete claims and report findings (public GitHub Issues tagged `[RFC-002]` for spec attacks; GitHub Private Security Advisories for live vulnerabilities):
 
 1. **`OA3E` + `HW-PSK` Key-Schedule & Small-Order Safety (§4.2):** Attempt to construct a key-substitution, cross-protocol, small-order P-256/X25519, or transcript-collision attack against `ss_master = BLAKE3-Keyed(transcript_hash, "openagents.oaci.comb.v1" || pq_ss || x_ss || z_hw)`.
 2. **Blind Admission Oracle Leakage (§5.2):** Audit Steps 1–13 for any timing, error-code, or reservation side channel that leaks decrypted prompt token counts, tool presence, or parser failure positions to a colluding relay.

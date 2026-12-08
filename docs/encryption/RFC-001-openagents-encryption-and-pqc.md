@@ -3,7 +3,7 @@
 - **Status:** Open for Public Comment (Human & AI Agent Security Review Welcome)
 - **Date:** 2026-12-07
 - **Repository:** `https://github.com/OpenAgentsInc/openagents` (core primitives in `https://github.com/OpenAgentsInc/coax`)
-- **Companion Specs:** [01 · Assurance Levels & PQC](./01-assurance-levels-and-pqc-architecture.md) · [02 · Cloud KMS & CMEK](./02-cloud-kms-and-cmek-spec.md) · [03 · At-Rest & Synced/Desynced Devices](./03-at-rest-encryption-and-synced-devices.md) · [04 · Implementation Plan](./04-implementation-plan.md) · **[05 · Current Implementation & Source Reference](./05-implementation-reference.md)**
+- **Companion Specs:** [01 · Assurance Levels & PQC](./01-assurance-levels-and-pqc-architecture.md) · [02 · Cloud KMS & CMEK](./02-cloud-kms-and-cmek-spec.md) · [03 · At-Rest & Synced/Desynced Devices](./03-at-rest-encryption-and-synced-devices.md) · [04 · Implementation Plan](./04-implementation-plan.md) · **[05 · Current Implementation & Source Reference](./05-implementation-reference.md)** · **[RFC-002 · Confidential Inference (`OACI v1`)](./RFC-002-confidential-inference.md)**
 
 ---
 
@@ -124,35 +124,48 @@ swiftc -parse apps/ios/Sources/Platform/OpaqueWakeNotification.swift apps/ios/So
 ```
 
 **Suggested review prompt for your security/cryptography agent:**
-> Read `docs/encryption/RFC-001-openagents-encryption-and-pqc.md` and `docs/encryption/01` through `04`. Cross-check the proposed `openagents.e2ee.v3` (`OA3E`) wire format, Cloud KMS envelope design, Passkey PRF onboarding, and offline/desynced key-epoch rotation protocol against `vendor/coax/coax/lib/crypto/`, `apps/web/confect/sync.impl.ts`, and `apps/web/src/client/services/OfflineOutbox.ts`. Identify any subtle cryptographic weaknesses, downgrade vectors, nonce/key-commitment edge cases, or offline-sync race conditions, and answer the Open Questions in §4 of RFC-001.
+> Read `docs/encryption/RFC-001-openagents-encryption-and-pqc.md`, `docs/encryption/RFC-002-confidential-inference.md`, and `docs/encryption/01` through `04`. Cross-check our locked `openagents.e2ee.v3` (`OA3E`) wire format, Cloud KMS envelope design, Passkey PRF onboarding, and offline/desynced key-epoch rotation protocol against `vendor/coax/coax/lib/crypto/`, `apps/web/confect/sync.impl.ts`, and `apps/web/src/client/services/OfflineOutbox.ts`. Identify any subtle cryptographic weaknesses, downgrade vectors, nonce/key-commitment edge cases, or offline-sync race conditions, and stress-test our seven architectural decisions in §4 of RFC-001.
 
 ---
 
-## 4. Open Questions for Public Comment
+## 4. Key Architectural Decisions & Adversarial Review Targets
 
-We specifically invite external cryptographers, systems engineers, and AI review agents to challenge us on these seven design decisions before we freeze the `OA3E` wire format and Confect key tables:
+Rather than leaving foundational choices undecided, we state our concrete engineering position and rationale on each of these seven design points — aligned with our shipped `OA3E`, KMS, and local-encryption implementations — and invite external cryptographers, systems engineers, and AI review agents to challenge any weak assumptions or edge cases:
 
 1. **`OA3E` AEAD & Key Commitment (`Doc 01 §3`):**
-   - We propose `XChaCha20-Poly1305` paired with a 32-byte `BLAKE3-Keyed` commitment tag (`commit_tag`) and per-chunk derived keys, alongside an optional `AES-256-GCM-SIV` suite (`0x0203`).
-   - *Question:* Should we adopt a standard `CTX` tag construction (Chan & Rogaway) directly over the AEAD tag instead of an explicit 32-byte `commit_tag`, or is the explicit `BLAKE3` commitment + per-chunk key derivation strictly cleaner for streaming verification?
-2. **Default Hybrid KEM Level — `ML-KEM-768` vs. `ML-KEM-1024` (`Doc 01 §2`):**
-   - Because `OA3E` wraps a single 32-byte `DEK` per device (rather than per chunk), upgrading from `X25519 + ML-KEM-768` (`1,131 B` capsule) to `X25519 + ML-KEM-1024` (`1,611 B` capsule) adds only **480 bytes per device key-bundle** — zero per-message overhead.
-   - *Question:* Given that `vendor/coax/coax/lib/crypto/ml_kem.coax` already implements `ML-KEM-1024`, should `OA3E` default directly to NIST Level 5 (`ML-KEM-1024`) for `deviceKeyBundles` and sealed vaults, or stay on `ML-KEM-768` (`0x0201`) for ecosystem alignment with TLS 1.3 `X25519MLKEM768`?
+   - **Decision:** Keep `XChaCha20-Poly1305` paired with an **explicit 32-byte `BLAKE3-Keyed` header commitment tag (`commit_tag`) and per-chunk derived subkeys** (`0x0201`/`0x0202`), plus optional `AES-256-GCM` (`0x0203`), rather than collapsing to Chan–Rogaway `CTX` over individual AEAD tags alone.
+   - **Rationale:** In streaming multi-chunk envelopes (long transcripts, large vaults, and `RFC-002` confidential inference streams), a header-level 32-byte `commit_tag` lets receivers verify full 256-bit key-and-header commitment **at chunk 0 before allocating or streaming gigabytes**, keeps commitment security independent of the underlying 128-bit Poly1305/GHASH tag, and composes identically across cipher suites.
+   - **What to stress-test:** Check for any cross-suite confusion, chunk-boundary truncation, or splice attacks across `commit_tag`, `be64(k)`, and `is_final` in `runtime/crypto/pqc_envelope_v3.coax`.
+
+2. **Default Hybrid KEM Level — `ML-KEM-768` (`0x0201`) vs. `ML-KEM-1024` (`0x0202`) (`Doc 01 §2`):**
+   - **Decision:** Use **tiered suite selection** — default to **NIST Level 3 `X25519 + ML-KEM-768` (`0x0201`)** for high-frequency interactive sessions, routine multi-device sync, and Tier 1–3 inference (`RFC-002`), and promote directly to **CNSA 2.0 Level 5 `X25519 + ML-KEM-1024 + ML-DSA-87` (`0x0202`)** for long-lived cryptographic roots (`deviceKeyBundles`, Recovery Kits, sealed vaults, and Tier 4 `tee-gpu`/`tee-cloud` enterprise workloads).
+   - **Rationale:** Because `deviceKeyBundles` and sealed vaults wrap a single `DEK` once per epoch/device, the `+480 B` capsule overhead of `ML-KEM-1024` is effectively free while buying 20–50 year HNDL headroom; meanwhile `0x0201` keeps high-frequency interactive handshakes and zero-`.wasm` browser/iOS pure-TS operations fast and aligned with TLS 1.3 `X25519MLKEM768` across all `19/19` domains.
+   - **What to stress-test:** Verify strict suite-downgrade refusal so a malicious server or relay cannot coerce a `0x0202` vault, key bundle, or Tier 4 session down to `0x0201`.
+
 3. **Passkey PRF & Account Recovery Ergonomics (`Doc 03 §4`):**
-   - Passkey PRF enables zero-seed-phrase 1-tap onboarding on new devices, backed by an optional 24-word Recovery Kit or optional hardware-rate-limited 6-digit Recovery PIN.
-   - *Question:* For users who do **not** save a 24-word key and lose access to their Apple/Google passkey cloud, what is the cleanest verifiable HSM/TEE protocol (e.g., OPAQUE + hardware-attested rate limiter vs. Shamir threshold across trusted contacts/devices) that minimizes lockouts without weakening zero-knowledge guarantees?
+   - **Decision:** Keep **Passkey PRF + 256-bit Crockford Base32 Recovery Kit (`OA-XXXXX-...`)** as the primary zero-knowledge recovery foundation (shipped in `e2ee-key-hierarchy.ts`), and pair it with an **optional opt-in Hardware-Attested TEE Recovery Vault (`OPAQUE` + strictly rate-limited 6-digit PIN sealed inside a `NIP-ATT` `tee-cloud` enclave with 5-attempt lockout)** rather than social Shamir recovery by default.
+   - **Rationale:** Social Shamir secret sharing creates fragile UX and social-engineering vectors for individual developers, whereas an attested TEE rate-limited escrow (following the Signal SVR / Apple iCloud Keychain Escrow model) keeps recovery material zero-knowledge to OpenAgents operators while preventing permanent lockout if a user loses both their passkey cloud and printed Recovery Kit. Users who want zero cloud escrow simply leave PIN recovery disabled.
+   - **What to stress-test:** Enclave rollback resistance for the 5-attempt lockout counter (binding counter state to monotonic hardware/transparency checkpoints under `NIP-ATT`).
+
 4. **Desktop SQLite Encryption Strategy (`Doc 03 §2.2`):**
-   - Desktop uses Node.js's built-in `node:sqlite` (`DatabaseSync`), which does not ship SQLCipher natively.
-   - *Question:* What are the operational and cross-platform packaging trade-offs (macOS universal, Windows ARM64/x64, Linux AppImage) between shipping a tiny Coax-compiled page-level SQLite encryption VFS vs. `better-sqlite3-multiple-ciphers` vs. keeping built-in `node:sqlite` with encrypted columns + encrypted FTS5 sidecar?
+   - **Decision:** **Stay on Node.js's built-in `node:sqlite` (`DatabaseSync`) with shipped `localFieldCipher.ts` (`oa_loc1:` AES-256-GCM field encryption + encrypted/blind-indexed FTS5 sidecar)** as the production baseline, and **do not adopt `better-sqlite3-multiple-ciphers`**. Defer any Coax-compiled page-level VFS to a future opt-in only if full schema/row-count hiding beyond OS FDE (FileVault / BitLocker / LUKS2) becomes required.
+   - **Rationale:** Native third-party SQLite N-API addons (`better-sqlite3-multiple-ciphers`) introduce fragile cross-platform packaging and Electron ABI breaks across macOS universal, Windows x64/ARM64, and Linux AppImage builds. Built-in `node:sqlite` + `oa_loc1:` has zero native addon dependencies, already passes our raw-disk zero-plaintext verification drill (`localAtRestEncryption.test.ts`), and defends sensitive content against unprivileged local malware while the OS volume is unlocked.
+   - **What to stress-test:** Confirm zero plaintext residue in SQLite WAL/SHM frames, `PRAGMA temp_store = MEMORY` sort buffers, or unencrypted index/metadata columns.
+
 5. **`EpochHistoryBox` vs. Re-Encryption & Server Rollback Resistance (`Doc 03 §3 & §5`):**
-   - When a lost device is revoked (`Epoch N -> N+1`), wrapping prior `{ ASK_1..ASK_N }` inside `EpochHistoryBox` lets newly enrolled or catching-up trusted devices decrypt old history in `O(1)` without bulk DB re-encryption, while the revoked device is excluded from `ASK_{N+1}`.
-   - *Question:* Should we add a user-facing "Deep Scrub / Re-encrypt History" background job for high-sensitivity threads, and are there edge cases in verifying the signed `EpochDirectory` hash chain when a client was offline across a device-list fork caused by a malicious server?
+   - **Decision:** **Keep `O(1)` `EpochHistoryBox` as the default device-revocation path (`Epoch N -> N+1`)**, add an **optional user-triggered "Deep Scrub / Re-encrypt Thread" background job** for high-sensitivity conversations, and defend against server-induced device-list forks via **hash-chained, dual-signed (`Ed25519 + ML-DSA-65`) `EpochDirectory` records verified against client-pinned monotonic `(epoch_id, dir_hash)` + optional external transparency/Nostr witnesses**.
+   - **Rationale:** Mandatory full-DB re-encryption on every lost device breaks offline/mobile ergonomics, whereas `EpochHistoryBox` excludes the revoked device from `ASK_{N+1}` immediately in `O(1)`. An explicit per-thread Deep Scrub covers the targeted case where an attacker captured both a revoked device and server ciphertexts, and monotonic `(epoch_id, prev_dir_hash)` pinning prevents silent history/device-list forks.
+   - **What to stress-test:** Race conditions and deterministic resolution (`409 EPOCH_STALE` in `sync.impl.ts`) when two offline devices simultaneously rotate epochs.
+
 6. **Cloud KMS / Enterprise CMEK Cache TTL (`Doc 02 §2 & §5`):**
-   - We propose a 5-minute zeroized RAM DEK cache to keep KMS latency off the hot path and costs minimal.
-   - *Question:* For Enterprise BYOK/CMEK kill-switch SLAs, is a 5-minute cache + explicit webhook/API cache-eviction trigger sufficient, or do enterprise compliance teams expect <= 60-second unwrap TTLs?
-7. **Hardware-Attested TEE Verification From Browsers & Mobile (`Doc 01 §5`, `Doc 04 Wave E5`):**
-   - Verifying Intel TDX / AMD SEV-SNP / NVIDIA CC quote chains directly inside Web/iOS/Android clients requires compact certificate-chain verification and freshness nonces.
-   - *Question:* What is the cleanest minimal verifier architecture (e.g., compiling a `#authority` Coax TDX/SEV-SNP verifier to WASM alongside `ml_kem.coax`) so browsers and phones verify enclave quotes locally without trusting an intermediate attestation proxy?
+   - **Decision:** Enforce a **two-tier zeroized RAM DEK cache TTL** — **5 minutes** for default Pro Cloud KMS (`oa_v2:`), tightened to a **`<= 60-second` hard unwrap TTL + synchronous explicit eviction (`POST /api/teams/:teamId/cmk/evict` + Cloud Audit Log / PubSub revocation hook)** for Enterprise BYOK/CMEK tenants.
+   - **Rationale:** Default Pro tenants get minimal KMS latency and API cost, while Enterprise CMEK customers receive a hard `<= 60 s` worst-case cryptographic kill-switch SLA (`423 Locked`) even if they revoke their CMK directly in GCP/AWS IAM without invoking `/evict` — and sub-second revocation when `/evict` is called.
+   - **What to stress-test:** Zeroization (`Buffer.fill(0)`) under concurrent in-flight requests and multi-instance Cloud Run eviction fanout.
+
+7. **Hardware-Attested TEE Verification From Browsers & Mobile (`Doc 01 §5`, `Doc 04 Wave E5`, [`RFC-002` §10](./RFC-002-confidential-inference.md#10-zero-wasm-cross-platform-client-verification)):**
+   - **Decision:** Run **`#authority` Coax `@coax/att`** natively on Desktop/CLI/Daemon/`OpenAgents OS`, paired with a **zero-`.wasm` pure isomorphic TypeScript verifier (`packages/shared/src/att-verifier.ts`, promoting shipped `packages/agent/src/q/teeQuoteVerifier.ts`)** on Web, iOS `WKWebView`, and Android, differentially KAT-tested bit-for-bit against `@coax/att`.
+   - **Rationale:** Eliminates `.wasm` completely on iOS/WKWebView (`AGENTS.md`), avoids browser WASM/CSP friction, leverages hardware-backed WebCrypto + `@noble/curves` P-256/P-384, and lets every browser and phone verify Intel TDX DCAP v4, AMD SEV-SNP v2+, NVIDIA CC SPDM/RIM, Apple App Attest v3, and TPM 2.0 quotes locally with zero trusted attestation proxy.
+   - **What to stress-test:** Differential fuzzing of ASN.1 X.509, CBOR, and binary quote parsers between `@coax/att` and `att-verifier.ts`.
 
 ---
 
