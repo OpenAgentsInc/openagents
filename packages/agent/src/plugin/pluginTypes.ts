@@ -86,6 +86,10 @@ export interface OaWorkerHarnessPluginOptions {
   readonly searchDbPath?: string | undefined
   /** Optional base directory for sanitized `.jsonl` project transcript mirrors (default: `~/.openagents/projects`, #14256). */
   readonly projectsDir?: string | undefined
+  /** Optional 32-byte Layer 1 at-rest key for `VerifiedMemoryLedger` (`memory/events.jsonl`). */
+  readonly localMemoryEncryptionKey?: Uint8Array | undefined
+  /** Optional 32-byte Layer 1 at-rest key for sanitized `.jsonl` transcript mirrors. */
+  readonly localTranscriptEncryptionKey?: Uint8Array | undefined
   /** Optional base directory for Merkle + 256-bit SimHash workspace structural indexes (default: `~/.openagents/index`, #14258). */
   readonly indexDir?: string | undefined
   /** Optional resolver mapping an OpenCode `sessionID` to its OpenAgents `conversationId` (#14256). */

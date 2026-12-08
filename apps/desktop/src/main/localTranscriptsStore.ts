@@ -10,6 +10,11 @@ import {
   type AudioTranscriptRecord,
   type AudioTranscriptSegment
 } from "@openagentsinc/shared/mode.ts"
+import {
+  isLocalEncryptedField,
+  openLocalField,
+  sealLocalField
+} from "./localEncryptionKeyManager.ts"
 
 export interface SaveLocalTranscriptInput {
   readonly transcriptId?: string | undefined
@@ -58,12 +63,11 @@ interface RawRow {
   created_ms: number
 }
 
-function rowToRecord(row: RawRow): AudioTranscriptRecord {
-  let segments: Array<AudioTranscriptSegment> = []
+function parseSegmentsJson(raw: string): Array<AudioTranscriptSegment> {
   try {
-    const parsed = JSON.parse(row.segments_json)
+    const parsed = JSON.parse(raw)
     if (Array.isArray(parsed)) {
-      segments = parsed.filter(
+      return parsed.filter(
         (s): s is AudioTranscriptSegment =>
           typeof s === "object" &&
           s !== null &&
@@ -73,28 +77,9 @@ function rowToRecord(row: RawRow): AudioTranscriptRecord {
       )
     }
   } catch {
-    segments = []
+    return []
   }
-  return {
-    schema: OA_SCHEMA_AUDIO_TRANSCRIPT,
-    transcriptId: row.transcript_id,
-    mode: row.mode === "pro" ? "pro" : "local",
-    source:
-      row.source === "file" || row.source === "meeting" || row.source === "voice_live"
-        ? row.source
-        : "dictation",
-    modelTier: (row.model_tier as AudioModelTier) || "cohere-transcribe-2-nano",
-    language: row.language || "auto",
-    text: row.text,
-    segments,
-    durationMs: Math.max(0, Math.trunc(row.duration_ms)),
-    costUsdMicros: Math.max(0, Math.trunc(row.cost_usd_micros)),
-    syncState:
-      row.sync_state === "synced" || row.sync_state === "pending_sync"
-        ? row.sync_state
-        : "local_only",
-    createdMs: Math.max(0, Math.trunc(row.created_ms))
-  }
+  return []
 }
 
 function hardenSqlitePermissions(dbPath: string): void {
@@ -115,9 +100,15 @@ function hardenSqlitePermissions(dbPath: string): void {
   }
 }
 
+export interface LocalTranscriptsStoreOptions {
+  readonly localKey?: Uint8Array | undefined
+}
+
 export function createLocalTranscriptsStore(
-  dbPath: string = defaultLocalTranscriptsDbPath()
+  dbPath: string = defaultLocalTranscriptsDbPath(),
+  opts?: LocalTranscriptsStoreOptions | undefined
 ): LocalTranscriptsStore {
+  const localKey = opts?.localKey
   if (dbPath !== ":memory:") {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 })
   }
@@ -126,6 +117,7 @@ export function createLocalTranscriptsStore(
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
     PRAGMA busy_timeout = 5000;
+    PRAGMA secure_delete = ON;
 
     CREATE TABLE IF NOT EXISTS local_transcripts (
       transcript_id TEXT PRIMARY KEY,
@@ -148,6 +140,52 @@ export function createLocalTranscriptsStore(
   `)
   hardenSqlitePermissions(dbPath)
 
+  const aadFor = (id: string): string => `transcripts.sqlite\0local_transcripts\0${id}`
+
+  const sealCol = (id: string, plain: string): string =>
+    localKey ? sealLocalField(localKey, aadFor(id), plain) : plain
+
+  const openCol = (id: string, stored: string): string => {
+    if (!isLocalEncryptedField(stored)) return stored
+    if (!localKey) {
+      throw new Error("Encrypted transcripts.sqlite row requires localKey")
+    }
+    return openLocalField(localKey, aadFor(id), stored)
+  }
+
+  const migrateRowStmt = db.prepare(
+    "UPDATE local_transcripts SET text = ?, segments_json = ? WHERE transcript_id = ?"
+  )
+
+  const rowToRecord = (row: RawRow): AudioTranscriptRecord => {
+    const id = row.transcript_id
+    const text = openCol(id, row.text)
+    const segmentsJson = openCol(id, row.segments_json)
+    if (localKey && (!isLocalEncryptedField(row.text) || !isLocalEncryptedField(row.segments_json))) {
+      migrateRowStmt.run(sealCol(id, text), sealCol(id, segmentsJson), id)
+    }
+    return {
+      schema: OA_SCHEMA_AUDIO_TRANSCRIPT,
+      transcriptId: id,
+      mode: row.mode === "pro" ? "pro" : "local",
+      source:
+        row.source === "file" || row.source === "meeting" || row.source === "voice_live"
+          ? row.source
+          : "dictation",
+      modelTier: (row.model_tier as AudioModelTier) || "cohere-transcribe-2-nano",
+      language: row.language || "auto",
+      text,
+      segments: parseSegmentsJson(segmentsJson),
+      durationMs: Math.max(0, Math.trunc(row.duration_ms)),
+      costUsdMicros: Math.max(0, Math.trunc(row.cost_usd_micros)),
+      syncState:
+        row.sync_state === "synced" || row.sync_state === "pending_sync"
+          ? row.sync_state
+          : "local_only",
+      createdMs: Math.max(0, Math.trunc(row.created_ms))
+    }
+  }
+
   const insertStmt = db.prepare(`
     INSERT OR REPLACE INTO local_transcripts (
       transcript_id, mode, source, model_tier, language, text,
@@ -160,6 +198,9 @@ export function createLocalTranscriptsStore(
   )
   const listBySyncStmt = db.prepare(
     "SELECT * FROM local_transcripts WHERE sync_state = ? ORDER BY created_ms DESC LIMIT ?"
+  )
+  const listAllUnboundedStmt = db.prepare(
+    "SELECT * FROM local_transcripts ORDER BY created_ms DESC"
   )
   const searchStmt = db.prepare(
     "SELECT * FROM local_transcripts WHERE LOWER(text) LIKE ? ORDER BY created_ms DESC LIMIT ?"
@@ -187,14 +228,15 @@ export function createLocalTranscriptsStore(
       const syncState = input.syncState ?? "local_only"
       const language = (input.language ?? "auto").trim() || "auto"
       // Local transcripts strictly cost $0.00 (Local Zero-Spend Law)
+      const segmentsJson = JSON.stringify(segments)
       insertStmt.run(
         id,
         "local",
         input.source,
         input.modelTier,
         language,
-        input.text,
-        JSON.stringify(segments),
+        sealCol(id, input.text),
+        sealCol(id, segmentsJson),
         durationMs,
         0,
         syncState,
@@ -233,6 +275,21 @@ export function createLocalTranscriptsStore(
       const clean = query.trim().toLowerCase()
       if (!clean) return []
       const capped = Math.max(1, Math.min(200, Math.trunc(limit)))
+      if (localKey) {
+        const rows = listAllUnboundedStmt.all() as unknown as Array<RawRow>
+        const matches: Array<AudioTranscriptRecord> = []
+        for (const row of rows) {
+          const rec = rowToRecord(row)
+          if (
+            rec.text.toLowerCase().includes(clean) ||
+            rec.segments.some((s) => s.text.toLowerCase().includes(clean))
+          ) {
+            matches.push(rec)
+            if (matches.length >= capped) break
+          }
+        }
+        return matches
+      }
       const rows = searchStmt.all(`%${clean}%`, capped) as unknown as Array<RawRow>
       return rows.map(rowToRecord)
     },
@@ -251,6 +308,11 @@ export function createLocalTranscriptsStore(
     },
 
     close: () => {
+      try {
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE);")
+      } catch {
+        // best-effort checkpoint
+      }
       db.close()
     }
   }

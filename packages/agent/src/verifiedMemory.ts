@@ -17,6 +17,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { isLocalEncryptedField, openLocalField, sealLocalField } from "./localFieldCipher.ts"
 
 export type MemoryScope = "user" | "project" | "session"
 export type MemoryOp = "remember" | "revise" | "forget"
@@ -148,11 +149,28 @@ const canonicalProjectRoot = (raw?: string | undefined): string | undefined => {
   }
 }
 
+export interface VerifiedMemoryLedgerOptions {
+  readonly localEncryptionKey?: Uint8Array | undefined
+}
+
+const memoryEventAad = (seq: number, hash: string): string =>
+  `memory/events.jsonl\0${seq}\0${hash}`
+
 export class VerifiedMemoryLedger {
   readonly logPath: string
+  private readonly localEncryptionKey: Uint8Array | undefined
 
-  constructor(logPath?: string | undefined) {
+  constructor(logPath?: string | undefined, opts?: VerifiedMemoryLedgerOptions | undefined) {
     this.logPath = logPath && logPath.trim().length > 0 ? path.resolve(logPath.trim()) : defaultMemoryLogPath()
+    this.localEncryptionKey = opts?.localEncryptionKey
+  }
+
+  private openStoredField(raw: string, aad: string): string {
+    if (!isLocalEncryptedField(raw)) return raw
+    if (!this.localEncryptionKey) {
+      throw new Error("Encrypted memory ledger requires localEncryptionKey")
+    }
+    return openLocalField(this.localEncryptionKey, aad, raw)
   }
 
   verifyAndLoad(): MemoryVerifyResult {
@@ -193,27 +211,53 @@ export class VerifiedMemoryLedger {
         }
       }
       const rec = parsed as Record<string, unknown>
+      const expectedSeq = i + 1
+      const seq = Number(rec["seq"] ?? 0)
+      const hashStr = String(rec["hash"] ?? "")
+      const aad = memoryEventAad(seq, hashStr)
+      let keyPlain: string
+      let valuePlain: string
+      let projectRootPlain: string | undefined
+      let sessionIdPlain: string | undefined
+      try {
+        keyPlain = this.openStoredField(String(rec["key"] ?? ""), aad)
+        valuePlain = this.openStoredField(String(rec["value"] ?? ""), aad)
+        if (typeof rec["projectRoot"] === "string" && rec["projectRoot"].length > 0) {
+          projectRootPlain = this.openStoredField(rec["projectRoot"], aad)
+        }
+        if (typeof rec["sessionId"] === "string" && rec["sessionId"].length > 0) {
+          sessionIdPlain = this.openStoredField(rec["sessionId"], aad)
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          tamperedAtSeq: expectedSeq,
+          error: `Decryption failed at memory ledger seq ${expectedSeq}: ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+          events: []
+        }
+      }
       const ev: VerifiedMemoryEvent = {
-        seq: Number(rec["seq"] ?? 0),
+        seq,
         prevHash: String(rec["prevHash"] ?? ""),
-        hash: String(rec["hash"] ?? ""),
+        hash: hashStr,
         op: (rec["op"] === "revise" || rec["op"] === "forget" ? rec["op"] : "remember") as MemoryOp,
         scope: (rec["scope"] === "project" || rec["scope"] === "session" ? rec["scope"] : "user") as MemoryScope,
-        key: String(rec["key"] ?? ""),
-        value: String(rec["value"] ?? ""),
+        key: keyPlain,
+        value: valuePlain,
         version: Number(rec["version"] ?? 0),
         ...(rec["reason"] === "correction" || rec["reason"] === "update" || rec["reason"] === "resolve"
           ? { reason: rec["reason"] as MemoryReviseReason }
           : {}),
-        ...(typeof rec["projectRoot"] === "string" && rec["projectRoot"].length > 0
-          ? { projectRoot: rec["projectRoot"] }
+        ...(projectRootPlain !== undefined && projectRootPlain.length > 0
+          ? { projectRoot: projectRootPlain }
           : {}),
-        ...(typeof rec["sessionId"] === "string" && rec["sessionId"].length > 0
-          ? { sessionId: rec["sessionId"] }
+        ...(sessionIdPlain !== undefined && sessionIdPlain.length > 0
+          ? { sessionId: sessionIdPlain }
           : {}),
         recordedAt: String(rec["recordedAt"] ?? "")
       }
-      const expectedSeq = i + 1
       const { hash, ...body } = ev
       const recomputed = computeMemoryEventHash(body)
       if (ev.seq !== expectedSeq || ev.prevHash !== expectedPrev || hash !== recomputed) {
@@ -230,12 +274,48 @@ export class VerifiedMemoryLedger {
     return { ok: true, events }
   }
 
+  private serializeEventForDisk(ev: VerifiedMemoryEvent): string {
+    const encKey = this.localEncryptionKey
+    if (!encKey) {
+      return JSON.stringify(ev)
+    }
+    const aad = memoryEventAad(ev.seq, ev.hash)
+    const encrypted: VerifiedMemoryEvent = {
+      ...ev,
+      key: sealLocalField(encKey, aad, ev.key),
+      value: sealLocalField(encKey, aad, ev.value),
+      ...(ev.projectRoot !== undefined
+        ? { projectRoot: sealLocalField(encKey, aad, ev.projectRoot) }
+        : {}),
+      ...(ev.sessionId !== undefined
+        ? { sessionId: sealLocalField(encKey, aad, ev.sessionId) }
+        : {})
+    }
+    return JSON.stringify(encrypted)
+  }
+
   private persistEventsAtomic(events: ReadonlyArray<VerifiedMemoryEvent>): void {
     const dir = path.dirname(this.logPath)
-    fs.mkdirSync(dir, { recursive: true })
-    const content = events.map((ev) => JSON.stringify(ev)).join("\n") + (events.length > 0 ? "\n" : "")
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    if (process.platform !== "win32") {
+      try {
+        fs.chmodSync(dir, 0o700)
+      } catch {
+        // best-effort on platforms without POSIX chmod
+      }
+    }
+    const content =
+      events.map((ev) => this.serializeEventForDisk(ev)).join("\n") +
+      (events.length > 0 ? "\n" : "")
     const tmpPath = `${this.logPath}.${process.pid}.${Date.now()}.tmp`
     fs.writeFileSync(tmpPath, content, { encoding: "utf8", mode: 0o600 })
+    if (process.platform !== "win32") {
+      try {
+        fs.chmodSync(tmpPath, 0o600)
+      } catch {
+        // best-effort
+      }
+    }
     fs.renameSync(tmpPath, this.logPath)
   }
 

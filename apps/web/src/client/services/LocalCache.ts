@@ -5,6 +5,11 @@ import type { DesktopHostsResponse } from "@openagentsinc/shared/desktop-host.ts
 import type { SandboxEnvironment } from "@openagentsinc/shared/environments.ts"
 import type { ImageAttachment, SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { BrowserStorage } from "./BrowserStorage.ts"
+import {
+  isWebLocalEncryptedEnvelope,
+  webLocalCrypto,
+  type WebLocalCryptoController
+} from "./WebLocalCrypto.ts"
 
 const DEFAULT_DB_NAME = "openagents_sync_cache_v1"
 const STORE_NAME = "kv"
@@ -96,6 +101,7 @@ export const clearWorkspaceContextHint = (): void => {
   BrowserStorage.removeItem(WORKSPACE_CONTEXT_STORAGE_KEY)
   BrowserStorage.removeItem(SESSION_ENV_STORAGE_KEY)
   BrowserStorage.removeItem(LAST_ACCOUNT_STORAGE_KEY)
+  webLocalCrypto.clearKey()
 }
 
 interface SessionEnvHintMap {
@@ -418,8 +424,16 @@ const makeMemoryBackend = (): LocalCacheApi => {
   })
 }
 
-const makeIndexedDbBackend = (dbName = DEFAULT_DB_NAME): LocalCacheApi => {
+export interface LocalCacheIndexedDbOptions {
+  readonly crypto?: WebLocalCryptoController | undefined
+}
+
+const makeIndexedDbBackend = (
+  dbName = DEFAULT_DB_NAME,
+  opts?: LocalCacheIndexedDbOptions | undefined
+): LocalCacheApi => {
   const memoryFallback = makeMemoryBackend()
+  const cryptoCtrl = opts?.crypto ?? webLocalCrypto
   let dbPromise: Promise<IDBDatabase | null> | null = null
 
   const openDb = (): Promise<IDBDatabase | null> => {
@@ -449,33 +463,78 @@ const makeIndexedDbBackend = (dbName = DEFAULT_DB_NAME): LocalCacheApi => {
     return dbPromise
   }
 
+  const putRawRecord = async (record: CacheRecord<unknown>): Promise<void> => {
+    const db = await openDb()
+    if (!db) return
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(STORE_NAME, "readwrite")
+        tx.objectStore(STORE_NAME).put(record)
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => resolve()
+        tx.onabort = () => resolve()
+      } catch {
+        resolve()
+      }
+    })
+  }
+
+  const migrateLegacyPlaintextRecord = async (rec: CacheRecord<unknown>): Promise<void> => {
+    if (!cryptoCtrl.hasActiveKey() || isWebLocalEncryptedEnvelope(rec.value)) return
+    try {
+      const sealed = await cryptoCtrl.encryptJson(dbName, rec.key, rec.value)
+      await putRawRecord({
+        key: rec.key,
+        accountId: rec.accountId,
+        kind: rec.kind,
+        value: sealed,
+        updatedAtMs: rec.updatedAtMs
+      })
+    } catch {
+      // best-effort background migration
+    }
+  }
+
   const readRecord = async <T>(
     accountId: string,
     kind: string,
     subKey?: string
-  ): Promise<T | null> => {
+  ): Promise<{ readonly idbAvailable: boolean; readonly value: T | null }> => {
     const cleanAcct = accountId.trim()
-    if (cleanAcct.length === 0) return null
+    if (cleanAcct.length === 0) return { idbAvailable: true, value: null }
+    await cryptoCtrl.ensureInitializedFromNativeBridge().catch(() => false)
     const db = await openDb()
-    if (!db) return null
-    return await new Promise<T | null>((resolve) => {
+    if (!db) return { idbAvailable: false, value: null }
+    const rawRec = await new Promise<CacheRecord<unknown> | null>((resolve) => {
       try {
         const tx = db.transaction(STORE_NAME, "readonly")
         const store = tx.objectStore(STORE_NAME)
         const req = store.get(makeKey(cleanAcct, kind, subKey))
         req.onsuccess = () => {
-          const rec = req.result as CacheRecord<T> | undefined
-          if (!rec || rec.accountId !== cleanAcct) {
-            resolve(null)
-          } else {
-            resolve(rec.value)
-          }
+          const rec = req.result as CacheRecord<unknown> | undefined
+          resolve(rec && rec.accountId === cleanAcct ? rec : null)
         }
         req.onerror = () => resolve(null)
       } catch {
         resolve(null)
       }
     })
+    if (!rawRec) return { idbAvailable: true, value: null }
+    if (isWebLocalEncryptedEnvelope(rawRec.value)) {
+      if (!cryptoCtrl.hasActiveKey()) {
+        return { idbAvailable: true, value: null }
+      }
+      try {
+        const plain = await cryptoCtrl.decryptJson<T>(dbName, rawRec.key, rawRec.value)
+        return { idbAvailable: true, value: plain }
+      } catch {
+        return { idbAvailable: true, value: null }
+      }
+    }
+    if (cryptoCtrl.hasActiveKey()) {
+      await migrateLegacyPlaintextRecord(rawRec)
+    }
+    return { idbAvailable: true, value: rawRec.value as T }
   }
 
   const writeRecord = async <T>(
@@ -486,26 +545,19 @@ const makeIndexedDbBackend = (dbName = DEFAULT_DB_NAME): LocalCacheApi => {
   ): Promise<void> => {
     const cleanAcct = accountId.trim()
     if (cleanAcct.length === 0) return
+    await cryptoCtrl.ensureInitializedFromNativeBridge().catch(() => false)
     const db = await openDb()
     if (!db) return
-    await new Promise<void>((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, "readwrite")
-        const store = tx.objectStore(STORE_NAME)
-        const record: CacheRecord<T> = {
-          key: makeKey(cleanAcct, kind, subKey),
-          accountId: cleanAcct,
-          kind,
-          value,
-          updatedAtMs: Date.now()
-        }
-        store.put(record)
-        tx.oncomplete = () => resolve()
-        tx.onerror = () => resolve()
-        tx.onabort = () => resolve()
-      } catch {
-        resolve()
-      }
+    const recordKey = makeKey(cleanAcct, kind, subKey)
+    const persistedValue: unknown = cryptoCtrl.hasActiveKey()
+      ? await cryptoCtrl.encryptJson(dbName, recordKey, value)
+      : value
+    await putRawRecord({
+      key: recordKey,
+      accountId: cleanAcct,
+      kind,
+      value: persistedValue,
+      updatedAtMs: Date.now()
     })
   }
 
@@ -537,25 +589,26 @@ const makeIndexedDbBackend = (dbName = DEFAULT_DB_NAME): LocalCacheApi => {
   ): Promise<ReadonlyArray<T> | null> => {
     const cleanAcct = accountId.trim()
     if (cleanAcct.length === 0) return []
+    await cryptoCtrl.ensureInitializedFromNativeBridge().catch(() => false)
     const db = await openDb()
     if (!db) return null
-    return await new Promise<ReadonlyArray<T> | null>((resolve) => {
+    const rawRecords = await new Promise<Array<CacheRecord<unknown>> | null>((resolve) => {
       try {
         const tx = db.transaction(STORE_NAME, "readonly")
         const store = tx.objectStore(STORE_NAME)
         const index = store.index(ACCOUNT_INDEX)
-        const items: Array<T> = []
+        const recs: Array<CacheRecord<unknown>> = []
         const cursorReq = index.openCursor(IDBKeyRange.only(cleanAcct))
         cursorReq.onsuccess = () => {
           const cursor = cursorReq.result
           if (cursor) {
-            const rec = cursor.value as CacheRecord<T> | undefined
+            const rec = cursor.value as CacheRecord<unknown> | undefined
             if (rec && rec.accountId === cleanAcct && rec.kind === kind) {
-              items.push(rec.value)
+              recs.push(rec)
             }
             cursor.continue()
           } else {
-            resolve(items)
+            resolve(recs)
           }
         }
         cursorReq.onerror = () => resolve(null)
@@ -563,6 +616,24 @@ const makeIndexedDbBackend = (dbName = DEFAULT_DB_NAME): LocalCacheApi => {
         resolve(null)
       }
     })
+    if (rawRecords === null) return null
+    const items: Array<T> = []
+    for (const rec of rawRecords) {
+      if (isWebLocalEncryptedEnvelope(rec.value)) {
+        if (!cryptoCtrl.hasActiveKey()) continue
+        try {
+          items.push(await cryptoCtrl.decryptJson<T>(dbName, rec.key, rec.value))
+        } catch {
+          // fail closed on tampered or wrong-key entry
+        }
+      } else {
+        items.push(rec.value as T)
+        if (cryptoCtrl.hasActiveKey()) {
+          await migrateLegacyPlaintextRecord(rec)
+        }
+      }
+    }
+    return items
   }
 
   const clearAccountKindRecords = async (
@@ -645,11 +716,8 @@ const makeIndexedDbBackend = (dbName = DEFAULT_DB_NAME): LocalCacheApi => {
     backend: "indexeddb",
     getConversations: (accountId) =>
       Effect.promise(async () => {
-        const fromIdb = await readRecord<ReadonlyArray<ConversationSummary>>(
-          accountId,
-          "conversations"
-        )
-        if (fromIdb !== null) return fromIdb
+        const res = await readRecord<ReadonlyArray<ConversationSummary>>(accountId, "conversations")
+        if (res.idbAvailable) return res.value
         return await Effect.runPromise(memoryFallback.getConversations(accountId))
       }),
     setConversations: (accountId, conversations) =>
@@ -659,8 +727,8 @@ const makeIndexedDbBackend = (dbName = DEFAULT_DB_NAME): LocalCacheApi => {
       }),
     getSnapshot: (accountId, sessionId) =>
       Effect.promise(async () => {
-        const fromIdb = await readRecord<SessionSnapshot>(accountId, "snapshot", sessionId)
-        if (fromIdb !== null) return fromIdb
+        const res = await readRecord<SessionSnapshot>(accountId, "snapshot", sessionId)
+        if (res.idbAvailable) return res.value
         return await Effect.runPromise(memoryFallback.getSnapshot(accountId, sessionId))
       }),
     setSnapshot: (accountId, sessionId, snapshot) =>
@@ -670,11 +738,8 @@ const makeIndexedDbBackend = (dbName = DEFAULT_DB_NAME): LocalCacheApi => {
       }),
     getEnvironments: (accountId) =>
       Effect.promise(async () => {
-        const fromIdb = await readRecord<ReadonlyArray<SandboxEnvironment>>(
-          accountId,
-          "environments"
-        )
-        if (fromIdb !== null) return fromIdb
+        const res = await readRecord<ReadonlyArray<SandboxEnvironment>>(accountId, "environments")
+        if (res.idbAvailable) return res.value
         return await Effect.runPromise(memoryFallback.getEnvironments(accountId))
       }),
     setEnvironments: (accountId, environments) =>
@@ -684,8 +749,8 @@ const makeIndexedDbBackend = (dbName = DEFAULT_DB_NAME): LocalCacheApi => {
       }),
     getDesktopHosts: (accountId) =>
       Effect.promise(async () => {
-        const fromIdb = await readRecord<DesktopHostsResponse>(accountId, "desktopHosts")
-        if (fromIdb !== null) return fromIdb
+        const res = await readRecord<DesktopHostsResponse>(accountId, "desktopHosts")
+        if (res.idbAvailable) return res.value
         return await Effect.runPromise(memoryFallback.getDesktopHosts(accountId))
       }),
     setDesktopHosts: (accountId, data) =>
@@ -722,8 +787,8 @@ const makeIndexedDbBackend = (dbName = DEFAULT_DB_NAME): LocalCacheApi => {
       }),
     getDraft: (accountId, sessionId) =>
       Effect.promise(async () => {
-        const fromIdb = await readRecord<PersistedDraftRecord>(accountId, "draft", sessionId)
-        if (fromIdb !== null) return fromIdb
+        const res = await readRecord<PersistedDraftRecord>(accountId, "draft", sessionId)
+        if (res.idbAvailable) return res.value
         return await Effect.runPromise(memoryFallback.getDraft(accountId, sessionId))
       }),
     setDraft: (accountId, sessionId, draft) =>
@@ -738,8 +803,8 @@ const makeIndexedDbBackend = (dbName = DEFAULT_DB_NAME): LocalCacheApi => {
       }),
     getPromptStash: (accountId) =>
       Effect.promise(async () => {
-        const fromIdb = await readRecord<ReadonlyArray<PromptStashEntry>>(accountId, "promptStash")
-        if (fromIdb !== null) return fromIdb
+        const res = await readRecord<ReadonlyArray<PromptStashEntry>>(accountId, "promptStash")
+        if (res.idbAvailable) return res.value
         return await Effect.runPromise(memoryFallback.getPromptStash(accountId))
       }),
     setPromptStash: (accountId, entries) =>
@@ -749,8 +814,8 @@ const makeIndexedDbBackend = (dbName = DEFAULT_DB_NAME): LocalCacheApi => {
       }),
     getComposerDispatchMode: (accountId) =>
       Effect.promise(async () => {
-        const fromIdb = await readRecord<ComposerDispatchMode>(accountId, "composerDispatchMode")
-        if (fromIdb !== null) return fromIdb
+        const res = await readRecord<ComposerDispatchMode>(accountId, "composerDispatchMode")
+        if (res.idbAvailable) return res.value
         return await Effect.runPromise(memoryFallback.getComposerDispatchMode(accountId))
       }),
     setComposerDispatchMode: (accountId, mode) =>
@@ -780,6 +845,7 @@ const makeIndexedDbBackend = (dbName = DEFAULT_DB_NAME): LocalCacheApi => {
     clearAll: () =>
       Effect.promise(async () => {
         writeStorageHint(null)
+        cryptoCtrl.clearKey()
         await Effect.runPromise(memoryFallback.clearAll())
         await clearAllRecords()
       })

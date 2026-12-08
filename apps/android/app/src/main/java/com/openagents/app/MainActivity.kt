@@ -260,7 +260,8 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
         sessionBridge.activeConversationId?.takeIf { it.isNotEmpty() }?.let {
             initMeta.put("initialConversationId", it)
         }
-        return buildBootstrapScriptForMeta(initMeta.toString(), bridgeAuthToken)
+        val localStorageKeyB64 = authManager.getOrCreateLocalWebViewDbKeyBase64()
+        return buildBootstrapScriptForMeta(initMeta.toString(), bridgeAuthToken, localStorageKeyB64)
     }
 
     private fun forbiddenResponse(): WebResourceResponse = WebResourceResponse(
@@ -592,11 +593,24 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
             }
         }
 
-        fun buildBootstrapScriptForMeta(initJson: String, bridgeToken: String): String = """
+        fun buildBootstrapScriptForMeta(
+            initJson: String,
+            bridgeToken: String,
+            localStorageKeyB64: String? = null,
+        ): String {
+            val cleanLocalKey = localStorageKeyB64?.trim()?.takeIf {
+                it.isNotEmpty() && it.matches(Regex("^[A-Za-z0-9+/=_-]+$"))
+            }
+            val localKeyLine = if (cleanLocalKey != null) {
+                "  window.__OA_LOCAL_STORAGE_KEY_B64__ = \"$cleanLocalKey\";\n"
+            } else {
+                ""
+            }
+            return """
             (function() {
               if (window.__OA_ANDROID_BOOTSTRAPPED__ === true) return;
               window.__OA_ANDROID_BOOTSTRAPPED__ = true;
-              var nativeBridge = window.$NATIVE_BRIDGE_GLOBAL;
+            ${localKeyLine}              var nativeBridge = window.$NATIVE_BRIDGE_GLOBAL;
               try { delete window.$NATIVE_BRIDGE_GLOBAL; } catch (_) {}
               var bridgeToken = "$bridgeToken";
               if (nativeBridge) {
@@ -628,6 +642,7 @@ class MainActivity : ComponentActivity(), AndroidHostActions {
               };
             })();
         """.trimIndent()
+        }
 
         fun mimeTypeForPath(path: String): String {
             val ext = path.substringAfterLast('.', "").lowercase()

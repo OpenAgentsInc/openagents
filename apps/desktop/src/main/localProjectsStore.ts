@@ -4,6 +4,11 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import {
+  isLocalEncryptedField,
+  openLocalField,
+  sealLocalField
+} from "./localEncryptionKeyManager.ts"
 
 export type LocalSyncState = "local_only" | "pending_sync" | "synced"
 
@@ -149,9 +154,15 @@ function hardenSqlitePermissions(dbPath: string): void {
   }
 }
 
+export interface LocalProjectsStoreOptions {
+  readonly localKey?: Uint8Array | undefined
+}
+
 export function createLocalProjectsStore(
-  dbPath: string = defaultLocalProjectsDbPath()
+  dbPath: string = defaultLocalProjectsDbPath(),
+  opts?: LocalProjectsStoreOptions | undefined
 ): LocalProjectsStore {
+  const localKey = opts?.localKey
   if (dbPath !== ":memory:") {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 })
   }
@@ -161,6 +172,7 @@ export function createLocalProjectsStore(
     PRAGMA synchronous = NORMAL;
     PRAGMA busy_timeout = 5000;
     PRAGMA foreign_keys = ON;
+    PRAGMA secure_delete = ON;
 
     CREATE TABLE IF NOT EXISTS local_projects (
       project_id TEXT PRIMARY KEY,
@@ -212,66 +224,170 @@ export function createLocalProjectsStore(
   `)
   hardenSqlitePermissions(dbPath)
 
-  const rowToProject = (row: Record<string, unknown>): LocalProjectRecord => ({
-    projectId: String(row["project_id"]),
-    name: String(row["name"]),
-    folders: safeParseStringArray(String(row["folders_json"] ?? "[]")),
-    instructions: String(row["instructions"] ?? ""),
-    threadIds: safeParseStringArray(String(row["thread_ids_json"] ?? "[]")),
-    syncState: normalizeSyncState(row["sync_state"]),
-    remoteProjectId:
-      typeof row["remote_project_id"] === "string" ? row["remote_project_id"] : null,
-    createdMs: Number(row["created_ms"] ?? 0),
-    updatedMs: Number(row["updated_ms"] ?? 0)
-  })
+  const aadFor = (table: string, id: string): string => `projects.sqlite\0${table}\0${id}`
 
-  const rowToLibrary = (row: Record<string, unknown>): LocalLibraryItemRecord => ({
-    itemId: String(row["item_id"]),
-    projectId: String(row["project_id"]),
-    title: String(row["title"]),
-    kind:
-      row["kind"] === "spec" || row["kind"] === "artifact" ? row["kind"] : "note",
-    mimeType: String(row["mime_type"] ?? "text/markdown"),
-    content: String(row["content"] ?? ""),
-    revision: Math.max(1, Number(row["revision"] ?? 1)),
-    syncState: normalizeSyncState(row["sync_state"]),
-    updatedMs: Number(row["updated_ms"] ?? 0)
-  })
+  const sealCol = (table: string, id: string, plain: string): string =>
+    localKey ? sealLocalField(localKey, aadFor(table, id), plain) : plain
 
-  const rowToWork = (row: Record<string, unknown>): LocalWorkItemRecord => ({
-    workItemId: String(row["work_item_id"]),
-    projectId: String(row["project_id"]),
-    title: String(row["title"]),
-    kind:
-      row["kind"] === "initiative" || row["kind"] === "milestone" || row["kind"] === "decision"
-        ? row["kind"]
-        : "work",
-    state:
-      row["state"] === "in_progress" || row["state"] === "done" || row["state"] === "cut"
-        ? row["state"]
-        : "open",
-    disposition:
-      row["disposition"] === "keep_reduced" ||
-      row["disposition"] === "defer" ||
-      row["disposition"] === "cut"
-        ? row["disposition"]
-        : "keep_full",
-    syncState: normalizeSyncState(row["sync_state"]),
-    updatedMs: Number(row["updated_ms"] ?? 0)
-  })
+  const openCol = (table: string, id: string, stored: string): string => {
+    if (!isLocalEncryptedField(stored)) return stored
+    if (!localKey) {
+      throw new Error(`Encrypted projects.sqlite column in ${table} requires localKey`)
+    }
+    return openLocalField(localKey, aadFor(table, id), stored)
+  }
 
-  const rowToRoutine = (row: Record<string, unknown>): LocalRoutineRecord => ({
-    routineId: String(row["routine_id"]),
-    projectId: typeof row["project_id"] === "string" ? row["project_id"] : null,
-    name: String(row["name"]),
-    scheduleCron: String(row["schedule_cron"]),
-    prompt: String(row["prompt"]),
-    cwd: String(row["cwd"]),
-    enabled: Number(row["enabled"] ?? 0) === 1,
-    lastRunMs: typeof row["last_run_ms"] === "number" ? row["last_run_ms"] : null,
-    syncState: normalizeSyncState(row["sync_state"]),
-    updatedMs: Number(row["updated_ms"] ?? 0)
-  })
+  const migrateProjectStmt = db.prepare(`
+    UPDATE local_projects
+       SET name = ?, folders_json = ?, instructions = ?, thread_ids_json = ?
+     WHERE project_id = ?
+  `)
+  const migrateLibStmt = db.prepare(`
+    UPDATE local_library_items
+       SET title = ?, content = ?
+     WHERE item_id = ?
+  `)
+  const migrateWorkStmt = db.prepare(`
+    UPDATE local_work_items
+       SET title = ?
+     WHERE work_item_id = ?
+  `)
+  const migrateRoutineStmt = db.prepare(`
+    UPDATE local_routines
+       SET name = ?, prompt = ?, cwd = ?
+     WHERE routine_id = ?
+  `)
+
+  const rowToProject = (row: Record<string, unknown>): LocalProjectRecord => {
+    const projectId = String(row["project_id"])
+    const rawName = String(row["name"])
+    const rawFolders = String(row["folders_json"] ?? "[]")
+    const rawInstructions = String(row["instructions"] ?? "")
+    const rawThreads = String(row["thread_ids_json"] ?? "[]")
+    const name = openCol("local_projects", projectId, rawName)
+    const foldersJson = openCol("local_projects", projectId, rawFolders)
+    const instructions = openCol("local_projects", projectId, rawInstructions)
+    const threadIdsJson = openCol("local_projects", projectId, rawThreads)
+    if (
+      localKey &&
+      (!isLocalEncryptedField(rawName) ||
+        !isLocalEncryptedField(rawFolders) ||
+        !isLocalEncryptedField(rawInstructions) ||
+        !isLocalEncryptedField(rawThreads))
+    ) {
+      migrateProjectStmt.run(
+        sealCol("local_projects", projectId, name),
+        sealCol("local_projects", projectId, foldersJson),
+        sealCol("local_projects", projectId, instructions),
+        sealCol("local_projects", projectId, threadIdsJson),
+        projectId
+      )
+    }
+    return {
+      projectId,
+      name,
+      folders: safeParseStringArray(foldersJson),
+      instructions,
+      threadIds: safeParseStringArray(threadIdsJson),
+      syncState: normalizeSyncState(row["sync_state"]),
+      remoteProjectId:
+        typeof row["remote_project_id"] === "string" ? row["remote_project_id"] : null,
+      createdMs: Number(row["created_ms"] ?? 0),
+      updatedMs: Number(row["updated_ms"] ?? 0)
+    }
+  }
+
+  const rowToLibrary = (row: Record<string, unknown>): LocalLibraryItemRecord => {
+    const itemId = String(row["item_id"])
+    const rawTitle = String(row["title"])
+    const rawContent = String(row["content"] ?? "")
+    const title = openCol("local_library_items", itemId, rawTitle)
+    const content = openCol("local_library_items", itemId, rawContent)
+    if (localKey && (!isLocalEncryptedField(rawTitle) || !isLocalEncryptedField(rawContent))) {
+      migrateLibStmt.run(
+        sealCol("local_library_items", itemId, title),
+        sealCol("local_library_items", itemId, content),
+        itemId
+      )
+    }
+    return {
+      itemId,
+      projectId: String(row["project_id"]),
+      title,
+      kind:
+        row["kind"] === "spec" || row["kind"] === "artifact" ? row["kind"] : "note",
+      mimeType: String(row["mime_type"] ?? "text/markdown"),
+      content,
+      revision: Math.max(1, Number(row["revision"] ?? 1)),
+      syncState: normalizeSyncState(row["sync_state"]),
+      updatedMs: Number(row["updated_ms"] ?? 0)
+    }
+  }
+
+  const rowToWork = (row: Record<string, unknown>): LocalWorkItemRecord => {
+    const workItemId = String(row["work_item_id"])
+    const rawTitle = String(row["title"])
+    const title = openCol("local_work_items", workItemId, rawTitle)
+    if (localKey && !isLocalEncryptedField(rawTitle)) {
+      migrateWorkStmt.run(sealCol("local_work_items", workItemId, title), workItemId)
+    }
+    return {
+      workItemId,
+      projectId: String(row["project_id"]),
+      title,
+      kind:
+        row["kind"] === "initiative" || row["kind"] === "milestone" || row["kind"] === "decision"
+          ? row["kind"]
+          : "work",
+      state:
+        row["state"] === "in_progress" || row["state"] === "done" || row["state"] === "cut"
+          ? row["state"]
+          : "open",
+      disposition:
+        row["disposition"] === "keep_reduced" ||
+        row["disposition"] === "defer" ||
+        row["disposition"] === "cut"
+          ? row["disposition"]
+          : "keep_full",
+      syncState: normalizeSyncState(row["sync_state"]),
+      updatedMs: Number(row["updated_ms"] ?? 0)
+    }
+  }
+
+  const rowToRoutine = (row: Record<string, unknown>): LocalRoutineRecord => {
+    const routineId = String(row["routine_id"])
+    const rawName = String(row["name"])
+    const rawPrompt = String(row["prompt"])
+    const rawCwd = String(row["cwd"])
+    const name = openCol("local_routines", routineId, rawName)
+    const prompt = openCol("local_routines", routineId, rawPrompt)
+    const cwd = openCol("local_routines", routineId, rawCwd)
+    if (
+      localKey &&
+      (!isLocalEncryptedField(rawName) ||
+        !isLocalEncryptedField(rawPrompt) ||
+        !isLocalEncryptedField(rawCwd))
+    ) {
+      migrateRoutineStmt.run(
+        sealCol("local_routines", routineId, name),
+        sealCol("local_routines", routineId, prompt),
+        sealCol("local_routines", routineId, cwd),
+        routineId
+      )
+    }
+    return {
+      routineId,
+      projectId: typeof row["project_id"] === "string" ? row["project_id"] : null,
+      name,
+      scheduleCron: String(row["schedule_cron"]),
+      prompt,
+      cwd,
+      enabled: Number(row["enabled"] ?? 0) === 1,
+      lastRunMs: typeof row["last_run_ms"] === "number" ? row["last_run_ms"] : null,
+      syncState: normalizeSyncState(row["sync_state"]),
+      updatedMs: Number(row["updated_ms"] ?? 0)
+    }
+  }
 
   const insertProjectStmt = db.prepare(`
     INSERT INTO local_projects (
@@ -331,10 +447,10 @@ export function createLocalProjectsStore(
       const syncState = input.syncState ?? "local_only"
       insertProjectStmt.run(
         projectId,
-        name,
-        JSON.stringify(folders),
-        instructions,
-        "[]",
+        sealCol("local_projects", projectId, name),
+        sealCol("local_projects", projectId, JSON.stringify(folders)),
+        sealCol("local_projects", projectId, instructions),
+        sealCol("local_projects", projectId, "[]"),
         syncState,
         null,
         now,
@@ -383,10 +499,10 @@ export function createLocalProjectsStore(
         updatedMs: now
       }
       updateProjectStmt.run(
-        next.name,
-        JSON.stringify(next.folders),
-        next.instructions,
-        JSON.stringify(next.threadIds),
+        sealCol("local_projects", prev.projectId, next.name),
+        sealCol("local_projects", prev.projectId, JSON.stringify(next.folders)),
+        sealCol("local_projects", prev.projectId, next.instructions),
+        sealCol("local_projects", prev.projectId, JSON.stringify(next.threadIds)),
         next.syncState,
         next.remoteProjectId,
         now,
@@ -406,13 +522,14 @@ export function createLocalProjectsStore(
       const mimeType =
         input.mimeType ?? (kind === "artifact" ? "text/html;profile=mcp-app" : "text/markdown")
       const syncState = input.syncState ?? "local_only"
+      const title = input.title.trim() || "Untitled"
       upsertLibStmt.run(
         itemId,
         input.projectId.trim(),
-        input.title.trim() || "Untitled",
+        sealCol("local_library_items", itemId, title),
         kind,
         mimeType,
-        input.content,
+        sealCol("local_library_items", itemId, input.content),
         revision,
         syncState,
         now
@@ -420,7 +537,7 @@ export function createLocalProjectsStore(
       return {
         itemId,
         projectId: input.projectId.trim(),
-        title: input.title.trim() || "Untitled",
+        title,
         kind,
         mimeType,
         content: input.content,
@@ -443,10 +560,11 @@ export function createLocalProjectsStore(
       const state = input.state ?? "open"
       const disposition = input.disposition ?? "keep_full"
       const syncState = input.syncState ?? "local_only"
+      const title = input.title.trim() || "Untitled task"
       upsertWorkStmt.run(
         workItemId,
         input.projectId.trim(),
-        input.title.trim() || "Untitled task",
+        sealCol("local_work_items", workItemId, title),
         kind,
         state,
         disposition,
@@ -456,7 +574,7 @@ export function createLocalProjectsStore(
       return {
         workItemId,
         projectId: input.projectId.trim(),
-        title: input.title.trim() || "Untitled task",
+        title,
         kind,
         state,
         disposition,
@@ -478,13 +596,15 @@ export function createLocalProjectsStore(
       const enabled = input.enabled !== false
       const lastRunMs = input.lastRunMs ?? null
       const syncState = input.syncState ?? "local_only"
+      const name = input.name.trim() || "Local routine"
+      const cwd = input.cwd.trim()
       upsertRoutineStmt.run(
         routineId,
         projectId,
-        input.name.trim() || "Local routine",
+        sealCol("local_routines", routineId, name),
         input.scheduleCron.trim(),
-        input.prompt,
-        input.cwd.trim(),
+        sealCol("local_routines", routineId, input.prompt),
+        sealCol("local_routines", routineId, cwd),
         enabled ? 1 : 0,
         lastRunMs,
         syncState,
@@ -493,10 +613,10 @@ export function createLocalProjectsStore(
       return {
         routineId,
         projectId,
-        name: input.name.trim() || "Local routine",
+        name,
         scheduleCron: input.scheduleCron.trim(),
         prompt: input.prompt,
-        cwd: input.cwd.trim(),
+        cwd,
         enabled,
         lastRunMs,
         syncState,
@@ -512,6 +632,11 @@ export function createLocalProjectsStore(
     },
 
     close: () => {
+      try {
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE);")
+      } catch {
+        // best-effort checkpoint
+      }
       db.close()
     }
   }

@@ -537,7 +537,10 @@ export function persistSessionTranscriptMirrorEffect(
       conversationId: convId,
       ...(parentSid ? { subagentId: sidStr } : {}),
       entries,
-      projectsRoot: ctx.effectiveProjectsDir
+      projectsRoot: ctx.effectiveProjectsDir,
+      ...(ctx.options.localTranscriptEncryptionKey !== undefined
+        ? { localEncryptionKey: ctx.options.localTranscriptEncryptionKey }
+        : {})
     })
 
     if (!parentSid) {

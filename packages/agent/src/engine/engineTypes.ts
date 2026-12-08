@@ -448,6 +448,10 @@ export interface OpenAgentsEngineOptions {
   readonly toolOutputQuotaBytes?: number | undefined
   /** Optional base directory for persistent session & personal file stores (default: `~/.openagents/stores`, #14256). */
   readonly storesDir?: string | undefined
+  /** Optional 32-byte Layer 1 at-rest key for `VerifiedMemoryLedger` (`memory/events.jsonl`). */
+  readonly localMemoryEncryptionKey?: Uint8Array | undefined
+  /** Optional 32-byte Layer 1 at-rest key for sanitized `.jsonl` transcript mirrors. */
+  readonly localTranscriptEncryptionKey?: Uint8Array | undefined
   /** Optional personal store user scope identifier (default: `"default"`, #14256). */
   readonly personalStoreScope?: string | undefined
   /** Optional per-store SQLite live-bytes quota (default: `100 MiB`, #14256). */

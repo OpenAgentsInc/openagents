@@ -25,6 +25,10 @@ import { getGitReviewSnapshot } from "./ide/git.ts"
 import { mcpTokenSecretKey } from "./ipc/antigravityAndMcpIpc.ts"
 import { DesktopTerminalManager } from "./ide/terminal.ts"
 import { getDesktopLogger } from "./logging.ts"
+import { DesktopLocalKeyManager } from "./localEncryptionKeyManager.ts"
+import { createLocalMemoryBridge } from "./localMemoryBridge.ts"
+import { createLocalProjectsStore, defaultLocalProjectsDbPath } from "./localProjectsStore.ts"
+import { createLocalTranscriptsStore, defaultLocalTranscriptsDbPath } from "./localTranscriptsStore.ts"
 import { createDesktopHostControlBackend } from "./mcp/desktopHostControlBackend.ts"
 import { DesktopMcpAndReviewStore } from "./mcp/desktopMcpStore.ts"
 import { exportDiagnosticsBundle, revealInFileManager } from "./native.ts"
@@ -384,11 +388,43 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     }
   })
 
+  let localKeyManager: DesktopLocalKeyManager | null = null
+  try {
+    localKeyManager = new DesktopLocalKeyManager({ safeStorage })
+  } catch (err) {
+    logger.warn(
+      "security",
+      `Local DLMK at-rest encryption unavailable (safeStorage inactive): ${
+        err instanceof Error ? err.message : String(err)
+      }`
+    )
+  }
+  const mcpLocalKey = localKeyManager?.deriveStoreKey("mcp-and-reviews.sqlite")
+  const projectsLocalKey = localKeyManager?.deriveStoreKey("projects.sqlite")
+  const transcriptsLocalKey = localKeyManager?.deriveStoreKey("transcripts.sqlite")
+  const localMemoryEncryptionKey = localKeyManager?.deriveStoreKey("memory/events.jsonl")
+  const localTranscriptEncryptionKey = localKeyManager?.deriveStoreKey("transcripts/mirrors.jsonl")
+
   const mcpDbPath =
     store.dbPath === ":memory:"
       ? ":memory:"
       : path.join(path.dirname(store.dbPath), "mcp-and-reviews.sqlite")
-  const mcpStore = new DesktopMcpAndReviewStore({ dbPath: mcpDbPath, cipher: safeStorage })
+  const mcpStore = new DesktopMcpAndReviewStore({
+    dbPath: mcpDbPath,
+    cipher: safeStorage,
+    localKey: mcpLocalKey
+  })
+  const localProjectsStore = createLocalProjectsStore(
+    store.dbPath === ":memory:" ? ":memory:" : defaultLocalProjectsDbPath(),
+    { localKey: projectsLocalKey }
+  )
+  const localTranscriptsStore = createLocalTranscriptsStore(
+    store.dbPath === ":memory:" ? ":memory:" : defaultLocalTranscriptsDbPath(),
+    { localKey: transcriptsLocalKey }
+  )
+  const localMemoryBridge = createLocalMemoryBridge(undefined, {
+    localEncryptionKey: localMemoryEncryptionKey
+  })
   let sessionMcpHostRef: SessionMcpHost | null = null
 
   const antigravityDelegate = new AntigravityDelegateManager({
@@ -528,6 +564,12 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     coworkVmManager,
     claudeDelegate,
     antigravityDelegate,
+    localKeyManager,
+    localProjectsStore,
+    localTranscriptsStore,
+    localMemoryBridge,
+    localMemoryEncryptionKey,
+    localTranscriptEncryptionKey,
     mcpStore,
     sessionMcpHost,
     detachedRunner,

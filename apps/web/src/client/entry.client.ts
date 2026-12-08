@@ -9,6 +9,7 @@ import { installMobileViewportKeyboardSync } from "./services/MobileVirtualKeybo
 import { makeDesktopClientLayers, makeWebClientLayers } from "./services/SharedCloudLayers.ts"
 import { getDefaultOfflineOutbox } from "./services/OfflineOutbox.ts"
 import { registerStaticAssetServiceWorker } from "./services/ServiceWorkerRegistration.ts"
+import { webLocalCrypto } from "./services/WebLocalCrypto.ts"
 import { registerOpenAgentsWebMcp } from "./services/WebMcp.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
@@ -18,6 +19,7 @@ import {
 
 installWindowRefocusGuard()
 installViewportScrollRestoration()
+void webLocalCrypto.consumeNativeBridgeKey().catch(() => false)
 const desktopInstalled = installDesktopHost() || isDesktopHost()
 
 const Services = Layer.mergeAll(

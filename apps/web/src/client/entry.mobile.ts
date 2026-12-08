@@ -5,10 +5,12 @@ import {
   installWindowRefocusGuard
 } from "@openagentsinc/ui/dom"
 import { applyColorTheme, DEFAULT_COLOR_THEME_ID, isUiColorThemeId, readStoredColorTheme } from "@openagentsinc/ui/tokens"
+import { webLocalCrypto } from "./services/WebLocalCrypto.ts"
 
 installWindowRefocusGuard()
 // `#app` is the one scroll container in the mobile shell too; this does nothing while it never scrolls.
 installViewportScrollRestoration()
+void webLocalCrypto.consumeNativeBridgeKey().catch(() => false)
 import {
   ApplyAppUpdate,
   OpenAgentsApp,

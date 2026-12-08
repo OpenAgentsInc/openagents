@@ -16,6 +16,7 @@ import {
   type PersistedOutboxRecord
 } from "./LocalCache.ts"
 import { isMobileHost, subscribeMobileEvents } from "./MobileBridge.ts"
+import { webLocalCrypto } from "./WebLocalCrypto.ts"
 
 export const OutboxEntryStatus = Schema.Literals(["pending", "syncing", "failed"])
 export type OutboxEntryStatus = typeof OutboxEntryStatus.Type
@@ -437,6 +438,7 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
   }
 
   const loadUnlocked = async (accountId: string): Promise<void> => {
+    await webLocalCrypto.ensureInitializedFromNativeBridge().catch(() => false)
     const persisted = await Effect.runPromise(options.cache.listOutboxItems(accountId))
     const valid = persisted.filter(isPersistedEntryValid).map((item) =>
       // Any entry previously stuck in "syncing" prior to an app crash/reload reverts to "pending"

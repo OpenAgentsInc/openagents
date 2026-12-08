@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import android.security.keystore.StrongBoxUnavailableException
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -16,6 +17,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -308,17 +310,63 @@ class MobileAuthManager(
         val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val existing = keyStore.getKey(KEY_ALIAS, null) as? SecretKey
         if (existing != null) return existing
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                return generateAndroidKeyStoreAesKey(strongBoxBacked = true)
+            } catch (_: StrongBoxUnavailableException) {
+                // Automatic TEE fallback on devices without dedicated StrongBox hardware.
+            } catch (_: Exception) {
+                // Fall back to standard hardware TEE AndroidKeyStore if StrongBox fails.
+            }
+        }
+        return generateAndroidKeyStoreAesKey(strongBoxBacked = false)
+    }
+
+    private fun generateAndroidKeyStoreAesKey(strongBoxBacked: Boolean): SecretKey {
         val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
-        val spec = KeyGenParameterSpec.Builder(
+        val builder = KeyGenParameterSpec.Builder(
             KEY_ALIAS,
             KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
         )
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
             .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setKeySize(256)
-            .build()
-        keyGenerator.init(spec)
+        if (strongBoxBacked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            builder.setIsStrongBoxBacked(true)
+        }
+        keyGenerator.init(builder.build())
         return keyGenerator.generateKey()
+    }
+
+    /**
+     * Provisions a persistent 32-byte CSPRNG key (`local_webview_db_key_v1`) sealed inside
+     * the hardware-backed `AndroidKeyStore` AES-256-GCM vault for WebView IndexedDB encryption.
+     */
+    fun getOrCreateLocalWebViewDbKeyBase64(): String? {
+        val existing = loadVaultSecret(LOCAL_WEBVIEW_DB_KEY_NAME)
+        if (!existing.isNullOrEmpty()) {
+            val decoded = try {
+                Base64.decode(existing, Base64.NO_WRAP)
+            } catch (_: Exception) {
+                null
+            }
+            if (decoded != null && decoded.size == 32) {
+                decoded.fill(0)
+                return existing
+            }
+            decoded?.fill(0)
+        }
+        val fresh = ByteArray(32)
+        return try {
+            SecureRandom().nextBytes(fresh)
+            val encoded = Base64.encodeToString(fresh, Base64.NO_WRAP)
+            saveVaultSecret(LOCAL_WEBVIEW_DB_KEY_NAME, encoded)
+            if (loadVaultSecret(LOCAL_WEBVIEW_DB_KEY_NAME) == encoded) encoded else null
+        } catch (_: Exception) {
+            null
+        } finally {
+            fresh.fill(0)
+        }
     }
 
     internal fun encryptSecret(plainText: String): Pair<String, String> {
@@ -433,6 +481,7 @@ class MobileAuthManager(
         private const val KEY_ALIAS = "oa_mobile_auth_aes256"
         private const val KEY_IV = "vault_iv"
         private const val KEY_BLOB = "vault_blob"
+        private const val LOCAL_WEBVIEW_DB_KEY_NAME = "local_webview_db_key_v1"
 
         private fun parseJson(raw: String): JSONObject? = try {
             val t = raw.trim()

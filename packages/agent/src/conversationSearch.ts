@@ -17,6 +17,7 @@ import os from "node:os"
 import path from "node:path"
 import { performance } from "node:perf_hooks"
 import { DatabaseSync } from "node:sqlite"
+import { isLocalEncryptedField, openLocalField, sealLocalField } from "./localFieldCipher.ts"
 import { sanitizeArtifactSegment } from "./sessionArtifacts.ts"
 
 export const SEARCH_CONVERSATIONS_TOOL_NAME = "search_conversations"
@@ -290,7 +291,15 @@ export const sanitizeTranscriptEntries = (
 let mirrorTmpSeq = 0
 
 const writeFileAtomically0600 = (targetPath: string, content: string): void => {
-  fs.mkdirSync(path.dirname(targetPath), { recursive: true, mode: 0o700 })
+  const dir = path.dirname(targetPath)
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  if (process.platform !== "win32") {
+    try {
+      fs.chmodSync(dir, 0o700)
+    } catch {
+      // ignore
+    }
+  }
   mirrorTmpSeq = (mirrorTmpSeq + 1) % 1_000_000
   const tmpPath = `${targetPath}.tmp.${process.pid}.${mirrorTmpSeq}`
   fs.writeFileSync(tmpPath, content, { encoding: "utf8", mode: 0o600 })
@@ -304,10 +313,51 @@ const writeFileAtomically0600 = (targetPath: string, content: string): void => {
   fs.renameSync(tmpPath, targetPath)
 }
 
+const transcriptMirrorAad = (transcriptPath: string, seq: number): string =>
+  `transcripts.jsonl\0${path.basename(transcriptPath)}\0${seq}`
+
+const sealTranscriptRow = (
+  row: SanitizedJsonlRow,
+  transcriptPath: string,
+  key: Uint8Array
+): SanitizedJsonlRow => {
+  const aad = transcriptMirrorAad(transcriptPath, row.seq)
+  return {
+    ...row,
+    text: sealLocalField(key, aad, row.text),
+    ...(row.toolCalls && row.toolCalls.length > 0
+      ? {
+          toolCalls: row.toolCalls.map((tc) => ({
+            name: sealLocalField(key, aad, tc.name),
+            argsSummary: sealLocalField(key, aad, tc.argsSummary)
+          }))
+        }
+      : {}),
+    ...(row.toolName !== undefined
+      ? { toolName: sealLocalField(key, aad, row.toolName) }
+      : {})
+  }
+}
+
+const openTranscriptString = (
+  raw: string,
+  aad: string,
+  key: Uint8Array | undefined
+): string => {
+  if (!isLocalEncryptedField(raw)) return raw
+  if (!key) {
+    throw new Error("Encrypted transcript mirror requires localEncryptionKey")
+  }
+  return openLocalField(key, aad, raw)
+}
+
 /**
  * Atomically writes a sanitized turn-by-turn `.jsonl` transcript mirror for a main
  * conversation (`transcripts/<conversationId>.jsonl`) or child subagent
  * (`transcripts/subagents/<subagentId>.jsonl`).
+ *
+ * When `localEncryptionKey` is provided, sensitive row fields (`text`, `toolName`,
+ * `toolCalls`) are encrypted at rest with `oa_loc1:` AES-256-GCM before hitting disk.
  */
 export const writeSanitizedTranscriptMirror = (opts: {
   readonly workspaceRoot: string
@@ -315,6 +365,7 @@ export const writeSanitizedTranscriptMirror = (opts: {
   readonly subagentId?: string | undefined
   readonly entries: ReadonlyArray<TranscriptMirrorEntry>
   readonly projectsRoot?: string | undefined
+  readonly localEncryptionKey?: Uint8Array | undefined
 }): { readonly transcriptPath: string; readonly rows: ReadonlyArray<SanitizedJsonlRow>; readonly bodyText: string } => {
   const baseDir = resolveProjectTranscriptsDir(opts.workspaceRoot, opts.projectsRoot)
   const transcriptPath = opts.subagentId
@@ -322,7 +373,12 @@ export const writeSanitizedTranscriptMirror = (opts: {
     : path.join(baseDir, `${sanitizeArtifactSegment(opts.conversationId, "conversation")}.jsonl`)
 
   const rows = sanitizeTranscriptEntries(opts.entries)
-  const jsonl = rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length > 0 ? "\n" : "")
+  const persistedRows = opts.localEncryptionKey
+    ? rows.map((r) => sealTranscriptRow(r, transcriptPath, opts.localEncryptionKey!))
+    : rows
+  const jsonl =
+    persistedRows.map((r) => JSON.stringify(r)).join("\n") +
+    (persistedRows.length > 0 ? "\n" : "")
   writeFileAtomically0600(transcriptPath, jsonl)
 
   const bodyText = rows
@@ -333,6 +389,53 @@ export const writeSanitizedTranscriptMirror = (opts: {
     .join("\n")
 
   return { transcriptPath, rows, bodyText }
+}
+
+/**
+ * Reads a sanitized `.jsonl` transcript mirror from disk, transparently decrypting
+ * `oa_loc1:` encrypted entries when `localEncryptionKey` is supplied and hydrating
+ * legacy plaintext `.jsonl` lines seamlessly.
+ */
+export const readSanitizedTranscriptMirror = (
+  transcriptPath: string,
+  opts?: { readonly localEncryptionKey?: Uint8Array | undefined }
+): ReadonlyArray<SanitizedJsonlRow> => {
+  if (!fs.existsSync(transcriptPath)) return []
+  const raw = fs.readFileSync(transcriptPath, "utf8")
+  const lines = raw.split(/\r?\n/).filter((l) => l.trim().length > 0)
+  const key = opts?.localEncryptionKey
+  const out: Array<SanitizedJsonlRow> = []
+  for (const line of lines) {
+    const rec = JSON.parse(line) as Record<string, unknown>
+    const seq = Number(rec["seq"] ?? 0)
+    const aad = transcriptMirrorAad(transcriptPath, seq)
+    const roleRaw = rec["role"]
+    if (roleRaw !== "user" && roleRaw !== "assistant" && roleRaw !== "tool") continue
+    const text = openTranscriptString(String(rec["text"] ?? ""), aad, key)
+    const rawToolCalls = Array.isArray(rec["toolCalls"]) ? rec["toolCalls"] : undefined
+    const toolCalls = rawToolCalls
+      ? rawToolCalls
+          .filter((tc): tc is Record<string, unknown> => typeof tc === "object" && tc !== null)
+          .map((tc) => ({
+            name: openTranscriptString(String(tc["name"] ?? ""), aad, key),
+            argsSummary: openTranscriptString(String(tc["argsSummary"] ?? ""), aad, key)
+          }))
+      : undefined
+    const toolName =
+      typeof rec["toolName"] === "string"
+        ? openTranscriptString(rec["toolName"], aad, key)
+        : undefined
+    out.push({
+      seq,
+      role: roleRaw,
+      text,
+      ...(toolCalls && toolCalls.length > 0 ? { toolCalls } : {}),
+      ...(toolName !== undefined ? { toolName } : {}),
+      ...(typeof rec["isError"] === "boolean" ? { isError: rec["isError"] } : {}),
+      timestampMs: Number(rec["timestampMs"] ?? 0)
+    })
+  }
+  return out
 }
 
 export type ConversationIndexSource = "local" | "cloud"
@@ -443,9 +546,30 @@ export class ConversationSearchIndex {
 
   constructor(dbPath?: string) {
     this.dbPath = resolveOpenAgentsSearchDbPath(dbPath)
-    fs.mkdirSync(path.dirname(this.dbPath), { recursive: true, mode: 0o700 })
+    if (this.dbPath !== ":memory:") {
+      fs.mkdirSync(path.dirname(this.dbPath), { recursive: true, mode: 0o700 })
+    }
     this.db = new DatabaseSync(this.dbPath)
     this.initSchema()
+    this.hardenPermissions()
+  }
+
+  private hardenPermissions(): void {
+    if (this.dbPath === ":memory:" || process.platform === "win32") return
+    try {
+      fs.chmodSync(path.dirname(this.dbPath), 0o700)
+    } catch {
+      // best-effort
+    }
+    for (const candidate of [this.dbPath, `${this.dbPath}-wal`, `${this.dbPath}-shm`]) {
+      try {
+        if (fs.existsSync(candidate)) {
+          fs.chmodSync(candidate, 0o600)
+        }
+      } catch {
+        // best-effort
+      }
+    }
   }
 
   private initSchema(): void {

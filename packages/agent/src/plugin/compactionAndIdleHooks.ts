@@ -376,7 +376,10 @@ export const registerHarnessCompactionAndIdleHooks = (
                     conversationId: convId,
                     ...(parentId ? { subagentId: String(event.sessionID) } : {}),
                     entries: mirrorEntries,
-                    projectsRoot: options.projectsDir
+                    projectsRoot: options.projectsDir,
+                    ...(options.localTranscriptEncryptionKey !== undefined
+                      ? { localEncryptionKey: options.localTranscriptEncryptionKey }
+                      : {})
                   })
                   if (!parentId) {
                     const fallbackTitle =

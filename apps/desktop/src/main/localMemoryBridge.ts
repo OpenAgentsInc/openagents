@@ -40,8 +40,19 @@ export interface LocalMemoryBridge {
   }
 }
 
-export function createLocalMemoryBridge(logPath?: string): LocalMemoryBridge {
-  const store = new VerifiedMemoryLedger(logPath)
+export interface LocalMemoryBridgeOptions {
+  readonly localEncryptionKey?: Uint8Array | undefined
+}
+
+export function createLocalMemoryBridge(
+  logPath?: string,
+  opts?: LocalMemoryBridgeOptions | undefined
+): LocalMemoryBridge {
+  const store = new VerifiedMemoryLedger(logPath, {
+    ...(opts?.localEncryptionKey !== undefined
+      ? { localEncryptionKey: opts.localEncryptionKey }
+      : {})
+  })
 
   const readActiveFacts = (opts?: {
     readonly scope?: MemoryScope | undefined

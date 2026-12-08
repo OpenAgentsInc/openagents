@@ -189,6 +189,24 @@ class MobileCoreTests {
         val bootJs = MainActivity.buildBootstrapScriptForMeta("{\"os\":\"android\"}", "tok_test_123")
         assertTrue(bootJs.contains("window.__OA_ANDROID_BOOTSTRAPPED__"))
         assertTrue(bootJs.contains("tok_test_123"))
+        assertFalse(bootJs.contains("__OA_LOCAL_STORAGE_KEY_B64__"))
+
+        val bootJsWithKey = MainActivity.buildBootstrapScriptForMeta(
+            "{\"os\":\"android\"}",
+            "tok_test_123",
+            "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+        )
+        assertTrue(
+            bootJsWithKey.contains(
+                "window.__OA_LOCAL_STORAGE_KEY_B64__ = \"MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=\";",
+            ),
+        )
+        val bootJsBadKey = MainActivity.buildBootstrapScriptForMeta(
+            "{\"os\":\"android\"}",
+            "tok_test_123",
+            "\"; alert(1); //",
+        )
+        assertFalse(bootJsBadKey.contains("__OA_LOCAL_STORAGE_KEY_B64__"))
     }
 
     @Test

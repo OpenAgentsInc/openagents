@@ -20,6 +20,10 @@ import type { ClaudeDelegateStatus } from "./delegates/claudeDelegateTypes.ts"
 import type { GitReviewSnapshot } from "./ide/git.ts"
 import type { DesktopTerminalManager } from "./ide/terminal.ts"
 import type { getDesktopLogger } from "./logging.ts"
+import type { DesktopLocalKeyManager } from "./localEncryptionKeyManager.ts"
+import type { LocalMemoryBridge } from "./localMemoryBridge.ts"
+import type { LocalProjectsStore } from "./localProjectsStore.ts"
+import type { LocalTranscriptsStore } from "./localTranscriptsStore.ts"
 import type { DesktopMcpAndReviewStore } from "./mcp/desktopMcpStore.ts"
 import type { ErgoLocalSupervisor } from "./psionic/ergo-local.ts"
 import type { DesktopHostSwarmSync } from "./psionic/desktopHostSwarmSync.ts"
@@ -141,6 +145,10 @@ export interface DesktopRuntime {
   desktopControlManifestPaths: ReadonlyArray<string>
   readonly claudeDelegate: ClaudeDelegateManager
   readonly antigravityDelegate: AntigravityDelegateManager
+  readonly localKeyManager?: DesktopLocalKeyManager | null | undefined
+  readonly localProjectsStore?: LocalProjectsStore | undefined
+  readonly localTranscriptsStore?: LocalTranscriptsStore | undefined
+  readonly localMemoryBridge?: LocalMemoryBridge | undefined
   readonly mcpStore: DesktopMcpAndReviewStore
   readonly sessionMcpHost: SessionMcpHost
   readonly detachedRunner: DetachedAgentRunnerClient

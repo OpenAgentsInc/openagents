@@ -404,6 +404,12 @@ export const makeOpenAgentsOpenCodeLayer = (
     ...(options.storeQuotaBytes !== undefined ? { storeQuotaBytes: options.storeQuotaBytes } : {}),
     ...(effectiveSearchDbPath !== undefined ? { searchDbPath: effectiveSearchDbPath } : {}),
     ...(effectiveProjectsDir !== undefined ? { projectsDir: effectiveProjectsDir } : {}),
+    ...(options.localMemoryEncryptionKey !== undefined
+      ? { localMemoryEncryptionKey: options.localMemoryEncryptionKey }
+      : {}),
+    ...(options.localTranscriptEncryptionKey !== undefined
+      ? { localTranscriptEncryptionKey: options.localTranscriptEncryptionKey }
+      : {}),
     ...(effectiveIndexDir !== undefined ? { indexDir: effectiveIndexDir } : {}),
     ...(options.consumeLatestStepReasoningTokens !== undefined
       ? { consumeLatestStepReasoningTokens: options.consumeLatestStepReasoningTokens }

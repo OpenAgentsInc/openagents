@@ -287,10 +287,17 @@ final class MobileWebViewController: UIViewController, WKNavigationDelegate, WKU
         }
 
         let initialTheme = shell.activeColorTheme
+        let localStorageKeyLine: String
+        if let keyB64 = LocalWebViewDbKeyKeychainStore.getOrCreateKeyBase64(), !keyB64.isEmpty {
+            localStorageKeyLine = "  window.__OA_LOCAL_STORAGE_KEY_B64__ = \"\(keyB64)\";"
+        } else {
+            localStorageKeyLine = ""
+        }
         let source = """
         (function() {
           if (window.__OA_IOS_BOOTSTRAPPED__ === true) return;
           window.__OA_IOS_BOOTSTRAPPED__ = true;
+        \(localStorageKeyLine)
           window.__OA_MOBILE_INIT__ = \(initJson);
           window.__OA_MOBILE_HANDLER__ = "oaMobile";
           window.__oaAppInitialColorTheme = "\(initialTheme.id)";

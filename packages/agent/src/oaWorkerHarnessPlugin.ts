@@ -81,7 +81,11 @@ export const createOaWorkerHarnessPlugin = (
 ): Plugin.Plugin => {
   const cfg = resolveOaWorkerHarnessConfig(options.config)
   const diag = options.diagnostics ?? createEmptyHarnessDiagnostics()
-  const ledger = new VerifiedMemoryLedger(cfg.memoryLogPath)
+  const ledger = new VerifiedMemoryLedger(cfg.memoryLogPath, {
+    ...(options.localMemoryEncryptionKey !== undefined
+      ? { localEncryptionKey: options.localMemoryEncryptionKey }
+      : {})
+  })
   const sessions = new Map<string, SessionHarnessState>()
   const allowedProviders = resolveAllowedProviders(options)
 

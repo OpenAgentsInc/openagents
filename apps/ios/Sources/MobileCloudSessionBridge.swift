@@ -650,6 +650,62 @@ private enum LocalPairingTokenKeychainStore {
     }
 }
 
+// MARK: - Layer 1 Local WebView IndexedDB Keychain Store
+
+enum LocalWebViewDbKeyKeychainStore {
+    private static let baseQuery: [String: Any] = [
+        kSecClass as String: kSecClassGenericPassword,
+        kSecAttrService as String: "com.openagents.app.auth",
+        kSecAttrAccount as String: "local-webview-db-key-v1",
+        kSecAttrSynchronizable as String: false,
+    ]
+
+    static func load() -> Data? {
+        var q = baseQuery
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+              let data = out as? Data,
+              data.count == 32 else {
+            return nil
+        }
+        return data
+    }
+
+    @discardableResult
+    static func save(_ keyData: Data) -> Bool {
+        guard keyData.count == 32 else { return false }
+        let update: [String: Any] = [kSecValueData as String: keyData]
+        let status = SecItemUpdate(baseQuery as CFDictionary, update as CFDictionary)
+        if status == errSecSuccess {
+            return true
+        }
+        if status == errSecItemNotFound {
+            var item = baseQuery
+            item[kSecValueData as String] = keyData
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            return SecItemAdd(item as CFDictionary, nil) == errSecSuccess
+        }
+        return false
+    }
+
+    static func getOrCreateKeyBase64() -> String? {
+        if let existing = load() {
+            return existing.base64EncodedString()
+        }
+        var bytes = Data(count: 32)
+        let rc = bytes.withUnsafeMutableBytes { rawBuf -> OSStatus in
+            guard let ptr = rawBuf.baseAddress else { return errSecParam }
+            return SecRandomCopyBytes(kSecRandomDefault, 32, ptr)
+        }
+        guard rc == errSecSuccess, save(bytes) else {
+            return nil
+        }
+        return bytes.base64EncodedString()
+    }
+}
+
 // MARK: - MobileCloudSessionBridge
 
 @MainActor

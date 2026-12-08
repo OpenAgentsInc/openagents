@@ -19,6 +19,11 @@ import {
   type DiscoveredLocalMcpServer,
   type DiscoveredMcpVariable
 } from "@openagentsinc/agent/mcp/localMcpDiscovery.ts"
+import {
+  isLocalEncryptedField,
+  openLocalField,
+  sealLocalField
+} from "../localEncryptionKeyManager.ts"
 
 export interface McpSecretCipher {
   readonly isEncryptionAvailable: () => boolean
@@ -120,21 +125,37 @@ function securelyWipeAndUnlinkFile(filePath: string): void {
   }
 }
 
+export interface ExternalSessionRecord {
+  readonly id: string
+  readonly harness: string
+  readonly externalSessionId: string | null
+  readonly workspacePath: string
+  readonly title: string
+  readonly status: string
+  readonly model: string | null
+  readonly targetBranch: string | null
+  readonly createdAtMs: number
+  readonly updatedAtMs: number
+}
+
 export class DesktopMcpAndReviewStore {
   readonly dbPath: string
   private readonly homeDir: string
   private readonly db: DatabaseSync
   private readonly defaultCipher: McpSecretCipher | undefined
+  private readonly localKey: Uint8Array | undefined
   private fallbackAesKey: Buffer | null = null
 
   constructor(opts?: {
     readonly dbPath?: string | undefined
     readonly homeDir?: string | undefined
     readonly cipher?: McpSecretCipher | undefined
+    readonly localKey?: Uint8Array | undefined
   }) {
     this.homeDir = opts?.homeDir ?? os.homedir()
     this.dbPath = opts?.dbPath ?? defaultDesktopMcpDbPath(this.homeDir)
     this.defaultCipher = opts?.cipher
+    this.localKey = opts?.localKey
     if (this.dbPath !== ":memory:") {
       const dir = path.dirname(this.dbPath)
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
@@ -272,6 +293,7 @@ export class DesktopMcpAndReviewStore {
   private initSchema(): void {
     this.db.exec(`
       PRAGMA journal_mode = WAL;
+      PRAGMA secure_delete = ON;
       CREATE TABLE IF NOT EXISTS mcp_servers (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL UNIQUE,
@@ -1029,6 +1051,136 @@ export class DesktopMcpAndReviewStore {
     }))
   }
 
+  private sealRowField(table: string, id: string, plain: string): string {
+    if (!this.localKey) return plain
+    return sealLocalField(this.localKey, `mcp-and-reviews.sqlite\0${table}\0${id}`, plain)
+  }
+
+  private openRowField(table: string, id: string, stored: string): string {
+    if (!isLocalEncryptedField(stored)) return stored
+    if (!this.localKey) {
+      throw new Error(`Encrypted mcp-and-reviews.sqlite column in ${table} requires localKey`)
+    }
+    return openLocalField(this.localKey, `mcp-and-reviews.sqlite\0${table}\0${id}`, stored)
+  }
+
+  upsertExternalSession(input: {
+    readonly id?: string | undefined
+    readonly harness: string
+    readonly externalSessionId?: string | null | undefined
+    readonly workspacePath: string
+    readonly title: string
+    readonly status: string
+    readonly model?: string | null | undefined
+    readonly targetBranch?: string | null | undefined
+  }): ExternalSessionRecord {
+    const id = input.id?.trim() || `ext_${randomUUID().slice(0, 12)}`
+    const now = Date.now()
+    const existing = this.db
+      .prepare(`SELECT created_at_ms FROM external_sessions WHERE id = ?`)
+      .get(id) as { created_at_ms?: number } | undefined
+    const createdAtMs = existing?.created_at_ms ?? now
+    const externalSessionId = input.externalSessionId?.trim() || null
+    const workspacePath = input.workspacePath.trim()
+    const title = input.title.trim() || "External session"
+    const model = input.model?.trim() || null
+    const targetBranch = input.targetBranch?.trim() || null
+    this.db
+      .prepare(
+        `INSERT INTO external_sessions (
+          id, harness, external_session_id, workspace_path, title, status, model, target_branch, created_at_ms, updated_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET
+          harness = excluded.harness,
+          external_session_id = excluded.external_session_id,
+          workspace_path = excluded.workspace_path,
+          title = excluded.title,
+          status = excluded.status,
+          model = excluded.model,
+          target_branch = excluded.target_branch,
+          updated_at_ms = excluded.updated_at_ms`
+      )
+      .run(
+        id,
+        input.harness.trim(),
+        externalSessionId !== null
+          ? this.sealRowField("external_sessions", id, externalSessionId)
+          : null,
+        this.sealRowField("external_sessions", id, workspacePath),
+        this.sealRowField("external_sessions", id, title),
+        input.status.trim(),
+        model,
+        targetBranch !== null ? this.sealRowField("external_sessions", id, targetBranch) : null,
+        createdAtMs,
+        now
+      )
+    return {
+      id,
+      harness: input.harness.trim(),
+      externalSessionId,
+      workspacePath,
+      title,
+      status: input.status.trim(),
+      model,
+      targetBranch,
+      createdAtMs,
+      updatedAtMs: now
+    }
+  }
+
+  listExternalSessions(): ReadonlyArray<ExternalSessionRecord> {
+    const rows = this.db
+      .prepare(`SELECT * FROM external_sessions ORDER BY updated_at_ms DESC`)
+      .all() as Array<Record<string, unknown>>
+    const migrateStmt = this.db.prepare(
+      `UPDATE external_sessions
+          SET external_session_id = ?, workspace_path = ?, title = ?, target_branch = ?
+        WHERE id = ?`
+    )
+    return rows.map((r) => {
+      const id = String(r["id"])
+      const rawExtId = typeof r["external_session_id"] === "string" ? r["external_session_id"] : null
+      const rawWsPath = String(r["workspace_path"])
+      const rawTitle = String(r["title"])
+      const rawBranch = typeof r["target_branch"] === "string" ? r["target_branch"] : null
+      const externalSessionId =
+        rawExtId !== null ? this.openRowField("external_sessions", id, rawExtId) : null
+      const workspacePath = this.openRowField("external_sessions", id, rawWsPath)
+      const title = this.openRowField("external_sessions", id, rawTitle)
+      const targetBranch =
+        rawBranch !== null ? this.openRowField("external_sessions", id, rawBranch) : null
+      if (
+        this.localKey &&
+        ((rawExtId !== null && !isLocalEncryptedField(rawExtId)) ||
+          !isLocalEncryptedField(rawWsPath) ||
+          !isLocalEncryptedField(rawTitle) ||
+          (rawBranch !== null && !isLocalEncryptedField(rawBranch)))
+      ) {
+        migrateStmt.run(
+          externalSessionId !== null
+            ? this.sealRowField("external_sessions", id, externalSessionId)
+            : null,
+          this.sealRowField("external_sessions", id, workspacePath),
+          this.sealRowField("external_sessions", id, title),
+          targetBranch !== null ? this.sealRowField("external_sessions", id, targetBranch) : null,
+          id
+        )
+      }
+      return {
+        id,
+        harness: String(r["harness"]),
+        externalSessionId,
+        workspacePath,
+        title,
+        status: String(r["status"]),
+        model: typeof r["model"] === "string" ? r["model"] : null,
+        targetBranch,
+        createdAtMs: Number(r["created_at_ms"]),
+        updatedAtMs: Number(r["updated_at_ms"])
+      }
+    })
+  }
+
   addDiffComment(input: {
     readonly repoRoot: string
     readonly workspaceId?: string | undefined
@@ -1047,6 +1199,8 @@ export class DesktopMcpAndReviewStore {
     const side = input.side === "LEFT" ? "LEFT" : "RIGHT"
     const author = input.author ?? "agent"
     const authorName = (input.authorName ?? (author === "user" ? "You" : "Agent")).trim()
+    const cleanFilePath = input.filePath.trim()
+    const cleanBody = input.body.trim()
     this.db
       .prepare(
         `INSERT INTO diff_comments (
@@ -1057,12 +1211,12 @@ export class DesktopMcpAndReviewStore {
         id,
         repoKey,
         wsId,
-        input.filePath.trim(),
+        this.sealRowField("diff_comments", id, cleanFilePath),
         Math.max(1, Math.floor(input.line)),
         side,
-        input.body.trim(),
+        this.sealRowField("diff_comments", id, cleanBody),
         author,
-        authorName,
+        this.sealRowField("diff_comments", id, authorName),
         input.prNumber ?? null,
         createdAtMs
       )
@@ -1070,10 +1224,10 @@ export class DesktopMcpAndReviewStore {
       id,
       repoRoot: repoKey,
       workspaceId: wsId,
-      filePath: input.filePath.trim(),
+      filePath: cleanFilePath,
       line: Math.max(1, Math.floor(input.line)),
       side,
-      body: input.body.trim(),
+      body: cleanBody,
       author,
       authorName,
       resolved: false,
@@ -1104,20 +1258,45 @@ export class DesktopMcpAndReviewStore {
     const rows = this.db
       .prepare(`SELECT * FROM diff_comments ${whereSql} ORDER BY created_at_ms ASC`)
       .all(...vals) as Array<Record<string, unknown>>
-    return rows.map((r) => ({
-      id: String(r["id"]),
-      repoRoot: String(r["repo_root"]),
-      workspaceId: String(r["workspace_id"]),
-      filePath: String(r["file_path"]),
-      line: Number(r["line"]),
-      side: r["side"] === "LEFT" ? "LEFT" : "RIGHT",
-      body: String(r["body"]),
-      author: r["author"] === "user" || r["author"] === "github" ? r["author"] : "agent",
-      authorName: String(r["author_name"]),
-      resolved: Number(r["resolved"]) !== 0,
-      ...(typeof r["pr_number"] === "number" ? { prNumber: r["pr_number"] } : {}),
-      createdAtMs: Number(r["created_at_ms"])
-    }))
+    const migrateStmt = this.db.prepare(
+      `UPDATE diff_comments SET file_path = ?, body = ?, author_name = ? WHERE id = ?`
+    )
+    return rows.map((r) => {
+      const id = String(r["id"])
+      const rawFilePath = String(r["file_path"])
+      const rawBody = String(r["body"])
+      const rawAuthorName = String(r["author_name"])
+      const filePath = this.openRowField("diff_comments", id, rawFilePath)
+      const body = this.openRowField("diff_comments", id, rawBody)
+      const authorName = this.openRowField("diff_comments", id, rawAuthorName)
+      if (
+        this.localKey &&
+        (!isLocalEncryptedField(rawFilePath) ||
+          !isLocalEncryptedField(rawBody) ||
+          !isLocalEncryptedField(rawAuthorName))
+      ) {
+        migrateStmt.run(
+          this.sealRowField("diff_comments", id, filePath),
+          this.sealRowField("diff_comments", id, body),
+          this.sealRowField("diff_comments", id, authorName),
+          id
+        )
+      }
+      return {
+        id,
+        repoRoot: String(r["repo_root"]),
+        workspaceId: String(r["workspace_id"]),
+        filePath,
+        line: Number(r["line"]),
+        side: r["side"] === "LEFT" ? "LEFT" : "RIGHT",
+        body,
+        author: r["author"] === "user" || r["author"] === "github" ? r["author"] : "agent",
+        authorName,
+        resolved: Number(r["resolved"]) !== 0,
+        ...(typeof r["pr_number"] === "number" ? { prNumber: r["pr_number"] } : {}),
+        createdAtMs: Number(r["created_at_ms"])
+      }
+    })
   }
 
   resolveDiffComment(commentId: string, resolved = true): boolean {
@@ -1128,6 +1307,11 @@ export class DesktopMcpAndReviewStore {
   }
 
   close(): void {
+    try {
+      this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);")
+    } catch {
+      // best-effort checkpoint
+    }
     try {
       this.db.close()
     } catch {

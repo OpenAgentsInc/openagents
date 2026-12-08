@@ -161,6 +161,12 @@ function ensureRuntime(): DesktopRuntime {
     enforceAgentQOnly: true,
     initialAuthHeader: null,
     refreshAuthHeader: ({ force }) => authManager.getFreshAuthHeader({ force }),
+    ...(c.localMemoryEncryptionKey !== undefined
+      ? { localMemoryEncryptionKey: c.localMemoryEncryptionKey }
+      : {}),
+    ...(c.localTranscriptEncryptionKey !== undefined
+      ? { localTranscriptEncryptionKey: c.localTranscriptEncryptionKey }
+      : {}),
     extraPlugins: [
       createCoworkVmOpenCodePlugin({
         resolveSessionVm: (sessionId) => c.coworkVmManager.getSessionVm(sessionId)
@@ -486,6 +492,10 @@ function ensureRuntime(): DesktopRuntime {
     desktopControlManifestPaths: [],
     claudeDelegate,
     antigravityDelegate,
+    localKeyManager: c.localKeyManager,
+    localProjectsStore: c.localProjectsStore,
+    localTranscriptsStore: c.localTranscriptsStore,
+    localMemoryBridge: c.localMemoryBridge,
     mcpStore: c.mcpStore,
     sessionMcpHost: c.sessionMcpHost,
     detachedRunner: c.detachedRunner,
@@ -834,8 +844,11 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
       rt.sessionMcpHost.close(),
       rt.engine.close()
     ]).finally(() => {
+      rt.localProjectsStore?.close()
+      rt.localTranscriptsStore?.close()
       rt.mcpStore.close()
       rt.store.close()
+      rt.localKeyManager?.dispose()
       quitCleanupDone = true
       app.quit()
     })

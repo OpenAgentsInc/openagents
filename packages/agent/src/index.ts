@@ -439,6 +439,12 @@ export {
   type OaWorkerHarnessPluginOptions
 } from "./oaWorkerHarnessPlugin.ts"
 export {
+  isLocalEncryptedField,
+  OA_LOCAL_ENVELOPE_PREFIX,
+  openLocalField,
+  sealLocalField
+} from "./localFieldCipher.ts"
+export {
   computeMemoryEventHash,
   defaultMemoryLogPath,
   detectSecretInMemoryText,
@@ -453,7 +459,8 @@ export {
   type MemoryScope,
   type MemoryVerifyResult,
   type VerifiedMemoryEvent,
-  type VerifiedMemoryFact
+  type VerifiedMemoryFact,
+  type VerifiedMemoryLedgerOptions
 } from "./verifiedMemory.ts"
 export {
   buildLspDynamicNamespaceRegistration,
@@ -596,6 +603,7 @@ export {
   ConversationSearchIndex,
   normalizeFts5AndQuery,
   parseOpenCodeContextToMirrorEntries,
+  readSanitizedTranscriptMirror,
   resolveOpenAgentsProjectsRoot,
   resolveOpenAgentsSearchDbPath,
   resolveProjectTranscriptsDir,
