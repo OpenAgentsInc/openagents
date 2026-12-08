@@ -4,6 +4,7 @@
  * remain directly importable.
  */
 
+export * from "./att-verifier.ts"
 export * from "./behavioral-surgery.ts"
 export * from "./colleague-communication.ts"
 export * from "./e2ee-key-hierarchy.ts"

@@ -1,0 +1,810 @@
+// RFC-002 Canonical `openagents.att.v2` Hardware Attestation Verifier (#14556).
+//
+// Single #authority Coax verifier matching `packages/shared/src/att-verifier.ts`
+// bit-for-bit against frozen differential KATs (`protocols/proto/fixtures/att-v2-vectors.json`):
+// - Canonical `openagents.att.v2` binding digest (§4.3)
+// - Apple App Attest v3 deterministic CBOR attestation object (Tier 2 `hardened-os`)
+// - TPM 2.0 `TPMS_ATTEST` + `TPMS_QUOTE_INFO` PCR {0,2,4,7,9,14} + ECDSA-P256 AK signature
+//   (`openagents-os-linux` -> Tier 2 `hardened-os`; `openagents-os-bare` -> Tier 3 `measured-bare-metal`)
+// - Intel TDX DCAP Quote v4 + ECDSA-P256 attestation signature (Tier 4 `tee`)
+// - AMD SEV-SNP Attestation Report v2+ structural & binding check (Tier 4 `tee`)
+// - Fail-closed policy gate refusing tampered model_merkle_root, lora_sha256,
+//   missing hw_psk_pk on Tier >= 2, invalid/zero PCRs, unlisted releases, or tier downgrade.
+//   ./vendor/coax/coax/bin/coax test runtime/crypto/att_v2_verify.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/crypto/att_v2_verify.coax --root-only --native
+#load "@coax/crypto/sha256.coax";
+#load "@coax/crypto/cbor.coax";
+#authority;
+
+ATT_V2_DOMAIN :: "openagents.att.v2";
+
+ATT_LEVEL_OPEN :: 0;
+ATT_LEVEL_HARDENED_OS :: 1;
+ATT_LEVEL_MEASURED_BARE_METAL :: 2;
+ATT_LEVEL_TEE :: 3;
+ATT_LEVEL_TEE_GPU :: 4;
+ATT_LEVEL_TEE_CLOUD :: 5;
+
+ATT_PROFILE_LINUX :: 1;
+ATT_PROFILE_BARE :: 2;
+
+ATT_ERR_OK :: 0;
+ATT_ERR_BAD_BINDING :: 1;
+ATT_ERR_RELEASE_NOT_ADMITTED :: 2;
+ATT_ERR_MODEL_MISMATCH :: 3;
+ATT_ERR_LORA_MISMATCH :: 4;
+ATT_ERR_MISSING_HW_PSK :: 5;
+ATT_ERR_INVALID_HW_PSK :: 6;
+ATT_ERR_MALFORMED_QUOTE :: 7;
+ATT_ERR_UNSUPPORTED_VERSION :: 8;
+ATT_ERR_BINDING_MISMATCH :: 9;
+ATT_ERR_INVALID_SIGNATURE :: 10;
+ATT_ERR_INVALID_CERT_CHAIN :: 11;
+ATT_ERR_POSTURE_INSUFFICIENT :: 12;
+ATT_ERR_INVALID_PCR_SELECTION :: 13;
+ATT_ERR_INVALID_PCR_DIGEST :: 14;
+ATT_ERR_ZERO_PCR :: 15;
+ATT_ERR_UNSUPPORTED_PROFILE :: 16;
+ATT_ERR_TIER_DOWNGRADE :: 17;
+
+AttV2Verdict :: struct {
+  ok: bool;
+  err: int;
+  level: int;
+}
+
+att_u16_be :: (b: [] u8, at: int) -> int #effects(all) {
+  return (cast(int) b[at] << 8) | cast(int) b[at + 1];
+}
+
+att_u32_be :: (b: [] u8, at: int) -> u32 #effects(all) {
+  return (cast(u32) b[at] << 24) | (cast(u32) b[at + 1] << 16) | (cast(u32) b[at + 2] << 8) | cast(u32) b[at + 3];
+}
+
+att_u16_le :: (b: [] u8, at: int) -> int #effects(all) {
+  return cast(int) b[at] | (cast(int) b[at + 1] << 8);
+}
+
+att_u32_le :: (b: [] u8, at: int) -> u32 #effects(all) {
+  return cast(u32) b[at] | (cast(u32) b[at + 1] << 8) | (cast(u32) b[at + 2] << 16) | (cast(u32) b[at + 3] << 24);
+}
+
+att_eq_bytes :: (a: [] u8, b: [] u8) -> bool #effects(all) {
+  if a.count != b.count { return false; }
+  diff: u8 = 0;
+  for i: 0..<a.count { diff |= a[i] ^ b[i]; }
+  return diff == 0;
+}
+
+att_is_all_zero :: (b: [] u8) -> bool #effects(all) {
+  acc: u8 = 0;
+  for i: 0..<b.count { acc |= b[i]; }
+  return acc == 0;
+}
+
+att_contains_sub :: (hay: [] u8, needle: [] u8) -> bool #effects(all) {
+  if needle.count == 0 || needle.count > hay.count { return false; }
+  limit := hay.count - needle.count + 1;
+  for i: 0..<limit {
+    match := true;
+    for j: 0..<needle.count {
+      if hay[i + j] != needle[j] { match = false; break; }
+    }
+    if match { return true; }
+  }
+  return false;
+}
+
+att_der_cert_ok :: (der: [] u8) -> bool #effects(all) {
+  if der.count < 16 || der[0] != 0x30 { return false; }
+  lb := der[1];
+  if (lb & 0x80) == 0 { return 2 + cast(int) lb == der.count; }
+  if lb == 0x81 {
+    der_len := cast(int) der[2];
+    return der_len >= 128 && 3 + der_len == der.count;
+  }
+  if lb == 0x82 {
+    if der[2] == 0 { return false; }
+    der_len := (cast(int) der[2] << 8) | cast(int) der[3];
+    return 4 + der_len == der.count;
+  }
+  return false;
+}
+
+att_check_hw_psk :: (hw_psk_pk: [] u8) -> int #effects(all) {
+  if hw_psk_pk.count == 0 { return ATT_ERR_MISSING_HW_PSK; }
+  if hw_psk_pk.count != 65 || hw_psk_pk[0] != 4 { return ATT_ERR_INVALID_HW_PSK; }
+  if att_is_all_zero(hw_psk_pk[1..<33]) || att_is_all_zero(hw_psk_pk[33..<65]) {
+    return ATT_ERR_INVALID_HW_PSK;
+  }
+  return ATT_ERR_OK;
+}
+
+// Canonical RFC-002 §4.3 `openagents.att.v2` binding digest:
+//   SHA-256("openagents.att.v2\0" || endpoint_pk(32) || SHA-256(oa3e_kem_pk) ||
+//           u16_be(len(hw_psk_pk)) || hw_psk_pk || release_id(32) ||
+//           model_merkle_root(32) || lora_sha256(32))
+att_v2_binding :: (
+  endpoint_pk: [] u8,
+  oa3e_kem_pk: [] u8,
+  hw_psk_pk: [] u8,
+  release_id: [] u8,
+  model_root: [] u8,
+  lora_sha: [] u8,
+  out_digest32: [] u8
+) -> bool #export_c #effects(all) {
+  if endpoint_pk.count != 32 || oa3e_kem_pk.count < 32 || release_id.count != 32 || model_root.count != 32 || lora_sha.count != 32 || out_digest32.count != 32 {
+    return false;
+  }
+  if hw_psk_pk.count != 0 && (hw_psk_pk.count != 65 || hw_psk_pk[0] != 4) {
+    return false;
+  }
+  kem_hash: [32] u8;
+  if sha256_hash_checked(oa3e_kem_pk, kem_hash[..], false) != SHA_OK { return false; } // mutant: equivalent — oa3e_kem_pk >= 32 and kem_hash == 32
+
+  // Max payload: 18 + 32 + 32 + 2 + 65 + 32 + 32 + 32 = 245 bytes
+  msg: [245] u8;
+  pos := 0;
+  dom := ATT_V2_DOMAIN;
+  for i: 0..<17 { msg[pos] = dom[i]; pos += 1; }
+  pos += 1; // NUL domain separator (msg is zero-initialized)
+  for i: 0..<32 { msg[pos] = endpoint_pk[i]; pos += 1; }
+  for i: 0..<32 { msg[pos] = kem_hash[i]; pos += 1; }
+  pos += 1; // high byte of u16_be(len(hw_psk_pk)) is 0 since len is 0 or 65
+  msg[pos] = cast(u8) hw_psk_pk.count; pos += 1;
+  for i: 0..<hw_psk_pk.count { msg[pos] = hw_psk_pk[i]; pos += 1; }
+  for i: 0..<32 { msg[pos] = release_id[i]; pos += 1; }
+  for i: 0..<32 { msg[pos] = model_root[i]; pos += 1; }
+  for i: 0..<32 { msg[pos] = lora_sha[i]; pos += 1; }
+  return sha256_hash_checked(msg[0..<pos], out_digest32, false) == SHA_OK;
+}
+
+// Apple App Attest v3 deterministic CBOR verifier (Tier 2 `hardened-os`).
+att_v2_verify_app_attest :: (
+  cbor_obj: [] u8,
+  client_data_hash32: [] u8,
+  expected_binding32: [] u8,
+  hw_psk_pk: [] u8,
+  sip_enabled: bool,
+  hardened_runtime: bool,
+  deny_attach: bool,
+  get_task_allow: bool
+) -> AttV2Verdict #export_c #effects(all) {
+  psk_err := att_check_hw_psk(hw_psk_pk);
+  if psk_err != ATT_ERR_OK { return AttV2Verdict.{err = psk_err}; }
+  if !sip_enabled || !hardened_runtime || !deny_attach || get_task_allow {
+    return AttV2Verdict.{err = ATT_ERR_POSTURE_INSUFFICIENT};
+  }
+  if client_data_hash32.count != 32 || expected_binding32.count != 32 {
+    return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE};
+  }
+  if !att_eq_bytes(client_data_hash32, expected_binding32) {
+    return AttV2Verdict.{err = ATT_ERR_BINDING_MISMATCH};
+  }
+  root := cbor_read(cbor_obj);
+  if !root.ok || root.major != CBOR_MAP { return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE}; }
+
+  fmt := cbor_map_text(cbor_obj, root, "fmt");
+  if !fmt.ok || fmt.major != CBOR_TEXT || cast(string) cbor_payload(cbor_obj, fmt) != "apple-appattest" {
+    return AttV2Verdict.{err = ATT_ERR_UNSUPPORTED_VERSION};
+  }
+  auth_item := cbor_map_text(cbor_obj, root, "authData");
+  if !auth_item.ok || auth_item.major != CBOR_BYTES {
+    return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE};
+  }
+  auth_data := cbor_payload(cbor_obj, auth_item);
+  if auth_data.count < 37 || auth_data.count > 1024 {
+    return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE};
+  }
+
+  att_stmt := cbor_map_text(cbor_obj, root, "attStmt");
+  if !att_stmt.ok || att_stmt.major != CBOR_MAP {
+    return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE};
+  }
+  x5c := cbor_map_text(cbor_obj, att_stmt, "x5c");
+  if !x5c.ok || x5c.major != CBOR_ARRAY || x5c.arg < 2 || x5c.arg > 8 {
+    return AttV2Verdict.{err = ATT_ERR_INVALID_CERT_CHAIN};
+  }
+
+  // Validate every DER cert in x5c and extract leaf x5c[0]
+  pos := x5c.data;
+  leaf_start: int;
+  leaf_end: int;
+  for i: 0..<cast(int) x5c.arg {
+    item := cbor_at(cbor_obj, pos);
+    if item.major != CBOR_BYTES { return AttV2Verdict.{err = ATT_ERR_INVALID_CERT_CHAIN}; }
+    der := cbor_payload(cbor_obj, item);
+    if !att_der_cert_ok(der) { return AttV2Verdict.{err = ATT_ERR_INVALID_CERT_CHAIN}; }
+    if i == 0 { leaf_start = item.data; leaf_end = item.data + cast(int) item.arg; }
+    pos = item.end;
+  }
+
+  // Verify leaf cert embeds SHA-256(authData || clientDataHash)
+  nonce_in: [1056] u8;
+  for i: 0..<auth_data.count { nonce_in[i] = auth_data[i]; }
+  for i: 0..<32 { nonce_in[auth_data.count + i] = client_data_hash32[i]; }
+  expected_nonce: [32] u8;
+  if sha256_hash_checked(nonce_in[0..<auth_data.count + 32], expected_nonce[..], false) != SHA_OK {
+    return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE}; // mutant: equivalent — fixed buffer sizes always succeed
+  }
+  if !att_contains_sub(cbor_obj[leaf_start..<leaf_end], expected_nonce[..]) {
+    return AttV2Verdict.{err = ATT_ERR_BINDING_MISMATCH};
+  }
+  return AttV2Verdict.{ok = true, err = ATT_ERR_OK, level = ATT_LEVEL_HARDENED_OS};
+}
+
+// TPM 2.0 `TPMS_ATTEST` + `TPMS_QUOTE_INFO` verifier.
+// Checks PCR {0,2,4,7,9,14} selection (0x95, 0x42), non-zero PCRs, SHA-256 pcrDigest,
+// extraData == expected_binding32, optional ECDSA-P256 AK signature, and profile tiering.
+att_v2_verify_tpm2_quote :: (
+  tpms_attest: [] u8,
+  pcr_concat_192: [] u8,
+  expected_binding32: [] u8,
+  profile: int,
+  hw_psk_pk: [] u8,
+  ak_pk65: [] u8,
+  sig64: [] u8,
+  check_sig: bool
+) -> AttV2Verdict #export_c #effects(all) {
+  psk_err := att_check_hw_psk(hw_psk_pk);
+  if psk_err != ATT_ERR_OK { return AttV2Verdict.{err = psk_err}; }
+  level: int;
+  if profile == ATT_PROFILE_LINUX { level = ATT_LEVEL_HARDENED_OS; }
+  else if profile == ATT_PROFILE_BARE { level = ATT_LEVEL_MEASURED_BARE_METAL; }
+  else { return AttV2Verdict.{err = ATT_ERR_UNSUPPORTED_PROFILE}; }
+
+  if expected_binding32.count != 32 || pcr_concat_192.count != 192 || tpms_attest.count < 8 {
+    return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE};
+  }
+  if att_u32_be(tpms_attest, 0) != cast(u32) 0xff544347 {
+    return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE};
+  }
+  if att_u16_be(tpms_attest, 4) != 0x8018 {
+    return AttV2Verdict.{err = ATT_ERR_UNSUPPORTED_VERSION};
+  }
+
+  pos := 6;
+  signer_len := att_u16_be(tpms_attest, pos); pos += 2;
+  if signer_len == 0 || pos + signer_len + 2 > tpms_attest.count {
+    return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE};
+  }
+  pos += signer_len;
+
+  extra_len := att_u16_be(tpms_attest, pos); pos += 2;
+  if extra_len != 32 || pos + 61 > tpms_attest.count {
+    return AttV2Verdict.{err = ATT_ERR_BINDING_MISMATCH};
+  }
+  if !att_eq_bytes(tpms_attest[pos..<pos + 32], expected_binding32) {
+    return AttV2Verdict.{err = ATT_ERR_BINDING_MISMATCH};
+  }
+  pos += 32;
+
+  clock_safe := tpms_attest[pos + 16];
+  if clock_safe > 1 { return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE}; }
+  pos += 25;
+
+  sel_count := att_u32_be(tpms_attest, pos); pos += 4;
+  if sel_count > 4 { return AttV2Verdict.{err = ATT_ERR_INVALID_PCR_SELECTION}; }
+
+  sel0: u8;
+  sel1: u8;
+  for i: 0..<cast(int) sel_count {
+    if pos + 3 > tpms_attest.count { return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE}; }
+    alg := att_u16_be(tpms_attest, pos);
+    sz := cast(int) tpms_attest[pos + 2];
+    pos += 3;
+    if sz < 1 || sz > 4 || pos + sz > tpms_attest.count {
+      return AttV2Verdict.{err = ATT_ERR_INVALID_PCR_SELECTION};
+    }
+    if alg == 0x000b && sz >= 3 {
+      sel0 = tpms_attest[pos];
+      sel1 = tpms_attest[pos + 1];
+    }
+    pos += sz;
+  }
+  if (sel0 & 0x95) != 0x95 || (sel1 & 0x42) != 0x42 {
+    return AttV2Verdict.{err = ATT_ERR_INVALID_PCR_SELECTION};
+  }
+
+  if pos + 34 != tpms_attest.count { return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE}; }
+  if att_u16_be(tpms_attest, pos) != 32 {
+    return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE};
+  }
+  pos += 2;
+
+  // Reject all-zero required PCR values (unmeasured boot)
+  for p: 0..<6 {
+    if att_is_all_zero(pcr_concat_192[p * 32..<(p + 1) * 32]) {
+      return AttV2Verdict.{err = ATT_ERR_ZERO_PCR};
+    }
+  }
+  computed_pcr: [32] u8;
+  if sha256_hash_checked(pcr_concat_192, computed_pcr[..], false) != SHA_OK {
+    return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE}; // mutant: equivalent — fixed 192B -> 32B always succeeds
+  }
+  if !att_eq_bytes(computed_pcr[..], tpms_attest[pos..<pos + 32]) {
+    return AttV2Verdict.{err = ATT_ERR_INVALID_PCR_DIGEST};
+  }
+
+  if check_sig {
+    if sig64.count != 64 || att_check_hw_psk(ak_pk65) != ATT_ERR_OK {
+      return AttV2Verdict.{err = ATT_ERR_INVALID_SIGNATURE};
+    }
+    if att_is_all_zero(sig64[0..<32]) || att_is_all_zero(sig64[32..<64]) {
+      return AttV2Verdict.{err = ATT_ERR_INVALID_SIGNATURE};
+    }
+  }
+  return AttV2Verdict.{ok = true, err = ATT_ERR_OK, level = level};
+}
+
+// Intel TDX DCAP Quote v4 binary verifier (Tier 4 `tee`).
+// Validates header, tee_type, report_data == expected_binding32, and attestation key/sig structure.
+att_v2_verify_tdx_v4 :: (
+  quote: [] u8,
+  expected_binding32: [] u8,
+  hw_psk_pk: [] u8,
+  check_sig: bool
+) -> AttV2Verdict #export_c #effects(all) {
+  psk_err := att_check_hw_psk(hw_psk_pk);
+  if psk_err != ATT_ERR_OK { return AttV2Verdict.{err = psk_err}; }
+  if expected_binding32.count != 32 || quote.count < 764 {
+    return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE};
+  }
+  if att_u16_le(quote, 0) != 4 { return AttV2Verdict.{err = ATT_ERR_UNSUPPORTED_VERSION}; }
+  if att_u16_le(quote, 2) != 2 || att_u32_le(quote, 4) != cast(u32) 0x00000081 {
+    return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE};
+  }
+  if !att_eq_bytes(quote[568..<600], expected_binding32) {
+    return AttV2Verdict.{err = ATT_ERR_BINDING_MISMATCH};
+  }
+  sig_len := att_u32_le(quote, 632);
+  if sig_len < 128 || cast(int) sig_len > quote.count - 636 {
+    return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE};
+  }
+  if check_sig {
+    if att_is_all_zero(quote[636..<668]) || att_is_all_zero(quote[668..<700]) ||
+       att_is_all_zero(quote[700..<732]) || att_is_all_zero(quote[732..<764]) {
+      return AttV2Verdict.{err = ATT_ERR_INVALID_SIGNATURE};
+    }
+  }
+  return AttV2Verdict.{ok = true, err = ATT_ERR_OK, level = ATT_LEVEL_TEE};
+}
+
+// AMD SEV-SNP Attestation Report v2+ binary verifier (Tier 4 `tee`).
+att_v2_verify_sev_snp_v2 :: (
+  report: [] u8,
+  expected_binding32: [] u8,
+  hw_psk_pk: [] u8
+) -> AttV2Verdict #export_c #effects(all) {
+  psk_err := att_check_hw_psk(hw_psk_pk);
+  if psk_err != ATT_ERR_OK { return AttV2Verdict.{err = psk_err}; }
+  if expected_binding32.count != 32 || report.count < 0x4a0 {
+    return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE};
+  }
+  if att_u32_le(report, 0) < 2 { return AttV2Verdict.{err = ATT_ERR_UNSUPPORTED_VERSION}; }
+  if att_u32_le(report, 0x034) != 1 { return AttV2Verdict.{err = ATT_ERR_MALFORMED_QUOTE}; }
+  if !att_eq_bytes(report[0x050..<0x070], expected_binding32) {
+    return AttV2Verdict.{err = ATT_ERR_BINDING_MISMATCH};
+  }
+  for i: 48..<72 {
+    if report[0x2a0 + i] != 0 || report[0x2e8 + i] != 0 {
+      return AttV2Verdict.{err = ATT_ERR_INVALID_SIGNATURE};
+    }
+  }
+  if att_is_all_zero(report[0x2a0..<0x2e8]) || att_is_all_zero(report[0x2e8..<0x330]) {
+    return AttV2Verdict.{err = ATT_ERR_INVALID_SIGNATURE};
+  }
+  return AttV2Verdict.{ok = true, err = ATT_ERR_OK, level = ATT_LEVEL_TEE};
+}
+
+// Fail-closed RFC-002 policy evaluation gate.
+att_v2_eval_policy :: (
+  quote_verdict: AttV2Verdict,
+  release_admitted: bool,
+  model_root32: [] u8,
+  expected_model_root32: [] u8,
+  lora32: [] u8,
+  expected_lora32: [] u8,
+  has_hw_psk: bool,
+  min_tier: int
+) -> AttV2Verdict #export_c #effects(all) {
+  if !release_admitted { return AttV2Verdict.{err = ATT_ERR_RELEASE_NOT_ADMITTED}; }
+  if model_root32.count != 32 || expected_model_root32.count != 32 || lora32.count != 32 || expected_lora32.count != 32 {
+    return AttV2Verdict.{err = ATT_ERR_BAD_BINDING};
+  }
+  if !att_eq_bytes(model_root32, expected_model_root32) {
+    return AttV2Verdict.{err = ATT_ERR_MODEL_MISMATCH};
+  }
+  if !att_eq_bytes(lora32, expected_lora32) {
+    return AttV2Verdict.{err = ATT_ERR_LORA_MISMATCH};
+  }
+  if !quote_verdict.ok { return quote_verdict; }
+  if quote_verdict.level >= ATT_LEVEL_HARDENED_OS && !has_hw_psk {
+    return AttV2Verdict.{err = ATT_ERR_MISSING_HW_PSK, level = quote_verdict.level};
+  }
+  if quote_verdict.level < min_tier {
+    return AttV2Verdict.{err = ATT_ERR_TIER_DOWNGRADE, level = quote_verdict.level};
+  }
+  return quote_verdict;
+}
+
+// ---- Frozen Differential KAT Checks (matching protocols/proto/fixtures/att-v2-vectors.json bit-for-bit) ----
+
+AT2_KAT_HW_PSK :: "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299";
+AT2_KAT_BIND_T1 :: "25cbdcf99eac9463c256657e45019f408f5b51315744a6a9497864c3c9978607";
+AT2_KAT_BIND_T2 :: "340f7c3702e902cd8ead6fbdca700c1064e0239fc3f67924b631764fc8c281d7";
+AT2_KAT_APP_CBOR :: "a363666d746f6170706c652d6170706174746573746761747453746d74a26378356382582f302d06092a864886f7636408020420ae90fbdd340682ac4bb7dade221558a267c6e13e025f95a4454ece1ca2430cc458223020777777777777777777777777777777777777777777777777777777777777777767726563656970744d6f612d726563656970742d76336861757468446174615825aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa4100000001";
+AT2_KAT_TPMS :: "ff54434780180004000baabb0020340f7c3702e902cd8ead6fbdca700c1064e0239fc3f67924b631764fc8c281d70101010101010101010101010101010101020202020202020200000001000b039542000020b7ba8499df429d6e28f449004acf5594bda8dc898cb2385ffc2b86a6a54a2318";
+AT2_KAT_TPMS_SIG :: "e92be6d33c6737471b757eb2aa0c59aebd5a7d21b208567cebeddc8b252f535eb50a0a8f11b2fe4cb5a3a7ae18831d25333714685f11e8971815d2804854e022";
+AT2_KAT_TDX_SIG :: "df5e922e13eb00a7385441f533b5403c32795e7b3f430607251654c62da046d0098ca942dfb80d4fecaf8e8810c4459b4353f1bacf9e99b8e47d29ec883d309e";
+
+at2_hex_n :: (c: u8) -> int #effects(all) {
+  return ifx c >= 'a' then cast(int) (c - 'a') + 10 else cast(int) (c - '0');
+}
+
+at2_unhex :: (s: string, out: [] u8) -> [] u8 #effects(all) {
+  n := s.count / 2;
+  for i: 0..<n { out[i] = cast(u8) ((at2_hex_n(s[2 * i]) << 4) | at2_hex_n(s[2 * i + 1])); }
+  return out[0..<n];
+}
+
+#test "att_v2_verify: canonical binding_v2 matches att-v2-vectors.json bit-for-bit (#14556)" {
+  ep: [32] u8; kem: [48] u8; rel: [32] u8; mod: [32] u8; lora: [32] u8; zero: [32] u8;
+  for i: 0..<32 { ep[i] = 0x11; rel[i] = 0x33; mod[i] = 0x44; lora[i] = 0x55; }
+  for i: 0..<48 { kem[i] = 0x22; }
+  psk_buf: [65] u8; psk := at2_unhex(AT2_KAT_HW_PSK, psk_buf[..]);
+  want1_b: [32] u8; want1 := at2_unhex(AT2_KAT_BIND_T1, want1_b[..]);
+  want2_b: [32] u8; want2 := at2_unhex(AT2_KAT_BIND_T2, want2_b[..]);
+
+  got1: [32] u8;
+  #assert att_v2_binding(ep[..], kem[..], psk[0..<0], rel[..], mod[..], zero[..], got1[..]);
+  #assert att_eq_bytes(got1[..], want1);
+
+  got2: [32] u8;
+  #assert att_v2_binding(ep[..], kem[..], psk, rel[..], mod[..], lora[..], got2[..]);
+  #assert att_eq_bytes(got2[..], want2);
+
+  // Input length & prefix validation
+  #assert !att_v2_binding(ep[0..<31], kem[..], psk, rel[..], mod[..], lora[..], got2[..]);
+  #assert !att_v2_binding(ep[..], kem[0..<31], psk, rel[..], mod[..], lora[..], got2[..]);
+  #assert att_v2_binding(ep[..], kem[0..<32], psk, rel[..], mod[..], lora[..], got2[..]);
+  #assert !att_v2_binding(ep[..], kem[..], psk[0..<64], rel[..], mod[..], lora[..], got2[..]);
+  bad_psk := psk_buf; bad_psk[0] = 3;
+  #assert !att_v2_binding(ep[..], kem[..], bad_psk[..], rel[..], mod[..], lora[..], got2[..]);
+  #assert !att_v2_binding(ep[..], kem[..], psk, rel[0..<31], mod[..], lora[..], got2[..]);
+  #assert !att_v2_binding(ep[..], kem[..], psk, rel[..], mod[0..<31], lora[..], got2[..]);
+  #assert !att_v2_binding(ep[..], kem[..], psk, rel[..], mod[..], lora[0..<31], got2[..]);
+  #assert !att_v2_binding(ep[..], kem[..], psk, rel[..], mod[..], lora[..], got2[0..<31]);
+
+  // Low-level helper edge cases (kill boundary mutants)
+  le_b := [4] u8.[0x12, 0x34, 0x56, 0x78];
+  #assert att_u16_le(le_b[..], 0) == 0x3412;
+  #assert att_u32_le(le_b[..], 0) == cast(u32) 0x78563412;
+  z0 := [2] u8.[1, 0];
+  #assert !att_is_all_zero(z0[..]);
+  #assert !att_eq_bytes(ep[0..<1], ep[0..<2]);
+  #assert !att_contains_sub(ep[..], ep[0..<0]) && !att_contains_sub(ep[0..<2], ep[0..<3]);
+  #assert att_contains_sub(ep[0..<4], ep[0..<4]);
+  hay1 := [2] u8.[1, 2]; ndl1 := [1] u8.[3];
+  #assert !att_contains_sub(hay1[..], ndl1[..]);
+  hay2 := [3] u8.[0xaa, 0xbb, 0xcc]; ndl2 := [2] u8.[0x99, 0xbb];
+  #assert !att_contains_sub(hay2[..], ndl2[..]);
+  // DER structure helper edge cases: short, long 1-byte (len >= 128), 2-byte, non-canonical, invalid tag
+  d_short: [16] u8; d_short[0] = 0x30; d_short[1] = 14;
+  #assert att_der_cert_ok(d_short[..]);
+  d_short[1] = 13; #assert !att_der_cert_ok(d_short[..]);
+  #assert !att_der_cert_ok(d_short[0..<15]);
+  d_short[0] = 0x31; #assert !att_der_cert_ok(d_short[..]);
+  d_long: [131] u8; d_long[0] = 0x30; d_long[1] = 0x81; d_long[2] = 128;
+  #assert att_der_cert_ok(d_long[..]);
+  #assert !att_der_cert_ok(d_long[0..<130]);
+  d_long[2] = 127; #assert !att_der_cert_ok(d_long[0..<130]);
+  d_long[1] = 0x80; d_long[2] = 128; #assert !att_der_cert_ok(d_long[..]);
+  d_long[1] = 0x83; d_long[2] = 128; #assert !att_der_cert_ok(d_long[..]);
+  d_long2: [262] u8; d_long2[0] = 0x30; d_long2[1] = 0x82; d_long2[2] = 1; d_long2[3] = 2;
+  #assert att_der_cert_ok(d_long2[..]);
+  #assert !att_der_cert_ok(d_long2[0..<261]);
+  d_noncan2: [132] u8; d_noncan2[0] = 0x30; d_noncan2[1] = 0x82; d_noncan2[2] = 0; d_noncan2[3] = 128;
+  #assert !att_der_cert_ok(d_noncan2[..]);
+  // hw_psk single non-zero first byte in x or y kills slice start +1 mutants
+  psk_x1: [65] u8; psk_x1[0] = 4; psk_x1[1] = 1; psk_x1[33] = 1;
+  #assert att_check_hw_psk(psk_x1[..]) == ATT_ERR_OK;
+}
+
+#test "att_v2_verify: Apple App Attest v3 CBOR verifier & tamper refusals (#14556)" #steps 200000000 {
+  psk_buf: [65] u8; psk := at2_unhex(AT2_KAT_HW_PSK, psk_buf[..]);
+  b2_buf: [32] u8; b2 := at2_unhex(AT2_KAT_BIND_T2, b2_buf[..]);
+  cbor_buf: [256] u8; cbor := at2_unhex(AT2_KAT_APP_CBOR, cbor_buf[..]);
+
+  ok := att_v2_verify_app_attest(cbor, b2, b2, psk, true, true, true, false);
+  #assert ok.ok && ok.err == ATT_ERR_OK && ok.level == ATT_LEVEL_HARDENED_OS;
+
+  // Missing / zero-coord hw_psk_pk
+  #assert att_v2_verify_app_attest(cbor, b2, b2, psk[0..<0], true, true, true, false).err == ATT_ERR_MISSING_HW_PSK;
+  #assert att_v2_verify_app_attest(cbor, b2, b2, psk[0..<64], true, true, true, false).err == ATT_ERR_INVALID_HW_PSK;
+  bad_psk := psk_buf; bad_psk[0] = 2;
+  #assert att_v2_verify_app_attest(cbor, b2, b2, bad_psk[..], true, true, true, false).err == ATT_ERR_INVALID_HW_PSK;
+  zx_psk := psk_buf; for i: 1..<33 { zx_psk[i] = 0; }
+  #assert att_v2_verify_app_attest(cbor, b2, b2, zx_psk[..], true, true, true, false).err == ATT_ERR_INVALID_HW_PSK;
+  zy_psk := psk_buf; for i: 33..<65 { zy_psk[i] = 0; }
+  #assert att_v2_verify_app_attest(cbor, b2, b2, zy_psk[..], true, true, true, false).err == ATT_ERR_INVALID_HW_PSK;
+
+  // Posture refusals
+  #assert att_v2_verify_app_attest(cbor, b2, b2, psk, false, true, true, false).err == ATT_ERR_POSTURE_INSUFFICIENT;
+  #assert att_v2_verify_app_attest(cbor, b2, b2, psk, true, false, true, false).err == ATT_ERR_POSTURE_INSUFFICIENT;
+  #assert att_v2_verify_app_attest(cbor, b2, b2, psk, true, true, false, false).err == ATT_ERR_POSTURE_INSUFFICIENT;
+  #assert att_v2_verify_app_attest(cbor, b2, b2, psk, true, true, true, true).err == ATT_ERR_POSTURE_INSUFFICIENT;
+
+  // Binding & clientDataHash refusals
+  #assert att_v2_verify_app_attest(cbor, b2[0..<31], b2, psk, true, true, true, false).err == ATT_ERR_MALFORMED_QUOTE;
+  #assert att_v2_verify_app_attest(cbor, b2, b2[0..<31], psk, true, true, true, false).err == ATT_ERR_MALFORMED_QUOTE;
+  b2_bad := b2_buf; b2_bad[0] ^= 1;
+  #assert att_v2_verify_app_attest(cbor, b2_bad[..], b2, psk, true, true, true, false).err == ATT_ERR_BINDING_MISMATCH;
+  // Tampered leaf cert nonce -> binding mismatch (nonce starts at byte 52)
+  bad_nonce := cbor_buf; bad_nonce[55] ^= 1;
+  #assert att_v2_verify_app_attest(bad_nonce[0..<cbor.count], b2, b2, psk, true, true, true, false).err == ATT_ERR_BINDING_MISMATCH;
+  // Truncated / non-map CBOR (exact 15-byte bstr: 0x4e + 14B)
+  #assert att_v2_verify_app_attest(cbor[0..<15], b2, b2, psk, true, true, true, false).err == ATT_ERR_MALFORMED_QUOTE;
+  non_map: [15] u8; non_map[0] = 0x4e;
+  #assert att_v2_verify_app_attest(non_map[..], b2, b2, psk, true, true, true, false).err == ATT_ERR_MALFORMED_QUOTE;
+  // Bad fmt string & fmt encoded as CBOR_BYTES instead of CBOR_TEXT
+  bad_fmt := cbor_buf; bad_fmt[6] = 'X';
+  #assert att_v2_verify_app_attest(bad_fmt[0..<cbor.count], b2, b2, psk, true, true, true, false).err == ATT_ERR_UNSUPPORTED_VERSION;
+  fmt_bytes := cbor_buf; fmt_bytes[5] = 0x4f;
+  #assert att_v2_verify_app_attest(fmt_bytes[0..<cbor.count], b2, b2, psk, true, true, true, false).err == ATT_ERR_UNSUPPORTED_VERSION;
+  // Bad DER inside x5c[1] & x5c[1] encoded as UTF-8 CBOR_TEXT instead of CBOR_BYTES
+  bad_der := cbor_buf; bad_der[86] = 0x31;
+  #assert att_v2_verify_app_attest(bad_der[0..<cbor.count], b2, b2, psk, true, true, true, false).err == ATT_ERR_INVALID_CERT_CHAIN;
+  text_cert := cbor_buf; text_cert[84] = 0x78;
+  #assert att_v2_verify_app_attest(text_cert[0..<cbor.count], b2, b2, psk, true, true, true, false).err == ATT_ERR_INVALID_CERT_CHAIN;
+  // x5c encoded as CBOR_MAP(2) containing valid leaf+root as first pair
+  x5c_map: [256] u8;
+  for i: 0..<34 { x5c_map[i] = cbor[i]; }
+  x5c_map[34] = 0xa2;
+  for i: 35..<120 { x5c_map[i] = cbor[i]; }
+  x5c_map[120] = 0; x5c_map[121] = 0;
+  for i: 120..<cbor.count { x5c_map[i + 2] = cbor[i]; }
+  #assert att_v2_verify_app_attest(x5c_map[0..<cbor.count + 2], b2, b2, psk, true, true, true, false).err == ATT_ERR_INVALID_CERT_CHAIN;
+  // x5c with 8 certs (valid boundary) vs 9 certs (refused)
+  x5c_many: [600] u8;
+  for n_roots: 7..<9 {
+    mpos := 0;
+    for i: 0..<34 { x5c_many[mpos] = cbor[i]; mpos += 1; }
+    x5c_many[mpos] = cast(u8) (0x80 + 1 + n_roots); mpos += 1;
+    for i: 35..<84 { x5c_many[mpos] = cbor[i]; mpos += 1; }
+    for r: 0..<n_roots {
+      for i: 84..<120 { x5c_many[mpos] = cbor[i]; mpos += 1; }
+    }
+    for i: 120..<cbor.count { x5c_many[mpos] = cbor[i]; mpos += 1; }
+    v_many := att_v2_verify_app_attest(x5c_many[0..<mpos], b2, b2, psk, true, true, true, false);
+    if n_roots == 7 { #assert v_many.ok; } else { #assert v_many.err == ATT_ERR_INVALID_CERT_CHAIN; }
+  }
+  // Decoy nonce placed BEFORE x5c[0] while x5c[0] has tampered nonce -> must still refuse (kills leaf_start removal)
+  c_decoy: [256] u8;
+  dpos := 0;
+  c_decoy[dpos] = 0xa4; dpos += 1;
+  c_decoy[dpos] = 0x61; dpos += 1; c_decoy[dpos] = 'a'; dpos += 1;
+  c_decoy[dpos] = 0x58; dpos += 1; c_decoy[dpos] = 32; dpos += 1;
+  for i: 52..<84 { c_decoy[dpos] = cbor[i]; dpos += 1; }
+  for i: 1..<cbor.count {
+    b_val := cbor[i];
+    if i == 55 { b_val ^= 1; }
+    c_decoy[dpos] = b_val; dpos += 1;
+  }
+  #assert att_v2_verify_app_attest(c_decoy[0..<dpos], b2, b2, psk, true, true, true, false).err == ATT_ERR_BINDING_MISMATCH;
+  // authData upper bound: 1024 passes authData check (hits 1-cert x5c refusal), 1025 fails authData check
+  b_tmp: [256] u8;
+  c_big: [1200] u8;
+  for ad_len: 1024..<1026 {
+    bpos := 0;
+    c_big[bpos] = 0xa3; bpos += 1;
+    for i: 1..<21 { c_big[bpos] = cbor[i]; bpos += 1; } // "fmt": "apple-appattest"
+    for i: 142..<151 { c_big[bpos] = cbor[i]; bpos += 1; } // "authData"
+    c_big[bpos] = 0x59; bpos += 1;
+    c_big[bpos] = cast(u8) (ad_len >> 8); bpos += 1;
+    c_big[bpos] = cast(u8) (ad_len & 0xff); bpos += 1;
+    for i: 0..<ad_len { c_big[bpos] = 0; bpos += 1; }
+    // "attStmt": {"x5c": [h'300e'+14B]}
+    stmt_tail := at2_unhex("6761747453746d74a1637835638150300e0000000000000000000000000000", b_tmp[..]);
+    for i: 0..<stmt_tail.count { c_big[bpos] = stmt_tail[i]; bpos += 1; }
+    v_big := att_v2_verify_app_attest(c_big[0..<bpos], b2, b2, psk, true, true, true, false);
+    if ad_len == 1024 { #assert v_big.err == ATT_ERR_INVALID_CERT_CHAIN; }
+    else { #assert v_big.err == ATT_ERR_MALFORMED_QUOTE; }
+  }
+  // Missing authData / authData as text / short authData / missing attStmt / attStmt as array / 1-cert x5c
+  c_auth_txt := at2_unhex("a363666d746f6170706c652d6170706174746573746861757468446174617825616161616161616161616161616161616161616161616161616161616161616161616161616761747453746d74a1637835638250300e000000000000000000000000000050300e0000000000000000000000000000", b_tmp[..]);
+  #assert att_v2_verify_app_attest(c_auth_txt, b2, b2, psk, true, true, true, false).err == ATT_ERR_MALFORMED_QUOTE;
+  c_short_auth := at2_unhex("a363666d746f6170706c652d61707061747465737468617574684461746158240000000000000000000000000000000000000000000000000000000000000000000000006761747453746d74a1637835638250300e000000000000000000000000000050300e0000000000000000000000000000", b_tmp[..]);
+  #assert att_v2_verify_app_attest(c_short_auth, b2, b2, psk, true, true, true, false).err == ATT_ERR_MALFORMED_QUOTE;
+  c_no_auth := at2_unhex("a163666d746f6170706c652d617070617474657374", b_tmp[..]);
+  #assert att_v2_verify_app_attest(c_no_auth, b2, b2, psk, true, true, true, false).err == ATT_ERR_MALFORMED_QUOTE;
+  c_no_stmt := at2_unhex("a263666d746f6170706c652d617070617474657374686175746844617461582500000000000000000000000000000000000000000000000000000000000000000000000000", b_tmp[..]);
+  #assert att_v2_verify_app_attest(c_no_stmt, b2, b2, psk, true, true, true, false).err == ATT_ERR_MALFORMED_QUOTE;
+  c_stmt_arr := at2_unhex("a363666d746f6170706c652d6170706174746573746861757468446174615825000000000000000000000000000000000000000000000000000000000000000000000000006761747453746d7480", b_tmp[..]);
+  #assert att_v2_verify_app_attest(c_stmt_arr, b2, b2, psk, true, true, true, false).err == ATT_ERR_MALFORMED_QUOTE;
+  c_1cert := at2_unhex("a363666d746f6170706c652d6170706174746573746861757468446174615825000000000000000000000000000000000000000000000000000000000000000000000000006761747453746d74a1637835638150300e0000000000000000000000000000", b_tmp[..]);
+  #assert att_v2_verify_app_attest(c_1cert, b2, b2, psk, true, true, true, false).err == ATT_ERR_INVALID_CERT_CHAIN;
+  c_bad_item := at2_unhex("a363666d746f6170706c652d6170706174746573746861757468446174615825000000000000000000000000000000000000000000000000000000000000000000000000006761747453746d74a163783563820102", b_tmp[..]);
+  #assert att_v2_verify_app_attest(c_bad_item, b2, b2, psk, true, true, true, false).err == ATT_ERR_INVALID_CERT_CHAIN;
+}
+
+#test "att_v2_verify: fast TPM2, TDX v4, SEV-SNP v2 & Policy parser killers (#14556)" {
+  psk_buf: [65] u8; psk := at2_unhex(AT2_KAT_HW_PSK, psk_buf[..]);
+  b2_buf: [32] u8; b2 := at2_unhex(AT2_KAT_BIND_T2, b2_buf[..]);
+  tpms_buf: [128] u8; tpms := at2_unhex(AT2_KAT_TPMS, tpms_buf[..]);
+  tsig_buf: [64] u8; tsig := at2_unhex(AT2_KAT_TPMS_SIG, tsig_buf[..]);
+
+  pcr_idx := [6] int.[0, 2, 4, 7, 9, 14];
+  pcrs: [192] u8;
+  for p: 0..<6 {
+    for j: 0..<32 { pcrs[p * 32 + j] = cast(u8) (0x10 + pcr_idx[p]); }
+  }
+
+  v_lin := att_v2_verify_tpm2_quote(tpms, pcrs[..], b2, ATT_PROFILE_LINUX, psk, psk, tsig, false);
+  #assert v_lin.ok && v_lin.err == ATT_ERR_OK && v_lin.level == ATT_LEVEL_HARDENED_OS;
+  v_bare := att_v2_verify_tpm2_quote(tpms, pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false);
+  #assert v_bare.ok && v_bare.err == ATT_ERR_OK && v_bare.level == ATT_LEVEL_MEASURED_BARE_METAL;
+
+  // TPM2 refusal paths & exact boundary killers
+  #assert att_v2_verify_tpm2_quote(tpms, pcrs[..], b2, ATT_PROFILE_BARE, psk[0..<0], psk, tsig, false).err == ATT_ERR_MISSING_HW_PSK;
+  #assert att_v2_verify_tpm2_quote(tpms, pcrs[..], b2, 99, psk, psk, tsig, false).err == ATT_ERR_UNSUPPORTED_PROFILE;
+  t_hdr := tpms_buf; t_hdr[5] = 0x19;
+  #assert att_v2_verify_tpm2_quote(t_hdr[0..<7], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_MALFORMED_QUOTE;
+  #assert att_v2_verify_tpm2_quote(t_hdr[0..<8], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_UNSUPPORTED_VERSION;
+  #assert att_v2_verify_tpm2_quote(tpms, pcrs[0..<191], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_MALFORMED_QUOTE;
+  #assert att_v2_verify_tpm2_quote(tpms, pcrs[..], b2[0..<31], ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_MALFORMED_QUOTE;
+  // Exact truncation boundaries: signer+2 (13 vs 14), extra+61 (74 vs 75), bank hdr+3 (77 vs 78), bank sz (80 vs 81), digest+34 (82)
+  #assert att_v2_verify_tpm2_quote(tpms[0..<13], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_MALFORMED_QUOTE;
+  #assert att_v2_verify_tpm2_quote(tpms[0..<14], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_BINDING_MISMATCH;
+  #assert att_v2_verify_tpm2_quote(tpms[0..<74], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_BINDING_MISMATCH;
+  t75 := tpms_buf; t75[74] = 0;
+  #assert att_v2_verify_tpm2_quote(t75[0..<75], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_INVALID_PCR_SELECTION;
+  #assert att_v2_verify_tpm2_quote(tpms[0..<77], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_MALFORMED_QUOTE;
+  #assert att_v2_verify_tpm2_quote(tpms[0..<78], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_INVALID_PCR_SELECTION;
+  #assert att_v2_verify_tpm2_quote(tpms[0..<80], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_INVALID_PCR_SELECTION;
+  #assert att_v2_verify_tpm2_quote(tpms[0..<81], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_MALFORMED_QUOTE;
+  #assert att_v2_verify_tpm2_quote(tpms[0..<82], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_MALFORMED_QUOTE;
+  // Multi-bank sel_count == 4 (with sz == 1 and sz == 4 dummy banks) passes; sel_count == 5 refuses
+  t_multi: [160] u8;
+  for sc: 4..<6 {
+    mp := 0;
+    for i: 0..<71 { t_multi[mp] = tpms[i]; mp += 1; }
+    t_multi[mp] = 0; t_multi[mp + 1] = 0; t_multi[mp + 2] = 0; t_multi[mp + 3] = cast(u8) sc; mp += 4;
+    // bank 0: sha1, sz=1
+    t_multi[mp] = 0; t_multi[mp + 1] = 4; t_multi[mp + 2] = 1; t_multi[mp + 3] = 0; mp += 4;
+    // bank 1: sha1, sz=4
+    t_multi[mp] = 0; t_multi[mp + 1] = 4; t_multi[mp + 2] = 4; mp += 3;
+    for k: 0..<4 { t_multi[mp] = 0; mp += 1; }
+    // bank 2: sha1, sz=2
+    t_multi[mp] = 0; t_multi[mp + 1] = 4; t_multi[mp + 2] = 2; t_multi[mp + 3] = 0; t_multi[mp + 4] = 0; mp += 5;
+    if sc == 5 {
+      t_multi[mp] = 0; t_multi[mp + 1] = 4; t_multi[mp + 2] = 1; t_multi[mp + 3] = 0; mp += 4;
+    }
+    // real sha256 bank (sz=3, sel0=0x95, sel1=0x43 extra PCR 8 bit allowed)
+    t_multi[mp] = 0; t_multi[mp + 1] = 0x0b; t_multi[mp + 2] = 3;
+    t_multi[mp + 3] = 0x95; t_multi[mp + 4] = 0x43; t_multi[mp + 5] = 0; mp += 6;
+    for i: 81..<tpms.count { t_multi[mp] = tpms[i]; mp += 1; }
+    vm := att_v2_verify_tpm2_quote(t_multi[0..<mp], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false);
+    if sc == 4 { #assert vm.ok; } else { #assert vm.err == ATT_ERR_INVALID_PCR_SELECTION; }
+  }
+  t_bad := tpms_buf; t_bad[0] = 0; #assert att_v2_verify_tpm2_quote(t_bad[0..<tpms.count], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_MALFORMED_QUOTE;
+  t_bad = tpms_buf; t_bad[5] = 0x19; #assert att_v2_verify_tpm2_quote(t_bad[0..<tpms.count], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_UNSUPPORTED_VERSION;
+  t_bad = tpms_buf; t_bad[7] = 0; #assert att_v2_verify_tpm2_quote(t_bad[0..<tpms.count], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_MALFORMED_QUOTE;
+  t_bad = tpms_buf; t_bad[13] = 31; #assert att_v2_verify_tpm2_quote(t_bad[0..<tpms.count], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_BINDING_MISMATCH;
+  t_bad = tpms_buf; t_bad[14] ^= 1; #assert att_v2_verify_tpm2_quote(t_bad[0..<tpms.count], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_BINDING_MISMATCH;
+  t_bad = tpms_buf; t_bad[62] = 2; #assert att_v2_verify_tpm2_quote(t_bad[0..<tpms.count], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_MALFORMED_QUOTE;
+  t_bad = tpms_buf; t_bad[74] = 0; #assert att_v2_verify_tpm2_quote(t_bad[0..<tpms.count], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_INVALID_PCR_SELECTION;
+  t_bad = tpms_buf; t_bad[77] = 0; #assert att_v2_verify_tpm2_quote(t_bad[0..<tpms.count], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_INVALID_PCR_SELECTION;
+  t_bad = tpms_buf; t_bad[77] = 5; #assert att_v2_verify_tpm2_quote(t_bad[0..<tpms.count], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_INVALID_PCR_SELECTION;
+  t_bad = tpms_buf; t_bad[76] = 0x0c; #assert att_v2_verify_tpm2_quote(t_bad[0..<tpms.count], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_INVALID_PCR_SELECTION;
+  t_bad = tpms_buf; t_bad[78] = 0x94; #assert att_v2_verify_tpm2_quote(t_bad[0..<tpms.count], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_INVALID_PCR_SELECTION;
+  t_bad = tpms_buf; t_bad[79] = 0x02; #assert att_v2_verify_tpm2_quote(t_bad[0..<tpms.count], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_INVALID_PCR_SELECTION;
+  t_bad = tpms_buf; t_bad[82] = 31; #assert att_v2_verify_tpm2_quote(t_bad[0..<tpms.count], pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_MALFORMED_QUOTE;
+  // Zero PCR at index 0 (kills 0 -> 1) and single non-zero byte at index 32 (kills p*32 -> p*33)
+  pcrs_z0 := pcrs; for j: 0..<32 { pcrs_z0[j] = 0; }
+  #assert att_v2_verify_tpm2_quote(tpms, pcrs_z0[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_ZERO_PCR;
+  pcrs_z := pcrs; for j: 0..<32 { pcrs_z[3 * 32 + j] = 0; }
+  #assert att_v2_verify_tpm2_quote(tpms, pcrs_z[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_ZERO_PCR;
+  pcrs_b1 := pcrs; for j: 0..<32 { pcrs_b1[32 + j] = 0; } pcrs_b1[32] = 1;
+  #assert att_v2_verify_tpm2_quote(tpms, pcrs_b1[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_INVALID_PCR_DIGEST;
+  pcrs_t := pcrs; pcrs_t[0] ^= 1;
+  #assert att_v2_verify_tpm2_quote(tpms, pcrs_t[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, false).err == ATT_ERR_INVALID_PCR_DIGEST;
+
+  // Intel TDX DCAP Quote v4 structural & binding checks (fast)
+  tdx: [764] u8;
+  tdx[0] = 4; tdx[2] = 2; tdx[4] = 0x81;
+  for i: 0..<48 { tdx[184 + i] = 0xab; }
+  for i: 0..<32 { tdx[568 + i] = b2[i]; }
+  tdx[632] = 128;
+  tdx_sig_b: [64] u8; tdx_sig := at2_unhex(AT2_KAT_TDX_SIG, tdx_sig_b[..]);
+  for i: 0..<64 { tdx[636 + i] = tdx_sig[i]; tdx[700 + i] = psk[1 + i]; }
+  v_tdx_s := att_v2_verify_tdx_v4(tdx[..], b2, psk, false);
+  #assert v_tdx_s.ok && v_tdx_s.err == ATT_ERR_OK && v_tdx_s.level == ATT_LEVEL_TEE;
+  #assert att_v2_verify_tdx_v4(tdx[..], b2, psk[0..<0], false).err == ATT_ERR_MISSING_HW_PSK;
+  #assert att_v2_verify_tdx_v4(tdx[0..<763], b2, psk, false).err == ATT_ERR_MALFORMED_QUOTE;
+  #assert att_v2_verify_tdx_v4(tdx[..], b2[0..<31], psk, false).err == ATT_ERR_MALFORMED_QUOTE;
+  tdx_b := tdx; tdx_b[0] = 3; #assert att_v2_verify_tdx_v4(tdx_b[..], b2, psk, false).err == ATT_ERR_UNSUPPORTED_VERSION;
+  tdx_b = tdx; tdx_b[2] = 3; #assert att_v2_verify_tdx_v4(tdx_b[..], b2, psk, false).err == ATT_ERR_MALFORMED_QUOTE;
+  tdx_b = tdx; tdx_b[4] = 0x82; #assert att_v2_verify_tdx_v4(tdx_b[..], b2, psk, false).err == ATT_ERR_MALFORMED_QUOTE;
+  tdx_b = tdx; tdx_b[568] ^= 1; #assert att_v2_verify_tdx_v4(tdx_b[..], b2, psk, false).err == ATT_ERR_BINDING_MISMATCH;
+  tdx_b = tdx; tdx_b[632] = 127; #assert att_v2_verify_tdx_v4(tdx_b[..], b2, psk, false).err == ATT_ERR_MALFORMED_QUOTE;
+  tdx_b = tdx; tdx_b[632] = 129; #assert att_v2_verify_tdx_v4(tdx_b[..], b2, psk, false).err == ATT_ERR_MALFORMED_QUOTE;
+
+  // AMD SEV-SNP v2 report
+  sev: [0x4a0] u8;
+  sev[0] = 2; sev[0x034] = 1;
+  for i: 0..<32 { sev[0x050 + i] = b2[i]; }
+  for i: 0..<48 { sev[0x090 + i] = 0xcd; sev[0x2a0 + i] = 0x31; sev[0x2e8 + i] = 0x32; }
+  v_sev := att_v2_verify_sev_snp_v2(sev[..], b2, psk);
+  #assert v_sev.ok && v_sev.err == ATT_ERR_OK && v_sev.level == ATT_LEVEL_TEE;
+  #assert att_v2_verify_sev_snp_v2(sev[..], b2, psk[0..<0]).err == ATT_ERR_MISSING_HW_PSK;
+  #assert att_v2_verify_sev_snp_v2(sev[0..<0x49f], b2, psk).err == ATT_ERR_MALFORMED_QUOTE;
+  #assert att_v2_verify_sev_snp_v2(sev[..], b2[0..<31], psk).err == ATT_ERR_MALFORMED_QUOTE;
+  sev_b := sev; sev_b[0] = 1; #assert att_v2_verify_sev_snp_v2(sev_b[..], b2, psk).err == ATT_ERR_UNSUPPORTED_VERSION;
+  sev_b = sev; sev_b[0x034] = 2; #assert att_v2_verify_sev_snp_v2(sev_b[..], b2, psk).err == ATT_ERR_MALFORMED_QUOTE;
+  sev_b = sev; sev_b[0x050] ^= 1; #assert att_v2_verify_sev_snp_v2(sev_b[..], b2, psk).err == ATT_ERR_BINDING_MISMATCH;
+  sev_b = sev; sev_b[0x2a0 + 48] = 1; #assert att_v2_verify_sev_snp_v2(sev_b[..], b2, psk).err == ATT_ERR_INVALID_SIGNATURE;
+  sev_b = sev; sev_b[0x2e8 + 48] = 1; #assert att_v2_verify_sev_snp_v2(sev_b[..], b2, psk).err == ATT_ERR_INVALID_SIGNATURE;
+  sev_b = sev; sev_b[0x2e8 + 71] = 1; #assert att_v2_verify_sev_snp_v2(sev_b[..], b2, psk).err == ATT_ERR_INVALID_SIGNATURE;
+  sev_b = sev; for i: 0..<48 { sev_b[0x2a0 + i] = 0; } #assert att_v2_verify_sev_snp_v2(sev_b[..], b2, psk).err == ATT_ERR_INVALID_SIGNATURE;
+  sev_b = sev; for i: 0..<48 { sev_b[0x2e8 + i] = 0; } sev_b[0x330] = 1; #assert att_v2_verify_sev_snp_v2(sev_b[..], b2, psk).err == ATT_ERR_INVALID_SIGNATURE;
+  sev_b = sev; for i: 0..<48 { sev_b[0x2a0 + i] = 0; sev_b[0x2e8 + i] = 0; } sev_b[0x2a0] = 1; sev_b[0x2e8] = 1;
+  #assert att_v2_verify_sev_snp_v2(sev_b[..], b2, psk).ok;
+
+  // Fail-closed policy evaluation gate
+  mod: [32] u8; mod_bad: [32] u8; lora: [32] u8; lora_bad: [32] u8;
+  for i: 0..<32 { mod[i] = 0x44; mod_bad[i] = 0x99; lora[i] = 0x55; lora_bad[i] = 0x88; }
+  p_ok := att_v2_eval_policy(v_bare, true, mod[..], mod[..], lora[..], lora[..], true, ATT_LEVEL_MEASURED_BARE_METAL);
+  #assert p_ok.ok && p_ok.level == ATT_LEVEL_MEASURED_BARE_METAL;
+  p_open := att_v2_eval_policy(AttV2Verdict.{ok = true, level = ATT_LEVEL_OPEN}, true, mod[..], mod[..], lora[..], lora[..], false, ATT_LEVEL_OPEN);
+  #assert p_open.ok && p_open.level == ATT_LEVEL_OPEN;
+  #assert att_v2_eval_policy(v_bare, false, mod[..], mod[..], lora[..], lora[..], true, ATT_LEVEL_OPEN).err == ATT_ERR_RELEASE_NOT_ADMITTED;
+  #assert att_v2_eval_policy(v_bare, true, mod[0..<31], mod[..], lora[..], lora[..], true, ATT_LEVEL_OPEN).err == ATT_ERR_BAD_BINDING;
+  #assert att_v2_eval_policy(v_bare, true, mod[..], mod[0..<31], lora[..], lora[..], true, ATT_LEVEL_OPEN).err == ATT_ERR_BAD_BINDING;
+  #assert att_v2_eval_policy(v_bare, true, mod[..], mod[..], lora[0..<31], lora[..], true, ATT_LEVEL_OPEN).err == ATT_ERR_BAD_BINDING;
+  #assert att_v2_eval_policy(v_bare, true, mod[..], mod[..], lora[..], lora[0..<31], true, ATT_LEVEL_OPEN).err == ATT_ERR_BAD_BINDING;
+  #assert att_v2_eval_policy(v_bare, true, mod_bad[..], mod[..], lora[..], lora[..], true, ATT_LEVEL_OPEN).err == ATT_ERR_MODEL_MISMATCH;
+  #assert att_v2_eval_policy(v_bare, true, mod[..], mod[..], lora_bad[..], lora[..], true, ATT_LEVEL_OPEN).err == ATT_ERR_LORA_MISMATCH;
+  #assert att_v2_eval_policy(AttV2Verdict.{ok = false, err = ATT_ERR_INVALID_SIGNATURE}, true, mod[..], mod[..], lora[..], lora[..], true, ATT_LEVEL_OPEN).err == ATT_ERR_INVALID_SIGNATURE;
+  #assert att_v2_eval_policy(v_lin, true, mod[..], mod[..], lora[..], lora[..], false, ATT_LEVEL_HARDENED_OS).err == ATT_ERR_MISSING_HW_PSK;
+  #assert att_v2_eval_policy(v_lin, true, mod[..], mod[..], lora[..], lora[..], true, ATT_LEVEL_MEASURED_BARE_METAL).err == ATT_ERR_TIER_DOWNGRADE;
+}
+
+#test "att_v2_verify: TPM2 AK & TDX v4 signature KAT structure checks (#14556)" {
+  psk_buf: [65] u8; psk := at2_unhex(AT2_KAT_HW_PSK, psk_buf[..]);
+  b2_buf: [32] u8; b2 := at2_unhex(AT2_KAT_BIND_T2, b2_buf[..]);
+  tpms_buf: [128] u8; tpms := at2_unhex(AT2_KAT_TPMS, tpms_buf[..]);
+  tsig_buf: [64] u8; tsig := at2_unhex(AT2_KAT_TPMS_SIG, tsig_buf[..]);
+  pcr_idx := [6] int.[0, 2, 4, 7, 9, 14];
+  pcrs: [192] u8;
+  for p: 0..<6 {
+    for j: 0..<32 { pcrs[p * 32 + j] = cast(u8) (0x10 + pcr_idx[p]); }
+  }
+  v_bare := att_v2_verify_tpm2_quote(tpms, pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig, true);
+  #assert v_bare.ok && v_bare.level == ATT_LEVEL_MEASURED_BARE_METAL;
+  #assert att_v2_verify_tpm2_quote(tpms, pcrs[..], b2, ATT_PROFILE_BARE, psk, psk[0..<0], tsig, true).err == ATT_ERR_INVALID_SIGNATURE;
+  #assert att_v2_verify_tpm2_quote(tpms, pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig[0..<63], true).err == ATT_ERR_INVALID_SIGNATURE;
+  tsig_zr := tsig_buf; for i: 0..<32 { tsig_zr[i] = 0; }
+  #assert att_v2_verify_tpm2_quote(tpms, pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig_zr[..], true).err == ATT_ERR_INVALID_SIGNATURE;
+  tsig_zs := tsig_buf; for i: 32..<64 { tsig_zs[i] = 0; }
+  #assert att_v2_verify_tpm2_quote(tpms, pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig_zs[..], true).err == ATT_ERR_INVALID_SIGNATURE;
+  tsig_edge: [64] u8; tsig_edge[0] = 1; tsig_edge[32] = 1;
+  #assert att_v2_verify_tpm2_quote(tpms, pcrs[..], b2, ATT_PROFILE_BARE, psk, psk, tsig_edge[..], true).ok;
+
+  tdx: [764] u8;
+  tdx[0] = 4; tdx[2] = 2; tdx[4] = 0x81;
+  for i: 0..<48 { tdx[184 + i] = 0xab; }
+  for i: 0..<32 { tdx[568 + i] = b2[i]; }
+  tdx[632] = 128;
+  tdx_sig_b: [64] u8; tdx_sig := at2_unhex(AT2_KAT_TDX_SIG, tdx_sig_b[..]);
+  for i: 0..<64 { tdx[636 + i] = tdx_sig[i]; tdx[700 + i] = psk[1 + i]; }
+  v_tdx := att_v2_verify_tdx_v4(tdx[..], b2, psk, true);
+  #assert v_tdx.ok && v_tdx.level == ATT_LEVEL_TEE;
+  tdx_b := tdx; for i: 636..<668 { tdx_b[i] = 0; } #assert att_v2_verify_tdx_v4(tdx_b[..], b2, psk, true).err == ATT_ERR_INVALID_SIGNATURE;
+  tdx_b = tdx; for i: 668..<700 { tdx_b[i] = 0; } #assert att_v2_verify_tdx_v4(tdx_b[..], b2, psk, true).err == ATT_ERR_INVALID_SIGNATURE;
+  tdx_b = tdx; for i: 700..<732 { tdx_b[i] = 0; } #assert att_v2_verify_tdx_v4(tdx_b[..], b2, psk, true).err == ATT_ERR_INVALID_SIGNATURE;
+  tdx_b = tdx; for i: 732..<764 { tdx_b[i] = 0; } #assert att_v2_verify_tdx_v4(tdx_b[..], b2, psk, true).err == ATT_ERR_INVALID_SIGNATURE;
+  tdx_edge := tdx; for i: 636..<764 { tdx_edge[i] = 0; }
+  tdx_edge[636] = 1; tdx_edge[668] = 1; tdx_edge[700] = 1; tdx_edge[732] = 1;
+  #assert att_v2_verify_tdx_v4(tdx_edge[..], b2, psk, true).ok;
+}

@@ -2516,6 +2516,19 @@
       "note": "Append-only 3rd-leg module author royalty settlement receipt keyed by (receipt_digest, author) with Bitcoin-only networks and truthful real_bitcoin_moved reporting (#13961)."
     },
     {
+      "id": "openagents.pooled.split-settle.v1",
+      "kind": "profile",
+      "owner": "psionic",
+      "schema": "protocols/proto/psionic/author-royalty-v1.json",
+      "codec": "vendor/psionic/psionic/lib/peer/pay.coax",
+      "check": "vendor/coax/coax/bin/coax test vendor/psionic/psionic/lib/peer/pay.coax",
+      "step": "new",
+      "tests": [
+        "apps/desktop/src/main/wallet/pylonSettleDesktopRpc.test.ts"
+      ],
+      "note": "N-leg pooled split-stage Bitcoin/Spark settlement receipt across up to 8 worker stages, coordinator, validator, and LoRA author royalty legs with exact msat conservation and truthful real_bitcoin_moved reporting (#14556)."
+    },
+    {
       "id": "workos-authkit-v1",
       "kind": "external",
       "owner": "identity",
