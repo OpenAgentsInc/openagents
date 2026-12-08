@@ -253,3 +253,5 @@ export const makeSqliteEncryptedOutboxStorageLayer = (
         })
     )
   )
+
+export * from "./desktopExtendedServices.ts"

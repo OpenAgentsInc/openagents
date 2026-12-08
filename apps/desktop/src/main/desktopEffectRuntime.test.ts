@@ -1,5 +1,7 @@
 // Firm reason: 6 (Deterministic Effect v4 ManagedRuntime & Layer unit tests for Electron main without booting Electron #14507).
-import { Effect, Layer, ManagedRuntime, Schema } from "effect"
+import { Duration, Effect, Fiber, Layer, ManagedRuntime, Option, Ref, Schema } from "effect"
+import { TestClock } from "effect/testing"
+import { EventEmitter } from "node:events"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -7,28 +9,54 @@ import { PassThrough } from "node:stream"
 import { afterEach, describe, expect, it } from "vitest"
 import { DesktopIpcError, serializeDesktopIpcError } from "./effectErrors.ts"
 import {
+  AgentQSplitRouterService,
+  ComputerUseGateService,
   CoworkVmManagerService,
   DesktopArtifactStoreService,
   DesktopAuthManagerService,
   DesktopDictationControllerService,
+  DesktopHostSwarmSyncService,
   DesktopLocalKeyManagerService,
   DesktopLogger,
   DesktopLoggerService,
+  DesktopMcpAppRegistryService,
   DesktopMcpStoreService,
+  DesktopStoreService,
   DesktopWindowRegistryService,
+  GamebuilderBridgeService,
+  LocalProjectsStoreService,
+  LocalTranscriptsStoreService,
+  makeAgentQSplitRouterLayer,
+  makeComputerUseGateLayer,
   makeCoworkVmManagerLayer,
   makeDesktopArtifactStoreLayer,
   makeDesktopAuthManagerLayer,
   makeDesktopDictationControllerLayer,
+  makeDesktopHostSwarmSyncLayer,
   makeDesktopLocalKeyManagerLayer,
   makeDesktopLoggerLayer,
+  makeDesktopMcpAppRegistryLayer,
   makeDesktopMcpStoreLayer,
+  makeDesktopStoreLayer,
   makeDesktopWindowRegistryLayer,
+  makeGamebuilderBridgeLayer,
+  makeLocalProjectsStoreLayer,
+  makeLocalTranscriptsStoreLayer,
+  makeProInteractionResumeBridgeLayer,
+  makeQwen4TelemetryHubLayer,
   makeSqliteEncryptedOutboxStorageLayer,
   makeVsockGuestToolRouterLayer,
+  ProInteractionResumeBridgeService,
+  Qwen4TelemetryHubService,
   SqliteEncryptedOutboxStorageService,
   VsockGuestToolRouterService
 } from "./effectServices.ts"
+import {
+  pollUntilEffect,
+  startEffectSmokePoller,
+  waitForEventOnceEffect
+} from "./smoke/smokeEffectHelpers.ts"
+import { DEFAULT_DESKTOP_PREFS } from "./storage.ts"
 import {
   createDesktopMainManagedRuntime,
   DesktopMainRuntimeService,
@@ -201,5 +229,112 @@ describe("Desktop Main Effect v4 ManagedRuntime & Services (#14507)", () => {
     const serialized = serializeDesktopIpcError(missing)
     expect(serialized.ok).toBe(false)
     expect(serialized.errorTag).toBe("CoworkVmImageMissingError")
+  })
+
+  it("composes all 10 Wave 2 extended desktop services and runs acquireRelease teardown cleanly (#14520)", async () => {
+    const tmp = makeTempDir("oa-desktop-ext-")
+    const testKey = new Uint8Array(32).fill(9)
+
+    const extendedLayer = Layer.mergeAll(
+      makeDesktopStoreLayer(":memory:"),
+      makeLocalProjectsStoreLayer(":memory:", { localKey: testKey }),
+      makeLocalTranscriptsStoreLayer(":memory:", { localKey: testKey }),
+      makeComputerUseGateLayer(),
+      makeDesktopMcpAppRegistryLayer(),
+      makeProInteractionResumeBridgeLayer({
+        getAuthSession: () => null,
+        getActiveCwd: () => tmp,
+        getActiveConversationId: () => null,
+        injectPromptIntoSession: async () => false
+      }),
+      makeAgentQSplitRouterLayer({
+        getPrefs: () => DEFAULT_DESKTOP_PREFS,
+        getActiveCwd: () => tmp,
+        stateDir: tmp
+      }),
+      makeDesktopHostSwarmSyncLayer({
+        authManager: {
+          isAuthenticated: false,
+          getState: () => ({ authenticated: false, apiOrigin: "http://127.0.0.1:0", user: null, session: null }),
+          getActiveAccessToken: async () => null
+        } as unknown as Parameters<typeof makeDesktopHostSwarmSyncLayer>[0]["authManager"],
+        getSnapshot: () => ({}) as ReturnType<Parameters<typeof makeDesktopHostSwarmSyncLayer>[0]["getSnapshot"]>,
+        isLocalOnlyMode: () => true,
+        getAppVersion: () => "0.1.0-test",
+        enabled: false
+      }),
+      makeQwen4TelemetryHubLayer({
+        getSelectedModel: () => "psionic/qwen4-35b-a3b",
+        psionic: {} as Parameters<typeof makeQwen4TelemetryHubLayer>[0]["psionic"],
+        qwen4Local: {} as Parameters<typeof makeQwen4TelemetryHubLayer>[0]["qwen4Local"],
+        pushFrame: () => {}
+      }),
+      makeGamebuilderBridgeLayer({ worldsDir: path.join(tmp, "worlds") })
+    )
+
+    const rt = ManagedRuntime.make(extendedLayer)
+    await rt.runPromise(
+      Effect.gen(function*() {
+        const store = yield* DesktopStoreService
+        const projects = yield* LocalProjectsStoreService
+        const transcripts = yield* LocalTranscriptsStoreService
+        const computerUse = yield* ComputerUseGateService
+        const mcpApps = yield* DesktopMcpAppRegistryService
+        const proResume = yield* ProInteractionResumeBridgeService
+        const splitRouter = yield* AgentQSplitRouterService
+        const swarmSync = yield* DesktopHostSwarmSyncService
+        const qwen4Hub = yield* Qwen4TelemetryHubService
+        const gamebuilder = yield* GamebuilderBridgeService
+
+        expect(store.getPrefs().selectedModel).toBeTruthy()
+        expect(projects.listProjects()).toEqual([])
+        expect(transcripts.listTranscripts()).toEqual([])
+        expect(computerUse).toBeDefined()
+        expect(mcpApps).toBeDefined()
+        expect(proResume).toBeDefined()
+        expect(splitRouter).toBeDefined()
+        expect(swarmSync).toBeDefined()
+        expect(qwen4Hub).toBeDefined()
+        expect(gamebuilder).toBeDefined()
+      })
+    )
+    await rt.dispose()
+  })
+
+  it("runs smoke Effect Schedule.spaced polling, waitForEventOnceEffect, and poller interruption cleanly (#14520)", async () => {
+    const program = Effect.gen(function*() {
+      const attempts = yield* Ref.make(0)
+      const fiber = yield* Effect.forkChild(
+        pollUntilEffect(
+          Ref.updateAndGet(attempts, (n) => n + 1).pipe(
+            Effect.map((n) => (n >= 3 ? Option.some(`hit-${n}`) : Option.none<string>()))
+          ),
+          { intervalMs: 50, timeoutMs: 1_000 }
+        )
+      )
+      yield* TestClock.adjust(Duration.millis(50))
+      yield* TestClock.adjust(Duration.millis(50))
+      yield* TestClock.adjust(Duration.millis(50))
+      const res = yield* Fiber.join(fiber)
+      expect(Option.isSome(res)).toBe(true)
+      expect(Option.getOrNull(res)).toBe("hit-3")
+    }).pipe(Effect.provide(TestClock.layer()))
+    await Effect.runPromise(program)
+
+    const emitter = new EventEmitter()
+    const waitPromise = Effect.runPromise(waitForEventOnceEffect(emitter, "ready", 500))
+    emitter.emit("ready")
+    expect(await waitPromise).toBe(true)
+
+    let ticks = 0
+    const poller = startEffectSmokePoller(
+      Effect.sync(() => {
+        ticks += 1
+      }),
+      10
+    )
+    await new Promise((r) => setTimeout(r, 35))
+    await poller.stop()
+    expect(ticks).toBeGreaterThanOrEqual(1)
   })
 })

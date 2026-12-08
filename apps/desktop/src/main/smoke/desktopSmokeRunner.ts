@@ -28,6 +28,7 @@ import { resolveDevRepoRoot } from "../workspace/workingDirSwitcher.ts"
 import { runQwen4PackagedLiveE2E } from "./qwen4SmokeE2E.ts"
 import { runAgentQPackagedProgrammaticE2E } from "./agentQProgrammaticSmokeE2E.ts"
 import { runAgentQFastPathPackagedE2E } from "./agentQFastPathSmokeE2E.ts"
+import { runSmokeBoundaryEffect, waitForEventOnceEffect } from "./smokeEffectHelpers.ts"
 import { runAgentQPackagedSplitE2E } from "./agentQSplitSmokeE2E.ts"
 import { runAgentQTBenchPackagedE2E } from "./agentQTBenchSmokeE2E.ts"
 import { getDesktopSmokeEnv } from "./smokeEnv.ts"
@@ -169,9 +170,7 @@ export function evaluatePackagedPsionicSmoke(
 export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWindow): Promise<void> {
   try {
     if (win.webContents.isLoadingMainFrame()) {
-      await new Promise<void>((resolve) => {
-        win.webContents.once("did-finish-load", () => resolve())
-      })
+      await runSmokeBoundaryEffect(waitForEventOnceEffect(win.webContents, "did-finish-load", 30_000))
     }
 
     const oc = await rt.engine.start()

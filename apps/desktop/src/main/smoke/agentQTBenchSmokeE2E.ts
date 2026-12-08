@@ -4,9 +4,16 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
+import { Effect, Option } from "effect"
 import { BrowserWindow } from "electron"
 import type { DesktopRuntime } from "../desktopRuntime.ts"
 import { getDesktopSmokeEnv } from "./smokeEnv.ts"
+import {
+  pollUntilEffect,
+  runSmokeBoundaryEffect,
+  sleepSmokeEffect,
+  startEffectSmokePoller
+} from "./smokeEffectHelpers.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -118,10 +125,10 @@ function startOffscreenWindowVideoRecorder(
     }
   }
 
-  const timer = setInterval(() => {
-    void grabFrameOnce()
-  }, 80)
-  timer.unref?.()
+  const framePoller = startEffectSmokePoller(
+    Effect.promise(() => grabFrameOnce()),
+    80
+  )
 
   const captureKeyframe = async (label: string): Promise<void> => {
     if (win.isDestroyed()) return
@@ -144,10 +151,13 @@ function startOffscreenWindowVideoRecorder(
 
   const finalize = async (): Promise<RecordedVideoReceipt | null> => {
     stopped = true
-    clearInterval(timer)
-    while (inFlightCapture) {
-      await new Promise((r) => setTimeout(r, 25))
-    }
+    await framePoller.stop()
+    await runSmokeBoundaryEffect(
+      pollUntilEffect(
+        Effect.sync(() => (inFlightCapture ? Option.none<boolean>() : Option.some(true))),
+        { intervalMs: 25, timeoutMs: 5_000 }
+      )
+    )
     // Capture one final crisp resting frame
     if (!win.isDestroyed()) {
       try {
@@ -253,9 +263,9 @@ export async function runAgentQTBenchPackagedE2E(
   const recorder = videoPath ? startOffscreenWindowVideoRecorder(win, videoPath) : null
 
   try {
-    // Allow 400ms after resize for crisp initial layout before typing
+    // Allow 450ms after resize for crisp initial layout before typing
     if (recorder) {
-      await new Promise((r) => setTimeout(r, 450))
+      await runSmokeBoundaryEffect(sleepSmokeEffect(450))
       await recorder.captureKeyframe("initial-shell")
     }
 
@@ -535,14 +545,16 @@ export async function runAgentQTBenchPackagedE2E(
     //    inspect expanded commands, and run `/tbench status` & `/tbench stop`!
     let capturedMidRunKeyframe = false
     const midRunSampler = recorder
-      ? setInterval(() => {
-          if (!capturedMidRunKeyframe && rt.agentQControl.tbench.listActiveSessions().length > 0) {
-            capturedMidRunKeyframe = true
-            void recorder.captureKeyframe("agent-q-practicing-in-container")
-          }
-        }, 1200)
+      ? startEffectSmokePoller(
+          Effect.promise(async () => {
+            if (!capturedMidRunKeyframe && rt.agentQControl.tbench.listActiveSessions().length > 0) {
+              capturedMidRunKeyframe = true
+              await recorder.captureKeyframe("agent-q-practicing-in-container")
+            }
+          }),
+          1200
+        )
       : null
-    midRunSampler?.unref?.()
 
     const runOutcome = (await win.webContents.executeJavaScript(
       `(async () => {
@@ -714,7 +726,7 @@ export async function runAgentQTBenchPackagedE2E(
       true
     )) as Record<string, unknown>
 
-    if (midRunSampler) clearInterval(midRunSampler)
+    if (midRunSampler) await midRunSampler.stop()
     if (recorder) {
       await recorder.captureKeyframe("final-verifier-and-stop")
     }
