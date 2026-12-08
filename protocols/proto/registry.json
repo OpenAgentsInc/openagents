@@ -769,14 +769,17 @@
       "step": "new",
       "files": [
         "packages/shared/src/behavioral-surgery.ts",
+        "packages/shared/src/company-alignment.ts",
+        "apps/web/src/server/CompanyAlignmentLoraService.ts",
         "apps/desktop/src/main/psionic/qwen4-server-args.ts",
         "apps/desktop/src/main/psionic/qwen4-local.ts"
       ],
       "tests": [
         "packages/shared/src/behavioral-surgery.test.ts",
+        "apps/web/src/tests/CompanyAlignmentLora.test.ts",
         "apps/desktop/src/main/psionic/qwen4-surgery-lora.test.ts"
       ],
-      "note": "Open Behavioral Surgery primitive (behavioral-surgery-v1, #14548): SurgeryJobSpec, SurgeryAdapterManifest, and Gate 1-6 NIP-EVAL SurgeryGateScorecard over NIP-MKT/PYLON/CJ/EVAL/EXT + PirateFace BEP 52. Effect/TS schemas and fail-closed Desktop --lora admission live in packages/shared/src/behavioral-surgery.ts; no Coax #import_proto consumer yet."
+      "note": "Open Behavioral Surgery primitive (behavioral-surgery-v1, #14548, #14567): SurgeryJobSpec, SurgeryAdapterManifest, Gate 1-7 NIP-EVAL SurgeryGateScorecard, and Gate7ColleagueAlignment (zerosft-colleague-grpo-nullspace-v1) over NIP-MKT/PYLON/CJ/EVAL/EXT + PirateFace BEP 52. Effect/TS schemas, Sovereign Company-Alignment LoRA service, and fail-closed Desktop --lora admission live in packages/shared/src/behavioral-surgery.ts and apps/web/src/server/CompanyAlignmentLoraService.ts; no Coax #import_proto consumer yet."
     },
     {
       "id": "openagents.bitcoin.explorer.v1alpha1",

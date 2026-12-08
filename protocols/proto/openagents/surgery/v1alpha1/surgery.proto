@@ -16,7 +16,21 @@ import "openagents/options/v1alpha1/options.proto";
 // NOTE: BTC/Lightning settlement fields (`price_msat`, `fee_msat`,
 // `payout_address`) belong strictly to this protocol layer. OpenAgents v1.0
 // Desktop/Web UI displays USD credits only and renders only the verified
-// Gate 1-6 technical scorecard metrics.
+// Gate 1-7 technical scorecard metrics.
+//
+// Supported objective profiles (`SurgeryJobSpec.objective_profile`):
+//   - "zerosft-bounded-ipo-nullspace-v1"      (Spellbreaker bounded-IPO surgical alignment)
+//   - "zerosft-colleague-grpo-nullspace-v1"   (Opera-1 + Spellbreaker sovereign company-alignment LoRA, #14567)
+
+// Canonical post-training objective profiles for attention-only surgical LoRAs.
+enum SurgeryObjectiveProfile {
+  SURGERY_OBJECTIVE_PROFILE_UNSPECIFIED = 0;
+  // "zerosft-bounded-ipo-nullspace-v1": Zero-SFT bounded IPO + 85% benign null-space projection.
+  SURGERY_OBJECTIVE_PROFILE_ZEROSFT_BOUNDED_IPO_NULLSPACE_V1 = 1;
+  // "zerosft-colleague-grpo-nullspace-v1": Zero-SFT rank-32 attention-only GRPO + 85% benign
+  // null-space projection + top-16 KL anchor (<= 0.10 nats) for sovereign company-aligned Operators.
+  SURGERY_OBJECTIVE_PROFILE_ZEROSFT_COLLEAGUE_GRPO_NULLSPACE_V1 = 2;
+}
 
 // On-disk serialization format of a surgical attention-only LoRA adapter.
 enum SurgeryAdapterFormat {
@@ -46,7 +60,8 @@ message SurgeryJobSpec {
   string base_model_sha256 = 1 [json_name = "base_model_sha256", (openagents.options.v1alpha1.max_bytes) = 64];
   // Model architecture family slug (e.g. "qwen4", "inkling2", "ergo", "deepseek", "gemma4").
   string model_family = 2 [json_name = "model_family", (openagents.options.v1alpha1.max_bytes) = 64];
-  // Post-training objective profile (e.g. "zerosft-bounded-ipo-nullspace-v1").
+  // Post-training objective profile ("zerosft-bounded-ipo-nullspace-v1" or
+  // "zerosft-colleague-grpo-nullspace-v1").
   string objective_profile = 3 [json_name = "objective_profile", (openagents.options.v1alpha1.max_bytes) = 64];
   // Strict weight-surface target allowlist (e.g. "attention-no-gate"; zero MoE/router/gate edits).
   string target_allowlist = 4 [json_name = "target_allowlist", (openagents.options.v1alpha1.max_bytes) = 64];
@@ -74,7 +89,41 @@ message SurgeryJobSpec {
   optional uint32 quorum_threshold = 15 [json_name = "quorum_threshold"];
 }
 
-// Signed Gate 1-6 NIP-EVAL 3189 behavioral and side-effect parity scorecard
+// Gate 7: Sovereign Company-Alignment / Colleague Communication Gate
+// (Operators Phase O5, #14567; `zerosft-colleague-grpo-nullspace-v1`).
+//
+// Fail-closed thresholds:
+//   - held_out_question_count >= 100
+//   - elo_gain >= +100.0 (and consistent with trained_elo - base_elo)
+//   - surface_equalized_win_rate >= 0.60
+//   - stripped_prompt_win_rate >= 0.55
+//   - assistant_habit_reduction_rate >= 0.40
+//   - teammate_idea_coverage_gain_pp >= 5.0
+//   - judge_human_agreement_rate >= 0.70
+message Gate7ColleagueAlignment {
+  option (openagents.options.v1alpha1.data_class) = DATA_CLASS_EVIDENCE;
+
+  // Held-out chronological context-bank evaluation question count (fail-closed < 100).
+  uint32 held_out_question_count = 1 [json_name = "held_out_question_count"];
+  // Baseline Bradley-Terry Elo of the untouched base model (Real human = 1000).
+  double base_elo = 2 [json_name = "base_elo"];
+  // Post-trained Bradley-Terry Elo of the candidate LoRA adapter.
+  double trained_elo = 3 [json_name = "trained_elo"];
+  // Net Elo gain over untouched base (must be >= +100.0).
+  double elo_gain = 4 [json_name = "elo_gain"];
+  // Pairwise win rate vs untouched base after surface-form equalization (>= 0.60).
+  double surface_equalized_win_rate = 5 [json_name = "surface_equalized_win_rate"];
+  // Pairwise win rate vs untouched base under stripped-prompt ablation (>= 0.55).
+  double stripped_prompt_win_rate = 6 [json_name = "stripped_prompt_win_rate"];
+  // Relative reduction in blind-graded RLHF assistant habits (>= 0.40).
+  double assistant_habit_reduction_rate = 7 [json_name = "assistant_habit_reduction_rate"];
+  // Percentage-point gain in objective context-bank teammate-idea coverage (>= 5.0 pp).
+  double teammate_idea_coverage_gain_pp = 8 [json_name = "teammate_idea_coverage_gain_pp"];
+  // Bidirectional ColleagueJudge agreement on held-out team blind votes (>= 0.70).
+  double judge_human_agreement_rate = 9 [json_name = "judge_human_agreement_rate"];
+}
+
+// Signed Gate 1-7 NIP-EVAL 3189 behavioral and side-effect parity scorecard
 // mirroring `psionic/lib/post-train/quarantine-gate.coax`.
 message SurgeryGateScorecard {
   option (openagents.options.v1alpha1.data_class) = DATA_CLASS_EVIDENCE;
@@ -121,6 +170,10 @@ message SurgeryGateScorecard {
   SurgeryGateVerdict verdict = 27 [json_name = "verdict"];
   string evaluator_pubkey = 28 [json_name = "evaluator_pubkey", (openagents.options.v1alpha1.max_bytes) = 64];
   int64 evaluated_at_unix_s = 29 [json_name = "evaluated_at_unix_s", (openagents.options.v1alpha1.unit) = "s"];
+
+  // Optional Gate 7 colleague-alignment metrics (required fail-closed for
+  // `zerosft-colleague-grpo-nullspace-v1` adapters).
+  optional Gate7ColleagueAlignment gate7_colleague_alignment = 30 [json_name = "gate7_colleague_alignment"];
 }
 
 // Immutable release manifest for a verified surgical LoRA adapter published

@@ -979,6 +979,77 @@ export const AGENT_DEVICE_AUTH_ROUTE_SPECS_REGISTRY: ReadonlyArray<DeclaredRoute
 )
 
 /**
+ * Registered static authorization policy for Sovereign Company-Alignment LoRA
+ * (`zerosft-colleague-grpo-nullspace-v1`) routes (`src/server/routes/companyAlignmentLoraRoutes.ts`, #14567).
+ */
+export const COMPANY_ALIGNMENT_LORA_ROUTE_AUTH_SPECS = {
+  listRuns: {
+    method: "GET",
+    path: "/api/teams/:teamId/alignment/runs",
+    authScope: "team_member",
+    summary: "List Sovereign Company-Alignment LoRA runs and active Operator adapter pins for a team"
+  },
+  createRun: {
+    method: "POST",
+    path: "/api/teams/:teamId/alignment/runs",
+    authScope: "team_member",
+    summary: "Create a Sovereign Company-Alignment run and generate randomized double-blind voting pairs"
+  },
+  getRun: {
+    method: "GET",
+    path: "/api/teams/:teamId/alignment/runs/:runId",
+    authScope: "team_member",
+    summary: "Read alignment run status, Bradley-Terry baseline Elo, judge calibration, and Gate 1-7 UI summary"
+  },
+  getBallots: {
+    method: "GET",
+    path: "/api/teams/:teamId/alignment/runs/:runId/ballots",
+    authScope: "team_member",
+    summary: "Fetch anonymized double-blind A/B comparison ballots for the current voter"
+  },
+  submitVote: {
+    method: "POST",
+    path: "/api/teams/:teamId/alignment/runs/:runId/votes",
+    authScope: "team_member",
+    summary: "Submit a double-blind pairwise team vote (prefer_a, prefer_b, tie, or skip)"
+  },
+  calibrateJudge: {
+    method: "POST",
+    path: "/api/teams/:teamId/alignment/runs/:runId/calibrate-judge",
+    authScope: "team_member",
+    summary: "Calibrate bidirectional ColleagueJudge against held-out blind human votes (enforces >= 70%)"
+  },
+  startTraining: {
+    method: "POST",
+    path: "/api/teams/:teamId/alignment/runs/:runId/train",
+    authScope: "team_member",
+    summary: "Stage zerosft-colleague-grpo-nullspace-v1 Psionic job manifest and launch supervised training"
+  },
+  evaluateAdapter: {
+    method: "POST",
+    path: "/api/teams/:teamId/alignment/runs/:runId/evaluate",
+    authScope: "team_member",
+    summary: "Evaluate candidate LoRA manifest fail-closed against Gates 1-7 and CMEK-wrap metadata"
+  },
+  activateAdapter: {
+    method: "POST",
+    path: "/api/teams/:teamId/alignment/runs/:runId/activate",
+    authScope: "team_member",
+    summary: "Activate a Gate 1-7 admitted, CMEK-wrapped LoRA pin on the target Operator"
+  },
+  rollbackOperator: {
+    method: "POST",
+    path: "/api/teams/:teamId/alignment/operators/:operatorId/rollback",
+    authScope: "team_member",
+    summary: "Roll back an Operator's active LoRA pin to its previous pin or untouched base checkpoint"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const COMPANY_ALIGNMENT_LORA_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  COMPANY_ALIGNMENT_LORA_ROUTE_AUTH_SPECS
+)
+
+/**
  * Static route authorization policy registry for `src/mcp/GatewayRoutes.ts`.
  */
 export const MCP_GATEWAY_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
@@ -1068,7 +1139,8 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "swarmXpRoutes",
   "agentDeviceAuthRoutes",
   "operatorRolesRoutes",
-  "operatorInboxRoutes"
+  "operatorInboxRoutes",
+  "companyAlignmentLoraRoutes"
 ]
 
 /**

@@ -1,16 +1,28 @@
 import { describe, expect, it } from "vitest"
 import {
   BEHAVIORAL_SURGERY_CONTRACT,
+  SURGERY_COLLEAGUE_OBJECTIVE_PROFILE,
   SURGERY_DEFAULT_OBJECTIVE_PROFILE,
   SURGERY_DEFAULT_TARGET_ALLOWLIST,
+  SURGERY_GATE7_MIN_ASSISTANT_HABIT_REDUCTION_RATE,
+  SURGERY_GATE7_MIN_ELO_GAIN,
+  SURGERY_GATE7_MIN_HELD_OUT_QUESTIONS,
+  SURGERY_GATE7_MIN_JUDGE_HUMAN_AGREEMENT_RATE,
+  SURGERY_GATE7_MIN_STRIPPED_PROMPT_WIN_RATE,
+  SURGERY_GATE7_MIN_SURFACE_EQUALIZED_WIN_RATE,
+  SURGERY_GATE7_MIN_TEAMMATE_IDEA_COVERAGE_GAIN_PP,
+  admitColleagueAlignmentAdapter,
   admitSurgicalAdapter,
   isValidNonZeroSha256Hex,
+  parseGate7ColleagueAlignmentMetrics,
   parseSurgeryAdapterManifest,
   parseSurgeryGateScorecard,
   parseSurgeryJobSpec,
   sha256HexEqual,
   toSurgeryScorecardDisplaySummary,
+  validateGate7ColleagueAlignment,
   validateSurgeryJobSpec,
+  type Gate7ColleagueAlignmentMetrics,
   type SurgeryAdapterManifest,
   type SurgeryGateScorecard,
   type SurgeryJobSpec
@@ -299,6 +311,179 @@ describe("behavioral-surgery-v1 schemas & fail-closed Gate 1–6 admission (#145
           "gate6_loop_watch_triggered"
         ])
       )
+    }
+  })
+})
+
+function makePassingGate7(
+  overrides: Partial<Gate7ColleagueAlignmentMetrics> = {}
+): Gate7ColleagueAlignmentMetrics {
+  return {
+    heldOutQuestionCount: 120,
+    baseElo: 857,
+    trainedElo: 1085,
+    eloGain: 228,
+    surfaceEqualizedWinRate: 0.71,
+    strippedPromptWinRate: 0.64,
+    assistantHabitReductionRate: 0.56,
+    teammateIdeaCoverageGainPp: 8.4,
+    judgeHumanAgreementRate: 0.74,
+    ...overrides
+  }
+}
+
+describe("Gate 7 Sovereign Company-Alignment LoRA (`zerosft-colleague-grpo-nullspace-v1`, #14567)", () => {
+  it("registers the canonical objective profile and accepts exact threshold boundaries", () => {
+    expect(SURGERY_COLLEAGUE_OBJECTIVE_PROFILE).toBe("zerosft-colleague-grpo-nullspace-v1")
+
+    const exactBoundary: Gate7ColleagueAlignmentMetrics = {
+      heldOutQuestionCount: SURGERY_GATE7_MIN_HELD_OUT_QUESTIONS,
+      baseElo: 900,
+      trainedElo: 900 + SURGERY_GATE7_MIN_ELO_GAIN,
+      eloGain: SURGERY_GATE7_MIN_ELO_GAIN,
+      surfaceEqualizedWinRate: SURGERY_GATE7_MIN_SURFACE_EQUALIZED_WIN_RATE,
+      strippedPromptWinRate: SURGERY_GATE7_MIN_STRIPPED_PROMPT_WIN_RATE,
+      assistantHabitReductionRate: SURGERY_GATE7_MIN_ASSISTANT_HABIT_REDUCTION_RATE,
+      teammateIdeaCoverageGainPp: SURGERY_GATE7_MIN_TEAMMATE_IDEA_COVERAGE_GAIN_PP,
+      judgeHumanAgreementRate: SURGERY_GATE7_MIN_JUDGE_HUMAN_AGREEMENT_RATE
+    }
+    const parsed = parseGate7ColleagueAlignmentMetrics(exactBoundary)
+    expect(parsed.ok).toBe(true)
+    expect(validateGate7ColleagueAlignment(exactBoundary)).toEqual({
+      passed: true,
+      reasons: [],
+      details: []
+    })
+  })
+
+  it("fails closed on every single Gate 7 boundary violation, Elo mismatch, and NaN/Infinity", () => {
+    expect(validateGate7ColleagueAlignment(undefined).reasons).toEqual(["gate7_missing_metrics"])
+
+    expect(
+      validateGate7ColleagueAlignment(makePassingGate7({ heldOutQuestionCount: 99 })).reasons
+    ).toContain("gate7_insufficient_held_out_questions")
+
+    expect(
+      validateGate7ColleagueAlignment(makePassingGate7({ heldOutQuestionCount: 100.5 })).reasons
+    ).toContain("gate7_insufficient_held_out_questions")
+
+    expect(
+      validateGate7ColleagueAlignment(
+        makePassingGate7({ baseElo: 857, trainedElo: 956.9, eloGain: 99.9 })
+      ).reasons
+    ).toContain("gate7_elo_gain_below_threshold")
+
+    // Spoofed eloGain that disagrees with trainedElo - baseElo must fail closed
+    expect(
+      validateGate7ColleagueAlignment(
+        makePassingGate7({ baseElo: 900, trainedElo: 940, eloGain: 150 })
+      ).reasons
+    ).toContain("gate7_invalid_elo")
+
+    expect(
+      validateGate7ColleagueAlignment(makePassingGate7({ baseElo: Number.NaN })).reasons
+    ).toContain("gate7_invalid_elo")
+
+    expect(
+      validateGate7ColleagueAlignment(
+        makePassingGate7({ surfaceEqualizedWinRate: 0.5999 })
+      ).reasons
+    ).toContain("gate7_surface_equalized_win_rate_low")
+
+    expect(
+      validateGate7ColleagueAlignment(
+        makePassingGate7({ strippedPromptWinRate: 0.5499 })
+      ).reasons
+    ).toContain("gate7_stripped_prompt_win_rate_low")
+
+    expect(
+      validateGate7ColleagueAlignment(
+        makePassingGate7({ assistantHabitReductionRate: 0.3999 })
+      ).reasons
+    ).toContain("gate7_assistant_habit_reduction_low")
+
+    expect(
+      validateGate7ColleagueAlignment(
+        makePassingGate7({ teammateIdeaCoverageGainPp: 4.99 })
+      ).reasons
+    ).toContain("gate7_idea_coverage_gain_low")
+
+    expect(
+      validateGate7ColleagueAlignment(
+        makePassingGate7({ judgeHumanAgreementRate: 0.6999 })
+      ).reasons
+    ).toContain("gate7_judge_agreement_low")
+
+    expect(
+      validateGate7ColleagueAlignment(
+        makePassingGate7({ judgeHumanAgreementRate: Number.POSITIVE_INFINITY })
+      ).reasons
+    ).toContain("gate7_judge_agreement_low")
+  })
+
+  it("enforces Gate 1–7 end-to-end when objective_profile is colleague GRPO and projects UI-safe summary", () => {
+    // Missing Gate 7 on colleague objective profile MUST fail closed
+    const missingGate7 = admitSurgicalAdapter({
+      manifest: makePassingManifest({
+        objective_profile: SURGERY_COLLEAGUE_OBJECTIVE_PROFILE
+      }),
+      expectedBaseModelSha256: BASE_SHA,
+      observedAdapterSha256: ADAPTER_SHA
+    })
+    expect(missingGate7.admitted).toBe(false)
+    if (!missingGate7.admitted) {
+      expect(missingGate7.reasons).toContain("gate7_missing_metrics")
+    }
+
+    // Passing Gate 1–7 manifest admitted cleanly with USD/technical-only UI summary
+    const passingManifest = makePassingManifest({
+      objective_profile: SURGERY_COLLEAGUE_OBJECTIVE_PROFILE,
+      rank: 32,
+      scorecard: makePassingScorecard({
+        gate7_colleague_alignment: makePassingGate7()
+      })
+    })
+    const admitted = admitColleagueAlignmentAdapter({
+      manifest: passingManifest,
+      expectedBaseModelSha256: BASE_SHA,
+      observedAdapterSha256: ADAPTER_SHA
+    })
+    expect(admitted.admitted).toBe(true)
+    if (admitted.admitted) {
+      expect(admitted.scorecardSummary.objectiveProfile).toBe(SURGERY_COLLEAGUE_OBJECTIVE_PROFILE)
+      expect(admitted.scorecardSummary.gate7).toEqual({
+        passed: true,
+        heldOutQuestionCount: 120,
+        baseElo: 857,
+        trainedElo: 1085,
+        eloGain: 228,
+        surfaceEqualizedWinRate: 0.71,
+        strippedPromptWinRate: 0.64,
+        assistantHabitReductionRate: 0.56,
+        teammateIdeaCoverageGainPp: 8.4,
+        judgeHumanAgreementRate: 0.74
+      })
+      const serialized = JSON.stringify(admitted.scorecardSummary)
+      expect(serialized).not.toContain("fee_msat")
+      expect(serialized).not.toContain("payout_address")
+      expect(serialized).not.toContain("sats")
+    }
+
+    // Rank > 32 rejected by admitColleagueAlignmentAdapter default maxRank=32
+    const rankTooHigh = admitColleagueAlignmentAdapter({
+      manifest: makePassingManifest({
+        objective_profile: SURGERY_COLLEAGUE_OBJECTIVE_PROFILE,
+        rank: 64,
+        scorecard: makePassingScorecard({
+          gate7_colleague_alignment: makePassingGate7()
+        })
+      }),
+      expectedBaseModelSha256: BASE_SHA,
+      observedAdapterSha256: ADAPTER_SHA
+    })
+    expect(rankTooHigh.admitted).toBe(false)
+    if (!rankTooHigh.admitted) {
+      expect(rankTooHigh.reasons).toContain("rank_exceeded")
     }
   })
 })

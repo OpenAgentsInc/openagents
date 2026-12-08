@@ -7,6 +7,7 @@
 export * from "./att-verifier.ts"
 export * from "./behavioral-surgery.ts"
 export * from "./colleague-communication.ts"
+export * from "./company-alignment.ts"
 export * from "./e2ee-key-hierarchy.ts"
 export * from "./e2ee-v3-browser.ts"
 export * from "./offline-outbox-core.ts"

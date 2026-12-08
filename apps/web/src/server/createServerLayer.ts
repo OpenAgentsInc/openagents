@@ -59,6 +59,7 @@ import { BrowserSessionVault } from "./BrowserSessionVault.ts"
 import { CapabilityGrantService } from "./CapabilityGrantService.ts"
 import { ChatAuthGuard } from "./chatAuthGuard.ts"
 import { ChatControlToolService } from "./ChatControlToolService.ts"
+import { CompanyAlignmentLoraService } from "./CompanyAlignmentLoraService.ts"
 import { ConsumerOAuthService } from "./ConsumerOAuthService.ts"
 import { ScopedConnectorService } from "./connectors/ScopedConnectorService.ts"
 import { ConversationImportUploadStore } from "./ConversationImportUploadStore.ts"
@@ -118,6 +119,7 @@ import { AuthWorkosRoutes } from "./routes/authWorkosRoutes.ts"
 import { BriefingRoutes } from "./routes/briefingRoutes.ts"
 import { BrowserSessionRoutes } from "./routes/browserSessionRoutes.ts"
 import { CapabilityRoutes } from "./routes/capabilityRoutes.ts"
+import { CompanyAlignmentLoraRoutes } from "./routes/companyAlignmentLoraRoutes.ts"
 import { ComposerRoutes } from "./routes/composerRoutes.ts"
 import { ConsumerOAuthRoutes } from "./routes/consumerOAuthRoutes.ts"
 import { ScopedConnectorsRoutes } from "./routes/scopedConnectorsRoutes.ts"
@@ -527,6 +529,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     PublicProjectService.layerLive.pipe(Layer.provideMerge(BaseStores)),
     SarahFunnelService.layerLive.pipe(Layer.provideMerge(BaseStores)),
     SwarmXpRewardsService.layerFromEnv.pipe(Layer.provideMerge(BaseStores)),
+    CompanyAlignmentLoraService.layerFromEnv.pipe(Layer.provideMerge(BaseStores)),
     TestTimeCapabilityService.layer.pipe(Layer.provideMerge(CapabilityGrantService.layerFromEnv))
   ).pipe(
     Layer.provideMerge(
@@ -774,6 +777,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     SecretRoutes,
     DiagnosticsRoutes,
     EncryptionRoutes,
+    CompanyAlignmentLoraRoutes,
     SwarmXpRoutes,
     AgentDeviceAuthRoutes,
     CapabilityRoutes,
