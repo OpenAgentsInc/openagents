@@ -1,0 +1,471 @@
+// OpenAgents RSI-as-a-Service — #authority Day-Zero Calibration, SPRT Early Bailout,
+// Generalization-Gap Overfit Freeze, 6-Lever Escalation Selector, and Promotion Policy (#14587).
+//
+// Spec: docs/rsi/MASTER_SPEC.md (§4, §6, §7.3, §10)
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/cloud/rsi-loop-policy.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/cloud/rsi-loop-policy.coax --changed origin/main --library
+#authority;
+
+// Canonical wire schema IDs (verified by `wire-check`)
+RSI_SCHEMA_SCORE             :: "openagents.rsi.score.v1";
+RSI_SCHEMA_CALIBRATION       :: "openagents.rsi.calibration.v1";
+RSI_SCHEMA_PROMOTION_RECEIPT :: "openagents.rsi.promotion-receipt.v1";
+
+// 4-Tripwire USD cutoff tier codes (aligned with runtime/cloud/workflow-cutoff-policy.coax)
+RSI_CUTOFF_OK                :: 0;
+RSI_CUTOFF_CREDIT_EVENT      :: 1;
+RSI_CUTOFF_BALANCE_FLOOR     :: 2;
+RSI_CUTOFF_TAG_SPEND_CAP     :: 3;
+RSI_CUTOFF_FAILURE_STREAK    :: 4;
+RSI_CUTOFF_SOFT_70_WARN      :: 11;
+RSI_CUTOFF_SOFT_85_CONSERVE  :: 12;
+
+// Day-Zero Calibration admission verdicts (`0` = admit, `1..10` = distinct refusal codes)
+RSI_CALIB_OK                          :: 0;
+RSI_CALIB_INVALID_CASES_SHA256        :: 1;
+RSI_CALIB_INVALID_SCORER_SHA256       :: 2;
+RSI_CALIB_INVALID_POLICY_SHA256       :: 3;
+RSI_CALIB_EMPTY_DEV_SPLIT             :: 4;
+RSI_CALIB_EMPTY_CONFIRM_SPLIT         :: 5;
+RSI_CALIB_NULL_PROBE_VACUOUS          :: 6;
+RSI_CALIB_HARNESS_ERRORS              :: 7;
+RSI_CALIB_CONFIRM_BOUNDARY_UNVERIFIED :: 8;
+RSI_CALIB_INVALID_CV_BOUNDS           :: 9;
+RSI_CALIB_CV_EXCEEDED                 :: 10;
+
+// Rung 1/2 Sequential Futility (SPRT) & Per-Experiment Budget Cap verdicts
+RSI_SPRT_CONTINUE              :: 0;
+RSI_SPRT_ABORT_BUDGET_CAP      :: 1;
+RSI_SPRT_ABORT_FUTILITY        :: 2;
+RSI_SPRT_MIN_PAIRS             :: 6;
+RSI_SPRT_NET_REGRESSION_MARGIN :: 3;
+
+// Rung 3/4 Generalization-Gap Overfit Audit verdicts & thresholds (`1000 bps == +10.00%`)
+RSI_GAP_OK                 :: 0;
+RSI_GAP_WARN               :: 1;
+RSI_GAP_FREEZE_AUDIT       :: 2;
+RSI_MAX_GEN_GAP_BPS        :: 1000;
+RSI_GEN_GAP_FREEZE_STREAK  :: 3;
+
+// 6-Lever Escalation Ladder codes (`0 = halt_cutoff`, `1..6 = L-A..L-F`)
+RSI_LEVER_HALT_CUTOFF             :: 0;
+RSI_LEVER_LA_PROMPT_CONTEXT       :: 1;
+RSI_LEVER_LB_SKILL_TOOL_RECIPE    :: 2;
+RSI_LEVER_LC_REPO_CODE_HARNESS    :: 3;
+RSI_LEVER_LD_OPERATOR_POLICY      :: 4;
+RSI_LEVER_LE_EXACT_AUTHORITY_CORE :: 5;
+RSI_LEVER_LF_SOVEREIGN_LORA       :: 6;
+RSI_PLATEAU_STREAK_FOR_LORA       :: 3;
+
+// Forensic ATIF-v1.8 Failure Class codes (`F1..F10`)
+RSI_FAIL_F1_PREMISE_DRIFT         :: 1;
+RSI_FAIL_F2_BLIND_MUTATION        :: 2;
+RSI_FAIL_F3_EXACT_CALC_CFG        :: 3;
+RSI_FAIL_F4_TOOL_GRAMMAR_TRUNC    :: 4;
+RSI_FAIL_F5_EPOCH_MEMORY_LOSS     :: 5;
+RSI_FAIL_F6_PREMATURE_FINISH      :: 6;
+RSI_FAIL_F7_DEAD_END_THRASH       :: 7;
+RSI_FAIL_F8_THINKING_TIMEOUT_BURN :: 8;
+RSI_FAIL_F9_DOMAIN_TOOLCHAIN_GAP  :: 9;
+RSI_FAIL_F10_INFRA_ENV_FAULT      :: 10;
+
+// Promotion Gate verdicts (`0` = admit, `1..11` = distinct rejection codes)
+RSI_PROMOTE_ADMIT                   :: 0;
+RSI_PROMOTE_DENY_CUTOFF             :: 1;
+RSI_PROMOTE_DENY_FORBIDDEN_PATH     :: 2;
+RSI_PROMOTE_DENY_CONTAMINATION      :: 3;
+RSI_PROMOTE_DENY_SCAFFOLD_MISMATCH  :: 4;
+RSI_PROMOTE_DENY_HARNESS_ERRORS     :: 5;
+RSI_PROMOTE_DENY_GOLDEN_REGRESSED   :: 6;
+RSI_PROMOTE_DENY_NO_VERIFIED_WIN    :: 7;
+RSI_PROMOTE_DENY_MEMORY_FLOOR       :: 8;
+RSI_PROMOTE_DENY_AUTHORITY_MUTANTS  :: 9;
+RSI_PROMOTE_DENY_SURGERY_GATES      :: 10;
+RSI_PROMOTE_DENY_REFINERY_REVIEW    :: 11;
+RSI_MIN_PARETO_EFFICIENCY_GAIN_BPS  :: 1500;
+
+// Validate a 64-character lowercase hexadecimal SHA-256 digest (`[0-9a-f]{64}`).
+rsi_valid_sha256 :: (s: string) -> bool #export_c #effects(all) {
+  if s.count != 64 {
+    return false;
+  }
+  for i: 0..<64 {
+    c := s[i];
+    ok := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    if !ok {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Day-Zero Calibration Gate: admits (`RSI_CALIB_OK == 0`) iff all three artifact digests are
+// valid 64-hex SHA-256 hashes, both Dev and Confirm splits are non-empty, the Null/broken-candidate
+// probe caught failure, baseline trials ran with 0 harness errors, Confirm `403` boundary probe
+// succeeded, and baseline repeatability CV is within `[0, max_cv_bps]` with `max_cv_bps > 0`.
+rsi_admit_calibration :: (
+  cases_sha256: string,
+  scorer_sha256: string,
+  policy_sha256: string,
+  dev_cases: int,
+  confirm_cases: int,
+  null_probe_caught_failure: bool,
+  baseline_harness_errors: int,
+  confirm_protected_403_verified: bool,
+  baseline_cv_bps: int,
+  max_cv_bps: int
+) -> int #export_c #effects(all) {
+  if !rsi_valid_sha256(cases_sha256) {
+    return RSI_CALIB_INVALID_CASES_SHA256;
+  }
+  if !rsi_valid_sha256(scorer_sha256) {
+    return RSI_CALIB_INVALID_SCORER_SHA256;
+  }
+  if !rsi_valid_sha256(policy_sha256) {
+    return RSI_CALIB_INVALID_POLICY_SHA256;
+  }
+  if dev_cases < 1 {
+    return RSI_CALIB_EMPTY_DEV_SPLIT;
+  }
+  if confirm_cases < 1 {
+    return RSI_CALIB_EMPTY_CONFIRM_SPLIT;
+  }
+  if !null_probe_caught_failure {
+    return RSI_CALIB_NULL_PROBE_VACUOUS;
+  }
+  if baseline_harness_errors != 0 {
+    return RSI_CALIB_HARNESS_ERRORS;
+  }
+  if !confirm_protected_403_verified {
+    return RSI_CALIB_CONFIRM_BOUNDARY_UNVERIFIED;
+  }
+  if baseline_cv_bps < 0 || max_cv_bps <= 0 {
+    return RSI_CALIB_INVALID_CV_BOUNDS;
+  }
+  if baseline_cv_bps > max_cv_bps {
+    return RSI_CALIB_CV_EXCEEDED;
+  }
+  return RSI_CALIB_OK;
+}
+
+// Rung 1/2 Sequential Probability Ratio / Futility Bailout & Per-Experiment USD-Micro Ceiling.
+// Returns `0` (`continue`), `1` (`abort_budget_cap`), or `2` (`abort_futility_sprt`).
+rsi_sprt_should_abort :: (
+  completed_pairs: int,
+  rescues_n01: int,
+  regressions_n10: int,
+  candidate_spend_micros: int,
+  max_experiment_micros: int
+) -> int #export_c #effects(all) {
+  if max_experiment_micros > 0 && candidate_spend_micros > max_experiment_micros {
+    return RSI_SPRT_ABORT_BUDGET_CAP;
+  }
+  if completed_pairs >= RSI_SPRT_MIN_PAIRS &&
+     regressions_n10 - rescues_n01 >= RSI_SPRT_NET_REGRESSION_MARGIN {
+    return RSI_SPRT_ABORT_FUTILITY;
+  }
+  return RSI_SPRT_CONTINUE;
+}
+
+// Evaluate Dev-to-Confirm/Vault generalization gap (`delta_gen_bps = dev_gain_bps - confirm_gain_bps`).
+// Triggers `RSI_GAP_FREEZE_AUDIT` when `delta_gen_bps > 1000` (`+10.00%`) across 3 consecutive runs.
+rsi_evaluate_generalization_gap :: (
+  dev_gain_bps: int,
+  confirm_gain_bps: int,
+  prior_high_gap_streak: int
+) -> int #export_c #effects(all) {
+  delta_gen_bps := dev_gain_bps - confirm_gain_bps;
+  if delta_gen_bps <= RSI_MAX_GEN_GAP_BPS {
+    return RSI_GAP_OK;
+  }
+  if prior_high_gap_streak + 1 >= RSI_GEN_GAP_FREEZE_STREAK {
+    return RSI_GAP_FREEZE_AUDIT;
+  }
+  return RSI_GAP_WARN;
+}
+
+// Deterministic 6-Lever Escalation Selector (`L-A -> L-F`, or `0 = halt_cutoff`).
+// - Hard or unrecognized cutoff codes fail closed to `0` (`RSI_LEVER_HALT_CUTOFF`).
+// - Under 85% budget conservation (`cutoff_code == 12`), NEVER escalates to `L-F` (`6`).
+// - Escalates to `L-F` (`6`) when `dev_plateau_streak >= 3`, `allow_lora_lever`, and `cutoff_code != 12`.
+// - Otherwise maps `F2`/`F3` -> `L-E` (`5`) if `allow_authority_lever`, `F9` -> `L-B` (`2`),
+//   `F4..F6` -> `L-C` (`3`) if `allow_code_lever`, else `L-A` (`1`).
+rsi_select_next_lever :: (
+  failure_code: int,
+  dev_plateau_streak: int,
+  cutoff_code: int,
+  allow_code_lever: bool,
+  allow_authority_lever: bool,
+  allow_lora_lever: bool
+) -> int #export_c #effects(all) {
+  if cutoff_code != RSI_CUTOFF_OK &&
+     cutoff_code != RSI_CUTOFF_SOFT_70_WARN &&
+     cutoff_code != RSI_CUTOFF_SOFT_85_CONSERVE {
+    return RSI_LEVER_HALT_CUTOFF;
+  }
+  if dev_plateau_streak >= RSI_PLATEAU_STREAK_FOR_LORA &&
+     allow_lora_lever &&
+     cutoff_code != RSI_CUTOFF_SOFT_85_CONSERVE {
+    return RSI_LEVER_LF_SOVEREIGN_LORA;
+  }
+  if (failure_code == RSI_FAIL_F2_BLIND_MUTATION || failure_code == RSI_FAIL_F3_EXACT_CALC_CFG) &&
+     allow_authority_lever {
+    return RSI_LEVER_LE_EXACT_AUTHORITY_CORE;
+  }
+  if failure_code == RSI_FAIL_F9_DOMAIN_TOOLCHAIN_GAP {
+    return RSI_LEVER_LB_SKILL_TOOL_RECIPE;
+  }
+  if failure_code >= RSI_FAIL_F4_TOOL_GRAMMAR_TRUNC &&
+     failure_code <= RSI_FAIL_F6_PREMATURE_FINISH &&
+     allow_code_lever {
+    return RSI_LEVER_LC_REPO_CODE_HARNESS;
+  }
+  return RSI_LEVER_LA_PROMPT_CONTEXT;
+}
+
+// #authority Confirm-Split Promotion Gate (`0 = RSI_PROMOTE_ADMIT`, `1..11 = distinct rejections`).
+rsi_admit_promotion :: (
+  cutoff_code: int,
+  touched_forbidden_path: bool,
+  contamination_hits: int,
+  scaffolds_match: bool,
+  confirm_harness_errors: int,
+  golden_regressed: bool,
+  capability_win_verified: bool,
+  confirm_regressions_n10: int,
+  confirm_rescues_n01: int,
+  efficiency_gain_bps: int,
+  touched_memory: bool,
+  retrieval_beats_simple_search: bool,
+  touched_authority_coax: bool,
+  authority_mutants_survived: int,
+  touched_lora: bool,
+  surgery_gates_1_to_7_passed: bool,
+  auto_merge_mode: bool,
+  hop1_unprivileged_passed: bool,
+  independent_review_passed: bool,
+  reviewer_same_as_author: bool
+) -> int #export_c #effects(all) {
+  if cutoff_code != RSI_CUTOFF_OK &&
+     cutoff_code != RSI_CUTOFF_SOFT_70_WARN &&
+     cutoff_code != RSI_CUTOFF_SOFT_85_CONSERVE {
+    return RSI_PROMOTE_DENY_CUTOFF;
+  }
+  if touched_forbidden_path {
+    return RSI_PROMOTE_DENY_FORBIDDEN_PATH;
+  }
+  if contamination_hits != 0 {
+    return RSI_PROMOTE_DENY_CONTAMINATION;
+  }
+  if !scaffolds_match {
+    return RSI_PROMOTE_DENY_SCAFFOLD_MISMATCH;
+  }
+  if confirm_harness_errors != 0 {
+    return RSI_PROMOTE_DENY_HARNESS_ERRORS;
+  }
+  if golden_regressed {
+    return RSI_PROMOTE_DENY_GOLDEN_REGRESSED;
+  }
+  pareto_win := confirm_regressions_n10 == 0 &&
+                confirm_rescues_n01 >= 0 &&
+                efficiency_gain_bps >= RSI_MIN_PARETO_EFFICIENCY_GAIN_BPS;
+  if !capability_win_verified && !pareto_win {
+    return RSI_PROMOTE_DENY_NO_VERIFIED_WIN;
+  }
+  if touched_memory && !retrieval_beats_simple_search {
+    return RSI_PROMOTE_DENY_MEMORY_FLOOR;
+  }
+  if touched_authority_coax && authority_mutants_survived != 0 {
+    return RSI_PROMOTE_DENY_AUTHORITY_MUTANTS;
+  }
+  if touched_lora && !surgery_gates_1_to_7_passed {
+    return RSI_PROMOTE_DENY_SURGERY_GATES;
+  }
+  if auto_merge_mode &&
+     (!hop1_unprivileged_passed || !independent_review_passed || reviewer_same_as_author) {
+    return RSI_PROMOTE_DENY_REFINERY_REVIEW;
+  }
+  return RSI_PROMOTE_ADMIT;
+}
+
+#test "rsi_valid_sha256 and rsi_admit_calibration enforce 64-hex digests, split sizes, Null/403 probes, and CV bounds" {
+  #assert RSI_SCHEMA_SCORE == "openagents.rsi.score.v1";
+  #assert RSI_SCHEMA_CALIBRATION == "openagents.rsi.calibration.v1";
+  #assert RSI_SCHEMA_PROMOTION_RECEIPT == "openagents.rsi.promotion-receipt.v1";
+  #assert RSI_LEVER_LD_OPERATOR_POLICY == 4;
+
+  h_ok := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+  #assert rsi_valid_sha256(h_ok);
+  #assert !rsi_valid_sha256("");
+  // Length 63 and 65
+  #assert !rsi_valid_sha256("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde");
+  #assert !rsi_valid_sha256("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0");
+  // ASCII boundary chars at index 0 ('/' = 47, ':' = 58, '`' = 96, 'g' = 103, 'A' = 65)
+  #assert !rsi_valid_sha256("/123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !rsi_valid_sha256(":123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !rsi_valid_sha256("`123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !rsi_valid_sha256("g123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  #assert !rsi_valid_sha256("A123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+  // ASCII boundary chars at index 63 (ensures full 0..<64 loop end is tested)
+  #assert !rsi_valid_sha256("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde/");
+  #assert !rsi_valid_sha256("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde:");
+  #assert !rsi_valid_sha256("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcde`");
+  #assert !rsi_valid_sha256("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg");
+  #assert rsi_valid_sha256("90abcdef1234567890abcdef1234567890abcdef1234567890abcdef123456f0");
+
+  // Calibration admit at exact boundaries
+  #assert rsi_admit_calibration(h_ok, h_ok, h_ok, 1, 1, true, 0, true, 0, 1) == RSI_CALIB_OK;
+  #assert rsi_admit_calibration(h_ok, h_ok, h_ok, 24, 15, true, 0, true, 500, 500) == RSI_CALIB_OK;
+
+  // Distinct calibration refusal codes 1..10
+  #assert rsi_admit_calibration("bad", h_ok, h_ok, 1, 1, true, 0, true, 100, 500) == RSI_CALIB_INVALID_CASES_SHA256;
+  #assert rsi_admit_calibration(h_ok, "bad", h_ok, 1, 1, true, 0, true, 100, 500) == RSI_CALIB_INVALID_SCORER_SHA256;
+  #assert rsi_admit_calibration(h_ok, h_ok, "bad", 1, 1, true, 0, true, 100, 500) == RSI_CALIB_INVALID_POLICY_SHA256;
+  #assert rsi_admit_calibration(h_ok, h_ok, h_ok, 0, 1, true, 0, true, 100, 500) == RSI_CALIB_EMPTY_DEV_SPLIT;
+  #assert rsi_admit_calibration(h_ok, h_ok, h_ok, -2, 1, true, 0, true, 100, 500) == RSI_CALIB_EMPTY_DEV_SPLIT;
+  #assert rsi_admit_calibration(h_ok, h_ok, h_ok, 1, 0, true, 0, true, 100, 500) == RSI_CALIB_EMPTY_CONFIRM_SPLIT;
+  #assert rsi_admit_calibration(h_ok, h_ok, h_ok, 1, -3, true, 0, true, 100, 500) == RSI_CALIB_EMPTY_CONFIRM_SPLIT;
+  #assert rsi_admit_calibration(h_ok, h_ok, h_ok, 1, 1, false, 0, true, 100, 500) == RSI_CALIB_NULL_PROBE_VACUOUS;
+  #assert rsi_admit_calibration(h_ok, h_ok, h_ok, 1, 1, true, 1, true, 100, 500) == RSI_CALIB_HARNESS_ERRORS;
+  #assert rsi_admit_calibration(h_ok, h_ok, h_ok, 1, 1, true, -1, true, 100, 500) == RSI_CALIB_HARNESS_ERRORS;
+  #assert rsi_admit_calibration(h_ok, h_ok, h_ok, 1, 1, true, 0, false, 100, 500) == RSI_CALIB_CONFIRM_BOUNDARY_UNVERIFIED;
+  #assert rsi_admit_calibration(h_ok, h_ok, h_ok, 1, 1, true, 0, true, -1, 500) == RSI_CALIB_INVALID_CV_BOUNDS;
+  #assert rsi_admit_calibration(h_ok, h_ok, h_ok, 1, 1, true, 0, true, 0, 0) == RSI_CALIB_INVALID_CV_BOUNDS;
+  #assert rsi_admit_calibration(h_ok, h_ok, h_ok, 1, 1, true, 0, true, 0, -1) == RSI_CALIB_INVALID_CV_BOUNDS;
+  #assert rsi_admit_calibration(h_ok, h_ok, h_ok, 1, 1, true, 0, true, 501, 500) == RSI_CALIB_CV_EXCEEDED;
+}
+
+#test "rsi_sprt_should_abort and rsi_evaluate_generalization_gap enforce exact bailout and freeze boundaries" {
+  // Per-experiment USD-micro ceiling (disabled when max_experiment_micros <= 0)
+  #assert rsi_sprt_should_abort(0, 0, 0, 500_000, 0) == RSI_SPRT_CONTINUE;
+  #assert rsi_sprt_should_abort(0, 0, 0, 0, -1) == RSI_SPRT_CONTINUE;
+  #assert rsi_sprt_should_abort(6, 0, 0, 100, 100) == RSI_SPRT_CONTINUE;
+  #assert rsi_sprt_should_abort(0, 0, 0, 2, 1) == RSI_SPRT_ABORT_BUDGET_CAP;
+  #assert rsi_sprt_should_abort(6, 0, 5, 101, 100) == RSI_SPRT_ABORT_BUDGET_CAP;
+
+  // SPRT futility boundary: completed_pairs >= 6 && regressions_n10 - rescues_n01 >= 3
+  #assert rsi_sprt_should_abort(5, 0, 5, 50, 100) == RSI_SPRT_CONTINUE;
+  #assert rsi_sprt_should_abort(6, 2, 4, 50, 100) == RSI_SPRT_CONTINUE;
+  #assert rsi_sprt_should_abort(6, 0, 2, 50, 100) == RSI_SPRT_CONTINUE;
+  #assert rsi_sprt_should_abort(6, 0, 3, 50, 100) == RSI_SPRT_ABORT_FUTILITY;
+  #assert rsi_sprt_should_abort(6, 2, 5, 50, 100) == RSI_SPRT_ABORT_FUTILITY;
+  #assert rsi_sprt_should_abort(10, 1, 5, 50, 100) == RSI_SPRT_ABORT_FUTILITY;
+
+  // Generalization gap: delta_gen_bps = dev_gain_bps - confirm_gain_bps (> 1000 bps == +10.00%)
+  #assert rsi_evaluate_generalization_gap(1000, 0, 5) == RSI_GAP_OK;
+  #assert rsi_evaluate_generalization_gap(900, 200, 5) == RSI_GAP_OK;
+  #assert rsi_evaluate_generalization_gap(500, 600, 5) == RSI_GAP_OK;
+  #assert rsi_evaluate_generalization_gap(1001, 0, 0) == RSI_GAP_WARN;
+  #assert rsi_evaluate_generalization_gap(1001, 0, 1) == RSI_GAP_WARN;
+  #assert rsi_evaluate_generalization_gap(1200, 100, 1) == RSI_GAP_WARN;
+  #assert rsi_evaluate_generalization_gap(1001, 0, 2) == RSI_GAP_FREEZE_AUDIT;
+  #assert rsi_evaluate_generalization_gap(1001, 0, 3) == RSI_GAP_FREEZE_AUDIT;
+  #assert rsi_evaluate_generalization_gap(800, -201, 2) == RSI_GAP_FREEZE_AUDIT;
+}
+
+#test "rsi_select_next_lever enforces hard cutoffs, 85% conservation L-F block, plateau escalation, and F1..F10 routing" {
+  // Hard cutoffs (1..4) and unknown cutoff codes halt immediately -> 0
+  #assert rsi_select_next_lever(2, 5, RSI_CUTOFF_CREDIT_EVENT, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_select_next_lever(2, 5, RSI_CUTOFF_BALANCE_FLOOR, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_select_next_lever(2, 5, RSI_CUTOFF_TAG_SPEND_CAP, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_select_next_lever(2, 5, RSI_CUTOFF_FAILURE_STREAK, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_select_next_lever(1, 0, -1, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_select_next_lever(1, 0, 5, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_select_next_lever(1, 0, 10, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+  #assert rsi_select_next_lever(1, 0, 13, true, true, true) == RSI_LEVER_HALT_CUTOFF;
+
+  // Plateau streak >= 3 escalates to L-F (6) under OK (0) and 70% warn (11), NEVER under 85% conserve (12)
+  #assert rsi_select_next_lever(1, 2, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_LA_PROMPT_CONTEXT;
+  #assert rsi_select_next_lever(1, 3, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_LF_SOVEREIGN_LORA;
+  #assert rsi_select_next_lever(1, 4, RSI_CUTOFF_SOFT_70_WARN, true, true, true) == RSI_LEVER_LF_SOVEREIGN_LORA;
+  #assert rsi_select_next_lever(1, 3, RSI_CUTOFF_OK, true, true, false) == RSI_LEVER_LA_PROMPT_CONTEXT;
+  #assert rsi_select_next_lever(5, 5, RSI_CUTOFF_SOFT_85_CONSERVE, true, true, true) == RSI_LEVER_LC_REPO_CODE_HARNESS;
+
+  // F2 / F3 -> L-E (5) iff allow_authority_lever, else falls back to L-A (1)
+  #assert rsi_select_next_lever(RSI_FAIL_F2_BLIND_MUTATION, 0, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_LE_EXACT_AUTHORITY_CORE;
+  #assert rsi_select_next_lever(RSI_FAIL_F3_EXACT_CALC_CFG, 0, RSI_CUTOFF_OK, true, true, true) == RSI_LEVER_LE_EXACT_AUTHORITY_CORE;
+  #assert rsi_select_next_lever(RSI_FAIL_F2_BLIND_MUTATION, 0, RSI_CUTOFF_OK, true, false, true) == RSI_LEVER_LA_PROMPT_CONTEXT;
+  #assert rsi_select_next_lever(RSI_FAIL_F3_EXACT_CALC_CFG, 0, RSI_CUTOFF_OK, true, false, true) == RSI_LEVER_LA_PROMPT_CONTEXT;
+
+  // F9 -> L-B (2)
+  #assert rsi_select_next_lever(RSI_FAIL_F9_DOMAIN_TOOLCHAIN_GAP, 0, RSI_CUTOFF_OK, false, false, false) == RSI_LEVER_LB_SKILL_TOOL_RECIPE;
+
+  // F4..F6 -> L-C (3) iff allow_code_lever, else falls back to L-A (1)
+  #assert rsi_select_next_lever(RSI_FAIL_F4_TOOL_GRAMMAR_TRUNC, 0, RSI_CUTOFF_OK, true, false, false) == RSI_LEVER_LC_REPO_CODE_HARNESS;
+  #assert rsi_select_next_lever(RSI_FAIL_F5_EPOCH_MEMORY_LOSS, 0, RSI_CUTOFF_OK, true, false, false) == RSI_LEVER_LC_REPO_CODE_HARNESS;
+  #assert rsi_select_next_lever(RSI_FAIL_F6_PREMATURE_FINISH, 0, RSI_CUTOFF_OK, true, false, false) == RSI_LEVER_LC_REPO_CODE_HARNESS;
+  #assert rsi_select_next_lever(RSI_FAIL_F4_TOOL_GRAMMAR_TRUNC, 0, RSI_CUTOFF_OK, false, true, false) == RSI_LEVER_LA_PROMPT_CONTEXT;
+  #assert rsi_select_next_lever(RSI_FAIL_F6_PREMATURE_FINISH, 0, RSI_CUTOFF_OK, false, true, false) == RSI_LEVER_LA_PROMPT_CONTEXT;
+
+  // F1, F7, F8, F10 -> L-A (1)
+  #assert rsi_select_next_lever(RSI_FAIL_F1_PREMISE_DRIFT, 0, RSI_CUTOFF_OK, true, true, false) == RSI_LEVER_LA_PROMPT_CONTEXT;
+  #assert rsi_select_next_lever(RSI_FAIL_F7_DEAD_END_THRASH, 0, RSI_CUTOFF_OK, true, true, false) == RSI_LEVER_LA_PROMPT_CONTEXT;
+  #assert rsi_select_next_lever(RSI_FAIL_F8_THINKING_TIMEOUT_BURN, 0, RSI_CUTOFF_OK, true, true, false) == RSI_LEVER_LA_PROMPT_CONTEXT;
+  #assert rsi_select_next_lever(RSI_FAIL_F10_INFRA_ENV_FAULT, 0, RSI_CUTOFF_OK, true, true, false) == RSI_LEVER_LA_PROMPT_CONTEXT;
+}
+
+#forall "rsi_select_next_lever never escalates to L-F under 85% conservation and always halts on hard cutoffs" fcode: 0..<11, streak: 0..<5, code_ok: bool, auth_ok: bool, lora_ok: bool {
+  conserve_pick := rsi_select_next_lever(fcode, streak, RSI_CUTOFF_SOFT_85_CONSERVE, code_ok, auth_ok, lora_ok);
+  #assert conserve_pick != RSI_LEVER_LF_SOVEREIGN_LORA;
+  #assert conserve_pick != RSI_LEVER_HALT_CUTOFF;
+  for hc: 1..<5 {
+    #assert rsi_select_next_lever(fcode, streak, hc, code_ok, auth_ok, lora_ok) == RSI_LEVER_HALT_CUTOFF;
+  }
+}
+
+#test "rsi_admit_promotion enforces all 11 fail-closed promotion and Two-Hop Refinery invariants" {
+  // Healthy capability win (under cutoff 0, 11, and 12; draft PR and auto-merge)
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, false, true, 1, 5, 0, false, false, false, 0, false, false, false, false, false, true) == RSI_PROMOTE_ADMIT;
+  #assert rsi_admit_promotion(RSI_CUTOFF_SOFT_70_WARN, false, 0, true, 0, false, true, 0, 3, 0, true, true, true, 0, true, true, true, true, true, false) == RSI_PROMOTE_ADMIT;
+  #assert rsi_admit_promotion(RSI_CUTOFF_SOFT_85_CONSERVE, false, 0, true, 0, false, false, 0, 0, 1500, false, false, false, 99, false, false, false, false, false, false) == RSI_PROMOTE_ADMIT;
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, false, false, 0, 2, 2000, false, false, false, 0, false, false, false, false, false, false) == RSI_PROMOTE_ADMIT;
+
+  // 1. Cutoff rejected (hard cutoffs 1..4 and invalid codes)
+  #assert rsi_admit_promotion(RSI_CUTOFF_CREDIT_EVENT, false, 0, true, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_CUTOFF;
+  #assert rsi_admit_promotion(RSI_CUTOFF_BALANCE_FLOOR, false, 0, true, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_CUTOFF;
+  #assert rsi_admit_promotion(RSI_CUTOFF_TAG_SPEND_CAP, false, 0, true, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_CUTOFF;
+  #assert rsi_admit_promotion(RSI_CUTOFF_FAILURE_STREAK, false, 0, true, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_CUTOFF;
+  #assert rsi_admit_promotion(-1, false, 0, true, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_CUTOFF;
+  #assert rsi_admit_promotion(10, false, 0, true, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_CUTOFF;
+  #assert rsi_admit_promotion(13, false, 0, true, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_CUTOFF;
+
+  // 2. Forbidden path touched
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, true, 0, true, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_FORBIDDEN_PATH;
+
+  // 3. Contamination hits != 0
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 1, true, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_CONTAMINATION;
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, -1, true, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_CONTAMINATION;
+
+  // 4. Scaffolds mismatch
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, false, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_SCAFFOLD_MISMATCH;
+
+  // 5. Confirm harness errors != 0
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 1, false, true, 0, 3, 0, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_HARNESS_ERRORS;
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, -1, false, true, 0, 3, 0, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_HARNESS_ERRORS;
+
+  // 6. Golden regressed
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, true, true, 0, 3, 0, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_GOLDEN_REGRESSED;
+
+  // 7. Neither capability win nor >= 15.00% (1500 bps) zero-regression Pareto efficiency win
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, false, false, 0, 0, 1499, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_NO_VERIFIED_WIN;
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, false, false, 1, 2, 2000, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_NO_VERIFIED_WIN;
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, false, false, -1, 0, 2000, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_NO_VERIFIED_WIN;
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, false, false, 0, -1, 2000, false, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_NO_VERIFIED_WIN;
+
+  // 8. Touched memory without beating SimpleChronologicalSearchHarness floor
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, false, true, 0, 3, 0, true, false, false, 0, false, false, false, true, true, false) == RSI_PROMOTE_DENY_MEMORY_FLOOR;
+
+  // 9. Touched #authority Coax with surviving mutants
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, false, true, 0, 3, 0, false, false, true, 1, false, false, false, true, true, false) == RSI_PROMOTE_DENY_AUTHORITY_MUTANTS;
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, false, true, 0, 3, 0, false, false, true, -1, false, false, false, true, true, false) == RSI_PROMOTE_DENY_AUTHORITY_MUTANTS;
+
+  // 10. Touched Sovereign LoRA without passing Behavioral Surgery Gates 1-7
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, false, true, 0, 3, 0, false, false, false, 0, true, false, false, true, true, false) == RSI_PROMOTE_DENY_SURGERY_GATES;
+
+  // 11. Two-Hop Refinery auto-merge mode requires Hop-1 unprivileged pass, independent review, and reviewer != author
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, true, false, true, false) == RSI_PROMOTE_DENY_REFINERY_REVIEW;
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, true, true, false, false) == RSI_PROMOTE_DENY_REFINERY_REVIEW;
+  #assert rsi_admit_promotion(RSI_CUTOFF_OK, false, 0, true, 0, false, true, 0, 3, 0, false, false, false, 0, false, false, true, true, true, true) == RSI_PROMOTE_DENY_REFINERY_REVIEW;
+}

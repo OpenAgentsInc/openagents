@@ -3285,6 +3285,57 @@
         "evals/company-agent-bench/tests/company-agent-bench.test.ts"
       ],
       "note": "Company Agent Bench evaluation scorecard schema written by evals/company-agent-bench/tools/cli.ts (#14566)."
+    },
+    {
+      "id": "openagents.rsi.score.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/rsi-service-v1.json",
+      "codec": "runtime/cloud/rsi-loop-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/cloud/rsi-loop-policy.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/rsi-service.ts"
+      ],
+      "tests": [
+        "runtime/cloud/rsi-loop-policy.coax",
+        "packages/shared/src/rsi-service.test.ts"
+      ],
+      "note": "OpenAgents RSI-as-a-Service Template T6 deterministic scorer stdout JSON line contract (#14587)."
+    },
+    {
+      "id": "openagents.rsi.calibration.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/rsi-service-v1.json",
+      "codec": "runtime/cloud/rsi-loop-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/cloud/rsi-loop-policy.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/rsi-service.ts"
+      ],
+      "tests": [
+        "runtime/cloud/rsi-loop-policy.coax",
+        "packages/shared/src/rsi-service.test.ts"
+      ],
+      "note": "OpenAgents RSI-as-a-Service Day-Zero Null/Oracle/CV & 403 holdout calibration receipt (#14587)."
+    },
+    {
+      "id": "openagents.rsi.promotion-receipt.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/rsi-service-v1.json",
+      "codec": "runtime/cloud/rsi-loop-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/cloud/rsi-loop-policy.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/rsi-service.ts"
+      ],
+      "tests": [
+        "runtime/cloud/rsi-loop-policy.coax",
+        "packages/shared/src/rsi-service.test.ts"
+      ],
+      "note": "OpenAgents RSI-as-a-Service Confirm-split promotion receipt with paired McNemar, cluster bootstrap CI, and USD-micros ROI (#14587)."
     }
   ]
 }

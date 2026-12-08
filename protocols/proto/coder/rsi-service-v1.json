@@ -1,0 +1,257 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "id": "openagents.rsi.service.v1",
+  "title": "OpenAgents RSI-as-a-Service Score, Day-Zero Calibration & Promotion Receipt Wire Contracts",
+  "note": "Pinned wire profiles for runtime/cloud/rsi-loop-policy.coax and packages/shared/src/rsi-service.ts (docs/rsi/MASTER_SPEC.md, #14587). USD credits only (integer USD microdollars; zero sats/BTC).",
+  "oneOf": [
+    { "$ref": "#/$defs/RsiScoreOutputV1" },
+    { "$ref": "#/$defs/RsiCalibrationReceiptV1" },
+    { "$ref": "#/$defs/RsiPromotionReceiptV1" }
+  ],
+  "$defs": {
+    "LowerSha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "RsiLeverKind": {
+      "type": "string",
+      "enum": [
+        "L-A_prompt_context",
+        "L-B_skill_tool_recipe",
+        "L-C_repo_code_harness",
+        "L-D_operator_policy",
+        "L-E_exact_authority_core",
+        "L-F_sovereign_lora"
+      ]
+    },
+    "RsiPromotionMode": {
+      "type": "string",
+      "enum": [
+        "draft_pr_human_merge",
+        "refinery_auto_merge",
+        "artifact_auto_activate"
+      ]
+    },
+    "RsiScoreOutputV1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "passed",
+        "score_bps",
+        "golden_regressed",
+        "harness_errors"
+      ],
+      "properties": {
+        "schema": { "const": "openagents.rsi.score.v1" },
+        "passed": { "type": "boolean" },
+        "score_bps": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "golden_regressed": { "type": "boolean" },
+        "harness_errors": { "type": "integer", "minimum": 0 },
+        "metrics": {
+          "type": "object",
+          "additionalProperties": { "type": "number" }
+        }
+      }
+    },
+    "RsiCalibrationReceiptV1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "receiptId",
+        "loopId",
+        "benchmarkId",
+        "casesSha256",
+        "scorerSha256",
+        "policySha256",
+        "devCaseCount",
+        "canaryCaseCount",
+        "confirmCaseCount",
+        "vaultCaseCount",
+        "nullProbeScoreBps",
+        "nullProbeCaughtFailure",
+        "baselineScoreBps",
+        "baselineRepeatabilityCvBps",
+        "maxRepeatabilityCvBps",
+        "baselineHarnessErrors",
+        "confirmProtected403Verified",
+        "estimatedCycleUsdMicros",
+        "admitted",
+        "reason",
+        "calibratedAtMs"
+      ],
+      "properties": {
+        "schema": { "const": "openagents.rsi.calibration.v1" },
+        "receiptId": { "type": "string", "minLength": 1 },
+        "loopId": { "type": "string", "minLength": 1 },
+        "benchmarkId": { "type": "string", "minLength": 1 },
+        "casesSha256": { "$ref": "#/$defs/LowerSha256" },
+        "scorerSha256": { "$ref": "#/$defs/LowerSha256" },
+        "policySha256": { "$ref": "#/$defs/LowerSha256" },
+        "devCaseCount": { "type": "integer", "minimum": 0 },
+        "canaryCaseCount": { "type": "integer", "minimum": 0 },
+        "confirmCaseCount": { "type": "integer", "minimum": 0 },
+        "vaultCaseCount": { "type": "integer", "minimum": 0 },
+        "nullProbeScoreBps": { "type": "integer", "minimum": 0, "maximum": 10000 },
+        "nullProbeCaughtFailure": { "type": "boolean" },
+        "baselineScoreBps": { "type": "number" },
+        "baselineRepeatabilityCvBps": { "type": "integer", "minimum": 0 },
+        "maxRepeatabilityCvBps": { "type": "integer", "minimum": 1 },
+        "baselineHarnessErrors": { "type": "integer", "minimum": 0 },
+        "confirmProtected403Verified": { "type": "boolean" },
+        "estimatedCycleUsdMicros": { "type": "integer", "minimum": 0 },
+        "admitted": { "type": "boolean" },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "ok",
+            "invalid_cases_sha256",
+            "invalid_scorer_sha256",
+            "invalid_policy_sha256",
+            "empty_dev_split",
+            "empty_confirm_split",
+            "null_probe_vacuous",
+            "baseline_harness_errors",
+            "confirm_boundary_unverified",
+            "invalid_cv_bounds",
+            "cv_exceeded"
+          ]
+        },
+        "calibratedAtMs": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "RsiPromotionReceiptV1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "promotionId",
+        "loopId",
+        "claimId",
+        "lever",
+        "promotionMode",
+        "admitted",
+        "reason",
+        "previousScoreBps",
+        "newChampionScoreBps",
+        "confirmDeltaBps",
+        "devDeltaBps",
+        "generalizationGapBps",
+        "rescuesN01",
+        "regressionsN10",
+        "pMcNemarOneSided",
+        "bootstrapLow95Bps",
+        "bootstrapHigh95Bps",
+        "efficiencyGainBps",
+        "spentUsdMicros",
+        "costPerBasisPointMicros",
+        "promotedArtifactRef",
+        "createdAtMs"
+      ],
+      "properties": {
+        "schema": { "const": "openagents.rsi.promotion-receipt.v1" },
+        "promotionId": { "type": "string", "minLength": 1 },
+        "loopId": { "type": "string", "minLength": 1 },
+        "claimId": { "type": "string", "minLength": 1 },
+        "lever": { "$ref": "#/$defs/RsiLeverKind" },
+        "promotionMode": { "$ref": "#/$defs/RsiPromotionMode" },
+        "admitted": { "type": "boolean" },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "promoted",
+            "cutoff_tripped",
+            "forbidden_path_touched",
+            "contamination_detected",
+            "scaffold_mismatch",
+            "confirm_harness_errors",
+            "golden_regressed",
+            "no_verified_win",
+            "memory_below_simple_search_floor",
+            "authority_mutants_survived",
+            "surgery_gates_failed",
+            "refinery_review_incomplete"
+          ]
+        },
+        "previousScoreBps": { "type": "number" },
+        "newChampionScoreBps": { "type": "number" },
+        "confirmDeltaBps": { "type": "number" },
+        "devDeltaBps": { "type": "number" },
+        "generalizationGapBps": { "type": "number" },
+        "rescuesN01": { "type": "integer", "minimum": 0 },
+        "regressionsN10": { "type": "integer", "minimum": 0 },
+        "pMcNemarOneSided": { "type": "number", "minimum": 0, "maximum": 1 },
+        "bootstrapLow95Bps": { "type": "number" },
+        "bootstrapHigh95Bps": { "type": "number" },
+        "efficiencyGainBps": { "type": "number" },
+        "spentUsdMicros": { "type": "integer", "minimum": 0 },
+        "costPerBasisPointMicros": { "type": ["integer", "null"], "minimum": 0 },
+        "promotedArtifactRef": { "type": ["string", "null"] },
+        "createdAtMs": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "golden": {
+    "score": {
+      "schema": "openagents.rsi.score.v1",
+      "passed": true,
+      "score_bps": 8450,
+      "golden_regressed": false,
+      "harness_errors": 0,
+      "metrics": {
+        "p95_latency_ms": 41.2,
+        "exact_match_pct": 84.5
+      }
+    },
+    "calibration": {
+      "schema": "openagents.rsi.calibration.v1",
+      "receiptId": "rsic_01JXYZ0001",
+      "loopId": "rsi_01JXYZ0001",
+      "benchmarkId": "rsib_01JXYZ0001",
+      "casesSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "scorerSha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "policySha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "devCaseCount": 24,
+      "canaryCaseCount": 8,
+      "confirmCaseCount": 15,
+      "vaultCaseCount": 12,
+      "nullProbeScoreBps": 0,
+      "nullProbeCaughtFailure": true,
+      "baselineScoreBps": 6420,
+      "baselineRepeatabilityCvBps": 140,
+      "maxRepeatabilityCvBps": 500,
+      "baselineHarnessErrors": 0,
+      "confirmProtected403Verified": true,
+      "estimatedCycleUsdMicros": 650000,
+      "admitted": true,
+      "reason": "ok",
+      "calibratedAtMs": 1796774400000
+    },
+    "promotionReceipt": {
+      "schema": "openagents.rsi.promotion-receipt.v1",
+      "promotionId": "rsip_01JXYZ0002",
+      "loopId": "rsi_01JXYZ0001",
+      "claimId": "exp_014",
+      "lever": "L-C_repo_code_harness",
+      "promotionMode": "draft_pr_human_merge",
+      "admitted": true,
+      "reason": "promoted",
+      "previousScoreBps": 6420,
+      "newChampionScoreBps": 7180,
+      "confirmDeltaBps": 760,
+      "devDeltaBps": 920,
+      "generalizationGapBps": 160,
+      "rescuesN01": 6,
+      "regressionsN10": 0,
+      "pMcNemarOneSided": 0.015625,
+      "bootstrapLow95Bps": 420,
+      "bootstrapHigh95Bps": 1100,
+      "efficiencyGainBps": 2400,
+      "spentUsdMicros": 850000,
+      "costPerBasisPointMicros": 1118,
+      "promotedArtifactRef": "pr#418",
+      "createdAtMs": 1796778000000
+    }
+  }
+}
