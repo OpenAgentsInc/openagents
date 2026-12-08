@@ -1,5 +1,6 @@
 // Firm reason: 6 (Electron desktop main-process local dictation controller backed by Psionic Cohere Transcribe 2 #14455).
 
+import { Effect, Option, Schema } from "effect"
 import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
@@ -53,6 +54,15 @@ const MAX_SESSION_PCM_BYTES = 16_000 * 4 * 120 // 120 seconds of 16 kHz mono f32
 const PARTIAL_MIN_INTERVAL_MS = 750
 const PARTIAL_MIN_BYTES = 16_000 * 4 * 0.5 // 0.5 seconds
 
+const DesktopDictationConfigWireSchema = Schema.fromJsonString(
+  Schema.Struct({
+    modelId: Schema.optional(Schema.String),
+    mode: Schema.optional(Schema.String),
+    language: Schema.optional(Schema.String),
+    quant: Schema.optional(Schema.String)
+  })
+)
+
 const DEFAULT_CONFIG: DesktopDictationConfig = {
   modelId: "cohere-transcribe-2-nano",
   mode: "clean",
@@ -81,21 +91,32 @@ export class DesktopDictationController {
 
   private loadConfig(): DesktopDictationConfig {
     try {
-      const raw = JSON.parse(fs.readFileSync(this.configPath, "utf8")) as Record<string, unknown>
+      const text = fs.readFileSync(this.configPath, "utf8")
+      const decoded = Schema.decodeUnknownOption(DesktopDictationConfigWireSchema)(text)
+      if (Option.isNone(decoded)) {
+        return { ...DEFAULT_CONFIG }
+      }
+      const raw = decoded.value
       const modelId: CohereTranscribeModelId =
-        raw["modelId"] === "cohere-transcribe-2-2b"
+        raw.modelId === "cohere-transcribe-2-2b"
           ? "cohere-transcribe-2-2b"
           : "cohere-transcribe-2-nano"
-      const mode: CohereTranscribeMode = raw["mode"] === "verbatim" ? "verbatim" : "clean"
+      const mode: CohereTranscribeMode = raw.mode === "verbatim" ? "verbatim" : "clean"
       const quant: CohereTranscribeQuant =
-        raw["quant"] === "q8_0" || raw["quant"] === "bf16" ? raw["quant"] : DEFAULT_CONFIG.quant
-      const langRaw = typeof raw["language"] === "string" ? raw["language"].trim().toLowerCase() : "auto"
+        raw.quant === "q8_0" || raw.quant === "bf16" ? raw.quant : DEFAULT_CONFIG.quant
+      const langRaw = typeof raw.language === "string" ? raw.language.trim().toLowerCase() : "auto"
       const validLang = COHERE_TRANSCRIBE_LANGUAGES.some((l) => l.code === langRaw) ? langRaw : "auto"
       return { modelId, mode, language: validLang, quant }
     } catch {
       return { ...DEFAULT_CONFIG }
     }
   }
+
+  readonly getStatusEffect = Effect.fn("DesktopDictationController.getStatus")(function*(
+    this: DesktopDictationController
+  ) {
+    return this.getStatus()
+  })
 
   private saveConfig(): void {
     try {

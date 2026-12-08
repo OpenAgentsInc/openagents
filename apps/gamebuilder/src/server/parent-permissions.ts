@@ -6,7 +6,7 @@
  */
 
 import crypto from "node:crypto"
-import { Context, Duration, Effect, Layer, Schedule, Schema } from "effect"
+import { Config, ConfigProvider, Context, Duration, Effect, Layer, Option, Schedule, Schema } from "effect"
 import type { Pool } from "pg"
 import { NotificationDeliveryError } from "./effectErrors.ts"
 import {
@@ -1154,6 +1154,39 @@ const wrapAdapterWithRetry = (
         )
       )
     )
+})
+
+const ParentNotificationEnvConfig = Config.all({
+  webhookUrl: Config.option(Config.String("GAMEBUILDER_PUSH_WEBHOOK_URL")),
+  webhookToken: Config.option(Config.Redacted("GAMEBUILDER_PUSH_WEBHOOK_TOKEN")),
+  emailApiUrl: Config.option(Config.String("GAMEBUILDER_EMAIL_API_URL")),
+  emailApiKey: Config.option(Config.Redacted("GAMEBUILDER_EMAIL_API_KEY")),
+  emailFrom: Config.option(Config.String("GAMEBUILDER_EMAIL_FROM")),
+  smsApiUrl: Config.option(Config.String("GAMEBUILDER_SMS_API_URL")),
+  smsApiKey: Config.option(Config.Redacted("GAMEBUILDER_SMS_API_KEY")),
+  smsFrom: Config.option(Config.String("GAMEBUILDER_SMS_FROM"))
+})
+
+/**
+ * Parses parent-notification provider credentials via Effect `Config` / `Config.Redacted` (#14511).
+ */
+export const readParentNotificationEnvConfig = Effect.fn(
+  "ParentNotificationAdapter.readEnvConfig"
+)(function*(env: Record<string, string | undefined> = process.env) {
+  return yield* ParentNotificationEnvConfig.parse(ConfigProvider.fromEnv(env)).pipe(
+    Effect.catch(() =>
+      Effect.succeed({
+        webhookUrl: Option.none(),
+        webhookToken: Option.none(),
+        emailApiUrl: Option.none(),
+        emailApiKey: Option.none(),
+        emailFrom: Option.none(),
+        smsApiUrl: Option.none(),
+        smsApiKey: Option.none(),
+        smsFrom: Option.none()
+      })
+    )
+  )
 })
 
 export const InMemoryNotificationLive = (options?: {

@@ -1,5 +1,5 @@
-// Firm reason: 6 (Structured rotating desktop logger + Effect Logger layer modeled on OpenCode packages/desktop/src/main/native/logging.ts #14507).
-import { Cause, Context, Layer, Logger } from "effect"
+// Firm reason: 6 (Structured rotating desktop logger + Effect Logger layer modeled on OpenCode packages/desktop/src/main/native/logging.ts #14507 #14511).
+import { Cause, Config, ConfigProvider, Context, Effect, Layer, Logger, Option } from "effect"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -143,6 +143,25 @@ export function makeDesktopEffectLogger(
  * Provides `DesktopLoggerService` and installs the Effect `Logger` layer backed
  * by the same `DesktopLogger` instance (#14507).
  */
+const DesktopLogEnvConfig = Config.all({
+  xdgConfigHome: Config.option(Config.String("XDG_CONFIG_HOME"))
+})
+
+/**
+ * Resolves the desktop rotating log file path using Effect `Config` (#14511).
+ */
+export const resolveDesktopLogFilePathEffect = Effect.fn("DesktopLogger.resolveLogFilePath")(
+  function*(env: Record<string, string | undefined> = process.env) {
+    const parsed = yield* DesktopLogEnvConfig.parse(ConfigProvider.fromEnv(env)).pipe(
+      Effect.catch(() => Effect.succeed({ xdgConfigHome: Option.none<string>() }))
+    )
+    const xdg = Option.getOrElse(parsed.xdgConfigHome, () => "").trim()
+    const base =
+      xdg.length > 0 ? path.join(xdg, "openagents") : path.join(os.homedir(), ".config", "openagents")
+    return path.join(base, "logs", "desktop.log")
+  }
+)
+
 export function makeDesktopLoggerLayer(
   loggerOrFilePath?: DesktopLogger | string
 ): Layer.Layer<DesktopLoggerService> {
