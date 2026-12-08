@@ -4,8 +4,10 @@
  *
  * Pure Node + erasable TypeScript (`node --experimental-strip-types` safe).
  */
+import { Effect } from "effect"
 import fs from "node:fs"
 import path from "node:path"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   isProviderPermissionMode,
   prefixModelForOpenRouterLoopback,
@@ -37,8 +39,12 @@ import {
   recordCanonicalNativeEvent
 } from "./bridge-persistence.ts"
 import {
+  bridgeLogInfo,
+  bridgeLogWarning,
+  BridgeTransportError,
   convexBridge,
   DEFAULT_CALLBACK_URL,
+  fetchBridgeWithTimeoutEffect,
   isAllowedCallbackUrl,
   isShuttingDownServer,
   PORT,
@@ -47,6 +53,7 @@ import {
   resolveControlPlaneOrigin,
   sessionIsolation,
   shortModelName,
+  sleepBridgeEffect,
   TOKEN,
   workers
 } from "./bridge-state.ts"
@@ -85,8 +92,8 @@ export const resumeTurnFromConvex = async (
         const decoded: unknown = JSON.parse(Buffer.from(blob).toString("utf8"))
         checkpoint = parseWorkspaceCheckpoint(decoded)
       }
-    } catch {
-      // fall back to inline workspace checkpoint if storage blob download fails
+    } catch (err) {
+      recordNonFatalError("bridge-turn-recovery", err, "downloadCheckpointBlob")
     }
   }
   if (!checkpoint) {
@@ -311,7 +318,9 @@ export const resumeTurnFromConvex = async (
     if (live.nativeDriver) {
       const prevDriver = live.nativeDriver
       live.nativeDriver = null
-      void prevDriver.dispose().catch(() => undefined)
+      void prevDriver.dispose().catch((err) => {
+        recordNonFatalError("bridge-turn-recovery", err, "disposePrevDriver")
+      })
     }
     const desiredRuntimeKey = isByoProvider
       ? `oa-worker:${live.provider}:${live.providerAccountId}`
@@ -355,8 +364,8 @@ export const resumeTurnFromConvex = async (
           prevOaChild.stdin.write(encodeStopLine(), "utf8")
         }
         prevOaChild.kill("SIGTERM")
-      } catch {
-        // ignore
+      } catch (err) {
+        recordNonFatalError("bridge-turn-recovery", err, "stopPrevOaChild")
       }
     }
     const desiredRuntimeKey = `native:${requestedHarness}:${live.provider}:${live.providerAccountId}`
@@ -368,7 +377,9 @@ export const resumeTurnFromConvex = async (
       if (live.nativeDriver) {
         const prevDriver = live.nativeDriver
         live.nativeDriver = null
-        void prevDriver.dispose().catch(() => undefined)
+        void prevDriver.dispose().catch((err) => {
+          recordNonFatalError("bridge-turn-recovery", err, "disposeNativeDriver")
+        })
       }
       live.runtimeKey = desiredRuntimeKey
       live.nativeDriver = deps.createSandboxDriver(requestedHarness as NativeProviderHarness, {
@@ -411,54 +422,88 @@ export const resumeTurnFromConvex = async (
   return true
 }
 
+/**
+ * Exponential-backoff startup recovery retry loop honoring `TestClock`,
+ * stopping immediately when `isStopping()` returns true or `attempt` returns `"done"`.
+ */
+export const runStartupRecoveryLoopEffect = (opts: {
+  readonly initialDelayMs: number
+  readonly maxDelayMs?: number | undefined
+  readonly maxAttempts: number
+  readonly isStopping: () => boolean
+  readonly attempt: (attemptNumber: number) => Effect.Effect<"done" | "retry">
+}): Effect.Effect<void> =>
+  Effect.gen(function*() {
+    const maxDelayMs = opts.maxDelayMs ?? 15_000
+    let delayMs = Math.max(0, opts.initialDelayMs)
+    for (let attempt = 1; attempt <= opts.maxAttempts; attempt += 1) {
+      if (opts.isStopping()) return
+      yield* sleepBridgeEffect(delayMs)
+      if (opts.isStopping()) return
+      const outcome = yield* opts.attempt(attempt)
+      if (outcome === "done") return
+      delayMs = Math.min(maxDelayMs, Math.max(1, delayMs) * 2)
+    }
+  })
+
 export const triggerStartupRecovery = (deps: BridgeDriverDeps) => {
   if (convexBridge !== null) {
     const bridge = convexBridge
-    const maxAttempts = 5
-    const runConvexRecovery = async () => {
-      let delayMs = RECOVERY_INITIAL_DELAY_MS
-      for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-        if (isShuttingDownServer()) return
-        await new Promise((r) => setTimeout(r, delayMs))
-        if (isShuttingDownServer()) return
-        try {
-          const candidates = await bridge.listRecoverableTurns({
-            maxAttempts: MAX_AUTO_RESUME_ATTEMPTS,
-            limit: 50
-          })
-          let resumedCount = 0
-          for (const candidate of candidates) {
-            if (isShuttingDownServer()) return
-            if (candidate.compute === "local" || candidate.request?.local === true) continue
-            if (workers.get(candidate.conversationId)?.running) continue
-            await reclaimMemoryPressure(candidate.conversationId, PRE_HYDRATE_MEMORY_PCT)
-            const claim = await bridge.claimTurnForResume({
-              accountId: candidate.accountId,
-              turnId: candidate.turnId,
-              reason: "bridge_startup",
-              maxAttempts: MAX_AUTO_RESUME_ATTEMPTS
+    Effect.runFork(
+      runStartupRecoveryLoopEffect({
+        initialDelayMs: RECOVERY_INITIAL_DELAY_MS,
+        maxAttempts: 5,
+        isStopping: isShuttingDownServer,
+        attempt: () =>
+          Effect.tryPromise({
+            try: async () => {
+              const candidates = await bridge.listRecoverableTurns({
+                maxAttempts: MAX_AUTO_RESUME_ATTEMPTS,
+                limit: 50
+              })
+              let resumedCount = 0
+              for (const candidate of candidates) {
+                if (isShuttingDownServer()) return "done" as const
+                if (candidate.compute === "local" || candidate.request?.local === true) continue
+                if (workers.get(candidate.conversationId)?.running) continue
+                await reclaimMemoryPressure(candidate.conversationId, PRE_HYDRATE_MEMORY_PCT)
+                const claim = await bridge.claimTurnForResume({
+                  accountId: candidate.accountId,
+                  turnId: candidate.turnId,
+                  reason: "bridge_startup",
+                  maxAttempts: MAX_AUTO_RESUME_ATTEMPTS
+                })
+                if (claim.claimed && claim.turn) {
+                  const ok = await resumeTurnFromConvex(claim.turn, claim.attempt, deps)
+                  if (ok) resumedCount += 1
+                }
+              }
+              if (resumedCount > 0) {
+                bridgeLogInfo(`[bridge] convex startup recovery resumed ${resumedCount} active turn(s)`)
+              }
+              return "done" as const
+            },
+            catch: (err) =>
+              err instanceof ConvexBridgeError
+                ? err
+                : new BridgeTransportError({
+                    message: err instanceof Error ? err.message : String(err),
+                    cause: err
+                  })
+          }).pipe(
+            Effect.catch((err) => {
+              if (err instanceof ConvexBridgeError && !err.retryable) {
+                bridgeLogWarning(
+                  `[bridge] convex startup recovery stopped (${err.status}): ${err.message.slice(0, 200)}`
+                )
+                return Effect.succeed("done" as const)
+              }
+              recordNonFatalError("bridge-turn-recovery", err, "convexRecovery.attempt")
+              return Effect.succeed("retry" as const)
             })
-            if (claim.claimed && claim.turn) {
-              const ok = await resumeTurnFromConvex(claim.turn, claim.attempt, deps)
-              if (ok) resumedCount += 1
-            }
-          }
-          if (resumedCount > 0) {
-            console.log(`[bridge] convex startup recovery resumed ${resumedCount} active turn(s)`)
-          }
-          return
-        } catch (err) {
-          if (err instanceof ConvexBridgeError && !err.retryable) {
-            console.warn(
-              `[bridge] convex startup recovery stopped (${err.status}): ${err.message.slice(0, 200)}`
-            )
-            return
-          }
-        }
-        delayMs = Math.min(15_000, delayMs * 2)
-      }
-    }
-    void runConvexRecovery()
+          )
+      })
+    )
     return
   }
 
@@ -470,47 +515,48 @@ export const triggerStartupRecovery = (deps: BridgeDriverDeps) => {
   }
   const cpOrigin = resolveControlPlaneOrigin(DEFAULT_CALLBACK_URL)
   if (!cpOrigin) return
-  const maxAttempts = 5
-  const run = async () => {
-    let delayMs = RECOVERY_INITIAL_DELAY_MS
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      if (isShuttingDownServer()) return
-      await new Promise((r) => setTimeout(r, delayMs))
-      if (isShuttingDownServer()) return
-      try {
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), 15_000)
-        try {
-          const res = await fetch(`${cpOrigin}/api/internal/sandbox/recover`, {
+  Effect.runFork(
+    runStartupRecoveryLoopEffect({
+      initialDelayMs: RECOVERY_INITIAL_DELAY_MS,
+      maxAttempts: 5,
+      isStopping: isShuttingDownServer,
+      attempt: () =>
+        fetchBridgeWithTimeoutEffect(
+          `${cpOrigin}/api/internal/sandbox/recover`,
+          {
             method: "POST",
             headers: {
               "content-type": "application/json",
               ...(TOKEN.length > 0 ? { "x-oa-sandbox-token": TOKEN } : {})
             },
-            body: JSON.stringify({ reason: "bridge_startup" }),
-            signal: controller.signal
+            body: JSON.stringify({ reason: "bridge_startup" })
+          },
+          15_000
+        ).pipe(
+          Effect.flatMap((res) =>
+            Effect.promise(async () => {
+              if (res.ok) {
+                const data = (await res.json().catch((err) => {
+                  recordNonFatalError("bridge-turn-recovery", err, "httpRecovery.parseJson")
+                  return {}
+                })) as { recovered?: ReadonlyArray<unknown> }
+                const count = Array.isArray(data.recovered) ? data.recovered.length : 0
+                if (count > 0) {
+                  bridgeLogInfo(`[bridge] startup recovery resumed ${count} active turn(s)`)
+                }
+                return "done" as const
+              }
+              if (res.status >= 400 && res.status < 500 && res.status !== 429) {
+                return "done" as const
+              }
+              return "retry" as const
+            })
+          ),
+          Effect.catch((err) => {
+            recordNonFatalError("bridge-turn-recovery", err, "httpRecovery.attempt")
+            return Effect.succeed("retry" as const)
           })
-          if (res.ok) {
-            const data = (await res.json().catch(() => ({}))) as {
-              recovered?: ReadonlyArray<unknown>
-            }
-            const count = Array.isArray(data.recovered) ? data.recovered.length : 0
-            if (count > 0) {
-              console.log(`[bridge] startup recovery resumed ${count} active turn(s)`)
-            }
-            return
-          }
-          if (res.status >= 400 && res.status < 500 && res.status !== 429) {
-            return
-          }
-        } finally {
-          clearTimeout(timer)
-        }
-      } catch {
-        // retry on transient network error
-      }
-      delayMs = Math.min(15_000, delayMs * 2)
-    }
-  }
-  void run()
+        )
+    })
+  )
 }

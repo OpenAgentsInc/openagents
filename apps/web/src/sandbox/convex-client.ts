@@ -6,6 +6,7 @@ import {
   Fiber,
   Layer,
   ManagedRuntime,
+  Option,
   Schedule,
   Semaphore
 } from "effect"
@@ -25,6 +26,7 @@ import {
  */
 import { ConvexClient } from "convex/browser"
 import { makeFunctionReference } from "convex/server"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type { TurnGitCheckpoint, WorkspaceCheckpoint } from "@openagentsinc/shared/turn-recovery.ts"
 
 export const CONVEX_INLINE_EVENT_CAP_BYTES = 128 * 1024
@@ -380,12 +382,6 @@ const stripUndefined = (obj: Record<string, unknown>): Record<string, unknown> =
   return out
 }
 
-const sleep = (ms: number): Promise<void> =>
-  new Promise((resolve) => {
-    const timer = setTimeout(resolve, ms)
-    timer.unref?.()
-  })
-
 const isErrorTag = (err: unknown, tag: string): boolean => {
   if (!(err instanceof ConvexBridgeError)) return false
   if (typeof err.errorData === "object" && err.errorData !== null) {
@@ -459,61 +455,56 @@ export class SandboxConvexClient {
     const reqTimeoutMs = Math.max(500, opts.timeoutMs ?? this.timeoutMs)
 
     const attemptEffect: Effect.Effect<T, ConvexBridgeError> = Effect.tryPromise({
-      try: async () => {
-        const controller = new AbortController()
-        const timer = setTimeout(() => controller.abort(), reqTimeoutMs)
+      try: async (signal) => {
+        const res = await self.fetchImpl(url, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+            ...(authHeader !== undefined ? { authorization: authHeader } : {})
+          },
+          body,
+          signal
+        })
+
+        const rawText = await res.text()
+        let parsed: Record<string, unknown> | null = null
         try {
-          const res = await self.fetchImpl(url, {
-            method: "POST",
-            headers: {
-              "content-type": "application/json",
-              accept: "application/json",
-              ...(authHeader !== undefined ? { authorization: authHeader } : {})
-            },
-            body,
-            signal: controller.signal
-          })
-
-          const rawText = await res.text()
-          let parsed: Record<string, unknown> | null = null
-          try {
-            const decoded: unknown = JSON.parse(rawText)
-            if (typeof decoded === "object" && decoded !== null && !Array.isArray(decoded)) {
-              parsed = decoded as Record<string, unknown>
-            }
-          } catch {
-            parsed = null
+          const decoded: unknown = JSON.parse(rawText)
+          if (typeof decoded === "object" && decoded !== null && !Array.isArray(decoded)) {
+            parsed = decoded as Record<string, unknown>
           }
-
-          if (res.ok && parsed?.["status"] === "success") {
-            return parsed["value"] as T
-          }
-
-          if (parsed?.["status"] === "error") {
-            const errorMessage =
-              typeof parsed["errorMessage"] === "string"
-                ? parsed["errorMessage"]
-                : `Convex ${endpoint} ${fnPath} failed`
-            const retryable =
-              res.status === 429 ||
-              (res.status >= 500 && res.status !== 560) ||
-              /OCC|optimistic concurrency|Write conflict/i.test(errorMessage)
-            throw new ConvexBridgeError(errorMessage, {
-              status: res.status,
-              path: fnPath,
-              ...(parsed["errorData"] !== undefined ? { errorData: parsed["errorData"] } : {}),
-              retryable
-            })
-          }
-
-          const retryable = res.status === 429 || res.status >= 500
-          throw new ConvexBridgeError(
-            rawText.slice(0, 300) || `Convex ${endpoint} ${fnPath} returned HTTP ${res.status}`,
-            { status: res.status, path: fnPath, retryable }
-          )
-        } finally {
-          clearTimeout(timer)
+        } catch (err) {
+          recordNonFatalError("convex-client", err, `parseHttp:${fnPath}`)
+          parsed = null
         }
+
+        if (res.ok && parsed?.["status"] === "success") {
+          return parsed["value"] as T
+        }
+
+        if (parsed?.["status"] === "error") {
+          const errorMessage =
+            typeof parsed["errorMessage"] === "string"
+              ? parsed["errorMessage"]
+              : `Convex ${endpoint} ${fnPath} failed`
+          const retryable =
+            res.status === 429 ||
+            (res.status >= 500 && res.status !== 560) ||
+            /OCC|optimistic concurrency|Write conflict/i.test(errorMessage)
+          throw new ConvexBridgeError(errorMessage, {
+            status: res.status,
+            path: fnPath,
+            ...(parsed["errorData"] !== undefined ? { errorData: parsed["errorData"] } : {}),
+            retryable
+          })
+        }
+
+        const retryable = res.status === 429 || res.status >= 500
+        throw new ConvexBridgeError(
+          rawText.slice(0, 300) || `Convex ${endpoint} ${fnPath} returned HTTP ${res.status}`,
+          { status: res.status, path: fnPath, retryable }
+        )
       },
       catch: (err) =>
         err instanceof ConvexBridgeError
@@ -522,7 +513,21 @@ export class SandboxConvexClient {
               `Convex ${endpoint} ${fnPath} request failed: ${err instanceof Error ? err.message : String(err)}`,
               { status: 503, path: fnPath, retryable: true }
             )
-    })
+    }).pipe(
+      Effect.timeoutOption(Duration.millis(reqTimeoutMs)),
+      Effect.flatMap(
+        Option.match({
+          onNone: () =>
+            Effect.fail(
+              new ConvexBridgeError(
+                `Convex ${endpoint} ${fnPath} request timed out after ${reqTimeoutMs}ms`,
+                { status: 504, path: fnPath, retryable: true }
+              )
+            ),
+          onSome: Effect.succeed
+        })
+      )
+    )
 
     if (this.maxRetries <= 0) {
       return attemptEffect
@@ -595,46 +600,76 @@ export class SandboxConvexClient {
       ? rawUploadUrl
       : `${this.convexUrl}${rawUploadUrl.startsWith("/") ? "" : "/"}${rawUploadUrl}`
 
-    let lastErr: unknown
-    for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), Math.max(this.timeoutMs, 30_000))
-      try {
-        const res = await this.fetchImpl(uploadUrl, {
-          method: "POST",
-          headers: { "content-type": contentType },
-          body: new Uint8Array(rawBytes),
-          signal: controller.signal
-        })
-        if (res.ok) {
-          const body = (await res.json()) as { storageId?: unknown }
-          if (typeof body.storageId === "string" && body.storageId.length > 0) {
-            return { storageId: body.storageId, byteLength: rawBytes.byteLength }
-          }
-          throw new ConvexBridgeError("Convex storage upload response missing storageId", {
-            status: 502,
-            path: "events:generateUploadUrl",
-            retryable: false
+    const self = this
+    const uploadTimeoutMs = Math.max(this.timeoutMs, 30_000)
+    const uploadAttempt: Effect.Effect<{ readonly storageId: string; readonly byteLength: number }, ConvexBridgeError> =
+      Effect.tryPromise({
+        try: async (signal) => {
+          const res = await self.fetchImpl(uploadUrl, {
+            method: "POST",
+            headers: { "content-type": contentType },
+            body: new Uint8Array(rawBytes),
+            signal
           })
-        }
-        const retryable = res.status === 429 || res.status >= 500
-        const msg = await res.text().catch(() => "")
-        const err = new ConvexBridgeError(
-          msg.slice(0, 240) || `Convex storage upload returned HTTP ${res.status}`,
-          { status: res.status, path: "storage:upload", retryable }
+          if (res.ok) {
+            const body = (await res.json()) as { storageId?: unknown }
+            if (typeof body.storageId === "string" && body.storageId.length > 0) {
+              return { storageId: body.storageId, byteLength: rawBytes.byteLength }
+            }
+            throw new ConvexBridgeError("Convex storage upload response missing storageId", {
+              status: 502,
+              path: "events:generateUploadUrl",
+              retryable: false
+            })
+          }
+          const retryable = res.status === 429 || res.status >= 500
+          const msg = await res.text().catch((err) => {
+            recordNonFatalError("convex-client", err, "uploadBlob.text")
+            return ""
+          })
+          throw new ConvexBridgeError(
+            msg.slice(0, 240) || `Convex storage upload returned HTTP ${res.status}`,
+            { status: res.status, path: "storage:upload", retryable }
+          )
+        },
+        catch: (err) =>
+          err instanceof ConvexBridgeError
+            ? err
+            : new ConvexBridgeError(
+                `Convex storage upload failed: ${err instanceof Error ? err.message : String(err)}`,
+                { status: 503, path: "storage:upload", retryable: true }
+              )
+      }).pipe(
+        Effect.timeoutOption(Duration.millis(uploadTimeoutMs)),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                new ConvexBridgeError(`Convex storage upload timed out after ${uploadTimeoutMs}ms`, {
+                  status: 504,
+                  path: "storage:upload",
+                  retryable: true
+                })
+              ),
+            onSome: Effect.succeed
+          })
         )
-        if (!retryable || attempt >= this.maxRetries) throw err
-        lastErr = err
-      } catch (err) {
-        if (err instanceof ConvexBridgeError && !err.retryable) throw err
-        lastErr = err
-        if (attempt >= this.maxRetries) throw err
-      } finally {
-        clearTimeout(timer)
-      }
-      await sleep(Math.min(5_000, this.baseRetryDelayMs * Math.pow(2, attempt)))
-    }
-    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr))
+      )
+
+    const uploadWithRetry =
+      this.maxRetries <= 0
+        ? uploadAttempt
+        : uploadAttempt.pipe(
+            Effect.retry({
+              schedule: Schedule.min([
+                Schedule.exponential(Duration.millis(this.baseRetryDelayMs), 2),
+                Schedule.spaced(Duration.millis(5_000))
+              ]),
+              times: this.maxRetries,
+              while: (err) => err.retryable
+            })
+          )
+    return this.runtime.runPromise(uploadWithRetry)
   }
 
   /**
@@ -654,15 +689,37 @@ export class SandboxConvexClient {
       ? url
       : `${this.convexUrl}${url.startsWith("/") ? "" : "/"}${url}`
 
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), Math.max(this.timeoutMs, 30_000))
-    try {
-      const res = await this.fetchImpl(resolvedUrl, { method: "GET", signal: controller.signal })
-      if (!res.ok) return null
-      return new Uint8Array(await res.arrayBuffer())
-    } finally {
-      clearTimeout(timer)
-    }
+    const downloadTimeoutMs = Math.max(this.timeoutMs, 30_000)
+    return this.runtime.runPromise(
+      Effect.tryPromise({
+        try: async (signal) => {
+          const res = await this.fetchImpl(resolvedUrl, { method: "GET", signal })
+          if (!res.ok) return null
+          return new Uint8Array(await res.arrayBuffer())
+        },
+        catch: (err) =>
+          err instanceof ConvexBridgeError
+            ? err
+            : new ConvexBridgeError(
+                `Convex storage download failed: ${err instanceof Error ? err.message : String(err)}`,
+                { status: 503, path: "storage:download", retryable: true }
+              )
+      }).pipe(
+        Effect.timeoutOption(Duration.millis(downloadTimeoutMs)),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                new ConvexBridgeError(
+                  `Convex storage download timed out after ${downloadTimeoutMs}ms`,
+                  { status: 504, path: "storage:download", retryable: true }
+                )
+              ),
+            onSome: Effect.succeed
+          })
+        )
+      )
+    )
   }
 
   ensureConversation(params: {
@@ -1129,56 +1186,10 @@ export class SandboxConvexClient {
 
     const queryRef = makeFunctionReference<"query">("desktop:watchExec")
 
-    const unsubRef: { fn: (() => void) | null } = { fn: null }
-    const timerRef: { id: ReturnType<typeof setTimeout> | null } = { id: null }
-
     try {
-      const terminalDoc = await new Promise<ConvexDesktopExecDoc>((resolve, reject) => {
-        let settled = false
-        const done = (fn: () => void) => {
-          if (settled) return
-          settled = true
-          if (timerRef.id !== null) {
-            clearTimeout(timerRef.id)
-            timerRef.id = null
-          }
-          fn()
-        }
-
-        timerRef.id = setTimeout(() => {
-          done(() =>
-            reject(
-              new ConvexBridgeError(
-                `Timed out waiting for desktop exec "${execId}" after ${effectiveTimeoutMs}ms`,
-                { status: 504, path: "desktop:watchExec", retryable: false }
-              )
-            )
-          )
-        }, effectiveTimeoutMs)
-
-        const rawUnsub = wsClient.onUpdate(
-          queryRef,
-          { execId },
-          (result) => {
-            if (result === null || result === undefined || typeof result !== "object") return
-            const doc = result as ConvexDesktopExecDoc
-            if (TERMINAL_EXEC_STATUSES.has(doc.status)) {
-              done(() => resolve(doc))
-            }
-          },
-          (err) => {
-            done(() =>
-              reject(
-                new ConvexBridgeError(
-                  `desktop:watchExec subscription error: ${err.message}`,
-                  { status: 502, path: "desktop:watchExec", retryable: true }
-                )
-              )
-            )
-          }
-        )
-        unsubRef.fn = typeof rawUnsub === "function" ? rawUnsub : () => rawUnsub.unsubscribe()
-      })
+      const terminalDoc = await this.runtime.runPromise(
+        watchDesktopExecSubscriptionEffect(wsClient, queryRef, execId, effectiveTimeoutMs)
+      )
 
       if (terminalDoc.stdoutStorageId) {
         const blobBytes = await this.downloadBlobFromConvexStorage(terminalDoc.stdoutStorageId, {
@@ -1195,8 +1206,8 @@ export class SandboxConvexClient {
                 stderr: typeof parsed.stderr === "string" ? parsed.stderr : terminalDoc.stderr
               }
             }
-          } catch {
-            // plain text stdout blob
+          } catch (err) {
+            recordNonFatalError("convex-client", err, "watchDesktopExec.parseStdoutBlob")
           }
           return {
             ...terminalDoc,
@@ -1207,16 +1218,82 @@ export class SandboxConvexClient {
 
       return terminalDoc
     } finally {
-      if (timerRef.id !== null) clearTimeout(timerRef.id)
-      try {
-        unsubRef.fn?.()
-      } catch {
-        // ignore unsubscribe errors
-      }
-      await wsClient.close().catch(() => undefined)
+      await wsClient.close().catch((err) => {
+        recordNonFatalError("convex-client", err, "watchDesktopExec.closeWs")
+      })
     }
   }
 }
+
+/**
+ * Interruptible fiber-native `desktop:watchExec` subscription waiter honoring `TestClock`
+ * and automatically unsubscribing on completion, timeout, or fiber interruption.
+ */
+export const watchDesktopExecSubscriptionEffect = (
+  wsClient: Pick<ConvexWsClientLike, "onUpdate">,
+  queryRef: unknown,
+  execId: string,
+  timeoutMs: number
+): Effect.Effect<ConvexDesktopExecDoc, ConvexBridgeError> =>
+  Effect.callback<ConvexDesktopExecDoc, ConvexBridgeError>((resume) => {
+    let settled = false
+    let unsub: (() => void) | null = null
+    const cleanup = () => {
+      const fn = unsub
+      unsub = null
+      if (!fn) return
+      try {
+        fn()
+      } catch (err) {
+        recordNonFatalError("convex-client", err, "watchDesktopExec.unsub")
+      }
+    }
+    const done = (effect: Effect.Effect<ConvexDesktopExecDoc, ConvexBridgeError>) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(effect)
+    }
+    const rawUnsub = wsClient.onUpdate(
+      queryRef,
+      { execId },
+      (result) => {
+        if (result === null || result === undefined || typeof result !== "object") return
+        const doc = result as ConvexDesktopExecDoc
+        if (TERMINAL_EXEC_STATUSES.has(doc.status)) {
+          done(Effect.succeed(doc))
+        }
+      },
+      (err) => {
+        done(
+          Effect.fail(
+            new ConvexBridgeError(`desktop:watchExec subscription error: ${err.message}`, {
+              status: 502,
+              path: "desktop:watchExec",
+              retryable: true
+            })
+          )
+        )
+      }
+    )
+    unsub = typeof rawUnsub === "function" ? rawUnsub : () => rawUnsub.unsubscribe()
+    if (settled) cleanup()
+    return Effect.sync(cleanup)
+  }).pipe(
+    Effect.timeoutOption(Duration.millis(Math.max(1, timeoutMs))),
+    Effect.flatMap(
+      Option.match({
+        onNone: () =>
+          Effect.fail(
+            new ConvexBridgeError(
+              `Timed out waiting for desktop exec "${execId}" after ${timeoutMs}ms`,
+              { status: 504, path: "desktop:watchExec", retryable: false }
+            )
+          ),
+        onSome: Effect.succeed
+      })
+    )
+  )
 
 export const createSandboxConvexClient = (
   config: SandboxConvexClientConfig
@@ -1375,7 +1452,9 @@ export class StreamDeltaBatcher {
   dispose(): void {
     this.cancelDebounceFiber()
     this.queue.length = 0
-    void this.runtime.dispose().catch(() => undefined)
+    void this.runtime.dispose().catch((err) => {
+      recordNonFatalError("convex-client", err, "StreamDeltaBatcher.dispose")
+    })
   }
 }
 

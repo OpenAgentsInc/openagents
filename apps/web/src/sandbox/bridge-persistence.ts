@@ -5,12 +5,14 @@
  *
  * Pure Node + erasable TypeScript (`node --experimental-strip-types` safe).
  */
+import { Duration, Effect, Fiber } from "effect"
 import {
   computeCloudTurnCostBreakdown,
   computeInferenceCostMicros,
   isManagedProviderAccountId,
   usdMicrosToCostMsat
 } from "@openagentsinc/shared/credits.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   canonicalEventToWorkerCompatLines,
   classifyProviderUsageLimit,
@@ -27,15 +29,19 @@ import {
   asNumber,
   asString,
   BRIDGE_BOOT_ID,
+  bridgeLogError,
+  bridgeLogWarning,
   broadcastLine,
   canUseConvexForAccount,
   convexBridge,
+  fetchBridgeWithTimeoutEffect,
   isBridgePersisting,
   MAX_HISTORY_ENTRIES,
   PERSIST_DEBOUNCE_MS,
   PERSIST_DELTA_CHECKPOINT_BYTES,
   PERSIST_DELTA_CHECKPOINT_MS,
   PERSIST_MAX_RETRIES,
+  sleepBridgeEffect,
   TOKEN
 } from "./bridge-state.ts"
 import type {
@@ -464,7 +470,9 @@ export const flushPersistBatchToConvex = async (
             externalId: live.sessionId,
             title: item.title
           })
-          .catch(() => undefined)
+          .catch((err) => {
+            recordNonFatalError("bridge-persistence", err, "convex.updateConversationMeta")
+          })
       }
       if (item.event) {
         const ev = item.event
@@ -584,7 +592,7 @@ export const flushPersistBatchToConvex = async (
       }
     } catch (err) {
       if (err instanceof ConvexBridgeError && !err.retryable) {
-        console.error(
+        bridgeLogError(
           `[bridge] convex persist rejected (${err.status}) session=${live.sessionId} path=${err.path}: ${err.message.slice(0, 200)}`
         )
         continue
@@ -595,6 +603,38 @@ export const flushPersistBatchToConvex = async (
   return { remaining: [], lastEventId }
 }
 
+const activeFlushFibers = new WeakMap<LiveSandboxWorker, Fiber.Fiber<void, never>>()
+
+const cancelScheduledFlush = (live: LiveSandboxWorker): void => {
+  const fiber = activeFlushFibers.get(live)
+  if (fiber !== undefined) {
+    activeFlushFibers.delete(live)
+    Effect.runFork(Fiber.interrupt(fiber))
+  }
+  live.flushTimer = null
+  live.flushTimerDelayMs = 0
+}
+
+const armScheduledFlush = (live: LiveSandboxWorker, delayMs: number): void => {
+  cancelScheduledFlush(live)
+  live.flushTimerDelayMs = delayMs
+  const fiber = Effect.runFork(
+    sleepBridgeEffect(delayMs).pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          if (activeFlushFibers.get(live) === fiber) {
+            activeFlushFibers.delete(live)
+          }
+          live.flushTimer = null
+          live.flushTimerDelayMs = 0
+          void flushPersistQueue(live)
+        })
+      )
+    )
+  )
+  activeFlushFibers.set(live, fiber)
+}
+
 export const schedulePersistFlush = (live: LiveSandboxWorker, immediate: boolean) => {
   if (live.pendingPersist.length === 0) return
   if (!isBridgePersisting(live)) return
@@ -602,26 +642,17 @@ export const schedulePersistFlush = (live: LiveSandboxWorker, immediate: boolean
   const delayMs = computePersistFlushDelayMs(live.pendingPersist, immediate)
   if (delayMs === null) return
   if (delayMs === 0) {
-    if (live.flushTimer !== null) {
-      clearTimeout(live.flushTimer)
-      live.flushTimer = null
-      live.flushTimerDelayMs = 0
-    }
+    cancelScheduledFlush(live)
     void flushPersistQueue(live)
     return
   }
-  if (live.flushTimer !== null && delayMs < live.flushTimerDelayMs) {
-    clearTimeout(live.flushTimer)
-    live.flushTimer = null
-    live.flushTimerDelayMs = 0
+  const hasActive = activeFlushFibers.has(live)
+  if (hasActive && delayMs < live.flushTimerDelayMs) {
+    armScheduledFlush(live, delayMs)
+    return
   }
-  if (live.flushTimer === null) {
-    live.flushTimerDelayMs = delayMs
-    live.flushTimer = setTimeout(() => {
-      live.flushTimer = null
-      live.flushTimerDelayMs = 0
-      void flushPersistQueue(live)
-    }, delayMs)
+  if (!hasActive) {
+    armScheduledFlush(live, delayMs)
   }
 }
 
@@ -677,18 +708,13 @@ export const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> 
     if (live.flushRetries <= PERSIST_MAX_RETRIES) {
       live.pendingPersist.unshift(...result.remaining)
       const delayMs = Math.min(15_000, 500 * Math.pow(2, live.flushRetries - 1))
-      console.warn(
+      bridgeLogWarning(
         `[bridge] convex persist failed (attempt ${live.flushRetries}/${PERSIST_MAX_RETRIES}) session=${live.sessionId}: ${result.error instanceof Error ? result.error.message : String(result.error)}`
       )
       live.flushing = false
-      live.flushTimerDelayMs = delayMs
-      live.flushTimer = setTimeout(() => {
-        live.flushTimer = null
-        live.flushTimerDelayMs = 0
-        void flushPersistQueue(live)
-      }, delayMs)
+      armScheduledFlush(live, delayMs)
     } else {
-      console.error(
+      bridgeLogError(
         `[bridge] convex persist exhausted retries session=${live.sessionId} op=${operation}: ${result.error instanceof Error ? result.error.message : String(result.error)}`
       )
       live.flushRetries = 0
@@ -725,22 +751,20 @@ export const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> 
   }
 
   try {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), 15_000)
-    let res: Response
-    try {
-      res = await fetch(live.callbackUrl, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          ...(TOKEN.length > 0 ? { "x-oa-sandbox-token": TOKEN } : {})
+    const res = await Effect.runPromise(
+      fetchBridgeWithTimeoutEffect(
+        live.callbackUrl,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...(TOKEN.length > 0 ? { "x-oa-sandbox-token": TOKEN } : {})
+          },
+          body: JSON.stringify(payload)
         },
-        body: JSON.stringify(payload),
-        signal: controller.signal
-      })
-    } finally {
-      clearTimeout(timer)
-    }
+        15_000
+      )
+    )
 
     if (res.ok) {
       let lastEventId = live.lastPersistedEventId
@@ -749,8 +773,8 @@ export const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> 
         if (typeof data.lastEventId === "number" && Number.isFinite(data.lastEventId)) {
           lastEventId = data.lastEventId
         }
-      } catch {
-        // ignore non-json response body
+      } catch (jsonErr) {
+        recordNonFatalError("bridge-persistence", jsonErr, "callback.parseJson")
       }
       if (lastEventId > live.lastPersistedEventId) {
         live.lastPersistedEventId = lastEventId
@@ -769,8 +793,11 @@ export const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> 
     }
 
     if (res.status >= 400 && res.status < 500 && res.status !== 429) {
-      const bodyText = await res.text().catch(() => "")
-      console.error(
+      const bodyText = await res.text().catch((textErr) => {
+        recordNonFatalError("bridge-persistence", textErr, "callback.readErrorBody")
+        return ""
+      })
+      bridgeLogError(
         `[bridge] persist callback rejected (${res.status}) session=${live.sessionId} op=${operation}: ${bodyText.slice(0, 200)}`
       )
       live.flushRetries = 0
@@ -787,18 +814,13 @@ export const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> 
     if (live.flushRetries <= PERSIST_MAX_RETRIES) {
       live.pendingPersist.unshift(...batch)
       const delayMs = Math.min(15_000, 500 * Math.pow(2, live.flushRetries - 1))
-      console.warn(
+      bridgeLogWarning(
         `[bridge] persist callback failed (attempt ${live.flushRetries}/${PERSIST_MAX_RETRIES}) session=${live.sessionId}: ${err instanceof Error ? err.message : String(err)}`
       )
       live.flushing = false
-      live.flushTimerDelayMs = delayMs
-      live.flushTimer = setTimeout(() => {
-        live.flushTimer = null
-        live.flushTimerDelayMs = 0
-        void flushPersistQueue(live)
-      }, delayMs)
+      armScheduledFlush(live, delayMs)
     } else {
-      console.error(
+      bridgeLogError(
         `[bridge] persist callback exhausted retries session=${live.sessionId} op=${operation}: ${err instanceof Error ? err.message : String(err)}`
       )
       live.flushRetries = 0
@@ -810,24 +832,28 @@ export const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> 
   }
 }
 
-export const drainPersistQueue = async (
+export const drainPersistQueueEffect = (
   live: LiveSandboxWorker,
   timeoutMs = 4_000
-): Promise<void> => {
-  if (live.flushTimer !== null) {
-    clearTimeout(live.flushTimer)
-    live.flushTimer = null
-    live.flushTimerDelayMs = 0
-  }
-  const deadline = Date.now() + timeoutMs
-  while ((live.pendingPersist.length > 0 || live.flushing) && Date.now() < deadline) {
-    if (!live.flushing && live.pendingPersist.length > 0) {
-      await flushPersistQueue(live)
-    } else {
-      await new Promise((r) => setTimeout(r, 40))
+): Effect.Effect<void> =>
+  Effect.gen(function*() {
+    cancelScheduledFlush(live)
+    while (live.pendingPersist.length > 0 || live.flushing) {
+      if (!live.flushing && live.pendingPersist.length > 0) {
+        yield* Effect.promise(() => flushPersistQueue(live))
+      } else {
+        yield* sleepBridgeEffect(40)
+      }
     }
-  }
-}
+  }).pipe(
+    Effect.timeoutOption(Duration.millis(Math.max(1, timeoutMs))),
+    Effect.asVoid
+  )
+
+export const drainPersistQueue = (
+  live: LiveSandboxWorker,
+  timeoutMs = 4_000
+): Promise<void> => Effect.runPromise(drainPersistQueueEffect(live, timeoutMs))
 
 export const recordAndBroadcastLine = (live: LiveSandboxWorker, rawLine: string) => {
   const nowMs = Date.now()
@@ -848,7 +874,10 @@ export const recordAndBroadcastLine = (live: LiveSandboxWorker, rawLine: string)
     // so if the container ever restarts or evicts the workspace before the next follow-up
     // message ("Go" / "yes push"), uncommitted/staged edits are seamlessly restored.
     if (!live.shuttingDown && isBridgePersisting(live) && live.activeRepos.length > 0) {
-      void sendWorkspaceCheckpoint(live, "pre_exit").catch(() => false)
+      void sendWorkspaceCheckpoint(live, "pre_exit").catch((err) => {
+        recordNonFatalError("bridge-persistence", err, "preExitCheckpoint")
+        return false
+      })
     }
     // Capture per-turn hidden Git ref asynchronously off the turn-completion critical path.
     if (!live.shuttingDown && live.currentTurnId.length > 0) {
@@ -989,7 +1018,10 @@ export const recordCanonicalNativeEvent = (
       live.checkpointTimer = null
     }
     if (!live.shuttingDown && isBridgePersisting(live) && live.activeRepos.length > 0) {
-      void sendWorkspaceCheckpoint(live, "pre_exit").catch(() => false)
+      void sendWorkspaceCheckpoint(live, "pre_exit").catch((err) => {
+        recordNonFatalError("bridge-persistence", err, "preExitCheckpoint")
+        return false
+      })
     }
   } else if (ev.kind !== "started") {
     live.lastPhaseKey = ""

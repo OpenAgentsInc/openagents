@@ -1,10 +1,9 @@
-import { Data } from "effect"
+import { Data, Duration, Effect, Fiber, Option } from "effect"
 /**
- * Modular, zero-`effect` workspace inspection handlers for Cloud Run Sandbox Bridge
+ * Modular workspace inspection handlers for Cloud Run Sandbox Bridge
  * (`src/sandbox/bridge-server.ts`) and local `WorkspaceService` (`src/server/WorkspaceService.ts`).
  *
- * IMPORTANT: Zero `effect` imports! Runs natively under `node --experimental-strip-types`
- * inside `Dockerfile.sandbox` where only `convex` is installed.
+ * Runs natively under `node --experimental-strip-types`.
  */
 import { AsyncLocalStorage } from "node:async_hooks"
 import { execFile, spawn } from "node:child_process"
@@ -14,6 +13,7 @@ import fs from "node:fs/promises"
 import type http from "node:http"
 import os from "node:os"
 import path from "node:path"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
 import {
   buildSessionIsolationEnv,
@@ -179,6 +179,9 @@ export const isInsideRealRoot = (
   return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
 }
 
+const logVoid = (ctx: string) => (err: unknown): undefined => { recordNonFatalError("workspace", err, ctx); return undefined }
+const logNull = (ctx: string) => (err: unknown): null => { recordNonFatalError("workspace", err, ctx); return null }
+
 const runGit = (
   cwd: string,
   args: ReadonlyArray<string>,
@@ -189,36 +192,43 @@ const runGit = (
     readonly gid?: number | undefined
   }
 ): Promise<{ readonly ok: boolean; readonly stdout: string; readonly stderr: string; readonly exitCode: number }> =>
-  new Promise((resolve) => {
-    const ctx = workspaceExecStorage.getStore()
-    const uid = opts?.uid ?? ctx?.uid
-    const gid = opts?.gid ?? ctx?.gid
-    execFile(
-      "git",
-      [...args],
-      {
-        cwd,
-        timeout: opts?.timeoutMs ?? GIT_TIMEOUT_MS,
-        maxBuffer: GIT_MAX_BUFFER_BYTES,
-        env: opts?.env ?? buildNonInteractiveGitEnv(),
-        ...(uid !== undefined ? { uid } : {}),
-        ...(gid !== undefined ? { gid } : {})
-      },
-      (err, stdout, stderr) => {
-        const out = typeof stdout === "string" ? stdout : String(stdout ?? "")
-        const errText = typeof stderr === "string" ? stderr : String(stderr ?? "")
-        if (err) {
-          const code =
-            typeof (err as { readonly code?: unknown }).code === "number"
-              ? ((err as { readonly code: number }).code)
-              : 1
-          resolve({ ok: false, stdout: out, stderr: errText || err.message, exitCode: code })
-        } else {
-          resolve({ ok: true, stdout: out, stderr: errText, exitCode: 0 })
+  Effect.runPromise(
+    Effect.callback<{ readonly ok: boolean; readonly stdout: string; readonly stderr: string; readonly exitCode: number }>((resume) => {
+      let settled = false
+      const ctx = workspaceExecStorage.getStore()
+      const uid = opts?.uid ?? ctx?.uid
+      const gid = opts?.gid ?? ctx?.gid
+      const child = execFile(
+        "git",
+        [...args],
+        {
+          cwd,
+          timeout: opts?.timeoutMs ?? GIT_TIMEOUT_MS,
+          maxBuffer: GIT_MAX_BUFFER_BYTES,
+          env: opts?.env ?? buildNonInteractiveGitEnv(),
+          ...(uid !== undefined ? { uid } : {}),
+          ...(gid !== undefined ? { gid } : {})
+        },
+        (err, stdout, stderr) => {
+          if (settled) return
+          settled = true
+          const out = typeof stdout === "string" ? stdout : String(stdout ?? "")
+          const errText = typeof stderr === "string" ? stderr : String(stderr ?? "")
+          if (err) {
+            const code = typeof (err as { readonly code?: unknown }).code === "number" ? (err as { readonly code: number }).code : 1
+            resume(Effect.succeed({ ok: false, stdout: out, stderr: errText || err.message, exitCode: code }))
+          } else {
+            resume(Effect.succeed({ ok: true, stdout: out, stderr: errText, exitCode: 0 }))
+          }
         }
-      }
-    )
-  })
+      )
+      return Effect.sync(() => {
+        if (settled) return
+        settled = true
+        try { child.kill("SIGTERM") } catch (err) { recordNonFatalError("workspace", err, "runGit.kill") }
+      })
+    })
+  )
 
 const inferGitHookName = (line: string, fallback?: string): string | undefined => {
   const m = /\b(pre-commit|prepare-commit-msg|commit-msg|post-commit|pre-push|pre-rebase|husky)\b/i.exec(line)
@@ -243,98 +253,78 @@ const runGitStreaming = (
   readonly stdout: string
   readonly stderr: string
   readonly lines: ReadonlyArray<WorkspaceGitHookLineCore>
-}> =>
-  new Promise((resolve) => {
-    const ctx = workspaceExecStorage.getStore()
-    const uid = opts?.uid ?? ctx?.uid
-    const gid = opts?.gid ?? ctx?.gid
-    const child = spawn("git", [...args], {
-      cwd,
-      env: opts?.env ?? buildNonInteractiveGitEnv(),
-      ...(uid !== undefined ? { uid } : {}),
-      ...(gid !== undefined ? { gid } : {}),
-      stdio: ["ignore", "pipe", "pipe"]
-    })
-    const lines: Array<WorkspaceGitHookLineCore> = []
-    const stdoutChunks: Array<string> = []
-    const stderrChunks: Array<string> = []
-    let stdoutBuf = ""
-    let stderrBuf = ""
-    let settled = false
-    let timedOut = false
-
-    const pushLine = (stream: "stdout" | "stderr", rawText: string) => {
-      const text = rawText.replace(/\r$/, "")
-      if (text.length === 0) return
-      const hookName = inferGitHookName(text, opts?.defaultHookName)
-      const entry: WorkspaceGitHookLineCore = {
-        stream,
-        text,
-        ...(hookName !== undefined ? { hookName } : {}),
-        timestampMs: Date.now()
-      }
-      if (lines.length < MAX_HOOK_OUTPUT_LINES) {
-        lines.push(entry)
-      }
-      opts?.onLine?.(entry)
-    }
-
-    const drainBuffer = (stream: "stdout" | "stderr", incoming: string, currentBuf: string): string => {
-      const combined = currentBuf + incoming
-      const parts = combined.split("\n")
-      const remainder = parts.pop() ?? ""
-      for (const part of parts) {
-        pushLine(stream, part)
-      }
-      return remainder
-    }
-
-    const timer = setTimeout(() => {
-      timedOut = true
-      try {
-        child.kill("SIGTERM")
-      } catch {
-        // ignore
-      }
-    }, opts?.timeoutMs ?? GIT_ACTION_TIMEOUT_MS)
-    timer.unref?.()
-
-    child.stdout.on("data", (chunk: Buffer) => {
-      const str = chunk.toString("utf8")
-      stdoutChunks.push(str)
-      stdoutBuf = drainBuffer("stdout", str, stdoutBuf)
-    })
-
-    child.stderr.on("data", (chunk: Buffer) => {
-      const str = chunk.toString("utf8")
-      stderrChunks.push(str)
-      stderrBuf = drainBuffer("stderr", str, stderrBuf)
-    })
-
-    const finish = (code: number) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (stdoutBuf.length > 0) pushLine("stdout", stdoutBuf)
-      if (stderrBuf.length > 0) pushLine("stderr", stderrBuf)
-      resolve({
-        ok: !timedOut && code === 0,
-        exitCode: timedOut ? 124 : code,
-        stdout: stdoutChunks.join(""),
-        stderr: timedOut ? `${stderrChunks.join("")}\nGit command timed out.` : stderrChunks.join(""),
-        lines
+}> => {
+  const lines: Array<WorkspaceGitHookLineCore> = []
+  const stdoutChunks: Array<string> = []
+  const stderrChunks: Array<string> = []
+  let stdoutBuf = ""
+  let stderrBuf = ""
+  const pushLine = (stream: "stdout" | "stderr", rawText: string) => {
+    const text = rawText.replace(/\r$/, "")
+    if (text.length === 0) return
+    const hookName = inferGitHookName(text, opts?.defaultHookName)
+    const entry: WorkspaceGitHookLineCore = { stream, text, ...(hookName !== undefined ? { hookName } : {}), timestampMs: Date.now() }
+    if (lines.length < MAX_HOOK_OUTPUT_LINES) lines.push(entry)
+    opts?.onLine?.(entry)
+  }
+  const drainBuffer = (stream: "stdout" | "stderr", incoming: string, currentBuf: string): string => {
+    const parts = (currentBuf + incoming).split("\n")
+    const remainder = parts.pop() ?? ""
+    for (const part of parts) pushLine(stream, part)
+    return remainder
+  }
+  const ctx = workspaceExecStorage.getStore()
+  const uid = opts?.uid ?? ctx?.uid
+  const gid = opts?.gid ?? ctx?.gid
+  return Effect.runPromise(
+    Effect.callback<number>((resume) => {
+      let settled = false
+      const child = spawn("git", [...args], {
+        cwd,
+        env: opts?.env ?? buildNonInteractiveGitEnv(),
+        ...(uid !== undefined ? { uid } : {}),
+        ...(gid !== undefined ? { gid } : {}),
+        stdio: ["ignore", "pipe", "pipe"]
       })
-    }
-
-    child.on("error", (err) => {
-      pushLine("stderr", err.message)
-      finish(1)
-    })
-
-    child.on("close", (code, signal) => {
-      finish(signal !== null ? 1 : (code ?? 1))
-    })
-  })
+      const finish = (code: number) => {
+        if (settled) return
+        settled = true
+        if (stdoutBuf.length > 0) { pushLine("stdout", stdoutBuf); stdoutBuf = "" }
+        if (stderrBuf.length > 0) { pushLine("stderr", stderrBuf); stderrBuf = "" }
+        resume(Effect.succeed(code))
+      }
+      child.stdout.on("data", (chunk: Buffer) => {
+        const str = chunk.toString("utf8")
+        stdoutChunks.push(str)
+        stdoutBuf = drainBuffer("stdout", str, stdoutBuf)
+      })
+      child.stderr.on("data", (chunk: Buffer) => {
+        const str = chunk.toString("utf8")
+        stderrChunks.push(str)
+        stderrBuf = drainBuffer("stderr", str, stderrBuf)
+      })
+      child.on("error", (err) => { pushLine("stderr", err.message); finish(1) })
+      child.on("close", (code, signal) => finish(signal !== null ? 1 : (code ?? 1)))
+      return Effect.sync(() => {
+        if (settled) return
+        settled = true
+        try { child.kill("SIGTERM") } catch (err) { recordNonFatalError("workspace", err, "runGitStreaming.kill") }
+      })
+    }).pipe(
+      Effect.timeoutOption(Duration.millis(Math.max(1, opts?.timeoutMs ?? GIT_ACTION_TIMEOUT_MS))),
+      Effect.map(
+        Option.match({
+          onNone: () => {
+            if (stdoutBuf.length > 0) pushLine("stdout", stdoutBuf)
+            if (stderrBuf.length > 0) pushLine("stderr", stderrBuf)
+            return { ok: false, exitCode: 124, stdout: stdoutChunks.join(""), stderr: `${stderrChunks.join("")}\nGit command timed out.`, lines }
+          },
+          onSome: (code) => ({ ok: code === 0, exitCode: code, stdout: stdoutChunks.join(""), stderr: stderrChunks.join(""), lines })
+        })
+      )
+    )
+  )
+}
 
 /**
  * Bounded streaming `git` invocation that captures up to `maxCaptureBytes` of stdout
@@ -346,96 +336,80 @@ const runGitBounded = (
   cwd: string,
   args: ReadonlyArray<string>,
   maxCaptureBytes: number
-): Promise<{ readonly ok: boolean; readonly stdout: string; readonly overflowed: boolean }> =>
-  new Promise((resolve) => {
-    let settled = false
-    let killTimer: ReturnType<typeof setTimeout> | null = null
-    const finish = (res: { readonly ok: boolean; readonly stdout: string; readonly overflowed: boolean }) => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      if (killTimer !== null) clearTimeout(killTimer)
-      resolve(res)
-    }
-
-    const ctx = workspaceExecStorage.getStore()
-    const child = spawn("git", [...args], {
-      cwd,
-      env: buildNonInteractiveGitEnv(),
-      ...(ctx?.uid !== undefined ? { uid: ctx.uid } : {}),
-      ...(ctx?.gid !== undefined ? { gid: ctx.gid } : {}),
-      stdio: ["ignore", "pipe", "pipe"]
-    })
-
-    const chunks: Array<Buffer> = []
-    let capturedBytes = 0
-    let overflowed = false
-    let timedOut = false
-
-    const terminateChild = () => {
-      try {
-        child.kill("SIGTERM")
-      } catch {
-        // already exited
-      }
-      if (killTimer === null) {
-        killTimer = setTimeout(() => {
-          try {
-            child.kill("SIGKILL")
-          } catch {
-            // already exited
-          }
-        }, 500)
-        killTimer.unref?.()
-      }
-    }
-
-    const timer = setTimeout(() => {
-      timedOut = true
-      terminateChild()
-      finish({ ok: false, stdout: "", overflowed: false })
-    }, GIT_TIMEOUT_MS)
-    timer.unref?.()
-
-    child.stdout.on("error", () => undefined)
-    child.stderr.on("error", () => undefined)
-    child.stderr.resume()
-
-    child.stdout.on("data", (chunk: Buffer) => {
-      if (settled || overflowed) return
-      const remaining = maxCaptureBytes - capturedBytes
-      if (chunk.length <= remaining) {
-        chunks.push(chunk)
-        capturedBytes += chunk.length
-      } else {
-        if (remaining > 0) {
-          chunks.push(chunk.subarray(0, remaining))
-          capturedBytes += remaining
+): Promise<{ readonly ok: boolean; readonly stdout: string; readonly overflowed: boolean }> => {
+  const ctx = workspaceExecStorage.getStore()
+  return Effect.runPromise(
+    Effect.callback<{ readonly ok: boolean; readonly stdout: string; readonly overflowed: boolean }>((resume) => {
+      let settled = false
+      let killFiber: Fiber.Fiber<void, never> | null = null
+      const child = spawn("git", [...args], {
+        cwd,
+        env: buildNonInteractiveGitEnv(),
+        ...(ctx?.uid !== undefined ? { uid: ctx.uid } : {}),
+        ...(ctx?.gid !== undefined ? { gid: ctx.gid } : {}),
+        stdio: ["ignore", "pipe", "pipe"]
+      })
+      const chunks: Array<Buffer> = []
+      let capturedBytes = 0
+      let overflowed = false
+      const stopKillFiber = () => {
+        if (killFiber !== null) {
+          const f = killFiber
+          killFiber = null
+          Effect.runFork(Fiber.interrupt(f))
         }
-        overflowed = true
-        child.stdout.destroy()
+      }
+      const finish = (res: { readonly ok: boolean; readonly stdout: string; readonly overflowed: boolean }) => {
+        if (settled) return
+        settled = true
+        stopKillFiber()
+        resume(Effect.succeed(res))
+      }
+      const terminateChild = () => {
+        try { child.kill("SIGTERM") } catch (err) { recordNonFatalError("workspace", err, "runGitBounded.sigterm") }
+        if (killFiber === null) {
+          killFiber = Effect.runFork(
+            Effect.sleep(Duration.millis(500)).pipe(
+              Effect.andThen(Effect.sync(() => {
+                try { child.kill("SIGKILL") } catch (err) { recordNonFatalError("workspace", err, "runGitBounded.sigkill") }
+              }))
+            )
+          )
+        }
+      }
+      child.stdout.on("error", () => undefined)
+      child.stderr.on("error", () => undefined)
+      child.stderr.resume()
+      child.stdout.on("data", (chunk: Buffer) => {
+        if (settled || overflowed) return
+        const remaining = maxCaptureBytes - capturedBytes
+        if (chunk.length <= remaining) {
+          chunks.push(chunk)
+          capturedBytes += chunk.length
+        } else {
+          if (remaining > 0) { chunks.push(chunk.subarray(0, remaining)); capturedBytes += remaining }
+          overflowed = true
+          child.stdout.destroy()
+          terminateChild()
+        }
+      })
+      child.on("error", () => finish({ ok: false, stdout: "", overflowed: false }))
+      child.on("close", (code, signal) => {
+        const buf = chunks.length > 0 ? Buffer.concat(chunks, capturedBytes) : Buffer.alloc(0)
+        const stdout = new TextDecoder("utf-8").decode(buf, { stream: overflowed })
+        finish(overflowed ? { ok: true, stdout, overflowed: true } : { ok: code === 0 && signal === null, stdout, overflowed: false })
+      })
+      return Effect.sync(() => {
+        if (settled) return
+        settled = true
         terminateChild()
-      }
-    })
-
-    child.on("error", () => {
-      finish({ ok: false, stdout: "", overflowed: false })
-    })
-
-    child.on("close", (code, signal) => {
-      if (timedOut) {
-        finish({ ok: false, stdout: "", overflowed: false })
-        return
-      }
-      const buf = chunks.length > 0 ? Buffer.concat(chunks, capturedBytes) : Buffer.alloc(0)
-      const stdout = new TextDecoder("utf-8").decode(buf, { stream: overflowed })
-      if (overflowed) {
-        finish({ ok: true, stdout, overflowed: true })
-        return
-      }
-      finish({ ok: code === 0 && signal === null, stdout, overflowed: false })
-    })
-  })
+      })
+    }).pipe(
+      Effect.timeoutOption(Duration.millis(GIT_TIMEOUT_MS)),
+      Effect.map(Option.getOrElse(() => ({ ok: false, stdout: "", overflowed: false })))
+    )
+  )
+}
 
 const MAX_SYMLINK_EXPANSIONS = 32
 const MAX_SYMLINK_WALK_STEPS = 512
@@ -673,7 +647,7 @@ const readBoundedTextFile = async (
     return { content, truncated, bytes }
   } finally {
     if (handle !== null) {
-      await handle.close().catch(() => undefined)
+      await handle.close().catch(logVoid("readFile.handleClose"))
     }
   }
 }
@@ -729,8 +703,8 @@ export const discoverGitReposAtRoot = async (
       if (!entry.isDirectory()) continue
       await tryAddChild(entry.name)
     }
-  } catch {
-    // ignore scan errors
+  } catch (err) {
+    recordNonFatalError("workspace", err, "discoverGitRepos.readdir")
   }
 
   return Array.from(found).sort((a, b) => a.localeCompare(b)).slice(0, WORKSPACE_MAX_REPOS)
@@ -918,11 +892,11 @@ export const writeWorkspaceFileAtRoot = async (
   try {
     await fs.writeFile(tmpPath, content, { encoding: "utf8", mode: existingStat ? existingStat.mode & 0o777 : 0o644 })
     if (execCtx?.uid !== undefined && execCtx?.gid !== undefined) {
-      await fs.chown(tmpPath, execCtx.uid, execCtx.gid).catch(() => undefined)
+      await fs.chown(tmpPath, execCtx.uid, execCtx.gid).catch(logVoid("writeFile.chown"))
     }
     await fs.rename(tmpPath, absTarget)
   } catch (err) {
-    await fs.rm(tmpPath, { force: true }).catch(() => undefined)
+    await fs.rm(tmpPath, { force: true }).catch(logVoid("writeFile.rmTmp"))
     const code = errnoCodeOf(err)
     if (code === "EACCES" || code === "EPERM" || code === "EROFS") {
       throw new SandboxWorkspaceError("Workspace file is read-only", 403, "read_only")
@@ -1139,7 +1113,7 @@ export const captureGitCheckpointAtRoot = async (
         deletions: stats.deletions
       })
     } finally {
-      await fs.rm(tmpIndex, { force: true }).catch(() => undefined)
+      await fs.rm(tmpIndex, { force: true }).catch(logVoid("captureCheckpoint.rmTmpIndex"))
     }
   }
 
@@ -2147,7 +2121,7 @@ export const getWorkspaceGitStatusAtRoot = async (
   const repoSummaries: Array<WorkspaceDiffRepoSummaryCore> = []
   for (const dir of allRepoDirs) {
     const rPath = dir ? path.join(realRoot, dir) : realRoot
-    const rReal = await fs.realpath(rPath).catch(() => null)
+    const rReal = await fs.realpath(rPath).catch(logNull("gitStatus.realpath"))
     if (!rReal || !isInsideRealRoot(realRoot, rReal, { allowEqual: dir === "" })) continue
     const info = await getRepoHeadAndBranch(rReal)
     const st = await runGit(rReal, ["status", "--porcelain"])
@@ -2349,8 +2323,8 @@ export const runWorkspaceGitActionAtRoot = async (
     await fs.mkdir(path.dirname(wtPath), { recursive: true })
     const execCtx = workspaceExecStorage.getStore()
     if (execCtx?.uid !== undefined && execCtx?.gid !== undefined) {
-      await fs.chown(wtBaseRoot, execCtx.uid, execCtx.gid).catch(() => undefined)
-      await fs.chown(path.dirname(wtPath), execCtx.uid, execCtx.gid).catch(() => undefined)
+      await fs.chown(wtBaseRoot, execCtx.uid, execCtx.gid).catch(logVoid("worktree.chownBase"))
+      await fs.chown(path.dirname(wtPath), execCtx.uid, execCtx.gid).catch(logVoid("worktree.chownDir"))
     }
 
     const targetBranch =
@@ -2382,7 +2356,10 @@ export const runWorkspaceGitActionAtRoot = async (
       emitStatus(`Reusing isolated worktree at ${wtPath}.`)
     }
 
-    const realWtPath = await fs.realpath(wtPath).catch(() => wtPath)
+    const realWtPath = await fs.realpath(wtPath).catch((err) => {
+      recordNonFatalError("workspace", err, "worktree.realpath")
+      return wtPath
+    })
     const status = await getWorkspaceGitStatusAtRoot(realWtPath, {
       source: opts?.source
     })
@@ -2683,7 +2660,7 @@ export const resolveExistingSessionWorkspaceDir = async (opts: {
     throw new SandboxWorkspaceError("Session workspace escapes root", 403, "symlink_escape")
   }
 
-  const st = await fs.stat(realSessionDir).catch(() => null)
+  const st = await fs.stat(realSessionDir).catch(logNull("resolveSessionDir.stat"))
   if (!st || !st.isDirectory()) {
     throw new SandboxWorkspaceError("Session workspace is not a directory", 400, "not_a_directory")
   }

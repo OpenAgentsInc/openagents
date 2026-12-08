@@ -26,6 +26,7 @@ import {
 } from "./bridge-persistence.ts"
 import {
   ACTIVE_WORKER_ENGINE,
+  bridgeLogInfo,
   DEFAULT_CALLBACK_URL,
   isAllowedCallbackUrl,
   isBridgePersisting,
@@ -493,7 +494,7 @@ export const reclaimMemoryPressure = async (
   } finally {
     const after = readCgroupMemory()
     if (evictedDirs > 0 || evictedWorkers > 0) {
-      console.log(
+      bridgeLogInfo(
         `[bridge] memory_reclaim beforePct=${initial.pct}% (${initial.usedMb}/${initial.limitMb}MB) ` +
           `afterPct=${after ? `${after.pct}% (${after.usedMb}/${after.limitMb}MB)` : "unknown"} ` +
           `evictedDirs=${evictedDirs} evictedWorkers=${evictedWorkers}`

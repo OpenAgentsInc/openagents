@@ -22,10 +22,12 @@
  *   OA_SANDBOX_REPO_CACHE         (default /workspace-cache)
  *   OA_DEFAULT_REPOS              (default OpenAgentsInc/openagents,OpenAgentsInc/openagents.com)
  */
+import { Duration, Effect, Fiber } from "effect"
 import fs from "node:fs"
 import http from "node:http"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { isProviderHarness } from "@openagentsinc/shared/provider-adapter-core.ts"
 import { redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
 import { encodeStopLine } from "@openagentsinc/shared/wire-encode.ts"
@@ -50,6 +52,8 @@ import { handleSessionControlRoute } from "./bridge-session-routes.ts"
 import {
   ACTIVE_WORKER_ENGINE,
   assertSessionAccountAccess,
+  bridgeLogError,
+  bridgeLogInfo,
   checkAuth,
   convexBridge,
   findWorkerByDesktopSecret,
@@ -65,6 +69,7 @@ import {
   probeWorkerAuth,
   readCgroupMemory,
   readHeaderAccountId,
+  runPeriodicBridgeEffect,
   sendJson,
   sessionIsolation,
   WORKER_BIN,
@@ -270,27 +275,29 @@ export const createBridgeHttpServer = (): http.Server =>
   http.createServer((req, res) => {
     void handleBridgeHttpRequest(req, res).catch((err) => {
       const safeMsg = redactProviderSecrets(err instanceof Error ? err.message : String(err))
-      console.error(`[bridge] unhandled HTTP request error: ${safeMsg}`)
+      bridgeLogError(`[bridge] unhandled HTTP request error: ${safeMsg}`)
       if (res.writableEnded || res.destroyed) return
       if (res.headersSent) {
         try {
           res.end()
-        } catch {
+        } catch (endErr) {
+          recordNonFatalError("bridge-server", endErr, "httpError.end")
           try {
             res.destroy()
-          } catch {
-            // ignore
+          } catch (destroyErr) {
+            recordNonFatalError("bridge-server", destroyErr, "httpError.destroy")
           }
         }
         return
       }
       try {
         sendJson(res, 500, { error: safeMsg })
-      } catch {
+      } catch (sendErr) {
+        recordNonFatalError("bridge-server", sendErr, "httpError.sendJson")
         try {
           res.destroy()
-        } catch {
-          // ignore
+        } catch (destroyErr) {
+          recordNonFatalError("bridge-server", destroyErr, "httpError.destroyFallback")
         }
       }
     })
@@ -302,56 +309,62 @@ const startBridgeDaemon = () => {
   // Periodically reap idle oa-worker processes with no connected stream clients
   // so RAM and Cloud Run tmpfs workspaces never grow unbounded — NEVER reap a
   // worker that is actively running a turn or still flushing persisted events.
-  const idleReaper = setInterval(() => {
-    const now = Date.now()
-    let reaped = 0
-    for (const [sid, live] of workers.entries()) {
-      if (
-        !live.running &&
-        live.pendingPersist.length === 0 &&
-        !live.flushing &&
-        live.clients.size === 0 &&
-        now - live.lastActiveAt > IDLE_WORKER_TTL_MS
-      ) {
-        workers.delete(sid)
-        clearSessionGitAuth(sid)
-        clearSessionDesktopAuth(live)
-        reaped += 1
-        const reapedChild = live.child
-        live.child = null
-        if (reapedChild) {
-          try {
-            reapedChild.stdin.write(encodeStopLine(), "utf8")
-            reapedChild.kill("SIGTERM")
-          } catch {
-            // ignore
+  const idleReaperFiber = Effect.runFork(
+    runPeriodicBridgeEffect(
+      60_000,
+      Effect.sync(() => {
+        const now = Date.now()
+        let reaped = 0
+        for (const [sid, live] of workers.entries()) {
+          if (
+            !live.running &&
+            live.pendingPersist.length === 0 &&
+            !live.flushing &&
+            live.clients.size === 0 &&
+            now - live.lastActiveAt > IDLE_WORKER_TTL_MS
+          ) {
+            workers.delete(sid)
+            clearSessionGitAuth(sid)
+            clearSessionDesktopAuth(live)
+            reaped += 1
+            const reapedChild = live.child
+            live.child = null
+            if (reapedChild) {
+              try {
+                reapedChild.stdin.write(encodeStopLine(), "utf8")
+                reapedChild.kill("SIGTERM")
+              } catch (err) {
+                recordNonFatalError("bridge-server", err, "idleReaper.killChild")
+              }
+            }
+            sessionIsolation.reapSession(sid, { removeWorkspace: false })
           }
         }
-        sessionIsolation.reapSession(sid, { removeWorkspace: false })
-      }
-    }
-    if (reaped > 0) {
-      pruneOldWorkspaces("")
-    }
-  }, 60_000)
-  idleReaper.unref()
+        if (reaped > 0) {
+          pruneOldWorkspaces("")
+        }
+      })
+    )
+  )
 
   // Proactive cgroup memory pressure watchdog: evicts idle tmpfs workspaces and idle workers
   // cleanly (after checkpointing dirty repos) before Cloud Run can SIGKILL the container.
-  const memoryWatchdog = setInterval(() => {
-    void reclaimMemoryPressure()
-  }, 10_000)
-  memoryWatchdog.unref()
+  const memoryWatchdogFiber = Effect.runFork(
+    runPeriodicBridgeEffect(
+      10_000,
+      Effect.promise(() => reclaimMemoryPressure())
+    )
+  )
 
   const shutdown = () => {
     if (!markShuttingDownServer()) return
-    clearInterval(idleReaper)
-    clearInterval(memoryWatchdog)
+    Effect.runFork(Fiber.interrupt(idleReaperFiber))
+    Effect.runFork(Fiber.interrupt(memoryWatchdogFiber))
     void previewManager.dispose()
     try {
       server.close()
-    } catch {
-      // ignore
+    } catch (err) {
+      recordNonFatalError("bridge-server", err, "shutdown.serverClose")
     }
     for (const set of passiveStreams.values()) {
       for (const p of set) {
@@ -362,8 +375,8 @@ const startBridgeDaemon = () => {
               `${JSON.stringify({ kind: "stream_rollover", reason: "sandbox_shutdown" })}\n`
             )
             p.res.end()
-          } catch {
-            // ignore
+          } catch (err) {
+            recordNonFatalError("bridge-server", err, "shutdown.passiveRollover")
           }
         }
       }
@@ -384,7 +397,9 @@ const startBridgeDaemon = () => {
           if (live.nativeDriver) {
             const drv = live.nativeDriver
             live.nativeDriver = null
-            await drv.dispose().catch(() => undefined)
+            await drv.dispose().catch((err) => {
+              recordNonFatalError("bridge-server", err, "shutdown.disposeDriver")
+            })
           }
           const liveChild = live.child
           live.child = null
@@ -394,8 +409,8 @@ const startBridgeDaemon = () => {
                 liveChild.stdin.write(encodeStopLine(), "utf8")
               }
               liveChild.kill("SIGTERM")
-            } catch {
-              // ignore
+            } catch (err) {
+              recordNonFatalError("bridge-server", err, "shutdown.killChild")
             }
           }
           if (shouldHandoff) {
@@ -410,8 +425,8 @@ const startBridgeDaemon = () => {
                   `${JSON.stringify({ kind: "stream_rollover", reason: "sandbox_shutdown" })}\n`
                 )
                 client.end()
-              } catch {
-                // ignore
+              } catch (err) {
+                recordNonFatalError("bridge-server", err, "shutdown.clientRollover")
               }
             }
           }
@@ -423,10 +438,17 @@ const startBridgeDaemon = () => {
       )
     }
 
-    const hardBudget = new Promise<void>((resolve) => setTimeout(resolve, 8_500))
-    void Promise.race([drainAll(), hardBudget]).finally(() => {
-      process.exit(0)
-    })
+    Effect.runFork(
+      Effect.promise(() => drainAll()).pipe(
+        Effect.timeoutOption(Duration.millis(8_500)),
+        Effect.ensuring(
+          Effect.sync((): void => {
+            process.exit(0)
+          })
+        ),
+        Effect.asVoid
+      )
+    )
   }
 
   process.on("SIGTERM", shutdown)
@@ -434,7 +456,7 @@ const startBridgeDaemon = () => {
 
   fs.mkdirSync(WORKSPACE_ROOT, { recursive: true })
   void scanCachedRepos().then((map) => {
-    console.log(
+    bridgeLogInfo(
       `OpenAgents Linux Sandbox Bridge listening on http://${HOST}:${PORT} ` +
         `(workspace=${WORKSPACE_ROOT}, cachedRepos=${Array.from(map.keys()).join(",") || "none"})`
     )

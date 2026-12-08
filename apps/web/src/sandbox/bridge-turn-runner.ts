@@ -14,6 +14,7 @@ import {
   matchHostLocalRepos,
   parseDesktopHostTelemetry
 } from "@openagentsinc/shared/desktop-host-telemetry.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   parseSandboxLibraryFilesPayload,
   planSandboxLibraryWrites
@@ -67,6 +68,9 @@ import {
   schedulePersistFlush
 } from "./bridge-persistence.ts"
 import {
+  bridgeLogError,
+  bridgeLogInfo,
+  bridgeLogWarning,
   canUseConvexForAccount,
   convexBridge,
   isAllowedCallbackUrl,
@@ -205,7 +209,9 @@ export const handleSessionTurnAction = async (
     if (live.nativeDriver) {
       const prevDriver = live.nativeDriver
       live.nativeDriver = null
-      void prevDriver.dispose().catch(() => undefined)
+      void prevDriver.dispose().catch((err) => {
+        recordNonFatalError("bridge-turn-runner", err, "disposePrevDriver")
+      })
     }
     const desiredRuntimeKey = isByoProvider
       ? `oa-worker:${requestedProvider}:${requestedProviderAccountId}`
@@ -234,8 +240,8 @@ export const handleSessionTurnAction = async (
           prevOaChild.stdin.write(encodeStopLine(), "utf8")
         }
         prevOaChild.kill("SIGTERM")
-      } catch {
-        // ignore
+      } catch (err) {
+        recordNonFatalError("bridge-turn-runner", err, "stopPrevOaChild")
       }
     }
     const desiredRuntimeKey = `native:${requestedHarness}:${requestedProvider}:${requestedProviderAccountId}`
@@ -247,7 +253,9 @@ export const handleSessionTurnAction = async (
       if (live.nativeDriver) {
         const prevDriver = live.nativeDriver
         live.nativeDriver = null
-        void prevDriver.dispose().catch(() => undefined)
+        void prevDriver.dispose().catch((err) => {
+          recordNonFatalError("bridge-turn-runner", err, "disposeNativeDriver")
+        })
       }
       live.runtimeKey = desiredRuntimeKey
       live.nativeDriver = deps.createSandboxDriver(requestedHarness as NativeProviderHarness, {
@@ -379,7 +387,9 @@ export const handleSessionTurnAction = async (
         workspace: live.cwd,
         sourceDevice: "cloud-sandbox"
       })
-      .catch(() => undefined)
+      .catch((err) => {
+        recordNonFatalError("bridge-turn-runner", err, "convex.ensureConversation")
+      })
     if (!isResume) {
       await convexBridge
         .recordTurnStart({
@@ -406,7 +416,7 @@ export const handleSessionTurnAction = async (
           workspace: live.cwd
         })
         .catch((err) => {
-          console.warn(
+          bridgeLogWarning(
             `[bridge] convex turns:recordStart failed session=${sessionId}: ${err instanceof Error ? err.message : String(err)}`
           )
         })
@@ -462,8 +472,8 @@ export const handleSessionTurnAction = async (
         fs.writeFileSync(filePath, Buffer.from(doc.data, "base64"), { mode: 0o600 })
         chownSessionPath(iso, filePath, 0o600)
       }
-    } catch {
-      // non-fatal disk materialization failure; inline multimodal wire attachments still pass through
+    } catch (err) {
+      recordNonFatalError("bridge-turn-runner", err, "materializeAttachments")
     }
   }
   // Broadcast & record the turn start immediately. For automatic resumptions (`resume: true`),
@@ -646,7 +656,7 @@ export const handleSessionTurnAction = async (
       effort: typeof body["effort"] === "string" ? body["effort"] : undefined,
       mode: typeof body["mode"] === "string" ? body["mode"] : "auto"
     })
-    console.log(
+    bridgeLogInfo(
       `[bridge] turn_warmup session=${sessionId} route=${executionRoute ?? "simple_chat"} target=${targetHostLabel ?? "none"} bootSandbox=false loadDesktopHosts=${shouldLoadDesktopHosts} source=${decisionSource} totalMs=${Date.now() - warmupStartMs} reposMs=0 hostsMs=${hostsMs} manifestMs=${manifestMs} missing=${missingRepos.length} workerReady=${live.workerReady}`
     )
     sendJson(res, 202, {
@@ -749,8 +759,8 @@ export const handleSessionTurnAction = async (
             workspaceCheckpoint = parsedBlob
           }
         }
-      } catch {
-        // fall back to inline workspace checkpoint if storage blob download fails
+      } catch (err) {
+        recordNonFatalError("bridge-turn-runner", err, "downloadCheckpointBlob")
       }
     }
     const shouldRestoreCheckpoint =
@@ -823,8 +833,8 @@ export const handleSessionTurnAction = async (
         const memoryPath = path.join(live.cwd, "MEMORY.md")
         fs.writeFileSync(memoryPath, `${requestedMemory}\n`, { encoding: "utf8", mode: 0o600 })
         chownSessionPath(turnIso, memoryPath, 0o600)
-      } catch {
-        // non-fatal memory write failure
+      } catch (err) {
+        recordNonFatalError("bridge-turn-runner", err, "writeMemoryDoc")
       }
     }
     if (requestedLibraryFiles.length > 0) {
@@ -844,8 +854,8 @@ export const handleSessionTurnAction = async (
           }
           chownSessionTree(turnIso, libraryRoot)
         }
-      } catch {
-        // non-fatal project library materialization failure
+      } catch (err) {
+        recordNonFatalError("bridge-turn-runner", err, "materializeLibraryFiles")
       }
     }
 
@@ -905,7 +915,7 @@ export const handleSessionTurnAction = async (
       effort: taskEffort,
       mode: taskMode
     })
-    console.log(
+    bridgeLogInfo(
       `[bridge] turn_warmup session=${sessionId} bootSandbox=true fastPath=${isWarmFollowUp} loadDesktopHosts=${shouldLoadDesktopHosts} source=${decisionSource} totalMs=${Date.now() - warmupStartMs} reposMs=${reposMs} hostsMs=${hostsMs} manifestMs=${manifestMs} missing=${missingRepos.length} workerReady=${live.workerReady}`
     )
     return { readyRepos, checkpointRestored }
@@ -933,7 +943,7 @@ export const handleSessionTurnAction = async (
     })
     void runWorkspaceBootAndDispatch().catch((err) => {
       const msg = err instanceof Error ? err.message : String(err)
-      console.error(`[bridge] async workspace boot failed session=${sessionId}: ${msg}`)
+      bridgeLogError(`[bridge] async workspace boot failed session=${sessionId}: ${msg}`)
       live.running = false
       recordAndBroadcastLine(
         live,

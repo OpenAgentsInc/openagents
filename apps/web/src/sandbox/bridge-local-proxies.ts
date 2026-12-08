@@ -8,6 +8,7 @@
 import fs from "node:fs"
 import type http from "node:http"
 import path from "node:path"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   buildSideEffectLedger,
   checkSideEffectDuplicate,
@@ -37,6 +38,7 @@ import {
 } from "./bridge-local-gateway.ts"
 import { emitPhase } from "./bridge-persistence.ts"
 import {
+  bridgeLogInfo,
   findWorkerByDesktopSecret,
   isLoopbackAddress,
   readBody,
@@ -637,7 +639,10 @@ export const handleLocalLoopbackProxies = async (
         skipManifest: true,
         onPhase: (phase, label, detail) => emitPhase(live, phase, label, detail)
       })
-      const liveDesktopHosts = await fetchLiveDesktopHosts(live).catch(() => undefined)
+      const liveDesktopHosts = await fetchLiveDesktopHosts(live).catch((err) => {
+        recordNonFatalError("bridge-local-proxies", err, "onDemandBoot.fetchDesktopHosts")
+        return undefined
+      })
       await writeWorkspaceManifest(
         live.cwd,
         targetRepos,
@@ -646,7 +651,7 @@ export const handleLocalLoopbackProxies = async (
         undefined,
         iso
       )
-      console.log(
+      bridgeLogInfo(
         `[bridge] on_demand_workspace_boot session=${live.sessionId} repos=${targetRepos.map((r) => r.slug).join(",")}`
       )
       sendJson(res, 200, await buildStatusPayload())

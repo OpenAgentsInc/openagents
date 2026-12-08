@@ -5,7 +5,9 @@
  *
  * Pure Node + erasable TypeScript (`node --experimental-strip-types` safe).
  */
+import { Effect, Fiber } from "effect"
 import type http from "node:http"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
 import {
   encodeAnswerLine,
@@ -32,6 +34,7 @@ import {
   passiveStreams,
   readBody,
   removeClient,
+  runBridgeStreamLifecycleEffect,
   sendJson,
   sessionIsolation,
   workers
@@ -119,16 +122,12 @@ export const handleSessionControlRoute = async (
         )
 
         let cleaned = false
-        let pingTimer: ReturnType<typeof setInterval> | null = null
-        let maxLifeTimer: ReturnType<typeof setTimeout> | null = null
+        let lifecycleFiber: Fiber.Fiber<void, never> | null = null
         const detachTimers = () => {
-          if (pingTimer !== null) {
-            clearInterval(pingTimer)
-            pingTimer = null
-          }
-          if (maxLifeTimer !== null) {
-            clearTimeout(maxLifeTimer)
-            maxLifeTimer = null
+          if (lifecycleFiber !== null) {
+            const fiber = lifecycleFiber
+            lifecycleFiber = null
+            Effect.runFork(Fiber.interrupt(fiber))
           }
         }
         const entry: PassiveStreamClient = {
@@ -156,36 +155,43 @@ export const handleSessionControlRoute = async (
           if (!res.writableEnded) {
             try {
               res.end()
-            } catch {
-              // ignore
+            } catch (err) {
+              recordNonFatalError("bridge-session-routes", err, "passive.end")
             }
           }
         }
-        pingTimer = setInterval(() => {
-          if (res.writableEnded || res.destroyed) {
-            cleanupPassive()
-            return
-          }
-          try {
-            res.write(`${JSON.stringify({ kind: "ping" })}\n`)
-          } catch {
-            cleanupPassive()
-          }
-        }, 20_000)
-        pingTimer.unref()
-        maxLifeTimer = setTimeout(() => {
-          if (!res.writableEnded && !res.destroyed) {
-            try {
-              res.write(
-                `${JSON.stringify({ kind: "stream_rollover", reason: "max_stream_duration" })}\n`
-              )
-            } catch {
-              // ignore
+        lifecycleFiber = Effect.runFork(
+          runBridgeStreamLifecycleEffect({
+            pingIntervalMs: 20_000,
+            maxDurationMs: MAX_STREAM_DURATION_MS,
+            onPing: () => {
+              if (res.writableEnded || res.destroyed) {
+                cleanupPassive()
+                return false
+              }
+              try {
+                res.write(`${JSON.stringify({ kind: "ping" })}\n`)
+                return true
+              } catch (err) {
+                recordNonFatalError("bridge-session-routes", err, "passive.ping")
+                cleanupPassive()
+                return false
+              }
+            },
+            onMaxDuration: () => {
+              if (!res.writableEnded && !res.destroyed) {
+                try {
+                  res.write(
+                    `${JSON.stringify({ kind: "stream_rollover", reason: "max_stream_duration" })}\n`
+                  )
+                } catch (err) {
+                  recordNonFatalError("bridge-session-routes", err, "passive.rollover")
+                }
+              }
+              cleanupPassive()
             }
-          }
-          cleanupPassive()
-        }, MAX_STREAM_DURATION_MS)
-        maxLifeTimer.unref()
+          })
+        )
         res.once("close", cleanupPassive)
         res.once("error", cleanupPassive)
         req.once("aborted", cleanupPassive)
@@ -263,45 +269,56 @@ export const handleSessionControlRoute = async (
       }
       live.clients.add(res)
       let cleaned = false
+      let lifecycleFiber: Fiber.Fiber<void, never> | null = null
       const cleanup = () => {
         if (cleaned) return
         cleaned = true
-        clearInterval(pingTimer)
-        clearTimeout(maxLifeTimer)
+        if (lifecycleFiber !== null) {
+          const fiber = lifecycleFiber
+          lifecycleFiber = null
+          Effect.runFork(Fiber.interrupt(fiber))
+        }
         removeClient(live, res)
         if (!res.writableEnded) {
           try {
             res.end()
-          } catch {
-            // ignore
+          } catch (err) {
+            recordNonFatalError("bridge-session-routes", err, "active.end")
           }
         }
       }
-      const pingTimer = setInterval(() => {
-        if (res.writableEnded || res.destroyed) {
-          cleanup()
-          return
-        }
-        try {
-          res.write(`${JSON.stringify({ kind: "ping" })}\n`)
-        } catch {
-          cleanup()
-        }
-      }, 20_000)
-      pingTimer.unref()
-      const maxLifeTimer = setTimeout(() => {
-        if (!res.writableEnded && !res.destroyed) {
-          try {
-            res.write(
-              `${JSON.stringify({ kind: "stream_rollover", reason: "max_stream_duration" })}\n`
-            )
-          } catch {
-            // ignore
+      lifecycleFiber = Effect.runFork(
+        runBridgeStreamLifecycleEffect({
+          pingIntervalMs: 20_000,
+          maxDurationMs: MAX_STREAM_DURATION_MS,
+          onPing: () => {
+            if (res.writableEnded || res.destroyed) {
+              cleanup()
+              return false
+            }
+            try {
+              res.write(`${JSON.stringify({ kind: "ping" })}\n`)
+              return true
+            } catch (err) {
+              recordNonFatalError("bridge-session-routes", err, "active.ping")
+              cleanup()
+              return false
+            }
+          },
+          onMaxDuration: () => {
+            if (!res.writableEnded && !res.destroyed) {
+              try {
+                res.write(
+                  `${JSON.stringify({ kind: "stream_rollover", reason: "max_stream_duration" })}\n`
+                )
+              } catch (err) {
+                recordNonFatalError("bridge-session-routes", err, "active.rollover")
+              }
+            }
+            cleanup()
           }
-        }
-        cleanup()
-      }, MAX_STREAM_DURATION_MS)
-      maxLifeTimer.unref()
+        })
+      )
       res.once("close", cleanup)
       res.once("error", cleanup)
       req.once("aborted", cleanup)

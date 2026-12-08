@@ -10,7 +10,8 @@ import fs from "node:fs"
 import type http from "node:http"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
-import { Option, Redacted } from "effect"
+import { Data, Duration, Effect, Option, Redacted } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
 import { loadSandboxBridgeConfig } from "./bridgeConfig.ts"
 import type { ConnectedDesktopSummary } from "@openagentsinc/shared/workspace-manifest.ts"
@@ -186,6 +187,134 @@ export const markShuttingDownServer = (): boolean => {
   return true
 }
 
+export const bridgeLogInfo = (message: string): void => {
+  Effect.runSync(Effect.logInfo(message))
+}
+
+export const bridgeLogWarning = (message: string): void => {
+  Effect.runSync(Effect.logWarning(message))
+}
+
+export const bridgeLogError = (message: string): void => {
+  Effect.runSync(Effect.logError(message))
+}
+
+export const bridgeLogDebug = (message: string): void => {
+  Effect.runSync(Effect.logDebug(message))
+}
+
+export const sleepBridgeEffect = (ms: number): Effect.Effect<void> =>
+  Effect.sleep(Duration.millis(Math.max(0, ms)))
+
+export class BridgeTransportError extends Data.TaggedError("BridgeTransportError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+export const fetchBridgeWithTimeoutEffect = (
+  url: string,
+  init: Omit<RequestInit, "signal">,
+  timeoutMs: number
+): Effect.Effect<Response, BridgeTransportError> =>
+  Effect.tryPromise({
+    try: (signal) => fetch(url, { ...init, signal }),
+    catch: (err) =>
+      new BridgeTransportError({
+        message: err instanceof Error ? err.message : String(err),
+        cause: err
+      })
+  }).pipe(
+    Effect.timeoutOption(Duration.millis(Math.max(1, timeoutMs))),
+    Effect.flatMap(
+      Option.match({
+        onNone: () =>
+          Effect.fail(
+            new BridgeTransportError({
+              message: `Bridge HTTP request timed out after ${timeoutMs}ms`
+            })
+          ),
+        onSome: Effect.succeed
+      })
+    )
+  )
+
+export const runPeriodicBridgeEffect = (
+  intervalMs: number,
+  task: Effect.Effect<void>
+): Effect.Effect<void> =>
+  Effect.sleep(Duration.millis(Math.max(1, intervalMs))).pipe(
+    Effect.andThen(task.pipe(Effect.ignore)),
+    Effect.forever
+  )
+
+export const runBridgeStreamLifecycleEffect = (opts: {
+  readonly pingIntervalMs: number
+  readonly maxDurationMs: number
+  readonly onPing: () => boolean
+  readonly onMaxDuration: () => void
+}): Effect.Effect<void> => {
+  const pingLoop = Effect.sleep(Duration.millis(Math.max(1, opts.pingIntervalMs))).pipe(
+    Effect.flatMap(() => Effect.sync(() => opts.onPing())),
+    Effect.repeat({ while: (keepGoing) => keepGoing }),
+    Effect.asVoid
+  )
+  const maxLife = Effect.sleep(Duration.millis(Math.max(1, opts.maxDurationMs))).pipe(
+    Effect.andThen(Effect.sync(() => opts.onMaxDuration()))
+  )
+  return Effect.raceFirst(pingLoop, maxLife)
+}
+
+export const runExecEffect = (
+  cmd: string,
+  args: ReadonlyArray<string>,
+  opts: {
+    readonly cwd?: string
+    readonly timeoutMs?: number
+    readonly env?: NodeJS.ProcessEnv
+    readonly uid?: number | undefined
+    readonly gid?: number | undefined
+  } = {}
+): Effect.Effect<{ readonly ok: boolean; readonly stdout: string; readonly stderr: string }> =>
+  Effect.callback<{ readonly ok: boolean; readonly stdout: string; readonly stderr: string }>(
+    (resume) => {
+      let settled = false
+      const child = execFile(
+        cmd,
+        [...args],
+        {
+          cwd: opts.cwd,
+          timeout: opts.timeoutMs ?? 60_000,
+          maxBuffer: 2 * 1024 * 1024,
+          env:
+            opts.env ??
+            buildSanitizedChildEnv(process.env, { GIT_TERMINAL_PROMPT: "0", SSH_CONNECTION: "1" }),
+          ...(opts.uid !== undefined ? { uid: opts.uid } : {}),
+          ...(opts.gid !== undefined ? { gid: opts.gid } : {})
+        },
+        (err, stdout, stderr) => {
+          if (settled) return
+          settled = true
+          resume(
+            Effect.succeed({
+              ok: err === null,
+              stdout: String(stdout ?? ""),
+              stderr: String(stderr ?? (err?.message ?? ""))
+            })
+          )
+        }
+      )
+      return Effect.sync(() => {
+        if (settled) return
+        settled = true
+        try {
+          child.kill("SIGTERM")
+        } catch (err) {
+          recordNonFatalError("bridge-state", err, "runExec.kill")
+        }
+      })
+    }
+  )
+
 export const runExec = (
   cmd: string,
   args: ReadonlyArray<string>,
@@ -197,85 +326,78 @@ export const runExec = (
     readonly gid?: number | undefined
   } = {}
 ): Promise<{ readonly ok: boolean; readonly stdout: string; readonly stderr: string }> =>
-  new Promise((resolve) => {
-    execFile(
-      cmd,
-      [...args],
-      {
-        cwd: opts.cwd,
-        timeout: opts.timeoutMs ?? 60_000,
-        maxBuffer: 2 * 1024 * 1024,
-        env:
-          opts.env ??
-          buildSanitizedChildEnv(process.env, { GIT_TERMINAL_PROMPT: "0", SSH_CONNECTION: "1" }),
-        ...(opts.uid !== undefined ? { uid: opts.uid } : {}),
-        ...(opts.gid !== undefined ? { gid: opts.gid } : {})
-      },
-      (err, stdout, stderr) => {
-        resolve({
-          ok: err === null,
-          stdout: String(stdout ?? ""),
-          stderr: String(stderr ?? (err?.message ?? ""))
-        })
-      }
-    )
-  })
+  Effect.runPromise(runExecEffect(cmd, args, opts))
 
 let authCache: AuthProbeCache | null = null
 
-export const probeWorkerAuth = (): Promise<AuthProbeCache> =>
-  new Promise((resolve) => {
+export const probeWorkerAuthEffect = (): Effect.Effect<AuthProbeCache> =>
+  Effect.suspend(() => {
     const now = Date.now()
     if (authCache && now - authCache.checkedAt < 60_000) {
-      resolve(authCache)
-      return
+      return Effect.succeed(authCache)
     }
-    execFile(
-      WORKER_BIN,
-      ["--auth"],
-      {
-        timeout: 10_000,
-        maxBuffer: 256 * 1024,
-        env: buildSanitizedChildEnv(process.env, { SSH_CONNECTION: "1" })
-      },
-      (err, stdout, stderr) => {
-        if (err) {
-          const miss: AuthProbeCache = {
-            ok: false,
-            source: "error",
-            label: (stderr || err.message || "oa-worker --auth failed").trim().slice(0, 240),
-            checkedAt: Date.now()
-          }
-          authCache = miss
-          resolve(miss)
-          return
-        }
-        try {
-          const parsed = JSON.parse(stdout.trim()) as Record<string, unknown>
-          const hit: AuthProbeCache = {
-            ok: parsed["ready"] === true,
-            source: typeof parsed["source"] === "string" ? parsed["source"] : "remote_sandbox",
-            label:
-              typeof parsed["label"] === "string" && parsed["label"].length > 0
-                ? `Cloud Sandbox · ${parsed["label"]}`
-                : "Cloud Sandbox",
-            checkedAt: Date.now()
-          }
-          authCache = hit
-          resolve(hit)
-        } catch {
-          const bad: AuthProbeCache = {
-            ok: false,
-            source: "parse_error",
-            label: stdout.trim().slice(0, 240) || "Invalid --auth output",
-            checkedAt: Date.now()
-          }
-          authCache = bad
-          resolve(bad)
-        }
+    return Effect.callback<AuthProbeCache>((resume) => {
+      let settled = false
+      const done = (result: AuthProbeCache) => {
+        if (settled) return
+        settled = true
+        authCache = result
+        resume(Effect.succeed(result))
       }
-    )
+      const child = execFile(
+        WORKER_BIN,
+        ["--auth"],
+        {
+          timeout: 10_000,
+          maxBuffer: 256 * 1024,
+          env: buildSanitizedChildEnv(process.env, { SSH_CONNECTION: "1" })
+        },
+        (err, stdout, stderr) => {
+          if (err) {
+            done({
+              ok: false,
+              source: "error",
+              label: (stderr || err.message || "oa-worker --auth failed").trim().slice(0, 240),
+              checkedAt: Date.now()
+            })
+            return
+          }
+          try {
+            const parsed = JSON.parse(stdout.trim()) as Record<string, unknown>
+            done({
+              ok: parsed["ready"] === true,
+              source: typeof parsed["source"] === "string" ? parsed["source"] : "remote_sandbox",
+              label:
+                typeof parsed["label"] === "string" && parsed["label"].length > 0
+                  ? `Cloud Sandbox · ${parsed["label"]}`
+                  : "Cloud Sandbox",
+              checkedAt: Date.now()
+            })
+          } catch (parseErr) {
+            recordNonFatalError("bridge-state", parseErr, "probeWorkerAuth.parse")
+            done({
+              ok: false,
+              source: "parse_error",
+              label: stdout.trim().slice(0, 240) || "Invalid --auth output",
+              checkedAt: Date.now()
+            })
+          }
+        }
+      )
+      return Effect.sync(() => {
+        if (settled) return
+        settled = true
+        try {
+          child.kill("SIGTERM")
+        } catch (err) {
+          recordNonFatalError("bridge-state", err, "probeWorkerAuth.kill")
+        }
+      })
+    })
   })
+
+export const probeWorkerAuth = (): Promise<AuthProbeCache> =>
+  Effect.runPromise(probeWorkerAuthEffect())
 
 let toolchainCache: Record<string, string> | null = null
 
@@ -357,8 +479,8 @@ export const resolveControlPlaneOrigin = (callbackUrl: string): string => {
     if (!trimmed) continue
     try {
       return new URL(trimmed).origin
-    } catch {
-      // try next
+    } catch (err) {
+      recordNonFatalError("bridge-state", err, "resolveControlPlaneOrigin")
     }
   }
   return "https://openagents.com"
@@ -377,42 +499,75 @@ export const checkAuth = (req: http.IncomingMessage): boolean => {
   return got.length === expected.length && timingSafeEqual(got, expected)
 }
 
-export const readBody = (req: http.IncomingMessage): Promise<Record<string, unknown>> =>
-  new Promise((resolve, reject) => {
+export const readBodyEffect = (
+  req: http.IncomingMessage
+): Effect.Effect<Record<string, unknown>, BridgeTransportError> =>
+  Effect.callback<Record<string, unknown>, BridgeTransportError>((resume) => {
     let raw = ""
-    req.setEncoding("utf8")
-    req.on("data", (chunk: string) => {
+    let settled = false
+    const cleanup = () => {
+      req.off("data", onData)
+      req.off("end", onEnd)
+      req.off("error", onError)
+    }
+    const done = (effect: Effect.Effect<Record<string, unknown>, BridgeTransportError>) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(effect)
+    }
+    const onData = (chunk: string) => {
       raw += chunk
       if (raw.length > 8 * 1024 * 1024) {
-        reject(new Error("Request body too large"))
+        done(Effect.fail(new BridgeTransportError({ message: "Request body too large" })))
       }
-    })
-    req.on("end", () => {
-      if (raw.trim().length === 0) return resolve({})
+    }
+    const onEnd = () => {
+      if (raw.trim().length === 0) {
+        done(Effect.succeed({}))
+        return
+      }
       try {
         const parsed = JSON.parse(raw) as unknown
         if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-          reject(new Error("Expected JSON object"))
+          done(Effect.fail(new BridgeTransportError({ message: "Expected JSON object" })))
         } else {
-          resolve(parsed as Record<string, unknown>)
+          done(Effect.succeed(parsed as Record<string, unknown>))
         }
       } catch (err) {
-        reject(err instanceof Error ? err : new Error(String(err)))
+        done(
+          Effect.fail(
+            new BridgeTransportError({
+              message: err instanceof Error ? err.message : String(err),
+              cause: err
+            })
+          )
+        )
       }
-    })
-    req.on("error", reject)
+    }
+    const onError = (err: Error) =>
+      done(Effect.fail(new BridgeTransportError({ message: err.message, cause: err })))
+    req.setEncoding("utf8")
+    req.on("data", onData)
+    req.on("end", onEnd)
+    req.on("error", onError)
+    return Effect.sync(cleanup)
   })
+
+export const readBody = (req: http.IncomingMessage): Promise<Record<string, unknown>> =>
+  Effect.runPromise(readBodyEffect(req))
 
 export const sendJson = (res: http.ServerResponse, status: number, body: unknown) => {
   if (res.writableEnded || res.destroyed) return
   if (res.headersSent) {
     try {
       res.end()
-    } catch {
+    } catch (endErr) {
+      recordNonFatalError("bridge-state", endErr, "sendJson.end")
       try {
         res.destroy()
-      } catch {
-        // ignore
+      } catch (destroyErr) {
+        recordNonFatalError("bridge-state", destroyErr, "sendJson.destroy")
       }
     }
     return

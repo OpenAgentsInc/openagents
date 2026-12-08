@@ -1,6 +1,6 @@
-import { Data } from "effect"
+import { Data, Duration, Effect, Fiber, Option } from "effect"
 /**
- * Cloud Sandbox & Local Dev Live App Preview Manager (zero-`effect`, Node 24 ESM).
+ * Cloud Sandbox & Local Dev Live App Preview Manager (Node 24 ESM + Effect v4).
  *
  * Features:
  *  - Auto-discovery of listening dev-server ports (`discoverListeningPorts`: Linux `/proc/net/tcp*`,
@@ -14,8 +14,7 @@ import { Data } from "effect"
  *  - Sandboxed `html_render` verification, workspace-confined local image asset inlining
  *    (with magic-byte validation), strict default-deny CSP, and monochrome CSS variables
  *
- * IMPORTANT: Zero `effect` imports! Runs natively under `node --experimental-strip-types`
- * inside `Dockerfile.sandbox` where only `convex` is installed.
+ * Runs natively under `node --experimental-strip-types`.
  */
 import { execFile } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -72,6 +71,7 @@ import {
   type ExternalBrowserOriginResult,
   type ExternalBrowserPolicyOptions
 } from "@openagentsinc/shared/browser-policy.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
 import { hasGitMetadataPathSegment, isValidWorkspaceSessionId } from "@openagentsinc/shared/workspace-core.ts"
 import {
@@ -150,15 +150,63 @@ export const detectChromiumExecutable = (
   return null
 }
 
+// ---- Effect Fiber-Native Timer, Fetch & Exec Helpers ----
+
+export const sleepPreviewEffect = (ms: number): Effect.Effect<void> =>
+  Effect.sleep(Duration.millis(Math.max(0, ms)))
+
+export const fetchPreviewWithTimeoutEffect = (
+  url: string,
+  init: Omit<RequestInit, "signal">,
+  timeoutMs: number
+): Effect.Effect<Response, SandboxPreviewError> =>
+  Effect.tryPromise({
+    try: (signal) => fetch(url, { ...init, signal }),
+    catch: (err) =>
+      err instanceof SandboxPreviewError
+        ? err
+        : new SandboxPreviewError(
+            err instanceof Error ? err.message : String(err),
+            502,
+            "upstream_error"
+          )
+  }).pipe(
+    Effect.timeoutOption(Duration.millis(Math.max(1, timeoutMs))),
+    Effect.flatMap(
+      Option.match({
+        onNone: () =>
+          Effect.fail(
+            new SandboxPreviewError(
+              `Preview HTTP request timed out after ${timeoutMs}ms`,
+              504,
+              "upstream_error"
+            )
+          ),
+        onSome: Effect.succeed
+      })
+    )
+  )
+
+export const startPreviewSsePingEffect = (
+  writePing: () => boolean,
+  intervalMs = 15_000
+): Effect.Effect<void> =>
+  Effect.sleep(Duration.millis(Math.max(1, intervalMs))).pipe(
+    Effect.flatMap(() => Effect.sync(() => writePing())),
+    Effect.repeat({ while: (keepGoing) => keepGoing }),
+    Effect.asVoid
+  )
+
 // ---- Port Scanner (`PortScanner`) ----
 
-const runQuickExec = (
+const runQuickExecEffect = (
   cmd: string,
   args: ReadonlyArray<string>,
   timeoutMs = 3_000
-): Promise<{ readonly ok: boolean; readonly stdout: string }> =>
-  new Promise((resolve) => {
-    execFile(
+): Effect.Effect<{ readonly ok: boolean; readonly stdout: string }> =>
+  Effect.callback<{ readonly ok: boolean; readonly stdout: string }>((resume) => {
+    let settled = false
+    const child = execFile(
       cmd,
       [...args],
       {
@@ -167,10 +215,33 @@ const runQuickExec = (
         env: buildSanitizedChildEnv(process.env)
       },
       (err, stdout) => {
-        resolve({ ok: err === null, stdout: typeof stdout === "string" ? stdout : String(stdout ?? "") })
+        if (settled) return
+        settled = true
+        resume(
+          Effect.succeed({
+            ok: err === null,
+            stdout: typeof stdout === "string" ? stdout : String(stdout ?? "")
+          })
+        )
       }
     )
+    return Effect.sync(() => {
+      if (settled) return
+      settled = true
+      try {
+        child.kill("SIGTERM")
+      } catch (err) {
+        recordNonFatalError("preview-manager", err, "runQuickExec.kill")
+      }
+    })
   })
+
+const runQuickExec = (
+  cmd: string,
+  args: ReadonlyArray<string>,
+  timeoutMs = 3_000
+): Promise<{ readonly ok: boolean; readonly stdout: string }> =>
+  Effect.runPromise(runQuickExecEffect(cmd, args, timeoutMs))
 
 const DEVTOOLS_CMDLINE_RE = /--remote-debugging-(?:port|pipe)/
 
@@ -206,22 +277,42 @@ const readLinuxProcListeners = async (
     let budget = 25_000
     for (const dir of procDirs) {
       if (!/^\d+$/.test(dir) || inodeMap.size >= wantedInodes.size || budget <= 0) continue
-      const fds = await fs.readdir(`/proc/${dir}/fd`).catch(() => [] as Array<string>)
+      const fds = await fs.readdir(`/proc/${dir}/fd`).catch((err) => {
+        recordNonFatalError("preview-manager", err, `proc.readdir:${dir}`)
+        return [] as Array<string>
+      })
       const matched: Array<string> = []
       for (const fd of fds) {
         if (budget <= 0) break
         budget -= 1
-        const link = await fs.readlink(`/proc/${dir}/fd/${fd}`).catch(() => "")
+        const link = await fs.readlink(`/proc/${dir}/fd/${fd}`).catch((err) => {
+          recordNonFatalError("preview-manager", err, `proc.readlink:${dir}/${fd}`)
+          return ""
+        })
         const m = /^socket:\[(\d+)\]$/.exec(link)
         if (m && m[1] && wantedInodes.has(m[1]) && !inodeMap.has(m[1])) {
           matched.push(m[1])
         }
       }
       if (matched.length === 0) continue
-      const comm = (await fs.readFile(`/proc/${dir}/comm`, "utf8").catch(() => "")).trim() || null
-      const cmdline = await fs.readFile(`/proc/${dir}/cmdline`, "utf8").catch(() => "")
+      const comm =
+        (
+          await fs.readFile(`/proc/${dir}/comm`, "utf8").catch((err) => {
+            recordNonFatalError("preview-manager", err, `proc.comm:${dir}`)
+            return ""
+          })
+        ).trim() || null
+      const cmdline = await fs.readFile(`/proc/${dir}/cmdline`, "utf8").catch((err) => {
+        recordNonFatalError("preview-manager", err, `proc.cmdline:${dir}`)
+        return ""
+      })
       const statusText =
-        ownerUid !== undefined ? await fs.readFile(`/proc/${dir}/status`, "utf8").catch(() => "") : ""
+        ownerUid !== undefined
+          ? await fs.readFile(`/proc/${dir}/status`, "utf8").catch((err) => {
+              recordNonFatalError("preview-manager", err, `proc.status:${dir}`)
+              return ""
+            })
+          : ""
       const uidMatch = statusText ? /^Uid:\s+(\d+)/m.exec(statusText) : null
       const procUid = uidMatch ? Number.parseInt(uidMatch[1]!, 10) : null
       const isDevTools = DEVTOOLS_CMDLINE_RE.test(cmdline)
@@ -258,22 +349,30 @@ const probeLoopbackHttpServer = async (
   port: number,
   timeoutMs = 900
 ): Promise<{ readonly isHttp: boolean; readonly title?: string | undefined }> => {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/`, {
-      method: "GET",
-      redirect: "manual",
-      signal: controller.signal,
-      headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.5" }
-    })
+    const res = await Effect.runPromise(
+      fetchPreviewWithTimeoutEffect(
+        `http://127.0.0.1:${port}/`,
+        {
+          method: "GET",
+          redirect: "manual",
+          headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.5" }
+        },
+        timeoutMs
+      )
+    )
     if (res.status >= 300 && res.status < 400 && res.headers.get("location")) {
       return { isHttp: true }
     }
     if (res.status >= 200 && res.status < 500) {
       const ct = (res.headers.get("content-type") ?? "").toLowerCase()
       if (ct.includes("text/html") || ct.includes("application/xhtml+xml")) {
-        const text = (await res.text().catch(() => "")).slice(0, 16_384)
+        const text = (
+          await res.text().catch((err) => {
+            recordNonFatalError("preview-manager", err, `probeLoopback.text:${port}`)
+            return ""
+          })
+        ).slice(0, 16_384)
         const title = extractTitleFromHtml(text)
         return { isHttp: true, ...(title ? { title } : {}) }
       }
@@ -282,10 +381,9 @@ const probeLoopbackHttpServer = async (
       }
     }
     return { isHttp: false }
-  } catch {
+  } catch (err) {
+    recordNonFatalError("preview-manager", err, `probeLoopback:${port}`)
     return { isHttp: false }
-  } finally {
-    clearTimeout(timer)
   }
 }
 
@@ -636,7 +734,10 @@ const inlineWorkspaceAssetsIntoHtml = async (
     )
   }
 
-  const realRoot = await fs.realpath(path.resolve(allowedRootDir)).catch(() => null)
+  const realRoot = await fs.realpath(path.resolve(allowedRootDir)).catch((err) => {
+    recordNonFatalError("preview-manager", err, "inlineAssets.realRoot")
+    return null
+  })
   if (!realRoot) {
     throw new SandboxPreviewError("Workspace root does not exist.", 403, "asset_forbidden")
   }
@@ -654,7 +755,10 @@ const inlineWorkspaceAssetsIntoHtml = async (
       )
     }
     const candidatePath = path.isAbsolute(ref) ? path.resolve(ref) : path.resolve(realRoot, ref)
-    const realAsset = await fs.realpath(candidatePath).catch(() => null)
+    const realAsset = await fs.realpath(candidatePath).catch((err) => {
+      recordNonFatalError("preview-manager", err, `inlineAssets.realAsset:${ref}`)
+      return null
+    })
     if (!realAsset || !isInsideRootDir(realRoot, realAsset)) {
       throw new SandboxPreviewError(
         `Asset path "${ref}" escapes the allowed workspace root.`,
@@ -670,7 +774,10 @@ const inlineWorkspaceAssetsIntoHtml = async (
         "asset_forbidden"
       )
     }
-    const stat = await fs.stat(realAsset).catch(() => null)
+    const stat = await fs.stat(realAsset).catch((err) => {
+      recordNonFatalError("preview-manager", err, `inlineAssets.stat:${ref}`)
+      return null
+    })
     if (!stat || !stat.isFile()) {
       throw new SandboxPreviewError(`Asset "${ref}" is not a regular file.`, 404, "asset_forbidden")
     }
@@ -807,18 +914,20 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
       if (!check.ok) {
         throw new SandboxPreviewError(check.error, check.status, check.code)
       }
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), 5_000)
       let res: Response
       try {
-        res = await fetch(check.url, {
-          method: "GET",
-          redirect: "manual",
-          signal: controller.signal,
-          headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8" }
-        })
+        res = await Effect.runPromise(
+          fetchPreviewWithTimeoutEffect(
+            check.url,
+            {
+              method: "GET",
+              redirect: "manual",
+              headers: { accept: "text/html,application/xhtml+xml,*/*;q=0.8" }
+            },
+            5_000
+          )
+        )
       } catch (err) {
-        clearTimeout(timer)
         const msg = err instanceof Error ? err.message : String(err)
         pushNetwork(s, {
           method: "GET",
@@ -831,8 +940,6 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
         s.status = "error"
         s.error = `Could not reach ${check.url}: ${msg}`
         return
-      } finally {
-        clearTimeout(timer)
       }
 
       pushNetwork(s, {
@@ -853,7 +960,12 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
         }
       }
 
-      const body = (await res.text().catch(() => "")).slice(0, 256_000)
+      const body = (
+        await res.text().catch((err) => {
+          recordNonFatalError("preview-manager", err, "fetchHttpSnapshot.text")
+          return ""
+        })
+      ).slice(0, 256_000)
       s.url = check.url
       s.lastHtml = body
       s.title = extractTitleFromHtml(body) || check.url
@@ -891,7 +1003,9 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
     )
     await chrome.cdp
       .send("Page.stopScreencast", {}, cdpSessionId)
-      .catch(() => undefined)
+      .catch((err) => {
+        recordNonFatalError("preview-manager", err, "cdp.stopScreencast")
+      })
     await chrome.cdp
       .send(
         "Page.startScreencast",
@@ -904,7 +1018,9 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
         },
         cdpSessionId
       )
-      .catch(() => undefined)
+      .catch((err) => {
+        recordNonFatalError("preview-manager", err, "cdp.startScreencast")
+      })
   }
 
   const navigateCdpPage = async (
@@ -929,14 +1045,17 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
       return
     }
     // Brief settle wait so initial DOM and paint commit before capturing frame
-    await new Promise((r) => setTimeout(r, 250))
+    await Effect.runPromise(sleepPreviewEffect(250))
     const titleRes = await chrome.cdp
       .send<{ readonly result?: { readonly value?: unknown } }>(
         "Runtime.evaluate",
         { expression: "document.title || location.href", returnByValue: true },
         cdpSid
       )
-      .catch(() => ({ result: { value: targetUrl } }))
+      .catch((err) => {
+        recordNonFatalError("preview-manager", err, "cdp.evalTitle")
+        return { result: { value: targetUrl } }
+      })
     const titleVal = titleRes.result?.value
     s.title = typeof titleVal === "string" && titleVal.trim().length > 0 ? titleVal.trim() : targetUrl
     s.url = targetUrl
@@ -947,7 +1066,10 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
         { format: "jpeg", quality: 75 },
         cdpSid
       )
-      .catch(() => null)
+      .catch((err) => {
+        recordNonFatalError("preview-manager", err, "cdp.captureScreenshot")
+        return null
+      })
     if (shot?.data) {
       s.frameSeq += 1
       s.frame = {
@@ -1002,7 +1124,9 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
     // Guard against SSRF via in-page requests or redirects using Fetch interception
     await chrome.cdp
       .send("Fetch.enable", { patterns: [{ urlPattern: "*" }] }, cdpSid)
-      .catch(() => undefined)
+      .catch((err) => {
+        recordNonFatalError("preview-manager", err, "cdp.fetchEnable")
+      })
 
     const unsubFetch = chrome.cdp.on("Fetch.requestPaused", (params, eventSid) => {
       if (eventSid !== cdpSid) return
@@ -1011,7 +1135,9 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
       const reqUrl = typeof reqObj?.["url"] === "string" ? reqObj["url"] : ""
       if (!requestId) return
       if (reqUrl.startsWith("data:") || reqUrl.startsWith("blob:") || reqUrl === "about:blank") {
-        void chrome.cdp.send("Fetch.continueRequest", { requestId }, cdpSid).catch(() => undefined)
+        void chrome.cdp.send("Fetch.continueRequest", { requestId }, cdpSid).catch((err) => {
+          recordNonFatalError("preview-manager", err, "cdp.fetchContinueInline")
+        })
         return
       }
       const check = validatePreviewTargetUrl(reqUrl, {
@@ -1019,7 +1145,9 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
         allowLoopbackOnly
       })
       if (check.ok) {
-        void chrome.cdp.send("Fetch.continueRequest", { requestId }, cdpSid).catch(() => undefined)
+        void chrome.cdp.send("Fetch.continueRequest", { requestId }, cdpSid).catch((err) => {
+          recordNonFatalError("preview-manager", err, "cdp.fetchContinueAllowed")
+        })
       } else {
         pushConsole(s, {
           level: "warning",
@@ -1029,7 +1157,9 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
         })
         void chrome.cdp
           .send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }, cdpSid)
-          .catch(() => undefined)
+          .catch((err) => {
+            recordNonFatalError("preview-manager", err, "cdp.fetchFailBlocked")
+          })
       }
     })
 
@@ -1049,7 +1179,9 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
       if (frameSessionId !== undefined) {
         void chrome.cdp
           .send("Page.screencastFrameAck", { sessionId: frameSessionId }, cdpSid)
-          .catch(() => undefined)
+          .catch((err) => {
+            recordNonFatalError("preview-manager", err, "cdp.screencastFrameAck")
+          })
       }
       if (data) {
         s.frameSeq += 1
@@ -1181,7 +1313,8 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
           await attachCdpSession(chrome, managed)
           await navigateCdpPage(chrome, managed, check.url)
           return toSnapshot(managed)
-        } catch {
+        } catch (err) {
+          recordNonFatalError("preview-manager", err, "openSession.cdpFallback")
           // fall back cleanly to HTTP snapshot mode if CDP target attach fails
           managed.backend = "http_snapshot"
         }
@@ -1280,10 +1413,13 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
           assertAgentMayAct(s, action.actor)
           if (chrome && cdpSid) {
             await chrome.cdp.send("Page.reload", { ignoreCache: action.ignoreCache === true }, cdpSid)
-            await new Promise((r) => setTimeout(r, 200))
+            await Effect.runPromise(sleepPreviewEffect(200))
             const shot = await chrome.cdp
               .send<{ readonly data?: string }>("Page.captureScreenshot", { format: "jpeg", quality: 75 }, cdpSid)
-              .catch(() => null)
+              .catch((err) => {
+                recordNonFatalError("preview-manager", err, "reload.captureScreenshot")
+                return null
+              })
             if (shot?.data) {
               s.frameSeq += 1
               s.frame = {
@@ -1314,7 +1450,10 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
             await applyCdpViewport(chrome, cdpSid, s.viewport)
             const shot = await chrome.cdp
               .send<{ readonly data?: string }>("Page.captureScreenshot", { format: "jpeg", quality: 75 }, cdpSid)
-              .catch(() => null)
+              .catch((err) => {
+                recordNonFatalError("preview-manager", err, "viewport.captureScreenshot")
+                return null
+              })
             if (shot?.data) {
               s.frameSeq += 1
               s.frame = {
@@ -1368,7 +1507,10 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
                 },
                 cdpSid
               )
-              .catch(() => null)
+              .catch((err) => {
+                recordNonFatalError("preview-manager", err, "click.evalSelector")
+                return null
+              })
             if (evalRes?.result?.value) {
               clickX = evalRes.result.value.x
               clickY = evalRes.result.value.y
@@ -1435,7 +1577,9 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
                   },
                   cdpSid
                 )
-                .catch(() => undefined)
+                .catch((err) => {
+                  recordNonFatalError("preview-manager", err, "type.focusSelector")
+                })
             }
             await chrome.cdp.send("Input.insertText", { text: action.text }, cdpSid)
             if (action.submit) {
@@ -1487,7 +1631,10 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
                 },
                 cdpSid
               )
-              .catch(() => null)
+              .catch((err) => {
+                recordNonFatalError("preview-manager", err, "pick.evalElement")
+                return null
+              })
             picked =
               evalRes?.result?.value ??
               pickFromRawHtmlFallback(s.lastHtml, s.url, action.selector)
@@ -1504,7 +1651,10 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
                 { format: "png" },
                 cdpSid
               )
-              .catch(() => null)
+              .catch((err) => {
+                recordNonFatalError("preview-manager", err, "screenshot.capture")
+                return null
+              })
             if (shot?.data) {
               s.frameSeq += 1
               s.frame = {
@@ -1540,17 +1690,24 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
       for (const unsub of s.cdpUnsubscribers) unsub()
       s.cdpUnsubscribers.length = 0
       if (s.cdpTargetId || s.cdpBrowserContextId) {
-        const chrome = await chromiumHost.ensure().catch(() => null)
+        const chrome = await chromiumHost.ensure().catch((err) => {
+          recordNonFatalError("preview-manager", err, "closeSession.ensureChrome")
+          return null
+        })
         if (chrome) {
           if (s.cdpTargetId) {
             await chrome.cdp
               .send("Target.closeTarget", { targetId: s.cdpTargetId })
-              .catch(() => undefined)
+              .catch((err) => {
+                recordNonFatalError("preview-manager", err, "closeSession.closeTarget")
+              })
           }
           if (s.cdpBrowserContextId) {
             await chrome.cdp
               .send("Target.disposeBrowserContext", { browserContextId: s.cdpBrowserContextId })
-              .catch(() => undefined)
+              .catch((err) => {
+                recordNonFatalError("preview-manager", err, "closeSession.disposeContext")
+              })
           }
         }
       }
@@ -1622,12 +1779,16 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
               const reqUrl = typeof reqObj?.["url"] === "string" ? reqObj["url"] : ""
               if (!requestId) return
               if (reqUrl.startsWith("data:") || reqUrl === "about:blank") {
-                void chrome.cdp.send("Fetch.continueRequest", { requestId }, cdpSid).catch(() => undefined)
+                void chrome.cdp.send("Fetch.continueRequest", { requestId }, cdpSid).catch((err) => {
+                  recordNonFatalError("preview-manager", err, "htmlRender.fetchContinue")
+                })
               } else {
                 consoleErrors.push(`Blocked external request: ${reqUrl}`)
                 void chrome.cdp
                   .send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" }, cdpSid)
-                  .catch(() => undefined)
+                  .catch((err) => {
+                    recordNonFatalError("preview-manager", err, "htmlRender.fetchFail")
+                  })
               }
             }),
             chrome.cdp.on("Runtime.exceptionThrown", (params, eventSid) => {
@@ -1663,7 +1824,7 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
             { frameId: frameTree.frameTree.frame.id, html: preparedHtml },
             cdpSid
           )
-          await new Promise((r) => setTimeout(r, 120))
+          await Effect.runPromise(sleepPreviewEffect(120))
           const evalHeight = await chrome.cdp.send<{ readonly result?: { readonly value?: unknown } }>(
             "Runtime.evaluate",
             {
@@ -1677,12 +1838,15 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
             measuredHeight = clampHtmlRenderHeight(evalHeight.result.value)
           }
           verifiedBy = "chromium"
-        } catch {
+        } catch (err) {
+          recordNonFatalError("preview-manager", err, "htmlRender.verifyFallback")
           verifiedBy = "static"
         } finally {
           for (const u of unsubs) u()
           if (targetId) {
-            await chrome.cdp.send("Target.closeTarget", { targetId }).catch(() => undefined)
+            await chrome.cdp.send("Target.closeTarget", { targetId }).catch((err) => {
+              recordNonFatalError("preview-manager", err, "htmlRender.closeTarget")
+            })
           }
         }
       }
@@ -1717,38 +1881,62 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
 
 // ---- Sandbox Bridge HTTP Request Handler (`/sessions/:id/preview/*`) ----
 
-const readJsonBody = (req: http.IncomingMessage, maxBytes = 2 * 1024 * 1024): Promise<Record<string, unknown>> =>
-  new Promise((resolve, reject) => {
+const readJsonBodyEffect = (
+  req: http.IncomingMessage,
+  maxBytes = 2 * 1024 * 1024
+): Effect.Effect<Record<string, unknown>, SandboxPreviewError> =>
+  Effect.callback<Record<string, unknown>, SandboxPreviewError>((resume) => {
     const chunks: Array<Buffer> = []
     let total = 0
-    req.on("data", (chunk: Buffer) => {
+    let settled = false
+    const cleanup = () => {
+      req.off("data", onData)
+      req.off("end", onEnd)
+      req.off("error", onError)
+    }
+    const done = (effect: Effect.Effect<Record<string, unknown>, SandboxPreviewError>) => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resume(effect)
+    }
+    const onData = (chunk: Buffer) => {
       total += chunk.byteLength
       if (total > maxBytes) {
-        reject(new SandboxPreviewError("Request body too large.", 413, "invalid_url"))
+        done(Effect.fail(new SandboxPreviewError("Request body too large.", 413, "invalid_url")))
         req.destroy()
         return
       }
       chunks.push(chunk)
-    })
-    req.on("end", () => {
+    }
+    const onEnd = () => {
       const raw = Buffer.concat(chunks).toString("utf8").trim()
       if (!raw) {
-        resolve({})
+        done(Effect.succeed({}))
         return
       }
       try {
         const parsed: unknown = JSON.parse(raw)
         if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-          reject(new SandboxPreviewError("Expected JSON object body.", 400, "invalid_url"))
+          done(Effect.fail(new SandboxPreviewError("Expected JSON object body.", 400, "invalid_url")))
           return
         }
-        resolve(parsed as Record<string, unknown>)
-      } catch {
-        reject(new SandboxPreviewError("Invalid JSON request body.", 400, "invalid_url"))
+        done(Effect.succeed(parsed as Record<string, unknown>))
+      } catch (err) {
+        recordNonFatalError("preview-manager", err, "readJsonBody.parse")
+        done(Effect.fail(new SandboxPreviewError("Invalid JSON request body.", 400, "invalid_url")))
       }
-    })
-    req.on("error", (err) => reject(err))
+    }
+    const onError = (err: Error) =>
+      done(Effect.fail(new SandboxPreviewError(err.message, 400, "invalid_url")))
+    req.on("data", onData)
+    req.on("end", onEnd)
+    req.on("error", onError)
+    return Effect.sync(cleanup)
   })
+
+const readJsonBody = (req: http.IncomingMessage, maxBytes = 2 * 1024 * 1024): Promise<Record<string, unknown>> =>
+  Effect.runPromise(readJsonBodyEffect(req, maxBytes))
 
 const writeJson = (res: http.ServerResponse, status: number, payload: unknown): void => {
   if (res.writableEnded || res.destroyed) return
@@ -1857,13 +2045,18 @@ export const handleSandboxPreviewRequest = async (
         if (res.writableEnded || res.destroyed) return
         res.write(`event: snapshot\ndata: ${JSON.stringify(snap)}\n\n`)
       })
-      const ping = setInterval(() => {
-        if (res.writableEnded || res.destroyed) return
-        res.write(": ping\n\n")
-      }, 15_000)
-      ping.unref()
+      const pingFiber = Effect.runFork(
+        startPreviewSsePingEffect(() => {
+          if (res.writableEnded || res.destroyed) return false
+          res.write(": ping\n\n")
+          return true
+        }, 15_000)
+      )
+      let cleaned = false
       const cleanup = () => {
-        clearInterval(ping)
+        if (cleaned) return
+        cleaned = true
+        Effect.runFork(Fiber.interrupt(pingFiber))
         unsub()
       }
       req.on("close", cleanup)
@@ -2121,7 +2314,9 @@ export const applyEncryptedCookiesToCdpSession = async (
   }
 
   if (allowedCookies.length > 0) {
-    await cdp.send("Network.enable", {}, cdpSessionId).catch(() => undefined)
+    await cdp.send("Network.enable", {}, cdpSessionId).catch((err) => {
+      recordNonFatalError("preview-manager", err, "applyCookies.networkEnable")
+    })
     await cdp.send("Network.setCookies", { cookies: allowedCookies }, cdpSessionId)
   }
 
@@ -2137,7 +2332,10 @@ export const applyEncryptedCookiesToCdpSession = async (
         },
         cdpSessionId
       )
-      .catch(() => null)
+      .catch((err) => {
+        recordNonFatalError("preview-manager", err, "applyCookies.localStorage")
+        return null
+      })
     if (typeof evalRes?.result?.value === "number") {
       appliedStorageKeys = evalRes.result.value
     }
@@ -2160,7 +2358,9 @@ export const exportCdpSessionCookies = async (
   cdpSessionId: string,
   policy: ExternalAuthBrowserPolicy
 ): Promise<BrowserSessionStorageSnapshot> => {
-  await cdp.send("Network.enable", {}, cdpSessionId).catch(() => undefined)
+  await cdp.send("Network.enable", {}, cdpSessionId).catch((err) => {
+    recordNonFatalError("preview-manager", err, "exportCookies.networkEnable")
+  })
   const rawRes = await cdp.send<{
     readonly cookies?: ReadonlyArray<{
       readonly name?: unknown

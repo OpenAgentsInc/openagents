@@ -2,7 +2,8 @@ import { timingSafeEqual } from "node:crypto"
 import { accessSync, constants as fsConstants } from "node:fs"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
-import { Data, Context, Effect, Exit, Layer, Scope } from "effect"
+import { Context, Data, Duration, Effect, Exit, Layer, Option, Scope } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type {
   ApproveRequest,
   StartTurnRequest,
@@ -540,11 +541,12 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
                 if (res.headersSent) {
                   try {
                     res.end()
-                  } catch {
+                  } catch (endErr) {
+                    recordNonFatalError("SandboxBridge", endErr, "loopbackError.end")
                     try {
                       res.destroy()
-                    } catch {
-                      // ignore
+                    } catch (destroyErr) {
+                      recordNonFatalError("SandboxBridge", destroyErr, "loopbackError.destroy")
                     }
                   }
                   return
@@ -556,13 +558,39 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
                 res.end(JSON.stringify({ error: safeMsg }))
               })
             })
-            await new Promise<void>((resolve, reject) => {
-              server.once("error", reject)
-              server.listen(0, "127.0.0.1", () => {
-                server.removeListener("error", reject)
-                resolve()
+            await Effect.runPromise(
+              Effect.callback<void, Error>((resume) => {
+                let settled = false
+                const cleanup = () => {
+                  server.removeListener("error", onError)
+                  server.removeListener("listening", onListening)
+                }
+                const onError = (err: Error) => {
+                  if (settled) return
+                  settled = true
+                  cleanup()
+                  resume(Effect.fail(err))
+                }
+                const onListening = () => {
+                  if (settled) return
+                  settled = true
+                  cleanup()
+                  resume(Effect.void)
+                }
+                server.once("error", onError)
+                server.once("listening", onListening)
+                server.listen(0, "127.0.0.1")
+                return Effect.sync(() => {
+                  settled = true
+                  cleanup()
+                  try {
+                    server.close()
+                  } catch (err) {
+                    recordNonFatalError("SandboxBridge", err, "loopbackListen.interruptClose")
+                  }
+                })
               })
-            })
+            )
             const addr = server.address() as AddressInfo
             loopbackProxy = proxy
             loopbackServer = server
@@ -633,7 +661,9 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
             activeNativeDriver = null
             activeNativeRuntimeKey = ""
             if (drv) {
-              await drv.dispose().catch(() => undefined)
+              await drv.dispose().catch((err) => {
+                recordNonFatalError("SandboxBridge", err, "disposeActiveNativeDriver")
+              })
             }
           }
 
@@ -650,17 +680,18 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
               if (prevScope) {
                 yield* Scope.close(prevScope, Exit.void).pipe(Effect.ignore)
               }
-              yield* Effect.promise(async () => {
-                await disposeActiveNativeDriver()
-                loopbackProxy?.clearAll()
-                loopbackProxy = null
-                const srv = loopbackServer
-                loopbackServer = null
-                loopbackBaseUrl = ""
-                if (srv) {
-                  await new Promise<void>((resolve) => srv.close(() => resolve()))
-                }
-              }).pipe(Effect.ignore)
+              yield* Effect.promise(() => disposeActiveNativeDriver()).pipe(Effect.ignore)
+              loopbackProxy?.clearAll()
+              loopbackProxy = null
+              const srv = loopbackServer
+              loopbackServer = null
+              loopbackBaseUrl = ""
+              if (srv) {
+                yield* Effect.callback<void>((resume) => {
+                  srv.close(() => resume(Effect.void))
+                  return Effect.void
+                }).pipe(Effect.ignore)
+              }
             })
           )
 
@@ -1042,47 +1073,44 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
       init?: { readonly method?: "GET" | "PUT" | "POST"; readonly body?: unknown }
     ): Effect.Effect<T, WorkspaceError> =>
       Effect.tryPromise({
-        try: async () => {
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), timeoutMs)
-          try {
-            const headers: Record<string, string> = {
-              accept: "application/json",
-              ...(init?.body !== undefined ? { "content-type": "application/json" } : {}),
-              ...(config.token.length > 0 ? { "x-oa-sandbox-token": config.token } : {})
-            }
-            const res = await fetchFn(`${base}${urlPath}`, {
-              method: init?.method ?? "GET",
-              headers,
-              ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-              signal: controller.signal
-            })
-            if (!res.ok) {
-              const rawText = await res.text().catch(() => "")
-              const parsedErr = parseBridgeErrorBody(rawText, `Sandbox workspace request failed (${res.status})`)
-              const message = parsedErr.message
-              const code = isWorkspaceErrorCode(parsedErr.code) ? parsedErr.code : undefined
-              const status =
-                res.status === 400 ||
-                res.status === 403 ||
-                res.status === 404 ||
-                res.status === 409 ||
-                res.status === 413 ||
-                res.status === 415 ||
-                res.status === 503 ||
-                res.status === 504
-                  ? res.status
-                  : res.status >= 500
-                    ? 503
-                    : res.status
-              const resolvedCode =
-                code ?? (status >= 500 ? "sandbox_unavailable" : undefined)
-              throw new WorkspaceError(message, status, resolvedCode)
-            }
-            return (await res.json()) as T
-          } finally {
-            clearTimeout(timer)
+        try: async (signal) => {
+          const headers: Record<string, string> = {
+            accept: "application/json",
+            ...(init?.body !== undefined ? { "content-type": "application/json" } : {}),
+            ...(config.token.length > 0 ? { "x-oa-sandbox-token": config.token } : {})
           }
+          const res = await fetchFn(`${base}${urlPath}`, {
+            method: init?.method ?? "GET",
+            headers,
+            ...(init?.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+            signal
+          })
+          if (!res.ok) {
+            const rawText = await res.text().catch((err) => {
+              recordNonFatalError("SandboxBridge", err, "workspace.readErrorBody")
+              return ""
+            })
+            const parsedErr = parseBridgeErrorBody(rawText, `Sandbox workspace request failed (${res.status})`)
+            const message = parsedErr.message
+            const code = isWorkspaceErrorCode(parsedErr.code) ? parsedErr.code : undefined
+            const status =
+              res.status === 400 ||
+              res.status === 403 ||
+              res.status === 404 ||
+              res.status === 409 ||
+              res.status === 413 ||
+              res.status === 415 ||
+              res.status === 503 ||
+              res.status === 504
+                ? res.status
+                : res.status >= 500
+                  ? 503
+                  : res.status
+            const resolvedCode =
+              code ?? (status >= 500 ? "sandbox_unavailable" : undefined)
+            throw new WorkspaceError(message, status, resolvedCode)
+          }
+          return (await res.json()) as T
         },
         catch: (err) => {
           if (err instanceof WorkspaceError) return err
@@ -1096,7 +1124,22 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
             "sandbox_unavailable"
           )
         }
-      })
+      }).pipe(
+        Effect.timeoutOption(Duration.millis(Math.max(1, timeoutMs))),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                new WorkspaceError(
+                  "Cloud sandbox workspace request timed out.",
+                  504,
+                  "sandbox_unavailable"
+                )
+              ),
+            onSome: Effect.succeed
+          })
+        )
+      )
 
     const runRemoteGitAction = (
       sessionId: string,
@@ -1111,78 +1154,79 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
         })
       }
       return Effect.tryPromise({
-        try: async () => {
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), 65_000)
-          try {
-            const res = await fetchFn(`${base}${urlPath}`, {
-              method: "POST",
-              headers: {
-                accept: "text/event-stream, application/json",
-                "content-type": "application/json",
-                ...(config.token.length > 0 ? { "x-oa-sandbox-token": config.token } : {})
-              },
-              body: JSON.stringify(req),
-              signal: controller.signal
+        try: async (signal) => {
+          const res = await fetchFn(`${base}${urlPath}`, {
+            method: "POST",
+            headers: {
+              accept: "text/event-stream, application/json",
+              "content-type": "application/json",
+              ...(config.token.length > 0 ? { "x-oa-sandbox-token": config.token } : {})
+            },
+            body: JSON.stringify(req),
+            signal
+          })
+          const ct = res.headers.get("content-type") ?? ""
+          if (!res.ok) {
+            const rawText = await res.text().catch((err) => {
+              recordNonFatalError("SandboxBridge", err, "gitAction.readErrorBody")
+              return ""
             })
-            const ct = res.headers.get("content-type") ?? ""
-            if (!res.ok) {
-              const rawText = await res.text().catch(() => "")
-              let message = `Sandbox git action failed (${res.status})`
-              let code: WorkspaceError["code"] | undefined = undefined
+            let message = `Sandbox git action failed (${res.status})`
+            let code: WorkspaceError["code"] | undefined = undefined
+            try {
+              const parsed = JSON.parse(rawText) as { error?: unknown; code?: unknown }
+              if (typeof parsed.error === "string" && parsed.error.trim().length > 0) message = parsed.error.trim()
+              if (isWorkspaceErrorCode(parsed.code)) code = parsed.code
+            } catch (parseErr) {
+              recordNonFatalError("SandboxBridge", parseErr, "gitAction.parseError")
+            }
+            throw new WorkspaceError(message, res.status, code)
+          }
+          if (!ct.includes("text/event-stream") || !res.body) {
+            const result = (await res.json()) as WorkspaceGitActionResult
+            for (const line of result.outputLines ?? []) opts.onOutputLine?.(line)
+            return result
+          }
+          const reader = res.body.getReader()
+          const decoder = new TextDecoder()
+          let buf = ""
+          let finalResult: WorkspaceGitActionResult | null = null
+          const collected: Array<WorkspaceGitHookLine> = []
+          while (true) {
+            const { value, done } = await reader.read()
+            if (done) break
+            buf += decoder.decode(value, { stream: true })
+            const frames = buf.split("\n\n")
+            buf = frames.pop() ?? ""
+            for (const frame of frames) {
+              let eventType = "message"
+              let dataStr = ""
+              for (const line of frame.split("\n")) {
+                if (line.startsWith("event:")) eventType = line.slice(6).trim()
+                else if (line.startsWith("data:")) dataStr += line.slice(5).trim()
+              }
+              if (!dataStr) continue
               try {
-                const parsed = JSON.parse(rawText) as { error?: unknown; code?: unknown }
-                if (typeof parsed.error === "string" && parsed.error.trim().length > 0) message = parsed.error.trim()
-                if (isWorkspaceErrorCode(parsed.code)) code = parsed.code
-              } catch { /* ignore */ }
-              throw new WorkspaceError(message, res.status, code)
-            }
-            if (!ct.includes("text/event-stream") || !res.body) {
-              const result = (await res.json()) as WorkspaceGitActionResult
-              for (const line of result.outputLines ?? []) opts.onOutputLine?.(line)
-              return result
-            }
-            const reader = res.body.getReader()
-            const decoder = new TextDecoder()
-            let buf = ""
-            let finalResult: WorkspaceGitActionResult | null = null
-            const collected: Array<WorkspaceGitHookLine> = []
-            while (true) {
-              const { value, done } = await reader.read()
-              if (done) break
-              buf += decoder.decode(value, { stream: true })
-              const frames = buf.split("\n\n")
-              buf = frames.pop() ?? ""
-              for (const frame of frames) {
-                let eventType = "message"
-                let dataStr = ""
-                for (const line of frame.split("\n")) {
-                  if (line.startsWith("event:")) eventType = line.slice(6).trim()
-                  else if (line.startsWith("data:")) dataStr += line.slice(5).trim()
+                const payload = JSON.parse(dataStr)
+                if (eventType === "line") {
+                  const hookLine = payload as WorkspaceGitHookLine
+                  collected.push(hookLine)
+                  opts.onOutputLine?.(hookLine)
+                } else if (eventType === "result") {
+                  finalResult = payload as WorkspaceGitActionResult
                 }
-                if (!dataStr) continue
-                try {
-                  const payload = JSON.parse(dataStr)
-                  if (eventType === "line") {
-                    const hookLine = payload as WorkspaceGitHookLine
-                    collected.push(hookLine)
-                    opts.onOutputLine?.(hookLine)
-                  } else if (eventType === "result") {
-                    finalResult = payload as WorkspaceGitActionResult
-                  }
-                } catch { /* ignore malformed SSE frame */ }
+              } catch (frameErr) {
+                recordNonFatalError("SandboxBridge", frameErr, "gitAction.parseSseFrame")
               }
             }
-            if (finalResult) return finalResult
-            return {
-              ok: false,
-              action: req.action,
-              outputLines: collected,
-              error: "Sandbox git action stream ended unexpectedly",
-              code: "upstream_error" as const
-            }
-          } finally {
-            clearTimeout(timer)
+          }
+          if (finalResult) return finalResult
+          return {
+            ok: false,
+            action: req.action,
+            outputLines: collected,
+            error: "Sandbox git action stream ended unexpectedly",
+            code: "upstream_error" as const
           }
         },
         catch: (err) => {
@@ -1193,7 +1237,22 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
             "sandbox_unavailable"
           )
         }
-      })
+      }).pipe(
+        Effect.timeoutOption(Duration.millis(65_000)),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                new WorkspaceError(
+                  "Cloud sandbox git action timed out.",
+                  504,
+                  "sandbox_unavailable"
+                )
+              ),
+            onSome: Effect.succeed
+          })
+        )
+      )
     }
 
     const buildDiffQueryPath = (sessionId: string, opts?: WorkspaceDiffQueryOptionsCore): string => {
@@ -1267,42 +1326,39 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
       opts?: { readonly method?: "GET" | "POST" | "DELETE"; readonly body?: unknown; readonly timeoutMs?: number }
     ): Effect.Effect<T, PreviewError> =>
       Effect.tryPromise({
-        try: async () => {
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), opts?.timeoutMs ?? 20_000)
-          try {
-            const method = opts?.method ?? "GET"
-            const res = await fetchFn(`${base}${pathname}`, {
-              method,
-              headers: authHeaders(),
-              ...(opts?.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
-              signal: controller.signal
-            })
-            const rawText = await res.text().catch(() => "")
-            let parsed: Record<string, unknown> = {}
-            if (rawText.trim().length > 0) {
-              try {
-                parsed = JSON.parse(rawText) as Record<string, unknown>
-              } catch {
-                // keep empty
-              }
+        try: async (signal) => {
+          const method = opts?.method ?? "GET"
+          const res = await fetchFn(`${base}${pathname}`, {
+            method,
+            headers: authHeaders(),
+            ...(opts?.body !== undefined ? { body: JSON.stringify(opts.body) } : {}),
+            signal
+          })
+          const rawText = await res.text().catch((err) => {
+            recordNonFatalError("SandboxBridge", err, "preview.readBody")
+            return ""
+          })
+          let parsed: Record<string, unknown> = {}
+          if (rawText.trim().length > 0) {
+            try {
+              parsed = JSON.parse(rawText) as Record<string, unknown>
+            } catch (parseErr) {
+              recordNonFatalError("SandboxBridge", parseErr, "preview.parseJson")
             }
-            if (!res.ok) {
-              const code = isPreviewErrorCode(parsed["code"])
-                ? parsed["code"]
-                : res.status >= 500
-                  ? "sandbox_unavailable"
-                  : "upstream_error"
-              const msg =
-                typeof parsed["error"] === "string" && parsed["error"].trim().length > 0
-                  ? parsed["error"].trim()
-                  : `Sandbox preview request failed (HTTP ${res.status})`
-              throw new PreviewError(msg, res.status, code)
-            }
-            return parsed as T
-          } finally {
-            clearTimeout(timer)
           }
+          if (!res.ok) {
+            const code = isPreviewErrorCode(parsed["code"])
+              ? parsed["code"]
+              : res.status >= 500
+                ? "sandbox_unavailable"
+                : "upstream_error"
+            const msg =
+              typeof parsed["error"] === "string" && parsed["error"].trim().length > 0
+                ? parsed["error"].trim()
+                : `Sandbox preview request failed (HTTP ${res.status})`
+            throw new PreviewError(msg, res.status, code)
+          }
+          return parsed as T
         },
         catch: (err) => {
           if (err instanceof PreviewError) return err
@@ -1312,7 +1368,22 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
             "sandbox_unavailable"
           )
         }
-      })
+      }).pipe(
+        Effect.timeoutOption(Duration.millis(Math.max(1, opts?.timeoutMs ?? 20_000))),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                new PreviewError(
+                  "Cloud sandbox preview request timed out.",
+                  504,
+                  "sandbox_unavailable"
+                )
+              ),
+            onSome: Effect.succeed
+          })
+        )
+      )
 
     const previewClient: RemotePreviewClient = {
       discoverServers: (sessionId) =>
@@ -1361,38 +1432,36 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
       timeoutMs = 30_000
     ): Effect.Effect<T, SandboxBridgeError> =>
       Effect.tryPromise({
-        try: async () => {
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), timeoutMs)
-          try {
-            const res = await fetchFn(`${base}${urlPath}`, {
-              method: "POST",
-              headers: authHeaders(),
-              body: JSON.stringify(body),
-              signal: controller.signal
+        try: async (signal) => {
+          const res = await fetchFn(`${base}${urlPath}`, {
+            method: "POST",
+            headers: authHeaders(),
+            body: JSON.stringify(body),
+            signal
+          })
+          if (!res.ok) {
+            const rawText = await res.text().catch((err) => {
+              recordNonFatalError("SandboxBridge", err, "handoff.readErrorBody")
+              return ""
             })
-            if (!res.ok) {
-              const rawText = await res.text().catch(() => "")
-              let message = `Sandbox handoff request failed (${res.status})`
-              if (rawText.trim().length > 0) {
-                try {
-                  const parsed = JSON.parse(rawText) as { error?: unknown }
-                  if (typeof parsed.error === "string" && parsed.error.trim().length > 0) {
-                    message = parsed.error.trim()
-                  }
-                } catch {
-                  message = rawText.slice(0, 240)
+            let message = `Sandbox handoff request failed (${res.status})`
+            if (rawText.trim().length > 0) {
+              try {
+                const parsed = JSON.parse(rawText) as { error?: unknown }
+                if (typeof parsed.error === "string" && parsed.error.trim().length > 0) {
+                  message = parsed.error.trim()
                 }
+              } catch (parseErr) {
+                recordNonFatalError("SandboxBridge", parseErr, "handoff.parseError")
+                message = rawText.slice(0, 240)
               }
-              throw new SandboxBridgeError(
-                message,
-                res.status >= 400 && res.status < 600 ? res.status : 502
-              )
             }
-            return (await res.json()) as T
-          } finally {
-            clearTimeout(timer)
+            throw new SandboxBridgeError(
+              message,
+              res.status >= 400 && res.status < 600 ? res.status : 502
+            )
           }
+          return (await res.json()) as T
         },
         catch: (err) =>
           err instanceof SandboxBridgeError
@@ -1401,7 +1470,21 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
                 `Sandbox handoff request failed: ${err instanceof Error ? err.message : String(err)}`,
                 502
               )
-      })
+      }).pipe(
+        Effect.timeoutOption(Duration.millis(Math.max(1, timeoutMs))),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                new SandboxBridgeError(
+                  `Sandbox handoff request timed out after ${timeoutMs}ms`,
+                  504
+                )
+              ),
+            onSome: Effect.succeed
+          })
+        )
+      )
 
     const handoffClient: RemoteHandoffClient = {
       captureSnapshot: (sessionId, opts) =>
@@ -1432,47 +1515,48 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
       handoff: handoffClient,
       health: () =>
         Effect.tryPromise({
-          try: async () => {
-            const controller = new AbortController()
-            const timer = setTimeout(() => controller.abort(), 5000)
-            try {
-              const res = await fetchFn(`${base}/health`, {
-                headers: authHeaders(),
-                signal: controller.signal
-              })
-              if (!res.ok) {
-                return {
-                  mode: "remote_sandbox" as const,
-                  controlPlaneOk: true,
-                  worker: {
-                    binary: base,
-                    source: "remote_sandbox",
-                    ready: false,
-                    label: `Sandbox bridge returned HTTP ${res.status}`
-                  }
-                }
-              }
-              const data = (await res.json()) as Record<string, unknown>
-              const rawCached = Array.isArray(data["cachedRepos"])
-                ? data["cachedRepos"].filter((x): x is string => typeof x === "string")
-                : []
+          try: async (signal) => {
+            const res = await fetchFn(`${base}/health`, {
+              headers: authHeaders(),
+              signal
+            })
+            if (!res.ok) {
               return {
                 mode: "remote_sandbox" as const,
                 controlPlaneOk: true,
-                cachedRepos: rawCached,
                 worker: {
                   binary: base,
                   source: "remote_sandbox",
-                  ready: data["ok"] === true,
-                  label: typeof data["label"] === "string" ? data["label"] : "Remote Linux sandbox"
+                  ready: false,
+                  label: `Sandbox bridge returned HTTP ${res.status}`
                 }
               }
-            } finally {
-              clearTimeout(timer)
+            }
+            const data = (await res.json()) as Record<string, unknown>
+            const rawCached = Array.isArray(data["cachedRepos"])
+              ? data["cachedRepos"].filter((x): x is string => typeof x === "string")
+              : []
+            return {
+              mode: "remote_sandbox" as const,
+              controlPlaneOk: true,
+              cachedRepos: rawCached,
+              worker: {
+                binary: base,
+                source: "remote_sandbox",
+                ready: data["ok"] === true,
+                label: typeof data["label"] === "string" ? data["label"] : "Remote Linux sandbox"
+              }
             }
           },
           catch: () => new SandboxBridgeError("unreachable", 503)
         }).pipe(
+          Effect.timeoutOption(Duration.millis(5_000)),
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.fail(new SandboxBridgeError("timeout", 504)),
+              onSome: Effect.succeed
+            })
+          ),
           Effect.catch(() =>
             Effect.succeed({
               mode: "remote_sandbox" as const,
@@ -1617,7 +1701,9 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
               const r = readerRef
               readerRef = null
               if (r) {
-                void r.cancel().catch(() => undefined)
+                void r.cancel().catch((err) => {
+                  recordNonFatalError("SandboxBridge", err, "closeUpstream.cancelReader")
+                })
               }
               releaseCounters()
             }
@@ -1657,7 +1743,9 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
                 }
               } finally {
                 if (readerRef === reader) readerRef = null
-                await reader.cancel().catch(() => undefined)
+                await reader.cancel().catch((err) => {
+                  recordNonFatalError("SandboxBridge", err, "pump.cancelReader")
+                })
               }
             }
 

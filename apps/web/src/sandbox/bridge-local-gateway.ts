@@ -5,7 +5,9 @@
  *
  * Pure Node + erasable TypeScript (`node --experimental-strip-types` safe).
  */
+import { Effect } from "effect"
 import type http from "node:http"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   applySideEffectEventToEntries,
   buildSideEffectLedger,
@@ -26,8 +28,10 @@ import {
 } from "./bridge-git-hydration.ts"
 import {
   BRIDGE_BOOT_ID,
+  bridgeLogError,
   canUseConvexForAccount,
   convexBridge,
+  fetchBridgeWithTimeoutEffect,
   findWorkerByDesktopSecret,
   isBridgePersisting,
   isLoopbackAddress,
@@ -138,7 +142,7 @@ export const persistSideEffectEventImmediately = async (
       live.sideEffectLedger = applySideEffectEventToEntries(live.sideEffectLedger, ev)
       return true
     } catch (err) {
-      console.error(
+      bridgeLogError(
         `[bridge] convex side-effect persist failed session=${live.sessionId} kind=${ev.kind}: ${err instanceof Error ? err.message : String(err)}`
       )
       return false
@@ -150,29 +154,35 @@ export const persistSideEffectEventImmediately = async (
   }
   live.sideEffectPersistSeq += 1
   const operation = `sbx_se_${BRIDGE_BOOT_ID}_${ev.turnId}_${ev.kind}_${ev.idempotencyKey.slice(0, 12)}_${live.sideEffectPersistSeq}`
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 10_000)
   try {
-    const res = await fetch(live.callbackUrl, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        ...(TOKEN.length > 0 ? { "x-oa-sandbox-token": TOKEN } : {})
-      },
-      body: JSON.stringify({
-        accountId: live.accountId,
-        conversation: live.sessionId,
-        turn: ev.turnId,
-        operation,
-        model: live.model,
-        workspace: live.cwd,
-        events: [envelope]
-      }),
-      signal: controller.signal
-    })
+    const res = await Effect.runPromise(
+      fetchBridgeWithTimeoutEffect(
+        live.callbackUrl,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...(TOKEN.length > 0 ? { "x-oa-sandbox-token": TOKEN } : {})
+          },
+          body: JSON.stringify({
+            accountId: live.accountId,
+            conversation: live.sessionId,
+            turn: ev.turnId,
+            operation,
+            model: live.model,
+            workspace: live.cwd,
+            events: [envelope]
+          })
+        },
+        10_000
+      )
+    )
     if (!res.ok) {
-      const bodyText = await res.text().catch(() => "")
-      console.error(
+      const bodyText = await res.text().catch((textErr) => {
+        recordNonFatalError("bridge-local-gateway", textErr, "sideEffect.readErrorBody")
+        return ""
+      })
+      bridgeLogError(
         `[bridge] callback side-effect persist failed (${res.status}) session=${live.sessionId} kind=${ev.kind}: ${bodyText.slice(0, 200)}`
       )
       return false
@@ -186,18 +196,16 @@ export const persistSideEffectEventImmediately = async (
       ) {
         live.lastPersistedEventId = data.lastEventId
       }
-    } catch {
-      // ignore non-json body
+    } catch (jsonErr) {
+      recordNonFatalError("bridge-local-gateway", jsonErr, "sideEffect.parseJson")
     }
     live.sideEffectLedger = applySideEffectEventToEntries(live.sideEffectLedger, ev)
     return true
   } catch (err) {
-    console.error(
+    bridgeLogError(
       `[bridge] callback side-effect persist error session=${live.sessionId} kind=${ev.kind}: ${err instanceof Error ? err.message : String(err)}`
     )
     return false
-  } finally {
-    clearTimeout(timer)
   }
 }
 

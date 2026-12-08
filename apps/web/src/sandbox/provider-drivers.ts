@@ -11,6 +11,7 @@
  * Strictly zero external dependencies (Node built-ins + zero-dep `src/shared/*`)
  * so it runs inside `Dockerfile.sandbox` under `node --experimental-strip-types`.
  */
+import { Data, Duration, Effect, Option } from "effect"
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import fs from "node:fs"
@@ -118,79 +119,114 @@ const trackChildLifecycle = (proc: ChildProcessWithoutNullStreams): void => {
   })
 }
 
-const killChildGracefully = (child: ChildProcessWithoutNullStreams | null): Promise<void> =>
-  new Promise((resolve) => {
-    if (!child || closedChildren.has(child) || child.pid === undefined) {
-      resolve()
+export const killChildGracefullyEffect = (
+  child: Pick<
+    ChildProcessWithoutNullStreams,
+    "pid" | "exitCode" | "signalCode" | "kill" | "once" | "removeListener"
+  > | null,
+  opts?: {
+    readonly termDelayMs?: number | undefined
+    readonly killDelayMs?: number | undefined
+    readonly postCloseDelayMs?: number | undefined
+  }
+): Effect.Effect<void> =>
+  Effect.gen(function*() {
+    if (
+      !child ||
+      closedChildren.has(child as ChildProcessWithoutNullStreams) ||
+      child.pid === undefined
+    ) {
       return
     }
+    const termDelayMs = Math.max(1, opts?.termDelayMs ?? 250)
+    const killDelayMs = Math.max(termDelayMs + 1, opts?.killDelayMs ?? 1_500)
+    const postCloseDelayMs = Math.max(1, opts?.postCloseDelayMs ?? 500)
+
+    const waitClose = Effect.callback<void>((resume) => {
+      let settled = false
+      const onClose = () => {
+        if (settled) return
+        settled = true
+        child.removeListener("close", onClose)
+        resume(Effect.void)
+      }
+      child.once("close", onClose)
+      return Effect.sync(() => {
+        settled = true
+        child.removeListener("close", onClose)
+      })
+    })
+
     const alreadyExited = child.exitCode !== null || child.signalCode !== null
-
-    let done = false
-    let termTimer: ReturnType<typeof setTimeout> | null = null
-    let killTimer: ReturnType<typeof setTimeout> | null = null
-    let postCloseFallbackTimer: ReturnType<typeof setTimeout> | null = null
-
-    const finish = () => {
-      if (done) return
-      done = true
-      if (termTimer) clearTimeout(termTimer)
-      if (killTimer) clearTimeout(killTimer)
-      if (postCloseFallbackTimer) clearTimeout(postCloseFallbackTimer)
-      child.removeListener("close", finish)
-      child.removeListener("exit", onExit)
-      resolve()
-    }
-
-    const startPostCloseFallback = () => {
-      if (done || postCloseFallbackTimer !== null) return
-      // Bounded 500ms post-exit/post-SIGKILL fallback so an orphaned grandchild
-      // holding stdout/stderr open can never deadlock `killChildGracefully`.
-      postCloseFallbackTimer = setTimeout(finish, 500)
-      if (typeof postCloseFallbackTimer.unref === "function") postCloseFallbackTimer.unref()
-    }
-
-    const onExit = () => {
-      if (termTimer) {
-        clearTimeout(termTimer)
-        termTimer = null
-      }
-      if (killTimer) {
-        clearTimeout(killTimer)
-        killTimer = null
-      }
-      startPostCloseFallback()
-    }
-
-    child.once("close", finish)
     if (alreadyExited) {
-      startPostCloseFallback()
+      yield* waitClose.pipe(
+        Effect.timeoutOption(Duration.millis(postCloseDelayMs)),
+        Effect.asVoid
+      )
       return
     }
-    child.once("exit", onExit)
 
-    try {
-      child.kill("SIGINT")
-    } catch (err) { recordNonFatalError("provider-drivers", err) }
-    termTimer = setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) {
-        try {
-          child.kill("SIGTERM")
-        } catch (err) { recordNonFatalError("provider-drivers", err) }
+    const waitExit = Effect.callback<void>((resume) => {
+      let settled = false
+      const onExit = () => {
+        if (settled) return
+        settled = true
+        child.removeListener("exit", onExit)
+        resume(Effect.void)
       }
-    }, 250)
-    if (typeof termTimer.unref === "function") termTimer.unref()
+      child.once("exit", onExit)
+      return Effect.sync(() => {
+        settled = true
+        child.removeListener("exit", onExit)
+      })
+    })
 
-    killTimer = setTimeout(() => {
-      if (child.exitCode === null && child.signalCode === null) {
+    const escalation = Effect.gen(function*() {
+      yield* Effect.sync(() => {
         try {
-          child.kill("SIGKILL")
-        } catch (err) { recordNonFatalError("provider-drivers", err) }
+          child.kill("SIGINT")
+        } catch (err) {
+          recordNonFatalError("provider-drivers", err, "killChild.sigint")
+        }
+      })
+      const exitedBeforeTerm = yield* waitExit.pipe(
+        Effect.timeoutOption(Duration.millis(termDelayMs))
+      )
+      if (Option.isNone(exitedBeforeTerm)) {
+        yield* Effect.sync(() => {
+          if (child.exitCode === null && child.signalCode === null) {
+            try {
+              child.kill("SIGTERM")
+            } catch (err) {
+              recordNonFatalError("provider-drivers", err, "killChild.sigterm")
+            }
+          }
+        })
+        const exitedBeforeKill = yield* waitExit.pipe(
+          Effect.timeoutOption(Duration.millis(Math.max(1, killDelayMs - termDelayMs)))
+        )
+        if (Option.isNone(exitedBeforeKill)) {
+          yield* Effect.sync(() => {
+            if (child.exitCode === null && child.signalCode === null) {
+              try {
+                child.kill("SIGKILL")
+              } catch (err) {
+                recordNonFatalError("provider-drivers", err, "killChild.sigkill")
+              }
+            }
+          })
+        }
       }
-      startPostCloseFallback()
-    }, 1500)
-    if (typeof killTimer.unref === "function") killTimer.unref()
+      // Bounded post-exit / post-SIGKILL fallback so an orphaned grandchild
+      // holding stdout/stderr open can never deadlock `killChildGracefully`.
+      yield* Effect.sleep(Duration.millis(postCloseDelayMs))
+    })
+
+    yield* Effect.raceFirst(waitClose, escalation)
   })
+
+const killChildGracefully = (child: ChildProcessWithoutNullStreams | null): Promise<void> =>
+  Effect.runPromise(killChildGracefullyEffect(child))
 
 const fetchShortLivedToken = async (opts: {
   readonly loopbackBaseUrl: string
@@ -230,8 +266,16 @@ const fetchShortLivedToken = async (opts: {
   }
 }
 
-interface JsonRpcLineTransport {
+export class ProviderDriverRpcError extends Data.TaggedError("ProviderDriverRpcError")<{
+  readonly message: string
+}> {}
+
+export interface JsonRpcLineTransport {
   readonly sendRequest: (method: string, params?: unknown) => Promise<Record<string, unknown>>
+  readonly sendRequestEffect: (
+    method: string,
+    params?: unknown
+  ) => Effect.Effect<Record<string, unknown>, ProviderDriverRpcError>
   readonly sendNotification: (method: string, params?: unknown) => void
   readonly sendResponse: (id: string | number, result: unknown) => void
   readonly sendErrorResponse: (id: string | number, code: number, message: string) => void
@@ -239,7 +283,7 @@ interface JsonRpcLineTransport {
   readonly failAllPending: (reason: string) => void
 }
 
-const createJsonRpcLineTransport = (
+export const createJsonRpcLineTransport = (
   child: ChildProcessWithoutNullStreams,
   onIncoming: (msg: Record<string, unknown>) => void,
   timeoutMs: number
@@ -249,8 +293,7 @@ const createJsonRpcLineTransport = (
     number,
     {
       readonly resolve: (msg: Record<string, unknown>) => void
-      readonly reject: (err: Error) => void
-      readonly timer: ReturnType<typeof setTimeout>
+      readonly reject: (err: ProviderDriverRpcError) => void
     }
   >()
 
@@ -271,7 +314,6 @@ const createJsonRpcLineTransport = (
         if (!hasMethod && typeof id === "number" && pending.has(id)) {
           const entry = pending.get(id)!
           pending.delete(id)
-          clearTimeout(entry.timer)
           entry.resolve(msg)
         } else {
           onIncoming(msg)
@@ -305,32 +347,72 @@ const createJsonRpcLineTransport = (
 
   const failAllPending = (reason: string) => {
     for (const [id, entry] of pending.entries()) {
-      clearTimeout(entry.timer)
       pending.delete(id)
-      entry.reject(new Error(reason))
+      entry.reject(new ProviderDriverRpcError({ message: reason }))
     }
   }
 
-  return {
-    sendRequest: (method, params) =>
-      new Promise<Record<string, unknown>>((resolve, reject) => {
-        if (child.killed || child.exitCode !== null || child.stdin.destroyed || !child.stdin.writable) {
-          reject(new Error(`Cannot send JSON-RPC "${method}": process stdin is closed`))
-          return
-        }
-        const id = nextId++
-        const timer = setTimeout(() => {
+  const sendRequestEffect = (
+    method: string,
+    params?: unknown
+  ): Effect.Effect<Record<string, unknown>, ProviderDriverRpcError> =>
+    Effect.suspend(() => {
+      if (child.killed || child.exitCode !== null || child.stdin.destroyed || !child.stdin.writable) {
+        return Effect.fail(
+          new ProviderDriverRpcError({
+            message: `Cannot send JSON-RPC "${method}": process stdin is closed`
+          })
+        )
+      }
+      const id = nextId++
+      return Effect.callback<Record<string, unknown>, ProviderDriverRpcError>((resume) => {
+        let settled = false
+        const cleanup = () => {
           pending.delete(id)
-          reject(new Error(`JSON-RPC "${method}" timed out after ${timeoutMs}ms`))
-        }, timeoutMs)
-        pending.set(id, { resolve, reject, timer })
+        }
+        pending.set(id, {
+          resolve: (msg) => {
+            if (settled) return
+            settled = true
+            cleanup()
+            resume(Effect.succeed(msg))
+          },
+          reject: (err) => {
+            if (settled) return
+            settled = true
+            cleanup()
+            resume(Effect.fail(err))
+          }
+        })
         writeJson({
           jsonrpc: "2.0",
           id,
           method,
           ...(params !== undefined ? { params } : {})
         })
-      }),
+        return Effect.sync(() => {
+          settled = true
+          cleanup()
+        })
+      }).pipe(
+        Effect.timeoutOption(Duration.millis(Math.max(1, timeoutMs))),
+        Effect.flatMap(
+          Option.match({
+            onNone: () =>
+              Effect.fail(
+                new ProviderDriverRpcError({
+                  message: `JSON-RPC "${method}" timed out after ${timeoutMs}ms`
+                })
+              ),
+            onSome: Effect.succeed
+          })
+        )
+      )
+    })
+
+  return {
+    sendRequest: (method, params) => Effect.runPromise(sendRequestEffect(method, params)),
+    sendRequestEffect,
     sendNotification: (method, params) => {
       writeJson({
         jsonrpc: "2.0",
