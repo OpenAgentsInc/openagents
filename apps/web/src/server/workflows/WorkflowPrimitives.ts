@@ -24,10 +24,14 @@ import {
   Deferred,
   Duration,
   Effect,
+  Layer,
   Option,
+  Ref,
   Result,
   Schedule,
-  Schema
+  Schema,
+  type Scope,
+  Semaphore
 } from "effect"
 import { Activity, DurableClock, DurableDeferred, Workflow, WorkflowEngine } from "effect/workflow"
 import { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
@@ -120,13 +124,15 @@ interface PoolState {
 }
 
 export class ConcurrencyPoolManager {
-  private readonly pools = new Map<string, PoolState>()
+  private readonly poolsRef = Ref.makeUnsafe<Map<string, PoolState>>(new Map())
+  private readonly mutex = Semaphore.makeUnsafe(1)
 
   private getPool(name: string): PoolState {
-    let state = this.pools.get(name)
+    const pools = Ref.getUnsafe(this.poolsRef)
+    let state = pools.get(name)
     if (!state) {
       state = { holders: new Map(), queue: [] }
-      this.pools.set(name, state)
+      pools.set(name, state)
     }
     return state
   }
@@ -140,9 +146,9 @@ export class ConcurrencyPoolManager {
     return true
   }
 
-  private drainPool(poolName: string): Effect.Effect<void> {
+  private drainPoolUnlocked(poolName: string): Effect.Effect<void> {
     return Effect.suspend(() => {
-      const state = this.pools.get(poolName)
+      const state = Ref.getUnsafe(this.poolsRef).get(poolName)
       if (!state) return Effect.void
       const granted: Array<PoolWaiter> = []
       while (state.queue.length > 0) {
@@ -177,97 +183,158 @@ export class ConcurrencyPoolManager {
     return Effect.gen(function*() {
       const limit = Math.max(1, Math.floor(input.limit))
       const holderId = `${input.runId}::${input.stepName}::${randomUUID().slice(0, 8)}`
-      const state = self.getPool(input.pool)
-
-      const hasAhead = input.priority ? false : state.queue.length > 0
-      if (!hasAhead && self.canAdmit(state, limit)) {
-        state.holders.set(holderId, {
-          holderId,
-          runId: input.runId,
-          stepName: input.stepName,
-          limit
+      const outcome = yield* self.mutex.withPermits(1)(
+        Effect.gen(function*() {
+          const state = self.getPool(input.pool)
+          const hasAhead = input.priority ? false : state.queue.length > 0
+          if (!hasAhead && self.canAdmit(state, limit)) {
+            state.holders.set(holderId, {
+              holderId,
+              runId: input.runId,
+              stepName: input.stepName,
+              limit
+            })
+            return { acquired: true as const, queuedAhead: 0, deferred: null, waiter: null }
+          }
+          const deferred = yield* Deferred.make<void>()
+          const waiter: PoolWaiter = {
+            holderId,
+            runId: input.runId,
+            stepName: input.stepName,
+            limit,
+            priority: input.priority === true,
+            deferred
+          }
+          let queuedAhead: number
+          if (waiter.priority) {
+            const idx = state.queue.findIndex((w) => !w.priority)
+            if (idx === -1) {
+              queuedAhead = state.queue.length
+              state.queue.push(waiter)
+            } else {
+              queuedAhead = idx
+              state.queue.splice(idx, 0, waiter)
+            }
+          } else {
+            queuedAhead = state.queue.length
+            state.queue.push(waiter)
+          }
+          yield* self.drainPoolUnlocked(input.pool)
+          return { acquired: false as const, queuedAhead, deferred, waiter }
         })
+      )
+
+      if (outcome.acquired) {
         return { holderId, queuedAhead: 0 }
       }
 
-      const deferred = yield* Deferred.make<void>()
-      const waiter: PoolWaiter = {
-        holderId,
-        runId: input.runId,
-        stepName: input.stepName,
-        limit,
-        priority: input.priority === true,
-        deferred
-      }
-      let queuedAhead: number
-      if (waiter.priority) {
-        // Resumed runs go ahead of normal FIFO waiters, after other priority waiters
-        const idx = state.queue.findIndex((w) => !w.priority)
-        if (idx === -1) {
-          queuedAhead = state.queue.length
-          state.queue.push(waiter)
-        } else {
-          queuedAhead = idx
-          state.queue.splice(idx, 0, waiter)
-        }
-      } else {
-        queuedAhead = state.queue.length
-        state.queue.push(waiter)
-      }
-
-      yield* self.drainPool(input.pool)
-      yield* Deferred.await(deferred).pipe(
+      yield* Deferred.await(outcome.deferred).pipe(
         Effect.onInterrupt(() =>
-          Effect.sync(() => {
-            const idx = state.queue.indexOf(waiter)
-            if (idx >= 0) state.queue.splice(idx, 1)
-            state.holders.delete(holderId)
-          }).pipe(Effect.andThen(self.drainPool(input.pool)))
+          self.mutex.withPermits(1)(
+            Effect.suspend(() => {
+              const state = Ref.getUnsafe(self.poolsRef).get(input.pool)
+              if (state) {
+                const idx = state.queue.indexOf(outcome.waiter)
+                if (idx >= 0) state.queue.splice(idx, 1)
+                state.holders.delete(holderId)
+              }
+              return self.drainPoolUnlocked(input.pool)
+            })
+          )
         )
       )
-      return { holderId, queuedAhead }
+      return { holderId, queuedAhead: outcome.queuedAhead }
     })
   }
 
+  /**
+   * Acquires a pool permit bound to the enclosing `Scope`, guaranteeing release
+   * even on fiber interruption or defect (#14510).
+   */
+  readonly acquireScoped = (input: {
+    readonly pool: string
+    readonly limit: number
+    readonly runId: string
+    readonly stepName: string
+    readonly priority?: boolean | undefined
+  }): Effect.Effect<{ readonly holderId: string; readonly queuedAhead: number }, never, Scope.Scope> =>
+    Effect.acquireRelease(this.acquire(input), (lease) =>
+      this.release(input.pool, lease.holderId)
+    )
+
+  /**
+   * Runs `effect` while holding a concurrency pool permit, guaranteeing permit
+   * release on success, failure, defect, or fiber interruption (#14510).
+   */
+  readonly withPermit = <A, E, R>(
+    input: {
+      readonly pool: string
+      readonly limit: number
+      readonly runId: string
+      readonly stepName: string
+      readonly priority?: boolean | undefined
+    },
+    effect: (lease: { readonly holderId: string; readonly queuedAhead: number }) => Effect.Effect<A, E, R>
+  ): Effect.Effect<A, E, R> =>
+    Effect.acquireUseRelease(
+      this.acquire(input),
+      (lease) => effect(lease),
+      (lease) => this.release(input.pool, lease.holderId)
+    )
+
   readonly release = (pool: string, holderId: string): Effect.Effect<void> =>
-    Effect.suspend(() => {
-      const state = this.pools.get(pool)
-      if (!state) return Effect.void
-      state.holders.delete(holderId)
-      return this.drainPool(pool)
-    })
+    this.mutex.withPermits(1)(
+      Effect.suspend(() => {
+        const state = Ref.getUnsafe(this.poolsRef).get(pool)
+        if (!state) return Effect.void
+        state.holders.delete(holderId)
+        return this.drainPoolUnlocked(pool)
+      })
+    )
 
   readonly releaseAllForRun = (runId: string): Effect.Effect<void> =>
-    Effect.suspend(() => {
-      const affected: Array<string> = []
-      for (const [poolName, state] of this.pools.entries()) {
-        let changed = false
-        for (const [holderId, holder] of state.holders.entries()) {
-          if (holder.runId === runId) {
-            state.holders.delete(holderId)
-            changed = true
+    this.mutex.withPermits(1)(
+      Effect.suspend(() => {
+        const affected: Array<string> = []
+        for (const [poolName, state] of Ref.getUnsafe(this.poolsRef).entries()) {
+          let changed = false
+          for (const [holderId, holder] of state.holders.entries()) {
+            if (holder.runId === runId) {
+              state.holders.delete(holderId)
+              changed = true
+            }
           }
-        }
-        for (let i = state.queue.length - 1; i >= 0; i -= 1) {
-          if (state.queue[i]!.runId === runId) {
-            state.queue.splice(i, 1)
-            changed = true
+          for (let i = state.queue.length - 1; i >= 0; i -= 1) {
+            if (state.queue[i]!.runId === runId) {
+              state.queue.splice(i, 1)
+              changed = true
+            }
           }
+          if (changed) affected.push(poolName)
         }
-        if (changed) affected.push(poolName)
-      }
-      return Effect.forEach(affected, (name) => this.drainPool(name), { discard: true })
-    })
+        return Effect.forEach(affected, (name) => this.drainPoolUnlocked(name), { discard: true })
+      })
+    )
 
   readonly snapshotPool = (
     pool: string
   ): { readonly active: number; readonly queued: number } => {
-    const state = this.pools.get(pool)
+    const state = Ref.getUnsafe(this.poolsRef).get(pool)
     return {
       active: state?.holders.size ?? 0,
       queued: state?.queue.length ?? 0
     }
   }
+}
+
+export class ConcurrencyPoolService extends Context.Service<
+  ConcurrencyPoolService,
+  ConcurrencyPoolManager
+>()("@openagentsinc/web/ConcurrencyPoolService") {
+  static readonly layer: Layer.Layer<ConcurrencyPoolService> = Layer.effect(
+    ConcurrencyPoolService,
+    Effect.sync(() => new ConcurrencyPoolManager())
+  )
 }
 
 // ---- Workflow Signal Broker ----

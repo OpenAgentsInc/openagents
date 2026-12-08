@@ -1,4 +1,5 @@
-// Firm reason: 6 (Short-lived 6-digit / QR pairing store for connecting desktop machines #14351).
+// Firm reason: 6 (Short-lived 6-digit / QR pairing store backed by Effect Ref + Clock + Context.Service #14351 #14510).
+import { Clock, Context, Effect, Layer, Ref } from "effect"
 import crypto from "node:crypto"
 
 export const PAIRING_TTL_MS = 5 * 60 * 1_000
@@ -85,9 +86,24 @@ export const buildPairingQrPayload = (opts: {
   return `openagents://pair?${params.toString()}`
 }
 
+interface PairingStoreState {
+  readonly byCode: Map<string, DesktopPairingRecord>
+  readonly byPollToken: Map<string, DesktopPairingRecord>
+}
+
 export class DesktopPairingStore {
-  private readonly byCode = new Map<string, DesktopPairingRecord>()
-  private readonly byPollToken = new Map<string, DesktopPairingRecord>()
+  private readonly stateRef = Ref.makeUnsafe<PairingStoreState>({
+    byCode: new Map(),
+    byPollToken: new Map()
+  })
+
+  private get byCode(): Map<string, DesktopPairingRecord> {
+    return Ref.getUnsafe(this.stateRef).byCode
+  }
+
+  private get byPollToken(): Map<string, DesktopPairingRecord> {
+    return Ref.getUnsafe(this.stateRef).byPollToken
+  }
 
   private pruneExpired(nowMs: number): void {
     for (const [code, rec] of this.byCode) {
@@ -232,6 +248,45 @@ export class DesktopPairingStore {
       command: rec.approved.command
     }
   }
+
+  readonly initPairingEffect = Effect.fn("DesktopPairingStore.initPairing")(
+    function*(
+      this: DesktopPairingStore,
+      input: DesktopPairingInitInput,
+      opts: { readonly origin: string }
+    ) {
+      const nowMs = yield* Clock.currentTimeMillis
+      return this.initPairing(input, { origin: opts.origin, nowMs })
+    }
+  )
+
+  readonly approvePairingEffect = Effect.fn("DesktopPairingStore.approvePairing")(
+    function*(
+      this: DesktopPairingStore,
+      rawCode: string,
+      credentials: Omit<DesktopPairingApprovedCredentials, "approvedAtMs">
+    ) {
+      const nowMs = yield* Clock.currentTimeMillis
+      return this.approvePairing(rawCode, credentials, nowMs)
+    }
+  )
+
+  readonly claimPairingEffect = Effect.fn("DesktopPairingStore.claimPairing")(
+    function*(this: DesktopPairingStore, rawPollToken: string) {
+      const nowMs = yield* Clock.currentTimeMillis
+      return this.claimPairing(rawPollToken, nowMs)
+    }
+  )
+}
+
+export class DesktopPairingStoreService extends Context.Service<
+  DesktopPairingStoreService,
+  DesktopPairingStore
+>()("@openagentsinc/web/DesktopPairingStoreService") {
+  static readonly layer: Layer.Layer<DesktopPairingStoreService> = Layer.effect(
+    DesktopPairingStoreService,
+    Effect.sync(() => new DesktopPairingStore())
+  )
 }
 
 export const defaultDesktopPairingStore = new DesktopPairingStore()

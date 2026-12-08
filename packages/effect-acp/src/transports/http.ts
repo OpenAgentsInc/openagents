@@ -14,8 +14,12 @@
  *   - Injectable `fetch` for deterministic testing
  */
 import * as Cause from "effect/Cause"
+import * as Clock from "effect/Clock"
+import * as Context from "effect/Context"
 import * as Effect from "effect/Effect"
+import * as Layer from "effect/Layer"
 import * as Queue from "effect/Queue"
+import * as Ref from "effect/Ref"
 import type * as Scope from "effect/Scope"
 import * as Stream from "effect/Stream"
 
@@ -55,14 +59,16 @@ export interface AcpHttpStreamTransport extends AcpTransport {
 // ---- In-Memory Sticky Affinity Cookie Jar ----
 
 export class AcpCookieJar {
-  private readonly cookies = new Map<string, string>()
+  private readonly cookiesRef: Ref.Ref<Map<string, string>>
 
   constructor(initial?: Readonly<Record<string, string>>) {
+    const map = new Map<string, string>()
     if (initial) {
       for (const [k, v] of Object.entries(initial)) {
-        this.cookies.set(k, v)
+        map.set(k, v)
       }
     }
+    this.cookiesRef = Ref.makeUnsafe(map)
   }
 
   ingestResponseHeaders(headers: Headers): void {
@@ -80,7 +86,7 @@ export class AcpCookieJar {
     }
   }
 
-  ingestSetCookieHeader(headerValue: string): void {
+  ingestSetCookieHeader(headerValue: string, nowMs = Date.now()): void {
     const parts = headerValue.split(";").map((p) => p.trim())
     const pair = parts[0]
     if (!pair) return
@@ -98,30 +104,64 @@ export class AcpCookieJar {
         if (Number.isFinite(secs) && secs <= 0) expired = true
       } else if (lower.startsWith("expires=")) {
         const ts = Date.parse(attr.slice("expires=".length))
-        if (Number.isFinite(ts) && ts <= Date.now()) expired = true
+        if (Number.isFinite(ts) && ts <= nowMs) expired = true
       }
     }
 
+    const cookies = Ref.getUnsafe(this.cookiesRef)
     if (expired) {
-      this.cookies.delete(name)
+      cookies.delete(name)
     } else {
-      this.cookies.set(name, value)
+      cookies.set(name, value)
     }
   }
 
+  readonly ingestSetCookieHeaderEffect = Effect.fn("AcpCookieJar.ingestSetCookieHeader")(
+    function*(this: AcpCookieJar, headerValue: string) {
+      const nowMs = yield* Clock.currentTimeMillis
+      this.ingestSetCookieHeader(headerValue, nowMs)
+    }
+  )
+
   toCookieHeader(): string | undefined {
-    if (this.cookies.size === 0) return undefined
-    return [...this.cookies.entries()].map(([k, v]) => `${k}=${v}`).join("; ")
+    const cookies = Ref.getUnsafe(this.cookiesRef)
+    if (cookies.size === 0) return undefined
+    return [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join("; ")
   }
+
+  readonly toCookieHeaderEffect: Effect.Effect<string | undefined> = Effect.sync(() =>
+    this.toCookieHeader()
+  )
 
   snapshot(): Readonly<Record<string, string>> {
-    return Object.fromEntries(this.cookies.entries())
+    return Object.fromEntries(Ref.getUnsafe(this.cookiesRef).entries())
   }
 
+  readonly snapshotEffect: Effect.Effect<Readonly<Record<string, string>>> = Effect.sync(() =>
+    this.snapshot()
+  )
+
   clear(): void {
-    this.cookies.clear()
+    Ref.getUnsafe(this.cookiesRef).clear()
   }
+
+  readonly clearEffect: Effect.Effect<void> = Effect.sync(() => {
+    this.clear()
+  })
 }
+
+export class AcpCookieJarService extends Context.Service<
+  AcpCookieJarService,
+  AcpCookieJar
+>()("@openagentsinc/effect-acp/AcpCookieJarService") {}
+
+export const makeAcpCookieJarLayer = (
+  initial?: Readonly<Record<string, string>>
+): Layer.Layer<AcpCookieJarService> =>
+  Layer.effect(
+    AcpCookieJarService,
+    Effect.sync(() => new AcpCookieJar(initial))
+  )
 
 // ---- SSE Frame Parser ----
 

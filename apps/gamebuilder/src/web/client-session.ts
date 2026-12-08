@@ -4,7 +4,7 @@
  * 4-Bus Web Audio with Streamer Safe Mode + dynamic runtime `WorldContentPack`).
  */
 
-import { Context, Effect, Layer } from "effect"
+import { Effect } from "effect"
 import {
   FixedClock,
   createWebAudioService,
@@ -1474,38 +1474,10 @@ export class GameBuilderClientSession {
     )
   }
 
-  /** Closes active WebSocket & SSE streams cleanly for scoped Effect teardown (#14509). */
   dispose(): void {
-    try {
-      this.sse?.close()
-    } catch {
-      // ignore closed EventSource
-    }
+    try { this.sse?.close() } catch { /* ignore */ }
     this.sse = null
-    try {
-      this.ws?.close(1000, "session_disposed")
-    } catch {
-      // ignore closed WebSocket
-    }
+    try { this.ws?.close(1000, "session_disposed") } catch { /* ignore */ }
     this.ws = null
   }
 }
-
-export class GameBuilderClientSessionService extends Context.Service<
-  GameBuilderClientSessionService,
-  GameBuilderClientSession
->()("@openagentsinc/gamebuilder/GameBuilderClientSessionService") {}
-
-export const makeGameBuilderClientSessionLayer = (
-  session?: GameBuilderClientSession
-): Layer.Layer<GameBuilderClientSessionService> =>
-  Layer.effect(
-    GameBuilderClientSessionService,
-    Effect.acquireRelease(
-      Effect.sync(() => session ?? new GameBuilderClientSession()),
-      (client) =>
-        Effect.sync(() => {
-          client.dispose()
-        })
-    )
-  )

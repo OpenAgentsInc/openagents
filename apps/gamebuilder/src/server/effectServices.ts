@@ -19,20 +19,43 @@ import {
 } from "./parent-permissions.ts"
 import { ResumableTransferStore } from "./resumable-transfer.ts"
 import { TwitchBridgeManager } from "./stream-bridge.ts"
-import { makeWorldManagerLayer, WorldManagerService } from "./world-manager.ts"
+import { WorldManager, type WorldManagerOptions } from "./world-manager.ts"
+
+export class WorldManagerService extends Context.Service<
+  WorldManagerService,
+  WorldManager
+>()("@openagentsinc/gamebuilder/WorldManagerService") {}
+
+/**
+ * Scoped Effect `Layer` providing `WorldManagerService` with guaranteed
+ * `drainAll()` cleanup (flushing worlds and interrupting all `FiberMap` loops)
+ * on `Scope` close (#14509).
+ */
+export const makeWorldManagerLayer = (
+  options: WorldManagerOptions
+): Layer.Layer<WorldManagerService> =>
+  Layer.effect(
+    WorldManagerService,
+    Effect.acquireRelease(
+      Effect.sync(() => new WorldManager(options)),
+      (manager) =>
+        Effect.tryPromise({
+          try: () => manager.drainAll(),
+          catch: (err) => (err instanceof Error ? err.message : String(err))
+        }).pipe(Effect.catch(() => Effect.void))
+    )
+  )
 
 export {
   EmailApiLive,
   GameBuilderServiceError,
   InMemoryNotificationLive,
   makeParentPermissionsLayer,
-  makeWorldManagerLayer,
   NotificationDeliveryError,
   ParentNotificationAdapterService,
   ParentPermissionsEffectService,
   SmsApiLive,
-  WebhookPushLive,
-  WorldManagerService
+  WebhookPushLive
 }
 
 export class LanDiscoveryEffectService extends Context.Service<

@@ -5,7 +5,7 @@
  */
 
 import crypto from "node:crypto"
-import { Context, Duration, Effect, Exit, FiberMap, Layer, PubSub, Schedule, Scope, Stream } from "effect"
+import { Duration, Effect, Exit, FiberMap, PubSub, Schedule, Scope, Stream } from "effect"
 import type WebSocket from "ws"
 import type { InputFrame } from "@openagentsinc/effect-3d/sim"
 import {
@@ -1482,28 +1482,3 @@ export class WorldManager {
     return code
   }
 }
-
-export class WorldManagerService extends Context.Service<
-  WorldManagerService,
-  WorldManager
->()("@openagentsinc/gamebuilder/WorldManagerService") {}
-
-/**
- * Scoped Effect `Layer` providing `WorldManagerService` with guaranteed
- * `drainAll()` cleanup (flushing worlds and interrupting all `FiberMap` loops)
- * on `Scope` close (#14509).
- */
-export const makeWorldManagerLayer = (
-  options: WorldManagerOptions
-): Layer.Layer<WorldManagerService> =>
-  Layer.effect(
-    WorldManagerService,
-    Effect.acquireRelease(
-      Effect.sync(() => new WorldManager(options)),
-      (manager) =>
-        Effect.tryPromise({
-          try: () => manager.drainAll(),
-          catch: (err) => (err instanceof Error ? err.message : String(err))
-        }).pipe(Effect.catch(() => Effect.void))
-    )
-  )

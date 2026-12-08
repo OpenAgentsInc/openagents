@@ -3,7 +3,7 @@ import crypto from "node:crypto"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
-import { Effect } from "effect"
+import { Context, Effect, Layer } from "effect"
 import { makeTurnId } from "@openagentsinc/shared/cloud-wire.ts"
 import type { ConvexAdminClientApi } from "./ConvexAdminClient.ts"
 import type { SessionEventStoreApi } from "./SessionEventStore.ts"
@@ -972,3 +972,18 @@ function readSyncedConversationMessages(
       Effect.orElseSucceed(() => [])
     )
 }
+
+export class SarahArchiveAndSyncService extends Context.Service<
+  SarahArchiveAndSyncService,
+  SarahArchiveAndSyncHelper
+>()("@openagentsinc/web/SarahArchiveAndSyncService") {}
+
+export const makeSarahArchiveAndSyncLayer = (opts?: {
+  readonly archiveRoot?: string | undefined
+  readonly eventStore?: SessionEventStoreApi | null | undefined
+  readonly convexAdmin?: ConvexAdminClientApi | null | undefined
+}): Layer.Layer<SarahArchiveAndSyncService> =>
+  Layer.effect(
+    SarahArchiveAndSyncService,
+    Effect.sync(() => new SarahArchiveAndSyncHelper(opts))
+  )

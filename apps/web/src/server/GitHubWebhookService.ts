@@ -427,42 +427,33 @@ export interface VerifyGitHubWebhookSignatureOptions {
   readonly secret: string
 }
 
-/**
- * Bounded LRU Set of recent `X-GitHub-Delivery` IDs so webhook retries never
- * double-trigger agent turns or duplicate rollups.
- */
+export {
+  makePrFixIterationTrackerLayer,
+  makeWebhookDeliveryDeduplicatorLayer,
+  PrFixIterationTrackerService,
+  WebhookDeliveryDeduplicatorService,
+  type PrFixIterationTrackerApi,
+  type WebhookDeliveryDeduplicatorApi
+} from "./GitHubWebhookStateEffects.ts"
 export class WebhookDeliveryDeduplicator {
   private readonly maxEntries: number
   private readonly seen = new Set<string>()
-
   constructor(maxEntries = DEFAULT_DELIVERY_DEDUPE_CAPACITY) {
     this.maxEntries = Math.max(1, Math.floor(maxEntries))
   }
-
-  get size(): number {
-    return this.seen.size
-  }
-
+  get size(): number { return this.seen.size }
   has(deliveryId: string): boolean {
     const key = deliveryId.trim()
-    if (key.length === 0) return false
-    if (!this.seen.has(key)) return false
-    // Refresh recency for LRU eviction
+    if (key.length === 0 || !this.seen.has(key)) return false
     this.seen.delete(key)
     this.seen.add(key)
     return true
   }
-
-  /**
-   * Returns `true` if the delivery ID is new (and records it), or `false` if it
-   * was already seen (or empty).
-   */
   recordIfNew(deliveryId: string): boolean {
     const key = deliveryId.trim()
     if (key.length === 0) return false
     if (this.seen.has(key)) {
-      this.seen.delete(key)
-      this.seen.add(key)
+      this.seen.delete(key); this.seen.add(key)
       return false
     }
     this.seen.add(key)
@@ -473,10 +464,7 @@ export class WebhookDeliveryDeduplicator {
     }
     return true
   }
-
-  clear(): void {
-    this.seen.clear()
-  }
+  clear(): void { this.seen.clear() }
 }
 
 const defaultDeliveryDeduplicator = new WebhookDeliveryDeduplicator(

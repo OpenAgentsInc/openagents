@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
-import { Data, Context, Effect, Layer } from "effect"
+import { Cache, Clock, Context, Data, Duration, Effect, Layer, Ref } from "effect"
 import {
   pubkeyHexToNpub,
   verifyNostrEvent,
@@ -463,10 +463,11 @@ export interface Nip98VerifiedEvent extends Nip98ParsedEvent {
 }
 
 /**
- * Bounded in-memory NIP-98 replay cache that rejects duplicate event IDs within TTL.
+ * Bounded in-memory NIP-98 replay cache backed by Effect `Ref` that rejects
+ * duplicate event IDs within TTL (#14510).
  */
 export class Nip98ReplayCache {
-  private readonly seen = new Map<string, number>()
+  private readonly seenRef = Ref.makeUnsafe<Map<string, number>>(new Map())
   private readonly maxEntries: number
   private readonly ttlMs: number
 
@@ -476,9 +477,10 @@ export class Nip98ReplayCache {
   }
 
   private evictExpired(nowMs: number): void {
-    for (const [id, expiresAt] of this.seen) {
+    const seen = Ref.getUnsafe(this.seenRef)
+    for (const [id, expiresAt] of seen) {
       if (expiresAt <= nowMs) {
-        this.seen.delete(id)
+        seen.delete(id)
       }
     }
   }
@@ -489,25 +491,79 @@ export class Nip98ReplayCache {
   checkAndRecord(eventId: string, nowMs = Date.now()): boolean {
     const clean = eventId.trim().toLowerCase()
     if (clean.length === 0) return false
-    const existing = this.seen.get(clean)
+    const seen = Ref.getUnsafe(this.seenRef)
+    const existing = seen.get(clean)
     if (existing !== undefined && existing > nowMs) {
       return false
     }
     this.evictExpired(nowMs)
-    if (this.seen.size >= this.maxEntries) {
-      const oldestKey = this.seen.keys().next().value
+    if (seen.size >= this.maxEntries) {
+      const oldestKey = seen.keys().next().value
       if (typeof oldestKey === "string") {
-        this.seen.delete(oldestKey)
+        seen.delete(oldestKey)
       }
     }
-    this.seen.set(clean, nowMs + this.ttlMs)
+    seen.set(clean, nowMs + this.ttlMs)
     return true
   }
 
+  /** Effectful replay check using Effect `Clock.currentTimeMillis` (deterministic under `TestClock`) (#14510). */
+  readonly checkAndRecordEffect = Effect.fn("Nip98ReplayCache.checkAndRecord")(
+    function*(this: Nip98ReplayCache, eventId: string) {
+      const nowMs = yield* Clock.currentTimeMillis
+      return this.checkAndRecord(eventId, nowMs)
+    }
+  )
+
   get size(): number {
-    return this.seen.size
+    return Ref.getUnsafe(this.seenRef).size
   }
 }
+
+export interface Nip98ReplayCacheApi {
+  readonly checkAndRecord: (eventId: string) => Effect.Effect<boolean>
+  readonly clear: Effect.Effect<void>
+}
+
+export class Nip98ReplayCacheService extends Context.Service<
+  Nip98ReplayCacheService,
+  Nip98ReplayCacheApi
+>()("@openagentsinc/web/Nip98ReplayCacheService") {}
+
+/**
+ * Effect `Cache.make`-backed NIP-98 replay cache with bounded capacity and TTL
+ * honoring Effect `Clock` / `TestClock` (#14510).
+ */
+export const makeNip98ReplayCacheLayer = (opts?: {
+  readonly maxEntries?: number | undefined
+  readonly ttlMs?: number | undefined
+}): Layer.Layer<Nip98ReplayCacheService> =>
+  Layer.effect(
+    Nip98ReplayCacheService,
+    Effect.gen(function*() {
+      const capacity = Math.max(16, opts?.maxEntries ?? 4_096)
+      const ttlMs = Math.max(10_000, opts?.ttlMs ?? 180_000)
+      const cache = yield* Cache.make<string, true>({
+        capacity,
+        timeToLive: Duration.millis(ttlMs),
+        lookup: () => Effect.succeed(true as const)
+      })
+      const checkAndRecord = Effect.fn("Nip98ReplayCacheService.checkAndRecord")(function*(
+        eventId: string
+      ) {
+        const clean = eventId.trim().toLowerCase()
+        if (clean.length === 0) return false
+        const alreadySeen = yield* Cache.has(cache, clean)
+        if (alreadySeen) return false
+        yield* Cache.set(cache, clean, true as const)
+        return true
+      })
+      return {
+        checkAndRecord,
+        clear: Cache.invalidateAll(cache)
+      }
+    })
+  )
 
 const normalizeAuthUrl = (raw: string): string | null => {
   try {
