@@ -48,7 +48,10 @@ public struct DeviceKey: Sendable {
 }
 
 public final class DeviceKeys: @unchecked Sendable {
-    public enum Failure: Error { case noKey }
+    public enum Failure: Error {
+        case noKey
+        case invalidHybridProof
+    }
 
     private let store: DeviceKeyStore
     private let enclave: Bool
@@ -87,18 +90,127 @@ public final class DeviceKeys: @unchecked Sendable {
         store.clear()
     }
 
-    // MARK: the proof (auth-device-crypto.coax)
+    // MARK: the proof (runtime/cloud/auth-device-crypto.coax)
 
-    /// What a proof signs: the tag, the method, the whole URL, the time in milliseconds and the
+    /// Hybrid post-quantum `OA-Device-Proof v2` protocol constants matching
+    /// `runtime/cloud/auth-device-crypto.coax` (`ADC_TAG_V2`, `ADC_ALG_HYBRID_V2`, `ADC_MLDSA_CTX`).
+    public static let hybridV2Tag = "OA-Device-Proof-v2"
+    public static let hybridV2Algorithm = "hybrid-p256-mldsa65"
+    public static let hybridV2DomainContext = "OA-Device-Proof-v2"
+    public static let mldsa65PublicKeyHexLength = 3904
+    public static let mldsa65SignatureHexLength = 6618
+
+    /// What a v1 proof signs: the tag, the method, the whole URL, the time in milliseconds and the
     /// refresh token's SHA-256 in hex, one a line.
     public static func message(method: String, url: String, ms: Int64, token: String) -> String {
         "OA-Device-Proof-v1\n\(method)\n\(url)\n\(ms)\n\(hex(Data(SHA256.hash(data: Data(token.utf8)))))"
     }
 
-    /// The `OA-Device-Proof` header's value: "v1 <ms> <signature hex>".
+    /// The v1 `OA-Device-Proof` header's value: "v1 <ms> <signature hex>".
     public static func proof(key: DeviceKey, method: String, url: String, ms: Int64, token: String) throws -> String {
         let signature = try key.sign(Data(message(method: method, url: url, ms: ms, token: token).utf8))
         return "v1 \(ms) \(hex(signature))"
+    }
+
+    /// Canonical v2 hybrid proof message binding BOTH version tag (`OA-Device-Proof-v2`) and
+    /// algorithm identifier (`hybrid-p256-mldsa65`) against downgrade and replay attacks.
+    public static func messageV2(
+        alg: String = hybridV2Algorithm,
+        method: String,
+        url: String,
+        ms: Int64,
+        token: String
+    ) -> String {
+        "\(hybridV2Tag)\n\(alg)\n\(method)\n\(url)\n\(ms)\n\(hex(Data(SHA256.hash(data: Data(token.utf8)))))"
+    }
+
+    /// Formats and validates an `OA-Device-Proof` v2 header value:
+    /// `"v2 <alg> <ms> <es256_sig_hex> <mldsa65_sig_hex>"`.
+    public static func formatProofV2(
+        alg: String = hybridV2Algorithm,
+        ms: Int64,
+        p256SignatureHex: String,
+        mldsa65SignatureHex: String
+    ) throws -> String {
+        guard ms > 0, isValidAlgorithmId(alg) else { throw Failure.invalidHybridProof }
+        guard
+            p256SignatureHex.count >= 16,
+            p256SignatureHex.count <= 144,
+            p256SignatureHex.count % 2 == 0,
+            isLowercaseHex(p256SignatureHex)
+        else {
+            throw Failure.invalidHybridProof
+        }
+        guard
+            mldsa65SignatureHex.count == mldsa65SignatureHexLength,
+            isLowercaseHex(mldsa65SignatureHex)
+        else {
+            throw Failure.invalidHybridProof
+        }
+        return "v2 \(alg) \(ms) \(p256SignatureHex) \(mldsa65SignatureHex)"
+    }
+
+    /// Produces an `OA-Device-Proof` v2 header by signing the canonical v2 message with the
+    /// Secure Enclave / software P-256 `DeviceKey` and combining it with a precomputed ML-DSA-65
+    /// signature hex string (6,618 lowercase hex chars, signed over `messageV2` with context
+    /// `"OA-Device-Proof-v2"`).
+    public static func proofV2(
+        key: DeviceKey,
+        mldsa65SignatureHex: String,
+        method: String,
+        url: String,
+        ms: Int64,
+        token: String,
+        alg: String = hybridV2Algorithm
+    ) throws -> String {
+        let canonical = messageV2(alg: alg, method: method, url: url, ms: ms, token: token)
+        let p256Sig = try key.sign(Data(canonical.utf8))
+        return try formatProofV2(
+            alg: alg,
+            ms: ms,
+            p256SignatureHex: hex(p256Sig),
+            mldsa65SignatureHex: mldsa65SignatureHex
+        )
+    }
+
+    /// Dual-signs an `OA-Device-Proof` v2 header using both the P-256 `DeviceKey` and an ML-DSA-65
+    /// signer callback receiving `(canonicalMessageBytes, domainContextBytes)`.
+    public static func proofV2(
+        key: DeviceKey,
+        mldsa65Signer: (_ message: Data, _ context: Data) throws -> Data,
+        method: String,
+        url: String,
+        ms: Int64,
+        token: String,
+        alg: String = hybridV2Algorithm
+    ) throws -> String {
+        let canonicalBytes = Data(messageV2(alg: alg, method: method, url: url, ms: ms, token: token).utf8)
+        let p256Sig = try key.sign(canonicalBytes)
+        let pqSig = try mldsa65Signer(canonicalBytes, Data(hybridV2DomainContext.utf8))
+        return try formatProofV2(
+            alg: alg,
+            ms: ms,
+            p256SignatureHex: hex(p256Sig),
+            mldsa65SignatureHex: hex(pqSig)
+        )
+    }
+
+    private static func isValidAlgorithmId(_ alg: String) -> Bool {
+        guard !alg.isEmpty, alg.count <= 64 else { return false }
+        for b in alg.utf8 {
+            let ok = (b >= 0x61 && b <= 0x7A) || (b >= 0x30 && b <= 0x39) || b == 0x2D
+            if !ok { return false }
+        }
+        return true
+    }
+
+    private static func isLowercaseHex(_ value: String) -> Bool {
+        guard !value.isEmpty else { return false }
+        for b in value.utf8 {
+            let ok = (b >= 0x30 && b <= 0x39) || (b >= 0x61 && b <= 0x66)
+            if !ok { return false }
+        }
+        return true
     }
 
     public static func hex(_ data: Data) -> String {

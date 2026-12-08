@@ -729,6 +729,7 @@ export const renderDomainWorkspaceScreen = (
         balance: ctx.accountBalance,
         usageSummary: ctx.usageSummary,
         activeTeamName: ctx.activeTeam?.name ?? null,
+        activeTeamId: ctx.effectiveTeamId ?? ctx.activeTeam?.id ?? null,
         nowMs: model.nowMs,
         sessionContextPct: ctx.sessionContextPct,
         voiceAutoSpeak: model.voiceAutoSpeak,

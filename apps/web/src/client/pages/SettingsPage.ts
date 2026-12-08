@@ -2,6 +2,7 @@ import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
+import { ModeStateSchema } from "@openagentsinc/shared/mode.ts"
 import { ActivityLogDisplayMode, AUTO_SETTLE_DEFAULT_INACTIVE_DAYS, ScreenReaderAnnouncerLevel } from "@openagentsinc/shared/thread-hygiene.ts"
 import { formatCompactTokens, formatResetCountdown, formatUsdSpend, type ProviderQuotaSnapshot, quotaToneForPct, UsageSummary } from "@openagentsinc/shared/usage.ts"
 import { normalizeCustomDictionary, parseCustomDictionaryInput } from "@openagentsinc/shared/voice.ts"
@@ -36,6 +37,7 @@ import { ConnectedBrowserSessionsSection } from "../components/ConnectedBrowserS
 import { ConnectedConsumerAppsSection } from "../components/ConnectedConsumerAppsSection.ts"
 import { ConnectedRuntimesSection } from "../components/ConnectedRuntimesSection.ts"
 import { DiagnosticsSettingsPanel } from "../components/DiagnosticsSettingsPanel.ts"
+import { EncryptionSecuritySection } from "../components/EncryptionSecuritySection.ts"
 import { NotificationsSettingsPanel } from "../components/NotificationsSettingsPanel.ts"
 import { SovereignIdentitySection } from "../components/SovereignIdentitySection.ts"
 import { AccountBalanceSummary } from "../queries/WorkspaceQueries.ts"
@@ -94,6 +96,8 @@ export const SettingsPageProps = Schema.Struct({
   balance: Schema.NullOr(AccountBalanceSummary),
   usageSummary: Schema.optional(Schema.NullOr(UsageSummary)),
   activeTeamName: Schema.optional(Schema.NullOr(Schema.String)),
+  activeTeamId: Schema.optional(Schema.NullOr(Schema.String)),
+  modeState: Schema.optional(Schema.NullOr(ModeStateSchema)),
   nowMs: Schema.optional(Schema.Number),
   sessionContextPct: Schema.optional(Schema.Number),
   voiceAutoSpeak: Schema.optional(Schema.Boolean),
@@ -1505,6 +1509,16 @@ export const SettingsPage = Html.component({
                 })
                 : null
             ]
+          }),
+
+          EncryptionSecuritySection(h, {
+            key: "settings-encryption-security",
+            props: {
+              signedIn: props.signedIn,
+              isDesktop: props.isDesktop,
+              teamId: props.activeTeamId ?? null,
+              modeState: props.modeState ?? null
+            }
           }),
 
           extendedUi

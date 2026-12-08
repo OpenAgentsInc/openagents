@@ -95,13 +95,25 @@ class OpenAgentsMessagingService : FirebaseMessagingService() {
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
         MobilePushRegistry.ensureNotificationChannel(applicationContext)
-        val title = message.notification?.title?.trim()?.ifEmpty { null }
-            ?: message.data["title"]?.trim()?.ifEmpty { null }
-            ?: "OpenAgents"
-        val body = message.notification?.body?.trim()?.ifEmpty { null }
-            ?: message.data["body"]?.trim()?.ifEmpty { null }
-            ?: "OpenAgents has an update."
-        val deepLink = message.data["deepLink"]?.trim()?.ifEmpty { null }
+
+        val title: String
+        val body: String
+        val deepLink: String?
+
+        if (OpaqueWakeHandler.isOpaqueWake(message.data)) {
+            val preview = OpaqueWakeHandler.handleIncomingData(message.data) ?: return
+            title = preview.title
+            body = preview.body
+            deepLink = preview.deepLink
+        } else {
+            title = message.notification?.title?.trim()?.ifEmpty { null }
+                ?: message.data["title"]?.trim()?.ifEmpty { null }
+                ?: "OpenAgents"
+            body = message.notification?.body?.trim()?.ifEmpty { null }
+                ?: message.data["body"]?.trim()?.ifEmpty { null }
+                ?: "OpenAgents has an update."
+            deepLink = message.data["deepLink"]?.trim()?.ifEmpty { null }
+        }
 
         val launchIntent = Intent(applicationContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP

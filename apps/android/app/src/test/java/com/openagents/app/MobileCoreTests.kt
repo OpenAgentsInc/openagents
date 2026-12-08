@@ -342,4 +342,80 @@ class MobileCoreTests {
         }
         assertEquals(qrPayload, PairCodeScanActivity.decodeQrFromYuv(yuv, 240, 240))
     }
+
+    @Test
+    fun opaqueWakeHandlerParsesStripsPlaintextAndDispatchesSafely() {
+        val rawWithUnexpectedPlaintext = mapOf(
+            "mode" to "opaque_wake",
+            "conversationId" to "conv_e2ee_42",
+            "eventSeq" to "19",
+            "triggerKind" to "approval_pending",
+            "title" to "LEAKED_TITLE_SHOULD_BE_STRIPPED",
+            "body" to "LEAKED_SECRET_BODY",
+            "threadTitle" to "Top Secret Plan",
+            "toolName" to "bash",
+        )
+
+        assertTrue(OpaqueWakeHandler.isOpaqueWake(rawWithUnexpectedPlaintext))
+        val sanitized = OpaqueWakeHandler.sanitizePayloadMap(rawWithUnexpectedPlaintext)
+        assertEquals(
+            setOf("mode", "conversationId", "eventSeq", "triggerKind"),
+            sanitized.keys,
+        )
+        assertFalse(sanitized.containsKey("title"))
+        assertFalse(sanitized.containsKey("body"))
+        assertFalse(sanitized.containsKey("threadTitle"))
+        assertFalse(sanitized.containsKey("toolName"))
+
+        val parsed = OpaqueWakeHandler.parse(rawWithUnexpectedPlaintext)
+        assertNotNull(parsed)
+        assertEquals("opaque_wake", parsed!!.mode)
+        assertEquals("conv_e2ee_42", parsed.conversationId)
+        assertEquals(19L, parsed.eventSeq)
+        assertEquals("approval_pending", parsed.triggerKind)
+
+        // Default fallback never echoes any unexpected plaintext fields from the FCM payload.
+        OpaqueWakeHandler.onWakeReceived = null
+        val fallback = OpaqueWakeHandler.handleIncomingData(rawWithUnexpectedPlaintext)
+        assertNotNull(fallback)
+        assertEquals("OpenAgents", fallback!!.title)
+        assertFalse(fallback.body.contains("LEAKED"))
+        assertFalse(fallback.body.contains("Top Secret"))
+        assertEquals("openagents://chat/conv_e2ee_42", fallback.deepLink)
+
+        // Registered decryptor hook receives sanitized wake payload and can supply decrypted preview.
+        var seenWake: OpaqueWakePayload? = null
+        try {
+            OpaqueWakeHandler.onWakeReceived = { wake ->
+                seenWake = wake
+                OpaqueWakeNotificationPreview(
+                    title = "Decrypted locally",
+                    body = "Approve command on device",
+                    conversationId = wake.conversationId,
+                    eventSeq = wake.eventSeq,
+                    deepLink = "openagents://chat/${wake.conversationId}",
+                )
+            }
+            val custom = OpaqueWakeHandler.handleIncomingData(rawWithUnexpectedPlaintext)
+            assertEquals(parsed, seenWake)
+            assertEquals("Decrypted locally", custom?.title)
+            assertEquals("Approve command on device", custom?.body)
+
+            // If decryptor throws, fails closed to generic safe preview.
+            OpaqueWakeHandler.onWakeReceived = { throw IllegalStateException("keystore locked") }
+            val recovered = OpaqueWakeHandler.handleIncomingData(rawWithUnexpectedPlaintext)
+            assertNotNull(recovered)
+            assertEquals("OpenAgents", recovered!!.title)
+            assertFalse(recovered.body.contains("LEAKED"))
+        } finally {
+            OpaqueWakeHandler.onWakeReceived = null
+        }
+
+        // Reject malformed or unsafe opaque wake payloads.
+        assertNull(OpaqueWakeHandler.parse(mapOf("mode" to "standard", "conversationId" to "conv_1", "eventSeq" to "1", "triggerKind" to "turn_completed")))
+        assertNull(OpaqueWakeHandler.parse(mapOf("mode" to "opaque_wake", "conversationId" to "../etc/passwd", "eventSeq" to "1", "triggerKind" to "turn_completed")))
+        assertNull(OpaqueWakeHandler.parse(mapOf("mode" to "opaque_wake", "conversationId" to "conv_1", "eventSeq" to "-5", "triggerKind" to "turn_completed")))
+        assertNull(OpaqueWakeHandler.parse(mapOf("mode" to "opaque_wake", "conversationId" to "conv_1", "eventSeq" to "not_a_num", "triggerKind" to "turn_completed")))
+        assertNull(OpaqueWakeHandler.parse(mapOf("mode" to "opaque_wake", "conversationId" to "conv_1", "eventSeq" to "1", "triggerKind" to "bad trigger!")))
+    }
 }
