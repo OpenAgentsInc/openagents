@@ -226,6 +226,7 @@ export const AppModel = Schema.Struct({
   previewSession: Schema.NullOr(PreviewSessionSnapshotSchema),
   paletteOpen: Schema.Boolean,
   projectOverviewOpen: Schema.Boolean,
+  threadRightSidebarOpen: Schema.Boolean,
   projectSettingsOpen: Schema.Boolean,
   activeEnvId: Schema.NullOr(Schema.String),
   unsavedDraftSessionId: Schema.NullOr(Schema.String),
@@ -374,6 +375,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   ReceivedDesktopMenuAction: { action: Schema.String },
   OpenedProjectWorkspace: { projectId: Schema.String },
   ToggledProjectOverview: {},
+  ToggledThreadRightSidebar: {},
   OpenedProjectOverview: {},
   ClosedProjectOverview: {},
   OpenedProjectSettings: {},
@@ -743,6 +745,7 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     paletteOpen: false,
     // Open on desktop by default: two-pane Project Chat + status-grouped Threads/Context/Scheduled.
     projectOverviewOpen: true,
+    threadRightSidebarOpen: true,
     projectSettingsOpen: false,
     activeEnvId: null,
     unsavedDraftSessionId: null,

@@ -485,7 +485,8 @@ export const App = AppSpec.make({
         isUltrawide: ultrawide,
         isWide: Boolean(isWide),
         sidebarOpen: isMobile ? false : $.model.sidebarOpen,
-        projectOverviewOpen: isMobile ? false : $.model.projectOverviewOpen
+        projectOverviewOpen: isMobile ? false : $.model.projectOverviewOpen,
+        threadRightSidebarOpen: isMobile ? false : $.model.threadRightSidebarOpen
       })
       const withTheme =
         savedTheme !== null
@@ -506,7 +507,7 @@ export const App = AppSpec.make({
         ...(isUltrawide !== undefined ? { isUltrawide } : {}),
         ...(isWide !== undefined ? { isWide } : {}),
         ...(isMobile && !$.model.isMobile
-          ? { sidebarOpen: false, projectOverviewOpen: false }
+          ? { sidebarOpen: false, projectOverviewOpen: false, threadRightSidebarOpen: false }
           : {})
       }),
     SelectedModel: ($, { model, providerAccountId, harness }) => {
@@ -1614,7 +1615,9 @@ export const App = AppSpec.make({
       mentionThreadItems,
       promptHistory,
       showZeroCreditsBanner,
-      sessionTitle
+      sessionTitle,
+      sessionContextPct,
+      signedIn: authSignedIn
     }
 
     const domainScreenView = renderDomainWorkspaceScreen(h, model, {

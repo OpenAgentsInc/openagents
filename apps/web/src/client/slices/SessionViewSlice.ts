@@ -966,7 +966,16 @@ export const renderWorkspaceHeader = (
             testId: "toggle-project-overview-btn"
           }
         }
-      : {}),
+      : ctx.onChatScreen && !model.isMobile
+        ? {
+            panelToggle: {
+              open: model.threadRightSidebarOpen,
+              onToggle: AppMessage.ToggledThreadRightSidebar(),
+              label: "sidebar",
+              testId: "toggle-thread-right-sidebar-btn"
+            }
+          }
+        : {}),
     menu: MoreMenu(h, {
       key: "workspace-header-menu",
       label: "More",

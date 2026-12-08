@@ -19,6 +19,10 @@ import { resolveTheme } from "@openagentsinc/ui/tokens"
 import { generateFallbackPromptSuggestions } from "../../acp/normalizer.ts"
 import { ApprovalCard } from "../components/ApprovalCard.ts"
 import { Composer } from "../components/Composer.ts"
+import {
+  extractMessageOutputItems,
+  ThreadRightSidebar
+} from "../components/ThreadRightSidebar.ts"
 import type { PlatformCapabilitiesInfo } from "../services/PlatformCapabilities.ts"
 import { AppMessage, type AppModel, type AppViewH, type DesktopHostSelectSummary } from "./AppTypes.ts"
 import { orderThreadsForDirectJump } from "./KeybindingAndMruSlice.ts"
@@ -66,6 +70,8 @@ export interface SessionChatViewContext {
   readonly promptHistory: ReadonlyArray<PromptHistoryEntry>
   readonly showZeroCreditsBanner: boolean
   readonly sessionTitle: string
+  readonly sessionContextPct: number
+  readonly signedIn: boolean
 }
 
 export const renderActiveSessionChatMain = (
@@ -639,11 +645,65 @@ export const renderActiveSessionChatMain = (
 
     )
 
+  const showThreadRightSidebar =
+    !threadViewColumn &&
+    model.threadRightSidebarOpen &&
+    !model.isMobile &&
+    model.activityLogMode !== "zen"
+  const primaryRepoSlug =
+    effectiveEnvRepos[0]?.slug ??
+    (desktopHost?.folderLabel && desktopHost.folderLabel.trim().length > 0
+      ? desktopHost.folderLabel.trim()
+      : null)
+  const effectiveBranchName =
+    (snapshot?.branchName && snapshot.branchName.trim().length > 0
+      ? snapshot.branchName.trim()
+      : null) ??
+    (desktopHost?.gitBranch && desktopHost.gitBranch.trim().length > 0
+      ? desktopHost.gitBranch.trim()
+      : null) ??
+    (effectiveEnvRepos[0]?.ref && effectiveEnvRepos[0].ref.trim().length > 0
+      ? effectiveEnvRepos[0].ref.trim()
+      : null)
+  const effectiveExecTarget =
+    snapshot?.executionTarget === "desktop" || isDesktop ? ("desktop" as const) : ("cloud" as const)
+  const rightSidebarNode = showThreadRightSidebar
+    ? ThreadRightSidebar(h, {
+        key: `thread-right-sidebar-${model.sessionId}`,
+        props: {
+          sessionId: model.sessionId,
+          signedIn: ctx.signedIn,
+          isEmptyChat,
+          running,
+          ...(snapshot?.status ? { workerStatus: snapshot.status } : {}),
+          executionTarget: effectiveExecTarget,
+          environmentName: effectiveEnvName || "Default",
+          repoSlug: primaryRepoSlug,
+          branchName: effectiveBranchName,
+          contextPct: ctx.sessionContextPct,
+          outputTokens: stats?.outputTokens ?? null,
+          messageCount: displayMessages.length,
+          projectId: effectiveProject?.id ?? snapshot?.projectId ?? null,
+          projectName: effectiveProject?.name ?? headerProject?.name ?? null,
+          messageOutputs: [...extractMessageOutputItems(displayMessages)]
+        },
+        onEmit: {
+          RequestedOpenEnvironments: () => AppMessage.OpenedEnvironments(),
+          RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "general" }),
+          RequestedOpenProject: ({ projectId }) =>
+            AppMessage.OpenedProjectWorkspace({ projectId }),
+          RequestedOpenFiles: () => AppMessage.SelectedThreadView({ view: "files" }),
+          RequestedOpenChanges: () => AppMessage.SelectedThreadView({ view: "changes" }),
+          RequestedOpenExternalUrl: ({ url }) => AppMessage.RequestedMcpAppOpenLink({ url })
+        }
+      })
+    : null
+
   const primaryWithDetailsSidebar = h.div
     .class("flex flex-1 min-w-0 min-h-0 overflow-hidden")
     .children(
       primaryMain,
-      threadViewColumn ? threadViewPane : null
+      threadViewColumn ? threadViewPane : rightSidebarNode
     )
 
   if (model.splitThreadId === null) {

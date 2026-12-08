@@ -136,6 +136,8 @@ export const renderThreadViewPane = (h: AppViewH, model: AppModel, ctx: ThreadVi
 export const threadViewsUpdateHandlers = defineAppUpdateHandlers({
   SelectedThreadView: ($, { view }) => $.evolve({ threadView: view }),
   ToggledThreadViewSplit: ($) => $.evolve({ threadViewSplit: !$.model.threadViewSplit }),
+  ToggledThreadRightSidebar: ($) =>
+    $.evolve({ threadRightSidebarOpen: !$.model.threadRightSidebarOpen }),
   OpenedThreadDoc: ($, { docId }) =>
     $.evolve({
       threadView: "doc" as const,
