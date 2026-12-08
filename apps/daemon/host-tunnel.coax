@@ -39,13 +39,17 @@ HTUN_FT_HOST_TELEMETRY :: cast(u8) 0x08;
 HTUN_FT_P2P_OFFER      :: cast(u8) 0x09;
 HTUN_FT_P2P_ANSWER     :: cast(u8) 0x0a;
 HTUN_FT_P2P_FALLBACK   :: cast(u8) 0x0b;
+HTUN_FT_REKEY          :: cast(u8) 0x0c;
+HTUN_FT_REKEY_ACK      :: cast(u8) 0x0d;
 
 HTUN_FLAG_END_STREAM :: cast(u8) 0x01;
 
-HTUN_MAX_STREAMS    :: 4;
-HTUN_REQ_CAP        :: 524288;
-HTUN_CHUNK_MAX      :: 16384;
-HTUN_FAILOVER_SLOTS :: 32;
+HTUN_MAX_STREAMS     :: 4;
+HTUN_REQ_CAP         :: 524288;
+HTUN_CHUNK_MAX       :: 16384;
+HTUN_FAILOVER_SLOTS  :: 32;
+HTUN_REKEY_MAX_MS    :: 900000;      // 15 minutes
+HTUN_REKEY_MAX_BYTES :: 1073741824;  // 1 GiB
 
 HtunPendingUdpFrame :: struct {
   used: bool;
@@ -86,6 +90,14 @@ HtunSession :: struct {
   h2c_key: [32] u8;
   tx_seq: u64;
   last_rx_seq: u64;
+  rekey_epoch: u32;
+  rekey_pending: bool;
+  rekey_pending_epoch: u32;
+  rekey_pending_c2h_key: [32] u8;
+  rekey_bytes: int;
+  rekey_started_ms: int;
+  rekey_max_bytes: int;
+  rekey_max_ms: int;
   zdr: bool;
   claim_deadline_ms: int;
   idle_timeout_ms: int;
@@ -314,6 +326,75 @@ htun_derive_keys :: (
   return true;
 }
 
+// Ratchets directional ChaCha20-Poly1305 session keys (c2h_key, h2c_key) via RFC 5869 HKDF-SHA256:
+//   next_c2h || next_h2c = HKDF-Expand(
+//     HKDF-Extract(salt = "oa-infer-tunnel-v2:rekey:" || be32(next_epoch), ikm = prev_c2h || prev_h2c),
+//     info = sid_hex || be32(next_epoch),
+//     64
+//   )
+htun_rekey_ratchet :: (
+  prev_c2h: [] u8,
+  prev_h2c: [] u8,
+  sid_hex: [] u8,
+  next_epoch: u32,
+  next_c2h: [] u8,
+  next_h2c: [] u8
+) -> bool {
+  if prev_c2h.count < 32 || prev_h2c.count < 32 || sid_hex.count != 32 ||
+     next_c2h.count < 32 || next_h2c.count < 32 || next_epoch == 0 {
+    return false;
+  }
+  salt: [29] u8;
+  sn := hs_cat(salt[..], 0, "oa-infer-tunnel-v2:rekey:");
+  htun_put_be32(salt[..], sn, next_epoch);
+  sn += 4;
+  ikm: [64] u8;
+  defer { secure_zero(ikm[..]); }
+  for i: 0..<32 { ikm[i] = prev_c2h[i]; ikm[32 + i] = prev_h2c[i]; }
+  prk: [32] u8;
+  defer { secure_zero(prk[..]); }
+  if hkdf_extract_checked(salt[0..<sn], ikm[..], prk[..], false) != SHA_OK {
+    return false;
+  }
+  info: [36] u8;
+  for i: 0..<32 { info[i] = sid_hex[i]; }
+  htun_put_be32(info[..], 32, next_epoch);
+  okm: [64] u8;
+  defer { secure_zero(okm[..]); }
+  if hkdf_expand_checked(prk[..], info[..], okm[..], 64, false) != SHA_OK {
+    return false;
+  }
+  for i: 0..<32 { next_c2h[i] = okm[i]; next_h2c[i] = okm[32 + i]; }
+  return true;
+}
+
+// Returns true when the current AEAD session key epoch has exceeded the configured
+// time (default 15 min) or byte (default 1 GiB) rekey threshold.
+htun_should_rekey :: (sess: [] HtunSession, now_ms: int) -> bool {
+  if !sess[0].claimed || sess[0].rekey_pending { return false; }
+  if sess[0].rekey_epoch >= 0xffffffff { return false; }
+  max_b := ifx sess[0].rekey_max_bytes > 0 then sess[0].rekey_max_bytes else HTUN_REKEY_MAX_BYTES;
+  max_t := ifx sess[0].rekey_max_ms > 0 then sess[0].rekey_max_ms else HTUN_REKEY_MAX_MS;
+  if sess[0].rekey_bytes >= max_b { return true; }
+  if sess[0].rekey_started_ms > 0 && now_ms - sess[0].rekey_started_ms >= max_t { return true; }
+  return false;
+}
+
+// Completes a pending host-initiated rekey once the client sends REKEY_ACK (or simultaneous REKEY):
+// immediately zeroizes the old c2h_key and installs the ratcheted c2h_key.
+htun_complete_pending_rekey :: (sess: [] HtunSession, ack_epoch: u32) -> bool {
+  if !sess[0].rekey_pending || ack_epoch == 0 || ack_epoch != sess[0].rekey_pending_epoch {
+    return false;
+  }
+  secure_zero(sess[0].c2h_key[..]);
+  for i: 0..<32 { sess[0].c2h_key[i] = sess[0].rekey_pending_c2h_key[i]; }
+  secure_zero(sess[0].rekey_pending_c2h_key[..]);
+  sess[0].rekey_pending = false;
+  sess[0].rekey_epoch = ack_epoch;
+  sess[0].rekey_pending_epoch = 0;
+  return true;
+}
+
 // Computes Phase-1 Host Confirm MAC:
 //   HMAC-SHA256(h2c_key, "oa-infer-tunnel-v1:confirm:" || sid_hex(32) || host_pk(32) || client_pk(32))
 htun_confirm_mac :: (
@@ -487,6 +568,11 @@ htun_handle_claim_req :: (sess: [] HtunSession, raw: [] u8, now_ms: int, reply_o
     sess[0].last_rx_seq = 0;
     sess[0].udp_tx_seq = 0;
     sess[0].udp_last_rx_seq = 0;
+    sess[0].rekey_epoch = 0;
+    sess[0].rekey_pending = false;
+    sess[0].rekey_pending_epoch = 0;
+    sess[0].rekey_bytes = 0;
+    sess[0].rekey_started_ms = now_ms;
     sess[0].last_activity_ms = now_ms;
     reply_out[0] = HTUN_MSG_CLAIM_OK;
     if !p2p_hybrid_confirm_mac(sess[0].h2c_key[..], sess[0].sid_hex[..], sess[0].host_pk[..], sess[0].pinned_client_pk[..], reply_out[1..<33]) {
@@ -536,6 +622,11 @@ htun_handle_claim_req :: (sess: [] HtunSession, raw: [] u8, now_ms: int, reply_o
   sess[0].last_rx_seq = 0;
   sess[0].udp_tx_seq = 0;
   sess[0].udp_last_rx_seq = 0;
+  sess[0].rekey_epoch = 0;
+  sess[0].rekey_pending = false;
+  sess[0].rekey_pending_epoch = 0;
+  sess[0].rekey_bytes = 0;
+  sess[0].rekey_started_ms = now_ms;
   sess[0].last_activity_ms = now_ms;
 
   reply_out[0] = HTUN_MSG_CLAIM_OK;
@@ -713,6 +804,9 @@ htun_send_enc_ex :: (
         for i: 0..<payload.count { sess[0].p2p_failover[slot].payload[i] = payload[i]; }
       }
       htun_pump_utp_tx(sess, utp_tx_ring, now_us);
+      if frame_type != HTUN_FT_REKEY && frame_type != HTUN_FT_REKEY_ACK {
+        sess[0].rekey_bytes += wire_len;
+      }
       return true;
     }
     // uTP TX window full -> mark direct degraded and fall through to warm WS relay!
@@ -732,7 +826,51 @@ htun_send_enc_ex :: (
     return false;
   }
   if sess[0].p2p_utp_ready { sess[0].p2p_utp[0].relay_frames_tx += 1; }
-  return relay_conn_send_binary(rc, cast(string) wire_scratch[0..<9 + inner_len + 16]);
+  wire_len_ws := 9 + inner_len + 16;
+  sent := relay_conn_send_binary(rc, cast(string) wire_scratch[0..<wire_len_ws]);
+  if sent && frame_type != HTUN_FT_REKEY && frame_type != HTUN_FT_REKEY_ACK {
+    sess[0].rekey_bytes += wire_len_ws;
+  }
+  return sent;
+}
+
+// Initiates a host-side synchronized AEAD session rekey (`HTUN_FT_REKEY`, 0x0c):
+// sends REKEY(next_epoch) under the current h2c_key, immediately zeroizes old h2c_key,
+// switches TX to next_h2c, and retains next_c2h pending client REKEY_ACK (0x0d).
+htun_initiate_rekey :: (
+  rc: [] RelayConn,
+  sess: [] HtunSession,
+  utp_tx_ring: [] u8,
+  now_ms: int,
+  plain_scratch: [] u8,
+  wire_scratch: [] u8
+) -> bool #effects(all) {
+  if !sess[0].claimed || sess[0].rekey_pending || sess[0].rekey_epoch >= 0xffffffff {
+    return false;
+  }
+  next_epoch := sess[0].rekey_epoch + 1;
+  next_c2h: [32] u8;
+  next_h2c: [32] u8;
+  defer { secure_zero(next_c2h[..]); secure_zero(next_h2c[..]); }
+  if !htun_rekey_ratchet(sess[0].c2h_key[..], sess[0].h2c_key[..], sess[0].sid_hex[..], next_epoch, next_c2h[..], next_h2c[..]) {
+    return false;
+  }
+  ep_buf: [4] u8;
+  htun_put_be32(ep_buf[..], 0, next_epoch);
+  if !htun_send_enc(rc, sess, utp_tx_ring, 0, HTUN_FT_REKEY, 0, cast(string) ep_buf[..], plain_scratch, wire_scratch) {
+    return false;
+  }
+  // Immediately zeroize old h2c_key and install next_h2c for all subsequent TX frames.
+  secure_zero(sess[0].h2c_key[..]);
+  for i: 0..<32 {
+    sess[0].h2c_key[i] = next_h2c[i];
+    sess[0].rekey_pending_c2h_key[i] = next_c2h[i];
+  }
+  sess[0].rekey_pending = true;
+  sess[0].rekey_pending_epoch = next_epoch;
+  sess[0].rekey_bytes = 0;
+  sess[0].rekey_started_ms = now_ms;
+  return true;
 }
 
 htun_send_enc :: (
@@ -924,6 +1062,7 @@ htun_write_telemetry_json :: (h: [] HsHost, gw: [] HiGateway, fl: [] FlHost, ses
   jo_key(o[..], "queueDepth"); jo_int(o[..], 0);
   jo_key(o[..], "transport"); jo_str(o[..], "e2ee_tunnel");
   jo_key(o[..], "kexMode"); jo_str(o[..], ifx sess[0].kex_mode == P2P_KEX_MODE_HYBRID_MLKEM768_V2 then "hybrid_x25519_mlkem768_v2" else "x25519_v1");
+  jo_key(o[..], "rekeyEpoch"); jo_int(o[..], cast(int) sess[0].rekey_epoch);
   jo_key(o[..], "zdr"); jo_bool(o[..], sess[0].zdr);
   att_s := ifx sess[0].natt_kind > 0 then cast(string) sess[0].att_kind[0..<sess[0].natt_kind] else "none";
   jo_key(o[..], "attestationKind"); jo_str(o[..], att_s);
@@ -1117,6 +1256,7 @@ htun_emit_upstream_resp_head :: (
 }
 
 // Dispatches a decrypted inner Phase-2 frame arriving from EITHER WS relay or Direct-UDP uTP.
+// Returns false on protocol/rekey violation (caller must tear down session fail-closed).
 htun_handle_inner_frame :: (
   rc: [] RelayConn,
   h: [] HsHost,
@@ -1128,8 +1268,46 @@ htun_handle_inner_frame :: (
   payload_s: string,
   plain_scratch: [] u8,
   wire_scratch: [] u8
-) #effects(all) {
-  if pf.frame_type == HTUN_FT_PING {
+) -> bool #effects(all) {
+  if pf.frame_type == HTUN_FT_REKEY {
+    if pf.payload_len != 4 { return false; }
+    ep_raw: [4] u8;
+    for i: 0..<4 { ep_raw[i] = payload_s[i]; }
+    req_epoch := htun_get_be32(ep_raw[..], 0);
+    if sess[0].rekey_pending {
+      // Simultaneous crossing REKEY(next_epoch): client already switched TX; complete RX switch now.
+      return htun_complete_pending_rekey(sess, req_epoch);
+    }
+    if req_epoch == 0 || req_epoch != sess[0].rekey_epoch + 1 {
+      return false;
+    }
+    next_c2h: [32] u8;
+    next_h2c: [32] u8;
+    defer { secure_zero(next_c2h[..]); secure_zero(next_h2c[..]); }
+    if !htun_rekey_ratchet(sess[0].c2h_key[..], sess[0].h2c_key[..], sess[0].sid_hex[..], req_epoch, next_c2h[..], next_h2c[..]) {
+      return false;
+    }
+    // Acknowledge under current h2c_key before switching both directions and zeroizing old keys!
+    if !htun_send_enc(rc, sess, utp_tx_ring, 0, HTUN_FT_REKEY_ACK, 0, payload_s, plain_scratch, wire_scratch) {
+      return false;
+    }
+    secure_zero(sess[0].c2h_key[..]);
+    secure_zero(sess[0].h2c_key[..]);
+    for i: 0..<32 {
+      sess[0].c2h_key[i] = next_c2h[i];
+      sess[0].h2c_key[i] = next_h2c[i];
+    }
+    sess[0].rekey_epoch = req_epoch;
+    sess[0].rekey_bytes = 0;
+    sess[0].rekey_started_ms = cxsock_now_ms();
+    return true;
+  } else if pf.frame_type == HTUN_FT_REKEY_ACK {
+    if pf.payload_len != 4 { return false; }
+    ep_raw: [4] u8;
+    for i: 0..<4 { ep_raw[i] = payload_s[i]; }
+    ack_epoch := htun_get_be32(ep_raw[..], 0);
+    return htun_complete_pending_rekey(sess, ack_epoch);
+  } else if pf.frame_type == HTUN_FT_PING {
     _ = htun_send_enc(rc, sess, utp_tx_ring, 0, HTUN_FT_PONG, 0, payload_s, plain_scratch, wire_scratch);
   } else if pf.frame_type == HTUN_FT_P2P_FALLBACK {
     // Client reported mid-stream UDP failure -> replay un-delivered frames over warm WS relay!
@@ -1272,6 +1450,7 @@ htun_handle_inner_frame :: (
       }
     }
   }
+  return true;
 }
 
 // CLI subcommand: `openagents-host infer share --ephemeral [--relay URL] [--upstream-port 8093] ...`
@@ -1288,6 +1467,10 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
   if idle_s < 10 { idle_s = 1800; }
   ttl_s := hs_atoi(args_value(args, "--ttl", "14400"));
   if ttl_s < 10 { ttl_s = 14400; }
+  rekey_max_bytes := hs_atoi(args_value(args, "--rekey-max-bytes", "1073741824"));
+  if rekey_max_bytes < 256 { rekey_max_bytes = HTUN_REKEY_MAX_BYTES; }
+  rekey_max_ms := hs_atoi(args_value(args, "--rekey-max-ms", "900000"));
+  if rekey_max_ms < 50 { rekey_max_ms = HTUN_REKEY_MAX_MS; }
   zdr := !args_has(args, "--no-zdr");
   lbl := args_value(args, "--label", "cloud-gpu");
   att_kind_arg := args_value(args, "--attestation-kind", "none");
@@ -1323,6 +1506,8 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
   for i: 0..<HTUN_MAX_STREAMS { sess[0].streams[i].upstream_fd = -1; }
   sess[0].p2p_udp_fd = -1;
   sess[0].upstream_port = up_port;
+  sess[0].rekey_max_bytes = rekey_max_bytes;
+  sess[0].rekey_max_ms = rekey_max_ms;
   sess[0].zdr = zdr;
   sess[0].pqc_enabled = pqc_enabled;
   sess[0].require_pqc = require_pqc;
@@ -1461,6 +1646,7 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
     secure_zero(sess[0].claim_secret_hex[..]);
     secure_zero(sess[0].c2h_key[..]);
     secure_zero(sess[0].h2c_key[..]);
+    secure_zero(sess[0].rekey_pending_c2h_key[..]);
     secure_zero(sess[0].p2p_expect_cli_mac[..]);
     secure_zero(sess[0].p2p_host_mac[..]);
     _ = relay_conn_close(rc, WS_CLOSE_NORMAL);
@@ -1502,8 +1688,13 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
         pf := htun_open_frame_path(sess[0].c2h_key[..], 0, sess[0].last_rx_seq, rc[0].text[0..<msg_n], rx_plain[..]);
         if !pf.ok { break; }
         sess[0].last_rx_seq = pf.seq;
+        if pf.frame_type != HTUN_FT_REKEY && pf.frame_type != HTUN_FT_REKEY_ACK {
+          sess[0].rekey_bytes += msg_n;
+        }
         payload_s := cast(string) rx_plain[10..<10 + pf.payload_len];
-        htun_handle_inner_frame(rc, h, gw, fl, sess, utp_tx_ring[..], pf, payload_s, plain_scratch[..], wire_scratch[..]);
+        if !htun_handle_inner_frame(rc, h, gw, fl, sess, utp_tx_ring[..], pf, payload_s, plain_scratch[..], wire_scratch[..]) {
+          break;
+        }
       }
     }
 
@@ -1537,8 +1728,13 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
                 sess[0].p2p_has_peer = true;
                 sess[0].last_activity_ms = now_ms;
                 sess[0].udp_last_rx_seq = pf.seq;
+                if pf.frame_type != HTUN_FT_REKEY && pf.frame_type != HTUN_FT_REKEY_ACK {
+                  sess[0].rekey_bytes += fn;
+                }
                 payload_s := cast(string) rx_plain[10..<10 + pf.payload_len];
-                htun_handle_inner_frame(rc, h, gw, fl, sess, utp_tx_ring[..], pf, payload_s, plain_scratch[..], wire_scratch[..]);
+                if !htun_handle_inner_frame(rc, h, gw, fl, sess, utp_tx_ring[..], pf, payload_s, plain_scratch[..], wire_scratch[..]) {
+                  break;
+                }
               }
             }
           }
@@ -1608,6 +1804,11 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
             _ = htun_send_enc(rc, sess, utp_tx_ring[..], sid, HTUN_FT_RESP_BODY, HTUN_FLAG_END_STREAM, "", plain_scratch[..], wire_scratch[..]);
           }
           htun_close_stream(sess, i);
+        }
+      }
+      if htun_should_rekey(sess, now_ms) {
+        if !htun_initiate_rekey(rc, sess, utp_tx_ring[..], now_ms, plain_scratch[..], wire_scratch[..]) {
+          break;
         }
       }
     }
@@ -1784,4 +1985,51 @@ htun_cmd_share :: (args: [] Args) -> int #effects(all) {
   #assert cb_ct_equal(pq_sess[0].c2h_key[..], cli_c2h2[..]) == CB_MAX64;
   #assert cb_ct_equal(pq_sess[0].h2c_key[..], cli_h2c2[..]) == CB_MAX64;
   #assert crypto_zeroed(pq_sess[0].claim_secret[..]) && crypto_zeroed(pq_sess[0].host_sk[..]) && crypto_zeroed(pq_sess[0].host_mlkem_dk[..]);
+
+  // 7. Wave E1: Periodic 15-min / 1 GiB directional AEAD session rekey ratchet + old-key rejection
+  pq_sess[0].rekey_max_bytes = 4096;
+  pq_sess[0].rekey_max_ms = 900000;
+  #assert !htun_should_rekey(pq_sess[..], 1000);
+  // Time-based trigger at >= 15 min (900_000 ms)
+  #assert htun_should_rekey(pq_sess[..], 1000 + 900000);
+  // Byte-based trigger at >= rekey_max_bytes
+  pq_sess[0].rekey_bytes = 4096;
+  #assert htun_should_rekey(pq_sess[..], 1001);
+
+  // Ratchet epoch 0 -> 1 -> 2 produces distinct keys and rejects epoch 0
+  old_c2h := pq_sess[0].c2h_key;
+  old_h2c := pq_sess[0].h2c_key;
+  e1_c2h: [32] u8; e1_h2c: [32] u8;
+  #assert !htun_rekey_ratchet(old_c2h[..], old_h2c[..], pq_sess[0].sid_hex[..], 0, e1_c2h[..], e1_h2c[..]);
+  #assert htun_rekey_ratchet(old_c2h[..], old_h2c[..], pq_sess[0].sid_hex[..], 1, e1_c2h[..], e1_h2c[..]);
+  #assert cb_ct_equal(e1_c2h[..], old_c2h[..]) != CB_MAX64;
+  #assert cb_ct_equal(e1_h2c[..], old_h2c[..]) != CB_MAX64;
+  #assert cb_ct_equal(e1_c2h[..], e1_h2c[..]) != CB_MAX64;
+
+  // Pending rekey completion installs new c2h_key and zeroizes pending buffer
+  for i: 0..<32 { pq_sess[0].rekey_pending_c2h_key[i] = e1_c2h[i]; }
+  pq_sess[0].rekey_pending = true;
+  pq_sess[0].rekey_pending_epoch = 1;
+  #assert !htun_complete_pending_rekey(pq_sess[..], 2);
+  #assert htun_complete_pending_rekey(pq_sess[..], 1);
+  #assert pq_sess[0].rekey_epoch == 1 && !pq_sess[0].rekey_pending;
+  #assert cb_ct_equal(pq_sess[0].c2h_key[..], e1_c2h[..]) == CB_MAX64;
+  #assert crypto_zeroed(pq_sess[0].rekey_pending_c2h_key[..]);
+
+  // Frame encrypted with OLD epoch-0 c2h_key MUST fail authentication under epoch-1 c2h_key!
+  stale_wire: [256] u8;
+  swn := htun_seal_frame(old_c2h[..], 2, 1, HTUN_FT_PING, 0, mbytes[0..<8], pscr[..], stale_wire[..]);
+  #assert swn > 0;
+  #assert !htun_open_frame(pq_sess[0].c2h_key[..], 1, stale_wire[0..<swn], pout[..]).ok;
+  // Frame encrypted with NEW epoch-1 c2h_key decrypts cleanly!
+  fresh_wire: [256] u8;
+  fwn := htun_seal_frame(e1_c2h[..], 2, 1, HTUN_FT_PING, 0, mbytes[0..<8], pscr[..], fresh_wire[..]);
+  #assert fwn > 0;
+  #assert htun_open_frame(pq_sess[0].c2h_key[..], 1, fresh_wire[0..<fwn], pout[..]).ok;
+
+  // Epoch 1 -> 2 ratchet differs from epoch 1
+  e2_c2h: [32] u8; e2_h2c: [32] u8;
+  #assert htun_rekey_ratchet(e1_c2h[..], e1_h2c[..], pq_sess[0].sid_hex[..], 2, e2_c2h[..], e2_h2c[..]);
+  #assert cb_ct_equal(e2_c2h[..], e1_c2h[..]) != CB_MAX64;
+  #assert cb_ct_equal(e2_h2c[..], e1_h2c[..]) != CB_MAX64;
 }

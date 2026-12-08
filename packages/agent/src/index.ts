@@ -56,6 +56,9 @@ export {
 } from "./q/remoteQwen4Client.ts"
 export {
   connectRemoteTunnelInvite,
+  DEFAULT_TUNNEL_REKEY_MAX_BYTES,
+  DEFAULT_TUNNEL_REKEY_MAX_MS,
+  deriveTunnelRekeyKeys,
   RemoteTunnelTransport,
   type ConnectRemoteTunnelOptions,
   type RemoteTunnelKexMode,
@@ -66,6 +69,19 @@ export {
   computeAttestationReportDataSha256,
   type RemoteTunnelHostTelemetry
 } from "./q/remoteTunnelAttestation.ts"
+export {
+  BUILTIN_TEE_TRUSTED_ROOTS,
+  createHardwareTeeQuoteVerifier,
+  verifyHardwareTeeQuote,
+  verifyHardwareTeeQuoteDetailed,
+  type RejectedTeeQuoteResult,
+  type TeeQuoteClaim,
+  type TeeQuoteErrorCode,
+  type TeeQuoteKind,
+  type TeeQuoteVerificationResult,
+  type VerifiedTeeQuoteResult,
+  type VerifyHardwareTeeQuoteOptions
+} from "./q/teeQuoteVerifier.ts"
 export {
   makeRemoteHostExecutionWorld,
   RemoteHostTailnetRpcClient,

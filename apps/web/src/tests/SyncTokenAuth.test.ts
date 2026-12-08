@@ -14,14 +14,17 @@ import { SessionHub } from "../server/SessionHub.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import {
   clampSyncJwtTtlSeconds,
+  computeEd25519Kid,
   computeRsaKid,
   DEFAULT_SYNC_JWT_AUDIENCE,
   DEFAULT_SYNC_JWT_ISSUER,
   DEFAULT_SYNC_JWT_TTL_SECONDS,
+  extractEd25519PublicJwk,
   extractRsaPublicJwk,
   MAX_SYNC_JWT_TTL_SECONDS,
   MIN_SYNC_JWT_TTL_SECONDS,
   parseExtraPublicJwks,
+  parseSyncJwtAlg,
   SyncTokenService,
   verifySyncToken
 } from "../server/SyncTokenService.ts"
@@ -107,8 +110,10 @@ describe("Option A1 SyncTokenService (RS256 Custom JWT, JWKS & Rotation)", () =>
       assert.strictEqual(k.kty, "RSA")
       assert.strictEqual(k.use, "sig")
       assert.strictEqual(k.alg, "RS256")
-      assert.isTrue(k.n.length > 100)
-      assert.isTrue(k.e.length >= 2)
+      if (k.kty === "RSA") {
+        assert.isTrue(k.n.length > 100)
+        assert.isTrue(k.e.length >= 2)
+      }
       assert.isUndefined((k as unknown as Record<string, unknown>)["d"])
     }
     assert.deepStrictEqual(jwks.keys[1], pubA)
@@ -447,6 +452,199 @@ describe("Option A1 SyncTokenService (RS256 Custom JWT, JWKS & Rotation)", () =>
     assert.isFalse(rFail.notifiedConvex)
     assert.isTrue(svcFailingNet.isSessionRevoked("ses_net_err"))
   })
+
+  it("supports Ed25519 (EdDSA) mint/verify, RFC 8037 OKP JWKS export, RS256<->EdDSA rotation, cross-alg confusion refusal, and ML-DSA-65 PQ sidecar proof", async () => {
+    assert.strictEqual(parseSyncJwtAlg(undefined), "RS256")
+    assert.strictEqual(parseSyncJwtAlg("RS256"), "RS256")
+    assert.strictEqual(parseSyncJwtAlg("EdDSA"), "EdDSA")
+    assert.throws(() => parseSyncJwtAlg("HS256"), /Unsupported OA_SYNC_JWT_ALG/i)
+
+    const edPair = generateKeyPairSync("ed25519")
+    const rsaPair = generateKeyPairSync("rsa", { modulusLength: 2048 })
+    const edPem = edPair.privateKey.export({ type: "pkcs8", format: "pem" }).toString()
+    const rsaPem = rsaPair.privateKey.export({ type: "pkcs8", format: "pem" }).toString()
+    const edPubJwk = extractEd25519PublicJwk(edPair.publicKey)
+    const rsaPubJwk = extractRsaPublicJwk(rsaPair.publicKey, "oa-legacy-rsa")
+
+    assert.strictEqual(edPubJwk.kty, "OKP")
+    assert.strictEqual(edPubJwk.crv, "Ed25519")
+    assert.strictEqual(edPubJwk.use, "sig")
+    assert.strictEqual(edPubJwk.alg, "EdDSA")
+    assert.strictEqual(edPubJwk.kid, computeEd25519Kid(edPubJwk.x))
+    assert.isUndefined((edPubJwk as unknown as Record<string, unknown>)["d"])
+
+    // Passing private OKP JWK params in extra JWKS strictly strips `d`
+    const rawPrivateEdJwk = {
+      ...(edPair.privateKey.export({ format: "jwk" }) as Record<string, unknown>),
+      kid: "oa-ed-extra"
+    }
+    const sanitizedMixed = parseExtraPublicJwks(
+      JSON.stringify({ keys: [rawPrivateEdJwk, rsaPubJwk] })
+    )
+    assert.strictEqual(sanitizedMixed.length, 2)
+    assert.strictEqual(sanitizedMixed[0]!.kty, "OKP")
+    assert.isUndefined((sanitizedMixed[0] as unknown as Record<string, unknown>)["d"])
+    assert.strictEqual(sanitizedMixed[1]!.kty, "RSA")
+
+    // EdDSA service with RSA legacy key in extraPublicKeys + ML-DSA-65 sidecar PQ proof
+    const pqSeedHex = "11".repeat(32)
+    const cfgFromEnv = SyncTokenService.resolveConfigFromEnv({
+      OA_SYNC_JWT_ALG: "EdDSA",
+      OA_SYNC_JWT_PRIVATE_KEY_PEM: edPem,
+      OA_SYNC_JWT_EXTRA_PUBLIC_JWKS_JSON: JSON.stringify({ keys: [rsaPubJwk] }),
+      OA_SYNC_JWT_MLDSA65_SEED_HEX: pqSeedHex,
+      OA_SYNC_JWT_REQUIRE_PQ_PROOF: "1",
+      OA_SYNC_JWT_ISSUER: "https://openagents.com",
+      OA_SYNC_JWT_AUDIENCE: "openagents-sync"
+    })
+    const edSvc = SyncTokenService.make(cfgFromEnv)
+    assert.strictEqual(edSvc.alg, "EdDSA")
+    assert.isFalse(edSvc.ephemeral)
+    assert.strictEqual(edSvc.kid, edPubJwk.kid)
+    assert.isNotNull(edSvc.pqKid)
+    assert.isNotNull(edSvc.pqPublicKeySpkiBase64Url)
+
+    const jwks = edSvc.getJwks()
+    assert.strictEqual(jwks.keys.length, 2)
+    assert.deepStrictEqual(jwks.keys[0], edPubJwk)
+    assert.deepStrictEqual(jwks.keys[1], rsaPubJwk)
+
+    const nowMs = 1_760_000_000_000
+    const mintedEd = await Effect.runPromise(
+      edSvc.mintSyncToken(
+        {
+          accountId: "acct_eddsa",
+          authMethod: "session_cookie",
+          label: "EdDSA User",
+          sessionId: "ses_eddsa_1"
+        },
+        { nowMs, ttlSeconds: 600, trust: "L2" }
+      )
+    )
+
+    // Verify via service (verifies BOTH Ed25519 signature AND ML-DSA-65 hybrid PQ proof)
+    const verifiedSvc = await Effect.runPromise(
+      edSvc.verifySyncToken(mintedEd.token, { nowMs: nowMs + 10_000 })
+    )
+    assert.strictEqual(verifiedSvc.header.alg, "EdDSA")
+    assert.strictEqual(verifiedSvc.header.kid, edPubJwk.kid)
+    assert.strictEqual(verifiedSvc.header.pqAlg, "ML-DSA-65")
+    assert.strictEqual(verifiedSvc.header.pqKid, edSvc.pqKid)
+    assert.isTrue((verifiedSvc.header.pqSig ?? "").length > 1000)
+    assert.strictEqual(verifiedSvc.claims.sub, "acct_eddsa")
+    assert.strictEqual(verifiedSvc.claims.trust, "L2")
+
+    // Verify directly via verifySyncToken with JWKS + pqPublicKeys
+    const verifiedDirect = verifySyncToken(mintedEd.token, {
+      jwks,
+      pqPublicKeys: { [edSvc.pqKid!]: edSvc.pqPublicKeySpkiBase64Url! },
+      requirePqProof: true,
+      issuer: "https://openagents.com",
+      audience: "openagents-sync",
+      nowMs: nowMs + 10_000
+    })
+    assert.isTrue(verifiedDirect.ok)
+
+    // Tampered ML-DSA-65 pqSig (even if re-signed or modified) fails verification
+    const [hdrB64, payB64, sigB64] = mintedEd.token.split(".") as [string, string, string]
+    const flippedSig = (sigB64[0] === "A" ? "B" : "A") + sigB64.slice(1)
+    const badEdSig = verifySyncToken(`${hdrB64}.${payB64}.${flippedSig}`, {
+      jwks,
+      nowMs: nowMs + 10_000
+    })
+    assert.isFalse(badEdSig.ok)
+    if (!badEdSig.ok) assert.strictEqual(badEdSig.code, "invalid_signature")
+
+    // Wrong ML-DSA-65 public key (simulating tampered/forged pqSig) fails closed
+    const otherPqSvc = SyncTokenService.make({
+      alg: "EdDSA",
+      privateKeyPem: edPem,
+      mldsa65SeedHex: "22".repeat(32)
+    })
+    const wrongPqKeyRes = verifySyncToken(mintedEd.token, {
+      jwks,
+      pqPublicKeys: { [edSvc.pqKid!]: otherPqSvc.pqPublicKeySpkiBase64Url! },
+      requirePqProof: true,
+      nowMs: nowMs + 10_000
+    })
+    assert.isFalse(wrongPqKeyRes.ok)
+    if (!wrongPqKeyRes.ok) assert.strictEqual(wrongPqKeyRes.code, "invalid_signature")
+
+    // Legacy RS256 token signed with rsaPair verifies cleanly against the SAME rotated JWKS
+    const rsaSvc = SyncTokenService.make({
+      alg: "RS256",
+      privateKeyPem: rsaPem,
+      kid: "oa-legacy-rsa",
+      issuer: "https://openagents.com",
+      audience: "openagents-sync"
+    })
+    const mintedRsa = await Effect.runPromise(
+      rsaSvc.mintSyncToken(
+        {
+          accountId: "acct_rsa_legacy",
+          authMethod: "session_cookie",
+          label: "RSA Legacy",
+          sessionId: "ses_rsa_1"
+        },
+        { nowMs }
+      )
+    )
+    const verifiedRsa = verifySyncToken(mintedRsa.token, {
+      jwks,
+      issuer: "https://openagents.com",
+      audience: "openagents-sync",
+      nowMs: nowMs + 10_000
+    })
+    assert.isTrue(verifiedRsa.ok)
+    if (verifiedRsa.ok) assert.strictEqual(verifiedRsa.header.alg, "RS256")
+
+    // Missing PQ proof rejected when requirePqProof=true
+    const missingPqRes = verifySyncToken(mintedRsa.token, {
+      jwks,
+      requirePqProof: true,
+      nowMs: nowMs + 10_000
+    })
+    assert.isFalse(missingPqRes.ok)
+    if (!missingPqRes.ok) assert.strictEqual(missingPqRes.code, "invalid_signature")
+
+    // Cross-algorithm confusion refusals:
+    // 1. Header claims RS256 while referencing the Ed25519 OKP kid -> unsupported_alg
+    const confusedRs256OnEdKid = `${Buffer.from(
+      JSON.stringify({ alg: "RS256", typ: "JWT", kid: edPubJwk.kid }),
+      "utf8"
+    ).toString("base64url")}.${payB64}.${sigB64}`
+    const conf1 = verifySyncToken(confusedRs256OnEdKid, { jwks, nowMs: nowMs + 10_000 })
+    assert.isFalse(conf1.ok)
+    if (!conf1.ok) assert.strictEqual(conf1.code, "unsupported_alg")
+
+    // 2. Header claims EdDSA while referencing the RSA kid -> unsupported_alg
+    const confusedEdOnRsaKid = `${Buffer.from(
+      JSON.stringify({ alg: "EdDSA", typ: "JWT", kid: rsaPubJwk.kid }),
+      "utf8"
+    ).toString("base64url")}.${payB64}.${sigB64}`
+    const conf2 = verifySyncToken(confusedEdOnRsaKid, { jwks, nowMs: nowMs + 10_000 })
+    assert.isFalse(conf2.ok)
+    if (!conf2.ok) assert.strictEqual(conf2.code, "unsupported_alg")
+
+    // 3. alg: "none" with Ed25519 kid -> unsupported_alg
+    const noneOnEdKid = `${Buffer.from(
+      JSON.stringify({ alg: "none", typ: "JWT", kid: edPubJwk.kid }),
+      "utf8"
+    ).toString("base64url")}.${payB64}.${sigB64}`
+    const conf3 = verifySyncToken(noneOnEdKid, { jwks, nowMs: nowMs + 10_000 })
+    assert.isFalse(conf3.ok)
+    if (!conf3.ok) assert.strictEqual(conf3.code, "unsupported_alg")
+
+    // 4. Mismatched private key type (RSA PEM under alg="EdDSA") fails closed at construction
+    assert.throws(
+      () => SyncTokenService.make({ alg: "EdDSA", privateKeyPem: rsaPem }),
+      /must be a ed25519 private key/i
+    )
+    assert.throws(
+      () => SyncTokenService.make({ alg: "RS256", privateKeyPem: edPem }),
+      /must be a rsa private key/i
+    )
+  })
 })
 
 describe("Auth.ts sid Compatibility (Fresh Cookies & Legacy Cookies)", () => {
@@ -507,6 +705,7 @@ describe("HTTP Routes: /.well-known/jwks.json, /api/auth/sync-token, and Logout 
     readonly authMode: "dev" | "required"
     readonly secret: string
     readonly workosEnabled: boolean
+    readonly syncJwtAlg?: "RS256" | "EdDSA" | undefined
     readonly apiTokens?: ReadonlyMap<string, {
       readonly accountId: string
       readonly kind: "person" | "dev"
@@ -516,6 +715,7 @@ describe("HTTP Routes: /.well-known/jwks.json, /api/auth/sync-token, and Logout 
     readonly onConvexRevoke?: (payload: Record<string, unknown>) => void
   }) => {
     const syncLayer = SyncTokenService.layer({
+      alg: opts.syncJwtAlg,
       issuer: "https://openagents.com",
       audience: "openagents-sync",
       convexUrl: "https://convex.openagents.com",
@@ -996,6 +1196,61 @@ describe("HTTP Routes: /.well-known/jwks.json, /api/auth/sync-token, and Logout 
       )
       assert.strictEqual(res5.status, 200)
       assert.strictEqual(profileCalls.length, 2)
+    } finally {
+      await dispose()
+    }
+  })
+
+  it("serves RFC 8037 OKP/Ed25519 JWK at /.well-known/jwks.json and mints EdDSA sync JWTs when configured with alg=EdDSA", async () => {
+    const secret = "eddsa-http-route-test-secret-key!!"
+    const { handler, dispose } = buildTestHandler({
+      authMode: "required",
+      secret,
+      workosEnabled: false,
+      syncJwtAlg: "EdDSA"
+    })
+    try {
+      const jwksRes = await handler(new Request("https://openagents.com/.well-known/jwks.json"))
+      assert.strictEqual(jwksRes.status, 200)
+      const jwks = (await jwksRes.json()) as {
+        keys: ReadonlyArray<{
+          kty: "OKP"
+          crv: "Ed25519"
+          use: "sig"
+          alg: "EdDSA"
+          kid: string
+          x: string
+        }>
+      }
+      assert.strictEqual(jwks.keys.length, 1)
+      assert.strictEqual(jwks.keys[0]!.kty, "OKP")
+      assert.strictEqual(jwks.keys[0]!.crv, "Ed25519")
+      assert.strictEqual(jwks.keys[0]!.alg, "EdDSA")
+      assert.strictEqual(jwks.keys[0]!.use, "sig")
+      assert.isUndefined((jwks.keys[0] as unknown as Record<string, unknown>)["d"])
+
+      const cookie = signSessionToken(
+        { accountId: "acct_ed_http", kind: "person", label: "Ed HTTP" },
+        secret
+      )
+      const mintRes = await handler(
+        new Request("https://openagents.com/api/auth/sync-token", {
+          method: "POST",
+          headers: { cookie: `${SESSION_COOKIE_NAME}=${cookie}` }
+        })
+      )
+      assert.strictEqual(mintRes.status, 200)
+      const body = (await mintRes.json()) as { token: string; accountId: string }
+      const verified = verifySyncToken(body.token, {
+        jwks,
+        issuer: "https://openagents.com",
+        audience: "openagents-sync"
+      })
+      assert.isTrue(verified.ok)
+      if (verified.ok) {
+        assert.strictEqual(verified.header.alg, "EdDSA")
+        assert.strictEqual(verified.claims.sub, "acct_ed_http")
+      }
     } finally {
       await dispose()
     }

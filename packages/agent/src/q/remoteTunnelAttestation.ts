@@ -9,6 +9,10 @@ import {
   type QCloudAttestationKind,
   type QCloudTunnelInvite
 } from "@openagentsinc/shared/agent-q-routing.ts"
+import {
+  verifyHardwareTeeQuoteDetailed,
+  type VerifyHardwareTeeQuoteOptions
+} from "./teeQuoteVerifier.ts"
 
 /** Optional hardware root-CA quote verifier (Intel TDX / AMD SEV-SNP / NVIDIA CC). */
 export type RemoteTunnelAttestationQuoteVerifier = (claim: {
@@ -75,6 +79,7 @@ export interface RemoteTunnelHostTelemetry {
   readonly attestationVerified: boolean
   readonly attestationClaimedKind?: QCloudAttestationKind | undefined
   readonly attestationReportDataSha256?: string | undefined
+  readonly attestationMeasurementHex?: string | undefined
   readonly raw: Record<string, unknown>
 }
 
@@ -82,7 +87,8 @@ export const parseHostTelemetry = (
   rawJson: Record<string, unknown>,
   invite: QCloudTunnelInvite,
   verifyAttestationQuote?: RemoteTunnelAttestationQuoteVerifier | undefined,
-  requireHardwareAttestation?: boolean
+  requireHardwareAttestation?: boolean,
+  teeVerificationOptions?: VerifyHardwareTeeQuoteOptions | undefined
 ): RemoteTunnelHostTelemetry => {
   const backendRaw = typeof rawJson["backend"] === "string" ? rawJson["backend"].toLowerCase() : ""
   const backend: "cuda" | "metal" | "unknown" =
@@ -113,6 +119,7 @@ export const parseHostTelemetry = (
   let attestationKind: QCloudAttestationKind = "none"
   let attestationVerified = false
   let attestationReportDataSha256: string | undefined = undefined
+  let attestationMeasurementHex: string | undefined = undefined
 
   if (claimedKind !== "none" || attObj !== null) {
     if (claimedKind === "none") {
@@ -133,13 +140,32 @@ export const parseHostTelemetry = (
         `Cloud GPU ${claimedKind} attestation refused: missing quote or report_data mismatch (expected ${expectedReportData}).`
       )
     }
-    const hwSigVerified = verifyAttestationQuote
-      ? verifyAttestationQuote({
+    let hwSigVerified = false
+    let failureDetail = ""
+    if (verifyAttestationQuote) {
+      hwSigVerified =
+        verifyAttestationQuote({
           kind: claimedKind,
           reportDataSha256: reportDataHex,
           quoteBytes
         }) === true
-      : false
+    } else {
+      const verdict = verifyHardwareTeeQuoteDetailed(
+        {
+          kind: claimedKind,
+          reportDataSha256: reportDataHex,
+          quoteBytes
+        },
+        teeVerificationOptions
+      )
+      if (verdict.ok) {
+        hwSigVerified = true
+        attestationMeasurementHex = verdict.measurementHex
+      } else {
+        hwSigVerified = false
+        failureDetail = ` (${verdict.code}: ${verdict.message})`
+      }
+    }
     const admitted = admitCloudAttestation({
       attKind: claimedKind,
       quotePresent: quoteBytes.length > 0,
@@ -151,16 +177,12 @@ export const parseHostTelemetry = (
       attestationKind = claimedKind
       attestationVerified = true
       attestationReportDataSha256 = reportDataHex
-    } else if (verifyAttestationQuote || requireHardwareAttestation) {
-      throw new Error(
-        `Cloud GPU ${claimedKind} attestation failed verification (hwSigVerified=${String(hwSigVerified)}, zdr=${String(zdr)}).`
-      )
     } else {
-      // Bound report_data verified, but no local hardware root verifier was supplied;
-      // never claim verified Confidential Cloud GPU without root-CA signature verification.
-      attestationKind = "none"
-      attestationVerified = false
-      attestationReportDataSha256 = reportDataHex
+      // Fail closed whenever a host claims Confidential Computing attestation but fails
+      // cryptographic hardware quote verification, CA trust anchoring, measurement allowlist, or ZDR.
+      throw new Error(
+        `Cloud GPU ${claimedKind} attestation failed verification (hwSigVerified=${String(hwSigVerified)}, zdr=${String(zdr)})${failureDetail}.`
+      )
     }
   } else if (requireHardwareAttestation) {
     throw new Error("Cloud GPU did not supply a required Confidential Computing attestation quote.")
@@ -191,6 +213,7 @@ export const parseHostTelemetry = (
     attestationVerified,
     ...(claimedKind !== "none" ? { attestationClaimedKind: claimedKind } : {}),
     ...(attestationReportDataSha256 ? { attestationReportDataSha256 } : {}),
+    ...(attestationMeasurementHex ? { attestationMeasurementHex } : {}),
     raw: rawJson
   }
 }

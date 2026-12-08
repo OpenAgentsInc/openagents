@@ -18,8 +18,7 @@
  */
 import crypto from "node:crypto"
 import dgram from "node:dgram"
-import http from "node:http"
-import type { AddressInfo } from "node:net"
+import type http from "node:http"
 import {
   decodeCloudTunnelInvite,
   makeE2eeTunnelVirtualOrigin,
@@ -30,14 +29,30 @@ import {
   type RemoteTunnelAttestationQuoteVerifier,
   type RemoteTunnelHostTelemetry
 } from "./remoteTunnelAttestation.ts"
+import {
+  buildPhase1ClaimRequest,
+  DEFAULT_TUNNEL_REKEY_MAX_BYTES,
+  DEFAULT_TUNNEL_REKEY_MAX_MS,
+  derivePhase1TunnelKeysAndVerifyConfirm,
+  deriveTunnelRekeyKeys,
+  HTUN_MSG_CLAIM_ERR,
+  HTUN_MSG_CLAIM_OK,
+  HTUN_MSG_DATA,
+  HTUN_MSG_DATA_UDP,
+  MLKEM768_EK_BYTES,
+  openTunnelWireFrame,
+  sealTunnelWireFrame,
+  startRemoteTunnelLoopbackBridge,
+  toRelayWsUrl
+} from "./remoteTunnelHelpers.ts"
+import type { VerifyHardwareTeeQuoteOptions } from "./teeQuoteVerifier.ts"
 import { probeReflexiveUdpAddress, UtpFramedPeer } from "./utpPeer.ts"
 
-const HTUN_MSG_CLAIM_REQ = 0x10
-const HTUN_MSG_CLAIM_OK = 0x11
-const HTUN_MSG_CLAIM_ERR = 0x12
-const HTUN_MSG_CLAIM_REQ_V2 = 0x13
-const HTUN_MSG_DATA = 0x20
-const HTUN_MSG_DATA_UDP = 0x21
+export {
+  DEFAULT_TUNNEL_REKEY_MAX_BYTES,
+  DEFAULT_TUNNEL_REKEY_MAX_MS,
+  deriveTunnelRekeyKeys
+}
 
 const HTUN_FT_REQ_HEAD = 0x01
 const HTUN_FT_REQ_BODY = 0x02
@@ -50,20 +65,19 @@ const HTUN_FT_HOST_TELEMETRY = 0x08
 const HTUN_FT_P2P_OFFER = 0x09
 const HTUN_FT_P2P_ANSWER = 0x0a
 const HTUN_FT_P2P_FALLBACK = 0x0b
+const HTUN_FT_REKEY = 0x0c
+const HTUN_FT_REKEY_ACK = 0x0d
 
 const HTUN_FLAG_END_STREAM = 0x01
 const HTUN_REQ_CHUNK_BYTES = 16_384
 const HTUN_KEEPALIVE_MS = 15_000
 
-const X25519_SPKI_PREFIX = Buffer.from("302a300506032b656e032100", "hex")
-const MLKEM768_SPKI_PREFIX = Buffer.from("308204b2300b0609608648016503040402038204a100", "hex")
-const MLKEM768_EK_BYTES = 1184
-const MLKEM768_CT_BYTES = 1088
-
 export type RemoteTunnelKexMode = "x25519_v1" | "hybrid_x25519_mlkem768_v2"
 
 export interface RemoteTunnelTransportStats {
   readonly kexMode: RemoteTunnelKexMode
+  readonly rekeyEpoch: number
+  readonly rekeyCount: number
   readonly p2pStatus: "relay" | "direct_udp"
   readonly p2pRttMs?: number | undefined
   readonly relayTxFrames: number
@@ -88,9 +102,15 @@ export interface ConnectRemoteTunnelOptions {
   readonly requirePqc?: boolean | undefined
   readonly handshakeTimeoutMs?: number | undefined
   readonly keepaliveMs?: number | undefined
-  /** Optional hardware root-CA quote verifier (Intel TDX / AMD SEV-SNP / NVIDIA CC). */
+  /** Periodic directional AEAD rekey byte threshold (default: 1 GiB). */
+  readonly rekeyMaxBytes?: number | undefined
+  /** Periodic directional AEAD rekey interval in ms (default: 15 minutes / 900_000 ms). */
+  readonly rekeyMaxMs?: number | undefined
+  /** Optional hardware root-CA quote verifier override (defaults to `verifyHardwareTeeQuote`). */
   readonly verifyAttestationQuote?: RemoteTunnelAttestationQuoteVerifier | undefined
-  /** If true, refuse connections unless hardware TEE attestation passes `verifyAttestationQuote`. */
+  /** Trusted CA roots & measurement allowlists passed to the default `verifyHardwareTeeQuote` verifier. */
+  readonly teeVerificationOptions?: VerifyHardwareTeeQuoteOptions | undefined
+  /** If true, refuse connections unless hardware TEE attestation passes verification. */
   readonly requireHardwareAttestation?: boolean | undefined
   readonly onTelemetry?: ((telemetry: RemoteTunnelHostTelemetry) => void) | undefined
   readonly onClose?: ((reason: string) => void) | undefined
@@ -108,17 +128,6 @@ interface ActiveStreamState {
   errored: Error | null
 }
 
-const toRelayWsUrl = (relayOrigin: string, sessionId: string): string => {
-  const clean = relayOrigin.trim().replace(/\/+$/, "")
-  if (clean.startsWith("https://")) {
-    return `wss://${clean.slice("https://".length)}/v1/tunnel/client?sid=${sessionId}`
-  }
-  if (clean.startsWith("http://")) {
-    return `ws://${clean.slice("http://".length)}/v1/tunnel/client?sid=${sessionId}`
-  }
-  throw new Error(`Unsupported tunnel relay scheme: ${relayOrigin}`)
-}
-
 export class RemoteTunnelTransport {
   readonly sessionId: string
   readonly relayOrigin: string
@@ -128,11 +137,22 @@ export class RemoteTunnelTransport {
   private readonly invite: QCloudTunnelInvite
   private readonly kexMode: RemoteTunnelKexMode
   private readonly ws: WebSocket
-  private readonly c2hKey: Buffer
-  private readonly h2cKey: Buffer
+  private c2hKey: Buffer
+  private h2cKey: Buffer
+  private rekeyEpoch = 0
+  private rekeyCount = 0
+  private rekeyInFlight = false
+  private pendingRekeyEpoch = 0
+  private pendingNextH2cKey: Buffer | null = null
+  private rekeyBytes = 0
+  private rekeyStartedAtMs = Date.now()
+  private readonly rekeyMaxBytes: number
+  private readonly rekeyMaxMs: number
+  private rekeyCheckTimer: ReturnType<typeof setInterval> | null = null
   private readonly onTelemetry?: ((telemetry: RemoteTunnelHostTelemetry) => void) | undefined
   private readonly onClose?: ((reason: string) => void) | undefined
   private readonly verifyAttestationQuote?: ConnectRemoteTunnelOptions["verifyAttestationQuote"]
+  private readonly teeVerificationOptions?: VerifyHardwareTeeQuoteOptions | undefined
   private readonly requireHardwareAttestation?: boolean | undefined
   private txSeq = 0n
   private lastRxSeq = 0n
@@ -171,7 +191,10 @@ export class RemoteTunnelTransport {
     readonly h2cKey: Buffer
     readonly telemetry: RemoteTunnelHostTelemetry
     readonly keepaliveMs: number
+    readonly rekeyMaxBytes: number
+    readonly rekeyMaxMs: number
     readonly verifyAttestationQuote?: ConnectRemoteTunnelOptions["verifyAttestationQuote"]
+    readonly teeVerificationOptions?: VerifyHardwareTeeQuoteOptions | undefined
     readonly requireHardwareAttestation?: boolean | undefined
     readonly onTelemetry?: ((telemetry: RemoteTunnelHostTelemetry) => void) | undefined
     readonly onClose?: ((reason: string) => void) | undefined
@@ -186,8 +209,12 @@ export class RemoteTunnelTransport {
     this.ws = init.ws
     this.c2hKey = init.c2hKey
     this.h2cKey = init.h2cKey
+    this.rekeyMaxBytes = init.rekeyMaxBytes
+    this.rekeyMaxMs = init.rekeyMaxMs
+    this.rekeyStartedAtMs = Date.now()
     this.telemetry = init.telemetry
     this.verifyAttestationQuote = init.verifyAttestationQuote
+    this.teeVerificationOptions = init.teeVerificationOptions
     this.requireHardwareAttestation = init.requireHardwareAttestation
     this.onTelemetry = init.onTelemetry
     this.onClose = init.onClose
@@ -216,6 +243,19 @@ export class RemoteTunnelTransport {
       }, init.keepaliveMs)
       this.keepaliveTimer.unref?.()
     }
+
+    const rekeyPollMs = Math.max(25, Math.min(30_000, Math.floor(this.rekeyMaxMs / 2)))
+    this.rekeyCheckTimer = setInterval(() => {
+      if (this.closed) return
+      if (this.shouldInitiateRekey()) {
+        try {
+          this.initiateRekey()
+        } catch {
+          this.handleTransportClosed("rekey_timer_failed")
+        }
+      }
+    }, rekeyPollMs)
+    this.rekeyCheckTimer.unref?.()
   }
 
   static async connect(
@@ -334,58 +374,15 @@ export class RemoteTunnelTransport {
       const ephPair = crypto.generateKeyPairSync("x25519")
       const clientEphPk = ephPair.publicKey.export({ format: "der", type: "spki" }).subarray(12)
 
-      let kexMode: RemoteTunnelKexMode = "x25519_v1"
-      let mlkemShared: Buffer | null = null
-      if (decodedPqEk !== null) {
-        const pqPubKey = crypto.createPublicKey({
-          key: Buffer.concat([MLKEM768_SPKI_PREFIX, decodedPqEk]),
-          format: "der",
-          type: "spki"
-        })
-        const encap = crypto.encapsulate(pqPubKey)
-        if (encap.ciphertext.length !== MLKEM768_CT_BYTES || encap.sharedKey.length !== 32) {
-          throw new Error("Unexpected ML-KEM-768 encapsulate output sizes.")
-        }
-        mlkemShared = Buffer.from(encap.sharedKey)
-        const ctHash = crypto.createHash("sha256").update(encap.ciphertext).digest()
-        const claimMacV2 = crypto
-          .createHmac("sha256", claimSecret)
-          .update(
-            Buffer.concat([
-              Buffer.from("oa-infer-tunnel-v2:claim:", "ascii"),
-              sidBytes,
-              hostPk,
-              clientDevicePk,
-              clientEphPk,
-              ctHash
-            ])
-          )
-          .digest()
-        kexMode = "hybrid_x25519_mlkem768_v2"
-        ws.send(
-          Buffer.concat([
-            Buffer.from([HTUN_MSG_CLAIM_REQ_V2]),
-            clientDevicePk,
-            clientEphPk,
-            encap.ciphertext,
-            claimMacV2
-          ])
-        )
-      } else {
-        const claimMac = crypto
-          .createHmac("sha256", claimSecret)
-          .update(
-            Buffer.concat([
-              Buffer.from("oa-infer-tunnel-v1:claim:", "ascii"),
-              sidBytes,
-              hostPk,
-              clientDevicePk,
-              clientEphPk
-            ])
-          )
-          .digest()
-        ws.send(Buffer.concat([Buffer.from([HTUN_MSG_CLAIM_REQ]), clientDevicePk, clientEphPk, claimMac]))
-      }
+      const { kexMode, mlkemShared, wireFrame } = buildPhase1ClaimRequest({
+        claimSecret,
+        sidBytes,
+        hostPk,
+        clientDevicePk,
+        clientEphPk,
+        decodedPqEk
+      })
+      ws.send(wireFrame)
 
       const claimReply = await waitNextMessage(timeoutMs)
       if (claimReply.length >= 1 && claimReply[0] === HTUN_MSG_CLAIM_ERR) {
@@ -397,53 +394,17 @@ export class RemoteTunnelTransport {
         throw new Error(`Malformed Phase-1 CLAIM_OK frame (${claimReply.length} bytes).`)
       }
 
-      const hostPubKey = crypto.createPublicKey({
-        key: Buffer.concat([X25519_SPKI_PREFIX, hostPk]),
-        format: "der",
-        type: "spki"
-      })
-      const sharedSecret = crypto.diffieHellman({
-        privateKey: ephPair.privateKey,
-        publicKey: hostPubKey
-      })
-      const ikm = mlkemShared ? Buffer.concat([sharedSecret, mlkemShared]) : sharedSecret
-      const infoPrefix =
-        kexMode === "hybrid_x25519_mlkem768_v2"
-          ? "oa-infer-tunnel-v2:hybrid-mlkem768:keys:"
-          : "oa-infer-tunnel-v1:keys:"
-      const info = Buffer.concat([
-        Buffer.from(infoPrefix, "ascii"),
+      const { c2hKey, h2cKey } = derivePhase1TunnelKeysAndVerifyConfirm({
+        kexMode,
+        claimSecret,
         sidBytes,
         hostPk,
         clientDevicePk,
-        clientEphPk
-      ])
-      const okm = Buffer.from(crypto.hkdfSync("sha256", ikm, claimSecret, info, 64))
-      const c2hKey = Buffer.from(okm.subarray(0, 32))
-      const h2cKey = Buffer.from(okm.subarray(32, 64))
-      sharedSecret.fill(0)
-      mlkemShared?.fill(0)
-      ikm.fill(0)
-      okm.fill(0)
-
-      const confirmPrefix =
-        kexMode === "hybrid_x25519_mlkem768_v2"
-          ? "oa-infer-tunnel-v2:confirm:"
-          : "oa-infer-tunnel-v1:confirm:"
-      const expectedConfirm = crypto
-        .createHmac("sha256", h2cKey)
-        .update(
-          Buffer.concat([
-            Buffer.from(confirmPrefix, "ascii"),
-            sidBytes,
-            hostPk,
-            clientDevicePk
-          ])
-        )
-        .digest()
-      if (!crypto.timingSafeEqual(claimReply.subarray(1, 33), expectedConfirm)) {
-        throw new Error("Cloud GPU host identity verification failed (CLAIM_OK MAC mismatch).")
-      }
+        clientEphPk,
+        ephPrivateKey: ephPair.privateKey,
+        mlkemShared,
+        claimReply
+      })
 
       // Immediately zeroize one-time claim secret from memory!
       claimSecret.fill(0)
@@ -456,17 +417,7 @@ export class RemoteTunnelTransport {
         const firstData = await waitNextMessage(Math.min(3_000, timeoutMs))
         if (firstData.length >= 35 && firstData[0] === HTUN_MSG_DATA) {
           const seq = firstData.readBigUInt64BE(1)
-          const aad = firstData.subarray(0, 9)
-          const nonce = Buffer.alloc(12)
-          nonce.writeBigUInt64BE(seq, 4)
-          const ct = firstData.subarray(9, firstData.length - 16)
-          const tag = firstData.subarray(firstData.length - 16)
-          const decipher = crypto.createDecipheriv("chacha20-poly1305", h2cKey, nonce, {
-            authTagLength: 16
-          })
-          decipher.setAAD(aad, { plaintextLength: ct.length })
-          decipher.setAuthTag(tag)
-          const inner = Buffer.concat([decipher.update(ct), decipher.final()])
+          const inner = openTunnelWireFrame(h2cKey, 0, seq, firstData)
           initialRxSeq = seq
           const ft = inner[4]
           const plen = inner.readUInt32BE(6)
@@ -477,7 +428,8 @@ export class RemoteTunnelTransport {
                 parsed,
                 invite,
                 opts.verifyAttestationQuote,
-                opts.requireHardwareAttestation
+                opts.requireHardwareAttestation,
+                opts.teeVerificationOptions
               )
             } catch (attErr) {
               attestationError = attErr instanceof Error ? attErr : new Error(String(attErr))
@@ -495,7 +447,8 @@ export class RemoteTunnelTransport {
           {},
           invite,
           opts.verifyAttestationQuote,
-          opts.requireHardwareAttestation
+          opts.requireHardwareAttestation,
+          opts.teeVerificationOptions
         )
       }
 
@@ -511,7 +464,16 @@ export class RemoteTunnelTransport {
         h2cKey,
         telemetry: initialTelemetry,
         keepaliveMs: opts.keepaliveMs ?? HTUN_KEEPALIVE_MS,
+        rekeyMaxBytes:
+          typeof opts.rekeyMaxBytes === "number" && Number.isFinite(opts.rekeyMaxBytes) && opts.rekeyMaxBytes >= 256
+            ? Math.floor(opts.rekeyMaxBytes)
+            : DEFAULT_TUNNEL_REKEY_MAX_BYTES,
+        rekeyMaxMs:
+          typeof opts.rekeyMaxMs === "number" && Number.isFinite(opts.rekeyMaxMs) && opts.rekeyMaxMs >= 50
+            ? Math.floor(opts.rekeyMaxMs)
+            : DEFAULT_TUNNEL_REKEY_MAX_MS,
         verifyAttestationQuote: opts.verifyAttestationQuote,
+        teeVerificationOptions: opts.teeVerificationOptions,
         requireHardwareAttestation: opts.requireHardwareAttestation,
         onTelemetry: opts.onTelemetry,
         onClose: opts.onClose
@@ -549,6 +511,10 @@ export class RemoteTunnelTransport {
     return this.kexMode
   }
 
+  getRekeyEpoch(): number {
+    return this.rekeyEpoch
+  }
+
   getP2pStatus(): "relay" | "direct_udp" {
     return this.p2pStatus
   }
@@ -564,6 +530,8 @@ export class RemoteTunnelTransport {
   getTransportStats(): RemoteTunnelTransportStats {
     return {
       kexMode: this.kexMode,
+      rekeyEpoch: this.rekeyEpoch,
+      rekeyCount: this.rekeyCount,
       p2pStatus: this.p2pStatus,
       ...(this.p2pRttMs !== undefined ? { p2pRttMs: this.p2pRttMs } : {}),
       relayTxFrames: this.relayTxFrames,
@@ -572,6 +540,33 @@ export class RemoteTunnelTransport {
       directUdpRxFrames: this.directUdpRxFrames,
       relayDataFramesAfterUpgrade: this.relayDataFramesAfterUpgrade
     }
+  }
+
+  private shouldInitiateRekey(nowMs = Date.now()): boolean {
+    if (this.closed || this.rekeyInFlight || this.rekeyEpoch >= 0xffff_ffff) return false
+    return (
+      this.rekeyBytes >= this.rekeyMaxBytes ||
+      nowMs - this.rekeyStartedAtMs >= this.rekeyMaxMs
+    )
+  }
+
+  private initiateRekey(): boolean {
+    if (this.closed || this.rekeyInFlight || this.rekeyEpoch >= 0xffff_ffff) return false
+    const nextEpoch = this.rekeyEpoch + 1
+    const next = deriveTunnelRekeyKeys(this.c2hKey, this.h2cKey, this.sessionId, nextEpoch)
+    const payload = Buffer.allocUnsafe(4)
+    payload.writeUInt32BE(nextEpoch >>> 0, 0)
+    // Encrypt REKEY(nextEpoch) under the CURRENT c2hKey before switching TX key.
+    this.sendEncryptedFrame(0, HTUN_FT_REKEY, 0, payload)
+    this.c2hKey.fill(0)
+    this.c2hKey = next.c2hKey
+    this.pendingNextH2cKey?.fill(0)
+    this.pendingNextH2cKey = next.h2cKey
+    this.rekeyInFlight = true
+    this.pendingRekeyEpoch = nextEpoch
+    this.rekeyBytes = 0
+    this.rekeyStartedAtMs = Date.now()
+    return true
   }
 
   /**
@@ -856,30 +851,16 @@ export class RemoteTunnelTransport {
     if (this.closed) {
       throw new Error("Cloud GPU E2EE tunnel is closed.")
     }
-    const inner = Buffer.allocUnsafe(10 + payload.byteLength)
-    inner.writeUInt32BE(streamId >>> 0, 0)
-    inner[4] = frameType & 0xff
-    inner[5] = flags & 0xff
-    inner.writeUInt32BE(payload.byteLength >>> 0, 6)
-    if (payload.byteLength > 0) {
-      Buffer.from(payload.buffer, payload.byteOffset, payload.byteLength).copy(inner, 10)
-    }
-
     const seq = pathId === 1 ? (this.udpTxSeq += 1n) : (this.txSeq += 1n)
-    const aad = Buffer.allocUnsafe(9)
-    aad[0] = pathId === 1 ? HTUN_MSG_DATA_UDP : HTUN_MSG_DATA
-    aad.writeBigUInt64BE(seq, 1)
-    const nonce = Buffer.alloc(12)
-    nonce[3] = pathId
-    nonce.writeBigUInt64BE(seq, 4)
-    const cipher = crypto.createCipheriv("chacha20-poly1305", this.c2hKey, nonce, {
-      authTagLength: 16
-    })
-    cipher.setAAD(aad, { plaintextLength: inner.length })
-    const ct = cipher.update(inner)
-    const fin = cipher.final()
-    const tag = cipher.getAuthTag()
-    const wire = Buffer.concat([aad, ct, fin, tag])
+    const wire = sealTunnelWireFrame(
+      this.c2hKey,
+      pathId,
+      seq,
+      streamId,
+      frameType,
+      flags,
+      payload
+    )
 
     if (pathId === 1) {
       if (!this.p2pUtp || !this.p2pUtp.isConnected()) {
@@ -888,11 +869,17 @@ export class RemoteTunnelTransport {
       const ok = this.p2pUtp.sendFrame(wire)
       if (ok) {
         this.directUdpTxFrames += 1
+        if (frameType !== HTUN_FT_REKEY && frameType !== HTUN_FT_REKEY_ACK) {
+          this.rekeyBytes += wire.byteLength
+        }
       }
       return ok
     }
     this.ws.send(wire)
     this.relayTxFrames += 1
+    if (frameType !== HTUN_FT_REKEY && frameType !== HTUN_FT_REKEY_ACK) {
+      this.rekeyBytes += wire.byteLength
+    }
     if (
       this.p2pUpgradedAtMs !== null &&
       this.p2pStatus === "direct_udp" &&
@@ -912,13 +899,24 @@ export class RemoteTunnelTransport {
     flags: number,
     payload: Uint8Array
   ): void {
+    let sent = false
     if (this.p2pStatus === "direct_udp" && this.p2pUtp?.isConnected()) {
       if (this.sendEncryptedFrameOnPath(streamId, frameType, flags, payload, 1)) {
-        return
+        sent = true
+      } else {
+        this.fallbackToRelay("utp_send_failed")
       }
-      this.fallbackToRelay("utp_send_failed")
     }
-    this.sendEncryptedFrameOnPath(streamId, frameType, flags, payload, 0)
+    if (!sent) {
+      this.sendEncryptedFrameOnPath(streamId, frameType, flags, payload, 0)
+    }
+    if (
+      frameType !== HTUN_FT_REKEY &&
+      frameType !== HTUN_FT_REKEY_ACK &&
+      this.shouldInitiateRekey()
+    ) {
+      this.initiateRekey()
+    }
   }
 
   private handleEncryptedWireFrame(
@@ -943,18 +941,7 @@ export class RemoteTunnelTransport {
     }
     let inner: Buffer
     try {
-      const aad = wire.subarray(0, 9)
-      const nonce = Buffer.alloc(12)
-      nonce[3] = pathId
-      nonce.writeBigUInt64BE(seq, 4)
-      const ct = wire.subarray(9, wire.length - 16)
-      const tag = wire.subarray(wire.length - 16)
-      const decipher = crypto.createDecipheriv("chacha20-poly1305", this.h2cKey, nonce, {
-        authTagLength: 16
-      })
-      decipher.setAAD(aad, { plaintextLength: ct.length })
-      decipher.setAuthTag(tag)
-      inner = Buffer.concat([decipher.update(ct), decipher.final()])
+      inner = openTunnelWireFrame(this.h2cKey, pathId, seq, wire)
     } catch {
       if (pathId === 0) this.handleTransportClosed("aead_auth_failed")
       return
@@ -988,8 +975,84 @@ export class RemoteTunnelTransport {
     }
     const payload = inner.subarray(10)
 
+    if (frameType === HTUN_FT_REKEY) {
+      if (payload.byteLength !== 4) {
+        this.handleTransportClosed("invalid_rekey_frame")
+        return
+      }
+      const reqEpoch = payload.readUInt32BE(0)
+      if (this.rekeyInFlight) {
+        // Simultaneous crossing REKEY(nextEpoch): client TX already switched; finish RX switch.
+        if (reqEpoch !== this.pendingRekeyEpoch || !this.pendingNextH2cKey) {
+          this.handleTransportClosed("rekey_epoch_mismatch")
+          return
+        }
+        this.h2cKey.fill(0)
+        this.h2cKey = this.pendingNextH2cKey
+        this.pendingNextH2cKey = null
+        this.rekeyInFlight = false
+        this.pendingRekeyEpoch = 0
+        this.rekeyEpoch = reqEpoch
+        this.rekeyCount += 1
+        if (this.shouldInitiateRekey()) {
+          this.initiateRekey()
+        }
+        return
+      }
+      if (reqEpoch === 0 || reqEpoch !== this.rekeyEpoch + 1) {
+        this.handleTransportClosed("rekey_epoch_mismatch")
+        return
+      }
+      const next = deriveTunnelRekeyKeys(this.c2hKey, this.h2cKey, this.sessionId, reqEpoch)
+      // Acknowledge under CURRENT c2hKey before switching both directions and zeroizing old keys!
+      try {
+        this.sendEncryptedFrame(0, HTUN_FT_REKEY_ACK, 0, payload)
+      } catch {
+        next.c2hKey.fill(0)
+        next.h2cKey.fill(0)
+        this.handleTransportClosed("rekey_ack_send_failed")
+        return
+      }
+      this.c2hKey.fill(0)
+      this.h2cKey.fill(0)
+      this.c2hKey = next.c2hKey
+      this.h2cKey = next.h2cKey
+      this.rekeyEpoch = reqEpoch
+      this.rekeyCount += 1
+      this.rekeyBytes = 0
+      this.rekeyStartedAtMs = Date.now()
+      return
+    }
+    if (frameType === HTUN_FT_REKEY_ACK) {
+      if (payload.byteLength !== 4) {
+        this.handleTransportClosed("invalid_rekey_ack_frame")
+        return
+      }
+      const ackEpoch = payload.readUInt32BE(0)
+      if (!this.rekeyInFlight || ackEpoch !== this.pendingRekeyEpoch || !this.pendingNextH2cKey) {
+        this.handleTransportClosed("rekey_ack_epoch_mismatch")
+        return
+      }
+      this.h2cKey.fill(0)
+      this.h2cKey = this.pendingNextH2cKey
+      this.pendingNextH2cKey = null
+      this.rekeyInFlight = false
+      this.pendingRekeyEpoch = 0
+      this.rekeyEpoch = ackEpoch
+      this.rekeyCount += 1
+      if (this.shouldInitiateRekey()) {
+        this.initiateRekey()
+      }
+      return
+    }
+
+    this.rekeyBytes += wire.byteLength
+
     if (frameType === HTUN_FT_PONG) {
       this.lastPongAtMs = Date.now()
+      if (this.shouldInitiateRekey()) {
+        this.initiateRekey()
+      }
       return
     }
     if (frameType === HTUN_FT_PING) {
@@ -1016,7 +1079,8 @@ export class RemoteTunnelTransport {
           parsed,
           invite,
           this.verifyAttestationQuote,
-          this.requireHardwareAttestation
+          this.requireHardwareAttestation,
+          this.teeVerificationOptions
         )
         this.onTelemetry?.(this.telemetry)
       } catch (err) {
@@ -1099,6 +1163,13 @@ export class RemoteTunnelTransport {
           }
         }
         this.cleanupStreamMap(streamId, st)
+      }
+    }
+    if (this.shouldInitiateRekey()) {
+      try {
+        this.initiateRekey()
+      } catch {
+        // ignore if transport closing
       }
     }
   }
@@ -1274,99 +1345,14 @@ export class RemoteTunnelTransport {
         authToken: this.bridgeToken
       }
     }
-    const token = crypto.randomBytes(32).toString("hex")
-    const server = http.createServer((req, res) => {
-      const supplied = String(req.headers["x-oa-bridge-token"] ?? "")
-      if (
-        supplied.length !== token.length ||
-        !crypto.timingSafeEqual(Buffer.from(supplied, "utf8"), Buffer.from(token, "utf8"))
-      ) {
-        res.writeHead(403, { "content-type": "application/json" })
-        res.end(JSON.stringify({ ok: false, code: "bridge_auth_required" }))
-        return
-      }
-      const chunks: Array<Buffer> = []
-      req.on("data", (c: Buffer) => chunks.push(c))
-      req.on("end", () => {
-        const ac = new AbortController()
-        req.socket.on("close", () => {
-          if (!res.writableEnded) ac.abort()
-        })
-        const fwdHeaders: Record<string, string> = {}
-        for (const [k, v] of Object.entries(req.headers)) {
-          const kl = k.toLowerCase()
-          if (kl === "host" || kl === "connection" || kl === "content-length" || kl === "x-oa-bridge-token") {
-            continue
-          }
-          if (typeof v === "string") fwdHeaders[kl] = v
-        }
-        const body = chunks.length > 0 ? Buffer.concat(chunks) : undefined
-        const reqPath = req.url || "/"
-        void this.fetchImpl(`${this.virtualOrigin}${reqPath}`, {
-          method: req.method || "GET",
-          headers: fwdHeaders,
-          ...(body && req.method !== "GET" && req.method !== "HEAD" ? { body } : {}),
-          signal: ac.signal
-        })
-          .then(async (resp) => {
-            const outHeaders: Record<string, string> = {}
-            resp.headers.forEach((v, k) => {
-              if (k.toLowerCase() !== "transfer-encoding" && k.toLowerCase() !== "content-length") {
-                outHeaders[k] = v
-              }
-            })
-            res.writeHead(resp.status, outHeaders)
-            if (!resp.body) {
-              res.end()
-              return
-            }
-            const reader = resp.body.getReader()
-            try {
-              while (true) {
-                const { value, done } = await reader.read()
-                if (done) break
-                if (value && !res.destroyed) {
-                  res.write(Buffer.from(value))
-                }
-              }
-            } finally {
-              try {
-                await reader.cancel()
-              } catch {
-                // ignore
-              }
-              if (!res.writableEnded) res.end()
-            }
-          })
-          .catch((err) => {
-            if (!res.headersSent) {
-              res.writeHead(502, { "content-type": "application/json" })
-              res.end(
-                JSON.stringify({
-                  ok: false,
-                  code: "tunnel_bridge_error",
-                  error: err instanceof Error ? err.message : String(err)
-                })
-              )
-            } else if (!res.writableEnded) {
-              res.end()
-            }
-          })
-      })
-    })
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject)
-      server.listen(0, "127.0.0.1", () => resolve())
-    })
-    server.unref()
-    const addr = server.address() as AddressInfo
-    this.bridgeServer = server
-    this.bridgeBaseUrl = `http://127.0.0.1:${addr.port}`
-    this.bridgeToken = token
+    const started = await startRemoteTunnelLoopbackBridge(this.virtualOrigin, this.fetchImpl)
+    this.bridgeServer = started.server
+    this.bridgeBaseUrl = started.baseUrl
+    this.bridgeToken = started.token
     return {
       baseUrl: this.bridgeBaseUrl,
       authHeaderName: "x-oa-bridge-token",
-      authToken: token
+      authToken: this.bridgeToken
     }
   }
 
@@ -1384,8 +1370,14 @@ export class RemoteTunnelTransport {
       clearInterval(this.keepaliveTimer)
       this.keepaliveTimer = null
     }
+    if (this.rekeyCheckTimer) {
+      clearInterval(this.rekeyCheckTimer)
+      this.rekeyCheckTimer = null
+    }
     this.c2hKey.fill(0)
     this.h2cKey.fill(0)
+    this.pendingNextH2cKey?.fill(0)
+    this.pendingNextH2cKey = null
     const err = new Error(`Cloud GPU E2EE tunnel closed (${reason}).`)
     for (const [, st] of this.streams) {
       if (!st.headResolved) {

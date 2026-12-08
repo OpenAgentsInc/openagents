@@ -15,6 +15,7 @@ import {
   computeAttestationReportDataSha256,
   computeCertificateSpkiSha256,
   connectRemoteTunnelInvite,
+  deriveTunnelRekeyKeys,
   type AgentQRouteTelemetryEvent
 } from "../src/index.ts"
 import { decodeCloudTunnelInvite } from "@openagentsinc/shared/agent-q-routing.ts"
@@ -712,6 +713,281 @@ describe("Agent Q Wave C2: Non-Tailscale Cloud GPU E2EE Tunnel & Pinned Direct H
           // ignore
         }
       }
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  }, 45_000)
+
+  it("performs transparent mid-session directional AEAD rekeying (epoch 0 -> 1 -> 2) across compiled Coax host and rejects old-key frames (Wave E1)", async () => {
+    const hostBin = resolveCompiledHostBinary()
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-e1-rekey-"))
+    const procs: Array<ChildProcess> = []
+    let transport: Awaited<ReturnType<typeof connectRemoteTunnelInvite>> | null = null
+
+    // Loopback mock inference upstream emitting deterministic multi-KiB SSE responses
+    const chunkPayload = "R".repeat(512)
+    const mockUpstream = http.createServer((req, res) => {
+      const reqChunks: Array<Buffer> = []
+      req.on("data", (c: Buffer) => reqChunks.push(c))
+      req.on("end", () => {
+        if (req.url === "/v1/chat/completions") {
+          const parsed = JSON.parse(Buffer.concat(reqChunks).toString("utf8")) as {
+            readonly turn?: number
+            readonly padding?: string
+          }
+          const turn = parsed.turn ?? 0
+          res.writeHead(200, {
+            "content-type": "text/event-stream",
+            "cache-control": "no-cache"
+          })
+          // Stream 8 chunks (~4.5 KiB per response) to cross 4 KiB rekey threshold cleanly
+          let idx = 0
+          const iv = setInterval(() => {
+            if (res.destroyed || res.writableEnded) {
+              clearInterval(iv)
+              return
+            }
+            res.write(`data: {"turn":${turn},"chunk":${idx},"pad":"${chunkPayload}"}\n\n`)
+            idx += 1
+            if (idx >= 8) {
+              clearInterval(iv)
+              res.write("data: [DONE]\n\n")
+              res.end()
+            }
+          }, 8)
+          res.on("close", () => clearInterval(iv))
+          return
+        }
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(JSON.stringify({ ok: true }))
+      })
+    })
+    await new Promise<void>((r) => mockUpstream.listen(0, "127.0.0.1", () => r()))
+    const upstreamPort = (mockUpstream.address() as AddressInfo).port
+
+    try {
+      const relayPortFile = path.join(tmpDir, "relay.port")
+      const relayProc = spawn(
+        hostBin,
+        [
+          "infer-relay",
+          "--listen",
+          "127.0.0.1:0",
+          "--health-listen",
+          "none",
+          "--public-url",
+          "http://127.0.0.1",
+          "--port-file",
+          relayPortFile,
+          "--for",
+          "30"
+        ],
+        { env: { ...process.env, CODER_HOME: tmpDir }, stdio: "ignore" }
+      )
+      procs.push(relayProc)
+      const [relayPortStr] = (await waitForFile(relayPortFile)).split(/\s+/)
+      const relayPort = Number(relayPortStr)
+
+      const inviteFile = path.join(tmpDir, "rekey.invite")
+      const shareProc = spawn(
+        hostBin,
+        [
+          "infer",
+          "share",
+          "--ephemeral",
+          "--relay",
+          `http://127.0.0.1:${relayPort}`,
+          "--upstream-port",
+          String(upstreamPort),
+          "--label",
+          "e1-rekey-host",
+          "--rekey-max-bytes",
+          "4096",
+          "--rekey-max-ms",
+          "900000",
+          "--claim-timeout",
+          "30",
+          "--ttl",
+          "60",
+          "--invite-file",
+          inviteFile
+        ],
+        { env: { ...process.env, CODER_HOME: tmpDir }, stdio: "ignore" }
+      )
+      procs.push(shareProc)
+      const inviteStr = await waitForFile(inviteFile)
+      const decodedInvite = decodeCloudTunnelInvite(inviteStr, { allowLoopbackRelay: true })
+
+      const closeReasons: Array<string> = []
+      transport = await connectRemoteTunnelInvite(inviteStr, {
+        allowLoopbackRelay: true,
+        handshakeTimeoutMs: 5_000,
+        keepaliveMs: 0,
+        rekeyMaxBytes: 4_096,
+        rekeyMaxMs: 900_000,
+        onClose: (reason) => closeReasons.push(reason)
+      })
+      expect(transport.getRekeyEpoch()).toBe(0)
+
+      // Snapshot epoch-0 keys BEFORE rekey so we can prove old-key frames are rejected after ratcheting
+      const privTransport = transport as unknown as {
+        c2hKey: Buffer
+        h2cKey: Buffer
+        txSeq: bigint
+        lastRxSeq: bigint
+        ws: WebSocket
+        handleEncryptedWireFrame: (wire: Buffer, inv: typeof decodedInvite, pathId: 0 | 1) => void
+      }
+      const epoch0C2hKey = Buffer.from(privTransport.c2hKey)
+      const epoch0H2cKey = Buffer.from(privTransport.h2cKey)
+      const epoch0C2hRef = privTransport.c2hKey
+      const epoch0H2cRef = privTransport.h2cKey
+
+      // Confirm deterministic ratchet parity helper derives distinct epoch 1 & 2 keys
+      const e1 = deriveTunnelRekeyKeys(epoch0C2hKey, epoch0H2cKey, decodedInvite.s, 1)
+      const e2 = deriveTunnelRekeyKeys(e1.c2hKey, e1.h2cKey, decodedInvite.s, 2)
+      expect(e1.c2hKey.equals(epoch0C2hKey)).toBe(false)
+      expect(e2.c2hKey.equals(e1.c2hKey)).toBe(false)
+
+      // Stream 4 inference payloads (> 20 KiB total) to drive epoch 0 -> 1 -> 2 transparently
+      const seenEpochs = new Set<number>([transport.getRekeyEpoch()])
+      for (let turn = 1; turn <= 4; turn++) {
+        const resp = await transport.fetchImpl(`${transport.virtualOrigin}/v1/chat/completions`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ turn, padding: "Q".repeat(2048) })
+        })
+        expect(resp.status).toBe(200)
+        const text = await resp.text()
+        for (let c = 0; c < 8; c++) {
+          expect(text).toContain(`"turn":${turn},"chunk":${c},"pad":"${chunkPayload}"`)
+        }
+        expect(text).toContain("[DONE]")
+        seenEpochs.add(transport.getRekeyEpoch())
+      }
+
+      // Wait briefly for any final in-flight REKEY_ACK to settle
+      for (let i = 0; i < 20 && transport.getRekeyEpoch() < 2; i++) {
+        await sleep(20)
+      }
+      expect(transport.getRekeyEpoch()).toBeGreaterThanOrEqual(2)
+      expect(transport.getTransportStats().rekeyEpoch).toBeGreaterThanOrEqual(2)
+      expect(transport.getTransportStats().rekeyCount).toBeGreaterThanOrEqual(2)
+      expect(seenEpochs.has(0)).toBe(true)
+
+      // Verify old epoch-0 key buffers were zeroized in memory!
+      expect(epoch0C2hRef.every((b) => b === 0)).toBe(true)
+      expect(epoch0H2cRef.every((b) => b === 0)).toBe(true)
+
+      // Verify host-side telemetry agrees on rekeyEpoch >= 2
+      const infoResp = await transport.fetchImpl(`${transport.virtualOrigin}/v1/infer/info`)
+      expect(infoResp.status).toBe(200)
+      const infoJson = (await infoResp.json()) as Record<string, unknown>
+      expect(typeof infoJson["rekeyEpoch"]).toBe("number")
+      expect(infoJson["rekeyEpoch"] as number).toBeGreaterThanOrEqual(2)
+
+      // Proof (a): Frame encrypted with OLD epoch-0 c2hKey sent to compiled openagents-host MUST be rejected!
+      const sealFrameWithKey = (key32: Buffer, seq: bigint, frameType: number, payload: Buffer): Buffer => {
+        const inner = Buffer.alloc(10 + payload.length)
+        inner.writeUInt32BE(0, 0)
+        inner[4] = frameType
+        inner[5] = 0
+        inner.writeUInt32BE(payload.length, 6)
+        payload.copy(inner, 10)
+        const aad = Buffer.alloc(9)
+        aad[0] = 0x20
+        aad.writeBigUInt64BE(seq, 1)
+        const nonce = Buffer.alloc(12)
+        nonce.writeBigUInt64BE(seq, 4)
+        const cipher = crypto.createCipheriv("chacha20-poly1305", key32, nonce, { authTagLength: 16 })
+        cipher.setAAD(aad, { plaintextLength: inner.length })
+        const ct = cipher.update(inner)
+        const fin = cipher.final()
+        const tag = cipher.getAuthTag()
+        return Buffer.concat([aad, ct, fin, tag])
+      }
+
+      // First verify client-side rejection of a frame encrypted with OLD epoch-0 h2cKey (without closing WS yet,
+      // test host-side live first, then confirm client-side aead_auth_failed!)
+      const staleHostFrame = sealFrameWithKey(epoch0C2hKey, privTransport.txSeq + 1n, 0x06, Buffer.from("OLDKEY01"))
+      privTransport.ws.send(staleHostFrame)
+
+      // Host MUST reject the stale-key frame and tear down the tunnel connection fail-closed!
+      const hostCloseDeadline = Date.now() + 3_000
+      while (transport.isOpen() && Date.now() < hostCloseDeadline) {
+        await sleep(20)
+      }
+      expect(transport.isOpen()).toBe(false)
+
+      // Proof (b): Start a 2nd short session, rekey to epoch >= 1, and prove client rejects stale epoch-0 h2cKey frame with aead_auth_failed!
+      const inviteFile2 = path.join(tmpDir, "rekey2.invite")
+      const shareProc2 = spawn(
+        hostBin,
+        [
+          "infer",
+          "share",
+          "--ephemeral",
+          "--relay",
+          `http://127.0.0.1:${relayPort}`,
+          "--upstream-port",
+          String(upstreamPort),
+          "--label",
+          "e1-rekey-host-2",
+          "--rekey-max-bytes",
+          "4096",
+          "--invite-file",
+          inviteFile2
+        ],
+        { env: { ...process.env, CODER_HOME: tmpDir }, stdio: "ignore" }
+      )
+      procs.push(shareProc2)
+      const inviteStr2 = await waitForFile(inviteFile2)
+      const decodedInvite2 = decodeCloudTunnelInvite(inviteStr2, { allowLoopbackRelay: true })
+      const closeReasons2: Array<string> = []
+      const transport2 = await connectRemoteTunnelInvite(inviteStr2, {
+        allowLoopbackRelay: true,
+        handshakeTimeoutMs: 5_000,
+        keepaliveMs: 0,
+        rekeyMaxBytes: 4_096,
+        rekeyMaxMs: 900_000,
+        onClose: (reason) => closeReasons2.push(reason)
+      })
+      try {
+        const priv2 = transport2 as unknown as {
+          h2cKey: Buffer
+          lastRxSeq: bigint
+          handleEncryptedWireFrame: (wire: Buffer, inv: typeof decodedInvite2, pathId: 0 | 1) => void
+        }
+        const staleH2cKey2 = Buffer.from(priv2.h2cKey)
+        const r2 = await transport2.fetchImpl(`${transport2.virtualOrigin}/v1/chat/completions`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ turn: 99, padding: "Z".repeat(2048) })
+        })
+        expect(r2.status).toBe(200)
+        await r2.text()
+        for (let i = 0; i < 20 && transport2.getRekeyEpoch() < 1; i++) {
+          await sleep(20)
+        }
+        expect(transport2.getRekeyEpoch()).toBeGreaterThanOrEqual(1)
+
+        // Inject a frame encrypted with OLD epoch-0 h2cKey (valid monotonic seq) into client
+        const staleClientFrame = sealFrameWithKey(staleH2cKey2, priv2.lastRxSeq + 1n, 0x07, Buffer.from("OLDH2C01"))
+        priv2.handleEncryptedWireFrame(staleClientFrame, decodedInvite2, 0)
+        expect(transport2.isOpen()).toBe(false)
+        expect(closeReasons2).toContain("aead_auth_failed")
+      } finally {
+        transport2.close()
+      }
+    } finally {
+      transport?.close()
+      for (const p of procs) {
+        try {
+          p.kill("SIGTERM")
+        } catch {
+          // ignore
+        }
+      }
+      mockUpstream.close()
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   }, 45_000)

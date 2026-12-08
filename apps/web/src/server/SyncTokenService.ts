@@ -5,6 +5,8 @@ import {
   createSign,
   createVerify,
   generateKeyPairSync,
+  sign,
+  verify,
   type KeyObject
 } from "node:crypto"
 import { Context, Effect, Layer } from "effect"
@@ -25,7 +27,10 @@ const DEFAULT_PROFILE_SYNC_TTL_MS = 15 * 60_000
 const DEFAULT_MAX_SYNCED_PROFILES = 10_000
 
 const BASE64URL_SEGMENT_RE = /^[A-Za-z0-9_-]+$/
+const HEX_64_RE = /^[0-9a-f]{64}$/i
+const MLDSA65_PKCS8_SEED_PREFIX = Buffer.from("3034020100300b060960864801650304031204228020", "hex")
 
+export type SyncJwtAlg = "RS256" | "EdDSA"
 export type SyncTrustLevel = "L1" | "L2"
 
 export type SyncTokenErrorCode =
@@ -63,14 +68,28 @@ export interface RsaPublicJwk {
   readonly e: string
 }
 
+export interface Ed25519PublicJwk {
+  readonly kty: "OKP"
+  readonly crv: "Ed25519"
+  readonly use: "sig"
+  readonly alg: "EdDSA"
+  readonly kid: string
+  readonly x: string
+}
+
+export type SyncPublicJwk = RsaPublicJwk | Ed25519PublicJwk
+
 export interface JwksDocument {
-  readonly keys: ReadonlyArray<RsaPublicJwk>
+  readonly keys: ReadonlyArray<SyncPublicJwk>
 }
 
 export interface SyncJwtHeader {
-  readonly alg: "RS256"
+  readonly alg: SyncJwtAlg
   readonly typ: "JWT"
   readonly kid: string
+  readonly pqAlg?: "ML-DSA-65" | undefined
+  readonly pqKid?: string | undefined
+  readonly pqSig?: string | undefined
 }
 
 export interface SyncJwtClaims {
@@ -108,7 +127,10 @@ export type VerifySyncTokenResult =
   | { readonly ok: false; readonly code: SyncTokenErrorCode; readonly message: string }
 
 export interface VerifySyncTokenOptions {
-  readonly jwks: JwksDocument | ReadonlyArray<RsaPublicJwk>
+  readonly jwks: JwksDocument | ReadonlyArray<SyncPublicJwk>
+  readonly allowedAlgs?: ReadonlyArray<SyncJwtAlg> | undefined
+  readonly pqPublicKeys?: Readonly<Record<string, string | KeyObject>> | undefined
+  readonly requirePqProof?: boolean | undefined
   readonly issuer?: string | undefined
   readonly audience?: string | undefined
   readonly nowMs?: number | undefined
@@ -131,9 +153,12 @@ export interface RevokeSessionResult {
 }
 
 export interface SyncTokenServiceConfig {
+  readonly alg?: SyncJwtAlg | undefined
   readonly privateKeyPem?: string | undefined
   readonly kid?: string | undefined
-  readonly extraPublicKeys?: ReadonlyArray<RsaPublicJwk> | undefined
+  readonly extraPublicKeys?: ReadonlyArray<SyncPublicJwk> | undefined
+  readonly mldsa65SeedHex?: string | undefined
+  readonly requirePqProof?: boolean | undefined
   readonly issuer?: string | undefined
   readonly audience?: string | undefined
   readonly ttlSeconds?: number | undefined
@@ -150,9 +175,12 @@ export interface SyncTokenServiceConfig {
 }
 
 export interface SyncTokenServiceApi {
+  readonly alg: SyncJwtAlg
   readonly issuer: string
   readonly audience: string
   readonly kid: string
+  readonly pqKid: string | null
+  readonly pqPublicKeySpkiBase64Url: string | null
   readonly ttlSeconds: number
   readonly convexUrl: string | null
   readonly ephemeral: boolean
@@ -170,6 +198,8 @@ export interface SyncTokenServiceApi {
       readonly nowMs?: number | undefined
       readonly clockSkewSeconds?: number | undefined
       readonly checkRevoked?: boolean | undefined
+      readonly allowedAlgs?: ReadonlyArray<SyncJwtAlg> | undefined
+      readonly requirePqProof?: boolean | undefined
     }
   ) => Effect.Effect<VerifiedSyncToken, SyncTokenError>
   readonly revokeSession: (
@@ -241,6 +271,21 @@ const normalizePem = (raw: string): string => {
 }
 
 /**
+ * Parses `OA_SYNC_JWT_ALG` (`RS256` | `EdDSA`), defaulting safely to `RS256` for
+ * zero-downtime Convex compatibility and failing closed on unknown algorithms.
+ */
+export const parseSyncJwtAlg = (raw?: string | undefined): SyncJwtAlg => {
+  const trimmed = (raw ?? "").trim()
+  if (trimmed.length === 0 || trimmed === "RS256") return "RS256"
+  if (trimmed === "EdDSA") return "EdDSA"
+  throw new SyncTokenError(
+    `Unsupported OA_SYNC_JWT_ALG '${trimmed}' (expected 'RS256' or 'EdDSA').`,
+    500,
+    "unsupported_alg"
+  )
+}
+
+/**
  * Computes a deterministic RFC 7638 RSA JWK thumbprint-based key ID so multiple
  * serverless instances sharing the same PEM always publish the exact same `kid`.
  */
@@ -248,6 +293,15 @@ export const computeRsaKid = (n: string, e: string): string => {
   const canonical = JSON.stringify({ e, kty: "RSA", n })
   const thumbprint = createHash("sha256").update(canonical).digest("base64url")
   return `oa-rs256-${thumbprint.slice(0, 16)}`
+}
+
+/**
+ * Computes a deterministic RFC 7638 / RFC 8037 OKP Ed25519 JWK thumbprint-based key ID.
+ */
+export const computeEd25519Kid = (x: string): string => {
+  const canonical = JSON.stringify({ crv: "Ed25519", kty: "OKP", x })
+  const thumbprint = createHash("sha256").update(canonical).digest("base64url")
+  return `oa-ed25519-${thumbprint.slice(0, 16)}`
 }
 
 /**
@@ -279,54 +333,173 @@ export const extractRsaPublicJwk = (
   }
 }
 
-const sanitizeRsaPublicJwk = (raw: unknown): RsaPublicJwk => {
+/**
+ * Extracts a strictly public RFC 8037 OKP/Ed25519 JWK from an Ed25519 `KeyObject` (never exposes `d`).
+ */
+export const extractEd25519PublicJwk = (
+  key: KeyObject,
+  explicitKid?: string | undefined
+): Ed25519PublicJwk => {
+  const publicKey = key.type === "public" ? key : createPublicKey(key)
+  const exported = publicKey.export({ format: "jwk" })
+  const kty = exported["kty"]
+  const crv = exported["crv"]
+  const x = exported["x"]
+  if (
+    kty !== "OKP" ||
+    crv !== "Ed25519" ||
+    typeof x !== "string" ||
+    x.length === 0 ||
+    !BASE64URL_SEGMENT_RE.test(x)
+  ) {
+    throw new SyncTokenError(
+      "Expected Ed25519 public key material for EdDSA JWKS",
+      500,
+      "invalid_signing_key"
+    )
+  }
+  const kid =
+    typeof explicitKid === "string" && explicitKid.trim().length > 0
+      ? explicitKid.trim()
+      : computeEd25519Kid(x)
+  return {
+    kty: "OKP",
+    crv: "Ed25519",
+    use: "sig",
+    alg: "EdDSA",
+    kid,
+    x
+  }
+}
+
+/**
+ * Derives an ML-DSA-65 (FIPS 204) keypair deterministically from a 32-byte hex seed
+ * (`OA_SYNC_JWT_MLDSA65_SEED_HEX`) for optional sidecar hybrid PQ proof headers.
+ */
+export const loadMldsa65KeyPairFromSeedHex = (
+  seedHex: string
+): {
+  readonly privateKey: KeyObject
+  readonly publicKey: KeyObject
+  readonly spkiBase64Url: string
+  readonly pqKid: string
+} => {
+  const clean = seedHex.trim().toLowerCase()
+  if (!HEX_64_RE.test(clean)) {
+    throw new SyncTokenError(
+      "OA_SYNC_JWT_MLDSA65_SEED_HEX must be exactly 64 hex characters (32-byte FIPS 204 seed).",
+      500,
+      "invalid_signing_key"
+    )
+  }
+  try {
+    const pkcs8Der = Buffer.concat([MLDSA65_PKCS8_SEED_PREFIX, Buffer.from(clean, "hex")])
+    const privateKey = createPrivateKey({ key: pkcs8Der, format: "der", type: "pkcs8" })
+    pkcs8Der.fill(0)
+    const publicKey = createPublicKey(privateKey)
+    const spkiDer = publicKey.export({ format: "der", type: "spki" })
+    const spkiBase64Url = spkiDer.toString("base64url")
+    const pqKid = `oa-mldsa65-${createHash("sha256").update(spkiDer).digest("base64url").slice(0, 16)}`
+    return { privateKey, publicKey, spkiBase64Url, pqKid }
+  } catch (err) {
+    throw new SyncTokenError(
+      `Invalid OA_SYNC_JWT_MLDSA65_SEED_HEX: ${err instanceof Error ? err.message : String(err)}`,
+      500,
+      "invalid_signing_key"
+    )
+  }
+}
+
+const makePqProofBindingInput = (
+  alg: SyncJwtAlg,
+  kid: string,
+  pqKid: string,
+  payloadB64: string
+): string => `oa-sync-jwt-pq-v1:${alg}:${kid}:${pqKid}.${payloadB64}`
+
+const sanitizePublicJwk = (raw: unknown): SyncPublicJwk => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     throw new SyncTokenError("Each extra JWKS entry must be a JSON object", 500, "invalid_jwks")
   }
   const rec = raw as Record<string, unknown>
   const kty = rec["kty"]
   const kid = rec["kid"]
-  const n = rec["n"]
-  const e = rec["e"]
   const use = rec["use"]
   const alg = rec["alg"]
-  if (
-    kty !== "RSA" ||
-    typeof kid !== "string" ||
-    kid.trim().length === 0 ||
-    typeof n !== "string" ||
-    !BASE64URL_SEGMENT_RE.test(n) ||
-    typeof e !== "string" ||
-    !BASE64URL_SEGMENT_RE.test(e)
-  ) {
-    throw new SyncTokenError(
-      "Extra JWKS entry must provide valid RSA fields (kty='RSA', kid, n, e)",
-      500,
-      "invalid_jwks"
-    )
+  if (typeof kid !== "string" || kid.trim().length === 0) {
+    throw new SyncTokenError("Extra JWKS entry must provide a non-empty kid", 500, "invalid_jwks")
   }
   if (use !== undefined && use !== "sig") {
     throw new SyncTokenError(`Unsupported extra JWK use: ${String(use)}`, 500, "invalid_jwks")
   }
-  if (alg !== undefined && alg !== "RS256") {
-    throw new SyncTokenError(`Unsupported extra JWK alg: ${String(alg)}`, 500, "invalid_jwks")
+  if (kty === "RSA") {
+    const n = rec["n"]
+    const e = rec["e"]
+    if (
+      typeof n !== "string" ||
+      !BASE64URL_SEGMENT_RE.test(n) ||
+      typeof e !== "string" ||
+      !BASE64URL_SEGMENT_RE.test(e)
+    ) {
+      throw new SyncTokenError(
+        "Extra JWKS entry must provide valid RSA fields (kty='RSA', kid, n, e)",
+        500,
+        "invalid_jwks"
+      )
+    }
+    if (alg !== undefined && alg !== "RS256") {
+      throw new SyncTokenError(`Unsupported extra RSA JWK alg: ${String(alg)}`, 500, "invalid_jwks")
+    }
+    // Strictly project ONLY public RSA JWK properties (strips any accidental private fields).
+    return {
+      kty: "RSA",
+      use: "sig",
+      alg: "RS256",
+      kid: kid.trim(),
+      n,
+      e
+    }
   }
-  // Strictly project ONLY public RSA JWK properties (strips any accidental private fields).
-  return {
-    kty: "RSA",
-    use: "sig",
-    alg: "RS256",
-    kid: kid.trim(),
-    n,
-    e
+  if (kty === "OKP") {
+    const crv = rec["crv"]
+    const x = rec["x"]
+    if (crv !== "Ed25519" || typeof x !== "string" || !BASE64URL_SEGMENT_RE.test(x)) {
+      throw new SyncTokenError(
+        "Extra OKP JWKS entry must provide valid Ed25519 fields (kty='OKP', crv='Ed25519', kid, x)",
+        500,
+        "invalid_jwks"
+      )
+    }
+    if (alg !== undefined && alg !== "EdDSA") {
+      throw new SyncTokenError(
+        `Unsupported extra Ed25519 JWK alg: ${String(alg)}`,
+        500,
+        "invalid_jwks"
+      )
+    }
+    // Strictly project ONLY public OKP/Ed25519 JWK properties (strips private `d`).
+    return {
+      kty: "OKP",
+      crv: "Ed25519",
+      use: "sig",
+      alg: "EdDSA",
+      kid: kid.trim(),
+      x
+    }
   }
+  throw new SyncTokenError(
+    `Unsupported extra JWKS key type '${String(kty ?? "missing")}' (expected 'RSA' or 'OKP').`,
+    500,
+    "invalid_jwks"
+  )
 }
 
 /**
  * Parses `OA_SYNC_JWT_EXTRA_PUBLIC_JWKS_JSON` (accepts either a `{ keys: [...] }`
- * JWKS object or a raw `[...]` array of RSA public JWKs) for zero-downtime key rotation.
+ * JWKS object or a raw `[...]` array of RSA RS256 and/or OKP Ed25519 public JWKs)
+ * for zero-downtime key rotation across RSA and EdDSA keys.
  */
-export const parseExtraPublicJwks = (raw: string | undefined): ReadonlyArray<RsaPublicJwk> => {
+export const parseExtraPublicJwks = (raw: string | undefined): ReadonlyArray<SyncPublicJwk> => {
   const trimmed = (raw ?? "").trim()
   if (trimmed.length === 0) return []
   let parsed: unknown
@@ -353,15 +526,16 @@ export const parseExtraPublicJwks = (raw: string | undefined): ReadonlyArray<Rsa
       "invalid_jwks"
     )
   }
-  return entries.map(sanitizeRsaPublicJwk)
+  return entries.map(sanitizePublicJwk)
 }
 
-const loadRsaPrivateKey = (pem: string): KeyObject => {
+const loadSigningPrivateKey = (pem: string, expectedAlg: SyncJwtAlg): KeyObject => {
   try {
     const key = createPrivateKey(normalizePem(pem))
-    if (key.asymmetricKeyType !== "rsa") {
+    const expectedKeyType = expectedAlg === "EdDSA" ? "ed25519" : "rsa"
+    if (key.asymmetricKeyType !== expectedKeyType) {
       throw new SyncTokenError(
-        `OA_SYNC_JWT_PRIVATE_KEY_PEM must be an RSA private key (got ${String(key.asymmetricKeyType ?? "unknown")})`,
+        `OA_SYNC_JWT_PRIVATE_KEY_PEM must be a ${expectedKeyType} private key for ${expectedAlg} (got ${String(key.asymmetricKeyType ?? "unknown")})`,
         500,
         "invalid_signing_key"
       )
@@ -412,9 +586,10 @@ const deriveConvexHttpUrl = (convexUrl: string, explicitHttpUrl?: string | undef
 }
 
 /**
- * Cryptographically verifies an Option A1 `RS256` sync JWT against a JWKS document
- * or list of RSA public JWKs, validating header algorithm, `kid`, RSA-SHA256 signature,
- * issuer, audience, timestamps, and required claims (`sub`, `sid`, `trust`, `iat`, `exp`).
+ * Cryptographically verifies an Option A1 `RS256` or `EdDSA` (Ed25519) sync JWT against a JWKS
+ * document or list of public JWKs, enforcing strict algorithm-to-key-type binding (refusing
+ * `alg: none` and `RS256` <-> `EdDSA` cross-algorithm confusion), verifying optional ML-DSA-65
+ * sidecar hybrid PQ proof headers, and validating issuer, audience, timestamps, and claims.
  */
 export const verifySyncToken = (
   jwt: string,
@@ -442,11 +617,20 @@ export const verifySyncToken = (
     return { ok: false, code: "malformed_token", message: "JWT header must be an object" }
   }
   const hdr = rawHeader as Record<string, unknown>
-  if (hdr["alg"] !== "RS256") {
+  const algRaw = hdr["alg"]
+  if (algRaw !== "RS256" && algRaw !== "EdDSA") {
     return {
       ok: false,
       code: "unsupported_alg",
-      message: `Unsupported JWT algorithm: ${String(hdr["alg"] ?? "missing")}`
+      message: `Unsupported JWT algorithm: ${String(algRaw ?? "missing")}`
+    }
+  }
+  const alg: SyncJwtAlg = algRaw
+  if (options.allowedAlgs && !options.allowedAlgs.includes(alg)) {
+    return {
+      ok: false,
+      code: "unsupported_alg",
+      message: `JWT algorithm '${alg}' is not permitted by verifier policy`
     }
   }
   if (hdr["typ"] !== "JWT") {
@@ -458,19 +642,41 @@ export const verifySyncToken = (
   }
 
   const keys = Array.isArray(options.jwks) ? options.jwks : (options.jwks as JwksDocument).keys
-  const matchedKey = keys.find((k) => k.kid === kid && k.kty === "RSA" && k.alg === "RS256")
+  const keysByKid = keys.filter((k) => k.kid === kid)
+  if (keysByKid.length === 0) {
+    return { ok: false, code: "unknown_kid", message: `No matching key for kid '${kid}'` }
+  }
+  const matchedKey = keysByKid.find((k) =>
+    alg === "RS256"
+      ? k.kty === "RSA" && k.alg === "RS256"
+      : k.kty === "OKP" && k.crv === "Ed25519" && k.alg === "EdDSA"
+  )
   if (!matchedKey) {
-    return { ok: false, code: "unknown_kid", message: `No matching RS256 key for kid '${kid}'` }
+    return {
+      ok: false,
+      code: "unsupported_alg",
+      message: `Cross-algorithm confusion refused: key '${kid}' does not match JWT alg '${alg}'`
+    }
   }
 
   let publicKey: KeyObject
   try {
-    publicKey = createPublicKey({
-      key: { kty: "RSA", n: matchedKey.n, e: matchedKey.e },
-      format: "jwk"
-    })
+    publicKey =
+      matchedKey.kty === "RSA"
+        ? createPublicKey({
+            key: { kty: "RSA", n: matchedKey.n, e: matchedKey.e },
+            format: "jwk"
+          })
+        : createPublicKey({
+            key: { kty: "OKP", crv: "Ed25519", x: matchedKey.x },
+            format: "jwk"
+          })
   } catch {
-    return { ok: false, code: "invalid_signature", message: "Failed to construct RSA verification key" }
+    return {
+      ok: false,
+      code: "invalid_signature",
+      message: `Failed to construct ${alg} verification key`
+    }
   }
 
   const signingInput = `${headerB64}.${payloadB64}`
@@ -478,12 +684,97 @@ export const verifySyncToken = (
   if (sigBuf.length === 0) {
     return { ok: false, code: "invalid_signature", message: "Empty JWT signature" }
   }
-  const verifier = createVerify("RSA-SHA256")
-  verifier.update(signingInput)
-  verifier.end()
-  const sigValid = verifier.verify(publicKey, sigBuf)
+  let sigValid = false
+  if (alg === "RS256") {
+    const verifier = createVerify("RSA-SHA256")
+    verifier.update(signingInput)
+    verifier.end()
+    sigValid = verifier.verify(publicKey, sigBuf)
+  } else {
+    sigValid =
+      sigBuf.length === 64 && verify(null, Buffer.from(signingInput, "utf8"), publicKey, sigBuf)
+  }
   if (!sigValid) {
-    return { ok: false, code: "invalid_signature", message: "Invalid RS256 JWT signature" }
+    return { ok: false, code: "invalid_signature", message: `Invalid ${alg} JWT signature` }
+  }
+
+  // Optional ML-DSA-65 (FIPS 204) sidecar hybrid PQ proof header verification
+  const rawPqAlg = hdr["pqAlg"]
+  const rawPqKid = hdr["pqKid"]
+  const rawPqSig = hdr["pqSig"]
+  const hasAnyPqHeader = rawPqAlg !== undefined || rawPqKid !== undefined || rawPqSig !== undefined
+  let verifiedPqHeader: { readonly pqAlg: "ML-DSA-65"; readonly pqKid: string; readonly pqSig: string } | null =
+    null
+  if (hasAnyPqHeader) {
+    if (
+      rawPqAlg !== "ML-DSA-65" ||
+      typeof rawPqKid !== "string" ||
+      rawPqKid.trim().length === 0 ||
+      typeof rawPqSig !== "string" ||
+      !BASE64URL_SEGMENT_RE.test(rawPqSig)
+    ) {
+      return {
+        ok: false,
+        code: "invalid_signature",
+        message: "Malformed ML-DSA-65 hybrid PQ proof header"
+      }
+    }
+    if (options.pqPublicKeys) {
+      const pqKeyEntry = options.pqPublicKeys[rawPqKid]
+      if (!pqKeyEntry) {
+        return {
+          ok: false,
+          code: "unknown_kid",
+          message: `No matching ML-DSA-65 public key for pqKid '${rawPqKid}'`
+        }
+      }
+      let pqPubKey: KeyObject
+      try {
+        pqPubKey =
+          typeof pqKeyEntry === "string"
+            ? createPublicKey({
+                key: Buffer.from(pqKeyEntry, "base64url"),
+                format: "der",
+                type: "spki"
+              })
+            : pqKeyEntry
+        if (pqPubKey.asymmetricKeyType !== "ml-dsa-65") {
+          return {
+            ok: false,
+            code: "invalid_signature",
+            message: "Configured PQ verification key is not an ML-DSA-65 key"
+          }
+        }
+      } catch {
+        return {
+          ok: false,
+          code: "invalid_signature",
+          message: "Failed to construct ML-DSA-65 verification key"
+        }
+      }
+      const bindingInput = makePqProofBindingInput(alg, kid, rawPqKid, payloadB64)
+      const pqSigBuf = Buffer.from(rawPqSig, "base64url")
+      let pqValid = false
+      try {
+        pqValid = verify(null, Buffer.from(bindingInput, "utf8"), pqPubKey, pqSigBuf)
+      } catch {
+        pqValid = false
+      }
+      if (!pqValid) {
+        return {
+          ok: false,
+          code: "invalid_signature",
+          message: "Invalid ML-DSA-65 hybrid PQ sidecar signature"
+        }
+      }
+    }
+    verifiedPqHeader = { pqAlg: "ML-DSA-65", pqKid: rawPqKid, pqSig: rawPqSig }
+  } else if (options.requirePqProof === true) {
+    return {
+      ok: false,
+      code: "invalid_signature",
+      message: "Sync JWT is missing required ML-DSA-65 hybrid PQ sidecar proof header"
+    }
   }
 
   let rawPayload: unknown
@@ -573,7 +864,18 @@ export const verifySyncToken = (
   }
   return {
     ok: true,
-    header: { alg: "RS256", typ: "JWT", kid },
+    header: {
+      alg,
+      typ: "JWT",
+      kid,
+      ...(verifiedPqHeader
+        ? {
+            pqAlg: verifiedPqHeader.pqAlg,
+            pqKid: verifiedPqHeader.pqKid,
+            pqSig: verifiedPqHeader.pqSig
+          }
+        : {})
+    },
     claims
   }
 }
@@ -611,30 +913,44 @@ export class SyncTokenService extends Context.Service<SyncTokenService, SyncToke
         : DEFAULT_REVOCATION_RETENTION_MS
     const fetchFn = config.fetchImpl ?? globalThis.fetch
 
+    const alg = parseSyncJwtAlg(config.alg)
     const pemRaw = (config.privateKeyPem ?? "").trim()
     const ephemeral = pemRaw.length === 0
     if (ephemeral && isProductionEnvironment(config.env ?? process.env)) {
       throw new SyncTokenError(
-        "OA_SYNC_JWT_PRIVATE_KEY_PEM is required in production (ephemeral RSA key generation is disabled).",
+        `OA_SYNC_JWT_PRIVATE_KEY_PEM is required in production (ephemeral ${alg} key generation is disabled).`,
         500,
         "invalid_signing_key"
       )
     }
     const privateKey: KeyObject = ephemeral
-      ? generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey
-      : loadRsaPrivateKey(pemRaw)
+      ? alg === "EdDSA"
+        ? generateKeyPairSync("ed25519").privateKey
+        : generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey
+      : loadSigningPrivateKey(pemRaw, alg)
 
-    const primaryJwk = extractRsaPublicJwk(privateKey, config.kid)
-    const extraKeys: Array<RsaPublicJwk> = []
+    const primaryJwk: SyncPublicJwk =
+      alg === "EdDSA"
+        ? extractEd25519PublicJwk(privateKey, config.kid)
+        : extractRsaPublicJwk(privateKey, config.kid)
+    const extraKeys: Array<SyncPublicJwk> = []
     const seenKids = new Set<string>([primaryJwk.kid])
     for (const rawKey of config.extraPublicKeys ?? []) {
-      const sanitized = sanitizeRsaPublicJwk(rawKey)
+      const sanitized = sanitizePublicJwk(rawKey)
       if (!seenKids.has(sanitized.kid)) {
         seenKids.add(sanitized.kid)
         extraKeys.push(sanitized)
       }
     }
-    const allPublicKeys: ReadonlyArray<RsaPublicJwk> = [primaryJwk, ...extraKeys]
+    const allPublicKeys: ReadonlyArray<SyncPublicJwk> = [primaryJwk, ...extraKeys]
+
+    const mldsa65SeedRaw = (config.mldsa65SeedHex ?? "").trim()
+    const mldsa65Keys =
+      mldsa65SeedRaw.length > 0 ? loadMldsa65KeyPairFromSeedHex(mldsa65SeedRaw) : null
+    const pqPublicKeysMap: Readonly<Record<string, KeyObject>> | undefined = mldsa65Keys
+      ? { [mldsa65Keys.pqKid]: mldsa65Keys.publicKey }
+      : undefined
+    const defaultRequirePqProof = config.requirePqProof === true
 
     const revokedSessions = new Map<string, RevokedSessionEntry>()
     const syncedProfiles = new Map<
@@ -863,9 +1179,12 @@ export class SyncTokenService extends Context.Service<SyncTokenService, SyncToke
     })
 
     return SyncTokenService.of({
+      alg,
       issuer,
       audience,
       kid: primaryJwk.kid,
+      pqKid: mldsa65Keys?.pqKid ?? null,
+      pqPublicKeySpkiBase64Url: mldsa65Keys?.spkiBase64Url ?? null,
       ttlSeconds: defaultTtlSeconds,
       convexUrl,
       ephemeral,
@@ -900,11 +1219,6 @@ export class SyncTokenService extends Context.Service<SyncTokenService, SyncToke
           const name =
             typeof rawName === "string" && rawName.trim().length > 0 ? rawName.trim() : undefined
 
-          const header: SyncJwtHeader = {
-            alg: "RS256",
-            typ: "JWT",
-            kid: primaryJwk.kid
-          }
           const claims: SyncJwtClaims = {
             iss: issuer,
             aud: audience,
@@ -917,12 +1231,47 @@ export class SyncTokenService extends Context.Service<SyncTokenService, SyncToke
             iat,
             exp
           }
+          const payloadB64 = b64urlEncodeJson(claims)
+          let pqHeaderFields:
+            | { readonly pqAlg: "ML-DSA-65"; readonly pqKid: string; readonly pqSig: string }
+            | undefined = undefined
+          if (mldsa65Keys) {
+            const bindingInput = makePqProofBindingInput(
+              alg,
+              primaryJwk.kid,
+              mldsa65Keys.pqKid,
+              payloadB64
+            )
+            const pqSig = sign(
+              null,
+              Buffer.from(bindingInput, "utf8"),
+              mldsa65Keys.privateKey
+            ).toString("base64url")
+            pqHeaderFields = {
+              pqAlg: "ML-DSA-65",
+              pqKid: mldsa65Keys.pqKid,
+              pqSig
+            }
+          }
+          const header: SyncJwtHeader = {
+            alg,
+            typ: "JWT",
+            kid: primaryJwk.kid,
+            ...(pqHeaderFields ?? {})
+          }
 
-          const signingInput = `${b64urlEncodeJson(header)}.${b64urlEncodeJson(claims)}`
-          const signer = createSign("RSA-SHA256")
-          signer.update(signingInput)
-          signer.end()
-          const signature = signer.sign(privateKey).toString("base64url")
+          const signingInput = `${b64urlEncodeJson(header)}.${payloadB64}`
+          let signature: string
+          if (alg === "EdDSA") {
+            signature = sign(null, Buffer.from(signingInput, "utf8"), privateKey).toString(
+              "base64url"
+            )
+          } else {
+            const signer = createSign("RSA-SHA256")
+            signer.update(signingInput)
+            signer.end()
+            signature = signer.sign(privateKey).toString("base64url")
+          }
           const token = `${signingInput}.${signature}`
 
           return {
@@ -942,6 +1291,9 @@ export class SyncTokenService extends Context.Service<SyncTokenService, SyncToke
         Effect.gen(function*() {
           const result = verifySyncToken(jwt, {
             jwks: allPublicKeys,
+            allowedAlgs: opts?.allowedAlgs,
+            pqPublicKeys: pqPublicKeysMap,
+            requirePqProof: opts?.requirePqProof ?? defaultRequirePqProof,
             issuer,
             audience,
             nowMs: opts?.nowMs,
@@ -1019,15 +1371,19 @@ export class SyncTokenService extends Context.Service<SyncTokenService, SyncToke
   static readonly resolveConfigFromEnv = (
     env: Readonly<Record<string, string | undefined>> = process.env
   ): SyncTokenServiceConfig => {
+    const alg = parseSyncJwtAlg(env["OA_SYNC_JWT_ALG"])
     const privateKeyPem = (env["OA_SYNC_JWT_PRIVATE_KEY_PEM"] ?? "").trim() || undefined
     if (!privateKeyPem && isProductionEnvironment(env)) {
       throw new SyncTokenError(
-        "OA_SYNC_JWT_PRIVATE_KEY_PEM is required in production (ephemeral RSA key generation is disabled).",
+        `OA_SYNC_JWT_PRIVATE_KEY_PEM is required in production (ephemeral ${alg} key generation is disabled).`,
         500,
         "invalid_signing_key"
       )
     }
     const kid = (env["OA_SYNC_JWT_KID"] ?? "").trim() || undefined
+    const mldsa65SeedHex = (env["OA_SYNC_JWT_MLDSA65_SEED_HEX"] ?? "").trim() || undefined
+    const requirePqProofRaw = (env["OA_SYNC_JWT_REQUIRE_PQ_PROOF"] ?? "").trim().toLowerCase()
+    const requirePqProof = requirePqProofRaw === "1" || requirePqProofRaw === "true"
     const issuer = (env["OA_SYNC_JWT_ISSUER"] ?? "").trim() || undefined
     const audience = (env["OA_SYNC_JWT_AUDIENCE"] ?? "").trim() || undefined
     const ttlRaw = (env["OA_SYNC_JWT_TTL_SECONDS"] ?? "").trim()
@@ -1053,9 +1409,12 @@ export class SyncTokenService extends Context.Service<SyncTokenService, SyncToke
       (env["OA_CONVEX_REVOKE_MUTATION_PATH"] ?? "").trim() || undefined
 
     return {
+      alg,
       privateKeyPem,
       kid,
       extraPublicKeys,
+      mldsa65SeedHex,
+      requirePqProof,
       issuer,
       audience,
       ttlSeconds,
