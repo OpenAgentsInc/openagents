@@ -1,7 +1,15 @@
 // Firm reason: 6 (Electron desktop main-process Psionic Qwen4-35B-A3B server CLI builder, GGUF NextN MTP header detector, and startup error formatter #14485)
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import {
+  admitSurgicalAdapter,
+  type SurgeryAdapterManifest,
+  type SurgeryAdmissionPolicy,
+  type SurgeryAdmissionReasonCode,
+  type SurgeryScorecardDisplaySummary,
+} from "@openagentsinc/shared/behavioral-surgery.ts";
 
 const GGUF_MAGIC = 0x46554747; // "GGUF" little-endian
 const GGUF_HEADER_SCAN_BYTES = 65_536;
@@ -171,7 +179,108 @@ export interface BuildQwen4ServerSpawnArgsOptions {
   readonly prefixSlots?: number | undefined;
   readonly chatTemplateFile?: string | null | undefined;
   readonly loraPath?: string | null | undefined;
+  /** Verified `behavioral-surgery-v1` attention-only `--lora` path (takes precedence over raw `loraPath`). */
+  readonly surgicalLoraPath?: string | null | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
+}
+
+export interface Qwen4SurgicalLoraVerificationInput {
+  readonly adapterPath: string;
+  readonly manifest: SurgeryAdapterManifest;
+  readonly baseModelSha256: string;
+  /** Optional precomputed adapter file SHA-256; computed directly from `adapterPath` when omitted. */
+  readonly observedAdapterSha256?: string | null | undefined;
+  readonly policy?: Partial<SurgeryAdmissionPolicy> | undefined;
+}
+
+export type Qwen4SurgicalLoraVerificationResult =
+  | {
+      readonly ok: true;
+      readonly loraPath: string;
+      readonly baseModelSha256: string;
+      readonly adapterSha256: string;
+      readonly scorecardSummary: SurgeryScorecardDisplaySummary;
+    }
+  | {
+      readonly ok: false;
+      readonly loraPath: null;
+      readonly reasons: ReadonlyArray<SurgeryAdmissionReasonCode | "missing_adapter_file">;
+      readonly details: ReadonlyArray<string>;
+      readonly error: string;
+    };
+
+export function computeFileSha256HexSync(filePath: string): string | null {
+  let fd: number | null = null;
+  try {
+    const st = fs.statSync(filePath);
+    if (!st.isFile() || st.size <= 0) return null;
+    fd = fs.openSync(filePath, "r");
+    const hash = crypto.createHash("sha256");
+    const chunk = Buffer.allocUnsafe(65_536);
+    while (true) {
+      const read = fs.readSync(fd, chunk, 0, chunk.length, null);
+      if (read <= 0) break;
+      hash.update(chunk.subarray(0, read));
+    }
+    return hash.digest("hex");
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close errors.
+      }
+    }
+  }
+}
+
+/**
+ * Verifies a local `behavioral-surgery-v1` adapter artifact on disk against its
+ * signed `SurgeryAdapterManifest` (`(base_model_sha256, adapter_sha256)` + Gate 1–6
+ * NIP-EVAL scorecard floor) fail-closed before passing `--lora` to `psionic-qwen4-serve`.
+ */
+export function verifyQwen4SurgicalLora(
+  input: Qwen4SurgicalLoraVerificationInput,
+): Qwen4SurgicalLoraVerificationResult {
+  const adapterPath = input.adapterPath.trim();
+  const observedSha =
+    input.observedAdapterSha256 !== undefined
+      ? input.observedAdapterSha256
+      : computeFileSha256HexSync(adapterPath);
+  if (observedSha === null) {
+    const detail = `Surgical LoRA adapter file is missing or unreadable: ${adapterPath}`;
+    return {
+      ok: false,
+      loraPath: null,
+      reasons: ["missing_adapter_file"],
+      details: [detail],
+      error: detail,
+    };
+  }
+  const decision = admitSurgicalAdapter({
+    manifest: input.manifest,
+    expectedBaseModelSha256: input.baseModelSha256,
+    observedAdapterSha256: observedSha,
+    policy: input.policy,
+  });
+  if (!decision.admitted) {
+    return {
+      ok: false,
+      loraPath: null,
+      reasons: decision.reasons,
+      details: decision.details,
+      error: `Refused surgical LoRA (${decision.reasons.join(", ")}): ${decision.details[0] ?? "admission failed"}`,
+    };
+  }
+  return {
+    ok: true,
+    loraPath: adapterPath,
+    baseModelSha256: decision.baseModelSha256,
+    adapterSha256: decision.adapterSha256,
+    scorecardSummary: decision.scorecardSummary,
+  };
 }
 
 export interface Qwen4ServerSpawnArgsResult {
@@ -267,8 +376,15 @@ export function buildQwen4LocalServerSpawnArgs(
   if (opts.chatTemplateFile) {
     serverArgs.push("--chat-template-file", opts.chatTemplateFile);
   }
-  if (opts.loraPath) {
-    serverArgs.push("--lora", opts.loraPath);
+  const effectiveLoraPath =
+    (typeof opts.surgicalLoraPath === "string" && opts.surgicalLoraPath.trim().length > 0
+      ? opts.surgicalLoraPath.trim()
+      : null) ??
+    (typeof opts.loraPath === "string" && opts.loraPath.trim().length > 0
+      ? opts.loraPath.trim()
+      : null);
+  if (effectiveLoraPath) {
+    serverArgs.push("--lora", effectiveLoraPath);
   }
 
   return {

@@ -47,18 +47,25 @@ import {
   buildQwen4LocalServerSpawnArgs,
   describeCompanionSkipLog,
   doesGgufEmbedNextNMtpBlock,
+  verifyQwen4SurgicalLora,
+  type Qwen4SurgicalLoraVerificationInput,
+  type Qwen4SurgicalLoraVerificationResult,
 } from "./qwen4-server-args.ts";
+import type { SurgeryScorecardDisplaySummary } from "@openagentsinc/shared/behavioral-surgery.ts";
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export {
   doesGgufEmbedNextNMtpBlock,
   formatQwen4StartupFailure,
+  verifyQwen4SurgicalLora,
   type Qwen4LoraAdapterInfo,
   type Qwen4QualifyOptions,
   type Qwen4QualifyResult,
   type Qwen4ServerProps,
   type Qwen4SetLoraInput,
   type Qwen4SetLoraResult,
+  type Qwen4SurgicalLoraVerificationInput,
+  type Qwen4SurgicalLoraVerificationResult,
 };
 
 export interface Qwen4LocalResolvedPaths {
@@ -114,8 +121,10 @@ export interface Qwen4LocalSupervisorOptions extends Qwen4LocalPathOptions {
   readonly autoPrewarmPrefix?: boolean | undefined;
   readonly getChatTemplateFile?: (() => string | null | undefined) | undefined;
   readonly getLoraPath?: (() => string | null | undefined) | undefined;
+  readonly getSurgicalLora?: (() => Qwen4SurgicalLoraVerificationInput | null | undefined) | undefined;
   readonly chatTemplateFile?: string | null | undefined;
   readonly loraPath?: string | null | undefined;
+  readonly surgicalLora?: Qwen4SurgicalLoraVerificationInput | null | undefined;
   readonly totalMemBytes?: number | undefined;
   readonly gpuVramTotalGB?: number | undefined;
   readonly spawnCommand?:
@@ -150,6 +159,7 @@ export interface Qwen4LocalServerSnapshot {
   readonly visionReady: boolean;
   readonly chatTemplateFile?: string | null | undefined;
   readonly activeLoraPath?: string | null | undefined;
+  readonly activeSurgicalScorecard?: SurgeryScorecardDisplaySummary | null | undefined;
   readonly startupPhase?: string | null | undefined;
   readonly startupDetail?: string | null | undefined;
   readonly error: string | null;
@@ -666,6 +676,7 @@ export class Qwen4LocalSupervisor {
   private activePrewarmPromise: Promise<boolean> | null = null;
   private lastSpawnedChatTemplateFile: string | null = null;
   private lastSpawnedLoraPath: string | null = null;
+  private activeSurgicalScorecard: SurgeryScorecardDisplaySummary | null = null;
   private runtimeLoraOverride: string | null | undefined = undefined;
   private readonly defaultPort: number;
   private readonly opts: Qwen4LocalSupervisorOptions;
@@ -996,6 +1007,7 @@ export class Qwen4LocalSupervisor {
       visionReady: this.isVisionReady(),
       chatTemplateFile: this.lastSpawnedChatTemplateFile,
       activeLoraPath: this.lastSpawnedLoraPath,
+      activeSurgicalScorecard: this.activeSurgicalScorecard,
       startupPhase: this.starting ? this.startupPhase : null,
       startupDetail: this.starting ? this.startupDetail : null,
       error: this.lastError,
@@ -1178,6 +1190,9 @@ export class Qwen4LocalSupervisor {
       | ReadonlyArray<unknown>;
     this.runtimeLoraOverride = loraPath;
     this.lastSpawnedLoraPath = loraPath;
+    if (loraPath === null) {
+      this.activeSurgicalScorecard = null;
+    }
     return {
       ok: true,
       activeLoraPath: loraPath,
@@ -1186,6 +1201,49 @@ export class Qwen4LocalSupervisor {
       error: null,
       raw,
     };
+  }
+
+  getActiveSurgicalScorecard(): SurgeryScorecardDisplaySummary | null {
+    return this.activeSurgicalScorecard;
+  }
+
+  /**
+   * Verifies a `behavioral-surgery-v1` adapter fail-closed against its signed
+   * `SurgeryAdapterManifest` (`(base_model_sha256, adapter_sha256)` + Gate 1–6
+   * NIP-EVAL scorecard) before hot-loading it onto `psionic-qwen4-serve`.
+   */
+  async setVerifiedSurgicalLora(
+    spec: Qwen4SurgicalLoraVerificationInput | null,
+    opts: {
+      readonly timeoutMs?: number | undefined;
+      readonly ensureRunning?: boolean | undefined;
+      readonly fallbackRestart?: boolean | undefined;
+    } = {},
+  ): Promise<Qwen4SetLoraResult & { readonly scorecard?: SurgeryScorecardDisplaySummary | null }> {
+    if (spec === null) {
+      const res = await this.setLora(null, opts);
+      if (res.ok) {
+        this.activeSurgicalScorecard = null;
+      }
+      return { ...res, scorecard: this.activeSurgicalScorecard };
+    }
+    const verified = verifyQwen4SurgicalLora(spec);
+    if (!verified.ok) {
+      this.opts.logWarn?.(verified.error);
+      return {
+        ok: false,
+        activeLoraPath: this.lastSpawnedLoraPath,
+        scale: 0,
+        restarted: false,
+        error: verified.error,
+        scorecard: this.activeSurgicalScorecard,
+      };
+    }
+    const res = await this.setLora(verified.loraPath, opts);
+    if (res.ok) {
+      this.activeSurgicalScorecard = verified.scorecardSummary;
+    }
+    return { ...res, scorecard: res.ok ? verified.scorecardSummary : this.activeSurgicalScorecard };
   }
 
   async runQualify(opts: Qwen4QualifyOptions = {}): Promise<Qwen4QualifyResult> {
@@ -1283,6 +1341,22 @@ export class Qwen4LocalSupervisor {
       }
     }
 
+    let verifiedSurgicalLoraPath: string | null = null;
+    let verifiedSurgicalScorecard: SurgeryScorecardDisplaySummary | null = null;
+    const configuredSurgicalLora =
+      this.runtimeLoraOverride !== undefined
+        ? null
+        : (this.opts.getSurgicalLora?.() ?? this.opts.surgicalLora ?? null);
+    if (configuredSurgicalLora) {
+      const verified = verifyQwen4SurgicalLora(configuredSurgicalLora);
+      if (!verified.ok) {
+        this.opts.logWarn?.(verified.error);
+        throw new Error(verified.error);
+      }
+      verifiedSurgicalLoraPath = verified.loraPath;
+      verifiedSurgicalScorecard = verified.scorecardSummary;
+    }
+
     const rawLoraPath =
       this.runtimeLoraOverride !== undefined
         ? this.runtimeLoraOverride
@@ -1294,8 +1368,8 @@ export class Qwen4LocalSupervisor {
       typeof rawLoraPath === "string" && rawLoraPath.trim().length > 0
         ? rawLoraPath.trim()
         : null;
-    let effectiveLoraPath: string | null = null;
-    if (candidateLoraPath) {
+    let effectiveLoraPath: string | null = verifiedSurgicalLoraPath;
+    if (!effectiveLoraPath && candidateLoraPath) {
       if (this.opts.spawnCommand || isNonEmptyFile(candidateLoraPath)) {
         effectiveLoraPath = candidateLoraPath;
       } else {
@@ -1318,6 +1392,7 @@ export class Qwen4LocalSupervisor {
       prefixSlots: this.opts.prefixSlots,
       chatTemplateFile: effectiveChatTemplateFile,
       loraPath: effectiveLoraPath,
+      surgicalLoraPath: verifiedSurgicalLoraPath,
       env,
     });
     const spawnEnv: NodeJS.ProcessEnv = {
@@ -1371,6 +1446,7 @@ export class Qwen4LocalSupervisor {
       this.lastSpawnedWithMmproj = useMmproj;
       this.lastSpawnedChatTemplateFile = effectiveChatTemplateFile;
       this.lastSpawnedLoraPath = effectiveLoraPath;
+      this.activeSurgicalScorecard = verifiedSurgicalScorecard;
       this.activeBaseUrl = baseUrl;
       return baseUrl;
     } catch (err) {
@@ -1421,6 +1497,7 @@ export class Qwen4LocalSupervisor {
     this.lastSpawnedWithMmproj = false;
     this.lastSpawnedChatTemplateFile = null;
     this.lastSpawnedLoraPath = null;
+    this.activeSurgicalScorecard = null;
     this.runtimeLoraOverride = undefined;
     await this.httpSupervisor.stopProcess();
   }

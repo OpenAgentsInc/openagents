@@ -24,7 +24,7 @@ Published compatibility snapshots and vendor files are immutable.
 | `nostr/` | Source-pinned alpha Nostr projections (`nostr.event.*`, `nostr.nip42.*`, `nostr.block.*`) with generated Coax codecs. See [nostr/README.md](nostr/README.md). |
 | `openagents/common/v1/`, `openagents/host/v1/`, `openagents/reach/v1/`, `openagents/engine/v1/` | Frozen pre-reset compatibility schemas retained byte-for-byte so `compatibility/*.pb` baselines and `host.proto` descriptor closures continue to verify in `scripts/proto.sh check`. |
 | `openagents/decision/v1alpha1/` | Protobuf projection of the `openagents.systemone.v1` JSON contract (`systemone` profile), served by Psionic's `/v1/systemone`. |
-| `openagents/executor/v1alpha1/`, `openagents/pylon/v1alpha1/`, `openagents/psionic/` | Executor Network, Pylon mesh, and Psionic serving/witness contracts (`executor`, `pylon-mesh`, `mesh-*` profiles). |
+| `openagents/executor/v1alpha1/`, `openagents/pylon/v1alpha1/`, `openagents/psionic/`, `openagents/surgery/v1alpha1/` | Executor Network, Pylon mesh, Psionic serving/witness, and Behavioral Surgery (`behavioral-surgery-v1`) contracts (`executor`, `pylon-mesh`, `mesh-*` profiles). |
 | `openagents/bitcoin/{explorer,lab,mempool}/v1alpha1/` | Read-only Bitcoin explorer, lab, and mempool projections. |
 | `openagents/payment/v1alpha1/` | Lightning Address contract (`lightning-address` profile). |
 | `openagents/account/`, `openagents/project/`, `openagents/repo/v1alpha1/` | Account agents/identity, owned Projects (`runtime/project/api-wire.coax`), and indexed repository RPCs (`runtime/repo/wire.coax`). |

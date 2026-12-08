@@ -4,6 +4,7 @@
  * remain directly importable.
  */
 
+export * from "./behavioral-surgery.ts"
 export * from "./e2ee-key-hierarchy.ts"
 export * from "./e2ee-v3-browser.ts"
 export * from "./offline-outbox-core.ts"

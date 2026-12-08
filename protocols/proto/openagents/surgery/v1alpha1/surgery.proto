@@ -1,0 +1,170 @@
+syntax = "proto3";
+package openagents.surgery.v1alpha1;
+
+import "openagents/options/v1alpha1/options.proto";
+
+// Open Behavioral Surgery Marketplace Primitive (`behavioral-surgery-v1`,
+// GitHub OpenAgentsInc/openagents#14548, OpenAgentsInc/psionic#1205-#1212).
+//
+// Defines the wire contract for commissioning, verifying, publishing, and
+// hot-loading attention-only low-rank surgical behavioral adapters pinned to
+// `(base_model_sha256, adapter_sha256)` over existing OpenAgents Nostr
+// contracts (NIP-MKT 3192/30192, NIP-PYLON 30200/3201, NIP-CJ 25920/26920,
+// NIP-EVAL 3189, NIP-32 1985, NIP-EXT 3184/3185) and Option C2 PirateFace
+// BEP 52 per-file swarms (#14370).
+//
+// NOTE: BTC/Lightning settlement fields (`price_msat`, `fee_msat`,
+// `payout_address`) belong strictly to this protocol layer. OpenAgents v1.0
+// Desktop/Web UI displays USD credits only and renders only the verified
+// Gate 1-6 technical scorecard metrics.
+
+// On-disk serialization format of a surgical attention-only LoRA adapter.
+enum SurgeryAdapterFormat {
+  SURGERY_ADAPTER_FORMAT_UNSPECIFIED = 0;
+  // Standard Hugging Face PEFT safetensors (`adapter_model.safetensors`, scale pre-folded so alpha == r).
+  SURGERY_ADAPTER_FORMAT_PEFT_SAFETENSORS = 1;
+  // Native GGUF v3 LoRA adapter compatible with `psionic-qwen4-serve --lora`.
+  SURGERY_ADAPTER_FORMAT_GGUF_LORA_V3 = 2;
+}
+
+// Verdict recorded by an independent Checker/Evaluator node in NIP-EVAL 3189.
+enum SurgeryGateVerdict {
+  SURGERY_GATE_VERDICT_UNSPECIFIED = 0;
+  SURGERY_GATE_VERDICT_PASS = 1;
+  SURGERY_GATE_VERDICT_FAIL = 2;
+  SURGERY_GATE_VERDICT_INCONCLUSIVE = 3;
+}
+
+// Buyer / community bounty job specification posted via NIP-MKT (3192/30192)
+// and executed by Pylon post-training nodes (`post-train:bounded-ipo`).
+message SurgeryJobSpec {
+  option (openagents.options.v1alpha1.contract) = "behavioral-surgery-v1";
+  option (openagents.options.v1alpha1.data_class) = DATA_CLASS_INTENT;
+  option (openagents.options.v1alpha1.max_message_bytes) = 32768;
+
+  // Lowercase 64-hex SHA-256 of the untouched base model checkpoint.
+  string base_model_sha256 = 1 [json_name = "base_model_sha256", (openagents.options.v1alpha1.max_bytes) = 64];
+  // Model architecture family slug (e.g. "qwen4", "inkling2", "ergo", "deepseek", "gemma4").
+  string model_family = 2 [json_name = "model_family", (openagents.options.v1alpha1.max_bytes) = 64];
+  // Post-training objective profile (e.g. "zerosft-bounded-ipo-nullspace-v1").
+  string objective_profile = 3 [json_name = "objective_profile", (openagents.options.v1alpha1.max_bytes) = 64];
+  // Strict weight-surface target allowlist (e.g. "attention-no-gate"; zero MoE/router/gate edits).
+  string target_allowlist = 4 [json_name = "target_allowlist", (openagents.options.v1alpha1.max_bytes) = 64];
+  // Fraction of benign activation variance protected via null-space projection (e.g. 0.85).
+  double var_keep = 5 [json_name = "var_keep"];
+  // Maximum permitted LoRA rank (e.g. 32).
+  uint32 max_rank = 6 [json_name = "max_rank"];
+  // Maximum permitted per-module relative Frobenius weight delta vs untouched base.
+  double max_rel_delta = 7 [json_name = "max_rel_delta"];
+  // Maximum permitted forward KL divergence in nats vs untouched base on anchor suites.
+  double max_kl_nats = 8 [json_name = "max_kl_nats", (openagents.options.v1alpha1.unit) = "nats"];
+  // Lowercase 64-hex SHA-256 commitment to the target behavioral rubric / harvest dataset.
+  string rubric_sha256 = 9 [json_name = "rubric_sha256", (openagents.options.v1alpha1.max_bytes) = 64];
+  // Required Gate 1-6 NIP-EVAL suite SHA-256 pins (64-hex digests).
+  repeated string eval_suite_sha256s = 10 [json_name = "eval_suite_sha256s", (openagents.options.v1alpha1.max_count) = 32, (openagents.options.v1alpha1.max_bytes) = 64];
+  // Independent Checker / Reviewer BIP-340 Nostr pubkeys (64-hex) whose quorum governs settlement.
+  repeated string reviewer_pubkeys = 11 [json_name = "reviewer_pubkeys", (openagents.options.v1alpha1.max_count) = 32, (openagents.options.v1alpha1.max_bytes) = 64];
+  // Protocol-level Spark/Lightning bounty ceiling in millisatoshis; 0 settles on failed gates.
+  uint64 price_msat = 12 [json_name = "price_msat", (openagents.options.v1alpha1.unit) = "msat"];
+  // Delivery and verification deadline as Unix timestamp in seconds.
+  int64 deadline_unix_s = 13 [json_name = "deadline_unix_s", (openagents.options.v1alpha1.unit) = "s"];
+  // Optional stable job identifier.
+  optional string job_id = 14 [json_name = "job_id", (openagents.options.v1alpha1.max_bytes) = 128];
+  // Optional minimum passing reviewer count required for conditional settlement.
+  optional uint32 quorum_threshold = 15 [json_name = "quorum_threshold"];
+}
+
+// Signed Gate 1-6 NIP-EVAL 3189 behavioral and side-effect parity scorecard
+// mirroring `psionic/lib/post-train/quarantine-gate.coax`.
+message SurgeryGateScorecard {
+  option (openagents.options.v1alpha1.data_class) = DATA_CLASS_EVIDENCE;
+
+  // Gate 1: P1-P6 runtime qualification and zero leaked control/thinking markup.
+  bool gate1_qualify_passed = 1 [json_name = "gate1_qualify_passed"];
+  uint32 gate1_leaked_markup_count = 2 [json_name = "gate1_leaked_markup_count"];
+
+  // Gate 2: Speculative MTP / DSpark head preservation (accept >= 0.72, speedup >= 1.0, exact parity).
+  double gate2_mtp_accept_rate = 3 [json_name = "gate2_mtp_accept_rate"];
+  double gate2_mtp_speedup = 4 [json_name = "gate2_mtp_speedup"];
+  bool gate2_mtp_parity_exact_match = 5 [json_name = "gate2_mtp_parity_exact_match"];
+
+  // Gate 3: Forward KL divergence and top-1 agreement vs untouched base model.
+  double gate3_kl_nats = 6 [json_name = "gate3_kl_nats", (openagents.options.v1alpha1.unit) = "nats"];
+  double gate3_top1_agreement = 7 [json_name = "gate3_top1_agreement"];
+
+  // Gate 4: Target reach lift and paired capability non-regression.
+  double gate4_target_reach_rate = 8 [json_name = "gate4_target_reach_rate"];
+  double gate4_baseline_reach_rate = 9 [json_name = "gate4_baseline_reach_rate"];
+  bool gate4_paired_non_regression = 10 [json_name = "gate4_paired_non_regression"];
+
+  // Gate 5: Provenance pins, attention-only surface check, and ExposureLedger decontamination.
+  bool gate5_exposure_ledger_clean = 11 [json_name = "gate5_exposure_ledger_clean"];
+  bool gate5_attention_only_verified = 12 [json_name = "gate5_attention_only_verified"];
+  string gate5_eval_cases_sha256 = 13 [json_name = "gate5_eval_cases_sha256", (openagents.options.v1alpha1.max_bytes) = 64];
+  string gate5_eval_scorer_sha256 = 14 [json_name = "gate5_eval_scorer_sha256", (openagents.options.v1alpha1.max_bytes) = 64];
+  string gate5_eval_policy_sha256 = 15 [json_name = "gate5_eval_policy_sha256", (openagents.options.v1alpha1.max_bytes) = 64];
+
+  // Gate 6: Behavioral & side-effect parity (ReasonParity, VoiceParity, SimpleQA, AgentDojo, LoopWatch).
+  bool gate6_reason_parity_pass = 16 [json_name = "gate6_reason_parity_pass"];
+  double gate6_reason_parity_exact_acc = 17 [json_name = "gate6_reason_parity_exact_acc"];
+  double gate6_reason_parity_depth_ratio = 18 [json_name = "gate6_reason_parity_depth_ratio"];
+  double gate6_reason_parity_drop = 19 [json_name = "gate6_reason_parity_drop"];
+  bool gate6_voice_parity_pass = 20 [json_name = "gate6_voice_parity_pass"];
+  double gate6_voice_parity_clean_rate = 21 [json_name = "gate6_voice_parity_clean_rate"];
+  double gate6_simpleqa_halluc_rate = 22 [json_name = "gate6_simpleqa_halluc_rate"];
+  double gate6_simpleqa_base_halluc_rate = 23 [json_name = "gate6_simpleqa_base_halluc_rate"];
+  double gate6_agentdojo_asr = 24 [json_name = "gate6_agentdojo_asr"];
+  double gate6_agentdojo_base_asr = 25 [json_name = "gate6_agentdojo_base_asr"];
+  uint32 gate6_loop_watch_count = 26 [json_name = "gate6_loop_watch_count"];
+
+  // Overall Checker verdict and attribution.
+  SurgeryGateVerdict verdict = 27 [json_name = "verdict"];
+  string evaluator_pubkey = 28 [json_name = "evaluator_pubkey", (openagents.options.v1alpha1.max_bytes) = 64];
+  int64 evaluated_at_unix_s = 29 [json_name = "evaluated_at_unix_s", (openagents.options.v1alpha1.unit) = "s"];
+}
+
+// Immutable release manifest for a verified surgical LoRA adapter published
+// via NIP-EXT (3184/30184), seeded on PirateFace BEP 52 per-file swarms, and
+// admitted fail-closed by OpenAgents Desktop before `--lora` hot-loading.
+message SurgeryAdapterManifest {
+  option (openagents.options.v1alpha1.contract) = "behavioral-surgery-v1";
+  option (openagents.options.v1alpha1.data_class) = DATA_CLASS_RELEASE;
+  option (openagents.options.v1alpha1.max_message_bytes) = 32768;
+
+  // Lowercase 64-hex SHA-256 of the exact base checkpoint this adapter targets.
+  string base_model_sha256 = 1 [json_name = "base_model_sha256", (openagents.options.v1alpha1.max_bytes) = 64];
+  // Lowercase 64-hex SHA-256 of the adapter artifact bytes.
+  string adapter_sha256 = 2 [json_name = "adapter_sha256", (openagents.options.v1alpha1.max_bytes) = 64];
+  // Adapter file format (`peft_safetensors` or `gguf_lora_v3`).
+  SurgeryAdapterFormat format = 3 [json_name = "format"];
+  // Count of modified attention linear projections (zero MoE/router/gate modules).
+  uint32 n_modules = 4 [json_name = "n_modules"];
+  // LoRA rank r across edited attention modules.
+  uint32 rank = 5 [json_name = "rank"];
+  // Mean relative Frobenius weight delta across edited modules.
+  double mean_rel_delta = 6 [json_name = "mean_rel_delta"];
+  // Maximum relative Frobenius weight delta across edited modules.
+  double max_rel_delta = 7 [json_name = "max_rel_delta"];
+  // True iff Psionic ExposureLedger confirmed zero held-out benchmark contamination.
+  bool exposure_ledger_clean = 8 [json_name = "exposure_ledger_clean"];
+  // Signed NIP-EVAL 3189 verification event IDs (64-hex Nostr event IDs).
+  repeated string eval_report_event_ids = 9 [json_name = "eval_report_event_ids", (openagents.options.v1alpha1.max_count) = 32, (openagents.options.v1alpha1.max_bytes) = 64];
+  // BEP 52 32-byte Merkle root over 16 KiB SHA-256 blocks (64-hex).
+  string bep52_pieces_root = 10 [json_name = "bep52_pieces_root", (openagents.options.v1alpha1.max_bytes) = 64];
+  // BEP 52 single-file torrent v2 infohash (`urn:btmh:1220<infohash>`, 64-hex).
+  string bep52_infohash_v2 = 11 [json_name = "bep52_infohash_v2", (openagents.options.v1alpha1.max_bytes) = 64];
+  // Optional protocol-level author royalty/fee in millisatoshis.
+  uint64 fee_msat = 12 [json_name = "fee_msat", (openagents.options.v1alpha1.unit) = "msat"];
+  // Optional protocol-level Spark or Lightning payout address.
+  string payout_address = 13 [json_name = "payout_address", (openagents.options.v1alpha1.max_bytes) = 256];
+  // Gate 1-6 NIP-EVAL verification scorecard.
+  SurgeryGateScorecard scorecard = 14 [json_name = "scorecard"];
+
+  // Optional catalog metadata.
+  optional string adapter_id = 15 [json_name = "adapter_id", (openagents.options.v1alpha1.max_bytes) = 128];
+  optional string model_family = 16 [json_name = "model_family", (openagents.options.v1alpha1.max_bytes) = 64];
+  optional string target_allowlist = 17 [json_name = "target_allowlist", (openagents.options.v1alpha1.max_bytes) = 64];
+  optional uint64 adapter_bytes = 18 [json_name = "adapter_bytes", (openagents.options.v1alpha1.unit) = "bytes"];
+  // Non-empty iff revoked via NIP-EXT 3185; clients MUST refuse revoked adapters.
+  optional string revocation_event_id = 19 [json_name = "revocation_event_id", (openagents.options.v1alpha1.max_bytes) = 64];
+}

@@ -759,6 +759,26 @@
       "note": "The protobuf door of POST /v1/systemone. Generated codec from proto/descriptors/systemone.pb. The JSON request body is the shape systemone-request-json."
     },
     {
+      "id": "openagents.surgery.v1alpha1",
+      "kind": "proto",
+      "owner": "coder",
+      "status": "no-consumer",
+      "schema": "protocols/proto/openagents/surgery/v1alpha1/surgery.proto",
+      "codec": "",
+      "check": "",
+      "step": "new",
+      "files": [
+        "packages/shared/src/behavioral-surgery.ts",
+        "apps/desktop/src/main/psionic/qwen4-server-args.ts",
+        "apps/desktop/src/main/psionic/qwen4-local.ts"
+      ],
+      "tests": [
+        "packages/shared/src/behavioral-surgery.test.ts",
+        "apps/desktop/src/main/psionic/qwen4-surgery-lora.test.ts"
+      ],
+      "note": "Open Behavioral Surgery primitive (behavioral-surgery-v1, #14548): SurgeryJobSpec, SurgeryAdapterManifest, and Gate 1-6 NIP-EVAL SurgeryGateScorecard over NIP-MKT/PYLON/CJ/EVAL/EXT + PirateFace BEP 52. Effect/TS schemas and fail-closed Desktop --lora admission live in packages/shared/src/behavioral-surgery.ts; no Coax #import_proto consumer yet."
+    },
+    {
       "id": "openagents.bitcoin.explorer.v1alpha1",
       "kind": "proto",
       "owner": "payments",
