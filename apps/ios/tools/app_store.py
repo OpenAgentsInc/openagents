@@ -85,14 +85,29 @@ def bundle_id():
 
 
 def push_capability():
-    """Turns on Push Notifications for the bundle id when it is off (the app's aps-environment
-    entitlement: security notices as push, #13233). True when this call turned it on."""
-    caps = get(f"/v1/bundleIds/{bundle_id()}/bundleIdCapabilities")["data"]
-    if any(c["attributes"].get("capabilityType") == "PUSH_NOTIFICATIONS" for c in caps):
-        return False
-    call("POST", "/v1/bundleIdCapabilities", {"data": {"type": "bundleIdCapabilities", "attributes": {"capabilityType": "PUSH_NOTIFICATIONS"},
-                                                 "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bundle_id()}}}}})
-    return True
+    """Turns on Push Notifications and Data Protection (NSFileProtectionCompleteUnlessOpen)
+    for the bundle id when missing. True when this call changed capabilities."""
+    bid = bundle_id()
+    caps = get(f"/v1/bundleIds/{bid}/bundleIdCapabilities")["data"]
+    changed = False
+    if not any(c["attributes"].get("capabilityType") == "PUSH_NOTIFICATIONS" for c in caps):
+        call("POST", "/v1/bundleIdCapabilities", {"data": {"type": "bundleIdCapabilities", "attributes": {"capabilityType": "PUSH_NOTIFICATIONS"},
+                                                     "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bid}}}}})
+        changed = True
+    dp_cap = next((c for c in caps if c["attributes"].get("capabilityType") == "DATA_PROTECTION"), None)
+    dp_settings = [{"key": "DATA_PROTECTION_PERMISSION_LEVEL", "options": [{"key": "PROTECTED_UNLESS_OPEN", "enabled": True}]}]
+    if dp_cap is None:
+        call("POST", "/v1/bundleIdCapabilities", {"data": {"type": "bundleIdCapabilities",
+                                                     "attributes": {"capabilityType": "DATA_PROTECTION", "settings": dp_settings},
+                                                     "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": bid}}}}})
+        changed = True
+    else:
+        cur_opts = [o.get("key") for s in (dp_cap["attributes"].get("settings") or []) for o in (s.get("options") or []) if o.get("enabled")]
+        if "PROTECTED_UNLESS_OPEN" not in cur_opts:
+            call("PATCH", f"/v1/bundleIdCapabilities/{dp_cap['id']}", {"data": {"id": dp_cap["id"], "type": "bundleIdCapabilities",
+                                                                         "attributes": {"capabilityType": "DATA_PROTECTION", "settings": dp_settings}}})
+            changed = True
+    return changed
 
 
 def profile(cert, name, out):
