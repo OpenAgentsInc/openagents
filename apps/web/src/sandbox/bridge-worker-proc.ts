@@ -12,7 +12,8 @@ import path from "node:path"
 import { isProviderHarness, type ProviderHarness } from "@openagentsinc/shared/provider-adapter-core.ts"
 import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
 import { encodeStopLine } from "@openagentsinc/shared/wire-encode.ts"
-import { sendWorkspaceCheckpoint } from "./bridge-checkpoints.ts"
+import { cancelWorkspaceCheckpointTimer, sendWorkspaceCheckpoint } from "./bridge-checkpoints.ts"
+import { executeSandboxHttpRequestEffect, sandboxRuntime } from "./sandbox-runtime.ts"
 import {
   clearSessionGitAuth,
   ensureSessionGitSecret,
@@ -221,19 +222,21 @@ export const reportProviderStatusToControlPlane = async (
     live.providerExecution?.statusCallbackUrl ||
     `${resolveControlPlaneOrigin(live.callbackUrl)}/api/internal/sandbox/provider-status`
   try {
-    await fetch(url, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        ...(TOKEN.length > 0 ? { "x-oa-sandbox-token": TOKEN } : {})
-      },
-      body: JSON.stringify({
-        accountId: live.accountId,
-        providerAccountId: live.providerAccountId,
-        ...payload
-      }),
-      redirect: "error"
-    })
+    await sandboxRuntime.runPromise(
+      executeSandboxHttpRequestEffect(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(TOKEN.length > 0 ? { "x-oa-sandbox-token": TOKEN } : {})
+        },
+        body: JSON.stringify({
+          accountId: live.accountId,
+          providerAccountId: live.providerAccountId,
+          ...payload
+        }),
+        redirect: "error"
+      })
+    )
   } catch (err) { recordNonFatalError("bridge-worker-proc", err) }
 }
 
@@ -254,20 +257,22 @@ export const fetchProviderExecutionFromControlPlane = async (params: {
   const targetUrl =
     params.tokenBrokerUrl ||
     `${resolveControlPlaneOrigin(params.callbackUrl ?? "")}/api/internal/sandbox/provider-token`
-  const res = await fetch(targetUrl, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      ...(TOKEN.length > 0 ? { "x-oa-sandbox-token": TOKEN } : {})
-    },
-    body: JSON.stringify({
-      accountId: params.accountId,
-      sessionId: params.sessionId,
-      providerAccountId: params.providerAccountId,
-      forceRefresh: params.forceRefresh
-    }),
-    redirect: "error"
-  })
+  const res = await sandboxRuntime.runPromise(
+    executeSandboxHttpRequestEffect(targetUrl, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(TOKEN.length > 0 ? { "x-oa-sandbox-token": TOKEN } : {})
+      },
+      body: JSON.stringify({
+        accountId: params.accountId,
+        sessionId: params.sessionId,
+        providerAccountId: params.providerAccountId,
+        forceRefresh: params.forceRefresh
+      }),
+      redirect: "error"
+    })
+  )
   const text = await res.text()
   if (!res.ok) {
     throw new Error(
@@ -427,7 +432,7 @@ export const reclaimMemoryPressure = async (
         .sort((a, b) => a.mtimeMs - b.mtimeMs)
 
       for (const entry of entries) {
-        sessionIsolation.reapSession(entry.name, { removeWorkspace: false })
+        await sessionIsolation.reapSession(entry.name, { removeWorkspace: false })
         await fs.promises.rm(entry.full, { recursive: true, force: true }).catch((err) => { recordNonFatalError("bridge-worker-proc", err) })
         evictedDirs += 1
         cur = readCgroupMemory()
@@ -484,7 +489,7 @@ export const reclaimMemoryPressure = async (
         }
         idle.clients.clear()
         idle.primaryClient = null
-        sessionIsolation.reapSession(idle.sessionId, { removeWorkspace: false })
+        await sessionIsolation.reapSession(idle.sessionId, { removeWorkspace: false })
         await fs.promises.rm(idle.cwd, { recursive: true, force: true }).catch((err) => { recordNonFatalError("bridge-worker-proc", err) })
         evictedWorkers += 1
       } catch (err) { recordNonFatalError("bridge-worker-proc", err) }
@@ -526,7 +531,7 @@ export const flushPendingWrites = (live: LiveSandboxWorker) => {
   }
 }
 
-export const spawnOaWorkerChildForSession = (opts: {
+export const spawnOaWorkerChildForSession = async (opts: {
   readonly sessionId: string
   readonly cwd: string
   readonly desktopSecret: string
@@ -534,8 +539,8 @@ export const spawnOaWorkerChildForSession = (opts: {
   readonly providerProxySecret: string
   readonly provider: SandboxProviderKind
   readonly providerAccountId: string
-}): ChildProcessWithoutNullStreams => {
-  const iso = sessionIsolation.ensureSession(opts.sessionId, { cwd: opts.cwd })
+}): Promise<ChildProcessWithoutNullStreams> => {
+  const iso = await sessionIsolation.ensureSession(opts.sessionId, { cwd: opts.cwd })
   const gitSecret = ensureSessionGitSecret(opts.sessionId)
   const loopbackBaseUrl = `http://127.0.0.1:${PORT}`
   const loopbackMcpUrl = `${loopbackBaseUrl}/local/mcp`
@@ -659,10 +664,7 @@ export const attachOaWorkerChildListeners = (
     workers.delete(sessionId)
     clearSessionGitAuth(sessionId)
     clearSessionDesktopAuth(live)
-    if (live.checkpointTimer !== null) {
-      clearTimeout(live.checkpointTimer)
-      live.checkpointTimer = null
-    }
+    cancelWorkspaceCheckpointTimer(live)
     live.running = false
     recordAndBroadcastLine(
       live,
@@ -685,10 +687,7 @@ export const attachOaWorkerChildListeners = (
     workers.delete(sessionId)
     clearSessionGitAuth(sessionId)
     clearSessionDesktopAuth(live)
-    if (live.checkpointTimer !== null) {
-      clearTimeout(live.checkpointTimer)
-      live.checkpointTimer = null
-    }
+    cancelWorkspaceCheckpointTimer(live)
     const wasRunning = live.running
     live.running = false
     // During graceful container SIGTERM shutdown, preserve the active turn as resumable
@@ -717,12 +716,12 @@ export const attachOaWorkerChildListeners = (
   })
 }
 
-export const recycleOaWorkerForRuntime = (
+export const recycleOaWorkerForRuntime = async (
   live: LiveSandboxWorker,
   provider: SandboxProviderKind,
   providerAccountId: string,
   nextRuntimeKey: string
-) => {
+): Promise<void> => {
   const prevChild = live.child
   live.provider = provider
   live.providerAccountId = providerAccountId
@@ -733,7 +732,7 @@ export const recycleOaWorkerForRuntime = (
   live.lastPinned = ""
   live.pendingWrites.length = 0
 
-  const nextChild = spawnOaWorkerChildForSession({
+  const nextChild = await spawnOaWorkerChildForSession({
     sessionId: live.sessionId,
     cwd: live.cwd,
     desktopSecret: live.desktopSecret,
@@ -755,14 +754,14 @@ export const recycleOaWorkerForRuntime = (
   }
 }
 
-export const ensureWorker = (
+export const ensureWorker = async (
   sessionId: string,
   requestedCwd?: string,
   opts?: {
     readonly spawnOaWorker?: boolean | undefined
     readonly accountId?: string | undefined
   }
-): LiveSandboxWorker => {
+): Promise<LiveSandboxWorker> => {
   const existing = workers.get(sessionId)
   if (
     existing &&
@@ -770,13 +769,13 @@ export const ensureWorker = (
   ) {
     existing.lastActiveAt = Date.now()
     if (opts?.accountId && opts.accountId.trim().length > 0) {
-      sessionIsolation.bindAccount(sessionId, opts.accountId.trim())
+      await sessionIsolation.bindAccount(sessionId, opts.accountId.trim())
       if (existing.accountId.length === 0) {
         existing.accountId = opts.accountId.trim()
       }
     }
     if (opts?.spawnOaWorker === true && existing.child === null) {
-      recycleOaWorkerForRuntime(
+      await recycleOaWorkerForRuntime(
         existing,
         existing.provider,
         existing.providerAccountId,
@@ -786,8 +785,9 @@ export const ensureWorker = (
     return existing
   }
 
-  const boundAccount = (opts?.accountId ?? "").trim() || sessionIsolation.getOwnerAccount(sessionId)
-  const cwd = resolveSessionCwd(sessionId, requestedCwd, boundAccount)
+  const boundAccount =
+    (opts?.accountId ?? "").trim() || (await sessionIsolation.getOwnerAccount(sessionId))
+  const cwd = await resolveSessionCwd(sessionId, requestedCwd, boundAccount)
   const desktopSecret = randomBytes(24).toString("hex")
   const providerProxySecret = generateProviderProxySecret()
   const providerTokenSecret = generateProviderTokenSecret()
@@ -801,7 +801,7 @@ export const ensureWorker = (
 
   const shouldSpawnOaWorker = opts?.spawnOaWorker !== false
   const child = shouldSpawnOaWorker
-    ? spawnOaWorkerChildForSession({
+    ? await spawnOaWorkerChildForSession({
         sessionId,
         cwd,
         desktopSecret,
@@ -899,7 +899,7 @@ export const ensureWorker = (
         continue
       }
       if (!live.accountId && p.accountId.length > 0) {
-        sessionIsolation.bindAccount(sessionId, p.accountId)
+        await sessionIsolation.bindAccount(sessionId, p.accountId)
         live.accountId = p.accountId
       }
       if (!live.callbackUrl && p.callbackUrl.length > 0) live.callbackUrl = p.callbackUrl

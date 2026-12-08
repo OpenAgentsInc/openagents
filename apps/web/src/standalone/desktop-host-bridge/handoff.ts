@@ -1,8 +1,9 @@
 // Firm reason: 6 (Approved apps/web strict TypeScript standalone desktop-host-bridge module: handoff, #14322).
 import { randomBytes } from "node:crypto"
-import fs from "node:fs"
 import os from "node:os"
-import path from "node:path"
+import { Effect, FileSystem, Path } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { desktopBridgeRuntime } from "./bridge-runtime.ts"
 import { asObj, isObj, type UnknownRecord } from "./bridge-types.ts"
 import {
   checkManagedWorktreeContainment,
@@ -125,13 +126,18 @@ const isSafeDesktopHandoffRelPath = (relPath: unknown): relPath is string => {
   return true
 }
 
-const isInsideDesktopRealDir = (realRoot: string, realTarget: string, allowEqual = false): boolean => {
-  const rel = path.relative(realRoot, realTarget)
+const isInsideDesktopRealDir = (
+  pathSvc: Path.Path,
+  realRoot: string,
+  realTarget: string,
+  allowEqual = false
+): boolean => {
+  const rel = pathSvc.relative(realRoot, realTarget)
   if (rel === "") return allowEqual
-  return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel)
+  return rel !== ".." && !rel.startsWith(`..${pathSvc.sep}`) && !pathSvc.isAbsolute(rel)
 }
 
-const resolveDesktopHandoffRepoDir = (
+const resolveDesktopHandoffRepoDirEffect = (
   req: UnknownRecord,
   {
     realRoots = [],
@@ -142,83 +148,128 @@ const resolveDesktopHandoffRepoDir = (
     readonly admittedWorktreeRoots?: Iterable<string> | undefined
     readonly worktreeOpts?: WorktreeOptions | undefined
   } = {}
-): LocatedHandoffRepo => {
-  const worktreeRoot = resolveManagedWorktreeRoot(worktreeOpts)
-  const threadId = typeof req.threadId === "string" ? req.threadId.trim() : ""
-  const explicitCwd = typeof req.cwd === "string" ? req.cwd.trim() : ""
-  const rawRepo = typeof req.repo === "string" && req.repo.trim().length > 0 ? req.repo.trim() : undefined
-  const allowedRoots = [...realRoots, ...Array.from(admittedWorktreeRoots)]
+): Effect.Effect<LocatedHandoffRepo, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fsSvc = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const worktreeRoot = resolveManagedWorktreeRoot(worktreeOpts)
+    const threadId = typeof req.threadId === "string" ? req.threadId.trim() : ""
+    const explicitCwd = typeof req.cwd === "string" ? req.cwd.trim() : ""
+    const rawRepo =
+      typeof req.repo === "string" && req.repo.trim().length > 0 ? req.repo.trim() : undefined
+    const allowedRoots = [...realRoots, ...Array.from(admittedWorktreeRoots)]
 
-  // 1. Prefer an existing managed worktree for threadId
-  if (isValidWorktreeThreadId(threadId)) {
-    const threadDir = path.join(worktreeRoot, threadId)
-    if (fs.existsSync(threadDir)) {
-      if (rawRepo) {
-        const parsedRepo = parseWorktreeRepoSlug(rawRepo)
-        if (parsedRepo.ok) {
-          const wtPath = path.join(threadDir, parsedRepo.repoDir)
-          const check = checkManagedWorktreeContainment(wtPath, worktreeRoot, { requireExisting: true })
-          if (check.ok && fs.existsSync(path.join(check.canonicalTarget, ".git"))) {
-            return { ok: true, repoPath: check.canonicalTarget, repoDir: parsedRepo.repoDir }
-          }
-        }
-      } else {
-        try {
-          for (const entry of fs.readdirSync(threadDir, { withFileTypes: true })) {
-            if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name.startsWith(".")) continue
-            const wtPath = path.join(threadDir, entry.name)
-            const check = checkManagedWorktreeContainment(wtPath, worktreeRoot, { requireExisting: true })
-            if (check.ok && fs.existsSync(path.join(check.canonicalTarget, ".git"))) {
-              return { ok: true, repoPath: check.canonicalTarget, repoDir: entry.name }
+    const existsSafe = (target: string): Effect.Effect<boolean> =>
+      fsSvc.exists(target).pipe(
+        Effect.catch((err) => {
+          recordNonFatalError("desktop-handoff", err, `exists:${target}`)
+          return Effect.succeed(false)
+        })
+      )
+
+    // 1. Prefer an existing managed worktree for threadId
+    if (isValidWorktreeThreadId(threadId)) {
+      const threadDir = pathSvc.join(worktreeRoot, threadId)
+      if (yield* existsSafe(threadDir)) {
+        if (rawRepo) {
+          const parsedRepo = parseWorktreeRepoSlug(rawRepo)
+          if (parsedRepo.ok) {
+            const wtPath = pathSvc.join(threadDir, parsedRepo.repoDir)
+            const check = checkManagedWorktreeContainment(wtPath, worktreeRoot, {
+              requireExisting: true
+            })
+            if (check.ok && (yield* existsSafe(pathSvc.join(check.canonicalTarget, ".git")))) {
+              return { ok: true, repoPath: check.canonicalTarget, repoDir: parsedRepo.repoDir }
             }
           }
-        } catch {
-          // fall through
+        } else {
+          const realThreadDir = yield* fsSvc.realPath(threadDir).pipe(
+            Effect.catch((err) => {
+              recordNonFatalError("desktop-handoff", err, `realPath:${threadDir}`)
+              return Effect.succeed<string | null>(null)
+            })
+          )
+          const entries = yield* fsSvc.readDirectory(threadDir).pipe(
+            Effect.catch((err) => {
+              recordNonFatalError("desktop-handoff", err, `readDirectory:${threadDir}`)
+              return Effect.succeed<ReadonlyArray<string>>([])
+            })
+          )
+          for (const entryName of entries) {
+            if (entryName.startsWith(".")) continue
+            const wtPath = pathSvc.join(threadDir, entryName)
+            const info = yield* fsSvc.stat(wtPath).pipe(
+              Effect.catch((err) => {
+                recordNonFatalError("desktop-handoff", err, `stat:${wtPath}`)
+                return Effect.succeed<FileSystem.File.Info | null>(null)
+              })
+            )
+            if (!info || info.type !== "Directory") continue
+            const realWt = yield* fsSvc.realPath(wtPath).pipe(
+              Effect.catch((err) => {
+                recordNonFatalError("desktop-handoff", err, `realPath:${wtPath}`)
+                return Effect.succeed<string | null>(null)
+              })
+            )
+            if (!realWt || (realThreadDir && realWt !== pathSvc.join(realThreadDir, entryName))) {
+              continue
+            }
+            const check = checkManagedWorktreeContainment(wtPath, worktreeRoot, {
+              requireExisting: true
+            })
+            if (check.ok && (yield* existsSafe(pathSvc.join(check.canonicalTarget, ".git")))) {
+              return { ok: true, repoPath: check.canonicalTarget, repoDir: entryName }
+            }
+          }
         }
       }
     }
-  }
 
-  // 2. Explicit cwd if strictly inside admitted roots or managed worktree root
-  if (explicitCwd.length > 0 && fs.existsSync(explicitCwd)) {
-    try {
-      const realCwd = fs.realpathSync(explicitCwd)
-      const inAdmitted = allowedRoots.some((r) => isInsideDesktopRealDir(r, realCwd, true))
-      const inWorktree = checkManagedWorktreeContainment(realCwd, worktreeRoot, { requireExisting: true }).ok
-      if ((inAdmitted || inWorktree) && fs.existsSync(path.join(realCwd, ".git"))) {
-        return { ok: true, repoPath: realCwd, repoDir: path.basename(realCwd) || "." }
-      }
-    } catch {
-      // fall through
-    }
-  }
-
-  // 3. Match admitted root directly by repo slug or single admitted git repo
-  if (rawRepo) {
-    const parsedRepo = parseWorktreeRepoSlug(rawRepo)
-    if (parsedRepo.ok) {
-      const baseRepo = findBaseRepoForWorktree(parsedRepo.slug, parsedRepo.repoDir, realRoots)
-      if (baseRepo && fs.existsSync(path.join(baseRepo, ".git"))) {
-        return { ok: true, repoPath: baseRepo, repoDir: parsedRepo.repoDir }
+    // 2. Explicit cwd if strictly inside admitted roots or managed worktree root
+    if (explicitCwd.length > 0 && (yield* existsSafe(explicitCwd))) {
+      const realCwd = yield* fsSvc.realPath(explicitCwd).pipe(
+        Effect.catch((err) => {
+          recordNonFatalError("desktop-handoff", err, `realPath:${explicitCwd}`)
+          return Effect.succeed<string | null>(null)
+        })
+      )
+      if (realCwd) {
+        const inAdmitted = allowedRoots.some((r) => isInsideDesktopRealDir(pathSvc, r, realCwd, true))
+        const inWorktree = checkManagedWorktreeContainment(realCwd, worktreeRoot, {
+          requireExisting: true
+        }).ok
+        if ((inAdmitted || inWorktree) && (yield* existsSafe(pathSvc.join(realCwd, ".git")))) {
+          return { ok: true, repoPath: realCwd, repoDir: pathSvc.basename(realCwd) || "." }
+        }
       }
     }
-  }
 
-  for (const root of realRoots) {
-    if (fs.existsSync(path.join(root, ".git"))) {
-      return { ok: true, repoPath: root, repoDir: path.basename(root) || "." }
+    // 3. Match admitted root directly by repo slug or single admitted git repo
+    if (rawRepo) {
+      const parsedRepo = parseWorktreeRepoSlug(rawRepo)
+      if (parsedRepo.ok) {
+        const baseRepo = findBaseRepoForWorktree(parsedRepo.slug, parsedRepo.repoDir, realRoots)
+        if (baseRepo && (yield* existsSafe(pathSvc.join(baseRepo, ".git")))) {
+          return { ok: true, repoPath: baseRepo, repoDir: parsedRepo.repoDir }
+        }
+      }
     }
-  }
 
-  return {
-    ok: false,
-    status: 404,
-    code: "not_found",
-    error: "No admitted git repository or thread worktree found for handoff."
-  }
-}
+    for (const root of realRoots) {
+      if (yield* existsSafe(pathSvc.join(root, ".git"))) {
+        return { ok: true, repoPath: root, repoDir: pathSvc.basename(root) || "." }
+      }
+    }
 
-export const handleDesktopHandoffRequest = async (
+    return {
+      ok: false,
+      status: 404,
+      code: "not_found",
+      error: "No admitted git repository or thread worktree found for handoff."
+    }
+  })
+
+export const handleDesktopHandoffRequestEffect = (
   req: unknown,
   {
     realRoots = [],
@@ -226,88 +277,150 @@ export const handleDesktopHandoffRequest = async (
     worktreeOpts = undefined,
     onAdmitWorktree = undefined
   }: DesktopHandoffHandlerOptions = {}
-): Promise<DesktopHandoffResponse> => {
-  if (!isObj(req)) {
-    return { ok: false, status: 400, code: "invalid_request", error: "Desktop handoff request must be a JSON object." }
-  }
+): Effect.Effect<DesktopHandoffResponse, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    const fsSvc = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
 
-  if (req.action === "snapshot") {
-    const located = resolveDesktopHandoffRepoDir(req, { realRoots, admittedWorktreeRoots, worktreeOpts })
-    if (!located.ok) return located
+    if (!isObj(req)) {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_request",
+        error: "Desktop handoff request must be a JSON object."
+      }
+    }
 
-    const repoPath = located.repoPath
-    const [branchRes, headRes, remoteRes, diffRes, untrackedRes, namesRes] = await Promise.all([
-      execGit(["-C", repoPath, "rev-parse", "--abbrev-ref", "HEAD"]),
-      execGit(["-C", repoPath, "rev-parse", "HEAD"]),
-      execGit(["-C", repoPath, "remote", "get-url", "origin"]),
-      execGit(["-C", repoPath, "-c", "core.quotepath=false", "diff", "--no-color", "--no-ext-diff", "--binary", "HEAD"]),
-      execGit(["-C", repoPath, "ls-files", "--others", "--exclude-standard"]),
-      execGit(["-C", repoPath, "diff", "--name-only", "HEAD"])
-    ])
+    if (req.action === "snapshot") {
+      const located = yield* resolveDesktopHandoffRepoDirEffect(req, {
+        realRoots,
+        admittedWorktreeRoots,
+        worktreeOpts
+      })
+      if (!located.ok) return located
 
-    const rawBranch = branchRes.ok ? branchRes.stdout.trim() : ""
-    const effectiveBranch =
-      rawBranch && rawBranch !== "HEAD" && isValidWorktreeBranchName(rawBranch)
-        ? rawBranch
-        : typeof req.branchName === "string" && isValidWorktreeBranchName(req.branchName.trim())
-          ? req.branchName.trim()
-          : "main"
-    const headSha = headRes.ok ? headRes.stdout.trim() : ""
-    const remoteUrl = remoteRes.ok ? remoteRes.stdout.trim() : ""
-    const repoSlug = parseGitHubSlugFromGitConfig(path.join(repoPath, ".git", "config")) || undefined
-
-    let pushed = false
-    let pushError: string | undefined = undefined
-    if (req.pushBranch !== false && remoteUrl.length > 0 && headSha.length > 0 && isValidWorktreeBranchName(effectiveBranch)) {
-      const pushRes = await execGit(
-        ["-C", repoPath, "push", "-u", "origin", `HEAD:refs/heads/${effectiveBranch}`],
-        WORKTREE_FETCH_TIMEOUT_MS
+      const repoPath = located.repoPath
+      const [branchRes, headRes, remoteRes, diffRes, untrackedRes, namesRes] = yield* Effect.promise(
+        () =>
+          Promise.all([
+            execGit(["-C", repoPath, "rev-parse", "--abbrev-ref", "HEAD"]),
+            execGit(["-C", repoPath, "rev-parse", "HEAD"]),
+            execGit(["-C", repoPath, "remote", "get-url", "origin"]),
+            execGit([
+              "-C",
+              repoPath,
+              "-c",
+              "core.quotepath=false",
+              "diff",
+              "--no-color",
+              "--no-ext-diff",
+              "--binary",
+              "HEAD"
+            ]),
+            execGit(["-C", repoPath, "ls-files", "--others", "--exclude-standard"]),
+            execGit(["-C", repoPath, "diff", "--name-only", "HEAD"])
+          ])
       )
-      if (pushRes.ok) {
-        pushed = true
+
+      const rawBranch = branchRes.ok ? branchRes.stdout.trim() : ""
+      const effectiveBranch =
+        rawBranch && rawBranch !== "HEAD" && isValidWorktreeBranchName(rawBranch)
+          ? rawBranch
+          : typeof req.branchName === "string" && isValidWorktreeBranchName(req.branchName.trim())
+            ? req.branchName.trim()
+            : "main"
+      const headSha = headRes.ok ? headRes.stdout.trim() : ""
+      const remoteUrl = remoteRes.ok ? remoteRes.stdout.trim() : ""
+      const repoSlug = parseGitHubSlugFromGitConfig(pathSvc.join(repoPath, ".git", "config")) || undefined
+
+      let pushed = false
+      let pushError: string | undefined = undefined
+      if (
+        req.pushBranch !== false &&
+        remoteUrl.length > 0 &&
+        headSha.length > 0 &&
+        isValidWorktreeBranchName(effectiveBranch)
+      ) {
+        const pushRes = yield* Effect.promise(() =>
+          execGit(
+            ["-C", repoPath, "push", "-u", "origin", `HEAD:refs/heads/${effectiveBranch}`],
+            WORKTREE_FETCH_TIMEOUT_MS
+          )
+        )
+        if (pushRes.ok) {
+          pushed = true
+        } else {
+          pushError = (pushRes.stderr || pushRes.stdout).trim().slice(0, 240) || "git push failed"
+        }
+      }
+
+      let totalBytes = 0
+      let patch = diffRes.ok ? diffRes.stdout : ""
+      let truncated = false
+      const patchBytes = Buffer.byteLength(patch, "utf8")
+      if (
+        patchBytes > DESKTOP_HANDOFF_MAX_PATCH_BYTES ||
+        totalBytes + patchBytes > DESKTOP_HANDOFF_MAX_TOTAL_BYTES
+      ) {
+        patch = ""
+        truncated = true
       } else {
-        pushError = (pushRes.stderr || pushRes.stdout).trim().slice(0, 240) || "git push failed"
+        totalBytes += patchBytes
       }
-    }
 
-    let totalBytes = 0
-    let patch = diffRes.ok ? diffRes.stdout : ""
-    let truncated = false
-    const patchBytes = Buffer.byteLength(patch, "utf8")
-    if (patchBytes > DESKTOP_HANDOFF_MAX_PATCH_BYTES || totalBytes + patchBytes > DESKTOP_HANDOFF_MAX_TOTAL_BYTES) {
-      patch = ""
-      truncated = true
-    } else {
-      totalBytes += patchBytes
-    }
-
-    const dirtyFilesSet = new Set<string>()
-    if (namesRes.ok) {
-      for (const line of namesRes.stdout.split("\n")) {
-        const clean = line.trim()
-        if (clean.length > 0) dirtyFilesSet.add(clean)
+      const dirtyFilesSet = new Set<string>()
+      if (namesRes.ok) {
+        for (const line of namesRes.stdout.split("\n")) {
+          const clean = line.trim()
+          if (clean.length > 0) dirtyFilesSet.add(clean)
+        }
       }
-    }
 
-    const untrackedFiles: HandoffUntrackedFile[] = []
-    if (untrackedRes.ok && untrackedRes.stdout.trim().length > 0) {
-      const relPaths = untrackedRes.stdout
-        .split("\n")
-        .map((s) => s.trim())
-        .filter((s) => s.length > 0)
-        .slice(0, DESKTOP_HANDOFF_MAX_UNTRACKED_FILES)
-      for (const relPath of relPaths) {
-        if (!isSafeDesktopHandoffRelPath(relPath)) continue
-        dirtyFilesSet.add(relPath)
-        const absPath = path.join(repoPath, relPath)
-        try {
-          const st = fs.lstatSync(absPath)
-          if (!st.isFile() || st.isSymbolicLink()) continue
-          if (st.size > DESKTOP_HANDOFF_MAX_UNTRACKED_FILE_BYTES) {
+      const untrackedFiles: HandoffUntrackedFile[] = []
+      if (untrackedRes.ok && untrackedRes.stdout.trim().length > 0) {
+        const realRepoRoot = yield* fsSvc.realPath(repoPath).pipe(
+          Effect.catch((err) => {
+            recordNonFatalError("desktop-handoff", err, `realPath:${repoPath}`)
+            return Effect.succeed(repoPath)
+          })
+        )
+        const relPaths = untrackedRes.stdout
+          .split("\n")
+          .map((s) => s.trim())
+          .filter((s) => s.length > 0)
+          .slice(0, DESKTOP_HANDOFF_MAX_UNTRACKED_FILES)
+        for (const relPath of relPaths) {
+          if (!isSafeDesktopHandoffRelPath(relPath)) continue
+          dirtyFilesSet.add(relPath)
+          const absPath = pathSvc.join(repoPath, relPath)
+          const expectedRealPath = pathSvc.resolve(realRepoRoot, relPath)
+          const realAbs = yield* fsSvc.realPath(absPath).pipe(
+            Effect.catch((err) => {
+              recordNonFatalError("desktop-handoff", err, `untracked.realPath:${relPath}`)
+              return Effect.succeed<string | null>(null)
+            })
+          )
+          // Skip symlinks (realPath differs from canonical expected path) and dangling symlinks (realPath fails)
+          if (!realAbs || realAbs !== expectedRealPath) continue
+          const st = yield* fsSvc.stat(absPath).pipe(
+            Effect.catch((err) => {
+              recordNonFatalError("desktop-handoff", err, `untracked.stat:${relPath}`)
+              return Effect.succeed<FileSystem.File.Info | null>(null)
+            })
+          )
+          if (!st || st.type !== "File") continue
+          if (Number(st.size) > DESKTOP_HANDOFF_MAX_UNTRACKED_FILE_BYTES) {
             truncated = true
             continue
           }
-          const raw = fs.readFileSync(absPath)
+          const rawBytes = yield* fsSvc.readFile(absPath).pipe(
+            Effect.catch((err) => {
+              recordNonFatalError("desktop-handoff", err, `untracked.readFile:${relPath}`)
+              return Effect.succeed<Uint8Array | null>(null)
+            })
+          )
+          if (!rawBytes) continue
+          const raw = Buffer.from(rawBytes)
           if (raw.includes(0)) continue
           const content = raw.toString("utf8")
           const bytes = Buffer.byteLength(content, "utf8")
@@ -317,330 +430,407 @@ export const handleDesktopHandoffRequest = async (
           }
           totalBytes += bytes
           untrackedFiles.push({ path: relPath, content })
-        } catch {
-          // ignore transient unreadable file
+        }
+      }
+
+      return {
+        ok: true,
+        action: "snapshot",
+        snapshot: {
+          version: 1,
+          capturedAtMs: Date.now(),
+          sessionId: typeof req.threadId === "string" ? req.threadId : "",
+          source: "desktop",
+          branchName: effectiveBranch,
+          headSha,
+          repos: [
+            {
+              repoDir: located.repoDir,
+              ...(repoSlug ? { repoSlug } : {}),
+              branch: effectiveBranch,
+              headSha,
+              pushed,
+              ...(pushError ? { pushError } : {}),
+              patch,
+              untrackedFiles,
+              dirtyFiles: Array.from(dirtyFilesSet),
+              ...(truncated ? { truncated: true } : {})
+            }
+          ]
         }
       }
     }
 
-    return {
-      ok: true,
-      action: "snapshot",
-      snapshot: {
-        version: 1,
-        capturedAtMs: Date.now(),
-        sessionId: typeof req.threadId === "string" ? req.threadId : "",
-        source: "desktop",
-        branchName: effectiveBranch,
-        headSha,
-        repos: [
-          {
-            repoDir: located.repoDir,
-            ...(repoSlug ? { repoSlug } : {}),
-            branch: effectiveBranch,
-            headSha,
-            pushed,
-            ...(pushError ? { pushError } : {}),
-            patch,
-            untrackedFiles,
-            dirtyFiles: Array.from(dirtyFilesSet),
-            ...(truncated ? { truncated: true } : {})
-          }
-        ]
+    if (req.action === "apply") {
+      const snapshot = req.snapshot
+      if (!isObj(snapshot) || !Array.isArray(snapshot.repos)) {
+        return {
+          ok: false,
+          status: 400,
+          code: "invalid_request",
+          error: "Missing git handoff snapshot payload."
+        }
       }
-    }
-  }
-
-  if (req.action === "apply") {
-    const snapshot = req.snapshot
-    if (!isObj(snapshot) || !Array.isArray(snapshot.repos)) {
-      return { ok: false, status: 400, code: "invalid_request", error: "Missing git handoff snapshot payload." }
-    }
-    const threadId = typeof req.threadId === "string" ? req.threadId.trim() : ""
-    const requestedBranch =
-      typeof req.branchName === "string" && isValidWorktreeBranchName(req.branchName.trim())
-        ? req.branchName.trim()
-        : isValidWorktreeBranchName(snapshot.branchName)
-          ? snapshot.branchName
-          : "main"
-
-    let targetRepoPath: string | null = null
-    let targetRepoDir = "."
-    const firstSnapshotRepo = isObj(snapshot.repos[0]) ? snapshot.repos[0] : undefined
-    const rawRepo =
-      (typeof req.repo === "string" && req.repo.trim().length > 0 ? req.repo.trim() : undefined) ||
-      (firstSnapshotRepo && typeof firstSnapshotRepo.repoSlug === "string" ? firstSnapshotRepo.repoSlug : undefined)
-
-    if (rawRepo && isValidWorktreeThreadId(threadId)) {
-      const ensured = await handleDesktopWorktreeRequest(
-        {
-          action: "ensure",
-          threadId,
-          repo: rawRepo,
-          branch: requestedBranch,
-          ...(typeof req.baseRef === "string" && req.baseRef.trim().length > 0 ? { baseRef: req.baseRef.trim() } : {})
-        },
-        { realRoots, worktreeOpts, onAdmitWorktree }
-      )
-      if (ensured.ok && ensured.worktreePath) {
-        targetRepoPath = ensured.worktreePath
-        targetRepoDir = ensured.repoDir || targetRepoDir
-      }
-    }
-
-    if (!targetRepoPath) {
-      const located = resolveDesktopHandoffRepoDir(req, { realRoots, admittedWorktreeRoots, worktreeOpts })
-      if (!located.ok) return located
-      targetRepoPath = located.repoPath
-      targetRepoDir = located.repoDir
-    }
-
-    const appliedRepos: HandoffAppliedRepo[] = []
-    const failedRepos: HandoffFailedRepo[] = []
-    const snapshotHeadSha = typeof snapshot.headSha === "string" ? snapshot.headSha : ""
-    const reposToApply: ReadonlyArray<UnknownRecord> =
-      snapshot.repos.length > 0
-        ? snapshot.repos.map((r) => asObj(r))
-        : [{ repoDir: targetRepoDir, branch: requestedBranch, headSha: snapshotHeadSha, patch: "", untrackedFiles: [] }]
-
-    for (const repo of reposToApply) {
-      const repoDirName = typeof repo.repoDir === "string" && repo.repoDir.length > 0 ? repo.repoDir : targetRepoDir
-      const repoHeadSha = typeof repo.headSha === "string" ? repo.headSha : ""
-      const desiredBranch =
+      const threadId = typeof req.threadId === "string" ? req.threadId.trim() : ""
+      const requestedBranch =
         typeof req.branchName === "string" && isValidWorktreeBranchName(req.branchName.trim())
           ? req.branchName.trim()
-          : isValidWorktreeBranchName(repo.branch)
-            ? repo.branch
-            : requestedBranch
+          : isValidWorktreeBranchName(snapshot.branchName)
+            ? snapshot.branchName
+            : "main"
 
-      let fetched = false
-      const remoteRes = await execGit(["-C", targetRepoPath, "remote", "get-url", "origin"])
-      if (remoteRes.ok && remoteRes.stdout.trim().length > 0) {
-        const fetchRes = await execGit(["-C", targetRepoPath, "fetch", "origin", desiredBranch], WORKTREE_FETCH_TIMEOUT_MS)
-        fetched = fetchRes.ok
-      }
+      let targetRepoPath: string | null = null
+      let targetRepoDir = "."
+      const firstSnapshotRepo = isObj(snapshot.repos[0]) ? snapshot.repos[0] : undefined
+      const rawRepo =
+        (typeof req.repo === "string" && req.repo.trim().length > 0 ? req.repo.trim() : undefined) ||
+        (firstSnapshotRepo && typeof firstSnapshotRepo.repoSlug === "string"
+          ? firstSnapshotRepo.repoSlug
+          : undefined)
 
-      let checkoutRes
-      if (fetched) {
-        checkoutRes = await execGit(["-C", targetRepoPath, "checkout", "-B", desiredBranch, "FETCH_HEAD"])
-      } else if (repoHeadSha.length > 0 && /^[0-9a-f]{7,40}$/i.test(repoHeadSha)) {
-        const hasSha = await execGit(["-C", targetRepoPath, "cat-file", "-e", `${repoHeadSha}^{commit}`])
-        checkoutRes = hasSha.ok
-          ? await execGit(["-C", targetRepoPath, "checkout", "-B", desiredBranch, repoHeadSha])
-          : await execGit(["-C", targetRepoPath, "checkout", "-B", desiredBranch])
-      } else {
-        checkoutRes = await execGit(["-C", targetRepoPath, "checkout", "-B", desiredBranch])
-      }
-      if (!checkoutRes.ok) {
-        failedRepos.push({
-          repoDir: repoDirName,
-          error: `git checkout -B ${desiredBranch} failed: ${(checkoutRes.stderr || checkoutRes.stdout).trim()}`
-        })
-        continue
-      }
-
-      let patchApplied = false
-      let patchError: string | null = null
-      const patchText = typeof repo.patch === "string" ? repo.patch : ""
-      if (patchText.length > 0) {
-        const patchFile = path.join(os.tmpdir(), `oa-desktop-handoff-${randomBytes(8).toString("hex")}.patch`)
-        try {
-          fs.writeFileSync(patchFile, patchText, "utf8")
-          let applyRes = await execGit(["-C", targetRepoPath, "apply", "--whitespace=nowarn", "--3way", patchFile])
-          if (!applyRes.ok) {
-            applyRes = await execGit(["-C", targetRepoPath, "apply", "--whitespace=nowarn", patchFile])
-          }
-          if (applyRes.ok) {
-            patchApplied = true
-          } else {
-            patchError = (applyRes.stderr || applyRes.stdout).trim() || "git apply failed"
-          }
-        } catch (err) {
-          patchError = err instanceof Error ? err.message : String(err)
-        } finally {
-          try {
-            fs.rmSync(patchFile, { force: true })
-          } catch {
-            // ignore
-          }
+      if (rawRepo && isValidWorktreeThreadId(threadId)) {
+        const ensured = yield* Effect.promise(() =>
+          handleDesktopWorktreeRequest(
+            {
+              action: "ensure",
+              threadId,
+              repo: rawRepo,
+              branch: requestedBranch,
+              ...(typeof req.baseRef === "string" && req.baseRef.trim().length > 0
+                ? { baseRef: req.baseRef.trim() }
+                : {})
+            },
+            { realRoots, worktreeOpts, onAdmitWorktree }
+          )
+        )
+        if (ensured.ok && ensured.worktreePath) {
+          targetRepoPath = ensured.worktreePath
+          targetRepoDir = ensured.repoDir || targetRepoDir
         }
       }
 
-      let untrackedWritten = 0
-      const realRepoPath = fs.realpathSync(targetRepoPath)
-      const untracked = Array.isArray(repo.untrackedFiles) ? repo.untrackedFiles : []
-      for (const uf of untracked) {
-        if (!isObj(uf) || !isSafeDesktopHandoffRelPath(uf.path) || typeof uf.content !== "string") {
+      if (!targetRepoPath) {
+        const located = yield* resolveDesktopHandoffRepoDirEffect(req, {
+          realRoots,
+          admittedWorktreeRoots,
+          worktreeOpts
+        })
+        if (!located.ok) return located
+        targetRepoPath = located.repoPath
+        targetRepoDir = located.repoDir
+      }
+
+      const appliedRepos: HandoffAppliedRepo[] = []
+      const failedRepos: HandoffFailedRepo[] = []
+      const snapshotHeadSha = typeof snapshot.headSha === "string" ? snapshot.headSha : ""
+      const reposToApply: ReadonlyArray<UnknownRecord> =
+        snapshot.repos.length > 0
+          ? snapshot.repos.map((r) => asObj(r))
+          : [
+              {
+                repoDir: targetRepoDir,
+                branch: requestedBranch,
+                headSha: snapshotHeadSha,
+                patch: "",
+                untrackedFiles: []
+              }
+            ]
+
+      for (const repo of reposToApply) {
+        const repoDirName =
+          typeof repo.repoDir === "string" && repo.repoDir.length > 0 ? repo.repoDir : targetRepoDir
+        const repoHeadSha = typeof repo.headSha === "string" ? repo.headSha : ""
+        const desiredBranch =
+          typeof req.branchName === "string" && isValidWorktreeBranchName(req.branchName.trim())
+            ? req.branchName.trim()
+            : isValidWorktreeBranchName(repo.branch)
+              ? repo.branch
+              : requestedBranch
+
+        let fetched = false
+        const remoteRes = yield* Effect.promise(() =>
+          execGit(["-C", targetRepoPath, "remote", "get-url", "origin"])
+        )
+        if (remoteRes.ok && remoteRes.stdout.trim().length > 0) {
+          const fetchRes = yield* Effect.promise(() =>
+            execGit(["-C", targetRepoPath, "fetch", "origin", desiredBranch], WORKTREE_FETCH_TIMEOUT_MS)
+          )
+          fetched = fetchRes.ok
+        }
+
+        const checkoutRes = yield* Effect.promise(async () => {
+          if (fetched) {
+            return execGit(["-C", targetRepoPath, "checkout", "-B", desiredBranch, "FETCH_HEAD"])
+          }
+          if (repoHeadSha.length > 0 && /^[0-9a-f]{7,40}$/i.test(repoHeadSha)) {
+            const hasSha = await execGit([
+              "-C",
+              targetRepoPath,
+              "cat-file",
+              "-e",
+              `${repoHeadSha}^{commit}`
+            ])
+            return hasSha.ok
+              ? execGit(["-C", targetRepoPath, "checkout", "-B", desiredBranch, repoHeadSha])
+              : execGit(["-C", targetRepoPath, "checkout", "-B", desiredBranch])
+          }
+          return execGit(["-C", targetRepoPath, "checkout", "-B", desiredBranch])
+        })
+        if (!checkoutRes.ok) {
+          failedRepos.push({
+            repoDir: repoDirName,
+            error: `git checkout -B ${desiredBranch} failed: ${(checkoutRes.stderr || checkoutRes.stdout).trim()}`
+          })
           continue
         }
-        const targetPath = path.resolve(realRepoPath, uf.path)
-        if (!isInsideDesktopRealDir(realRepoPath, targetPath, false)) continue
-        try {
-          const parentDir = path.dirname(targetPath)
-          fs.mkdirSync(parentDir, { recursive: true })
-          const realParent = fs.realpathSync(parentDir)
-          if (!isInsideDesktopRealDir(realRepoPath, realParent, true)) continue
-          let existing: fs.Stats | null = null
-          try {
-            existing = fs.lstatSync(targetPath)
-          } catch {
-            existing = null
+
+        let patchApplied = false
+        let patchError: string | null = null
+        const patchText = typeof repo.patch === "string" ? repo.patch : ""
+        if (patchText.length > 0) {
+          const patchFile = pathSvc.join(
+            os.tmpdir(),
+            `oa-desktop-handoff-${randomBytes(8).toString("hex")}.patch`
+          )
+          const applyOutcome = yield* Effect.gen(function* () {
+            yield* fsSvc.writeFileString(patchFile, patchText)
+            const firstApply = yield* Effect.promise(() =>
+              execGit(["-C", targetRepoPath, "apply", "--whitespace=nowarn", "--3way", patchFile])
+            )
+            const applyRes = firstApply.ok
+              ? firstApply
+              : yield* Effect.promise(() =>
+                  execGit(["-C", targetRepoPath, "apply", "--whitespace=nowarn", patchFile])
+                )
+            if (applyRes.ok) {
+              return { applied: true as const, error: null as string | null }
+            }
+            return {
+              applied: false as const,
+              error: (applyRes.stderr || applyRes.stdout).trim() || "git apply failed"
+            }
+          }).pipe(
+            Effect.catch((err) =>
+              Effect.succeed({
+                applied: false as const,
+                error: err instanceof Error ? err.message : String(err)
+              })
+            ),
+            Effect.ensuring(
+              fsSvc.remove(patchFile, { force: true }).pipe(
+                Effect.catch((err) => {
+                  recordNonFatalError("desktop-handoff", err, `cleanupPatch:${patchFile}`)
+                  return Effect.void
+                })
+              )
+            )
+          )
+          patchApplied = applyOutcome.applied
+          patchError = applyOutcome.error
+        }
+
+        let untrackedWritten = 0
+        const realRepoPath = yield* fsSvc.realPath(targetRepoPath).pipe(
+          Effect.catch((err) => {
+            recordNonFatalError("desktop-handoff", err, `realPath:${targetRepoPath}`)
+            return Effect.succeed(targetRepoPath)
+          })
+        )
+        const untracked = Array.isArray(repo.untrackedFiles) ? repo.untrackedFiles : []
+        for (const uf of untracked) {
+          if (
+            !isObj(uf) ||
+            !isSafeDesktopHandoffRelPath(uf.path) ||
+            typeof uf.content !== "string"
+          ) {
+            continue
           }
-          if (existing && existing.isSymbolicLink()) continue
-          fs.writeFileSync(targetPath, uf.content, "utf8")
-          untrackedWritten += 1
-        } catch {
-          // ignore single file write failure
+          const targetPath = pathSvc.resolve(realRepoPath, uf.path)
+          if (!isInsideDesktopRealDir(pathSvc, realRepoPath, targetPath, false)) continue
+          const fileContent = uf.content
+          const wrote = yield* Effect.gen(function* () {
+            const parentDir = pathSvc.dirname(targetPath)
+            yield* fsSvc.makeDirectory(parentDir, { recursive: true })
+            const realParent = yield* fsSvc.realPath(parentDir)
+            if (!isInsideDesktopRealDir(pathSvc, realRepoPath, realParent, true)) return false
+            const baseName = pathSvc.basename(targetPath)
+            const parentEntries = yield* fsSvc.readDirectory(realParent)
+            if (parentEntries.includes(baseName)) {
+              const realTarget = yield* fsSvc.realPath(targetPath).pipe(
+                Effect.catch(() => Effect.succeed<string | null>(null))
+              )
+              if (!realTarget || realTarget !== pathSvc.join(realParent, baseName)) {
+                return false
+              }
+              const info = yield* fsSvc.stat(targetPath).pipe(
+                Effect.catch(() => Effect.succeed<FileSystem.File.Info | null>(null))
+              )
+              if (!info || info.type !== "File") return false
+            }
+            yield* fsSvc.writeFileString(targetPath, fileContent)
+            return true
+          }).pipe(
+            Effect.catch((err) => {
+              recordNonFatalError("desktop-handoff", err, `writeUntracked:${uf.path}`)
+              return Effect.succeed(false)
+            })
+          )
+          if (wrote) untrackedWritten += 1
+        }
+
+        if (patchError !== null) {
+          failedRepos.push({ repoDir: repoDirName, error: patchError })
+          continue
+        }
+
+        const [finalBranchRes, finalHeadRes] = yield* Effect.promise(() =>
+          Promise.all([
+            execGit(["-C", targetRepoPath, "rev-parse", "--abbrev-ref", "HEAD"]),
+            execGit(["-C", targetRepoPath, "rev-parse", "HEAD"])
+          ])
+        )
+        appliedRepos.push({
+          repoDir: repoDirName,
+          branch: finalBranchRes.ok ? finalBranchRes.stdout.trim() : desiredBranch,
+          headSha: finalHeadRes.ok ? finalHeadRes.stdout.trim() : repoHeadSha,
+          fetched,
+          patchApplied,
+          untrackedWritten,
+          worktreePath: realRepoPath
+        })
+      }
+
+      const primary = appliedRepos[0]
+      return {
+        ok: failedRepos.length === 0,
+        action: "apply",
+        result: {
+          ok: failedRepos.length === 0,
+          target: "desktop",
+          branchName: primary?.branch || requestedBranch,
+          headSha: primary?.headSha || snapshotHeadSha,
+          appliedRepos,
+          failedRepos
         }
       }
-
-      if (patchError !== null) {
-        failedRepos.push({ repoDir: repoDirName, error: patchError })
-        continue
-      }
-
-      const [finalBranchRes, finalHeadRes] = await Promise.all([
-        execGit(["-C", targetRepoPath, "rev-parse", "--abbrev-ref", "HEAD"]),
-        execGit(["-C", targetRepoPath, "rev-parse", "HEAD"])
-      ])
-      appliedRepos.push({
-        repoDir: repoDirName,
-        branch: finalBranchRes.ok ? finalBranchRes.stdout.trim() : desiredBranch,
-        headSha: finalHeadRes.ok ? finalHeadRes.stdout.trim() : repoHeadSha,
-        fetched,
-        patchApplied,
-        untrackedWritten,
-        worktreePath: realRepoPath
-      })
     }
 
-    const primary = appliedRepos[0]
     return {
-      ok: failedRepos.length === 0,
-      action: "apply",
-      result: {
-        ok: failedRepos.length === 0,
-        target: "desktop",
-        branchName: primary?.branch || requestedBranch,
-        headSha: primary?.headSha || snapshotHeadSha,
-        appliedRepos,
-        failedRepos
-      }
-    }
-  }
-
-  return {
-    ok: false,
-    status: 400,
-    code: "invalid_request",
-    error: `Unsupported desktop handoff action: ${String(req.action ?? "")}`
-  }
-}
-
-export const executeDesktopHandoffCommand = async (
-  command: unknown,
-  {
-    realRoots = [],
-    admittedWorktreeRoots = [],
-    worktreeOpts = undefined,
-    onAdmitWorktree = undefined
-  }: DesktopHandoffHandlerOptions = {}
-): Promise<DesktopCommandExecutionOutcome | null> => {
-  if (typeof command !== "string" || !command.startsWith(DESKTOP_HANDOFF_COMMAND_PREFIX)) {
-    return null
-  }
-  const startedAt = Date.now()
-  const rest = command.slice(DESKTOP_HANDOFF_COMMAND_PREFIX.length).trim()
-  let rawJson = rest
-  if (rest.startsWith("b64:")) {
-    const encoded = rest.slice(4)
-    if (!/^[A-Za-z0-9_-]*$/.test(encoded)) {
-      const errRes = {
-        ok: false,
-        status: 400,
-        code: "invalid_request",
-        error: "Malformed base64url payload for __oa_handoff__ command."
-      }
-      return {
-        refused: false,
-        status: "completed",
-        exitCode: 1,
-        signal: null,
-        stdout: `${JSON.stringify(errRes)}\n`,
-        stderr: "",
-        truncated: false,
-        durationMs: Date.now() - startedAt
-      }
-    }
-    try {
-      rawJson = Buffer.from(encoded, "base64url").toString("utf8")
-    } catch {
-      const errRes = {
-        ok: false,
-        status: 400,
-        code: "invalid_request",
-        error: "Malformed base64url payload for __oa_handoff__ command."
-      }
-      return {
-        refused: false,
-        status: "completed",
-        exitCode: 1,
-        signal: null,
-        stdout: `${JSON.stringify(errRes)}\n`,
-        stderr: "",
-        truncated: false,
-        durationMs: Date.now() - startedAt
-      }
-    }
-  }
-
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(rawJson)
-  } catch {
-    const errRes = {
       ok: false,
       status: 400,
       code: "invalid_request",
-      error: "Malformed JSON payload for __oa_handoff__ command."
+      error: `Unsupported desktop handoff action: ${String(req.action ?? "")}`
     }
+  })
+
+export const handleDesktopHandoffRequest = (
+  req: unknown,
+  opts: DesktopHandoffHandlerOptions = {}
+): Promise<DesktopHandoffResponse> =>
+  desktopBridgeRuntime.runPromise(handleDesktopHandoffRequestEffect(req, opts))
+
+export const executeDesktopHandoffCommandEffect = (
+  command: unknown,
+  opts: DesktopHandoffHandlerOptions = {}
+): Effect.Effect<DesktopCommandExecutionOutcome | null, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function* () {
+    if (typeof command !== "string" || !command.startsWith(DESKTOP_HANDOFF_COMMAND_PREFIX)) {
+      return null
+    }
+    const startedAt = Date.now()
+    const rest = command.slice(DESKTOP_HANDOFF_COMMAND_PREFIX.length).trim()
+    let rawJson = rest
+    if (rest.startsWith("b64:")) {
+      const encoded = rest.slice(4)
+      if (!/^[A-Za-z0-9_-]*$/.test(encoded)) {
+        const errRes = {
+          ok: false,
+          status: 400,
+          code: "invalid_request",
+          error: "Malformed base64url payload for __oa_handoff__ command."
+        }
+        return {
+          refused: false,
+          status: "completed",
+          exitCode: 1,
+          signal: null,
+          stdout: `${JSON.stringify(errRes)}\n`,
+          stderr: "",
+          truncated: false,
+          durationMs: Date.now() - startedAt
+        }
+      }
+      try {
+        rawJson = Buffer.from(encoded, "base64url").toString("utf8")
+      } catch (err) {
+        recordNonFatalError("desktop-handoff", err, "decodeBase64Payload")
+        const errRes = {
+          ok: false,
+          status: 400,
+          code: "invalid_request",
+          error: "Malformed base64url payload for __oa_handoff__ command."
+        }
+        return {
+          refused: false,
+          status: "completed",
+          exitCode: 1,
+          signal: null,
+          stdout: `${JSON.stringify(errRes)}\n`,
+          stderr: "",
+          truncated: false,
+          durationMs: Date.now() - startedAt
+        }
+      }
+    }
+
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(rawJson)
+    } catch (err) {
+      recordNonFatalError("desktop-handoff", err, "parseJsonPayload")
+      const errRes = {
+        ok: false,
+        status: 400,
+        code: "invalid_request",
+        error: "Malformed JSON payload for __oa_handoff__ command."
+      }
+      return {
+        refused: false,
+        status: "completed",
+        exitCode: 1,
+        signal: null,
+        stdout: `${JSON.stringify(errRes)}\n`,
+        stderr: "",
+        truncated: false,
+        durationMs: Date.now() - startedAt
+      }
+    }
+
+    const response = yield* handleDesktopHandoffRequestEffect(parsed, opts).pipe(
+      Effect.catchCause((cause) =>
+        Effect.succeed<DesktopHandoffResponse>({
+          ok: false,
+          status: 500,
+          code: "upstream_error",
+          error: String(cause)
+        })
+      )
+    )
+
     return {
       refused: false,
       status: "completed",
-      exitCode: 1,
+      exitCode: response.ok ? 0 : 1,
       signal: null,
-      stdout: `${JSON.stringify(errRes)}\n`,
+      stdout: `${JSON.stringify(response)}\n`,
       stderr: "",
       truncated: false,
       durationMs: Date.now() - startedAt
     }
-  }
+  })
 
-  let response: DesktopHandoffResponse
-  try {
-    response = await handleDesktopHandoffRequest(parsed, {
-      realRoots,
-      admittedWorktreeRoots,
-      worktreeOpts,
-      onAdmitWorktree
-    })
-  } catch (err) {
-    response = {
-      ok: false,
-      status: 500,
-      code: "upstream_error",
-      error: err instanceof Error ? err.message : String(err)
-    }
-  }
-
-  return {
-    refused: false,
-    status: "completed",
-    exitCode: response.ok ? 0 : 1,
-    signal: null,
-    stdout: `${JSON.stringify(response)}\n`,
-    stderr: "",
-    truncated: false,
-    durationMs: Date.now() - startedAt
-  }
-}
+export const executeDesktopHandoffCommand = (
+  command: unknown,
+  opts: DesktopHandoffHandlerOptions = {}
+): Promise<DesktopCommandExecutionOutcome | null> =>
+  desktopBridgeRuntime.runPromise(executeDesktopHandoffCommandEffect(command, opts))

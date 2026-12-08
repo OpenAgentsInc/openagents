@@ -6,6 +6,7 @@
  */
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import type http from "node:http"
+import type { Fiber } from "effect"
 import type { ProviderHarness } from "@openagentsinc/shared/provider-adapter-core.ts"
 import type { SideEffectLedgerEntry } from "@openagentsinc/shared/turn-recovery.ts"
 import type { SandboxDriverHandle } from "./provider-drivers.ts"
@@ -108,7 +109,7 @@ export interface LiveSandboxWorker {
   flushTimerDelayMs: number
   flushing: boolean
   flushRetries: number
-  checkpointTimer: ReturnType<typeof setTimeout> | null
+  checkpointTimer: Fiber.Fiber<void, never> | null
   checkpointing: boolean
   dirtySinceCheckpoint: boolean
   gitCheckpointQueue: Promise<void>

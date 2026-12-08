@@ -20,10 +20,12 @@ import {
   type CanonicalCloudEventInput
 } from "@openagentsinc/shared/provider-adapter-core.ts"
 import {
+  cancelWorkspaceCheckpointTimer,
   enqueueTurnGitCheckpoint,
   scheduleWorkspaceCheckpoint,
   sendWorkspaceCheckpoint
 } from "./bridge-checkpoints.ts"
+import { sandboxRuntime } from "./sandbox-runtime.ts"
 import {
   asBool,
   asNumber,
@@ -609,7 +611,7 @@ const cancelScheduledFlush = (live: LiveSandboxWorker): void => {
   const fiber = activeFlushFibers.get(live)
   if (fiber !== undefined) {
     activeFlushFibers.delete(live)
-    Effect.runFork(Fiber.interrupt(fiber))
+    sandboxRuntime.runFork(Fiber.interrupt(fiber))
   }
   live.flushTimer = null
   live.flushTimerDelayMs = 0
@@ -618,7 +620,7 @@ const cancelScheduledFlush = (live: LiveSandboxWorker): void => {
 const armScheduledFlush = (live: LiveSandboxWorker, delayMs: number): void => {
   cancelScheduledFlush(live)
   live.flushTimerDelayMs = delayMs
-  const fiber = Effect.runFork(
+  const fiber = sandboxRuntime.runFork(
     sleepBridgeEffect(delayMs).pipe(
       Effect.andThen(
         Effect.sync(() => {
@@ -751,7 +753,7 @@ export const flushPersistQueue = async (live: LiveSandboxWorker): Promise<void> 
   }
 
   try {
-    const res = await Effect.runPromise(
+    const res = await sandboxRuntime.runPromise(
       fetchBridgeWithTimeoutEffect(
         live.callbackUrl,
         {
@@ -853,7 +855,7 @@ export const drainPersistQueueEffect = (
 export const drainPersistQueue = (
   live: LiveSandboxWorker,
   timeoutMs = 4_000
-): Promise<void> => Effect.runPromise(drainPersistQueueEffect(live, timeoutMs))
+): Promise<void> => sandboxRuntime.runPromise(drainPersistQueueEffect(live, timeoutMs))
 
 export const recordAndBroadcastLine = (live: LiveSandboxWorker, rawLine: string) => {
   const nowMs = Date.now()
@@ -866,10 +868,7 @@ export const recordAndBroadcastLine = (live: LiveSandboxWorker, rawLine: string)
   if (parsed?.isEnded) {
     live.running = false
     live.lastPhaseKey = ""
-    if (live.checkpointTimer !== null) {
-      clearTimeout(live.checkpointTimer)
-      live.checkpointTimer = null
-    }
+    cancelWorkspaceCheckpointTimer(live)
     // Persist end-of-turn workspace state (including empty checkpoint after a commit/push)
     // so if the container ever restarts or evicts the workspace before the next follow-up
     // message ("Go" / "yes push"), uncommitted/staged edits are seamlessly restored.
@@ -1013,10 +1012,7 @@ export const recordCanonicalNativeEvent = (
   if (isTerminal) {
     live.running = false
     live.lastPhaseKey = ""
-    if (live.checkpointTimer !== null) {
-      clearTimeout(live.checkpointTimer)
-      live.checkpointTimer = null
-    }
+    cancelWorkspaceCheckpointTimer(live)
     if (!live.shuttingDown && isBridgePersisting(live) && live.activeRepos.length > 0) {
       void sendWorkspaceCheckpoint(live, "pre_exit").catch((err) => {
         recordNonFatalError("bridge-persistence", err, "preExitCheckpoint")

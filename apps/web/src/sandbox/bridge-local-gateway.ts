@@ -5,8 +5,8 @@
  *
  * Pure Node + erasable TypeScript (`node --experimental-strip-types` safe).
  */
-import { Effect } from "effect"
 import type http from "node:http"
+import { sandboxRuntime } from "./sandbox-runtime.ts"
 import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
@@ -156,7 +156,7 @@ export const persistSideEffectEventImmediately = async (
   live.sideEffectPersistSeq += 1
   const operation = `sbx_se_${BRIDGE_BOOT_ID}_${ev.turnId}_${ev.kind}_${ev.idempotencyKey.slice(0, 12)}_${live.sideEffectPersistSeq}`
   try {
-    const res = await Effect.runPromise(
+    const res = await sandboxRuntime.runPromise(
       fetchBridgeWithTimeoutEffect(
         live.callbackUrl,
         {

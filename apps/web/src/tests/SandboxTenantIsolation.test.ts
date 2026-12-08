@@ -57,7 +57,7 @@ const waitForBridgeReady = async (baseUrl: string, token: string, timeoutMs = 15
 }
 
 describe("Multi-Tenant Sandbox & Convex Authorization Isolation", () => {
-  it("SessionIsolationManager allocates unique UIDs, enforces 0700 dirs, persists immutable account ownership, and reaps cleanly", () => {
+  it("SessionIsolationManager allocates unique UIDs, enforces 0700 dirs, persists immutable account ownership, and reaps cleanly", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "oa-iso-unit-"))
     try {
       const wsRoot = path.join(root, "workspace")
@@ -75,8 +75,8 @@ describe("Multi-Tenant Sandbox & Convex Authorization Isolation", () => {
         enableUidIsolation: true
       })
 
-      const s1 = mgr.ensureSession("sess-alpha", { accountId: "wos_user_alice" })
-      const s2 = mgr.ensureSession("sess-beta", { accountId: "wos_user_bob" })
+      const s1 = await mgr.ensureSession("sess-alpha", { accountId: "wos_user_alice" })
+      const s2 = await mgr.ensureSession("sess-beta", { accountId: "wos_user_bob" })
 
       expect(s1.uid).toBe(20_000)
       expect(s1.gid).toBe(20_000)
@@ -102,11 +102,11 @@ describe("Multi-Tenant Sandbox & Convex Authorization Isolation", () => {
       expect(env1["TMPDIR"]).not.toBe(env2["TMPDIR"])
 
       // Immutable ownership: same account succeeds, foreign account throws 403 SessionTenantConflictError
-      expect(() => mgr.bindAccount("sess-alpha", "wos_user_alice")).not.toThrow()
-      expect(() => mgr.bindAccount("sess-alpha", "wos_user_bob")).toThrow(SessionTenantConflictError)
-      expect(mgr.checkAccountAccess("sess-alpha", "wos_user_bob").ok).toBe(false)
-      expect(mgr.checkAccountAccess("sess-alpha", "", { requireAccountWhenBound: true }).ok).toBe(false)
-      expect(mgr.checkAccountAccess("sess-alpha", "wos_user_alice", { requireAccountWhenBound: true }).ok).toBe(true)
+      await expect(mgr.bindAccount("sess-alpha", "wos_user_alice")).resolves.toBeUndefined()
+      await expect(mgr.bindAccount("sess-alpha", "wos_user_bob")).rejects.toThrow(SessionTenantConflictError)
+      expect((await mgr.checkAccountAccess("sess-alpha", "wos_user_bob")).ok).toBe(false)
+      expect((await mgr.checkAccountAccess("sess-alpha", "", { requireAccountWhenBound: true })).ok).toBe(false)
+      expect((await mgr.checkAccountAccess("sess-alpha", "wos_user_alice", { requireAccountWhenBound: true })).ok).toBe(true)
 
       // Ownership survives fresh manager instance (persisted meta file)
       const mgrRestarted = new SessionIsolationManager({
@@ -118,20 +118,20 @@ describe("Multi-Tenant Sandbox & Convex Authorization Isolation", () => {
         uidCount: 2,
         enableUidIsolation: true
       })
-      expect(mgrRestarted.getOwnerAccount("sess-alpha")).toBe("wos_user_alice")
-      expect(mgrRestarted.checkAccountAccess("sess-alpha", "wos_user_bob").ok).toBe(false)
+      expect(await mgrRestarted.getOwnerAccount("sess-alpha")).toBe("wos_user_alice")
+      expect((await mgrRestarted.checkAccountAccess("sess-alpha", "wos_user_bob")).ok).toBe(false)
 
       // Pool exhaustion throws cleanly when all 2 UIDs are in use
-      expect(() => mgr.ensureSession("sess-gamma", { accountId: "wos_user_charlie" })).toThrow(/exhausted/i)
+      await expect(mgr.ensureSession("sess-gamma", { accountId: "wos_user_charlie" })).rejects.toThrow(/exhausted/i)
 
       // Reaping releases UID slot and wipes dirs + meta
-      mgr.reapSession("sess-alpha")
+      await mgr.reapSession("sess-alpha")
       expect(fs.existsSync(s1.cwd)).toBe(false)
       expect(fs.existsSync(s1.homeDir)).toBe(false)
       expect(fs.existsSync(s1.tmpDir)).toBe(false)
-      expect(mgr.getOwnerAccount("sess-alpha")).toBe("")
+      expect(await mgr.getOwnerAccount("sess-alpha")).toBe("")
 
-      const s3 = mgr.ensureSession("sess-gamma", { accountId: "wos_user_charlie" })
+      const s3 = await mgr.ensureSession("sess-gamma", { accountId: "wos_user_charlie" })
       expect(s3.uid).toBe(20_000)
       expect(mgr.healthSummary()).toEqual({
         tenantIsolation: "per_session_uid",

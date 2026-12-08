@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { asObj, isObj, type UnknownRecord } from "./bridge-types.ts"
 import {
   getDesktopHostBaseProcessEnv,
@@ -357,8 +358,8 @@ export const executeDesktopProviderTurnCommand = async (
       collectedEvents.push(ev)
       try {
         onEvent?.(ev)
-      } catch {
-        // ignore listener failure
+      } catch (err) {
+        recordNonFatalError("desktop-provider-turn", err, "emitRaw.onEvent")
       }
     }
   }
@@ -641,23 +642,23 @@ export const executeDesktopProviderTurnCommand = async (
               child.stdin.write(`${JSON.stringify({ stop: true })}\n`, "utf8")
               child.stdin.end()
             }
-          } catch {
-            // ignore
+          } catch (err) {
+            recordNonFatalError("desktop-provider-turn", err, "onSettled.oaWorkerStop")
           }
           postSettleTimer = setTimeout(() => killDesktopChildGracefully(child), 500)
           if (typeof postSettleTimer.unref === "function") postSettleTimer.unref()
         } else if (harness === "claude-code") {
           try {
             if (!child.stdin.destroyed && child.stdin.writable) child.stdin.end()
-          } catch {
-            // ignore
+          } catch (err) {
+            recordNonFatalError("desktop-provider-turn", err, "onSettled.claudeStdinEnd")
           }
         } else {
           // Long-lived JSON-RPC servers (`codex-app-server`, `*acp*`) exit cleanly when stdin ends / SIGINT
           try {
             if (!child.stdin.destroyed && child.stdin.writable) child.stdin.end()
-          } catch {
-            // ignore
+          } catch (err) {
+            recordNonFatalError("desktop-provider-turn", err, "onSettled.rpcStdinEnd")
           }
           killDesktopChildGracefully(child)
         }
@@ -686,8 +687,8 @@ export const executeDesktopProviderTurnCommand = async (
               for (const ev of claudeNormalizer.push(parsed)) {
                 emit(ev as DesktopProviderTurnEvent & Parameters<typeof settler.observe>[0])
               }
-            } catch {
-              // ignore malformed stdout line
+            } catch (err) {
+              recordNonFatalError("desktop-provider-turn", err, "claudeStdout.parseJson")
             }
           }
         }
@@ -784,8 +785,8 @@ export const executeDesktopProviderTurnCommand = async (
                   `${JSON.stringify(req?.["interrupt"] === true ? { interrupt: true, resubmit: req?.["resubmit"] === true } : { stop: true })}\n`,
                   "utf8"
                 )
-              } catch {
-                // ignore
+              } catch (err) {
+                recordNonFatalError("desktop-provider-turn", err, "stop.oaWorkerStdinWrite")
               }
             }
             emitRaw(
@@ -793,8 +794,8 @@ export const executeDesktopProviderTurnCommand = async (
             )
             try {
               if (!child.stdin.destroyed && child.stdin.writable) child.stdin.end()
-            } catch {
-              // ignore
+            } catch (err) {
+              recordNonFatalError("desktop-provider-turn", err, "stop.stdinEnd")
             }
             killDesktopChildGracefully(child)
           }
@@ -1318,8 +1319,8 @@ export const executeDesktopProviderTurnCommand = async (
           repos: Array.isArray(capData["repos"]) ? capData["repos"] : []
         }
       }
-    } catch {
-      // Never fail a completed turn because of checkpoint capture
+    } catch (err) {
+      recordNonFatalError("desktop-provider-turn", err, "captureCheckpoint")
     }
   }
 

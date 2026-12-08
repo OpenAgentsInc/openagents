@@ -222,7 +222,7 @@ export const handleSessionTurnAction = async (
       live.child.killed ||
       live.runtimeKey !== desiredRuntimeKey
     ) {
-      recycleOaWorkerForRuntime(
+      await recycleOaWorkerForRuntime(
         live,
         requestedProvider,
         requestedProviderAccountId,
@@ -269,7 +269,7 @@ export const handleSessionTurnAction = async (
     live.recalled = false
   }
 
-  const dispatchToActiveRuntime = (params: {
+  const dispatchToActiveRuntime = async (params: {
     readonly effectiveTask: string
     readonly pinned: string
     readonly memoryDoc?: string | undefined
@@ -280,7 +280,7 @@ export const handleSessionTurnAction = async (
     readonly mode: string
   }) => {
     if (live.harness !== "oa-worker" && live.nativeDriver) {
-      const iso = sessionIsolation.ensureSession(sessionId, { cwd: live.cwd })
+      const iso = await sessionIsolation.ensureSession(sessionId, { cwd: live.cwd })
       const loopbackBaseUrl = `http://127.0.0.1:${PORT}`
       void live.nativeDriver.sendTurn({
         sessionId,
@@ -440,8 +440,8 @@ export const handleSessionTurnAction = async (
       const oaDir = path.join(live.cwd, ".openagents")
       const attDir = path.join(oaDir, "attachments")
       fs.mkdirSync(attDir, { recursive: true, mode: 0o700 })
-      chownSessionPath(iso, oaDir, 0o700)
-      chownSessionPath(iso, attDir, 0o700)
+      await chownSessionPath(iso, oaDir, 0o700)
+      await chownSessionPath(iso, attDir, 0o700)
       for (let i = 0; i < attachments.length; i += 1) {
         const att: ImageAttachmentWire = attachments[i]!
         const ext =
@@ -459,7 +459,7 @@ export const handleSessionTurnAction = async (
             .slice(0, 48) || `image-${i + 1}`
         const filePath = path.join(attDir, `turn-${live.turnCount}-${i + 1}-${safeBase}.${ext}`)
         fs.writeFileSync(filePath, Buffer.from(att.data, "base64"), { mode: 0o600 })
-        chownSessionPath(iso, filePath, 0o600)
+        await chownSessionPath(iso, filePath, 0o600)
       }
       for (let i = 0; i < documentAttachments.length; i += 1) {
         const doc: DocumentAttachmentWire = documentAttachments[i]!
@@ -470,7 +470,7 @@ export const handleSessionTurnAction = async (
             .slice(0, 64) || `document-${i + 1}`
         const filePath = path.join(attDir, `turn-${live.turnCount}-doc-${i + 1}-${safeBase}.pdf`)
         fs.writeFileSync(filePath, Buffer.from(doc.data, "base64"), { mode: 0o600 })
-        chownSessionPath(iso, filePath, 0o600)
+        await chownSessionPath(iso, filePath, 0o600)
       }
     } catch (err) {
       recordNonFatalError("bridge-turn-runner", err, "materializeAttachments")
@@ -644,7 +644,7 @@ export const handleSessionTurnAction = async (
     }
 
     const fastPinned = typeof body["pinned"] === "string" ? body["pinned"] : ""
-    dispatchToActiveRuntime({
+    await dispatchToActiveRuntime({
       effectiveTask: task,
       pinned: fastPinned,
       memoryDoc: typeof body["memoryDoc"] === "string" ? body["memoryDoc"].trim() : undefined,
@@ -832,7 +832,7 @@ export const handleSessionTurnAction = async (
       try {
         const memoryPath = path.join(live.cwd, "MEMORY.md")
         fs.writeFileSync(memoryPath, `${requestedMemory}\n`, { encoding: "utf8", mode: 0o600 })
-        chownSessionPath(turnIso, memoryPath, 0o600)
+        await chownSessionPath(turnIso, memoryPath, 0o600)
       } catch (err) {
         recordNonFatalError("bridge-turn-runner", err, "writeMemoryDoc")
       }
@@ -852,7 +852,7 @@ export const handleSessionTurnAction = async (
             fs.mkdirSync(parentDir, { recursive: true, mode: 0o700 })
             fs.writeFileSync(resolvedPath, entry.content, { encoding: "utf8", mode: 0o600 })
           }
-          chownSessionTree(turnIso, libraryRoot)
+          await chownSessionTree(turnIso, libraryRoot)
         }
       } catch (err) {
         recordNonFatalError("bridge-turn-runner", err, "materializeLibraryFiles")
@@ -905,7 +905,7 @@ export const handleSessionTurnAction = async (
       !isResume && checkpointRestored && checkpointRestored.appliedRepos.length > 0
         ? `[Workspace restored from previous turn checkpoint (${checkpointRestored.appliedRepos.join(", ")}) — run git status if needed before committing/pushing]\n\n${task}`
         : task
-    dispatchToActiveRuntime({
+    await dispatchToActiveRuntime({
       effectiveTask,
       pinned: taskPinned,
       memoryDoc: requestedMemory || undefined,

@@ -2,6 +2,7 @@
 import os from "node:os"
 import { Clock, Duration, Effect } from "effect"
 import type { DesktopChatsOptions } from "@openagentsinc/shared/node/desktop-chat-history.ts"
+import { desktopBridgeRuntime } from "./bridge-runtime.ts"
 import { asObj, isObj } from "./bridge-types.ts"
 import {
   DesktopBridgeError,
@@ -627,7 +628,7 @@ export const runHttpLongPollRelayEffect = ({
 
 export const runHttpLongPollRelay = (
   options: RunHttpLongPollRelayOptions
-): Promise<HttpRelayOutcome> => Effect.runPromise(runHttpLongPollRelayEffect(options))
+): Promise<HttpRelayOutcome> => desktopBridgeRuntime.runPromise(runHttpLongPollRelayEffect(options))
 
 export const startDesktopHostBridgeEffect = <TFnRef = unknown>(
   opts: DesktopBridgeParsedArgs,
@@ -702,4 +703,4 @@ export const startDesktopHostBridge = <TFnRef = unknown>(
   opts: DesktopBridgeParsedArgs,
   deps: StartDesktopHostBridgeDeps<TFnRef> = {}
 ): Promise<DesktopHostBridgeOutcome> =>
-  Effect.runPromise(startDesktopHostBridgeEffect(opts, deps))
+  desktopBridgeRuntime.runPromise(startDesktopHostBridgeEffect(opts, deps))

@@ -32,16 +32,18 @@ import { isProviderHarness } from "@openagentsinc/shared/provider-adapter-core.t
 import { redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
 import { encodeStopLine } from "@openagentsinc/shared/wire-encode.ts"
 import {
+  cancelWorkspaceCheckpointTimer,
   handledWorkspaceRoutesHint,
   sendWorkspaceCheckpoint
 } from "./bridge-checkpoints.ts"
 import {
   clearSessionGitAuth,
   DEFAULT_REPOS,
-  pruneOldWorkspaces,
+  pruneOldWorkspacesEffect,
   scanCachedRepos,
   sessionGitEnv
 } from "./bridge-git-hydration.ts"
+import { sandboxRuntime } from "./sandbox-runtime.ts"
 import {
   handleLocalDesktopRoute,
   invokeProgressiveGatewayOp
@@ -309,10 +311,10 @@ const startBridgeDaemon = () => {
   // Periodically reap idle oa-worker processes with no connected stream clients
   // so RAM and Cloud Run tmpfs workspaces never grow unbounded — NEVER reap a
   // worker that is actively running a turn or still flushing persisted events.
-  const idleReaperFiber = Effect.runFork(
+  const idleReaperFiber = sandboxRuntime.runFork(
     runPeriodicBridgeEffect(
       60_000,
-      Effect.sync(() => {
+      Effect.gen(function* () {
         const now = Date.now()
         let reaped = 0
         for (const [sid, live] of workers.entries()) {
@@ -337,11 +339,11 @@ const startBridgeDaemon = () => {
                 recordNonFatalError("bridge-server", err, "idleReaper.killChild")
               }
             }
-            sessionIsolation.reapSession(sid, { removeWorkspace: false })
+            yield* sessionIsolation.reapSessionEffect(sid, { removeWorkspace: false })
           }
         }
         if (reaped > 0) {
-          pruneOldWorkspaces("")
+          yield* pruneOldWorkspacesEffect("")
         }
       })
     )
@@ -349,7 +351,7 @@ const startBridgeDaemon = () => {
 
   // Proactive cgroup memory pressure watchdog: evicts idle tmpfs workspaces and idle workers
   // cleanly (after checkpointing dirty repos) before Cloud Run can SIGKILL the container.
-  const memoryWatchdogFiber = Effect.runFork(
+  const memoryWatchdogFiber = sandboxRuntime.runFork(
     runPeriodicBridgeEffect(
       10_000,
       Effect.promise(() => reclaimMemoryPressure())
@@ -358,8 +360,8 @@ const startBridgeDaemon = () => {
 
   const shutdown = () => {
     if (!markShuttingDownServer()) return
-    Effect.runFork(Fiber.interrupt(idleReaperFiber))
-    Effect.runFork(Fiber.interrupt(memoryWatchdogFiber))
+    sandboxRuntime.runFork(Fiber.interrupt(idleReaperFiber))
+    sandboxRuntime.runFork(Fiber.interrupt(memoryWatchdogFiber))
     void previewManager.dispose()
     try {
       server.close()
@@ -388,10 +390,7 @@ const startBridgeDaemon = () => {
       await Promise.all(
         activeWorkers.map(async (live) => {
           live.shuttingDown = true
-          if (live.checkpointTimer !== null) {
-            clearTimeout(live.checkpointTimer)
-            live.checkpointTimer = null
-          }
+          cancelWorkspaceCheckpointTimer(live)
           const shouldHandoff = live.running && !live.userStopped
           // Stop native driver (if any) and oa-worker child cleanly BEFORE checkpointing so no file writes race with checkpoint capture.
           if (live.nativeDriver) {
@@ -438,7 +437,7 @@ const startBridgeDaemon = () => {
       )
     }
 
-    Effect.runFork(
+    sandboxRuntime.runFork(
       Effect.promise(() => drainAll()).pipe(
         Effect.timeoutOption(Duration.millis(8_500)),
         Effect.ensuring(
@@ -454,6 +453,7 @@ const startBridgeDaemon = () => {
   process.on("SIGTERM", shutdown)
   process.on("SIGINT", shutdown)
 
+  void sessionIsolation.init()
   fs.mkdirSync(WORKSPACE_ROOT, { recursive: true })
   void scanCachedRepos().then((map) => {
     bridgeLogInfo(

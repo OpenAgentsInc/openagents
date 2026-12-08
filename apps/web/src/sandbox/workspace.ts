@@ -1,4 +1,5 @@
 import { Data, Duration, Effect, Fiber, Option } from "effect"
+import { sandboxRuntime } from "./sandbox-runtime.ts"
 /**
  * Modular workspace inspection handlers for Cloud Run Sandbox Bridge
  * (`src/sandbox/bridge-server.ts`) and local `WorkspaceService` (`src/server/WorkspaceService.ts`).
@@ -192,7 +193,7 @@ const runGit = (
     readonly gid?: number | undefined
   }
 ): Promise<{ readonly ok: boolean; readonly stdout: string; readonly stderr: string; readonly exitCode: number }> =>
-  Effect.runPromise(
+  sandboxRuntime.runPromise(
     Effect.callback<{ readonly ok: boolean; readonly stdout: string; readonly stderr: string; readonly exitCode: number }>((resume) => {
       let settled = false
       const ctx = workspaceExecStorage.getStore()
@@ -276,7 +277,7 @@ const runGitStreaming = (
   const ctx = workspaceExecStorage.getStore()
   const uid = opts?.uid ?? ctx?.uid
   const gid = opts?.gid ?? ctx?.gid
-  return Effect.runPromise(
+  return sandboxRuntime.runPromise(
     Effect.callback<number>((resume) => {
       let settled = false
       const child = spawn("git", [...args], {
@@ -338,7 +339,7 @@ const runGitBounded = (
   maxCaptureBytes: number
 ): Promise<{ readonly ok: boolean; readonly stdout: string; readonly overflowed: boolean }> => {
   const ctx = workspaceExecStorage.getStore()
-  return Effect.runPromise(
+  return sandboxRuntime.runPromise(
     Effect.callback<{ readonly ok: boolean; readonly stdout: string; readonly overflowed: boolean }>((resume) => {
       let settled = false
       let killFiber: Fiber.Fiber<void, never> | null = null
@@ -356,7 +357,7 @@ const runGitBounded = (
         if (killFiber !== null) {
           const f = killFiber
           killFiber = null
-          Effect.runFork(Fiber.interrupt(f))
+          sandboxRuntime.runFork(Fiber.interrupt(f))
         }
       }
       const finish = (res: { readonly ok: boolean; readonly stdout: string; readonly overflowed: boolean }) => {
@@ -368,7 +369,7 @@ const runGitBounded = (
       const terminateChild = () => {
         try { child.kill("SIGTERM") } catch (err) { recordNonFatalError("workspace", err, "runGitBounded.sigterm") }
         if (killFiber === null) {
-          killFiber = Effect.runFork(
+          killFiber = sandboxRuntime.runFork(
             Effect.sleep(Duration.millis(500)).pipe(
               Effect.andThen(Effect.sync(() => {
                 try { child.kill("SIGKILL") } catch (err) { recordNonFatalError("workspace", err, "runGitBounded.sigkill") }
@@ -2770,8 +2771,8 @@ export const handleSandboxWorkspaceRequest = async (
     readonly getGitEnv?: ((sessionId: string) => NodeJS.ProcessEnv | undefined) | undefined
     readonly worktreeRoot?: string | undefined
     readonly getWorktreeRoot?: ((sessionId: string) => string | undefined) | undefined
-    readonly getSessionIsolation?: ((sessionId: string) => SessionIsolationContext | undefined) | undefined
-    readonly assertSessionAccount?: ((req: http.IncomingMessage, sessionId: string) => { readonly ok: boolean; readonly error?: string }) | undefined
+    readonly getSessionIsolation?: ((sessionId: string) => SessionIsolationContext | undefined | Promise<SessionIsolationContext | undefined>) | undefined
+    readonly assertSessionAccount?: ((req: http.IncomingMessage, sessionId: string) => { readonly ok: boolean; readonly error?: string } | Promise<{ readonly ok: boolean; readonly error?: string }>) | undefined
   }
 ): Promise<boolean> => {
   if (rejectRawSessionPathIfInvalid(req, res)) {
@@ -2829,7 +2830,7 @@ export const handleSandboxWorkspaceRequest = async (
       throw new SandboxWorkspaceError("Invalid sessionId", 400, "invalid_path")
     }
     if (opts.assertSessionAccount) {
-      const check = opts.assertSessionAccount(req, rawSessionId)
+      const check = await opts.assertSessionAccount(req, rawSessionId)
       if (!check.ok) {
         sendWorkspaceJson(res, 403, {
           error: check.error ?? "Session belongs to a different account",
@@ -2909,7 +2910,7 @@ export const handleSandboxWorkspaceRequest = async (
     // Allocate/resolve per-session OS UID/GID ONLY after verifying the session workspace exists,
     // keeping passive checks on unhydrated sessions lightweight while ensuring every git/write op
     // drops privileges to the session's UID/GID.
-    const iso = opts.getSessionIsolation?.(rawSessionId)
+    const iso = await opts.getSessionIsolation?.(rawSessionId)
     const effectiveWorktreeRoot =
       opts.getWorktreeRoot?.(rawSessionId) ??
       (iso ? path.join(iso.homeDir, ".worktrees") : opts.worktreeRoot)

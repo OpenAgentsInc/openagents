@@ -69,6 +69,7 @@ import {
 import { ConvexBridgeError, type ConvexTurnDoc } from "./convex-client.ts"
 import type { NativeProviderHarness } from "./provider-drivers.ts"
 import { buildSessionIsolationEnv } from "./session-isolation.ts"
+import { sandboxRuntime } from "./sandbox-runtime.ts"
 
 export const resumeTurnFromConvex = async (
   claimedTurn: ConvexTurnDoc,
@@ -158,7 +159,7 @@ export const resumeTurnFromConvex = async (
     ? claimedTurn.request.harness
     : "oa-worker"
 
-  const live = ensureWorker(sessionId, claimedTurn.request.cwd || undefined, {
+  const live = await ensureWorker(sessionId, claimedTurn.request.cwd || undefined, {
     spawnOaWorker: false
   })
   live.accountId = claimedTurn.accountId
@@ -331,7 +332,7 @@ export const resumeTurnFromConvex = async (
       live.child.killed ||
       live.runtimeKey !== desiredRuntimeKey
     ) {
-      recycleOaWorkerForRuntime(live, live.provider, live.providerAccountId, desiredRuntimeKey)
+      await recycleOaWorkerForRuntime(live, live.provider, live.providerAccountId, desiredRuntimeKey)
     }
     if (!live.workerReady) {
       emitPhase(live, "starting_worker", "Starting agent runtime…")
@@ -393,7 +394,7 @@ export const resumeTurnFromConvex = async (
       : claimedTurn.request.gated === true
         ? "default"
         : "bypass"
-    const resumeIso = sessionIsolation.ensureSession(sessionId, { cwd: live.cwd })
+    const resumeIso = await sessionIsolation.ensureSession(sessionId, { cwd: live.cwd })
     void live.nativeDriver.sendTurn({
       sessionId,
       turnId: live.currentTurnId,
@@ -426,13 +427,13 @@ export const resumeTurnFromConvex = async (
  * Exponential-backoff startup recovery retry loop honoring `TestClock`,
  * stopping immediately when `isStopping()` returns true or `attempt` returns `"done"`.
  */
-export const runStartupRecoveryLoopEffect = (opts: {
+export const runStartupRecoveryLoopEffect = <R = never>(opts: {
   readonly initialDelayMs: number
   readonly maxDelayMs?: number | undefined
   readonly maxAttempts: number
   readonly isStopping: () => boolean
-  readonly attempt: (attemptNumber: number) => Effect.Effect<"done" | "retry">
-}): Effect.Effect<void> =>
+  readonly attempt: (attemptNumber: number) => Effect.Effect<"done" | "retry", never, R>
+}): Effect.Effect<void, never, R> =>
   Effect.gen(function*() {
     const maxDelayMs = opts.maxDelayMs ?? 15_000
     let delayMs = Math.max(0, opts.initialDelayMs)
@@ -449,7 +450,7 @@ export const runStartupRecoveryLoopEffect = (opts: {
 export const triggerStartupRecovery = (deps: BridgeDriverDeps) => {
   if (convexBridge !== null) {
     const bridge = convexBridge
-    Effect.runFork(
+    sandboxRuntime.runFork(
       runStartupRecoveryLoopEffect({
         initialDelayMs: RECOVERY_INITIAL_DELAY_MS,
         maxAttempts: 5,
@@ -515,7 +516,7 @@ export const triggerStartupRecovery = (deps: BridgeDriverDeps) => {
   }
   const cpOrigin = resolveControlPlaneOrigin(DEFAULT_CALLBACK_URL)
   if (!cpOrigin) return
-  Effect.runFork(
+  sandboxRuntime.runFork(
     runStartupRecoveryLoopEffect({
       initialDelayMs: RECOVERY_INITIAL_DELAY_MS,
       maxAttempts: 5,

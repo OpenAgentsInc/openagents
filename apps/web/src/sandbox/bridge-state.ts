@@ -11,9 +11,11 @@ import type http from "node:http"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { Data, Duration, Effect, Option, Redacted } from "effect"
+import { FetchHttpClient } from "effect/http"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
 import { loadSandboxBridgeConfig } from "./bridgeConfig.ts"
+import { executeSandboxHttpRequestEffect, sandboxRuntime } from "./sandbox-runtime.ts"
 import type { ConnectedDesktopSummary } from "@openagentsinc/shared/workspace-manifest.ts"
 import type {
   AuthProbeCache,
@@ -188,19 +190,19 @@ export const markShuttingDownServer = (): boolean => {
 }
 
 export const bridgeLogInfo = (message: string): void => {
-  Effect.runSync(Effect.logInfo(message))
+  sandboxRuntime.runSync(Effect.logInfo(message))
 }
 
 export const bridgeLogWarning = (message: string): void => {
-  Effect.runSync(Effect.logWarning(message))
+  sandboxRuntime.runSync(Effect.logWarning(message))
 }
 
 export const bridgeLogError = (message: string): void => {
-  Effect.runSync(Effect.logError(message))
+  sandboxRuntime.runSync(Effect.logError(message))
 }
 
 export const bridgeLogDebug = (message: string): void => {
-  Effect.runSync(Effect.logDebug(message))
+  sandboxRuntime.runSync(Effect.logDebug(message))
 }
 
 export const sleepBridgeEffect = (ms: number): Effect.Effect<void> =>
@@ -216,32 +218,21 @@ export const fetchBridgeWithTimeoutEffect = (
   init: Omit<RequestInit, "signal">,
   timeoutMs: number
 ): Effect.Effect<Response, BridgeTransportError> =>
-  Effect.tryPromise({
-    try: (signal) => fetch(url, { ...init, signal }),
-    catch: (err) =>
-      new BridgeTransportError({
-        message: err instanceof Error ? err.message : String(err),
-        cause: err
-      })
-  }).pipe(
-    Effect.timeoutOption(Duration.millis(Math.max(1, timeoutMs))),
-    Effect.flatMap(
-      Option.match({
-        onNone: () =>
-          Effect.fail(
-            new BridgeTransportError({
-              message: `Bridge HTTP request timed out after ${timeoutMs}ms`
-            })
-          ),
-        onSome: Effect.succeed
-      })
+  executeSandboxHttpRequestEffect(url, init, timeoutMs).pipe(
+    Effect.provide(FetchHttpClient.layer),
+    Effect.mapError(
+      (err) =>
+        new BridgeTransportError({
+          message: err.message,
+          cause: err.cause
+        })
     )
   )
 
-export const runPeriodicBridgeEffect = (
+export const runPeriodicBridgeEffect = <R = never>(
   intervalMs: number,
-  task: Effect.Effect<void>
-): Effect.Effect<void> =>
+  task: Effect.Effect<void, never, R>
+): Effect.Effect<void, never, R> =>
   Effect.sleep(Duration.millis(Math.max(1, intervalMs))).pipe(
     Effect.andThen(task.pipe(Effect.ignore)),
     Effect.forever
@@ -326,7 +317,7 @@ export const runExec = (
     readonly gid?: number | undefined
   } = {}
 ): Promise<{ readonly ok: boolean; readonly stdout: string; readonly stderr: string }> =>
-  Effect.runPromise(runExecEffect(cmd, args, opts))
+  sandboxRuntime.runPromise(runExecEffect(cmd, args, opts))
 
 let authCache: AuthProbeCache | null = null
 
@@ -397,7 +388,7 @@ export const probeWorkerAuthEffect = (): Effect.Effect<AuthProbeCache> =>
   })
 
 export const probeWorkerAuth = (): Promise<AuthProbeCache> =>
-  Effect.runPromise(probeWorkerAuthEffect())
+  sandboxRuntime.runPromise(probeWorkerAuthEffect())
 
 let toolchainCache: Record<string, string> | null = null
 
@@ -555,7 +546,7 @@ export const readBodyEffect = (
   })
 
 export const readBody = (req: http.IncomingMessage): Promise<Record<string, unknown>> =>
-  Effect.runPromise(readBodyEffect(req))
+  sandboxRuntime.runPromise(readBodyEffect(req))
 
 export const sendJson = (res: http.ServerResponse, status: number, body: unknown) => {
   if (res.writableEnded || res.destroyed) return
@@ -607,11 +598,11 @@ export const readHeaderAccountId = (incoming: http.IncomingMessage): string => {
   return typeof raw === "string" ? raw.trim() : ""
 }
 
-export const assertSessionAccountAccess = (
+export const assertSessionAccountAccess = async (
   incoming: http.IncomingMessage,
   sid: string,
   opts?: { readonly bodyAccountId?: string | undefined; readonly requireAccountWhenBound?: boolean | undefined }
-): { readonly ok: boolean; readonly accountId: string; readonly error?: string } => {
+): Promise<{ readonly ok: boolean; readonly accountId: string; readonly error?: string }> => {
   const headerAcct = readHeaderAccountId(incoming)
   const bodyAcct = (opts?.bodyAccountId ?? "").trim()
   if (headerAcct.length > 0 && bodyAcct.length > 0 && headerAcct !== bodyAcct) {
@@ -620,7 +611,7 @@ export const assertSessionAccountAccess = (
   const candidate = headerAcct || bodyAcct
 
   // Check persisted/isolated owner metadata
-  const isoCheck = sessionIsolation.checkAccountAccess(sid, candidate, {
+  const isoCheck = await sessionIsolation.checkAccountAccess(sid, candidate, {
     requireAccountWhenBound: opts?.requireAccountWhenBound
   })
   if (!isoCheck.ok) {

@@ -1,5 +1,5 @@
 // Firm reason: 6 (Approved apps/web strict TypeScript source for standalone openagents-mcp tool/resource/prompt dispatch, #14322).
-import { isRecord } from "../env-utils.ts"
+import { isRecord, parseJsonSafe } from "../env-utils.ts"
 import { LATEST_PROTOCOL_VERSION } from "./catalog-core.ts"
 import {
   type McpConfig,
@@ -8,6 +8,7 @@ import {
   mapConvexConvToMcp,
   mapConvexEventToMcp,
   mapConvexHostSummaryToMcp,
+  mcpHttpRequest,
   resolveMcpConvexSession,
   sleepAbortable,
   summarizeEvents
@@ -1302,7 +1303,7 @@ export const handleTaskProxy = async (
   cfg: McpConfig,
   signal?: AbortSignal | undefined
 ): Promise<unknown> => {
-  const res = await fetch(`${cfg.origin}/mcp`, {
+  const res = await mcpHttpRequest(`${cfg.origin}/mcp`, {
     method: "POST",
     headers: {
       accept: "application/json",
@@ -1314,8 +1315,8 @@ export const handleTaskProxy = async (
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: params ?? {} }),
     ...(signal ? { signal } : {})
   })
-  const parsedRaw: unknown = await res.json().catch(() => null)
-  const parsed = isRecord(parsedRaw) ? parsedRaw : null
+  const parsedJson = parseJsonSafe(res.text)
+  const parsed = parsedJson.ok && isRecord(parsedJson.value) ? parsedJson.value : null
   const parsedErr = parsed && isRecord(parsed["error"]) ? parsed["error"] : null
   const errCode = parsedErr && typeof parsedErr["code"] === "number" ? parsedErr["code"] : -32603
   if (!res.ok) {

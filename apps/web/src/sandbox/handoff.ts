@@ -413,7 +413,7 @@ export const applySandboxGitHandoff = async (
       const patchFile = path.join(patchDir, `oa-handoff-${randomBytes(8).toString("hex")}.patch`)
       try {
         await fsp.writeFile(patchFile, repo.patch, { encoding: "utf8", mode: 0o600 })
-        chownSessionPath(iso, patchFile, 0o600)
+        await chownSessionPath(iso, patchFile, 0o600)
         let applyRes = await execGit(
           realRepo,
           ["apply", "--whitespace=nowarn", "--3way", patchFile],
@@ -446,13 +446,13 @@ export const applySandboxGitHandoff = async (
       try {
         const parentDir = path.dirname(targetPath)
         await fsp.mkdir(parentDir, { recursive: true })
-        chownSessionPath(iso, parentDir)
+        await chownSessionPath(iso, parentDir)
         const realParent = fs.realpathSync(parentDir)
         if (!isInsideRoot(realRepo, realParent, true)) continue
         const existingStat = await fsp.lstat(targetPath).catch(() => null)
         if (existingStat && existingStat.isSymbolicLink()) continue
         await fsp.writeFile(targetPath, uf.content, "utf8")
-        chownSessionPath(iso, targetPath)
+        await chownSessionPath(iso, targetPath)
         untrackedWritten += 1
       } catch {
         // ignore individual untracked write error
@@ -530,8 +530,8 @@ export const handleSandboxHandoffRequest = async (
       readonly resetRecall?: (() => void) | undefined
       readonly gitEnv?: NodeJS.ProcessEnv | undefined
     } | undefined) | undefined
-    readonly getSessionIsolation?: ((sessionId: string) => SessionIsolationContext | undefined) | undefined
-    readonly assertSessionAccount?: ((req: http.IncomingMessage, sessionId: string) => { readonly ok: boolean; readonly error?: string }) | undefined
+    readonly getSessionIsolation?: ((sessionId: string) => SessionIsolationContext | undefined | Promise<SessionIsolationContext | undefined>) | undefined
+    readonly assertSessionAccount?: ((req: http.IncomingMessage, sessionId: string) => { readonly ok: boolean; readonly error?: string } | Promise<{ readonly ok: boolean; readonly error?: string }>) | undefined
   }
 ): Promise<boolean> => {
   if (req.method !== "POST") return false
@@ -551,7 +551,7 @@ export const handleSandboxHandoffRequest = async (
     return true
   }
   if (opts.assertSessionAccount) {
-    const check = opts.assertSessionAccount(req, sessionId)
+    const check = await opts.assertSessionAccount(req, sessionId)
     if (!check.ok) {
       sendJson(res, 403, { ok: false, error: check.error ?? "Session belongs to a different account" })
       return true
@@ -567,7 +567,7 @@ export const handleSandboxHandoffRequest = async (
   }
 
   const live = opts.getLiveSession?.(sessionId)
-  const iso = opts.getSessionIsolation?.(sessionId)
+  const iso = await opts.getSessionIsolation?.(sessionId)
   const sessionCwd = live?.cwd || iso?.cwd || path.join(opts.workspaceRoot, sessionId)
 
   if (action === "snapshot") {

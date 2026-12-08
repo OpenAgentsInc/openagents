@@ -1,10 +1,119 @@
 // Firm reason: 6 (Approved apps/web strict TypeScript source for standalone openagents-mcp HTTP/Convex transport, #14322).
 import os from "node:os"
 import path from "node:path"
+import { Duration, Effect, ManagedRuntime, Option } from "effect"
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { isRecord, parseEnvFile, parseJsonSafe } from "../env-utils.ts"
 
 export type EnvMap = Readonly<Record<string, string | undefined>>
 export type FetchLike = typeof fetch
+
+const mcpHttpRuntime = ManagedRuntime.make(FetchHttpClient.layer)
+
+export interface McpHttpResponse {
+  readonly ok: boolean
+  readonly status: number
+  readonly text: string
+}
+
+export const mcpHttpRequestEffect = (
+  url: string,
+  options: {
+    readonly method: string
+    readonly headers?: Readonly<Record<string, string>> | undefined
+    readonly body?: string | undefined
+    readonly timeoutMs?: number | undefined
+    readonly signal?: AbortSignal | undefined
+  }
+): Effect.Effect<McpHttpResponse, Error, HttpClient.HttpClient> =>
+  Effect.gen(function* () {
+    const http = yield* HttpClient.HttpClient
+    const upperMethod = options.method.toUpperCase()
+    const method = (
+      upperMethod === "GET" ||
+      upperMethod === "POST" ||
+      upperMethod === "PUT" ||
+      upperMethod === "PATCH" ||
+      upperMethod === "DELETE" ||
+      upperMethod === "HEAD"
+        ? upperMethod
+        : "POST"
+    ) as "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD"
+    let req = HttpClientRequest.make(method)(url)
+    for (const [k, v] of Object.entries(options.headers ?? {})) {
+      req = HttpClientRequest.setHeader(req, k, v)
+    }
+    if (options.body !== undefined) {
+      const ct =
+        options.headers?.["content-type"] ?? options.headers?.["Content-Type"] ?? "application/json"
+      req = HttpClientRequest.bodyText(req, options.body, ct)
+    }
+
+    const executeEffect: Effect.Effect<McpHttpResponse, Error> = Effect.gen(function* () {
+      const res = yield* http.execute(req).pipe(
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+        Effect.mapError((err) => (err instanceof Error ? err : new Error(String(err))))
+      )
+      const text = yield* res.text.pipe(
+        Effect.mapError((err) => (err instanceof Error ? err : new Error(String(err))))
+      )
+      return {
+        ok: res.status >= 200 && res.status < 300,
+        status: res.status,
+        text
+      }
+    })
+
+    const withAbort: Effect.Effect<McpHttpResponse, Error> = options.signal
+      ? Effect.raceFirst(
+          executeEffect,
+          Effect.callback<never, Error>((resume) => {
+            const sig = options.signal!
+            if (sig.aborted) {
+              resume(
+                Effect.fail(
+                  sig.reason instanceof Error ? sig.reason : new Error("Request cancelled")
+                )
+              )
+              return Effect.void
+            }
+            const onAbort = (): void => {
+              resume(
+                Effect.fail(
+                  sig.reason instanceof Error ? sig.reason : new Error("Request cancelled")
+                )
+              )
+            }
+            sig.addEventListener("abort", onAbort, { once: true })
+            return Effect.sync(() => {
+              sig.removeEventListener("abort", onAbort)
+            })
+          })
+        )
+      : executeEffect
+
+    if (options.timeoutMs !== undefined) {
+      const timed = yield* withAbort.pipe(
+        Effect.timeoutOption(Duration.millis(Math.max(1, options.timeoutMs)))
+      )
+      if (Option.isNone(timed)) {
+        return yield* Effect.fail(new Error("Request timed out"))
+      }
+      return timed.value
+    }
+    return yield* withAbort
+  })
+
+export const mcpHttpRequest = (
+  url: string,
+  options: {
+    readonly method: string
+    readonly headers?: Readonly<Record<string, string>> | undefined
+    readonly body?: string | undefined
+    readonly timeoutMs?: number | undefined
+    readonly signal?: AbortSignal | undefined
+  }
+): Promise<McpHttpResponse> => mcpHttpRuntime.runPromise(mcpHttpRequestEffect(url, options))
 
 export interface McpConfig {
   readonly token: string
@@ -54,7 +163,7 @@ const syncTokenCache = new Map<string, McpConvexSession>()
 
 export const resolveMcpConvexSession = async (
   cfg: McpConfig | null | undefined,
-  fetchImpl: FetchLike = fetch
+  fetchImpl?: FetchLike | undefined
 ): Promise<McpConvexSession | null> => {
   if (!cfg || cfg.httpOnly) return null
   const explicitConvexUrl =
@@ -77,15 +186,36 @@ export const resolveMcpConvexSession = async (
     return cached
   }
   try {
-    const res = await fetchImpl(`${cfg.origin}/api/auth/sync-token`, {
-      method: "POST",
-      headers: {
-        accept: "application/json",
-        authorization: `Bearer ${cfg.token}`
+    let ok = false
+    let bodyRaw: unknown = null
+    if (fetchImpl) {
+      const res = await fetchImpl(`${cfg.origin}/api/auth/sync-token`, {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          authorization: `Bearer ${cfg.token}`
+        }
+      })
+      ok = res.ok
+      if (ok) {
+        const parsed = parseJsonSafe(await res.text())
+        bodyRaw = parsed.ok ? parsed.value : null
       }
-    })
-    if (!res.ok) return null
-    const bodyRaw: unknown = await res.json().catch(() => null)
+    } else {
+      const res = await mcpHttpRequest(`${cfg.origin}/api/auth/sync-token`, {
+        method: "POST",
+        headers: {
+          accept: "application/json",
+          authorization: `Bearer ${cfg.token}`
+        }
+      })
+      ok = res.ok
+      if (ok) {
+        const parsed = parseJsonSafe(res.text)
+        bodyRaw = parsed.ok ? parsed.value : null
+      }
+    }
+    if (!ok) return null
     const body = isRecord(bodyRaw) ? bodyRaw : null
     const jwt = body && typeof body["token"] === "string" ? body["token"].trim() : ""
     const url = (
@@ -147,34 +277,29 @@ export const convexHttpRequest = async (
   for (const [k, v] of Object.entries(args ?? {})) {
     if (v !== undefined) cleanArgs[k] = v
   }
-  const { signal, cleanup } = combineAbortSignals(parentSignal, timeoutMs)
-  try {
-    const res = await fetch(`${session.convexUrl}/api/${endpoint}`, {
-      method: "POST",
-      headers: {
-        accept: "application/json",
-        "content-type": "application/json",
-        authorization: `Bearer ${session.token}`
-      },
-      body: JSON.stringify({ path: fnPath, args: cleanArgs, format: "json" }),
-      signal
-    })
-    const text = await res.text()
-    const parsed = parseJsonSafe(text)
-    const doc = parsed.ok && isRecord(parsed.value) ? parsed.value : null
-    if (res.ok && doc && doc["status"] === "success") {
-      return { ok: true, value: doc["value"] }
-    }
-    return {
-      ok: false,
-      status: res.status,
-      error:
-        (doc && typeof doc["errorMessage"] === "string" && doc["errorMessage"]) ||
-        text ||
-        `HTTP ${res.status}`
-    }
-  } finally {
-    cleanup()
+  const res = await mcpHttpRequest(`${session.convexUrl}/api/${endpoint}`, {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/json",
+      authorization: `Bearer ${session.token}`
+    },
+    body: JSON.stringify({ path: fnPath, args: cleanArgs, format: "json" }),
+    timeoutMs,
+    signal: parentSignal
+  })
+  const parsed = parseJsonSafe(res.text)
+  const doc = parsed.ok && isRecord(parsed.value) ? parsed.value : null
+  if (res.ok && doc && doc["status"] === "success") {
+    return { ok: true, value: doc["value"] }
+  }
+  return {
+    ok: false,
+    status: res.status,
+    error:
+      (doc && typeof doc["errorMessage"] === "string" && doc["errorMessage"]) ||
+      res.text ||
+      `HTTP ${res.status}`
   }
 }
 
@@ -249,25 +374,20 @@ export const apiRequest = async (
       "Missing OpenAgents bearer token. Set OA_DESKTOP_TOKEN or create ~/.openagents/desktop-bridge/bridge.env."
     )
   }
-  const { signal, cleanup } = combineAbortSignals(parentSignal, timeoutMs)
-  try {
-    const res = await fetch(`${cfg.origin}${pathname}`, {
-      method,
-      headers: {
-        accept: "application/json",
-        authorization: `Bearer ${cfg.token}`,
-        ...(body !== undefined ? { "content-type": "application/json" } : {})
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      signal
-    })
-    const text = await res.text()
-    const parsed = parseJsonSafe(text)
-    const decoded = parsed.ok && isRecord(parsed.value) ? parsed.value : { raw: text }
-    return { ok: res.ok, status: res.status, body: decoded }
-  } finally {
-    cleanup()
-  }
+  const res = await mcpHttpRequest(`${cfg.origin}${pathname}`, {
+    method,
+    headers: {
+      accept: "application/json",
+      authorization: `Bearer ${cfg.token}`,
+      ...(body !== undefined ? { "content-type": "application/json" } : {})
+    },
+    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    timeoutMs,
+    signal: parentSignal
+  })
+  const parsed = parseJsonSafe(res.text)
+  const decoded = parsed.ok && isRecord(parsed.value) ? parsed.value : { raw: res.text }
+  return { ok: res.ok, status: res.status, body: decoded }
 }
 
 export interface SummarizedMcpEvents {

@@ -1,4 +1,4 @@
-import { Data } from "effect"
+import { Data, Option, Schema } from "effect"
 /**
  * Zero-Secret Loopback Provider Proxy & Single-Session Access-Token Broker (#28).
  *
@@ -326,6 +326,9 @@ const extractTokenSecretFromRequest = (req: http.IncomingMessage): string => {
 
 // ---- Phase A OpenAI-Compatible Request & SSE Translators ----
 
+const UnknownJsonSchema = Schema.fromJsonString(Schema.Unknown)
+const decodeJsonUnknownOption = Schema.decodeUnknownOption(UnknownJsonSchema)
+
 const asRec = (v: unknown): Record<string, unknown> | null =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null
 
@@ -334,14 +337,8 @@ const safeJsonParseObject = (raw: unknown): Record<string, unknown> => {
     return raw as Record<string, unknown>
   }
   if (typeof raw === "string" && raw.trim().length > 0) {
-    try {
-      const parsed: unknown = JSON.parse(raw)
-      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>
-      }
-    } catch {
-      // fall through
-    }
+    const decoded = decodeJsonUnknownOption(raw)
+    if (Option.isSome(decoded)) return asRec(decoded.value) ?? {}
   }
   return {}
 }
@@ -861,12 +858,8 @@ export const anthropicSseToOpenAiSse = (
     dataStr: string,
     controller: ReadableStreamDefaultController<Uint8Array>
   ) => {
-    let parsed: Record<string, unknown> | null = null
-    try {
-      parsed = asRec(JSON.parse(dataStr))
-    } catch {
-      return
-    }
+    const decoded = decodeJsonUnknownOption(dataStr)
+    const parsed = Option.isSome(decoded) ? asRec(decoded.value) : null
     if (!parsed) return
     const evType = typeof parsed["type"] === "string" ? parsed["type"] : ""
 
@@ -1303,12 +1296,8 @@ export const geminiSseToOpenAiSse = (
     dataStr: string,
     controller: ReadableStreamDefaultController<Uint8Array>
   ) => {
-    let parsed: Record<string, unknown> | null = null
-    try {
-      parsed = asRec(JSON.parse(dataStr))
-    } catch {
-      return
-    }
+    const decoded = decodeJsonUnknownOption(dataStr)
+    const parsed = Option.isSome(decoded) ? asRec(decoded.value) : null
     if (!parsed) return
 
     const err = asRec(parsed["error"])
@@ -1635,13 +1624,11 @@ const isSupportedGooglePassthrough = (subpath: string): string | null => {
 }
 
 const parseJsonObjectOr400 = (raw: Buffer): Record<string, unknown> => {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw.toString("utf8") || "{}")
-  } catch {
+  const decoded = decodeJsonUnknownOption(raw.toString("utf8") || "{}")
+  if (Option.isNone(decoded)) {
     throw Object.assign(new Error("Request body must be valid JSON."), { httpStatus: 400 })
   }
-  const rec = asRec(parsed)
+  const rec = asRec(decoded.value)
   if (!rec) {
     throw Object.assign(new Error("Request body must be a JSON object."), { httpStatus: 400 })
   }
@@ -1649,13 +1636,11 @@ const parseJsonObjectOr400 = (raw: Buffer): Record<string, unknown> => {
 }
 
 const parseUpstreamJsonObjectOr502 = (rawText: string): Record<string, unknown> => {
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(rawText)
-  } catch {
+  const decoded = decodeJsonUnknownOption(rawText)
+  if (Option.isNone(decoded)) {
     throw Object.assign(new Error("Upstream provider returned malformed JSON."), { httpStatus: 502 })
   }
-  const rec = asRec(parsed)
+  const rec = asRec(decoded.value)
   if (!rec) {
     throw Object.assign(new Error("Upstream provider returned non-object JSON."), { httpStatus: 502 })
   }
@@ -2084,17 +2069,17 @@ export const createLoopbackProviderProxy = (
 
       let parsedBody: Record<string, unknown> = {}
       if (rawBody.length > 0) {
-        try {
-          const parsed = asRec(JSON.parse(rawBody.toString("utf8")))
-          if (!parsed) {
-            sendProxyJson(res, 400, { error: "Request body must be a JSON object" })
-            return
-          }
-          parsedBody = parsed
-        } catch {
+        const decoded = decodeJsonUnknownOption(rawBody.toString("utf8"))
+        if (Option.isNone(decoded)) {
           sendProxyJson(res, 400, { error: "Malformed JSON body" })
           return
         }
+        const parsed = asRec(decoded.value)
+        if (!parsed) {
+          sendProxyJson(res, 400, { error: "Request body must be a JSON object" })
+          return
+        }
+        parsedBody = parsed
       }
 
       const forceRefresh = parsedBody["forceRefresh"] === true
@@ -2758,10 +2743,8 @@ export const handleLocalGatewayMcpRequest = async (
     return
   }
 
-  let parsedRaw: unknown
-  try {
-    parsedRaw = JSON.parse(rawBody.toString("utf8") || "")
-  } catch {
+  const decodedRpc = decodeJsonUnknownOption(rawBody.toString("utf8") || "")
+  if (Option.isNone(decodedRpc)) {
     sendProxyJson(res, 400, {
       jsonrpc: "2.0",
       id: null,
@@ -2770,7 +2753,7 @@ export const handleLocalGatewayMcpRequest = async (
     return
   }
 
-  const rpc = asRec(parsedRaw)
+  const rpc = asRec(decodedRpc.value)
   const method = typeof rpc?.["method"] === "string" ? rpc["method"].trim() : ""
   if (!rpc || method.length === 0) {
     sendProxyJson(res, 400, {

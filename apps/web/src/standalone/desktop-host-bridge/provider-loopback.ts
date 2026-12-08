@@ -4,6 +4,8 @@ import { randomBytes } from "node:crypto"
 import fs from "node:fs"
 import http from "node:http"
 import { Data, Deferred, Duration, Effect, Exit, Fiber, Option } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { desktopBridgeRuntime } from "./bridge-runtime.ts"
 import { asObj, errStatus, isObj, type UnknownRecord } from "./bridge-types.ts"
 import { activeDesktopBridgePorts, redactDesktopSecrets } from "./constants-and-env.ts"
 import {
@@ -215,16 +217,22 @@ const listenLoopbackServerEffect = (
     return Effect.sync(() => {
       settled = true
       cleanup()
-      try {
-        server.close()
-      } catch (err) {
-        Effect.runFork(
-          Effect.logDebug(
-            `[desktop-bridge] loopback server close on listen interrupt ignored: ${err instanceof Error ? err.message : String(err)}`
+    }).pipe(
+      Effect.andThen(
+        Effect.try({
+          try: () => {
+            server.close()
+          },
+          catch: (err) => (err instanceof Error ? err.message : String(err))
+        }).pipe(
+          Effect.catch((reason) =>
+            Effect.logDebug(
+              `[desktop-bridge] loopback server close on listen interrupt ignored: ${reason}`
+            )
           )
         )
-      }
-    })
+      )
+    )
   })
 
 const closeLoopbackServerEffect = (server: http.Server): Effect.Effect<void> =>
@@ -259,7 +267,7 @@ export const createDesktopLoopbackProviderServer = async ({
   let bindEpoch = 0
 
   const readJsonBody = (req: http.IncomingMessage, limitBytes: number): Promise<Buffer<ArrayBuffer>> =>
-    Effect.runPromise(readJsonBodyEffect(req, limitBytes))
+    desktopBridgeRuntime.runPromise(readJsonBodyEffect(req, limitBytes))
 
   const sendJsonRes = (res: http.ServerResponse, status: number, body: unknown): void => {
     if (res.headersSent || res.writableEnded) {
@@ -794,7 +802,9 @@ export const createDesktopLoopbackProviderServer = async ({
           attempt.upRes.status === 401 &&
           (attempt.cred.kind === "oauth_subscription" || attempt.cred.kind === "vertex_adc")
         ) {
-          await attempt.upRes.body?.cancel().catch(() => undefined)
+          await attempt.upRes.body?.cancel().catch((err: unknown) => {
+            recordNonFatalError("desktop-provider-loopback", err, "retry.cancelBody")
+          })
           attempt = await executeUpstream(true)
         }
         const { upRes, mode, model } = attempt
@@ -812,11 +822,7 @@ export const createDesktopLoopbackProviderServer = async ({
             try {
               await onUsageLimit?.(limit)
             } catch (err) {
-              Effect.runFork(
-                Effect.logDebug(
-                  `[desktop-bridge] onUsageLimit callback failed: ${err instanceof Error ? err.message : String(err)}`
-                )
-              )
+              recordNonFatalError("desktop-provider-loopback", err, "onUsageLimit")
             }
             const msgWithReset =
               limit.resetAtMs !== undefined && !limit.message.includes("reset_at_ms=")
@@ -938,7 +944,7 @@ export const createDesktopLoopbackProviderServer = async ({
     })
   })
 
-  await Effect.runPromise(listenLoopbackServerEffect(server))
+  await desktopBridgeRuntime.runPromise(listenLoopbackServerEffect(server))
   const addr = server.address()
   const port = typeof addr === "object" && addr ? addr.port : 0
   if (port > 0) activeDesktopBridgePorts.add(port)
@@ -960,7 +966,7 @@ export const createDesktopLoopbackProviderServer = async ({
       bindEpoch += 1
       credCache.clear()
       if (port > 0) activeDesktopBridgePorts.delete(port)
-      await Effect.runPromise(closeLoopbackServerEffect(server))
+      await desktopBridgeRuntime.runPromise(closeLoopbackServerEffect(server))
     }
   }
 }
@@ -1107,11 +1113,7 @@ export const safeDesktopUnlink = (targetPath: string | null | undefined): void =
   try {
     fs.rmSync(targetPath, { recursive: true, force: true })
   } catch (err) {
-    Effect.runFork(
-      Effect.logDebug(
-        `[desktop-bridge] safeDesktopUnlink(${targetPath}) ignored: ${err instanceof Error ? err.message : String(err)}`
-      )
-    )
+    recordNonFatalError("desktop-provider-loopback", err, `safeDesktopUnlink:${targetPath}`)
   }
 }
 
@@ -1170,7 +1172,7 @@ export const killDesktopChildGracefullyEffect = (
 
 export const killDesktopChildGracefully = (child: ChildProcess | null | undefined): void => {
   if (!child || child.exitCode !== null || child.signalCode !== null) return
-  Effect.runFork(killDesktopChildGracefullyEffect(child))
+  desktopBridgeRuntime.runFork(killDesktopChildGracefullyEffect(child))
 }
 
 export const createDesktopJsonRpcLineTransport = (
@@ -1198,18 +1200,14 @@ export const createDesktopJsonRpcLineTransport = (
           const entry = pending.get(id)
           if (entry) {
             pending.delete(id)
-            Deferred.doneUnsafe(entry, Exit.succeed(parsed))
+            desktopBridgeRuntime.runFork(Deferred.done(entry, Exit.succeed(parsed)))
             return
           }
         }
         onIncoming(parsed)
       }
     } catch (err) {
-      Effect.runFork(
-        Effect.logDebug(
-          `[desktop-bridge] ignored non-json JSON-RPC stdout line: ${err instanceof Error ? err.message : String(err)}`
-        )
-      )
+      recordNonFatalError("desktop-provider-loopback", err, "jsonRpc.parseStdoutLine")
     }
   }
 
@@ -1239,7 +1237,9 @@ export const createDesktopJsonRpcLineTransport = (
   const failAllPending = (reason: string): void => {
     for (const [id, entry] of pending.entries()) {
       pending.delete(id)
-      Deferred.doneUnsafe(entry, Exit.fail(new DesktopLoopbackError({ message: reason })))
+      desktopBridgeRuntime.runFork(
+        Deferred.done(entry, Exit.fail(new DesktopLoopbackError({ message: reason })))
+      )
     }
   }
 
@@ -1290,7 +1290,7 @@ export const createDesktopJsonRpcLineTransport = (
 
   return {
     sendRequest: (method: string, params?: unknown): Promise<UnknownRecord> =>
-      Effect.runPromise(sendRequestEffect(method, params)),
+      desktopBridgeRuntime.runPromise(sendRequestEffect(method, params)),
     sendNotification: (method: string, params?: unknown): void => {
       writeJson({
         jsonrpc: "2.0",

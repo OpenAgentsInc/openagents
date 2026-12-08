@@ -1,19 +1,14 @@
 #!/usr/bin/env node
 // Firm reason: 6 (Bundled standalone desktop-host-bridge daemon from strict TypeScript source, #14322).
 import nodePath from "node:path";
+import fsp from "node:fs/promises";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
-import fsp from "node:fs/promises";
 import { promisify } from "node:util";
 import { inflateRawSync } from "node:zlib";
 import http from "node:http";
-// src/standalone/desktop-host-bridge/bridge-types.ts
-var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
-var asObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v) ? v : {};
-var errCode = (err) => isObj(err) && typeof err["code"] === "string" ? err["code"] : "";
-var errStatus = (err) => isObj(err) && typeof err["status"] === "number" ? err["status"] : void 0;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Pipeable.js
 /**
 * The `Pipeable` module defines the shared interface and implementation helpers
@@ -100,7 +95,7 @@ var Prototype$1 = { pipe() {
 * @category constructors
 * @since 3.15.0
 */
-var Class$1 = /*#__PURE__*/ function() {
+var Class$2 = /*#__PURE__*/ function() {
 	function PipeableBase() {}
 	PipeableBase.prototype = Prototype$1;
 	return PipeableBase;
@@ -1118,6 +1113,34 @@ var equalEntries = (self, that) => compareBoth(self[0], that[0]) && compareBoth(
 * @since 2.0.0
 */
 var isEqual = (u) => hasProperty$1(u, "~effect/Equal") && typeof u["~effect/Equal"] === "function";
+/**
+* Wraps {@link equals} as an `Equivalence<A>`.
+*
+* **When to use**
+*
+* Use when you want to pass `Equal.equals` to APIs that require an
+* `Equivalence`.
+*
+* **Details**
+*
+* - Returns a function `(a: A, b: A) => boolean` that delegates to
+*   {@link equals}.
+* - Pure; allocates a thin wrapper on each call.
+*
+* **Example** (Deduplicating with Equal semantics)
+*
+* ```ts import.meta.vitest
+* import { Array, Equal } from "effect"
+*
+* Array.dedupeWith([1, 2, 2, 3, 1], Equal.asEquivalence<number>()) // => [1, 2, 3]
+* ```
+*
+* @see {@link equals} — the underlying comparison function
+* @stability stable
+* @category instances
+* @since 4.0.0
+*/
+var asEquivalence = () => equals$1;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/record.js
 /**
 * Lists own enumerable string and symbol keys without reading property values.
@@ -1230,6 +1253,73 @@ function isNumber(input) {
 	return typeof input === "number";
 }
 /**
+* Checks whether a value is a `symbol`.
+*
+* **When to use**
+*
+* Use when you need a `Predicate` guard to narrow an `unknown` value to a
+* symbol.
+*
+* **Details**
+*
+* Uses `typeof input === "symbol"`.
+*
+* **Example** (Guarding symbols)
+*
+* ```ts import.meta.vitest
+* import { Predicate } from "effect"
+*
+* const data: unknown = Symbol.for("id")
+*
+* if (Predicate.isSymbol(data)) {
+*   data.description // => "id"
+* }
+* ```
+*
+* @see {@link isPropertyKey}
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+function isSymbol(input) {
+	return typeof input === "symbol";
+}
+/**
+* Checks whether a value is a valid `PropertyKey` (string, number, or symbol).
+*
+* **When to use**
+*
+* Use when you need a `Predicate` guard for unknown property keys before
+* indexing.
+*
+* **Details**
+*
+* Uses `isString`, `isNumber`, and `isSymbol`.
+*
+* **Example** (Guarding property keys)
+*
+* ```ts import.meta.vitest
+* import { Predicate } from "effect"
+*
+* const key: unknown = "name"
+* const obj: Record<PropertyKey, unknown> = { name: "Ada" }
+*
+* if (Predicate.isPropertyKey(key) && key in obj) {
+*   obj[key] // => "Ada"
+* }
+* ```
+*
+* @see {@link isString}
+* @see {@link isNumber}
+* @see {@link isSymbol}
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+function isPropertyKey(u) {
+	return isString$1(u) || isNumber(u) || isSymbol(u);
+}
+/**
 * Checks whether a value is a `function`.
 *
 * **When to use**
@@ -1260,6 +1350,37 @@ function isNumber(input) {
 */
 function isFunction(input) {
 	return typeof input === "function";
+}
+/**
+* Checks whether a value is not `null` and not `undefined`.
+*
+* **When to use**
+*
+* Use when you need a `Predicate` refinement that filters out nullish values
+* but keeps other falsy ones.
+*
+* **Details**
+*
+* Uses `input != null`.
+*
+* **Example** (Filtering non-nullish values)
+*
+* ```ts import.meta.vitest
+* import { Predicate } from "effect"
+*
+* const values = [0, null, "", undefined]
+* const present = values.filter(Predicate.isNotNullish) // => [0, ""]
+* ```
+*
+* @see {@link isNullish}
+* @see {@link isNotNull}
+* @see {@link isNotUndefined}
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+function isNotNullish(input) {
+	return input != null;
 }
 /**
 * Type guard that always returns `true`.
@@ -1970,6 +2091,78 @@ var BaseProto = {
 		return format$1(this.toJSON());
 	}
 };
+/**
+* Provides an abstract base class that implements the Inspectable interface.
+*
+* **When to use**
+*
+* Use as a base class for inspectable objects that define their own JSON representation.
+*
+* **Details**
+*
+* This class provides a convenient way to create inspectable objects by extending it.
+* Subclasses only need to implement the `toJSON()` method, and they automatically
+* get proper `toString()` and Node.js inspection support.
+*
+* **Example** (Extending the inspectable base class)
+*
+* ```ts import.meta.vitest
+* import { Inspectable } from "effect"
+*
+* class User extends Inspectable.Class {
+*   constructor(
+*     public readonly id: number,
+*     public readonly name: string,
+*     public readonly email: string
+*   ) {
+*     super()
+*   }
+*
+*   toJSON() {
+*     return {
+*       _tag: "User",
+*       id: this.id,
+*       name: this.name,
+*       email: this.email
+*     }
+*   }
+* }
+*
+* const user = new User(1, "Alice", "alice@example.com")
+* user.toString() // => "{\"_tag\":\"User\",\"id\":1,\"name\":\"Alice\",\"email\":\"alice@example.com\"}"
+* user[Inspectable.NodeInspectSymbol]() // => { _tag: "User", id: 1, name: "Alice", email: "alice@example.com" }
+* ```
+*
+* @stability stable
+* @category models
+* @since 2.0.0
+*/
+var Class$1 = class {
+	/**
+	* Node.js custom inspection method.
+	*
+	* **When to use**
+	*
+	* Use to expose the class JSON representation to Node.js inspection.
+	*
+	* @since 2.0.0
+	*/
+	[NodeInspectSymbol]() {
+		return this.toJSON();
+	}
+	/**
+	* Returns a formatted string representation of this object.
+	*
+	* **When to use**
+	*
+	* Use to format the class JSON representation as a string.
+	*
+	* @since 2.0.0
+	*/
+	toString() {
+		return format$1(this.toJSON());
+	}
+};
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stackTraceLimit.js
 /**
 * Check if `Error.stackTraceLimit` is writable.
@@ -2548,7 +2741,7 @@ var PreventSchedulerYieldKey = "effect/Scheduler/PreventSchedulerYield";
 /** @internal */
 var TracerKey = "effect/Tracer";
 /** @internal */
-var ParentSpanKey = "effect/Tracer/ParentSpan";
+var ParentSpanKey$1 = "effect/Tracer/ParentSpan";
 /** @internal */
 var TracerEnabledKey = "effect/References/TracerEnabled";
 /** @internal */
@@ -2571,7 +2764,7 @@ var fiberCachedKeys = /*#__PURE__*/ new Set([
 	SchedulerKey,
 	TracerKey,
 	TracerEnabledKey,
-	ParentSpanKey,
+	ParentSpanKey$1,
 	CurrentLogLevelKey,
 	MinimumLogLevelKey,
 	CurrentStackFrameKey,
@@ -2580,13 +2773,189 @@ var fiberCachedKeys = /*#__PURE__*/ new Set([
 	MaxOpsBeforeYieldKey,
 	PreventSchedulerYieldKey
 ]);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Equivalence.js
+/**
+* Creates a custom equivalence relation with an optimized reference equality check.
+*
+* **When to use**
+*
+* Use when you need an equality rule that the built-in instances and input
+* mapping helpers cannot express, and you can provide a law-abiding comparison.
+*
+* **Details**
+*
+* The returned equivalence first checks reference equality (`===`) for
+* performance. If the values are not the same reference, it falls back to the
+* provided equivalence function, which must satisfy reflexive, symmetric, and
+* transitive properties.
+*
+* **Example** (Case-insensitive string equivalence)
+*
+* ```ts import.meta.vitest
+* import { Equivalence } from "effect"
+*
+* const caseInsensitive = Equivalence.make<string>((a, b) =>
+*   a.toLowerCase() === b.toLowerCase()
+* )
+*
+* caseInsensitive("Hello", "HELLO") // => true
+* caseInsensitive("foo", "bar") // => false
+*
+* // Same reference optimization
+* const str = "test"
+* caseInsensitive(str, str) // => true
+* ```
+*
+* **Example** (Comparing numbers with tolerance)
+*
+* ```ts import.meta.vitest
+* import { Equivalence } from "effect"
+*
+* const tolerance = Equivalence.make<number>((a, b) => Math.abs(a - b) < 0.0001)
+*
+* tolerance(1.0, 1.001) // => false
+* tolerance(1.0, 1.00001) // => true
+* ```
+*
+* @see {@link strictEqual}
+* @see {@link mapInput}
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var make$28 = (isEquivalent) => (self, that) => self === that || isEquivalent(self, that);
+var isStrictEquivalent = (x, y) => x === y;
+/**
+* Creates an equivalence relation that uses strict equality (`===`) to compare values.
+*
+* **When to use**
+*
+* Use when you need strict equality (`===`) as the comparison.
+*
+* **Details**
+*
+* Uses JavaScript's strict equality operator (`===`). Primitives compare by
+* value. Objects compare by reference, so only the same object instance is
+* equivalent. Use this as a building block for more complex equivalences via
+* `mapInput` or `combine`.
+*
+* **Gotchas**
+*
+* `NaN !== NaN`, so `NaN` values are never considered equivalent.
+*
+* **Example** (Comparing primitive types)
+*
+* ```ts import.meta.vitest
+* import { Equivalence } from "effect"
+*
+* const strictEq = Equivalence.strictEqual<number>()
+*
+* strictEq(1, 1) // => true
+* strictEq(1, 2) // => false
+* strictEq(NaN, NaN) // => false
+* ```
+*
+* **Example** (Comparing objects by reference)
+*
+* ```ts import.meta.vitest
+* import { Equivalence } from "effect"
+*
+* const obj = { value: 42 }
+* const strictObjEq = Equivalence.strictEqual<typeof obj>()
+*
+* strictObjEq(obj, obj) // => true
+* strictObjEq(obj, { value: 42 }) // => false
+* ```
+*
+* @see {@link make}
+* @see `Equal` for structural equality
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var strictEqual = () => isStrictEquivalent;
+/**
+* Creates an equivalence for tuples with heterogeneous element types.
+*
+* **When to use**
+*
+* Use when you need an `Equivalence` for fixed-length tuples with per-position
+* equivalences.
+*
+* **Details**
+*
+* Tuples must have the same length; different lengths are never equivalent.
+* Each equivalence is applied to the corresponding element position. The result
+* returns `true` only if all elements are equivalent according to their
+* respective equivalences, and it also satisfies reflexive, symmetric, and
+* transitive properties.
+*
+* **Example** (Comparing homogeneous tuples)
+*
+* ```ts import.meta.vitest
+* import { Equivalence } from "effect"
+*
+* const stringTupleEq = Equivalence.Tuple([
+*   Equivalence.strictEqual<string>(),
+*   Equivalence.strictEqual<string>(),
+*   Equivalence.strictEqual<string>()
+* ])
+*
+* const tuple1 = ["hello", "world", "test"] as const
+* const tuple2 = ["hello", "world", "test"] as const
+* const tuple3 = ["hello", "world", "different"] as const
+*
+* stringTupleEq(tuple1, tuple2) // => true
+* stringTupleEq(tuple1, tuple3) // => false
+* ```
+*
+* **Example** (Comparing tuples with custom equivalences)
+*
+* ```ts import.meta.vitest
+* import { Equivalence } from "effect"
+*
+* const caseInsensitive = Equivalence.mapInput(
+*   Equivalence.strictEqual<string>(),
+*   (s: string) => s.toLowerCase()
+* )
+*
+* const customTupleEq = Equivalence.Tuple([
+*   caseInsensitive,
+*   caseInsensitive,
+*   caseInsensitive
+* ])
+*
+* customTupleEq(["Hello", "World", "Test"], ["HELLO", "WORLD", "TEST"]) // => true
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 4.0.0
+*/
+function Tuple$1(elements) {
+	return make$28((self, that) => {
+		if (self.length !== that.length) return false;
+		for (let i = 0; i < self.length; i++) if (!elements[i](self[i], that[i])) return false;
+		return true;
+	});
+}
+/**
+* @since 4.0.0
+*/
+function Array_(item) {
+	return make$28((self, that) => {
+		if (self.length !== that.length) return false;
+		for (let i = 0; i < self.length; i++) if (!item(self[i], that[i])) return false;
+		return true;
+	});
+}
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/option.js
 /**
 * @since 2.0.0
 */
-var TypeId$28 = "~effect/Option";
+var TypeId$38 = "~effect/Option";
 var CommonProto$1 = {
-	[TypeId$28]: { _A: (_) => _ },
+	[TypeId$38]: { _A: (_) => _ },
 	...PipeInspectableProto,
 	[Symbol.iterator]() {
 		return new SingleShotGen(this);
@@ -2636,7 +3005,7 @@ var NoneProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonPr
 	}
 });
 /** @internal */
-var isOption = (input) => hasProperty(input, TypeId$28);
+var isOption = (input) => hasProperty(input, TypeId$38);
 /** @internal */
 var isNone$1 = (fa) => fa._tag === "None";
 /** @internal */
@@ -2651,9 +3020,9 @@ SomeImpl.prototype = SomeProto;
 /** @internal */
 var some$1 = (value) => new SomeImpl(value);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/result.js
-var TypeId$27 = "~effect/Result";
+var TypeId$37 = "~effect/Result";
 var CommonProto = {
-	[TypeId$27]: {
+	[TypeId$37]: {
 		/* v8 ignore next 2 */
 		_A: (_) => _,
 		_E: (_) => _
@@ -2704,7 +3073,7 @@ var FailureProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(Commo
 	}
 });
 /** @internal */
-var isResult = (input) => hasProperty(input, TypeId$27);
+var isResult = (input) => hasProperty(input, TypeId$37);
 /** @internal */
 var isFailure$2 = (result) => result._tag === "Failure";
 /** @internal */
@@ -2715,7 +3084,7 @@ var FailureImpl = function(failure) {
 };
 FailureImpl.prototype = FailureProto;
 /** @internal */
-var fail$8 = (failure) => new FailureImpl(failure);
+var fail$9 = (failure) => new FailureImpl(failure);
 /** @internal */
 var SuccessImpl = function(success) {
 	this.success = success;
@@ -2773,7 +3142,7 @@ var succeed$6 = (success) => new SuccessImpl(success);
 * @category constructors
 * @since 2.0.0
 */
-function make$19(compare) {
+function make$27(compare) {
 	return (self, that) => self === that ? 0 : compare(self, that);
 }
 /**
@@ -2804,7 +3173,7 @@ function make$19(compare) {
 * @category instances
 * @since 4.0.0
 */
-var String$6 = /*#__PURE__*/ make$19((self, that) => self < that ? -1 : 1);
+var String$6 = /*#__PURE__*/ make$27((self, that) => self < that ? -1 : 1);
 /**
 * Order instance for numbers that compares them numerically.
 *
@@ -2837,7 +3206,7 @@ var String$6 = /*#__PURE__*/ make$19((self, that) => self < that ? -1 : 1);
 * @category instances
 * @since 4.0.0
 */
-var Number$4 = /*#__PURE__*/ make$19((self, that) => {
+var Number$4 = /*#__PURE__*/ make$27((self, that) => {
 	if (globalThis.Number.isNaN(self) && globalThis.Number.isNaN(that)) return 0;
 	if (globalThis.Number.isNaN(self)) return -1;
 	if (globalThis.Number.isNaN(that)) return 1;
@@ -2876,7 +3245,7 @@ var Number$4 = /*#__PURE__*/ make$19((self, that) => {
 * @category mapping
 * @since 2.0.0
 */
-var mapInput = /*#__PURE__*/ dual(2, (self, f) => make$19((b1, b2) => self(f(b1), f(b2))));
+var mapInput = /*#__PURE__*/ dual(2, (self, f) => make$27((b1, b2) => self(f(b1), f(b2))));
 /**
 * Checks whether one value is strictly greater than another according to the given order.
 *
@@ -3024,6 +3393,38 @@ var isNone = isNone$1;
 */
 var isSome = isSome$1;
 /**
+* Pattern-matches on an `Option`, handling both `None` and `Some` cases.
+*
+* **When to use**
+*
+* Use when you need to handle both `Some` and `None` in one expression and
+* transform an `Option` into a plain value.
+*
+* **Details**
+*
+* - If `None`, calls `onNone` and returns its result
+* - If `Some`, calls `onSome` with the value and returns its result
+* - Supports the `dual` API (data-last and data-first)
+*
+* **Example** (Matching on an Option)
+*
+* ```ts import.meta.vitest
+* import { Option } from "effect"
+*
+* Option.match(Option.some(1), {
+*   onNone: () => "Option is empty",
+*   onSome: (value) => `Option has a value: ${value}`
+* }) // => "Option has a value: 1"
+* ```
+*
+* @see {@link getOrElse} for unwrapping with a default
+*
+* @stability stable
+* @category pattern matching
+* @since 2.0.0
+*/
+var match$3 = /*#__PURE__*/ dual(2, (self, { onNone, onSome }) => isNone(self) ? onNone() : onSome(self.value));
+/**
 * Extracts the value from a `Some`, or evaluates a fallback thunk on `None`.
 *
 * **When to use**
@@ -3055,6 +3456,38 @@ var isSome = isSome$1;
 * @since 2.0.0
 */
 var getOrElse = /*#__PURE__*/ dual(2, (self, onNone) => isNone(self) ? onNone() : self.value);
+/**
+* Converts a nullable value (`null` or `undefined`) into an `Option`.
+*
+* **When to use**
+*
+* Use when you need JavaScript nullish values to become absence at an API
+* boundary while all other values, including falsy ones, remain present.
+*
+* **Details**
+*
+* - `null` or `undefined` → `None`
+* - Any other value → `Some` (typed as `NonNullable<A>`)
+*
+* **Example** (Converting nullable values to an Option)
+*
+* ```ts import.meta.vitest
+* import { Option } from "effect"
+*
+* Option.fromNullishOr(undefined) // => Option.none()
+* Option.fromNullishOr(null) // => Option.none()
+* Option.fromNullishOr(1) // => Option.some(1)
+* ```
+*
+* @see {@link fromNullOr} to only treat `null` as absent
+* @see {@link fromUndefinedOr} to only treat `undefined` as absent
+* @see {@link liftNullishOr} to lift a nullable-returning function
+*
+* @stability stable
+* @category converting
+* @since 4.0.0
+*/
+var fromNullishOr = (a) => a == null ? none() : some(a);
 /**
 * Extracts the value from a `Some`, or returns `undefined` for `None`.
 *
@@ -3222,7 +3655,7 @@ var ServiceProto = /*#__PURE__*/ Object.assign({ [ServiceTypeId]: ServiceTypeId 
 		return self;
 	},
 	context(self) {
-		return make$18(this, self);
+		return make$26(this, self);
 	},
 	use(f) {
 		return withFiber$1((fiber) => f(get$1(fiber.context, this)));
@@ -3232,10 +3665,10 @@ var ServiceProto = /*#__PURE__*/ Object.assign({ [ServiceTypeId]: ServiceTypeId 
 	}
 });
 var ReferenceTypeId = "~effect/Context/Reference";
-var TypeId$26 = "~effect/Context";
+var TypeId$36 = "~effect/Context";
 var FlattenAfterBaseHits = 8;
 var makeFlat = (cacheRoot, base, maxDepth) => {
-	const self = Object.create(Proto$8);
+	const self = Object.create(Proto$11);
 	self.cacheRoot = cacheRoot ?? {};
 	self.base = base;
 	self.depth = 0;
@@ -3281,7 +3714,7 @@ var replaceOverlay = (overlay, key, value) => {
 	}
 	return head ?? replaced;
 };
-var flatten = (self) => {
+var flatten$2 = (self) => {
 	if (self._flat) return self._flat;
 	if (!self.overlay) return self._flat = self.base;
 	const map = new Map(self.base);
@@ -3359,16 +3792,16 @@ var overlayLookup = (self, key) => {
 * @category constructors
 * @since 4.0.0
 */
-var makeUnsafe$5 = (mapUnsafe, options) => {
+var makeUnsafe$6 = (mapUnsafe, options) => {
 	const maxDepth = options?.maxDepth;
 	return makeFlat(void 0, mapUnsafe, Number.isInteger(maxDepth) && maxDepth >= 0 ? maxDepth : 8);
 };
-var Proto$8 = {
+var Proto$11 = {
 	get mapUnsafe() {
 		return this.base;
 	},
 	...PipeInspectableProto,
-	[TypeId$26]: { _Services: identity },
+	[TypeId$36]: { _Services: identity },
 	toJSON() {
 		return {
 			_id: "Context",
@@ -3390,9 +3823,9 @@ var Proto$8 = {
 		return number$1(this.mapUnsafe.size);
 	}
 };
-var OverlayProto = /*#__PURE__*/ Object.create(Proto$8, { mapUnsafe: {
+var OverlayProto = /*#__PURE__*/ Object.create(Proto$11, { mapUnsafe: {
 	get() {
-		return flatten(this);
+		return flatten$2(this);
 	},
 	enumerable: true,
 	configurable: true
@@ -3431,7 +3864,7 @@ var hasSameCache = (self, that) => self.cacheRoot === that.cacheRoot;
 * @category guards
 * @since 2.0.0
 */
-var isContext = (u) => hasProperty$1(u, TypeId$26);
+var isContext = (u) => hasProperty$1(u, TypeId$36);
 /**
 * Checks whether the provided argument is a `Reference`.
 *
@@ -3467,8 +3900,8 @@ var isReference = (u) => !!u[ReferenceTypeId];
 * @category constructors
 * @since 2.0.0
 */
-var empty$4 = () => emptyContext;
-var emptyContext = /*#__PURE__*/ makeUnsafe$5(/*#__PURE__*/ new Map());
+var empty$8 = () => emptyContext;
+var emptyContext = /*#__PURE__*/ makeUnsafe$6(/*#__PURE__*/ new Map());
 /**
 * Creates a new `Context` with a single service associated to the key.
 *
@@ -3488,7 +3921,7 @@ var emptyContext = /*#__PURE__*/ makeUnsafe$5(/*#__PURE__*/ new Map());
 * @category constructors
 * @since 2.0.0
 */
-var make$18 = (key, service) => makeUnsafe$5(/* @__PURE__ */ new Map([[key.key, service]]));
+var make$26 = (key, service) => makeUnsafe$6(/* @__PURE__ */ new Map([[key.key, service]]));
 /**
 * Adds a service to a given `Context`.
 *
@@ -3577,6 +4010,50 @@ var getOrUndefinedUnsafe = (self, key) => {
 	return value === notFound$1 ? void 0 : value;
 };
 /**
+* Gets the service for a key, throwing if an absent non-reference key cannot be
+* resolved.
+*
+* **When to use**
+*
+* Use when you need to read a service from a context whose type does not prove
+* the service is present.
+*
+* **Details**
+*
+* If the key is a `Context.Reference` and no override is stored in the
+* context, its cached default value is returned. For absent non-reference keys,
+* this function throws a {@link ServiceNotFoundError}.
+*
+* **Example** (Getting services unsafely)
+*
+* ```ts import.meta.vitest
+* import { Context, Option } from "effect"
+*
+* const Port = Context.Service<{ PORT: number }>("Port")
+* const Timeout = Context.Service<{ TIMEOUT: number }>("Timeout")
+*
+* const context = Context.make(Port, { PORT: 8080 })
+*
+* Context.getUnsafe(context, Port).PORT // => 8080
+* Context.getOption(context, Timeout) // => Option.none()
+* ```
+*
+* @see {@link get} for type-checked service access
+* @see {@link getOption} for optional service access
+*
+* @stability stable
+* @category unsafe
+* @since 4.0.0
+*/
+var getUnsafe = /*#__PURE__*/ dual(2, (self, service) => {
+	const value = lookup(self, service.key);
+	if (value === notFound$1) {
+		if (isReference(service)) return getDefaultValue(service);
+		throw serviceNotFoundError(service);
+	}
+	return value;
+});
+/**
 * Gets a service from the context that corresponds to the given key.
 *
 * **When to use**
@@ -3607,14 +4084,7 @@ var getOrUndefinedUnsafe = (self, key) => {
 * @category getters
 * @since 2.0.0
 */
-var get$1 = /* @__PURE__ */ dual(2, (self, service) => {
-	const value = lookup(self, service.key);
-	if (value === notFound$1) {
-		if (isReference(service)) return getDefaultValue(service);
-		throw serviceNotFoundError(service);
-	}
-	return value;
-});
+var get$1 = getUnsafe;
 var defaultValueCacheKey = "~effect/Context/defaultValue";
 var getDefaultValue = (ref) => {
 	if (defaultValueCacheKey in ref) return ref[defaultValueCacheKey];
@@ -3680,7 +4150,7 @@ var serviceNotFoundError = (service) => {
 * @category combining
 * @since 2.0.0
 */
-var merge = /*#__PURE__*/ dual(2, (self, that) => {
+var merge$2 = /*#__PURE__*/ dual(2, (self, that) => {
 	const impl = self;
 	if (impl.overlay === void 0 && impl.base.size === 0) return that;
 	const right = that.mapUnsafe;
@@ -3756,7 +4226,7 @@ var mergeAll$1 = (...ctxs) => {
 	for (let i = 0; i < ctxs.length; i++) ctxs[i].mapUnsafe.forEach((value, key) => {
 		map.set(key, value);
 	});
-	return makeUnsafe$5(map);
+	return makeUnsafe$6(map);
 };
 /**
 * Creates a context key with a default value.
@@ -3812,6 +4282,14 @@ var Reference = Service;
 */
 /** @internal */
 var isArrayNonEmpty$1 = (self) => self.length > 0;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/count.js
+/**
+* Normalizes a collection count to a non-negative integer. `NaN` and
+* non-positive values become `0`; positive infinity is preserved.
+*
+* @internal
+*/
+var normalize$1 = (n) => n > 0 ? Math.floor(n) : 0;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Result.js
 /**
 * Creates a `Result` holding a `Success` value.
@@ -3863,7 +4341,19 @@ var succeed$5 = succeed$6;
 * @category constructors
 * @since 4.0.0
 */
-var fail$7 = fail$8;
+var fail$8 = fail$9;
+var try_$2 = (evaluate) => {
+	if (isFunction(evaluate)) try {
+		return succeed$5(evaluate());
+	} catch (e) {
+		return fail$8(e);
+	}
+	else try {
+		return succeed$5(evaluate.try());
+	} catch (e) {
+		return fail$8(evaluate.catch(e));
+	}
+};
 /**
 * Checks whether a `Result` is a `Failure`.
 *
@@ -4055,6 +4545,40 @@ var all$3 = (input) => {
 	}
 	return succeed$5(out);
 };
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Tuple.js
+/**
+* Creates an `Equivalence` for tuples by comparing corresponding elements
+* using the provided per-position `Equivalence`s. Two tuples are equivalent
+* when all their corresponding elements are equivalent.
+*
+* **When to use**
+*
+* Use when you need an `Equivalence` to compare tuples element-by-element.
+*
+* **Details**
+*
+* This is an alias of `Equivalence.Tuple`.
+*
+* **Example** (Comparing tuples for equivalence)
+*
+* ```ts import.meta.vitest
+* import { Equivalence, Tuple } from "effect"
+*
+* const eq = Tuple.makeEquivalence([
+*   Equivalence.strictEqual<string>(),
+*   Equivalence.strictEqual<number>()
+* ])
+*
+* eq(["Alice", 30], ["Alice", 30]) // => true
+* eq(["Alice", 30], ["Bob", 30]) // => false
+* ```
+*
+* @see {@link makeOrder} – create an `Order` for tuples
+* @stability stable
+* @category instances
+* @since 4.0.0
+*/
+var makeEquivalence$2 = Tuple$1;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Iterable.js
 var constEmpty = { [Symbol.iterator]() {
 	return constEmptyIterator;
@@ -4085,7 +4609,96 @@ var constEmptyIterator = { next() {
 * @category constructors
 * @since 2.0.0
 */
-var empty$3 = () => constEmpty;
+var empty$7 = () => constEmpty;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Record.js
+/**
+* Checks whether a given `key` exists in a record.
+*
+* **Example** (Checking key membership)
+*
+* ```ts import.meta.vitest
+* import { Record } from "effect"
+*
+* Record.has({ a: 1, b: 2 }, "a") // => true
+* Record.has(Record.empty<string>(), "c") // => false
+* ```
+*
+* @stability stable
+* @category predicates
+* @since 2.0.0
+*/
+var has$2 = /*#__PURE__*/ dual(2, (self, key) => Object.hasOwn(self, key));
+/**
+* Retrieves the keys of a given record as an array.
+*
+* **Example** (Getting record keys)
+*
+* ```ts import.meta.vitest
+* import { Record } from "effect"
+*
+* Record.keys({ a: 1, b: 2, c: 3 }) // => ["a", "b", "c"]
+* ```
+*
+* @stability stable
+* @category getters
+* @since 2.0.0
+*/
+var keys = (self) => Object.keys(self);
+/**
+* Checks whether all the keys and values in one record are also found in another record.
+* Uses the provided equivalence function to compare values.
+*
+* **Example** (Checking subrecords with a custom equivalence)
+*
+* ```ts import.meta.vitest
+* import { Equivalence, Record } from "effect"
+*
+* const isSubrecord = Record.isSubrecordBy(
+*   Equivalence.make<string>((self, that) => self.toLowerCase() === that.toLowerCase())
+* )
+*
+* const required: Record.ReadonlyRecord<string, string> = { role: "Admin" }
+* const available: Record.ReadonlyRecord<string, string> = {
+*   role: "admin",
+*   status: "active"
+* }
+*
+* isSubrecord(required, available) // => true
+* isSubrecord({ role: "Admin", status: "inactive" }, available) // => false
+* isSubrecord(required, { role: "editor", status: "active" }) // => false
+* ```
+*
+* @stability stable
+* @category predicates
+* @since 2.0.0
+*/
+var isSubrecordBy = (equivalence) => dual(2, (self, that) => {
+	for (const key of keys(self)) if (!has$2(that, key) || !equivalence(self[key], that[key])) return false;
+	return true;
+});
+/**
+* Create an `Equivalence` for records using the provided `Equivalence` for values.
+* Two records are considered equivalent if they have the same keys and their corresponding values are equivalent.
+*
+* **Example** (Comparing records with a value equivalence)
+*
+* ```ts import.meta.vitest
+* import { Equal, Record } from "effect"
+*
+* const recordEquivalence = Record.makeEquivalence(Equal.asEquivalence<number>())
+*
+* recordEquivalence({ a: 1, b: 2 }, { a: 1, b: 2 }) // => true
+* recordEquivalence({ a: 1, b: 2 }, { a: 1, b: 3 }) // => false
+* ```
+*
+* @stability stable
+* @category instances
+* @since 4.0.0
+*/
+var makeEquivalence$1 = (equivalence) => {
+	const is = isSubrecordBy(equivalence);
+	return (self, that) => is(self, that) && is(that, self);
+};
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Array.js
 /**
 * Exposes the global array constructor.
@@ -4223,7 +4836,26 @@ function isCanonicalArrayIndex(key) {
 * @category constructors
 * @since 2.0.0
 */
-var empty$2 = () => [];
+var empty$6 = () => [];
+/**
+* Wraps a single value in a `NonEmptyArray`.
+*
+* **Example** (Creating a single-element array)
+*
+* ```ts import.meta.vitest
+* import { Array } from "effect"
+*
+* Array.of(1) // => [1]
+* ```
+*
+* @see {@link make} — create from multiple values
+* @see {@link empty} — create an empty array
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var of = (a) => [a];
 /**
 * Transforms each element using a function, returning a new array.
 *
@@ -4251,8 +4883,30 @@ var empty$2 = () => [];
 * @since 2.0.0
 */
 var map$4 = /*#__PURE__*/ dual(2, (self, f) => self.map(f));
+/**
+* Creates an `Equivalence` for arrays based on an element `Equivalence`. Two
+* arrays are equivalent when they have the same length and all elements are
+* pairwise equivalent.
+*
+* **Example** (Comparing arrays for equality)
+*
+* ```ts import.meta.vitest
+* import { Array } from "effect"
+*
+* const eq = Array.makeEquivalence<number>((a, b) => a === b)
+*
+* eq([1, 2, 3], [1, 2, 3]) // => true
+* ```
+*
+* @see {@link makeOrder} — create an ordering for arrays
+*
+* @stability stable
+* @category instances
+* @since 4.0.0
+*/
+var makeEquivalence = Array_;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Duration.js
-var TypeId$25 = "~effect/Duration";
+var TypeId$35 = "~effect/Duration";
 var bigint0$3 = /*#__PURE__*/ BigInt(0);
 var bigint1$2 = /*#__PURE__*/ BigInt(1);
 var bigint2 = /*#__PURE__*/ BigInt(2);
@@ -4266,7 +4920,7 @@ var bigintNanosPerDay = /*#__PURE__*/ BigInt(864e11);
 var bigintNanosPerWeek = /*#__PURE__*/ BigInt(6048e11);
 var roundTiesAwayFromZero = (input) => BigInt(Math.sign(input) * Math.round(Math.abs(input)));
 var roundMillisToNanos = (millis) => Number.isInteger(millis) ? BigInt(millis) * bigint1e6 : roundTiesAwayFromZero(millis * 1e6);
-var fromNanosNumber = (nanos) => make$17(Number.isFinite(nanos) ? roundTiesAwayFromZero(nanos) : nanos);
+var fromNanosNumber = (nanos) => make$25(Number.isFinite(nanos) ? roundTiesAwayFromZero(nanos) : nanos);
 var nanosToUnit = (nanos, divisor) => {
 	const value = Number(nanos);
 	if (Number.isFinite(value)) return value / divisor;
@@ -4289,9 +4943,9 @@ var divideTiesAwayFromZero = (numerator, denominator) => {
 };
 var fromMillisString = (input, scale) => {
 	const millis = Number(input) * scale;
-	if (!Number.isFinite(millis)) return make$17(millis);
+	if (!Number.isFinite(millis)) return make$25(millis);
 	const nanos = parseNanos(input, BigInt(scale) * bigint1e6);
-	return make$17(Number.isInteger(millis) && BigInt(millis) * bigint1e6 === nanos ? millis : nanos);
+	return make$25(Number.isInteger(millis) && BigInt(millis) * bigint1e6 === nanos ? millis : nanos);
 };
 var DURATION_REGEXP = /^(-?\d+(?:\.\d+)?)\s+(nanos?|micros?|millis?|seconds?|minutes?|hours?|days?|weeks?)$/;
 /**
@@ -4351,14 +5005,14 @@ var fromInputUnsafe$1 = (input) => {
 		}
 		case "object": {
 			if (input === null) break;
-			if (TypeId$25 in input) return input;
+			if (TypeId$35 in input) return input;
 			if (Array.isArray(input)) {
 				if (input.length !== 2 || !input.every(isNumber)) return invalid$2(input);
 				if (Number.isNaN(input[0]) || Number.isNaN(input[1])) return zero$1;
 				if (input[0] === -Infinity || input[1] === -Infinity) return negativeInfinity;
 				if (input[0] === Infinity || input[1] === Infinity) return infinity;
 				const nanos = input[0] * 1e9 + input[1];
-				return Number.isFinite(nanos) && Number.isInteger(input[0]) && Number.isInteger(input[1]) ? make$17(BigInt(input[0]) * bigint1e9 + BigInt(input[1])) : fromNanosNumber(nanos);
+				return Number.isFinite(nanos) && Number.isInteger(input[0]) && Number.isInteger(input[1]) ? make$25(BigInt(input[0]) * bigint1e9 + BigInt(input[1])) : fromNanosNumber(nanos);
 			}
 			const obj = input;
 			let millis = 0;
@@ -4369,13 +5023,13 @@ var fromInputUnsafe$1 = (input) => {
 			if (obj.seconds) millis += obj.seconds * 1e3;
 			if (obj.milliseconds) millis += obj.milliseconds;
 			if (!obj.microseconds && !obj.nanoseconds) {
-				if (!Number.isFinite(millis)) return make$17(millis);
+				if (!Number.isFinite(millis)) return make$25(millis);
 				const exact = sumObjectNanos(obj);
-				return exact === void 0 || BigInt(millis) * bigint1e6 === exact ? make$17(millis) : make$17(exact);
+				return exact === void 0 || BigInt(millis) * bigint1e6 === exact ? make$25(millis) : make$25(exact);
 			}
 			const nanos = millis * 1e6 + (obj.microseconds ?? 0) * 1e3 + (obj.nanoseconds ?? 0);
 			const exact = Number.isFinite(nanos) ? sumObjectNanos(obj) : void 0;
-			return exact === void 0 ? fromNanosNumber(nanos) : make$17(exact);
+			return exact === void 0 ? fromNanosNumber(nanos) : make$25(exact);
 		}
 	}
 	return invalid$2(input);
@@ -4404,7 +5058,7 @@ var zeroDurationValue = {
 var infinityDurationValue = { _tag: "Infinity" };
 var negativeInfinityDurationValue = { _tag: "NegativeInfinity" };
 var DurationProto = {
-	[TypeId$25]: TypeId$25,
+	[TypeId$35]: TypeId$35,
 	[symbol$1]() {
 		switch (this.value._tag) {
 			case "Millis": return hash(roundMillisToNanos(this.value.millis));
@@ -4452,7 +5106,7 @@ var DurationProto = {
 		return pipeArguments(this, arguments);
 	}
 };
-var make$17 = (input) => {
+var make$25 = (input) => {
 	const duration = Object.create(DurationProto);
 	if (typeof input === "number") {
 		if (isNaN(input) || input === 0 || Object.is(input, -0)) duration.value = zeroDurationValue;
@@ -4488,7 +5142,7 @@ var make$17 = (input) => {
 * @category guards
 * @since 2.0.0
 */
-var isDuration = (u) => hasProperty(u, TypeId$25);
+var isDuration = (u) => hasProperty(u, TypeId$35);
 /**
 * A Duration representing zero time.
 *
@@ -4504,7 +5158,7 @@ var isDuration = (u) => hasProperty(u, TypeId$25);
 * @category constructors
 * @since 2.0.0
 */
-var zero$1 = /*#__PURE__*/ make$17(0);
+var zero$1 = /*#__PURE__*/ make$25(0);
 /**
 * A Duration representing infinite time.
 *
@@ -4520,7 +5174,7 @@ var zero$1 = /*#__PURE__*/ make$17(0);
 * @category constructors
 * @since 2.0.0
 */
-var infinity = /*#__PURE__*/ make$17(Infinity);
+var infinity = /*#__PURE__*/ make$25(Infinity);
 /**
 * A Duration representing negative infinite time.
 *
@@ -4536,7 +5190,7 @@ var infinity = /*#__PURE__*/ make$17(Infinity);
 * @category constructors
 * @since 4.0.0
 */
-var negativeInfinity = /*#__PURE__*/ make$17(-Infinity);
+var negativeInfinity = /*#__PURE__*/ make$25(-Infinity);
 /**
 * Creates a Duration from nanoseconds.
 *
@@ -4552,7 +5206,7 @@ var negativeInfinity = /*#__PURE__*/ make$17(-Infinity);
 * @category constructors
 * @since 2.0.0
 */
-var nanos = (nanos) => make$17(nanos);
+var nanos = (nanos) => make$25(nanos);
 /**
 * Creates a Duration from milliseconds.
 *
@@ -4568,7 +5222,23 @@ var nanos = (nanos) => make$17(nanos);
 * @category constructors
 * @since 2.0.0
 */
-var millis = (millis) => make$17(millis);
+var millis = (millis) => make$25(millis);
+/**
+* Creates a Duration from seconds.
+*
+* **Example** (Creating durations from seconds)
+*
+* ```ts import.meta.vitest
+* import { Duration } from "effect"
+*
+* Duration.toMillis(Duration.seconds(30)) // => 30_000
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var seconds = (seconds) => make$25(seconds * 1e3);
 /**
 * Converts a Duration to milliseconds.
 *
@@ -4760,7 +5430,7 @@ var toPredicate = (self) => (input) => !isFailure$1(self(input));
 * @category constructors
 * @since 4.0.0
 */
-var has$1 = (key) => (input) => input.has(key) ? succeed$5(input) : fail$7(input);
+var has$1 = (key) => (input) => input.has(key) ? succeed$5(input) : fail$8(input);
 /**
 * Composes two filters sequentially, feeding the output of the first into the second.
 *
@@ -5098,6 +5768,52 @@ var random32 = () => {
 * @since 2.0.0
 */
 /**
+* Defines the string key for the parent-span context service.
+*
+* **When to use**
+*
+* Use when you need the raw context key for parent span lookup in lower-level
+* tracing code.
+*
+* **Example** (Reading the parent span key)
+*
+* ```ts import.meta.vitest
+* import { Tracer } from "effect"
+*
+* // The key used to identify parent spans in the context
+* Tracer.ParentSpanKey // => "effect/Tracer/ParentSpan"
+* ```
+*
+* @stability stable
+* @category constants
+* @since 4.0.0
+*/
+var ParentSpanKey = "effect/Tracer/ParentSpan";
+/**
+* Context service containing the `Span` or `ExternalSpan` to use as the parent
+* of newly-created child spans.
+*
+* **Example** (Accessing the parent span)
+*
+* ```ts import.meta.vitest
+* import { Effect, Tracer } from "effect"
+*
+* // Access the parent span from the context
+* const program = Effect.gen(function*() {
+*   const parentSpan = yield* Effect.service(Tracer.ParentSpan)
+*   return parentSpan.spanId
+* })
+*
+* const parent = Tracer.externalSpan({ spanId: "span-123", traceId: "trace-456" })
+* await Effect.runPromise(Effect.provideService(program, Tracer.ParentSpan, parent)) // => "span-123"
+* ```
+*
+* @stability stable
+* @category services
+* @since 2.0.0
+*/
+var ParentSpan = class extends (/*#__PURE__*/ Service()(ParentSpanKey)) {};
+/**
 * Creates a `Tracer` value from a tracer implementation object.
 *
 * **When to use**
@@ -5117,7 +5833,7 @@ var random32 = () => {
 * @category constructors
 * @since 2.0.0
 */
-var make$16 = (options) => options;
+var make$24 = (options) => options;
 /**
 * Context reference for disabling trace propagation.
 *
@@ -5209,7 +5925,7 @@ var MinimumTraceLevel = /*#__PURE__*/ Reference("effect/Tracer/MinimumTraceLevel
 * @category references
 * @since 4.0.0
 */
-var nativeTracer = /*#__PURE__*/ make$16({ span: (options) => new NativeSpan(options) });
+var nativeTracer = /*#__PURE__*/ make$24({ span: (options) => new NativeSpan(options) });
 /**
 * Default in-memory `Span` implementation used by the native tracer. It
 * generates span and trace identifiers, stores attributes, events, and links,
@@ -5297,7 +6013,11 @@ var NativeSpan = class {
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/references.js
 /** @internal */
-var TracerTimingEnabled = /*#__PURE__*/ Reference("effect/References/TracerTimingEnabled", { defaultValue: constTrue });
+var CurrentStackFrame = /*#__PURE__*/ Reference(CurrentStackFrameKey, { defaultValue: constUndefined });
+/** @internal */
+var TracerEnabled$1 = /*#__PURE__*/ Reference(TracerEnabledKey, { defaultValue: () => true });
+/** @internal */
+var TracerTimingEnabled$1 = /*#__PURE__*/ Reference("effect/References/TracerTimingEnabled", { defaultValue: constTrue });
 /** @internal */
 var TracerSpanAnnotations = /*#__PURE__*/ Reference("effect/References/TracerSpanAnnotations", { defaultValue: () => ({}) });
 /** @internal */
@@ -5306,6 +6026,39 @@ var TracerSpanLinks = /*#__PURE__*/ Reference("effect/References/TracerSpanLinks
 var CurrentLogAnnotations = /*#__PURE__*/ Reference("effect/References/CurrentLogAnnotations", { defaultValue: () => ({}) });
 /** @internal */
 var CurrentLogSpans = /*#__PURE__*/ Reference("effect/References/CurrentLogSpans", { defaultValue: () => [] });
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/tracer.js
+/** @internal */
+var addSpanStackTrace = (options) => {
+	if (options?.captureStackTrace === false) return options;
+	else if (options?.captureStackTrace !== void 0 && typeof options.captureStackTrace !== "boolean") return options;
+	const limit = getStackTraceLimit();
+	if (limit === 0 && options?.captureStackTrace !== true) return {
+		...options,
+		captureStackTrace: false
+	};
+	setStackTraceLimit(3);
+	const traceError = /* @__PURE__ */ new Error();
+	setStackTraceLimit(limit);
+	return {
+		...options,
+		captureStackTrace: spanCleaner(() => traceError.stack)
+	};
+};
+/** @internal */
+var makeStackCleaner = (line) => (stack) => {
+	let cache;
+	return () => {
+		if (cache !== void 0) return cache;
+		const trace = stack();
+		if (!trace) return void 0;
+		const lines = trace.split("\n");
+		if (lines[line] !== void 0) {
+			cache = lines[line].trim();
+			return cache;
+		}
+	};
+};
+var spanCleaner = /*#__PURE__*/ makeStackCleaner(3);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/effect.js
 /** @internal */
 var Interrupt = class extends ReasonBase {
@@ -5339,7 +6092,7 @@ var findError = (self) => {
 		const reason = self.reasons[i];
 		if (reason._tag === "Fail") return succeed$5(reason.error);
 	}
-	return fail$7(self);
+	return fail$8(self);
 };
 /** @internal */
 var hasDies = (self) => self.reasons.some(isDieReason$1);
@@ -5357,9 +6110,9 @@ var causeElectDefects = (self) => hasDies(self) && hasFails(self) ? causeFromRea
 *
 * @internal
 */
-var findRecoverableError = (self) => hasDies(self) ? fail$7(causeElectDefects(self)) : findError(self);
+var findRecoverableError = (self) => hasDies(self) ? fail$8(causeElectDefects(self)) : findError(self);
 /** @internal */
-var hasInterrupts = (self) => self.reasons.some(isInterruptReason);
+var hasInterrupts$1 = (self) => self.reasons.some(isInterruptReason);
 /** @internal */
 var causeFilterInterruptors = (self) => {
 	let interruptors;
@@ -5369,12 +6122,12 @@ var causeFilterInterruptors = (self) => {
 		interruptors ??= /* @__PURE__ */ new Set();
 		if (f.fiberId !== void 0) interruptors.add(f.fiberId);
 	}
-	return interruptors ? succeed$5(interruptors) : fail$7(self);
+	return interruptors ? succeed$5(interruptors) : fail$8(self);
 };
 /** @internal */
 var hasInterruptsOnly$1 = (self) => self.reasons.length > 0 && self.reasons.every(isInterruptReason);
 /** @internal */
-var reasonAnnotations$1 = (self) => makeUnsafe$5(self.annotations);
+var reasonAnnotations$1 = (self) => makeUnsafe$6(self.annotations);
 /** @internal */
 var causeMap = /*#__PURE__*/ dual(2, (self, f) => {
 	let hasFail = false;
@@ -5582,7 +6335,7 @@ var FiberImpl = class {
 		this._interruptedCause = this._interruptedCause ? causeAddInterrupts(this._interruptedCause, cause) : cause;
 		if (this.interruptible) {
 			if (this._running) this._deferredInterrupt = true;
-			else this.evaluate(failCause$2(this._interruptedCause));
+			else this.evaluate(failCause$3(this._interruptedCause));
 		}
 	}
 	pollUnsafe() {
@@ -5633,7 +6386,7 @@ var FiberImpl = class {
 			for (let i = 0; i < observers.length; i++) observers[i](exit);
 		}
 		this._children = void 0;
-		this.context = empty$4();
+		this.context = empty$8();
 		const cache = this.cache;
 		if (cache.span !== void 0 || cache.stackFrame !== void 0) this.cache = {
 			...cache,
@@ -5655,7 +6408,7 @@ var FiberImpl = class {
 			while (true) try {
 				if (this._deferredInterrupt) {
 					this._deferredInterrupt = false;
-					current = failCause$2(this._interruptedCause);
+					current = failCause$3(this._interruptedCause);
 				}
 				this.currentOpCount++;
 				const cache = this.cache;
@@ -5771,7 +6524,7 @@ var makeFiberContextCache = (context) => {
 		tracer: currentTracer,
 		tracerContext: currentTracer?.["context"],
 		tracerEnabled: get("effect/References/TracerEnabled") ?? true,
-		span: get(ParentSpanKey),
+		span: get(ParentSpanKey$1),
 		logLevel: get("effect/References/CurrentLogLevel") ?? "Info",
 		minimumLogLevel: get("effect/References/MinimumLogLevel") ?? "Info",
 		stackFrame: get(CurrentStackFrameKey),
@@ -5783,10 +6536,10 @@ var makeFiberContextCache = (context) => {
 };
 var deferredInterruptCont = {
 	[contA](_value, fiber) {
-		return failCause$2(fiber._interruptedCause);
+		return failCause$3(fiber._interruptedCause);
 	},
 	[contE](_cause, fiber) {
-		return failCause$2(fiber._interruptedCause);
+		return failCause$3(fiber._interruptedCause);
 	}
 };
 var maxInlineSteps = 32;
@@ -5795,7 +6548,7 @@ var fiberStackAnnotations = (fiber) => {
 	if (!fiber.cache.stackFrame) return void 0;
 	const annotations = /* @__PURE__ */ new Map();
 	annotations.set(InterruptorStackTrace.key, fiber.cache.stackFrame);
-	return makeUnsafe$5(annotations);
+	return makeUnsafe$6(annotations);
 };
 var fiberInterruptChildren = (fiber, exit) => {
 	if (fiber._children === void 0 || fiber._children.size === 0) return;
@@ -5811,7 +6564,7 @@ var fiberAwait = (self) => {
 	}, impl);
 };
 /** @internal */
-var fiberAwaitAll = (self) => suspend$1(() => {
+var fiberAwaitAll = (self) => suspend$3(() => {
 	const fibers = Array.from(self);
 	return callbackNoSignal((resume) => {
 		const exits = [];
@@ -5836,18 +6589,27 @@ var fiberAwaitAll = (self) => suspend$1(() => {
 	}, fibers);
 });
 /** @internal */
+var fiberJoin = (self) => {
+	const impl = self;
+	if (impl._exit) return impl._exit;
+	return callbackNoSignal((resume) => {
+		if (impl._exit) return resume(impl._exit);
+		return sync$1(self.addObserver(resume));
+	}, impl);
+};
+/** @internal */
 var fiberInterrupt = (self) => withFiber$1((fiber) => fiberInterruptAs(self, fiber.id));
 /** @internal */
 var fiberInterruptAs = /*#__PURE__*/ dual((args) => hasProperty$1(args[0], FiberTypeId), (self, fiberId, annotations) => withFiber$1((parent) => {
 	let ann = fiberStackAnnotations(parent);
-	ann = ann && annotations ? merge(ann, annotations) : ann ?? annotations;
+	ann = ann && annotations ? merge$2(ann, annotations) : ann ?? annotations;
 	self.interruptUnsafe(fiberId, ann);
 	return asVoid$1(fiberAwait(self));
 }));
 /** @internal */
 var fiberInterruptAll = (fibers) => withFiber$1((parent) => {
 	const annotations = fiberStackAnnotations(parent);
-	let fiberArr = empty$2();
+	let fiberArr = empty$6();
 	for (const fiber of fibers) {
 		fiber.interruptUnsafe(parent.id, annotations);
 		fiberArr.push(fiber);
@@ -5857,9 +6619,9 @@ var fiberInterruptAll = (fibers) => withFiber$1((parent) => {
 /** @internal */
 var succeed$4 = exitSucceed;
 /** @internal */
-var failCause$2 = exitFailCause;
+var failCause$3 = exitFailCause;
 /** @internal */
-var fail$6 = exitFail;
+var fail$7 = exitFail;
 /** @internal */
 var sync$1 = /*#__PURE__*/ makePrimitive({
 	op: "Sync",
@@ -5871,7 +6633,7 @@ var sync$1 = /*#__PURE__*/ makePrimitive({
 	}
 });
 /** @internal */
-var suspend$1 = /*#__PURE__*/ makePrimitive({
+var suspend$3 = /*#__PURE__*/ makePrimitive({
 	op: "Suspend",
 	[evaluate](_fiber) {
 		const thunk = this[args];
@@ -5880,7 +6642,7 @@ var suspend$1 = /*#__PURE__*/ makePrimitive({
 });
 /** @internal */
 var fromResult$1 = /*#__PURE__*/ match$2({
-	onFailure: fail$6,
+	onFailure: fail$7,
 	onSuccess: succeed$4
 });
 /** @internal */
@@ -5893,7 +6655,7 @@ var yieldNow = /*#__PURE__*/ (/* @__PURE__ */ makePrimitive({
 /** @internal */
 var succeedNone = /*#__PURE__*/ succeed$4(/*#__PURE__*/ none());
 /** @internal */
-var failCauseSync$1 = (evaluate) => suspend$1(() => failCause$2(evaluate()));
+var failCauseSync$1 = (evaluate) => suspend$3(() => failCause$3(evaluate()));
 /** @internal */
 var die$2 = (defect) => exitDie(defect);
 /** @internal */
@@ -5902,11 +6664,11 @@ var void_$2 = /*#__PURE__*/ succeed$4(void 0);
 var try_$1 = (options) => {
 	const evaluate = typeof options === "function" ? options : options.try;
 	const catcher = typeof options === "function" ? (cause) => new UnknownError(cause, "An error occurred in Effect.try") : options.catch;
-	return suspend$1(() => {
+	return suspend$3(() => {
 		try {
 			return succeed$4(evaluate());
 		} catch (err) {
-			return fail$6(catcher(err));
+			return fail$7(catcher(err));
 		}
 	});
 };
@@ -5919,9 +6681,9 @@ var tryPromise$1 = (options) => {
 	const f = typeof options === "function" ? options : options.try;
 	const catcher = typeof options === "function" ? (cause) => new UnknownError(cause, "An error occurred in Effect.tryPromise") : options.catch;
 	return callbackOptions(function(resume, signal) {
-		const failWithCatch = (cause) => suspend$1(() => {
+		const failWithCatch = (cause) => suspend$3(() => {
 			try {
-				return fail$6(internalCall(() => catcher(cause)));
+				return fail$7(internalCall(() => catcher(cause)));
 			} catch (err) {
 				return die$2(err);
 			}
@@ -5953,7 +6715,7 @@ var callbackOptions = /*#__PURE__*/ function() {
 				resumed = true;
 				fiber.supervisor?.onUnblock(fiber);
 			});
-			const cancel = controller === void 0 ? onCancel : suspend$1(() => {
+			const cancel = controller === void 0 ? onCancel : suspend$3(() => {
 				controller.abort();
 				return onCancel ?? exitVoid;
 			});
@@ -5980,7 +6742,7 @@ var asyncFinalizer = /*#__PURE__*/ makePrimitive({
 		}
 	},
 	[contE](cause, _fiber) {
-		return hasInterrupts(cause) ? new ContImpl(combineFinalizerCause(exitFailCause(cause), this[args]), returnPayload, failCause$2(cause)) : failCause$2(cause);
+		return hasInterrupts$1(cause) ? new ContImpl(combineFinalizerCause(exitFailCause(cause), this[args]), returnPayload, failCause$3(cause)) : failCause$3(cause);
 	}
 });
 /** @internal */
@@ -6003,19 +6765,19 @@ var never = /*#__PURE__*/ (() => {
 var gen$1 = (...args) => {
 	if (args.length === 1) {
 		const body = args[0];
-		return suspend$1(() => fromIteratorUnsafe(body()));
+		return suspend$3(() => fromIteratorUnsafe(body()));
 	}
 	const [options, body] = args;
-	return suspend$1(() => fromIteratorUnsafe(body.call(options.self)));
+	return suspend$3(() => fromIteratorUnsafe(body.call(options.self)));
 };
 var fnBody = (bodyOrOptions, pipeables) => typeof bodyOrOptions === "function" ? bodyOrOptions : pipeables.shift().bind(bodyOrOptions.self);
 /** @internal */
 var fnUntraced$1 = (bodyOrOptions, ...pipeables) => {
 	const body = fnBody(bodyOrOptions, pipeables);
 	const fn = pipeables.length === 0 ? function() {
-		return suspend$1(() => fromIteratorUnsafe(body.apply(this, arguments)));
+		return suspend$3(() => fromIteratorUnsafe(body.apply(this, arguments)));
 	} : function(...args) {
-		let effect = suspend$1(() => fromIteratorUnsafe(body.apply(this, args)));
+		let effect = suspend$3(() => fromIteratorUnsafe(body.apply(this, args)));
 		for (let i = 0; i < pipeables.length; i++) effect = pipeables[i](effect, ...args);
 		return effect;
 	};
@@ -6025,6 +6787,43 @@ var defineFunctionLength = (length, fn) => Object.defineProperty(fn, "length", {
 	value: length,
 	configurable: true
 });
+/** @internal */
+var fnUntracedEager$1 = (bodyOrOptions, ...pipeables) => {
+	const body = fnBody(bodyOrOptions, pipeables);
+	return defineFunctionLength(body.length, pipeables.length === 0 ? function() {
+		return fromIteratorEagerUnsafe(() => body.apply(this, arguments));
+	} : function(...args) {
+		let effect = fromIteratorEagerUnsafe(() => body.apply(this, args));
+		for (const pipeable of pipeables) effect = pipeable(effect, ...args);
+		return effect;
+	});
+};
+var fromIteratorEagerUnsafe = (evaluate) => {
+	try {
+		const iterator = evaluate();
+		let value = void 0;
+		while (true) {
+			const state = iterator.next(value);
+			if (state.done) return succeed$4(state.value);
+			const primitive = state.value;
+			if (primitive && primitive._tag === "Success") {
+				value = primitive.value;
+				continue;
+			} else if (primitive && primitive._tag === "Failure") return state.value;
+			else {
+				let isFirstExecution = true;
+				return suspend$3(() => {
+					if (isFirstExecution) {
+						isFirstExecution = false;
+						return flatMap$1(state.value, (value) => fromIteratorUnsafe(iterator, value));
+					} else return suspend$3(() => fromIteratorUnsafe(evaluate()));
+				});
+			}
+		}
+	} catch (error) {
+		return die$2(error);
+	}
+};
 var fromIteratorUnsafe = /*#__PURE__*/ function() {
 	const Proto = /*#__PURE__*/ makePrimitiveProto({
 		op: "Iterator",
@@ -6107,7 +6906,7 @@ var asSome = (self) => map$3(self, some);
 /** @internal */
 var andThen$1 = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, isEffect$1(f) ? returnPayload : andThenCont, f));
 /** @internal */
-var tap = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, isEffect$1(f) ? tapEffectCont : tapCont, f));
+var tap$1 = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, isEffect$1(f) ? tapEffectCont : tapCont, f));
 /** @internal */
 var asVoid$1 = (self) => new ContImpl(self, returnPayload, exitVoid);
 /** @internal */
@@ -6158,6 +6957,8 @@ var flatMapEager$1 = /*#__PURE__*/ dual(2, (self, f) => {
 	return flatMap$1(self, f);
 });
 /** @internal */
+var flatten$1 = (self) => flatMap$1(self, identity);
+/** @internal */
 var map$3 = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, mapCont, f));
 /** @internal */
 var mapEager$1 = /*#__PURE__*/ dual(2, (self, f) => effectIsExit(self) ? exitMap(self, f) : map$3(self, f));
@@ -6172,13 +6973,21 @@ var catchEager$1 = /*#__PURE__*/ dual(2, (self, f) => {
 	return catch_$1(self, f);
 });
 /** @internal */
+var exitInterrupt$1 = (fiberId) => exitFailCause(causeInterrupt(fiberId));
+/** @internal */
 var exitIsSuccess = (self) => self._tag === "Success";
 /** @internal */
 var exitIsFailure = (self) => self._tag === "Failure";
 /** @internal */
+var exitFilterCause = (self) => self._tag === "Failure" ? succeed$5(self.cause) : fail$8(self);
+/** @internal */
+var exitHasInterrupts = (self) => self._tag === "Failure" && hasInterrupts$1(self.cause);
+/** @internal */
 var exitVoid = /*#__PURE__*/ exitSucceed(void 0);
 /** @internal */
 var exitMap = /*#__PURE__*/ dual(2, (self, f) => self._tag === "Success" ? exitSucceed(f(self.value)) : self);
+/** @internal */
+var exitZipRight = /*#__PURE__*/ dual(2, (self, that) => exitIsSuccess(self) ? that : self);
 /** @internal */
 var exitAsVoidAll = (exits) => {
 	const failures = [];
@@ -6186,7 +6995,7 @@ var exitAsVoidAll = (exits) => {
 	return failures.length === 0 ? exitVoid : exitFailCause(causeFromReasons(failures));
 };
 /** @internal */
-var updateContext$1 = /*#__PURE__*/ dual(2, (self, f) => withFiber$1((fiber) => {
+var updateContext$2 = /*#__PURE__*/ dual(2, (self, f) => withFiber$1((fiber) => {
 	const prevContext = fiber.context;
 	const nextContext = f(prevContext);
 	if (prevContext === nextContext) return self;
@@ -6197,24 +7006,37 @@ var updateContext$1 = /*#__PURE__*/ dual(2, (self, f) => withFiber$1((fiber) => 
 	return self;
 }));
 /** @internal */
+var updateService = /*#__PURE__*/ dual(3, (self, service, f) => updateContext$2(self, (s) => {
+	const prev = getUnsafe(s, service);
+	const next = f(prev);
+	if (prev === next) return s;
+	return add(s, service, next);
+}));
+/** @internal */
 var context$1 = () => getContext;
 var getContext = /*#__PURE__*/ withFiber$1((fiber) => succeed$4(fiber.context));
 /** @internal */
-var contextWith = (f) => withFiber$1((fiber) => f(fiber.context));
+var contextWith$1 = (f) => withFiber$1((fiber) => f(fiber.context));
 /** @internal */
-var provideContext = /*#__PURE__*/ dual(2, (self, context) => {
+var provideContext$1 = /*#__PURE__*/ dual(2, (self, context) => {
 	if (effectIsExit(self)) return self;
-	return updateContext$1(self, merge(context));
+	return updateContext$2(self, merge$2(context));
 });
 /** @internal */
-var provideService = function(first, second, third) {
+var provideService$1 = function(first, second, third) {
 	switch (arguments.length) {
 		case 1: return dual(2, (self, implementation) => provideServiceImpl(self, first, implementation));
 		case 2: return (self) => provideServiceImpl(self, first, second);
 	}
 	return provideServiceImpl(first, second, third);
 };
-var provideServiceImpl = (self, service, implementation) => updateContext$1(self, add(service, implementation));
+var provideServiceImpl = (self, service, implementation) => updateContext$2(self, add(service, implementation));
+/** @internal */
+var forever$2 = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, options) => whileLoop$1({
+	while: constTrue,
+	body: constant(options?.disableYield ? self : flatMap$1(self, (_) => yieldNow)),
+	step: constVoid
+}));
 /** @internal */
 var catchCause$1 = /*#__PURE__*/ dual(2, (self, f) => catchCauseUnary(self, f.length !== 1 ? (cause) => f(cause) : f));
 var catchCauseUnary = (self, f) => new OnFailureImpl(self, f);
@@ -6230,18 +7052,20 @@ OnFailureImpl.prototype = OnFailureProto;
 /** @internal */
 var catchCauseFilter = /*#__PURE__*/ dual(3, (self, filter, f) => catchCauseUnary(self, (cause) => {
 	const eb = filter(cause);
-	return isFailure$1(eb) ? failCause$2(eb.failure) : f(eb.success, cause);
+	return isFailure$1(eb) ? failCause$3(eb.failure) : f(eb.success, cause);
 }));
 /** @internal */
 var catch_$1 = /*#__PURE__*/ dual(2, (self, f) => catchCauseFilter(self, findRecoverableError, (e) => f(e)));
 /** @internal */
 var tapCauseFilter = /*#__PURE__*/ dual(3, (self, filter, f) => catchCauseUnary(self, (cause) => {
 	const result = filter(cause);
-	if (isFailure$1(result)) return failCause$2(cause);
-	return andThen$1(f(result.success, cause), failCause$2(cause));
+	if (isFailure$1(result)) return failCause$3(cause);
+	return andThen$1(f(result.success, cause), failCause$3(cause));
 }));
 /** @internal */
 var tapError$1 = /*#__PURE__*/ dual(2, (self, f) => tapCauseFilter(self, findError, (e) => f(e)));
+/** @internal */
+var mapError$1 = /*#__PURE__*/ dual(2, (self, f) => catchCauseUnary(self, (cause) => failCause$3(causeMap(cause, f))));
 /** @internal */
 var orDie$1 = (self) => catch_$1(self, die$2);
 /** @internal */
@@ -6253,11 +7077,11 @@ var option$2 = (self) => match(self, {
 });
 /** @internal */
 var result = (self) => matchEager(self, {
-	onFailure: fail$7,
+	onFailure: fail$8,
 	onSuccess: succeed$5
 });
 /** @internal */
-var matchCauseEffect = /*#__PURE__*/ dual(2, (self, options) => new OnSuccessAndFailureImpl(self, options.onSuccess.length !== 1 ? (a) => options.onSuccess(a) : options.onSuccess, options.onFailure.length !== 1 ? (cause) => options.onFailure(cause) : options.onFailure));
+var matchCauseEffect$1 = /*#__PURE__*/ dual(2, (self, options) => new OnSuccessAndFailureImpl(self, options.onSuccess.length !== 1 ? (a) => options.onSuccess(a) : options.onSuccess, options.onFailure.length !== 1 ? (cause) => options.onFailure(cause) : options.onFailure));
 var OnSuccessAndFailureProto = /*#__PURE__*/ makePrimitiveProto({
 	op: "OnSuccessAndFailure",
 	[evaluate]: evaluateCont
@@ -6288,15 +7112,15 @@ var makeMatch = (op, onFailure) => {
 };
 var MatchImpl = /*#__PURE__*/ makeMatch("Match", function(cause, fiber) {
 	const error = findRecoverableError(cause);
-	if (isFailure$1(error)) return failCause$2(error.failure);
+	if (isFailure$1(error)) return failCause$3(error.failure);
 	const handlers = this.payload;
 	return fiber.succeedWith(continuationMarksStack ? handlers.onFailure(error.success) : internalCall(() => handlers.onFailure(error.success)));
 });
 /** @internal */
-var matchEffect$2 = /*#__PURE__*/ dual(2, (self, options) => matchCauseEffect(self, {
+var matchEffect$2 = /*#__PURE__*/ dual(2, (self, options) => matchCauseEffect$1(self, {
 	onFailure: (cause) => {
 		const error = findRecoverableError(cause);
-		return isFailure$1(error) ? failCause$2(error.failure) : options.onFailure(error.success);
+		return isFailure$1(error) ? failCause$3(error.failure) : options.onFailure(error.success);
 	},
 	onSuccess: options.onSuccess
 }));
@@ -6362,7 +7186,7 @@ var runFinalizer = (finalizer, exit_) => {
 		return exitDie(defect);
 	}
 };
-var combineFinalizerCause = (exit_, finalizer) => exitIsSuccess(exit_) ? finalizer : catchCauseUnary(finalizer, (cause) => failCause$2(causeElectDefects(causeCombine(exit_.cause, cause))));
+var combineFinalizerCause = (exit_, finalizer) => exitIsSuccess(exit_) ? finalizer : catchCauseUnary(finalizer, (cause) => failCause$3(causeElectDefects(causeCombine(exit_.cause, cause))));
 var scopeCloseFinalizers = /*#__PURE__*/ fnUntraced$1(function* (self, finalizers, exit_) {
 	let exits = [];
 	const fibers = [];
@@ -6388,7 +7212,7 @@ var scopeForkUnsafe = (scope, finalizerStrategy) => {
 };
 /** @internal */
 var scopeAddFinalizerExit = (scope, finalizer) => {
-	return suspend$1(() => {
+	return suspend$3(() => {
 		if (scope.state._tag === "Closed") return finalizer(scope.state.exit);
 		scopeAddFinalizerUnsafe(scope, {}, finalizer);
 		return void_$2;
@@ -6437,6 +7261,8 @@ var constScopeEmpty = { _tag: "Empty" };
 /** @internal */
 var scope = scopeTag;
 /** @internal */
+var provideScope = /*#__PURE__*/ provideService$1(scopeTag);
+/** @internal */
 var scoped$1 = (self) => withFiber$1((fiber) => {
 	const prev = fiber.context;
 	const scope = scopeMakeUnsafe();
@@ -6448,14 +7274,14 @@ var scoped$1 = (self) => withFiber$1((fiber) => {
 	return self;
 });
 /** @internal */
-var scopedWith = (f) => suspend$1(() => {
+var scopedWith = (f) => suspend$3(() => {
 	const scope = scopeMakeUnsafe();
-	return onExit(f(scope), (exit) => suspend$1(() => scopeCloseUnsafe(scope, exit) ?? void_$2));
+	return onExit$2(f(scope), (exit) => suspend$3(() => scopeCloseUnsafe(scope, exit) ?? void_$2));
 });
 /** @internal */
-var acquireRelease$1 = (acquire, release, options) => contextWith((context) => uninterruptibleMask((restore) => flatMap$1(scope, (scope) => tap(options?.interruptible ? restore(acquire) : acquire, (a) => scopeAddFinalizerExit(scope, (exit) => provideContext(release(a, exit), context))))));
+var acquireRelease$1 = (acquire, release, options) => contextWith$1((context) => uninterruptibleMask$1((restore) => flatMap$1(scope, (scope) => tap$1(options?.interruptible ? restore(acquire) : acquire, (a) => scopeAddFinalizerExit(scope, (exit) => provideContext$1(release(a, exit), context))))));
 /** @internal */
-var addFinalizer$1 = (finalizer) => flatMap$1(scope, (scope) => contextWith((context) => scopeAddFinalizerExit(scope, (exit) => provideContext(finalizer(exit), context))));
+var addFinalizer$2 = (finalizer) => flatMap$1(scope, (scope) => contextWith$1((context) => scopeAddFinalizerExit(scope, (exit) => provideContext$1(finalizer(exit), context))));
 var OnExitImpl = /*#__PURE__*/ function() {
 	const Proto = /*#__PURE__*/ makePrimitiveProto({
 		op: "OnExit",
@@ -6499,7 +7325,7 @@ var OnExitImpl = /*#__PURE__*/ function() {
 	return OnExitImpl;
 }();
 /** @internal */
-var onExitPrimitive = (effect, onExit, interruptible) => new OnExitImpl(effect, onExit, interruptible);
+var onExitPrimitive$1 = (effect, onExit, interruptible) => new OnExitImpl(effect, onExit, interruptible);
 /**
 * Pushes an exit finalizer for the current `withFiber` evaluation. Only call inside `withFiber`.
 * @internal
@@ -6508,13 +7334,71 @@ var onExitUnsafe = (fiber, f) => {
 	fiber._stack.push(new OnExitImpl(void 0, f, void 0));
 };
 /** @internal */
-var onExit = /*#__PURE__*/ dual(2, onExitPrimitive);
+var onExit$2 = /*#__PURE__*/ dual(2, onExitPrimitive$1);
 /** @internal */
-var ensuring$1 = /*#__PURE__*/ dual(2, (self, finalizer) => onExit(self, (_) => finalizer));
+var ensuring$3 = /*#__PURE__*/ dual(2, (self, finalizer) => onExit$2(self, (_) => finalizer));
 /** @internal */
-var acquireUseRelease$1 = (acquire, use, release) => uninterruptibleMask((restore) => flatMap$1(acquire, (a) => onExitPrimitive(suspend$1(() => restore(use(a))), (exit) => release(a, exit), true)));
+var onExitFilter = /*#__PURE__*/ dual(3, (self, filter, f) => onExit$2(self, (exit) => {
+	const b = filter(exit);
+	return isFailure$1(b) ? void_$2 : f(b.success, exit);
+}));
 /** @internal */
-var interrupt$2 = /*#__PURE__*/ withFiber$1((fiber) => failCause$2(causeInterrupt(fiber.id)));
+var onError$1 = /*#__PURE__*/ dual(2, (self, f) => onExitFilter(self, exitFilterCause, f));
+/** @internal */
+var onErrorFilter = /*#__PURE__*/ dual(3, (self, filter, f) => onExit$2(self, (exit) => {
+	if (exit._tag !== "Failure") return void_$2;
+	const result = filter(exit.cause);
+	return isFailure$1(result) ? void_$2 : f(result.success, exit.cause);
+}));
+/** @internal */
+var onInterrupt$1 = /*#__PURE__*/ dual(2, (self, finalizer) => onErrorFilter(causeFilterInterruptors, finalizer)(self));
+/** @internal */
+var acquireUseRelease$1 = (acquire, use, release) => uninterruptibleMask$1((restore) => flatMap$1(acquire, (a) => onExitPrimitive$1(suspend$3(() => restore(use(a))), (exit) => release(a, exit), true)));
+var infiniteTTL = /*#__PURE__*/ constant(Infinity);
+var makeCachedUnsafe = (self, ttlMillis) => {
+	let expiresAt = 0;
+	let exit;
+	let current;
+	const join = (fiber, run) => {
+		run.awaiters++;
+		onExitUnsafe(fiber, () => {
+			if (--run.awaiters > 0 || run.done) return;
+			if (current === run) current = void 0;
+			return fiberInterrupt(run.fiber);
+		});
+		return fiberJoin(run.fiber);
+	};
+	return [withFiber$1((fiber) => {
+		if (current !== void 0) return fiber === current.fiber ? fiberJoin(current.fiber) : join(fiber, current);
+		if (exit !== void 0 && (expiresAt === Infinity || fiber.getRef(ClockRef).currentTimeMillisUnsafe() < expiresAt)) return exit;
+		exit = void 0;
+		const clock = fiber.getRef(ClockRef);
+		const run = {
+			fiber: new FiberImpl(fiber.context, true, fiber),
+			awaiters: 0,
+			done: false
+		};
+		current = run;
+		const joined = join(fiber, run);
+		run.fiber.evaluate(onExitPrimitive$1(self, (exit_) => {
+			run.done = true;
+			if (current !== run) return;
+			current = void 0;
+			if (exitHasInterrupts(exit_)) return;
+			const duration = ttlMillis(exit_);
+			expiresAt = duration === Infinity ? Infinity : clock.currentTimeMillisUnsafe() + duration;
+			exit = exit_;
+		}));
+		return run.fiber._exit ?? joined;
+	}), sync$1(() => {
+		current = void 0;
+		exit = void 0;
+	})];
+};
+/** @internal */
+var cached$1 = (self) => sync$1(() => makeCachedUnsafe(self, infiniteTTL)[0]);
+/** @internal */
+var interrupt$2 = /*#__PURE__*/ withFiber$1((fiber) => failCause$3(causeInterrupt(fiber.id)));
 /** @internal */
 var uninterruptible = (self) => withFiber$1((fiber) => {
 	if (!fiber.interruptible) return self;
@@ -6526,7 +7410,7 @@ var setInterruptible = /*#__PURE__*/ makePrimitive({
 	op: "SetInterruptible",
 	[contAll](fiber) {
 		fiber.interruptible = this[args];
-		if (fiber._interruptedCause && fiber.interruptible) return () => failCause$2(fiber._interruptedCause);
+		if (fiber._interruptedCause && fiber.interruptible) return () => failCause$3(fiber._interruptedCause);
 	}
 });
 var setInterruptibleTrue = /*#__PURE__*/ setInterruptible(true);
@@ -6534,7 +7418,7 @@ var setInterruptibleFalse = /*#__PURE__*/ setInterruptible(false);
 var setFiberInterruptible = (fiber) => {
 	fiber.interruptible = true;
 	fiber._stack.push(setInterruptibleFalse);
-	if (fiber._interruptedCause) return failCause$2(fiber._interruptedCause);
+	if (fiber._interruptedCause) return failCause$3(fiber._interruptedCause);
 };
 /**
 * Makes the current fiber uninterruptible for the returned effect without an
@@ -6554,7 +7438,7 @@ var interruptible = (self) => withFiber$1((fiber) => {
 	return setFiberInterruptible(fiber) ?? self;
 });
 /** @internal */
-var uninterruptibleMask = (f) => withFiber$1((fiber) => {
+var uninterruptibleMask$1 = (f) => withFiber$1((fiber) => {
 	if (!fiber.interruptible) return f(identity);
 	fiber.interruptible = false;
 	fiber._stack.push(setInterruptibleTrue);
@@ -6566,7 +7450,7 @@ var all$2 = (arg, options) => {
 	const fields = arg;
 	if (options?.discard) return forEach(ownEnumerableKeys(fields).map((key) => fields[key]), options.mode === "result" ? result : identity, options);
 	const f = (effect) => options?.mode === "result" ? result(effect) : effect;
-	return suspend$1(() => {
+	return suspend$3(() => {
 		const keys = ownEnumerableKeys(fields);
 		return map$3(forEach(keys.map((key) => fields[key]), f, { concurrency: options?.concurrency }), (values) => {
 			const out = {};
@@ -6585,7 +7469,7 @@ var all$2 = (arg, options) => {
 	});
 };
 /** @internal */
-var whileLoop = /*#__PURE__*/ makePrimitive({
+var whileLoop$1 = /*#__PURE__*/ makePrimitive({
 	op: "While",
 	[contA](value, fiber) {
 		this[args].step(value);
@@ -6604,7 +7488,7 @@ var whileLoop = /*#__PURE__*/ makePrimitive({
 	}
 });
 /** @internal */
-var forEach = /*#__PURE__*/ dual((args) => typeof args[1] === "function", (iterable, f, options) => suspend$1(() => {
+var forEach = /*#__PURE__*/ dual((args) => typeof args[1] === "function", (iterable, f, options) => suspend$3(() => {
 	const concurrency = resolveConcurrency(options?.concurrency);
 	if (concurrency === 1) return forEachSequential(iterable, f, options);
 	const items = fromIterable$1(iterable);
@@ -6628,7 +7512,7 @@ var forEachSequential = (iterable, f, options) => {
 		const items = iterable;
 		let length = Math.trunc(items.length);
 		if (!(length > 0)) return out ? succeed$4(out) : void_$2;
-		loop = whileLoop({
+		loop = whileLoop$1({
 			while: () => index < length,
 			body: () => f(items[index], index++),
 			step: (b) => {
@@ -6639,7 +7523,7 @@ var forEachSequential = (iterable, f, options) => {
 	} else {
 		const iterator = Reflect.apply(iterate, iterable, noArgs);
 		let state = iterator.next();
-		loop = whileLoop({
+		loop = whileLoop$1({
 			while: () => !state.done,
 			body: () => f(state.value, index++),
 			step: (b) => {
@@ -6708,7 +7592,7 @@ var iterateConcurrentImpl = (options) => {
 							return cb(failDefect(error));
 						}
 						if (result) return cb(result);
-						return suspend$1(() => {
+						return suspend$3(() => {
 							terminal ??= exitVoid;
 							return flatMap$1(fibers ? fiberInterruptAll(fibers) : void_$2, () => terminal?._tag === "Failure" ? terminal : void_$2);
 						});
@@ -6805,7 +7689,7 @@ var forkUnsafe$1 = (parent, effect, immediate = false, daemon = false, uninterru
 };
 var fiberScopeFinalizer = (fiber) => () => withFiber$1((current) => current === fiber ? void_$2 : fiberInterrupt(fiber));
 /** @internal */
-var forkIn = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, scope, options) => withFiber$1((parent) => {
+var forkIn$1 = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, scope, options) => withFiber$1((parent) => {
 	const fiber = scope.state._tag === "Closed" ? new FiberImpl(parent.context, true, parent) : forkUnsafe$1(parent, self, options?.startImmediately, true, options?.uninterruptible);
 	if (!fiber._exit) {
 		if (scope.state._tag !== "Closed") {
@@ -6816,7 +7700,7 @@ var forkIn = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, scope, opt
 	return succeed$4(fiber);
 }));
 /** @internal */
-var forkScoped$1 = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, options) => flatMap$1(scope, (scope) => forkIn(self, scope, options)));
+var forkScoped$1 = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, options) => flatMap$1(scope, (scope) => forkIn$1(self, scope, options)));
 var runFiber = (context, effect, options) => {
 	const fiber = new FiberImpl(context, options?.uninterruptible !== true);
 	fiber.evaluate(effect);
@@ -6837,9 +7721,34 @@ var runFiber = (context, effect, options) => {
 /** @internal */
 var runForkWith$1 = (context) => (effect, options) => runFiber(options?.scheduler ? addUnsafe(context, SchedulerKey, options.scheduler) : context, effect, options);
 /** @internal */
-var runFork$1 = (effect, options) => runFiber(options?.scheduler ? makeUnsafe$5(/* @__PURE__ */ new Map([[SchedulerKey, options.scheduler]])) : empty$4(), effect, options);
+var fiberRunIn = /*#__PURE__*/ dual(2, (self, scope) => {
+	if (self._exit) return self;
+	else if (scope.state._tag === "Closed") {
+		self.interruptUnsafe(self.id);
+		return self;
+	}
+	scopeRemoveFinalizerUnsafe(scope, self);
+	scopeAddFinalizerUnsafe(scope, self, fiberScopeFinalizer(self));
+	self.addObserver(() => scopeRemoveFinalizerUnsafe(scope, self));
+	return self;
+});
 /** @internal */
-var runPromiseExitWith = (context) => {
+var runFork$1 = (effect, options) => runFiber(options?.scheduler ? makeUnsafe$6(/* @__PURE__ */ new Map([[SchedulerKey, options.scheduler]])) : empty$8(), effect, options);
+/** @internal */
+var runCallbackWith$1 = (context) => {
+	const runFork = runForkWith$1(context);
+	return (effect, options) => {
+		const fiber = runFork(effect, options);
+		if (options?.onExit) fiber.addObserver(options.onExit);
+		return (interruptor) => {
+			return fiber.interruptUnsafe(interruptor);
+		};
+	};
+};
+/** @internal */
+var runCallback$1 = /*#__PURE__*/ runCallbackWith$1(/*#__PURE__*/ empty$8());
+/** @internal */
+var runPromiseExitWith$1 = (context) => {
 	const runFork = runForkWith$1(context);
 	return (effect, options) => {
 		const fiber = runFork(effect, options);
@@ -6849,17 +7758,19 @@ var runPromiseExitWith = (context) => {
 	};
 };
 /** @internal */
+var runPromiseExit$1 = /*#__PURE__*/ runPromiseExitWith$1(/*#__PURE__*/ empty$8());
+/** @internal */
 var runPromiseWith$1 = (context) => {
-	const runPromiseExit = runPromiseExitWith(context);
+	const runPromiseExit = runPromiseExitWith$1(context);
 	return (effect, options) => runPromiseExit(effect, options).then((exit) => {
 		if (exit._tag === "Failure") throw causeSquash(exit.cause);
 		return exit.value;
 	});
 };
 /** @internal */
-var runPromise$1 = /*#__PURE__*/ runPromiseWith$1(/*#__PURE__*/ empty$4());
+var runPromise$1 = /*#__PURE__*/ runPromiseWith$1(/*#__PURE__*/ empty$8());
 /** @internal */
-var runSyncExitWith = (context) => {
+var runSyncExitWith$1 = (context) => {
 	const runFork = runForkWith$1(context);
 	return (effect) => {
 		if (effectIsExit(effect)) return effect;
@@ -6870,10 +7781,10 @@ var runSyncExitWith = (context) => {
 	};
 };
 /** @internal */
-var runSyncExit$1 = /*#__PURE__*/ runSyncExitWith(/*#__PURE__*/ empty$4());
+var runSyncExit$1 = /*#__PURE__*/ runSyncExitWith$1(/*#__PURE__*/ empty$8());
 /** @internal */
-var runSyncWith = (context) => {
-	const runSyncExit = runSyncExitWith(context);
+var runSyncWith$1 = (context) => {
+	const runSyncExit = runSyncExitWith$1(context);
 	return (effect) => {
 		const exit = runSyncExit(effect);
 		if (exit._tag === "Failure") throw causeSquash(exit.cause);
@@ -6881,7 +7792,76 @@ var runSyncWith = (context) => {
 	};
 };
 /** @internal */
-var runSync$2 = /*#__PURE__*/ runSyncWith(/*#__PURE__*/ empty$4());
+var runSync$2 = /*#__PURE__*/ runSyncWith$1(/*#__PURE__*/ empty$8());
+var succeedTrue = /*#__PURE__*/ succeed$4(true);
+var succeedFalse = /*#__PURE__*/ succeed$4(false);
+var LatchTypeId = "~effect/Latch";
+var Latch = class {
+	[LatchTypeId] = LatchTypeId;
+	waiters = [];
+	scheduled = void 0;
+	_isOpen;
+	constructor(isOpen) {
+		this._isOpen = isOpen;
+	}
+	scheduleUnsafe(fiber) {
+		if (this.waiters.length === 0) return succeedTrue;
+		if (this.scheduled === void 0) {
+			this.scheduled = this.waiters;
+			fiber.currentDispatcher.scheduleTask(this.flushScheduled, 0);
+		} else for (let i = 0; i < this.waiters.length; i++) this.scheduled.push(this.waiters[i]);
+		this.waiters = [];
+		return succeedTrue;
+	}
+	flushScheduled = () => {
+		if (this.scheduled === void 0) return;
+		const waiters = this.scheduled;
+		this.scheduled = void 0;
+		for (let i = 0; i < waiters.length; i++) waiters[i](exitVoid);
+	};
+	flushWaiters() {
+		const waiters = this.waiters;
+		this.waiters = [];
+		this.flushScheduled();
+		for (let i = 0; i < waiters.length; i++) waiters[i](exitVoid);
+	}
+	open = /*#__PURE__*/ withFiber$1((fiber) => {
+		if (this._isOpen) return succeedFalse;
+		this._isOpen = true;
+		return this.scheduleUnsafe(fiber);
+	});
+	release = /*#__PURE__*/ withFiber$1((fiber) => this._isOpen ? succeedFalse : this.scheduleUnsafe(fiber));
+	openUnsafe() {
+		if (this._isOpen) return false;
+		this._isOpen = true;
+		this.flushWaiters();
+		return true;
+	}
+	await = /*#__PURE__*/ callbackNoSignal((resume) => {
+		if (this._isOpen) return resume(void_$2);
+		this.waiters.push(resume);
+		return sync$1(() => {
+			let index = this.waiters.indexOf(resume);
+			if (index !== -1) this.waiters.splice(index, 1);
+			else if (this.scheduled !== void 0) {
+				index = this.scheduled.indexOf(resume);
+				if (index !== -1) this.scheduled.splice(index, 1);
+			}
+		});
+	}, this);
+	closeUnsafe() {
+		if (!this._isOpen) return false;
+		this._isOpen = false;
+		return true;
+	}
+	close = /*#__PURE__*/ sync$1(() => this.closeUnsafe());
+	whenOpen = (self) => flatMap$1(this.await, () => self);
+	isOpen() {
+		return this._isOpen;
+	}
+};
+/** @internal */
+var makeLatchUnsafe = (open) => new Latch(open ?? false);
 var bigint0$2 = /*#__PURE__*/ BigInt(0);
 var NoopSpanProto = {
 	_tag: "Span",
@@ -6917,12 +7897,12 @@ var makeSpanUnsafe = (fiber, name, options) => {
 	if (disablePropagation) span = noopSpan({
 		name,
 		parent,
-		annotations: add(options?.annotations ?? empty$4(), DisablePropagation, true)
+		annotations: add(options?.annotations ?? empty$8(), DisablePropagation, true)
 	});
 	else {
 		const tracer = fiber.cache.tracer ?? nativeTracer;
 		const clock = fiber.getRef(ClockRef);
-		const timingEnabled = fiber.getRef(TracerTimingEnabled);
+		const timingEnabled = fiber.getRef(TracerTimingEnabled$1);
 		const annotationsFromEnv = fiber.getRef(TracerSpanAnnotations);
 		const linksFromEnv = fiber.getRef(TracerSpanLinks);
 		const level = options?.level ?? fiber.getRef(CurrentTraceLevel);
@@ -6930,7 +7910,7 @@ var makeSpanUnsafe = (fiber, name, options) => {
 		span = tracer.span({
 			name,
 			parent,
-			annotations: options?.annotations ?? empty$4(),
+			annotations: options?.annotations ?? empty$8(),
 			links,
 			startTime: timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0$2,
 			kind: options?.kind ?? "internal",
@@ -6942,10 +7922,46 @@ var makeSpanUnsafe = (fiber, name, options) => {
 	}
 	return span;
 };
+var provideSpanStackFrame = (name, stack) => {
+	stack = typeof stack === "function" ? stack : constUndefined;
+	return updateService(CurrentStackFrame, (parent) => ({
+		name,
+		stack,
+		parent
+	}));
+};
 /** @internal */
 var endSpanUnsafe = (span, exit, clock, timingEnabled) => {
 	if (span.status._tag === "Ended") return;
 	span.end(timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0$2, exit);
+};
+/** @internal */
+var endSpan = (span, exit, clock, timingEnabled) => sync$1(() => endSpanUnsafe(span, exit, clock, timingEnabled));
+/** @internal */
+var useSpan$1 = (name, ...args) => {
+	const options = args.length === 1 ? void 0 : args[0];
+	const evaluate = args[args.length - 1];
+	return withFiber$1((fiber) => {
+		const span = makeSpanUnsafe(fiber, name, options);
+		const clock = fiber.getRef(ClockRef);
+		const timingEnabled = fiber.getRef(TracerTimingEnabled$1);
+		onExitUnsafe(fiber, (exit) => endSpan(span, exit, clock, timingEnabled));
+		return evaluate(span);
+	});
+};
+var provideParentSpan = /*#__PURE__*/ provideService$1(ParentSpan);
+/** @internal */
+var withParentSpan$1 = function() {
+	const dataFirst = isEffect$1(arguments[0]);
+	const span = dataFirst ? arguments[1] : arguments[0];
+	let options = dataFirst ? arguments[2] : arguments[1];
+	let provideStackFrame = identity;
+	if (span._tag === "Span") {
+		options = addSpanStackTrace(options);
+		provideStackFrame = provideSpanStackFrame(span.name, options?.captureStackTrace);
+	}
+	if (dataFirst) return provideParentSpan(provideStackFrame(arguments[0]), span);
+	return (self) => provideParentSpan(provideStackFrame(self), span);
 };
 /** @internal */
 var ClockRef = /*#__PURE__*/ Reference("effect/Clock", { defaultValue: () => new ClockImpl() });
@@ -7250,6 +8266,30 @@ var isDieReason = isDieReason$1;
 */
 var fromReasons = causeFromReasons;
 /**
+* Creates a `Cause` containing a single `Fail` reason with the
+* given typed error.
+*
+* **When to use**
+*
+* Use to construct a cause from an expected typed error.
+*
+* **Example** (Creating a fail cause)
+*
+* ```ts import.meta.vitest
+* import { Cause } from "effect"
+*
+* Cause.fail("Something went wrong") // => Cause.fromReasons([Cause.makeFailReason("Something went wrong")])
+* ```
+*
+* @see {@link die} — for untyped defects
+* @see {@link interrupt} — for fiber interruptions
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var fail$6 = causeFail;
+/**
 * Creates a `Cause` containing a single `Die` reason with the
 * given defect.
 *
@@ -7380,6 +8420,68 @@ var hasInterruptsOnly = hasInterruptsOnly$1;
 * @since 2.0.0
 */
 var map$2 = causeMap;
+/**
+* Collapses a `Cause` into a single `unknown` value, picking the "most
+* important" failure in this order:
+*
+* **When to use**
+*
+* Use to collapse a structured cause to the single value that synchronous and
+* promise runners would throw.
+*
+* **Details**
+*
+* 1. First `Fail` error (the `E` value)
+* 2. First `Die` defect
+* 3. A generic `Error("All fibers interrupted without error")` for interrupt-only causes
+* 4. A generic `Error("Empty cause")` for `empty`
+*
+* This is the function used by `Effect.runPromise` and `Effect.runSync` to
+* decide what to throw.
+*
+* **Gotchas**
+*
+* This function is lossy. Use {@link prettyErrors} or iterate `cause.reasons`
+* when you need all failures.
+*
+* **Example** (Squashing a cause)
+*
+* ```ts import.meta.vitest
+* import { Cause } from "effect"
+*
+* Cause.squash(Cause.fail("error")) // => "error"
+* Cause.squash(Cause.die("defect")) // => "defect"
+* ```
+*
+* @see {@link prettyErrors} — non-lossy conversion to `Array<Error>`
+* @see {@link pretty} — human-readable string rendering
+*
+* @stability stable
+* @category destructors
+* @since 2.0.0
+*/
+var squash = causeSquash;
+/**
+* Returns `true` if the cause contains at least one `Interrupt` reason.
+*
+* **Example** (Checking for interruptions)
+*
+* ```ts import.meta.vitest
+* import { Cause } from "effect"
+*
+* Cause.hasInterrupts(Cause.interrupt(123)) // => true
+* Cause.hasInterrupts(Cause.fail("error")) // => false
+* ```
+*
+* @see {@link hasInterruptsOnly} — `true` only when *all* reasons are interrupts
+* @see {@link hasFails} — check for typed errors
+* @see {@link hasDies} — check for defects
+*
+* @stability stable
+* @category predicates
+* @since 4.0.0
+*/
+var hasInterrupts = hasInterrupts$1;
 /**
 * Returns a `Result` whose success value is the set of defined fiber IDs from
 * the cause's `Interrupt` reasons. If the cause has no `Interrupt`
@@ -7539,7 +8641,7 @@ var succeed$3 = exitSucceed;
 * @category constructors
 * @since 2.0.0
 */
-var failCause$1 = exitFailCause;
+var failCause$2 = exitFailCause;
 /**
 * Creates a failed Exit from a typed error value.
 *
@@ -7662,7 +8764,7 @@ DeferredImpl.prototype = DeferredProto;
 * @category unsafe
 * @since 4.0.0
 */
-var makeUnsafe$4 = () => new DeferredImpl();
+var makeUnsafe$5 = () => new DeferredImpl();
 /**
 * Creates a new `Deferred`.
 *
@@ -7688,7 +8790,7 @@ var makeUnsafe$4 = () => new DeferredImpl();
 * @category constructors
 * @since 2.0.0
 */
-var make$15 = () => sync$1(() => makeUnsafe$4());
+var make$23 = () => sync$1(() => makeUnsafe$5());
 var _await = (self) => callbackNoSignal((resume) => {
 	if (self.effect) return resume(self.effect);
 	self.resumes ??= [];
@@ -7812,7 +8914,93 @@ var doneUnsafe = (self, effect) => {
 * @category completion
 * @since 4.0.0
 */
-var into = /*#__PURE__*/ dual(2, (self, deferred) => uninterruptibleMask((restore) => flatMap$1(exit$1(restore(self)), (exit) => done(deferred, exit))));
+var into = /*#__PURE__*/ dual(2, (self, deferred) => uninterruptibleMask$1((restore) => flatMap$1(exit$1(restore(self)), (exit) => done(deferred, exit))));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/References.js
+/**
+* Context reference for controlling whether tracing is enabled globally. When set to false,
+* spans will not be registered with the tracer and tracing overhead is minimized.
+*
+* **When to use**
+*
+* Use to disable or re-enable span registration in the current context.
+*
+* **Example** (Toggling tracing)
+*
+* ```ts import.meta.vitest
+* import { Effect, References } from "effect"
+*
+* const tracingControl = Effect.gen(function*() {
+*   // Check if tracing is enabled (default is true)
+*   const current = yield* References.TracerEnabled
+*
+*   // Disable tracing globally
+*   const disabled = yield* Effect.provideService(
+*     References.TracerEnabled,
+*     References.TracerEnabled,
+*     false
+*   )
+*
+*   // Re-enable tracing
+*   const enabled = yield* Effect.provideService(
+*     References.TracerEnabled,
+*     References.TracerEnabled,
+*     true
+*   )
+*
+*   return [current, disabled, enabled]
+* })
+*
+* await Effect.runPromise(tracingControl) // => [true, false, true]
+* ```
+*
+* @stability stable
+* @category references
+* @since 4.0.0
+*/
+var TracerEnabled = TracerEnabled$1;
+/**
+* Context reference for controlling whether trace timing is enabled globally. When set
+* to false, spans will not contain timing information (trace time will always
+* be set to zero).
+*
+* **When to use**
+*
+* Use to disable or re-enable timing capture for spans in the current context.
+*
+* **Example** (Toggling trace timing)
+*
+* ```ts import.meta.vitest
+* import { Effect, References } from "effect"
+*
+* const tracingControl = Effect.gen(function*() {
+*   // Check if trace timing is enabled (default is true)
+*   const current = yield* References.TracerTimingEnabled
+*
+*   // Disable trace timing globally
+*   const disabled = yield* Effect.provideService(
+*     References.TracerTimingEnabled,
+*     References.TracerTimingEnabled,
+*     false
+*   )
+*
+*   // Re-enable trace timing
+*   const enabled = yield* Effect.provideService(
+*     References.TracerTimingEnabled,
+*     References.TracerTimingEnabled,
+*     true
+*   )
+*
+*   return [current, disabled, enabled]
+* })
+*
+* await Effect.runPromise(tracingControl) // => [true, false, true]
+* ```
+*
+* @stability stable
+* @category references
+* @since 4.0.0
+*/
+var TracerTimingEnabled = TracerTimingEnabled$1;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Scope.js
 /**
 * Controls how long resources stay open.
@@ -7858,7 +9046,114 @@ var into = /*#__PURE__*/ dual(2, (self, deferred) => uninterruptibleMask((restor
 * @category constructors
 * @since 4.0.0
 */
-var makeUnsafe$3 = scopeMakeUnsafe;
+var makeUnsafe$4 = scopeMakeUnsafe;
+/**
+* Provides a concrete `Scope` to an effect.
+*
+* **When to use**
+*
+* Use to run an effect that requires `Scope` with a scope managed by the
+* caller.
+*
+* **Details**
+*
+* Providing the scope removes the `Scope` requirement from the effect context.
+*
+* **Example** (Providing a scope)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit, Scope } from "effect"
+*
+* const events: Array<string> = []
+* const program = Effect.gen(function*() {
+*   const scope = yield* Scope.Scope
+*   yield* Scope.addFinalizer(scope, Effect.sync(() => events.push("cleanup")))
+*   events.push("working")
+* })
+*
+* const withScope = Effect.gen(function*() {
+*   const scope = yield* Scope.make()
+*   yield* Scope.provide(scope)(program)
+*   yield* Scope.close(scope, Exit.void)
+* })
+*
+* Effect.runSync(withScope)
+* events // => ["working", "cleanup"]
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 4.0.0
+*/
+var provide$3 = provideScope;
+/**
+* Registers an exit-aware finalizer on a scope.
+*
+* **When to use**
+*
+* Use when cleanup needs to know whether the scope closed with success,
+* failure, or interruption.
+*
+* **Details**
+*
+* If the scope is open, the finalizer runs when the scope closes and receives
+* the scope's exit value. If the scope is already closed, the finalizer runs
+* immediately with the stored exit value.
+*
+* **Example** (Adding an exit-aware finalizer)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit, Scope } from "effect"
+*
+* const exits: Array<Exit.Exit<unknown, unknown>> = []
+* const withResource = Effect.gen(function*() {
+*   const scope = yield* Scope.make()
+*   yield* Scope.addFinalizerExit(scope, (exit) => Effect.sync(() => exits.push(exit)))
+*   yield* Scope.close(scope, Exit.void)
+* })
+*
+* Effect.runSync(withResource)
+* exits // => [Exit.void]
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 2.0.0
+*/
+var addFinalizerExit = scopeAddFinalizerExit;
+/**
+* Registers a finalizer effect on a scope.
+*
+* **Details**
+*
+* If the scope is open, the finalizer runs when the scope closes, regardless of
+* whether the scope closes successfully or with an error. If the scope is
+* already closed, the finalizer runs immediately.
+*
+* **Example** (Adding finalizers)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit, Scope } from "effect"
+*
+* const events: Array<string> = []
+* const program = Effect.gen(function*() {
+*   const scope = yield* Scope.make()
+*   yield* Scope.addFinalizer(scope, Effect.sync(() => events.push("cleanup 1")))
+*   yield* Scope.addFinalizer(scope, Effect.sync(() => events.push("cleanup 2")))
+*   yield* Scope.addFinalizer(scope, Effect.sync(() => events.push("cleanup 3")))
+*   events.push("work")
+*   yield* Scope.close(scope, Exit.void)
+* })
+*
+* Effect.runSync(program)
+* events // => ["work", "cleanup 3", "cleanup 2", "cleanup 1"]
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 2.0.0
+*/
+var addFinalizer$1 = scopeAddFinalizer;
 /**
 * Creates a closeable child scope synchronously and registers it with a parent scope.
 *
@@ -7944,14 +9239,14 @@ var forkUnsafe = scopeForkUnsafe;
 */
 var close = scopeClose;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Layer.js
-var TypeId$23 = "~effect/Layer";
+var TypeId$33 = "~effect/Layer";
 var MemoMapTypeId = "~effect/Layer/MemoMap";
 var makeMemoMapEntry = (memoMap, layer) => {
 	const entry = {
 		observers: 0,
-		deferred: makeUnsafe$4(),
-		scope: makeUnsafe$3(),
-		finalizer: (exit) => suspend$1(() => {
+		deferred: makeUnsafe$5(),
+		scope: makeUnsafe$4(),
+		finalizer: (exit) => suspend$3(() => {
 			if (--entry.observers > 0) return void_$2;
 			memoMap.map.delete(layer);
 			return close(entry.scope, exit);
@@ -7966,7 +9261,7 @@ var memoMapObserve = (entry, scope) => {
 	return true;
 };
 var LayerProto = {
-	[TypeId$23]: {
+	[TypeId$33]: {
 		_ROut: identity,
 		_E: identity,
 		_RIn: identity
@@ -8016,7 +9311,7 @@ var fromBuildUnsafe = (build) => {
 */
 var fromBuild = (build) => fromBuildUnsafe((memoMap, scope) => {
 	const layerScope = forkUnsafe(scope);
-	return onExit(build(memoMap, layerScope), (exit) => exit._tag === "Failure" ? close(layerScope, exit) : void_$2);
+	return onExit$2(build(memoMap, layerScope), (exit) => exit._tag === "Failure" ? close(layerScope, exit) : void_$2);
 });
 /**
 * Constructs a `Layer` from a function that uses a `MemoMap` and `Scope` to
@@ -8077,9 +9372,9 @@ var MemoMapImpl = class {
 		return this.parent?.get(layer, scope);
 	}
 	getOrElseMemoize(layer, scope, build) {
-		return suspend$1(() => {
+		return suspend$3(() => {
 			let deferred;
-			return onExitPrimitive(suspend$1(() => {
+			return onExitPrimitive$1(suspend$3(() => {
 				const existing = this.get(layer, scope);
 				if (existing) return existing;
 				const entry = makeMemoMapEntry(this, layer);
@@ -8232,7 +9527,7 @@ var CurrentMemoMap = class CurrentMemoMap extends (/*#__PURE__*/ Service()("effe
 * @category destructors
 * @since 2.0.0
 */
-var buildWithMemoMap = /*#__PURE__*/ dual(3, (self, memoMap, scope) => provideService(map$3(suspend$1(() => self.build(memoMap, scope)), add(CurrentMemoMap, memoMap)), CurrentMemoMap, memoMap));
+var buildWithMemoMap = /*#__PURE__*/ dual(3, (self, memoMap, scope) => provideService$1(map$3(suspend$3(() => self.build(memoMap, scope)), add(CurrentMemoMap, memoMap)), CurrentMemoMap, memoMap));
 /**
 * Builds a layer using an explicit scope.
 *
@@ -8319,8 +9614,8 @@ var buildWithScope = /*#__PURE__*/ dual(2, (self, scope) => withFiber$1((fiber) 
 * @since 2.0.0
 */
 var succeed$2 = function() {
-	if (arguments.length === 1) return (resource) => succeedContext(make$18(arguments[0], resource));
-	return succeedContext(make$18(arguments[0], arguments[1]));
+	if (arguments.length === 1) return (resource) => succeedContext(make$26(arguments[0], resource));
+	return succeedContext(make$26(arguments[0], arguments[1]));
 };
 /**
 * Constructs a layer that provides all services in an already available
@@ -8371,6 +9666,90 @@ var succeed$2 = function() {
 * @since 2.0.0
 */
 var succeedContext = (context) => fromBuildUnsafe(constant(succeed$4(context)));
+/**
+* Constructs a layer from an effect that produces a single service.
+*
+* **When to use**
+*
+* Use when you need to construct a `Layer`-provided service with an `Effect`,
+* dependencies, or scoped resource acquisition.
+*
+* **Details**
+*
+* This allows you to create a `Layer` from an `Effect` that produces a service.
+* The `Effect` is executed in the scope of the layer, allowing for proper
+* resource management.
+*
+* **Example** (Creating a layer from an effect)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer } from "effect"
+*
+* class Database extends Context.Service<Database, {
+*   readonly query: (sql: string) => Effect.Effect<string>
+* }>()("Database") {}
+*
+* const layer = Layer.effect(Database,
+*   Effect.sync(() => ({
+*     query: (sql: string) => Effect.succeed(`Query: ${sql}`)
+*   }))
+* )
+* const program = Database.use((database) => database.query("SELECT 1"))
+* Effect.runSync(Effect.provide(program, layer)) // => "Query: SELECT 1"
+* ```
+*
+* @see {@link effectContext} for effectfully providing multiple services
+* @see {@link effectDiscard} for running construction work without providing services
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var effect = function() {
+	if (arguments.length === 1) return (effect) => effectImpl(arguments[0], effect);
+	return effectImpl(arguments[0], arguments[1]);
+};
+var effectImpl = (service, effect) => effectContext(map$3(effect, (value) => make$26(service, value)));
+/**
+* Constructs a layer from an effect that produces all services in a `Context`.
+*
+* **When to use**
+*
+* Use when you need a `Layer` that effectfully constructs a `Context` with
+* multiple services.
+*
+* **Details**
+*
+* This allows you to create a `Layer` from an effectful computation that
+* returns multiple services. The `Effect` is executed in the scope of the
+* layer.
+*
+* **Example** (Creating a layer from an effectful context)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer } from "effect"
+*
+* class Database extends Context.Service<
+*   Database,
+*   { readonly query: (sql: string) => Effect.Effect<string> }
+* >()("Database") {}
+*
+* const layer = Layer.effectContext(
+*   Effect.succeed(Context.make(Database, {
+*     query: (sql: string) => Effect.succeed(`Query: ${sql}`)
+*   }))
+* )
+* const program = Database.use((database) => database.query("SELECT 1"))
+* Effect.runSync(Effect.provide(program, layer)) // => "Query: SELECT 1"
+* ```
+*
+* @see {@link effect} for effectfully providing a single service
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var effectContext = (effect) => fromBuildMemo((_, scope) => provide$3(effect, scope));
 var mergeAllEffect = (layers, memoMap, scope) => {
 	const parentScope = forkUnsafe(scope, "parallel");
 	return forEach(layers, (layer) => layer.build(memoMap, forkUnsafe(parentScope, "sequential")), { concurrency: layers.length }).pipe(map$3((context) => mergeAll$1(...context)));
@@ -8427,6 +9806,47 @@ var mergeAllEffect = (layers, memoMap, scope) => {
 var mergeAll = (...layers) => fromBuildMemo((memoMap, scope) => mergeAllEffect(layers, memoMap, scope));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Clock.js
 /**
+* Context reference for the active time service. Its default value is a live
+* clock backed by the system clock and JavaScript timers.
+*
+* **When to use**
+*
+* Use when you need to access or provide the full time service, including sleep
+* operations, rather than a single timestamp accessor.
+*
+* **Example** (Accessing the Clock service)
+*
+* ```ts import.meta.vitest
+* import { Clock, Effect } from "effect"
+*
+* const testClock: Clock.Clock = {
+*   currentTimeMillisUnsafe: () => 1_000,
+*   currentTimeMillis: Effect.succeed(1_000),
+*   monotonicTimeNanosUnsafe: () => 1_000_000_000n,
+*   monotonicTimeNanos: Effect.succeed(1_000_000_000n),
+*   currentTimeNanosUnsafe: () => 1_000_000_000n,
+*   currentTimeNanos: Effect.succeed(1_000_000_000n),
+*   sleep: () => Effect.void
+* }
+*
+* const program = Effect.gen(function*() {
+*   const clock = yield* Clock.Clock
+*   return clock.currentTimeMillisUnsafe()
+* })
+*
+* await Effect.runPromise(Effect.provideService(program, Clock.Clock, testClock)) // => 1_000
+* ```
+*
+* @see {@link clockWith} for using the current Clock service inside an effect
+* @see {@link currentTimeMillis} for reading the current time in milliseconds
+* @see {@link currentTimeNanos} for reading the current time in nanoseconds
+*
+* @stability stable
+* @category services
+* @since 2.0.0
+*/
+var Clock = ClockRef;
+/**
 * Returns an Effect that succeeds with the current Unix time in milliseconds.
 *
 * **When to use**
@@ -8468,11 +9888,11 @@ var mergeAll = (...layers) => fromBuildMemo((memoMap, scope) => mergeAllEffect(l
 var currentTimeMillis = currentTimeMillis$1;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/dateTime.js
 /** @internal */
-var TypeId$22 = "~effect/DateTime";
+var TypeId$32 = "~effect/DateTime";
 /** @internal */
 var TimeZoneTypeId = "~effect/DateTime/TimeZone";
-var Proto$7 = {
-	[TypeId$22]: TypeId$22,
+var Proto$10 = {
+	[TypeId$32]: TypeId$32,
 	pipe() {
 		return pipeArguments(this, arguments);
 	},
@@ -8484,7 +9904,7 @@ var Proto$7 = {
 	}
 };
 var ProtoUtc = {
-	...Proto$7,
+	...Proto$10,
 	_tag: "Utc",
 	[symbol$1]() {
 		return number$1(this.epochMilliseconds);
@@ -8497,7 +9917,7 @@ var ProtoUtc = {
 	}
 };
 var ProtoZoned = {
-	...Proto$7,
+	...Proto$10,
 	_tag: "Zoned",
 	[symbol$1]() {
 		return combine(number$1(this.epochMilliseconds))(hash(this.zone));
@@ -8553,7 +9973,7 @@ Object.defineProperties(ProtoZoned, {
 	partsAdjusted: cacheAccessor("partsAdjusted", zonedSlots)
 });
 /** @internal */
-var isDateTime$1 = (u) => hasProperty(u, TypeId$22);
+var isDateTime$1 = (u) => hasProperty(u, TypeId$32);
 /** @internal */
 var toDateUtc$1 = (self) => new Date(self.epochMilliseconds);
 /** @internal */
@@ -8617,6 +10037,46 @@ globalThis.String;
 * @since 4.0.0
 */
 /**
+* Handles `Cause.Done` failures in an effect while leaving ordinary failures
+* in the error channel.
+*
+* **When to use**
+*
+* Use to recover from a `Cause.Done` completion signal in an effect, such as
+* turning a pull leftover value into a successful recovery effect while
+* preserving ordinary failures.
+*
+* **Details**
+*
+* The handler receives the done leftover value and may recover with a new
+* effect. Non-done errors are preserved.
+*
+* @see {@link matchEffect} for handling success, ordinary failure, and done outcomes explicitly
+* @see {@link filterDoneLeftover} for extracting a done leftover from an existing `Cause`
+*
+* @stability stable
+* @category error handling
+* @since 4.0.0
+*/
+var catchDone = /*#__PURE__*/ dual(2, (effect, f) => catchCauseFilter(effect, filterDoneLeftover, (l) => f(l)));
+/**
+* Checks whether a Cause contains any done errors.
+*
+* **When to use**
+*
+* Use when you need to test whether a pull failure cause represents normal
+* completion and only need a boolean result.
+*
+* @see {@link isDoneFailure} for checking a single `Cause.Reason`
+* @see {@link filterDone} for extracting the `Cause.Done` value from a `Cause`
+* @see {@link filterNoDone} for selecting causes with no done failures
+*
+* @stability stable
+* @category predicates
+* @since 4.0.0
+*/
+var isDoneCause = (cause) => cause.reasons.some(isDoneFailure);
+/**
 * Checks whether a `Cause.Reason` is a `Fail` reason whose error is a
 * `Cause.Done` signal.
 *
@@ -8659,8 +10119,51 @@ var filterDone = (cause) => {
 	let hasFailure = false;
 	for (const reason of cause.reasons) if (isDoneFailure(reason)) done ??= reason.error;
 	else if (reason._tag !== "Interrupt") hasFailure = true;
-	if (done === void 0) return fail$7(cause);
-	return hasFailure ? fail$7(fromReasons(cause.reasons.filter((reason) => !isDoneFailure(reason)))) : succeed$5(done);
+	if (done === void 0) return fail$8(cause);
+	return hasFailure ? fail$8(fromReasons(cause.reasons.filter((reason) => !isDoneFailure(reason)))) : succeed$5(done);
+};
+/**
+* Filters a Cause to extract the leftover value from done errors.
+*
+* **When to use**
+*
+* Use to extract only the leftover value carried by a `Cause.Done` completion
+* signal.
+*
+* @stability stable
+* @category filtering
+* @since 4.0.0
+*/
+var filterDoneLeftover = (cause) => {
+	const done = filterDone(cause);
+	return isFailure$1(done) ? done : succeed$5(done.success.value);
+};
+/**
+* Converts a `Cause` into an `Exit`, treating `Cause.Done` as successful
+* completion.
+*
+* **When to use**
+*
+* Use to produce an `Exit` for finalizing a low-level pull workflow when a
+* `Cause.Done` signal should be treated as success and any remaining cause
+* should fail.
+*
+* **Details**
+*
+* If the done signal is the only failure in the cause, its leftover becomes
+* the successful value. Otherwise the non-done cause becomes the failure
+* cause.
+*
+* @see {@link filterDone} for extracting the done signal without converting the cause to an `Exit`
+* @see {@link matchEffect} for handling `Pull` success, failure, and done outcomes directly
+*
+* @stability stable
+* @category converting
+* @since 4.0.0
+*/
+var doneExitFromCause = (cause) => {
+	const halt = filterDone(cause);
+	return !isFailure$1(halt) ? succeed$3(halt.success.value) : failCause$2(halt.failure);
 };
 /**
 * Pattern matches on a Pull, handling success, failure, and done cases.
@@ -8689,7 +10192,7 @@ var filterDone = (cause) => {
 * @category pattern matching
 * @since 4.0.0
 */
-var matchEffect$1 = /*#__PURE__*/ dual(2, (self, options) => matchCauseEffect(self, {
+var matchEffect$1 = /*#__PURE__*/ dual(2, (self, options) => matchCauseEffect$1(self, {
 	onSuccess: options.onSuccess,
 	onFailure: (cause) => {
 		const halt = filterDone(cause);
@@ -8697,7 +10200,7 @@ var matchEffect$1 = /*#__PURE__*/ dual(2, (self, options) => matchCauseEffect(se
 	}
 }));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Schedule.js
-var TypeId$21 = "~effect/Schedule";
+var TypeId$31 = "~effect/Schedule";
 /**
 * Context reference containing metadata for the currently running schedule step.
 *
@@ -8723,7 +10226,7 @@ var CurrentMetadata = /*#__PURE__*/ Reference("effect/Schedule/CurrentMetadata",
 	elapsedSincePrevious: 0
 }) });
 var ScheduleProto = {
-	[TypeId$21]: {
+	[TypeId$31]: {
 		_Out: identity,
 		_In: identity,
 		_Env: identity
@@ -8753,7 +10256,7 @@ var ScheduleProto = {
 * @category guards
 * @since 2.0.0
 */
-var isSchedule = (u) => hasProperty(u, TypeId$21);
+var isSchedule = (u) => hasProperty(u, TypeId$31);
 /**
 * Creates a Schedule from a step function that returns a Pull.
 *
@@ -8873,7 +10376,7 @@ var fromStepWithMetadata = (step) => fromStep(map$3(step, (f) => {
 * @category destructors
 * @since 4.0.0
 */
-var toStep = (schedule) => catchCause$1(schedule.step, (cause) => succeed$4(() => failCause$2(cause)));
+var toStep = (schedule) => catchCause$1(schedule.step, (cause) => succeed$4(() => failCause$3(cause)));
 /**
 * Extracts a step function from a `Schedule` that sleeps for each computed
 * delay and returns metadata for the completed step.
@@ -8898,7 +10401,7 @@ var toStep = (schedule) => catchCause$1(schedule.step, (cause) => succeed$4(() =
 */
 var toStepWithMetadata = (schedule) => clockWith((clock) => map$3(toStep(schedule), (step) => {
 	const metaFn = metadataFn();
-	return (input) => suspend$1(() => {
+	return (input) => suspend$3(() => {
 		const now = clock.currentTimeMillisUnsafe();
 		return flatMap$1(step(now, input), ([output, duration]) => {
 			const meta = metaFn(now, input);
@@ -8934,7 +10437,7 @@ var toStepWithMetadata = (schedule) => clockWith((clock) => map$3(toStep(schedul
 */
 var passthrough$2 = (self) => fromStep(map$3(toStep(self), (step) => (now, input) => matchEffect$1(step(now, input), {
 	onSuccess: (result) => succeed$4([input, result[1]]),
-	onFailure: failCause$2,
+	onFailure: failCause$3,
 	onDone: () => done$1(input)
 })));
 /**
@@ -9008,11 +10511,11 @@ var while_ = /*#__PURE__*/ dual(2, (self, predicate) => fromStep(map$3(toStep(se
 * @category constructors
 * @since 2.0.0
 */
-var forever = /*#__PURE__*/ spaced(zero$1);
+var forever$1 = /*#__PURE__*/ spaced(zero$1);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/layer.js
-var provideLayer = (self, layer, options) => scopedWith((scope) => flatMap$1(options?.local ? buildWithMemoMap(layer, makeMemoMapUnsafe(), scope) : buildWithScope(layer, scope), (context) => provideContext(self, context)));
+var provideLayer = (self, layer, options) => scopedWith((scope) => flatMap$1(options?.local ? buildWithMemoMap(layer, makeMemoMapUnsafe(), scope) : buildWithScope(layer, scope), (context) => provideContext$1(self, context)));
 /** @internal */
-var provide$1 = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, source, options) => isContext(source) ? provideContext(self, source) : provideLayer(self, Array.isArray(source) ? mergeAll(...source) : source, options));
+var provide$2 = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, source, options) => isContext(source) ? provideContext$1(self, source) : provideLayer(self, Array.isArray(source) ? mergeAll(...source) : source, options));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schedule.js
 /** @internal */
 var repeatOrElse = /*#__PURE__*/ dual(3, (self, schedule, orElse) => flatMap$1(toStepWithMetadata(schedule), (step) => {
@@ -9020,18 +10523,18 @@ var repeatOrElse = /*#__PURE__*/ dual(3, (self, schedule, orElse) => flatMap$1(t
 	const loop = (input) => matchEffect$1(step(input), {
 		onSuccess(meta_) {
 			meta = meta_;
-			return flatMap$1(provideService(self, CurrentMetadata, meta), loop);
+			return flatMap$1(provideService$1(self, CurrentMetadata, meta), loop);
 		},
-		onFailure: failCause$2,
+		onFailure: failCause$3,
 		onDone: succeed$4
 	});
-	return catchCauseFilter(flatMap$1(provideService(self, CurrentMetadata, meta), loop), findRecoverableError, (error) => orElse(error, meta.attempt === 0 ? none() : some(meta)));
+	return catchCauseFilter(flatMap$1(provideService$1(self, CurrentMetadata, meta), loop), findRecoverableError, (error) => orElse(error, meta.attempt === 0 ? none() : some(meta)));
 }));
 /** @internal */
 var repeat$1 = /*#__PURE__*/ dual(2, (self, options) => {
-	return repeatOrElse(self, typeof options === "function" ? options(identity) : isSchedule(options) ? options : buildFromOptions(options), fail$6);
+	return repeatOrElse(self, typeof options === "function" ? options(identity) : isSchedule(options) ? options : buildFromOptions(options), fail$7);
 });
-var passthroughForever = /*#__PURE__*/ passthrough$2(forever);
+var passthroughForever = /*#__PURE__*/ passthrough$2(forever$1);
 /** @internal */
 var buildFromOptions = (options) => {
 	let schedule = options.schedule ? passthrough$2(options.schedule) : passthroughForever;
@@ -9047,9 +10550,9 @@ var buildFromOptions = (options) => {
 	return schedule;
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/MutableHashMap.js
-var TypeId$20 = "~effect/MutableHashMap";
+var TypeId$30 = "~effect/MutableHashMap";
 var MutableHashMapProto = {
-	[TypeId$20]: TypeId$20,
+	[TypeId$30]: TypeId$30,
 	[Symbol.iterator]() {
 		return this.backing[Symbol.iterator]();
 	},
@@ -9101,7 +10604,7 @@ var MutableHashMapProto = {
 * @category constructors
 * @since 2.0.0
 */
-var empty$1 = () => {
+var empty$5 = () => {
 	const self = Object.create(MutableHashMapProto);
 	self.backing = /* @__PURE__ */ new Map();
 	self.buckets = /* @__PURE__ */ new Map();
@@ -9225,7 +10728,7 @@ var has = /*#__PURE__*/ dual(2, (self, key) => isSome(get(self, key)));
 * @category mutations
 * @since 2.0.0
 */
-var set = /*#__PURE__*/ dual(3, (self, key, value) => {
+var set$1 = /*#__PURE__*/ dual(3, (self, key, value) => {
 	if (self.backing.has(key) || isSimpleKey(key)) {
 		self.backing.set(key, value);
 		return self;
@@ -9290,7 +10793,7 @@ var getRefKey = (bucket, key) => {
 * @category mutations
 * @since 2.0.0
 */
-var remove = /*#__PURE__*/ dual(2, (self, key_) => {
+var remove$1 = /*#__PURE__*/ dual(2, (self, key_) => {
 	if (isSimpleKey(key_)) {
 		self.backing.delete(key_);
 		return self;
@@ -9455,6 +10958,32 @@ var isEffect = isEffect$1;
 * @since 2.0.0
 */
 var all$1 = all$2;
+/**
+* Executes a body effect repeatedly while a condition holds true.
+*
+* **Example** (Repeating an effectful loop)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* let counter = 0
+*
+* const program = Effect.whileLoop({
+*   while: () => counter < 5,
+*   body: () => Effect.sync(() => ++counter),
+*   step: (n) => void output.push(`Current count: ${n}`)
+* })
+*
+* await Effect.runPromise(program)
+* output // => ["Current count: 1", "Current count: 2", "Current count: 3", "Current count: 4", "Current count: 5"]
+* ```
+*
+* @stability stable
+* @category repetition
+* @since 2.0.0
+*/
+var whileLoop = whileLoop$1;
 /**
 * Creates an `Effect` that represents an asynchronous computation guaranteed to
 * succeed.
@@ -9707,7 +11236,7 @@ var succeed$1 = succeed$4;
 * @category constructors
 * @since 2.0.0
 */
-var suspend = suspend$1;
+var suspend$2 = suspend$3;
 /**
 * Creates an `Effect` that represents a synchronous side-effectful computation.
 *
@@ -9889,7 +11418,7 @@ var gen = gen$1;
 * @category constructors
 * @since 2.0.0
 */
-var fail$4 = fail$6;
+var fail$4 = fail$7;
 /**
 * Creates an `Effect` that represents a failure with a specific `Cause`.
 *
@@ -9920,7 +11449,7 @@ var fail$4 = fail$6;
 * @category constructors
 * @since 2.0.0
 */
-var failCause = failCause$2;
+var failCause$1 = failCause$3;
 /**
 * Creates an `Effect` that represents a failure with a `Cause` computed lazily.
 *
@@ -10109,6 +11638,31 @@ var fromResult = fromResult$1;
 */
 var flatMap = flatMap$1;
 /**
+* Flattens an `Effect` that produces another `Effect` into a single effect.
+*
+* **Example** (Flattening nested effects)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* const nested = Effect.succeed(Effect.succeed("hello"))
+*
+* const program = Effect.gen(function*() {
+*   const value = yield* Effect.flatten(nested)
+*   yield* Effect.sync(() => { output.push(value) })
+* })
+*
+* Effect.runSync(program)
+* output // => ["hello"]
+* ```
+*
+* @stability stable
+* @category sequencing
+* @since 2.0.0
+*/
+var flatten = flatten$1;
+/**
 * Runs this effect and then runs another effect, optionally using the first
 * effect's success value to choose the next effect.
 *
@@ -10192,6 +11746,59 @@ var flatMap = flatMap$1;
 */
 var andThen = andThen$1;
 /**
+* Runs a side effect with the result of an effect without changing the original
+* value.
+*
+* **When to use**
+*
+* Use when you need to run an effectful observation, such as logging or
+* tracking, while passing the original success value to the next step.
+*
+* **Details**
+*
+* `tap` works similarly to `flatMap`, but it ignores the result of the function
+* passed to it. The value from the previous effect remains available for the
+* next part of the chain. Note that if the side effect fails, the entire chain
+* will fail too.
+*
+* **Example** (Logging a step in a pipeline)
+*
+* ```ts import.meta.vitest
+* import { Data, Effect, pipe } from "effect"
+* const output: Array<unknown> = []
+*
+* class DiscountRateError extends Data.TaggedError("DiscountRateError")<{}> {}
+*
+* // Function to apply a discount safely to a transaction amount
+* const applyDiscount = (
+*   total: number,
+*   discountRate: number
+* ): Effect.Effect<number, DiscountRateError> =>
+*   discountRate === 0
+*     ? Effect.fail(new DiscountRateError())
+*     : Effect.succeed(total - (total * discountRate) / 100)
+*
+* // Simulated asynchronous task to fetch a transaction amount from database
+* const fetchTransactionAmount = Effect.promise(() => Promise.resolve(100))
+*
+* const finalAmount = pipe(
+*   fetchTransactionAmount,
+*   // Log the fetched transaction amount
+*   Effect.tap((amount) => Effect.sync(() => { output.push(`Apply a discount to: ${amount}`) })),
+*   // `amount` is still available!
+*   Effect.flatMap((amount) => applyDiscount(amount, 5))
+* )
+*
+* void output.push(await Effect.runPromise(finalAmount))
+* output // => ["Apply a discount to: 100", 95]
+* ```
+*
+* @stability stable
+* @category sequencing
+* @since 2.0.0
+*/
+var tap = tap$1;
+/**
 * Converts success to `Option.some` and failure to `Option.none`.
 *
 * **When to use**
@@ -10237,6 +11844,48 @@ var andThen = andThen$1;
 * @since 2.0.0
 */
 var option$1 = option$2;
+/**
+* Transforms an effect to encapsulate both failure and success using the `Exit`
+* data type.
+*
+* **When to use**
+*
+* Use when you need to inspect the full outcome, including typed failures, defects,
+* and interruptions.
+*
+* **Details**
+*
+* `exit` wraps an effect's success or failure inside an `Exit` type, allowing
+* you to handle both cases explicitly.
+*
+* If the running fiber is interrupted in an interruptible region, `exit`
+* does not turn that interruption into an `Exit` value.
+*
+* **Example** (Capturing completion as Exit)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit } from "effect"
+*
+* const success = Effect.succeed(42)
+* const failure = Effect.fail("Something went wrong")
+*
+* const program1 = Effect.exit(success)
+* const program2 = Effect.exit(failure)
+*
+* Effect.runSync(program1) // => Exit.succeed(42)
+*
+* Effect.runSync(program2) // => Exit.fail("Something went wrong")
+* ```
+*
+* @see {@link catchCause} for fiber interruption versus interruption in a cause
+* @see {@link option} for a version that uses `Option` instead.
+* @see {@link result} for a version that uses `Result` instead.
+*
+* @stability stable
+* @category error handling
+* @since 2.0.0
+*/
+var exit = exit$1;
 /**
 * Transforms the value inside an effect by applying a function to it.
 *
@@ -10405,6 +12054,50 @@ var catch_ = catch_$1;
 * @since 4.0.0
 */
 var catchCause = catchCause$1;
+/**
+* Transforms the failure value of an effect without changing its success value.
+*
+* **When to use**
+*
+* Use to translate an `Effect`'s typed failures while leaving successful values
+* unchanged.
+*
+* **Details**
+*
+* Only the failure channel is transformed. The success channel and requirements
+* are preserved.
+*
+* Maps every typed error in the cause, preserving defects, interrupts and
+* reason order. Unlike typed recovery, mapping does not convert errors to defects.
+*
+* **Example** (Transforming the error channel)
+*
+* ```ts import.meta.vitest
+* import { Data, Effect } from "effect"
+*
+* class TaskError extends Data.TaggedError("TaskError")<{ readonly message: string }> {}
+*
+* //      ┌─── Effect<number, string, never>
+* //      ▼
+* const simulatedTask = Effect.fail("Oh no!").pipe(Effect.as(1))
+*
+* //      ┌─── Effect<number, TaskError, never>
+* //      ▼
+* const mapped = Effect.mapError(
+*   simulatedTask,
+*   (message) => new TaskError({ message })
+* )
+* Effect.runSync(Effect.flip(mapped)).message // => "Oh no!"
+* ```
+*
+* @see {@link map} for a version that operates on the success channel.
+* @see {@link mapBoth} for a version that operates on both channels.
+*
+* @stability stable
+* @category error handling
+* @since 2.0.0
+*/
+var mapError = mapError$1;
 /**
 * Converts typed failures from the error channel into defects, removing the
 * error type from the returned effect.
@@ -10590,6 +12283,70 @@ var timeoutOption = timeoutOption$1;
 */
 var sleep = sleep$1;
 /**
+* Handles failures with access to the cause and allows performing side effects.
+*
+* **When to use**
+*
+* Use when you need to fold an `Effect` with effectful success handlers and
+* `Cause`-aware failure handlers.
+*
+* **Details**
+*
+* The `matchCauseEffect` function works similarly to {@link matchCause}, but it
+* also allows you to perform additional side effects based on the failure
+* cause. This function provides access to the complete cause of the failure,
+* making it possible to differentiate between various failure types, and allows
+* you to respond accordingly while performing side effects (like logging or
+* other operations).
+*
+* The failure handler is skipped if the running fiber is interrupted in an
+* interruptible region.
+*
+* **Example** (Effectfully matching on causes)
+*
+* ```ts import.meta.vitest
+* import { Cause, Data, Effect, Result } from "effect"
+* const output: Array<unknown> = []
+*
+* class TaskError extends Data.TaggedError("TaskError")<{ readonly message: string }> {}
+*
+* const task = Effect.fail(new TaskError({ message: "Task failed" }))
+*
+* const program = Effect.matchCauseEffect(task, {
+*   onFailure: (cause) =>
+*     Effect.gen(function*() {
+*       if (Cause.hasFails(cause)) {
+*         const error = Cause.findError(cause)
+*         if (Result.isSuccess(error)) {
+*           yield* Effect.sync(() => { output.push(`Handling error: ${error.success.message}`) })
+*         }
+*         return "recovered from error"
+*       } else {
+*         yield* Effect.sync(() => { output.push("Handling interruption or defect") })
+*         return "recovered from interruption/defect"
+*       }
+*     }),
+*   onSuccess: (value) =>
+*     Effect.gen(function*() {
+*       yield* Effect.sync(() => { output.push(`Success: ${value}`) })
+*       return `processed ${value}`
+*     })
+* })
+*
+* void output.push(Effect.runSync(program))
+* output // => ["Handling error: Task failed", "recovered from error"]
+* ```
+*
+* @see {@link catchCause} for fiber interruption versus interruption in a cause
+* @see {@link matchCause} if you don't need side effects and only want to handle the result or failure.
+* @see {@link matchEffect} if you don't need to handle the cause of the failure.
+*
+* @stability stable
+* @category pattern matching
+* @since 2.0.0
+*/
+var matchCauseEffect = matchCauseEffect$1;
+/**
 * Handles both success and failure by running effectful handlers.
 *
 * **When to use**
@@ -10701,6 +12458,65 @@ var matchEffect = matchEffect$2;
 */
 var context = context$1;
 /**
+* Transforms the current context using the provided function.
+*
+* **When to use**
+*
+* Use to derive an effect from the complete `Context`.
+*
+* **Details**
+*
+* This function allows you to access the complete context and perform
+* computations based on all available services. This is useful when you need
+* to conditionally execute logic based on what services are available.
+*
+* **Example** (Deriving values from the context)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Option } from "effect"
+* const output: Array<unknown> = []
+*
+* const Logger = Context.Service<{
+*   log: (msg: string) => void
+* }>("Logger")
+* const Cache = Context.Service<{
+*   get: (key: string) => string | null
+* }>("Cache")
+*
+* const program = Effect.contextWith((services: Context.Context<Context.Service.Identifier<typeof Cache>>) => {
+*   const cacheOption = Context.getOption(services, Cache)
+*   const hasCache = Option.isSome(cacheOption)
+*
+*   if (hasCache) {
+*     return Effect.gen(function*() {
+*       const cache = yield* Effect.service(Cache)
+*       yield* Effect.sync(() => { output.push("Using cached data") })
+*       return cache.get("user:123") || "default"
+*     })
+*   } else {
+*     return Effect.gen(function*() {
+*       yield* Effect.sync(() => { output.push("No cache available, using fallback") })
+*       return "fallback data"
+*     })
+*   }
+* })
+*
+* const withCache = Effect.provideService(program, Cache, {
+*   get: () => "cached_value"
+* })
+* void output.push(Effect.runSync(withCache))
+* output // => ["Using cached data", "cached_value"]
+* ```
+*
+* @see {@link context} for reading the complete context as a value
+* @see {@link service} for reading one service from the context
+*
+* @stability stable
+* @category accessors
+* @since 2.0.0
+*/
+var contextWith = contextWith$1;
+/**
 * Provides dependencies to an effect using layers or a context. A layer already
 * built by an enclosing `provide` or runtime is reused. Sibling `provide` calls
 * build their own copies. Use `options.local` to build a fresh layer subtree.
@@ -10734,7 +12550,145 @@ var context = context$1;
 * @category providing services
 * @since 2.0.0
 */
-var provide = provide$1;
+var provide$1 = provide$2;
+/**
+* Provides a context to an effect, fulfilling its service requirements.
+*
+* **Details**
+*
+* This function provides multiple services at once by supplying a context
+* that contains all the required services. It removes the provided services
+* from the effect's requirements, making them available to the effect.
+*
+* **Example** (Providing a complete context)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* // Define service keys
+* const Logger = Context.Service<{
+*   log: (msg: string) => void
+* }>("Logger")
+* const Database = Context.Service<{
+*   query: (sql: string) => string
+* }>("Database")
+*
+* // Create a context with multiple services
+* const context = Context.make(Logger, { log: (message) => { output.push(message) } })
+*   .pipe(Context.add(Database, { query: () => "result" }))
+*
+* // An effect that requires both services
+* const program = Effect.gen(function*() {
+*   const logger = yield* Effect.service(Logger)
+*   const db = yield* Effect.service(Database)
+*   logger.log("Querying database")
+*   return db.query("SELECT * FROM users")
+* })
+*
+* const provided = Effect.provideContext(program, context)
+* void output.push(Effect.runSync(provided))
+* output // => ["Querying database", "result"]
+* ```
+*
+* @stability stable
+* @category providing services
+* @since 4.0.0
+*/
+var provideContext = provideContext$1;
+/**
+* Provides part of the required context while leaving the rest unchanged.
+*
+* **Details**
+*
+* This function allows you to transform the context required by an effect,
+* providing part of the context and leaving the rest to be fulfilled later.
+*
+* **Example** (Updating the context before running)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect } from "effect"
+*
+* // Define services
+* const Logger = Context.Service<{
+*   log: (msg: string) => void
+* }>("Logger")
+* const Config = Context.Service<{
+*   name: string
+* }>("Config")
+*
+* const program = Effect.service(Config).pipe(
+*   Effect.map((config) => `Hello ${config.name}!`)
+* )
+*
+* // Transform services by providing Config while keeping Logger requirement
+* const configured = program.pipe(
+*   Effect.updateContext((context: Context.Context<Context.Service.Identifier<typeof Logger>>) =>
+*     Context.add(context, Config, { name: "World" })
+*   )
+* )
+*
+* // The effect now requires only Logger service
+* const result = Effect.provideService(configured, Logger, {
+*   log: () => {}
+* })
+* Effect.runSync(result) // => "Hello World!"
+* ```
+*
+* @stability stable
+* @category providing services
+* @since 4.0.0
+*/
+var updateContext$1 = updateContext$2;
+/**
+* Provides one concrete service implementation to an effect.
+*
+* **When to use**
+*
+* Use to satisfy one service requirement with an already-built implementation.
+*
+* **Details**
+*
+* The service requirement identified by the `Context.Key` is removed from the
+* effect requirements after the implementation is provided.
+*
+* **Example** (Providing a service value)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* // Define a service for configuration
+* const Config = Context.Service<{
+*   apiUrl: string
+*   timeout: number
+* }>("Config")
+*
+* const fetchData = Effect.gen(function*() {
+*   const config = yield* Effect.service(Config)
+*   yield* Effect.sync(() => { output.push(`Fetching from: ${config.apiUrl}`) })
+*   yield* Effect.sync(() => { output.push(`Timeout: ${config.timeout}ms`) })
+*   return "data"
+* })
+*
+* // Provide the service implementation
+* const program = Effect.provideService(fetchData, Config, {
+*   apiUrl: "https://api.example.com",
+*   timeout: 5000
+* })
+*
+* void output.push(Effect.runSync(program))
+* output // => ["Fetching from: https://api.example.com", "Timeout: 5000ms", "data"]
+* ```
+*
+* @see {@link provide} for providing multiple layers to an effect.
+* @see {@link provideServiceEffect} for acquiring the service implementation effectfully.
+* @see {@link provideContext} for providing a complete context.
+* @stability stable
+* @category providing services
+* @since 2.0.0
+*/
+var provideService = provideService$1;
 /**
 * Runs an effect with a scope that closes when the effect completes.
 *
@@ -10971,7 +12925,7 @@ var acquireUseRelease = acquireUseRelease$1;
 * @category resource management
 * @since 2.0.0
 */
-var addFinalizer = addFinalizer$1;
+var addFinalizer = addFinalizer$2;
 /**
 * Returns an effect that, if this effect _starts_ execution, then the
 * specified `finalizer` is guaranteed to be executed, whether this effect
@@ -11011,7 +12965,157 @@ var addFinalizer = addFinalizer$1;
 * @category resource management
 * @since 2.0.0
 */
-var ensuring = ensuring$1;
+var ensuring$2 = ensuring$3;
+/**
+* Runs the specified effect if this effect fails, providing the error to the
+* effect if it exists. The provided effect will not be interrupted.
+*
+* **Example** (Running cleanup on failure)
+*
+* ```ts import.meta.vitest
+* import { Cause, Data, Effect, Exit } from "effect"
+* const output: Array<unknown> = []
+*
+* class TaskError extends Data.TaggedError("TaskError")<{ readonly message: string }> {}
+*
+* const error = new TaskError({ message: "Something went wrong" })
+* const task = Effect.fail(error)
+*
+* const program = Effect.onError(
+*   task,
+*   (cause) => Effect.sync(() => { output.push(`Cleanup on error: ${Cause.squash(cause)}`) })
+* )
+*
+* void output.push(Effect.runSyncExit(program))
+* output // => ["Cleanup on error: TaskError: Something went wrong", Exit.fail(error)]
+* ```
+*
+* @stability stable
+* @category resource management
+* @since 2.0.0
+*/
+var onError = onError$1;
+/**
+* Runs an optional finalizer with the effect's `Exit` value when the effect
+* completes.
+*
+* **When to use**
+*
+* Use when you are building a low-level `Effect` operator that must inspect the
+* source effect's `Exit`, may skip finalization by returning `undefined`, or
+* must choose whether finalization is forced into an uninterruptible region.
+*
+* **Details**
+*
+* This low-level operator preserves the source effect's result unless the
+* finalizer fails. If both the source effect and the finalizer fail, the two
+* causes are merged. Prefer `onExit` for normal cleanup logic.
+*
+* @see {@link onExit} for ordinary exit-aware cleanup whose finalizer always returns an effect
+*
+* @stability stable
+* @category resource management
+* @since 4.0.0
+*/
+var onExitPrimitive = onExitPrimitive$1;
+/**
+* Ensures that a cleanup function runs whether this effect succeeds, fails, or
+* is interrupted.
+*
+* **Details**
+*
+* If both the effect and the cleanup function fail, the two causes are merged.
+*
+* Cleanup runs in an uninterruptible region. `Fiber.interrupt` waits for it
+* to finish. Wrap a part of cleanup in `Effect.interruptible` to allow that
+* part to be interrupted.
+*
+* **Gotchas**
+*
+* If interruption is already pending, a part of cleanup wrapped in
+* `Effect.interruptible` is interrupted before it starts.
+*
+* **Example** (Observing every exit)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit } from "effect"
+* const output: Array<unknown> = []
+*
+* const task = Effect.succeed(42)
+*
+* const program = Effect.onExit(task, (exit) =>
+*   Effect.sync(() => { output.push(
+*     Exit.isSuccess(exit)
+*       ? `Task succeeded with: ${exit.value}`
+*       : `Task failed: ${Exit.isFailure(exit) ? exit.cause : "interrupted"}`
+*   ) }))
+*
+* void output.push(Effect.runSync(program))
+* output // => ["Task succeeded with: 42", 42]
+* ```
+*
+* @stability stable
+* @category resource management
+* @since 2.0.0
+*/
+var onExit$1 = onExit$2;
+/**
+* Returns an effect that lazily computes a result and caches it for subsequent
+* evaluations.
+*
+* **When to use**
+*
+* Use when you need an expensive or time-consuming operation to be evaluated
+* once and reused by later callers.
+*
+* **Details**
+*
+* This function wraps an effect and ensures that its result is computed only
+* once. Once the result is computed, it is cached, meaning that subsequent
+* evaluations of the same effect will return the cached result without
+* re-executing the logic.
+*
+* Concurrent callers share the pending computation, which is interrupted only
+* once every caller waiting on it has been interrupted. Interrupted
+* computations are never cached, so the next evaluation starts a fresh
+* computation.
+*
+* **Example** (Memoizing an effect until invalidated)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+* const output: Array<unknown> = []
+* const record = (value: unknown) => Effect.sync(() => { output.push(value) })
+*
+* let i = 1
+* const expensiveTask = Effect.sync(() => {
+*   void output.push("expensive task...")
+*   return `result ${i++}`
+* })
+*
+* const program = Effect.gen(function*() {
+*   void output.push("non-cached version:")
+*   yield* expensiveTask.pipe(Effect.andThen(record))
+*   yield* expensiveTask.pipe(Effect.andThen(record))
+*   void output.push("cached version:")
+*   const cached = yield* Effect.cached(expensiveTask)
+*   yield* cached.pipe(Effect.andThen(record))
+*   yield* cached.pipe(Effect.andThen(record))
+* })
+*
+* await Effect.runPromise(program)
+* output // => ["non-cached version:", "expensive task...", "result 1", "expensive task...", "result 2", "cached version:", "expensive task...", "result 3", "result 3"]
+* ```
+*
+* @see {@link cachedWithTTL} for a similar function that includes a
+* time-to-live duration for the cached value.
+* @see {@link cachedInvalidateWithTTL} for a similar function that includes an
+* additional effect for manually invalidating the cached value.
+* @stability stable
+* @category caching
+* @since 2.0.0
+*/
+var cached = cached$1;
 /**
 * Fails with an `Interrupt` reason that names the current fiber. This does not
 * request interruption of the fiber itself, so a cause handler can recover.
@@ -11036,6 +13140,94 @@ var ensuring = ensuring$1;
 * @since 2.0.0
 */
 var interrupt$1 = interrupt$2;
+/**
+* Runs the specified finalizer effect if this effect is interrupted.
+*
+* **Details**
+*
+* Like {@link onExit} cleanup, the finalizer runs in an uninterruptible region.
+*
+* **Example** (Running cleanup on interruption)
+*
+* ```ts import.meta.vitest
+* import { Effect, Fiber } from "effect"
+* const output: Array<unknown> = []
+*
+* const task = Effect.forever(Effect.succeed("working..."))
+*
+* const program = Effect.onInterrupt(
+*   task,
+*   () => Effect.sync(() => { output.push("Task was interrupted, cleaning up...") })
+* )
+*
+* const fiber = Effect.runFork(program)
+* await Effect.runPromise(Fiber.interrupt(fiber))
+* output // => ["Task was interrupted, cleaning up..."]
+* ```
+*
+* @stability stable
+* @category interruption
+* @since 2.0.0
+*/
+var onInterrupt = onInterrupt$1;
+/**
+* Disables interruption and provides a restore function to restore the
+* interruptible state within the effect.
+*
+* **Details**
+*
+* `restore(effect)` runs `effect` in the surrounding region. If that region
+* was interruptible, a pending interruption takes effect before `effect`
+* starts; if it was uninterruptible, the request remains pending.
+*
+* **Example** (Restoring interruption in protected regions)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* const program = Effect.uninterruptibleMask((restore) =>
+*   Effect.gen(function*() {
+*     yield* Effect.sync(() => { output.push("Uninterruptible phase...") })
+*     // Restore interruptibility for this part
+*     yield* restore(
+*       Effect.gen(function*() {
+*         yield* Effect.sync(() => { output.push("Interruptible phase...") })
+*       })
+*     )
+*
+*     yield* Effect.sync(() => { output.push("Back to uninterruptible") })
+*   })
+* )
+*
+* Effect.runSync(program)
+* output // => ["Uninterruptible phase...", "Interruptible phase...", "Back to uninterruptible"]
+* ```
+*
+* @see {@link uninterruptible} for how regions defer interruption
+*
+* @stability stable
+* @category interruption
+* @since 2.0.0
+*/
+var uninterruptibleMask = uninterruptibleMask$1;
+/**
+* Repeats this effect forever (until the first error).
+*
+* **Example** (Repeating forever)
+*
+* ```ts import.meta.vitest
+* import { Effect, Option } from "effect"
+*
+* const program = Effect.forever(Effect.never).pipe(Effect.timeoutOption(0))
+* await Effect.runPromise(program) // => Option.none()
+* ```
+*
+* @stability stable
+* @category repetition
+* @since 2.0.0
+*/
+var forever = forever$2;
 /**
 * Repeats an effect based on a specified schedule or until the first failure.
 *
@@ -11121,6 +13313,54 @@ var interrupt$1 = interrupt$2;
 */
 var repeat = repeat$1;
 /**
+* Create a new span for tracing, and automatically close it when the effect
+* completes.
+*
+* **Details**
+*
+* The span is not added to the current span stack, so no child spans will be
+* created for it.
+*
+* **Example** (Running an effect with a standalone span)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const program = Effect.useSpan(
+*   "user-operation",
+*   (span) => Effect.succeed(`${span.name}: success`)
+* )
+* Effect.runSync(program) // => "user-operation: success"
+* ```
+*
+* @stability stable
+* @category tracing
+* @since 2.0.0
+*/
+var useSpan = useSpan$1;
+/**
+* Adds the provided span to the current span stack.
+*
+* **Example** (Setting a parent span)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const span = yield* Effect.makeSpan("parent-span")
+*   const childTask = Effect.succeed("child operation")
+*   yield* Effect.withParentSpan(childTask, span)
+*   return "completed"
+* })
+* Effect.runSync(program) // => "completed"
+* ```
+*
+* @stability stable
+* @category tracing
+* @since 2.0.0
+*/
+var withParentSpan = withParentSpan$1;
+/**
 * Forks this effect into a child fiber and returns its handle.
 *
 * **Details**
@@ -11174,6 +13414,61 @@ var repeat = repeat$1;
 * @since 4.0.0
 */
 var forkChild = forkChild$1;
+/**
+* Forks the effect in the specified scope. The fiber will be interrupted
+* when the scope is closed.
+*
+* **Details**
+*
+* The scope owns the fiber, not the forker: it can outlive the forker's
+* completion or interruption. Closing the scope from another fiber interrupts
+* it and waits for completion, including finalizers.
+*
+* Forking and registration are interruption-safe: interrupting the forker
+* cannot leave the new fiber outside the scope. If the scope is already
+* closed, the effect is not started and the returned fiber is interrupted.
+*
+* Fork options:
+*
+* - `startImmediately` defaults to `false`: the fork returns before the new
+*   fiber runs, without promising a scheduler turn. With `true`, the fiber
+*   runs synchronously until it suspends, yields, or completes before the fork
+*   returns.
+* - `uninterruptible` defaults to `false`, even in an uninterruptible caller.
+*   With `true`, the fiber starts uninterruptible: `Fiber.interrupt` waits for
+*   completion without replacing its result. Explicit `Effect.interruptible`
+*   regions can still be interrupted. `"inherit"` copies the caller's
+*   interruptibility at the fork.
+*
+* **Gotchas**
+*
+* A fiber that closes its own scope is not interrupted or awaited by that
+* close. An uninterruptible fiber can delay scope closure.
+*
+* **Example** (Forking into a supplied scope)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const task = Effect.never
+*
+* const program = Effect.scoped(
+*   Effect.gen(function*() {
+*     const scope = yield* Effect.scope
+*     const fiber = yield* Effect.forkIn(task, scope)
+*     // Fiber will be interrupted when scope closes
+*     return "done"
+*   })
+* )
+*
+* await Effect.runPromise(program) // => "done"
+* ```
+*
+* @stability stable
+* @category forking
+* @since 2.0.0
+*/
+var forkIn = forkIn$1;
 /**
 * Forks the fiber in a `Scope`, interrupting it when the scope is closed.
 *
@@ -11316,6 +13611,98 @@ var runFork = runFork$1;
 */
 var runForkWith = runForkWith$1;
 /**
+* Forks an effect with the provided services, registers `onExit` as a fiber observer, and returns an interruptor.
+*
+* **When to use**
+*
+* Use when embedding an effect into callback-style code with explicit services
+* and a synchronous interruptor.
+*
+* **Details**
+*
+* The returned interruptor calls `fiber.interruptUnsafe`, optionally with an interruptor id.
+*
+* **Example** (Running with services and a callback)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* interface Logger {
+*   log: (message: string) => Effect.Effect<void>
+* }
+*
+* const Logger = Context.Service<Logger>("Logger")
+*
+* const services = Context.make(Logger, {
+*   log: (message) => Effect.sync(() => { output.push(message) })
+* })
+*
+* const program = Effect.gen(function*() {
+*   const logger = yield* Logger
+*   yield* logger.log("Started")
+*   return "done"
+* })
+*
+* await new Promise<void>((resolve) => {
+*   Effect.runCallbackWith(services)(program, {
+*     onExit: (exit) => {
+*       void output.push(exit._tag)
+*       resolve()
+*     }
+*   })
+* })
+* output // => ["Started", "Success"]
+* ```
+*
+* @stability stable
+* @category running
+* @since 4.0.0
+*/
+var runCallbackWith = runCallbackWith$1;
+/**
+* Runs an effect asynchronously, registering `onExit` as a fiber observer and
+* returning an interruptor.
+*
+* **Details**
+*
+* The interruptor calls `fiber.interruptUnsafe` with the optional interruptor
+* id.
+*
+* **Example** (Running with a callback)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit } from "effect"
+* const output: Array<unknown> = []
+*
+* const program = Effect.gen(function*() {
+*   yield* Effect.sync(() => { output.push("working") })
+*   return "done"
+* })
+*
+* await new Promise<void>((resolve) => {
+*   Effect.runCallback(program, {
+*     onExit: (exit) => {
+*       Effect.runSync(
+*         Exit.match(exit, {
+*           onFailure: () => Effect.sync(() => { output.push("failed") }),
+*           onSuccess: (value) => Effect.sync(() => { output.push(`success: ${value}`) })
+*         })
+*       )
+*       resolve()
+*     }
+*   })
+* })
+*
+* output // => ["working", "success: done"]
+* ```
+*
+* @stability stable
+* @category running
+* @since 2.0.0
+*/
+var runCallback = runCallback$1;
+/**
 * Executes an effect and returns the result as a `Promise`.
 *
 * **When to use**
@@ -11391,6 +13778,81 @@ var runPromise = runPromise$1;
 */
 var runPromiseWith = runPromiseWith$1;
 /**
+* Runs an effect and returns a `Promise` that resolves to an `Exit`, which
+* represents the outcome (success or failure) of the effect.
+*
+* **When to use**
+*
+* Use when you need to determine if an effect succeeded
+* or failed, including any defects, and you want to work with a `Promise`.
+*
+* **Details**
+*
+* The `Exit` type represents the result of the effect. Successful effects are
+* wrapped in `Success`, and failed effects are wrapped in `Failure` with a
+* `Cause`.
+*
+* **Example** (Observing promise results as Exit)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit } from "effect"
+*
+* // Execute a successful effect and get the Exit result as a Promise
+* await Effect.runPromiseExit(Effect.succeed(1)) // => Exit.succeed(1)
+*
+* // Execute a failing effect and get the Exit result as a Promise
+* await Effect.runPromiseExit(Effect.fail("my error")) // => Exit.fail("my error")
+* ```
+*
+* @see {@link runPromise} for a version that rejects on failure.
+*
+* @stability stable
+* @category running
+* @since 2.0.0
+*/
+var runPromiseExit = runPromiseExit$1;
+/**
+* Runs an effect and returns a Promise of Exit with provided services.
+*
+* **When to use**
+*
+* Use when you already have a `Context` and need Promise interop that preserves
+* success and failure as an `Exit`.
+*
+* **Example** (Running with services as an Exit promise)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Exit } from "effect"
+* const output: Array<unknown> = []
+*
+* interface Database {
+*   query: (sql: string) => string
+* }
+*
+* const Database = Context.Service<Database>("Database")
+*
+* const services = Context.make(Database, {
+*   query: (sql) => `Result for: ${sql}`
+* })
+*
+* const program = Effect.gen(function*() {
+*   const db = yield* Database
+*   return db.query("SELECT * FROM users")
+* })
+*
+* const exit = await Effect.runPromiseExitWith(services)(program)
+* if (Exit.isSuccess(exit)) {
+*   void output.push(`Success: ${exit.value}`)
+* }
+* output // => ["Success: Result for: SELECT * FROM users"]
+* ```
+*
+* @stability stable
+* @category running
+* @since 4.0.0
+*/
+var runPromiseExitWith = runPromiseExitWith$1;
+/**
 * Executes an effect synchronously and returns its success value.
 *
 * **When to use**
@@ -11450,6 +13912,43 @@ var runPromiseWith = runPromiseWith$1;
 */
 var runSync$1 = runSync$2;
 /**
+* Executes an effect synchronously with provided services.
+*
+* **When to use**
+*
+* Use when you already have a `Context`, the effect is known to complete
+* synchronously, and failures should throw.
+*
+* **Example** (Running synchronously with services)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect } from "effect"
+*
+* interface MathService {
+*   add: (a: number, b: number) => number
+* }
+*
+* const MathService = Context.Service<MathService>("MathService")
+*
+* const context = Context.make(MathService, {
+*   add: (a, b) => a + b
+* })
+*
+* const program = Effect.gen(function*() {
+*   const math = yield* MathService
+*   return math.add(2, 3)
+* })
+*
+* const result = Effect.runSyncWith(context)(program)
+* result // => 5
+* ```
+*
+* @stability stable
+* @category running
+* @since 4.0.0
+*/
+var runSyncWith = runSyncWith$1;
+/**
 * Runs an effect synchronously and captures the outcome safely as an `Exit` type, which
 * represents the outcome (success or failure) of the effect.
 *
@@ -11498,6 +13997,51 @@ var runSync$1 = runSync$2;
 * @since 2.0.0
 */
 var runSyncExit = runSyncExit$1;
+/**
+* Runs an effect synchronously with provided services, returning an Exit result safely.
+*
+* **When to use**
+*
+* Use when you already have a `Context` and need a synchronous `Exit` instead of
+* throwing on failure.
+*
+* **Example** (Running synchronously with services as Exit)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Exit } from "effect"
+* const output: Array<unknown> = []
+*
+* // Define a logger service
+* const Logger = Context.Service<{
+*   log: (msg: string) => void
+* }>("Logger")
+*
+* const program = Effect.gen(function*() {
+*   const logger = yield* Effect.service(Logger)
+*   logger.log("Computing result...")
+*   return 42
+* })
+*
+* // Prepare context
+* const context = Context.make(Logger, {
+*   log: (msg) => void output.push(`[LOG] ${msg}`)
+* })
+*
+* const exit = Effect.runSyncExitWith(context)(program)
+*
+* if (Exit.isSuccess(exit)) {
+*   void output.push(`Success: ${exit.value}`)
+* } else {
+*   void output.push(`Failure: ${exit.cause}`)
+* }
+* output // => ["[LOG] Computing result...", "Success: 42"]
+* ```
+*
+* @stability stable
+* @category running
+* @since 4.0.0
+*/
+var runSyncExitWith = runSyncExitWith$1;
 /**
 * Creates an Effect-returning function without tracing.
 *
@@ -11832,7 +14376,38 @@ var flatMapEager = flatMapEager$1;
 * @since 4.0.0
 */
 var catchEager = catchEager$1;
+/**
+* Creates untraced function effects with eager evaluation optimization.
+*
+* **Details**
+*
+* Executes generator functions eagerly when all yielded effects are synchronous,
+* stopping at the first async effect and deferring to normal execution.
+* Additional arguments after the generator body act like `pipe` transforms, and
+* `{ self }` before the body binds `this`, as with {@link fnUntraced}.
+*
+* **Example** (Defining eager untraced effect functions)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const computation = Effect.fnUntracedEager(function*() {
+*   yield* Effect.succeed(1)
+*   yield* Effect.succeed(2)
+*   return "computed eagerly"
+* })
+*
+* const effect = computation() // Executed immediately if all effects are sync
+* Effect.runSync(effect) // => "computed eagerly"
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fnUntracedEager = fnUntracedEager$1;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Fiber.js
+var await_ = fiberAwait;
 /**
 * Interrupts a fiber, causing it to stop executing and clean up any
 * acquired resources.
@@ -11915,6 +14490,875 @@ var interrupt = fiberInterrupt;
 * @since 2.0.0
 */
 var interruptAll = fiberInterruptAll;
+/**
+* Adds a fiber to a `Scope` and returns the same fiber.
+*
+* **When to use**
+*
+* Use when a manually managed fiber should be interrupted when a Scope closes.
+*
+* **Details**
+*
+* When the scope is closed, the fiber is interrupted. If the scope is already
+* closed, the fiber is interrupted immediately.
+*
+* **Gotchas**
+*
+* This does not wait for the fiber to complete. It only registers the
+* interruption finalizer and returns the same fiber.
+*
+* @see {@link interrupt} for interrupting and waiting for completion
+*
+* @stability stable
+* @category resource management
+* @since 4.0.0
+*/
+var runIn = fiberRunIn;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/MutableList.js
+/**
+* Mutable lists for collecting ordered values and draining them from the front.
+* A `MutableList<A>` can append values to the end, prepend values to the
+* beginning, take one or more values from the front, inspect its contents as an
+* array, filter values, remove values, and clear itself. All operations update
+* the same list object in place and keep its `length` field current. Taking
+* from an empty list returns the `Empty` symbol.
+*
+* @stability stable
+* @since 4.0.0
+*/
+/**
+* Defines the unique symbol used to represent an empty result when taking elements from a MutableList.
+* This symbol is returned by `take` when the list is empty, allowing for safe type checking.
+*
+* **When to use**
+*
+* Use to detect that `take` returned no element before handling the result as a
+* list item.
+*
+* **Example** (Checking for empty results)
+*
+* ```ts import.meta.vitest
+* import { MutableList } from "effect"
+*
+* const list = MutableList.make<string>()
+*
+* MutableList.take(list) === MutableList.Empty // => true
+* ```
+*
+* @stability stable
+* @category symbols
+* @since 4.0.0
+*/
+var Empty$1 = /*#__PURE__*/ Symbol.for("effect/MutableList/Empty");
+/**
+* Creates an empty MutableList.
+*
+* **Example** (Creating an empty mutable list)
+*
+* ```ts import.meta.vitest
+* import { MutableList } from "effect"
+*
+* const list = MutableList.make<string>()
+*
+* list.length // => 0
+* MutableList.append(list, "first")
+* MutableList.take(list) // => "first"
+* list.length // => 0
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var make$21 = () => ({
+	head: void 0,
+	tail: void 0,
+	length: 0
+});
+var compactHead = (self) => {
+	const head = self.head;
+	if (head.offset >= 1024 && head === self.tail && head.mutable && (head.array.length - head.offset) * 8 <= head.offset) self.head = self.tail = {
+		array: head.array.slice(head.offset),
+		mutable: true,
+		offset: 0,
+		next: void 0
+	};
+};
+var emptyBucket = () => ({
+	array: [],
+	mutable: true,
+	offset: 0,
+	next: void 0
+});
+/**
+* Appends an element to the end of the MutableList.
+* This operation is optimized for high-frequency usage.
+*
+* **Example** (Appending elements)
+*
+* ```ts import.meta.vitest
+* import { MutableList } from "effect"
+*
+* const list = MutableList.make<number>()
+* MutableList.append(list, 1)
+* MutableList.append(list, 2)
+* MutableList.append(list, 3)
+*
+* MutableList.toArray(list) // => [1, 2, 3]
+* list.length // => 3
+* ```
+*
+* @stability stable
+* @category mutations
+* @since 2.0.0
+*/
+var append = (self, message) => {
+	if (!self.tail) self.head = self.tail = emptyBucket();
+	else if (!self.tail.mutable) {
+		self.tail.next = emptyBucket();
+		self.tail = self.tail.next;
+	}
+	self.tail.array.push(message);
+	self.length++;
+};
+/**
+* Removes all elements from the MutableList, resetting it to an empty state.
+* This operation is highly optimized and releases all internal memory.
+*
+* **Example** (Clearing a mutable list)
+*
+* ```ts import.meta.vitest
+* import { MutableList } from "effect"
+*
+* const list = MutableList.make<number>()
+* MutableList.appendAll(list, [1, 2, 3, 4, 5])
+*
+* MutableList.clear(list)
+*
+* MutableList.toArray(list) // => []
+* list.length // => 0
+* MutableList.take(list) === MutableList.Empty // => true
+* ```
+*
+* @stability stable
+* @category mutations
+* @since 4.0.0
+*/
+var clear = (self) => {
+	self.head = self.tail = void 0;
+	self.length = 0;
+};
+/**
+* Removes up to `n` elements from the beginning of the `MutableList` without
+* returning them.
+*
+* **When to use**
+*
+* Use to discard a bounded number of values from the head of a `MutableList`
+* when the removed values are not needed.
+*
+* **Details**
+*
+* Finite fractional values of `n` are rounded down. If `n` is `NaN` or
+* non-positive, or the list is empty, the list is left unchanged. If the
+* normalized count is greater than or equal to the current length, the list is
+* cleared.
+*
+* @see {@link takeN} for removing up to `n` values and returning them as an array
+* @see {@link clear} for removing every value from the list
+*
+* @stability stable
+* @category mutations
+* @since 4.0.0
+*/
+var takeNVoid = (self, n) => {
+	n = normalize$1(n);
+	if (n <= 0 || !self.head) return;
+	n = Math.min(n, self.length);
+	if (n === self.length && self.head?.offset === 0 && !self.head.next) {
+		clear(self);
+		return;
+	}
+	let count = 0;
+	let chunk = self.head;
+	while (chunk) {
+		const size = chunk.array.length - chunk.offset;
+		if (count + size > n) {
+			chunk.offset += n - count;
+			self.head = chunk;
+			self.length -= n;
+			compactHead(self);
+			return;
+		}
+		count += size;
+		chunk = chunk.next;
+	}
+	clear(self);
+};
+/**
+* Takes a single element from the beginning of the MutableList.
+* Returns the element if available, or the Empty symbol if the list is empty.
+* The taken element is removed from the list.
+*
+* **Example** (Taking one element)
+*
+* ```ts import.meta.vitest
+* import { MutableList } from "effect"
+*
+* const list = MutableList.make<string>()
+* MutableList.appendAll(list, ["first", "second", "third"])
+*
+* MutableList.take(list) // => "first"
+* MutableList.toArray(list) // => ["second", "third"]
+* list.length // => 2
+* ```
+*
+* @stability stable
+* @category mutations
+* @since 4.0.0
+*/
+var take$1 = (self) => {
+	if (!self.head) return Empty$1;
+	const message = self.head.array[self.head.offset];
+	if (self.head.mutable) self.head.array[self.head.offset] = void 0;
+	self.head.offset++;
+	self.length--;
+	if (self.head.offset === self.head.array.length) {
+		if (self.head.next) self.head = self.head.next;
+		else clear(self);
+	} else compactHead(self);
+	return message;
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Queue.js
+var TypeId$29 = "~effect/Queue";
+var EnqueueTypeId = "~effect/Queue/Enqueue";
+var DequeueTypeId = "~effect/Queue/Dequeue";
+var variance = {
+	_A: identity,
+	_E: identity
+};
+var QueueProto = {
+	[TypeId$29]: variance,
+	[EnqueueTypeId]: variance,
+	[DequeueTypeId]: variance,
+	...PipeInspectableProto,
+	toJSON() {
+		return {
+			_id: "effect/Queue",
+			state: this.state._tag,
+			size: sizeUnsafe(this)
+		};
+	}
+};
+/**
+* Creates a `Queue` with optional capacity and overflow strategy.
+*
+* **Details**
+*
+* By default the queue is unbounded and uses the `"suspend"` strategy. Provide
+* `capacity` for a bounded queue and choose `"suspend"`, `"dropping"`, or
+* `"sliding"` to control what happens when the queue is full. The returned
+* queue can be offered to, taken from, failed, ended, interrupted, or shut down.
+*
+* **Example** (Creating queues)
+*
+* ```ts import.meta.vitest
+* import { Cause, Effect, Queue } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const queue = yield* Queue.make<number, string | Cause.Done>()
+*
+*   // add messages to the queue
+*   yield* Queue.offer(queue, 1)
+*   yield* Queue.offer(queue, 2)
+*   yield* Queue.offerAll(queue, [3, 4, 5])
+*
+*   // take messages from the queue
+*   const messages = yield* Queue.takeAll(queue)
+*
+*   // signal that the queue is done
+*   yield* Queue.end(queue)
+*   const done = yield* Effect.flip(Queue.take(queue))
+*
+*   // signal that another queue has failed
+*   const failedQueue = yield* Queue.make<number, string>()
+*   const failed = yield* Queue.fail(failedQueue, "boom")
+*   return { messages, done, failed }
+* })
+*
+* await Effect.runPromise(program) // => { messages: [1, 2, 3, 4, 5], done: Cause.Done(), failed: true }
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var make$20 = (options) => withFiber$1((fiber) => {
+	const self = Object.create(QueueProto);
+	self.dispatcher = fiber.currentDispatcher;
+	self.capacity = options?.capacity ?? Number.POSITIVE_INFINITY;
+	self.strategy = options?.strategy ?? "suspend";
+	self.messages = make$21();
+	self.scheduleRunning = false;
+	self.state = {
+		_tag: "Open",
+		takers: /* @__PURE__ */ new Set(),
+		offers: /* @__PURE__ */ new Set(),
+		awaiters: /* @__PURE__ */ new Set()
+	};
+	return succeed$4(self);
+});
+/**
+* Creates a bounded queue with the specified capacity that uses backpressure strategy.
+*
+* **Details**
+*
+* When the queue reaches capacity, producers will be suspended until space becomes available.
+* This ensures all messages are processed but may slow down producers.
+*
+* **Example** (Creating bounded queues)
+*
+* ```ts import.meta.vitest
+* import { Effect, Queue } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const queue = yield* Queue.bounded<string>(5)
+*
+*   // This will succeed as queue has capacity
+*   yield* Queue.offer(queue, "first")
+*   yield* Queue.offer(queue, "second")
+*
+*   const size = yield* Queue.size(queue)
+*   return size
+* })
+*
+* await Effect.runPromise(program) // => 2
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var bounded = (capacity) => make$20({ capacity });
+/**
+* Offers one message to the queue. Returns `false` without waiting if the queue
+* is closing or done.
+*
+* **Details**
+*
+* On an open queue, the result depends on the strategy:
+*
+* - A suspending queue waits only if it cannot accept the message immediately.
+*   Even a zero-capacity queue can hand a message to a waiting taker.
+* - A dropping queue returns `false` if the message does not fit, or `true` if
+*   it fits.
+* - A sliding queue returns `true` without waiting, discarding messages as
+*   needed.
+* - An unbounded queue always accepts the message and returns `true` without
+*   waiting.
+*
+* **Example** (Offering a value)
+*
+* ```ts import.meta.vitest
+* import { Effect, Queue } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const queue = yield* Queue.bounded<number>(3)
+*
+*   // Successfully add messages to queue
+*   const success1 = yield* Queue.offer(queue, 1)
+*   const success2 = yield* Queue.offer(queue, 2)
+*
+*   // Queue state
+*   const size = yield* Queue.size(queue)
+*   return { offered: [success1, success2], size }
+* })
+*
+* await Effect.runPromise(program) // => { offered: [true, true], size: 2 }
+* ```
+*
+* @stability stable
+* @category offering
+* @since 2.0.0
+*/
+var offer = /*#__PURE__*/ dual(2, (self, message) => self.strategy === "suspend" ? offerOrWait(self, message) : suspend$3(() => offerUnsafe(self, message) ? exitTrue : exitFalse));
+/**
+* Adds a message to the queue synchronously. Returns `false` without adding the
+* message if the queue is closing or done, or if it is full with a non-sliding
+* strategy (`"suspend"` or `"dropping"`). A queue with non-positive capacity can
+* still accept a message when a taker is waiting. A sliding queue with
+* non-positive capacity discards the message when no taker is waiting.
+*
+* **When to use**
+*
+* Use when you are already in synchronous queue internals or a performance
+* boundary where wrapping the mutation in `Effect` is intentionally avoided.
+*
+* **Gotchas**
+*
+* This is an unsafe operation that directly modifies the queue without Effect wrapping.
+* Use this only when you're certain about the synchronous nature of the operation.
+*
+* **Example** (Offering a value synchronously)
+*
+* ```ts import.meta.vitest
+* import { Effect, Queue } from "effect"
+*
+* // Create a queue effect and extract the queue for unsafe operations
+* const program = Effect.gen(function*() {
+*   const queue = yield* Queue.bounded<number>(3)
+*
+*   // Add messages synchronously using unsafe API
+*   const success1 = Queue.offerUnsafe(queue, 1)
+*   const success2 = Queue.offerUnsafe(queue, 2)
+*
+*   // Check current size
+*   const size = Queue.sizeUnsafe(queue)
+*   return { offered: [success1, success2], size }
+* })
+*
+* await Effect.runPromise(program) // => { offered: [true, true], size: 2 }
+* ```
+*
+* @stability stable
+* @category offering
+* @since 4.0.0
+*/
+var offerUnsafe = (self, message) => {
+	if (self.state._tag !== "Open") return false;
+	else if (self.messages.length >= self.capacity) {
+		if (self.capacity <= 0 && self.state.takers.size > (self.strategy === "sliding" ? 0 : self.messages.length)) {
+			append(self.messages, message);
+			if (self.strategy === "sliding") takeNVoid(self.messages, self.messages.length - self.state.takers.size);
+			releaseTakers(self);
+			return true;
+		} else if (self.strategy === "sliding") {
+			if (self.capacity > 0) {
+				take$1(self.messages);
+				append(self.messages, message);
+			}
+			return true;
+		}
+		return false;
+	}
+	append(self.messages, message);
+	scheduleReleaseTaker(self);
+	return true;
+};
+/**
+* Fails the queue with a cause. If the queue is already done, `false` is
+* returned.
+*
+* **Example** (Failing queues with a cause)
+*
+* ```ts import.meta.vitest
+* import { Cause, Effect, Exit, Queue } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const queue = yield* Queue.bounded<number, string>(10)
+*
+*   // Create a cause and fail the queue
+*   const cause = Cause.fail("Queue processing failed")
+*   const failed = yield* Queue.failCause(queue, cause)
+*
+*   // The queue is now done with the specified failure cause
+*   const exit = yield* Effect.exit(Queue.take(queue))
+*   return [failed, exit]
+* })
+*
+* await Effect.runPromise(program) // => [true, Exit.failCause(Cause.fail("Queue processing failed"))]
+* ```
+*
+* @stability stable
+* @category completion
+* @since 4.0.0
+*/
+var failCause = /*#__PURE__*/ dual(2, (self, cause) => sync$1(() => failCauseUnsafe(self, cause)));
+/**
+* Fails the queue with a cause synchronously. If the queue is already done, `false` is
+* returned.
+*
+* **When to use**
+*
+* Use when queue completion must be driven from synchronous internals while
+* preserving the full failure `Cause`.
+*
+* **Gotchas**
+*
+* This is an unsafe operation that directly modifies the queue without Effect wrapping.
+*
+* **Example** (Failing queues with a cause synchronously)
+*
+* ```ts import.meta.vitest
+* import { Cause, Effect, Exit, Queue } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const queue = yield* Queue.bounded<number, string>(10)
+*
+*   // Create a cause and fail the queue synchronously
+*   const cause = Cause.fail("Processing error")
+*   const failed = Queue.failCauseUnsafe(queue, cause)
+*
+*   // The queue is now done with the specified failure cause
+*   const exit = Queue.takeUnsafe(queue)
+*   return [failed, exit]
+* })
+*
+* await Effect.runPromise(program) // => [true, Exit.failCause(Cause.fail("Processing error"))]
+* ```
+*
+* @stability stable
+* @category completion
+* @since 4.0.0
+*/
+var failCauseUnsafe = (self, cause) => {
+	if (self.state._tag !== "Open") return false;
+	const fail = exitZipRight(exitFailCause(cause), exitFailDone);
+	if (self.state.offers.size === 0 && self.messages.length === 0) {
+		finalize(self, fail);
+		return true;
+	}
+	self.state = {
+		...self.state,
+		_tag: "Closing",
+		exit: fail
+	};
+	scheduleReleaseTaker(self);
+	return true;
+};
+/**
+* Shuts down the queue immediately, discarding buffered messages and resuming
+* pending operations.
+*
+* **Details**
+*
+* Returns `true` when the queue is shut down by this call, or `false` when it
+* has already been shut down or completed.
+*
+* **Example** (Shutting down queues)
+*
+* ```ts import.meta.vitest
+* import { Effect, Queue } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const queue = yield* Queue.bounded<number>(2)
+*
+*   // Add messages
+*   yield* Queue.offer(queue, 1)
+*   yield* Queue.offer(queue, 2)
+*
+*   // Shutdown clears buffered messages and prevents further offers
+*   const wasShutdown = yield* Queue.shutdown(queue)
+*
+*   // Queue is now done and cleared
+*   const size = yield* Queue.size(queue)
+*   return { wasShutdown, size }
+* })
+*
+* await Effect.runPromise(program) // => { wasShutdown: true, size: 0 }
+* ```
+*
+* @see {@link shutdownUnsafe} for synchronous shutdown
+* @stability stable
+* @category completion
+* @since 2.0.0
+*/
+var shutdown = (self) => sync$1(() => shutdownUnsafe(self));
+/**
+* Shuts down the queue synchronously, discarding buffered messages and resuming
+* pending operations.
+*
+* **When to use**
+*
+* Use when a synchronous callback must discard buffered messages and settle
+* pending queue operations before returning.
+*
+* **Details**
+*
+* An open queue completes with an interruption. A queue already closing retains
+* its completion cause. Call `failCauseUnsafe` first to shut down with a specific
+* failure. Returns `true` when the queue is shut down by this call, or `false`
+* when it has already been shut down or completed.
+*
+* @see {@link shutdown} for the effectful variant
+* @see {@link failCauseUnsafe} to set a failure before discarding buffered messages
+* @stability stable
+* @category completion
+* @since 4.0.0
+*/
+var shutdownUnsafe = (self) => {
+	if (self.state._tag === "Done") return false;
+	clear(self.messages);
+	const offers = self.state.offers;
+	finalize(self, self.state._tag === "Open" ? exitInterrupt : self.state.exit);
+	for (const entry of offers) resumeUnoffered(entry);
+	return true;
+};
+/**
+* Takes a single message from the queue, or wait for a message to be
+* available.
+*
+* **Details**
+*
+* If the queue is done, it will fail with `Done`. If the
+* queue fails, the Effect will fail with the error.
+*
+* **Example** (Taking one value)
+*
+* ```ts import.meta.vitest
+* import { Cause, Effect, Exit, Queue } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const queue = yield* Queue.bounded<string, Cause.Done>(3)
+*
+*   // Add some messages
+*   yield* Queue.offer(queue, "first")
+*   yield* Queue.offer(queue, "second")
+*
+*   // Take messages one by one
+*   const msg1 = yield* Queue.take(queue)
+*   const msg2 = yield* Queue.take(queue)
+*
+*   // End the queue
+*   yield* Queue.end(queue)
+*
+*   // Taking from an ended queue fails with Done
+*   const result = yield* Effect.exit(Queue.take(queue))
+*   return [[msg1, msg2], result]
+* })
+*
+* await Effect.runPromise(program) // => [["first", "second"], Exit.fail(Cause.Done())]
+* ```
+*
+* @stability stable
+* @category taking
+* @since 2.0.0
+*/
+var take = /*#__PURE__*/ makePrimitive({
+	op: "QueueTake",
+	[evaluate](fiber) {
+		const self = this[args];
+		const exit = takeUnsafe(self);
+		return exit !== void 0 ? exit[evaluate](fiber) : andThen$1(awaitTake(self, () => canTake(self, 1)), take(self));
+	}
+});
+/**
+* Attempts to take one message from the queue synchronously.
+*
+* **When to use**
+*
+* Use when polling queue internals must not suspend or register a waiting taker,
+* and `undefined` is an acceptable result for an empty queue.
+*
+* **Details**
+*
+* Returns an `Exit` for an immediately available message or for the queue's
+* terminal state. Returns `undefined` when no message is immediately available.
+* This operation does not wait or register a taker.
+*
+* **Example** (Taking one value synchronously)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit, Queue } from "effect"
+*
+* // Create a queue and use unsafe operations
+* const program = Effect.gen(function*() {
+*   const queue = yield* Queue.bounded<number>(10)
+*
+*   // Add some messages
+*   Queue.offerUnsafe(queue, 1)
+*   Queue.offerUnsafe(queue, 2)
+*
+*   // Take a message synchronously
+*   const result1 = Queue.takeUnsafe(queue)
+*
+*   const result2 = Queue.takeUnsafe(queue)
+*
+*   // No more messages - returns undefined
+*   const result3 = Queue.takeUnsafe(queue)
+*   return [result1, result2, result3]
+* })
+*
+* await Effect.runPromise(program) // => [Exit.succeed(1), Exit.succeed(2), undefined]
+* ```
+*
+* @stability stable
+* @category taking
+* @since 4.0.0
+*/
+var takeUnsafe = (self) => {
+	if (self.state._tag === "Done") return self.state.exit;
+	if (self.messages.length > 0) {
+		const message = take$1(self.messages);
+		releaseCapacity(self);
+		return exitSucceed(message);
+	} else if (self.capacity <= 0 && self.state.offers.size > 0) {
+		const message = takeOfferUnsafe(self.state.offers);
+		releaseCapacity(self);
+		return exitSucceed(message);
+	}
+};
+/**
+* Returns the current number of buffered messages in the queue synchronously.
+*
+* **When to use**
+*
+* Use when you need an immediate `Queue` size snapshot for diagnostics or
+* internals and do not need the read wrapped in `Effect`.
+*
+* **Details**
+*
+* After `endUnsafe`, a queue remains `Closing` while buffered messages are
+* drained, and its size continues to include those messages. A `Done` queue
+* reports a size of `0`. This unsafe operation reads the queue state directly
+* without Effect wrapping.
+*
+* **Example** (Checking queue size synchronously)
+*
+* ```ts import.meta.vitest
+* import { Cause, Effect, Queue } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const queue = yield* Queue.bounded<number, Cause.Done>(10)
+*
+*   // Check size of empty queue
+*   const size1 = Queue.sizeUnsafe(queue)
+*
+*   // Add some messages
+*   Queue.offerUnsafe(queue, 1)
+*   Queue.offerUnsafe(queue, 2)
+*   Queue.offerUnsafe(queue, 3)
+*
+*   // Check size after adding messages
+*   const size2 = Queue.sizeUnsafe(queue)
+*
+*   // End the queue
+*   Queue.endUnsafe(queue)
+*
+*   // Ending retains the buffered size while the queue is Closing
+*   const size3 = Queue.sizeUnsafe(queue)
+*   return [size1, size2, size3]
+* })
+*
+* await Effect.runPromise(program) // => [0, 3, 3]
+* ```
+*
+* @stability stable
+* @category sizes
+* @since 4.0.0
+*/
+var sizeUnsafe = (self) => self.state._tag === "Done" ? 0 : self.messages.length;
+var exitFalse = /*#__PURE__*/ exitSucceed(false);
+var exitTrue = /*#__PURE__*/ exitSucceed(true);
+var exitFailDone = /*#__PURE__*/ exitFail(/*#__PURE__*/ Done());
+var exitInterrupt = /*#__PURE__*/ exitInterrupt$1();
+var releaseTakers = (self) => {
+	if (self.state._tag === "Done" || self.state.takers.size === 0) return;
+	for (const taker of self.state.takers) {
+		if (!taker.ready()) continue;
+		self.state.takers.delete(taker);
+		taker.resume(exitVoid);
+		if (self.messages.length === 0) break;
+	}
+};
+var scheduleReleaseTaker = (self) => {
+	if (self.scheduleRunning || self.state._tag === "Done" || self.state.takers.size === 0) return;
+	self.scheduleRunning = true;
+	self.dispatcher.scheduleTask(() => {
+		self.scheduleRunning = false;
+		releaseTakers(self);
+	}, 0);
+};
+var canTake = (self, min) => self.messages.length >= (self.state._tag === "Closing" ? 1 : Math.min(min, self.capacity || 1)) || self.capacity <= 0 && self.state._tag !== "Done" && self.state.offers.size > 0;
+var awaitTake = (self, ready) => callbackNoSignal((resume) => {
+	if (self.state._tag === "Done") return resume(self.state.exit);
+	if (ready()) return resume(exitVoid);
+	const taker = {
+		ready,
+		resume
+	};
+	self.state.takers.add(taker);
+	return sync$1(() => {
+		if (self.state._tag !== "Done") self.state.takers.delete(taker);
+	});
+}, self);
+var offerOrWait = (self, message) => callbackNoSignal((resume) => offerUnsafe(self, message) ? resume(exitTrue) : waitToOffer(self, {
+	_tag: "Single",
+	message,
+	resume
+}), self);
+var waitToOffer = (self, entry) => {
+	if (self.state._tag !== "Open") return resumeUnoffered(entry);
+	const offers = self.state.offers;
+	offers.add(entry);
+	return sync$1(() => {
+		if (self.state._tag === "Done") return;
+		offers.delete(entry);
+		if (self.state._tag === "Closing" && offers.size === 0 && self.messages.length === 0) finalize(self, self.state.exit);
+	});
+};
+var resumeUnoffered = (entry) => entry._tag === "Single" ? entry.resume(exitFalse) : entry.resume(exitSucceed(entry.remaining.slice(entry.offset)));
+var takeOfferUnsafe = (offers) => {
+	const entry = offers.values().next().value;
+	if (entry._tag === "Single") {
+		offers.delete(entry);
+		entry.resume(exitTrue);
+		return entry.message;
+	}
+	const message = entry.remaining[entry.offset++];
+	if (entry.offset === entry.remaining.length) {
+		offers.delete(entry);
+		entry.resume(exitSucceed([]));
+	}
+	return message;
+};
+var releaseCapacity = (self) => {
+	if (self.state._tag === "Done") return isDoneCause(self.state.exit.cause);
+	else if (self.state.offers.size === 0) {
+		if (self.state._tag === "Closing" && self.messages.length === 0) {
+			finalize(self, self.state.exit, true);
+			return isDoneCause(self.state.exit.cause);
+		}
+		return false;
+	}
+	for (const entry of self.state.offers) {
+		let n = self.capacity - self.messages.length;
+		if (n <= 0) break;
+		else if (entry._tag === "Single") {
+			append(self.messages, entry.message);
+			self.state.offers.delete(entry);
+			entry.resume(exitTrue);
+		} else {
+			for (; entry.offset < entry.remaining.length; entry.offset++) {
+				if (n === 0) return false;
+				append(self.messages, entry.remaining[entry.offset]);
+				n--;
+			}
+			self.state.offers.delete(entry);
+			entry.resume(exitSucceed([]));
+		}
+		const state = self.state;
+		if (state._tag === "Done") return isDoneCause(state.exit.cause);
+	}
+	return false;
+};
+var finalize = (self, exit, deferNotify = false) => {
+	if (self.state._tag === "Done") return;
+	const openState = self.state;
+	self.state = {
+		_tag: "Done",
+		exit
+	};
+	if (openState.takers.size === 0 && openState.awaiters.size === 0) return;
+	const notify = () => {
+		for (const taker of openState.takers) taker.resume(exit);
+		openState.takers.clear();
+		for (const awaiter of openState.awaiters) awaiter(exit);
+		openState.awaiters.clear();
+	};
+	if (deferNotify) self.dispatcher.scheduleTask(notify, 0);
+	else notify();
+};
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Semaphore.js
 var firstAvailableWaiter = (self) => {
 	if (self.free < self.waiterPermitsLowerBound) return void 0;
@@ -11934,7 +15378,7 @@ var takePermits = (self, n, onAcquire, restore = identity, spanName, options) =>
 		if (self.waiters.delete(waiter)) {
 			if (self.waiters.size === 0) self.waiterPermitsLowerBound = Infinity;
 			self.releaseUnsafe(fiber, 0);
-			if (span) endSpanUnsafe(span, exit, fiber.getRef(ClockRef), fiber.getRef(TracerTimingEnabled));
+			if (span) endSpanUnsafe(span, exit, fiber.getRef(ClockRef), fiber.getRef(TracerTimingEnabled$1));
 		}
 	};
 	self.waiters.add(waiter);
@@ -11954,15 +15398,15 @@ var takePermits = (self, n, onAcquire, restore = identity, spanName, options) =>
 	const loop = flatMap$1(wait, () => claim);
 	return loop;
 });
-var TypeId$19 = "~effect/Semaphore";
-var withPermitsImpl = (self, n, spanName, options) => (effect) => uninterruptibleMask((restore) => takePermits(self, n, (fiber) => {
+var TypeId$28 = "~effect/Semaphore";
+var withPermitsImpl = (self, n, spanName, options) => (effect) => uninterruptibleMask$1((restore) => takePermits(self, n, (fiber) => {
 	onExitUnsafe(fiber, () => {
 		self.releaseUnsafe(fiber, n);
 	});
 	return restore(effect);
 }, restore, spanName, options));
 var SemaphoreImpl = class {
-	[TypeId$19] = TypeId$19;
+	[TypeId$28] = TypeId$28;
 	waiters = /*#__PURE__*/ new Set();
 	waiterPermitsLowerBound = Infinity;
 	taken = 0;
@@ -11977,10 +15421,10 @@ var SemaphoreImpl = class {
 		return takePermits(this, n, () => succeed$4(n));
 	}
 	takeScoped(n) {
-		return uninterruptibleMask((restore) => flatMap$1(scope, (scope) => takePermits(this, n, () => scopeAddFinalizer(scope, this.release(n)), restore)));
+		return uninterruptibleMask$1((restore) => flatMap$1(scope, (scope) => takePermits(this, n, () => scopeAddFinalizer(scope, this.release(n)), restore)));
 	}
 	takeIfAvailable(n) {
-		return suspend$1(() => {
+		return suspend$3(() => {
 			if (this.free < n) return succeed$4(false);
 			this.taken += n;
 			return succeed$4(true);
@@ -12025,10 +15469,10 @@ var SemaphoreImpl = class {
 	}
 	withPermit = /*#__PURE__*/ this.withPermits(1);
 	withPermitsIfAvailable(n) {
-		return (self) => uninterruptibleMask((restore) => {
+		return (self) => uninterruptibleMask$1((restore) => {
 			if (this.free < n) return succeedNone;
 			this.taken += n;
-			return onExitPrimitive(restore(asSome(self)), () => {
+			return onExitPrimitive$1(restore(asSome(self)), () => {
 				this.releaseUnsafe(getCurrentFiber(), n);
 			}, true);
 		});
@@ -12069,7 +15513,7 @@ var SemaphoreImpl = class {
 * @category constructors
 * @since 4.0.0
 */
-var make$13 = (permits) => sync$1(() => new SemaphoreImpl(permits));
+var make$19 = (permits) => sync$1(() => new SemaphoreImpl(permits));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/BigDecimal.js
 /**
 * Decimal numbers and arithmetic for cases where JavaScript `number` rounding
@@ -12084,9 +15528,9 @@ var make$13 = (permits) => sync$1(() => new SemaphoreImpl(permits));
 * @stability stable
 * @since 2.0.0
 */
-var TypeId$18 = "~effect/BigDecimal";
+var TypeId$27 = "~effect/BigDecimal";
 var BigDecimalProto = {
-	[TypeId$18]: TypeId$18,
+	[TypeId$27]: TypeId$27,
 	[symbol$1]() {
 		const normalized = normalize(this);
 		return combine(string$1(String(normalized.value)), number$1(normalized.scale));
@@ -12134,7 +15578,7 @@ var BigDecimalProto = {
 * @category guards
 * @since 2.0.0
 */
-var isBigDecimal = (u) => hasProperty(u, TypeId$18);
+var isBigDecimal = (u) => hasProperty(u, TypeId$27);
 /**
 * Creates a `BigDecimal` from a `bigint` value and a safe integer scale.
 *
@@ -12167,7 +15611,7 @@ var isBigDecimal = (u) => hasProperty(u, TypeId$18);
 * @category constructors
 * @since 2.0.0
 */
-var make$12 = (value, scale) => {
+var make$18 = (value, scale) => {
 	if (!Number.isSafeInteger(scale)) throw new RangeError(`Scale must be a safe integer, got ${scale}`);
 	const o = Object.create(BigDecimalProto);
 	o.value = value;
@@ -12175,7 +15619,7 @@ var make$12 = (value, scale) => {
 	return o;
 };
 var makeNormalized = (value, scale) => {
-	const o = make$12(value, scale);
+	const o = make$18(value, scale);
 	o.normalized = o;
 	return o;
 };
@@ -12544,13 +15988,13 @@ var binaryUnits = [
 ];
 var allUnits = [...decimalUnits, .../*#__PURE__*/ binaryUnits.slice(1)];
 var unitsByName = /*#__PURE__*/ new Map(/*#__PURE__*/ allUnits.flatMap((unit) => unit.names.map((name) => [name, unit])));
-var make$11 = (value) => value;
+var make$17 = (value) => value;
 var invalid$1 = (message) => {
 	throw new Error(`Invalid ByteSize: ${message}`);
 };
 var fromNumber = (input) => {
 	if (!Number.isSafeInteger(input) || input < 0) return invalid$1(`expected a non-negative safe integer, received ${input}`);
-	return make$11(BigInt(input));
+	return make$17(BigInt(input));
 };
 var scaleDecimal = (quantity, factor) => {
 	const match = /^(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(quantity);
@@ -12584,7 +16028,7 @@ var fromStringUnsafe = (input) => {
 	if (unit === void 0) return invalid$1(`unsupported unit ${JSON.stringify(match[2])}`);
 	const value = scaleDecimal(match[1], unit.factor);
 	if (value === void 0) return invalid$1(`${JSON.stringify(input)} does not represent an integral number of bytes`);
-	return make$11(value);
+	return make$17(value);
 };
 /**
 * Decodes a trusted input into a byte size and throws for invalid input.
@@ -12597,7 +16041,7 @@ var fromInputUnsafe = (input) => {
 	switch (typeof input) {
 		case "bigint":
 			if (input < bigint0) return invalid$1(`expected a non-negative bigint, received ${input}`);
-			return make$11(input);
+			return make$17(input);
 		case "number": return fromNumber(input);
 		case "string": return fromStringUnsafe(input);
 	}
@@ -12619,11 +16063,829 @@ var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/
 var codes = /*#__PURE__*/ (/* @__PURE__ */ new Uint8Array(123)).fill(255);
 for (let i = 0; i < 64; i++) codes[/*#__PURE__*/ alphabet.charCodeAt(i)] = i;
 codes[/*#__PURE__*/ "=".charCodeAt(0)] = 0;
-({ ...BaseProto });
-({ ...BaseProto });
-({ ...PipeInspectableProto });
-BaseProto.toString, BaseProto[NodeInspectSymbol];
-({ ...PipeInspectableProto });
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/Cookies.js
+var TypeId$26 = "~effect/http/Cookies";
+var CookieTypeId = "~effect/http/Cookies/Cookie";
+var Proto$9 = {
+	[TypeId$26]: TypeId$26,
+	...BaseProto,
+	toJSON() {
+		return {
+			_id: "effect/Cookies",
+			cookies: this.cookies.map((cookie) => cookie.toJSON())
+		};
+	},
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+var make$15 = (cookies) => {
+	const self = Object.create(Proto$9);
+	self.cookies = cookies;
+	return self;
+};
+/**
+* Create a Cookies object from an Iterable
+*
+* **Details**
+*
+* Cookies are added in order, replacing cookies with the same name, domain and
+* path.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var fromIterable = (cookies) => setAllCookie(empty$4, cookies);
+/**
+* Create a Cookies object from a set of Set-Cookie headers
+*
+* **Details**
+*
+* Cookies with the same name but a different `Domain` or `Path` are all kept.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var fromSetCookie = (headers) => {
+	const arrayHeaders = typeof headers === "string" ? [headers] : headers;
+	const cookies = [];
+	for (const header of arrayHeaders) {
+		const cookie = parseSetCookie(header.trim());
+		if (cookie) cookies.push(cookie);
+	}
+	return fromIterable(cookies);
+};
+var cookieDomain = (cookie) => cookie.options?.domain?.replace(/^\./, "").toLowerCase() || void 0;
+function parseSetCookie(header) {
+	const parts = header.split(";").map((_) => _.trim()).filter((_) => _ !== "");
+	if (parts.length === 0) return;
+	const firstEqual = parts[0].indexOf("=");
+	if (firstEqual === -1) return;
+	const name = parts[0].slice(0, firstEqual).replace(cookieWhitespaceRegExp, "");
+	if (!cookieNameRegExp.test(name)) return;
+	const valueEncoded = parts[0].slice(firstEqual + 1).replace(cookieWhitespaceRegExp, "");
+	const value = tryDecodeURIComponent(valueEncoded);
+	if (parts.length === 1) return Object.assign(Object.create(CookieProto), {
+		name,
+		value,
+		valueEncoded
+	});
+	const options = {};
+	for (let i = 1; i < parts.length; i++) {
+		const part = parts[i];
+		const equalIndex = part.indexOf("=");
+		const key = equalIndex === -1 ? part : part.slice(0, equalIndex).trim();
+		const value = equalIndex === -1 ? void 0 : part.slice(equalIndex + 1).trim();
+		switch (key.toLowerCase()) {
+			case "domain": {
+				if (value === void 0) break;
+				const domain = value.trim().replace(/^\./, "");
+				if (domain) options.domain = domain;
+				break;
+			}
+			case "expires": {
+				if (value === void 0) break;
+				const date = new Date(value);
+				if (!isNaN(date.getTime())) options.expires = date;
+				break;
+			}
+			case "max-age":
+				if (value === void 0 || !maxAgeRegExp.test(value)) break;
+				options.maxAge = seconds(parseInt(value, 10));
+				break;
+			case "path":
+				if (value === void 0) break;
+				if (value[0] === "/") options.path = value;
+				break;
+			case "priority":
+				if (value === void 0) break;
+				switch (value.toLowerCase()) {
+					case "low":
+						options.priority = "low";
+						break;
+					case "medium":
+						options.priority = "medium";
+						break;
+					case "high": options.priority = "high";
+				}
+				break;
+			case "httponly":
+				options.httpOnly = true;
+				break;
+			case "secure":
+				options.secure = true;
+				break;
+			case "partitioned":
+				options.partitioned = true;
+				break;
+			case "samesite":
+				if (value === void 0) break;
+				switch (value.toLowerCase()) {
+					case "lax":
+						options.sameSite = "lax";
+						break;
+					case "strict":
+						options.sameSite = "strict";
+						break;
+					case "none": options.sameSite = "none";
+				}
+		}
+	}
+	return Object.assign(Object.create(CookieProto), {
+		name,
+		value,
+		valueEncoded,
+		options: Object.keys(options).length > 0 ? options : void 0
+	});
+}
+/**
+* An empty Cookies object
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var empty$4 = /*#__PURE__*/ make$15([]);
+var cookieNameRegExp = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+var cookieWhitespaceRegExp = /^[\t ]+|[\t ]+$/g;
+var maxAgeRegExp = /^-?[0-9]+$/;
+var CookieProto = {
+	[CookieTypeId]: CookieTypeId,
+	...BaseProto,
+	toJSON() {
+		return {
+			_id: "effect/Cookies/Cookie",
+			name: this.name,
+			value: this.value,
+			options: this.options
+		};
+	}
+};
+/**
+* Adds multiple cookies to a Cookies object, replacing cookies with the same
+* name, domain and path
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var setAllCookie = /*#__PURE__*/ dual(2, (self, cookies) => {
+	const result = self.cookies.slice();
+	for (const cookie of cookies) {
+		const domain = cookieDomain(cookie);
+		const path = cookie.options?.path;
+		const index = result.findIndex((existing) => existing.name === cookie.name && existing.options?.path === path && cookieDomain(existing) === domain);
+		if (index !== -1) result.splice(index, 1);
+		result.push(cookie);
+	}
+	return make$15(result);
+});
+var tryDecodeURIComponent = (str) => {
+	try {
+		return decodeURIComponent(str);
+	} catch (_) {
+		return str;
+	}
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/redacted.js
+/** @internal */
+var redactedRegistry = /*#__PURE__*/ new WeakMap();
+/** @internal */
+var value$1 = (self) => {
+	if (redactedRegistry.has(self)) return redactedRegistry.get(self);
+	else throw new Error("Unable to get redacted value" + (self.label ? ` with label: "${self.label}"` : ""));
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Redacted.js
+/**
+* Wraps sensitive values so normal output does not reveal them.
+*
+* A `Redacted<A>` shows a redacted placeholder in string, JSON, and inspection
+* output, while still storing the original value for trusted code that needs to
+* recover it. This helps reduce accidental leaks in logs and diagnostics. This
+* module includes constructors, runtime checks, value recovery, wiping of stored
+* values, and comparison helpers that avoid exposing the wrapped value at the
+* call site.
+*
+* @stability stable
+* @since 3.3.0
+*/
+var TypeId$25 = "~effect/Redacted";
+/**
+* Returns `true` if a value is a `Redacted` wrapper.
+*
+* **When to use**
+*
+* Use to validate unknown input and narrow it to `Redacted`.
+*
+* **Details**
+*
+* When this function returns `true`, TypeScript narrows the value to
+* `Redacted<unknown>`.
+*
+* **Example** (Checking for redacted values)
+*
+* ```ts import.meta.vitest
+* import { Redacted } from "effect"
+*
+* const secret = Redacted.make("my-secret")
+* const plainString = "not-secret"
+*
+* Redacted.isRedacted(secret) // => true
+* Redacted.isRedacted(plainString) // => false
+* ```
+*
+* @stability stable
+* @category guards
+* @since 3.3.0
+*/
+var isRedacted = (u) => hasProperty(u, TypeId$25);
+/**
+* Creates a `Redacted` wrapper for a sensitive value.
+*
+* **When to use**
+*
+* Use to wrap a sensitive value so normal string, JSON, and inspection output
+* is redacted.
+*
+* **Details**
+*
+* The wrapper redacts string, JSON, and inspection output to reduce accidental
+* disclosure. The original value remains retrievable with `Redacted.value`
+* until the wrapper is wiped or becomes unreachable.
+*
+* **Example** (Creating a redacted value)
+*
+* ```ts import.meta.vitest
+* import { Redacted } from "effect"
+*
+* const API_KEY = Redacted.make("1234567890")
+* String(API_KEY) // => "<redacted>"
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 3.3.0
+*/
+var make$14 = (value, options) => {
+	const self = Object.create(Proto$8);
+	if (options?.label) self.label = options.label;
+	redactedRegistry.set(self, value);
+	return self;
+};
+var Proto$8 = {
+	[TypeId$25]: { _A: (_) => _ },
+	label: void 0,
+	...PipeInspectableProto,
+	toJSON() {
+		return this.toString();
+	},
+	toString() {
+		return `<redacted${isString$1(this.label) ? ":" + this.label : ""}>`;
+	},
+	[symbol$1]() {
+		return hash(redactedRegistry.get(this));
+	},
+	[symbol](that) {
+		return isRedacted(that) && equals$1(redactedRegistry.get(this), redactedRegistry.get(that));
+	}
+};
+/**
+* Retrieves the original value from a `Redacted` instance. Use this function
+* with caution, as it exposes the sensitive data.
+*
+* **When to use**
+*
+* Use when you need the underlying sensitive value at a trusted boundary.
+*
+* **Example** (Retrieving a redacted value)
+*
+* ```ts import.meta.vitest
+* import { Redacted } from "effect"
+*
+* const API_KEY = Redacted.make("1234567890")
+*
+* Redacted.value(API_KEY) // => "1234567890"
+* ```
+*
+* @stability stable
+* @category getters
+* @since 3.3.0
+*/
+var value = value$1;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/Headers.js
+/**
+* Models HTTP headers for the unstable HTTP client and server modules.
+*
+* `Headers` values are immutable maps keyed by lowercase header name. This
+* module converts common header inputs into that shape, provides helpers for
+* reading and updating header values, and redacts configured sensitive headers
+* when values are inspected.
+*
+* It also parses and formats the values of standard headers, such as HTTP
+* dates, `Retry-After` and `Link`, with the tolerance the RFCs allow and
+* nothing more. The string codecs for those values live in `Schema`, for
+* example `Schema.DateTimeUtcFromHttpDate`, `Schema.RetryAfterFromString` and
+* `Schema.LinkHeaderFromString`.
+*
+* @stability unstable
+* @since 4.0.0
+*/
+/**
+* Runtime type identifier for `Headers` values.
+*
+* @stability unstable
+* @category type IDs
+* @since 4.0.0
+*/
+var TypeId$24 = /*#__PURE__*/ Symbol.for("~effect/http/Headers");
+var Proto$7 = /*#__PURE__*/ Object.defineProperties(/*#__PURE__*/ Object.create(null), {
+	[TypeId$24]: { value: TypeId$24 },
+	[symbolRedactable]: { value(context) {
+		return redact$1(this, get$1(context, CurrentRedactedNames$1));
+	} },
+	toJSON: { value() {
+		return redact$2(this);
+	} },
+	[symbol]: { value(that) {
+		return Equivalence$2(this, that);
+	} },
+	[symbol$1]: { value() {
+		return structure(this);
+	} },
+	toString: { value: BaseProto.toString },
+	[NodeInspectSymbol]: { value: BaseProto[NodeInspectSymbol] }
+});
+var make$13 = (input) => Object.assign(Object.create(Proto$7), input);
+/**
+* Provides an `Equivalence` instance that compares `Headers` by header names
+* and string values.
+*
+* @stability unstable
+* @category instances
+* @since 4.0.0
+*/
+var Equivalence$2 = /*#__PURE__*/ makeEquivalence$1(/*#__PURE__*/ strictEqual());
+/**
+* An empty `Headers` collection.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var empty$3 = /*#__PURE__*/ Object.create(Proto$7);
+/**
+* Creates `Headers` from a record or iterable of header entries.
+*
+* **Details**
+*
+* Header names are normalized to lowercase. Array values in record input and repeated names in iterable input are joined with `", "`, and `undefined` values are omitted.
+*
+* **Gotchas**
+*
+* A comma-joined `Set-Cookie` value is not safe to forward as a single header. Use `response.cookies` for structured cookies on HTTP client responses.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var fromInput$1 = (input) => {
+	if (input === void 0) return empty$3;
+	else if (Symbol.iterator in input) {
+		const out = Object.create(Proto$7);
+		for (const [k, v] of input) {
+			const key = k.toLowerCase();
+			out[key] = key in out ? `${out[key]}, ${v}` : v;
+		}
+		return out;
+	}
+	const out = Object.create(Proto$7);
+	for (const [k, v] of Object.entries(input)) if (Array.isArray(v)) out[k.toLowerCase()] = v.join(", ");
+	else if (v !== void 0) out[k.toLowerCase()] = v;
+	return out;
+};
+/**
+* Treats an existing record as `Headers` unsafely.
+*
+* **Gotchas**
+*
+* This mutates the record's prototype and does not normalize header names; callers must provide the expected lowercase keys.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var fromRecordUnsafe = (input) => Object.setPrototypeOf(input, Proto$7);
+/**
+* Returns a new `Headers` collection with the given header set.
+*
+* **Details**
+*
+* The header name is normalized to lowercase.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var set = /*#__PURE__*/ dual(3, (self, key, value) => {
+	const out = make$13(self);
+	out[key.toLowerCase()] = value;
+	return out;
+});
+/**
+* Returns a new `Headers` collection with all provided headers set.
+*
+* **Details**
+*
+* Input headers are normalized with `fromInput` and override existing headers with the same lowercase name.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var setAll$1 = /*#__PURE__*/ dual(2, (self, headers) => make$13({
+	...self,
+	...fromInput$1(headers)
+}));
+/**
+* Returns a new `Headers` collection containing headers from both collections.
+*
+* **Details**
+*
+* Headers from the second collection override headers from the first collection with the same name.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var merge$1 = /*#__PURE__*/ dual(2, (self, headers) => {
+	const out = make$13(self);
+	Object.assign(out, headers);
+	return out;
+});
+/**
+* Returns a new `Headers` collection with the named header removed.
+*
+* **Details**
+*
+* The provided header name is normalized to lowercase before removal.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var remove = /*#__PURE__*/ dual(2, (self, key) => {
+	const out = make$13(self);
+	delete out[key.toLowerCase()];
+	return out;
+});
+/**
+* Returns a plain record with selected header values wrapped in `Redacted`.
+*
+* **Details**
+*
+* String keys are normalized to lowercase before matching; regular expressions are tested against the stored header names.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var redact$1 = /*#__PURE__*/ dual(2, (self, key) => {
+	const out = { ...self };
+	const modify = (key) => {
+		if (typeof key === "string") {
+			const k = key.toLowerCase();
+			if (k in self) out[k] = make$14(self[k]);
+		} else for (const name in self) if (name.search(key) !== -1) out[name] = make$14(self[name]);
+	};
+	if (Array.isArray(key)) for (let i = 0; i < key.length; i++) modify(key[i]);
+	else modify(key);
+	return out;
+});
+/**
+* Checks whether a header name matches one of the redaction patterns.
+*
+* **Details**
+*
+* String patterns are compared case-insensitively against the header name;
+* regular expressions are tested against it. Use to avoid the record copy of
+* `redact` when only a membership check is needed.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var isRedactedName$1 = (name, patterns) => {
+	for (let i = 0; i < patterns.length; i++) {
+		const pattern = patterns[i];
+		if (typeof pattern === "string" ? equalsIgnoreCase(pattern, name) : name.search(pattern) !== -1) return true;
+	}
+	return false;
+};
+var equalsIgnoreCase = (a, b) => {
+	const length = Math.min(a.length, b.length);
+	for (let i = 0; i < length; i++) {
+		const x = a.charCodeAt(i);
+		const y = b.charCodeAt(i);
+		if (x !== y) {
+			if ((x | y) > 127) return a.toLowerCase() === b.toLowerCase();
+			const lower = x | 32;
+			if (lower !== (y | 32) || lower < 97 || lower > 122) return false;
+		}
+	}
+	return a.length === b.length;
+};
+/**
+* Context reference listing header names or patterns that should be redacted when `Headers` are inspected or rendered.
+*
+* **Details**
+*
+* Defaults include `authorization`, `cookie`, `set-cookie` and `x-api-key`.
+* A custom list replaces the defaults. Matching uses `isRedactedName`.
+* Use `UrlParams.CurrentRedactedNames` for query parameters.
+*
+* @stability unstable
+* @category services
+* @since 4.0.0
+*/
+var CurrentRedactedNames$1 = /*#__PURE__*/ Reference("effect/Headers/CurrentRedactedNames", { defaultValue: () => [
+	"authorization",
+	"cookie",
+	"set-cookie",
+	"x-api-key"
+] });
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/internal/urlParams.js
+/** @internal */
+var unwrap = (value$6) => typeof value$6 === "string" ? value$6 : value(value$6);
+/** @internal */
+var stripSearchAndHash = (url) => {
+	const queryIndex = url.indexOf("?");
+	const hashIndex = url.indexOf("#");
+	if (queryIndex === -1) return hashIndex === -1 ? url : url.slice(0, hashIndex);
+	if (hashIndex === -1) return url.slice(0, queryIndex);
+	return url.slice(0, Math.min(queryIndex, hashIndex));
+};
+var bodyDecoder = /*#__PURE__*/ new TextDecoder("utf-8", { ignoreBOM: true });
+/** @internal */
+var fromBody = (bytes) => new URLSearchParams(bodyDecoder.decode(bytes).replace(/^\?/, "%3F"));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/UrlParams.js
+/**
+* Models URL query parameters as ordered string pairs.
+*
+* `UrlParams` is used for HTTP client query strings, URL-encoded form bodies,
+* and server-side decoding. Values can be built from records, iterables, or
+* native `URLSearchParams`, then updated, serialized, converted to a `URL`, or
+* decoded with schemas.
+*
+* @stability unstable
+* @since 4.0.0
+*/
+var TypeId$23 = "~effect/http/UrlParams";
+/**
+* Returns `true` when a value is a `UrlParams` instance.
+*
+* @stability unstable
+* @category guards
+* @since 4.0.0
+*/
+var isUrlParams = (u) => hasProperty(u, TypeId$23);
+var Proto$6 = {
+	...PipeInspectableProto,
+	[TypeId$23]: TypeId$23,
+	[Symbol.iterator]() {
+		return this.params[Symbol.iterator]();
+	},
+	[symbolRedactable](context) {
+		return {
+			_id: "UrlParams",
+			params: Object.fromEntries(redact(this, get$1(context, CurrentRedactedNames)))
+		};
+	},
+	toJSON() {
+		return redact$2(this);
+	},
+	[symbol](that) {
+		return Equivalence$1(this, that);
+	},
+	[symbol$1]() {
+		return array(this.params.flat());
+	}
+};
+/**
+* Creates `UrlParams` from ordered key-value pairs.
+*
+* **Details**
+*
+* The input pairs are used as-is and are not coerced or normalized.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var make$12 = (params) => {
+	const self = Object.create(Proto$6);
+	self.params = params;
+	return self;
+};
+/**
+* Creates `UrlParams` from a supported input shape.
+*
+* **Details**
+*
+* Primitive values are converted to strings, arrays produce repeated parameters,
+* nested records use bracket notation, and `undefined` values are omitted.
+* `Redacted` values are kept as-is.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var fromInput = (input) => {
+	if (isUrlParams(input)) return input;
+	const parsed = fromInputNested(input);
+	const out = [];
+	for (let i = 0; i < parsed.length; i++) if (Array.isArray(parsed[i][0])) {
+		const [keys, value] = parsed[i];
+		out.push([`${keys[0]}[${keys.slice(1).join("][")}]`, value]);
+	} else out.push(parsed[i]);
+	return make$12(out);
+};
+var fromInputNested = (input) => {
+	const entries = typeof input[Symbol.iterator] === "function" ? fromIterable$1(input) : Object.entries(input);
+	const out = [];
+	for (const [key, value] of entries) if (Array.isArray(value)) {
+		for (let i = 0; i < value.length; i++) if (value[i] !== void 0) out.push([key, coerce(value[i])]);
+	} else if (value !== null && typeof value === "object" && !isRedacted(value)) {
+		const nested = fromInputNested(value);
+		for (const [k, v] of nested) out.push([[key, ...typeof k === "string" ? [k] : k], v]);
+	} else if (value !== void 0) out.push([key, coerce(value)]);
+	return out;
+};
+var coerce = (value) => isRedacted(value) ? value : String(value);
+/**
+* Provides an order-sensitive `Equivalence` instance for `UrlParams`.
+*
+* **Details**
+*
+* Two values are equivalent when they contain the same key-value pairs in the same
+* order.
+*
+* @stability unstable
+* @category instances
+* @since 4.0.0
+*/
+var Equivalence$1 = /*#__PURE__*/ make$28((a, b) => arrayEquivalence(a.params, b.params));
+var arrayEquivalence = /*#__PURE__*/ makeEquivalence(/*#__PURE__*/ makeEquivalence$2([/*#__PURE__*/ strictEqual(), /*#__PURE__*/ asEquivalence()]));
+/**
+* An empty `UrlParams` value.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var empty$2 = /*#__PURE__*/ make$12([]);
+/**
+* Sets multiple query parameters from input.
+*
+* **Details**
+*
+* Keys present in the input replace existing values for those keys, while
+* unmentioned existing parameters are preserved.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var setAll = /*#__PURE__*/ dual(2, (self, input) => {
+	const params = fromInput(input).params.slice();
+	const keys = /* @__PURE__ */ new Set();
+	for (let i = 0; i < params.length; i++) keys.add(params[i][0]);
+	for (let i = 0; i < self.params.length; i++) {
+		if (keys.has(self.params[i][0])) continue;
+		params.push(self.params[i]);
+	}
+	return make$12(params);
+});
+/**
+* Returns the parameter pairs with selected values wrapped in `Redacted`.
+*
+* **Details**
+*
+* Keeps `Redacted` values and wraps values whose names match `isRedactedName`,
+* preserving order and repeated names.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var redact = /*#__PURE__*/ dual(2, (self, key) => {
+	const patterns = Array.isArray(key) ? key : [key];
+	return self.params.map(([name, value]) => [name, typeof value === "string" && isRedactedName(name, patterns) ? make$14(value) : value]);
+});
+/**
+* Checks whether a parameter name matches one of the redaction patterns.
+*
+* **Details**
+*
+* String patterns match case-insensitively; regular expressions test the name.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var isRedactedName = isRedactedName$1;
+/**
+* Redacts URL userinfo and the values of matching query parameters.
+*
+* **Details**
+*
+* Replaces userinfo with `REDACTED:REDACTED` and query values with `REDACTED`
+* when their decoded names match `isRedactedName`. Preserves all other text.
+* When names are omitted, uses the current fiber's `CurrentRedactedNames`,
+* falling back to the defaults outside a fiber.
+*
+* **Example** (Redacting a signed URL)
+*
+* ```ts import.meta.vitest
+* import { UrlParams } from "effect/http"
+*
+* const url = UrlParams.redactUrl("https://bucket.test/file?Signature=abc&size=1")
+* url // => "https://bucket.test/file?Signature=REDACTED&size=1"
+* ```
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var redactUrl = (url, redactedNames = currentRedactedNames()) => {
+	if (url.includes("@")) url = redactUserinfo(url);
+	const queryStart = url.indexOf("?");
+	if (queryStart === -1 || redactedNames.length === 0) return url;
+	const hashStart = url.indexOf("#");
+	if (hashStart !== -1 && hashStart < queryStart) return url;
+	const queryEnd = hashStart === -1 ? url.length : hashStart;
+	return url.slice(0, queryStart + 1) + redactQuery(url.slice(queryStart + 1, queryEnd), redactedNames) + url.slice(queryEnd);
+};
+var authorityStart = /^(?:(https?|ftp|wss?):[/\\]*|[a-z][a-z\d+.-]*:\/\/|[/\\]{2,})/i;
+var specialAuthorityEnd = /[/\\?#]/;
+var authorityEnd = /[/?#]/;
+var redactUserinfo = (url) => {
+	let normalized = "";
+	const offsets = [];
+	for (let i = 0; i < url.length; i++) {
+		const code = url.charCodeAt(i);
+		if (code === 9 || code === 10 || code === 13 || normalized === "" && code <= 32) continue;
+		normalized += url[i];
+		offsets.push(i);
+	}
+	const authority = authorityStart.exec(normalized);
+	if (authority === null) return url;
+	const start = authority[0].length;
+	const special = authority[1] !== void 0 || !authority[0].includes(":");
+	const rest = normalized.slice(start);
+	const end = rest.search(special ? specialAuthorityEnd : authorityEnd);
+	const userinfoEnd = (end === -1 ? rest : rest.slice(0, end)).lastIndexOf("@");
+	return userinfoEnd === -1 ? url : url.slice(0, offsets[start]) + "REDACTED:REDACTED" + url.slice(offsets[start + userinfoEnd]);
+};
+var redactQuery = (query, redactedNames) => query.split("&").map((part) => {
+	const index = part.indexOf("=");
+	return index !== -1 && isRedactedName(decodeQueryKey(part.slice(0, index)), redactedNames) ? part.slice(0, index + 1) + "REDACTED" : part;
+}).join("&");
+var decodeQueryKey = (key) => {
+	if (!key.includes("%") && !key.includes("+")) return key;
+	try {
+		return decodeURIComponent(key.replace(/\+/g, " "));
+	} catch {
+		return key;
+	}
+};
+var currentRedactedNames = () => get$1(globalThis["~effect/Fiber/currentFiber"]?.context ?? empty$8(), CurrentRedactedNames);
+/**
+* Query parameter names or patterns to redact in inspection, spans and errors.
+*
+* **Details**
+*
+* Defaults match the OpenTelemetry `url.full` list: `X-Amz-Signature`,
+* `X-Amz-Credential`, `X-Amz-Security-Token`, `AWSAccessKeyId`, `Signature`,
+* `sig` and `X-Goog-Signature`.
+* A custom list replaces the defaults. Matching uses `isRedactedName`.
+* Redaction leaves request URLs and parameter values unchanged. `Redacted`
+* values are redacted regardless of this list.
+*
+* @stability unstable
+* @category services
+* @since 4.0.0
+*/
+var CurrentRedactedNames = /*#__PURE__*/ Reference("effect/http/UrlParams/CurrentRedactedNames", { defaultValue: () => [
+	"X-Amz-Signature",
+	"X-Amz-Credential",
+	"X-Amz-Security-Token",
+	"AWSAccessKeyId",
+	"Signature",
+	"sig",
+	"X-Goog-Signature"
+] });
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/annotations.js
 /** @internal */
 function resolve$2(ast) {
@@ -12667,7 +16929,7 @@ var fromOptionExit = (option) => option._tag === "None" ? missingExit : succeed(
 * @stability stable
 * @since 4.0.0
 */
-var TypeId$13 = "~effect/SchemaIssue/Issue";
+var TypeId$22 = "~effect/SchemaIssue/Issue";
 /**
 * Returns `true` if the given value is an {@link Issue}.
 *
@@ -12698,7 +16960,7 @@ var TypeId$13 = "~effect/SchemaIssue/Issue";
 * @since 4.0.0
 */
 function isIssue(u) {
-	return hasProperty(u, TypeId$13) && u[TypeId$13] === TypeId$13;
+	return hasProperty(u, TypeId$22) && u[TypeId$22] === TypeId$22;
 }
 /**
 * Returns `true` when an issue contains an input reported by the schema parser.
@@ -12734,7 +16996,7 @@ function hasInput(issue) {
 	return Object.hasOwn(issue, "input");
 }
 var IssueNodeImpl = class {
-	[TypeId$13] = TypeId$13;
+	[TypeId$22] = TypeId$22;
 	constructor(input, options) {
 		if (options?.reportInput === true && input !== missing) this.input = input;
 	}
@@ -13317,6 +17579,61 @@ function String$4() {
 function Number$3() {
 	return transform$1(globalThis.Number);
 }
+function parseJson(options) {
+	return transformEffect$1((input, parseOptions) => try_({
+		try: () => JSON.parse(input, options?.reviver),
+		catch: () => new InvalidValue({ expected: "a valid JSON string" }, input, parseOptions)
+	}));
+}
+/**
+* Stringifies a present value using `JSON.stringify`.
+*
+* **When to use**
+*
+* Use when you need a schema getter to serialize a present decoded value to
+* JSON text during encoding.
+*
+* **Details**
+*
+* - Skips `None` inputs.
+* - If `JSON.stringify` throws or returns `undefined`, fails with
+*   `SchemaIssue.InvalidValue`.
+* - Supports optional `replacer` and `space` options, matching
+*   `JSON.stringify`.
+*
+* **Example** (Stringifying JSON)
+*
+* ```ts import.meta.vitest
+* import { Effect, Option, SchemaGetter } from "effect"
+*
+* const stringify = SchemaGetter.stringifyJson()
+* const result = await Effect.runPromise(SchemaGetter.run(stringify, Option.some({ a: 1 }), {}))
+* result // => Option.some("{\"a\":1}")
+* ```
+*
+* @see {@link parseJson} for the inverse operation
+*
+* @stability stable
+* @category encoding
+* @since 4.0.0
+*/
+function stringifyJson(options) {
+	return transformEffect$1((input, parseOptions) => try_({
+		try: () => {
+			const output = JSON.stringify(input, options?.replacer, options?.space);
+			if (output === void 0) throw new TypeError("Value cannot be represented as JSON");
+			return output;
+		},
+		catch: () => new InvalidValue({ expected: "a JSON-serializable value" }, input, parseOptions)
+	}));
+}
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/content.js
+var ContentTypeId = /*#__PURE__*/ Symbol.for("~effect/Schema/content");
+/** @internal */
+function setContent(operation, content) {
+	Object.defineProperty(operation, ContentTypeId, { value: content });
+	return operation;
+}
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaTransformation.js
 /**
 * Constructs schema middleware from its decode and encode functions.
@@ -13325,7 +17642,7 @@ function Number$3() {
 * @category constructors
 * @since 4.0.0
 */
-var Middleware = class extends Class$1 {
+var Middleware = class extends Class$2 {
 	_tag = "Middleware";
 	decode;
 	encode;
@@ -13338,7 +17655,7 @@ var Middleware = class extends Class$1 {
 		return new Middleware(this.encode, this.decode);
 	}
 };
-var TypeId$12 = "~effect/SchemaTransformation/Transformation";
+var TypeId$21 = "~effect/SchemaTransformation/Transformation";
 /**
 * Constructs a bidirectional schema transformation from its decode and encode getters.
 *
@@ -13346,8 +17663,8 @@ var TypeId$12 = "~effect/SchemaTransformation/Transformation";
 * @category constructors
 * @since 4.0.0
 */
-var Transformation = class extends Class$1 {
-	[TypeId$12] = TypeId$12;
+var Transformation = class extends Class$2 {
+	[TypeId$21] = TypeId$21;
 	_tag = "Transformation";
 	decode;
 	encode;
@@ -13359,6 +17676,76 @@ var Transformation = class extends Class$1 {
 	flip() {
 		return new Transformation(this.encode, this.decode);
 	}
+};
+/**
+* Returns `true` if `u` is a `Transformation` instance.
+*
+* **When to use**
+*
+* Use to check whether a value is already a schema transformation before
+* wrapping it.
+*
+* **Details**
+*
+* - Pure predicate, no side effects.
+* - Acts as a TypeScript type guard.
+*
+* **Example** (Checking a value)
+*
+* ```ts import.meta.vitest
+* import { SchemaTransformation } from "effect"
+*
+* SchemaTransformation.isTransformation(SchemaTransformation.trim()) // => true
+* SchemaTransformation.isTransformation({ decode: null, encode: null }) // => false
+* ```
+*
+* @see {@link Transformation}
+* @see {@link makeTransformation}
+*
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+function isTransformation(u) {
+	return hasProperty(u, TypeId$21) && u[TypeId$21] === TypeId$21;
+}
+/**
+* Constructs a `Transformation` from an object with `decode` and `encode`
+* `Getter`s. If the input is already a `Transformation`, returns it as-is.
+*
+* **When to use**
+*
+* Use when you already have schema getter instances and want to pair them into
+* a schema transformation.
+* - You want idempotent wrapping (won't double-wrap).
+*
+* **Details**
+*
+* - Returns the input unchanged if it is already a `Transformation`.
+*
+* **Example** (Wrapping existing getters)
+*
+* ```ts import.meta.vitest
+* import { SchemaGetter, SchemaTransformation } from "effect"
+*
+* const t = SchemaTransformation.makeTransformation({
+*   decode: SchemaGetter.transform<number, string>((s) => Number(s)),
+*   encode: SchemaGetter.transform<string, number>((n) => String(n))
+* })
+* t._tag // => "Transformation"
+* ```
+*
+* @see {@link transform} — simpler constructor from pure functions
+* @see {@link transformEffect} — constructor from effectful functions
+* @see {@link Transformation}
+*
+* @stability stable
+* @category constructors
+* @since 3.10.0
+*/
+var makeTransformation = (options) => {
+	if (isTransformation(options)) return options;
+	return new Transformation(options.decode, options.encode);
 };
 var passthrough_ = /*#__PURE__*/ new Transformation(/*#__PURE__*/ passthrough$1(), /*#__PURE__*/ passthrough$1());
 function passthrough() {
@@ -13399,6 +17786,47 @@ function passthrough() {
 * @since 4.0.0
 */
 var numberFromString = /*#__PURE__*/ new Transformation(/*#__PURE__*/ Number$3(), /*#__PURE__*/ transform$1((n) => Object.is(n, -0) ? "-0" : globalThis.String(n)));
+/**
+* Decodes a JSON string with `JSON.parse` and encodes a value with
+* `JSON.stringify`.
+*
+* **When to use**
+*
+* Use when you need a schema transformation to decode JSON stored or
+* transmitted as a string, usually before composing with another schema that
+* validates the parsed structure.
+*
+* **Details**
+*
+* The `reviver` option is passed to `JSON.parse` during decoding. The
+* `replacer` and `space` options are passed to `JSON.stringify` during
+* encoding. Decode fails with `InvalidValue` for invalid JSON, and encode can
+* fail with `InvalidValue` when `JSON.stringify` cannot serialize the value.
+*
+* **Example** (Parsing JSON)
+*
+* ```ts import.meta.vitest
+* import { Schema, SchemaTransformation } from "effect"
+*
+* const schema = Schema.String.pipe(
+*   Schema.decodeTo(Schema.Unknown, SchemaTransformation.fromJsonString())
+* )
+* Schema.decodeSync(schema)("{\"ok\":true}") // => { ok: true }
+* ```
+*
+* @see {@link uint8ArrayFromBase64String}
+* @see {@link fromFormData}
+*
+* @stability stable
+* @category decoding
+* @since 4.0.0
+*/
+function fromJsonString$1(options) {
+	return new Transformation(parseJson(options ?? {}), setContent(stringifyJson(options), {
+		mediaType: "application/json",
+		preserveSchema: options?.reviver === void 0 && options?.replacer === void 0
+	}));
+}
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaAST.js
 /**
 * Represents Effect schemas as runtime trees.
@@ -13538,9 +17966,9 @@ var Context = class {
 		this.annotations = annotations;
 	}
 };
-var TypeId$11 = "~effect/Schema";
+var TypeId$20 = "~effect/Schema";
 var ASTNodeImpl = class {
-	[TypeId$11] = TypeId$11;
+	[TypeId$20] = TypeId$20;
 	annotations;
 	checks;
 	encoding;
@@ -13630,7 +18058,7 @@ var Declaration = class extends ASTNodeImpl {
 * @category constructors
 * @since 4.0.0
 */
-var Unknown = class extends ASTNodeImpl {
+var Unknown$1 = class extends ASTNodeImpl {
 	_tag = "Unknown";
 	/** @internal */
 	getParser() {
@@ -13655,7 +18083,7 @@ var Unknown = class extends ASTNodeImpl {
 * @category constructors
 * @since 4.0.0
 */
-var unknown = /*#__PURE__*/ new Unknown();
+var unknown = /*#__PURE__*/ new Unknown$1();
 /**
 * Constructs a {@link Literal}.
 *
@@ -13877,7 +18305,7 @@ var Arrays = class extends ASTNodeImpl {
 			if (!eff) return finish(state);
 			if (effectIsExit(eff)) return flatMapEager(eff, () => finish(state));
 			let first = true;
-			return suspend(() => {
+			return suspend$2(() => {
 				if (!first) return parse(input, options);
 				first = false;
 				return flatMap(eff, () => finish(state));
@@ -13943,7 +18371,7 @@ var parseArrayConcurrent = /*#__PURE__*/ iterateConcurrent()(parseArrayOptions);
 var wrapPropertyKeyIssue = (s, ast, key, exit) => {
 	if (exit.cause.reasons.length === 0) return exit;
 	const issue = getSchemaIssue(exit.cause);
-	if (issue === void 0) return failCause$1(map$2(exit.cause, (issue) => new Composite(ast, [new Pointer([key], issue)], s.input, s.options)));
+	if (issue === void 0) return failCause$2(map$2(exit.cause, (issue) => new Composite(ast, [new Pointer([key], issue)], s.input, s.options)));
 	return addIssue(s, ast, new Pointer([key], issue));
 };
 var addIssue = (s, ast, issue) => {
@@ -13978,6 +18406,295 @@ function getIndexSignatureKeys(input, parameter, options = defaultParseOptions) 
 	}
 	return go(parameterFromPropertyKey(toEncoded(parameter)));
 }
+/**
+* Constructs a {@link PropertySignature}.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var PropertySignature = class {
+	name;
+	type;
+	constructor(name, type) {
+		this.name = name;
+		this.type = type;
+	}
+};
+function isIndexSignatureParameterSide(ast) {
+	switch (ast._tag) {
+		case "String":
+		case "Number":
+		case "Symbol":
+		case "TemplateLiteral": return true;
+		case "Union": return ast.types.every(isIndexSignatureParameterSide);
+		default: return false;
+	}
+}
+function isIndexSignatureParameterEncodedSide(ast) {
+	const encoded = getLastEncoding(ast);
+	switch (encoded._tag) {
+		case "String":
+		case "Number":
+		case "Symbol":
+		case "TemplateLiteral": return true;
+		case "Union": return encoded.types.every(isIndexSignatureParameterEncodedSide);
+		default: return false;
+	}
+}
+function isIndexSignatureParameter(ast) {
+	return isIndexSignatureParameterSide(ast) && isIndexSignatureParameterEncodedSide(ast);
+}
+/**
+* Constructs a {@link IndexSignature}.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var IndexSignature = class {
+	parameter;
+	type;
+	constructor(parameter, type) {
+		if (!isIndexSignatureParameter(parameter)) throw new Error(`Invalid index signature parameter ${parameter._tag}`);
+		this.parameter = parameter;
+		this.type = type;
+		if (isOptional(type) || type.encoding !== void 0 && isOptional(toEncoded(type))) throw new Error("Cannot use `Schema.optionalKey` or `Schema.optional` with index signatures. Index signatures already allow keys to be absent; use `Schema.UndefinedOr` to allow `undefined` values.");
+	}
+};
+/**
+* Constructs a {@link Objects}.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Objects = class extends ASTNodeImpl {
+	_tag = "Objects";
+	propertySignatures;
+	indexSignatures;
+	encodingChecks;
+	constructor(propertySignatures, indexSignatures, annotations, checks, encoding, context, encodingChecks) {
+		super(annotations, checks, encoding, context);
+		this.propertySignatures = propertySignatures;
+		this.indexSignatures = indexSignatures;
+		this.encodingChecks = encodingChecks;
+	}
+	/** @internal */
+	getParser(compile, compileField = compile) {
+		const ast = this;
+		const hasProperties = ast.propertySignatures.length;
+		const indexCount = ast.indexSignatures.length;
+		if (!hasProperties && !indexCount) return fromRefinement(ast, isNotNullish);
+		let properties;
+		let indexes;
+		const compileMembers = () => {
+			if (!properties) {
+				properties = ast.propertySignatures.map((ps) => ({
+					parser: compileField(ps.type),
+					name: ps.name,
+					type: ps.type,
+					ownOnly: requiresOwnProperty(ps.name)
+				}));
+				indexes = indexCount ? ast.indexSignatures.map((is) => ({
+					is,
+					parserKey: compile(parameterFromPropertyKey(is.parameter)),
+					parserValue: compileField(is.type)
+				})) : void 0;
+			}
+			return properties;
+		};
+		const makeFallback = () => {
+			const expectedKeys = new Set(ast.propertySignatures.map((ps) => typeof ps.name === "number" ? globalThis.String(ps.name) : ps.name));
+			const finishIndex = (s, key, k2, inputValue, exitValue) => {
+				if (exitValue._tag === "Failure") return wrapPropertyKeyIssue(s, ast, key, exitValue) ?? void_$1;
+				const value = isSameExit(exitValue) ? inputValue : exitValue[args];
+				if (k2 !== missing && value !== missing) {
+					if (hasProperties && (expectedKeys.has(key) || expectedKeys.has(typeof k2 === "number" ? globalThis.String(k2) : k2))) return void_$1;
+					assignProperty(s.out, k2, value);
+				}
+				return void_$1;
+			};
+			const parseIndex = (s, key, index, exitKey) => {
+				if (!exitKey) {
+					const eff = index.parserKey(key, s.options);
+					if (!effectIsExit(eff)) return flatMap(exit(eff), (exit) => parseIndex(s, key, index, exit));
+					exitKey = eff;
+				}
+				if (exitKey._tag === "Failure") return wrapPropertyKeyIssue(s, ast, key, exitKey) ?? void_$1;
+				const k2 = isSameExit(exitKey) ? key : exitKey[args];
+				const inputValue = s.input[key];
+				const result = index.parserValue(inputValue, s.options);
+				return effectIsExit(result) ? finishIndex(s, key, k2, inputValue, result) : flatMap(exit(result), (exit) => finishIndex(s, key, k2, inputValue, exit));
+			};
+			const parseStringIndex = (s, key, index) => {
+				const inputValue = s.input[key];
+				const result = index.parserValue(inputValue, s.options);
+				return effectIsExit(result) ? finishIndex(s, key, key, inputValue, result) : flatMap(exit(result), (exit) => finishIndex(s, key, key, inputValue, exit));
+			};
+			const parseIndexes = indexCount ? iterateConcurrent()({
+				onItem: (s, [key, index]) => index.is.parameter === string ? parseStringIndex(s, key, index) : parseIndex(s, key, index),
+				step: (_s, _item, exit) => exit._tag === "Failure" ? exit : void 0
+			}) : void 0;
+			return fnUntracedEager(function* (input, options) {
+				if (input === missing) return missing;
+				if (!(typeof input === "object" && input !== null && !Array.isArray(input))) return yield* fail$4(new InvalidType(ast, input, options));
+				compileMembers();
+				const record = input;
+				const out = {};
+				const state = {
+					ast,
+					input: record,
+					out,
+					issues: void 0,
+					options
+				};
+				const onExcessPropertyError = options.onExcessProperty === "error";
+				const concurrency = options.concurrency === void 0 ? 1 : resolveConcurrency(options.concurrency);
+				const indexKeys = indexCount && onExcessPropertyError ? ast.indexSignatures.map((index) => getIndexSignatureKeys(record, index.parameter, options)) : void 0;
+				if (onExcessPropertyError) {
+					const coveredKeys = indexKeys ? new Set(expectedKeys) : expectedKeys;
+					if (indexKeys) for (const keys of indexKeys) for (const key of keys) coveredKeys.add(key);
+					const inputKeys = ownEnumerableKeys(record);
+					for (let i = 0; i < inputKeys.length; i++) {
+						const key = inputKeys[i];
+						if (!coveredKeys.has(key)) {
+							const unexpected = new UnexpectedKey(ast, record[key], options);
+							const failure = addIssue(state, ast, new Pointer([key], unexpected));
+							if (failure) return yield* failure;
+						}
+					}
+				}
+				if (hasProperties) {
+					const eff = concurrency === 1 ? parseProperties(state, properties) : parsePropertiesConcurrent(state, properties, { concurrency });
+					if (eff) yield* eff;
+				}
+				if (indexCount && concurrency === 1) for (let i = 0; i < indexCount; i++) {
+					const index = indexes[i];
+					const parse = index.is.parameter === string ? parseStringIndex : parseIndex;
+					const keys = indexKeys?.[i] ?? (index.is.parameter === string ? Object.keys(record) : getIndexSignatureKeys(record, index.is.parameter, options));
+					for (let j = 0; j < keys.length; j++) {
+						const eff = parse(state, keys[j], index);
+						if (!effectIsExit(eff)) yield* eff;
+						else if (eff._tag === "Failure") return yield* eff;
+					}
+				}
+				else if (parseIndexes) {
+					const keyPairs = empty$6();
+					for (let i = 0; i < indexCount; i++) {
+						const index = indexes[i];
+						const keys = indexKeys?.[i] ?? (index.is.parameter === string ? Object.keys(record) : getIndexSignatureKeys(record, index.is.parameter, options));
+						for (let j = 0; j < keys.length; j++) keyPairs.push([keys[j], index]);
+					}
+					const eff = parseIndexes(state, keyPairs, { concurrency });
+					if (eff) yield* eff;
+				}
+				if (state.issues) return yield* fail$4(new Composite(ast, state.issues, input, options));
+				return out;
+			});
+		};
+		if (indexCount) return makeFallback();
+		let fallback;
+		const resume = (snapshot, index, pending) => {
+			const property = properties[index];
+			return flatMap(exit(pending), (exit) => {
+				const state = {
+					...snapshot,
+					out: { ...snapshot.out }
+				};
+				const terminal = stepProperty(state, property, exit);
+				if (terminal) return terminal;
+				const done = () => succeed(state.out);
+				const eff = parseProperties(state, properties.slice(index + 1));
+				return eff ? flatMapEager(eff, done) : done();
+			});
+		};
+		return (input, options) => {
+			if (input === missing) return missingExit;
+			if (options.errors === "all" || options.onExcessProperty !== void 0 || options.concurrency !== void 0 && resolveConcurrency(options.concurrency) !== 1) return (fallback ??= makeFallback())(input, options);
+			if (!(typeof input === "object" && input !== null && !Array.isArray(input))) return fail$4(new InvalidType(ast, input, options));
+			const props = compileMembers();
+			const record = input;
+			const out = {};
+			const state = {
+				ast,
+				input: record,
+				out,
+				issues: void 0,
+				options
+			};
+			try {
+				for (let index = 0; index < props.length; index++) {
+					const property = props[index];
+					const name = property.name;
+					const hasKey = property.ownOnly ? Object.hasOwn(record, name) : name in record;
+					const value = hasKey ? record[name] : missing;
+					const exit = property.parser(value, options);
+					if (!effectIsExit(exit)) return resume(state, index, exit);
+					if (isSameExit(exit)) {
+						if (hasKey) assignProperty(out, name, value);
+						continue;
+					}
+					const terminal = stepProperty(state, property, exit);
+					if (terminal) return terminal;
+				}
+			} catch (error) {
+				return die(error);
+			}
+			return succeed(out);
+		};
+	}
+	/** @internal */
+	recur(recur, recurParameter = recur) {
+		const props = mapOrSame(this.propertySignatures, (ps) => {
+			const t = recur(ps.type);
+			return t === ps.type ? ps : new PropertySignature(ps.name, t);
+		});
+		const indexes = mapOrSame(this.indexSignatures, (is) => {
+			const p = recurParameter(is.parameter);
+			const t = recur(is.type);
+			return p === is.parameter && t === is.type ? is : new IndexSignature(p, t);
+		});
+		return props === this.propertySignatures && indexes === this.indexSignatures ? this : copy(this, {
+			propertySignatures: props,
+			indexSignatures: indexes,
+			encoding: void 0
+		});
+	}
+	/** @internal */
+	flip(recur) {
+		return flipChecks(this.recur(recur));
+	}
+	/** @internal */
+	getExpected() {
+		if (this.propertySignatures.length === 0 && this.indexSignatures.length === 0) return "object | array";
+		return "object";
+	}
+};
+/** @internal */
+function stepProperty(s, p, exit) {
+	if (exit._tag === "Failure") return wrapPropertyKeyIssue(s, s.ast, p.name, exit);
+	if (isSameExit(exit)) return;
+	const value = exit[args];
+	if (value !== missing) {
+		assignProperty(s.out, p.name, value);
+		return;
+	}
+	delete s.out[p.name];
+	if (!isOptional(p.type)) return addIssue(s, s.ast, new Pointer([p.name], new MissingKey(p.type.context?.annotations)));
+}
+var parsePropertiesOptions = {
+	onItem(s, p) {
+		if (!(p.ownOnly ? Object.hasOwn(s.input, p.name) : p.name in s.input)) return p.parser(missing, s.options);
+		const value = s.input[p.name];
+		assignProperty(s.out, p.name, value);
+		return p.parser(value, s.options);
+	},
+	step: stepProperty
+};
+/** @internal */
+var parseProperties = /*#__PURE__*/ iterateEager()(parsePropertiesOptions);
+var parsePropertiesConcurrent = /*#__PURE__*/ iterateConcurrent()(parsePropertiesOptions);
 function combineChecks(a, b) {
 	if (!a) return b;
 	if (!b) return a;
@@ -14276,7 +18993,7 @@ var Union$1 = class extends ASTNodeImpl {
 };
 function failSingleUnionCandidate(ast, cause, input, options) {
 	const issue = getSchemaIssue(cause);
-	if (!issue) return failCause$1(cause);
+	if (!issue) return failCause$2(cause);
 	return fail$5(new AnyOf(ast, [issue], input, options));
 }
 function catchSingleUnionCandidate(ast, result, input, options) {
@@ -14299,7 +19016,7 @@ function parseUnionCandidates(ast, parser, candidates, input, options) {
 	}
 	if (effectIsExit(eff)) return resumeUnion(eff, state);
 	let first = true;
-	return suspend(() => {
+	return suspend$2(() => {
 		if (!first) return parseUnionCandidates(ast, parser, candidates, input, options);
 		first = false;
 		return resumeUnion(eff, state);
@@ -14354,7 +19071,7 @@ function memoizeThunk(thunk) {
 * @category constructors
 * @since 4.0.0
 */
-var Filter = class extends Class$1 {
+var Filter = class extends Class$2 {
 	_tag = "Filter";
 	run;
 	annotations;
@@ -14388,7 +19105,7 @@ var Filter = class extends Class$1 {
 * @category constructors
 * @since 4.0.0
 */
-var FilterGroup = class extends Class$1 {
+var FilterGroup = class extends Class$2 {
 	_tag = "FilterGroup";
 	checks;
 	annotations;
@@ -14516,6 +19233,10 @@ function replaceContext(ast, context) {
 	return copyBody(ast, { context });
 }
 /** @internal */
+function getLastEncoding(ast) {
+	return ast.encoding ? getLastEncoding(ast.encoding[ast.encoding.length - 1].to) : ast;
+}
+/** @internal */
 function annotate(ast, annotations) {
 	if (ast.checks) return replaceChecks(ast, mapLast(ast.checks, (check) => check.annotate(annotations)));
 	return copy(ast, { annotations: {
@@ -14623,6 +19344,41 @@ function annotateKey(ast, annotations) {
 */
 function decodeTo$1(from, to, transformation) {
 	return appendTransformation(from, transformation, to);
+}
+function parseParameter(ast) {
+	const literals = [];
+	const parameters = [];
+	function addLiteral(literal) {
+		if (!literals.includes(literal)) literals.push(literal);
+	}
+	function go(ast) {
+		switch (ast._tag) {
+			case "Literal":
+				if (isPropertyKey(ast.literal)) addLiteral(ast.literal);
+				return;
+			case "UniqueSymbol":
+				addLiteral(ast.symbol);
+				return;
+			case "Enum":
+				for (const [, value] of ast.enums) addLiteral(value);
+				return;
+			case "Never": return;
+			case "Union":
+				for (let i = 0; i < ast.types.length; i++) go(ast.types[i]);
+				return;
+			default: parameters.push(ast);
+		}
+	}
+	go(ast);
+	return {
+		literals,
+		parameters
+	};
+}
+/** @internal */
+function record(key, value) {
+	const { literals, parameters: indexSignatures } = parseParameter(key);
+	return new Objects(literals.map((literal) => new PropertySignature(literal, value)), indexSignatures.map((parameter) => new IndexSignature(parameter, value)));
 }
 /**
 * Returns `true` if the AST node represents an optional property.
@@ -15257,7 +20013,7 @@ function makeOption(schema) {
 * @category constructors
 * @since 4.0.0
 */
-function make$6(schema) {
+function make$11(schema) {
 	return makeConstructorSync(toType(schema.ast));
 }
 /**
@@ -15285,6 +20041,10 @@ function make$6(schema) {
 function decodeUnknownEffect(schema, options) {
 	return withParseOptions(run$1(schema.ast), options);
 }
+/** @internal */
+function decodeUnknownOption$1(schema, options) {
+	return asOption(decodeUnknownEffect(schema, options));
+}
 function withParseOptions(parse, options) {
 	return options === void 0 ? parse : (input, overrides) => parse(input, overrides ? {
 		...options,
@@ -15308,6 +20068,19 @@ function runWithCompiler(compiler, ast) {
 	let parser;
 	return (input, options) => {
 		return parserResult((parser ??= compiler(ast))(input, options ?? defaultParseOptions), input);
+	};
+}
+function asExit(parser) {
+	return (input, options) => runSyncExit(parser(input, options));
+}
+/** @internal */
+function asOption(parser) {
+	const parserExit = asExit(parser);
+	return (input, options) => {
+		const exit = parserExit(input, options);
+		if (isSuccess(exit)) return some(exit.value);
+		getSchemaIssueOrThrow(exit.cause, "Option adapter can only return none for schema issues");
+		return none();
 	};
 }
 function exitToOption(exit) {
@@ -15355,12 +20128,12 @@ function constructSync(entry, input, options) {
 var normalCompiler = (ast) => resolve$1(ast).parser;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/make.js
 /** @internal */
-var TypeId$10 = "~effect/Schema/Schema";
+var TypeId$19 = "~effect/Schema/Schema";
 var RebuildOptions = /*#__PURE__*/ Symbol();
 var SchemaProto = {
-	[TypeId$10]: TypeId$10,
+	[TypeId$19]: TypeId$19,
 	get make() {
-		const value = make$6(this);
+		const value = make$11(this);
 		Object.defineProperty(this, "make", {
 			value,
 			enumerable: true
@@ -15396,11 +20169,11 @@ var SchemaProto = {
 		return this.rebuild(appendChecks(this.ast, checks));
 	},
 	rebuild(ast) {
-		return make$5(ast, this[RebuildOptions]);
+		return make$10(ast, this[RebuildOptions]);
 	}
 };
 /** @internal */
-function make$5(ast, options) {
+function make$10(ast, options) {
 	function Schema() {}
 	const self = Object.setPrototypeOf(Schema, SchemaProto);
 	if (options && (Object.hasOwn(options, "name") || Object.hasOwn(options, "length") || Object.hasOwn(options, "__proto__"))) Object.defineProperties(self, Object.getOwnPropertyDescriptors({ ...options }));
@@ -15439,7 +20212,7 @@ function makeReorder(getPriority) {
 }
 /** @internal */
 function toCodecStringTree$1(schema) {
-	return make$5(toCodecStringTreeAST(schema.ast), { schema });
+	return make$10(toCodecStringTreeAST(schema.ast), { schema });
 }
 var toStringTreeReorder = /*#__PURE__*/ makeReorder((ast) => {
 	switch (ast._tag) {
@@ -15455,7 +20228,7 @@ var toStringTreeReorder = /*#__PURE__*/ makeReorder((ast) => {
 function toCodecStringTreeASTStep(ast, recur, onMissingAnnotation) {
 	switch (ast._tag) {
 		case "Declaration": {
-			const typeParameters = ast.typeParameters.map((tp) => make$5(recur(toEncoded(tp))));
+			const typeParameters = ast.typeParameters.map((tp) => make$10(recur(toEncoded(tp))));
 			const getStringTreeLink = ast.annotations?.toCodecStringTree;
 			if (isFunction(getStringTreeLink)) {
 				const link = getStringTreeLink(typeParameters);
@@ -15567,6 +20340,34 @@ var SchemaError = class extends (/*#__PURE__*/ TaggedError("SchemaError")) {
 	}
 };
 /**
+* Decodes an `unknown` input against a schema, returning an `Option` that is
+* `Some` with the decoded value on success or `None` for schema mismatches.
+*
+* **When to use**
+*
+* Use when you do not know the input type statically and only need to know
+* whether decoding succeeded.
+*
+* **Details**
+*
+* Prefer this over {@link decodeUnknownExit} or {@link decodeUnknownEffect}
+* when you don't need error details. For input already typed as the schema's
+* `Encoded` type use {@link decodeOption}.
+* Options may be provided either when creating the decoder or when applying it;
+* application options override creation options.
+*
+* **Gotchas**
+*
+* Only causes made entirely of schema issues are converted to `None`. Causes
+* that contain defects, interruptions, or other non-schema reasons throw
+* instead.
+*
+* @stability stable
+* @category decoding
+* @since 3.10.0
+*/
+var decodeUnknownOption = decodeUnknownOption$1;
+/**
 * Creates a schema from an AST (Abstract Syntax Tree) node.
 *
 * **Details**
@@ -15584,7 +20385,21 @@ var SchemaError = class extends (/*#__PURE__*/ TaggedError("SchemaError")) {
 * @category constructors
 * @since 3.10.0
 */
-var make$4 = make$5;
+var make$9 = make$10;
+/**
+* Schema for the `unknown` type. Accepts any value without validation.
+*
+* **When to use**
+*
+* Use as a top schema when you need to accept any input while preserving
+* TypeScript's `unknown` safety at use sites.
+*
+* @see {@link Any} for the `any` variant.
+* @stability stable
+* @category schemas
+* @since 3.10.0
+*/
+var Unknown = /*#__PURE__*/ make$9(unknown);
 /**
 * Schema for `string` values. Validates that the input is `typeof` `"string"`.
 *
@@ -15592,9 +20407,103 @@ var make$4 = make$5;
 * @category schemas
 * @since 4.0.0
 */
-var String$2 = /*#__PURE__*/ make$4(string);
+var String$2 = /*#__PURE__*/ make$9(string);
+/**
+* Defines a record schema whose dynamic properties are selected by a key schema
+* and decoded with a value schema.
+*
+* **Details**
+*
+* For dynamic keys, the key schema selects matching own properties and the
+* value schema decodes or encodes only those selected properties. Checks on
+* string, number, symbol, and template literal key schemas narrow which
+* properties are selected.
+*
+* For transformed key schemas, property selection is based on encoded property
+* names before the selected key is decoded.
+*
+* **Gotchas**
+*
+* Dynamic records reject value schemas wrapped with {@link optionalKey} or
+* {@link optional}. Index signatures already allow keys to be absent; use
+* {@link UndefinedOr} when existing entries may contain `undefined`. Optional
+* value schemas remain valid for finite literal keys, which become declared
+* properties.
+*
+* When decoded or encoded key transformations produce the same property key,
+* sequential parsing applies selected own properties in selection order, so
+* the later selected property overwrites the earlier value. Dynamic key
+* selection always examines own properties. Finite literal and enum keys are
+* declared fields and may therefore be inherited. Output key order is not
+* guaranteed.
+*
+* **Example** (Defining a string-keyed record of numbers)
+*
+* ```ts import.meta.vitest
+* import { Schema } from "effect"
+*
+* const schema = Schema.Record(Schema.String, Schema.Number)
+*
+* // { readonly [x: string]: number }
+* type R = typeof schema.Type
+*
+* Schema.decodeUnknownSync(schema)({ a: 1, b: 2 }) // => { a: 1, b: 2 }
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 3.10.0
+*/
+function Record(key, value) {
+	return make$9(record(key.ast, value.ast), {
+		key,
+		value
+	});
+}
+function decodeTo(to, transformation) {
+	return (from) => {
+		return make$9(decodeTo$1(from.ast, to.ast, transformation ? makeTransformation(transformation) : passthrough()), {
+			from,
+			to
+		});
+	};
+}
 globalThis.RegExp;
 globalThis.URL;
+var JsonString = /*#__PURE__*/ String$2.annotate({ expected: "a string that will be decoded as JSON" });
+/**
+* Returns a schema that decodes a JSON string and then decodes the parsed value
+* using the given schema.
+*
+* **Details**
+*
+* This is useful when working with JSON-encoded strings where the actual
+* structure of the value is known and described by an existing schema.
+*
+* During decoding, the resulting schema first parses the input string as JSON,
+* using `reviver` when provided, and then runs the provided schema on the
+* parsed result. During encoding, it first encodes with the provided schema and
+* then passes the result to `JSON.stringify` with the optional `replacer` and
+* `space`.
+*
+* **Example** (Formatting encoded JSON)
+*
+* ```ts import.meta.vitest
+* import { Schema } from "effect"
+*
+* const schema = Schema.Struct({ a: Schema.Number })
+* const schemaFromJsonString = Schema.fromJsonString(schema, { space: 2 })
+*
+* Schema.encodeSync(schemaFromJsonString)({ a: 1 }) // => "{\n  \"a\": 1\n}"
+* ```
+*
+* @stability stable
+* @category schemas
+* @since 4.0.0
+*/
+function fromJsonString(schema, options) {
+	return JsonString.pipe(decodeTo(schema, fromJsonString$1(options)));
+}
 globalThis.File;
 globalThis.URLSearchParams;
 globalThis.Uint8Array;
@@ -15620,8 +20529,152 @@ globalThis.Uint8Array;
 * @since 4.0.0
 */
 var toCodecStringTree = toCodecStringTree$1;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Latch.js
+/**
+* Creates a `Latch` synchronously, outside of `Effect`.
+*
+* **When to use**
+*
+* Use when you need to allocate a `Latch` synchronously outside an Effect
+* workflow.
+*
+* **Details**
+*
+* The latch starts closed by default; pass `true` to create it open.
+*
+* **Example** (Creating a latch unsafely)
+*
+* ```ts import.meta.vitest
+* import { Effect, Fiber, Latch } from "effect"
+*
+* const latch = Latch.makeUnsafe(false)
+* const waiter = latch.await.pipe(Effect.as("opened"))
+*
+* const program = Effect.gen(function*() {
+*   const fiber = yield* Effect.forkChild(waiter)
+*   yield* latch.open
+*   return yield* Fiber.join(fiber)
+* })
+*
+* await Effect.runPromise(program) // => "opened"
+* ```
+*
+* @see {@link make} for creating a latch inside Effect code
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var makeUnsafe$1 = makeLatchUnsafe;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/MutableRef.js
+var TypeId$16 = "~effect/MutableRef";
+var MutableRefProto = {
+	[TypeId$16]: TypeId$16,
+	...PipeInspectableProto,
+	toJSON() {
+		return {
+			_id: "MutableRef",
+			current: toJson(this.current)
+		};
+	}
+};
+/**
+* Creates a new MutableRef with the specified initial value.
+*
+* **When to use**
+*
+* Use to create a synchronous `MutableRef` initialized with a value.
+*
+* **Example** (Creating mutable refs)
+*
+* ```ts import.meta.vitest
+* import { MutableRef } from "effect"
+*
+* // Create a counter reference
+* const counter = MutableRef.make(0)
+*
+* MutableRef.get(counter) // => 0
+*
+* // Create a configuration reference
+* const config = MutableRef.make({ debug: false, timeout: 5000 })
+*
+* MutableRef.get(config) // => { debug: false, timeout: 5000 }
+*
+* // Create a string reference
+* const status = MutableRef.make("idle")
+* MutableRef.set(status, "running")
+*
+* MutableRef.get(status) // => "running"
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var make$8 = (value) => {
+	const ref = Object.create(MutableRefProto);
+	ref.current = value;
+	return ref;
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Channel.js
+/**
+* Provides low-level building blocks for streaming data through Effect.
+*
+* A `Channel` can read input elements, write output elements, fail with a typed
+* error, and finish with a typed result while managing resources safely.
+* Streams and sinks are built on channels, so most application code uses those
+* higher-level modules instead. This module is useful when implementing stream
+* operators or specialized streaming workflows.
+*
+* Every channel runs in a scope supplied by its consumer, called the channel
+* scope. The run functions create that scope and close it before they return,
+* however the channel ends: completion, failure, defect, an early stop by a
+* downstream operator, or interruption. `toPull` and `toPullScoped` use the
+* scope they are given and leave closing it to its owner. Operators that run
+* inner channels, such as `flatMap` and `concat`, may give each inner channel
+* a child scope that closes sooner.
+*
+* `acquireUseRelease`, `ensuring`, `onExit`, and `scoped` finalize when their
+* channel ends on its own (completion, failure, or defect), before downstream
+* observes that end. `callback`, `callbackArray`, `unwrap`, and
+* `acquireRelease` register finalizers in the channel scope, so they run when
+* that scope closes. A channel that is abandoned because a downstream operator
+* stopped pulling from it is finalized no later than when its channel scope
+* closes. Under `toPull`, that can be after the pull has returned its final
+* result, so close the scope to release what the channel still holds.
+*
+* @stability stable
+* @since 2.0.0
+*/
+/**
+* Runtime identifier stored on `Channel` values and used by `isChannel` to
+* recognize them.
+*
+* @stability stable
+* @category type IDs
+* @since 4.0.0
+*/
+var TypeId$15 = "~effect/Channel";
+/**
+* Checks whether a value is a `Channel`.
+*
+* **Example** (Checking for channels)
+*
+* ```ts import.meta.vitest
+* import { Channel } from "effect"
+*
+* const channel = Channel.succeed(42)
+* Channel.isChannel(channel) // => true
+* Channel.isChannel("not a channel") // => false
+* ```
+*
+* @stability stable
+* @category guards
+* @since 3.5.4
+*/
+var isChannel = (u) => hasProperty(u, TypeId$15);
 var ChannelProto = {
-	["~effect/Channel"]: {
+	[TypeId$15]: {
 		_Env: identity,
 		_InErr: identity,
 		_InElem: identity,
@@ -15652,9 +20705,35 @@ var ChannelProto = {
 */
 var fromTransform$1 = (transform) => {
 	const self = Object.create(ChannelProto);
-	self.transform = (upstream, scope) => catchCause(transform(upstream, scope), (cause) => succeed$1(failCause(cause)));
+	self.transform = (upstream, scope) => catchCause(transform(upstream, scope), (cause) => succeed$1(failCause$1(cause)));
 	return self;
 };
+/**
+* Transforms a Channel by applying a function to its Pull implementation.
+*
+* **Example** (Transforming pull behavior)
+*
+* ```ts import.meta.vitest
+* import { Channel, Effect } from "effect"
+*
+* // Transform a channel by modifying its pull behavior
+* const originalChannel = Channel.fromIterable([1, 2, 3])
+*
+* const transformedChannel = Channel.transformPull(
+*   originalChannel,
+*   (pull, scope) =>
+*     Effect.succeed(
+*       Effect.map(pull, (value) => value * 2)
+*     )
+* )
+* await Effect.runPromise(Channel.runCollect(transformedChannel)) // => [2, 4, 6]
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var transformPull = (self, f) => fromTransform$1((upstream, scope) => flatMap(toTransform(self)(upstream, scope), (pull) => f(pull, scope)));
 /**
 * Creates a `Channel` from an `Effect` that produces a `Pull`.
 *
@@ -15680,6 +20759,63 @@ var fromTransform$1 = (transform) => {
 */
 var fromPull = (effect) => fromTransform$1((_, __) => effect);
 /**
+* Creates a `Channel` from a transformation function that operates on upstream
+* pulls, but also provides a forked scope that closes when the resulting
+* Channel completes.
+*
+* **When to use**
+*
+* Use when building channels that require scoped resource lifecycle management,
+* providing both the channel scope and a forked scope that automatically closes
+* when the channel completes.
+*
+* @see {@link fromTransform} for a simpler transformation without a forked scope
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromTransformBracket = (f) => fromTransform$1(fnUntraced(function* (upstream, scope) {
+	const closableScope = forkUnsafe(scope);
+	const onCause = (cause) => close(closableScope, doneExitFromCause(cause));
+	return onError(yield* onError(f(upstream, scope, closableScope), onCause), onCause);
+}));
+/**
+* Converts a `Channel` back to its underlying transformation function.
+*
+* **Example** (Extracting channel transforms)
+*
+* ```ts import.meta.vitest
+* import { Channel, Effect } from "effect"
+*
+* const channel = Channel.succeed(42)
+* const transform = Channel.toTransform(channel)
+* typeof transform // => "function"
+* Effect.runSync(Channel.runCollect(channel)) // => [42]
+* ```
+*
+* @stability stable
+* @category destructors
+* @since 4.0.0
+*/
+var toTransform = (channel) => channel.transform;
+/**
+* Creates a `Channel` that lazily evaluates to another channel.
+*
+* **Example** (Suspending channel creation)
+*
+* ```ts import.meta.vitest
+* import { Channel, Effect } from "effect"
+*
+* const channel = Channel.suspend(() => Channel.succeed(42))
+* Effect.runSync(Channel.runCollect(channel)) // => [42]
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var suspend$1 = (evaluate) => fromTransform$1((upstream, scope) => suspend$2(() => toTransform(evaluate())(upstream, scope)));
+/**
 * Constructs a channel that fails immediately with the specified error.
 *
 * **Example** (Failing with an error)
@@ -15696,6 +20832,314 @@ var fromPull = (effect) => fromTransform$1((_, __) => effect);
 * @since 2.0.0
 */
 var fail$2 = (error) => fromPull(succeed$1(fail$4(error)));
+/**
+* Creates a channel from a lazily supplied Web `ReadableStream`.
+*
+* **Details**
+*
+* Read failures are mapped with `onError`. Finalization cancels the reader and
+* releases its lock, or only releases the lock when `releaseLockOnEnd` is set.
+* A rejected cancel hook becomes a defect.
+*
+* **Example** (Reading from a Web stream)
+*
+* ```ts import.meta.vitest
+* import { Channel, Effect } from "effect"
+*
+* const channel = Channel.fromReadableStream({
+*   evaluate: () => new ReadableStream({
+*     start(controller) {
+*       controller.enqueue(1)
+*       controller.close()
+*     }
+*   }),
+*   onError: (cause) => new Error(String(cause))
+* })
+*
+* await Effect.runPromise(Channel.runCollect(channel)) // => [[1]]
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromReadableStream$1 = (options) => fromTransform$1((_, scope) => readableStreamToPullUnsafe({
+	scope,
+	readable: options.evaluate(),
+	onError: options.onError,
+	releaseLockOnEnd: options.releaseLockOnEnd
+}));
+var readableStreamToPullUnsafe = (options) => {
+	const reader = options.readable.getReader();
+	const exit = options.exit ?? make$8(void 0);
+	const pull = suspend$2(() => {
+		if (exit.current) return exit.current;
+		return matchCauseEffect(tryPromise({
+			try: () => reader.read(),
+			catch: options.onError
+		}), {
+			onFailure: (cause) => exit.current ?? failCause$1(cause),
+			onSuccess: ({ done, value }) => {
+				if (exit.current) return exit.current;
+				return done ? done$1() : succeed$1(of(value));
+			}
+		});
+	});
+	return as(addFinalizer$1(options.scope, options.releaseLockOnEnd ? sync(() => reader.releaseLock()) : promise(() => reader.cancel().catch((error) => reader.closed.then(() => Promise.reject(error), constVoid))).pipe(ensuring$2(sync(() => reader.releaseLock())))), pull);
+};
+/**
+* Returns a new channel, which is the merge of this channel and the specified
+* channel.
+*
+* **Example** (Merging channels)
+*
+* ```ts import.meta.vitest
+* import { Channel, Effect } from "effect"
+*
+* // Create two channels
+* const leftChannel = Channel.fromIterable([1, 2, 3])
+* const rightChannel = Channel.fromIterable(["a", "b", "c"])
+*
+* // The default "both" strategy waits for both channels to complete
+* const mergedChannel = Channel.merge(leftChannel, rightChannel)
+*
+* const values = await Effect.runPromise(Channel.runCollect(mergedChannel))
+* values.map(String).sort() // => ["1", "2", "3", "a", "b", "c"]
+* ```
+*
+* @stability stable
+* @category combining
+* @since 4.0.0
+*/
+var merge = /*#__PURE__*/ dual((args) => isChannel(args[0]) && isChannel(args[1]), (left, right, options) => fromTransformBracket(fnUntraced(function* (upstream, _scope, forkedScope) {
+	const strategy = options?.haltStrategy ?? "both";
+	const queue = yield* bounded(0);
+	yield* addFinalizer$1(forkedScope, shutdown(queue));
+	let done = 0;
+	function onExit(side, cause) {
+		done++;
+		if (!isDoneCause(cause)) return failCause(queue, cause);
+		switch (strategy) {
+			case "both": return done === 2 ? failCause(queue, cause) : void_;
+			case "left":
+			case "right": return side === strategy ? failCause(queue, cause) : void_;
+			case "either": return failCause(queue, cause);
+		}
+	}
+	const runSide = (side, channel, scope) => toTransform(channel)(upstream, scope).pipe(flatMap((pull) => pull.pipe(flatMap((value) => offer(queue, value)), forever)), onError((cause) => onExitPrimitive(doneExitFromCause(cause), (exit) => close(scope, exit)).pipe(matchCauseEffect({
+		onFailure: (cause) => onExit(side, cause),
+		onSuccess: () => onExit(side, cause)
+	}))), forkIn(forkedScope, { startImmediately: true }));
+	yield* runSide("left", left, forkUnsafe(forkedScope));
+	yield* runSide("right", right, forkUnsafe(forkedScope));
+	return take(queue);
+})));
+/**
+* Interrupts a channel when another effect completes.
+*
+* **When to use**
+*
+* Use to race channel execution against an external effect whose success can
+* become the channel's done value.
+*
+* **Details**
+*
+* If the effect completes first, its success value becomes the returned
+* channel's done value. If the channel completes first, the original channel's
+* done value is preserved.
+*
+* @stability stable
+* @category interruption
+* @since 2.0.0
+*/
+var interruptWhen$1 = /*#__PURE__*/ dual(2, (self, effect) => merge(self, fromPull(succeed$1(flatMap(effect, done$1))), { haltStrategy: "either" }));
+/**
+* Returns a channel with an exit-aware finalizer that is guaranteed to run once
+* the channel begins execution, whether it succeeds or fails.
+*
+* **Details**
+*
+* The finalizer runs when the channel ends on its own (completion, failure, or
+* defect), before downstream observes that end. If a downstream operator stops
+* pulling first, it runs no later than when the channel scope closes.
+*
+* **Example** (Running exit finalizers)
+*
+* ```ts import.meta.vitest
+* import { Channel, Data, Effect, Exit } from "effect"
+*
+* class ExitError extends Data.TaggedError("ExitError")<{
+*   readonly stage: string
+* }> {}
+*
+* // Create a channel
+* const dataChannel = Channel.fromIterable([1, 2, 3])
+*
+* // Attach exit handler
+* const exits: Array<Exit.Exit<void, ExitError>> = []
+* const channelWithExit = Channel.onExit(dataChannel, (exit) => {
+*   exits.push(exit)
+*   return Effect.void
+* })
+* const observed = [await Effect.runPromise(Channel.runCollect(channelWithExit)), exits] // => [[1, 2, 3], [Exit.void]]
+* ```
+*
+* @stability stable
+* @category resource management
+* @since 4.0.0
+*/
+var onExit = /*#__PURE__*/ dual(2, (self, finalizer) => fromTransformBracket((upstream, scope, forkedScope) => addFinalizerExit(forkedScope, finalizer).pipe(andThen(toTransform(self)(upstream, scope)))));
+/**
+* Returns a channel with a finalizer effect that is guaranteed to run once the
+* channel begins execution, whether it succeeds or fails.
+*
+* **Details**
+*
+* The finalizer runs when the channel ends on its own (completion, failure, or
+* defect), before downstream observes that end. If a downstream operator stops
+* pulling first, it runs no later than when the channel scope closes.
+*
+* **Example** (Ensuring cleanup runs)
+*
+* ```ts import.meta.vitest
+* import { Channel, Data, Effect } from "effect"
+*
+* class EnsureError extends Data.TaggedError("EnsureError")<{
+*   readonly operation: string
+* }> {}
+*
+* // Create a channel
+* const dataChannel = Channel.fromIterable([1, 2, 3])
+*
+* // Ensure cleanup always runs
+* const events: Array<string> = []
+* const channelWithCleanup = Channel.ensuring(
+*   dataChannel,
+*   Effect.sync(() => events.push("cleanup"))
+* )
+* const observed = [await Effect.runPromise(Channel.runCollect(channelWithCleanup)), events] // => [[1, 2, 3], ["cleanup"]]
+* ```
+*
+* @stability stable
+* @category resource management
+* @since 2.0.0
+*/
+var ensuring$1 = /*#__PURE__*/ dual(2, (self, finalizer) => onExit(self, (_) => finalizer));
+var runWith = (self, f, onHalt) => suspend$2(() => {
+	const scope = makeUnsafe$4();
+	return catchDone(flatMap(toTransform(self)(done$1(), scope), f), onHalt ? onHalt : succeed$1).pipe(onExit$1((exit) => close(scope, exit)));
+});
+/**
+* Runs a channel and applies an effect to each output element.
+*
+* **Example** (Running effects for each output)
+*
+* ```ts import.meta.vitest
+* import { Channel, Data, Effect } from "effect"
+*
+* class ForEachError extends Data.TaggedError("ForEachError")<{
+*   readonly element: unknown
+* }> {}
+*
+* // Create a channel with numbers
+* const numbersChannel = Channel.fromIterable([1, 2, 3])
+*
+* // Run forEach to process each element
+* const processed: Array<number> = []
+* const forEachEffect = Channel.runForEach(
+*   numbersChannel,
+*   (n) => Effect.sync(() => processed.push(n))
+* )
+*
+* await Effect.runPromise(forEachEffect)
+* processed // => [1, 2, 3]
+* ```
+*
+* @stability stable
+* @category running
+* @since 4.0.0
+*/
+var runForEach = /*#__PURE__*/ dual(2, (self, f) => runWith(self, (pull) => forever(flatMap(pull, f), { disableYield: true })));
+/**
+* Concatenates a channel's `Uint8Array` chunks into a single `Uint8Array`.
+*
+* **Gotchas**
+*
+* This materializes the full content in memory. The source channel must not
+* reuse or mutate emitted buffers, which are retained until collection completes.
+*
+* **Example** (Joining channel byte chunks)
+*
+* ```ts import.meta.vitest
+* import { Channel, Effect } from "effect"
+*
+* const channel = Channel.fromArray([
+*   [new Uint8Array([1, 2])],
+*   [new Uint8Array([3, 4])]
+* ] as const)
+*
+* const bytes = Effect.runSync(Channel.mkUint8Array(channel))
+* Array.from(bytes) // => [1, 2, 3, 4]
+* ```
+*
+* @stability stable
+* @category running
+* @since 4.0.0
+*/
+var mkUint8Array = (self) => map$1(runFold(self, () => ({
+	bytes: 0,
+	arrays: []
+}), (acc, chunk) => {
+	for (let i = 0; i < chunk.length; i++) {
+		acc.bytes += chunk[i].length;
+		acc.arrays.push(chunk[i]);
+	}
+	return acc;
+}), ({ arrays, bytes }) => {
+	const result = new Uint8Array(bytes);
+	let offset = 0;
+	for (let i = 0; i < arrays.length; i++) {
+		const array = arrays[i];
+		result.set(array, offset);
+		offset += array.length;
+	}
+	return result;
+});
+/**
+* Runs a channel and folds over all output elements with an accumulator.
+*
+* **Example** (Folding channel output)
+*
+* ```ts import.meta.vitest
+* import { Channel, Data, Effect } from "effect"
+*
+* class FoldError extends Data.TaggedError("FoldError")<{
+*   readonly operation: string
+* }> {}
+*
+* // Create a channel with numbers
+* const numbersChannel = Channel.fromIterable([1, 2, 3, 4, 5])
+*
+* // Fold to calculate sum
+* const sumEffect = Channel.runFold(numbersChannel, () => 0, (acc, n) => acc + n)
+*
+* Effect.runSync(sumEffect) // => 15
+* ```
+*
+* @stability stable
+* @category running
+* @since 4.0.0
+*/
+var runFold = /*#__PURE__*/ dual(3, (self, initial, f) => suspend$2(() => {
+	let state = initial();
+	return runWith(self, (pull) => whileLoop({
+		while: constTrue,
+		body: () => pull,
+		step: (value) => {
+			state = f(state, value);
+		}
+	}), () => succeed$1(state));
+}));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/PlatformError.js
 /**
 * Normalized errors for platform APIs.
@@ -15709,7 +21153,7 @@ var fail$2 = (error) => fromPull(succeed$1(fail$4(error)));
 * @stability unstable
 * @since 4.0.0
 */
-var TypeId$6 = "~effect/PlatformError";
+var TypeId$14 = "~effect/PlatformError";
 /**
 * Error data for an invalid argument passed to a platform API.
 *
@@ -15822,7 +21266,7 @@ var PlatformError = class extends (/*#__PURE__*/ TaggedError("PlatformError")) {
 	*
 	* @since 4.0.0
 	*/
-	[TypeId$6] = TypeId$6;
+	[TypeId$14] = TypeId$14;
 	get message() {
 		return this.reason.message;
 	}
@@ -15841,7 +21285,7 @@ var PlatformError = class extends (/*#__PURE__*/ TaggedError("PlatformError")) {
 */
 var systemError = (options) => new PlatformError(new SystemError(options));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stream.js
-var TypeId$5 = "~effect/Stream";
+var TypeId$13 = "~effect/Stream";
 var streamVariance = {
 	_R: identity,
 	_E: identity,
@@ -15851,7 +21295,7 @@ var Stream = function(channel) {
 	this.channel = channel;
 };
 Stream.prototype = {
-	[TypeId$5]: streamVariance,
+	[TypeId$13]: streamVariance,
 	pipe() {
 		return pipeArguments(this, arguments);
 	}
@@ -15859,7 +21303,7 @@ Stream.prototype = {
 /** @internal */
 var fromChannel$1 = (channel) => new Stream(channel);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Sink.js
-var TypeId$4 = "~effect/Sink";
+var TypeId$12 = "~effect/Sink";
 var sinkVariance = {
 	_A: identity,
 	_In: identity,
@@ -15868,7 +21312,7 @@ var sinkVariance = {
 	_R: identity
 };
 var SinkProto = {
-	[TypeId$4]: sinkVariance,
+	[TypeId$12]: sinkVariance,
 	pipe() {
 		return pipeArguments(this, arguments);
 	}
@@ -15928,6 +21372,39 @@ var fromEffectEnd = (effect) => fromTransform(() => effect);
 var fail$1 = (e) => fromEffectEnd(fail$4(e));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Stream.js
 /**
+* Runtime identifier stored on `Stream` values and used by `isStream` to
+* recognize them.
+*
+* **Details**
+*
+* This marker is part of the runtime representation of `Stream` values. Prefer
+* `isStream` when narrowing unknown values.
+*
+* @see {@link isStream} for the public guard that checks this identifier
+*
+* @stability stable
+* @category type IDs
+* @since 4.0.0
+*/
+var TypeId$11 = "~effect/Stream";
+/**
+* Checks whether a value is a Stream.
+*
+* **Example** (Checking whether a value is a Stream)
+*
+* ```ts import.meta.vitest
+* import { Stream } from "effect"
+*
+* Stream.isStream(Stream.make(1, 2, 3)) // => true
+* Stream.isStream({ data: [1, 2, 3] }) // => false
+* ```
+*
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+var isStream = (u) => hasProperty(u, TypeId$11);
+/**
 * Creates a stream from a array-emitting `Channel`.
 *
 * **Example** (Creating a stream from an array-emitting channel)
@@ -15946,6 +21423,31 @@ var fail$1 = (e) => fromEffectEnd(fail$4(e));
 */
 var fromChannel = fromChannel$1;
 /**
+* Creates a lazily constructed stream.
+*
+* **Details**
+*
+* The stream factory is evaluated each time the stream is run.
+*
+* **Example** (Creating a lazily constructed stream)
+*
+* ```ts import.meta.vitest
+* import { Effect, Stream } from "effect"
+*
+* await Effect.runPromise(Stream.suspend(() => Stream.make(1, 2, 3)).pipe(Stream.runCollect)) // => [1, 2, 3]
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var suspend = (stream) => {
+	const suspended = fromChannel(suspend$1(() => stream().channel));
+	suspendedStreams.set(suspended, stream);
+	return suspended;
+};
+var suspendedStreams = /*#__PURE__*/ new WeakMap();
+/**
 * Terminates with the specified error.
 *
 * **Example** (Failing a stream)
@@ -15961,8 +21463,253 @@ var fromChannel = fromChannel$1;
 * @since 2.0.0
 */
 var fail = (error) => fromChannel(fail$2(error));
+/**
+* Creates a stream from a lazily supplied Web `ReadableStream`.
+*
+* **Details**
+*
+* The stream reads from a `ReadableStreamDefaultReader` and maps read failures
+* with `onError`. Finalization cancels the reader and releases its lock, or
+* only releases the lock when `releaseLockOnEnd` is set. A rejected cancel
+* hook becomes a defect.
+*
+* **Example** (Creating a stream from a ReadableStream)
+*
+* ```ts import.meta.vitest
+* import { Data, Effect, Stream } from "effect"
+*
+* class StreamError extends Data.TaggedError("StreamError")<{ readonly cause: unknown }> {}
+*
+* const readableStream = new ReadableStream({
+*   start(controller) {
+*     controller.enqueue(1)
+*     controller.enqueue(2)
+*     controller.enqueue(3)
+*     controller.close()
+*   }
+* })
+*
+* const program = Effect.gen(function*() {
+*   const stream = Stream.fromReadableStream({
+*     evaluate: () => readableStream,
+*     onError: (cause) => new StreamError({ cause })
+*   })
+*   const values = yield* Stream.runCollect(stream)
+*   values // => [1, 2, 3]
+* })
+*
+* await Effect.runPromise(program)
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var fromReadableStream = (options) => fromChannel(fromReadableStream$1(options));
+/**
+* Interrupts the evaluation of this stream when the provided effect
+* completes. The given effect will be forked as part of this stream, and its
+* success will be discarded. This combinator will also interrupt any
+* in-progress element being pulled from upstream.
+*
+* **Details**
+*
+* If the effect completes with a failure before the stream completes, the
+* returned stream will emit that failure.
+*
+* **Example** (Interrupting when an effect completes)
+*
+* ```ts import.meta.vitest
+* import { Deferred, Effect, Stream } from "effect"
+*
+* const program = Effect.gen(function*() {
+*   const interrupt = yield* Deferred.make<void>()
+*   const stream = Stream.make(1, 2, 3).pipe(
+*     Stream.tap((value) =>
+*       value === 2
+*         ? Deferred.succeed(interrupt, void 0)
+*         : Effect.void
+*     ),
+*     Stream.interruptWhen(Deferred.await(interrupt))
+*   )
+*
+*   const result = yield* Stream.runCollect(stream)
+*   result // => [ 1 ]
+* })
+*
+* await Effect.runPromise(program)
+* ```
+*
+* @stability stable
+* @category interruption
+* @since 2.0.0
+*/
+var interruptWhen = /*#__PURE__*/ dual(2, (self, effect) => fromChannel(interruptWhen$1(self.channel, effect)));
+/**
+* Executes the provided finalizer after this stream's finalizers run.
+*
+* **Details**
+*
+* The finalizer runs when the stream ends on its own (completion, failure, or
+* defect), before downstream observes that end. If a downstream operator stops
+* pulling first, it runs no later than when the stream's scope closes.
+*
+* **Example** (Ensuring finalization)
+*
+* ```ts import.meta.vitest
+* import { Effect, Stream } from "effect"
+*
+* const events: Array<string> = []
+* const stream = Stream.fromArray([1, 2]).pipe(
+*   Stream.ensuring(Effect.sync(() => events.push("cleanup")))
+* )
+*
+* const program = Effect.gen(function*() {
+*   const collected = yield* Stream.runCollect(stream)
+*   collected // => [1, 2]
+* })
+*
+* await Effect.runPromise(program)
+* events // => ["cleanup"]
+* ```
+*
+* @stability stable
+* @category resource management
+* @since 2.0.0
+*/
+var ensuring = /*#__PURE__*/ dual(2, (self, finalizer) => fromChannel(ensuring$1(self.channel, finalizer)));
+/**
+* Concatenates the stream's `Uint8Array` chunks into a single `ArrayBuffer`.
+*
+* **Gotchas**
+*
+* This materializes the full content in memory. The source stream must not
+* reuse or mutate emitted buffers, which are retained until collection completes.
+*
+* **Example** (Joining byte chunks into an ArrayBuffer)
+*
+* ```ts import.meta.vitest
+* import { Effect, Stream } from "effect"
+*
+* const program = Stream.make(
+*   new Uint8Array([1, 2]),
+*   new Uint8Array([3, 4])
+* ).pipe(
+*   Stream.mkArrayBuffer,
+*   Effect.map((buffer) => [...new Uint8Array(buffer)])
+* )
+*
+* await Effect.runPromise(program) // => [1, 2, 3, 4]
+* ```
+*
+* @stability stable
+* @category destructors
+* @since 4.0.0
+*/
+var mkArrayBuffer = (self) => map$1(mkUint8Array(self.channel), (bytes) => bytes.buffer);
+/**
+* Converts the stream to a `ReadableStream` using the provided services.
+*
+* **When to use**
+*
+* Use when bridging to Web Streams and you already have the `Context` required
+* to run the stream outside an `Effect`.
+*
+* **Details**
+*
+* See https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream.
+*
+* When `signal` aborts, the stream is interrupted even if the reader has
+* stopped pulling, and the `ReadableStream` closes.
+*
+* **Example** (Converting to a ReadableStream with services)
+*
+* ```ts import.meta.vitest
+* import { Context, Stream } from "effect"
+*
+* const stream = Stream.make(1, 2, 3, 4, 5)
+* const readableStream = Stream.toReadableStreamWith(stream, Context.empty())
+* const values = await globalThis.Array.fromAsync(readableStream)
+* values // => [ 1, 2, 3, 4, 5 ]
+* ```
+*
+* @stability stable
+* @category destructors
+* @since 4.0.0
+*/
+var toReadableStreamWith = /*#__PURE__*/ dual((args) => isStream(args[0]), (self, context, options) => {
+	let currentResolve = void 0;
+	let fiber = void 0;
+	let cancelled = false;
+	const latch = makeUnsafe$1(false);
+	const signal = options?.signal;
+	const onAbort = () => fiber.interruptUnsafe();
+	return new ReadableStream({
+		start(controller) {
+			fiber = runFork(provideContext(runForEach(transformPull(self.channel, (pull) => succeed$1(latch.whenOpen(pull))), (chunk) => sync(() => {
+				latch.closeUnsafe();
+				for (let i = 0; i < chunk.length; i++) controller.enqueue(chunk[i]);
+				currentResolve();
+				currentResolve = void 0;
+			})), context));
+			fiber.addObserver((exit) => {
+				signal?.removeEventListener("abort", onAbort);
+				if (cancelled) return;
+				if (exit._tag === "Failure" && signal?.aborted !== true) controller.error(squash(exit.cause));
+				else controller.close();
+			});
+			if (signal !== void 0 && fiber.pollUnsafe() === void 0) {
+				if (signal.aborted) onAbort();
+				else signal.addEventListener("abort", onAbort, { once: true });
+			}
+		},
+		pull() {
+			return new Promise((resolve) => {
+				currentResolve = resolve;
+				latch.openUnsafe();
+			});
+		},
+		cancel() {
+			if (!fiber) return;
+			cancelled = true;
+			return runPromise(asVoid(interrupt(fiber)));
+		}
+	}, options?.strategy);
+});
+/**
+* Creates an Effect that builds a ReadableStream from the stream.
+*
+* **When to use**
+*
+* Use when bridging to Web Streams from inside an `Effect` so the required
+* services can be captured from the current context.
+*
+* **Details**
+*
+* See https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream.
+*
+* **Example** (Creating a ReadableStream effect)
+*
+* ```ts import.meta.vitest
+* import { Effect, Stream } from "effect"
+*
+* const stream = Stream.make(1, 2, 3, 4, 5)
+*
+* const effect = Effect.gen(function*() {
+*   const readableStream = yield* Stream.toReadableStreamEffect(stream)
+*   readableStream instanceof ReadableStream // => true
+* })
+*
+* await Effect.runPromise(effect)
+* ```
+*
+* @stability stable
+* @category destructors
+* @since 2.0.0
+*/
+var toReadableStreamEffect = /*#__PURE__*/ dual((args) => isStream(args[0]), (self, options) => map$1(context(), (context) => toReadableStreamWith(self, context, options)));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/FileSystem.js
-var TypeId$3 = "~effect/FileSystem";
+var TypeId$10 = "~effect/FileSystem";
 /**
 * Service tag for platform file-system operations.
 *
@@ -16067,7 +21814,7 @@ var notFound = (method, path) => systemError({
 * @since 4.0.0
 */
 var makeNoop = (fileSystem) => FileSystem.of({
-	[TypeId$3]: TypeId$3,
+	[TypeId$10]: TypeId$10,
 	access(path) {
 		return fail$4(notFound("access", path));
 	},
@@ -16194,7 +21941,7 @@ var makeNoop = (fileSystem) => FileSystem.of({
 * @category type IDs
 * @since 4.0.0
 */
-var TypeId$2 = "~effect/Path";
+var TypeId$9 = "~effect/Path";
 /**
 * Service tag for accessing the current `Path` implementation.
 *
@@ -16282,9 +22029,9 @@ var Path = /*#__PURE__*/ Service("effect/Path");
 * @category constructors
 * @since 4.0.0
 */
-var make$3 = (impl) => Path.of({
+var make$7 = (impl) => Path.of({
 	...impl,
-	[TypeId$2]: TypeId$2,
+	[TypeId$9]: TypeId$9,
 	resolveWithin(root, input) {
 		if (impl.parse(input).root !== "") return none();
 		const base = impl.resolve(root);
@@ -16436,7 +22183,7 @@ function encodePathChars(filepath) {
 	if (filepath.includes("	")) filepath = filepath.replace(tabRegExp, "%09");
 	return filepath;
 }
-var posixImpl = /*#__PURE__*/ make$3({
+var posixImpl = /*#__PURE__*/ make$7({
 	resolve,
 	normalize(path) {
 		if (path.length === 0) return ".";
@@ -16687,7 +22434,7 @@ var posixImpl = /*#__PURE__*/ make$3({
 * @category layers
 * @since 4.0.0
 */
-var layer = /*#__PURE__*/ succeed$2(Path)(posixImpl);
+var layer$1 = /*#__PURE__*/ succeed$2(Path)(posixImpl);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/ConfigProvider.js
 /**
 * Data sources used by `Config` to load raw configuration values. A
@@ -16847,7 +22594,7 @@ function makeArray(length, value) {
 * @since 4.0.0
 */
 var ConfigProvider = /*#__PURE__*/ Reference("effect/ConfigProvider", { defaultValue: () => fromEnv() });
-var Proto$2 = {
+var Proto$5 = {
 	...PipeInspectableProto,
 	toJSON() {
 		return { _id: "ConfigProvider" };
@@ -16855,7 +22602,7 @@ var Proto$2 = {
 };
 var identityPath = (path) => path;
 function makeProvider(load, mapInput) {
-	const self = Object.create(Proto$2);
+	const self = Object.create(Proto$5);
 	self.load = load;
 	self.mapInput = mapInput;
 	return self;
@@ -16910,7 +22657,7 @@ function makeSource(get, transform) {
 * @category constructors
 * @since 4.0.0
 */
-function make$2(get) {
+function make$6(get) {
 	return makeSource(get, identityPath);
 }
 function emptyStringAsMissing(value, preserveEmptyStrings) {
@@ -16948,7 +22695,7 @@ function emptyStringAsMissing(value, preserveEmptyStrings) {
 function fromEnvRecord(env, options) {
 	const preserveEmptyStrings = options?.preserveEmptyStrings === true;
 	const trie = buildEnvTrie(env);
-	return make$2((path) => succeed$1(nodeAtEnv(trie, env, path, preserveEmptyStrings)));
+	return make$6((path) => succeed$1(nodeAtEnv(trie, env, path, preserveEmptyStrings)));
 }
 /**
 * Creates a `ConfigProvider` backed by environment variables.
@@ -17017,7 +22764,7 @@ function fromEnvRecord(env, options) {
 function fromEnv(options) {
 	if (options?.env !== void 0) return fromEnvRecord(options.env, options);
 	let provider;
-	return make$2((path) => suspend(() => (provider ??= fromEnvRecord({
+	return make$6((path) => suspend$2(() => (provider ??= fromEnvRecord({
 		...globalThis.process?.env,
 		"BASE_URL": "/",
 		"DEV": false,
@@ -17068,7 +22815,7 @@ function trieNodeAt(root, path) {
 * @stability stable
 * @since 4.0.0
 */
-var TypeId$1 = "~effect/Config";
+var TypeId$8 = "~effect/Config";
 /**
 * Represents the error type produced when config loading or validation fails.
 *
@@ -17106,20 +22853,20 @@ var ConfigError = class {
 		return `ConfigError(${this.message})`;
 	}
 };
-var Proto$1 = {
+var Proto$4 = {
 	.../*#__PURE__*/ Prototype({
 		label: "Config",
 		evaluate(fiber) {
 			return this.parse(fiber.getRef(ConfigProvider));
 		}
 	}),
-	[TypeId$1]: TypeId$1,
+	[TypeId$8]: TypeId$8,
 	toJSON() {
 		return { _id: "Config" };
 	}
 };
-function make$1(evaluator) {
-	const self = Object.create(Proto$1);
+function make$5(evaluator) {
+	const self = Object.create(Proto$4);
 	self.evaluator = evaluator;
 	self.parse = (provider) => flatMapEager(evaluator(provider, []), fromResult);
 	return self;
@@ -17162,7 +22909,7 @@ var evaluateAt = (self, provider, pathPrefix) => self.evaluator(provider, pathPr
 * @since 2.0.0
 */
 var map = /*#__PURE__*/ dual(2, (self, f) => {
-	return make$1((provider, pathPrefix) => map$1(evaluateAt(self, provider, pathPrefix), map$5(f)));
+	return make$5((provider, pathPrefix) => map$1(evaluateAt(self, provider, pathPrefix), map$5(f)));
 });
 /**
 * Combines multiple configs into a single config that parses all of them.
@@ -17211,7 +22958,7 @@ var map = /*#__PURE__*/ dual(2, (self, f) => {
 */
 function all(arg) {
 	const configs = globalThis.Array.isArray(arg) ? arg : Symbol.iterator in arg ? [...arg] : arg;
-	return make$1((provider, pathPrefix) => globalThis.Array.isArray(configs) ? mapEager(all$1(configs.map((config) => evaluateAt(config, provider, pathPrefix))), all$3) : mapEager(all$1(Object.fromEntries(ownEnumerableKeys(configs).map((key) => [key, evaluateAt(configs[key], provider, pathPrefix)]))), all$3));
+	return make$5((provider, pathPrefix) => globalThis.Array.isArray(configs) ? mapEager(all$1(configs.map((config) => evaluateAt(config, provider, pathPrefix))), all$3) : mapEager(all$1(Object.fromEntries(ownEnumerableKeys(configs).map((key) => [key, evaluateAt(configs[key], provider, pathPrefix)]))), all$3));
 }
 /**
 * Provides a fallback value when the config is absent.
@@ -17250,7 +22997,7 @@ function all(arg) {
 * @since 2.0.0
 */
 var withDefault = /*#__PURE__*/ dual(2, (self, defaultValue) => {
-	return make$1((provider, pathPrefix) => mapEager(evaluateAt(self, provider, pathPrefix), (resolution) => isFailure$1(resolution) ? succeed$5(defaultValue) : resolution));
+	return make$5((provider, pathPrefix) => mapEager(evaluateAt(self, provider, pathPrefix), (resolution) => isFailure$1(resolution) ? succeed$5(defaultValue) : resolution));
 });
 /**
 * Makes a config optional: returns `Some(value)` on success and `None` when the
@@ -17289,7 +23036,7 @@ var withDefault = /*#__PURE__*/ dual(2, (self, defaultValue) => {
 var option = (self) => self.pipe(map(some), withDefault(none()));
 var isSourceError = (u) => isTagged(u, "SourceError");
 var cursorToString = () => "<configuration>";
-var mapReasons = (f) => (self) => catchCause(self, (cause) => failCause(fromReasons(cause.reasons.map(f))));
+var mapReasons = (f) => (self) => catchCause(self, (cause) => failCause$1(fromReasons(cause.reasons.map(f))));
 var loadCursor = (provider, path) => provider.load(path).pipe(mapReasons((reason) => isFailReason(reason) ? makeDieReason(reason.error).annotate(reasonAnnotations(reason)) : reason), mapEager((node) => ({
 	provider,
 	path,
@@ -17451,13 +23198,13 @@ var toConfigCursorAST = /*#__PURE__*/ memoize((root) => {
 function schema(codec, path) {
 	const codecStringTree = toCodecStringTree(codec);
 	const encodedAst = toEncoded(codecStringTree.ast);
-	const decodeCursor = decodeUnknownEffect(make$4(toConfigCursorAST(codecStringTree.ast)));
+	const decodeCursor = decodeUnknownEffect(make$9(toConfigCursorAST(codecStringTree.ast)));
 	const localPath = typeof path === "string" ? [path] : path ?? [];
-	return make$1((provider, pathPrefix) => {
+	return make$5((provider, pathPrefix) => {
 		const fullPath = [...pathPrefix, ...localPath];
 		return loadCursor(provider, fullPath).pipe(flatMapEager((cursor) => decodeCursor(cursor).pipe(mapEager(succeed$5), catchEager((issue) => {
 			const error = new ConfigError(new SchemaError(fullPath.length > 0 ? new Pointer(fullPath, issue) : issue));
-			return hasProviderInput(encodedAst, cursor.node) ? fail$4(error) : succeed$1(fail$7(error));
+			return hasProviderInput(encodedAst, cursor.node) ? fail$4(error) : succeed$1(fail$8(error));
 		}))), mapReasons((reason) => isDieReason(reason) && isSourceError(reason.defect) ? makeFailReason(new ConfigError(reason.defect)).annotate(reasonAnnotations(reason)) : reason));
 	});
 }
@@ -17509,7 +23256,7 @@ function String$1(name) {
 * @stability stable
 * @since 2.0.0
 */
-var TypeId = "~effect/FiberMap";
+var TypeId$7 = "~effect/FiberMap";
 /**
 * Returns `true` if a value is a `FiberMap`.
 *
@@ -17536,11 +23283,11 @@ var TypeId = "~effect/FiberMap";
 * @category guards
 * @since 2.0.0
 */
-var isFiberMap = (u) => hasProperty(u, TypeId);
-var Proto = {
-	[TypeId]: TypeId,
+var isFiberMap = (u) => hasProperty(u, TypeId$7);
+var Proto$3 = {
+	[TypeId$7]: TypeId$7,
 	[Symbol.iterator]() {
-		if (this.state._tag === "Closed") return empty$3();
+		if (this.state._tag === "Closed") return empty$7();
 		return this.state.backing[Symbol.iterator]();
 	},
 	...PipeInspectableProto,
@@ -17552,7 +23299,7 @@ var Proto = {
 	}
 };
 var makeUnsafe = (backing, deferred) => {
-	const self = Object.create(Proto);
+	const self = Object.create(Proto$3);
 	self.state = {
 		_tag: "Open",
 		backing,
@@ -17597,7 +23344,7 @@ var makeUnsafe = (backing, deferred) => {
 * @category constructors
 * @since 2.0.0
 */
-var make = () => acquireRelease(sync(() => makeUnsafe(empty$1(), makeUnsafe$4())), (map) => suspend(() => {
+var make$4 = () => acquireRelease(sync(() => makeUnsafe(empty$5(), makeUnsafe$5())), (map) => suspend$2(() => {
 	const state = map.state;
 	if (state._tag === "Closed") return void_;
 	map.state = { _tag: "Closed" };
@@ -17661,14 +23408,14 @@ var setUnsafe = /*#__PURE__*/ dual((args) => isFiberMap(args[0]), (self, key, fi
 			return;
 		}
 	}
-	set(self.state.backing, key, fiber);
+	set$1(self.state.backing, key, fiber);
 	self.state.fibers.add(fiber);
 	if (previous._tag === "Some") previous.value.interruptUnsafe(internalFiberId);
 	fiber.addObserver((exit) => {
 		if (self.state._tag === "Closed") return;
 		self.state.fibers.delete(fiber);
 		const current = get(self.state.backing, key);
-		if (isSome(current) && fiber === current.value) remove(self.state.backing, key);
+		if (isSome(current) && fiber === current.value) remove$1(self.state.backing, key);
 		if (isFailure(exit) && (options?.propagateInterruption === true ? !isInternalInterruption(exit.cause) : !hasInterruptsOnly(exit.cause))) doneUnsafe(self.deferred, exit);
 	});
 });
@@ -17774,30 +23521,1555 @@ var runImpl = (self, key, effect, options) => withFiber((parent) => {
 	setUnsafe(self, key, fiber, options);
 	return succeed$1(fiber);
 });
-// ../../packages/shared/src/error-format.ts
-var isNonFatalDebugEnabled = () => {
-	try {
-		if (typeof process !== "undefined" && process.env) {
-			const flag = process.env["OA_DEBUG_ERRORS"] ?? process.env["DEBUG"];
-			return flag === "1" || flag === "true" || Boolean(flag && flag.includes("openagents"));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/ManagedRuntime.js
+/**
+* Runs many effects against services built once from a `Layer`.
+*
+* A `ManagedRuntime` builds the services from a layer, keeps those services
+* available for repeated effect runs, and releases acquired resources when it
+* is disposed. This module includes the runtime type, a constructor, a guard,
+* and runners for connecting Effect programs to JavaScript entry points such as
+* promises, callbacks, and synchronous code.
+*
+* @stability stable
+* @since 2.0.0
+*/
+var TypeId$6 = "~effect/ManagedRuntime";
+var DisposingRuntimes = /*#__PURE__*/ Reference("effect/ManagedRuntime/DisposingRuntimes", { defaultValue: () => /* @__PURE__ */ new Set() });
+/**
+* Creates a `ManagedRuntime` from a layer.
+*
+* **When to use**
+*
+* Use to create a reusable runtime from a `Layer` for application entry points
+* or integration code that runs many effects without rebuilding services.
+*
+* **Details**
+*
+* The layer is built lazily on first use and its context is cached for
+* subsequent runs. Resources acquired by the layer are owned by the runtime and
+* are released when `dispose` or `disposeEffect` is run. `options.memoMap` can
+* be used to share layer memoization with other layer builds.
+*
+* **Gotchas**
+*
+* Dispose the runtime when it is no longer needed. A runtime cannot be reused
+* after disposal.
+*
+* A failed layer build is also cached: subsequent runs return the same build
+* failure without rebuilding the layer. For transient failures, retry inside
+* the layer before passing it to `make`, or dispose the runtime and create a
+* new one to attempt a fresh build.
+*
+* **Example** (Creating a managed runtime)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer, ManagedRuntime } from "effect"
+*
+* const notifications: Array<string> = []
+*
+* class Notifications extends Context.Service<Notifications, {
+*   readonly notify: (message: string) => Effect.Effect<void>
+* }>()("Notifications") {
+*   static readonly layer = Layer.succeed(this)({
+*     notify: Effect.fn("Notifications.notify")((message) =>
+*       Effect.sync(() => notifications.push(message))
+*     )
+*   })
+* }
+*
+* const runtime = ManagedRuntime.make(Notifications.layer)
+*
+* const program = Effect.flatMap(
+*   Notifications,
+*   (_) => _.notify("Hello, world!")
+* ).pipe(Effect.ensuring(runtime.disposeEffect))
+*
+* await runtime.runPromise(program)
+* notifications // => ["Hello, world!"]
+* ```
+*
+* @see {@link ManagedRuntime} for the returned runtime interface
+* @see {@link Layer.MemoMap} for shared layer memoization
+* @see {@link Layer.build} for lower-level scoped layer construction
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var make$3 = (layer, options) => {
+	const memoMap = options?.memoMap ?? makeMemoMapUnsafe();
+	const scope = makeUnsafe$4("sequential");
+	const layerScope = forkUnsafe(scope, "sequential");
+	const fiberScope = forkUnsafe(scope, "parallel");
+	const managedFibers = /* @__PURE__ */ new WeakSet();
+	const disposingFibers = /* @__PURE__ */ new WeakSet();
+	const defaultRunOptions = { onFiberStart(fiber) {
+		managedFibers.add(fiber);
+		if (disposingFibers.has(fiber)) return;
+		runIn(fiber, fiberScope);
+	} };
+	const mergeRunOptions = (options) => options ? {
+		...options,
+		onFiberStart: options.onFiberStart ? (fiber) => {
+			defaultRunOptions.onFiberStart(fiber);
+			options.onFiberStart(fiber);
+		} : defaultRunOptions.onFiberStart
+	} : defaultRunOptions;
+	let buildFiber;
+	let disposed;
+	const contextEffect = withFiber((fiber) => {
+		if (!buildFiber) buildFiber = runFork(tap(buildWithMemoMap(layer, memoMap, layerScope), (context) => sync(() => {
+			self.cachedContext = context;
+		})), {
+			scheduler: fiber.cache.scheduler,
+			onFiberStart(fiber) {
+				managedFibers.add(fiber);
+				runIn(fiber, fiberScope);
+			}
+		});
+		return flatten(await_(buildFiber));
+	});
+	const self = {
+		[TypeId$6]: TypeId$6,
+		memoMap,
+		scope,
+		contextEffect,
+		cachedContext: void 0,
+		context() {
+			return self.cachedContext === void 0 ? runPromise(self.contextEffect) : Promise.resolve(self.cachedContext);
+		},
+		dispose() {
+			return runPromise(self.disposeEffect);
+		},
+		[Symbol.asyncDispose]() {
+			return self.dispose();
+		},
+		disposeEffect: withFiber((fiber) => {
+			if (disposed !== void 0) {
+				if (fiber.getRef(DisposingRuntimes).has(self)) return void_;
+				for (let current = fiber; current; current = current._parent) if (managedFibers.has(current)) return void_;
+				return _await(disposed);
+			}
+			fiberEnterUninterruptibleUnsafe(fiber);
+			const done$3 = disposed = makeUnsafe$5();
+			for (let current = fiber; current; current = current._parent) {
+				disposingFibers.add(current);
+				scopeRemoveFinalizerUnsafe(fiberScope, current);
+			}
+			self.contextEffect = die("ManagedRuntime disposed");
+			self.cachedContext = void 0;
+			return close(self.scope, void_$1).pipe(provideService(DisposingRuntimes, new Set(fiber.getRef(DisposingRuntimes)).add(self)), ensuring$2(done(done$3, void_$1)));
+		}),
+		runFork(effect, options) {
+			return self.cachedContext === void 0 ? runFork(provide(self, effect), mergeRunOptions(options)) : runForkWith(self.cachedContext)(effect, mergeRunOptions(options));
+		},
+		runCallback(effect, options) {
+			return self.cachedContext === void 0 ? runCallback(provide(self, effect), mergeRunOptions(options)) : runCallbackWith(self.cachedContext)(effect, mergeRunOptions(options));
+		},
+		runSyncExit(effect) {
+			return self.cachedContext === void 0 ? runSyncExit(provide(self, effect)) : runSyncExitWith(self.cachedContext)(effect);
+		},
+		runSync(effect) {
+			return self.cachedContext === void 0 ? runSync$1(provide(self, effect)) : runSyncWith(self.cachedContext)(effect);
+		},
+		runPromiseExit(effect, options) {
+			return self.cachedContext === void 0 ? runPromiseExit(provide(self, effect), mergeRunOptions(options)) : runPromiseExitWith(self.cachedContext)(effect, mergeRunOptions(options));
+		},
+		runPromise(effect, options) {
+			return self.cachedContext === void 0 ? runPromise(provide(self, effect), mergeRunOptions(options)) : runPromiseWith(self.cachedContext)(effect, mergeRunOptions(options));
 		}
-		if (typeof globalThis !== "undefined") return Boolean(globalThis["__OA_DEBUG_ERRORS__"]);
+	};
+	return self;
+};
+function provide(managed, effect) {
+	return flatMap(managed.contextEffect, (context) => provideContext(effect, context));
+}
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpBody.js
+var TypeId$5 = "~effect/http/HttpBody";
+var Proto$2 = class {
+	[TypeId$5];
+	constructor() {
+		this[TypeId$5] = TypeId$5;
+	}
+	[NodeInspectSymbol]() {
+		return this.toJSON();
+	}
+	toString() {
+		return format$1(this, { ignoreToString: true });
+	}
+};
+/**
+* HTTP body variant representing the absence of request content.
+*
+* @stability unstable
+* @category models
+* @since 4.0.0
+*/
+var Empty = class extends Proto$2 {
+	_tag = "Empty";
+	toJSON() {
+		return {
+			_id: "effect/HttpBody",
+			_tag: "Empty"
+		};
+	}
+};
+/**
+* Provides the singleton empty HTTP body.
+*
+* **When to use**
+*
+* Use when you need an HTTP body value that represents no body content.
+*
+* @stability unstable
+* @category constants
+* @since 4.0.0
+*/
+var empty$1 = /*#__PURE__*/ new Empty();
+globalThis.Buffer;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/internal/clientPath.js
+/** @internal */
+var CurrentClientPath = /*#__PURE__*/ Reference("effect/http/internal/clientPath/CurrentClientPath", { defaultValue: () => void 0 });
+/** @internal */
+var currentClientPath = () => get$1(globalThis["~effect/Fiber/currentFiber"]?.context ?? empty$8(), CurrentClientPath);
+/**
+* Replaces the path of a URL with its redacted form. A pathname that does not
+* match the expected sent pathname is replaced by `/REDACTED`.
+*
+* @internal
+*/
+var redactClientPath = (url, path) => {
+	if (path.redacted === void 0) return url;
+	const head = stripSearchAndHash(url);
+	const origin = /^[a-z][a-z\d+.-]*:\/\/[^/]*/i.exec(head)?.[0] ?? "";
+	const pathname = head.slice(origin.length);
+	if (pathname === path.redacted) return url;
+	const tail = url.slice(head.length);
+	return origin + (pathname === path.sent ? path.redacted : "/REDACTED") + tail;
+};
+/**
+* The declared path of a request, while its URL still ends with the path the
+* client built. Base URL prefixes keep it, path rewrites drop it.
+*
+* @internal
+*/
+var urlTemplate = (url, path) => path?.template !== void 0 && stripSearchAndHash(url).endsWith(path.path) ? path.template : void 0;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpClientError.js
+/**
+* Typed failure model for Effect HTTP client operations.
+*
+* HTTP clients wrap request construction, transport, status-code validation, and
+* response decoding failures in `HttpClientError`. The wrapper keeps the failed
+* request and the specific failure reason together, so callers can handle client
+* failures uniformly while still matching on the reason `_tag` for retry
+* policy, logging, metrics, and user-facing messages.
+*
+* @stability unstable
+* @since 4.0.0
+*/
+var TypeId$4 = "~effect/http/HttpClientError";
+/**
+* Returns `true` when a value is an `HttpClientError`.
+*
+* @stability unstable
+* @category guards
+* @since 4.0.0
+*/
+var isHttpClientError = (u) => hasProperty(u, TypeId$4);
+/**
+* Error wrapper for HTTP client failures, exposing the failed request and the optional response through its `reason`.
+*
+* @stability unstable
+* @category errors
+* @since 4.0.0
+*/
+var HttpClientError = class extends (/*#__PURE__*/ TaggedError("HttpClientError")) {
+	constructor(props) {
+		if ("cause" in props.reason) super({
+			...props,
+			cause: props.reason.cause
+		});
+		else super(props);
+	}
+	/**
+	* Marks this value as an HTTP client error for runtime guards.
+	*
+	* @stability unstable
+	* @since 4.0.0
+	*/
+	[TypeId$4] = TypeId$4;
+	/**
+	* HTTP request associated with the client failure.
+	*
+	* @stability unstable
+	* @since 4.0.0
+	*/
+	get request() {
+		return this.reason.request;
+	}
+	/**
+	* HTTP response associated with the client failure, when one was received.
+	*
+	* @stability unstable
+	* @since 4.0.0
+	*/
+	get response() {
+		return "response" in this.reason ? this.reason.response : void 0;
+	}
+	get message() {
+		return this.reason.message;
+	}
+	toJSON() {
+		const json = super.toJSON();
+		if (this.reason._tag === "InvalidUrlError") delete json.cause;
+		return json;
+	}
+};
+var formatReason = (tag) => tag.endsWith("Error") ? tag.slice(0, -5) : tag;
+var formatMessage = (reason, description, info) => description ? `${reason}: ${description} (${info})` : `${reason} error (${info})`;
+var responseRedactedNames = /*#__PURE__*/ new WeakMap();
+var responseRedactedPaths = /*#__PURE__*/ new WeakMap();
+var redactedUrls = /*#__PURE__*/ new WeakMap();
+var addRedactedNames = (reason, names, paths) => {
+	let url = redactedUrls.get(reason);
+	if (url === void 0) return;
+	if (names !== void 0) url = redactUrl(url, names);
+	for (const path of paths ?? []) url = redactClientPath(url, path);
+	redactedUrls.set(reason, url);
+};
+/** @internal */
+var addResponseRedactedNames = (response, names, path) => {
+	const existing = responseRedactedNames.get(response);
+	responseRedactedNames.set(response, existing === void 0 ? names : [...existing, ...names]);
+	if (path?.redacted !== void 0) responseRedactedPaths.set(response, [...responseRedactedPaths.get(response) ?? [], path]);
+};
+/**
+* Adds the names of the executing fiber to the errors a runner failed with,
+* once the failure is back on that fiber.
+*
+* @internal
+*/
+var addFailureRedactedNames = (cause, names, path) => {
+	for (const reason of cause.reasons) if (isFailReason(reason) && isHttpClientError(reason.error)) addRedactedNames(reason.error.reason, names, path && [path]);
+};
+var ReasonError = (tag) => {
+	class Base extends TaggedError(tag) {
+		constructor(props) {
+			super(props);
+			const url = redactUrl(props.request.url);
+			const path = currentClientPath();
+			redactedUrls.set(this, path === void 0 ? url : redactClientPath(url, path));
+			if (props.response !== void 0) addRedactedNames(this, responseRedactedNames.get(props.response), responseRedactedPaths.get(props.response));
+		}
+	}
+	return Base;
+};
+var redactedUrl = (reason) => redactUrl(redactedUrls.get(reason) ?? reason.request.url);
+var formatMethodAndUrl = (reason) => `${reason.request.method} ${redactedUrl(reason)}`;
+var reasonToJSON = (reason, json) => ({
+	...json,
+	request: {
+		_id: "HttpClientRequest",
+		method: reason.request.method,
+		url: redactedUrl(reason)
+	},
+	..."response" in reason ? { response: {
+		_id: "HttpClientResponse",
+		status: reason.response.status
+	} } : void 0
+});
+/**
+* Error describing transport-level failures that occur while sending an HTTP request.
+*
+* @stability unstable
+* @category errors
+* @since 4.0.0
+*/
+var TransportError = class extends (/*#__PURE__*/ ReasonError("TransportError")) {
+	/**
+	* Formats the request method and URL for transport error messages.
+	*
+	* @stability unstable
+	* @since 4.0.0
+	*/
+	get methodAndUrl() {
+		return formatMethodAndUrl(this);
+	}
+	/**
+	* Builds the transport error message from the optional description and request details.
+	*
+	* @stability unstable
+	* @since 4.0.0
+	*/
+	get message() {
+		return formatMessage(formatReason(this._tag), this.description, this.methodAndUrl);
+	}
+	toJSON() {
+		return reasonToJSON(this, super.toJSON());
+	}
+};
+/**
+* Error describing failures while encoding an HTTP request body.
+*
+* @stability unstable
+* @category errors
+* @since 4.0.0
+*/
+var EncodeError = class extends (/*#__PURE__*/ ReasonError("EncodeError")) {
+	/**
+	* Formats the request method and URL for request encoding error messages.
+	*
+	* @stability unstable
+	* @since 4.0.0
+	*/
+	get methodAndUrl() {
+		return formatMethodAndUrl(this);
+	}
+	/**
+	* Builds the request encoding error message from the optional description and request details.
+	*
+	* @stability unstable
+	* @since 4.0.0
+	*/
+	get message() {
+		return formatMessage(formatReason(this._tag), this.description, this.methodAndUrl);
+	}
+	toJSON() {
+		return reasonToJSON(this, super.toJSON());
+	}
+};
+/**
+* Error describing failures while constructing a URL from an HTTP client request.
+*
+* @stability unstable
+* @category errors
+* @since 4.0.0
+*/
+var InvalidUrlError = class extends (/*#__PURE__*/ ReasonError("InvalidUrlError")) {
+	/**
+	* Formats the request method and URL for invalid URL error messages.
+	*
+	* @stability unstable
+	* @since 4.0.0
+	*/
+	get methodAndUrl() {
+		return formatMethodAndUrl(this);
+	}
+	/**
+	* Builds the invalid URL error message from the optional description and request details.
+	*
+	* @stability unstable
+	* @since 4.0.0
+	*/
+	get message() {
+		return formatMessage(formatReason(this._tag), this.description, this.methodAndUrl);
+	}
+	toJSON() {
+		const { cause: _, ...rest } = reasonToJSON(this, super.toJSON());
+		return rest;
+	}
+};
+/**
+* Response error for HTTP responses rejected because of their status code.
+*
+* @stability unstable
+* @category errors
+* @since 4.0.0
+*/
+var StatusCodeError = class extends (/*#__PURE__*/ ReasonError("StatusCodeError")) {
+	/**
+	* Formats the request method and URL for status code error messages.
+	*
+	* @stability unstable
+	* @since 4.0.0
+	*/
+	get methodAndUrl() {
+		return formatMethodAndUrl(this);
+	}
+	/**
+	* Builds the status code error message from the response status, optional description, and request details.
+	*
+	* @stability unstable
+	* @since 4.0.0
+	*/
+	get message() {
+		const info = `${this.response.status} ${this.methodAndUrl}`;
+		return formatMessage(formatReason(this._tag), this.description, info);
+	}
+	toJSON() {
+		return reasonToJSON(this, super.toJSON());
+	}
+};
+/**
+* Response error for failures while decoding an HTTP response, including a
+* response with an undeclared status.
+*
+* @stability unstable
+* @category errors
+* @since 4.0.0
+*/
+var DecodeError = class extends (/*#__PURE__*/ ReasonError("DecodeError")) {
+	/**
+	* Formats the request method and URL for response decoding error messages.
+	*
+	* @stability unstable
+	* @since 4.0.0
+	*/
+	get methodAndUrl() {
+		return formatMethodAndUrl(this);
+	}
+	/**
+	* Builds the response decoding error message from the response status, optional description, and request details.
+	*
+	* @stability unstable
+	* @since 4.0.0
+	*/
+	get message() {
+		const info = `${this.response.status} ${this.methodAndUrl}`;
+		return formatMessage(formatReason(this._tag), this.description, info);
+	}
+	toJSON() {
+		return reasonToJSON(this, super.toJSON());
+	}
+};
+/**
+* Response error for operations that expected a response body but received an empty body.
+*
+* @stability unstable
+* @category errors
+* @since 4.0.0
+*/
+var EmptyBodyError = class extends (/*#__PURE__*/ ReasonError("EmptyBodyError")) {
+	/**
+	* Formats the request method and URL for empty response body error messages.
+	*
+	* @stability unstable
+	* @since 4.0.0
+	*/
+	get methodAndUrl() {
+		return formatMethodAndUrl(this);
+	}
+	/**
+	* Builds the empty body error message from the response status, optional description, and request details.
+	*
+	* @stability unstable
+	* @since 4.0.0
+	*/
+	get message() {
+		const info = `${this.response.status} ${this.methodAndUrl}`;
+		return formatMessage(formatReason(this._tag), this.description, info);
+	}
+	toJSON() {
+		return reasonToJSON(this, super.toJSON());
+	}
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpMethod.js
+/**
+* Provides tuples mapping each supported HTTP method to its short
+* request-constructor name.
+*
+* **When to use**
+*
+* Use when you need the mapping from supported HTTP method literals to their
+* short request-constructor names.
+*
+* @stability unstable
+* @category constants
+* @since 4.0.0
+*/
+var allShort = [
+	["GET", "get"],
+	["POST", "post"],
+	["PUT", "put"],
+	["DELETE", "del"],
+	["PATCH", "patch"],
+	["HEAD", "head"],
+	["OPTIONS", "options"],
+	["TRACE", "trace"],
+	["QUERY", "query"]
+];
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/internal/httpBody.js
+/**
+* @internal
+*/
+var updateHeaders = (headers, body) => {
+	if (body._tag === "Empty" || body._tag === "FormData") return remove(remove(headers, "content-type"), "content-length");
+	headers = body.contentType === void 0 ? remove(headers, "content-type") : set(headers, "content-type", body.contentType);
+	return updateContentLength(headers, body);
+};
+/**
+* @internal
+*/
+var updateContentLength = (headers, body) => {
+	const contentLength = body._tag === "Empty" || body._tag === "FormData" ? void 0 : body.contentLength;
+	return contentLength === void 0 ? remove(headers, "content-length") : set(headers, "content-length", contentLength.toString());
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/Url.js
+/**
+* Error returned when constructing a `URL` fails.
+*
+* @stability unstable
+* @category errors
+* @since 4.0.0
+*/
+var UrlError = class extends (/*#__PURE__*/ TaggedError("UrlError")) {};
+/**
+* Creates a `URL` safely by appending `UrlParams` and an optional hash to a URL string.
+*
+* **Details**
+*
+* Returns a `Result` that fails with `UrlError` if the URL cannot be constructed.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var make$2 = (url, params, hash) => try_$2({
+	try: () => {
+		const urlInstance = new URL(url, baseUrl());
+		for (let i = 0; i < params.params.length; i++) {
+			const [key, value] = params.params[i];
+			if (value !== void 0) urlInstance.searchParams.append(key, unwrap(value));
+		}
+		if (hash !== void 0) urlInstance.hash = hash;
+		return urlInstance;
+	},
+	catch: (cause) => new UrlError({ cause })
+});
+var baseUrl = () => {
+	if ("location" in globalThis && globalThis.location !== void 0 && globalThis.location.origin !== void 0 && globalThis.location.pathname !== void 0) {
+		const base = location.origin + location.pathname;
+		try {
+			return new URL(base).href;
+		} catch {
+			return;
+		}
+	}
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpClientRequest.js
+var TypeId$3 = "~effect/http/HttpClientRequest";
+var Proto$1 = {
+	[TypeId$3]: TypeId$3,
+	...BaseProto,
+	toJSON() {
+		return {
+			_id: "HttpClientRequest",
+			method: this.method,
+			url: redactUrl(this.url),
+			urlParams: this.urlParams,
+			hash: this.hash,
+			headers: redact$2(this.headers),
+			body: this.body.toJSON()
+		};
+	},
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+/**
+* Constructs an `HttpClientRequest` from fully normalized request components.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+function makeWith$1(method, url, urlParams, hash, headers, body) {
+	const self = Object.create(Proto$1);
+	self.method = method;
+	self.url = url;
+	self.urlParams = urlParams;
+	self.hash = hash;
+	self.headers = headers;
+	self.body = body;
+	return self;
+}
+/**
+* An empty `GET` request with no URL, query parameters, hash, headers, or body.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var empty = /*#__PURE__*/ makeWith$1("GET", "", empty$2, /*#__PURE__*/ none(), empty$3, empty$1);
+/**
+* Creates a request constructor for the specified HTTP method.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var make$1 = (method) => (url, options) => modify(empty, {
+	method,
+	url,
+	...options ?? void 0
+});
+/**
+* Applies request options to an `HttpClientRequest`, returning a new request.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var modify = /*#__PURE__*/ dual(2, (self, options) => {
+	let result = self;
+	if (options.method) result = setMethod(result, options.method);
+	if (options.url) result = setUrl(result, options.url);
+	if (options.headers) result = setHeaders(result, options.headers);
+	if (options.urlParams) result = setUrlParams(result, options.urlParams);
+	if (options.hash) result = setHash(result, options.hash);
+	if (options.body) result = setBody(result, options.body);
+	if (options.accept) result = accept(result, options.accept);
+	if (options.acceptJson) result = acceptJson(result);
+	return result;
+});
+/**
+* Sets the HTTP method on a request, returning a new request.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var setMethod = /*#__PURE__*/ dual(2, (self, method) => makeWith$1(method, self.url, self.urlParams, self.hash, self.headers, self.body));
+/**
+* Sets a single request header, replacing any existing value for that header.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var setHeader = /*#__PURE__*/ dual(3, (self, key, value) => makeWith$1(self.method, self.url, self.urlParams, self.hash, set(self.headers, key, value), self.body));
+/**
+* Sets multiple request headers from an input collection, replacing existing values with matching names.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var setHeaders = /*#__PURE__*/ dual(2, (self, input) => makeWith$1(self.method, self.url, self.urlParams, self.hash, setAll$1(self.headers, input), self.body));
+/**
+* Sets the `Accept` header to the specified media type.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var accept = /*#__PURE__*/ dual(2, (self, mediaType) => setHeader(self, "Accept", mediaType));
+/**
+* Sets the `Accept` header to `application/json`.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var acceptJson = /*#__PURE__*/ accept("application/json");
+/**
+* Sets the request URL. When given a `URL`, its search parameters and hash are extracted into the request's structured fields.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var setUrl = /*#__PURE__*/ dual(2, (self, url) => {
+	if (typeof url === "string") return makeWith$1(self.method, url, self.urlParams, self.hash, self.headers, self.body);
+	const clone = new URL(url.toString());
+	const urlParams = fromInput(clone.searchParams);
+	const hash = fromNullishOr(clone.hash === "" ? void 0 : clone.hash.slice(1));
+	clone.search = "";
+	clone.hash = "";
+	return makeWith$1(self.method, clone.toString(), urlParams, hash, self.headers, self.body);
+});
+/**
+* Sets query parameters from an input collection, replacing existing values for matching names.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var setUrlParams = /*#__PURE__*/ dual(2, (self, input) => makeWith$1(self.method, self.url, setAll(self.urlParams, input), self.hash, self.headers, self.body));
+/**
+* Sets the URL fragment on a request without the leading `#`.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var setHash = /*#__PURE__*/ dual(2, (self, hash) => makeWith$1(self.method, self.url, self.urlParams, some(hash), self.headers, self.body));
+/**
+* Sets the request body and updates `Content-Type` and `Content-Length` headers from the body metadata when available.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+var setBody = /*#__PURE__*/ dual(2, (self, body) => {
+	return makeWith$1(self.method, self.url, self.urlParams, self.hash, updateHeaders(self.headers, body), body);
+});
+/**
+* Builds a `URL` from the request URL, query parameters, and hash, returning `Option.none()` if the URL is invalid.
+*
+* @stability unstable
+* @category combinators
+* @since 4.0.0
+*/
+function toUrl(self) {
+	const r = make$2(self.url, self.urlParams, getOrUndefined$1(self.hash));
+	if (isSuccess$1(r)) return some(r.success);
+	return none();
+}
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpIncomingMessage.js
+/**
+* Type identifier for `HttpIncomingMessage` values.
+*
+* @stability unstable
+* @category type IDs
+* @since 4.0.0
+*/
+var TypeId$2 = "~effect/http/HttpIncomingMessage";
+/**
+* Builds an inspectable object for an incoming message and redacts headers.
+* The body is left unread.
+*
+* @stability unstable
+* @category converting
+* @since 4.0.0
+*/
+var inspect = (self, that) => {
+	return {
+		...that,
+		headers: redact$2(self.headers),
+		remoteAddress: self.remoteAddress
+	};
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/internal/webResponse.js
+/**
+* Returns the original Web `Response` of a fetch-backed client response.
+* Wrappers forward it to the response they wrap.
+*
+* @internal
+*/
+var WebSourceSymbol = "~effect/http/HttpClientResponse/WebSource";
+/**
+* @internal
+*/
+var getWebSource = (self) => self[WebSourceSymbol]?.();
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpClientResponse.js
+/**
+* Represents responses returned by the Effect HTTP client.
+*
+* An `HttpClientResponse` keeps the original request together with the response
+* status, headers, cookies, and body accessors from the shared incoming-message
+* model. This module includes constructors, schema-based decoders, helpers for
+* streaming response bodies, and utilities for matching or filtering by HTTP
+* status.
+*
+* @stability unstable
+* @since 4.0.0
+*/
+/**
+* Type identifier for `HttpClientResponse` values.
+*
+* @stability unstable
+* @category type IDs
+* @since 4.0.0
+*/
+var TypeId$1 = "~effect/http/HttpClientResponse";
+/**
+* Wraps a Web `Response` and its original `HttpClientRequest` as an `HttpClientResponse`.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var fromWeb = (request, source) => new WebHttpClientResponse(request, source);
+var WebHttpClientResponse = class extends Class$1 {
+	[TypeId$2];
+	[TypeId$1];
+	request;
+	source;
+	constructor(request, source) {
+		super();
+		this.request = request;
+		this.source = source;
+		this[TypeId$2] = TypeId$2;
+		this[TypeId$1] = TypeId$1;
+	}
+	toJSON() {
+		return inspect(this, {
+			_id: "HttpClientResponse",
+			request: this.request.toJSON(),
+			status: this.status
+		});
+	}
+	get status() {
+		return this.source.status;
+	}
+	get url() {
+		if (this.source.url) return this.source.url.split("#")[0];
+		const url = toUrl(this.request);
+		if (isNone(url)) return "";
+		url.value.hash = "";
+		return url.value.href;
+	}
+	cachedHeaders;
+	get headers() {
+		return this.cachedHeaders ??= fromInput$1(this.source.headers);
+	}
+	cachedCookies;
+	get cookies() {
+		if (this.cachedCookies) return this.cachedCookies;
+		return this.cachedCookies = fromSetCookie(this.source.headers.getSetCookie?.() ?? []);
+	}
+	get remoteAddress() {
+		return none();
+	}
+	[WebSourceSymbol]() {
+		return this.source;
+	}
+	get stream() {
+		return this.source.body ? fromReadableStream({
+			evaluate: () => this.source.body,
+			onError: (cause) => new HttpClientError({ reason: new DecodeError({
+				request: this.request,
+				response: this,
+				cause
+			}) })
+		}) : fail(new HttpClientError({ reason: new EmptyBodyError({
+			request: this.request,
+			response: this,
+			description: "can not create stream from empty body"
+		}) }));
+	}
+	get json() {
+		return flatMap(this.text, (text) => try_({
+			try: () => text === "" ? null : JSON.parse(text),
+			catch: (cause) => new HttpClientError({ reason: new DecodeError({
+				request: this.request,
+				response: this,
+				cause
+			}) })
+		}));
+	}
+	textBody;
+	get text() {
+		return this.textBody ??= map$1(this.arrayBuffer, (_) => new TextDecoder().decode(_));
+	}
+	get urlParamsBody() {
+		return flatMap(this.arrayBuffer, (bytes) => try_({
+			try: () => fromInput(fromBody(bytes)),
+			catch: (cause) => new HttpClientError({ reason: new DecodeError({
+				request: this.request,
+				response: this,
+				cause
+			}) })
+		}));
+	}
+	formDataBody;
+	get formData() {
+		return this.formDataBody ??= tryPromise({
+			try: () => this.source.formData(),
+			catch: (cause) => new HttpClientError({ reason: new DecodeError({
+				request: this.request,
+				response: this,
+				cause
+			}) })
+		}).pipe(cached, runSync$1);
+	}
+	arrayBufferBody;
+	get arrayBuffer() {
+		if (this.arrayBufferBody) return this.arrayBufferBody;
+		this.arrayBufferBody = tryPromise({
+			try: () => this.source.arrayBuffer(),
+			catch: (cause) => new HttpClientError({ reason: new DecodeError({
+				request: this.request,
+				response: this,
+				cause
+			}) })
+		}).pipe(cached, runSync$1);
+		return this.arrayBufferBody;
+	}
+	get upgrade() {
+		return fail$4(new HttpClientError({ reason: new StatusCodeError({
+			request: this.request,
+			response: this,
+			description: "fetch cannot hand over the connection of an HTTP upgrade"
+		}) }));
+	}
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpTraceContext.js
+/**
+* Encodes a span into HTTP trace propagation headers.
+*
+* **Details**
+*
+* The generated headers include both compact B3 (`b3`) and W3C `traceparent`
+* formats.
+*
+* @stability unstable
+* @category encoding
+* @since 4.0.0
+*/
+var toHeaders = (span) => fromRecordUnsafe({
+	b3: `${span.traceId}-${span.spanId}-${span.sampled ? "1" : "0"}${match$3(span.parent, {
+		onNone: () => "",
+		onSome: (parent) => `-${parent.spanId}`
+	})}`,
+	traceparent: `00-${span.traceId.padStart(32, "0")}-${span.spanId}-${span.sampled ? "01" : "00"}`
+});
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/internal/tracing.js
+var defaultPorts = {
+	"http:": 80,
+	"https:": 443,
+	"ws:": 80,
+	"wss:": 443
+};
+/**
+* Records `url.*` and `server.*` attributes with URL redaction.
+*
+* @internal
+*/
+var addUrlAttributes = (span, url, redactedNames, path) => {
+	const redactPath = (url) => path === void 0 ? url : redactClientPath(url, path);
+	const query = redactUrl(url.search, redactedNames).slice(1);
+	span.attribute("url.full", redactPath(redactUrl(url.href, redactedNames)));
+	span.attribute("url.path", redactPath(url.pathname));
+	if (query !== "") span.attribute("url.query", query);
+	span.attribute("url.scheme", url.protocol.slice(0, -1));
+	if (url.hostname !== "") {
+		span.attribute("server.address", url.hostname.startsWith("[") ? url.hostname.slice(1, -1) : url.hostname);
+		const port = url.port === "" ? defaultPorts[url.protocol] : Number(url.port);
+		if (port !== void 0) span.attribute("server.port", port);
+	}
+};
+/**
+* Adds the names of `Redacted` parameters to the redacted names.
+*
+* @internal
+*/
+var redactedNames = (urlParams, redactedNames) => {
+	const keys = urlParams.params.filter(([, value]) => typeof value !== "string").map(([key]) => key);
+	return keys.length === 0 ? redactedNames : [...redactedNames, ...new URLSearchParams(keys.map((key) => [key, ""])).keys()];
+};
+/** @internal */
+var addHeaderAttributes = (span, phase, headers, filter, redactedNames) => {
+	for (const name in headers) {
+		if (!filter(name, phase)) continue;
+		span.attribute(`http.${phase}.header.${name}`, isRedactedName$1(name, redactedNames) ? "<redacted>" : headers[name]);
+	}
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpClient.js
+var TypeId = "~effect/http/HttpClient";
+/**
+* Service tag for the default outgoing HTTP client service.
+*
+* **When to use**
+*
+* Use to provide the default outgoing HTTP client service used by request
+* accessors such as `execute`, `get`, and `post`.
+*
+* @stability unstable
+* @category services
+* @since 4.0.0
+*/
+var HttpClient = /*#__PURE__*/ Service("effect/HttpClient");
+/**
+* Transforms a client by applying an effectful transformation to each response effect.
+*
+* @stability unstable
+* @category mapping
+* @since 4.0.0
+*/
+var transformResponse = /*#__PURE__*/ dual(2, (self, f) => makeWith((request) => f(self.postprocess(request)), self.preprocess));
+/**
+* Constructs an `HttpClient.With` from a preprocessing function and a postprocessing function.
+*
+* **Details**
+*
+* `execute` applies preprocessing to the request and then passes the resulting request effect to postprocessing.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var makeWith = (postprocess, preprocess) => {
+	const self = Object.create(Proto);
+	self.preprocess = preprocess;
+	self.postprocess = postprocess;
+	self.execute = function(request) {
+		return postprocess(preprocess(request));
+	};
+	return self;
+};
+var Proto = {
+	[TypeId]: TypeId,
+	pipe() {
+		return pipeArguments(this, arguments);
+	},
+	...BaseProto,
+	toJSON() {
+		return { _id: "effect/HttpClient" };
+	},
+	.../*#__PURE__*/ Object.fromEntries(/*#__PURE__*/ allShort.map(([fullMethod, method]) => [method, function(url, options) {
+		return this.execute(make$1(fullMethod)(url, options));
+	}]))
+};
+/**
+* Constructs an `HttpClient` from a low-level request runner.
+*
+* **Details**
+*
+* The runner receives the request, resolved URL, abort signal, and current fiber. The client wrapper handles URL construction failures, tracing and propagation, header redaction, aborting the signal when the request is interrupted before a response arrives, and attaching each request to the scope of an enclosing `withScope`.
+*
+* `HttpClientError` reasons redact their URL with the `UrlParams.CurrentRedactedNames` of the fiber that executed the request, even when a callback outside that fiber creates them. The client adds those names to the errors the runner fails with and to errors built later from the response. Rendering an error then adds the names of the rendering fiber. A runner that returns one response object to several executions gives its errors the names of all of them.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var make = (f) => makeWith((effect) => flatMap(effect, (request) => withFiber((fiber) => {
+	const scope = fiber.getRef(RequestScope);
+	const controller = new AbortController();
+	const urlParamsRedactedNames = fiber.getRef(CurrentRedactedNames);
+	const redactedPath = fiber.getRef(CurrentClientPath);
+	const urlResult = make$2(request.url, request.urlParams, getOrUndefined$1(request.hash));
+	if (isFailure$1(urlResult)) {
+		const cause = fail$6(new HttpClientError({ reason: new InvalidUrlError({
+			request,
+			cause: urlResult.failure
+		}) }));
+		addFailureRedactedNames(cause, urlParamsRedactedNames, redactedPath);
+		return failCause$1(cause);
+	}
+	const url = urlResult.success;
+	const send = (request) => scope === void 0 ? f(request, url, controller.signal, fiber) : flatMap(addFinalizer$1(scope, sync(() => controller.abort())), () => f(request, url, controller.signal, fiber));
+	const exchange = (request, onResponse) => uninterruptibleMask((restore) => matchCauseEffect(restore(send(request)), {
+		onSuccess: (response) => {
+			response = trackResponse(response, controller, scope !== void 0, urlParamsRedactedNames, redactedPath);
+			onResponse?.(response);
+			return succeed$1(response);
+		},
+		onFailure: (cause) => {
+			if (hasInterrupts(cause)) controller.abort();
+			addFailureRedactedNames(cause, urlParamsRedactedNames, redactedPath);
+			return failCause$1(cause);
+		}
+	}));
+	if (!fiber.getRef(TracerEnabled) || fiber.getRef(DisablePropagation) || fiber.getRef(TracerDisabledWhen)(request)) return exchange(request);
+	const template = urlTemplate(request.url, redactedPath);
+	return useSpan(fiber.getRef(SpanNameGenerator)(request, { template }), { kind: "client" }, (span) => {
+		span.attribute("http.request.method", request.method);
+		if (template !== void 0) span.attribute("url.template", template);
+		const redactedHeaderNames = fiber.getRef(CurrentRedactedNames$1);
+		addUrlAttributes(span, url, redactedNames(request.urlParams, urlParamsRedactedNames), redactedPath);
+		const headerFilter = fiber.getRef(TracerHeaderFilter);
+		addHeaderAttributes(span, "request", request.headers, headerFilter, redactedHeaderNames);
+		request = fiber.getRef(TracerPropagationEnabled) ? setHeaders(request, toHeaders(span)) : request;
+		return withParentSpan(exchange(request, (response) => {
+			span.attribute("http.response.status_code", response.status);
+			addHeaderAttributes(span, "response", response.headers, headerFilter, redactedHeaderNames);
+			if (response.status >= 400 && response.status < 600) {
+				span.attribute("error.type", String(response.status));
+				endSpanWithStatusError(fiber, span, request, response);
+			}
+		}), span, { captureStackTrace: false });
+	});
+})), succeed$1);
+var endSpanWithStatusError = (fiber, span, request, response) => {
+	const stackTraceLimit = getStackTraceLimit();
+	setStackTraceLimit(0);
+	let exit;
+	try {
+		exit = fail$5(new HttpClientError({ reason: new StatusCodeError({
+			request,
+			response
+		}) }));
+	} finally {
+		setStackTraceLimit(stackTraceLimit);
+	}
+	span.end(fiber.getRef(TracerTimingEnabled) ? fiber.getRef(Clock).currentTimeNanosUnsafe() : BigInt(0), exit);
+};
+/**
+* Context reference for a predicate that disables client-side tracing for matching outgoing requests.
+*
+* @stability unstable
+* @category services
+* @since 4.0.0
+*/
+var TracerDisabledWhen = /*#__PURE__*/ Reference("effect/http/HttpClient/TracerDisabledWhen", { defaultValue: () => constFalse });
+/**
+* Context reference for filtering request and response headers added to client spans.
+*
+* **Details**
+*
+* Header capture is opt-in: the default filter records no headers. Captured
+* headers listed in `Headers.CurrentRedactedNames` are recorded as `<redacted>`.
+*
+* @stability unstable
+* @category services
+* @since 4.0.0
+*/
+var TracerHeaderFilter = /*#__PURE__*/ Reference("effect/http/HttpClient/TracerHeaderFilter", { defaultValue: () => constFalse });
+/**
+* Context reference that controls whether outgoing client spans are propagated to request headers.
+*
+* **Details**
+*
+* When this is `true`, the client writes the compact B3 `b3` header and the
+* W3C `traceparent` header. The default is on. The client span is still
+* created when this is `false`.
+*
+* **Gotchas**
+*
+* A browser preflight fails when the target does not list `b3` and
+* `traceparent` in `Access-Control-Allow-Headers`. Set this to `false` for
+* those requests.
+*
+* @stability unstable
+* @category services
+* @since 4.0.0
+*/
+var TracerPropagationEnabled = /*#__PURE__*/ Reference("effect/http/HttpClient/TracerPropagationEnabled", { defaultValue: constTrue });
+/**
+* Context reference for generating the span name used for outgoing client request spans.
+*
+* **Details**
+*
+* The second argument carries the request's `template`, the declared path of
+* an `HttpApiClient` endpoint request such as `/users/:id`, or `undefined`
+* for other requests. The default returns `GET /users/:id` when there is a
+* template and the method otherwise. Provide `(request) => request.method` to
+* use method-only names.
+*
+* @stability unstable
+* @category services
+* @since 4.0.0
+*/
+var SpanNameGenerator = /*#__PURE__*/ Reference("effect/http/HttpClient/SpanNameGenerator", { defaultValue: () => (request, { template }) => template === void 0 ? request.method : `${request.method} ${template}` });
+/**
+* Creates an `HttpClient` layer and merges the layer construction context into client response effects.
+*
+* @stability unstable
+* @category layers
+* @since 4.0.0
+*/
+var layerMergedContext = (effect$1) => effect(HttpClient)(contextWith((context) => map$1(effect$1, (client) => transformResponse(client, updateContext$1((input) => merge$2(context, input))))));
+var responseRegistry = /*#__PURE__*/ (() => {
+	if ("FinalizationRegistry" in globalThis && globalThis.FinalizationRegistry) {
+		const registry = /*#__PURE__*/ new FinalizationRegistry((controller) => {
+			try {
+				controller.abort();
+			} catch {}
+		});
+		return {
+			register(response, controller) {
+				registry.register(response, controller, response);
+			},
+			unregister(response) {
+				registry.unregister(response);
+			}
+		};
+	}
+	const timers = /*#__PURE__*/ new WeakMap();
+	return {
+		register(response, controller) {
+			timers.set(response, setTimeout(() => controller.abort(), 5e3));
+		},
+		unregister(response) {
+			const timer = timers.get(response);
+			if (timer === void 0) return;
+			clearTimeout(timer);
+			timers.delete(response);
+		}
+	};
+})();
+var RequestScope = /*#__PURE__*/ Reference("effect/http/HttpClient/RequestScope", { defaultValue: () => void 0 });
+var responseControllers = /*#__PURE__*/ new WeakMap();
+var trackResponse = (response, controller, scoped, urlParamsRedactedNames, redactedPath) => {
+	addResponseRedactedNames(response, urlParamsRedactedNames, redactedPath);
+	if (!scoped) {
+		responseRegistry.register(response, controller);
+		response = new InterruptibleResponse(response, controller);
+		addResponseRedactedNames(response, urlParamsRedactedNames, redactedPath);
+	}
+	responseControllers.set(response, controller);
+	return response;
+};
+var InterruptibleResponse = class {
+	original;
+	controller;
+	constructor(original, controller) {
+		this.original = original;
+		this.controller = controller;
+	}
+	[TypeId$1] = TypeId$1;
+	[TypeId$2] = TypeId$2;
+	applyInterrupt(effect) {
+		return suspend$2(() => {
+			responseRegistry.unregister(this.original);
+			return onInterrupt(effect, () => sync(() => {
+				this.controller.abort();
+			}));
+		});
+	}
+	get request() {
+		return this.original.request;
+	}
+	get url() {
+		return this.original.url;
+	}
+	get status() {
+		return this.original.status;
+	}
+	get headers() {
+		return this.original.headers;
+	}
+	get cookies() {
+		return this.original.cookies;
+	}
+	get remoteAddress() {
+		return this.original.remoteAddress;
+	}
+	get formData() {
+		return this.applyInterrupt(this.original.formData);
+	}
+	get text() {
+		return this.applyInterrupt(this.original.text);
+	}
+	get json() {
+		return this.applyInterrupt(this.original.json);
+	}
+	get urlParamsBody() {
+		return this.applyInterrupt(this.original.urlParamsBody);
+	}
+	get arrayBuffer() {
+		return this.applyInterrupt(this.original.arrayBuffer);
+	}
+	get upgrade() {
+		return this.applyInterrupt(this.original.upgrade);
+	}
+	[WebSourceSymbol]() {
+		const source = getWebSource(this.original);
+		if (source !== void 0) responseRegistry.unregister(this.original);
+		return source;
+	}
+	get stream() {
+		return suspend(() => {
+			responseRegistry.unregister(this.original);
+			return ensuring(this.original.stream, sync(() => {
+				this.controller.abort();
+			}));
+		});
+	}
+	toJSON() {
+		return this.original.toJSON();
+	}
+	[NodeInspectSymbol]() {
+		return this.original[NodeInspectSymbol]();
+	}
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/FetchHttpClient.js
+/**
+* Fetch-based implementation of the Effect HTTP client service.
+*
+* This module provides an `HttpClient` layer that executes requests through a
+* Web Fetch API implementation. It is the transport to use in browsers, edge
+* runtimes, and Node.js environments where `globalThis.fetch` is available, or
+* anywhere a compatible fetch function can be supplied.
+*
+* Requests with an `Upgrade` header fail with `TransportError` before anything
+* is sent because fetch cannot hand over the connection.
+*
+* @stability unstable
+* @since 4.0.0
+*/
+/**
+* Context reference for the `fetch` implementation used by the fetch-based HTTP client.
+*
+* **Details**
+*
+* Defaults to `globalThis.fetch`. When not explicitly provided in context,
+* `FetchHttpClient` uses the current `globalThis.fetch` on each request.
+*
+* @stability unstable
+* @category services
+* @since 4.0.0
+*/
+var Fetch = /*#__PURE__*/ Reference("effect/http/FetchHttpClient/Fetch", { defaultValue: () => globalThis.fetch });
+/**
+* Context reference controlling stream bodies when the runtime does not support streaming requests.
+*
+* **Details**
+*
+* Defaults to `"error"`, which fails with an `EncodeError` without sending the
+* request. Set to `"buffer"` to collect the entire stream in memory and send it
+* as a single body instead. Runtimes with streaming support always send the stream.
+*
+* **Gotchas**
+*
+* Buffering keeps the entire upload in memory and can exhaust memory for large
+* or unbounded uploads. Support is detected once, on the first stream body sent,
+* using the global `Request` implementation even when a custom `Fetch` is provided.
+*
+* @stability unstable
+* @category services
+* @since 4.0.0
+*/
+var StreamBodyFallback = /*#__PURE__*/ Reference("effect/http/FetchHttpClient/StreamBodyFallback", { defaultValue: () => "error" });
+/**
+* Service that contains default fetch options for the fetch-based HTTP client.
+*
+* **When to use**
+*
+* Use to provide default credentials, cache, redirect, integrity, or other
+* fetch options for outgoing HTTP requests.
+*
+* **Details**
+*
+* Request-specific method, headers, body, and abort signal are supplied by the client when a request is executed.
+*
+* @see {@link HttpClient.followRedirects} for following redirects in the client, which needs `{ redirect: "manual" }` here
+*
+* @stability unstable
+* @category services
+* @since 4.0.0
+*/
+var RequestInit = class extends (/*#__PURE__*/ Service()("effect/http/FetchHttpClient/RequestInit")) {};
+var supportsStreamBody;
+var detectStreamBodySupport = () => {
+	try {
+		let duplexAccessed = false;
+		const body = new ReadableStream();
+		const request = new Request("https://example.com", {
+			method: "POST",
+			body,
+			get duplex() {
+				duplexAccessed = true;
+				return "half";
+			}
+		});
+		return (duplexAccessed || request.body === body) && !request.headers.has("Content-Type");
 	} catch {
 		return false;
 	}
-	return false;
 };
 /**
-* Records a non-fatal caught error in structured debug logs when `OA_DEBUG_ERRORS=1`
-* (or `DEBUG` / `globalThis.__OA_DEBUG_ERRORS__`) is enabled, eliminating silent empty
-* `catch {}` blocks without altering non-fatal recovery semantics (#14521).
+* Layer that provides an `HttpClient` implementation backed by the configured
+* `Fetch` function.
+*
+* **When to use**
+*
+* Use when an Effect program should execute `HttpClient` requests through the
+* platform `fetch` implementation, especially in browser, edge, or Node.js
+* runtimes with `globalThis.fetch`.
+*
+* **Details**
+*
+* The layer uses the current `Fetch` reference and optional `RequestInit`
+* service for each request. Request-specific method, headers, body, and abort
+* signal are supplied by the client and override matching `RequestInit` fields.
+*
+* **Gotchas**
+*
+* Fetch behavior comes from the runtime's implementation, so CORS, cookies,
+* redirects, abort handling, and streaming support can vary by platform.
+* `fetch` follows redirects itself by default, so `HttpClient.followRedirects`
+* has no effect unless `RequestInit` sets `redirect: "manual"`. Trace
+* propagation is on by default, and a browser preflight fails unless the
+* target allows `b3` and `traceparent`. Stream request bodies are sent as Web
+* streams with `duplex: "half"` when the runtime supports it; see
+* `StreamBodyFallback` for the unsupported case. Any `content-length` header is
+* removed before calling `fetch`. Chrome passes the support check but rejects
+* streaming uploads over HTTP/1.1, which surfaces as a `TransportError`, and
+* browsers only deliver the response after the entire request body has been sent.
+*
+* @see {@link Fetch} for supplying the fetch implementation used by this layer
+* @see {@link RequestInit} for default `RequestInit` options applied before request-specific fields
+* @see {@link StreamBodyFallback} for opting into buffering on unsupported runtimes
+* @see {@link HttpClient.TracerPropagationEnabled} for leaving `b3` and `traceparent` off a browser request
+*
+* @stability unstable
+* @category layers
+* @since 4.0.0
 */
-var recordNonFatalError = (scope, error, detail) => {
-	if (!isNonFatalDebugEnabled()) return;
-	const message = error instanceof Error ? error.message : String(error);
-	const suffix = detail ? ` (${detail})` : "";
-	console.debug(`[${scope}] non-fatal error${suffix}: ${message}`);
-};
+var layer = /*#__PURE__*/ layerMergedContext(/*#__PURE__*/ succeed$1(/* @__PURE__ */ make((request, url, signal, fiber) => {
+	if (request.headers.upgrade !== void 0) return fail$4(new HttpClientError({ reason: new TransportError({
+		request,
+		description: "fetch cannot send an HTTP upgrade request"
+	}) }));
+	const fetch = getOrUndefined(fiber.context, Fetch);
+	const options = getOrUndefined(fiber.context, RequestInit) ?? {};
+	let headers = options.headers ? merge$1(fromInput$1(options.headers), request.headers) : request.headers;
+	if (headers["content-length"]) headers = remove(headers, "content-length");
+	let uploadController;
+	const stopUpload = sync(() => uploadController?.abort());
+	const send = (body) => map$1(tryPromise({
+		try: () => {
+			const init = {
+				...options,
+				method: request.method,
+				headers,
+				body,
+				duplex: typeof ReadableStream !== "undefined" && body instanceof ReadableStream ? "half" : void 0,
+				signal: uploadController ? AbortSignal.any([signal, uploadController.signal]) : signal
+			};
+			return fetch ? fetch(url, init) : globalThis.fetch(url, init);
+		},
+		catch: (cause) => new HttpClientError({ reason: new TransportError({
+			request,
+			cause
+		}) })
+	}), (response) => {
+		const original = fromWeb(request, response);
+		if (!uploadController) return original;
+		if (response.body === null) uploadController.abort();
+		return Object.create(original, {
+			...Object.fromEntries([
+				"arrayBuffer",
+				"text",
+				"json",
+				"formData",
+				"urlParamsBody"
+			].map((key) => [key, { get: () => ensuring$2(original[key], stopUpload) }])),
+			stream: { get: () => ensuring(original.stream, stopUpload) }
+		});
+	}).pipe(onError(() => stopUpload));
+	switch (request.body._tag) {
+		case "Raw":
+		case "Uint8Array": return send(request.body.body);
+		case "FormData": return send(request.body.formData);
+		case "Stream":
+			supportsStreamBody ??= detectStreamBodySupport();
+			if (supportsStreamBody) {
+				uploadController = new AbortController();
+				const uploadSignal = AbortSignal.any([signal, uploadController.signal]);
+				const stopped = callback((resume) => {
+					const onAbort = () => resume(interrupt$1);
+					if (uploadSignal.aborted) {
+						onAbort();
+						return;
+					}
+					uploadSignal.addEventListener("abort", onAbort, { once: true });
+					return sync(() => uploadSignal.removeEventListener("abort", onAbort));
+				});
+				return flatMap(toReadableStreamEffect(interruptWhen(request.body.stream, stopped)), send);
+			}
+			if (fiber.getRef(StreamBodyFallback) === "error") return fail$4(new HttpClientError({ reason: new EncodeError({
+				request,
+				description: "Streaming request bodies are not supported in this runtime"
+			}) }));
+			return mkArrayBuffer(request.body.stream).pipe(mapError((cause) => new HttpClientError({ reason: new EncodeError({
+				request,
+				cause
+			}) })), flatMap(send));
+	}
+	return send(void 0);
+})));
 // ../../packages/shared/src/node/effect-filesystem.ts
 var toSystemError = (method, pathOrDescriptor, cause, tag = "Unknown") => {
 	const code = cause?.code;
@@ -17826,7 +25098,7 @@ var makeFileInfo = (type, sizeBytes, mtimeMs = Date.now()) => ({
 	blksize: none(),
 	blocks: none()
 });
-mergeAll(succeed$2(FileSystem, makeNoop({
+var desktopBridgeRuntime = make$3(mergeAll(mergeAll(succeed$2(FileSystem, makeNoop({
 	exists: (p) => promise(() => fsp.access(p).then(() => true).catch(() => false)),
 	readFile: (p) => tryPromise({
 		try: async () => new Uint8Array(await fsp.readFile(p)),
@@ -17879,8 +25151,41 @@ mergeAll(succeed$2(FileSystem, makeNoop({
 		},
 		catch: (cause) => toSystemError("stat", p, cause)
 	})
-})), layer);
+})), layer$1), layer));
+// src/standalone/desktop-host-bridge/bridge-types.ts
+var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+var asObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v) ? v : {};
+var errCode = (err) => isObj(err) && typeof err["code"] === "string" ? err["code"] : "";
+var errStatus = (err) => isObj(err) && typeof err["status"] === "number" ? err["status"] : void 0;
+decodeUnknownOption(fromJsonString(Record(String$2, Unknown)));
+var isNonFatalDebugEnabled = () => {
+	try {
+		if (typeof process !== "undefined" && process.env) {
+			const flag = process.env["OA_DEBUG_ERRORS"] ?? process.env["DEBUG"];
+			return flag === "1" || flag === "true" || Boolean(flag && flag.includes("openagents"));
+		}
+		if (typeof globalThis !== "undefined") return Boolean(globalThis["__OA_DEBUG_ERRORS__"]);
+	} catch {
+		return false;
+	}
+	return false;
+};
+/**
+* Records a non-fatal caught error in structured debug logs when `OA_DEBUG_ERRORS=1`
+* (or `DEBUG` / `globalThis.__OA_DEBUG_ERRORS__`) is enabled, eliminating silent empty
+* `catch {}` blocks without altering non-fatal recovery semantics (#14521).
+*/
+var recordNonFatalError = (scope, error, detail) => {
+	if (!isNonFatalDebugEnabled()) return;
+	const message = error instanceof Error ? error.message : String(error);
+	const suffix = detail ? ` (${detail})` : "";
+	console.debug(`[${scope}] non-fatal error${suffix}: ${message}`);
+};
 // ../../packages/shared/src/node/desktop-chat-history.ts
+var JsonRecordSchema = fromJsonString(Record(String$2, Unknown));
+var JsonUnknownSchema = fromJsonString(Unknown);
+var decodeJsonRecordOption = decodeUnknownOption(JsonRecordSchema);
+decodeUnknownOption(JsonUnknownSchema);
 var toSyncFsError = (method, pathOrDescriptor, cause) => systemError({
 	_tag: cause?.code === "ENOENT" ? "NotFound" : "Unknown",
 	module: "FileSystem",
@@ -17903,7 +25208,7 @@ var SyncCompatPersistenceLayer = mergeAll(succeed$2(FileSystem, makeNoop({
 		try: () => fs.realpathSync(p),
 		catch: (c) => toSyncFsError("realPath", p, c)
 	}),
-	stat: (p) => suspend(() => {
+	stat: (p) => suspend$2(() => {
 		const st = syncStatOrNull(p);
 		if (!st) return fail$4(toSyncFsError("stat", p, /* @__PURE__ */ new Error(`ENOENT: ${p}`)));
 		return succeed$1({
@@ -17935,7 +25240,7 @@ var SyncCompatPersistenceLayer = mergeAll(succeed$2(FileSystem, makeNoop({
 		try: () => syncReadBytes(p).toString("utf8"),
 		catch: (c) => toSyncFsError("readFileString", p, c)
 	})
-})), layer);
+})), layer$1);
 var infoMtimeMs = (info) => isSome(info.mtime) ? info.mtime.value.getTime() : 0;
 var DESKTOP_CHATS_DEFAULT_MAX_CHARS = 12e3;
 var DESKTOP_CHATS_MAX_CHARS = 32e3;
@@ -18052,14 +25357,9 @@ var parseAntigravityTranscriptJsonl = (raw) => {
 	for (const line of lines) {
 		const trimmed = line.trim();
 		if (!trimmed || trimmed[0] !== "{") continue;
-		let obj;
-		try {
-			const parsed = JSON.parse(trimmed);
-			if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-			obj = parsed;
-		} catch {
-			continue;
-		}
+		const decoded = decodeJsonRecordOption(trimmed);
+		if (isNone(decoded)) continue;
+		const obj = decoded.value;
 		const stepType = typeof obj["type"] === "string" ? obj["type"].toUpperCase() : "";
 		const rawRole = typeof obj["role"] === "string" ? obj["role"].toLowerCase() : "";
 		let role = null;
@@ -18174,10 +25474,10 @@ var extractAjrPromptMessagesFromRequest = (reqObj) => {
 var extractAjrAssistantReply = (rawPayload) => {
 	const trimmed = rawPayload.trim();
 	if (!trimmed) return "";
-	if (trimmed.startsWith("{")) try {
-		const parsed = JSON.parse(trimmed);
-		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-			const rec = parsed;
+	if (trimmed.startsWith("{")) {
+		const decoded = decodeJsonRecordOption(trimmed);
+		if (isSome(decoded)) {
+			const rec = decoded.value;
 			const reply = typeof rec["reply"] === "string" ? rec["reply"].trim() : "";
 			const ask = typeof rec["ask"] === "string" ? rec["ask"].trim() : "";
 			if (reply && ask && ask !== reply) return `${reply}\n\n${ask}`;
@@ -18185,8 +25485,6 @@ var extractAjrAssistantReply = (rawPayload) => {
 			if (ask) return ask;
 			if ("commands" in rec || "edits" in rec || "rationale" in rec || "view" in rec) return "";
 		}
-	} catch (err) {
-		recordNonFatalError("desktop-chat-history", err);
 	}
 	return trimmed;
 };
@@ -18227,17 +25525,19 @@ var parseOpenAgentsAjrBuffer = (buf) => {
 		const seenUserTexts = /* @__PURE__ */ new Set();
 		for (const g of grouped) {
 			const payload = g.chunks.join("");
-			if (g.kind === 0) try {
-				const hdr = JSON.parse(payload);
-				if (typeof hdr["session"] === "string" && hdr["session"].trim()) sessionName = collapseLine(scrubChatSecrets(hdr["session"]), 100);
-				if (typeof hdr["cwd"] === "string" && hdr["cwd"].trim()) cwd = collapseLine(scrubChatSecrets(hdr["cwd"]), 200);
-			} catch (err) {
-				recordNonFatalError("desktop-chat-history", err);
-			}
-			else if (g.kind === 1) {
+			if (g.kind === 0) {
+				const hdrOpt = decodeJsonRecordOption(payload);
+				if (isSome(hdrOpt)) {
+					const hdr = hdrOpt.value;
+					if (typeof hdr["session"] === "string" && hdr["session"].trim()) sessionName = collapseLine(scrubChatSecrets(hdr["session"]), 100);
+					if (typeof hdr["cwd"] === "string" && hdr["cwd"].trim()) cwd = collapseLine(scrubChatSecrets(hdr["cwd"]), 200);
+				}
+			} else if (g.kind === 1) {
 				if (payload.length > 524288) continue;
-				try {
-					const userPrompts = extractAjrPromptMessagesFromRequest(JSON.parse(payload));
+				const reqOpt = decodeJsonRecordOption(payload);
+				if (isSome(reqOpt)) {
+					const reqObj = reqOpt.value;
+					const userPrompts = extractAjrPromptMessagesFromRequest(reqObj);
 					for (const prompt of userPrompts) {
 						const scrubbed = clipText(scrubChatSecrets(prompt), MAX_MESSAGE_CHARS);
 						if (!scrubbed) continue;
@@ -18249,8 +25549,6 @@ var parseOpenAgentsAjrBuffer = (buf) => {
 							text: scrubbed
 						});
 					}
-				} catch (err) {
-					recordNonFatalError("desktop-chat-history", err);
 				}
 			} else if (g.kind === 3) {
 				const reply = extractAjrAssistantReply(payload);
@@ -18277,14 +25575,9 @@ var parseOpenAgentsAjrBuffer = (buf) => {
 	for (const line of text.split("\n")) {
 		const trimmed = line.trim();
 		if (!trimmed || trimmed[0] !== "{") continue;
-		let obj;
-		try {
-			const parsed = JSON.parse(trimmed);
-			if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-			obj = parsed;
-		} catch {
-			continue;
-		}
+		const decoded = decodeJsonRecordOption(trimmed);
+		if (isNone(decoded)) continue;
+		const obj = decoded.value;
 		if (typeof obj["session"] === "string" && obj["session"].trim() && !sessionName) sessionName = collapseLine(scrubChatSecrets(obj["session"]), 100);
 		if (typeof obj["cwd"] === "string" && obj["cwd"].trim() && !cwd) cwd = collapseLine(scrubChatSecrets(obj["cwd"]), 200);
 		if (typeof obj["title"] === "string" && obj["title"].trim() && !title) title = collapseLine(scrubChatSecrets(obj["title"]), MAX_TITLE_CHARS);
@@ -18531,12 +25824,9 @@ var readClaudeChatEffect = (claudeDir, fullPath, chatId, opts) => gen(function* 
 	for (const line of raw.split(/\r?\n/)) {
 		const trimmed = line.trim();
 		if (!trimmed.startsWith("{")) continue;
-		let obj;
-		try {
-			obj = JSON.parse(trimmed);
-		} catch {
-			continue;
-		}
+		const decoded = decodeJsonRecordOption(trimmed);
+		if (isNone(decoded)) continue;
+		const obj = decoded.value;
 		if (!cwd && typeof obj["cwd"] === "string" && obj["cwd"].trim().length > 0) cwd = obj["cwd"].trim();
 		const rawType = obj["type"];
 		const msgObj = obj["message"] && typeof obj["message"] === "object" ? obj["message"] : null;
@@ -18727,7 +26017,7 @@ var handleDesktopChatsRequestEffect = (req, opts) => gen(function* () {
 		error: "Unsupported desktop chats request action."
 	};
 });
-var handleDesktopChatsRequest$1 = (req, opts) => runSync$1(handleDesktopChatsRequestEffect(req, opts).pipe(provide(SyncCompatPersistenceLayer)));
+var handleDesktopChatsRequest$1 = (req, opts) => runSync$1(handleDesktopChatsRequestEffect(req, opts).pipe(provide$1(SyncCompatPersistenceLayer)));
 // src/standalone/desktop-host-bridge/cli-and-chats.ts
 var DESKTOP_CHATS_COMMAND_PREFIX = "__oa_chats__ ";
 var DESKTOP_CONSULT_READ_COMMAND_PREFIX = "__oa_consult_read__ ";
@@ -19340,7 +26630,7 @@ var parseArgs = (argv, env = process.env) => {
 		else if (a === "--http-only") opts.httpOnly = true;
 		else if (a === "--allow-chat-history" || a === "--allow-consult-read") opts.allowChatHistory = true;
 		else if (a === "-h" || a === "--help") {
-			console.log("Usage: node scripts/desktop-host-bridge.mjs --origin URL --token TOKEN --workspace DIR [--workspace DIR2] [--label NAME] [--state-file PATH] [--http-only] [--allow-chat-history]");
+			desktopBridgeRuntime.runSync(logInfo("Usage: node scripts/desktop-host-bridge.mjs --origin URL --token TOKEN --workspace DIR [--workspace DIR2] [--label NAME] [--state-file PATH] [--http-only] [--allow-chat-history]"));
 			process.exit(0);
 		}
 	}
@@ -21219,7 +28509,7 @@ var wsDiscoverGitRepos = async (realRoot) => {
 			if (gitEntry !== null && !gitEntry.isSymbolicLink()) repos.push(entry.name);
 		}
 	} catch (err) {
-		runFork(logDebug(`[desktop-bridge] wsDiscoverGitRepos scan failed (${realRoot}): ${err instanceof Error ? err.message : String(err)}`));
+		recordNonFatalError("desktop-workspace-git", err, `wsDiscoverGitRepos:${realRoot}`);
 	}
 	return repos.sort((a, b) => a.localeCompare(b));
 };
@@ -21597,14 +28887,14 @@ var wsRunGitEffect = (cwd, args, opts = {}) => callback((resume) => {
 	});
 	return sync(() => {
 		settled = true;
-		try {
+	}).pipe(andThen(try_({
+		try: () => {
 			child.kill("SIGTERM");
-		} catch (err) {
-			runFork(logDebug(`[desktop-bridge] wsRunGit interrupt kill ignored: ${err instanceof Error ? err.message : String(err)}`));
-		}
-	});
+		},
+		catch: (err) => err instanceof Error ? err.message : String(err)
+	}).pipe(catch_((reason) => logDebug(`[desktop-bridge] wsRunGit interrupt kill ignored: ${reason}`)))));
 });
-var wsRunGit = (cwd, args, opts = {}) => runPromise(wsRunGitEffect(cwd, args, opts));
+var wsRunGit = (cwd, args, opts = {}) => desktopBridgeRuntime.runPromise(wsRunGitEffect(cwd, args, opts));
 var wsIsValidCheckpointSeg = (raw) => typeof raw === "string" && WS_CHECKPOINT_SEG_RE.test(raw) && !raw.includes("..") && !raw.endsWith(".") && !raw.endsWith(".lock");
 var wsBuildCheckpointRef = (threadId, turnId) => wsIsValidSessionId(threadId) && wsIsValidCheckpointSeg(turnId) ? `${WS_CHECKPOINT_REF_PREFIX}${threadId}/${turnId}` : null;
 var wsParseCheckpointRef = (ref) => {
@@ -21717,9 +29007,9 @@ var wsRunGitStreamingEffect = (cwd, args, opts = {}) => gen(function* () {
 			settled = true;
 			cleanup();
 		}).pipe(andThen(killChildSafeEffect("SIGTERM")));
-	}).pipe(ensuring(interrupt(timeoutFiber)));
+	}).pipe(ensuring$2(interrupt(timeoutFiber)));
 });
-var wsRunGitStreaming = (cwd, args, opts = {}) => runPromise(wsRunGitStreamingEffect(cwd, args, opts));
+var wsRunGitStreaming = (cwd, args, opts = {}) => desktopBridgeRuntime.runPromise(wsRunGitStreamingEffect(cwd, args, opts));
 var wsGetHeadAndBranch = async (realRepoRoot) => {
 	const symBranch = await wsRunGit(realRepoRoot, [
 		"symbolic-ref",
@@ -22305,9 +29595,9 @@ var wsRunGitBoundedEffect = (cwd, args, maxCaptureBytes) => gen(function* () {
 			child.stdout.destroy();
 			terminateChild();
 		});
-	}).pipe(ensuring(interrupt(timeoutFiber).pipe(andThen(suspend(() => killFiber !== null ? interrupt(killFiber) : void_)))));
+	}).pipe(ensuring$2(interrupt(timeoutFiber).pipe(andThen(suspend$2(() => killFiber !== null ? interrupt(killFiber) : void_)))));
 });
-var wsRunGitBounded = (cwd, args, maxCaptureBytes) => runPromise(wsRunGitBoundedEffect(cwd, args, maxCaptureBytes));
+var wsRunGitBounded = (cwd, args, maxCaptureBytes) => desktopBridgeRuntime.runPromise(wsRunGitBoundedEffect(cwd, args, maxCaptureBytes));
 // src/standalone/desktop-host-bridge/workspace-fs.ts
 var WS_MAX_SYMLINK_EXPANSIONS = 32;
 var WS_MAX_SYMLINK_WALK_STEPS = 512;
@@ -24109,68 +31399,98 @@ var isSafeDesktopHandoffRelPath = (relPath) => {
 	for (const part of relPath.split(/[\\/]+/)) if (part === "" || part === "." || part === ".." || part === ".git") return false;
 	return true;
 };
-var isInsideDesktopRealDir = (realRoot, realTarget, allowEqual = false) => {
-	const rel = nodePath.relative(realRoot, realTarget);
+var isInsideDesktopRealDir = (pathSvc, realRoot, realTarget, allowEqual = false) => {
+	const rel = pathSvc.relative(realRoot, realTarget);
 	if (rel === "") return allowEqual;
-	return rel !== ".." && !rel.startsWith(`..${nodePath.sep}`) && !nodePath.isAbsolute(rel);
+	return rel !== ".." && !rel.startsWith(`..${pathSvc.sep}`) && !pathSvc.isAbsolute(rel);
 };
-var resolveDesktopHandoffRepoDir = (req, { realRoots = [], admittedWorktreeRoots = [], worktreeOpts = void 0 } = {}) => {
+var resolveDesktopHandoffRepoDirEffect = (req, { realRoots = [], admittedWorktreeRoots = [], worktreeOpts = void 0 } = {}) => gen(function* () {
+	const fsSvc = yield* FileSystem;
+	const pathSvc = yield* Path;
 	const worktreeRoot = resolveManagedWorktreeRoot(worktreeOpts);
 	const threadId = typeof req.threadId === "string" ? req.threadId.trim() : "";
 	const explicitCwd = typeof req.cwd === "string" ? req.cwd.trim() : "";
 	const rawRepo = typeof req.repo === "string" && req.repo.trim().length > 0 ? req.repo.trim() : void 0;
 	const allowedRoots = [...realRoots, ...Array.from(admittedWorktreeRoots)];
+	const existsSafe = (target) => fsSvc.exists(target).pipe(catch_((err) => {
+		recordNonFatalError("desktop-handoff", err, `exists:${target}`);
+		return succeed$1(false);
+	}));
 	if (isValidWorktreeThreadId(threadId)) {
-		const threadDir = nodePath.join(worktreeRoot, threadId);
-		if (fs.existsSync(threadDir)) {
+		const threadDir = pathSvc.join(worktreeRoot, threadId);
+		if (yield* existsSafe(threadDir)) {
 			if (rawRepo) {
 				const parsedRepo = parseWorktreeRepoSlug(rawRepo);
 				if (parsedRepo.ok) {
-					const check = checkManagedWorktreeContainment(nodePath.join(threadDir, parsedRepo.repoDir), worktreeRoot, { requireExisting: true });
-					if (check.ok && fs.existsSync(nodePath.join(check.canonicalTarget, ".git"))) return {
+					const check = checkManagedWorktreeContainment(pathSvc.join(threadDir, parsedRepo.repoDir), worktreeRoot, { requireExisting: true });
+					if (check.ok && (yield* existsSafe(pathSvc.join(check.canonicalTarget, ".git")))) return {
 						ok: true,
 						repoPath: check.canonicalTarget,
 						repoDir: parsedRepo.repoDir
 					};
 				}
-			} else try {
-				for (const entry of fs.readdirSync(threadDir, { withFileTypes: true })) {
-					if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name.startsWith(".")) continue;
-					const check = checkManagedWorktreeContainment(nodePath.join(threadDir, entry.name), worktreeRoot, { requireExisting: true });
-					if (check.ok && fs.existsSync(nodePath.join(check.canonicalTarget, ".git"))) return {
+			} else {
+				const realThreadDir = yield* fsSvc.realPath(threadDir).pipe(catch_((err) => {
+					recordNonFatalError("desktop-handoff", err, `realPath:${threadDir}`);
+					return succeed$1(null);
+				}));
+				const entries = yield* fsSvc.readDirectory(threadDir).pipe(catch_((err) => {
+					recordNonFatalError("desktop-handoff", err, `readDirectory:${threadDir}`);
+					return succeed$1([]);
+				}));
+				for (const entryName of entries) {
+					if (entryName.startsWith(".")) continue;
+					const wtPath = pathSvc.join(threadDir, entryName);
+					const info = yield* fsSvc.stat(wtPath).pipe(catch_((err) => {
+						recordNonFatalError("desktop-handoff", err, `stat:${wtPath}`);
+						return succeed$1(null);
+					}));
+					if (!info || info.type !== "Directory") continue;
+					const realWt = yield* fsSvc.realPath(wtPath).pipe(catch_((err) => {
+						recordNonFatalError("desktop-handoff", err, `realPath:${wtPath}`);
+						return succeed$1(null);
+					}));
+					if (!realWt || realThreadDir && realWt !== pathSvc.join(realThreadDir, entryName)) continue;
+					const check = checkManagedWorktreeContainment(wtPath, worktreeRoot, { requireExisting: true });
+					if (check.ok && (yield* existsSafe(pathSvc.join(check.canonicalTarget, ".git")))) return {
 						ok: true,
 						repoPath: check.canonicalTarget,
-						repoDir: entry.name
+						repoDir: entryName
 					};
 				}
-			} catch {}
+			}
 		}
 	}
-	if (explicitCwd.length > 0 && fs.existsSync(explicitCwd)) try {
-		const realCwd = fs.realpathSync(explicitCwd);
-		const inAdmitted = allowedRoots.some((r) => isInsideDesktopRealDir(r, realCwd, true));
-		const inWorktree = checkManagedWorktreeContainment(realCwd, worktreeRoot, { requireExisting: true }).ok;
-		if ((inAdmitted || inWorktree) && fs.existsSync(nodePath.join(realCwd, ".git"))) return {
-			ok: true,
-			repoPath: realCwd,
-			repoDir: nodePath.basename(realCwd) || "."
-		};
-	} catch {}
+	if (explicitCwd.length > 0 && (yield* existsSafe(explicitCwd))) {
+		const realCwd = yield* fsSvc.realPath(explicitCwd).pipe(catch_((err) => {
+			recordNonFatalError("desktop-handoff", err, `realPath:${explicitCwd}`);
+			return succeed$1(null);
+		}));
+		if (realCwd) {
+			const inAdmitted = allowedRoots.some((r) => isInsideDesktopRealDir(pathSvc, r, realCwd, true));
+			const inWorktree = checkManagedWorktreeContainment(realCwd, worktreeRoot, { requireExisting: true }).ok;
+			if ((inAdmitted || inWorktree) && (yield* existsSafe(pathSvc.join(realCwd, ".git")))) return {
+				ok: true,
+				repoPath: realCwd,
+				repoDir: pathSvc.basename(realCwd) || "."
+			};
+		}
+	}
 	if (rawRepo) {
 		const parsedRepo = parseWorktreeRepoSlug(rawRepo);
 		if (parsedRepo.ok) {
 			const baseRepo = findBaseRepoForWorktree(parsedRepo.slug, parsedRepo.repoDir, realRoots);
-			if (baseRepo && fs.existsSync(nodePath.join(baseRepo, ".git"))) return {
+			if (baseRepo && (yield* existsSafe(pathSvc.join(baseRepo, ".git")))) return {
 				ok: true,
 				repoPath: baseRepo,
 				repoDir: parsedRepo.repoDir
 			};
 		}
 	}
-	for (const root of realRoots) if (fs.existsSync(nodePath.join(root, ".git"))) return {
+	for (const root of realRoots) if (yield* existsSafe(pathSvc.join(root, ".git"))) return {
 		ok: true,
 		repoPath: root,
-		repoDir: nodePath.basename(root) || "."
+		repoDir: pathSvc.basename(root) || "."
 	};
 	return {
 		ok: false,
@@ -24178,8 +31498,10 @@ var resolveDesktopHandoffRepoDir = (req, { realRoots = [], admittedWorktreeRoots
 		code: "not_found",
 		error: "No admitted git repository or thread worktree found for handoff."
 	};
-};
-var handleDesktopHandoffRequest = async (req, { realRoots = [], admittedWorktreeRoots = [], worktreeOpts = void 0, onAdmitWorktree = void 0 } = {}) => {
+});
+var handleDesktopHandoffRequestEffect = (req, { realRoots = [], admittedWorktreeRoots = [], worktreeOpts = void 0, onAdmitWorktree = void 0 } = {}) => gen(function* () {
+	const fsSvc = yield* FileSystem;
+	const pathSvc = yield* Path;
 	if (!isObj(req)) return {
 		ok: false,
 		status: 400,
@@ -24187,14 +31509,14 @@ var handleDesktopHandoffRequest = async (req, { realRoots = [], admittedWorktree
 		error: "Desktop handoff request must be a JSON object."
 	};
 	if (req.action === "snapshot") {
-		const located = resolveDesktopHandoffRepoDir(req, {
+		const located = yield* resolveDesktopHandoffRepoDirEffect(req, {
 			realRoots,
 			admittedWorktreeRoots,
 			worktreeOpts
 		});
 		if (!located.ok) return located;
 		const repoPath = located.repoPath;
-		const [branchRes, headRes, remoteRes, diffRes, untrackedRes, namesRes] = await Promise.all([
+		const [branchRes, headRes, remoteRes, diffRes, untrackedRes, namesRes] = yield* promise(() => Promise.all([
 			execGit([
 				"-C",
 				repoPath,
@@ -24240,23 +31562,23 @@ var handleDesktopHandoffRequest = async (req, { realRoots = [], admittedWorktree
 				"--name-only",
 				"HEAD"
 			])
-		]);
+		]));
 		const rawBranch = branchRes.ok ? branchRes.stdout.trim() : "";
 		const effectiveBranch = rawBranch && rawBranch !== "HEAD" && isValidWorktreeBranchName(rawBranch) ? rawBranch : typeof req.branchName === "string" && isValidWorktreeBranchName(req.branchName.trim()) ? req.branchName.trim() : "main";
 		const headSha = headRes.ok ? headRes.stdout.trim() : "";
 		const remoteUrl = remoteRes.ok ? remoteRes.stdout.trim() : "";
-		const repoSlug = parseGitHubSlugFromGitConfig(nodePath.join(repoPath, ".git", "config")) || void 0;
+		const repoSlug = parseGitHubSlugFromGitConfig(pathSvc.join(repoPath, ".git", "config")) || void 0;
 		let pushed = false;
 		let pushError = void 0;
 		if (req.pushBranch !== false && remoteUrl.length > 0 && headSha.length > 0 && isValidWorktreeBranchName(effectiveBranch)) {
-			const pushRes = await execGit([
+			const pushRes = yield* promise(() => execGit([
 				"-C",
 				repoPath,
 				"push",
 				"-u",
 				"origin",
 				`HEAD:refs/heads/${effectiveBranch}`
-			], WORKTREE_FETCH_TIMEOUT_MS);
+			], WORKTREE_FETCH_TIMEOUT_MS));
 			if (pushRes.ok) pushed = true;
 			else pushError = (pushRes.stderr || pushRes.stdout).trim().slice(0, 240) || "git push failed";
 		}
@@ -24275,32 +31597,48 @@ var handleDesktopHandoffRequest = async (req, { realRoots = [], admittedWorktree
 		}
 		const untrackedFiles = [];
 		if (untrackedRes.ok && untrackedRes.stdout.trim().length > 0) {
+			const realRepoRoot = yield* fsSvc.realPath(repoPath).pipe(catch_((err) => {
+				recordNonFatalError("desktop-handoff", err, `realPath:${repoPath}`);
+				return succeed$1(repoPath);
+			}));
 			const relPaths = untrackedRes.stdout.split("\n").map((s) => s.trim()).filter((s) => s.length > 0).slice(0, DESKTOP_HANDOFF_MAX_UNTRACKED_FILES);
 			for (const relPath of relPaths) {
 				if (!isSafeDesktopHandoffRelPath(relPath)) continue;
 				dirtyFilesSet.add(relPath);
-				const absPath = nodePath.join(repoPath, relPath);
-				try {
-					const st = fs.lstatSync(absPath);
-					if (!st.isFile() || st.isSymbolicLink()) continue;
-					if (st.size > DESKTOP_HANDOFF_MAX_UNTRACKED_FILE_BYTES) {
-						truncated = true;
-						continue;
-					}
-					const raw = fs.readFileSync(absPath);
-					if (raw.includes(0)) continue;
-					const content = raw.toString("utf8");
-					const bytes = Buffer.byteLength(content, "utf8");
-					if (totalBytes + bytes > DESKTOP_HANDOFF_MAX_TOTAL_BYTES) {
-						truncated = true;
-						break;
-					}
-					totalBytes += bytes;
-					untrackedFiles.push({
-						path: relPath,
-						content
-					});
-				} catch {}
+				const absPath = pathSvc.join(repoPath, relPath);
+				const expectedRealPath = pathSvc.resolve(realRepoRoot, relPath);
+				const realAbs = yield* fsSvc.realPath(absPath).pipe(catch_((err) => {
+					recordNonFatalError("desktop-handoff", err, `untracked.realPath:${relPath}`);
+					return succeed$1(null);
+				}));
+				if (!realAbs || realAbs !== expectedRealPath) continue;
+				const st = yield* fsSvc.stat(absPath).pipe(catch_((err) => {
+					recordNonFatalError("desktop-handoff", err, `untracked.stat:${relPath}`);
+					return succeed$1(null);
+				}));
+				if (!st || st.type !== "File") continue;
+				if (Number(st.size) > DESKTOP_HANDOFF_MAX_UNTRACKED_FILE_BYTES) {
+					truncated = true;
+					continue;
+				}
+				const rawBytes = yield* fsSvc.readFile(absPath).pipe(catch_((err) => {
+					recordNonFatalError("desktop-handoff", err, `untracked.readFile:${relPath}`);
+					return succeed$1(null);
+				}));
+				if (!rawBytes) continue;
+				const raw = Buffer.from(rawBytes);
+				if (raw.includes(0)) continue;
+				const content = raw.toString("utf8");
+				const bytes = Buffer.byteLength(content, "utf8");
+				if (totalBytes + bytes > DESKTOP_HANDOFF_MAX_TOTAL_BYTES) {
+					truncated = true;
+					break;
+				}
+				totalBytes += bytes;
+				untrackedFiles.push({
+					path: relPath,
+					content
+				});
 			}
 		}
 		return {
@@ -24343,7 +31681,7 @@ var handleDesktopHandoffRequest = async (req, { realRoots = [], admittedWorktree
 		const firstSnapshotRepo = isObj(snapshot.repos[0]) ? snapshot.repos[0] : void 0;
 		const rawRepo = (typeof req.repo === "string" && req.repo.trim().length > 0 ? req.repo.trim() : void 0) || (firstSnapshotRepo && typeof firstSnapshotRepo.repoSlug === "string" ? firstSnapshotRepo.repoSlug : void 0);
 		if (rawRepo && isValidWorktreeThreadId(threadId)) {
-			const ensured = await handleDesktopWorktreeRequest({
+			const ensured = yield* promise(() => handleDesktopWorktreeRequest({
 				action: "ensure",
 				threadId,
 				repo: rawRepo,
@@ -24353,14 +31691,14 @@ var handleDesktopHandoffRequest = async (req, { realRoots = [], admittedWorktree
 				realRoots,
 				worktreeOpts,
 				onAdmitWorktree
-			});
+			}));
 			if (ensured.ok && ensured.worktreePath) {
 				targetRepoPath = ensured.worktreePath;
 				targetRepoDir = ensured.repoDir || targetRepoDir;
 			}
 		}
 		if (!targetRepoPath) {
-			const located = resolveDesktopHandoffRepoDir(req, {
+			const located = yield* resolveDesktopHandoffRepoDirEffect(req, {
 				realRoots,
 				admittedWorktreeRoots,
 				worktreeOpts
@@ -24384,56 +31722,57 @@ var handleDesktopHandoffRequest = async (req, { realRoots = [], admittedWorktree
 			const repoHeadSha = typeof repo.headSha === "string" ? repo.headSha : "";
 			const desiredBranch = typeof req.branchName === "string" && isValidWorktreeBranchName(req.branchName.trim()) ? req.branchName.trim() : isValidWorktreeBranchName(repo.branch) ? repo.branch : requestedBranch;
 			let fetched = false;
-			const remoteRes = await execGit([
+			const remoteRes = yield* promise(() => execGit([
 				"-C",
 				targetRepoPath,
 				"remote",
 				"get-url",
 				"origin"
-			]);
-			if (remoteRes.ok && remoteRes.stdout.trim().length > 0) fetched = (await execGit([
+			]));
+			if (remoteRes.ok && remoteRes.stdout.trim().length > 0) fetched = (yield* promise(() => execGit([
 				"-C",
 				targetRepoPath,
 				"fetch",
 				"origin",
 				desiredBranch
-			], WORKTREE_FETCH_TIMEOUT_MS)).ok;
-			let checkoutRes;
-			if (fetched) checkoutRes = await execGit([
-				"-C",
-				targetRepoPath,
-				"checkout",
-				"-B",
-				desiredBranch,
-				"FETCH_HEAD"
-			]);
-			else if (repoHeadSha.length > 0 && /^[0-9a-f]{7,40}$/i.test(repoHeadSha)) checkoutRes = (await execGit([
-				"-C",
-				targetRepoPath,
-				"cat-file",
-				"-e",
-				`${repoHeadSha}^{commit}`
-			])).ok ? await execGit([
-				"-C",
-				targetRepoPath,
-				"checkout",
-				"-B",
-				desiredBranch,
-				repoHeadSha
-			]) : await execGit([
-				"-C",
-				targetRepoPath,
-				"checkout",
-				"-B",
-				desiredBranch
-			]);
-			else checkoutRes = await execGit([
-				"-C",
-				targetRepoPath,
-				"checkout",
-				"-B",
-				desiredBranch
-			]);
+			], WORKTREE_FETCH_TIMEOUT_MS))).ok;
+			const checkoutRes = yield* promise(async () => {
+				if (fetched) return execGit([
+					"-C",
+					targetRepoPath,
+					"checkout",
+					"-B",
+					desiredBranch,
+					"FETCH_HEAD"
+				]);
+				if (repoHeadSha.length > 0 && /^[0-9a-f]{7,40}$/i.test(repoHeadSha)) return (await execGit([
+					"-C",
+					targetRepoPath,
+					"cat-file",
+					"-e",
+					`${repoHeadSha}^{commit}`
+				])).ok ? execGit([
+					"-C",
+					targetRepoPath,
+					"checkout",
+					"-B",
+					desiredBranch,
+					repoHeadSha
+				]) : execGit([
+					"-C",
+					targetRepoPath,
+					"checkout",
+					"-B",
+					desiredBranch
+				]);
+				return execGit([
+					"-C",
+					targetRepoPath,
+					"checkout",
+					"-B",
+					desiredBranch
+				]);
+			});
 			if (!checkoutRes.ok) {
 				failedRepos.push({
 					repoDir: repoDirName,
@@ -24445,55 +31784,71 @@ var handleDesktopHandoffRequest = async (req, { realRoots = [], admittedWorktree
 			let patchError = null;
 			const patchText = typeof repo.patch === "string" ? repo.patch : "";
 			if (patchText.length > 0) {
-				const patchFile = nodePath.join(os.tmpdir(), `oa-desktop-handoff-${randomBytes(8).toString("hex")}.patch`);
-				try {
-					fs.writeFileSync(patchFile, patchText, "utf8");
-					let applyRes = await execGit([
+				const patchFile = pathSvc.join(os.tmpdir(), `oa-desktop-handoff-${randomBytes(8).toString("hex")}.patch`);
+				const applyOutcome = yield* gen(function* () {
+					yield* fsSvc.writeFileString(patchFile, patchText);
+					const firstApply = yield* promise(() => execGit([
 						"-C",
 						targetRepoPath,
 						"apply",
 						"--whitespace=nowarn",
 						"--3way",
 						patchFile
-					]);
-					if (!applyRes.ok) applyRes = await execGit([
+					]));
+					const applyRes = firstApply.ok ? firstApply : yield* promise(() => execGit([
 						"-C",
 						targetRepoPath,
 						"apply",
 						"--whitespace=nowarn",
 						patchFile
-					]);
-					if (applyRes.ok) patchApplied = true;
-					else patchError = (applyRes.stderr || applyRes.stdout).trim() || "git apply failed";
-				} catch (err) {
-					patchError = err instanceof Error ? err.message : String(err);
-				} finally {
-					try {
-						fs.rmSync(patchFile, { force: true });
-					} catch {}
-				}
+					]));
+					if (applyRes.ok) return {
+						applied: true,
+						error: null
+					};
+					return {
+						applied: false,
+						error: (applyRes.stderr || applyRes.stdout).trim() || "git apply failed"
+					};
+				}).pipe(catch_((err) => succeed$1({
+					applied: false,
+					error: err instanceof Error ? err.message : String(err)
+				})), ensuring$2(fsSvc.remove(patchFile, { force: true }).pipe(catch_((err) => {
+					recordNonFatalError("desktop-handoff", err, `cleanupPatch:${patchFile}`);
+					return void_;
+				}))));
+				patchApplied = applyOutcome.applied;
+				patchError = applyOutcome.error;
 			}
 			let untrackedWritten = 0;
-			const realRepoPath = fs.realpathSync(targetRepoPath);
+			const realRepoPath = yield* fsSvc.realPath(targetRepoPath).pipe(catch_((err) => {
+				recordNonFatalError("desktop-handoff", err, `realPath:${targetRepoPath}`);
+				return succeed$1(targetRepoPath);
+			}));
 			const untracked = Array.isArray(repo.untrackedFiles) ? repo.untrackedFiles : [];
 			for (const uf of untracked) {
 				if (!isObj(uf) || !isSafeDesktopHandoffRelPath(uf.path) || typeof uf.content !== "string") continue;
-				const targetPath = nodePath.resolve(realRepoPath, uf.path);
-				if (!isInsideDesktopRealDir(realRepoPath, targetPath, false)) continue;
-				try {
-					const parentDir = nodePath.dirname(targetPath);
-					fs.mkdirSync(parentDir, { recursive: true });
-					if (!isInsideDesktopRealDir(realRepoPath, fs.realpathSync(parentDir), true)) continue;
-					let existing = null;
-					try {
-						existing = fs.lstatSync(targetPath);
-					} catch {
-						existing = null;
+				const targetPath = pathSvc.resolve(realRepoPath, uf.path);
+				if (!isInsideDesktopRealDir(pathSvc, realRepoPath, targetPath, false)) continue;
+				const fileContent = uf.content;
+				if (yield* gen(function* () {
+					const parentDir = pathSvc.dirname(targetPath);
+					yield* fsSvc.makeDirectory(parentDir, { recursive: true });
+					const realParent = yield* fsSvc.realPath(parentDir);
+					if (!isInsideDesktopRealDir(pathSvc, realRepoPath, realParent, true)) return false;
+					const baseName = pathSvc.basename(targetPath);
+					if ((yield* fsSvc.readDirectory(realParent)).includes(baseName)) {
+						const realTarget = yield* fsSvc.realPath(targetPath).pipe(catch_(() => succeed$1(null)));
+						if (!realTarget || realTarget !== pathSvc.join(realParent, baseName)) return false;
+						const info = yield* fsSvc.stat(targetPath).pipe(catch_(() => succeed$1(null)));
+						if (!info || info.type !== "File") return false;
 					}
-					if (existing && existing.isSymbolicLink()) continue;
-					fs.writeFileSync(targetPath, uf.content, "utf8");
-					untrackedWritten += 1;
-				} catch {}
+					yield* fsSvc.writeFileString(targetPath, fileContent);
+					return true;
+				}).pipe(catch_((err) => {
+					recordNonFatalError("desktop-handoff", err, `writeUntracked:${uf.path}`);
+					return succeed$1(false);
+				}))) untrackedWritten += 1;
 			}
 			if (patchError !== null) {
 				failedRepos.push({
@@ -24502,7 +31857,7 @@ var handleDesktopHandoffRequest = async (req, { realRoots = [], admittedWorktree
 				});
 				continue;
 			}
-			const [finalBranchRes, finalHeadRes] = await Promise.all([execGit([
+			const [finalBranchRes, finalHeadRes] = yield* promise(() => Promise.all([execGit([
 				"-C",
 				targetRepoPath,
 				"rev-parse",
@@ -24513,7 +31868,7 @@ var handleDesktopHandoffRequest = async (req, { realRoots = [], admittedWorktree
 				targetRepoPath,
 				"rev-parse",
 				"HEAD"
-			])]);
+			])]));
 			appliedRepos.push({
 				repoDir: repoDirName,
 				branch: finalBranchRes.ok ? finalBranchRes.stdout.trim() : desiredBranch,
@@ -24544,8 +31899,9 @@ var handleDesktopHandoffRequest = async (req, { realRoots = [], admittedWorktree
 		code: "invalid_request",
 		error: `Unsupported desktop handoff action: ${String(req.action ?? "")}`
 	};
-};
-var executeDesktopHandoffCommand = async (command, { realRoots = [], admittedWorktreeRoots = [], worktreeOpts = void 0, onAdmitWorktree = void 0 } = {}) => {
+});
+var handleDesktopHandoffRequest = (req, opts = {}) => desktopBridgeRuntime.runPromise(handleDesktopHandoffRequestEffect(req, opts));
+var executeDesktopHandoffCommandEffect = (command, opts = {}) => gen(function* () {
 	if (typeof command !== "string" || !command.startsWith("__oa_handoff__ ")) return null;
 	const startedAt = Date.now();
 	const rest = command.slice(DESKTOP_HANDOFF_COMMAND_PREFIX.length).trim();
@@ -24569,7 +31925,8 @@ var executeDesktopHandoffCommand = async (command, { realRoots = [], admittedWor
 		};
 		try {
 			rawJson = Buffer.from(encoded, "base64url").toString("utf8");
-		} catch {
+		} catch (err) {
+			recordNonFatalError("desktop-handoff", err, "decodeBase64Payload");
 			return {
 				refused: false,
 				status: "completed",
@@ -24590,7 +31947,8 @@ var executeDesktopHandoffCommand = async (command, { realRoots = [], admittedWor
 	let parsed;
 	try {
 		parsed = JSON.parse(rawJson);
-	} catch {
+	} catch (err) {
+		recordNonFatalError("desktop-handoff", err, "parseJsonPayload");
 		return {
 			refused: false,
 			status: "completed",
@@ -24607,22 +31965,12 @@ var executeDesktopHandoffCommand = async (command, { realRoots = [], admittedWor
 			durationMs: Date.now() - startedAt
 		};
 	}
-	let response;
-	try {
-		response = await handleDesktopHandoffRequest(parsed, {
-			realRoots,
-			admittedWorktreeRoots,
-			worktreeOpts,
-			onAdmitWorktree
-		});
-	} catch (err) {
-		response = {
-			ok: false,
-			status: 500,
-			code: "upstream_error",
-			error: err instanceof Error ? err.message : String(err)
-		};
-	}
+	const response = yield* handleDesktopHandoffRequestEffect(parsed, opts).pipe(catchCause((cause) => succeed$1({
+		ok: false,
+		status: 500,
+		code: "upstream_error",
+		error: String(cause)
+	})));
 	return {
 		refused: false,
 		status: "completed",
@@ -24633,7 +31981,8 @@ var executeDesktopHandoffCommand = async (command, { realRoots = [], admittedWor
 		truncated: false,
 		durationMs: Date.now() - startedAt
 	};
-};
+});
+var executeDesktopHandoffCommand = (command, opts = {}) => desktopBridgeRuntime.runPromise(executeDesktopHandoffCommandEffect(command, opts));
 // src/standalone/desktop-host-bridge/acp-runtimes.ts
 var ACP_KNOWN_LOCAL_BINARIES = [
 	{
@@ -27316,12 +34665,12 @@ var listenLoopbackServerEffect = (server) => callback((resume) => {
 	return sync(() => {
 		settled = true;
 		cleanup();
-		try {
+	}).pipe(andThen(try_({
+		try: () => {
 			server.close();
-		} catch (err) {
-			runFork(logDebug(`[desktop-bridge] loopback server close on listen interrupt ignored: ${err instanceof Error ? err.message : String(err)}`));
-		}
-	});
+		},
+		catch: (err) => err instanceof Error ? err.message : String(err)
+	}).pipe(catch_((reason) => logDebug(`[desktop-bridge] loopback server close on listen interrupt ignored: ${reason}`)))));
 });
 var closeLoopbackServerEffect = (server) => callback((resume) => {
 	let settled = false;
@@ -27342,7 +34691,7 @@ var createDesktopLoopbackProviderServer = async ({ origin = "", token = "", cook
 	const credCache = /* @__PURE__ */ new Map();
 	let inflightTokenBrokerJobs = 0;
 	let bindEpoch = 0;
-	const readJsonBody = (req, limitBytes) => runPromise(readJsonBodyEffect(req, limitBytes));
+	const readJsonBody = (req, limitBytes) => desktopBridgeRuntime.runPromise(readJsonBodyEffect(req, limitBytes));
 	const sendJsonRes = (res, status, body) => {
 		if (res.headersSent || res.writableEnded) {
 			if (!res.writableEnded && !res.destroyed) res.end();
@@ -27743,7 +35092,9 @@ var createDesktopLoopbackProviderServer = async ({ origin = "", token = "", cook
 			try {
 				let attempt = await executeUpstream(false);
 				if (attempt.upRes.status === 401 && (attempt.cred.kind === "oauth_subscription" || attempt.cred.kind === "vertex_adc")) {
-					await attempt.upRes.body?.cancel().catch(() => void 0);
+					await attempt.upRes.body?.cancel().catch((err) => {
+						recordNonFatalError("desktop-provider-loopback", err, "retry.cancelBody");
+					});
 					attempt = await executeUpstream(true);
 				}
 				const { upRes, mode, model } = attempt;
@@ -27761,7 +35112,7 @@ var createDesktopLoopbackProviderServer = async ({ origin = "", token = "", cook
 						try {
 							await onUsageLimit?.(limit);
 						} catch (err) {
-							runFork(logDebug(`[desktop-bridge] onUsageLimit callback failed: ${err instanceof Error ? err.message : String(err)}`));
+							recordNonFatalError("desktop-provider-loopback", err, "onUsageLimit");
 						}
 						const msgWithReset = limit.resetAtMs !== void 0 && !limit.message.includes("reset_at_ms=") ? `${limit.message} (reset_at_ms=${limit.resetAtMs})` : limit.message;
 						sendJsonRes(res, 429, {
@@ -27854,7 +35205,7 @@ var createDesktopLoopbackProviderServer = async ({ origin = "", token = "", cook
 			sendJsonRes(res, errStatus(err) ?? 500, { error: redactDesktopSecrets(err instanceof Error ? err.message : String(err)) });
 		});
 	});
-	await runPromise(listenLoopbackServerEffect(server));
+	await desktopBridgeRuntime.runPromise(listenLoopbackServerEffect(server));
 	const addr = server.address();
 	const port = typeof addr === "object" && addr ? addr.port : 0;
 	if (port > 0) activeDesktopBridgePorts.add(port);
@@ -27874,7 +35225,7 @@ var createDesktopLoopbackProviderServer = async ({ origin = "", token = "", cook
 			bindEpoch += 1;
 			credCache.clear();
 			if (port > 0) activeDesktopBridgePorts.delete(port);
-			await runPromise(closeLoopbackServerEffect(server));
+			await desktopBridgeRuntime.runPromise(closeLoopbackServerEffect(server));
 		}
 	};
 };
@@ -27979,7 +35330,7 @@ var safeDesktopUnlink = (targetPath) => {
 			force: true
 		});
 	} catch (err) {
-		runFork(logDebug(`[desktop-bridge] safeDesktopUnlink(${targetPath}) ignored: ${err instanceof Error ? err.message : String(err)}`));
+		recordNonFatalError("desktop-provider-loopback", err, `safeDesktopUnlink:${targetPath}`);
 	}
 };
 var sendChildSignalEffect = (child, sig) => try_({
@@ -28009,11 +35360,11 @@ var killDesktopChildGracefullyEffect = (child) => gen(function* () {
 			settled = true;
 			child.off("exit", onExit);
 		});
-	}).pipe(timeoutOption(millis(2e3)), asVoid, ensuring(interrupt(escalationFiber)));
+	}).pipe(timeoutOption(millis(2e3)), asVoid, ensuring$2(interrupt(escalationFiber)));
 });
 var killDesktopChildGracefully = (child) => {
 	if (!child || child.exitCode !== null || child.signalCode !== null) return;
-	runFork(killDesktopChildGracefullyEffect(child));
+	desktopBridgeRuntime.runFork(killDesktopChildGracefullyEffect(child));
 };
 var createDesktopJsonRpcLineTransport = (child, onIncoming, timeoutMs = 3e4) => {
 	let nextId = 1;
@@ -28034,14 +35385,14 @@ var createDesktopJsonRpcLineTransport = (child, onIncoming, timeoutMs = 3e4) => 
 					const entry = pending.get(id);
 					if (entry) {
 						pending.delete(id);
-						doneUnsafe(entry, succeed$3(parsed));
+						desktopBridgeRuntime.runFork(done(entry, succeed$3(parsed)));
 						return;
 					}
 				}
 				onIncoming(parsed);
 			}
 		} catch (err) {
-			runFork(logDebug(`[desktop-bridge] ignored non-json JSON-RPC stdout line: ${err instanceof Error ? err.message : String(err)}`));
+			recordNonFatalError("desktop-provider-loopback", err, "jsonRpc.parseStdoutLine");
 		}
 	};
 	let buf = "";
@@ -28068,13 +35419,13 @@ var createDesktopJsonRpcLineTransport = (child, onIncoming, timeoutMs = 3e4) => 
 	const failAllPending = (reason) => {
 		for (const [id, entry] of pending.entries()) {
 			pending.delete(id);
-			doneUnsafe(entry, fail$5(new DesktopLoopbackError({ message: reason })));
+			desktopBridgeRuntime.runFork(done(entry, fail$5(new DesktopLoopbackError({ message: reason }))));
 		}
 	};
 	const sendRequestEffect = (method, params) => gen(function* () {
 		if (child.killed || child.exitCode !== null || !child.stdin || child.stdin.destroyed || !child.stdin.writable) return yield* fail$4(new DesktopLoopbackError({ message: `Cannot send JSON-RPC "${method}": process stdin is closed` }));
 		const id = nextId++;
-		const deferred = yield* make$15();
+		const deferred = yield* make$23();
 		pending.set(id, deferred);
 		writeJson({
 			jsonrpc: "2.0",
@@ -28082,14 +35433,14 @@ var createDesktopJsonRpcLineTransport = (child, onIncoming, timeoutMs = 3e4) => 
 			method,
 			...params !== void 0 ? { params } : {}
 		});
-		const timed = yield* _await(deferred).pipe(timeoutOption(millis(Math.max(1, timeoutMs))), ensuring(sync(() => {
+		const timed = yield* _await(deferred).pipe(timeoutOption(millis(Math.max(1, timeoutMs))), ensuring$2(sync(() => {
 			pending.delete(id);
 		})));
 		if (isNone(timed)) return yield* fail$4(new DesktopLoopbackError({ message: `JSON-RPC "${method}" timed out after ${timeoutMs}ms` }));
 		return timed.value;
 	});
 	return {
-		sendRequest: (method, params) => runPromise(sendRequestEffect(method, params)),
+		sendRequest: (method, params) => desktopBridgeRuntime.runPromise(sendRequestEffect(method, params)),
 		sendNotification: (method, params) => {
 			writeJson({
 				jsonrpc: "2.0",
@@ -28322,7 +35673,9 @@ var executeDesktopProviderTurnCommand = async (command, { realRoots = [], admitt
 			collectedEvents.push(ev);
 			try {
 				onEvent?.(ev);
-			} catch {}
+			} catch (err) {
+				recordNonFatalError("desktop-provider-turn", err, "emitRaw.onEvent");
+			}
 		}
 	};
 	const terminalState = { onSettled: null };
@@ -28532,16 +35885,22 @@ var executeDesktopProviderTurnCommand = async (command, { realRoots = [], admitt
 							child.stdin.write(`${JSON.stringify({ stop: true })}\n`, "utf8");
 							child.stdin.end();
 						}
-					} catch {}
+					} catch (err) {
+						recordNonFatalError("desktop-provider-turn", err, "onSettled.oaWorkerStop");
+					}
 					postSettleTimer = setTimeout(() => killDesktopChildGracefully(child), 500);
 					if (typeof postSettleTimer.unref === "function") postSettleTimer.unref();
 				} else if (harness === "claude-code") try {
 					if (!child.stdin.destroyed && child.stdin.writable) child.stdin.end();
-				} catch {}
+				} catch (err) {
+					recordNonFatalError("desktop-provider-turn", err, "onSettled.claudeStdinEnd");
+				}
 				else {
 					try {
 						if (!child.stdin.destroyed && child.stdin.writable) child.stdin.end();
-					} catch {}
+					} catch (err) {
+						recordNonFatalError("desktop-provider-turn", err, "onSettled.rpcStdinEnd");
+					}
 					killDesktopChildGracefully(child);
 				}
 			};
@@ -28561,7 +35920,9 @@ var executeDesktopProviderTurnCommand = async (command, { realRoots = [], admitt
 					else if (claudeNormalizer) try {
 						const parsed = JSON.parse(line);
 						for (const ev of claudeNormalizer.push(parsed)) emit(ev);
-					} catch {}
+					} catch (err) {
+						recordNonFatalError("desktop-provider-turn", err, "claudeStdout.parseJson");
+					}
 				};
 				const flushStdoutBuf = () => {
 					if (!stdoutBuf) return;
@@ -28641,11 +36002,15 @@ var executeDesktopProviderTurnCommand = async (command, { realRoots = [], admitt
 								interrupt: true,
 								resubmit: req?.["resubmit"] === true
 							} : { stop: true })}\n`, "utf8");
-						} catch {}
+						} catch (err) {
+							recordNonFatalError("desktop-provider-turn", err, "stop.oaWorkerStdinWrite");
+						}
 						emitRaw(settler.settleOnAbort("stopped", ""));
 						try {
 							if (!child.stdin.destroyed && child.stdin.writable) child.stdin.end();
-						} catch {}
+						} catch (err) {
+							recordNonFatalError("desktop-provider-turn", err, "stop.stdinEnd");
+						}
 						killDesktopChildGracefully(child);
 					}
 				};
@@ -28978,7 +36343,9 @@ var executeDesktopProviderTurnCommand = async (command, { realRoots = [], admitt
 				repos: Array.isArray(capData["repos"]) ? capData["repos"] : []
 			};
 		}
-	} catch {}
+	} catch (err) {
+		recordNonFatalError("desktop-provider-turn", err, "captureCheckpoint");
+	}
 	const response = {
 		ok: true,
 		threadId,
@@ -29112,7 +36479,7 @@ var runBoundedCommandEffect = (command, cwd, timeoutMs, maxCaptureBytes = MAX_OU
 			settled = true;
 			cleanup();
 		}).pipe(andThen(killTreeEffect("SIGTERM")));
-	}).pipe(ensuring(interrupt(timeoutFiber)));
+	}).pipe(ensuring$2(interrupt(timeoutFiber)));
 	const durationMs = Math.max(0, (yield* currentTimeMillis) - startedAt);
 	const stdout = Buffer.concat(stdoutChunks).toString("utf8");
 	const stderr = Buffer.concat(stderrChunks).toString("utf8");
@@ -29149,7 +36516,7 @@ var runBoundedCommandEffect = (command, cwd, timeoutMs, maxCaptureBytes = MAX_OU
 		durationMs
 	};
 });
-var runBoundedCommand = (command, cwd, timeoutMs, maxCaptureBytes = MAX_OUTPUT_BYTES) => runPromise(runBoundedCommandEffect(command, cwd, timeoutMs, maxCaptureBytes));
+var runBoundedCommand = (command, cwd, timeoutMs, maxCaptureBytes = MAX_OUTPUT_BYTES) => desktopBridgeRuntime.runPromise(runBoundedCommandEffect(command, cwd, timeoutMs, maxCaptureBytes));
 var uploadDesktopBlobToConvexEffect = ({ convexUrl, generateUploadUrl, payload, contentType = "text/plain; charset=utf-8", fetchImpl = fetch }) => gen(function* () {
 	const rawUploadUrl = yield* tryPromise({
 		try: () => generateUploadUrl(),
@@ -29178,7 +36545,7 @@ var uploadDesktopBlobToConvexEffect = ({ convexUrl, generateUploadUrl, payload, 
 		byteLength: bytes.byteLength
 	};
 });
-var uploadDesktopBlobToConvex = (options) => runPromise(uploadDesktopBlobToConvexEffect(options));
+var uploadDesktopBlobToConvex = (options) => desktopBridgeRuntime.runPromise(uploadDesktopBlobToConvexEffect(options));
 var prepareCompleteExecPayloadEffect = ({ execId, result, convexUrl, generateUploadUrl, fetchImpl = fetch }) => gen(function* () {
 	const rawStdout = String(result.stdout || "");
 	const rawStderr = String(result.stderr || "");
@@ -29237,7 +36604,7 @@ var prepareCompleteExecPayloadEffect = ({ execId, result, convexUrl, generateUpl
 		...result.error ? { error: String(result.error) } : {}
 	};
 });
-var prepareCompleteExecPayload = (options) => runPromise(prepareCompleteExecPayloadEffect(options));
+var prepareCompleteExecPayload = (options) => desktopBridgeRuntime.runPromise(prepareCompleteExecPayloadEffect(options));
 var loadConvexModulesEffect = () => tryPromise({
 	try: async () => {
 		const [browserMod, serverMod] = await Promise.all([import("convex/browser"), import("convex/server")]);
@@ -29317,7 +36684,7 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 		return cachedToken;
 	});
 	const fetchFreshToken = (args = {}) => runPromise(fetchFreshTokenEffect(args));
-	const authDeferred = yield* make$15();
+	const authDeferred = yield* make$23();
 	let authSettled = false;
 	client.setAuth(fetchFreshToken, (isAuthenticated) => {
 		if (!authSettled) {
@@ -29434,9 +36801,9 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 	yield* logInfo(`[desktop-bridge] admitted NIP-WS roots: ${realRoots.join(", ")}`);
 	if (opts.allowChatHistory) yield* logInfo(`[desktop-bridge] opt-in read-only chat history enabled (${DESKTOP_CHATS_CAPABILITY})`);
 	let unsubPending = null;
-	const doneDeferred = yield* make$15();
-	const execFibers = yield* make();
-	const execSemaphore = yield* make$13(maxRuns);
+	const doneDeferred = yield* make$23();
+	const execFibers = yield* make$4();
+	const execSemaphore = yield* make$19(maxRuns);
 	const publishHeartbeatEffect = () => gen(function* () {
 		if (stopping) return;
 		yield* refreshLocalModelsSafeEffect();
@@ -29744,7 +37111,7 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 				exec
 			});
 		}
-		for (const { execId, exec } of newlyQueued) runFork(run(execFibers, execId, execSemaphore.withPermits(1)(processExecEffect(exec)).pipe(catch_((err) => logError(`[desktop-bridge] exec processing error: ${formatBridgeError(err)}`)), ensuring(suspend(() => {
+		for (const { execId, exec } of newlyQueued) runFork(run(execFibers, execId, execSemaphore.withPermits(1)(processExecEffect(exec)).pipe(catch_((err) => logError(`[desktop-bridge] exec processing error: ${formatBridgeError(err)}`)), ensuring$2(suspend$2(() => {
 			pendingExecCount = Math.max(0, pendingExecCount - 1);
 			if (opts.once && pendingExecCount === 0) return cleanupAndStopEffect("desktop-bridge --once completed", false);
 			return void_;
@@ -29761,7 +37128,7 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 		epoch: currentEpoch
 	};
 }));
-var runConvexRelay = (options) => runPromise(runConvexRelayEffect(options));
+var runConvexRelay = (options) => desktopBridgeRuntime.runPromise(runConvexRelayEffect(options));
 // src/standalone/desktop-host-bridge/relay-http.ts
 var formatHttpRelayError = (err) => err instanceof Error ? err.message : String(err);
 var toHttpBridgeError = (err) => err instanceof DesktopBridgeError ? err : new DesktopBridgeError({
@@ -30123,7 +37490,7 @@ var runHttpLongPollRelayEffect = ({ opts, hostId, realRoots, generation, fetchIm
 		epoch: currentEpoch
 	};
 }));
-var runHttpLongPollRelay = (options) => runPromise(runHttpLongPollRelayEffect(options));
+var runHttpLongPollRelay = (options) => desktopBridgeRuntime.runPromise(runHttpLongPollRelayEffect(options));
 var startDesktopHostBridgeEffect = (opts, deps = {}) => gen(function* () {
 	const fetchImpl = deps.fetchImpl || fetch;
 	const runCommandImpl = deps.runCommandImpl || runBoundedCommand;
@@ -30174,10 +37541,10 @@ var startDesktopHostBridgeEffect = (opts, deps = {}) => gen(function* () {
 		worktreeOpts: deps.worktreeOpts
 	});
 });
-var startDesktopHostBridge = (opts, deps = {}) => runPromise(startDesktopHostBridgeEffect(opts, deps));
+var startDesktopHostBridge = (opts, deps = {}) => desktopBridgeRuntime.runPromise(startDesktopHostBridgeEffect(opts, deps));
 // src/standalone/desktop-host-bridge.ts
-if (Boolean(process.argv[1]) && nodePath.resolve(process.argv[1]) === nodePath.resolve(new URL(import.meta.url).pathname)) startDesktopHostBridge(parseArgs(process.argv.slice(2))).catch((err) => {
-	console.error("[desktop-bridge] fatal:", err);
-	process.exit(1);
-});
+if (Boolean(process.argv[1]) && nodePath.resolve(process.argv[1]) === nodePath.resolve(new URL(import.meta.url).pathname)) {
+	const opts = parseArgs(process.argv.slice(2));
+	desktopBridgeRuntime.runPromise(startDesktopHostBridgeEffect(opts).pipe(catchCause((cause) => logError(`[desktop-bridge] fatal: ${String(cause)}`).pipe(andThen(sync(() => process.exit(1)))))));
+}
 export { DESKTOP_ACP_RUNTIME_CAPABILITY, DESKTOP_ACP_RUNTIME_COMMAND_PREFIX, DESKTOP_CHATS_CAPABILITY, DESKTOP_CHATS_COMMAND_PREFIX, DESKTOP_CHATS_DISABLED_ERROR, DESKTOP_CHATS_REFUSAL_CODE, DESKTOP_CONSULT_READ_CAPABILITY, DESKTOP_CONSULT_READ_COMMAND_PREFIX, DESKTOP_HANDOFF_CAPABILITY, DESKTOP_HANDOFF_COMMAND_PREFIX, DESKTOP_PREVIEW_CAPABILITY, DESKTOP_PREVIEW_COMMAND_PREFIX, DESKTOP_PROVIDER_TURN_CAPABILITY, DESKTOP_PROVIDER_TURN_COMMAND_PREFIX, DESKTOP_SENSITIVE_ENV_KEYS, DESKTOP_SENSITIVE_ENV_PATTERN, DESKTOP_WORKSPACE_CAPABILITY, DESKTOP_WORKSPACE_CHECKPOINT_CAPABILITY, DESKTOP_WORKSPACE_COMMAND_PREFIX, DESKTOP_WORKSPACE_GIT_CAPABILITY, DESKTOP_WORKSPACE_WRITE_CAPABILITY, DESKTOP_WORKTREE_CAPABILITY, DESKTOP_WORKTREE_COMMAND_PREFIX, LOCAL_LLM_CAPABILITY_PREFIX, MAX_CONVEX_CAPTURE_BYTES, MAX_OUTPUT_BYTES, acquireSyncToken, apiJson, buildSanitizedDesktopChildEnv, createDesktopLoopbackProviderServer, createHostTelemetryCollector, detectDesktopAcpPlatformTarget, discoverDesktopListeningPorts, discoverLocalRepos, executeDesktopAcpRuntimeCommand, executeDesktopChatsCommand, executeDesktopHandoffCommand, executeDesktopPreviewCommand, executeDesktopProviderTurnCommand, executeDesktopWorkspaceCommand, executeDesktopWorktreeCommand, handleDesktopChatsRequest, handleDesktopHandoffRequest, handleDesktopPreviewRequest, handleDesktopWorkspaceRequest, handleDesktopWorktreeRequest, installDesktopAcpDistribution, isRealPathAllowed, isSymlinkOrDangling, materializeWorktreeProjectContext, parseArgs, prepareCompleteExecPayload, probeLocalAcpRuntimes, probeLocalOpenWeightModels, probeLocalProviderClis, redactDesktopSecrets, resolveManagedWorktreeRoot, runBoundedCommand, runConvexRelay, runHttpLongPollRelay, scrubChatSecrets, startDesktopHostBridge, uploadDesktopBlobToConvex, validateDesktopPreviewTarget, verifyDesktopArchiveSha256 };

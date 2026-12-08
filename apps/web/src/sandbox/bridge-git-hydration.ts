@@ -10,7 +10,6 @@ import fs from "node:fs"
 import fsp from "node:fs/promises"
 import path from "node:path"
 import { Data, Effect, FileSystem, Option, Path } from "effect"
-import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
 import { isValidWorkspaceSessionId } from "@openagentsinc/shared/workspace-core.ts"
 import {
@@ -49,10 +48,13 @@ import type {
 import type { ConvexDesktopHostSummary } from "./convex-client.ts"
 import {
   buildSessionIsolationEnv,
-  chownSessionPath,
-  chownSessionTree,
-  type SessionIsolationContext
+  chownSessionPathEffect,
+  chownSessionTreeEffect,
+  type SessionIsolationContext,
+  type SessionIsolationError,
+  type SessionTenantConflictError
 } from "./session-isolation.ts"
+import { executeSandboxHttpRequestEffect, sandboxRuntime } from "./sandbox-runtime.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export const parseGitAuth = (raw: unknown): GitAuthPayload | undefined => {
@@ -148,7 +150,7 @@ export const clearSessionGitAuth = (sessionId: string) => {
     sessionGitAuthBySession.delete(sessionId)
   }
   // Best-effort cleanup of any legacy /tmp files from prior bridge versions
-  Effect.runFork(clearSessionGitAuthFilesEffect(sessionId).pipe(Effect.provide(NodePersistenceLayer)))
+  sandboxRuntime.runFork(clearSessionGitAuthFilesEffect(sessionId))
 }
 
 export const sessionGitEnv = (sessionId: string, auth?: GitAuthPayload): NodeJS.ProcessEnv => {
@@ -304,9 +306,7 @@ export const scanCachedReposEffect = (opts?: {
 
 export const scanCachedRepos = async (): Promise<Map<string, string>> => {
   if (cachedRepoIndex) return cachedRepoIndex
-  const map = await Effect.runPromise(
-    scanCachedReposEffect().pipe(Effect.provide(NodePersistenceLayer))
-  )
+  const map = await sandboxRuntime.runPromise(scanCachedReposEffect())
   cachedRepoIndex = map
   return map
 }
@@ -347,9 +347,6 @@ export const pruneOldWorkspacesEffect = (
     const workspaceRoot = opts?.workspaceRoot ?? WORKSPACE_ROOT
     const maxIdleDirs = opts?.maxIdleDirs ?? MAX_IDLE_SESSION_DIRS
     const activeDirs = opts?.activeDirs ?? new Set(Array.from(workers.values()).map((w) => w.cwd))
-    const reapSession =
-      opts?.reapSession ??
-      ((name: string) => sessionIsolation.reapSession(name, { removeWorkspace: false }))
 
     const keepSafe = keepSessionId.replace(/[^a-zA-Z0-9._-]/g, "_") || "default"
     const names = yield* fsSvc
@@ -375,7 +372,11 @@ export const pruneOldWorkspacesEffect = (
         continue
       }
       if (kept >= maxIdleDirs) {
-        reapSession(entry.name)
+        if (opts?.reapSession) {
+          opts.reapSession(entry.name)
+        } else {
+          yield* sessionIsolation.reapSessionEffect(entry.name, { removeWorkspace: false })
+        }
         const trashPath = pathSvc.join(
           workspaceRoot,
           `.oa-trash-${Date.now()}-${randomBytes(4).toString("hex")}`
@@ -398,49 +399,68 @@ export const pruneOldWorkspacesEffect = (
   })
 
 export const pruneOldWorkspaces = (keepSessionId: string) => {
-  Effect.runFork(
-    pruneOldWorkspacesEffect(keepSessionId).pipe(Effect.provide(NodePersistenceLayer))
-  )
+  sandboxRuntime.runFork(pruneOldWorkspacesEffect(keepSessionId))
 }
+
+export const resolveSessionCwdEffect = (
+  sessionId: string,
+  requested?: string,
+  accountId?: string
+): Effect.Effect<
+  string,
+  SessionTenantConflictError | SessionIsolationError,
+  FileSystem.FileSystem | Path.Path
+> =>
+  Effect.gen(function* () {
+    const fsSvc = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const rawSafe = sessionId.replace(/[^a-zA-Z0-9._-]/g, "_")
+    const safeId = isValidWorkspaceSessionId(rawSafe) ? rawSafe : "default"
+    let sessionRoot = pathSvc.resolve(WORKSPACE_ROOT, safeId)
+    if (
+      sessionRoot === WORKSPACE_ROOT ||
+      !sessionRoot.startsWith(`${WORKSPACE_ROOT}${pathSvc.sep}`)
+    ) {
+      sessionRoot = pathSvc.join(WORKSPACE_ROOT, "default")
+    }
+    let target = sessionRoot
+    // Strictly confine any requested cwd to subdirectories INSIDE this session's own root
+    // (never allow pointing at a sibling session directory under WORKSPACE_ROOT).
+    if (requested && requested.trim().length > 0) {
+      const trimmed = requested.trim()
+      const resolved = trimmed.startsWith("/")
+        ? pathSvc.resolve(trimmed)
+        : pathSvc.resolve(sessionRoot, trimmed)
+      if (resolved === sessionRoot || resolved.startsWith(`${sessionRoot}${pathSvc.sep}`)) {
+        target = resolved
+      }
+    }
+    const rootExists = yield* fsSvc.exists(sessionRoot).pipe(Effect.orElseSucceed(() => false))
+    if (!rootExists) {
+      pruneOldWorkspaces(safeId)
+    }
+    const iso = yield* sessionIsolation.ensureSessionEffect(safeId, {
+      cwd: sessionRoot,
+      ...(accountId && accountId.trim().length > 0 ? { accountId: accountId.trim() } : {})
+    })
+    if (target !== sessionRoot) {
+      const targetExists = yield* fsSvc.exists(target).pipe(Effect.orElseSucceed(() => false))
+      if (!targetExists) {
+        yield* fsSvc.makeDirectory(target, { recursive: true, mode: 0o700 }).pipe(
+          Effect.catch((err) => Effect.sync(() => recordNonFatalError("bridge-git-hydration", err)))
+        )
+        yield* chownSessionTreeEffect(iso, target)
+      }
+    }
+    return target
+  })
 
 export const resolveSessionCwd = (
   sessionId: string,
   requested?: string,
   accountId?: string
-): string => {
-  const rawSafe = sessionId.replace(/[^a-zA-Z0-9._-]/g, "_")
-  const safeId = isValidWorkspaceSessionId(rawSafe) ? rawSafe : "default"
-  let sessionRoot = path.resolve(WORKSPACE_ROOT, safeId)
-  if (sessionRoot === WORKSPACE_ROOT || !sessionRoot.startsWith(`${WORKSPACE_ROOT}${path.sep}`)) {
-    sessionRoot = path.join(WORKSPACE_ROOT, "default")
-  }
-  let target = sessionRoot
-  // Strictly confine any requested cwd to subdirectories INSIDE this session's own root
-  // (never allow pointing at a sibling session directory under WORKSPACE_ROOT).
-  if (requested && requested.trim().length > 0) {
-    const trimmed = requested.trim()
-    const resolved = trimmed.startsWith("/")
-      ? path.resolve(trimmed)
-      : path.resolve(sessionRoot, trimmed)
-    if (resolved === sessionRoot || resolved.startsWith(`${sessionRoot}${path.sep}`)) {
-      target = resolved
-    }
-  }
-  if (!fs.existsSync(sessionRoot)) {
-    pruneOldWorkspaces(safeId)
-  }
-  const iso = sessionIsolation.ensureSession(safeId, {
-    cwd: sessionRoot,
-    ...(accountId && accountId.trim().length > 0 ? { accountId: accountId.trim() } : {})
-  })
-  if (target !== sessionRoot) {
-    const created = fs.mkdirSync(target, { recursive: true, mode: 0o700 })
-    if (created) {
-      chownSessionTree(iso, target)
-    }
-  }
-  return target
-}
+): Promise<string> =>
+  sandboxRuntime.runPromise(resolveSessionCwdEffect(sessionId, requested, accountId))
 
 export const configureRepoIdentity = async (
   targetDir: string,
@@ -490,9 +510,7 @@ export const willSeedCachedCoaxBin = (
   cachedDir: string | undefined,
   targetDir: string
 ): Promise<boolean> =>
-  Effect.runPromise(
-    willSeedCachedCoaxBinEffect(cachedDir, targetDir).pipe(Effect.provide(NodePersistenceLayer))
-  )
+  sandboxRuntime.runPromise(willSeedCachedCoaxBinEffect(cachedDir, targetDir))
 
 export const seedCachedCoaxBinEffect = (
   cachedDir: string | undefined,
@@ -523,7 +541,7 @@ export const seedCachedCoaxBinEffect = (
           }
         })
       }
-      chownSessionTree(iso, dstBin)
+      yield* chownSessionTreeEffect(iso, dstBin)
       return true
     }).pipe(Effect.orElseSucceed(() => false))
     return seeded
@@ -534,9 +552,7 @@ export const seedCachedCoaxBin = (
   targetDir: string,
   iso?: SessionIsolationContext
 ): Promise<boolean> =>
-  Effect.runPromise(
-    seedCachedCoaxBinEffect(cachedDir, targetDir, iso).pipe(Effect.provide(NodePersistenceLayer))
-  )
+  sandboxRuntime.runPromise(seedCachedCoaxBinEffect(cachedDir, targetDir, iso))
 
 /**
  * Effect-native check for whether refreshing a warm cached repo from GitHub should block
@@ -684,7 +700,7 @@ export const hydrateFromCachedRepoZeroCopyEffect = (
     const sessionExec = { env, uid: iso?.uid, gid: iso?.gid }
     return yield* Effect.gen(function*() {
       yield* fsSvc.makeDirectory(targetDir, { recursive: true })
-      chownSessionPath(iso, targetDir)
+      yield* chownSessionPathEffect(iso, targetDir)
       const initRes = yield* Effect.promise(() =>
         execGit("git", ["init", "-q", "-b", branch, targetDir], {
           timeoutMs: 10_000,
@@ -697,15 +713,15 @@ export const hydrateFromCachedRepoZeroCopyEffect = (
       yield* fsSvc.makeDirectory(infoDir, { recursive: true })
       const altPath = pathSvc.join(infoDir, "alternates")
       yield* fsSvc.writeFileString(altPath, `${objectsDir}\n`)
-      chownSessionPath(iso, infoDir)
-      chownSessionPath(iso, altPath)
+      yield* chownSessionPathEffect(iso, infoDir)
+      yield* chownSessionPathEffect(iso, altPath)
 
       const cachedShallow = pathSvc.join(cachedDir, ".git", "shallow")
       if (yield* fsSvc.exists(cachedShallow).pipe(Effect.orElseSucceed(() => false))) {
         const targetShallow = pathSvc.join(targetDir, ".git", "shallow")
         const shallowBytes = yield* fsSvc.readFile(cachedShallow)
         yield* fsSvc.writeFile(targetShallow, shallowBytes)
-        chownSessionPath(iso, targetShallow)
+        yield* chownSessionPathEffect(iso, targetShallow)
       }
 
       const r1 = yield* Effect.promise(() =>
@@ -773,10 +789,8 @@ export const hydrateFromCachedRepoZeroCopy = (
   env: NodeJS.ProcessEnv,
   iso?: SessionIsolationContext
 ): Promise<boolean> =>
-  Effect.runPromise(
-    hydrateFromCachedRepoZeroCopyEffect(cachedDir, targetDir, targetRef, remoteUrl, env, iso).pipe(
-      Effect.provide(NodePersistenceLayer)
-    )
+  sandboxRuntime.runPromise(
+    hydrateFromCachedRepoZeroCopyEffect(cachedDir, targetDir, targetRef, remoteUrl, env, iso)
   )
 
 export const hydrateSingleRepo = async (
@@ -787,7 +801,7 @@ export const hydrateSingleRepo = async (
   auth?: GitAuthPayload,
   onStage?: (stage: "cloning" | "syncing" | "seeding") => void
 ): Promise<boolean> =>
-  Effect.runPromise(
+  sandboxRuntime.runPromise(
     Effect.gen(function*() {
       const fsSvc = yield* FileSystem.FileSystem
       const pathSvc = yield* Path.Path
@@ -897,7 +911,7 @@ export const hydrateSingleRepo = async (
         return retry.ok
       }
       return false
-    }).pipe(Effect.provide(NodePersistenceLayer))
+    })
   )
 
 export const resolveDesktopHostInSummaries = (
@@ -995,19 +1009,19 @@ export const fetchLiveDesktopHosts = async (
   }
   const cpOrigin = resolveControlPlaneOrigin(live.callbackUrl)
   if (!cpOrigin) return []
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 1500)
   try {
-    const res = await fetch(
-      `${cpOrigin}/api/internal/desktop/hosts?accountId=${encodeURIComponent(live.accountId)}`,
-      {
-        method: "GET",
-        headers: {
-          accept: "application/json",
-          ...(TOKEN ? { "x-oa-sandbox-token": TOKEN } : {})
+    const res = await sandboxRuntime.runPromise(
+      executeSandboxHttpRequestEffect(
+        `${cpOrigin}/api/internal/desktop/hosts?accountId=${encodeURIComponent(live.accountId)}`,
+        {
+          method: "GET",
+          headers: {
+            accept: "application/json",
+            ...(TOKEN ? { "x-oa-sandbox-token": TOKEN } : {})
+          }
         },
-        signal: controller.signal
-      }
+        1_500
+      )
     )
     if (!res.ok) return []
     const parsed = (await res.json()) as { hosts?: ReadonlyArray<Record<string, unknown>> }
@@ -1028,10 +1042,9 @@ export const fetchLiveDesktopHosts = async (
           : undefined
       }))
     )
-  } catch {
+  } catch (err) {
+    recordNonFatalError("bridge-git-hydration", err, "fetchLiveDesktopHosts")
     return []
-  } finally {
-    clearTimeout(timer)
   }
 }
 
@@ -1080,7 +1093,7 @@ export const writeWorkspaceManifestEffect = (
     const content = formatWorkspaceManifest(sessionCwd, summaries, desktopHosts, manifestOpts)
     if (content.length > 0) {
       yield* fsSvc.writeFileString(manifestPath, content).pipe(
-        Effect.tap(() => Effect.sync(() => chownSessionPath(iso, manifestPath, 0o600))),
+        Effect.tap(() => chownSessionPathEffect(iso, manifestPath, 0o600)),
         Effect.catch((err) => Effect.sync(() => recordNonFatalError("bridge-git-hydration", err)))
       )
     }
@@ -1095,10 +1108,8 @@ export const writeWorkspaceManifest = async (
   manifestOpts?: WorkspaceManifestOptions,
   iso?: SessionIsolationContext
 ) => {
-  await Effect.runPromise(
-    writeWorkspaceManifestEffect(sessionCwd, repos, env, desktopHosts, manifestOpts, iso).pipe(
-      Effect.provide(NodePersistenceLayer)
-    )
+  await sandboxRuntime.runPromise(
+    writeWorkspaceManifestEffect(sessionCwd, repos, env, desktopHosts, manifestOpts, iso)
   )
 }
 
@@ -1130,14 +1141,14 @@ export const prepareSessionRepos = async (
     writeSessionGitAuth(live.sessionId, gitAuth)
   }
   const hasGitDir = (dir: string): Promise<boolean> =>
-    Effect.runPromise(
+    sandboxRuntime.runPromise(
       Effect.gen(function*() {
         const fsSvc = yield* FileSystem.FileSystem
         const pathSvc = yield* Path.Path
         return yield* fsSvc
           .exists(pathSvc.join(live.cwd, dir, ".git"))
           .pipe(Effect.orElseSucceed(() => false))
-      }).pipe(Effect.provide(NodePersistenceLayer))
+      })
     )
 
   const listHydratedDirs = async (): Promise<ReadonlyArray<string>> => {
@@ -1171,14 +1182,14 @@ export const prepareSessionRepos = async (
   }
 
   if (missing.length === 0 && !shouldRunSetup) {
-    const hasManifest = await Effect.runPromise(
+    const hasManifest = await sandboxRuntime.runPromise(
       Effect.gen(function*() {
         const fsSvc = yield* FileSystem.FileSystem
         const pathSvc = yield* Path.Path
         return yield* fsSvc
           .exists(pathSvc.join(live.cwd, "AGENTS.md"))
           .pipe(Effect.orElseSucceed(() => false))
-      }).pipe(Effect.provide(NodePersistenceLayer))
+      })
     )
     if (!opts?.skipManifest && repos.length > 0 && !hasManifest) {
       await writeWorkspaceManifest(live.cwd, repos, env, undefined, undefined, iso)

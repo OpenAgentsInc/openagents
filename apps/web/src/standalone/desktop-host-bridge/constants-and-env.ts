@@ -4,6 +4,8 @@ import { createHash, randomBytes } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { Effect } from "effect"
+import { desktopBridgeRuntime } from "./bridge-runtime.ts"
 import { isObj } from "./bridge-types.ts"
 import {
   DESKTOP_CHATS_COMMAND_PREFIX,
@@ -315,8 +317,10 @@ export const parseArgs = (
     } else if (a === "--allow-chat-history" || a === "--allow-consult-read") {
       opts.allowChatHistory = true
     } else if (a === "-h" || a === "--help") {
-      console.log(
-        "Usage: node scripts/desktop-host-bridge.mjs --origin URL --token TOKEN --workspace DIR [--workspace DIR2] [--label NAME] [--state-file PATH] [--http-only] [--allow-chat-history]"
+      desktopBridgeRuntime.runSync(
+        Effect.logInfo(
+          "Usage: node scripts/desktop-host-bridge.mjs --origin URL --token TOKEN --workspace DIR [--workspace DIR2] [--label NAME] [--state-file PATH] [--http-only] [--allow-chat-history]"
+        )
       )
       process.exit(0)
     }

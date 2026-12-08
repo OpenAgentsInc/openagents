@@ -1,4 +1,6 @@
-import { Data, Duration, Effect, Fiber, Option } from "effect"
+import { Data, Duration, Effect, Fiber } from "effect"
+import { FetchHttpClient } from "effect/http"
+import { executeSandboxHttpRequestEffect, sandboxRuntime } from "./sandbox-runtime.ts"
 /**
  * Cloud Sandbox & Local Dev Live App Preview Manager (Node 24 ESM + Effect v4).
  *
@@ -160,30 +162,16 @@ export const fetchPreviewWithTimeoutEffect = (
   init: Omit<RequestInit, "signal">,
   timeoutMs: number
 ): Effect.Effect<Response, SandboxPreviewError> =>
-  Effect.tryPromise({
-    try: (signal) => fetch(url, { ...init, signal }),
-    catch: (err) =>
-      err instanceof SandboxPreviewError
-        ? err
-        : new SandboxPreviewError(
-            err instanceof Error ? err.message : String(err),
-            502,
+  executeSandboxHttpRequestEffect(url, init, timeoutMs).pipe(
+    Effect.provide(FetchHttpClient.layer),
+    Effect.mapError((err) =>
+      err.message.includes("timed out")
+        ? new SandboxPreviewError(
+            `Preview HTTP request timed out after ${timeoutMs}ms`,
+            504,
             "upstream_error"
           )
-  }).pipe(
-    Effect.timeoutOption(Duration.millis(Math.max(1, timeoutMs))),
-    Effect.flatMap(
-      Option.match({
-        onNone: () =>
-          Effect.fail(
-            new SandboxPreviewError(
-              `Preview HTTP request timed out after ${timeoutMs}ms`,
-              504,
-              "upstream_error"
-            )
-          ),
-        onSome: Effect.succeed
-      })
+        : new SandboxPreviewError(err.message, 502, "upstream_error")
     )
   )
 
@@ -241,7 +229,7 @@ const runQuickExec = (
   args: ReadonlyArray<string>,
   timeoutMs = 3_000
 ): Promise<{ readonly ok: boolean; readonly stdout: string }> =>
-  Effect.runPromise(runQuickExecEffect(cmd, args, timeoutMs))
+  sandboxRuntime.runPromise(runQuickExecEffect(cmd, args, timeoutMs))
 
 const DEVTOOLS_CMDLINE_RE = /--remote-debugging-(?:port|pipe)/
 
@@ -350,7 +338,7 @@ const probeLoopbackHttpServer = async (
   timeoutMs = 900
 ): Promise<{ readonly isHttp: boolean; readonly title?: string | undefined }> => {
   try {
-    const res = await Effect.runPromise(
+    const res = await sandboxRuntime.runPromise(
       fetchPreviewWithTimeoutEffect(
         `http://127.0.0.1:${port}/`,
         {
@@ -916,7 +904,7 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
       }
       let res: Response
       try {
-        res = await Effect.runPromise(
+        res = await sandboxRuntime.runPromise(
           fetchPreviewWithTimeoutEffect(
             check.url,
             {
@@ -1045,7 +1033,7 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
       return
     }
     // Brief settle wait so initial DOM and paint commit before capturing frame
-    await Effect.runPromise(sleepPreviewEffect(250))
+    await sandboxRuntime.runPromise(sleepPreviewEffect(250))
     const titleRes = await chrome.cdp
       .send<{ readonly result?: { readonly value?: unknown } }>(
         "Runtime.evaluate",
@@ -1413,7 +1401,7 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
           assertAgentMayAct(s, action.actor)
           if (chrome && cdpSid) {
             await chrome.cdp.send("Page.reload", { ignoreCache: action.ignoreCache === true }, cdpSid)
-            await Effect.runPromise(sleepPreviewEffect(200))
+            await sandboxRuntime.runPromise(sleepPreviewEffect(200))
             const shot = await chrome.cdp
               .send<{ readonly data?: string }>("Page.captureScreenshot", { format: "jpeg", quality: 75 }, cdpSid)
               .catch((err) => {
@@ -1824,7 +1812,7 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
             { frameId: frameTree.frameTree.frame.id, html: preparedHtml },
             cdpSid
           )
-          await Effect.runPromise(sleepPreviewEffect(120))
+          await sandboxRuntime.runPromise(sleepPreviewEffect(120))
           const evalHeight = await chrome.cdp.send<{ readonly result?: { readonly value?: unknown } }>(
             "Runtime.evaluate",
             {
@@ -1936,7 +1924,7 @@ const readJsonBodyEffect = (
   })
 
 const readJsonBody = (req: http.IncomingMessage, maxBytes = 2 * 1024 * 1024): Promise<Record<string, unknown>> =>
-  Effect.runPromise(readJsonBodyEffect(req, maxBytes))
+  sandboxRuntime.runPromise(readJsonBodyEffect(req, maxBytes))
 
 const writeJson = (res: http.ServerResponse, status: number, payload: unknown): void => {
   if (res.writableEnded || res.destroyed) return
@@ -1957,7 +1945,7 @@ export const handleSandboxPreviewRequest = async (
     readonly manager: SandboxPreviewManager
     readonly resolveSessionCwd: (sessionId: string) => string | undefined
     readonly getSessionUid?: ((sessionId: string) => number | undefined) | undefined
-    readonly assertSessionAccount?: ((req: http.IncomingMessage, sessionId: string) => { readonly ok: boolean; readonly error?: string }) | undefined
+    readonly assertSessionAccount?: ((req: http.IncomingMessage, sessionId: string) => { readonly ok: boolean; readonly error?: string } | Promise<{ readonly ok: boolean; readonly error?: string }>) | undefined
   }
 ): Promise<boolean> => {
   let url: URL
@@ -1979,7 +1967,7 @@ export const handleSandboxPreviewRequest = async (
     return true
   }
   if (opts.assertSessionAccount) {
-    const check = opts.assertSessionAccount(req, sessionId)
+    const check = await opts.assertSessionAccount(req, sessionId)
     if (!check.ok) {
       writeJson(res, 403, { error: check.error ?? "Session belongs to a different account", code: "forbidden" })
       return true
@@ -2045,7 +2033,7 @@ export const handleSandboxPreviewRequest = async (
         if (res.writableEnded || res.destroyed) return
         res.write(`event: snapshot\ndata: ${JSON.stringify(snap)}\n\n`)
       })
-      const pingFiber = Effect.runFork(
+      const pingFiber = sandboxRuntime.runFork(
         startPreviewSsePingEffect(() => {
           if (res.writableEnded || res.destroyed) return false
           res.write(": ping\n\n")
@@ -2056,7 +2044,7 @@ export const handleSandboxPreviewRequest = async (
       const cleanup = () => {
         if (cleaned) return
         cleaned = true
-        Effect.runFork(Fiber.interrupt(pingFiber))
+        sandboxRuntime.runFork(Fiber.interrupt(pingFiber))
         unsub()
       }
       req.on("close", cleanup)

@@ -17,6 +17,7 @@ import {
   Semaphore
 } from "effect"
 import type { DesktopChatsOptions } from "@openagentsinc/shared/node/desktop-chat-history.ts"
+import { desktopBridgeRuntime } from "./bridge-runtime.ts"
 import { asObj, isObj, type UnknownRecord } from "./bridge-types.ts"
 import {
   DESKTOP_CHATS_CAPABILITY,
@@ -378,7 +379,7 @@ export const runBoundedCommand = (
   timeoutMs: number,
   maxCaptureBytes = MAX_OUTPUT_BYTES
 ): Promise<BoundedCommandResult> =>
-  Effect.runPromise(runBoundedCommandEffect(command, cwd, timeoutMs, maxCaptureBytes))
+  desktopBridgeRuntime.runPromise(runBoundedCommandEffect(command, cwd, timeoutMs, maxCaptureBytes))
 
 export const uploadDesktopBlobToConvexEffect = ({
   convexUrl,
@@ -433,7 +434,8 @@ export const uploadDesktopBlobToConvexEffect = ({
 
 export const uploadDesktopBlobToConvex = (
   options: UploadDesktopBlobOptions
-): Promise<UploadDesktopBlobResult> => Effect.runPromise(uploadDesktopBlobToConvexEffect(options))
+): Promise<UploadDesktopBlobResult> =>
+  desktopBridgeRuntime.runPromise(uploadDesktopBlobToConvexEffect(options))
 
 export const prepareCompleteExecPayloadEffect = ({
   execId,
@@ -522,7 +524,8 @@ export const prepareCompleteExecPayloadEffect = ({
 
 export const prepareCompleteExecPayload = (
   options: PrepareCompleteExecPayloadOptions
-): Promise<CompleteExecPayload> => Effect.runPromise(prepareCompleteExecPayloadEffect(options))
+): Promise<CompleteExecPayload> =>
+  desktopBridgeRuntime.runPromise(prepareCompleteExecPayloadEffect(options))
 
 interface LoadedConvexModules {
   readonly ConvexClient: typeof import("convex/browser").ConvexClient
@@ -1338,4 +1341,4 @@ export const runConvexRelayEffect = <TFnRef = unknown>({
 
 export const runConvexRelay = <TFnRef = unknown>(
   options: RunConvexRelayOptions<TFnRef>
-): Promise<ConvexRelayOutcome> => Effect.runPromise(runConvexRelayEffect(options))
+): Promise<ConvexRelayOutcome> => desktopBridgeRuntime.runPromise(runConvexRelayEffect(options))

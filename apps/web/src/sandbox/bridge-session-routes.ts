@@ -5,8 +5,9 @@
  *
  * Pure Node + erasable TypeScript (`node --experimental-strip-types` safe).
  */
-import { Effect, Fiber } from "effect"
+import { Fiber } from "effect"
 import type http from "node:http"
+import { sandboxRuntime } from "./sandbox-runtime.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { redactProviderSecrets } from "@openagentsinc/shared/provider-security.ts"
 import {
@@ -64,7 +65,7 @@ export const handleSessionControlRoute = async (
 
   try {
     if (req.method === "GET" && action === "stream") {
-      const streamAccess = assertSessionAccountAccess(req, sessionId, {
+      const streamAccess = await assertSessionAccountAccess(req, sessionId, {
         requireAccountWhenBound: true
       })
       if (!streamAccess.ok) {
@@ -73,7 +74,7 @@ export const handleSessionControlRoute = async (
       }
       const headerAcct = streamAccess.accountId
       if (headerAcct.length > 0) {
-        sessionIsolation.bindAccount(sessionId, headerAcct)
+        await sessionIsolation.bindAccount(sessionId, headerAcct)
       }
       const headerCbRaw = req.headers["x-oa-callback-url"]
       const headerCb =
@@ -127,7 +128,7 @@ export const handleSessionControlRoute = async (
           if (lifecycleFiber !== null) {
             const fiber = lifecycleFiber
             lifecycleFiber = null
-            Effect.runFork(Fiber.interrupt(fiber))
+            sandboxRuntime.runFork(Fiber.interrupt(fiber))
           }
         }
         const entry: PassiveStreamClient = {
@@ -160,7 +161,7 @@ export const handleSessionControlRoute = async (
             }
           }
         }
-        lifecycleFiber = Effect.runFork(
+        lifecycleFiber = sandboxRuntime.runFork(
           runBridgeStreamLifecycleEffect({
             pingIntervalMs: 20_000,
             maxDurationMs: MAX_STREAM_DURATION_MS,
@@ -276,7 +277,7 @@ export const handleSessionControlRoute = async (
         if (lifecycleFiber !== null) {
           const fiber = lifecycleFiber
           lifecycleFiber = null
-          Effect.runFork(Fiber.interrupt(fiber))
+          sandboxRuntime.runFork(Fiber.interrupt(fiber))
         }
         removeClient(live, res)
         if (!res.writableEnded) {
@@ -287,7 +288,7 @@ export const handleSessionControlRoute = async (
           }
         }
       }
-      lifecycleFiber = Effect.runFork(
+      lifecycleFiber = sandboxRuntime.runFork(
         runBridgeStreamLifecycleEffect({
           pingIntervalMs: 20_000,
           maxDurationMs: MAX_STREAM_DURATION_MS,
@@ -338,7 +339,7 @@ export const handleSessionControlRoute = async (
       typeof body["accountId"] === "string" && body["accountId"].trim().length > 0
         ? body["accountId"].trim()
         : ""
-    const postAccess = assertSessionAccountAccess(req, sessionId, {
+    const postAccess = await assertSessionAccountAccess(req, sessionId, {
       bodyAccountId,
       requireAccountWhenBound: action === "turn" || action === "prepare"
     })
@@ -349,12 +350,12 @@ export const handleSessionControlRoute = async (
     const reqAccountId = postAccess.accountId
     const reqCwd = typeof body["cwd"] === "string" && body["cwd"].length > 0 ? body["cwd"] : undefined
     const spawnOaWorkerEarly = action === "turn" || action === "prepare" ? false : undefined
-    const live = ensureWorker(sessionId, reqCwd, {
+    const live = await ensureWorker(sessionId, reqCwd, {
       spawnOaWorker: spawnOaWorkerEarly,
       accountId: reqAccountId || undefined
     })
     if (reqAccountId.length > 0) {
-      sessionIsolation.bindAccount(sessionId, reqAccountId)
+      await sessionIsolation.bindAccount(sessionId, reqAccountId)
       if (live.accountId.length === 0) {
         live.accountId = reqAccountId
       }

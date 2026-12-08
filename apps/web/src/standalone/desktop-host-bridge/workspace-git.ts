@@ -5,6 +5,8 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Duration, Effect, Fiber } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { desktopBridgeRuntime } from "./bridge-runtime.ts"
 import { buildSanitizedDesktopChildEnv } from "./constants-and-env.ts"
 
 export const wsLstatSafe = async (target: string): Promise<fs.Stats | null> => {
@@ -48,11 +50,7 @@ export const wsDiscoverGitRepos = async (realRoot: string): Promise<string[]> =>
       }
     }
   } catch (err) {
-    Effect.runFork(
-      Effect.logDebug(
-        `[desktop-bridge] wsDiscoverGitRepos scan failed (${realRoot}): ${err instanceof Error ? err.message : String(err)}`
-      )
-    )
+    recordNonFatalError("desktop-workspace-git", err, `wsDiscoverGitRepos:${realRoot}`)
   }
   return repos.sort((a, b) => a.localeCompare(b))
 }
@@ -696,23 +694,27 @@ export const wsRunGitEffect = (
     )
     return Effect.sync(() => {
       settled = true
-      try {
-        child.kill("SIGTERM")
-      } catch (err) {
-        Effect.runFork(
-          Effect.logDebug(
-            `[desktop-bridge] wsRunGit interrupt kill ignored: ${err instanceof Error ? err.message : String(err)}`
+    }).pipe(
+      Effect.andThen(
+        Effect.try({
+          try: () => {
+            child.kill("SIGTERM")
+          },
+          catch: (err) => (err instanceof Error ? err.message : String(err))
+        }).pipe(
+          Effect.catch((reason) =>
+            Effect.logDebug(`[desktop-bridge] wsRunGit interrupt kill ignored: ${reason}`)
           )
         )
-      }
-    })
+      )
+    )
   })
 
 export const wsRunGit = (
   cwd: string,
   args: readonly string[],
   opts: WsRunGitOptions = {}
-): Promise<WsRunGitResult> => Effect.runPromise(wsRunGitEffect(cwd, args, opts))
+): Promise<WsRunGitResult> => desktopBridgeRuntime.runPromise(wsRunGitEffect(cwd, args, opts))
 
 const wsIsValidCheckpointSeg = (raw: unknown): raw is string =>
   typeof raw === "string" &&
@@ -870,7 +872,8 @@ export const wsRunGitStreaming = (
   cwd: string,
   args: readonly string[],
   opts: WsRunGitStreamingOptions = {}
-): Promise<WsRunGitStreamingResult> => Effect.runPromise(wsRunGitStreamingEffect(cwd, args, opts))
+): Promise<WsRunGitStreamingResult> =>
+  desktopBridgeRuntime.runPromise(wsRunGitStreamingEffect(cwd, args, opts))
 
 export const wsGetHeadAndBranch = async (realRepoRoot: string): Promise<WorkspaceHeadAndBranch> => {
   const symBranch = await wsRunGit(realRepoRoot, ["symbolic-ref", "--quiet", "--short", "HEAD"])
@@ -1400,4 +1403,4 @@ export const wsRunGitBounded = (
   args: readonly string[],
   maxCaptureBytes: number
 ): Promise<WsRunGitBoundedResult> =>
-  Effect.runPromise(wsRunGitBoundedEffect(cwd, args, maxCaptureBytes))
+  desktopBridgeRuntime.runPromise(wsRunGitBoundedEffect(cwd, args, maxCaptureBytes))

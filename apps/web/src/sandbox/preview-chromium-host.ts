@@ -15,13 +15,12 @@ import {
   Schema,
   Stream
 } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
+import { sandboxRuntime } from "./sandbox-runtime.ts"
 
 export const logPreviewDebug = (op: string, err: unknown): void => {
-  if (process.env["OA_PREVIEW_DEBUG"] === "1" || process.env["OA_SANDBOX_DEBUG"] === "1") {
-    const msg = err instanceof Error ? err.message : String(err)
-    process.stderr.write(`[sandbox-preview] ${op}: ${msg}\n`)
-  }
+  recordNonFatalError("sandbox-preview", err, op)
 }
 
 export interface CdpEventMessage {
@@ -72,16 +71,18 @@ export class CdpConnection {
         this.pending.delete(msg["id"])
         if (msg["error"] && typeof msg["error"] === "object") {
           const errRec = msg["error"] as Record<string, unknown>
-          Deferred.doneUnsafe(
-            waiter,
-            Exit.fail(
-              new CdpConnectionError({
-                message: String(errRec["message"] ?? "CDP command failed")
-              })
+          this.runtime.runSync(
+            Deferred.done(
+              waiter,
+              Exit.fail(
+                new CdpConnectionError({
+                  message: String(errRec["message"] ?? "CDP command failed")
+                })
+              )
             )
           )
         } else {
-          Deferred.doneUnsafe(waiter, Exit.succeed(msg["result"] ?? {}))
+          this.runtime.runSync(Deferred.done(waiter, Exit.succeed(msg["result"] ?? {})))
         }
         return
       }
@@ -92,11 +93,13 @@ export class CdpConnection {
             ? (msg["params"] as Record<string, unknown>)
             : {}
         const sid = typeof msg["sessionId"] === "string" ? msg["sessionId"] : undefined
-        PubSub.publishUnsafe(this.eventPubSub, {
-          method,
-          params,
-          ...(sid !== undefined ? { sessionId: sid } : {})
-        })
+        this.runtime.runSync(
+          PubSub.publish(this.eventPubSub, {
+            method,
+            params,
+            ...(sid !== undefined ? { sessionId: sid } : {})
+          })
+        )
         const handlers = this.listeners.get(method)
         if (handlers) {
           for (const fn of handlers) {
@@ -118,7 +121,7 @@ export class CdpConnection {
     this.closed = true
     const err = new CdpConnectionError({ message: reason })
     for (const [, waiter] of this.pending) {
-      Deferred.doneUnsafe(waiter, Exit.fail(err))
+      this.runtime.runSync(Deferred.done(waiter, Exit.fail(err)))
     }
     this.pending.clear()
   }
@@ -183,7 +186,7 @@ export class CdpConnection {
   }
 
   static connect(wsUrl: string, timeoutMs = 8_000): Promise<CdpConnection> {
-    return Effect.runPromise(CdpConnection.connectEffect(wsUrl, timeoutMs))
+    return sandboxRuntime.runPromise(CdpConnection.connectEffect(wsUrl, timeoutMs))
   }
 
   get isOpen(): boolean {

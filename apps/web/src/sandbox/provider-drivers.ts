@@ -45,6 +45,7 @@ import type {
   SandboxDriverSteerInput
 } from "./driver-types.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { sandboxRuntime } from "./sandbox-runtime.ts"
 
 export {
   createAcpSandboxDriver,
@@ -226,7 +227,7 @@ export const killChildGracefullyEffect = (
   })
 
 const killChildGracefully = (child: ChildProcessWithoutNullStreams | null): Promise<void> =>
-  Effect.runPromise(killChildGracefullyEffect(child))
+  sandboxRuntime.runPromise(killChildGracefullyEffect(child))
 
 const fetchShortLivedToken = async (opts: {
   readonly loopbackBaseUrl: string
@@ -411,7 +412,7 @@ export const createJsonRpcLineTransport = (
     })
 
   return {
-    sendRequest: (method, params) => Effect.runPromise(sendRequestEffect(method, params)),
+    sendRequest: (method, params) => sandboxRuntime.runPromise(sendRequestEffect(method, params)),
     sendRequestEffect,
     sendNotification: (method, params) => {
       writeJson({
