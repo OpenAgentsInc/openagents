@@ -654,11 +654,11 @@ export class TranscribeLocalSupervisor {
   ) {
     yield* Effect.tryPromise({
       try: () => this.dispose(),
-      catch: (err) => err
+      catch: (err) => (err instanceof Error ? err.message : String(err))
     }).pipe(
-      Effect.catch((err) =>
+      Effect.catch((reason) =>
         Effect.logDebug("TranscribeLocalSupervisor.dispose ignored teardown error", {
-          reason: err instanceof Error ? err.message : String(err)
+          reason
         })
       )
     )

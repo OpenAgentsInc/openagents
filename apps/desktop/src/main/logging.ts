@@ -1,4 +1,5 @@
-// Firm reason: 6 (Structured rotating desktop logger modeled on OpenCode packages/desktop/src/main/native/logging.ts).
+// Firm reason: 6 (Structured rotating desktop logger + Effect Logger layer modeled on OpenCode packages/desktop/src/main/native/logging.ts #14507).
+import { Cause, Context, Layer, Logger } from "effect"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -95,4 +96,62 @@ export function getDesktopLogger(): DesktopLogger {
     sharedLogger = new DesktopLogger()
   }
   return sharedLogger
+}
+
+export class DesktopLoggerService extends Context.Service<
+  DesktopLoggerService,
+  DesktopLogger
+>()("@openagentsinc/desktop/DesktopLoggerService") {}
+
+function mapEffectLogLevel(level: string): DesktopLogLevel {
+  const normalized = level.toLowerCase()
+  if (normalized === "error" || normalized === "fatal") return "error"
+  if (normalized === "warning" || normalized === "warn") return "warn"
+  return "info"
+}
+
+function formatEffectLogMessage(message: unknown, cause: Cause.Cause<unknown>): string {
+  const parts: Array<string> = []
+  if (Array.isArray(message)) {
+    for (const item of message) {
+      parts.push(typeof item === "string" ? item : JSON.stringify(item))
+    }
+  } else if (message !== undefined) {
+    parts.push(typeof message === "string" ? message : JSON.stringify(message))
+  }
+  if (cause.reasons.length > 0) {
+    parts.push(Cause.pretty(cause))
+  }
+  return parts.join(" ")
+}
+
+/**
+ * Effect `Logger` adapter writing Effect structured logs into `DesktopLogger`'s
+ * rotating log file and in-memory diagnostic ring buffer (#14507).
+ */
+export function makeDesktopEffectLogger(
+  desktopLogger: DesktopLogger
+): Logger.Logger<unknown, void> {
+  return Logger.make((options) => {
+    const level = mapEffectLogLevel(String(options.logLevel))
+    const msg = formatEffectLogMessage(options.message, options.cause)
+    desktopLogger.log(level, "effect", msg)
+  })
+}
+
+/**
+ * Provides `DesktopLoggerService` and installs the Effect `Logger` layer backed
+ * by the same `DesktopLogger` instance (#14507).
+ */
+export function makeDesktopLoggerLayer(
+  loggerOrFilePath?: DesktopLogger | string
+): Layer.Layer<DesktopLoggerService> {
+  const desktopLogger =
+    loggerOrFilePath instanceof DesktopLogger
+      ? loggerOrFilePath
+      : new DesktopLogger(loggerOrFilePath)
+  return Layer.mergeAll(
+    Layer.succeed(DesktopLoggerService, desktopLogger),
+    Logger.layer([makeDesktopEffectLogger(desktopLogger)])
+  )
 }

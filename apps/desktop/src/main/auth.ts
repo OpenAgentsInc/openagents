@@ -619,6 +619,12 @@ export class DesktopAuthManager {
     }
   }
 
+  /** Releases any in-flight OAuth loopback callback server and pending promises (#14507). */
+  dispose(): void {
+    this.cleanupOAuth()
+    this.sessionListeners.clear()
+  }
+
   private cleanupOAuth(): void {
     if (this.activeOAuthServer) {
       try {

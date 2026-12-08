@@ -1,4 +1,5 @@
-// Firm reason: 6 (Electron main desktop controller delegating to DesktopWindowBus, AuthModeCoordinator, runtimeFactory, and domain ipc/* modules #14325).
+// Firm reason: 6 (Electron main desktop controller delegating to ManagedRuntime, DesktopWindowBus, AuthModeCoordinator, runtimeFactory, and domain ipc/* modules #14325 #14507).
+import { Effect } from "effect"
 import { app, type BrowserWindow, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage } from "electron"
 import {
   AgentQControlCoordinator,
@@ -33,6 +34,14 @@ import {
   createDesktopSidecarMutualExclusion,
   type DesktopRuntime
 } from "./desktopRuntime.ts"
+import { getSharedDesktopArtifactStore } from "./artifacts/artifactProtocol.ts"
+import { DesktopIpcError } from "./effectErrors.ts"
+import {
+  createDesktopMainManagedRuntime,
+  DesktopMainRuntimeService,
+  runDesktopIpcEffect,
+  type DesktopMainManagedRuntime
+} from "./mainRuntime.ts"
 import { createDesktopEngineEventHandler } from "./engineEventBridge.ts"
 import { handleDesktopMessageWithContext } from "./ipc/desktopMessageRouter.ts"
 import { handleIdeInvokeWithContext } from "./ipc/ideInvokeHandlers.ts"
@@ -108,7 +117,49 @@ export {
 }
 
 let runtime: DesktopRuntime | null = null
+let managedRuntime: DesktopMainManagedRuntime | null = null
+let releaseSleepBlockerHook: (() => void) | null = null
 let resumeAuthListenerAttached = false
+
+async function disposeDesktopRuntimeResources(rt: DesktopRuntime): Promise<void> {
+  releaseSleepBlockerHook?.()
+  releaseSleepBlockerHook = null
+  setDesktopBadgeCount(0)
+  removeDesktopControlManifest(rt.desktopControlManifestPaths)
+  rt.agentQControl.dispose()
+  rt.authManager.dispose()
+  await Promise.allSettled([
+    rt.localModels.dispose(),
+    rt.ergoLocal.dispose(),
+    rt.qwen4Local.dispose(),
+    rt.dictation?.dispose(),
+    Promise.resolve(rt.agentQSplitRouter?.dispose()),
+    Promise.resolve(rt.desktopHostSwarmSync?.dispose()),
+    rt.coworkVmManager?.disposeAll(),
+    rt.agentQControl.tbench.disposeAll(),
+    rt.detachedRunner.stop({ scope: getPendingQuitScope() }),
+    rt.claudeDelegate.close(),
+    rt.antigravityDelegate.close(),
+    rt.sessionMcpHost.close(),
+    rt.engine.close(),
+    getSharedDesktopArtifactStore().dispose()
+  ])
+  rt.localProjectsStore?.close()
+  rt.localTranscriptsStore?.close()
+  rt.mcpStore.close()
+  rt.store.close()
+  rt.localKeyManager?.dispose()
+}
+
+export function ensureManagedRuntime(): DesktopMainManagedRuntime {
+  if (!managedRuntime) {
+    managedRuntime = createDesktopMainManagedRuntime({
+      acquireRuntime: ensureRuntime,
+      releaseRuntime: disposeDesktopRuntimeResources
+    })
+  }
+  return managedRuntime
+}
 
 export function getLocalPsionicEndpoint(): LocalPsionicEndpointInfo | null {
   return runtime ? runtime.localModels.getLocalPsionicEndpoint() : null
@@ -657,18 +708,34 @@ export async function handleIdeInvoke(
   if (!validated.ok) {
     return { ok: false, error: validated.error }
   }
-  const rt = ensureRuntime()
-  return handleIdeInvokeWithContext(
-    {
-      ensureRuntime,
-      pushIdeEventToWeb: rt.windowBus.pushIdeEventToWeb,
-      refreshGitStatusAndPush: rt.windowBus.refreshGitStatusAndPush,
-      applyWorkingDirectory,
-      pickWorkingDirectory,
-      handleExportDiagnostics: () => exportDesktopRuntimeDiagnostics(rt),
-      attachWindowListeners: attachManagedWindow
-    },
-    validated.value
+  const method = validated.value.method
+  return runDesktopIpcEffect(
+    ensureManagedRuntime(),
+    method,
+    Effect.gen(function* () {
+      const rt = yield* DesktopMainRuntimeService
+      return yield* Effect.tryPromise({
+        try: () =>
+          handleIdeInvokeWithContext(
+            {
+              ensureRuntime: () => rt,
+              pushIdeEventToWeb: rt.windowBus.pushIdeEventToWeb,
+              refreshGitStatusAndPush: rt.windowBus.refreshGitStatusAndPush,
+              applyWorkingDirectory,
+              pickWorkingDirectory,
+              handleExportDiagnostics: () => exportDesktopRuntimeDiagnostics(rt),
+              attachWindowListeners: attachManagedWindow
+            },
+            validated.value
+          ),
+        catch: (err) =>
+          new DesktopIpcError({
+            code: "ipc_invoke_failed",
+            method,
+            message: err instanceof Error ? err.message : String(err)
+          })
+      })
+    })
   )
 }
 
@@ -706,10 +773,19 @@ export function handleIncomingDeepLink(url: string): void {
 
 export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void {
   const rt = ensureRuntime()
+  const managedRt = ensureManagedRuntime()
   const buildIdentity = getBuildIdentity()
   const isDevBuild = isDesktopDevBuild()
   const appVersionLabel = getDisplayAppVersion()
   rt.logger.info("boot", `OpenAgents Desktop ${appVersionLabel} starting`)
+  void managedRt
+    .runPromise(
+      Effect.gen(function* () {
+        yield* DesktopMainRuntimeService
+        yield* Effect.logInfo(`OpenAgents Desktop ${appVersionLabel} ManagedRuntime initialized`)
+      })
+    )
+    .catch(() => undefined)
   void resolveLoginShellEnv().catch(() => undefined)
 
   const ipcHandlers = createTrustedIpcHandlers({
@@ -839,6 +915,7 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
       sleepBlockerId = null
     }
   }
+  releaseSleepBlockerHook = releaseSleepBlocker
 
   app.on("activate", () => {
     const existing = rt.windowBus.primaryWindow()
@@ -862,30 +939,12 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     event.preventDefault()
     if (quitCleanupInFlight) return
     quitCleanupInFlight = true
-    releaseSleepBlocker()
-    setDesktopBadgeCount(0)
-    removeDesktopControlManifest(rt.desktopControlManifestPaths)
-    rt.agentQControl.dispose()
-    void Promise.allSettled([
-      rt.localModels.dispose(),
-      rt.ergoLocal.dispose(),
-      rt.qwen4Local.dispose(),
-      rt.dictation?.dispose(),
-      Promise.resolve(rt.agentQSplitRouter?.dispose()),
-      Promise.resolve(rt.desktopHostSwarmSync?.dispose()),
-      rt.coworkVmManager?.disposeAll(),
-      rt.agentQControl.tbench.disposeAll(),
-      rt.detachedRunner.stop({ scope: getPendingQuitScope() }),
-      rt.claudeDelegate.close(),
-      rt.antigravityDelegate.close(),
-      rt.sessionMcpHost.close(),
-      rt.engine.close()
-    ]).finally(() => {
-      rt.localProjectsStore?.close()
-      rt.localTranscriptsStore?.close()
-      rt.mcpStore.close()
-      rt.store.close()
-      rt.localKeyManager?.dispose()
+    const currentManaged = managedRuntime
+    managedRuntime = null
+    const cleanupPromise = currentManaged
+      ? currentManaged.dispose()
+      : disposeDesktopRuntimeResources(rt)
+    void cleanupPromise.finally(() => {
       quitCleanupDone = true
       app.quit()
     })

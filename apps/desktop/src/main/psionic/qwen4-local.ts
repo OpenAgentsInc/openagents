@@ -1458,11 +1458,11 @@ export class Qwen4LocalSupervisor {
   ) {
     yield* Effect.tryPromise({
       try: () => this.dispose(),
-      catch: (err) => err,
+      catch: (err) => (err instanceof Error ? err.message : String(err)),
     }).pipe(
-      Effect.catch((err) =>
+      Effect.catch((reason) =>
         Effect.logDebug("Qwen4LocalSupervisor.dispose ignored teardown error", {
-          reason: err instanceof Error ? err.message : String(err),
+          reason,
         }),
       ),
     );
