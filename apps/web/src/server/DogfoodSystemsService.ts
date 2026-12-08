@@ -20,6 +20,7 @@ import {
 } from "./AutonomousSubstrateService.ts"
 import { InteractionService, type InteractionServiceApi } from "./InteractionService.ts"
 import { makeDogfoodReliabilitySpecs } from "./dogfoodReliabilitySpecs.ts"
+import { makeDogfoodSupportSpecs } from "./dogfoodSupportSpecs.ts"
 import { PersistedMap, type SubstratePersistenceAdapter } from "./substrateSqliteStore.ts"
 
 interface StoredRefineryChangeDoc {
@@ -772,8 +773,13 @@ export const makeDogfoodSystemsServiceImpl = (deps: {
     interactionService,
     persistence: store
   })
+  const supportSpecs = makeDogfoodSupportSpecs({
+    actionInvoke,
+    interactionService,
+    persistence: store
+  })
 
-  actionInvoke.registerActions([...specs, ...reliabilitySpecs])
+  actionInvoke.registerActions([...specs, ...reliabilitySpecs, ...supportSpecs])
 
   return {
     getBootstrapState: (scope, scopeId) => bootstraps.get(`${scope}:${scopeId}`)

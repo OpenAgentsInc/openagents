@@ -204,3 +204,76 @@ export const decodeAtifBreachReasons = (breachMask: number): ReadonlyArray<strin
   if ((breachMask & ATIF_BREACH_COST) !== 0) reasons.push("median_usd_cost_doubled")
   return reasons
 }
+
+/**
+ * Mirrors `#authority` `runtime/cloud/dogfood-support-policy.coax` (#14532).
+ */
+export const SUPPORT_MAX_BODY_BYTES = 65_536
+export const SUPPORT_MAX_CONSECUTIVE_AUTO_REPLIES = 6
+export const SUPPORT_MIN_AUTO_CONFIDENCE_BPS = 8_000
+
+export type SupportInboundAdmission =
+  | "admit"
+  | "dedupe_cached"
+  | "reject_bot_self"
+  | "reject_empty_or_oversize"
+  | "loop_cap_escalate"
+
+export type SupportResponseRoute = "auto_reply" | "escalate_human"
+
+export type SupportPlaybookDistillDecision =
+  | "admit"
+  | "noop_none_resolved"
+  | "conflict_revision"
+
+export const admitSupportInboundDelivery = (params: {
+  readonly isDuplicateReceipt: boolean
+  readonly isBotSelf: boolean
+  readonly bodyBytes: number
+  readonly consecutiveAutoReplies: number
+}): SupportInboundAdmission => {
+  if (params.isDuplicateReceipt) return "dedupe_cached"
+  if (params.isBotSelf) return "reject_bot_self"
+  if (params.bodyBytes < 1 || params.bodyBytes > SUPPORT_MAX_BODY_BYTES) {
+    return "reject_empty_or_oversize"
+  }
+  if (params.consecutiveAutoReplies >= SUPPORT_MAX_CONSECUTIVE_AUTO_REPLIES) {
+    return "loop_cap_escalate"
+  }
+  return "admit"
+}
+
+export const routeSupportResponseDecision = (params: {
+  readonly confidenceBps: number
+  readonly billingOrAccountMutation: boolean
+  readonly securitySensitive: boolean
+  readonly cutoffAllow: boolean
+}): SupportResponseRoute => {
+  if (
+    params.confidenceBps >= SUPPORT_MIN_AUTO_CONFIDENCE_BPS &&
+    !params.billingOrAccountMutation &&
+    !params.securitySensitive &&
+    params.cutoffAllow
+  ) {
+    return "auto_reply"
+  }
+  return "escalate_human"
+}
+
+export const admitSupportPlaybookDistill = (params: {
+  readonly resolvedVerifiedSinceLast: number
+  readonly expectedRevision?: number | null | undefined
+  readonly currentRevision: number
+}): SupportPlaybookDistillDecision => {
+  const expected =
+    typeof params.expectedRevision === "number" && Number.isInteger(params.expectedRevision)
+      ? params.expectedRevision
+      : -1
+  if (expected >= 0 && expected !== params.currentRevision) {
+    return "conflict_revision"
+  }
+  if (params.resolvedVerifiedSinceLast < 1) {
+    return "noop_none_resolved"
+  }
+  return "admit"
+}

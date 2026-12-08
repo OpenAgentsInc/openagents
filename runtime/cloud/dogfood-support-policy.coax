@@ -1,0 +1,102 @@
+// #authority Autonomous Multi-Agent Support Ops, SQL Feedback Clustering & Weekly Playbook Distillation Policy (#14532).
+//   ./vendor/coax/coax/bin/coax test runtime/cloud/dogfood-support-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/cloud/dogfood-support-policy.coax --changed origin/main
+#authority;
+
+SUPPORT_MAX_BODY_BYTES :: 65536;
+SUPPORT_MAX_CONSECUTIVE_AUTO_REPLIES :: 6;
+SUPPORT_MIN_AUTO_CONFIDENCE_BPS :: 8000;
+
+SUPPORT_INBOUND_ADMIT :: 0;
+SUPPORT_INBOUND_REJECT_BOT_SELF :: 1;
+SUPPORT_INBOUND_REJECT_EMPTY_OR_OVERSIZE :: 2;
+SUPPORT_INBOUND_DEDUPE_CACHED :: 3;
+SUPPORT_INBOUND_LOOP_CAP_ESCALATE :: 4;
+
+SUPPORT_ROUTE_AUTO_REPLY :: 0;
+SUPPORT_ROUTE_ESCALATE_HUMAN :: 1;
+
+SUPPORT_DISTILL_ADMIT :: 0;
+SUPPORT_DISTILL_NOOP_NONE_RESOLVED :: 1;
+SUPPORT_DISTILL_CONFLICT_REVISION :: 2;
+
+support_admit_inbound :: (
+  is_duplicate_receipt: bool,
+  is_bot_self: bool,
+  body_bytes: int,
+  consecutive_auto_replies: int
+) -> int #effects(all) {
+  if is_duplicate_receipt {
+    return SUPPORT_INBOUND_DEDUPE_CACHED;
+  }
+  if is_bot_self {
+    return SUPPORT_INBOUND_REJECT_BOT_SELF;
+  }
+  if body_bytes < 1 || body_bytes > SUPPORT_MAX_BODY_BYTES {
+    return SUPPORT_INBOUND_REJECT_EMPTY_OR_OVERSIZE;
+  }
+  if consecutive_auto_replies >= SUPPORT_MAX_CONSECUTIVE_AUTO_REPLIES {
+    return SUPPORT_INBOUND_LOOP_CAP_ESCALATE;
+  }
+  return SUPPORT_INBOUND_ADMIT;
+}
+
+support_route_response :: (
+  confidence_bps: int,
+  billing_or_account_mutation: bool,
+  security_sensitive: bool,
+  cutoff_allow: bool
+) -> int #effects(all) {
+  if confidence_bps >= SUPPORT_MIN_AUTO_CONFIDENCE_BPS && !billing_or_account_mutation && !security_sensitive && cutoff_allow {
+    return SUPPORT_ROUTE_AUTO_REPLY;
+  }
+  return SUPPORT_ROUTE_ESCALATE_HUMAN;
+}
+
+support_admit_distill :: (
+  resolved_verified_since_last: int,
+  expected_revision: int,
+  current_revision: int
+) -> int #effects(all) {
+  if expected_revision >= 0 && expected_revision != current_revision {
+    return SUPPORT_DISTILL_CONFLICT_REVISION;
+  }
+  if resolved_verified_since_last < 1 {
+    return SUPPORT_DISTILL_NOOP_NONE_RESOLVED;
+  }
+  return SUPPORT_DISTILL_ADMIT;
+}
+
+#test "Support Ops inbound dedupe, bot-self rejection, body bounds, and <= 6 auto-reply loop cap" {
+  #assert support_admit_inbound(true, true, 0, 99) == SUPPORT_INBOUND_DEDUPE_CACHED;
+  #assert support_admit_inbound(false, true, 100, 0) == SUPPORT_INBOUND_REJECT_BOT_SELF;
+
+  #assert support_admit_inbound(false, false, 0, 0) == SUPPORT_INBOUND_REJECT_EMPTY_OR_OVERSIZE;
+  #assert support_admit_inbound(false, false, -5, 0) == SUPPORT_INBOUND_REJECT_EMPTY_OR_OVERSIZE;
+  #assert support_admit_inbound(false, false, 65537, 0) == SUPPORT_INBOUND_REJECT_EMPTY_OR_OVERSIZE;
+
+  #assert support_admit_inbound(false, false, 1, 5) == SUPPORT_INBOUND_ADMIT;
+  #assert support_admit_inbound(false, false, 65536, 0) == SUPPORT_INBOUND_ADMIT;
+  #assert support_admit_inbound(false, false, 128, 6) == SUPPORT_INBOUND_LOOP_CAP_ESCALATE;
+  #assert support_admit_inbound(false, false, 128, 7) == SUPPORT_INBOUND_LOOP_CAP_ESCALATE;
+}
+
+#test "Support Ops >= 8000 bps confidence & sensitivity routing and CAS playbook distillation gate" {
+  #assert support_route_response(8000, false, false, true) == SUPPORT_ROUTE_AUTO_REPLY;
+  #assert support_route_response(10000, false, false, true) == SUPPORT_ROUTE_AUTO_REPLY;
+  #assert support_route_response(7999, false, false, true) == SUPPORT_ROUTE_ESCALATE_HUMAN;
+  #assert support_route_response(9500, true, false, true) == SUPPORT_ROUTE_ESCALATE_HUMAN;
+  #assert support_route_response(9500, false, true, true) == SUPPORT_ROUTE_ESCALATE_HUMAN;
+  #assert support_route_response(9500, false, false, false) == SUPPORT_ROUTE_ESCALATE_HUMAN;
+
+  // Unspecified expected_revision (< 0) skips CAS check; >= 0 enforces exact match
+  #assert support_admit_distill(1, -1, 3) == SUPPORT_DISTILL_ADMIT;
+  #assert support_admit_distill(0, -1, 0) == SUPPORT_DISTILL_NOOP_NONE_RESOLVED;
+  #assert support_admit_distill(1, 0, 0) == SUPPORT_DISTILL_ADMIT;
+  #assert support_admit_distill(1, 0, 1) == SUPPORT_DISTILL_CONFLICT_REVISION;
+  #assert support_admit_distill(5, 2, 3) == SUPPORT_DISTILL_CONFLICT_REVISION;
+  #assert support_admit_distill(0, 3, 3) == SUPPORT_DISTILL_NOOP_NONE_RESOLVED;
+  #assert support_admit_distill(-1, 3, 3) == SUPPORT_DISTILL_NOOP_NONE_RESOLVED;
+  #assert support_admit_distill(1, 3, 3) == SUPPORT_DISTILL_ADMIT;
+  #assert support_admit_distill(4, 3, 3) == SUPPORT_DISTILL_ADMIT;
+}
