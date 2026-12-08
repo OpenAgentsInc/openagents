@@ -1,4 +1,4 @@
-import { Effect, Layer } from "effect"
+import { Data, Effect, Layer } from "effect"
 import {
   DEV_SEED_ACCOUNT_ID,
   DEV_SEED_APPROVAL_THREAD_ID,
@@ -27,11 +27,11 @@ import { TeamProjectStore } from "./TeamProjectStore.ts"
 
 export { isSeededTestAccountId }
 
-export class DevSeedFixtureForbiddenError extends Error {
-  readonly _tag = "DevSeedFixtureForbiddenError"
-  constructor(message: string) {
-    super(message)
-    this.name = "DevSeedFixtureForbiddenError"
+export class DevSeedFixtureForbiddenError extends Data.TaggedError("DevSeedFixtureForbiddenError")<{
+  readonly message: string
+}> {
+  constructor(messageOrProps: string | { readonly message: string }) {
+    super(typeof messageOrProps === "string" ? { message: messageOrProps } : messageOrProps)
   }
 }
 
