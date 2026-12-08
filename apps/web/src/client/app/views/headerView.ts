@@ -4,47 +4,17 @@ import { ShellHeader } from "@openagentsinc/ui/workbench"
 import { formatAppConversationTitle } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
 import { type AppModel } from "../schemas.ts"
-import {
-  appDocsHeaderMenuItems,
-  appDocsHeaderMenuTarget,
-  appDocsHeaderRing,
-  appDocsHeaderTitle
-} from "./docsView.ts"
 
 /** The place named in the header. A thread shows its own title. */
 export const appHeaderTitle = (model: AppModel): string => {
-  switch (model.activeView) {
-    case "chat": {
-      const conv = model.conversations.find((item) => item.id === model.conversationId)
-      return conv !== undefined ? formatAppConversationTitle(conv) : "New chat"
-    }
-    case "environments":
-      return "Environments"
-    case "teams":
-      return "Teams"
-    case "docs":
-      return appDocsHeaderTitle(model)
-    case "projects":
-      return "Projects"
-    case "project":
-      return (
-        model.tp.projects.find((project) => project.id === model.tp.activeProjectId)?.name ??
-        "Project"
-      )
-  }
+  const conv = model.conversations.find((item) => item.id === model.conversationId)
+  return conv !== undefined ? formatAppConversationTitle(conv) : "New chat"
 }
 
 /** Every header action except the leading control lives in this one menu. */
 export const buildAppHeaderMenu = (model: AppModel): ReadonlyArray<MenuActionItem> => {
-  const inChat = model.activeView === "chat"
   const voiceLive = model.voice.status === "connected" || model.voice.status === "connecting"
   return [
-    ...(model.activeView === "project"
-      ? [{ value: "projects", label: "Projects", icon: "arrow-left" as const, testId: "app-project-back" }]
-      : !inChat
-        ? [{ value: "back", label: "Back", icon: "arrow-left" as const, testId: "app-settings-back" }]
-        : []),
-    ...appDocsHeaderMenuItems(model),
     {
       value: "voice",
       label: voiceLive ? "End voice" : "Voice",
@@ -65,27 +35,19 @@ export const buildAppHeaderMenu = (model: AppModel): ReadonlyArray<MenuActionIte
     ...(voiceLive
       ? [{ value: "voice-end", label: "End voice", icon: "stop" as const, testId: "app-voice-mini-end" }]
       : []),
-    ...(inChat
-      ? [
-          {
-            value: "approvals",
-            label: "Approvals",
-            icon: "shield" as const,
-            ...(model.rightPaneMode === "approvals" ? { checked: true } : {}),
-            testId: "app-header-approvals-btn"
-          }
-        ]
-      : []),
+    {
+      value: "approvals",
+      label: "Approvals",
+      icon: "shield" as const,
+      ...(model.rightPaneMode === "approvals" ? { checked: true } : {}),
+      testId: "app-header-approvals-btn"
+    },
     { value: "focus", label: "Focus", icon: "maximize-2", detail: "⌘.", separatorBefore: true, testId: "app-header-focus-btn" }
   ]
 }
 
 const appHeaderMenuTarget = (value: string): AppMsg | undefined => {
   switch (value) {
-    case "projects":
-      return AppMsg.TpOpenedProjects()
-    case "back":
-      return AppMsg.TpBackToChat()
     case "voice":
       return AppMsg.ToggledVoiceView()
     case "voice-mute":
@@ -97,7 +59,7 @@ const appHeaderMenuTarget = (value: string): AppMsg | undefined => {
     case "focus":
       return AppMsg.ToggledFocusMode()
     default:
-      return appDocsHeaderMenuTarget(value)
+      return undefined
   }
 }
 
@@ -125,24 +87,20 @@ export const renderAppHeader = (h: Html.H<AppMsg>, model: AppModel, isBusy: bool
     titleTestId: "app-header-title",
     ...(voiceLive
       ? { ring: { state: "active" as const, label: "Voice live", testId: "app-voice-mini-pill" } }
-      : model.activeView === "chat" && isBusy
+      : isBusy
         ? { ring: { state: "working" as const, label: "Working" } }
-        : appDocsHeaderRing(model)),
+        : {}),
     focus: model.focusMode,
     onExitFocus: AppMsg.ToggledFocusMode(),
     exitFocusTestId: "app-exit-focus-btn",
-    ...(model.activeView === "chat"
-      ? {
-          panelToggle: {
-            open: model.chatInfoOpen,
-            onToggle: AppMsg.ToggledChatInfoSidebar(),
-            label: "chat info",
-            icon: "info" as const,
-            title: "Chat info (⌘I)",
-            testId: "app-chat-info-toggle"
-          }
-        }
-      : {}),
+    panelToggle: {
+      open: model.chatInfoOpen,
+      onToggle: AppMsg.ToggledChatInfoSidebar(),
+      label: "chat info",
+      icon: "info" as const,
+      title: "Chat info (⌘I)",
+      testId: "app-chat-info-toggle"
+    },
     menu: MoreMenu(h, {
       key: "app-header-menu",
       label: "More",

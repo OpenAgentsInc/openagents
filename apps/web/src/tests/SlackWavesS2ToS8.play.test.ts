@@ -3,13 +3,10 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { HtmlPlay } from "effect/ui/html/testing"
-import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Context, Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { signSlackRequestBody } from "@openagentsinc/shared/node/slack-signature.ts"
-import { TeamSlackOperationsSubpanel } from "@openagentsinc/ui/workbench"
 import { Auth } from "../server/Auth.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
@@ -1155,131 +1152,4 @@ describe("Slack Agent Waves S2–S8 End-to-End Verification", () => {
       }).tools
     ).toContain("getInboxItem")
   })
-
-  it.effect(
-    "renders TeamSlackOperationsSubpanel via @effect/ui HtmlPlay across Automations, Snapshots, Memories, /code & 18-Provider tabs",
-    () =>
-      Effect.gen(function*() {
-        const play = yield* HtmlPlay.make(TeamSlackOperationsSubpanel, {
-          canManage: true,
-          busy: false,
-          operations: {
-            watches: [
-              {
-                watchId: "w_1",
-                provider: "github",
-                resourceId: "OpenAgentsInc/openagents#42",
-                channelId: "C_ENG",
-                intent: "Keep PR green"
-              }
-            ],
-            automations: [
-              {
-                automationId: "a_1",
-                title: "Morning Triage",
-                triggerKind: "schedule",
-                instruction: "Summarize P0 issues",
-                destinationChannelId: "C_ENG",
-                credentialMode: "bot_service_account",
-                status: "active",
-                revision: 1
-              }
-            ],
-            serviceAccounts: [
-              {
-                pluginName: "linear",
-                connectedByAdminEmail: "chris@openagents.com",
-                keyVersion: "k2"
-              }
-            ],
-            workspaceRecipes: [
-              {
-                workspaceId: "ws_1",
-                name: "OpenAgents Monorepo",
-                vcpus: 4,
-                profileHash: "ab12cd34ef567890",
-                snapshotId: "snap_node24_ab12"
-              }
-            ],
-            activeMemories: [
-              {
-                memoryId: "m_active",
-                subjectKey: "deploy-freeze",
-                text: "Canary required before Friday deploy",
-                learnedMode: "explicit",
-                archived: false
-              }
-            ],
-            archivedMemories: [
-              {
-                memoryId: "m_arch",
-                subjectKey: "deploy-freeze",
-                text: "No deploys on Friday",
-                learnedMode: "explicit",
-                archived: true,
-                archivedReason: 'Superseded by updated fact on "deploy-freeze"'
-              }
-            ],
-            codeAnalytics: {
-              totalPullRequests: 4,
-              mergedPullRequests: 3,
-              overallMergeRatePct: 75,
-              overallMedianMergeTimeMs: 2_400_000,
-              totalCostUsdMicros: 1_500_000,
-              byRepository: [
-                {
-                  repo: "openagentsinc/openagents",
-                  totalPullRequests: 4,
-                  mergedPullRequests: 3,
-                  mergeRatePct: 75,
-                  medianMergeTimeMs: 2_400_000,
-                  totalCostUsdMicros: 1_500_000
-                }
-              ]
-            },
-            providerCatalog: [
-              {
-                pluginName: "github",
-                displayName: "GitHub",
-                category: "engineering",
-                authModel: "github_app",
-                readOnlyByDefault: false,
-                summary: "Draft-first PR lifecycle and stacks"
-              },
-              {
-                pluginName: "amplitude",
-                displayName: "Amplitude",
-                category: "analytics",
-                authModel: "mcp_oauth",
-                readOnlyByDefault: true,
-                summary: "Read-only product analytics"
-              }
-            ]
-          }
-        })
-
-        yield* play.expect(Locator.testId("slack-operations-subpanel")).toExist()
-        // Operations sit in a closed fold at rest.
-        yield* play.expect(Locator.text("Morning Triage")).toBeAbsent()
-        yield* play.click(
-          Locator.inside(Locator.testId("advanced-slack-ops"), Locator.className("oa-advanced-trigger"))
-        )
-        yield* play.expect(Locator.text("Morning Triage")).toExist()
-        yield* play.expect(Locator.text("OpenAgentsInc/openagents#42")).toExist()
-
-        yield* play.click(Locator.text("Memories (1)"))
-        yield* play.expect(Locator.text("[deploy-freeze] Canary required before Friday deploy")).toExist()
-        yield* play.click(Locator.text("Archived (1)"))
-        yield* play.expect(Locator.text("Restore")).toExist()
-
-        yield* play.click(
-          Locator.inside(Locator.className("oa-segmented"), Locator.text("Code ROI"))
-        )
-        yield* play.expect(Locator.text("75%")).toExist()
-        yield* play.expect(Locator.text("$1.50")).toExist()
-
-        yield* play.click(Locator.text("Providers (2)"))
-        yield* play.expect(Locator.text("read-only default")).toExist()
-      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
-  )
 })

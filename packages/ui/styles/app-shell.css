@@ -393,22 +393,6 @@ html:is([data-desktop-os="ios"], [data-desktop-os="android"]) .oa-app-header {
   line-height: 1.35;
 }
 
-.oa-app-settings-inner {
-  width: 100%;
-  max-width: 680px;
-  margin: 0 auto;
-  padding: 28px 24px 48px;
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-
-@media (max-width: 640px) {
-  .oa-app-settings-inner {
-    padding: 20px 16px 40px;
-  }
-}
-
 /* ============================================================================
  * Subagents UI: header pill, live dock strip, and split-view transcript pane
  * ========================================================================== */

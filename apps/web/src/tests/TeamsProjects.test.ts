@@ -23,7 +23,7 @@ import { renderTeamMembershipEmail, TeamEmailService } from "../server/TeamEmail
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import { WorkOSService } from "../server/WorkOSContract.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
-import { parseAppProjectItem } from "../client/pages/appProjectData.ts"
+import { parseAppProjectItem } from "../client/app/teamsProjectsState.ts"
 import type { ProjectRecord, TeamSummary } from "@openagentsinc/shared/teams-projects.ts"
 
 const TestConfect = TestConfect_.TestConfect<typeof confectSchema>()

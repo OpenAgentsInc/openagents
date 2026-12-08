@@ -10,11 +10,6 @@ import { Effect, Layer, Schema } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { UiSchema } from "effect/ui"
 import { Html, HtmlServer } from "effect/ui/html"
-import { Story } from "effect/ui/testing"
-import {
-  CoordinatorMessageAck,
-  SendCoordinatorMessageCommand
-} from "../client/commands/SessionCommands.ts"
 import { ApiRoutes } from "../server/apiRoutes.ts"
 import { Auth } from "../server/Auth.ts"
 import { ProjectCoordinator } from "../server/ProjectCoordinator.ts"
@@ -38,10 +33,6 @@ import {
 } from "@openagentsinc/shared/project-chats.ts"
 import { formatWorkspaceManifest } from "@openagentsinc/shared/workspace-manifest.ts"
 import { renderMessageRow } from "@openagentsinc/ui/ai"
-import {
-  ProjectWorkspacePage,
-  ProjectWorkspacePageMessage
-} from "../client/pages/ProjectWorkspacePage.ts"
 
 const require = createRequire(import.meta.url)
 
@@ -901,100 +892,8 @@ describe("Tenant-Scoped Cross-Chat Reading (`oa-chats`) & Coordinator UX", () =>
         })
     )
 
-    it.effect("ProjectWorkspacePage suppresses empty / 'Coordinator turn started.' notices while keeping real action summaries", () =>
+    it.effect("renderMessageRow strips legacy Coordinator preambles", () =>
       Effect.gen(function*() {
-        const baseProps = {
-          projectId: "proj_ux",
-          environments: [],
-          cachedRepos: [],
-          defaultModel: "google/gemini-4-neon",
-          defaultEffort: "medium",
-          overviewOpen: true,
-          settingsOpen: false
-        }
-
-        const s = yield* Story.make(ProjectWorkspacePage, baseProps)
-        s.keepPending("workspace")
-        s.keepPending("coordinatorSession")
-        s.keepPending("providerAccounts")
-        s.keepPending("desktopHosts")
-        s.keepPending("interactions")
-        assert.isNull(s.model.error)
-
-        s.send(
-          ProjectWorkspacePageMessage.SettledCoordinatorMessage({
-            result: {
-              _tag: "Handled",
-              response: {
-                action: "replied_coordinator",
-                coordinatorConversationId: "coord_proj_ux",
-                summary: "",
-                spawnedThreadIds: [],
-                routedThreadId: null,
-                routineId: null,
-                mergedPrIds: []
-              }
-            }
-          })
-        )
-        s.keepPending("workspace")
-        s.keepPending("providerAccounts")
-        s.keepPending("desktopHosts")
-        s.keepPending("interactions")
-        assert.isNull(s.model.error)
-        assert.strictEqual(s.model.sendingCoordinator, false)
-      }))
-
-    it.effect("renderMessageRow strips legacy Coordinator preambles and ProjectWorkspacePage sets optimistic pendingCoordinatorPrompt immediately on submit", () =>
-      Effect.gen(function*() {
-        const baseProps = {
-          projectId: "4664e2ca-37e9-4470-a3e7-72d13e1ef0b2",
-          environments: [],
-          cachedRepos: [],
-          defaultModel: "google/gemini-4-neon",
-          defaultEffort: "low",
-          overviewOpen: true,
-          settingsOpen: false
-        }
-        const coordId = "83cdb3a8-39cd-4d14-a22c-297011bdcb96"
-        const s = yield* Story.make(ProjectWorkspacePage, baseProps)
-        s.keepPending("workspace")
-        s.keepPending("coordinatorSession")
-        s.keepPending("providerAccounts")
-        s.keepPending("desktopHosts")
-        s.keepPending("interactions")
-        assert.isNull(s.model.pendingCoordinatorPrompt)
-
-        // Submitting immediately sets pendingCoordinatorPrompt before any network response arrives
-        s.send(
-          ProjectWorkspacePageMessage.SubmittedCoordinatorPrompt({
-            prompt: "tell me about the tinygrad comparisons",
-            attachments: [],
-            model: "google/gemini-4-neon",
-            effort: "low",
-            runtimeMode: "full-access",
-            messageCount: 0,
-            coordinatorConversationId: coordId,
-            activeTurn: 0,
-            running: false
-          })
-        )
-        assert.deepStrictEqual(s.model.pendingCoordinatorPrompt, {
-          sessionId: coordId,
-          text: "tell me about the tinygrad comparisons",
-          minCount: 1
-        })
-        assert.strictEqual(s.model.sendingCoordinator, true)
-
-        // Failed submit settles the command and clears optimistic pendingCoordinatorPrompt cleanly
-        s.resolve(
-          SendCoordinatorMessageCommand,
-          CoordinatorMessageAck.Failed({ message: "Network offline" })
-        )
-        assert.isNull(s.model.pendingCoordinatorPrompt)
-        assert.strictEqual(s.model.error, "Network offline")
-
-        // Belt-and-suspenders: renderMessageRow strips legacy preamble even if passed raw
         const RawBubbleProbe = Html.component({
           name: "RawBubbleProbe",
           props: Schema.Struct({}),

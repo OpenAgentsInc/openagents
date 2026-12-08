@@ -4,7 +4,7 @@ import type {
   ProjectVisibility,
   UpsertProjectRequest
 } from "@openagentsinc/shared/teams-projects.ts"
-import { normalizeRepoSlug } from "../../pages/appProjectData.ts"
+import { normalizeRepoSlug } from "../teamsProjectsState.ts"
 import {
   isPsionicQwen4Model,
   syncAvailableModelsWithLocalSnapshot,
@@ -102,12 +102,10 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
     TpSavedProject: ($) => {
       const name = $.model.tp.projectDraftName.trim()
       if (name.length === 0 || $.model.tp.busy) return $.model
-      const inWorkspace = $.model.activeView === "project" && $.model.tp.activeProjectId !== null
-      const editingId = inWorkspace
-        ? $.model.tp.activeProjectId
-        : $.model.tp.projectFormMode === "edit"
+      const editingId =
+        $.model.tp.projectFormMode === "edit"
           ? $.model.tp.projectEditingId
-          : null
+          : $.model.tp.activeProjectId
       const reposPayload: ReadonlyArray<EnvironmentRepo> = $.model.tp.projectDraftRepos.map(
         (slug) => ({ slug })
       )
@@ -159,7 +157,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
           bodyJson: JSON.stringify(body),
           successNotice: archived ? "Project archived." : "Project restored.",
           openReturnedProject: false,
-          closedProject: archived && $.model.activeView === "project"
+          closedProject: archived && $.model.tp.activeProjectId === projectId
         })
       )
     },
@@ -175,7 +173,7 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
           bodyJson: "",
           successNotice: "Project deleted.",
           openReturnedProject: false,
-          closedProject: $.model.activeView === "project" && $.model.tp.activeProjectId === projectId
+          closedProject: $.model.tp.activeProjectId === projectId
         })
       )
     },
@@ -189,22 +187,17 @@ export const projectsSubagentsAndLocalModelHandlers = defineAppUpdateHandlers({
       const nextActiveProjectId = msg.closedProject
         ? null
         : msg.openProjectId ?? $.model.tp.activeProjectId
-      const nextView = msg.closedProject
-        ? ("projects" as const)
-        : msg.openProjectId
-          ? ("project" as const)
-          : $.model.activeView
       const cmds = [
         fetchAppTeamsProjectsCmd.make({
           teamId: $.model.tp.activeTeamId,
           initialAutoPick: false
         }),
-        ...(nextView === "project" && nextActiveProjectId
+        ...(nextActiveProjectId
           ? [fetchAppProjectWorkspaceCmd.make({ projectId: nextActiveProjectId })]
           : [])
       ]
       return $.evolve({
-        activeView: nextView,
+        activeView: "chat" as const,
         tp: {
           ...$.model.tp,
           busy: false,

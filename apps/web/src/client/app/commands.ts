@@ -15,18 +15,16 @@ import { processImageFiles } from "@openagentsinc/ui/ai"
 import { dispatchComposerAttachments } from "@openagentsinc/ui/composer"
 import { STREAM_FADE_SETTLE_MS } from "@openagentsinc/ui/dom"
 import {
+  AppProjectItem,
   AppTeamInvitationItem,
   AppTeamItem,
   callAppCloudApi,
   parseAppInvitationItem,
+  parseAppProjectItem,
+  parseAppProjectWorkspace,
   parseAppTeamItem,
   parseAppTeamMemberItem
 } from "./teamsProjectsState.ts"
-import {
-  AppProjectItem,
-  parseAppProjectItem,
-  parseAppProjectWorkspace
-} from "../pages/appProjectData.ts"
 import {
   asString,
   type AppModelOption,

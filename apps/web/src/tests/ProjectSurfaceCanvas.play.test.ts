@@ -1,20 +1,12 @@
 // Firm reason: 1 (End-to-end HTTP + @effect/ui HtmlPlay verification of MCP Apps live interactive surface canvas host and artv_ revision bridge, #14385).
 // @vitest-environment happy-dom
-import { HtmlPlay } from "effect/ui/html/testing"
-import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
+import { Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import {
   MAX_MCP_APP_BRIDGE_BYTES,
   parseMcpAppBridgeMessage
 } from "@openagentsinc/shared/mcp-apps.ts"
-import { ProjectArtifactSurfaceModal } from "../client/components/ProjectArtifactSurfaceModal.ts"
-import {
-  ExecuteProjectSurfaceBridgeCommand,
-  ProjectSurfaceRevisionsQuery,
-  SurfaceMutationAck
-} from "../client/queries/ProPrimitivesQueries.ts"
 import { ApiRoutes } from "../server/apiRoutes.ts"
 import { AttentionRoutingService } from "../server/AttentionRoutingService.ts"
 import { Auth } from "../server/Auth.ts"
@@ -245,102 +237,6 @@ describe("MCP Apps Live Surface Canvas Host & artv_ Revision Bridge (#14385)", (
       await h.dispose()
     }
   })
-
-  it.effect(
-    "renders ProjectArtifactSurfaceModal with live McpAppFrame, revision switcher, Copy link, and Lavish Send-to-agent feedback loop (#14489)",
-    () =>
-      Effect.gen(function*() {
-        const bridgeCalls: Array<{ projectId: string; itemId: string; payloadJson: string }> = []
-        const customHtml = "<!doctype html><html><body><section id='gibson'><h1>Gibson Opening</h1></section></body></html>"
-        const rev2 = {
-          revisionId: "artv_custom_2",
-          itemId: "surf_gibson",
-          projectId: "proj_arena",
-          revision: 2,
-          title: "Gibson Opening Decisions",
-          mimeType: "text/html;profile=mcp-app",
-          content: customHtml,
-          summary: "Custom Lavish surface",
-          sha256: "b".repeat(64),
-          byteLength: customHtml.length,
-          actorAccountId: "acct_lead",
-          createdMs: 2_000
-        }
-        const rev1 = {
-          ...rev2,
-          revisionId: "artv_custom_1",
-          revision: 1,
-          content: "<!doctype html><html><body><h1>Rev 1</h1></body></html>",
-          sha256: "a".repeat(64),
-          createdMs: 1_000
-        }
-
-        const mockLayer = Layer.mergeAll(
-          TestHost.layer(),
-          ProjectSurfaceRevisionsQuery.toLayer(() =>
-            Effect.succeed({ itemId: "surf_gibson", revisions: [rev2, rev1] })
-          ),
-          ExecuteProjectSurfaceBridgeCommand.toLayer((args) =>
-            Effect.sync(() => {
-              bridgeCalls.push({ ...args })
-              return SurfaceMutationAck.Ok({
-                message: "Canvas updated to r3.",
-                revision: { ...rev2, revisionId: "artv_custom_3", revision: 3 },
-                createdItemId: null
-              })
-            })
-          )
-        )
-
-        yield* Effect.gen(function*() {
-          const play = yield* HtmlPlay.make(ProjectArtifactSurfaceModal, {
-            projectId: "proj_arena",
-            coordinatorConversationId: "conv_coord_arena",
-            artifact: {
-              id: "surf_gibson",
-              projectId: "proj_arena",
-              kind: "artifact",
-              title: "Gibson Opening Decisions",
-              mimeType: "text/html;profile=mcp-app",
-              content: customHtml,
-              summary: "Custom Lavish surface",
-              folder: "",
-              pinned: true,
-              createdByAccountId: "acct_lead",
-              sourceConversationId: "conv_thread_gibson",
-              byteLength: customHtml.length,
-              comments: [],
-              createdAtMs: 1_000,
-              updatedAtMs: 2_000
-            }
-          })
-
-          yield* play.expect(Locator.testId("project-artifact-dialog")).toExist()
-          yield* play.expect(Locator.testId("project-surface-mcp-frame")).toExist()
-          yield* play.expect(Locator.testId("surface-active-revision-badge")).toHaveText("r2")
-          yield* play.expect(Locator.testId("surface-copy-link-btn")).toExist()
-
-          // Switch to historical r1 and back
-          yield* play.click(Locator.testId("surface-rev-pill-1"))
-          yield* play.expect(Locator.testId("surface-active-revision-badge")).toHaveText("r1 (historical)")
-          yield* play.click(Locator.testId("surface-rev-pill-2"))
-          yield* play.expect(Locator.testId("surface-active-revision-badge")).toHaveText("r2")
-
-          // Type freeform feedback and click Send to agent -> dispatches submit_turn bridge action
-          yield* play.type(
-            Locator.testId("surface-feedback-input"),
-            "Defer valet integration to summer and keep Toast table booking."
-          )
-          yield* play.click(Locator.testId("surface-send-to-agent-btn"))
-
-          expect(bridgeCalls).toHaveLength(1)
-          const parsed = JSON.parse(bridgeCalls[0]!.payloadJson) as Record<string, unknown>
-          expect(parsed["action"]).toBe("submit_turn")
-          expect(parsed["targetConversationId"]).toBe("conv_thread_gibson")
-          expect(parsed["turnText"]).toBe("Defer valet integration to summer and keep Toast table booking.")
-        }).pipe(Effect.provide(mockLayer))
-      })
-  )
 
   it("preserves custom agent-authored HTML on submit_turn bridge actions (#14489)", async () => {
     const h = makeHarness()

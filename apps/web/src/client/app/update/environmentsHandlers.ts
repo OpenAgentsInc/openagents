@@ -51,7 +51,8 @@ export const environmentsHandlers = defineAppUpdateHandlers({
     const closeAfter = isNarrowViewport()
     return $.evolve({
       settingsOpen: false,
-      activeView: "environments" as const,
+      activeView: "chat" as const,
+      draft: "List my environments",
       env: {
         ...$.model.env,
         loading: true,

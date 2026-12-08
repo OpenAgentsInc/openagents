@@ -28,7 +28,6 @@ import {
   SubmitAppPrompt,
   VerifyAppMagicAuth
 } from "../client/OpenAgentsApp.ts"
-import { APP_ENV_PREFS_STORAGE_KEY } from "../client/app/environmentsState.ts"
 
 
 const flushUi = async (ticks = 6) => {
@@ -217,74 +216,21 @@ describe("OpenAgentsApp iOS & macOS parity: Environments & Machines, Appearance,
       })
       await flushUi(10)
 
-      // 1. Open Environments directly via bridge dispatcher (used by mobile.openEnvironments)
+      // 1. Dispatching environments via bridge dispatcher (used by mobile.openEnvironments) routes into chat instead of a retired standalone Environments view (#14576)
       dispatchAppOpenEnvironments()
       await flushUi(10)
 
-      const envView = rootEl.querySelector('[data-testid="app-environments-view"]')
-      assert.ok(envView, "Expected the Environments map to render")
-      const nodeOf = (id: string) =>
-        document.querySelector<HTMLElement>(`[data-testid="app-env-map-node-${id}"]`)
-      const stateButton = () =>
-        document.querySelector<HTMLButtonElement>(
-          '[data-testid="app-env-map-inspector"] .oa-inspector-card-action'
-        )
-      expect(nodeOf("env:env_repo_1")?.getAttribute("aria-label")).toContain("OpenAgents Core")
-
-      // 2. Select a sandbox on the map, then press its one state button -> setEnvironment & persists
-      const sandboxNode = nodeOf("env:env_repo_1")
-      assert.ok(sandboxNode, "Expected a map node for OpenAgents Core")
-      sandboxNode.click()
-      await flushUi()
-      const useSandboxBtn = stateButton()
-      assert.ok(useSandboxBtn, "Expected the Use button for OpenAgents Core")
-      expect(useSandboxBtn.textContent).toContain("Use")
-      useSandboxBtn.click()
-      await flushUi()
-
-      expect(nativeMessages).toContainEqual({
-        method: "setEnvironment",
-        environmentId: "env_repo_1",
-        executionTarget: "cloud",
-        desktopHostId: "",
-        desktopCwd: ""
-      })
-      expect(window.localStorage.getItem(APP_ENV_PREFS_STORAGE_KEY)).toContain("env_repo_1")
-
-      // 3. Select the online machine, use it, then ask for a connect command from `+`
-      const machineNode = nodeOf("host:host_mac_1")
-      assert.ok(machineNode, "Expected a map node for the machine")
-      expect(machineNode.getAttribute("aria-label")).toContain("Chris MacBook Pro")
-      machineNode.click()
-      await flushUi()
-      const useMachineBtn = stateButton()
-      assert.ok(useMachineBtn, "Expected the Use button for the online machine")
-      useMachineBtn.click()
-      await flushUi()
-
-      expect(nativeMessages).toContainEqual({
-        method: "setEnvironment",
-        environmentId: "env_repo_1",
-        executionTarget: "desktop",
-        desktopHostId: "host_mac_1",
-        desktopCwd: "/Users/chris/work/openagents"
-      })
-
-      const addBtn = document.querySelector<HTMLButtonElement>('[data-testid="app-env-add"]')
-      assert.ok(addBtn, "Expected the + menu")
-      addBtn.click()
-      await flushUi()
-      const mintBtn = document.querySelector<HTMLElement>(
-        '[data-testid="app-env-mint-token-btn"]'
+      assert.strictEqual(
+        rootEl.querySelector('[data-testid="app-environments-view"]'),
+        null,
+        "Standalone Environments view is retired in favor of chat-first environment tools"
       )
-      assert.ok(mintBtn, "Expected the Machine item")
-      mintBtn.click()
-      await flushUi(8)
-      expect(document.querySelector('[data-testid="app-env-connect-cmd"]')?.textContent).toContain(
-        "https://openagents.com/bridge"
+      assert.ok(
+        rootEl.querySelector('[data-testid="app-header"]'),
+        "Chat shell header remains active after dispatching openEnvironments"
       )
 
-      // 4. Dispatching settings via bridge dispatcher (used by mobile.openSettings) routes to chat with /settings prefilled (standalone Settings retired in #14575)
+      // 2. Dispatching settings via bridge dispatcher (used by mobile.openSettings) routes to chat with /settings prefilled (standalone Settings retired in #14575)
       dispatchAppOpenSettings()
       await flushUi(8)
 

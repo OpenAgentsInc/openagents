@@ -12,8 +12,9 @@ import {
   Qwen4InferenceTelemetryFrame,
   Qwen4ViewerAccent
 } from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
-import { AppProjectItem, AppProjectWorkspaceData } from "../pages/appProjectData.ts"
 import {
+  AppProjectItem,
+  AppProjectWorkspaceData,
   AppTeamDetails,
   AppTeamInvitationItem,
   AppTeamItem,

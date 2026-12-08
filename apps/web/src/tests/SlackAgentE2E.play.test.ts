@@ -1,16 +1,10 @@
 // Firm reason: 1 (End-to-end integration, Socket Mode WebSocket, signed v0 HMAC-SHA256 webhook, and @effect/ui HtmlPlay test suite for OpenAgents Pro Slack Agent).
 // @vitest-environment happy-dom
-import { HtmlPlay } from "effect/ui/html/testing"
-import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Context, Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { signSlackRequestBody } from "@openagentsinc/shared/node/slack-signature.ts"
-import type {
-  SlackManifestResponse,
-  TeamSlackOverviewResponse
-} from "@openagentsinc/shared/slack-agent.ts"
-import { TeamSlackAgentPanel } from "@openagentsinc/ui/workbench"
+import type { TeamSlackOverviewResponse } from "@openagentsinc/shared/slack-agent.ts"
 import { Auth } from "../server/Auth.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
@@ -520,71 +514,4 @@ describe("OpenAgents Pro Slack Agent — End-to-End Socket Mode, Signed Webhooks
     const inbox = (await inboxRes.json()) as { interactions: Array<{ title: string }> }
     expect(inbox.interactions.some((i) => i.title.includes("spend limit"))).toBe(true)
   })
-
-  it.effect(
-    "renders TeamSlackAgentPanel via @effect/ui HtmlPlay and emits pairing + manifest actions",
-    () =>
-      Effect.gen(function*() {
-        const manifest: SlackManifestResponse = {
-          socketModeYaml:
-            "display_information:\n  name: OpenAgents\nsettings:\n  socket_mode_enabled: true\n",
-          socketModeJson: "{}",
-          httpWebhookYaml: "display_information:\n  name: OpenAgents\n",
-          httpWebhookJson: "{}",
-          createAppUrl: "https://api.slack.com/apps?new_app=1"
-        }
-        const play = yield* HtmlPlay.make(TeamSlackAgentPanel, {
-          teamId: "team_1",
-          teamName: "OpenAgents",
-          canManage: true,
-          overview: {
-            teamId: "team_1",
-            publicOrigin: "https://openagents.com",
-            eventsWebhookUrl: "https://openagents.com/api/webhooks/slack/events",
-            interactionsWebhookUrl: "https://openagents.com/api/webhooks/slack/interactions",
-            commandsWebhookUrl: "https://openagents.com/api/webhooks/slack/commands",
-            oauthInstallUrl: "https://openagents.com/api/oauth/slack/install?teamId=team_1",
-            oauthCallbackUrl: "https://openagents.com/api/oauth/slack/callback",
-            connection: null,
-            channels: [],
-            recentActivity: [],
-            agentQSidecar: {
-              available: true,
-              baseUrl: "http://127.0.0.1:54192",
-              selectedModel: "agent-q/agent-q",
-              activeCwd: "/work/openagents"
-            }
-          },
-          manifest,
-          projects: [{ id: "prj_1", name: "openagents" }],
-          loading: false,
-          busy: false,
-          error: null,
-          notice: null
-        })
-
-        yield* play.expect(Locator.testId("team-slack-agent-panel")).toExist()
-        // At rest: one ring and one word, a two-step rail, and the footer values.
-        yield* play.expect(Locator.testId("slack-agent-state")).toHaveText("Offline")
-        yield* play
-          .expect(Locator.testId("slack-setup-step-create"))
-          .toHaveAttribute("data-state", "current")
-        yield* play.expect(Locator.testId("slack-setup-step-pair")).toHaveAttribute("data-state", "pending")
-        yield* play.expect(Locator.testId("slack-cap-chip")).toHaveText(/Cap \$500\/mo/)
-        // The sidecar and every technical field sit in the closed Advanced fold.
-        yield* play.expect(Locator.testId("slack-sidecar-online-badge")).toBeAbsent()
-        yield* play.expect(Locator.testId("slack-manifest-codeblock")).toBeAbsent()
-
-        // Typing a token finishes step 1 and makes pairing the current step.
-        yield* play.type(Locator.testId("slack-bot-token-input"), "xoxb-test")
-        yield* play.expect(Locator.testId("slack-setup-step-create")).toHaveAttribute("data-state", "done")
-        yield* play.expect(Locator.testId("slack-setup-step-pair")).toHaveAttribute("data-state", "current")
-
-        // The footer Manifest link opens the fold with the YAML in it.
-        yield* play.click(Locator.testId("slack-toggle-manifest-btn"))
-        yield* play.expect(Locator.testId("slack-manifest-codeblock")).toExist()
-        yield* play.expect(Locator.testId("slack-sidecar-online-badge")).toHaveText(/Agent Q\s*Online/)
-        yield* play.expect(Locator.testId("slack-team-cap-input")).toExist()
-      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
-  )
 })

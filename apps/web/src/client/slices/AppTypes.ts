@@ -548,9 +548,7 @@ export const isSettingsRoute = (route: AppRoute): boolean =>
   route._tag === "SettingsDiagnostics" ||
   route._tag === "SettingsCatchAll"
 
-export const isChatWorkspaceRoute = (route: AppRoute): boolean =>
-  isChatRoute(route) ||
-  isSettingsRoute(route) ||
+export const isLegacyRetiredWorkspaceRoute = (route: AppRoute): boolean =>
   route._tag === "Projects" ||
   route._tag === "ProjectWorkspace" ||
   route._tag === "Inbox" ||
@@ -558,6 +556,11 @@ export const isChatWorkspaceRoute = (route: AppRoute): boolean =>
   route._tag === "TeamDocs" ||
   route._tag === "TeamDoc" ||
   route._tag === "Environments"
+
+export const isChatWorkspaceRoute = (route: AppRoute): boolean =>
+  isChatRoute(route) ||
+  isSettingsRoute(route) ||
+  isLegacyRetiredWorkspaceRoute(route)
 
 export const isUiShowcaseRoute = (route: AppRoute): boolean =>
   route._tag === "Ui" ||
@@ -606,7 +609,9 @@ export const authRedirectPathForRoute = (route: AppRoute): string =>
         ? "/projects"
         : route._tag === "ProjectWorkspace"
           ? `/projects/${encodeURIComponent(route.params.id)}`
-          : route._tag === "Teams"
+          : route._tag === "Inbox"
+            ? "/inbox"
+            : route._tag === "Teams"
             ? "/teams"
             : route._tag === "TeamDocs"
             ? `/teams/${encodeURIComponent(route.params.teamId)}/docs`
@@ -677,7 +682,7 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     projectSettingsOpen: false,
     activeEnvId: null,
     unsavedDraftSessionId: null,
-    activeTeamId: null,
+    activeTeamId: routeTeamIdOf(route) ?? null,
     activeProjectId: route._tag === "ProjectWorkspace" ? route.params.id : null,
     invalidations: INITIAL_QUERY_INVALIDATIONS,
     nowMs: 0,
@@ -743,7 +748,7 @@ export const AppSpec = Html.component({
       query: SessionStream,
       dropPrevious: true,
       args: ({ model }) =>
-        isChatRoute(model.route) || isSettingsRoute(model.route)
+        isChatWorkspaceRoute(model.route)
           ? { sessionId: model.sessionId }
           : undefined,
       onChange: (result) => {
@@ -969,15 +974,9 @@ export const computeTeamSwitchReset = (
     return { patch: {}, nextRoute: null }
   }
   const nextSessionId = mintFreshSessionId()
-  const nextRoute: AppRoute | null = isChatRoute(model.route)
+  const nextRoute: AppRoute | null = isChatWorkspaceRoute(model.route)
     ? AppRoute.Conversation({ params: { id: nextSessionId } })
-    : model.route._tag === "ProjectWorkspace"
-      ? AppRoute.Projects()
-      : model.route._tag === "TeamDocs" || model.route._tag === "TeamDoc"
-        ? nextTeamId !== null
-          ? AppRoute.TeamDocs({ params: { teamId: nextTeamId } })
-          : AppRoute.Conversation({ params: { id: nextSessionId } })
-        : null
+    : null
   return {
     patch: {
       sessionId: nextSessionId,

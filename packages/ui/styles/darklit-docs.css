@@ -491,21 +491,6 @@
   .oa-docs-screen > .oa-doc-column {
     flex: 0 0 auto;
   }
-  /* One quiet line when edits are not reaching the server, or a change failed. */
-  .oa-docs-note {
-    position: absolute;
-    top: 8px;
-    right: 16px;
-    z-index: 1;
-    margin: 0;
-    color: var(--oa-ink-muted);
-    font-size: 12px;
-    line-height: 16px;
-    pointer-events: none;
-  }
-  .oa-docs-note[data-tone="alert"] {
-    color: var(--oa-sem-alert);
-  }
 
   /* =============================================
     The share sheet

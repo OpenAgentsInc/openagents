@@ -2,8 +2,6 @@ import { Command, Component, Mount, Subscription } from "effect/ui"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import type { ProjectRecord } from "@openagentsinc/shared/teams-projects.ts"
-import type { UsageSummary } from "@openagentsinc/shared/usage.ts"
-import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { McpElicitationResolvedState } from "@openagentsinc/ui/ai"
 import { type MenuActionItem, MoreMenu } from "@openagentsinc/ui/primitives"
 import { ShellHeader } from "@openagentsinc/ui/workbench"
@@ -635,121 +633,38 @@ const AssignLocationCmd = Command.make(
 
 
 export interface WorkspaceHeaderViewContext {
-  readonly teamsProjectsUi: boolean
   readonly teamContextReady: boolean
-  readonly activeTeamId: string | null
-  readonly teams: ReadonlyArray<{ readonly id: string; readonly name: string; readonly status?: string | undefined }>
-  readonly projects: ReadonlyArray<ProjectRecord>
-  readonly onChatScreen: boolean
-  readonly onProjectsScreen: boolean
-  readonly onInboxScreen?: boolean | undefined
-  readonly onProjectWorkspaceScreen: boolean
-  readonly onTeamsScreen: boolean
-  /** The team whose docs are open, and the open doc, or null. */
-  readonly teamDocs: { readonly teamId: string; readonly docId: string | null } | null
-  readonly onEnvironmentsScreen: boolean
-  readonly workspaceProject: ProjectRecord | null
   readonly headerProject: ProjectRecord | null
   readonly sessionTitle: string
-  /** The open team doc's title, as its page reported it. */
-  readonly teamDocTitle: string
-  readonly status: SessionSnapshot["status"]
   readonly isEmptyChat: boolean
   readonly isLoadingConversation: boolean
   readonly isDesktop: boolean
   readonly authStatus: AuthStatusResult | null
   readonly fullChatCopyText: string
-  readonly effectiveCreditsMicros: number
-  readonly usageSummary: UsageSummary | null
-  readonly sessionContextPct: number
 }
 
 /** The place named in the header. A thread shows its own title. */
 const workspaceHeaderTitle = (ctx: WorkspaceHeaderViewContext): string =>
-  ctx.onProjectsScreen
-    ? "Projects"
-    : ctx.onInboxScreen
-      ? "Inbox"
-      : ctx.onProjectWorkspaceScreen
-      ? (ctx.workspaceProject?.name ?? "Project")
-      : ctx.onTeamsScreen
-        ? "Teams"
-        : ctx.teamDocs !== null
-        ? ctx.teamDocs.docId === null
-          ? "Docs"
-          : ctx.teamDocTitle.length > 0
-          ? ctx.teamDocTitle
-          : "Untitled"
-        : ctx.onEnvironmentsScreen
-          ? "Environments"
-          : ctx.isEmptyChat && ctx.headerProject !== null
-              ? ctx.headerProject.name
-              : ctx.sessionTitle.length > 0
-                ? ctx.sessionTitle
-                : (ctx.headerProject?.name ?? "OpenAgents")
+  ctx.isEmptyChat && ctx.headerProject !== null
+    ? ctx.headerProject.name
+    : ctx.sessionTitle.length > 0
+      ? ctx.sessionTitle
+      : (ctx.headerProject?.name ?? "OpenAgents")
 
 /** Every header action except the leading control lives in this one menu. */
 export const buildWorkspaceHeaderMenu = (
   model: AppModel,
   ctx: WorkspaceHeaderViewContext
 ): ReadonlyArray<MenuActionItem> => {
-  const activeTeamName =
-    ctx.activeTeamId !== null
-      ? (ctx.teams.find((t) => t.id === ctx.activeTeamId)?.name ?? "Personal")
-      : "Personal"
   // Thread tools that need room. A phone doesn't show them.
-  const hasThread =
-    ctx.onChatScreen && !model.isMobile && !ctx.isEmptyChat && !ctx.isLoadingConversation
+  const hasThread = !model.isMobile && !ctx.isEmptyChat && !ctx.isLoadingConversation
   const sidebarVisible = model.sidebarOpen && !model.isMobile
   return [
-    ...(ctx.onChatScreen && !sidebarVisible
+    ...(!sidebarVisible
       ? [{ value: "new", label: "New chat", icon: "square-pen" as const, testId: "header-new-chat-btn" }]
-      : []),
-    ...(ctx.teamsProjectsUi
-      ? [
-          {
-            value: "teams",
-            label: "Teams",
-            icon: "users" as const,
-            ...(ctx.teamContextReady ? { detail: activeTeamName } : { disabled: true }),
-            testId: "sidebar-team-switcher"
-          }
-        ]
-      : []),
-    ...(ctx.teamsProjectsUi && !sidebarVisible && ctx.activeTeamId !== null && ctx.teamDocs?.docId !== null
-      ? [{ value: "docs", label: "Docs", icon: "file-text" as const, testId: "header-team-docs" }]
-      : []),
-    ...(ctx.onChatScreen && ctx.headerProject !== null
-      ? [
-          {
-            value: "project",
-            label: "Open project",
-            icon: "layers" as const,
-            detail: ctx.headerProject.name,
-            testId: "workspace-header-project"
-          }
-        ]
-      : []),
-    ...(ctx.teamDocs !== null && ctx.teamDocs.docId !== null
-      ? [
-          { value: "doc-share", label: "Share", icon: "users" as const, testId: "doc-menu-share" },
-          { value: "doc-copy-link", label: "Copy link", icon: "copy" as const, testId: "doc-menu-copy-link" },
-          { value: "doc-archive", label: "Archive", icon: "archive" as const, testId: "doc-menu-archive" }
-        ]
-      : []),
-    ...(ctx.onProjectWorkspaceScreen
-      ? [
-          {
-            value: "project-settings",
-            label: "Project settings",
-            icon: "settings" as const,
-            testId: "open-project-settings-btn"
-          }
-        ]
       : []),
     ...(!ctx.isDesktop &&
     !model.isMobile &&
-    ctx.onChatScreen &&
     ctx.authStatus?.workosEnabled &&
     ctx.authStatus.checked &&
     ctx.authStatus.signedIn &&
@@ -780,36 +695,12 @@ const workspaceHeaderMenuTarget = (
   switch (value) {
     case "new":
       return AppMessage.StartedNewConversation({})
-    case "teams":
-      return AppMessage.OpenedTeams()
-    case "project":
-      return ctx.headerProject !== null
-        ? AppMessage.OpenedProjectWorkspace({ projectId: ctx.headerProject.id })
-        : undefined
-    case "docs":
-      return ctx.activeTeamId !== null
-        ? AppMessage.OpenedTeamDocs({ teamId: ctx.activeTeamId, docId: null })
-        : undefined
-    case "doc-share":
-      return AppMessage.SetTeamDocShare({ open: true })
-    case "doc-copy-link":
-      return ctx.teamDocs !== null && ctx.teamDocs.docId !== null
-        ? AppMessage.RequestedCopyTeamDocLink({ teamId: ctx.teamDocs.teamId, docId: ctx.teamDocs.docId })
-        : undefined
-    case "doc-archive":
-      return ctx.teamDocs !== null && ctx.teamDocs.docId !== null
-        ? AppMessage.RequestedArchiveTeamDoc({ teamId: ctx.teamDocs.teamId, docId: ctx.teamDocs.docId })
-        : undefined
-    case "overview":
-      return AppMessage.ToggledProjectOverview()
-    case "project-settings":
-      return AppMessage.OpenedProjectSettings()
     case "github":
       return AppMessage.RequestedOpenPath({
         url:
           model.sessionId && model.sessionId !== "demo"
             ? `/api/auth/github/connect?return_to=${encodeURIComponent(`/chat/${model.sessionId}`)}`
-            : `/api/auth/github/connect?return_to=${encodeURIComponent("/settings/accounts")}`
+            : `/api/auth/github/connect?return_to=${encodeURIComponent("/chat")}`
       })
     case "copy":
       return AppMessage.RequestedCopyChat({ text: ctx.fullChatCopyText })
@@ -833,17 +724,14 @@ export const renderWorkspaceHeader = (
   const focus = model.activityLogMode === "zen"
   const title = workspaceHeaderTitle(ctx)
   // An empty chat with no project has nothing to name, so the header shows no words.
-  // Team Docs pages name themselves ("Docs" or the open doc title) and must not be
-  // hidden behind teamContextReady while the sidebar is open or projects load.
   const titleHidden =
-    (ctx.teamsProjectsUi && !ctx.teamContextReady && ctx.teamDocs === null) ||
-    (ctx.onChatScreen && ctx.sessionTitle.length === 0 && ctx.headerProject === null)
+    !ctx.teamContextReady || (ctx.sessionTitle.length === 0 && ctx.headerProject === null)
   return ShellHeader(h, {
     attrs: {
       "data-slot": "workspace-header",
       "data-mobile": model.isMobile ? "true" : undefined,
-      "data-quiet": ctx.onChatScreen && ctx.isEmptyChat ? "true" : undefined,
-      "aria-busy": ctx.teamsProjectsUi && !ctx.teamContextReady ? "true" : undefined
+      "data-quiet": ctx.isEmptyChat ? "true" : undefined,
+      "aria-busy": !ctx.teamContextReady ? "true" : undefined
     },
     leading: "none" as const,
     sidebarToggle: {
@@ -854,44 +742,17 @@ export const renderWorkspaceHeader = (
     title,
     titleHidden,
     titleTestId: "workspace-header-title",
-    ...(ctx.onProjectWorkspaceScreen && ctx.workspaceProject?.paused
-      ? { ring: { state: "semantic" as const, tone: "warn" as const, label: "Paused" } }
-      : ctx.teamDocs !== null && ctx.teamDocs.docId !== null && model.teamDocSync === "saving"
-      ? { ring: { state: "working" as const, label: "Saving", testId: "doc-sync-ring" } }
-      : ctx.teamDocs !== null && ctx.teamDocs.docId !== null && model.teamDocSync !== "idle"
-      ? {
-        ring: {
-          state: "semantic" as const,
-          tone: "alert" as const,
-          label: model.teamDocSync === "offline" ? "Offline" : "Not saved",
-          testId: "doc-sync-ring"
-        }
-      }
-      : {}),
     focus,
     onExitFocus: AppMessage.ToggledZenMode(),
     exitFocusTestId: "workspace-exit-focus-btn",
-    ...(ctx.onProjectWorkspaceScreen && !model.isMobile
-      ? {
-          panelToggle: {
-            open: model.projectOverviewOpen,
-            onToggle: AppMessage.ToggledProjectOverview(),
-            label: "overview",
-            testId: "toggle-project-overview-btn"
-          }
-        }
-      : ctx.onChatScreen
-        ? {
-            panelToggle: {
-              open: model.threadRightSidebarOpen,
-              onToggle: AppMessage.ToggledThreadRightSidebar(),
-              label: "chat info",
-              icon: "info" as const,
-              title: "Chat info (⌘I)",
-              testId: "toggle-thread-right-sidebar-btn"
-            }
-          }
-        : {}),
+    panelToggle: {
+      open: model.threadRightSidebarOpen,
+      onToggle: AppMessage.ToggledThreadRightSidebar(),
+      label: "chat info",
+      icon: "info" as const,
+      title: "Chat info (⌘I)",
+      testId: "toggle-thread-right-sidebar-btn"
+    },
     menu: MoreMenu(h, {
       key: "workspace-header-menu",
       label: "More",

@@ -16,12 +16,12 @@ import type {
 } from "@openagentsinc/shared/teams-projects.ts"
 import type { ActivityItem } from "@openagentsinc/shared/wire.ts"
 import { Option, Schema } from "effect"
-import type { AppTeamItem } from "../app/teamsProjectsState.ts"
 import {
   type AppProjectItem,
   type AppProjectWorkspaceData,
+  type AppTeamItem,
   parseAppProjectItem
-} from "../pages/appProjectData.ts"
+} from "../app/teamsProjectsState.ts"
 import { BrowserStorage } from "./BrowserStorage.ts"
 
 export const VOICE_PREFS_STORAGE_KEY = "oa_bare_voice_prefs_v1"

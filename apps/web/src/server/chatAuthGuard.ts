@@ -2,9 +2,6 @@ import { randomUUID } from "node:crypto"
 import { Effect } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { isAdminEmail, isAdminUiPath } from "@openagentsinc/shared/admin.ts"
-import {
-  ENABLE_TEAMS_AND_PROJECTS_UI
-} from "@openagentsinc/shared/workspace-flags.ts"
 import { Auth, resolvePrincipalSessionId } from "./Auth.ts"
 import { SessionEventStore } from "./SessionEventStore.ts"
 import { SyncTokenService } from "./SyncTokenService.ts"
@@ -52,12 +49,28 @@ export const isProtectedChatPagePath = (pathname: string): boolean =>
   pathname.startsWith("/c/") ||
   pathname === "/projects" ||
   pathname.startsWith("/projects/") ||
+  pathname === "/inbox" ||
+  pathname.startsWith("/inbox/") ||
   pathname === "/teams" ||
   pathname.startsWith("/teams/") ||
   pathname === "/environments" ||
   pathname.startsWith("/environments/") ||
   pathname === "/settings" ||
   pathname.startsWith("/settings/")
+
+const isRetiredStandaloneRedirectPath = (pathname: string): boolean =>
+  pathname === "/claim" ||
+  pathname === "/claim/" ||
+  pathname === "/settings" ||
+  pathname.startsWith("/settings/") ||
+  pathname === "/projects" ||
+  pathname === "/projects/" ||
+  pathname === "/inbox" ||
+  pathname.startsWith("/inbox/") ||
+  pathname === "/teams" ||
+  pathname === "/teams/" ||
+  pathname === "/environments" ||
+  pathname.startsWith("/environments/")
 
 /**
  * Global HTTP middleware guarding `/`, `/chat`, `/chat/:id`, `/c/:id`, and admin-only `/ui*` routes.
@@ -178,30 +191,7 @@ export const ChatAuthGuard = HttpRouter.use((router) =>
                   return randomUUID()
                 })
 
-              const isParkedTeamsProjectsRoute =
-                !ENABLE_TEAMS_AND_PROJECTS_UI &&
-                (url.pathname === "/teams" ||
-                  url.pathname.startsWith("/teams/") ||
-                  url.pathname === "/projects" ||
-                  url.pathname.startsWith("/projects/"))
-
-              if (isParkedTeamsProjectsRoute) {
-                const targetId = yield* resolveCanonicalUuid(false)
-                return HttpServerResponse.empty({
-                  status: 302,
-                  headers: {
-                    location: `/chat/${encodeURIComponent(targetId)}`,
-                    "cache-control": "no-store"
-                  }
-                })
-              }
-
-              if (
-                url.pathname === "/claim" ||
-                url.pathname === "/claim/" ||
-                url.pathname === "/settings" ||
-                url.pathname.startsWith("/settings/")
-              ) {
+              if (isRetiredStandaloneRedirectPath(url.pathname)) {
                 const targetId = yield* resolveCanonicalUuid(false)
                 return HttpServerResponse.empty({
                   status: 302,
@@ -246,10 +236,7 @@ export const ChatAuthGuard = HttpRouter.use((router) =>
                   })
                 }
               }
-            } else if (
-              url.pathname === "/settings" ||
-              url.pathname.startsWith("/settings/")
-            ) {
+            } else if (isRetiredStandaloneRedirectPath(url.pathname)) {
               return HttpServerResponse.empty({
                 status: 302,
                 headers: {

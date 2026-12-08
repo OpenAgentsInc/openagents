@@ -40,14 +40,11 @@ const mountHydratedApp = (route: AppRoute, signedIn = true) =>
   })
 
 describe("ScreenControlInventory: every control on screen is in docs/design/screens/*.md", () => {
-  it("parses all 9 screen inventory files with non-empty entries and ignores Findings sections", () => {
+  it("parses all 6 screen inventory files with non-empty entries and ignores Findings sections", () => {
     const names = [
       "header",
       "sidebar",
       "chat",
-      "project",
-      "projects-list",
-      "docs",
       "profile",
       "home",
       "login"
@@ -165,58 +162,6 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
       Effect.provide(
         makeScreenTestLayer({ url: `/chat/${SCREEN_TEST_CONVERSATIONS[1]!.id}` })
       )
-    )
-  )
-
-  it.effect("matches inventory on screen: project (right pane open — Context & Scheduled tabs)", () =>
-    Effect.gen(function* () {
-      yield* verifyMountedScreenInventory({
-        screen: "project-context",
-        inventories: ["sidebar", "header", "project"],
-        activeSections: ["Project page", "Right pane open", "Context tab"],
-        mount: () =>
-          mountHydratedApp(
-            AppRoute.ProjectWorkspace({ params: { id: SCREEN_TEST_PROJECT.id } })
-          )
-      })
-
-      yield* verifyMountedScreenInventory({
-        screen: "project-scheduled",
-        inventories: ["sidebar", "header", "project"],
-        activeSections: ["Project page", "Right pane open", "Scheduled tab"],
-        mount: () =>
-          Effect.gen(function* () {
-            const root = yield* mountHydratedApp(
-              AppRoute.ProjectWorkspace({ params: { id: SCREEN_TEST_PROJECT.id } })
-            )
-            Locator.fire(root.get(Locator.testId("project-tab-scheduled")), "click")
-            yield* TestHost.settle
-            return root
-          })
-      })
-    }).pipe(
-      Effect.provide(
-        makeScreenTestLayer({ url: `/projects/${SCREEN_TEST_PROJECT.id}` })
-      )
-    )
-  )
-
-  it.effect("matches inventory on screen: projects-list", () =>
-    verifyMountedScreenInventory({
-      screen: "projects-list",
-      inventories: ["sidebar", "header", "projects-list"],
-      mount: () => mountHydratedApp(AppRoute.Projects())
-    }).pipe(Effect.provide(makeScreenTestLayer({ url: "/projects" })))
-  )
-
-  it.effect("matches inventory on screen: docs", () =>
-    verifyMountedScreenInventory({
-      screen: "docs",
-      inventories: ["sidebar", "header", "docs"],
-      mount: () =>
-        mountHydratedApp(AppRoute.TeamDocs({ params: { teamId: "team_northstar" } }))
-    }).pipe(
-      Effect.provide(makeScreenTestLayer({ url: "/teams/team_northstar/docs" }))
     )
   )
 

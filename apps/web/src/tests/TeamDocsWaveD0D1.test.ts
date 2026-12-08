@@ -15,10 +15,8 @@ import { LoginPage } from "../client/pages/LoginPage.ts"
 import { Sidebar } from "../client/components/Sidebar.ts"
 import {
   computeTeamSwitchReset,
-  makeInitialAppModel,
   resolveDesiredTeamId
 } from "../client/slices/AppTypes.ts"
-import { renderWorkspaceHeader } from "../client/slices/SessionViewSlice.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
 import { API_ROUTE_AUTH_POLICY } from "../server/routes/routeAuth.ts"
@@ -333,57 +331,6 @@ describe("Docs Waves D0 & D1 (#14466)", () => {
         )
       ).toBe("team_arena")
     }).pipe(Effect.provide(Layer.mergeAll(TestHost.layer(), WorkspaceQueriesSsr, SessionCommandsNoop)))
-  )
-
-  it.effect("keeps Web header doc title visible even when sidebar is open and teamContextReady is false (Wave D0)", () =>
-    Effect.gen(function*() {
-      const HeaderMsg = UiSchema.TaggedEnum({ Noop: {} })
-      const HeaderHarness = Html.component({
-        name: "DocHeaderHarness",
-        props: Schema.Struct({}),
-        model: Schema.Struct({}),
-        message: HeaderMsg
-      }).make({
-        init: () => ({}),
-        update: { Noop: ($) => $.model },
-        view: (h) => {
-          const model = {
-            ...makeInitialAppModel(AppRoute.TeamDoc({ params: { teamId: "team_1", docId: "doc_1" } })),
-            sidebarOpen: true,
-            teamDocTitle: "Architecture Spec"
-          }
-          return renderWorkspaceHeader(h as never, model, {
-            teamsProjectsUi: true,
-            teamContextReady: false,
-            activeTeamId: "team_1",
-            teams: [],
-            projects: [],
-            onChatScreen: false,
-            onProjectsScreen: false,
-            onProjectWorkspaceScreen: false,
-            onTeamsScreen: false,
-            teamDocs: { teamId: "team_1", docId: "doc_1" },
-            onEnvironmentsScreen: false,
-            workspaceProject: null,
-            headerProject: null,
-            sessionTitle: "",
-            teamDocTitle: "Architecture Spec",
-            status: "ready",
-            isEmptyChat: true,
-            isLoadingConversation: false,
-            isDesktop: false,
-            authStatus: null,
-            fullChatCopyText: "",
-            effectiveCreditsMicros: 0,
-            usageSummary: null,
-            sessionContextPct: 0
-          }) as never
-        }
-      })
-      const rendered = yield* ssr(HeaderHarness, {})
-      expect(rendered.html).toContain("Architecture Spec")
-      expect(rendered.html).not.toContain("oa-shell-header-title oa-sr-only")
-    }).pipe(Effect.provide(TestHost.layer()))
   )
 
   it("parses /docs leading slash command for chat-native living docs (Wave D1)", () => {

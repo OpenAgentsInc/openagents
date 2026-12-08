@@ -395,7 +395,7 @@ export const OpenAgentsApp = Html.component({
         ? [
             makeAppEnvironmentsPresenceSubscription(
               model.env.localPairedOrigin ?? model.authAccountId ?? "pro",
-              model.activeView === "environments"
+              false
             )
           ]
         : []),

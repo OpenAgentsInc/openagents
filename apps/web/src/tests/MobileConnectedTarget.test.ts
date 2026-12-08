@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest"
 import { parseAppDesktopHostItem } from "../client/app/environmentsState.ts"
-import {
-  formatGrantExpiryLabel,
-  formatHostTransportLabel
-} from "../client/app/views/mobileHostManageSheetView.ts"
 
 describe("Connected desktop host telemetry, transport path, drain state, and grant expiry (#14355)", () => {
   it("parses desktop host telemetry, transport path, drain state, and grant expiry (#14355)", () => {
@@ -29,14 +25,9 @@ describe("Connected desktop host telemetry, transport path, drain state, and gra
     expect(parsed!.drainState).toBe("draining")
     expect(parsed!.activeRuns).toBe(2)
     expect(parsed!.activeGrantsCount).toBe(1)
-    expect(formatHostTransportLabel(parsed!)).toBe("Direct UDP (12 ms) · ML-KEM-768")
-    expect(formatGrantExpiryLabel(parsed!.nearestGrantExpiresAtMs, now)).toBe("6h left")
-
-    const relayHost = { ...parsed!, transportPath: "relay" as const, directUdpRttMs: undefined }
-    expect(formatHostTransportLabel(relayHost)).toBe("Relay · ML-KEM-768")
-
-    const tailscaleHost = { ...parsed!, transportPath: "tailscale" as const, kexMode: undefined }
-    expect(formatHostTransportLabel(tailscaleHost)).toBe("Tailscale")
-    expect(formatGrantExpiryLabel(now - 1000, now)).toBe("Expired")
+    expect(parsed!.transportPath).toBe("direct_udp")
+    expect(parsed!.directUdpRttMs).toBe(11.8)
+    expect(parsed!.kexMode).toBe("hybrid_x25519_mlkem768_v2")
+    expect(parsed!.nearestGrantExpiresAtMs).toBe(now + 6 * 3_600_000)
   })
 })

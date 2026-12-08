@@ -225,23 +225,6 @@ describe("DuplicateActionCheck: one action gets one control per screen", () => {
       route: AppRoute.Conversation({
         params: { id: SCREEN_TEST_CONVERSATIONS[1]!.id }
       })
-    },
-    {
-      name: "project",
-      url: `/projects/${SCREEN_TEST_PROJECT.id}`,
-      route: AppRoute.ProjectWorkspace({
-        params: { id: SCREEN_TEST_PROJECT.id }
-      })
-    },
-    {
-      name: "projects-list",
-      url: "/projects",
-      route: AppRoute.Projects()
-    },
-    {
-      name: "docs",
-      url: "/teams/team_northstar/docs",
-      route: AppRoute.TeamDocs({ params: { teamId: "team_northstar" } })
     }
   ]
 

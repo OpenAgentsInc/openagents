@@ -16,13 +16,6 @@ import type { OAModelOption } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Button, LoadingIndicator, MarkdownView } from "@openagentsinc/ui/primitives"
 import { SidebarBackdrop } from "@openagentsinc/ui/workbench"
-import {
-  APP_PERSONAL_TEAM_VALUE
-} from "../teamsProjectsState.ts"
-import { renderAppTeamsPane } from "../../pages/TeamsPage.ts"
-import { renderAppEnvironmentsPane } from "../../pages/EnvironmentsPage.ts"
-import { renderAppProjectsPane } from "../../pages/appProjectsPane.ts"
-import { renderAppProjectWorkspacePane } from "../../pages/appProjectWorkspacePane.ts"
 import { ChatWaitingQueueBar } from "../../components/ChatWaitingQueueBar.ts"
 import { GovernanceApprovalsDrawer } from "../../components/GovernanceApprovalsDrawer.ts"
 import {
@@ -72,7 +65,6 @@ import {
   renderComposerProviderSetupBanner,
   renderLocalAgentQReadinessBanner
 } from "./composerProviderBannersView.ts"
-import { renderAppDocsPane } from "./docsView.ts"
 
 const renderInlineVoiceBar = (h: Html.H<AppMsg>, model: AppModel) => {
   const voice = model.voice
@@ -290,166 +282,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
               accountInitials
             }),
         h.div.class("oa-app-main").children(
-          model.activeView === "environments"
-            ? renderAppEnvironmentsPane(h, model.env, {
-                  activeTeamId: model.tp.activeTeamId,
-                  teams: model.tp.teams,
-                  handlers: {
-                    onRefresh: () => AppMsg.EnvRefreshedAll(),
-                    onMapChanged: (map) => AppMsg.EnvMapChanged({ map }),
-                    onSelectEnvironment: (envId) => AppMsg.EnvSelectedEnvironment({ envId }),
-                    onSelectDesktopHost: (hostId) => AppMsg.EnvSelectedDesktopHost({ hostId }),
-                    onStartCreate: () => AppMsg.EnvStartedCreate(),
-                    onStartEdit: (envId) => AppMsg.EnvStartedEdit({ envId }),
-                    onCancelForm: () => AppMsg.EnvCancelledForm(),
-                    onChangeName: (value) =>
-                      AppMsg.EnvDraftChanged({ field: "name", value }),
-                    onChangeTeamScope: (value) =>
-                      AppMsg.EnvDraftChanged({ field: "teamScope", value }),
-                    onChangeRepoInput: (value) =>
-                      AppMsg.EnvDraftChanged({ field: "repoInput", value }),
-                    onAddRepo: () => AppMsg.EnvRepoAdded({}),
-                    onQuickAddRepo: (slug) => AppMsg.EnvRepoAdded({ slug }),
-                    onRemoveRepo: (slug) => AppMsg.EnvRepoRemoved({ slug }),
-                    onChangeSetup: (value) =>
-                      AppMsg.EnvDraftChanged({ field: "setup", value }),
-                    onSaveEnvironment: () => AppMsg.EnvSavedEnvironment(),
-                    onDeleteEnvironment: (envId) => AppMsg.EnvDeletedEnvironment({ envId }),
-                    onMintConnectCommand: () => AppMsg.EnvMintConnectCommand(),
-                    onDismissConnectCommand: () => AppMsg.EnvConnectCommandDismissed(),
-                    onShareConnectCommand: () => AppMsg.EnvSharedConnectCommand(),
-                    onOpenPairSheet: () => AppMsg.EnvOpenedPairSheet({}),
-                    onClosePairSheet: () => AppMsg.EnvClosedPairSheet(),
-                    onPairModeChanged: (mode) => AppMsg.EnvPairDraftChanged({ field: "mode", value: mode }),
-                    onPairCodeChanged: (value) => AppMsg.EnvPairDraftChanged({ field: "code", value }),
-                    onSubmitPairCode: () => AppMsg.EnvSubmittedPairCode(),
-                    onPairLocalOriginChanged: (value) => AppMsg.EnvPairDraftChanged({ field: "origin", value }),
-                    onPairLocalTokenChanged: (value) => AppMsg.EnvPairDraftChanged({ field: "token", value }),
-                    onSubmitLocalPair: () => AppMsg.EnvSubmittedLocalPair(),
-                    onClearLocalPair: () => AppMsg.EnvClearedLocalPair(),
-                    onScanPairQr: () => AppMsg.EnvRequestedScanPairQr(),
-                    onRevokeHost: (hostId) => AppMsg.EnvRevokedHost({ hostId }),
-                    onManageHost: (hostId) => AppMsg.EnvOpenedManageHost({ hostId }),
-                    onCloseManageHost: () => AppMsg.EnvClosedManageHost(),
-                    onSelectDesktopCwd: (hostId, cwd) => AppMsg.EnvSelectedDesktopCwd({ hostId, cwd }),
-                    onRenewHostGrant: (hostId) => AppMsg.EnvRequestedRenewGrant({ hostId }),
-                    onHostControl: (hostId, action) => AppMsg.EnvRequestedHostControl({ hostId, action })
-                  }
-                })
-            : model.activeView === "docs"
-              ? renderAppDocsPane(h, model)
-            : model.activeView === "teams"
-              ? renderAppTeamsPane(h, model.tp, {
-                  onRefresh: () => AppMsg.TpRefreshedAll(),
-                  onMapChanged: (map) => AppMsg.TpTeamsMapChanged({ map }),
-                  onSelectActiveTeam: (teamId) =>
-                    AppMsg.TpPickedTeamContext({
-                      value: teamId ?? APP_PERSONAL_TEAM_VALUE
-                    }),
-                  onInspectTeam: (teamId) => AppMsg.TpInspectedTeam({ teamId }),
-                  onStartCreateTeam: () => AppMsg.TpStartedCreateTeam(),
-                  onStartEditTeam: (teamId) => AppMsg.TpStartedEditTeam({ teamId }),
-                  onCancelTeamForm: () => AppMsg.TpCancelledTeamForm(),
-                  onChangeTeamName: (value) =>
-                    AppMsg.TpTeamDraftChanged({ field: "name", value }),
-                  onChangeTeamDescription: (value) =>
-                    AppMsg.TpTeamDraftChanged({ field: "description", value }),
-                  onChangeTeamPlan: (value) =>
-                    AppMsg.TpTeamDraftChanged({ field: "plan", value }),
-                  onSubmitTeamForm: () => AppMsg.TpSubmittedTeamForm(),
-                  onArchiveTeam: (teamId) => AppMsg.TpArchivedTeam({ teamId }),
-                  onStartInvite: (teamId) => AppMsg.TpStartedInvite({ teamId }),
-                  onChangeInviteEmail: (value) =>
-                    AppMsg.TpInviteFieldChanged({ field: "email", value }),
-                  onChangeInviteRole: (value) =>
-                    AppMsg.TpInviteFieldChanged({ field: "role", value }),
-                  onSendInvite: () => AppMsg.TpSentTeamInvite(),
-                  onChangeMemberRole: (memberAccountId, role) =>
-                    AppMsg.TpChangedMemberRole({ memberAccountId, role }),
-                  onRemoveMember: (memberAccountId) =>
-                    AppMsg.TpRemovedMember({ memberAccountId }),
-                  onAcceptInvite: (inviteId) => AppMsg.TpAcceptedInvite({ inviteId }),
-                  onRevokeInvite: (inviteId) => AppMsg.TpRevokedInvite({ inviteId })
-                })
-              : model.activeView === "projects"
-                ? renderAppProjectsPane(h, model.tp, {
-                    onRefresh: () => AppMsg.TpRefreshedAll(),
-                    onOpenTeams: () => AppMsg.TpOpenedTeams(),
-                    onSearchChange: (value) => AppMsg.TpProjectSearchChanged({ value }),
-                    onToggleShowArchived: (checked) =>
-                      AppMsg.TpToggledShowArchived({ checked }),
-                    onOpenProject: (projectId) => AppMsg.TpOpenedProject({ projectId }),
-                    onStartNewProject: () => AppMsg.TpStartedNewProject(),
-                    onStartEditProject: (projectId) =>
-                      AppMsg.TpStartedEditProject({ projectId }),
-                    onCancelProjectForm: () => AppMsg.TpCancelledProjectForm(),
-                    onChangeName: (value) =>
-                      AppMsg.TpProjectDraftChanged({ field: "name", value }),
-                    onChangeGoal: (value) =>
-                      AppMsg.TpProjectDraftChanged({ field: "goal", value }),
-                    onChangeDescription: (value) =>
-                      AppMsg.TpProjectDraftChanged({ field: "description", value }),
-                    onChangeInstructions: (value) =>
-                      AppMsg.TpProjectDraftChanged({ field: "instructions", value }),
-                    onChangeRepoInput: (value) =>
-                      AppMsg.TpProjectDraftChanged({ field: "repoInput", value }),
-                    onAddRepo: () => AppMsg.TpProjectRepoAdded({}),
-                    onQuickAddRepo: (slug) => AppMsg.TpProjectRepoAdded({ slug }),
-                    onRemoveRepo: (slug) => AppMsg.TpProjectRepoRemoved({ slug }),
-                    onChangeVisibility: (value) =>
-                      AppMsg.TpProjectDraftChanged({ field: "visibility", value }),
-                    onTogglePinned: (checked) =>
-                      AppMsg.TpProjectPinnedToggled({ checked }),
-                    onToggleAdvanced: (open) =>
-                      AppMsg.TpProjectAdvancedToggled({ open }),
-                    onSaveProject: () => AppMsg.TpSavedProject(),
-                    onToggleArchiveProject: (projectId, archived) =>
-                      AppMsg.TpToggledArchiveProject({ projectId, archived }),
-                    onDeleteProject: (projectId) => AppMsg.TpDeletedProject({ projectId })
-                  })
-                : model.activeView === "project"
-                  ? renderAppProjectWorkspacePane(h, model.tp, {
-                      onBackToProjects: () => AppMsg.TpOpenedProjects(),
-                      onRefreshWorkspace: () => AppMsg.TpRefreshedProjectWorkspace(),
-                      onSelectTab: (tab) => AppMsg.TpWorkspaceTabSelected({ tab }),
-                      onOpenConversation: (conversationId) =>
-                        AppMsg.SelectedConversation({ id: conversationId }),
-                      onChangeCoordinatorDraft: (value) =>
-                        AppMsg.TpCoordinatorDraftChanged({ value }),
-                      onSendCoordinatorMessage: () => AppMsg.TpSentCoordinatorMessage(),
-                      onChangeThreadTitle: (value) =>
-                        AppMsg.TpThreadDraftChanged({ field: "title", value }),
-                      onChangeThreadPrompt: (value) =>
-                        AppMsg.TpThreadDraftChanged({ field: "prompt", value }),
-                      onSpawnThread: () => AppMsg.TpSpawnedProjectThread(),
-                      onToggleThreadForm: (open) => AppMsg.TpThreadFormToggled({ open }),
-                      onChangeName: (value) =>
-                        AppMsg.TpProjectDraftChanged({ field: "name", value }),
-                      onChangeGoal: (value) =>
-                        AppMsg.TpProjectDraftChanged({ field: "goal", value }),
-                      onChangeDescription: (value) =>
-                        AppMsg.TpProjectDraftChanged({ field: "description", value }),
-                      onChangeInstructions: (value) =>
-                        AppMsg.TpProjectDraftChanged({ field: "instructions", value }),
-                      onChangeRepoInput: (value) =>
-                        AppMsg.TpProjectDraftChanged({ field: "repoInput", value }),
-                      onAddRepo: () => AppMsg.TpProjectRepoAdded({}),
-                      onQuickAddRepo: (slug) => AppMsg.TpProjectRepoAdded({ slug }),
-                      onRemoveRepo: (slug) => AppMsg.TpProjectRepoRemoved({ slug }),
-                      onChangeVisibility: (value) =>
-                        AppMsg.TpProjectDraftChanged({ field: "visibility", value }),
-                      onTogglePinned: (checked) =>
-                        AppMsg.TpProjectPinnedToggled({ checked }),
-                      onToggleAdvanced: (open) =>
-                        AppMsg.TpProjectAdvancedToggled({ open }),
-                      onSaveProject: () => AppMsg.TpSavedProject(),
-                      onCancelProjectForm: () => AppMsg.TpCancelledProjectForm(),
-                      onToggleArchiveProject: (projectId, archived) =>
-                        AppMsg.TpToggledArchiveProject({ projectId, archived }),
-                      onDeleteProject: (projectId) => AppMsg.TpDeletedProject({ projectId })
-                    })
-                  : (() => {
-                      const activeProjectId = model.tp.activeProjectId?.trim() ?? ""
+          (() => {
+            const activeProjectId = model.tp.activeProjectId?.trim() ?? ""
                       const activeSubstrateScope: "account" | "team" | "project" =
                         activeProjectId.length > 0 ? "project" : "account"
                       const activeSubstrateScopeId =

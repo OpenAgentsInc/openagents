@@ -45,15 +45,11 @@ const ArchiveAppDoc = Command.make(
 
 export const docsHandlers = defineAppUpdateHandlers({
   DocsOpened: ($, { docId }) => {
-    // Docs belong to a team: the open doc's team for a doc, the chosen team for the list.
-    const openTeamId = $.model.activeView === "docs" ? $.model.docs.teamId : ""
-    const teamId = docId !== null && openTeamId.length > 0
-      ? openTeamId
-      : ($.model.tp.activeTeamId ?? openTeamId)
-    if (teamId.length === 0) return $.model
+    const teamId = $.model.tp.activeTeamId ?? $.model.docs.teamId
     return $.evolve({
       settingsOpen: false,
-      activeView: "docs" as const,
+      activeView: "chat" as const,
+      draft: docId !== null && docId.trim().length > 0 ? `/docs open ${docId.trim()}` : "/docs",
       docs: { teamId, docId, title: "", sync: "idle" as const, shareOpen: false },
       ...(isNarrowViewport() ? { sidebarOpen: false } : {})
     })

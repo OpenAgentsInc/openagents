@@ -101,7 +101,8 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
       ]
       return $.evolve({
         settingsOpen: false,
-        activeView: "teams" as const,
+        activeView: "chat" as const,
+        draft: "Show my teams",
         tp: nextTp,
         ...(closeAfter ? { sidebarOpen: false } : {})
       }).run(...cmds)
@@ -111,7 +112,8 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
       const closeAfter = isNarrowViewport()
       return $.evolve({
         settingsOpen: false,
-        activeView: "projects" as const,
+        activeView: "chat" as const,
+        draft: "List my projects",
         tp: {
           ...$.model.tp,
           loading: true,
@@ -134,7 +136,8 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
       const proj = $.model.tp.projects.find((p) => p.id === pid) ?? null
       return $.evolve({
         settingsOpen: false,
-        activeView: "project" as const,
+        activeView: "chat" as const,
+        chatInfoOpen: !closeAfter,
         tp: {
           ...$.model.tp,
           activeProjectId: pid,
@@ -619,7 +622,8 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
         const proj = $.model.tp.projects.find((p) => p.id === cleanProjId) ?? null
         return $.evolve({
           settingsOpen: false,
-          activeView: "project" as const,
+          activeView: "chat" as const,
+          chatInfoOpen: !isNarrowViewport(),
           tp: {
             ...$.model.tp,
             activeProjectId: cleanProjId,
@@ -641,7 +645,8 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
       if (view === "projects") {
         return $.evolve({
           settingsOpen: false,
-          activeView: "projects" as const
+          activeView: "chat" as const,
+          draft: "List my projects"
         }).run(
           fetchAppTeamsProjectsCmd.make({
             teamId: $.model.tp.activeTeamId,
@@ -652,7 +657,8 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
       if (view === "teams") {
         return $.evolve({
           settingsOpen: false,
-          activeView: "teams" as const
+          activeView: "chat" as const,
+          draft: "Show my teams"
         })
       }
       if (view === "settings") {
@@ -812,10 +818,8 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
     TpPickedTeamContext: ($, { value }) => {
       const nextTeamId = value === APP_PERSONAL_TEAM_VALUE ? null : value.trim() || null
       persistAppTeamId(nextTeamId)
-      const nextView =
-        $.model.activeView === "project" ? ("projects" as const) : $.model.activeView
       return $.evolve({
-        activeView: nextView,
+        activeView: "chat" as const,
         tp: {
           ...$.model.tp,
           activeTeamId: nextTeamId,
@@ -1167,7 +1171,8 @@ export const voiceAndTeamsHandlers = defineAppUpdateHandlers({
       const closeAfter = isNarrowViewport()
       return $.evolve({
         settingsOpen: false,
-        activeView: "projects" as const,
+        activeView: "chat" as const,
+        draft: "Create a new project",
         tp: {
           ...$.model.tp,
           projectFormMode: "create" as const,

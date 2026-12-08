@@ -847,13 +847,13 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
       case "composer.focus":
         return $.evolve({ focusedLandmark: "composer" }).run(FocusComposerCommand.make())
       case "navigation.projects":
-        return $.run(Command.map(Router.push(AppRoute, AppRoute.Projects()), () => Component.noop))
-      case "navigation.teams":
-        return $.run(Command.map(Router.push(AppRoute, AppRoute.Teams()), () => Component.noop))
-      case "navigation.environments":
-        return $.run(
-          Command.map(Router.push(AppRoute, AppRoute.Environments()), () => Component.noop)
+        return $.evolve({ sidebarOpen: true }).run(
+          PrefillComposerCommand.make({ text: "List my projects" })
         )
+      case "navigation.teams":
+        return $.run(PrefillComposerCommand.make({ text: "Show my teams" }))
+      case "navigation.environments":
+        return $.run(PrefillComposerCommand.make({ text: "List my environments" }))
       case "navigation.settings":
       case "navigation.keybindings": {
         const minted = !($.model.sessionId && $.model.sessionId !== "demo")

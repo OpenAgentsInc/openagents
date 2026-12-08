@@ -9,12 +9,7 @@ import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspa
 import { Effect, Layer, Schema, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { App } from "../client/App.ts"
-import {
-  SaveProjectAck,
-  SaveProjectCommand,
-  SessionCommandsNoop
-} from "../client/commands/SessionCommands.ts"
-import { ProjectSettingsModal } from "../client/components/ProjectSettingsModal.ts"
+import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { ProviderAccountsQuery } from "../client/queries/ProviderAccountQueries.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
@@ -25,9 +20,7 @@ import {
   type ProviderAccountPublic
 } from "@openagentsinc/shared/provider-accounts.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import type { ProjectWorkspaceBundle } from "@openagentsinc/shared/teams-projects.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
-import { type PlanDesktopHostOption } from "@openagentsinc/ui/workbench"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 
 const sampleProviderAccounts = (): Array<ProviderAccountPublic> => [
@@ -75,25 +68,6 @@ const sampleProviderAccounts = (): Array<ProviderAccountPublic> => [
     updatedMs: 1_750_000_000_300
   }
 ]
-
-const sampleDesktopHosts = (): Array<PlanDesktopHostOption> => [
-  { id: "host_mac_studio", label: "Mac Studio", platform: "darwin", online: true },
-  { id: "host_linux_4080", label: "Linux RTX 4080", platform: "linux", online: true }
-]
-
-const pickUiSelect = (
-  play: {
-    readonly click: (target: string | Locator.Locator) => Effect.Effect<void, any>
-  },
-  testId: string,
-  optionLabel: string
-) =>
-  Effect.gen(function*() {
-    yield* play.click(Locator.testId(testId))
-    yield* TestClock.adjust("10 millis")
-    yield* play.click(HtmlLocator.role("option", { name: optionLabel }))
-    yield* TestClock.adjust("10 millis")
-  })
 
 describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Turn Info (#29)", () => {
   beforeEach(() => setWebExtendedWorkspaceUiForTests(true))
@@ -213,114 +187,6 @@ describe("Multi-Provider Monochrome @effect/ui Pickers, Plan Card, Settings & Tu
           expect(submissions[0]?.model).toBe("google/gemini-4-neon")
           expect(submissions[0]?.effort).toBe("medium")
         }).pipe(Effect.provide(TestHost.layer()))
-      })
-  )
-
-  it.effect(
-    "ProjectSettingsModal General tab saves Coordinator & Default Thread provider account, model, effort, harness, and default execution target",
-    () =>
-      Effect.gen(function*() {
-        const accounts = sampleProviderAccounts()
-        const savedRequests: Array<Record<string, unknown>> = []
-
-        const workspace: ProjectWorkspaceBundle = {
-          project: {
-            id: "prj_settings_29",
-            accountId: "acct_ui_29",
-            teamId: null,
-            name: "Multi-Provider Settings Test",
-            slug: "multi-provider-settings-test",
-            icon: "briefcase",
-            description: "Test settings persistence",
-            goal: "Verify multi-provider settings",
-            githubRepo: "OpenAgentsInc/openagents.com",
-            repos: [{ slug: "OpenAgentsInc/openagents.com", ref: "main" }],
-            instructions: "Keep UI monochrome.",
-            coordinatorConversationId: "coord_prj_settings_29",
-            defaultEnvironmentId: null,
-            defaultModel: "google/gemini-4-neon",
-            coordinatorModel: "google/gemini-4-neon",
-            coordinatorEffort: "low",
-            coordinatorProviderAccountId: null,
-            coordinatorHarness: "auto",
-            threadModel: "google/gemini-4-neon",
-            threadEffort: "medium",
-            threadProviderAccountId: null,
-            threadHarness: "auto",
-            defaultExecutionTarget: "auto",
-            maxConcurrentThreads: 5,
-            planBeforeStart: false,
-            autoContinueOnLimitReset: true,
-            paused: false,
-            memoryDoc: "",
-            memoryUpdatedAtMs: 0,
-            defaultTools: [],
-            visibility: "private",
-            pinned: false,
-            archived: false,
-            createdByAccountId: "acct_ui_29",
-            createdAtMs: 1_750_000_000_000,
-            updatedAtMs: 1_750_000_000_000
-          },
-          coordinatorConversationId: "coord_prj_settings_29",
-          threads: [],
-          pullRequests: [],
-          libraryItems: [],
-          routines: [],
-          connectors: [],
-          activity: [],
-          usage: {
-            totalThreads: 0,
-            workingThreads: 0,
-            waitingThreads: 0,
-            reviewThreads: 0,
-            resolvedThreads: 0,
-            openPrs: 0,
-            mergedPrs: 0,
-            artifactCount: 0,
-            activeRoutines: 0,
-            connectedServices: 0,
-            totalTurns: 0
-          }
-        }
-
-        const layer = Layer.mergeAll(
-          TestHost.layer(),
-          SessionCommandsNoop,
-          SaveProjectCommand.toLayer((req) =>
-            Effect.sync(() => {
-              savedRequests.push(req as unknown as Record<string, unknown>)
-              return SaveProjectAck.Saved({ project: workspace.project })
-            })
-          )
-        )
-
-        yield* Effect.gen(function*() {
-          const play = yield* HtmlPlay.make(ProjectSettingsModal, {
-            open: true,
-            workspace,
-            environments: [],
-            providerAccounts: accounts,
-            cachedRepos: []
-          })
-          yield* TestClock.adjust("30 millis")
-
-          // Clean single-screen ProjectSettingsModal saves name & instructions without dead per-role tabs/folds
-          yield* play.expect(Locator.testId("advanced-general")).toBeAbsent()
-          yield* play.type(
-            Locator.testId("project-settings-instructions"),
-            "Keep commits small and run pnpm verify."
-          )
-          yield* TestClock.adjust("20 millis")
-
-          yield* play.click(Locator.testId("project-settings-save-btn"))
-          yield* TestClock.adjust("30 millis")
-
-          expect(savedRequests).toHaveLength(1)
-          const req = savedRequests[0]!
-          expect(req["name"]).toBe("Multi-Provider Settings Test")
-          expect(String(req["instructions"] ?? "")).toContain("Keep commits small")
-        }).pipe(Effect.provide(layer))
       })
   )
 

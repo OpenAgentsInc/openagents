@@ -3,13 +3,8 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { HtmlPlay } from "effect/ui/html/testing"
-import { Locator, TestHost } from "effect/ui/testing"
 import { afterEach, describe, expect, it } from "@effect/vitest"
-import { Effect } from "effect"
-import { TestClock } from "effect/testing"
 import { handleDesktopChatsRequest } from "@openagentsinc/shared/node/desktop-chat-history.ts"
-import { ProjectKnowledgeSearchHost } from "../client/components/ProjectKnowledgeSearchHost.ts"
 
 const tmpDirs: Array<string> = []
 afterEach(() => {
@@ -85,49 +80,4 @@ describe("Personal Memory, Org Semantic Search, Disclosure Policy UI & Claude Co
       expect(read.chat.messages[1]!.text).not.toContain("sk-proj-1234567890abcdefghijklmnop")
     }
   })
-
-  it.effect(
-    "drives ProjectKnowledgeSearchHost via HtmlPlay",
-    () =>
-      Effect.gen(function*() {
-        const prevFetch = globalThis.fetch
-        globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-          const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
-          const parsedUrl = new URL(rawUrl, "http://localhost")
-          const url = `${parsedUrl.pathname}${parsedUrl.search}`
-          const method = (init?.method ?? "GET").toUpperCase()
-          if (url.endsWith("/context/select") && method === "POST") {
-            return new Response(
-              JSON.stringify({
-                selected: [
-                  {
-                    chunkId: "chk_gibson_1",
-                    scope: "team",
-                    sourceTitle: "Gibson Opening Spec",
-                    text: "Target opening is SXSW in March with Toast POS."
-                  }
-                ]
-              }),
-              { status: 200, headers: { "content-type": "application/json" } }
-            )
-          }
-          return new Response("{}", { status: 404 })
-        }) as typeof fetch
-
-        try {
-          // Project & Org Knowledge Search UI
-          yield* Effect.gen(function*() {
-            const play = yield* HtmlPlay.make(ProjectKnowledgeSearchHost, {
-              projectId: "prj_arena_1"
-            })
-            yield* play.type(Locator.testId("knowledge-search-input"), "Gibson Toast")
-            yield* play.click(Locator.testId("knowledge-search-btn"))
-            yield* TestClock.adjust("20 millis")
-            yield* play.expect(Locator.testId("knowledge-hit-chk_gibson_1")).toExist()
-          }).pipe(Effect.provide(TestHost.layer()))
-        } finally {
-          globalThis.fetch = prevFetch
-        }
-      })
-  )
 })

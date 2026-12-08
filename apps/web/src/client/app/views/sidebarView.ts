@@ -168,7 +168,7 @@ export const renderAppSidebar = (
       continue
     }
     const hasActiveConv = projConvs.some((conv) => conv.id === model.conversationId)
-    const defaultExpanded = projConvs.length > 0
+    const defaultExpanded = projConvs.length > 0 || model.tp.activeProjectId === project.id
     const toggled = expandedSet.has(project.id)
     const expanded =
       needle.length > 0 ||

@@ -11,18 +11,16 @@ import {
   parseAppDesktopHostItem
 } from "./environmentsState.ts"
 import {
+  AppProjectItem,
   AppTeamInvitationItem,
   AppTeamItem,
   callAppCloudApi,
   parseAppInvitationItem,
+  parseAppProjectItem,
+  parseAppProjectWorkspace,
   parseAppTeamItem,
   parseAppTeamMemberItem
 } from "./teamsProjectsState.ts"
-import {
-  AppProjectItem,
-  parseAppProjectItem,
-  parseAppProjectWorkspace
-} from "../pages/appProjectData.ts"
 import { bareVoiceRuntime } from "../services/AppVoiceRuntime.ts"
 import {
   mapDictationIdeEventToMsg,

@@ -1,11 +1,8 @@
 // Firm reason: 1 (End-to-end Waves 2–5 HTTP, MCP 2026-07-28, /v1 Platform Parity, and @effect/ui HtmlPlay verification suite).
 // @vitest-environment happy-dom
-import { HtmlPlay } from "effect/ui/html/testing"
-import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
+import { Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
-import { ProjectWorkGraphPanel } from "@openagentsinc/ui/workbench"
 import {
   PRO_PRIMITIVES_MCP_TOOL_NAMES,
   PRO_PRIMITIVES_MCP_WRITE_TOOLS
@@ -606,69 +603,19 @@ describe("OpenAgents Pro Waves 2–5: Context RAG, Governance, Work Graph, Live 
     }
   })
 
-  it.effect("verifies MCP 2026-07-28 write-scope policy and renders ProjectWorkGraphPanel via HtmlPlay", () =>
-    Effect.gen(function*() {
-      for (const ns of [
-        "openagents.context",
-        "openagents.work",
-        "openagents.surfaces",
-        "openagents.governance"
-      ] as const) {
-        expect(OPENAGENTS_NAMESPACES).toContain(ns)
-      }
-      expect(PRO_PRIMITIVES_MCP_TOOL_NAMES).toHaveLength(6)
-      for (const writeTool of PRO_PRIMITIVES_MCP_WRITE_TOOLS) {
-        expect(requiredScopesForMcpCall("tools/call", writeTool)).toEqual(["mcp:write"])
-      }
-      expect(requiredScopesForMcpCall("tools/call", "pro_context_select")).toEqual(["mcp:read"])
-
-      yield* Effect.gen(function*() {
-        const play = yield* HtmlPlay.make(ProjectWorkGraphPanel, {
-          items: [
-            {
-              workItemId: "work_alpha",
-              projectId: "prj_1",
-              revision: 2,
-              kind: "work" as const,
-              title: "Onboarding SMS workflow",
-              body: "",
-              state: "in_progress" as const,
-              disposition: "keep_full" as const,
-              relations: [],
-              resources: [],
-              labels: [],
-              timeboxEstimateDays: 10,
-              createdByAccountId: "acct_lead",
-              createdMs: 1_000,
-              updatedMs: 1_000
-            }
-          ],
-          capacity: {
-            targetLaunchMs: null,
-            availableEngineerDays: 30,
-            riskBufferPct: 20,
-            effectiveCapacityDays: 24,
-            committedDays: 10,
-            deferredDays: 0,
-            cutDays: 0,
-            unscopedDays: 0,
-            remainingDays: 14,
-            overCapacity: false,
-            countsByDisposition: {
-              keep_full: 1,
-              keep_reduced: 0,
-              defer: 0,
-              cut: 0,
-              accepted: 0,
-              rejected: 0,
-              untriaged: 0
-            }
-          }
-        })
-        yield* play.expect(Locator.testId("project-work-graph-panel")).toExist()
-        yield* play.expect(Locator.testId("project-work-capacity-badge")).toExist()
-        yield* play.click(Locator.testId("work-disp-btn-work_alpha-defer"))
-      }).pipe(Effect.provide(TestHost.layer()))
-    })
-  )
+  it("verifies MCP 2026-07-28 write-scope policy for Pro primitives", () => {
+    for (const ns of [
+      "openagents.context",
+      "openagents.work",
+      "openagents.surfaces",
+      "openagents.governance"
+    ] as const) {
+      expect(OPENAGENTS_NAMESPACES).toContain(ns)
+    }
+    expect(PRO_PRIMITIVES_MCP_TOOL_NAMES).toHaveLength(6)
+    for (const writeTool of PRO_PRIMITIVES_MCP_WRITE_TOOLS) {
+      expect(requiredScopesForMcpCall("tools/call", writeTool)).toEqual(["mcp:write"])
+    }
+    expect(requiredScopesForMcpCall("tools/call", "pro_context_select")).toEqual(["mcp:read"])
+  })
 })

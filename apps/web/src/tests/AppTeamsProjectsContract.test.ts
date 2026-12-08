@@ -13,7 +13,7 @@ import {
   UpdateTeamRequest,
   UpsertProjectRequest
 } from "@openagentsinc/shared/teams-projects.ts"
-import { parseAppProjectItem } from "../client/pages/appProjectData.ts"
+import { parseAppProjectItem } from "../client/app/teamsProjectsState.ts"
 import { executeVoiceToolCall, type VoiceToolHostDeps } from "../client/services/AppVoiceTools.ts"
 import { ApiRoutes } from "../server/apiRoutes.ts"
 import { Auth } from "../server/Auth.ts"

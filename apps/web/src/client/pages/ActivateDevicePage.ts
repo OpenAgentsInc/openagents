@@ -735,15 +735,7 @@ export const ActivateDevicePage = Html.component({
                     })
                   )
                 )
-              : h.div.class("flex items-center justify-between gap-2 pt-2").children(
-                  ButtonLink(h, {
-                    href: AppRoute.print(AppRoute.Teams()),
-                    color: "secondary",
-                    variant: "outline",
-                    size: "sm",
-                    attrs: { "data-testid": "activate-open-teams-link" },
-                    children: "Teams"
-                  }),
+              : h.div.class("flex items-center justify-end gap-2 pt-2").children(
                   ButtonLink(h, {
                     href: AppRoute.print(AppRoute.ChatIndex()),
                     color: "primary",

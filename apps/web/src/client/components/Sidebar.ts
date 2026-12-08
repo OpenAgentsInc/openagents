@@ -599,7 +599,7 @@ export const Sidebar = Html.component({
         continue
       }
       const hasActiveConv = projConvs.some((c) => c.id === activeId)
-      const defaultExpanded = projConvs.length > 0
+      const defaultExpanded = projConvs.length > 0 || activeProjectId === proj.id
       const toggled = expandedSet.has(proj.id)
       const expanded =
         needle.length > 0 ||

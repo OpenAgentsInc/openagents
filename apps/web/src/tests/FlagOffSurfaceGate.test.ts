@@ -16,9 +16,7 @@ const repoRoot = path.resolve(here, "../../../..")
  * disabled by default and must pass the same Darklit zero-target lint gates
  * before turning on.
  */
-const FLAG_OFF_SURFACES = [
-  "apps/web/src/client/pages/ProjectWorkspacePage.ts"
-] as const
+const FLAG_OFF_SURFACES: ReadonlyArray<string> = []
 
 describe("Flag-off surface Darklit gate (#14436 Phase 9.6)", () => {
   it("keeps ENABLE_WEB_EXTENDED_WORKSPACE_UI off by default", () => {

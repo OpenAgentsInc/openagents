@@ -4,15 +4,7 @@ import { Command, Component, Router, Subscription } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { isAdminEmail } from "@openagentsinc/shared/admin.ts"
-import type { SandboxEnvironment } from "@openagentsinc/shared/environments.ts"
-import type { ProviderAccountPublic } from "@openagentsinc/shared/provider-accounts.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import type {
-  ProjectRecord,
-  TeamInvitationSummary,
-  TeamSummary
-} from "@openagentsinc/shared/teams-projects.ts"
-import type { UsageSummary } from "@openagentsinc/shared/usage.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { ThreadActivityAnnouncer } from "@openagentsinc/ui/ai"
 import { Icon } from "@openagentsinc/ui/icons"
@@ -30,23 +22,12 @@ import {
 import { LibraryShell } from "@openagentsinc/ui/library"
 import { ThemeProvider } from "@openagentsinc/ui/tokens"
 import { AccountRecoveryModal } from "../components/AccountRecoveryModal.ts"
-import { AttentionInboxPage } from "../pages/AttentionInboxPage.ts"
 import { ActivateDevicePage } from "../pages/ActivateDevicePage.ts"
-import { EnvironmentsPage } from "../pages/EnvironmentsPage.ts"
 import { HomePage } from "../pages/HomePage.ts"
 import { LoginPage } from "../pages/LoginPage.ts"
-import { ProjectsPage } from "../pages/ProjectsPage.ts"
-import { ProjectWorkspacePage } from "../pages/ProjectWorkspacePage.ts"
 import { renderPublicRouteIfMatched } from "../app/views/publicRouteViews.ts"
-import { TeamDocsPage } from "../pages/TeamDocsPage.ts"
-import { TeamsPage } from "../pages/TeamsPage.ts"
 import { PrefillComposerCommand } from "../commands/SessionCommands.ts"
-import type {
-  AccountBalanceSummary,
-  AuthStatusResult,
-  CloudAccessState,
-  CloudConnectionStatus
-} from "../queries/WorkspaceQueries.ts"
+import type { AuthStatusResult } from "../queries/WorkspaceQueries.ts"
 import type { PlatformCapabilitiesInfo } from "../services/PlatformCapabilities.ts"
 import { startWebUpdateWatcher } from "../services/WebUpdateWatcher.ts"
 import {
@@ -55,7 +36,6 @@ import {
   type AppViewH,
   authRedirectPathForRoute,
   defineAppUpdateHandlers,
-  type DesktopHostSelectSummary,
   invalidateQueryDomains,
   isLibraryRoute,
   isUiShowcaseRoute,
@@ -417,216 +397,6 @@ export const renderUiShowcaseOrNotFoundView = (
             })
           : null
   )
-}
-
-export interface DomainWorkspaceScreenContext {
-  readonly onTeamsScreen: boolean
-  /** The team whose docs are open, and the open doc, or null. */
-  readonly teamDocs: { readonly teamId: string; readonly docId: string | null } | null
-  readonly onProjectsScreen: boolean
-  readonly onInboxScreen: boolean
-  readonly onProjectWorkspaceScreen: boolean
-  readonly onEnvironmentsScreen: boolean
-  readonly workspaceProjectId: string | null
-  readonly effectiveTeamId: string | null
-  readonly activeTeam: TeamSummary | null
-  readonly teams: ReadonlyArray<TeamSummary>
-  readonly pendingInvitations: ReadonlyArray<TeamInvitationSummary>
-  readonly activeProject: ProjectRecord | null
-  readonly projects: ReadonlyArray<ProjectRecord>
-  readonly allEnvironments: ReadonlyArray<SandboxEnvironment>
-  readonly scopedEnvironments: ReadonlyArray<SandboxEnvironment>
-  readonly activeEnv: SandboxEnvironment
-  readonly cachedRepos: ReadonlyArray<string>
-  readonly providerAccounts: ReadonlyArray<ProviderAccountPublic>
-  readonly desktopHosts: ReadonlyArray<DesktopHostSelectSummary>
-  readonly authStatus: AuthStatusResult | null
-  readonly authSignedIn: boolean
-  readonly authChecked: boolean
-  readonly authCloudStatus: CloudConnectionStatus | undefined
-  readonly isDesktop: boolean
-  readonly accountBalance: AccountBalanceSummary | null
-  readonly usageSummary: UsageSummary | null
-  readonly sessionContextPct: number
-  readonly teamsCloud: { readonly state: CloudAccessState; readonly error: string | null }
-  readonly projectsCloud: { readonly state: CloudAccessState; readonly error: string | null }
-  readonly envCloud: { readonly state: CloudAccessState; readonly error: string | null }
-  readonly teamsLoading?: boolean | undefined
-  readonly projectsLoading?: boolean | undefined
-}
-
-export const renderDomainWorkspaceScreen = (
-  h: AppViewH,
-  model: AppModel,
-  ctx: DomainWorkspaceScreenContext
-) => {
-  if (ctx.onTeamsScreen) {
-    return TeamsPage(h, {
-      key: "teams-page",
-      props: {
-        activeTeamId: ctx.effectiveTeamId,
-        teams: [...ctx.teams],
-        pendingInvitations: [...ctx.pendingInvitations],
-        environments: [...ctx.allEnvironments],
-        currentAccountEmail: ctx.authStatus?.email ?? null,
-        isDesktop: ctx.isDesktop,
-        ...(ctx.teamsLoading !== undefined ? { loading: ctx.teamsLoading } : {}),
-        cloudState: ctx.teamsCloud.state,
-        cloudError: ctx.teamsCloud.error
-      },
-      onEmit: {
-        SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
-        ChangedTeams: ({ selectTeamId }) => AppMessage.RefreshedTeams({ selectTeamId }),
-        RequestedSignIn: () => AppMessage.RequestedDesktopSignIn(),
-        RequestedRetry: () => AppMessage.RetriedCloudSync()
-      }
-    })
-  }
-
-  if (ctx.teamDocs !== null) {
-    const { teamId, docId } = ctx.teamDocs
-    return TeamDocsPage(h, {
-      key: `team-docs-${teamId}-${docId ?? "list"}`,
-      props: { teamId, docId, shareOpen: model.teamDocShareOpen },
-      onEmit: {
-        OpenedDoc: (opened) => AppMessage.OpenedTeamDocs({ teamId, docId: opened.docId }),
-        ChangedHeader: ({ title, sync }) => AppMessage.ChangedTeamDocHeader({ title, sync }),
-        ClosedShare: () => AppMessage.SetTeamDocShare({ open: false })
-      }
-    })
-  }
-
-  if (ctx.onInboxScreen) {
-    return AttentionInboxPage(h, {
-      key: "attention-inbox-page",
-      props: {
-        projects: [...ctx.projects]
-      },
-      onEmit: {
-        OpenedProject: ({ projectId }) => AppMessage.OpenedProjectWorkspace({ projectId })
-      }
-    })
-  }
-
-  if (ctx.onProjectsScreen) {
-    return ProjectsPage(h, {
-      key: "projects-page",
-      props: {
-        activeTeamId: ctx.effectiveTeamId,
-        activeTeamName: ctx.activeTeam?.name ?? null,
-        activeProjectId: model.activeProjectId,
-        projects: [...ctx.projects],
-        environments: [...ctx.scopedEnvironments],
-        cachedRepos: [...ctx.cachedRepos],
-        ...(ctx.projectsLoading !== undefined ? { loading: ctx.projectsLoading } : {}),
-        cloudState: ctx.projectsCloud.state,
-        cloudError: ctx.projectsCloud.error
-      },
-      onEmit: {
-        SelectedProject: ({ projectId }) => {
-          const picked = projectId ? ctx.projects.find((p) => p.id === projectId) : undefined
-          return AppMessage.SelectedProject({
-            projectId,
-            defaultEnvironmentId: picked?.defaultEnvironmentId ?? null,
-            defaultModel: picked?.defaultModel ?? null
-          })
-        },
-        ChangedProjects: ({ selectProjectId }) =>
-          AppMessage.RefreshedProjects({ selectProjectId }),
-        RequestedOpenTeams: () => AppMessage.OpenedTeams(),
-        RequestedSignIn: () => AppMessage.RequestedDesktopSignIn(),
-        RequestedRetry: () => AppMessage.RetriedCloudSync()
-      }
-    })
-  }
-
-  if (ctx.onProjectWorkspaceScreen && ctx.workspaceProjectId !== null) {
-    return ProjectWorkspacePage(h, {
-      key: `project-workspace-${ctx.workspaceProjectId}`,
-      props: {
-        projectId: ctx.workspaceProjectId,
-        environments: [...ctx.allEnvironments],
-        teams: [...ctx.teams],
-        providerAccounts: [...ctx.providerAccounts],
-        desktopHosts: [...ctx.desktopHosts],
-        cachedRepos: [...ctx.cachedRepos],
-        defaultModel: model.model,
-        defaultEffort: model.effort,
-        gated: model.gated,
-        executionMode: model.executionMode,
-        voiceState: model.voiceState,
-        voiceDuplexActive: model.voiceDuplexActive,
-        voiceLevel: model.voiceLevel,
-        voicePartial: model.voicePartial,
-        voiceError: model.voiceError,
-        speakingMessageId: model.speakingMessageId,
-        overviewOpen: model.projectOverviewOpen,
-        settingsOpen: model.projectSettingsOpen,
-        isMobile: model.isMobile,
-        ...(model.pendingDeepLinkThreadId !== null
-          ? { initialSelectedThreadId: model.pendingDeepLinkThreadId }
-          : {}),
-        signedIn: ctx.authSignedIn,
-        authChecked: ctx.authChecked,
-        isDesktop: ctx.isDesktop,
-        ...(ctx.authCloudStatus !== undefined ? { cloudStatus: ctx.authCloudStatus } : {})
-      },
-      onEmit: {
-        RequestedOpenSession: ({ conversationId }) =>
-          AppMessage.SelectedConversation({ id: conversationId }),
-        RequestedOpenOverview: () => AppMessage.OpenedProjectOverview(),
-        RequestedCloseOverview: () => AppMessage.ClosedProjectOverview(),
-        RequestedOpenSettings: () => AppMessage.OpenedProjectSettings(),
-        RequestedCloseSettings: () => AppMessage.ClosedProjectSettings(),
-        ChangedProjects: () => AppMessage.RefreshedProjects({}),
-        DeletedProject: () => AppMessage.OpenedProjects(),
-        RequestedToggleDictation: () => AppMessage.ToggledDictation(),
-        RequestedToggleLiveVoice: () => AppMessage.ToggledLiveVoice(),
-        RequestedStopVoice: () => AppMessage.StoppedVoice(),
-        RequestedToggleSpeakMessage: ({ messageId, text }) =>
-          AppMessage.ToggledSpeakMessage({ messageId, text }),
-        RequestedSignIn: () => AppMessage.RequestedDesktopSignIn(),
-        RequestedRetry: () => AppMessage.RetriedCloudSync()
-      }
-    })
-  }
-
-  if (ctx.onEnvironmentsScreen) {
-    return EnvironmentsPage(h, {
-      key: `environments-page-${ctx.effectiveTeamId ?? "personal"}`,
-      props: {
-        activeEnvId: ctx.activeEnv.id,
-        environments: [...ctx.scopedEnvironments],
-        cachedRepos: [...ctx.cachedRepos],
-        activeTeamId: ctx.effectiveTeamId,
-        activeTeamName: ctx.activeTeam?.name ?? null,
-        teams: [...ctx.teams],
-        activeProjectName: ctx.activeProject?.name ?? null,
-        activeProjectRepos: ctx.activeProject ? [...ctx.activeProject.repos] : [],
-        workosEnabled: ctx.authStatus?.workosEnabled ?? false,
-        signedIn: ctx.authSignedIn,
-        userLabel: ctx.authStatus?.label ?? "",
-        githubConnected: ctx.authStatus?.githubConnected ?? false,
-        githubNeedsReauth: ctx.authStatus?.githubNeedsReauth ?? false,
-        githubLogin: ctx.authStatus?.githubLogin ?? null,
-        githubScopes: [...(ctx.authStatus?.githubScopes ?? [])],
-        isDesktop: ctx.isDesktop,
-        authChecked: ctx.authChecked,
-        cloudState: ctx.envCloud.state,
-        cloudError: ctx.envCloud.error
-      },
-      onEmit: {
-        SelectedEnvironment: ({ id }) => AppMessage.SelectedEnvironment({ id }),
-        ChangedEnvironments: ({ selectId }) =>
-          AppMessage.RefreshedEnvironments({ selectId }),
-        ChangedAuth: () => AppMessage.RefreshedAuth(),
-        RequestedSignIn: () => AppMessage.RequestedDesktopSignIn(),
-        RequestedRetry: () => AppMessage.RetriedCloudSync()
-      }
-    })
-  }
-
-  return null
 }
 
 export const renderWorkspaceOverlays = (
