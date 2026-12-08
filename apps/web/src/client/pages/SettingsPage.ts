@@ -1493,6 +1493,7 @@ export const SettingsPage = Html.component({
             props: {
               signedIn: props.signedIn,
               isDesktop: props.isDesktop,
+              userEmail: props.userEmail,
               teamId: props.activeTeamId ?? null,
               modeState: props.modeState ?? null
             }

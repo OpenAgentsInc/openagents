@@ -6,6 +6,7 @@ import { ConvexBrowserClient, readViteConvexUrl } from "../services/ConvexClient
 import { decodeResponseJson } from "../services/fetchSchemaJson.ts"
 import { LocalCache } from "../services/LocalCache.ts"
 import { foldConvexSnapshotToSessionSnapshot } from "../services/SharedSyncNormalizer.ts"
+import { snapshotPayloadHasVaultV2Ciphertext } from "../services/kmsHydrationBridge.ts"
 
 export { foldConvexSnapshotToSessionSnapshot }
 
@@ -354,9 +355,30 @@ export const makeConvexSessionStream = (
               conversationId: sessionId
             })
             .pipe(
-              Stream.map((payload) =>
-                foldConvexSnapshotToSessionSnapshot(sessionId, payload)
-              ),
+              Stream.mapEffect((payload) => {
+                if (!snapshotPayloadHasVaultV2Ciphertext(payload)) {
+                  return Effect.succeed(foldConvexSnapshotToSessionSnapshot(sessionId, payload))
+                }
+                return Effect.tryPromise({
+                  try: async () => {
+                    const res = await fetch(
+                      `/api/sessions/${encodeURIComponent(sessionId)}/snapshot`,
+                      {
+                        headers: { accept: "application/json" },
+                        credentials: "same-origin",
+                        cache: "no-store"
+                      }
+                    )
+                    if (!res.ok) {
+                      return foldConvexSnapshotToSessionSnapshot(sessionId, payload)
+                    }
+                    return await decodeResponseJson(res, SessionSnapshot)
+                  },
+                  catch: () => foldConvexSnapshotToSessionSnapshot(sessionId, payload)
+                }).pipe(
+                  Effect.catch((fallback) => Effect.succeed(fallback))
+                )
+              }),
               Stream.tap((snap) =>
                 isCacheableSnapshot(snap)
                   ? cache.setSnapshot(conn.accountId, sessionId, snap).pipe(Effect.ignore)

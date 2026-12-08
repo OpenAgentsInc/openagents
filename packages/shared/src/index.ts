@@ -5,6 +5,7 @@
  */
 
 export * from "./e2ee-key-hierarchy.ts"
+export * from "./e2ee-v3-browser.ts"
 export * from "./offline-outbox-core.ts"
 export {
   OA3E_AEAD_TAG_BYTES,

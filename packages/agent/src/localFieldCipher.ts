@@ -43,7 +43,11 @@ function decodeBase64UrlStrict(encoded: string, label: string): Buffer {
   if (!/^[A-Za-z0-9_-]+$/.test(encoded)) {
     throw new Error(`Malformed oa_loc1 ${label}: invalid base64url characters`)
   }
-  return Buffer.from(encoded, "base64url")
+  const buf = Buffer.from(encoded, "base64url")
+  if (buf.toString("base64url") !== encoded) {
+    throw new Error(`Malformed oa_loc1 ${label}: non-canonical base64url encoding`)
+  }
+  return buf
 }
 
 export function isLocalEncryptedField(value: unknown): value is string {

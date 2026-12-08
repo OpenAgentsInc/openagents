@@ -148,6 +148,13 @@ export const CloudUsage = Schema.Struct({
 })
 export type CloudUsage = typeof CloudUsage.Type
 
+export const EncryptionTierWireSchema = Schema.Literals([
+  "e2ee_pq",
+  "pro_cloud_cmek",
+  "pro_tee"
+])
+export type EncryptionTierWire = typeof EncryptionTierWireSchema.Type
+
 export const CloudChatEvent = Schema.Struct({
   schema: Schema.optional(Schema.String),
   eventId: Schema.Number,
@@ -172,6 +179,11 @@ export const CloudChatEvent = Schema.Struct({
   workspace: Schema.String,
   usage: Schema.NullOr(CloudUsage),
   stopReason: Schema.String,
+  encryptionTier: Schema.optional(EncryptionTierWireSchema),
+  keyEpoch: Schema.optional(Schema.Number),
+  ciphertextEnvelope: Schema.optional(Schema.String),
+  deviceId: Schema.optional(Schema.String),
+  deviceOpSeq: Schema.optional(Schema.Number),
   createdAtMs: Schema.Number
 })
 export type CloudChatEvent = typeof CloudChatEvent.Type
@@ -185,6 +197,12 @@ export const ConversationSummary = Schema.Struct({
   executionTarget: Schema.optional(Schema.Literals(["cloud", "desktop"])),
   desktopHostId: Schema.optional(Schema.String),
   branchName: Schema.optional(Schema.String),
+  triageSummary: Schema.optional(Schema.String),
+  blockedQuestion: Schema.optional(Schema.String),
+  encryptionTier: Schema.optional(EncryptionTierWireSchema),
+  keyEpoch: Schema.optional(Schema.Number),
+  ciphertextEnvelope: Schema.optional(Schema.String),
+  deviceId: Schema.optional(Schema.String),
   revision: Schema.Number,
   title: Schema.String,
   sourceDevice: Schema.String,
@@ -236,6 +254,12 @@ export const CreateConversationRequest = Schema.Struct({
   executionTarget: Schema.optional(Schema.Literals(["cloud", "desktop"])),
   desktopHostId: Schema.optional(Schema.String),
   branchName: Schema.optional(Schema.String),
+  triageSummary: Schema.optional(Schema.String),
+  blockedQuestion: Schema.optional(Schema.String),
+  encryptionTier: Schema.optional(EncryptionTierWireSchema),
+  keyEpoch: Schema.optional(Schema.Number),
+  ciphertextEnvelope: Schema.optional(Schema.String),
+  deviceId: Schema.optional(Schema.String),
   title: Schema.optional(Schema.String),
   workspace: Schema.optional(Schema.String),
   sourceDevice: Schema.optional(Schema.String),
@@ -264,7 +288,13 @@ export const UpdateConversationMetaRequest = Schema.Struct({
   isShared: Schema.optional(Schema.Boolean),
   executionTarget: Schema.optional(Schema.Literals(["cloud", "desktop"])),
   desktopHostId: Schema.optional(Schema.NullOr(Schema.String)),
-  branchName: Schema.optional(Schema.NullOr(Schema.String))
+  branchName: Schema.optional(Schema.NullOr(Schema.String)),
+  triageSummary: Schema.optional(Schema.NullOr(Schema.String)),
+  blockedQuestion: Schema.optional(Schema.NullOr(Schema.String)),
+  encryptionTier: Schema.optional(EncryptionTierWireSchema),
+  keyEpoch: Schema.optional(Schema.Number),
+  ciphertextEnvelope: Schema.optional(Schema.String),
+  deviceId: Schema.optional(Schema.String)
 })
 export type UpdateConversationMetaRequest = typeof UpdateConversationMetaRequest.Type
 
@@ -283,6 +313,11 @@ export const CloudSyncEventInput = Schema.Struct({
   usage: Schema.optional(Schema.NullOr(CloudUsage)),
   costMsat: Schema.optional(Schema.Number),
   stopReason: Schema.optional(Schema.String),
+  encryptionTier: Schema.optional(EncryptionTierWireSchema),
+  keyEpoch: Schema.optional(Schema.Number),
+  ciphertextEnvelope: Schema.optional(Schema.String),
+  deviceId: Schema.optional(Schema.String),
+  deviceOpSeq: Schema.optional(Schema.Number),
   createdAtMs: Schema.optional(Schema.Number)
 })
 export type CloudSyncEventInput = typeof CloudSyncEventInput.Type
@@ -303,6 +338,12 @@ export const CloudSyncRequest = Schema.Struct({
   output: Schema.optional(Schema.String),
   stopReason: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
+  teamId: Schema.optional(Schema.String),
+  encryptionTier: Schema.optional(EncryptionTierWireSchema),
+  keyEpoch: Schema.optional(Schema.Number),
+  ciphertextEnvelope: Schema.optional(Schema.String),
+  deviceId: Schema.optional(Schema.String),
+  deviceOpSeq: Schema.optional(Schema.Number),
   events: Schema.optional(Schema.Array(CloudSyncEventInput))
 })
 export type CloudSyncRequest = typeof CloudSyncRequest.Type

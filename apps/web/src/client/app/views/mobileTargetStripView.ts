@@ -1,5 +1,6 @@
 import { Html } from "effect/ui/html"
 import { Row, RowList, ValueChip, type UiSlot } from "@openagentsinc/ui"
+import { EncryptionTierConsentModal } from "@openagentsinc/ui/ai"
 import { Button, Dialog } from "@openagentsinc/ui/primitives"
 import { ComposerStatusBanner } from "@openagentsinc/ui/workbench"
 import { DEFAULT_ENV_ID, ensureBuiltInEnvironments } from "@openagentsinc/shared/environments.ts"
@@ -259,26 +260,50 @@ export const renderMobileTargetHandoffSheet = (
             title: "Handing off chat"
           })
         : null,
-      h.div.class("flex items-center justify-end gap-2").children(
-        Button(h, {
-          size: "sm",
-          variant: "outline",
-          color: "secondary",
-          disabled: env.handoffBusy,
-          attrs: { "data-testid": "app-handoff-future-btn" },
-          onClick: AppMsg.EnvConfirmedTargetHandoff({ mode: "future_chats" }),
-          children: "New chats"
-        }),
-        Button(h, {
-          size: "sm",
-          variant: "solid",
-          color: "primary",
-          disabled: env.handoffBusy,
-          attrs: { "data-testid": "app-handoff-now-btn" },
-          onClick: AppMsg.EnvConfirmedTargetHandoff({ mode: "handoff_chat" }),
-          children: pending?.requiresPromoteConsent ? "Sync & hand off" : "Hand off chat"
-        })
-      )
+      pending?.requiresPromoteConsent
+        ? h.div.class("flex flex-col gap-3").children(
+            EncryptionTierConsentModal(h, {
+              open: true,
+              fromTier: "e2ee_pq",
+              toTier: "pro_cloud_cmek",
+              targetSurface: pending.label || "Cloud Sandbox",
+              submitting: env.handoffBusy,
+              testId: "target-handoff-encryption-consent-modal",
+              onCancel: AppMsg.EnvDismissedTargetHandoff(),
+              onConfirm: AppMsg.EnvConfirmedTargetHandoff({ mode: "handoff_chat" })
+            }),
+            h.div.class("flex items-center justify-end").children(
+              Button(h, {
+                size: "xs",
+                variant: "ghost",
+                color: "secondary",
+                disabled: env.handoffBusy,
+                attrs: { "data-testid": "app-handoff-future-btn" },
+                onClick: AppMsg.EnvConfirmedTargetHandoff({ mode: "future_chats" }),
+                children: "New chats"
+              })
+            )
+          )
+        : h.div.class("flex items-center justify-end gap-2").children(
+            Button(h, {
+              size: "sm",
+              variant: "outline",
+              color: "secondary",
+              disabled: env.handoffBusy,
+              attrs: { "data-testid": "app-handoff-future-btn" },
+              onClick: AppMsg.EnvConfirmedTargetHandoff({ mode: "future_chats" }),
+              children: "New chats"
+            }),
+            Button(h, {
+              size: "sm",
+              variant: "solid",
+              color: "primary",
+              disabled: env.handoffBusy,
+              attrs: { "data-testid": "app-handoff-now-btn" },
+              onClick: AppMsg.EnvConfirmedTargetHandoff({ mode: "handoff_chat" }),
+              children: "Hand off chat"
+            })
+          )
     )
   })
 }

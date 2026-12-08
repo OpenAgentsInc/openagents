@@ -510,3 +510,80 @@ export async function runQwen4QualifyHttp(
     raw: chatJson,
   };
 }
+
+/**
+ * Translates raw `HttpSidecarSupervisor` / `psionic-qwen4-serve` startup errors
+ * (including captured stderr lines) into a clear, actionable root-cause message
+ * instead of showing a bare `exited with code=1, signal=none` failure.
+ */
+export function formatQwen4StartupFailure(rawMessage: string): string {
+  const clean = rawMessage.trim();
+  if (!clean) return "Agent Q local runtime failed to start.";
+
+  const tailMarker = "Last log lines:\n";
+  const tailIdx = clean.indexOf(tailMarker);
+  const rawTail = tailIdx >= 0 ? clean.slice(tailIdx + tailMarker.length) : clean;
+  const meaningfulLines = rawTail
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(
+      (l) =>
+        l.length > 0 &&
+        !l.startsWith("[psionic-qwen4-status]") &&
+        !/^\[psionic-qwen4-(?:cuda|metal)\]\s+loaded\b/i.test(l),
+    );
+  const primaryLine =
+    meaningfulLines.find((l) => /failed|error|insufficient|missing|cannot|denied|invalid|oom/i.test(l)) ??
+    meaningfulLines[meaningfulLines.length - 1] ??
+    "";
+  const strippedPrimary = primaryLine
+    .replace(/^psionic-qwen4-serve:\s*/i, "")
+    .replace(/^failed to open session:\s*/i, "")
+    .trim();
+
+  const vramMatch = clean.match(
+    /insufficient\s+GPU\s+VRAM:\s*need\s*>?=\s*(\d+)\s*MB[^,\n]*,\s*free\s*(\d+)\s*MB/i,
+  );
+  if (vramMatch) {
+    const needMb = Number.parseInt(vramMatch[1] ?? "0", 10);
+    const freeMb = Number.parseInt(vramMatch[2] ?? "0", 10);
+    return (
+      `Not enough free GPU VRAM to load Agent Q weights (${freeMb.toLocaleString("en-US")} MB free, ` +
+      `need at least ${needMb.toLocaleString("en-US")} MB). Close other GPU workloads and retry, or use Cloud / a remote GPU.`
+    );
+  }
+
+  if (/(CUDA_ERROR_OUT_OF_MEMORY|out of memory|cuMemAlloc.*failed|MTLBuffer.*failed)/i.test(clean)) {
+    const detail = strippedPrimary ? ` (${strippedPrimary})` : "";
+    return `GPU ran out of memory while loading Agent Q weights${detail}. Close other GPU workloads and retry, or use Cloud / a remote GPU.`;
+  }
+
+  if (
+    /(missing or bad shape|not a valid GGUF|bad magic|failed to open.*\.gguf|No such file)/i.test(
+      strippedPrimary || clean,
+    )
+  ) {
+    const detail = strippedPrimary || clean;
+    return `Agent Q local weights could not be loaded (${detail}). Re-verify or re-download the weights in Local Models.`;
+  }
+
+  if (
+    /(no CUDA-capable device|CUDA driver version|libcuda|cuInit failed|Metal device not found|unsupported GPU)/i.test(
+      clean,
+    )
+  ) {
+    const detail = strippedPrimary || clean;
+    return `GPU driver failed to initialize for Agent Q (${detail}). Check your GPU driver or use Cloud / a remote GPU.`;
+  }
+
+  if (/(EADDRINUSE|Address already in use|failed to bind)/i.test(clean)) {
+    const detail = strippedPrimary || "port already in use";
+    return `Local Agent Q server could not bind port (${detail}). Retry to allocate a fresh port.`;
+  }
+
+  if (tailIdx >= 0 && strippedPrimary.length > 0) {
+    return `Agent Q local runtime failed to start: ${strippedPrimary}`;
+  }
+
+  return clean;
+}

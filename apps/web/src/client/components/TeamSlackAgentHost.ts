@@ -17,13 +17,17 @@ import {
   TeamSlackOperationsSnapshot,
   TeamSlackOperationsSubpanel
 } from "@openagentsinc/ui/workbench"
+import { EncryptionTierConsentModal } from "@openagentsinc/ui/ai"
+import { Dialog } from "@openagentsinc/ui/primitives"
 import { isDesktopHost, openDesktopExternalUrl } from "../services/DesktopBridge.ts"
+import { hasAnyActiveE2eeSession } from "../services/E2eeSecurityClient.ts"
 import { invokeMobileRpc, isMobileHost } from "../services/MobileBridge.ts"
 
 export const TeamSlackAgentHostProps = Schema.Struct({
   teamId: Schema.String,
   teamName: Schema.String,
-  canManage: Schema.Boolean
+  canManage: Schema.Boolean,
+  requireEncryptionConsent: Schema.optional(Schema.Boolean)
 })
 export type TeamSlackAgentHostProps = typeof TeamSlackAgentHostProps.Type
 
@@ -51,6 +55,19 @@ const SlackMutationResult = UiSchema.TaggedEnum({
 })
 type SlackMutationResult = typeof SlackMutationResult.Type
 
+const PendingSlackConnectSchema = Schema.Struct({
+  botToken: Schema.optional(Schema.String),
+  appToken: Schema.optional(Schema.String),
+  signingSecret: Schema.optional(Schema.String),
+  transportMode: SlackTransportMode,
+  dmPolicy: SlackDmPolicy,
+  defaultExecutionTarget: SlackExecutionTarget,
+  defaultModel: Schema.String,
+  teamMonthlyBudgetUsdMicros: Schema.Number,
+  defaultChannelBudgetUsdMicros: Schema.Number,
+  startSocketMode: Schema.Boolean
+})
+
 const TeamSlackAgentHostModel = Schema.Struct({
   loadedTeamId: Schema.String,
   overview: Schema.NullOr(TeamSlackOverviewResponse),
@@ -60,7 +77,9 @@ const TeamSlackAgentHostModel = Schema.Struct({
   loading: Schema.Boolean,
   busy: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
-  notice: Schema.NullOr(Schema.String)
+  notice: Schema.NullOr(Schema.String),
+  pendingSlackConsent: Schema.NullOr(PendingSlackConnectSchema),
+  consentedSlackPromotion: Schema.Boolean
 })
 
 const TeamSlackAgentHostMessage = UiSchema.TaggedEnum({
@@ -109,7 +128,9 @@ const TeamSlackAgentHostMessage = UiSchema.TaggedEnum({
   RequestedCreateWorkspaceRecipe: { name: Schema.String, repo: Schema.String, vcpus: Schema.Number },
   RequestedStoreMemory: { subjectKey: Schema.String, text: Schema.String },
   RequestedForgetMemory: { memoryId: Schema.String },
-  RequestedRestoreMemory: { memoryId: Schema.String }
+  RequestedRestoreMemory: { memoryId: Schema.String },
+  CancelledSlackEncryptionConsent: {},
+  ConfirmedSlackEncryptionConsent: {}
 })
 type TeamSlackAgentHostMessage = typeof TeamSlackAgentHostMessage.Type
 
@@ -262,7 +283,9 @@ export const TeamSlackAgentHost = Html.component({
     loading: false,
     busy: false,
     error: null,
-    notice: null
+    notice: null,
+    pendingSlackConsent: null,
+    consentedSlackPromotion: false
   })
 }).make({
   init: () => ({
@@ -274,7 +297,9 @@ export const TeamSlackAgentHost = Html.component({
     loading: false,
     busy: false,
     error: null,
-    notice: null
+    notice: null,
+    pendingSlackConsent: null,
+    consentedSlackPromotion: false
   }),
 
   subscriptions: ({ props, model }) => {
@@ -336,8 +361,18 @@ export const TeamSlackAgentHost = Html.component({
       return $.model
     },
 
-    RequestedConnectWorkspace: ($, payload) =>
-      $.evolve({ busy: true, error: null, notice: null }).run(
+    RequestedConnectWorkspace: ($, payload) => {
+      const needsConsent =
+        !$.model.consentedSlackPromotion &&
+        ($.props.requireEncryptionConsent === true || hasAnyActiveE2eeSession())
+      if (needsConsent) {
+        return $.evolve({
+          pendingSlackConsent: payload,
+          error: null,
+          notice: null
+        })
+      }
+      return $.evolve({ busy: true, pendingSlackConsent: null, error: null, notice: null }).run(
         PostSlackJsonCmd.make({
           method: "POST",
           url: `/api/teams/${encodeURIComponent($.props.teamId)}/slack/connect`,
@@ -345,7 +380,31 @@ export const TeamSlackAgentHost = Html.component({
           successNotice: "Connected. Mention @OpenAgents in any channel.",
           returnsOverview: true
         })
-      ),
+      )
+    },
+
+    CancelledSlackEncryptionConsent: ($) =>
+      $.evolve({ pendingSlackConsent: null }),
+
+    ConfirmedSlackEncryptionConsent: ($) => {
+      const payload = $.model.pendingSlackConsent
+      if (!payload) return $.model
+      return $.evolve({
+        busy: true,
+        pendingSlackConsent: null,
+        consentedSlackPromotion: true,
+        error: null,
+        notice: null
+      }).run(
+        PostSlackJsonCmd.make({
+          method: "POST",
+          url: `/api/teams/${encodeURIComponent($.props.teamId)}/slack/connect`,
+          bodyJson: JSON.stringify(payload),
+          successNotice: "Connected. Mention @OpenAgents in any channel.",
+          returnsOverview: true
+        })
+      )
+    },
 
     RequestedSocketControl: ($, { action }) =>
       $.evolve({ busy: true, error: null, notice: null }).run(
@@ -592,6 +651,25 @@ export const TeamSlackAgentHost = Html.component({
           RequestedRestoreMemory: (p) =>
             TeamSlackAgentHostMessage.RequestedRestoreMemory(p)
         }
+      }),
+      Dialog(h, {
+        key: `slack-encryption-consent-dialog-${props.teamId}`,
+        open: model.pendingSlackConsent !== null,
+        onClose: TeamSlackAgentHostMessage.CancelledSlackEncryptionConsent(),
+        title: "Connect Workspace to Slack",
+        hideHeader: true,
+        size: "md",
+        testId: "slack-encryption-consent-dialog",
+        children: EncryptionTierConsentModal(h, {
+          open: model.pendingSlackConsent !== null,
+          fromTier: "e2ee_pq",
+          toTier: "pro_cloud_cmek",
+          targetSurface: "Slack",
+          submitting: model.busy,
+          testId: "slack-encryption-consent-modal",
+          onCancel: TeamSlackAgentHostMessage.CancelledSlackEncryptionConsent(),
+          onConfirm: TeamSlackAgentHostMessage.ConfirmedSlackEncryptionConsent()
+        })
       })
     )
   }

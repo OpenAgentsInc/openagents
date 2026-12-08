@@ -218,7 +218,6 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     DocumentText.layer,
     UrlReaderService.layerFromEnv.pipe(Layer.provide(DocumentText.layer)),
     GoalVerifier.layerFromEnv,
-    SessionEventStore.layerFromEnv,
     EnvironmentStore.layerFromEnv,
     GitHubConnectionStore.layerFromEnv,
     CreditLedgerService.layerFromEnv,
@@ -227,6 +226,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     MobilePushService.layerFromEnv,
     ProviderAccountService.layerFromEnv,
     Layer.mergeAll(
+      SessionEventStore.layerFromEnv,
       SessionUploadStore.layerFromEnv.pipe(Layer.provide(DocumentText.layer)),
       MemoryLedgerStore.layerFromEnv,
       TraceArchiveStore.layerFromEnv

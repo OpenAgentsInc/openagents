@@ -19,6 +19,7 @@ export default {
 ["markTurnStopRequestedInternal"]: RegisteredConvexFunction.register({ ...definitions["markTurnStopRequestedInternal"], handler: forward(definitions["markTurnStopRequestedInternal"].handler) }),
 ["saveTurnCheckpointInternal"]: RegisteredConvexFunction.register({ ...definitions["saveTurnCheckpointInternal"], handler: forward(definitions["saveTurnCheckpointInternal"].handler) }),
 ["updateTurnStateInternal"]: RegisteredConvexFunction.register({ ...definitions["updateTurnStateInternal"], handler: forward(definitions["updateTurnStateInternal"].handler) }),
+["getTurnInternal"]: RegisteredConvexFunction.register({ ...definitions["getTurnInternal"], handler: forward(definitions["getTurnInternal"].handler) }),
 ["getLatestTurnInternal"]: RegisteredConvexFunction.register({ ...definitions["getLatestTurnInternal"], handler: forward(definitions["getLatestTurnInternal"].handler) }),
 ["listTurnsInternal"]: RegisteredConvexFunction.register({ ...definitions["listTurnsInternal"], handler: forward(definitions["listTurnsInternal"].handler) }),
 ["saveTurnGitCheckpointInternal"]: RegisteredConvexFunction.register({ ...definitions["saveTurnGitCheckpointInternal"], handler: forward(definitions["saveTurnGitCheckpointInternal"].handler) }),

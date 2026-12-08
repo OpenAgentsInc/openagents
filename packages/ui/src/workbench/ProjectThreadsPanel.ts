@@ -306,7 +306,7 @@ export const ProjectThreadsPanel = Html.component({
               h.span(`${label} · ${items.length}`),
               Icon(h, {
                 name: collapsed ? "chevron-right" : "chevron-down",
-                size: 12
+                size: 14
               })
             ),
 
@@ -347,7 +347,7 @@ export const ProjectThreadsPanel = Html.component({
                                 ? h.span
                                     .attrs({ title: "Desktop" })
                                     .class("oa-proj-thread-device")
-                                    .children(Icon(h, { name: "laptop", size: 12 }))
+                                    .children(Icon(h, { name: "laptop", size: 14 }))
                                 : null
                             ),
                             summary.length > 0

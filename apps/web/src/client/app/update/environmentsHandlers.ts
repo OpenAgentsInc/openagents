@@ -9,6 +9,7 @@ import { APP_PERSONAL_TEAM_VALUE } from "../teamsProjectsState.ts"
 import { persistAppEnvironmentPrefs } from "../environmentsState.ts"
 import { isNarrowViewport } from "../helpers.ts"
 import { postNativeMessage } from "../bridge.ts"
+import { hasAnyActiveE2eeSession } from "../../services/E2eeSecurityClient.ts"
 import {
   approveAppDesktopPairCodeCmd,
   clearAppLocalPairedHostCmd,
@@ -163,7 +164,8 @@ export const environmentsHandlers = defineAppUpdateHandlers({
             envId: nextId,
             desktopHostId: null,
             label: envName,
-            requiresPromoteConsent: $.model.env.localPairedOrigin !== null
+            requiresPromoteConsent:
+              $.model.env.localPairedOrigin !== null || hasAnyActiveE2eeSession()
           }
         }
       })

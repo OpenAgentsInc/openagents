@@ -40,7 +40,7 @@ export default defineStories({
   },
   render: (h, args, ctx) =>
     h.div.style({ position: "relative", height: "420px", transform: "translateZ(0)" }).children(
-      h.p.attr("data-words", "skip").children("Content behind the tree"),
+      h.p.class(args.open ? "oa-dimmed" : "").attr("data-words", "skip").children("Content behind the tree"),
       NavTree(h, {
         open: args.open,
         onClose: ctx.set("open", false),

@@ -1,271 +1,53 @@
-import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Effect, Queue, Schema, Stream } from "effect"
-import {
-  EncryptionTierSchema,
-  ModeStateSchema,
-  normalizeEncryptionTier,
-  type EncryptionTier,
-  type ModeState
-} from "@openagentsinc/shared/mode.ts"
-import { EncryptionTierBadge } from "@openagentsinc/ui/ai"
-import { Button } from "@openagentsinc/ui/primitives"
+import { EncryptionTierBadge, EncryptionTierConsentModal } from "@openagentsinc/ui/ai"
+import { Alert, Button } from "@openagentsinc/ui/primitives"
 import { SettingsNote, SettingsRow, SettingsSection } from "@openagentsinc/ui/workbench"
+import {
+  ActivateTeamCmekCommand,
+  ApproveDeviceCommand,
+  autoFetchEncryptionStatusSubscription,
+  CompleteSasApprovalCommand,
+  computeEncryptionFetchKey,
+  copyTextToClipboardSafe,
+  downloadTextFileSafe,
+  EnablePqSyncCommand,
+  EncryptionSecuritySectionMessage,
+  EncryptionSecuritySectionModel,
+  EncryptionSecuritySectionProps,
+  EncryptionStatusWireSchema,
+  EvictTeamCmekCommand,
+  ExportRecoveryKitCommand,
+  FetchStatusAndDevicesCommand,
+  RemoveDeviceCommand,
+  RequestSasApprovalCommand,
+  resolveActiveEncryptionDisplay,
+  resolveEncryptionTierFromMode,
+  UnlockWithPasskeyCommand,
+  UnlockWithRecoveryCommand,
+  type EncryptionStatusWire,
+  type ResolvedEncryptionDisplay
+} from "../commands/EncryptionSecurityCommands.ts"
+import {
+  renderE2eeOnboardingRows,
+  renderE2eeUnlockDeviceCard,
+  renderRecoveryKitDialog
+} from "./EncryptionE2eeOnboardingPanel.ts"
+import { renderSyncedDevicesSection } from "./EncryptionSyncedDevicesPanel.ts"
+import { renderTeamCmekSection } from "./EncryptionTeamCmekPanel.ts"
 
-export const EncryptionStatusWireSchema = Schema.Struct({
-  kmsProvider: Schema.optional(Schema.String),
-  cloudKmsConfigured: Schema.optional(Schema.Boolean),
-  activeKeyEpoch: Schema.optional(Schema.NullOr(Schema.Number)),
-  teamCmkActive: Schema.optional(Schema.Boolean),
-  teamCmkKeyId: Schema.optional(Schema.NullOr(Schema.String)),
-  teamCmkStatus: Schema.optional(Schema.NullOr(Schema.String)),
-  encryptionTier: Schema.optional(EncryptionTierSchema),
-  teeAttested: Schema.optional(Schema.Boolean),
-  attestationLabel: Schema.optional(Schema.NullOr(Schema.String))
-})
-export type EncryptionStatusWire = typeof EncryptionStatusWireSchema.Type
-
-export const EncryptionSecuritySectionProps = Schema.Struct({
-  signedIn: Schema.optional(Schema.Boolean),
-  isDesktop: Schema.optional(Schema.Boolean),
-  teamId: Schema.optional(Schema.NullOr(Schema.String)),
-  modeState: Schema.optional(Schema.NullOr(ModeStateSchema)),
-  overrideTier: Schema.optional(Schema.NullOr(EncryptionTierSchema)),
-  initialStatus: Schema.optional(Schema.NullOr(EncryptionStatusWireSchema)),
-  disableAutoFetch: Schema.optional(Schema.Boolean)
-})
-export type EncryptionSecuritySectionProps = typeof EncryptionSecuritySectionProps.Type
-
-const EncryptionSecuritySectionModel = Schema.Struct({
-  fetched: Schema.Boolean,
-  loading: Schema.Boolean,
-  liveStatus: Schema.NullOr(EncryptionStatusWireSchema),
-  fetchFailed: Schema.Boolean
-})
-
-const EncryptionSecuritySectionMessage = UiSchema.TaggedEnum({
-  AutoFetchTriggered: {},
-  ClickedRefresh: {},
-  SettledStatus: {
-    status: Schema.NullOr(EncryptionStatusWireSchema),
-    failed: Schema.Boolean
-  }
-})
-type EncryptionSecuritySectionMessage = typeof EncryptionSecuritySectionMessage.Type
-
-export interface ResolvedEncryptionDisplay {
-  readonly tier: EncryptionTier
-  readonly cmekEnabled: boolean
-  readonly cmekKeyId?: string | undefined
-  readonly attestationLabel?: string | undefined
-  readonly activeKeyEpoch: number | null
-  readonly custodySummary: string
+export {
+  EncryptionSecuritySectionProps,
+  EncryptionStatusWireSchema,
+  resolveActiveEncryptionDisplay,
+  resolveEncryptionTierFromMode,
+  type EncryptionStatusWire,
+  type ResolvedEncryptionDisplay
 }
 
 /**
- * Pure fallback encryption tier resolution from Two-Track `ModeState`:
- * - Local track, strict_local egress, or forced offline -> `e2ee_pq`
- * - Pro Cloud track -> `pro_cloud_cmek`
- */
-export const resolveEncryptionTierFromMode = (
-  modeState?: ModeState | null | undefined,
-  options?: { readonly signedIn?: boolean | undefined; readonly isDesktop?: boolean | undefined }
-): EncryptionTier => {
-  if (modeState) {
-    if (
-      modeState.track === "local" ||
-      modeState.egressPolicy === "strict_local" ||
-      modeState.offlineForced
-    ) {
-      return "e2ee_pq"
-    }
-    return "pro_cloud_cmek"
-  }
-  if (options?.signedIn === false) {
-    return "e2ee_pq"
-  }
-  return "pro_cloud_cmek"
-}
-
-const formatKmsProviderLabel = (provider: string | undefined, cloudConfigured: boolean): string => {
-  switch (provider) {
-    case "gcp_kms":
-      return cloudConfigured ? "GCP Cloud KMS (HSM)" : "GCP Cloud KMS"
-    case "aws_kms":
-      return "AWS KMS"
-    case "local_dev":
-      return "Local Dev KMS"
-    default:
-      return cloudConfigured ? "Cloud KMS" : "Managed Cloud KMS"
-  }
-}
-
-/**
- * Resolves the truthful active encryption tier & custody metadata from live
- * `GET /api/encryption/status` data with safe fallback to `ModeState`.
- */
-export const resolveActiveEncryptionDisplay = (input: {
-  readonly status?: EncryptionStatusWire | null | undefined
-  readonly modeState?: ModeState | null | undefined
-  readonly overrideTier?: EncryptionTier | null | undefined
-  readonly signedIn?: boolean | undefined
-  readonly isDesktop?: boolean | undefined
-}): ResolvedEncryptionDisplay => {
-  const status = input.status ?? null
-  let tier: EncryptionTier
-  if (input.overrideTier) {
-    tier = normalizeEncryptionTier(input.overrideTier)
-  } else if (status?.encryptionTier) {
-    tier = normalizeEncryptionTier(status.encryptionTier)
-  } else if (status?.teeAttested === true) {
-    tier = "pro_tee"
-  } else if (input.modeState) {
-    tier = resolveEncryptionTierFromMode(input.modeState, {
-      signedIn: input.signedIn,
-      isDesktop: input.isDesktop
-    })
-  } else if (status && (status.cloudKmsConfigured || status.teamCmkActive || status.kmsProvider)) {
-    tier = "pro_cloud_cmek"
-  } else {
-    tier = resolveEncryptionTierFromMode(null, {
-      signedIn: input.signedIn,
-      isDesktop: input.isDesktop
-    })
-  }
-
-  const cmekKeyId =
-    typeof status?.teamCmkKeyId === "string" && status.teamCmkKeyId.trim().length > 0
-      ? status.teamCmkKeyId.trim()
-      : undefined
-  const cmekEnabled =
-    tier === "pro_cloud_cmek" && (status?.teamCmkActive === true || cmekKeyId !== undefined)
-  const attestationLabel =
-    tier === "pro_tee" &&
-    typeof status?.attestationLabel === "string" &&
-    status.attestationLabel.trim().length > 0
-      ? status.attestationLabel.trim()
-      : undefined
-  const activeKeyEpoch =
-    typeof status?.activeKeyEpoch === "number" && Number.isFinite(status.activeKeyEpoch)
-      ? status.activeKeyEpoch
-      : null
-
-  let custodySummary: string
-  if (tier === "e2ee_pq") {
-    custodySummary =
-      activeKeyEpoch !== null
-        ? `On-device hardware key · OA3E (Epoch ${activeKeyEpoch})`
-        : "On-device hardware key · OA3E hybrid post-quantum"
-  } else if (tier === "pro_tee") {
-    const enclave = attestationLabel ?? "Verified Enclave"
-    custodySummary =
-      activeKeyEpoch !== null
-        ? `${enclave} · PQ-attested session (Epoch ${activeKeyEpoch})`
-        : `${enclave} · PQ-attested confidential enclave`
-  } else {
-    const kmsLabel = formatKmsProviderLabel(
-      status?.kmsProvider,
-      status?.cloudKmsConfigured === true
-    )
-    const parts: Array<string> = [kmsLabel]
-    if (cmekEnabled) {
-      parts.push(cmekKeyId ? `CMEK BYOK (${cmekKeyId})` : "CMEK BYOK")
-    }
-    if (activeKeyEpoch !== null) {
-      parts.push(`Epoch ${activeKeyEpoch}`)
-    }
-    custodySummary = parts.join(" · ")
-  }
-
-  return {
-    tier,
-    cmekEnabled,
-    cmekKeyId,
-    attestationLabel,
-    activeKeyEpoch,
-    custodySummary
-  }
-}
-
-const isUnmockedHappyDomFetch = (): boolean => {
-  if (typeof navigator === "undefined" || !navigator.userAgent.includes("HappyDOM")) {
-    return false
-  }
-  if (typeof fetch !== "function") return true
-  const src = Function.prototype.toString.call(fetch)
-  return src.includes("[native code]") || src.includes("happy-dom") || src.includes("Fetch")
-}
-
-const fetchEncryptionStatusHttp = async (
-  teamId?: string | null | undefined
-): Promise<{ readonly status: EncryptionStatusWire | null; readonly failed: boolean }> => {
-  if (typeof fetch !== "function" || isUnmockedHappyDomFetch()) {
-    return { status: null, failed: false }
-  }
-  const cleanTeam = typeof teamId === "string" ? teamId.trim() : ""
-  const url =
-    cleanTeam.length > 0
-      ? `/api/encryption/status?teamId=${encodeURIComponent(cleanTeam)}`
-      : "/api/encryption/status"
-  const controller = typeof AbortController === "function" ? new AbortController() : null
-  const timer =
-    controller !== null
-      ? setTimeout(() => {
-          controller.abort()
-        }, 5000)
-      : null
-  try {
-    const res = await fetch(url, {
-      method: "GET",
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { accept: "application/json" },
-      ...(controller ? { signal: controller.signal } : {})
-    })
-    if (!res.ok) {
-      return { status: null, failed: true }
-    }
-    const raw: unknown = await res.json()
-    const decoded = Schema.decodeUnknownSync(EncryptionStatusWireSchema)(raw)
-    return { status: decoded, failed: false }
-  } catch {
-    return { status: null, failed: true }
-  } finally {
-    if (timer !== null) {
-      clearTimeout(timer)
-    }
-  }
-}
-
-const FetchEncryptionStatusCommand = Command.make(
-  "openagents/FetchEncryptionStatus",
-  {
-    args: {
-      teamId: Schema.NullOr(Schema.String)
-    },
-    mode: "switch"
-  },
-  ({ teamId }) =>
-    Effect.promise(async () => {
-      const outcome = await fetchEncryptionStatusHttp(teamId)
-      return EncryptionSecuritySectionMessage.SettledStatus(outcome)
-    })
-)
-
-const autoFetchEncryptionStatusSubscription = Subscription.make(
-  "openagents/EncryptionStatusAutoFetch",
-  Stream.callback<EncryptionSecuritySectionMessage>((queue) =>
-    Effect.sync(() => {
-      Queue.offerUnsafe(queue, EncryptionSecuritySectionMessage.AutoFetchTriggered())
-    })
-  )
-)
-
-/**
- * Truthful Workspace Encryption & Security panel (`RFC-001` §2.3).
- * Fetches live KMS/CMEK status from `GET /api/encryption/status` when signed in,
- * with safe fallback to `ModeState` (`e2ee_pq` vs `pro_cloud_cmek`), and renders
- * the canonical `@openagentsinc/ui` `EncryptionTierBadge`.
+ * Interactive Workspace Encryption, Passkey PRF / Recovery Kit E2EE Onboarding,
+ * Synced Devices Manager (SAS / QR approval + 1-click revocation & epoch rotation),
+ * Enterprise BYOK / CMEK panel, and `EncryptionTierConsentModal` (`RFC-001`).
  */
 export const EncryptionSecuritySection = Html.component({
   name: "EncryptionSecuritySection",
@@ -275,35 +57,71 @@ export const EncryptionSecuritySection = Html.component({
   restore: (model) => ({
     ...model,
     fetched: false,
+    fetchedKey: null,
     loading: false,
-    fetchFailed: false
+    fetchFailed: false,
+    busyAction: null,
+    notice: null,
+    error: null,
+    recoveryModalOpen: false,
+    approveModalOpen: false,
+    promoteConsentOpen: false
   })
 }).make({
   init: () => ({
     fetched: false,
+    fetchedKey: null,
     loading: false,
     liveStatus: null,
-    fetchFailed: false
+    fetchFailed: false,
+    e2eeSnapshot: null,
+    localOverrideTier: null,
+    busyAction: null,
+    notice: null,
+    error: null,
+    unlockTab: "passkey",
+    recoveryUnlockDraft: "",
+    recoveryModalOpen: false,
+    recoveryModalKey: null,
+    recoveryModalAcknowledged: false,
+    recoveryCopied: false,
+    qrCopied: false,
+    approveModalOpen: false,
+    approveTargetDeviceId: "",
+    approveTargetName: "",
+    approveExpectedSas: "",
+    approveSasInput: "",
+    approveQrInput: "",
+    kmsProviderDraft: "gcp_kms",
+    kmsUriDraft: "",
+    serviceAccountDraft: "",
+    promoteConsentOpen: false
   }),
   subscriptions: ({ model, props }) => {
+    const targetKey = computeEncryptionFetchKey(props)
     const shouldAutoFetch =
       typeof window !== "undefined" &&
-      props.signedIn === true &&
       props.disableAutoFetch !== true &&
-      props.initialStatus == null &&
-      !model.fetched
-    return shouldAutoFetch ? [autoFetchEncryptionStatusSubscription] : []
+      model.fetchedKey !== targetKey
+    return shouldAutoFetch ? [autoFetchEncryptionStatusSubscription(targetKey)] : []
   },
   update: {
     AutoFetchTriggered: ($) => {
-      if ($.model.fetched || $.model.loading) return $.model
+      const targetKey = computeEncryptionFetchKey($.props)
+      if ($.model.fetchedKey === targetKey || $.model.loading) return $.model
+      const includeStatus = $.props.signedIn === true && $.props.initialStatus == null
       return $.evolve({
         fetched: true,
-        loading: true,
+        fetchedKey: targetKey,
+        loading: includeStatus,
         fetchFailed: false
       }).run(
-        FetchEncryptionStatusCommand.make({
-          teamId: $.props.teamId ?? null
+        FetchStatusAndDevicesCommand.make({
+          teamId: $.props.teamId ?? null,
+          accountId: $.props.accountId ?? null,
+          signedIn: $.props.signedIn === true,
+          isDesktop: $.props.isDesktop === true,
+          includeStatus
         })
       )
     },
@@ -313,99 +131,636 @@ export const EncryptionSecuritySection = Html.component({
       return $.evolve({
         fetched: true,
         loading: true,
-        fetchFailed: false
+        fetchFailed: false,
+        error: null
       }).run(
-        FetchEncryptionStatusCommand.make({
-          teamId: $.props.teamId ?? null
+        FetchStatusAndDevicesCommand.make({
+          teamId: $.props.teamId ?? null,
+          accountId: $.props.accountId ?? null,
+          signedIn: $.props.signedIn === true,
+          isDesktop: $.props.isDesktop === true,
+          includeStatus: $.props.signedIn === true
         })
       )
     },
 
-    SettledStatus: ($, { status, failed }) =>
+    SettledStatusAndDevices: ($, { status, failed, snapshot }) =>
       $.evolve({
         loading: false,
+        busyAction: $.model.busyAction === "refresh_devices" ? null : $.model.busyAction,
         liveStatus: status ?? $.model.liveStatus,
-        fetchFailed: failed
+        fetchFailed: failed,
+        e2eeSnapshot: snapshot ?? $.model.e2eeSnapshot,
+        localOverrideTier:
+          snapshot?.isUnlocked === true && $.model.localOverrideTier === null
+            ? ("e2ee_pq" as const)
+            : $.model.localOverrideTier
+      }),
+
+    ClickedEnablePqSync: ($) => {
+      if ($.model.busyAction !== null) return $.model
+      return $.evolve({
+        busyAction: "enable_e2ee",
+        error: null,
+        notice: null
+      }).run(
+        EnablePqSyncCommand.make({
+          accountId: $.props.accountId ?? null,
+          userEmail: $.props.userEmail ?? null,
+          signedIn: $.props.signedIn === true,
+          isDesktop: $.props.isDesktop === true
+        })
+      )
+    },
+
+    SettledEnablePqSync: ($, { ok, prfBound, recoveryKeyFormatted, snapshot, message }) => {
+      if (!ok) {
+        return $.evolve({
+          busyAction: null,
+          error: message
+        })
+      }
+      return $.evolve({
+        busyAction: null,
+        e2eeSnapshot: snapshot ?? $.model.e2eeSnapshot,
+        localOverrideTier: "e2ee_pq",
+        recoveryModalOpen: recoveryKeyFormatted !== null,
+        recoveryModalKey: recoveryKeyFormatted,
+        recoveryModalAcknowledged: false,
+        recoveryCopied: false,
+        error: null,
+        notice: prfBound ? "Passkey active." : "Save kit."
+      })
+    },
+
+    ClickedOpenRecoveryModal: ($) => {
+      if ($.model.busyAction !== null) return $.model
+      if ($.model.recoveryModalKey) {
+        return $.evolve({
+          recoveryModalOpen: true,
+          recoveryModalAcknowledged: false,
+          recoveryCopied: false
+        })
+      }
+      return $.evolve({
+        busyAction: "export_recovery",
+        error: null
+      }).run(
+        ExportRecoveryKitCommand.make({
+          accountId: $.props.accountId ?? null,
+          signedIn: $.props.signedIn === true,
+          isDesktop: $.props.isDesktop === true
+        })
+      )
+    },
+
+    SettledExportRecoveryKit: ($, { ok, recoveryKeyFormatted, message }) =>
+      ok && recoveryKeyFormatted
+        ? $.evolve({
+            busyAction: null,
+            recoveryModalOpen: true,
+            recoveryModalKey: recoveryKeyFormatted,
+            recoveryModalAcknowledged: false,
+            recoveryCopied: false,
+            error: null
+          })
+        : $.evolve({
+            busyAction: null,
+            error: message
+          }),
+
+    ClosedRecoveryModal: ($) =>
+      $.evolve({
+        recoveryModalOpen: false
+      }),
+
+    ToggledRecoveryAck: ($, { checked }) =>
+      $.evolve({
+        recoveryModalAcknowledged: checked
+      }),
+
+    ClickedCopyRecoveryKey: ($) => {
+      if ($.model.recoveryModalKey) {
+        copyTextToClipboardSafe($.model.recoveryModalKey)
+      }
+      return $.evolve({ recoveryCopied: true })
+    },
+
+    ClickedDownloadRecoveryKey: ($) => {
+      if ($.model.recoveryModalKey) {
+        const body = `OpenAgents Recovery Kit\n${$.model.recoveryModalKey}\n`
+        downloadTextFileSafe("openagents-e2ee-recovery-kit.txt", body)
+      }
+      return $.model
+    },
+
+    SelectedUnlockTab: ($, { tab }) =>
+      $.evolve({
+        unlockTab: tab,
+        error: null
+      }),
+
+    ChangedRecoveryUnlockDraft: ($, { value }) =>
+      $.evolve({
+        recoveryUnlockDraft: value
+      }),
+
+    ClickedUnlockWithPasskey: ($) => {
+      if ($.model.busyAction !== null) return $.model
+      return $.evolve({
+        busyAction: "unlock_passkey",
+        error: null,
+        notice: null
+      }).run(
+        UnlockWithPasskeyCommand.make({
+          accountId: $.props.accountId ?? null,
+          signedIn: $.props.signedIn === true,
+          isDesktop: $.props.isDesktop === true
+        })
+      )
+    },
+
+    ClickedUnlockWithRecovery: ($) => {
+      if ($.model.busyAction !== null) return $.model
+      return $.evolve({
+        busyAction: "unlock_recovery",
+        error: null,
+        notice: null
+      }).run(
+        UnlockWithRecoveryCommand.make({
+          accountId: $.props.accountId ?? null,
+          signedIn: $.props.signedIn === true,
+          isDesktop: $.props.isDesktop === true,
+          recoveryKeyInput: $.model.recoveryUnlockDraft
+        })
+      )
+    },
+
+    SettledDeviceUnlock: ($, { ok, snapshot, notice, error }) =>
+      ok
+        ? $.evolve({
+            busyAction: null,
+            e2eeSnapshot: snapshot ?? $.model.e2eeSnapshot,
+            localOverrideTier: "e2ee_pq",
+            recoveryUnlockDraft: "",
+            notice,
+            error: null
+          })
+        : $.evolve({
+            busyAction: null,
+            error
+          }),
+
+    ClickedRequestSasApproval: ($) => {
+      if ($.model.busyAction !== null) return $.model
+      return $.evolve({
+        busyAction: "request_sas",
+        error: null,
+        notice: null
+      }).run(
+        RequestSasApprovalCommand.make({
+          accountId: $.props.accountId ?? null,
+          signedIn: $.props.signedIn === true,
+          isDesktop: $.props.isDesktop === true
+        })
+      )
+    },
+
+    SettledRequestSasApproval: ($, { ok, snapshot, error }) =>
+      ok
+        ? $.evolve({
+            busyAction: null,
+            e2eeSnapshot: snapshot ?? $.model.e2eeSnapshot,
+            qrCopied: false,
+            notice: "Match SAS.",
+            error: null
+          })
+        : $.evolve({
+            busyAction: null,
+            error
+          }),
+
+    ClickedCopyPendingQr: ($) => {
+      const qr = $.model.e2eeSnapshot?.pendingQrString
+      if (qr) copyTextToClipboardSafe(qr)
+      return $.evolve({ qrCopied: true })
+    },
+
+    ClickedCompleteSasApproval: ($) => {
+      if ($.model.busyAction !== null) return $.model
+      return $.evolve({
+        busyAction: "complete_sas",
+        error: null,
+        notice: null
+      }).run(
+        CompleteSasApprovalCommand.make({
+          accountId: $.props.accountId ?? null,
+          signedIn: $.props.signedIn === true,
+          isDesktop: $.props.isDesktop === true
+        })
+      )
+    },
+
+    ClickedRefreshDevices: ($) => {
+      if ($.model.busyAction !== null) return $.model
+      return $.evolve({
+        busyAction: "refresh_devices",
+        error: null
+      }).run(
+        FetchStatusAndDevicesCommand.make({
+          teamId: $.props.teamId ?? null,
+          accountId: $.props.accountId ?? null,
+          signedIn: $.props.signedIn === true,
+          isDesktop: $.props.isDesktop === true,
+          includeStatus: false
+        })
+      )
+    },
+
+    OpenedApproveDeviceModal: ($, { deviceId, name, sasCode }) =>
+      $.evolve({
+        approveModalOpen: true,
+        approveTargetDeviceId: deviceId,
+        approveTargetName: name,
+        approveExpectedSas: sasCode,
+        approveSasInput: sasCode,
+        approveQrInput: "",
+        error: null
+      }),
+
+    OpenedQrScannerModal: ($) =>
+      $.evolve({
+        approveModalOpen: true,
+        approveTargetDeviceId: "",
+        approveTargetName: "",
+        approveExpectedSas: "",
+        approveSasInput: "",
+        approveQrInput: "",
+        error: null
+      }),
+
+    ClosedApproveDeviceModal: ($) =>
+      $.evolve({
+        approveModalOpen: false
+      }),
+
+    ChangedApproveSasInput: ($, { value }) =>
+      $.evolve({
+        approveSasInput: value
+      }),
+
+    ChangedApproveQrInput: ($, { value }) =>
+      $.evolve({
+        approveQrInput: value
+      }),
+
+    ClickedConfirmApproveDevice: ($) => {
+      if ($.model.busyAction !== null) return $.model
+      return $.evolve({
+        busyAction: "approve_device",
+        error: null
+      }).run(
+        ApproveDeviceCommand.make({
+          accountId: $.props.accountId ?? null,
+          signedIn: $.props.signedIn === true,
+          isDesktop: $.props.isDesktop === true,
+          targetDeviceId: $.model.approveTargetDeviceId,
+          expectedSasCode: $.model.approveSasInput,
+          qrString: $.model.approveQrInput
+        })
+      )
+    },
+
+    SettledApproveDevice: ($, { ok, approvedDeviceId, snapshot, error }) =>
+      ok
+        ? $.evolve({
+            busyAction: null,
+            approveModalOpen: false,
+            approveSasInput: "",
+            approveQrInput: "",
+            e2eeSnapshot: snapshot ?? $.model.e2eeSnapshot,
+            notice: `Approved ${approvedDeviceId ?? ""}.`,
+            error: null
+          })
+        : $.evolve({
+            busyAction: null,
+            error
+          }),
+
+    ClickedRemoveDevice: ($, { deviceId }) => {
+      if ($.model.busyAction !== null) return $.model
+      return $.evolve({
+        busyAction: `remove_${deviceId}`,
+        error: null,
+        notice: null
+      }).run(
+        RemoveDeviceCommand.make({
+          accountId: $.props.accountId ?? null,
+          signedIn: $.props.signedIn === true,
+          isDesktop: $.props.isDesktop === true,
+          targetDeviceId: deviceId
+        })
+      )
+    },
+
+    SettledRemoveDevice: ($, { ok, newEpoch, snapshot, error }) =>
+      ok
+        ? $.evolve({
+            busyAction: null,
+            e2eeSnapshot: snapshot ?? $.model.e2eeSnapshot,
+            notice: `Epoch ${newEpoch ?? ""}.`,
+            error: null
+          })
+        : $.evolve({
+            busyAction: null,
+            error
+          }),
+
+    PickedKmsProvider: ($, { provider }) =>
+      $.evolve({
+        kmsProviderDraft: provider
+      }),
+
+    ChangedKmsUri: ($, { value }) =>
+      $.evolve({
+        kmsUriDraft: value
+      }),
+
+    ChangedServiceAccount: ($, { value }) =>
+      $.evolve({
+        serviceAccountDraft: value
+      }),
+
+    ClickedActivateCmek: ($) => {
+      const teamId = ($.props.teamId ?? "").trim()
+      if ($.model.busyAction !== null || teamId.length === 0) return $.model
+      return $.evolve({
+        busyAction: "activate_cmek",
+        error: null,
+        notice: null
+      }).run(
+        ActivateTeamCmekCommand.make({
+          teamId,
+          kmsProvider: $.model.kmsProviderDraft,
+          kmsKeyResource: $.model.kmsUriDraft,
+          serviceAccountEmail: $.model.serviceAccountDraft
+        })
+      )
+    },
+
+    SettledActivateCmek: ($, { ok, cmkKeyId, status, error }) =>
+      ok
+        ? $.evolve({
+            busyAction: null,
+            liveStatus: status ?? $.model.liveStatus,
+            notice: `CMEK ${cmkKeyId ?? ""}.`,
+            error: null
+          })
+        : $.evolve({
+            busyAction: null,
+            error
+          }),
+
+    ClickedEvictCmek: ($) => {
+      const teamId = ($.props.teamId ?? "").trim()
+      if ($.model.busyAction !== null || teamId.length === 0) return $.model
+      return $.evolve({
+        busyAction: "evict_cmek",
+        error: null,
+        notice: null
+      }).run(
+        EvictTeamCmekCommand.make({ teamId })
+      )
+    },
+
+    SettledEvictCmek: ($, { ok, evictedCount, status, error }) =>
+      ok
+        ? $.evolve({
+            busyAction: null,
+            liveStatus: status ?? $.model.liveStatus,
+            notice: `Evicted ${evictedCount} DEKs.`,
+            error: null
+          })
+        : $.evolve({
+            busyAction: null,
+            error
+          }),
+
+    OpenedPromoteConsent: ($) =>
+      $.evolve({
+        promoteConsentOpen: true
+      }),
+
+    ClosedPromoteConsent: ($) =>
+      $.evolve({
+        promoteConsentOpen: false
+      }),
+
+    ConfirmedPromoteToCloud: ($) =>
+      $.evolve({
+        promoteConsentOpen: false,
+        localOverrideTier: "pro_cloud_cmek",
+        notice: "Cloud active."
       })
   },
   view: (h, model) => {
     const props = h.props
     const effectiveStatus = model.liveStatus ?? props.initialStatus ?? null
+    const effectiveSnapshot = model.e2eeSnapshot ?? props.initialE2eeSnapshot ?? null
+    const effectiveOverrideTier = model.localOverrideTier ?? props.overrideTier ?? null
     const resolved = resolveActiveEncryptionDisplay({
       status: effectiveStatus,
       modeState: props.modeState ?? null,
-      overrideTier: props.overrideTier ?? null,
+      overrideTier: effectiveOverrideTier,
+      e2eeEpoch: effectiveSnapshot?.isUnlocked ? effectiveSnapshot.unlockedEpoch : null,
       signedIn: props.signedIn,
       isDesktop: props.isDesktop
     })
 
-    return SettingsSection(h, {
-      key: "encryption-security",
-      title: "Encryption",
-      testId: "encryption-security-section",
-      rows: [
-        SettingsRow(h, {
-          key: "encryption-active-tier",
-          testId: "encryption-active-tier-row",
-          icon: resolved.tier === "e2ee_pq" ? "lock" : "shield",
-          label: "Protection tier",
-          hint: {
-            id: "encryption-active-tier-hint",
-            sentence: "Active cryptographic boundary for this workspace."
-          },
-          control: EncryptionTierBadge(h, {
+    const cleanTeamId = typeof props.teamId === "string" ? props.teamId.trim() : ""
+
+    const onboardingState = {
+      snapshot: effectiveSnapshot,
+      busyAction: model.busyAction,
+      unlockTab: model.unlockTab,
+      recoveryUnlockDraft: model.recoveryUnlockDraft,
+      recoveryModalOpen: model.recoveryModalOpen,
+      recoveryModalKey: model.recoveryModalKey,
+      recoveryModalAcknowledged: model.recoveryModalAcknowledged,
+      recoveryCopied: model.recoveryCopied,
+      qrCopied: model.qrCopied
+    }
+
+    const onboardingCb = {
+      onEnablePqSync: EncryptionSecuritySectionMessage.ClickedEnablePqSync(),
+      onOpenRecoveryModal: EncryptionSecuritySectionMessage.ClickedOpenRecoveryModal(),
+      onCloseRecoveryModal: EncryptionSecuritySectionMessage.ClosedRecoveryModal(),
+      onCopyRecoveryKey: EncryptionSecuritySectionMessage.ClickedCopyRecoveryKey(),
+      onDownloadRecoveryKey: EncryptionSecuritySectionMessage.ClickedDownloadRecoveryKey(),
+      onToggleRecoveryAck: (checked: boolean) =>
+        EncryptionSecuritySectionMessage.ToggledRecoveryAck({ checked }),
+      onSelectUnlockTab: (tab: "passkey" | "recovery" | "sas") =>
+        EncryptionSecuritySectionMessage.SelectedUnlockTab({ tab }),
+      onChangeRecoveryUnlockDraft: (value: string) =>
+        EncryptionSecuritySectionMessage.ChangedRecoveryUnlockDraft({ value }),
+      onUnlockWithPasskey: EncryptionSecuritySectionMessage.ClickedUnlockWithPasskey(),
+      onUnlockWithRecovery: EncryptionSecuritySectionMessage.ClickedUnlockWithRecovery(),
+      onRequestSasApproval: EncryptionSecuritySectionMessage.ClickedRequestSasApproval(),
+      onCopyPendingQr: EncryptionSecuritySectionMessage.ClickedCopyPendingQr(),
+      onCompleteSasApproval: EncryptionSecuritySectionMessage.ClickedCompleteSasApproval(),
+      onOpenPromoteConsent: EncryptionSecuritySectionMessage.OpenedPromoteConsent()
+    }
+
+    return h.div.class("flex flex-col gap-6").children(
+      SettingsSection(h, {
+        key: "encryption-security",
+        title: "Encryption",
+        testId: "encryption-security-section",
+        rows: [
+          SettingsRow(h, {
+            key: "encryption-active-tier",
+            testId: "encryption-active-tier-row",
+            icon: resolved.tier === "e2ee_pq" ? "lock" : "shield",
+            label: "Tier",
+            hint: {
+              id: "encryption-active-tier-hint",
+              sentence: "Active cryptographic boundary for this workspace."
+            },
+            control: EncryptionTierBadge(h, {
+              tier: resolved.tier,
+              compact: true,
+              cmekEnabled: resolved.cmekEnabled,
+              cmekKeyId: resolved.cmekKeyId,
+              attestationLabel: resolved.attestationLabel,
+              testId: "settings-encryption-tier-badge"
+            })
+          }),
+          SettingsRow(h, {
+            key: "encryption-key-custody",
+            testId: "encryption-key-custody-row",
+            label: "Custody",
+            hint: {
+              id: "encryption-key-custody-hint",
+              sentence: "Where workspace keys are held and verified."
+            },
+            control: h.div.class("flex items-center gap-2").children(
+              h.span
+                .attrs({ "data-testid": "encryption-custody-summary" })
+                .class("oa-inline-pair-muted")
+                .children(resolved.custodySummary),
+              props.signedIn === true
+                ? Button(h, {
+                    color: "secondary",
+                    variant: "ghost",
+                    size: "xs",
+                    disabled: model.loading,
+                    attrs: { "data-testid": "encryption-status-refresh-btn" },
+                    onClick: EncryptionSecuritySectionMessage.ClickedRefresh(),
+                    children: model.loading ? "…" : "Sync"
+                  })
+                : null
+            )
+          }),
+          ...renderE2eeOnboardingRows(h, onboardingState, onboardingCb)
+        ],
+        after: [
+          EncryptionTierBadge(h, {
             tier: resolved.tier,
-            compact: true,
+            compact: false,
+            showDetails: true,
             cmekEnabled: resolved.cmekEnabled,
             cmekKeyId: resolved.cmekKeyId,
             attestationLabel: resolved.attestationLabel,
-            testId: "settings-encryption-tier-badge"
+            testId: "settings-encryption-tier-details"
+          }),
+          renderE2eeUnlockDeviceCard(h, onboardingState, onboardingCb),
+          model.notice
+            ? Alert(h, {
+                color: "success",
+                title: model.notice,
+                attrs: { "data-testid": "encryption-security-notice" }
+              })
+            : null,
+          model.error
+            ? Alert(h, {
+                color: "danger",
+                title: model.error,
+                attrs: { "data-testid": "encryption-security-error" }
+              })
+            : null,
+          model.fetchFailed && effectiveStatus === null
+            ? SettingsNote(h, {
+                text: "Live KMS status unavailable; showing local tier.",
+                testId: "encryption-status-fallback-note"
+              })
+            : null,
+          EncryptionTierConsentModal(h, {
+            open: model.promoteConsentOpen,
+            fromTier: "e2ee_pq",
+            toTier: "pro_cloud_cmek",
+            targetSurface: "Cloud Sandbox / Slack",
+            cmekEnabled: resolved.cmekEnabled,
+            cmekKeyId: resolved.cmekKeyId,
+            testId: "settings-encryption-promote-consent-modal",
+            onCancel: EncryptionSecuritySectionMessage.ClosedPromoteConsent(),
+            onConfirm: EncryptionSecuritySectionMessage.ConfirmedPromoteToCloud()
           })
-        }),
-        SettingsRow(h, {
-          key: "encryption-key-custody",
-          testId: "encryption-key-custody-row",
-          label: "Key custody",
-          hint: {
-            id: "encryption-key-custody-hint",
-            sentence: "Where active encryption keys are managed and verified."
-          },
-          control: h.div.class("flex items-center gap-2").children(
-            h.span
-              .attrs({ "data-testid": "encryption-custody-summary" })
-              .class("oa-inline-pair-muted")
-              .children(resolved.custodySummary),
-            props.signedIn === true
-              ? Button(h, {
-                  color: "secondary",
-                  variant: "ghost",
-                  size: "xs",
-                  disabled: model.loading,
-                  attrs: { "data-testid": "encryption-status-refresh-btn" },
-                  onClick: EncryptionSecuritySectionMessage.ClickedRefresh(),
-                  children: model.loading ? "Checking…" : "Refresh"
-                })
-              : null
+        ]
+      }),
+      renderSyncedDevicesSection(
+        h,
+        {
+          snapshot: effectiveSnapshot,
+          busyAction: model.busyAction,
+          approveModalOpen: model.approveModalOpen,
+          approveTargetDeviceId: model.approveTargetDeviceId,
+          approveTargetName: model.approveTargetName,
+          approveExpectedSas: model.approveExpectedSas,
+          approveSasInput: model.approveSasInput,
+          approveQrInput: model.approveQrInput
+        },
+        {
+          onRefreshDevices: EncryptionSecuritySectionMessage.ClickedRefreshDevices(),
+          onOpenApproveModal: (item) =>
+            EncryptionSecuritySectionMessage.OpenedApproveDeviceModal(item),
+          onOpenQrScannerModal: EncryptionSecuritySectionMessage.OpenedQrScannerModal(),
+          onCloseApproveModal: EncryptionSecuritySectionMessage.ClosedApproveDeviceModal(),
+          onChangeApproveSasInput: (value) =>
+            EncryptionSecuritySectionMessage.ChangedApproveSasInput({ value }),
+          onChangeApproveQrInput: (value) =>
+            EncryptionSecuritySectionMessage.ChangedApproveQrInput({ value }),
+          onConfirmApproveDevice: EncryptionSecuritySectionMessage.ClickedConfirmApproveDevice(),
+          onRemoveDevice: (deviceId) =>
+            EncryptionSecuritySectionMessage.ClickedRemoveDevice({ deviceId })
+        }
+      ),
+      props.signedIn === true && cleanTeamId.length > 0
+        ? renderTeamCmekSection(
+            h,
+            {
+              teamId: cleanTeamId,
+              cmekActive: effectiveStatus?.teamCmkActive === true,
+              cmekKeyId: effectiveStatus?.teamCmkKeyId ?? null,
+              cmekStatus: effectiveStatus?.teamCmkStatus ?? null,
+              activeKeyEpoch: effectiveStatus?.activeKeyEpoch ?? null,
+              kmsProviderDraft: model.kmsProviderDraft,
+              kmsUriDraft: model.kmsUriDraft,
+              serviceAccountDraft: model.serviceAccountDraft,
+              busyAction: model.busyAction
+            },
+            {
+              onPickKmsProvider: (provider) =>
+                EncryptionSecuritySectionMessage.PickedKmsProvider({ provider }),
+              onChangeKmsUri: (value) =>
+                EncryptionSecuritySectionMessage.ChangedKmsUri({ value }),
+              onChangeServiceAccount: (value) =>
+                EncryptionSecuritySectionMessage.ChangedServiceAccount({ value }),
+              onVerifyAndActivateCmek: EncryptionSecuritySectionMessage.ClickedActivateCmek(),
+              onEvictCachedKeys: EncryptionSecuritySectionMessage.ClickedEvictCmek()
+            }
           )
-        })
-      ],
-      after: [
-        EncryptionTierBadge(h, {
-          tier: resolved.tier,
-          compact: false,
-          showDetails: true,
-          cmekEnabled: resolved.cmekEnabled,
-          cmekKeyId: resolved.cmekKeyId,
-          attestationLabel: resolved.attestationLabel,
-          testId: "settings-encryption-tier-details"
-        }),
-        model.fetchFailed && effectiveStatus === null
-          ? SettingsNote(h, {
-              text: "Showing local workspace encryption tier (live KMS status unavailable).",
-              testId: "encryption-status-fallback-note"
-            })
-          : null
-      ]
-    })
+        : null,
+      renderRecoveryKitDialog(h, onboardingState, onboardingCb)
+    )
   }
 })

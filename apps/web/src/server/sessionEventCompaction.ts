@@ -1,11 +1,17 @@
 // Firm reason: 1 (Focused SessionEventStore types, media stripping, and cold-open snapshot compaction helpers extracted to stay under 2,690-line ceiling #14418).
-import { Effect } from "effect"
+import { Effect, type Stream } from "effect"
 import {
   CC_EVENT_SCHEMA,
   foldCloudEventsToSnapshot,
+  type AccountFeedEvent,
   type CloudChatEvent,
   type CloudSyncEventInput,
-  type ConversationSummary
+  type CloudSyncReply,
+  type CloudSyncRequest,
+  type ConversationSummary,
+  type CreateConversationRequest,
+  type EncryptionTierWire,
+  type UpdateConversationMetaRequest
 } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   compactThreadSnapshotBodies,
@@ -22,7 +28,9 @@ import {
   TURN_STATE_RUNNING,
   TURN_STATE_WAITING_APPROVAL,
   type DurableTurnRecord,
-  type DurableTurnRequest
+  type DurableTurnRequest,
+  type TurnGitCheckpoint,
+  type WorkspaceCheckpoint
 } from "@openagentsinc/shared/turn-recovery.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 
@@ -30,9 +38,18 @@ export class EventStoreError {
   readonly _tag = "EventStoreError"
   readonly status: number
   readonly message: string
-  constructor(message: string, status = 500) {
+  readonly code?: string | undefined
+  readonly cause?: unknown
+
+  constructor(
+    message: string,
+    status = 500,
+    opts?: { readonly code?: string | undefined; readonly cause?: unknown }
+  ) {
     this.message = message
     this.status = status
+    if (opts?.code !== undefined) this.code = opts.code
+    if (opts?.cause !== undefined) this.cause = opts.cause
   }
 }
 
@@ -76,6 +93,15 @@ export const buildCloudEvent = (
     workspace: input.workspace ?? "",
     usage: input.event.usage ?? null,
     stopReason: input.event.stopReason ?? "",
+    ...(input.event.encryptionTier !== undefined
+      ? { encryptionTier: input.event.encryptionTier }
+      : {}),
+    ...(input.event.keyEpoch !== undefined ? { keyEpoch: input.event.keyEpoch } : {}),
+    ...(input.event.ciphertextEnvelope !== undefined
+      ? { ciphertextEnvelope: input.event.ciphertextEnvelope }
+      : {}),
+    ...(input.event.deviceId !== undefined ? { deviceId: input.event.deviceId } : {}),
+    ...(input.event.deviceOpSeq !== undefined ? { deviceOpSeq: input.event.deviceOpSeq } : {}),
     createdAtMs: input.event.createdAtMs ?? Date.now()
   }
   return built.kind === "tool_result" ? stripStoredToolOutputMedia(built) : built
@@ -383,3 +409,198 @@ export const loadConversationSnapshot = (
       compacted: true
     }
   })
+
+export interface RawStoredSessionInspection {
+  readonly conversation: ConversationSummary | null
+  readonly turns: ReadonlyArray<DurableTurnRecord>
+  readonly events: ReadonlyArray<CloudChatEvent>
+}
+
+export interface SessionEventStoreApi {
+  readonly mode: "convex" | "memory"
+  readonly ensureConversation: (
+    account: string,
+    conversationId: string,
+    defaults?: {
+      readonly title?: string | undefined
+      readonly triageSummary?: string | undefined
+      readonly blockedQuestion?: string | undefined
+      readonly encryptionTier?: EncryptionTierWire | undefined
+      readonly keyEpoch?: number | undefined
+      readonly ciphertextEnvelope?: string | undefined
+      readonly deviceId?: string | undefined
+      readonly workspace?: string | undefined
+      readonly sourceDevice?: string | undefined
+      readonly teamId?: string | undefined
+      readonly projectId?: string | undefined
+      readonly isShared?: boolean | undefined
+      readonly executionTarget?: "cloud" | "desktop" | undefined
+      readonly desktopHostId?: string | undefined
+      readonly branchName?: string | undefined
+      readonly archivedAtMs?: number | undefined
+      readonly settledAtMs?: number | undefined
+      readonly snoozedUntilMs?: number | undefined
+      readonly autoSettleOptOut?: boolean | undefined
+      readonly forkedFromConversationId?: string | undefined
+      readonly forkedAtTurnId?: string | undefined
+      readonly lastReadAtMs?: number | undefined
+      readonly unread?: boolean | undefined
+      readonly parentSessionId?: string | undefined
+      readonly isSideChat?: boolean | undefined
+    }
+  ) => Effect.Effect<ConversationSummary, EventStoreError>
+  readonly createConversation: (
+    account: string,
+    req: CreateConversationRequest
+  ) => Effect.Effect<ConversationSummary, EventStoreError>
+  readonly listConversations: (
+    account: string,
+    opts?: {
+      readonly includeArchived?: boolean | undefined
+      readonly limit?: number | undefined
+      readonly teamId?: string | undefined
+      readonly projectId?: string | undefined
+    }
+  ) => Effect.Effect<ReadonlyArray<ConversationSummary>, EventStoreError>
+  readonly getConversation: (
+    account: string,
+    conversationId: string
+  ) => Effect.Effect<ConversationSummary | null, EventStoreError>
+  readonly updateConversationMeta: (
+    account: string,
+    conversationId: string,
+    patch: UpdateConversationMetaRequest
+  ) => Effect.Effect<ConversationSummary, EventStoreError>
+  readonly appendEvent: (
+    account: string,
+    input: AppendEventInput
+  ) => Effect.Effect<CloudChatEvent, EventStoreError>
+  readonly listEvents: (
+    account: string,
+    conversationId: string,
+    afterEventId?: number | undefined,
+    limit?: number | undefined
+  ) => Effect.Effect<ReadonlyArray<CloudChatEvent>, EventStoreError>
+  readonly subscribeConversation: (
+    account: string,
+    conversationId: string,
+    afterEventId?: number | undefined
+  ) => Effect.Effect<Stream.Stream<CloudChatEvent>, EventStoreError>
+  readonly subscribeAccount: (
+    account: string,
+    afterId?: number | undefined
+  ) => Effect.Effect<Stream.Stream<AccountFeedEvent>, EventStoreError>
+  readonly applySync: (
+    account: string,
+    req: CloudSyncRequest
+  ) => Effect.Effect<CloudSyncReply, EventStoreError>
+  readonly recordTurnStart: (
+    account: string,
+    input: RecordTurnStartInput
+  ) => Effect.Effect<DurableTurnRecord, EventStoreError>
+  readonly markTurnStopRequested: (
+    account: string,
+    conversationId: string,
+    turnId?: string | undefined
+  ) => Effect.Effect<boolean, EventStoreError>
+  readonly saveTurnCheckpoint: (
+    account: string,
+    turnId: string,
+    checkpoint: WorkspaceCheckpoint
+  ) => Effect.Effect<boolean, EventStoreError>
+  readonly updateTurnState: (
+    account: string,
+    turnId: string,
+    patch: {
+      readonly state?: number | undefined
+      readonly stopReason?: string | undefined
+      readonly error?: string | undefined
+      readonly output?: string | undefined
+      readonly updatedAtMs?: number | undefined
+    }
+  ) => Effect.Effect<boolean, EventStoreError>
+  readonly getLatestTurn: (
+    account: string,
+    conversationId: string
+  ) => Effect.Effect<DurableTurnRecord | null, EventStoreError>
+  readonly listTurns: (
+    account: string,
+    conversationId: string,
+    opts?: { readonly includeRolledBack?: boolean | undefined } | undefined
+  ) => Effect.Effect<ReadonlyArray<DurableTurnRecord>, EventStoreError>
+  readonly saveTurnGitCheckpoint: (
+    account: string,
+    turnId: string,
+    checkpointRef: string,
+    gitCheckpoint: TurnGitCheckpoint
+  ) => Effect.Effect<boolean, EventStoreError>
+  readonly rewindConversation: (
+    account: string,
+    conversationId: string,
+    targetOrdinal: number
+  ) => Effect.Effect<
+    {
+      readonly targetOrdinal: number
+      readonly rolledBackTurnIds: ReadonlyArray<string>
+      readonly prunedRefs: ReadonlyArray<string>
+      readonly deletedEvents: number
+      readonly lastEventSeq: number
+    },
+    EventStoreError
+  >
+  readonly listRecoverableTurns: (opts?: {
+    readonly nowMs?: number | undefined
+    readonly maxAgeMs?: number | undefined
+    readonly maxAttempts?: number | undefined
+    readonly limit?: number | undefined
+  }) => Effect.Effect<ReadonlyArray<DurableTurnRecord>, EventStoreError>
+  readonly claimTurnForResume: (
+    account: string,
+    turnId: string,
+    opts: {
+      readonly reason: string
+      readonly nowMs?: number | undefined
+      readonly maxAttempts?: number | undefined
+      readonly cooldownMs?: number | undefined
+    }
+  ) => Effect.Effect<ClaimTurnResumeResult, EventStoreError>
+  readonly forkConversation: (
+    account: string,
+    sourceConversationId: string,
+    opts?: ForkConversationOptions | undefined
+  ) => Effect.Effect<ForkConversationResult, EventStoreError>
+  readonly autoSettleInactiveConversations: (
+    account: string,
+    opts?: {
+      readonly nowMs?: number | undefined
+      readonly inactiveDays?: number | undefined
+      readonly limit?: number | undefined
+    } | undefined
+  ) => Effect.Effect<AutoSettleResult, EventStoreError>
+  readonly autoSettleByPrMerge: (
+    account: string,
+    opts: {
+      readonly conversationId?: string | undefined
+      readonly branchName?: string | undefined
+      readonly projectId?: string | undefined
+      readonly nowMs?: number | undefined
+    }
+  ) => Effect.Effect<AutoSettleResult, EventStoreError>
+  readonly searchConversations: (
+    account: string,
+    query: string,
+    opts?: {
+      readonly includeArchived?: boolean | undefined
+      readonly limit?: number | undefined
+    } | undefined
+  ) => Effect.Effect<ReadonlyArray<ConversationSearchHit>, EventStoreError>
+  readonly getConversationSnapshot?: (
+    account: string,
+    conversationId: string,
+    opts?: LoadConversationSnapshotOptions | undefined
+  ) => Effect.Effect<LoadedConversationSnapshotResult | null, EventStoreError>
+  readonly getRawStoredForInspection?: (
+    account: string,
+    conversationId: string
+  ) => Effect.Effect<RawStoredSessionInspection>
+}

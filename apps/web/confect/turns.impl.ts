@@ -779,6 +779,13 @@ const updateTurnStateInternal = FunctionImpl.make(
     }),
 );
 
+const getTurnInternal = FunctionImpl.make(
+  schema,
+  snapshotsSpec,
+  "getTurnInternal",
+  ({ accountId, turnId }) => findAccessibleTurnDoc(accountId, turnId, false),
+);
+
 const getLatestTurnInternal = FunctionImpl.make(
   schema,
   snapshotsSpec,
@@ -1023,6 +1030,7 @@ export const snapshotsTurnsInternalLayer = Layer.mergeAll(
   markTurnStopRequestedInternal,
   saveTurnCheckpointInternal,
   updateTurnStateInternal,
+  getTurnInternal,
   getLatestTurnInternal,
   listTurnsInternal,
   saveTurnGitCheckpointInternal,

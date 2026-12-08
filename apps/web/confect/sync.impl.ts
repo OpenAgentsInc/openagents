@@ -863,13 +863,15 @@ const applySyncInternal = FunctionImpl.make(
         const isEncryptedEvent =
           ev.ciphertextEnvelope !== undefined ||
           ev.encryptionTier === "e2ee_pq" ||
-          effectiveEncryptionTier === "e2ee_pq";
+          effectiveEncryptionTier === "e2ee_pq" ||
+          t.startsWith("oa_v2:");
         const prevItem = items[items.length - 1];
         if (
           !isEncryptedEvent &&
           (ev.kind === "text_delta" || ev.kind === "thinking_delta") &&
           prevItem !== undefined &&
           prevItem.ciphertextEnvelope === undefined &&
+          !prevItem.text.startsWith("oa_v2:") &&
           prevItem.kind === ev.kind &&
           prevItem.costMsat === evCostMsat &&
           d.length === 0 &&

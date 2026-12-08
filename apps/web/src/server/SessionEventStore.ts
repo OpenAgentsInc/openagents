@@ -3,12 +3,10 @@ import {
   ConvexAdminClient,
   type ConvexAdminClientApi,
   type ConvexAdminClientConfig,
-  type ConvexAdminError,
   resolveConvexAdminEnv
 } from "./ConvexAdminClient.ts"
 import {
   CC_ACCT_EVENT_SCHEMA,
-  CC_EVENT_SCHEMA,
   CC_SYNC_REPLY_SCHEMA,
   foldCloudEventsToSnapshot,
   isComputeValid,
@@ -19,10 +17,7 @@ import {
   type CloudChatEvent,
   type CloudSyncEventInput,
   type CloudSyncReply,
-  type CloudSyncRequest,
-  type ConversationSummary,
-  type CreateConversationRequest,
-  type UpdateConversationMetaRequest
+  type ConversationSummary
 } from "@openagentsinc/shared/cloud-wire.ts"
 import {
   AUTO_SETTLE_DEFAULT_INACTIVE_DAYS,
@@ -34,7 +29,6 @@ import {
   shouldAutoWakeThread
 } from "@openagentsinc/shared/thread-hygiene.ts"
 import { canonicalSyncDigest } from "@openagentsinc/shared/sync-digest.ts"
-import { stripStoredToolOutputMedia } from "@openagentsinc/shared/snapshot-compaction.ts"
 import {
   AUTO_RESUME_COOLDOWN_MS,
   AUTO_RESUME_MAX_AGE_MS,
@@ -46,10 +40,7 @@ import {
   TURN_STATE_RUNNING,
   TURN_STATE_WAITING_APPROVAL,
   type DurableTurnRecord,
-  type DurableTurnRequest,
-  type TurnCheckpointSnapshot,
-  type TurnGitCheckpoint,
-  type WorkspaceCheckpoint
+  type TurnCheckpointSnapshot
 } from "@openagentsinc/shared/turn-recovery.ts"
 import {
   buildCloudEvent,
@@ -66,8 +57,31 @@ import {
   type ForkConversationResult,
   type LoadConversationSnapshotOptions,
   type LoadedConversationSnapshotResult,
-  type RecordTurnStartInput
+  type RawStoredSessionInspection,
+  type RecordTurnStartInput,
+  type SessionEventStoreApi
 } from "./sessionEventCompaction.ts"
+import {
+  ConvexTenantDekStore,
+  EncryptionKeyService,
+  makeEncryptionKeyService
+} from "./crypto/EncryptionKeyService.ts"
+import {
+  decryptConversationStrings,
+  decryptDurableTurnRequest,
+  decryptSessionFieldString,
+  decryptTurnEventStrings,
+  decryptTurnSnapshotPayload,
+  encryptConversationStrings,
+  encryptDurableTurnRequest,
+  encryptSessionFieldString,
+  encryptTurnEventStrings,
+  encryptTurnGitCheckpointPayload,
+  encryptWorkspaceCheckpointPayload,
+  type SessionEventStoreOptions,
+  type SessionTenantContext
+} from "./sessionEventCrypto.ts"
+import { buildConvexSessionEventStoreApi } from "./sessionEventConvex.ts"
 
 export {
   EventStoreError,
@@ -82,186 +96,10 @@ export {
   type ForkConversationResult,
   type LoadConversationSnapshotOptions,
   type LoadedConversationSnapshotResult,
-  type RecordTurnStartInput
-}
-
-export interface SessionEventStoreApi {
-  readonly mode: "convex" | "memory"
-  readonly ensureConversation: (
-    account: string,
-    conversationId: string,
-    defaults?: {
-      readonly title?: string | undefined
-      readonly workspace?: string | undefined
-      readonly sourceDevice?: string | undefined
-      readonly teamId?: string | undefined
-      readonly projectId?: string | undefined
-      readonly isShared?: boolean | undefined
-      readonly executionTarget?: "cloud" | "desktop" | undefined
-      readonly desktopHostId?: string | undefined
-      readonly branchName?: string | undefined
-      readonly archivedAtMs?: number | undefined
-      readonly settledAtMs?: number | undefined
-      readonly snoozedUntilMs?: number | undefined
-      readonly autoSettleOptOut?: boolean | undefined
-      readonly forkedFromConversationId?: string | undefined
-      readonly forkedAtTurnId?: string | undefined
-      readonly lastReadAtMs?: number | undefined
-      readonly unread?: boolean | undefined
-      readonly parentSessionId?: string | undefined
-      readonly isSideChat?: boolean | undefined
-    }
-  ) => Effect.Effect<ConversationSummary, EventStoreError>
-  readonly createConversation: (
-    account: string,
-    req: CreateConversationRequest
-  ) => Effect.Effect<ConversationSummary, EventStoreError>
-  readonly listConversations: (
-    account: string,
-    opts?: {
-      readonly includeArchived?: boolean | undefined
-      readonly limit?: number | undefined
-      readonly teamId?: string | undefined
-      readonly projectId?: string | undefined
-    }
-  ) => Effect.Effect<ReadonlyArray<ConversationSummary>, EventStoreError>
-  readonly getConversation: (
-    account: string,
-    conversationId: string
-  ) => Effect.Effect<ConversationSummary | null, EventStoreError>
-  readonly updateConversationMeta: (
-    account: string,
-    conversationId: string,
-    patch: UpdateConversationMetaRequest
-  ) => Effect.Effect<ConversationSummary, EventStoreError>
-  readonly appendEvent: (
-    account: string,
-    input: AppendEventInput
-  ) => Effect.Effect<CloudChatEvent, EventStoreError>
-  readonly listEvents: (
-    account: string,
-    conversationId: string,
-    afterEventId?: number | undefined,
-    limit?: number | undefined
-  ) => Effect.Effect<ReadonlyArray<CloudChatEvent>, EventStoreError>
-  readonly subscribeConversation: (
-    account: string,
-    conversationId: string,
-    afterEventId?: number | undefined
-  ) => Effect.Effect<Stream.Stream<CloudChatEvent>, EventStoreError>
-  readonly subscribeAccount: (
-    account: string,
-    afterId?: number | undefined
-  ) => Effect.Effect<Stream.Stream<AccountFeedEvent>, EventStoreError>
-  readonly applySync: (
-    account: string,
-    req: CloudSyncRequest
-  ) => Effect.Effect<CloudSyncReply, EventStoreError>
-  readonly recordTurnStart: (
-    account: string,
-    input: RecordTurnStartInput
-  ) => Effect.Effect<DurableTurnRecord, EventStoreError>
-  readonly markTurnStopRequested: (
-    account: string,
-    conversationId: string,
-    turnId?: string | undefined
-  ) => Effect.Effect<boolean, EventStoreError>
-  readonly saveTurnCheckpoint: (
-    account: string,
-    turnId: string,
-    checkpoint: WorkspaceCheckpoint
-  ) => Effect.Effect<boolean, EventStoreError>
-  readonly updateTurnState: (
-    account: string,
-    turnId: string,
-    patch: {
-      readonly state?: number | undefined
-      readonly stopReason?: string | undefined
-      readonly error?: string | undefined
-      readonly output?: string | undefined
-      readonly updatedAtMs?: number | undefined
-    }
-  ) => Effect.Effect<boolean, EventStoreError>
-  readonly getLatestTurn: (
-    account: string,
-    conversationId: string
-  ) => Effect.Effect<DurableTurnRecord | null, EventStoreError>
-  readonly listTurns: (
-    account: string,
-    conversationId: string,
-    opts?: { readonly includeRolledBack?: boolean | undefined } | undefined
-  ) => Effect.Effect<ReadonlyArray<DurableTurnRecord>, EventStoreError>
-  readonly saveTurnGitCheckpoint: (
-    account: string,
-    turnId: string,
-    checkpointRef: string,
-    gitCheckpoint: TurnGitCheckpoint
-  ) => Effect.Effect<boolean, EventStoreError>
-  readonly rewindConversation: (
-    account: string,
-    conversationId: string,
-    targetOrdinal: number
-  ) => Effect.Effect<
-    {
-      readonly targetOrdinal: number
-      readonly rolledBackTurnIds: ReadonlyArray<string>
-      readonly prunedRefs: ReadonlyArray<string>
-      readonly deletedEvents: number
-      readonly lastEventSeq: number
-    },
-    EventStoreError
-  >
-  readonly listRecoverableTurns: (opts?: {
-    readonly nowMs?: number | undefined
-    readonly maxAgeMs?: number | undefined
-    readonly maxAttempts?: number | undefined
-    readonly limit?: number | undefined
-  }) => Effect.Effect<ReadonlyArray<DurableTurnRecord>, EventStoreError>
-  readonly claimTurnForResume: (
-    account: string,
-    turnId: string,
-    opts: {
-      readonly reason: string
-      readonly nowMs?: number | undefined
-      readonly maxAttempts?: number | undefined
-      readonly cooldownMs?: number | undefined
-    }
-  ) => Effect.Effect<ClaimTurnResumeResult, EventStoreError>
-  readonly forkConversation: (
-    account: string,
-    sourceConversationId: string,
-    opts?: ForkConversationOptions | undefined
-  ) => Effect.Effect<ForkConversationResult, EventStoreError>
-  readonly autoSettleInactiveConversations: (
-    account: string,
-    opts?: {
-      readonly nowMs?: number | undefined
-      readonly inactiveDays?: number | undefined
-      readonly limit?: number | undefined
-    } | undefined
-  ) => Effect.Effect<AutoSettleResult, EventStoreError>
-  readonly autoSettleByPrMerge: (
-    account: string,
-    opts: {
-      readonly conversationId?: string | undefined
-      readonly branchName?: string | undefined
-      readonly projectId?: string | undefined
-      readonly nowMs?: number | undefined
-    }
-  ) => Effect.Effect<AutoSettleResult, EventStoreError>
-  readonly searchConversations: (
-    account: string,
-    query: string,
-    opts?: {
-      readonly includeArchived?: boolean | undefined
-      readonly limit?: number | undefined
-    } | undefined
-  ) => Effect.Effect<ReadonlyArray<ConversationSearchHit>, EventStoreError>
-  readonly getConversationSnapshot?: (
-    account: string,
-    conversationId: string,
-    opts?: LoadConversationSnapshotOptions | undefined
-  ) => Effect.Effect<LoadedConversationSnapshotResult | null, EventStoreError>
+  type RawStoredSessionInspection,
+  type RecordTurnStartInput,
+  type SessionEventStoreApi,
+  type SessionEventStoreOptions
 }
 
 export class SessionEventStore extends Context.Service<
@@ -270,10 +108,11 @@ export class SessionEventStore extends Context.Service<
 >()("openagents/SessionEventStore") {
   /**
    * Complete in-memory canonical event store with exact idempotency, cursor replay,
-   * and live pubsub semantics — zero external DB required for dev, tests, or preview deploys.
+   * live pubsub semantics, and optional VaultCryptoV2 / Cloud KMS / Team CMEK at-rest encryption.
    */
-  static readonly layerMemory = Layer.effect(
-    SessionEventStore,
+  static readonly makeMemoryEffect = (
+    options?: SessionEventStoreOptions
+  ): Effect.Effect<SessionEventStoreApi> =>
     Effect.gen(function*() {
       const conversations = new Map<string, ConversationSummary>()
       const eventsByConv = new Map<string, Array<CloudChatEvent>>()
@@ -429,6 +268,85 @@ export class SessionEventStore extends Context.Service<
         return null
       }
 
+      const convTenantCtx = (c: ConversationSummary): SessionTenantContext => ({
+        accountId: c.account,
+        teamId: c.teamId,
+        encryptionTier: c.encryptionTier,
+        ciphertextEnvelope: c.ciphertextEnvelope
+      })
+
+      const hydrateMemoryConv = (
+        c: ConversationSummary
+      ): Effect.Effect<ConversationSummary, EventStoreError> =>
+        decryptConversationStrings(options, convTenantCtx(c), c.id, {
+          title: c.title,
+          triageSummary: c.triageSummary,
+          blockedQuestion: c.blockedQuestion
+        }).pipe(
+          Effect.map((dec) => ({
+            ...c,
+            title: dec.title,
+            ...(dec.triageSummary !== undefined ? { triageSummary: dec.triageSummary } : {}),
+            ...(dec.blockedQuestion !== undefined ? { blockedQuestion: dec.blockedQuestion } : {})
+          }))
+        )
+
+      const hydrateMemoryEvent = (
+        ev: CloudChatEvent,
+        ctx: SessionTenantContext
+      ): Effect.Effect<CloudChatEvent, EventStoreError> =>
+        decryptTurnEventStrings(
+          options,
+          {
+            ...ctx,
+            encryptionTier: ev.encryptionTier ?? ctx.encryptionTier,
+            ciphertextEnvelope: ev.ciphertextEnvelope ?? ctx.ciphertextEnvelope
+          },
+          ev.conversation,
+          ev.turn,
+          {
+            text: ev.text,
+            toolArgs: ev.toolArgs,
+            diff: ev.diff
+          }
+        ).pipe(
+          Effect.map((dec) => ({
+            ...ev,
+            text: dec.text,
+            toolArgs: dec.toolArgs,
+            diff: dec.diff
+          }))
+        )
+
+      const hydrateMemoryTurn = (
+        rec: DurableTurnRecord,
+        ctx: SessionTenantContext
+      ): Effect.Effect<DurableTurnRecord, EventStoreError> =>
+        Effect.gen(function*() {
+          const reqWs = yield* decryptDurableTurnRequest(
+            options,
+            ctx,
+            rec.id,
+            rec.request,
+            rec.workspace
+          )
+          const snap = yield* decryptTurnSnapshotPayload(options, ctx, rec.id, rec.snapshot)
+          const errText = yield* decryptSessionFieldString(options, {
+            tableName: "turns",
+            ctx,
+            recordId: rec.id,
+            subPurpose: "error",
+            stored: rec.error
+          })
+          return {
+            ...rec,
+            request: reqWs.request,
+            workspace: reqWs.workspace,
+            snapshot: snap,
+            error: errText
+          }
+        })
+
       const ensureConversation: SessionEventStoreApi["ensureConversation"] = (
         account,
         conversationId,
@@ -436,7 +354,7 @@ export class SessionEventStore extends Context.Service<
       ) =>
         Effect.gen(function*() {
           const found = findMemoryConversation(account, conversationId)
-          if (found) return found.conv
+          if (found) return yield* hydrateMemoryConv(found.conv)
           const key = convKey(account, conversationId)
           const now = Date.now()
           const cleanTeamId = defaults?.teamId?.trim() || undefined
@@ -446,11 +364,36 @@ export class SessionEventStore extends Context.Service<
           const cleanForkFrom = defaults?.forkedFromConversationId?.trim() || undefined
           const cleanForkTurn = defaults?.forkedAtTurnId?.trim() || undefined
           const cleanParentSession = defaults?.parentSessionId?.trim() || undefined
-          const created: ConversationSummary = {
+          const ctx: SessionTenantContext = {
+            accountId: account,
+            teamId: cleanTeamId,
+            encryptionTier: defaults?.encryptionTier,
+            ciphertextEnvelope: defaults?.ciphertextEnvelope
+          }
+          const encFields = yield* encryptConversationStrings(options, ctx, conversationId, {
+            title: defaults?.title ?? "",
+            triageSummary: defaults?.triageSummary,
+            blockedQuestion: defaults?.blockedQuestion
+          })
+          const stored: ConversationSummary = {
             id: conversationId,
             account,
             revision: 1,
-            title: defaults?.title ?? "",
+            title: encFields.title ?? "",
+            ...(typeof encFields.triageSummary === "string"
+              ? { triageSummary: encFields.triageSummary }
+              : {}),
+            ...(typeof encFields.blockedQuestion === "string"
+              ? { blockedQuestion: encFields.blockedQuestion }
+              : {}),
+            ...(defaults?.encryptionTier !== undefined
+              ? { encryptionTier: defaults.encryptionTier }
+              : {}),
+            ...(defaults?.keyEpoch !== undefined ? { keyEpoch: defaults.keyEpoch } : {}),
+            ...(defaults?.ciphertextEnvelope !== undefined
+              ? { ciphertextEnvelope: defaults.ciphertextEnvelope }
+              : {}),
+            ...(defaults?.deviceId !== undefined ? { deviceId: defaults.deviceId } : {}),
             sourceDevice: defaults?.sourceDevice ?? "web",
             workspace: defaults?.workspace ?? "",
             ...(cleanTeamId !== undefined ? { teamId: cleanTeamId } : {}),
@@ -477,10 +420,11 @@ export class SessionEventStore extends Context.Service<
             createdAtMs: now,
             updatedAtMs: now
           }
-          conversations.set(key, created)
+          conversations.set(key, stored)
           eventsByConv.set(key, [])
-          yield* emitAccountEvent(account, created, "conversation_created")
-          return created
+          const hydrated = yield* hydrateMemoryConv(stored)
+          yield* emitAccountEvent(account, hydrated, "conversation_created")
+          return hydrated
         })
 
       const appendEvent: SessionEventStoreApi["appendEvent"] = (account, input) =>
@@ -507,6 +451,7 @@ export class SessionEventStore extends Context.Service<
             workspace: input.workspace,
             sourceDevice: input.sourceDevice
           })
+          const rawConv = conversations.get(convKey(conv.account, conv.id)) ?? conv
           const ownerAccount = conv.account
           const resolvedConversationId = conv.id
           const key = convKey(ownerAccount, resolvedConversationId)
@@ -521,8 +466,30 @@ export class SessionEventStore extends Context.Service<
             compute,
             costMsat
           })
+          const evCtx: SessionTenantContext = {
+            ...convTenantCtx(rawConv),
+            encryptionTier: ev.encryptionTier ?? rawConv.encryptionTier,
+            ciphertextEnvelope: ev.ciphertextEnvelope ?? rawConv.ciphertextEnvelope
+          }
+          const encEv = yield* encryptTurnEventStrings(
+            options,
+            evCtx,
+            resolvedConversationId,
+            ev.turn,
+            {
+              text: ev.text,
+              toolArgs: ev.toolArgs,
+              diff: ev.diff
+            }
+          )
+          const storedEv: CloudChatEvent = {
+            ...ev,
+            ...(encEv.text !== undefined ? { text: encEv.text } : {}),
+            ...(encEv.toolArgs !== undefined ? { toolArgs: encEv.toolArgs } : {}),
+            ...(encEv.diff !== undefined ? { diff: encEv.diff } : {})
+          }
           const list = eventsByConv.get(key) ?? []
-          list.push(ev)
+          list.push(storedEv)
           eventsByConv.set(key, list)
 
           const isTerminal =
@@ -540,7 +507,7 @@ export class SessionEventStore extends Context.Service<
             unread: prevUnread,
             lastReadAtMs: prevLastReadAtMs,
             ...convBase
-          } = conv
+          } = rawConv
           const shouldWake = shouldAutoWakeThread({
             kind: ev.kind,
             approvalStatus: ev.approvalStatus,
@@ -558,19 +525,20 @@ export class SessionEventStore extends Context.Service<
                 ? true
                 : prevUnread
           const nextLastReadAtMs = ev.kind === "user_message" ? ev.createdAtMs : prevLastReadAtMs
-          const updatedConv: ConversationSummary = {
+          const updatedStoredConv: ConversationSummary = {
             ...convBase,
             lastEventId: ev.eventId,
             updatedAtMs: ev.createdAtMs,
-            sourceDevice: ev.sourceDevice || conv.sourceDevice,
-            workspace: ev.workspace || conv.workspace,
+            sourceDevice: ev.sourceDevice || rawConv.sourceDevice,
+            workspace: ev.workspace || rawConv.workspace,
             ...(nextActiveTurnId !== undefined ? { activeTurnId: nextActiveTurnId } : {}),
             ...(nextSnoozedUntilMs !== undefined ? { snoozedUntilMs: nextSnoozedUntilMs } : {}),
             ...(nextSettledAtMs !== undefined ? { settledAtMs: nextSettledAtMs } : {}),
             ...(nextUnread !== undefined ? { unread: nextUnread } : {}),
             ...(nextLastReadAtMs !== undefined ? { lastReadAtMs: nextLastReadAtMs } : {})
           }
-          conversations.set(key, updatedConv)
+          conversations.set(key, updatedStoredConv)
+          const updatedConv = { ...updatedStoredConv, title: conv.title }
 
           const ps = yield* getConvPubSub(ownerAccount, resolvedConversationId)
           yield* PubSub.publish(ps, ev)
@@ -615,6 +583,12 @@ export class SessionEventStore extends Context.Service<
         createConversation: (account, req) =>
           ensureConversation(account, req.id && req.id.length > 0 ? req.id : makeConversationId(), {
             title: req.title,
+            triageSummary: req.triageSummary,
+            blockedQuestion: req.blockedQuestion,
+            encryptionTier: req.encryptionTier,
+            keyEpoch: req.keyEpoch,
+            ciphertextEnvelope: req.ciphertextEnvelope,
+            deviceId: req.deviceId,
             workspace: req.workspace,
             sourceDevice: req.sourceDevice,
             teamId: req.teamId,
@@ -630,12 +604,12 @@ export class SessionEventStore extends Context.Service<
           }),
 
         listConversations: (account, opts) =>
-          Effect.sync(() => {
+          Effect.gen(function*() {
             const includeArchived = opts?.includeArchived ?? false
             const limit = Math.min(Math.max(opts?.limit ?? 100, 1), 250)
             const targetTeamId = opts?.teamId?.trim() || ""
             const targetProjectId = opts?.projectId?.trim() || ""
-            const out: Array<ConversationSummary> = []
+            const rawList: Array<ConversationSummary> = []
             for (const conv of conversations.values()) {
               if (!includeArchived && conv.archived) continue
               if (targetTeamId.length > 0) {
@@ -645,18 +619,26 @@ export class SessionEventStore extends Context.Service<
                 if (conv.teamId && conv.teamId.length > 0) continue
               }
               if (targetProjectId.length > 0 && conv.projectId !== targetProjectId) continue
-              out.push(conv)
+              rawList.push(conv)
             }
-            out.sort((a, b) => {
+            rawList.sort((a, b) => {
               if (a.pinned !== b.pinned) return a.pinned ? -1 : 1
               if (a.updatedAtMs !== b.updatedAtMs) return b.updatedAtMs - a.updatedAtMs
               return a.id.localeCompare(b.id)
             })
-            return out.slice(0, limit)
+            const sliced = rawList.slice(0, limit)
+            const out: Array<ConversationSummary> = []
+            for (const c of sliced) {
+              out.push(yield* hydrateMemoryConv(c))
+            }
+            return out
           }),
 
         getConversation: (account, conversationId) =>
-          Effect.sync(() => findMemoryConversation(account, conversationId)?.conv ?? null),
+          Effect.gen(function*() {
+            const found = findMemoryConversation(account, conversationId)
+            return found ? yield* hydrateMemoryConv(found.conv) : null
+          }),
 
         updateConversationMeta: (account, conversationId, patch) =>
           Effect.gen(function*() {
@@ -725,12 +707,49 @@ export class SessionEventStore extends Context.Service<
               executionTarget: _prevExecutionTarget,
               desktopHostId: _prevDesktopHostId,
               branchName: _prevBranchName,
+              triageSummary: _prevTriageSummary,
+              blockedQuestion: _prevBlockedQuestion,
               ...existingRest
             } = existing
-            const updated: ConversationSummary = {
+            const nextEncryptionTier =
+              patch.encryptionTier !== undefined ? patch.encryptionTier : existing.encryptionTier
+            const nextCiphertextEnvelope =
+              patch.ciphertextEnvelope !== undefined
+                ? patch.ciphertextEnvelope
+                : existing.ciphertextEnvelope
+            const metaCtx: SessionTenantContext = {
+              accountId: existing.account,
+              teamId: nextTeamId,
+              encryptionTier: nextEncryptionTier,
+              ciphertextEnvelope: nextCiphertextEnvelope
+            }
+            const encFields = yield* encryptConversationStrings(options, metaCtx, conversationId, {
+              title: patch.title,
+              triageSummary: patch.triageSummary,
+              blockedQuestion: patch.blockedQuestion
+            })
+            const nextTriageSummary =
+              patch.triageSummary !== undefined
+                ? (patch.triageSummary === null ? undefined : (encFields.triageSummary ?? undefined))
+                : existing.triageSummary
+            const nextBlockedQuestion =
+              patch.blockedQuestion !== undefined
+                ? (patch.blockedQuestion === null
+                  ? undefined
+                  : (encFields.blockedQuestion ?? undefined))
+                : existing.blockedQuestion
+            const storedUpdated: ConversationSummary = {
               ...existingRest,
               revision: existing.revision + 1,
-              title: patch.title !== undefined ? patch.title : existing.title,
+              title: encFields.title !== undefined ? encFields.title : existing.title,
+              ...(nextTriageSummary !== undefined ? { triageSummary: nextTriageSummary } : {}),
+              ...(nextBlockedQuestion !== undefined ? { blockedQuestion: nextBlockedQuestion } : {}),
+              ...(nextEncryptionTier !== undefined ? { encryptionTier: nextEncryptionTier } : {}),
+              ...(patch.keyEpoch !== undefined ? { keyEpoch: patch.keyEpoch } : {}),
+              ...(nextCiphertextEnvelope !== undefined
+                ? { ciphertextEnvelope: nextCiphertextEnvelope }
+                : {}),
+              ...(patch.deviceId !== undefined ? { deviceId: patch.deviceId } : {}),
               pinned: patch.pinned !== undefined ? patch.pinned : existing.pinned,
               archived: nextArchived,
               ...(nextArchivedAtMs !== undefined ? { archivedAtMs: nextArchivedAtMs } : {}),
@@ -775,7 +794,8 @@ export class SessionEventStore extends Context.Service<
                 : {}),
               updatedAtMs: existing.updatedAtMs
             }
-            conversations.set(key, updated)
+            conversations.set(key, storedUpdated)
+            const updated = yield* hydrateMemoryConv(storedUpdated)
             yield* emitAccountEvent(account, updated, "conversation_updated")
             return updated
           }),
@@ -783,22 +803,36 @@ export class SessionEventStore extends Context.Service<
         appendEvent,
 
         listEvents: (account, conversationId, afterEventId = 0, limit = 512) =>
-          Effect.sync(() => {
+          Effect.gen(function*() {
             const found = findMemoryConversation(account, conversationId)
             const key = found ? found.key : convKey(account, conversationId)
+            const ctx: SessionTenantContext = found
+              ? convTenantCtx(found.conv)
+              : { accountId: account }
             const list = eventsByConv.get(key) ?? []
             const bounded = Math.min(Math.max(limit, 1), 2000)
-            return list.filter((ev) => ev.eventId > afterEventId).slice(0, bounded)
+            const rawSlice = list.filter((ev) => ev.eventId > afterEventId).slice(0, bounded)
+            const out: Array<CloudChatEvent> = []
+            for (const ev of rawSlice) {
+              out.push(yield* hydrateMemoryEvent(ev, ctx))
+            }
+            return out
           }),
 
         subscribeConversation: (account, conversationId, afterEventId = 0) =>
           Effect.gen(function*() {
             const conv = yield* ensureConversation(account, conversationId)
             const ownerAccount = conv.account
+            const rawConv = conversations.get(convKey(ownerAccount, conversationId)) ?? conv
+            const ctx = convTenantCtx(rawConv)
             const ps = yield* getConvPubSub(ownerAccount, conversationId)
-            const missed = (eventsByConv.get(convKey(ownerAccount, conversationId)) ?? []).filter(
+            const rawMissed = (eventsByConv.get(convKey(ownerAccount, conversationId)) ?? []).filter(
               (ev) => ev.eventId > afterEventId
             )
+            const missed: Array<CloudChatEvent> = []
+            for (const ev of rawMissed) {
+              missed.push(yield* hydrateMemoryEvent(ev, ctx))
+            }
             const maxSeen = missed.length > 0 ? missed[missed.length - 1]!.eventId : afterEventId
             const live = Stream.fromPubSub(ps).pipe(Stream.filter((ev) => ev.eventId > maxSeen))
             return Stream.concat(Stream.fromIterable(missed), live)
@@ -848,21 +882,49 @@ export class SessionEventStore extends Context.Service<
             const turnId = req.turn && req.turn.trim().length > 0 ? req.turn.trim() : makeTurnId()
             let conv = yield* ensureConversation(account, convId, {
               title: req.title,
+              teamId: req.teamId,
+              encryptionTier: req.encryptionTier,
+              keyEpoch: req.keyEpoch,
+              ciphertextEnvelope: req.ciphertextEnvelope,
+              deviceId: req.deviceId,
               workspace: req.workspace,
               sourceDevice: req.sourceDevice
             })
 
             if (req.title !== undefined || req.pinned !== undefined || req.archived !== undefined) {
               const key = convKey(conv.account, convId)
-              conv = {
-                ...conv,
-                revision: conv.revision + 1,
-                title: req.title !== undefined ? req.title : conv.title,
-                pinned: req.pinned !== undefined ? req.pinned : conv.pinned,
-                archived: req.archived !== undefined ? req.archived : conv.archived,
+              const rawExisting = conversations.get(key) ?? conv
+              const syncCtx: SessionTenantContext = {
+                ...convTenantCtx(rawExisting),
+                encryptionTier: req.encryptionTier ?? rawExisting.encryptionTier,
+                ciphertextEnvelope: req.ciphertextEnvelope ?? rawExisting.ciphertextEnvelope
+              }
+              const encTitle =
+                req.title !== undefined
+                  ? yield* encryptSessionFieldString(options, {
+                      tableName: "conversations",
+                      ctx: syncCtx,
+                      recordId: convId,
+                      subPurpose: "title",
+                      plaintext: req.title
+                    })
+                  : null
+              const storedConv: ConversationSummary = {
+                ...rawExisting,
+                revision: rawExisting.revision + 1,
+                title: encTitle ? encTitle.value : rawExisting.title,
+                ...(req.encryptionTier !== undefined ? { encryptionTier: req.encryptionTier } : {}),
+                ...(req.keyEpoch !== undefined ? { keyEpoch: req.keyEpoch } : {}),
+                ...(req.ciphertextEnvelope !== undefined
+                  ? { ciphertextEnvelope: req.ciphertextEnvelope }
+                  : {}),
+                ...(req.deviceId !== undefined ? { deviceId: req.deviceId } : {}),
+                pinned: req.pinned !== undefined ? req.pinned : rawExisting.pinned,
+                archived: req.archived !== undefined ? req.archived : rawExisting.archived,
                 updatedAtMs: Date.now()
               }
-              conversations.set(key, conv)
+              conversations.set(key, storedConv)
+              conv = yield* hydrateMemoryConv(storedConv)
               yield* emitAccountEvent(account, conv, "conversation_updated", {
                 turn: turnId,
                 compute,
@@ -943,31 +1005,41 @@ export class SessionEventStore extends Context.Service<
               sourceDevice: input.sourceDevice
             })
             const ownerAccount = conv.account
+            const cKey = convKey(ownerAccount, input.conversation)
+            const rawConv = conversations.get(cKey) ?? conv
+            const ctx = convTenantCtx(rawConv)
             const key = turnKey(ownerAccount, input.id)
             const existing = turnsByKey.get(key)
-            if (existing) return existing
-            const cKey = convKey(ownerAccount, input.conversation)
+            if (existing) return yield* hydrateMemoryTurn(existing, ctx)
             const ordinal = (turnOrdinalByConv.get(cKey) ?? 0) + 1
             turnOrdinalByConv.set(cKey, ordinal)
             const now = input.createdAtMs ?? Date.now()
-            const rec: DurableTurnRecord = {
+            const plainWorkspace = input.workspace ?? input.request.cwd
+            const encReq = yield* encryptDurableTurnRequest(
+              options,
+              ctx,
+              input.id,
+              input.request,
+              plainWorkspace
+            )
+            const storedRec: DurableTurnRecord = {
               id: input.id,
               account: ownerAccount,
               conversation: input.conversation,
               ordinal,
               state: TURN_STATE_RUNNING,
               stopRequested: false,
-              request: input.request,
+              request: encReq.request,
               snapshot: { resumeAttempts: 0 },
               model: input.model ?? input.request.model ?? "",
               compute: input.compute ?? "sandbox",
-              workspace: input.workspace ?? input.request.cwd,
+              workspace: encReq.workspace,
               stopReason: "",
               error: "",
               createdAtMs: now,
               updatedAtMs: now
             }
-            turnsByKey.set(key, rec)
+            turnsByKey.set(key, storedRec)
             const existingConv = conversations.get(cKey)
             if (existingConv) {
               conversations.set(cKey, {
@@ -979,7 +1051,7 @@ export class SessionEventStore extends Context.Service<
                   : Math.max(existingConv.updatedAtMs, now)
               })
             }
-            return rec
+            return yield* hydrateMemoryTurn(storedRec, ctx)
           }),
 
         markTurnStopRequested: (account, conversationId, turnId) =>
@@ -1010,7 +1082,7 @@ export class SessionEventStore extends Context.Service<
           }),
 
         saveTurnCheckpoint: (account, turnId, checkpoint) =>
-          Effect.sync(() => {
+          Effect.gen(function*() {
             const found = findMemoryTurn(account, turnId)
             if (!found) return false
             const { key, turn: existing } = found
@@ -1022,9 +1094,14 @@ export class SessionEventStore extends Context.Service<
             ) {
               return false
             }
+            const rawConv = conversations.get(convKey(existing.account, existing.conversation))
+            const ctx: SessionTenantContext = rawConv
+              ? convTenantCtx(rawConv)
+              : { accountId: existing.account }
+            const enc = yield* encryptWorkspaceCheckpointPayload(options, ctx, turnId, checkpoint)
             const nextSnap: TurnCheckpointSnapshot = {
               ...existing.snapshot,
-              workspace: checkpoint
+              workspace: enc.checkpoint
             }
             turnsByKey.set(key, {
               ...existing,
@@ -1035,16 +1112,31 @@ export class SessionEventStore extends Context.Service<
           }),
 
         updateTurnState: (account, turnId, patch) =>
-          Effect.sync(() => {
+          Effect.gen(function*() {
             const found = findMemoryTurn(account, turnId)
             if (!found) return false
             const { key, turn: existing } = found
             const nextUpdatedAtMs = patch.updatedAtMs ?? Date.now()
+            let nextError = patch.error ?? existing.error
+            if (typeof patch.error === "string" && patch.error.length > 0 && options?.encryptionService) {
+              const rawConv = conversations.get(convKey(existing.account, existing.conversation))
+              const ctx: SessionTenantContext = rawConv
+                ? convTenantCtx(rawConv)
+                : { accountId: existing.account }
+              const enc = yield* encryptSessionFieldString(options, {
+                tableName: "turns",
+                ctx,
+                recordId: turnId,
+                subPurpose: "error",
+                plaintext: patch.error
+              })
+              nextError = enc.value
+            }
             turnsByKey.set(key, {
               ...existing,
               state: patch.state ?? existing.state,
               stopReason: patch.stopReason ?? existing.stopReason,
-              error: patch.error ?? existing.error,
+              error: nextError,
               updatedAtMs: nextUpdatedAtMs
             })
             if (
@@ -1066,43 +1158,64 @@ export class SessionEventStore extends Context.Service<
           }),
 
         getLatestTurn: (account, conversationId) =>
-          Effect.sync(() => {
+          Effect.gen(function*() {
             const foundConv = findMemoryConversation(account, conversationId)
             const ownerAccount = foundConv?.conv.account ?? account
+            const ctx: SessionTenantContext = foundConv
+              ? convTenantCtx(foundConv.conv)
+              : { accountId: ownerAccount }
             let latest: DurableTurnRecord | null = null
             for (const rec of turnsByKey.values()) {
               if (rec.account !== ownerAccount || rec.conversation !== conversationId) continue
               if (rec.state === TURN_STATE_ROLLED_BACK) continue
               if (latest === null || rec.ordinal > latest.ordinal) latest = rec
             }
-            return latest
+            return latest ? yield* hydrateMemoryTurn(latest, ctx) : null
           }),
 
         listTurns: (account, conversationId, opts) =>
-          Effect.sync(() => {
+          Effect.gen(function*() {
             const foundConv = findMemoryConversation(account, conversationId)
             const ownerAccount = foundConv?.conv.account ?? account
-            const out: Array<DurableTurnRecord> = []
+            const ctx: SessionTenantContext = foundConv
+              ? convTenantCtx(foundConv.conv)
+              : { accountId: ownerAccount }
+            const raw: Array<DurableTurnRecord> = []
             for (const rec of turnsByKey.values()) {
               if (rec.account !== ownerAccount || rec.conversation !== conversationId) continue
               if (!opts?.includeRolledBack && rec.state === TURN_STATE_ROLLED_BACK) continue
-              out.push(rec)
+              raw.push(rec)
             }
-            out.sort((a, b) => a.ordinal - b.ordinal)
+            raw.sort((a, b) => a.ordinal - b.ordinal)
+            const out: Array<DurableTurnRecord> = []
+            for (const rec of raw) {
+              out.push(yield* hydrateMemoryTurn(rec, ctx))
+            }
             return out
           }),
 
         saveTurnGitCheckpoint: (account, turnId, checkpointRef, gitCheckpoint) =>
-          Effect.sync(() => {
+          Effect.gen(function*() {
             const found = findMemoryTurn(account, turnId)
             if (!found) return false
             const { key, turn: existing } = found
+            const rawConv = conversations.get(convKey(existing.account, existing.conversation))
+            const ctx: SessionTenantContext = rawConv
+              ? convTenantCtx(rawConv)
+              : { accountId: existing.account }
+            const enc = yield* encryptTurnGitCheckpointPayload(
+              options,
+              ctx,
+              turnId,
+              checkpointRef,
+              gitCheckpoint
+            )
             turnsByKey.set(key, {
               ...existing,
               checkpointRef,
               snapshot: {
                 ...existing.snapshot,
-                gitCheckpoint
+                gitCheckpoint: enc.gitCheckpoint
               },
               updatedAtMs: Math.max(existing.updatedAtMs, gitCheckpoint.capturedAtMs)
             })
@@ -1500,32 +1613,39 @@ export class SessionEventStore extends Context.Service<
           }),
 
         searchConversations: (account, query, opts) =>
-          Effect.sync(() => {
+          Effect.gen(function*() {
             const parsed = parseSearchQuery(query)
             const includeArchived = opts?.includeArchived ?? true
             const limit = Math.min(Math.max(opts?.limit ?? 40, 1), 100)
             const hits: Array<ConversationSearchHit> = []
 
-            for (const [k, conv] of conversations.entries()) {
-              if (!includeArchived && conv.archived) continue
-              if (conv.account !== account && !(conv.teamId && conv.teamId.length > 0) && conv.isShared !== true) {
+            for (const [k, rawConv] of conversations.entries()) {
+              if (!includeArchived && rawConv.archived) continue
+              if (
+                rawConv.account !== account &&
+                !(rawConv.teamId && rawConv.teamId.length > 0) &&
+                rawConv.isShared !== true
+              ) {
                 continue
               }
+              const conv = yield* hydrateMemoryConv(rawConv)
+              const ctx = convTenantCtx(rawConv)
               const titleHay = `${conv.title} ${conv.workspace} ${conv.branchName ?? ""}`.trim()
               const titleMatches = !parsed.isEmpty && matchesParsedSearchQuery(titleHay, parsed)
 
-              const evs = eventsByConv.get(k) ?? []
+              const rawEvs = eventsByConv.get(k) ?? []
               let matchedMessageText = ""
               let matchedTurnId: string | undefined = undefined
               if (!parsed.isEmpty) {
                 const byTurnText = new Map<string, Array<string>>()
-                for (const ev of evs) {
+                for (const rawEv of rawEvs) {
                   if (
-                    ev.kind === "user_message" ||
-                    ev.kind === "text_delta" ||
-                    ev.kind === "completed" ||
-                    ev.kind === "failed"
+                    rawEv.kind === "user_message" ||
+                    rawEv.kind === "text_delta" ||
+                    rawEv.kind === "completed" ||
+                    rawEv.kind === "failed"
                   ) {
+                    const ev = yield* hydrateMemoryEvent(rawEv, ctx)
                     const txt = ev.text || ""
                     if (txt.length === 0) continue
                     const arr = byTurnText.get(ev.turn) ?? []
@@ -1596,951 +1716,106 @@ export class SessionEventStore extends Context.Service<
           loadConversationSnapshot(
             {
               getConversation: (acct, id) =>
-                Effect.sync(() => findMemoryConversation(acct, id)?.conv ?? null),
+                Effect.gen(function*() {
+                  const found = findMemoryConversation(acct, id)
+                  return found ? yield* hydrateMemoryConv(found.conv) : null
+                }),
               listEvents: (acct, id, afterEventId = 0, limit = 512) =>
-                Effect.sync(() => {
+                Effect.gen(function*() {
                   const found = findMemoryConversation(acct, id)
                   const key = found ? found.key : convKey(acct, id)
+                  const ctx: SessionTenantContext = found
+                    ? convTenantCtx(found.conv)
+                    : { accountId: acct }
                   const list = eventsByConv.get(key) ?? []
                   const bounded = Math.min(Math.max(limit, 1), 2000)
-                  return list.filter((ev) => ev.eventId > afterEventId).slice(0, bounded)
+                  const rawSlice = list.filter((ev) => ev.eventId > afterEventId).slice(0, bounded)
+                  const out: Array<CloudChatEvent> = []
+                  for (const ev of rawSlice) {
+                    out.push(yield* hydrateMemoryEvent(ev, ctx))
+                  }
+                  return out
                 })
             },
             account,
             conversationId,
             opts
-          )
+          ),
+
+        getRawStoredForInspection: (account, conversationId) =>
+          Effect.sync(() => {
+            const found = findMemoryConversation(account, conversationId)
+            if (!found) {
+              return { conversation: null, turns: [], events: [] }
+            }
+            const rawConv = found.conv
+            const rawEvents = [...(eventsByConv.get(found.key) ?? [])]
+            const rawTurns: Array<DurableTurnRecord> = []
+            for (const rec of turnsByKey.values()) {
+              if (rec.account === rawConv.account && rec.conversation === rawConv.id) {
+                rawTurns.push(rec)
+              }
+            }
+            rawTurns.sort((a, b) => a.ordinal - b.ordinal)
+            return {
+              conversation: rawConv,
+              turns: rawTurns,
+              events: rawEvents
+            }
+          })
       })
     })
-  )
+
+  static readonly layerMemoryWith = (
+    options?: SessionEventStoreOptions
+  ): Layer.Layer<SessionEventStore> =>
+    Layer.effect(SessionEventStore, SessionEventStore.makeMemoryEffect(options))
+
+  static readonly layerMemory: Layer.Layer<SessionEventStore> =
+    SessionEventStore.layerMemoryWith()
 
   /**
    * Self-hosted Convex backend adapter via `ConvexAdminClient` targeting canonical Confect
-   * tables (`conversations`, `turnEvents`, `turns`, `syncOperations`).
+   * tables (`conversations`, `turnEvents`, `turns`, `syncOperations`) with optional
+   * VaultCryptoV2 Cloud KMS & Team CMEK at-rest envelope encryption.
    */
-  static readonly makeConvex = (client: ConvexAdminClientApi): SessionEventStoreApi => {
-    interface ConvexConversationDoc {
-      readonly accountId: string
-      readonly externalId: string
-      readonly revision: number
-      readonly title: string
-      readonly sourceDevice: string
-      readonly workspace: string
-      readonly teamId?: string | undefined
-      readonly projectId?: string | undefined
-      readonly isShared?: boolean | undefined
-      readonly executionTarget?: "cloud" | "desktop" | undefined
-      readonly desktopHostId?: string | undefined
-      readonly branchName?: string | undefined
-      readonly pinned: boolean
-      readonly archived: boolean
-      readonly archivedAtMs?: number | undefined
-      readonly settledAtMs?: number | undefined
-      readonly snoozedUntilMs?: number | undefined
-      readonly autoSettleOptOut?: boolean | undefined
-      readonly forkedFromConversationId?: string | undefined
-      readonly forkedAtTurnId?: string | undefined
-      readonly lastReadAtMs?: number | undefined
-      readonly unread?: boolean | undefined
-      readonly parentSessionId?: string | undefined
-      readonly isSideChat?: boolean | undefined
-      readonly lastEventSeq: number
-      readonly activeTurnId?: string | undefined
-      readonly createdMs: number
-      readonly updatedMs: number
-    }
-
-    interface ConvexTurnEventDoc {
-      readonly conversationId: string
-      readonly turnId: string
-      readonly sequence: number
-      readonly kind: CloudChatEvent["kind"]
-      readonly text: string
-      readonly toolId: string
-      readonly toolName: string
-      readonly toolArgs: string
-      readonly diff: string
-      readonly failed: boolean
-      readonly approvalStatus: CloudChatEvent["approvalStatus"]
-      readonly ticket?: number | undefined
-      readonly question?: boolean | undefined
-      readonly options?: ReadonlyArray<string> | undefined
-      readonly compute: string
-      readonly model: string
-      readonly costMsat: number
-      readonly sourceDevice: string
-      readonly workspace: string
-      readonly usage: CloudChatEvent["usage"]
-      readonly stopReason: string
-      readonly createdMs: number
-    }
-
-    interface ConvexTurnDoc {
-      readonly accountId: string
-      readonly turnId: string
-      readonly conversationId: string
-      readonly ordinal: number
-      readonly state: number
-      readonly stopRequested: boolean
-      readonly request: DurableTurnRequest
-      readonly snapshot: TurnCheckpointSnapshot
-      readonly checkpointStorageId?: string | undefined
-      readonly checkpointRef?: string | undefined
-      readonly model: string
-      readonly compute: string
-      readonly workspace: string
-      readonly stopReason: string
-      readonly error: string
-      readonly createdMs: number
-      readonly updatedMs: number
-    }
-
-    interface ConvexSyncOutcome {
-      readonly ok: boolean
-      readonly status: number
-      readonly message: string
-      readonly reply: {
-        readonly schema: string
-        readonly conversation: string
-        readonly turn: string
-        readonly revision: number
-        readonly lastEventSeq: number
-        readonly replayed: boolean
-      } | null
-      readonly events: ReadonlyArray<ConvexTurnEventDoc>
-    }
-
-    interface ConvexClaimResumeResult {
-      readonly claimed: boolean
-      readonly reason:
-        | "claimed"
-        | "not_found"
-        | "not_running"
-        | "stop_requested"
-        | "local_compute"
-        | "max_attempts_reached"
-        | "cooldown_active"
-      readonly attempt: number
-      readonly turn: ConvexTurnDoc | null
-    }
-
-    const convPubSubs = new Map<string, PubSub.PubSub<CloudChatEvent>>()
-    const acctPubSubs = new Map<string, PubSub.PubSub<AccountFeedEvent>>()
-    let nextLocalAcctEventId = 0
-
-    const mapConvexErr = (err: ConvexAdminError) =>
-      new EventStoreError(err.message, err.status)
-
-    const docToConv = (doc: ConvexConversationDoc): ConversationSummary => ({
-      id: doc.externalId,
-      account: doc.accountId,
-      revision: doc.revision,
-      title: doc.title,
-      sourceDevice: doc.sourceDevice,
-      workspace: doc.workspace,
-      ...(doc.teamId !== undefined ? { teamId: doc.teamId } : {}),
-      ...(doc.projectId !== undefined ? { projectId: doc.projectId } : {}),
-      ...(doc.isShared !== undefined ? { isShared: doc.isShared } : {}),
-      ...(doc.executionTarget === "cloud" || doc.executionTarget === "desktop"
-        ? { executionTarget: doc.executionTarget }
-        : {}),
-      ...(doc.desktopHostId !== undefined && doc.desktopHostId.trim().length > 0
-        ? { desktopHostId: doc.desktopHostId.trim() }
-        : {}),
-      ...(doc.branchName !== undefined && doc.branchName.trim().length > 0
-        ? { branchName: doc.branchName.trim() }
-        : {}),
-      pinned: doc.pinned,
-      archived: doc.archived,
-      ...(doc.archivedAtMs !== undefined ? { archivedAtMs: doc.archivedAtMs } : {}),
-      ...(doc.settledAtMs !== undefined ? { settledAtMs: doc.settledAtMs } : {}),
-      ...(doc.snoozedUntilMs !== undefined ? { snoozedUntilMs: doc.snoozedUntilMs } : {}),
-      ...(doc.autoSettleOptOut !== undefined ? { autoSettleOptOut: doc.autoSettleOptOut } : {}),
-      ...(doc.forkedFromConversationId !== undefined
-        ? { forkedFromConversationId: doc.forkedFromConversationId }
-        : {}),
-      ...(doc.forkedAtTurnId !== undefined ? { forkedAtTurnId: doc.forkedAtTurnId } : {}),
-      ...(doc.lastReadAtMs !== undefined ? { lastReadAtMs: doc.lastReadAtMs } : {}),
-      ...(doc.unread !== undefined ? { unread: doc.unread } : {}),
-      ...(doc.parentSessionId !== undefined ? { parentSessionId: doc.parentSessionId } : {}),
-      ...(doc.isSideChat !== undefined ? { isSideChat: doc.isSideChat } : {}),
-      lastEventId: doc.lastEventSeq,
-      ...(doc.activeTurnId !== undefined && doc.activeTurnId.length > 0
-        ? { activeTurnId: doc.activeTurnId }
-        : {}),
-      createdAtMs: doc.createdMs,
-      updatedAtMs: doc.updatedMs
-    })
-
-    const docToEvent = (doc: ConvexTurnEventDoc): CloudChatEvent => {
-      const built: CloudChatEvent = {
-        schema: CC_EVENT_SCHEMA,
-        eventId: doc.sequence,
-        conversation: doc.conversationId,
-        turn: doc.turnId,
-        sequence: doc.sequence,
-        kind: doc.kind,
-        text: doc.text,
-        toolId: doc.toolId,
-        toolName: doc.toolName,
-        toolArgs: doc.toolArgs,
-        diff: doc.diff,
-        failed: doc.failed,
-        approvalStatus: doc.approvalStatus,
-        ...(doc.ticket !== undefined ? { ticket: doc.ticket } : {}),
-        ...(doc.question !== undefined ? { question: doc.question } : {}),
-        ...(doc.options !== undefined ? { options: [...doc.options] } : {}),
-        compute: doc.compute,
-        model: doc.model,
-        costMsat: doc.costMsat,
-        sourceDevice: doc.sourceDevice,
-        workspace: doc.workspace,
-        usage: doc.usage,
-        stopReason: doc.stopReason,
-        createdAtMs: doc.createdMs
-      }
-      return built.kind === "tool_result" ? stripStoredToolOutputMedia(built) : built
-    }
-
-    const docToTurn = (doc: ConvexTurnDoc): DurableTurnRecord => ({
-      id: doc.turnId,
-      account: doc.accountId,
-      conversation: doc.conversationId,
-      ordinal: doc.ordinal,
-      state: doc.state,
-      stopRequested: doc.stopRequested,
-      request: doc.request,
-      snapshot: doc.snapshot,
-      ...(doc.checkpointStorageId ? { checkpointStorageId: doc.checkpointStorageId } : {}),
-      ...(doc.checkpointRef ? { checkpointRef: doc.checkpointRef } : {}),
-      model: doc.model,
-      compute: doc.compute,
-      workspace: doc.workspace,
-      stopReason: doc.stopReason,
-      error: doc.error,
-      createdAtMs: doc.createdMs,
-      updatedAtMs: doc.updatedMs
-    })
-
-    const getConvPubSub = (_account: string, id: string) => {
-      const key = id
-      const existing = convPubSubs.get(key)
-      if (existing) return Effect.succeed(existing)
-      return PubSub.sliding<CloudChatEvent>(512).pipe(
-        Effect.tap((ps) =>
-          Effect.sync(() => {
-            convPubSubs.set(key, ps)
-          })
-        )
-      )
-    }
-
-    const getAcctPubSub = (account: string) => {
-      const existing = acctPubSubs.get(account)
-      if (existing) return Effect.succeed(existing)
-      return PubSub.sliding<AccountFeedEvent>(256).pipe(
-        Effect.tap((ps) =>
-          Effect.sync(() => {
-            acctPubSubs.set(account, ps)
-          })
-        )
-      )
-    }
-
-    const emitLocalAccountEvent = (
-      account: string,
-      conv: ConversationSummary,
-      eventType: AccountEventType,
-      extra?: {
-        readonly turn?: string | undefined
-        readonly compute?: string | undefined
-        readonly model?: string | undefined
-        readonly costMsat?: number | undefined
-      }
-    ) =>
-      Effect.gen(function*() {
-        nextLocalAcctEventId += 1
-        const ev: AccountFeedEvent = {
-          schema: CC_ACCT_EVENT_SCHEMA,
-          id: nextLocalAcctEventId,
-          account,
-          conversation: conv.id,
-          turn: extra?.turn ?? "",
-          eventType,
-          title: conv.title,
-          compute: extra?.compute ?? "cloud",
-          model: extra?.model ?? "",
-          costMsat: extra?.costMsat ?? 0,
-          pinned: conv.pinned,
-          archived: conv.archived,
-          sourceDevice: conv.sourceDevice,
-          revision: conv.revision,
-          updatedAtMs: conv.updatedAtMs
-        }
-        const ps = yield* getAcctPubSub(account)
-        yield* PubSub.publish(ps, ev)
-      })
-
-    const ensureConversation: SessionEventStoreApi["ensureConversation"] = (
-      account,
-      conversationId,
-      defaults
-    ) =>
-      client
-        .mutation<ConvexConversationDoc>("snapshots:ensureConversationInternal", {
-          accountId: account,
-          externalId: conversationId,
-          ...(defaults?.title !== undefined ? { title: defaults.title } : {}),
-          ...(defaults?.workspace !== undefined ? { workspace: defaults.workspace } : {}),
-          ...(defaults?.sourceDevice !== undefined ? { sourceDevice: defaults.sourceDevice } : {}),
-          ...(defaults?.teamId !== undefined && defaults.teamId.length > 0
-            ? { teamId: defaults.teamId }
-            : {}),
-          ...(defaults?.projectId !== undefined && defaults.projectId.length > 0
-            ? { projectId: defaults.projectId }
-            : {}),
-          ...(defaults?.isShared !== undefined ? { isShared: defaults.isShared } : {}),
-          ...(defaults?.forkedFromConversationId !== undefined
-            ? { forkedFromConversationId: defaults.forkedFromConversationId }
-            : {}),
-          ...(defaults?.forkedAtTurnId !== undefined
-            ? { forkedAtTurnId: defaults.forkedAtTurnId }
-            : {}),
-          ...(defaults?.parentSessionId !== undefined
-            ? { parentSessionId: defaults.parentSessionId }
-            : {}),
-          ...(defaults?.isSideChat !== undefined ? { isSideChat: defaults.isSideChat } : {})
-        })
-        .pipe(Effect.map(docToConv), Effect.mapError(mapConvexErr))
-
-    const listEvents: SessionEventStoreApi["listEvents"] = (
-      account,
-      conversationId,
-      afterEventId = 0,
-      limit = 512
-    ) =>
-      client
-        .query<ReadonlyArray<ConvexTurnEventDoc>>("snapshots:listEventsInternal", {
-          accountId: account,
-          conversationId,
-          ...(afterEventId > 0 ? { afterSeq: afterEventId } : {}),
-          limit: Math.min(Math.max(limit, 1), 2000)
-        })
-        .pipe(
-          Effect.map((rows) => rows.map(docToEvent)),
-          Effect.mapError(mapConvexErr)
-        )
-
-    const appendEvent: SessionEventStoreApi["appendEvent"] = (account, input) =>
-      Effect.gen(function*() {
-        const compute = input.compute ?? "cloud"
-        const costMsat = input.costMsat ?? 0
-        if (!isComputeValid(compute, costMsat)) {
-          return yield* Effect.fail(
-            new EventStoreError(
-              `Invalid compute/cost provenance: compute=${compute}, costMsat=${costMsat}`,
-              400
-            )
-          )
-        }
-        const doc = yield* client
-          .mutation<ConvexTurnEventDoc>("snapshots:appendEventInternal", {
-            accountId: account,
-            conversationId: input.conversation,
-            turnId: input.turn,
-            kind: input.event.kind,
-            ...(input.event.text !== undefined ? { text: input.event.text } : {}),
-            ...(input.event.toolId !== undefined ? { toolId: input.event.toolId } : {}),
-            ...(input.event.toolName !== undefined ? { toolName: input.event.toolName } : {}),
-            ...(input.event.toolArgs !== undefined ? { toolArgs: input.event.toolArgs } : {}),
-            ...(input.event.diff !== undefined ? { diff: input.event.diff } : {}),
-            ...(input.event.failed !== undefined ? { failed: input.event.failed } : {}),
-            ...(input.event.approvalStatus !== undefined
-              ? { approvalStatus: input.event.approvalStatus }
-              : {}),
-            ...(input.event.ticket !== undefined ? { ticket: input.event.ticket } : {}),
-            ...(input.event.question !== undefined ? { question: input.event.question } : {}),
-            ...(input.event.options !== undefined ? { options: [...input.event.options] } : {}),
-            compute: compute as "cloud" | "local" | "sandbox",
-            ...(input.model !== undefined ? { model: input.model } : {}),
-            costMsat,
-            ...(input.sourceDevice !== undefined ? { sourceDevice: input.sourceDevice } : {}),
-            ...(input.workspace !== undefined ? { workspace: input.workspace } : {}),
-            ...(input.event.usage !== undefined ? { usage: input.event.usage } : {}),
-            ...(input.event.stopReason !== undefined
-              ? { stopReason: input.event.stopReason }
-              : {}),
-            ...(input.event.createdAtMs !== undefined
-              ? { createdMs: input.event.createdAtMs }
-              : {})
-          })
-          .pipe(Effect.mapError(mapConvexErr))
-
-        const ev = docToEvent(doc)
-        const ps = yield* getConvPubSub(account, input.conversation)
-        yield* PubSub.publish(ps, ev)
-        return ev
-      })
-
-    return SessionEventStore.of({
-      mode: "convex",
-      ensureConversation,
-      createConversation: (account, req) =>
-        ensureConversation(account, req.id && req.id.length > 0 ? req.id : makeConversationId(), {
-          title: req.title,
-          workspace: req.workspace,
-          sourceDevice: req.sourceDevice,
-          teamId: req.teamId,
-          projectId: req.projectId,
-          isShared: req.isShared,
-          forkedFromConversationId: req.forkedFromConversationId,
-          forkedAtTurnId: req.forkedAtTurnId,
-          parentSessionId: req.parentSessionId,
-          isSideChat: req.isSideChat
-        }),
-      listConversations: (account, opts) =>
-        client
-          .query<ReadonlyArray<ConvexConversationDoc>>("snapshots:listConversationsInternal", {
-            accountId: account,
-            ...(opts?.includeArchived !== undefined
-              ? { includeArchived: opts.includeArchived }
-              : {}),
-            ...(opts?.limit !== undefined ? { limit: opts.limit } : {}),
-            ...(opts?.teamId !== undefined && opts.teamId.length > 0
-              ? { teamId: opts.teamId }
-              : {}),
-            ...(opts?.projectId !== undefined && opts.projectId.length > 0
-              ? { projectId: opts.projectId }
-              : {})
-          })
-          .pipe(
-            Effect.map((rows) => rows.map(docToConv)),
-            Effect.mapError(mapConvexErr)
-          ),
-      getConversation: (account, conversationId) =>
-        client
-          .query<ConvexConversationDoc | null>("snapshots:getConversationInternal", {
-            accountId: account,
-            externalId: conversationId
-          })
-          .pipe(
-            Effect.map((doc) => (doc ? docToConv(doc) : null)),
-            Effect.mapError(mapConvexErr)
-          ),
-      updateConversationMeta: (account, conversationId, patch) =>
-        Effect.gen(function*() {
-          const updated = yield* client
-            .mutation<ConvexConversationDoc | null>("snapshots:updateConversationMetaInternal", {
-              accountId: account,
-              externalId: conversationId,
-              ...(patch.title !== undefined ? { title: patch.title } : {}),
-              ...(patch.pinned !== undefined ? { pinned: patch.pinned } : {}),
-              ...(patch.archived !== undefined ? { archived: patch.archived } : {}),
-              ...(patch.archivedAtMs !== undefined ? { archivedAtMs: patch.archivedAtMs } : {}),
-              ...(patch.settledAtMs !== undefined ? { settledAtMs: patch.settledAtMs } : {}),
-              ...(patch.snoozedUntilMs !== undefined ? { snoozedUntilMs: patch.snoozedUntilMs } : {}),
-              ...(patch.autoSettleOptOut !== undefined ? { autoSettleOptOut: patch.autoSettleOptOut } : {}),
-              ...(patch.lastReadAtMs !== undefined ? { lastReadAtMs: patch.lastReadAtMs } : {}),
-              ...(patch.unread !== undefined ? { unread: patch.unread } : {}),
-              ...(patch.isSideChat !== undefined ? { isSideChat: patch.isSideChat } : {}),
-              ...(patch.parentSessionId !== undefined ? { parentSessionId: patch.parentSessionId } : {}),
-              ...(patch.teamId !== undefined ? { teamId: patch.teamId } : {}),
-              ...(patch.projectId !== undefined ? { projectId: patch.projectId } : {}),
-              ...(patch.isShared !== undefined ? { isShared: patch.isShared } : {}),
-              ...(patch.executionTarget !== undefined ? { executionTarget: patch.executionTarget } : {}),
-              ...(patch.desktopHostId !== undefined ? { desktopHostId: patch.desktopHostId } : {}),
-              ...(patch.branchName !== undefined ? { branchName: patch.branchName } : {})
-            })
-            .pipe(Effect.mapError(mapConvexErr))
-          if (!updated) {
-            return yield* Effect.fail(new EventStoreError("Conversation not found", 404))
-          }
-          const summary = docToConv(updated)
-          yield* emitLocalAccountEvent(account, summary, "conversation_updated")
-          return summary
-        }),
-      appendEvent,
-      listEvents,
-      subscribeConversation: (account, conversationId, afterEventId = 0) =>
-        Effect.gen(function*() {
-          yield* ensureConversation(account, conversationId)
-          const missed = yield* listEvents(account, conversationId, afterEventId, 512)
-          const maxSeen = missed.length > 0 ? missed[missed.length - 1]!.eventId : afterEventId
-          const ps = yield* getConvPubSub(account, conversationId)
-          const live = Stream.fromPubSub(ps).pipe(Stream.filter((ev) => ev.eventId > maxSeen))
-          return Stream.concat(Stream.fromIterable(missed), live)
-        }),
-      subscribeAccount: (account, afterId = 0) =>
-        Effect.gen(function*() {
-          const ps = yield* getAcctPubSub(account)
-          return Stream.fromPubSub(ps).pipe(Stream.filter((ev) => ev.id > afterId))
-        }),
-      applySync: (account, req) =>
-        Effect.gen(function*() {
-          const operation = req.operation.trim()
-          if (operation.length === 0) {
-            return yield* Effect.fail(new EventStoreError("sync operation must be non-empty", 400))
-          }
-          const compute = req.compute ?? "cloud"
-          const costMsat = req.costMsat ?? 0
-          if (!isComputeValid(compute, costMsat)) {
-            return yield* Effect.fail(
-              new EventStoreError(
-                `Invalid compute/cost provenance: compute=${compute}, costMsat=${costMsat}`,
-                400
-              )
-            )
-          }
-          const convId = req.conversation.trim() || makeConversationId()
-          const turnId = req.turn && req.turn.trim().length > 0 ? req.turn.trim() : makeTurnId()
-          const outcome = yield* client
-            .mutation<ConvexSyncOutcome>("snapshots:applySyncInternal", {
-              accountId: account,
-              operation,
-              conversation: convId,
-              turn: turnId,
-              ...(req.title !== undefined ? { title: req.title } : {}),
-              ...(req.pinned !== undefined ? { pinned: req.pinned } : {}),
-              ...(req.archived !== undefined ? { archived: req.archived } : {}),
-              compute,
-              ...(req.model !== undefined ? { model: req.model } : {}),
-              costMsat,
-              ...(req.sourceDevice !== undefined ? { sourceDevice: req.sourceDevice } : {}),
-              ...(req.workspace !== undefined ? { workspace: req.workspace } : {}),
-              ...(req.userText !== undefined ? { userText: req.userText } : {}),
-              ...(req.output !== undefined ? { output: req.output } : {}),
-              ...(req.stopReason !== undefined ? { stopReason: req.stopReason } : {}),
-              ...(req.error !== undefined ? { error: req.error } : {}),
-              ...(req.events !== undefined
-                ? {
-                  events: req.events.map((ev) => ({
-                    kind: ev.kind,
-                    ...(ev.text !== undefined ? { text: ev.text } : {}),
-                    ...(ev.toolId !== undefined ? { toolId: ev.toolId } : {}),
-                    ...(ev.toolName !== undefined ? { toolName: ev.toolName } : {}),
-                    ...(ev.toolArgs !== undefined ? { toolArgs: ev.toolArgs } : {}),
-                    ...(ev.diff !== undefined ? { diff: ev.diff } : {}),
-                    ...(ev.failed !== undefined ? { failed: ev.failed } : {}),
-                    ...(ev.approvalStatus !== undefined
-                      ? { approvalStatus: ev.approvalStatus }
-                      : {}),
-                    ...(ev.ticket !== undefined ? { ticket: ev.ticket } : {}),
-                    ...(ev.question !== undefined ? { question: ev.question } : {}),
-                    ...(ev.options !== undefined ? { options: [...ev.options] } : {}),
-                    ...(ev.usage !== undefined ? { usage: ev.usage } : {}),
-                    ...(ev.costMsat !== undefined ? { costMsat: ev.costMsat } : {}),
-                    ...(ev.stopReason !== undefined ? { stopReason: ev.stopReason } : {}),
-                    ...(ev.createdAtMs !== undefined ? { createdMs: ev.createdAtMs } : {})
-                  }))
-                }
-                : {})
-            })
-            .pipe(Effect.mapError(mapConvexErr))
-
-          if (!outcome.ok || !outcome.reply) {
-            return yield* Effect.fail(
-              new EventStoreError(outcome.message || "Convex sync failed", outcome.status || 500)
-            )
-          }
-
-          if (!outcome.reply.replayed && outcome.events.length > 0) {
-            const ps = yield* getConvPubSub(account, outcome.reply.conversation)
-            for (const doc of outcome.events) {
-              yield* PubSub.publish(ps, docToEvent(doc))
-            }
-          }
-
-          return {
-            schema: outcome.reply.schema || CC_SYNC_REPLY_SCHEMA,
-            conversation: outcome.reply.conversation,
-            turn: outcome.reply.turn,
-            revision: outcome.reply.revision,
-            lastEventId: outcome.reply.lastEventSeq,
-            replayed: outcome.reply.replayed
-          }
-        }),
-      recordTurnStart: (account, input) =>
-        client
-          .mutation<ConvexTurnDoc>("snapshots:recordTurnStartInternal", {
-            accountId: account,
-            turnId: input.id,
-            conversationId: input.conversation,
-            request: input.request,
-            compute: input.compute ?? "sandbox",
-            model: input.model ?? input.request.model ?? "",
-            ...(input.sourceDevice !== undefined ? { sourceDevice: input.sourceDevice } : {}),
-            workspace: input.workspace ?? input.request.cwd,
-            ...(input.createdAtMs !== undefined ? { createdMs: input.createdAtMs } : {})
-          })
-          .pipe(Effect.map(docToTurn), Effect.mapError(mapConvexErr)),
-      markTurnStopRequested: (account, conversationId, turnId) =>
-        client
-          .mutation<boolean>("snapshots:markTurnStopRequestedInternal", {
-            accountId: account,
-            conversationId,
-            ...(turnId !== undefined ? { turnId } : {})
-          })
-          .pipe(Effect.mapError(mapConvexErr)),
-      saveTurnCheckpoint: (account, turnId, checkpoint) =>
-        client
-          .mutation<boolean>("snapshots:saveTurnCheckpointInternal", {
-            accountId: account,
-            turnId,
-            workspace: checkpoint
-          })
-          .pipe(Effect.mapError(mapConvexErr)),
-      updateTurnState: (account, turnId, patch) =>
-        client
-          .mutation<boolean>("snapshots:updateTurnStateInternal", {
-            accountId: account,
-            turnId,
-            ...(patch.state !== undefined ? { state: patch.state } : {}),
-            ...(patch.stopReason !== undefined ? { stopReason: patch.stopReason } : {}),
-            ...(patch.error !== undefined ? { error: patch.error } : {}),
-            ...(patch.updatedAtMs !== undefined ? { updatedMs: patch.updatedAtMs } : {})
-          })
-          .pipe(Effect.mapError(mapConvexErr)),
-      getLatestTurn: (account, conversationId) =>
-        client
-          .query<ConvexTurnDoc | null>("snapshots:getLatestTurnInternal", {
-            accountId: account,
-            conversationId
-          })
-          .pipe(
-            Effect.map((doc) => (doc ? docToTurn(doc) : null)),
-            Effect.mapError(mapConvexErr)
-          ),
-      listTurns: (account, conversationId, opts) =>
-        client
-          .query<ReadonlyArray<ConvexTurnDoc>>("snapshots:listTurnsInternal", {
-            accountId: account,
-            conversationId,
-            ...(opts?.includeRolledBack ? { includeRolledBack: true } : {})
-          })
-          .pipe(
-            Effect.map((rows) => rows.map(docToTurn)),
-            Effect.mapError(mapConvexErr)
-          ),
-      saveTurnGitCheckpoint: (account, turnId, checkpointRef, gitCheckpoint) =>
-        client
-          .mutation<{ readonly updated: boolean }>("snapshots:saveTurnGitCheckpointInternal", {
-            accountId: account,
-            turnId,
-            checkpointRef,
-            gitCheckpoint
-          })
-          .pipe(
-            Effect.map((r) => r.updated === true),
-            Effect.mapError(mapConvexErr)
-          ),
-      rewindConversation: (account, conversationId, targetOrdinal) =>
-        client
-          .mutation<{
-            readonly targetOrdinal: number
-            readonly rolledBackTurnIds: ReadonlyArray<string>
-            readonly prunedRefs: ReadonlyArray<string>
-            readonly deletedEvents: number
-            readonly lastEventSeq: number
-          }>("snapshots:rewindConversationInternal", {
-            accountId: account,
-            conversationId,
-            targetOrdinal
-          })
-          .pipe(Effect.mapError(mapConvexErr)),
-      listRecoverableTurns: (opts) =>
-        client
-          .query<ReadonlyArray<ConvexTurnDoc>>("turns:listRecoverableInternal", {
-            ...(opts?.maxAttempts !== undefined ? { maxAttempts: opts.maxAttempts } : {}),
-            ...(opts?.maxAgeMs !== undefined ? { maxAgeMs: opts.maxAgeMs } : {}),
-            ...(opts?.limit !== undefined ? { limit: opts.limit } : {})
-          })
-          .pipe(
-            Effect.map((rows) =>
-              rows
-                .filter((doc) => doc.compute !== "local" && doc.request?.local !== true)
-                .map(docToTurn)
-            ),
-            Effect.mapError(mapConvexErr)
-          ),
-      claimTurnForResume: (account, turnId, opts) =>
-        client
-          .mutation<ConvexClaimResumeResult>("turns:claimTurnForResumeInternal", {
-            accountId: account,
-            turnId,
-            reason: opts.reason,
-            ...(opts.maxAttempts !== undefined ? { maxAttempts: opts.maxAttempts } : {}),
-            ...(opts.cooldownMs !== undefined ? { cooldownMs: opts.cooldownMs } : {})
-          })
-          .pipe(
-            Effect.map((res): ClaimTurnResumeResult => ({
-              claimed: res.claimed,
-              reason:
-                res.reason === "max_attempts_reached"
-                  ? "exhausted"
-                  : res.reason === "cooldown_active"
-                    ? "cooldown"
-                    : res.reason,
-              attempt: res.attempt,
-              turn: res.turn ? docToTurn(res.turn) : null
-            })),
-            Effect.mapError(mapConvexErr)
-          ),
-      forkConversation: (account, sourceConversationId, opts) =>
-        Effect.gen(function*() {
-          const sourceDoc = yield* client
-            .query<ConvexConversationDoc | null>("snapshots:getConversationInternal", {
-              accountId: account,
-              externalId: sourceConversationId
-            })
-            .pipe(Effect.mapError(mapConvexErr))
-          if (!sourceDoc) {
-            return yield* Effect.fail(new EventStoreError("Conversation not found", 404))
-          }
-          const source = docToConv(sourceDoc)
-          const allEvents = yield* listEvents(account, source.id, 0, 2000)
-          const allTurns = yield* client
-            .query<ReadonlyArray<ConvexTurnDoc>>("snapshots:listTurnsInternal", {
-              accountId: account,
-              conversationId: source.id
-            })
-            .pipe(Effect.map((rows) => rows.map(docToTurn)), Effect.mapError(mapConvexErr))
-
-          let resolvedTurnId: string | null = opts?.turnId?.trim() || null
-          if (!resolvedTurnId && opts?.messageId?.trim()) {
-            const snap = foldCloudEventsToSnapshot(source.id, source, allEvents)
-            const matchedMsg = snap.messages.find((m) => m.id === opts.messageId!.trim())
-            if (matchedMsg) {
-              const orderedTurnIds: Array<string> = []
-              for (const ev of allEvents) {
-                if (ev.turn && !orderedTurnIds.includes(ev.turn)) orderedTurnIds.push(ev.turn)
-              }
-              resolvedTurnId = orderedTurnIds[matchedMsg.turn - 1] ?? null
-            }
-          }
-
-          let eventsToCopy = allEvents
-          let turnsToCopy = allTurns
-          if (resolvedTurnId) {
-            let lastIdx = -1
-            for (let i = 0; i < allEvents.length; i += 1) {
-              if (allEvents[i]!.turn === resolvedTurnId) lastIdx = i
-            }
-            if (lastIdx >= 0) {
-              eventsToCopy = allEvents.slice(0, lastIdx + 1)
-              const keptTurnIds = new Set(eventsToCopy.map((e) => e.turn))
-              turnsToCopy = allTurns.filter((t) => keptTurnIds.has(t.id))
-            }
-          } else if (allTurns.length > 0) {
-            resolvedTurnId = allTurns[allTurns.length - 1]!.id
-          }
-
-          const targetId =
-            opts?.newConversationId && opts.newConversationId.trim().length > 0
-              ? opts.newConversationId.trim()
-              : makeConversationId()
-          const baseTitle = source.title.trim() || "Untitled session"
-          const forkTitle =
-            opts?.title && opts.title.trim().length > 0
-              ? opts.title.trim()
-              : baseTitle.endsWith("(fork)")
-                ? baseTitle
-                : `${baseTitle} (fork)`
-
-          const created = yield* ensureConversation(account, targetId, {
-            title: forkTitle,
-            workspace: source.workspace,
-            sourceDevice: source.sourceDevice,
-            teamId: source.teamId,
-            projectId: source.projectId,
-            isShared: source.isShared,
-            forkedFromConversationId: source.id,
-            ...(resolvedTurnId ? { forkedAtTurnId: resolvedTurnId } : {}),
-            isSideChat: false
-          })
-
-          const turnMap = new Map<string, string>()
-          for (const t of turnsToCopy) {
-            const nextTurnId = makeTurnId()
-            turnMap.set(t.id, nextTurnId)
-          }
-          for (const ev of eventsToCopy) {
-            const mappedTurn = turnMap.get(ev.turn) ?? ev.turn
-            yield* appendEvent(account, {
-              conversation: created.id,
-              turn: mappedTurn,
-              event: {
-                kind: ev.kind,
-                text: ev.text,
-                toolId: ev.toolId,
-                toolName: ev.toolName,
-                toolArgs: ev.toolArgs,
-                diff: ev.diff,
-                failed: ev.failed,
-                approvalStatus: ev.approvalStatus,
-                ...(ev.ticket !== undefined ? { ticket: ev.ticket } : {}),
-                ...(ev.question !== undefined ? { question: ev.question } : {}),
-                ...(ev.options !== undefined ? { options: [...ev.options] } : {}),
-                usage: ev.usage,
-                stopReason: ev.stopReason,
-                createdAtMs: ev.createdAtMs
-              },
-              compute: ev.compute,
-              model: ev.model,
-              costMsat: ev.costMsat,
-              sourceDevice: ev.sourceDevice,
-              workspace: ev.workspace
-            })
-          }
-          const refreshed = yield* client
-            .query<ConvexConversationDoc | null>("snapshots:getConversationInternal", {
-              accountId: account,
-              externalId: created.id
-            })
-            .pipe(Effect.mapError(mapConvexErr))
-          return {
-            conversation: refreshed ? docToConv(refreshed) : created,
-            copiedTurns: turnsToCopy.length,
-            copiedEvents: eventsToCopy.length,
-            forkedAtTurnId: resolvedTurnId
-          }
-        }),
-      autoSettleInactiveConversations: (account, opts) =>
-        client
-          .mutation<AutoSettleResult>("conversations:autoSettleInactiveInternal", {
-            ...(account !== "*" ? { accountId: account } : {}),
-            ...(opts?.nowMs !== undefined ? { nowMs: opts.nowMs } : {}),
-            ...(opts?.inactiveDays !== undefined ? { inactiveDays: opts.inactiveDays } : {}),
-            ...(opts?.limit !== undefined ? { limit: opts.limit } : {})
-          })
-          .pipe(Effect.mapError(mapConvexErr)),
-      autoSettleByPrMerge: (account, opts) =>
-        client
-          .mutation<AutoSettleResult>("conversations:autoSettleForMergedPrInternal", {
-            accountId: account,
-            ...(opts.conversationId !== undefined ? { conversationId: opts.conversationId } : {}),
-            ...(opts.branchName !== undefined ? { branchName: opts.branchName } : {}),
-            ...(opts.projectId !== undefined ? { projectId: opts.projectId } : {}),
-            ...(opts.nowMs !== undefined ? { nowMs: opts.nowMs } : {})
-          })
-          .pipe(Effect.mapError(mapConvexErr)),
-      searchConversations: (account, query, opts) =>
-        Effect.gen(function*() {
-          const parsed = parseSearchQuery(query)
-          const limit = Math.min(Math.max(opts?.limit ?? 40, 1), 100)
-          const convs = yield* client
-            .query<ReadonlyArray<ConvexConversationDoc>>("snapshots:listConversationsInternal", {
-              accountId: account,
-              includeArchived: opts?.includeArchived ?? true,
-              limit: 120
-            })
-            .pipe(Effect.map((rows) => rows.map(docToConv)), Effect.mapError(mapConvexErr))
-          const hits: Array<ConversationSearchHit> = []
-          for (const conv of convs) {
-            const titleHay = `${conv.title} ${conv.workspace} ${conv.branchName ?? ""}`.trim()
-            const titleMatches = !parsed.isEmpty && matchesParsedSearchQuery(titleHay, parsed)
-            let matchedMessageText = ""
-            let matchedTurnId: string | undefined = undefined
-            if (!parsed.isEmpty && (titleMatches || hits.length < limit)) {
-              const evs = yield* listEvents(account, conv.id, 0, 200).pipe(
-                Effect.catch(() => Effect.succeed([] as ReadonlyArray<CloudChatEvent>))
-              )
-              const byTurn = new Map<string, Array<string>>()
-              for (const ev of evs) {
-                if (
-                  ev.kind === "user_message" ||
-                  ev.kind === "text_delta" ||
-                  ev.kind === "completed" ||
-                  ev.kind === "failed"
-                ) {
-                  if (!ev.text) continue
-                  const list = byTurn.get(ev.turn) ?? []
-                  list.push(ev.text)
-                  byTurn.set(ev.turn, list)
-                }
-              }
-              for (const [turnId, chunks] of byTurn.entries()) {
-                const joined = chunks.join("")
-                if (matchesParsedSearchQuery(joined, parsed)) {
-                  matchedMessageText = joined
-                  matchedTurnId = turnId
-                  break
-                }
-              }
-            }
-            if (parsed.isEmpty) {
-              hits.push({
-                conversation: conv,
-                matchSource: "title",
-                snippet: conv.workspace || conv.branchName || "",
-                matchTerm: "",
-                score: 10
-              })
-              continue
-            }
-            if (!titleMatches && matchedMessageText.length === 0) continue
-            const snippetInfo =
-              matchedMessageText.length > 0
-                ? buildSearchSnippet(matchedMessageText, parsed, 140)
-                : buildSearchSnippet(titleHay, parsed, 140)
-            const matchSource: "title" | "message" | "both" =
-              titleMatches && matchedMessageText.length > 0
-                ? "both"
-                : titleMatches
-                  ? "title"
-                  : "message"
-            hits.push({
-              conversation: conv,
-              matchSource,
-              snippet: snippetInfo.snippet,
-              matchTerm: snippetInfo.matchTerm,
-              ...(matchedTurnId !== undefined ? { matchedTurnId } : {}),
-              score: (matchSource === "both" ? 120 : matchSource === "title" ? 90 : 60) + (conv.pinned ? 15 : 0)
-            })
-          }
-          hits.sort((a, b) => (b.score !== a.score ? b.score - a.score : b.conversation.updatedAtMs - a.conversation.updatedAtMs))
-          return hits.slice(0, limit)
-        }),
-      getConversationSnapshot: (account, conversationId, opts) =>
-        loadConversationSnapshot(
-          {
-            getConversation: (acct, id) =>
-              client
-                .query<ConvexConversationDoc | null>("snapshots:getConversationInternal", {
-                  accountId: acct,
-                  externalId: id
-                })
-                .pipe(
-                  Effect.map((doc) => (doc ? docToConv(doc) : null)),
-                  Effect.mapError(mapConvexErr)
-                ),
-            listEvents
-          },
-          account,
-          conversationId,
-          opts
-        )
-    })
-  }
+  static readonly makeConvex = (
+    client: ConvexAdminClientApi,
+    options?: SessionEventStoreOptions
+  ): SessionEventStoreApi =>
+    SessionEventStore.of(buildConvexSessionEventStoreApi(client, options))
 
   static readonly layerConvex = (
-    config: ConvexAdminClientConfig
+    config: ConvexAdminClientConfig,
+    options?: SessionEventStoreOptions
   ): Layer.Layer<SessionEventStore> =>
     Layer.sync(SessionEventStore, () =>
-      SessionEventStore.makeConvex(ConvexAdminClient.make(config))
+      SessionEventStore.makeConvex(ConvexAdminClient.make(config), options)
     )
 
   /**
    * Automatically selects storage backend in priority order:
-   *   1. Self-hosted Convex (`CONVEX_URL` + `CONVEX_DEPLOY_KEY`)
+   *   1. Self-hosted Convex (`CONVEX_URL` + `CONVEX_DEPLOY_KEY`) with shared or env-configured `EncryptionKeyService`
    *   2. In-memory canonical store (zero crash on local dev or unprovisioned preview deploys)
    */
-  static readonly layerFromEnv: Layer.Layer<SessionEventStore> = Layer.unwrap(
-    Effect.sync(() => {
+  static readonly layerFromEnv: Layer.Layer<SessionEventStore> = Layer.effect(
+    SessionEventStore,
+    Effect.gen(function*() {
+      const encryptionOpt = yield* Effect.serviceOption(EncryptionKeyService)
+      const sharedEncryption = encryptionOpt._tag === "Some" ? encryptionOpt.value : undefined
       const convex = resolveConvexAdminEnv()
       if (convex !== null) {
-        return SessionEventStore.layerConvex(convex)
+        const client = ConvexAdminClient.make(convex)
+        const encryptionService =
+          sharedEncryption ??
+          makeEncryptionKeyService({
+            store: new ConvexTenantDekStore(client)
+          })
+        return SessionEventStore.makeConvex(client, { encryptionService })
       }
-      return SessionEventStore.layerMemory
+      return yield* SessionEventStore.makeMemoryEffect(
+        sharedEncryption ? { encryptionService: sharedEncryption } : undefined
+      )
     })
   )
 }

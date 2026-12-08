@@ -19,6 +19,7 @@ export const getEnvironmentInternal = registeredFunctions.getEnvironmentInternal
 export const getGitHubStatusInternal = registeredFunctions.getGitHubStatusInternal;
 export const getLatestTurnInternal = registeredFunctions.getLatestTurnInternal;
 export const getSessionSnapshot = registeredFunctions.getSessionSnapshot;
+export const getTurnInternal = registeredFunctions.getTurnInternal;
 export const heartbeatDesktopHostInternal = registeredFunctions.heartbeatDesktopHostInternal;
 export const issueDesktopGrantInternal = registeredFunctions.issueDesktopGrantInternal;
 export const listConversationsInternal = registeredFunctions.listConversationsInternal;

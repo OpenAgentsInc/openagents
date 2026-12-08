@@ -871,6 +871,9 @@ const decodeCrockfordBase32 = (input: string, expectedBytes: number): Uint8Array
   if (outIdx !== expectedBytes) {
     throw new Error(`Recovery key length mismatch (decoded ${outIdx} bytes, expected ${expectedBytes})`)
   }
+  if (bits > 0 && (value & ((1 << bits) - 1)) !== 0) {
+    throw new Error("Recovery key checksum verification failed (check for typos)")
+  }
   return out
 }
 

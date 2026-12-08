@@ -17,6 +17,11 @@ import {
   type E2eeRpcTransport
 } from "./E2eeDeviceManager.ts"
 import {
+  hydrateConvexConversationsIfEncrypted,
+  hydrateConvexEventsIfEncrypted,
+  hydrateConvexSnapshotIfEncrypted
+} from "./kmsHydrationBridge.ts"
+import {
   type AppConversationSnapshot,
   type AppConversationSummary,
   type AppLiveAccountProfile,
@@ -706,7 +711,7 @@ export class AppConvexSyncClient {
       { archived: false, limit }
     )
     if (!Array.isArray(list)) return null
-    return normalizeConvexConversations(list)
+    return normalizeConvexConversations(await hydrateConvexConversationsIfEncrypted(list, limit))
   }
 
   async loadConversationEvents(
@@ -788,10 +793,12 @@ export class AppConvexSyncClient {
           events.push(...tail)
         }
       }
+      const hydratedSnap = await hydrateConvexSnapshotIfEncrypted(id, rawSnap.conversation, events)
       return mapConvexSnapshotToAppMessages(
         {
           ...rawSnap,
-          events
+          conversation: hydratedSnap.conversation,
+          events: hydratedSnap.events
         },
         { conversationId: id }
       )
@@ -799,9 +806,10 @@ export class AppConvexSyncClient {
 
     const fallbackEvents = await this.loadConversationEvents(id)
     if (fallbackEvents === null) return null
+    const hydratedFallback = await hydrateConvexEventsIfEncrypted(id, fallbackEvents)
     let maxSeq = 0
     let maxMs = 0
-    for (const ev of fallbackEvents) {
+    for (const ev of hydratedFallback) {
       if (typeof ev.sequence === "number" && ev.sequence > maxSeq) maxSeq = ev.sequence
       if (typeof ev.createdMs === "number" && ev.createdMs > maxMs) maxMs = ev.createdMs
     }
@@ -809,7 +817,7 @@ export class AppConvexSyncClient {
       conversationId: id,
       lastEventSeq: maxSeq,
       updatedMs: maxMs,
-      messages: mapConvexEventsToAppMessages(fallbackEvents),
+      messages: mapConvexEventsToAppMessages(hydratedFallback),
       remoteStreaming: false
     }
   }

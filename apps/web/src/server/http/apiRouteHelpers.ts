@@ -286,11 +286,17 @@ export const mapAnyError = (err: unknown) => {
       : jsonError(err.status, err.message)
   }
   if (err instanceof EventStoreError) {
+    const resp =
+      err.code !== undefined
+        ? jsonResponse({ error: err.message, code: err.code }, err.status, {
+            "cache-control": "no-store"
+          })
+        : jsonError(err.status, err.message)
     return err.status >= 500
       ? Effect.logError(`api.event_store_error status=${err.status} msg=${err.message}`).pipe(
-          Effect.andThen(jsonError(err.status, err.message))
+          Effect.andThen(resp)
         )
-      : jsonError(err.status, err.message)
+      : resp
   }
   if (err instanceof SessionHubError) {
     return err.status >= 500

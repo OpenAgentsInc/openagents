@@ -30,6 +30,7 @@ import {
 import { recommendQwen4ContextTokens, type PsionicBackend } from "./hardware.ts";
 import {
   fetchQwen4PropsHttp,
+  formatQwen4StartupFailure,
   normalizeSetLoraInput,
   runQwen4QualifyHttp,
   type Qwen4LoraAdapterInfo,
@@ -42,6 +43,7 @@ import {
 } from "./qwen4-local-rpc.ts";
 
 export {
+  formatQwen4StartupFailure,
   type Qwen4LoraAdapterInfo,
   type Qwen4QualifyOptions,
   type Qwen4QualifyResult,
@@ -49,90 +51,6 @@ export {
   type Qwen4SetLoraInput,
   type Qwen4SetLoraResult,
 };
-
-/**
- * Translates raw `HttpSidecarSupervisor` / `psionic-qwen4-serve` startup errors
- * (including captured stderr lines) into a clear, actionable root-cause message
- * instead of showing a bare `exited with code=1, signal=none` failure.
- */
-export function formatQwen4StartupFailure(rawMessage: string): string {
-  const clean = rawMessage.trim();
-  if (!clean) return "Agent Q local runtime failed to start.";
-
-  // Extract non-status diagnostic lines from any `Last log lines:` tail.
-  const tailMarker = "Last log lines:\n";
-  const tailIdx = clean.indexOf(tailMarker);
-  const rawTail = tailIdx >= 0 ? clean.slice(tailIdx + tailMarker.length) : clean;
-  const meaningfulLines = rawTail
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(
-      (l) =>
-        l.length > 0 &&
-        !l.startsWith("[psionic-qwen4-status]") &&
-        !/^\[psionic-qwen4-(?:cuda|metal)\]\s+loaded\b/i.test(l),
-    );
-  const primaryLine =
-    meaningfulLines.find((l) => /failed|error|insufficient|missing|cannot|denied|invalid|oom/i.test(l)) ??
-    meaningfulLines[meaningfulLines.length - 1] ??
-    "";
-  const strippedPrimary = primaryLine
-    .replace(/^psionic-qwen4-serve:\s*/i, "")
-    .replace(/^failed to open session:\s*/i, "")
-    .trim();
-
-  // 1. Live GPU VRAM contention / shortfall (exact psionic-qwen4-serve stderr format).
-  const vramMatch = clean.match(
-    /insufficient\s+GPU\s+VRAM:\s*need\s*>?=\s*(\d+)\s*MB[^,\n]*,\s*free\s*(\d+)\s*MB/i,
-  );
-  if (vramMatch) {
-    const needMb = Number.parseInt(vramMatch[1] ?? "0", 10);
-    const freeMb = Number.parseInt(vramMatch[2] ?? "0", 10);
-    return (
-      `Not enough free GPU VRAM to load Agent Q weights (${freeMb.toLocaleString("en-US")} MB free, ` +
-      `need at least ${needMb.toLocaleString("en-US")} MB). Close other GPU workloads and retry, or use Cloud / a remote GPU.`
-    );
-  }
-
-  // 2. CUDA / Metal allocation OOM.
-  if (/(CUDA_ERROR_OUT_OF_MEMORY|out of memory|cuMemAlloc.*failed|MTLBuffer.*failed)/i.test(clean)) {
-    const detail = strippedPrimary ? ` (${strippedPrimary})` : "";
-    return `GPU ran out of memory while loading Agent Q weights${detail}. Close other GPU workloads and retry, or use Cloud / a remote GPU.`;
-  }
-
-  // 3. Missing, corrupt, or incompatible GGUF weights.
-  if (
-    /(missing or bad shape|not a valid GGUF|bad magic|failed to open.*\.gguf|No such file)/i.test(
-      strippedPrimary || clean,
-    )
-  ) {
-    const detail = strippedPrimary || clean;
-    return `Agent Q local weights could not be loaded (${detail}). Re-verify or re-download the weights in Local Models.`;
-  }
-
-  // 4. GPU / CUDA / Metal driver initialization failures.
-  if (
-    /(no CUDA-capable device|CUDA driver version|libcuda|cuInit failed|Metal device not found|unsupported GPU)/i.test(
-      clean,
-    )
-  ) {
-    const detail = strippedPrimary || clean;
-    return `GPU driver failed to initialize for Agent Q (${detail}). Check your GPU driver or use Cloud / a remote GPU.`;
-  }
-
-  // 5. Port bind conflict.
-  if (/(EADDRINUSE|Address already in use|failed to bind)/i.test(clean)) {
-    const detail = strippedPrimary || "port already in use";
-    return `Local Agent Q server could not bind port (${detail}). Retry to allocate a fresh port.`;
-  }
-
-  // 6. Any other startup failure with captured stderr: surface the exact reason clearly.
-  if (tailIdx >= 0 && strippedPrimary.length > 0) {
-    return `Agent Q local runtime failed to start: ${strippedPrimary}`;
-  }
-
-  return clean;
-}
 
 export interface Qwen4LocalResolvedPaths {
   readonly supported: boolean;

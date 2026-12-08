@@ -131,22 +131,34 @@ const ensureConversationInternal = FunctionImpl.make(
   "ensureConversationInternal",
   ({
     accountId,
+    blockedQuestion,
+    ciphertextEnvelope,
+    deviceId,
+    encryptionTier,
     externalId,
     forkedAtTurnId,
     forkedFromConversationId,
     isShared,
     isSideChat,
+    keyEpoch,
     parentSessionId,
     projectId,
     sourceDevice,
     teamId,
     title,
+    triageSummary,
     workspace,
   }) =>
     ensureConversationDoc({
       accountId,
       externalId,
       title,
+      triageSummary,
+      blockedQuestion,
+      encryptionTier,
+      keyEpoch,
+      ciphertextEnvelope,
+      deviceId,
       workspace,
       sourceDevice,
       teamId,
@@ -346,12 +358,17 @@ const updateConversationMetaInternal = FunctionImpl.make(
     archived,
     archivedAtMs,
     autoSettleOptOut,
+    blockedQuestion,
     branchName,
+    ciphertextEnvelope,
     desktopHostId,
+    deviceId,
+    encryptionTier,
     executionTarget,
     externalId,
     isShared,
     isSideChat,
+    keyEpoch,
     lastReadAtMs,
     parentSessionId,
     pinned,
@@ -360,6 +377,7 @@ const updateConversationMetaInternal = FunctionImpl.make(
     snoozedUntilMs,
     teamId,
     title,
+    triageSummary,
     unread,
   }) =>
     Effect.gen(function* () {
@@ -441,6 +459,22 @@ const updateConversationMetaInternal = FunctionImpl.make(
                     : branchName.trim(),
               }
             : {}),
+          ...(triageSummary !== undefined
+            ? {
+                triageSummary:
+                  triageSummary === null ? undefined : triageSummary,
+              }
+            : {}),
+          ...(blockedQuestion !== undefined
+            ? {
+                blockedQuestion:
+                  blockedQuestion === null ? undefined : blockedQuestion,
+              }
+            : {}),
+          ...(encryptionTier !== undefined ? { encryptionTier } : {}),
+          ...(keyEpoch !== undefined ? { keyEpoch } : {}),
+          ...(ciphertextEnvelope !== undefined ? { ciphertextEnvelope } : {}),
+          ...(deviceId !== undefined ? { deviceId } : {}),
           revision: existing.revision + 1,
         })
         .pipe(Effect.orDie);
@@ -458,12 +492,17 @@ const appendEventInternal = FunctionImpl.make(
   ({
     accountId,
     approvalStatus,
+    ciphertextEnvelope,
     compute,
     conversationId,
     costMsat,
     createdMs,
+    deviceId,
+    deviceOpSeq,
     diff,
+    encryptionTier,
     failed,
+    keyEpoch,
     kind,
     model,
     options,
@@ -533,6 +572,11 @@ const appendEventInternal = FunctionImpl.make(
           workspace: workspace ?? conv.workspace,
           usage: usage ?? null,
           stopReason: resolvedStopReason,
+          ...(encryptionTier !== undefined ? { encryptionTier } : {}),
+          ...(keyEpoch !== undefined ? { keyEpoch } : {}),
+          ...(ciphertextEnvelope !== undefined ? { ciphertextEnvelope } : {}),
+          ...(deviceId !== undefined ? { deviceId } : {}),
+          ...(deviceOpSeq !== undefined ? { deviceOpSeq } : {}),
           createdMs: now,
         })
         .pipe(Effect.orDie);

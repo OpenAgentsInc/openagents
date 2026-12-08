@@ -297,7 +297,7 @@ export const ProjectSettingsModal = Html.component({
           h.span.class("text-xs font-medium text-secondary").children("Instructions"),
           Textarea(h, {
             value: model.draftInstructions,
-            placeholder: "Shared context, goals, and rules for every chat in this project…",
+            placeholder: "Project context and rules…",
             rows: 5,
             size: "sm",
             attrs: {
@@ -337,7 +337,7 @@ export const ProjectSettingsModal = Html.component({
                         variant: "outline",
                         size: "2xs",
                         onClick: ProjectSettingsModalMessage.RemovedRepo({ slug: r.slug }),
-                        children: [h.span(r.slug), Icon(h, { name: "x", size: 12 })]
+                        children: [h.span(r.slug), Icon(h, { name: "x", size: 14 })]
                       })
                     )
                   )

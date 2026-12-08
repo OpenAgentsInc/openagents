@@ -3978,15 +3978,6 @@
     padding-left: 8px;
   }
 
-  .no-scrollbar {
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-  }
-
-  .no-scrollbar::-webkit-scrollbar {
-    display: none;
-  }
-
   /* =============================================
     Undo Toast Swipe Dismissal (@effect/ui-kit Swipe)
   ============================================= */

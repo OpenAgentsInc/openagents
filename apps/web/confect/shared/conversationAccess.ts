@@ -3,7 +3,7 @@ import * as Option from "effect/Option";
 import { DatabaseReader, DatabaseWriter } from "../_generated/services";
 import type conversationsTable from "../_generated/tables/conversations";
 import type turnsTable from "../_generated/tables/turns";
-import { canWriteTeamRole, utf8ByteLength } from "./schemas";
+import { canWriteTeamRole, type EncryptionTier, utf8ByteLength } from "./schemas";
 
 export const clampUtf8 = (
   value: string,
@@ -265,6 +265,12 @@ export const ensureConversationDoc = (params: {
   readonly accountId: string;
   readonly externalId: string;
   readonly title?: string | undefined;
+  readonly triageSummary?: string | undefined;
+  readonly blockedQuestion?: string | undefined;
+  readonly encryptionTier?: EncryptionTier | undefined;
+  readonly keyEpoch?: number | undefined;
+  readonly ciphertextEnvelope?: string | undefined;
+  readonly deviceId?: string | undefined;
   readonly workspace?: string | undefined;
   readonly sourceDevice?: string | undefined;
   readonly teamId?: string | undefined;
@@ -307,6 +313,20 @@ export const ensureConversationDoc = (params: {
         sourceDevice: params.sourceDevice ?? "web",
         workspace: params.workspace ?? "",
         lastEventSeq: 0,
+        ...(params.triageSummary !== undefined
+          ? { triageSummary: params.triageSummary }
+          : {}),
+        ...(params.blockedQuestion !== undefined
+          ? { blockedQuestion: params.blockedQuestion }
+          : {}),
+        ...(params.encryptionTier !== undefined
+          ? { encryptionTier: params.encryptionTier }
+          : {}),
+        ...(params.keyEpoch !== undefined ? { keyEpoch: params.keyEpoch } : {}),
+        ...(params.ciphertextEnvelope !== undefined
+          ? { ciphertextEnvelope: params.ciphertextEnvelope }
+          : {}),
+        ...(params.deviceId !== undefined ? { deviceId: params.deviceId } : {}),
         ...(resolvedTeamId !== undefined ? { teamId: resolvedTeamId } : {}),
         ...(cleanProjectId.length > 0 ? { projectId: cleanProjectId } : {}),
         ...(params.isShared !== undefined ? { isShared: params.isShared } : {}),

@@ -7,7 +7,7 @@ import { LibraryRevisionRecordSchema } from "@openagentsinc/shared/pro-work-and-
 import { ProjectLibraryItem } from "@openagentsinc/shared/teams-projects.ts"
 import { McpAppFrame } from "@openagentsinc/ui/ai"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Alert, Badge, Button, Dialog, MarkdownView, Textarea } from "@openagentsinc/ui/primitives"
+import { Alert, Button, Dialog, MarkdownView, Textarea } from "@openagentsinc/ui/primitives"
 import { isMcpAppSurfaceLibraryItem } from "@openagentsinc/ui/workbench"
 import {
   ExecuteProjectSurfaceBridgeCommand,
@@ -273,16 +273,14 @@ export const ProjectArtifactSurfaceModal = Html.component({
         h.div.class("flex flex-wrap items-center justify-between gap-2").children(
           h.div.class("flex flex-wrap items-center gap-1.5").children(
             isSurface
-              ? Badge(h, {
-                  color: isHistorical ? "warning" : "secondary",
-                  variant: "soft",
-                  size: "sm",
-                  pill: true,
-                  attrs: { "data-testid": "surface-active-revision-badge" },
-                  children: isHistorical
-                    ? `r${displayedRevNumber} (historical)`
-                    : `r${displayedRevNumber}`
-                })
+              ? h.span
+                  .attrs({ "data-testid": "surface-active-revision-badge" })
+                  .class("oa-inline-pair-muted tabular-nums")
+                  .children(
+                    isHistorical
+                      ? `r${displayedRevNumber} (historical)`
+                      : `r${displayedRevNumber}`
+                  )
               : null,
             ...revisions.map((rev) => {
               const isLatest = rev.revision === latestRevNumber
@@ -361,7 +359,7 @@ export const ProjectArtifactSurfaceModal = Html.component({
                 .children(
                   Textarea(h, {
                     value: model.feedbackDraft,
-                    placeholder: "Add notes or answer decisions, then send back to the agent…",
+                    placeholder: "Add feedback…",
                     rows: 2,
                     size: "sm",
                     attrs: {
@@ -374,7 +372,7 @@ export const ProjectArtifactSurfaceModal = Html.component({
                   h.div.class("flex items-center justify-between gap-2").children(
                     h.span
                       .class("text-xs text-tertiary")
-                      .children("Sends feedback to the project thread and records a new revision."),
+                      .children("Posts a revision."),
                     Button(h, {
                       color: "primary",
                       variant: "solid",

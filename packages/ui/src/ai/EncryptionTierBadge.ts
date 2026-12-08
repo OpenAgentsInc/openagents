@@ -180,11 +180,6 @@ export const EncryptionTierConsentModal = <Msg>(
 ) => {
   if (!options.open) return null
 
-  const fromMeta = getEncryptionTierMeta(options.fromTier)
-  const toMeta = getEncryptionTierMeta(options.toTier, {
-    cmekEnabled: options.cmekEnabled,
-    cmekKeyId: options.cmekKeyId
-  })
   const surface = options.targetSurface.trim() || "Cloud Compute"
   const testId = options.testId ?? "encryption-tier-consent-modal"
 
@@ -226,20 +221,16 @@ export const EncryptionTierConsentModal = <Msg>(
         })
       ),
       h.p.class("text-xs text-secondary").children(
-        `Moving from ${fromMeta.label} to ${toMeta.label} allows ${surface} to process the selected context on managed cloud servers.`
+        `${surface} runs in cloud.`
       ),
       h.ul.class("flex flex-col gap-1 pl-4 text-xs text-secondary").children(
-        h.li.key("c-1").children(
-          "Decrypted messages sent to this surface are no longer zero-knowledge end-to-end encrypted."
-        ),
+        h.li.key("c-1").children("Leaves local E2EE."),
         h.li.key("c-2").children(
           options.cmekEnabled || (options.cmekKeyId?.trim().length ?? 0) > 0
-            ? "Cloud data remains envelope-encrypted at rest under your Enterprise CMEK key."
-            : "Cloud data remains envelope-encrypted at rest with GCP Cloud KMS."
+            ? "Uses Enterprise CMEK key."
+            : "Uses GCP Cloud KMS."
         ),
-        h.li.key("c-3").children(
-          "Your original local history stays encrypted on-device with your hardware key."
-        )
+        h.li.key("c-3").children("Local stays encrypted.")
       ),
       h.div.class("flex items-center justify-end gap-2 border-t border-subtle pt-3").children(
         Button(h, {

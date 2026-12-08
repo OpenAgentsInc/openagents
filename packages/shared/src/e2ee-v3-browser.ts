@@ -1,0 +1,208 @@
+/**
+ * Isomorphic Pure-ES2022 Hybrid Post-Quantum Crypto Provider (`Oa3eCryptoProvider`)
+ * for Browser, Desktop Renderer, iOS/Android WKWebView, and Convex V8 Isolates.
+ *
+ * Implements:
+ *   - `x25519-ml-kem-768` & `x25519-ml-kem-1024` (RFC 7748 + NIST FIPS 203 + X-Wing combiner)
+ *   - `ed25519-ml-dsa-65` & `ed25519-ml-dsa-87` (RFC 8032 + NIST FIPS 204)
+ *
+ * Zero `node:*` imports, zero Node `Buffer`, zero `.wasm`.
+ * 100% wire-compatible with `createNodeOa3eCryptoProvider()` and `vendor/coax`.
+ */
+
+import {
+  combineHybridKemSecrets,
+  getDefaultOa3eCryptoProvider,
+  setDefaultOa3eCryptoProvider,
+  type HybridKemEncapResult,
+  type HybridKemKeyPair,
+  type HybridSigKeyPair,
+  type HybridSignature,
+  type Oa3eCryptoProvider,
+  type Oa3eKemAlgorithm,
+  type Oa3eSigAlgorithm
+} from "./e2ee-v3.ts"
+import { randomBytes, readU32Be, writeU32Be, zeroizeBytes } from "./e2ee-v3-primitives.ts"
+import {
+  ed25519PublicFromSecret,
+  ed25519Sign,
+  ed25519Verify,
+  x25519Ecdh,
+  x25519PublicFromSecret
+} from "./pqc-curve25519.ts"
+import { mldsaKeygen, mldsaSignExt, mldsaVerifyExt, type MlDsaLevel } from "./pqc-ml-dsa.ts"
+import { mlkemDecapsInternal, mlkemEncaps, mlkemKeygen, type MlKemLevel } from "./pqc-ml-kem.ts"
+import { concatBytes } from "./sha256.ts"
+
+const encodeTwoBlobs = (a: Uint8Array, b: Uint8Array): Uint8Array =>
+  concatBytes(writeU32Be(a.length), a, writeU32Be(b.length), b)
+
+const decodeTwoBlobs = (encoded: Uint8Array): readonly [Uint8Array, Uint8Array] => {
+  if (encoded.length < 8) {
+    throw new Error("Malformed browser hybrid private key encoding")
+  }
+  const lenA = readU32Be(encoded, 0)
+  const startB = 4 + lenA
+  if (startB + 4 > encoded.length) {
+    throw new Error("Malformed browser hybrid private key encoding (part A truncated)")
+  }
+  const lenB = readU32Be(encoded, startB)
+  if (startB + 4 + lenB !== encoded.length) {
+    throw new Error("Malformed browser hybrid private key encoding (part B length mismatch)")
+  }
+  return [encoded.subarray(4, 4 + lenA), encoded.subarray(startB + 4, startB + 4 + lenB)]
+}
+
+const kemLevel = (alg: Oa3eKemAlgorithm): MlKemLevel =>
+  alg === "x25519-ml-kem-1024" ? 1024 : 768
+
+const sigLevel = (alg: Oa3eSigAlgorithm): MlDsaLevel =>
+  alg === "ed25519-ml-dsa-87" ? 87 : 65
+
+const expectedKemPubBytes = (alg: Oa3eKemAlgorithm): number =>
+  alg === "x25519-ml-kem-1024" ? 32 + 1568 : 32 + 1184
+
+const expectedKemCapsuleBytes = (alg: Oa3eKemAlgorithm): number =>
+  alg === "x25519-ml-kem-1024" ? 32 + 1568 : 32 + 1088
+
+const expectedSigPubBytes = (alg: Oa3eSigAlgorithm): number =>
+  alg === "ed25519-ml-dsa-87" ? 32 + 2592 : 32 + 1952
+
+export const createBrowserOa3eCryptoProvider = (): Oa3eCryptoProvider => ({
+  name: "isomorphic-pure-ts-pqc-v1",
+
+  generateKemKeyPair(algorithm: Oa3eKemAlgorithm): HybridKemKeyPair {
+    const level = kemLevel(algorithm)
+    const xSk = randomBytes(32)
+    const xPub = x25519PublicFromSecret(xSk)
+    const { ek, dk } = mlkemKeygen(level)
+    const secretKey = encodeTwoBlobs(xSk, dk)
+    zeroizeBytes(xSk)
+    zeroizeBytes(dk)
+    return {
+      algorithm,
+      publicKey: concatBytes(xPub, ek),
+      secretKey
+    }
+  },
+
+  encapsulate(algorithm: Oa3eKemAlgorithm, recipientPublicKey: Uint8Array): HybridKemEncapResult {
+    const expectedLen = expectedKemPubBytes(algorithm)
+    if (recipientPublicKey.length !== expectedLen) {
+      throw new RangeError(
+        `Invalid ${algorithm} public key length: expected ${expectedLen}, got ${recipientPublicKey.length}`
+      )
+    }
+    const level = kemLevel(algorithm)
+    const xRecipPub = recipientPublicKey.subarray(0, 32)
+    const pqRecipPub = recipientPublicKey.subarray(32)
+
+    const xEphSk = randomBytes(32)
+    const xEphPub = x25519PublicFromSecret(xEphSk)
+    const xSs = x25519Ecdh(xEphSk, xRecipPub)
+    zeroizeBytes(xEphSk)
+
+    const { ciphertext: pqCt, sharedSecret: pqSs } = mlkemEncaps(level, pqRecipPub)
+    const sharedSecret = combineHybridKemSecrets({
+      algorithm,
+      x25519SharedSecret: xSs,
+      mlkemSharedSecret: pqSs,
+      x25519EphemeralPub: xEphPub,
+      recipientPublicKey,
+      mlkemCiphertext: pqCt
+    })
+    zeroizeBytes(xSs)
+    zeroizeBytes(pqSs)
+
+    return {
+      capsule: concatBytes(xEphPub, pqCt),
+      sharedSecret
+    }
+  },
+
+  decapsulate(
+    algorithm: Oa3eKemAlgorithm,
+    recipientSecretKey: Uint8Array,
+    recipientPublicKey: Uint8Array,
+    capsule: Uint8Array
+  ): Uint8Array {
+    const expectedCap = expectedKemCapsuleBytes(algorithm)
+    if (capsule.length !== expectedCap) {
+      throw new RangeError(
+        `Invalid ${algorithm} capsule length: expected ${expectedCap}, got ${capsule.length}`
+      )
+    }
+    const level = kemLevel(algorithm)
+    const [xSk, pqDk] = decodeTwoBlobs(recipientSecretKey)
+    const xEphPub = capsule.subarray(0, 32)
+    const pqCt = capsule.subarray(32)
+
+    const xSs = x25519Ecdh(xSk, xEphPub)
+    const pqSs = mlkemDecapsInternal(level, pqDk, pqCt)
+    const sharedSecret = combineHybridKemSecrets({
+      algorithm,
+      x25519SharedSecret: xSs,
+      mlkemSharedSecret: pqSs,
+      x25519EphemeralPub: xEphPub,
+      recipientPublicKey,
+      mlkemCiphertext: pqCt
+    })
+    zeroizeBytes(xSs)
+    zeroizeBytes(pqSs)
+    return sharedSecret
+  },
+
+  generateSigKeyPair(algorithm: Oa3eSigAlgorithm): HybridSigKeyPair {
+    const level = sigLevel(algorithm)
+    const edSeed = randomBytes(32)
+    const edPub = ed25519PublicFromSecret(edSeed)
+    const { pk: pqPub, sk: pqSk } = mldsaKeygen(level)
+    const secretKey = encodeTwoBlobs(edSeed, pqSk)
+    zeroizeBytes(edSeed)
+    zeroizeBytes(pqSk)
+    return {
+      algorithm,
+      publicKey: concatBytes(edPub, pqPub),
+      secretKey
+    }
+  },
+
+  signHybrid(
+    algorithm: Oa3eSigAlgorithm,
+    secretKey: Uint8Array,
+    message: Uint8Array
+  ): HybridSignature {
+    const level = sigLevel(algorithm)
+    const [edSeed, pqSk] = decodeTwoBlobs(secretKey)
+    const ed25519Sig = ed25519Sign(edSeed, message)
+    const mldsaSig = mldsaSignExt(level, pqSk, message)
+    return { ed25519Sig, mldsaSig }
+  },
+
+  verifyHybrid(
+    algorithm: Oa3eSigAlgorithm,
+    publicKey: Uint8Array,
+    message: Uint8Array,
+    signature: HybridSignature
+  ): boolean {
+    if (publicKey.length !== expectedSigPubBytes(algorithm)) return false
+    const level = sigLevel(algorithm)
+    try {
+      const edPub = publicKey.subarray(0, 32)
+      const pqPub = publicKey.subarray(32)
+      if (!ed25519Verify(signature.ed25519Sig, message, edPub)) return false
+      return mldsaVerifyExt(level, pqPub, message, signature.mldsaSig)
+    } catch {
+      return false
+    }
+  }
+})
+
+export const browserOa3eCryptoProvider: Oa3eCryptoProvider = createBrowserOa3eCryptoProvider()
+
+export const installBrowserOa3eCryptoProvider = (): Oa3eCryptoProvider => {
+  const existing = getDefaultOa3eCryptoProvider()
+  if (existing) return existing
+  setDefaultOa3eCryptoProvider(browserOa3eCryptoProvider)
+  return browserOa3eCryptoProvider
+}
