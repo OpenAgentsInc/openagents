@@ -31,12 +31,15 @@ An audit of this repository's current tree and pre-Nuke (`0b401561a0^`) commit h
 
 | Document | Scope |
 | --- | --- |
-| [01-torrent-seeding-xp-and-pro-credits-spec.md](./01-torrent-seeding-xp-and-pro-credits-spec.md) | **Master Specification:** Complete architecture for awarding `NIP-XP` (`swarm-seed` rule) for verified BEP 52 PirateFace model seeding and granting budget-capped OpenAgents Pro USD credits — covering cryptographic Proof-of-Seeding challenges, peer delivery receipts, anti-gaming defenses, Convex ACID credit grants, UI surfaces, security prerequisites, and a 5-wave implementation roadmap (`Wave XP-0` → `Wave XP-4`). |
+| [01-torrent-seeding-xp-and-pro-credits-spec.md](./01-torrent-seeding-xp-and-pro-credits-spec.md) | **Pirate XP MVP Specification (Shipped):** Complete architecture for awarding `NIP-XP` (`swarm-seed` rule) for verified BEP 52 PirateFace model seeding and granting budget-capped OpenAgents Pro USD credits (`#14534`–`#14537`). |
+| [02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md](./02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md) | **Unified Earn Mode & Multi-Class XP Roadmap:** Syncs shipped Pirate XP (`xpIdentityLinks`, `xpVerifiedAwards`, Convex USD credits, Darklit UI) with 4-tier confidential inference (`psionic-conf` + `OpenAgents OS`), Behavioral Surgery (**Wizard XP**), authorized whitehat pentesting (**Rogue XP**), independent `NIP-ATT` `3203` rebuilds (**Builder XP**), and historical `Earn Mode` (`docs/coder-earn.md`) across a 6-wave roadmap (`Wave E0` → `Wave E5`). |
 
 ---
 
 ## 3. Related Specifications
 
+- **Confidential Inference & `OpenAgents OS`:** [docs/research/2026-12-08-darkbloom-audit-psionic-coax-confidential-inference.md](../research/2026-12-08-darkbloom-audit-psionic-coax-confidential-inference.md)
+- **Behavioral Surgery / Abliteration Marketplace:** [docs/research/2026-12-08-spellbreaker-parity-bench-psionic-marketplace.md](../research/2026-12-08-spellbreaker-parity-bench-psionic-marketplace.md)
 - **PirateFace & Pure-Coax BEP 52 Swarm:** [docs/pirateface-integration.md](../pirateface-integration.md) · [docs/research/2026-12-04-pirateface-model-distribution-audit.md](../research/2026-12-04-pirateface-model-distribution-audit.md)
 - **Nostr NIP-XP & NIP-PYLON:** [protocols/nostr/nips/openagents/NIP-XP.md](../../protocols/nostr/nips/openagents/NIP-XP.md) · [protocols/nostr/nips/openagents/NIP-PYLON.md](../../protocols/nostr/nips/openagents/NIP-PYLON.md)
 - **OpenAgents Pro & USD Credit Ledger:** [docs/pro/README.md](../pro/README.md) · `apps/web/confect/tables/{creditGrants,creditLedger,accountBalances}.ts`
