@@ -93,6 +93,28 @@ export const auditBrandFile = (rel, content) => {
 
 const FORBIDDEN_LEGACY_BARE = /\b(?:oa-bare-(?!git-escape-)[a-z0-9-]+|__oaBare[A-Za-z0-9_]*)\b|data-testid="bare-[a-z0-9-]+"/g
 
+/**
+ * Darklit UI ban: never place a static read-only info value in a Row's right
+ * `control` slot (`Label ....... Value`). Put label + value together on the
+ * left using `InlinePair` (`pair: { primary, muted }`).
+ */
+const FORBIDDEN_STATIC_ROW_CONTROL =
+  /\b(?:advancedRow|SettingsRow|Row)\s*\([^;]*\brawValue\s*\(|\bcontrol:\s*rawValue\s*\(/g
+
+export const auditRowStaticInfoControl = (rel, content) => {
+  const violations = []
+  const lines = content.split("\n")
+  for (let idx = 0; idx < lines.length; idx++) {
+    FORBIDDEN_STATIC_ROW_CONTROL.lastIndex = 0
+    for (const match of lines[idx].matchAll(FORBIDDEN_STATIC_ROW_CONTROL)) {
+      violations.push(
+        `${rel}:${idx + 1}: forbidden split label-left / static-info-right row "${match[0]}" (use Darklit InlinePair via pair: { primary, muted } on the left; reserve control for interactive controls only)`
+      )
+    }
+  }
+  return violations
+}
+
 export const auditLegacyAppNaming = (rel, content) => {
   const violations = []
   const lines = content.split("\n")
@@ -118,6 +140,7 @@ export const runUiCheck = async (rootDir = process.cwd()) => {
     const content = await fs.readFile(file, "utf8")
     violations.push(...auditClientFile(rel, content))
     violations.push(...auditLegacyAppNaming(rel, content))
+    violations.push(...auditRowStaticInfoControl(rel, content))
   }
 
   // Enforce zero raw HTML controls inside @openagentsinc/ui non-primitive layers (#14280).

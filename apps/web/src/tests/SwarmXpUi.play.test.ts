@@ -132,21 +132,25 @@ describe("SwarmXpRewardsPanel UI (#14534, #14537)", () => {
         yield* Effect.promise(() => new Promise((r) => setTimeout(r, 10)))
         yield* TestHost.settle
 
-        yield* play.expect(Locator.testId("swarm-xp-level-row")).toHaveText(/Level 0 · 0 XP/)
-        yield* play.expect(Locator.testId("swarm-xp-link-btn")).toHaveText(/Link Seeder Key/)
+        yield* play.expect(Locator.testId("swarm-xp-level-row")).toHaveText(/Level 0.*0 XP/)
+        yield* play.expect(Locator.testId("swarm-xp-link-btn")).toHaveText(/Link key/)
 
-        // Strict v1 UI rule: USD credits only, never sats/Bitcoin/Lightning
+        // Strict Darklit & v1 UI rules: two-tone InlinePair, USD-only, zero resting prose, zero internals
+        yield* play.expect(Locator.className("oa-inline-pair")).toExist()
+        yield* play.expect(Locator.className("oa-settings-note")).toBeAbsent()
         const bodyText0 = (document.body.textContent ?? "").toLowerCase()
         expect(bodyText0).not.toContain("sats")
         expect(bodyText0).not.toContain("bitcoin")
         expect(bodyText0).not.toContain("lightning")
+        expect(bodyText0).not.toContain("bep 52")
+        expect(bodyText0).not.toContain("nip-xp")
 
-        // Click Link Seeder Key -> updates to Level 1 · 180 XP and enables Claim $5.00
+        // Click Link key -> updates to Level 1 · 180 XP and enables Claim $5.00
         yield* play.click(Locator.testId("swarm-xp-link-btn"))
         yield* Effect.promise(() => new Promise((r) => setTimeout(r, 10)))
         yield* TestHost.settle
 
-        yield* play.expect(Locator.testId("swarm-xp-level-row")).toHaveText(/Level 1 · 180 XP/)
+        yield* play.expect(Locator.testId("swarm-xp-level-row")).toHaveText(/Level 1.*180 XP/)
         yield* play.expect(Locator.testId("swarm-xp-claim-btn")).toHaveText(/Claim \$5\.00/)
 
         // Click Claim $5.00 -> settles Pro USD credits and displays $5.00 balance
@@ -154,9 +158,9 @@ describe("SwarmXpRewardsPanel UI (#14534, #14537)", () => {
         yield* Effect.promise(() => new Promise((r) => setTimeout(r, 10)))
         yield* TestHost.settle
 
-        yield* play.expect(Locator.testId("swarm-xp-credits-row")).toHaveText(/\$5\.00 balance/)
+        yield* play.expect(Locator.testId("swarm-xp-credits-row")).toHaveText(/\$5\.00/)
         yield* play.expect(Locator.testId("swarm-xp-notice")).toHaveText(
-          /Granted \$5\.00 in OpenAgents Pro credits/
+          /Granted \$5\.00 in Pro credits for 30 days\./
         )
       } finally {
         globalThis.fetch = origFetch

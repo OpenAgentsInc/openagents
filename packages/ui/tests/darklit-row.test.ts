@@ -40,7 +40,7 @@ describe("Row (#14429, COMPONENT-LIBRARY §4.3)", () => {
     const safe = await renderView((h) =>
       h.div.children(
         Row(h, {
-          pair: { primary: "GitHub", muted: "@atlantispleb" },
+          pair: { primary: "GitHub", muted: "@atlantispleb", mutedTestId: "github-handle" },
           size: "settings",
           describedBy: "hint-github",
           icon: "layers"
@@ -52,6 +52,7 @@ describe("Row (#14429, COMPONENT-LIBRARY §4.3)", () => {
     expect(safe).toContain('data-size="settings"')
     expect(safe).toContain('aria-describedby="hint-github"')
     expect(safe).toContain("oa-inline-pair-muted")
+    expect(safe).toContain('data-testid="github-handle"')
     expect(safe).toContain('href="/pricing"')
     expect(safe).toContain('aria-current="page"')
     expect(safe).toContain('data-disabled="true"')

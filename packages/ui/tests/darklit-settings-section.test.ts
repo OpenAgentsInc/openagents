@@ -35,6 +35,7 @@ describe("SettingsSection (#14430, COMPONENT-LIBRARY §4.28)", () => {
     const css = darklitCss()
     const section = cssRule(css, ".oa-settings-section {")
     expect(section).not.toMatch(/border|background/)
+    expect(section).toContain("max-width: 640px")
   })
 
   it("can hide the title when the page header already shows it", async () => {

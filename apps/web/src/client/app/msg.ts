@@ -814,6 +814,7 @@ export const AppMsg = UiSchema.TaggedEnum({
   SwarmClosedInspector: {},
   SwarmToggledDetails: { open: Schema.Boolean },
   SwarmToggledAdvanced: { open: Schema.Boolean },
+  SwarmRewardsSelected: { open: Schema.Boolean },
   SwarmToggledSheetAdvanced: { open: Schema.Boolean },
   SwarmGraphChanged: { state: SplineGraphState },
   SwarmGraphOpenedTransfer: { torrentId: Schema.String },

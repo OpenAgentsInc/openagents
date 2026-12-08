@@ -173,8 +173,21 @@ const advancedRow = (
   ring?: RingGlyphOptions
 ) => Row(h, { key, label, control, ring, size: "settings" })
 
-const rawValue = (h: Html.H<AppMsg>, value: string, testId?: string) =>
-  h.span.class("oa-swarm-raw font-mono").attrs({ "data-testid": testId, title: value }).children(value)
+/** Darklit two-tone info row: label + muted value together on the left, never split across the row. */
+const advancedInfoRow = (
+  h: Html.H<AppMsg>,
+  key: string,
+  primary: string,
+  value: string,
+  valueTestId?: string,
+  ring?: RingGlyphOptions
+) =>
+  Row(h, {
+    key,
+    pair: { primary, muted: value, mutedTestId: valueTestId },
+    ring,
+    size: "settings"
+  })
 
 const renderGraphInspector = (h: Html.H<AppMsg>, model: AppModel) => {
   const swarm = model.localModel?.swarmSeeding
@@ -327,27 +340,35 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
         .class("oa-swarm-head")
         .attrs({ "data-testid": "swarm-client-hud", "data-empty": hasTransfers ? undefined : "true" })
         .children(
-          hasTransfers
+          hasTransfers || model.swarm.rewardsOpen
             ? h.div.class("oa-swarm-head-lead").children(
                 WordSwitcher(h, {
                   key: "swarm-view-switcher",
                   label: "View",
                   words: [
                     { value: "list", word: "List" },
-                    { value: "graph", word: "Graph" }
+                    { value: "graph", word: "Graph" },
+                    { value: "rewards", word: "Rewards" }
                   ],
-                  value: model.swarm.graph.view,
-                  onSelect: (view) => AppMsg.SwarmGraphChanged({ state: { ...model.swarm.graph, view } }),
+                  value: model.swarm.rewardsOpen ? "rewards" : model.swarm.graph.view,
+                  onSelect: (view) =>
+                    view === "rewards"
+                      ? AppMsg.SwarmRewardsSelected({ open: true })
+                      : AppMsg.SwarmGraphChanged({
+                          state: { ...model.swarm.graph, view: view as "list" | "graph" }
+                        }),
                   testId: "swarm-view"
                 }),
-                h.span
-                  .class("oa-swarm-rate")
-                  .attrs({ "data-testid": "swarm-hud-rate", "aria-label": "Download and upload speed" })
-                  .children(`↓ ${formatLocalSpeed(downBps)}  ↑ ${formatLocalSpeed(upBps)}`)
+                hasTransfers
+                  ? h.span
+                      .class("oa-swarm-rate")
+                      .attrs({ "data-testid": "swarm-hud-rate", "aria-label": "Download and upload speed" })
+                      .children(`↓ ${formatLocalSpeed(downBps)}  ↑ ${formatLocalSpeed(upBps)}`)
+                  : null
               )
             : null,
           h.div.class("oa-swarm-head-tools").children(
-            hasTransfers
+            hasTransfers && !model.swarm.rewardsOpen
               ? h.div.class("oa-swarm-filter").children(
                   Input(h, {
                     size: "xs",
@@ -359,7 +380,7 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
                   })
                 )
               : null,
-            hasTransfers
+            hasTransfers && !model.swarm.rewardsOpen
               ? Select(h, {
                   key: "swarm-filter-select",
                   props: {
@@ -378,7 +399,7 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
                   }
                 })
               : null,
-            hasTransfers ? addButton("xs") : null,
+            hasTransfers && !model.swarm.rewardsOpen ? addButton("xs") : null,
             MoreMenu(h, {
               key: "swarm-pane-more",
               label: "More swarm actions",
@@ -423,7 +444,14 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
                     })
                   )
               : null,
-            !hasTransfers
+            model.swarm.rewardsOpen
+              ? h.div.class("oa-swarm-rewards-stage").children(
+                  SwarmXpRewardsPanel(h, {
+                    key: "swarm-xp-rewards-panel",
+                    props: { accountId: null }
+                  })
+                )
+              : !hasTransfers
               ? h.div
                   .class("oa-swarm-rest")
                   .attrs({ "data-testid": "swarm-empty" })
@@ -456,186 +484,183 @@ export const renderSwarmClientPane = (h: Html.H<AppMsg>, model: AppModel) => {
                   testId: "swarm-transfer-table"
                 }),
             // An empty pane shows its settings only when asked through `···`.
-            !hasTransfers && !model.swarm.advancedOpen ? null : Advanced(h, {
+            model.swarm.rewardsOpen || (!hasTransfers && !model.swarm.advancedOpen) ? null : Advanced(h, {
               key: "swarm-advanced",
               open: model.swarm.advancedOpen,
               onOpenChange: (open) => AppMsg.SwarmToggledAdvanced({ open }),
               testId: "swarm-advanced",
-              children: RowList(h, {
-                label: "Swarm settings",
-                testId: "swarm-advanced-rows",
-                children: [
-                  advancedRow(
-                    h,
-                    "seed",
-                    "Seed",
-                    Switch(h, {
-                      checked: swarm?.enabled !== false,
-                      ariaLabel: "Seed",
-                      testId: "swarm-hud-seed-switch",
-                      onCheckedChange: (checked) =>
-                        AppMsg.LocalModelToggledSwarmSeed({ enabled: checked })
-                    })
-                  ),
-                  advancedRow(
-                    h,
-                    "upload",
-                    "Upload limit",
-                    Select(h, {
-                      key: "swarm-hud-upload-limit",
-                      props: {
-                        value: uploadLimitValue,
-                        items: UPLOAD_LIMIT_ITEMS,
-                        size: "xs",
-                        variant: "ghost",
-                        ariaLabel: "Upload limit",
-                        testId: "swarm-hud-upload-limit"
-                      },
-                      onEmit: {
-                        Picked: ({ value }) => AppMsg.LocalModelSelectedSwarmUploadLimit({ value })
-                      }
-                    })
-                  ),
-                  advancedRow(
-                    h,
-                    "download",
-                    "Download limit",
-                    Select(h, {
-                      key: "swarm-hud-download-limit",
-                      props: {
-                        value: downloadLimitValue,
-                        items: DOWNLOAD_LIMIT_ITEMS,
-                        size: "xs",
-                        variant: "ghost",
-                        ariaLabel: "Download limit",
-                        testId: "swarm-hud-download-limit"
-                      },
-                      onEmit: {
-                        Picked: ({ value }) => AppMsg.SwarmSelectedDownloadLimit({ value })
-                      }
-                    })
-                  ),
-                  advancedRow(
-                    h,
-                    "sort",
-                    "Sort",
-                    h.div.class("oa-swarm-control-row").children(
+              children: h.div.class("oa-swarm-advanced-grid").children(
+                RowList(h, {
+                  label: "Swarm settings",
+                  testId: "swarm-advanced-rows",
+                  children: [
+                    advancedRow(
+                      h,
+                      "seed",
+                      "Seed",
+                      Switch(h, {
+                        checked: swarm?.enabled !== false,
+                        ariaLabel: "Seed",
+                        testId: "swarm-hud-seed-switch",
+                        onCheckedChange: (checked) =>
+                          AppMsg.LocalModelToggledSwarmSeed({ enabled: checked })
+                      })
+                    ),
+                    advancedRow(
+                      h,
+                      "upload",
+                      "Upload limit",
                       Select(h, {
-                        key: "swarm-sort-select",
+                        key: "swarm-hud-upload-limit",
                         props: {
-                          value: model.swarm.sortColumn,
-                          items: SORT_ITEMS,
+                          value: uploadLimitValue,
+                          items: UPLOAD_LIMIT_ITEMS,
                           size: "xs",
                           variant: "ghost",
-                          ariaLabel: "Sort by",
-                          testId: "swarm-sort-select"
+                          ariaLabel: "Upload limit",
+                          testId: "swarm-hud-upload-limit"
                         },
                         onEmit: {
-                          Picked: ({ value }) => {
-                            const column = SORT_ITEMS.find((item) => item.value === value)?.value
-                            return column ? AppMsg.SwarmSortColumnClicked({ column }) : undefined
-                          }
+                          Picked: ({ value }) => AppMsg.LocalModelSelectedSwarmUploadLimit({ value })
                         }
-                      }),
-                      Button(h, {
-                        size: "xs",
-                        variant: "ghost",
-                        color: "secondary",
-                        uniform: true,
-                        attrs: {
-                          "aria-label": model.swarm.sortDir === "asc" ? "Ascending" : "Descending",
-                          "data-testid": "swarm-sort-dir"
+                      })
+                    ),
+                    advancedRow(
+                      h,
+                      "download",
+                      "Download limit",
+                      Select(h, {
+                        key: "swarm-hud-download-limit",
+                        props: {
+                          value: downloadLimitValue,
+                          items: DOWNLOAD_LIMIT_ITEMS,
+                          size: "xs",
+                          variant: "ghost",
+                          ariaLabel: "Download limit",
+                          testId: "swarm-hud-download-limit"
                         },
-                        onClick: AppMsg.SwarmSortColumnClicked({ column: model.swarm.sortColumn }),
-                        children: Icon(h, {
-                          name: model.swarm.sortDir === "asc" ? "arrow-up" : "arrow-down",
-                          size: 14
+                        onEmit: {
+                          Picked: ({ value }) => AppMsg.SwarmSelectedDownloadLimit({ value })
+                        }
+                      })
+                    ),
+                    advancedRow(
+                      h,
+                      "sort",
+                      "Sort",
+                      h.div.class("oa-swarm-control-row").children(
+                        Select(h, {
+                          key: "swarm-sort-select",
+                          props: {
+                            value: model.swarm.sortColumn,
+                            items: SORT_ITEMS,
+                            size: "xs",
+                            variant: "ghost",
+                            ariaLabel: "Sort by",
+                            testId: "swarm-sort-select"
+                          },
+                          onEmit: {
+                            Picked: ({ value }) => {
+                              const column = SORT_ITEMS.find((item) => item.value === value)?.value
+                              return column ? AppMsg.SwarmSortColumnClicked({ column }) : undefined
+                            }
+                          }
+                        }),
+                        Button(h, {
+                          size: "xs",
+                          variant: "ghost",
+                          color: "secondary",
+                          uniform: true,
+                          attrs: {
+                            "aria-label": model.swarm.sortDir === "asc" ? "Ascending" : "Descending",
+                            "data-testid": "swarm-sort-dir"
+                          },
+                          onClick: AppMsg.SwarmSortColumnClicked({ column: model.swarm.sortColumn }),
+                          children: Icon(h, {
+                            name: model.swarm.sortDir === "asc" ? "arrow-up" : "arrow-down",
+                            size: 14
+                          })
                         })
+                      )
+                    ),
+                    advancedRow(
+                      h,
+                      "throughput",
+                      "Throughput",
+                      SwarmThroughputSparkline(h, {
+                        samples: model.swarm.throughputHistory,
+                        width: 120,
+                        height: 24,
+                        testId: "swarm-hud-sparkline"
                       })
                     )
-                  ),
-                  advancedRow(
-                    h,
-                    "throughput",
-                    "Throughput",
-                    SwarmThroughputSparkline(h, {
-                      samples: model.swarm.throughputHistory,
-                      width: 120,
-                      height: 24,
-                      testId: "swarm-hud-sparkline"
-                    })
-                  ),
-                  advancedRow(
-                    h,
-                    "uploaded",
-                    "Uploaded",
-                    rawValue(h, formatLocalBytes(swarm?.uploadedBytesTotal ?? 0), "swarm-hud-uploaded")
-                  ),
-                  advancedRow(
-                    h,
-                    "port",
-                    "Port",
-                    rawValue(h, listenPort > 0 ? `TCP :${listenPort}` : "TCP idle", "swarm-pill-port"),
-                    listenPort > 0 ? { state: "semantic", tone: "ok" } : { state: "idle" }
-                  ),
-                  advancedRow(
-                    h,
-                    "lsd",
-                    "Local network",
-                    rawValue(
+                  ]
+                }),
+                RowList(h, {
+                  label: "Swarm network",
+                  testId: "swarm-advanced-network-rows",
+                  children: [
+                    advancedInfoRow(
                       h,
+                      "uploaded",
+                      "Uploaded",
+                      formatLocalBytes(swarm?.uploadedBytesTotal ?? 0),
+                      "swarm-hud-uploaded"
+                    ),
+                    advancedInfoRow(
+                      h,
+                      "port",
+                      "Port",
+                      listenPort > 0 ? `TCP :${listenPort}` : "TCP idle",
+                      "swarm-pill-port",
+                      listenPort > 0 ? { state: "semantic", tone: "ok" } : { state: "idle" }
+                    ),
+                    advancedInfoRow(
+                      h,
+                      "lsd",
+                      "Local network",
                       discovery?.lsdEnabled ? `LSD (${discovery.lsdPeerHits})` : "LSD off",
-                      "swarm-pill-lsd"
+                      "swarm-pill-lsd",
+                      discovery?.lsdEnabled ? { state: "semantic", tone: "ok" } : { state: "idle" }
                     ),
-                    discovery?.lsdEnabled ? { state: "semantic", tone: "ok" } : { state: "idle" }
-                  ),
-                  advancedRow(
-                    h,
-                    "dht",
-                    "Peer table",
-                    rawValue(
+                    advancedInfoRow(
                       h,
+                      "dht",
+                      "Peer table",
                       discovery?.dhtEnabled ? `DHT (${discovery.dhtNodes})` : "DHT off",
-                      "swarm-pill-dht"
+                      "swarm-pill-dht",
+                      discovery?.dhtEnabled ? { state: "semantic", tone: "ok" } : { state: "idle" }
                     ),
-                    discovery?.dhtEnabled ? { state: "semantic", tone: "ok" } : { state: "idle" }
-                  ),
-                  advancedRow(
-                    h,
-                    "trackers",
-                    "Trackers",
-                    rawValue(h, `Trackers (${okTrackers}/${trackers.length})`, "swarm-pill-trackers"),
-                    okTrackers > 0 ? { state: "semantic", tone: "ok" } : { state: "idle" }
-                  ),
-                  advancedRow(
-                    h,
-                    "relays",
-                    "Relays",
-                    rawValue(
+                    advancedInfoRow(
                       h,
+                      "trackers",
+                      "Trackers",
+                      `Trackers (${okTrackers}/${trackers.length})`,
+                      "swarm-pill-trackers",
+                      okTrackers > 0 ? { state: "semantic", tone: "ok" } : { state: "idle" }
+                    ),
+                    advancedInfoRow(
+                      h,
+                      "relays",
+                      "Relays",
                       discovery?.pylonEnabled
                         ? `NIP-PYLON (${discovery.pylonPeerHits ?? 0})`
                         : "NIP-PYLON off",
-                      "swarm-pill-pylon"
+                      "swarm-pill-pylon",
+                      discovery?.pylonEnabled ? { state: "semantic", tone: "ok" } : { state: "idle" }
                     ),
-                    discovery?.pylonEnabled ? { state: "semantic", tone: "ok" } : { state: "idle" }
-                  ),
-                  advancedRow(
-                    h,
-                    "power",
-                    "Power",
-                    rawValue(h, swarm?.pausedOnBattery ? "Battery (Paused)" : "AC Power", "swarm-pill-power"),
-                    swarm?.pausedOnBattery ? { state: "semantic", tone: "warn" } : { state: "idle" }
-                  )
-                ]
-              })
-            }),
-            model.swarm.advancedOpen
-              ? SwarmXpRewardsPanel(h, {
-                  key: "swarm-xp-rewards-panel",
-                  props: { accountId: null }
+                    advancedInfoRow(
+                      h,
+                      "power",
+                      "Power",
+                      swarm?.pausedOnBattery ? "Battery (Paused)" : "AC Power",
+                      "swarm-pill-power",
+                      swarm?.pausedOnBattery ? { state: "semantic", tone: "warn" } : { state: "idle" }
+                    )
+                  ]
                 })
-              : null
+              )
+            })
           ),
         selectedTorrent !== null && model.swarm.graph.view === "list"
           ? h.aside

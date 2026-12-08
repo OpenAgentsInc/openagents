@@ -19,6 +19,8 @@ export interface InlinePairOptions {
   readonly size?: "ui" | "body" | undefined
   readonly className?: string | undefined
   readonly testId?: string | undefined
+  /** Optional `data-testid` placed directly on the muted value span. */
+  readonly mutedTestId?: string | undefined
 }
 
 export const INLINE_PAIR_PRIMARY_WORDS = 3
@@ -42,7 +44,10 @@ export const InlinePair = <Msg>(h: Html.H<Msg>, options: InlinePairOptions) => {
           .children(options.separator)
         : null,
       options.muted !== undefined
-        ? h.span.class("oa-inline-pair-muted").children(options.muted)
+        ? h.span
+          .class("oa-inline-pair-muted")
+          .attrs({ "data-testid": options.mutedTestId })
+          .children(options.muted)
         : null
     )
 }

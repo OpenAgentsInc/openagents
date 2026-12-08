@@ -306,6 +306,7 @@ export const AppSwarmUiState = Schema.Struct({
   inspectorOpen: Schema.Boolean,
   detailsOpen: Schema.Boolean,
   advancedOpen: Schema.Boolean,
+  rewardsOpen: Schema.Boolean,
   sheetAdvancedOpen: Schema.Boolean,
   /** The topology graph. Its `view` is the List / Graph switch. */
   graph: SplineGraphState
@@ -351,6 +352,7 @@ export const INITIAL_APP_SWARM_UI_STATE: AppSwarmUiState = {
   inspectorOpen: false,
   detailsOpen: false,
   advancedOpen: false,
+  rewardsOpen: false,
   sheetAdvancedOpen: false,
   graph: { selectedId: null, focusedId: null, view: "list" }
 }

@@ -182,6 +182,7 @@ Budgets and examples: [COPY-AND-ICON-PLAYBOOK.md](COPY-AND-ICON-PLAYBOOK.md).
 - A parenthetical of 5 or more words.
 - Two or more mid-dots in one line.
 - More than one badge in a header.
+- **Label on the left with static read-only info pushed to the far right (`Label ........... Value`).** Put label and value together on the left as a two-tone `InlinePair`; reserve a row's right `control` slot strictly for an interactive control (`Button`, `Switch`, `Select`, `ValueChip`, or `···`), never passive text or readouts.
 - Internals: protocol names, ciphers, environment variables, flags, IDs, hashes, engine names, hosting names, file paths.
 - Step numbers in headings ("Step 2 —").
 - A second name for a place that already has one.
@@ -225,7 +226,8 @@ Full blueprints: [DESIGN-SYSTEM.md](DESIGN-SYSTEM.md) §5.
 
 - **Status:** a ring. Never a pill.
 - **Progress:** the working arc, or nested rings for phases. Never a percentage bar in chrome.
-- **A list:** flat rows with hairlines. Never a grid of cards.
+- **A list:** flat rows with hairlines, constrained to a readable measure (`max-width: 640px` for settings/key-value lists). Never a grid of cards and never full-width 1100 px rows stranding controls across a void.
+- **A label and its value:** a two-tone `InlinePair` on the left (`primary` `#F5F5F7` beside `muted` `#78787E`). Never split a label on the left from read-only info on the right edge; the right `control` slot holds one interactive control only.
 - **A relationship:** a graph. Never a table with more than 4 columns.
 - **A choice of mode on one surface:** a word switcher. Never a global mode.
 - **A value you can change:** a value chip. Never a label plus a select when the value explains itself.
@@ -295,6 +297,7 @@ Before you merge a change to any surface:
 - [ ] Radii are 0, 8, 12, 18 to 20 or 9999.
 - [ ] State is a ring. No spinner, pill or status badge.
 - [ ] Every slot is within its word budget. No description at rest.
+- [ ] No split label-left / static-info-right rows (`InlinePair` on the left; interactive controls only on the right; `max-width: 640px` measure for row/settings lists).
 - [ ] No internals on the surface.
 - [ ] Secondary actions are behind `···`. Technical fields are in `Advanced`.
 - [ ] At most one badge, one mid-dot, one inverted element.
