@@ -11,6 +11,7 @@ import { loadPersistedCwdState } from "./state.ts"
 import { formatDesktopDisplayVersion, readStampedBuildInfo } from "./updater-error.ts"
 import { currentDesktopOs } from "./windows/defaults.ts"
 import { createEarlyWindow, getEarlyWindow, isEarlyWindowClosed } from "./windows/early.ts"
+import { applyLinuxWaylandGpuWorkarounds } from "./windows/linuxWaylandGpu.ts"
 import { rendererAssetsServed } from "./windows/protocol.ts"
 import {
   getDevRendererUrl,
@@ -44,6 +45,8 @@ const customUserDataDir = process.env["OA_USER_DATA_DIR"]?.trim()
 if (customUserDataDir) {
   app.setPath("userData", customUserDataDir)
 }
+
+applyLinuxWaylandGpuWorkarounds(app.commandLine)
 
 if (
   initialSmokeEnv.exit ||
