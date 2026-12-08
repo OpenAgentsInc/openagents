@@ -365,7 +365,7 @@ export const ScopedConnectorsSection = Html.component({
     const mountRow = (mount: ConnectorMountRecord, isInherited: boolean) => {
       const busy = props.busyId === mount.mountId
       const folderLabel =
-        mount.resourceFilter.kind === "google_drive"
+        mount.resourceFilter.kind === "google_drive" || mount.resourceFilter.kind === "dropbox"
           ? mount.resourceFilter.rootFolderName
           : mount.resourceFilter.resourceName ?? mount.alias
       const isDisabled = !mount.enabled || mount.overriddenDisabled === true

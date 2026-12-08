@@ -50,6 +50,7 @@ export type OAuthConnectionStatus = typeof OAuthConnectionStatus.Type
 export const ScopedOAuthProviderKind = Schema.Literals([
   "google_drive",
   "google_workspace",
+  "dropbox",
   "slack",
   "notion",
   "github",
@@ -63,6 +64,7 @@ export type ScopedOAuthProviderKind = typeof ScopedOAuthProviderKind.Type
 export const SCOPED_OAUTH_PROVIDER_KINDS: ReadonlyArray<ScopedOAuthProviderKind> = [
   "google_drive",
   "google_workspace",
+  "dropbox",
   "slack",
   "notion",
   "github",
@@ -138,6 +140,25 @@ export const SCOPED_OAUTH_PROVIDERS: Readonly<
       "https://www.googleapis.com/auth/calendar.events",
       "openid",
       "email"
+    ],
+    supportsPkceS256: true,
+    supportsResourcePicker: true,
+    supportsServiceAccount: false
+  },
+  dropbox: {
+    provider: "dropbox",
+    displayName: "Dropbox",
+    shortLabel: "Dropbox",
+    capabilitiesLabel: "Shared Folders · Docs · Files (Read & Write + Sync)",
+    authorizeEndpoint: "https://www.dropbox.com/oauth2/authorize",
+    tokenEndpoint: "https://api.dropboxapi.com/oauth2/token",
+    revokeEndpoint: "https://api.dropboxapi.com/2/auth/token/revoke",
+    readOnlyScopes: ["files.metadata.read", "files.content.read", "account_info.read"],
+    readWriteScopes: [
+      "files.metadata.read",
+      "files.content.read",
+      "files.content.write",
+      "account_info.read"
     ],
     supportsPkceS256: true,
     supportsResourcePicker: true,
@@ -285,6 +306,16 @@ export const GoogleDriveResourceFilter = Schema.Struct({
 })
 export type GoogleDriveResourceFilter = typeof GoogleDriveResourceFilter.Type
 
+export const DropboxResourceFilter = Schema.Struct({
+  kind: Schema.Literal("dropbox"),
+  rootPath: Schema.String,
+  rootFolderName: Schema.String,
+  includeSubfolders: Schema.Boolean,
+  syncMode: ConnectorSyncMode,
+  maxFileBytes: Schema.optional(Schema.Number)
+})
+export type DropboxResourceFilter = typeof DropboxResourceFilter.Type
+
 export const GenericResourceFilter = Schema.Struct({
   kind: Schema.Literal("generic"),
   resourceId: Schema.optional(Schema.String),
@@ -295,6 +326,7 @@ export type GenericResourceFilter = typeof GenericResourceFilter.Type
 
 export const ConnectorResourceFilter = Schema.Union([
   GoogleDriveResourceFilter,
+  DropboxResourceFilter,
   GenericResourceFilter
 ])
 export type ConnectorResourceFilter = typeof ConnectorResourceFilter.Type

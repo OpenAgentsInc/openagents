@@ -260,7 +260,7 @@ export const createSessionTurnContextHelpers = (deps: SessionHubDeps) => {
           if (!resolved) return []
           return resolved.effectiveMounts.map((m) => {
             const folderLabel =
-              m.resourceFilter.kind === "google_drive"
+              m.resourceFilter.kind === "google_drive" || m.resourceFilter.kind === "dropbox"
                 ? m.resourceFilter.rootFolderName
                 : m.resourceFilter.resourceName ?? m.alias
             const inh = m.inheritedFromTeamName ? `, inherited from ${m.inheritedFromTeamName}` : ""

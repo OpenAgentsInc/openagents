@@ -1,5 +1,5 @@
 // Firm reason: 1 (Effect v4 HTTP route module inside @openagentsinc/web for Project-scoped Interactions, Attention Inbox projection, and HMAC-verified external reply webhooks).
-import { Effect, Option } from "effect"
+import { Effect, Option, Schema } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import {
   AckInteractionResumeRequest,
@@ -15,6 +15,7 @@ import {
 import { renderDarklitNoticePage } from "@openagentsinc/shared/outbound-layout.ts"
 import { AttentionRoutingService } from "../AttentionRoutingService.ts"
 import { Auth } from "../Auth.ts"
+import { pollGmailThreadReplies } from "../connectors/GmailAdapter.ts"
 import {
   decodeJsonBody,
   jsonError,
@@ -27,6 +28,13 @@ import {
   InteractionServiceError
 } from "../InteractionService.ts"
 import { declareRoute, type DeclaredRouteSpec } from "./routeAuth.ts"
+
+const ROUTE_SYNC_PROJECT_INTERACTION_REPLIES: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/projects/:id/interactions/sync-replies",
+  authScope: "team_member",
+  summary: "Poll connected Gmail threads for open [ASK] interactions and ingest new external replies"
+}
 
 const ROUTE_LIST_PROJECT_INTERACTIONS: DeclaredRouteSpec = {
   method: "GET",
@@ -120,6 +128,7 @@ const ROUTE_WEBHOOK_INTERACTION_ONE_CLICK: DeclaredRouteSpec = {
 }
 
 export const INTERACTIONS_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
+  ROUTE_SYNC_PROJECT_INTERACTION_REPLIES,
   ROUTE_LIST_PROJECT_INTERACTIONS,
   ROUTE_CREATE_PROJECT_INTERACTION,
   ROUTE_RESOLVE_PROJECT_INTERACTION,
@@ -198,6 +207,67 @@ export const InteractionsRoutes = HttpRouter.addAll(
       )
 
     return [
+      declareRoute(
+        ROUTE_SYNC_PROJECT_INTERACTION_REPLIES,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const params = yield* HttpRouter.params
+            const projectId = (params["id"] ?? "").trim()
+            if (!projectId) return yield* jsonError(400, "Project id is required")
+            const body = yield* decodeJsonBody(
+              Schema.Struct({
+                accessToken: Schema.optional(Schema.String),
+                selfEmail: Schema.optional(Schema.String)
+              }),
+              req
+            ).pipe(Effect.catch(() => Effect.succeed({ accessToken: undefined, selfEmail: undefined })))
+            const accessToken = (body.accessToken ?? "").trim()
+            const list = yield* interactions.listProjectInteractions(
+              principal.accountId,
+              projectId,
+              { state: "open", limit: 50 }
+            )
+            let syncedCount = 0
+            const syncedInteractionIds: Array<string> = []
+            if (accessToken.length > 0) {
+              for (const ixn of list.interactions) {
+                const emailBinding = ixn.externalBindings.find(
+                  (b) => b.channel === "email" && b.externalThreadId
+                )
+                if (!emailBinding?.externalThreadId) continue
+                const replies = yield* pollGmailThreadReplies({
+                  accessToken,
+                  threadId: emailBinding.externalThreadId,
+                  ...(emailBinding.externalMessageId
+                    ? { sentMessageId: emailBinding.externalMessageId }
+                    : {}),
+                  ...(body.selfEmail ? { selfEmail: body.selfEmail } : {})
+                })
+                for (const reply of replies) {
+                  if (ixn.pendingExternalReply?.externalMessageId === reply.messageId) continue
+                  const resolved = yield* interactions
+                    .resolveInteraction(principal.accountId, projectId, ixn.interactionId, {
+                      freeformText: `${reply.sender}: ${reply.text}`,
+                      injectIntoSession: ixn.resumeMode === "auto"
+                    })
+                    .pipe(Effect.catch(() => Effect.succeed(null)))
+                  if (resolved) {
+                    syncedCount += 1
+                    syncedInteractionIds.push(ixn.interactionId)
+                    break
+                  }
+                }
+              }
+            }
+            return yield* jsonResponse(
+              { ok: true, checked: list.interactions.length, syncedCount, syncedInteractionIds },
+              200,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapInteractionRouteError))
+      ),
+
       declareRoute(
         ROUTE_LIST_PROJECT_INTERACTIONS,
         (req) =>

@@ -565,17 +565,14 @@ export const makeInteractionServiceImpl = (deps: {
           ...(replyToken ? { replyToken } : {})
         })
         const sent = yield* sendResendEmail({
-          interactionId,
-          recipient: recipientRef,
-          subject: rendered.subject,
-          text: rendered.text,
-          html: rendered.html,
-          replyToken: replyToken ?? ""
+          interactionId, accountId, projectId, recipient: recipientRef,
+          subject: rendered.subject, text: rendered.text, html: rendered.html, replyToken: replyToken ?? ""
         })
         externalBindings.push({
           channel: "email",
           recipient: recipientRef,
           subject: rendered.subject,
+          ...(sent.threadId ? { externalThreadId: sent.threadId } : {}),
           ...(sent.messageId ? { externalMessageId: sent.messageId } : {}),
           ...(replyTokenDigest ? { replyTokenDigest } : {}),
           ...(sent.delivered ? { deliveredAtMs: nowMs } : {}),
@@ -608,16 +605,15 @@ export const makeInteractionServiceImpl = (deps: {
           ...(replyToken ? { replyToken } : {})
         })
         const sent = yield* sendSlackAsk({
-          interactionId,
-          recipient: recipientRef,
-          text: rendered.text,
-          blocks: rendered.blocks,
-          replyToken: replyToken ?? ""
+          interactionId, accountId, projectId, recipient: recipientRef,
+          text: rendered.text, blocks: rendered.blocks, replyToken: replyToken ?? ""
         })
         externalBindings.push({
           channel: "slack",
           recipient: recipientRef,
           subject: rendered.text.split("\n")[0] ?? finalTitle,
+          ...(sent.threadId ? { externalThreadId: sent.threadId } : {}),
+          ...(sent.messageId ? { externalMessageId: sent.messageId } : {}),
           ...(replyTokenDigest ? { replyTokenDigest } : {}),
           ...(sent.delivered ? { deliveredAtMs: nowMs } : {}),
           deliveryStatus: sent.error ? "failed" : sent.delivered ? "sent" : "queued",

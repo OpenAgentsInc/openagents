@@ -36,6 +36,7 @@ import {
   type GoogleDriveAdapterApi,
   type GoogleDriveFetchFn
 } from "./GoogleDriveAdapter.ts"
+import { DropboxError, makeDropboxAdapter } from "./DropboxAdapter.ts"
 import {
   computePkceChallengeS256,
   decryptOAuthBundle,
@@ -302,6 +303,9 @@ export const makeScopedConnectorService = (
   const keyRing = opts?.keyRing ?? buildProviderVaultKeyRingFromEnv(process.env)
   const fetchFn: GoogleDriveFetchFn = opts?.fetchFn ?? ((input, init) => fetch(input, init))
   const driveAdapter = opts?.driveAdapter ?? makeGoogleDriveAdapter(fetchFn)
+  const dropboxAdapter = makeDropboxAdapter(fetchFn)
+  const mapDropboxErr = (err: DropboxError): ScopedConnectorError =>
+    new ScopedConnectorError(err.message, err.status, err.code)
   const documentText = opts?.documentText ?? DocumentText.make()
   const nowMs = opts?.nowMs ?? (() => Date.now())
   const defaultOrigin = (
@@ -1043,6 +1047,16 @@ export const makeScopedConnectorService = (
             new ScopedConnectorError("Forbidden to browse another user's personal connection.", 403, "forbidden")
           )
         }
+        if (conn.provider === "dropbox") {
+          const accessToken = yield* resolveValidAccessToken(conn)
+          return yield* dropboxAdapter
+            .browseFolders(accessToken, {
+              ...(browseOpts?.parentId ? { parentPath: browseOpts.parentId } : {}),
+              ...(browseOpts?.query ? { query: browseOpts.query } : {}),
+              ...(browseOpts?.limit !== undefined ? { limit: browseOpts.limit } : {})
+            })
+            .pipe(Effect.mapError(mapDropboxErr))
+        }
         if (conn.provider !== "google_drive" && conn.provider !== "google_workspace") return []
         const accessToken = yield* resolveValidAccessToken(conn)
         return yield* driveAdapter.browseFolders(accessToken, browseOpts).pipe(Effect.mapError(mapDriveErr))
@@ -1091,7 +1105,7 @@ export const makeScopedConnectorService = (
         const mountId = existing?.mountId ?? `mnt_${randomBytes(10).toString("hex")}`
         const alias = sanitizeMountAlias(req.alias, req.provider)
         const folderLabel =
-          req.resourceFilter.kind === "google_drive"
+          req.resourceFilter.kind === "google_drive" || req.resourceFilter.kind === "dropbox"
             ? req.resourceFilter.rootFolderName
             : req.resourceFilter.resourceName ?? alias
         const stored = yield* backend.upsertMount({

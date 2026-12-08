@@ -24,6 +24,7 @@ import {
   type LocalSessionHarness
 } from "@openagentsinc/shared/interactions.ts"
 import type { ConvexAdminClientApi } from "./ConvexAdminClient.ts"
+import { sendGmailAsk } from "./connectors/GmailAdapter.ts"
 
 export const HS_REPLY_ALLOW = 0 as const
 export const HS_REPLY_DENY_UNKNOWN_CHOICE = 1 as const
@@ -133,6 +134,14 @@ export interface InteractionServiceOptions {
   readonly fetchImpl?: typeof fetch | undefined
   readonly onEmailDispatched?: ((email: RecordedAskEmail) => void) | undefined
   readonly onSlackDispatched?: ((msg: RecordedAskSlack) => void) | undefined
+  readonly gmailAccessTokenProvider?: (
+    accountId: string,
+    projectId?: string
+  ) => Effect.Effect<{ readonly accessToken: string; readonly email?: string | undefined } | null>
+  readonly slackBotTokenProvider?: (
+    accountId: string,
+    projectId?: string
+  ) => Effect.Effect<{ readonly botToken: string } | null>
 }
 
 const DEFAULT_FROM_EMAIL = "OpenAgents <no-reply@openagents.com>"
@@ -303,6 +312,8 @@ export const makeInteractionDeliveryTransport = (options?: InteractionServiceOpt
 
   const sendResendEmail = (input: {
     readonly interactionId: string
+    readonly accountId?: string | undefined
+    readonly projectId?: string | undefined
     readonly recipient: string
     readonly subject: string
     readonly text: string
@@ -312,6 +323,7 @@ export const makeInteractionDeliveryTransport = (options?: InteractionServiceOpt
     readonly delivered: boolean
     readonly mode: "live" | "dry_run"
     readonly messageId?: string | undefined
+    readonly threadId?: string | undefined
     readonly error?: string | undefined
   }> =>
     Effect.gen(function*() {
@@ -323,6 +335,35 @@ export const makeInteractionDeliveryTransport = (options?: InteractionServiceOpt
         html: input.html,
         replyToken: input.replyToken
       })
+
+      // Prefer the user's connected Gmail account (gmail.compose) over generic Resend when available (#14491).
+      if (options?.gmailAccessTokenProvider && input.accountId) {
+        const gmailCred = yield* options
+          .gmailAccessTokenProvider(input.accountId, input.projectId)
+          .pipe(Effect.catch(() => Effect.succeed(null)))
+        if (gmailCred && gmailCred.accessToken.trim().length > 0) {
+          const sent = yield* sendGmailAsk(
+            {
+              accessToken: gmailCred.accessToken,
+              to: input.recipient,
+              subject: input.subject,
+              text: input.text,
+              html: input.html,
+              interactionId: input.interactionId,
+              ...(gmailCred.email ? { fromEmail: gmailCred.email } : {})
+            },
+            fetchFn
+          )
+          if (sent.delivered) {
+            return {
+              delivered: true,
+              mode: "live" as const,
+              ...(sent.messageId ? { messageId: sent.messageId } : {}),
+              ...(sent.threadId ? { threadId: sent.threadId } : {})
+            }
+          }
+        }
+      }
 
       if (resendApiKey.length === 0) {
         return { delivered: false, mode: "dry_run" as const }
@@ -381,6 +422,8 @@ export const makeInteractionDeliveryTransport = (options?: InteractionServiceOpt
 
   const sendSlackAsk = (input: {
     readonly interactionId: string
+    readonly accountId?: string | undefined
+    readonly projectId?: string | undefined
     readonly recipient: string
     readonly text: string
     readonly blocks: ReadonlyArray<Record<string, unknown>>
@@ -388,6 +431,8 @@ export const makeInteractionDeliveryTransport = (options?: InteractionServiceOpt
   }): Effect.Effect<{
     readonly delivered: boolean
     readonly mode: "live" | "dry_run"
+    readonly messageId?: string | undefined
+    readonly threadId?: string | undefined
     readonly error?: string | undefined
   }> =>
     Effect.gen(function*() {
@@ -398,6 +443,95 @@ export const makeInteractionDeliveryTransport = (options?: InteractionServiceOpt
         blocks: input.blocks,
         replyToken: input.replyToken
       })
+
+      // Prefer the team's connected Slack Bot API (chat.postMessage + DM lookup) over static webhook (#14491).
+      const envBotToken = (process.env["SLACK_BOT_TOKEN"] ?? "").trim()
+      const botCred =
+        options?.slackBotTokenProvider && input.accountId
+          ? yield* options
+              .slackBotTokenProvider(input.accountId, input.projectId)
+              .pipe(Effect.catch(() => Effect.succeed(null)))
+          : envBotToken.length > 0
+            ? { botToken: envBotToken }
+            : null
+      if (botCred && botCred.botToken.trim().length > 0 && !/^https:\/\/hooks\.slack\.com\//i.test(input.recipient)) {
+        const botSent = yield* Effect.tryPromise({
+          try: async () => {
+            let channelTarget = input.recipient.trim().replace(/^#/, "")
+            if (channelTarget.includes("@") && channelTarget.includes(".")) {
+              const lookupRes = await fetchFn(
+                `https://slack.com/api/users.lookupByEmail?email=${encodeURIComponent(channelTarget)}`,
+                {
+                  method: "GET",
+                  headers: { authorization: `Bearer ${botCred.botToken}` },
+                  signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS)
+                }
+              )
+              const lookupJson = (await lookupRes.json().catch(() => ({}))) as {
+                readonly ok?: boolean
+                readonly user?: { readonly id?: string }
+              }
+              if (lookupJson.ok && lookupJson.user?.id) {
+                const dmRes = await fetchFn("https://slack.com/api/conversations.open", {
+                  method: "POST",
+                  headers: {
+                    authorization: `Bearer ${botCred.botToken}`,
+                    "content-type": "application/json"
+                  },
+                  body: JSON.stringify({ users: lookupJson.user.id }),
+                  signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS)
+                })
+                const dmJson = (await dmRes.json().catch(() => ({}))) as {
+                  readonly ok?: boolean
+                  readonly channel?: { readonly id?: string }
+                }
+                if (dmJson.ok && dmJson.channel?.id) {
+                  channelTarget = dmJson.channel.id
+                }
+              }
+            }
+            const postRes = await fetchFn("https://slack.com/api/chat.postMessage", {
+              method: "POST",
+              headers: {
+                authorization: `Bearer ${botCred.botToken}`,
+                "content-type": "application/json"
+              },
+              body: JSON.stringify({
+                channel: channelTarget,
+                text: input.text,
+                blocks: input.blocks
+              }),
+              signal: AbortSignal.timeout(OUTBOUND_TIMEOUT_MS)
+            })
+            const postJson = (await postRes.json().catch(() => ({}))) as {
+              readonly ok?: boolean
+              readonly channel?: string
+              readonly ts?: string
+              readonly error?: string
+            }
+            if (postRes.ok && postJson.ok && postJson.ts) {
+              const ch = postJson.channel ?? channelTarget
+              return {
+                delivered: true,
+                mode: "live" as const,
+                messageId: postJson.ts,
+                threadId: `${ch}:${postJson.ts}`
+              }
+            }
+            return {
+              delivered: false,
+              mode: "live" as const,
+              error: `Slack chat.postMessage failed: ${postJson.error ?? postRes.status}`
+            }
+          },
+          catch: (err) => ({
+            delivered: false,
+            mode: "live" as const,
+            error: err instanceof Error ? err.message : String(err)
+          })
+        }).pipe(Effect.catch((fallback) => Effect.succeed(fallback)))
+        if (botSent.delivered) return botSent
+      }
 
       const targetWebhook = /^https:\/\/hooks\.slack\.com\//i.test(input.recipient)
         ? input.recipient

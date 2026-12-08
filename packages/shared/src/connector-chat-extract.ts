@@ -27,6 +27,7 @@ export const ConnectorActionCardData = Schema.Struct({
   provider: Schema.Literals([
     "google_drive",
     "google_workspace",
+    "dropbox",
     "slack",
     "notion",
     "github",
@@ -61,6 +62,7 @@ const PROVIDER_MATCHERS: ReadonlyArray<{
   readonly pattern: RegExp
 }> = [
   { provider: "google_workspace", pattern: /\bgoogle\s+workspace\b/i },
+  { provider: "dropbox", pattern: /\bdropbox\b/i },
   { provider: "google_drive", pattern: /\b(?:google\s+drive|gdrive)\b/i },
   { provider: "slack", pattern: /\bslack\b/i },
   { provider: "notion", pattern: /\bnotion\b/i },

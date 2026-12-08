@@ -598,6 +598,14 @@ export const resolveOAuthClientId = (provider: ScopedOAuthProviderKind): string 
       ""
     ).trim()
   }
+  if (provider === "dropbox") {
+    return (
+      process.env["OA_OAUTH_DROPBOX_CLIENT_ID"] ??
+      process.env["OA_CONSUMER_OAUTH_DROPBOX_CLIENT_ID"] ??
+      process.env["DROPBOX_APP_KEY"] ??
+      ""
+    ).trim()
+  }
   const upper = provider.toUpperCase()
   return (
     process.env[`OA_OAUTH_${upper}_CLIENT_ID`] ??
@@ -612,6 +620,14 @@ export const resolveOAuthClientSecret = (provider: ScopedOAuthProviderKind): str
       process.env["OA_OAUTH_GOOGLE_CLIENT_SECRET"] ??
       process.env["OA_CONSUMER_OAUTH_GOOGLE_CLIENT_SECRET"] ??
       process.env["GOOGLE_CLIENT_SECRET"] ??
+      ""
+    ).trim()
+  }
+  if (provider === "dropbox") {
+    return (
+      process.env["OA_OAUTH_DROPBOX_CLIENT_SECRET"] ??
+      process.env["OA_CONSUMER_OAUTH_DROPBOX_CLIENT_SECRET"] ??
+      process.env["DROPBOX_APP_SECRET"] ??
       ""
     ).trim()
   }
@@ -643,6 +659,24 @@ export const parseStoredResourceFilter = (json: string): ConnectorResourceFilter
         ...(Array.isArray(parsed["allowedMimeTypes"])
           ? { allowedMimeTypes: parsed["allowedMimeTypes"].map(String) }
           : {}),
+        ...(typeof parsed["maxFileBytes"] === "number"
+          ? { maxFileBytes: parsed["maxFileBytes"] }
+          : {})
+      }
+    }
+    if (parsed && parsed["kind"] === "dropbox" && typeof parsed["rootPath"] === "string") {
+      return {
+        kind: "dropbox",
+        rootPath: parsed["rootPath"],
+        rootFolderName:
+          typeof parsed["rootFolderName"] === "string"
+            ? parsed["rootFolderName"]
+            : parsed["rootPath"] || "Dropbox",
+        includeSubfolders: parsed["includeSubfolders"] !== false,
+        syncMode:
+          parsed["syncMode"] === "pull_only" || parsed["syncMode"] === "mcp_only"
+            ? parsed["syncMode"]
+            : "bidirectional",
         ...(typeof parsed["maxFileBytes"] === "number"
           ? { maxFileBytes: parsed["maxFileBytes"] }
           : {})
