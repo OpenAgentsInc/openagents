@@ -21,7 +21,7 @@ import os from "node:os"
 import path from "node:path"
 import readline from "node:readline"
 import { pathToFileURL } from "node:url"
-import { Effect } from "effect"
+import { Layer, ManagedRuntime } from "effect"
 import type { EngineImageAttachment, EngineRecallPair } from "@openagentsinc/agent"
 import { computeInferenceCostMicros } from "@openagentsinc/shared/credits.ts"
 import {
@@ -614,8 +614,9 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
     }
   })
 
+  const workerRuntime = ManagedRuntime.make(Layer.empty)
   activeEngine = engine
-  await Effect.runPromise(engine.startEffect)
+  await workerRuntime.runPromise(engine.startEffect)
 
   if (!readyEmitted) {
     readyEmitted = true
@@ -627,12 +628,17 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
     if (shuttingDown) return
     shuttingDown = true
     try {
-      await Effect.runPromise(engine.interruptEffect())
+      await workerRuntime.runPromise(engine.interruptEffect())
     } catch {
       // ignore
     }
     try {
-      await Effect.runPromise(engine.closeEffect())
+      await workerRuntime.runPromise(engine.closeEffect())
+    } catch {
+      // ignore
+    }
+    try {
+      await workerRuntime.dispose()
     } catch {
       // ignore
     }
@@ -675,7 +681,7 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
             if (msg.cwd && msg.cwd.trim().length > 0) {
               engine.setCwd(msg.cwd)
             }
-            await Effect.runPromise(
+            await workerRuntime.runPromise(
               engine.sendPromptEffect(msg.task, {
                 conversationId: msg.session,
                 model: msg.model,
@@ -692,7 +698,7 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
         break
       }
       case "steer": {
-        void Effect.runPromise(engine.steerEffect(msg.steer)).catch((err) => {
+        void workerRuntime.runPromise(engine.steerEffect(msg.steer)).catch((err) => {
           process.stderr.write(
             `[opencode-worker-cli] steer failed: ${err instanceof Error ? err.message : String(err)}\n`
           )
@@ -700,7 +706,7 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
         break
       }
       case "interrupt": {
-        void Effect.runPromise(engine.interruptEffect()).catch(() => {})
+        void workerRuntime.runPromise(engine.interruptEffect()).catch(() => {})
         break
       }
       case "stop": {

@@ -92,10 +92,24 @@ interface PairingStoreState {
 }
 
 export class DesktopPairingStore {
-  private readonly stateRef = Ref.makeUnsafe<PairingStoreState>({
-    byCode: new Map(),
-    byPollToken: new Map()
-  })
+  private readonly stateRef: Ref.Ref<PairingStoreState>
+
+  constructor(stateRef?: Ref.Ref<PairingStoreState>) {
+    this.stateRef =
+      stateRef ??
+      Ref.makeUnsafe<PairingStoreState>({
+        byCode: new Map(),
+        byPollToken: new Map()
+      })
+  }
+
+  static readonly make: Effect.Effect<DesktopPairingStore> = Effect.map(
+    Ref.make<PairingStoreState>({
+      byCode: new Map(),
+      byPollToken: new Map()
+    }),
+    (stateRef) => new DesktopPairingStore(stateRef)
+  )
 
   private get byCode(): Map<string, DesktopPairingRecord> {
     return Ref.getUnsafe(this.stateRef).byCode
@@ -285,7 +299,7 @@ export class DesktopPairingStoreService extends Context.Service<
 >()("@openagentsinc/web/DesktopPairingStoreService") {
   static readonly layer: Layer.Layer<DesktopPairingStoreService> = Layer.effect(
     DesktopPairingStoreService,
-    Effect.sync(() => new DesktopPairingStore())
+    DesktopPairingStore.make
   )
 }
 

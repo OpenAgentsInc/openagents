@@ -136,30 +136,28 @@ export class CdpConnection {
         )
       }
       const ws = new WebSocket(wsUrl)
-      const opened = Deferred.makeUnsafe<CdpConnection, CdpConnectionError>()
-      ws.addEventListener(
-        "open",
-        () => {
-          Deferred.doneUnsafe(opened, Exit.succeed(new CdpConnection(ws)))
-        },
-        { once: true }
-      )
-      ws.addEventListener(
-        "error",
-        () => {
-          Deferred.doneUnsafe(
-            opened,
-            Exit.fail(
+      const opened = Effect.callback<CdpConnection, CdpConnectionError>((resume) => {
+        const onOpen = () => {
+          resume(Effect.succeed(new CdpConnection(ws)))
+        }
+        const onError = () => {
+          resume(
+            Effect.fail(
               new CdpConnectionError({
                 message: "Failed to connect to Chromium CDP WebSocket."
               })
             )
           )
-        },
-        { once: true }
-      )
+        }
+        ws.addEventListener("open", onOpen, { once: true })
+        ws.addEventListener("error", onError, { once: true })
+        return Effect.sync(() => {
+          ws.removeEventListener("open", onOpen)
+          ws.removeEventListener("error", onError)
+        })
+      })
 
-      const maybeConn = yield* Deferred.await(opened).pipe(
+      const maybeConn = yield* opened.pipe(
         Effect.timeoutOption(Duration.millis(timeoutMs))
       )
       if (Option.isNone(maybeConn)) {
@@ -221,7 +219,7 @@ export class CdpConnection {
         )
       }
       const id = ++self.nextId
-      const deferred = Deferred.makeUnsafe<unknown, CdpConnectionError>()
+      const deferred = yield* Deferred.make<unknown, CdpConnectionError>()
       self.pending.set(id, deferred)
       const payload: Record<string, unknown> = { id, method, params }
       if (sessionId) payload["sessionId"] = sessionId
@@ -393,21 +391,27 @@ export class LazyChromiumHost {
         ...(self.chromeGid !== undefined ? { gid: self.chromeGid } : {})
       })
 
-      const wsDeferred = Deferred.makeUnsafe<string | null>()
-      let stderrBuf = ""
-      proc.stderr?.on("data", (chunk: Buffer) => {
-        stderrBuf += chunk.toString("utf8")
-        const match = /DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/[^\s\r\n]+)/.exec(stderrBuf)
-        if (match && match[1]) {
-          Deferred.doneUnsafe(wsDeferred, Exit.succeed(match[1]))
+      const wsUrlOpt = yield* Effect.callback<string | null>((resume) => {
+        let stderrBuf = ""
+        const onData = (chunk: Buffer) => {
+          stderrBuf += chunk.toString("utf8")
+          const match = /DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/[^\s\r\n]+)/.exec(stderrBuf)
+          if (match && match[1]) {
+            resume(Effect.succeed(match[1]))
+          }
         }
-      })
-      proc.once("error", () => Deferred.doneUnsafe(wsDeferred, Exit.succeed(null)))
-      proc.once("exit", () => Deferred.doneUnsafe(wsDeferred, Exit.succeed(null)))
-
-      const wsUrlOpt = yield* Deferred.await(wsDeferred).pipe(
-        Effect.timeoutOption(Duration.millis(10_000))
-      )
+        const onStop = () => {
+          resume(Effect.succeed(null))
+        }
+        proc.stderr?.on("data", onData)
+        proc.once("error", onStop)
+        proc.once("exit", onStop)
+        return Effect.sync(() => {
+          proc.stderr?.off("data", onData)
+          proc.off("error", onStop)
+          proc.off("exit", onStop)
+        })
+      }).pipe(Effect.timeoutOption(Duration.millis(10_000)))
       const wsUrl = Option.isSome(wsUrlOpt) ? wsUrlOpt.value : null
 
       if (!wsUrl) {

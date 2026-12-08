@@ -125,7 +125,7 @@ export const makeDurableWorkflowEngine = (
     const workflows = new Map<string, RegisteredWorkflowEntry>()
     const executions = new Map<string, LiveExecutionState>()
     const deferredState = WorkflowEngine.makeDeferredState()
-    const runSetup = Semaphore.makeUnsafe(1)
+    const runSetup = yield* Semaphore.make(1)
     const clocks = yield* FiberMap.make<string>()
 
     const persistActivityComplete = (
@@ -404,6 +404,8 @@ export const makeDurableWorkflowEngine = (
             exit: deserializeExitFromJournal(stored.journal.executionResult.exit)
           })
         }
+        const done = yield* Deferred.make<void>()
+        const scope = yield* Scope.make()
         state = {
           workflow,
           payload,
@@ -413,8 +415,8 @@ export const makeDurableWorkflowEngine = (
           interruptedUnsafe: false,
           resumeRequested: undefined,
           fiber: undefined,
-          done: Deferred.makeUnsafe(),
-          scope: Scope.makeUnsafe(),
+          done,
+          scope,
           parents: new Set(parentId !== undefined ? [parentId] : []),
           lastResult
         }

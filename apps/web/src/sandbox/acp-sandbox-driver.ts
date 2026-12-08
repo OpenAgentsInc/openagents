@@ -7,6 +7,8 @@ import * as Data from "effect/Data"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import * as Layer from "effect/Layer"
+import * as ManagedRuntime from "effect/ManagedRuntime"
 import * as Scope from "effect/Scope"
 import {
   AcpProtocolError,
@@ -141,6 +143,8 @@ export const createAcpSandboxDriver = (
   harness: AcpHarnessFlavor,
   opts: CreateSandboxDriverOptions
 ): SandboxDriverHandle => {
+  const driverRuntime = ManagedRuntime.make(Layer.empty)
+  let driverDisposed = false
   const capabilities = getProviderCapabilities(harness)
   const rpcTimeoutMs = opts.rpcTimeoutMs ?? DEFAULT_RPC_TIMEOUT_MS
   const configCache = new AntigravityConfigOptionsCache(60_000)
@@ -1076,7 +1080,7 @@ class AcpSandboxDriverError extends Data.TaggedError("AcpSandboxDriverError")<{
   })
 
   const sendTurn: SandboxDriverHandle["sendTurn"] = (input) =>
-    Effect.runPromise(sendTurnEffect(input))
+    driverRuntime.runPromise(sendTurnEffect(input))
 
   const approve: SandboxDriverHandle["approve"] = async (req) => {
     const pending = pendingPermissions.get(req.ticket)
@@ -1146,7 +1150,7 @@ class AcpSandboxDriverError extends Data.TaggedError("AcpSandboxDriverError")<{
     const sid = acpSessionId
     promptsInFlight += 1
     try {
-      await Effect.runPromise(
+      await driverRuntime.runPromise(
         client.session.prompt(
           {
             sessionId: sid,
@@ -1163,7 +1167,7 @@ class AcpSandboxDriverError extends Data.TaggedError("AcpSandboxDriverError")<{
   const stop: SandboxDriverHandle["stop"] = async () => {
     userStopped = true
     if (activeClient && acpSessionId) {
-      await Effect.runPromise(
+      await driverRuntime.runPromise(
         activeClient.session.cancel({ sessionId: acpSessionId }).pipe(Effect.ignore)
       )
     }
@@ -1187,14 +1191,18 @@ class AcpSandboxDriverError extends Data.TaggedError("AcpSandboxDriverError")<{
     approve,
     steer,
     stop,
-    dispose: () =>
-      Effect.runPromise(
+    dispose: async () => {
+      if (driverDisposed) return
+      driverDisposed = true
+      await driverRuntime.runPromise(
         Effect.gen(function*() {
           userStopped = true
           activeLaunchKey = ""
           yield* teardownActiveRuntimeEffect()
         })
       )
+      await driverRuntime.dispose()
+    }
   }
 }
 

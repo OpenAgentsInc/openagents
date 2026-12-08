@@ -206,7 +206,7 @@ export const createSseSessionStream = (
         })
       )
 
-      const pump = async () => {
+      const pump = Effect.gen(function*() {
         let consecutiveFailures = 0
         let retryDelayMs = INITIAL_RETRY_DELAY_MS
 
@@ -219,93 +219,107 @@ export const createSseSessionStream = (
 
           try {
             lastActivityAt = Date.now()
-            const response = await fetch(streamUrl, {
-              headers: { accept: "text/event-stream" },
-              cache: "no-store",
-              signal: attempt.signal
+            const fetchOutcome = yield* Effect.promise(async () => {
+              try {
+                const response = await fetch(streamUrl, {
+                  headers: { accept: "text/event-stream" },
+                  cache: "no-store",
+                  signal: attempt.signal
+                })
+
+                if (response.status === 401 || response.status === 403) {
+                  return { _tag: "Unauthorized" as const, status: response.status }
+                }
+
+                if (!response.ok || !response.body) {
+                  throw new Error(`Stream failed (${response.status})`)
+                }
+
+                const reader = response.body.getReader()
+                const decoder = new TextDecoder()
+                let buffer = ""
+
+                try {
+                  while (!attempt.signal.aborted && !controller.signal.aborted) {
+                    const { done, value } = await reader.read()
+                    if (done) break
+                    lastActivityAt = Date.now()
+                    buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n")
+                    let boundary = buffer.indexOf("\n\n")
+                    while (boundary !== -1) {
+                      const rawFrame = buffer.slice(0, boundary)
+                      buffer = buffer.slice(boundary + 2)
+                      const dataLines = rawFrame
+                        .split("\n")
+                        .filter((line) => line.startsWith("data:"))
+                        .map((line) => (line.startsWith("data: ") ? line.slice(6) : line.slice(5)))
+                      if (dataLines.length > 0) {
+                        try {
+                          const parsed = Schema.decodeUnknownSync(SessionSnapshotFromJson)(
+                            dataLines.join("\n")
+                          )
+                          gotFrameThisAttempt = true
+                          consecutiveFailures = 0
+                          retryDelayMs = INITIAL_RETRY_DELAY_MS
+                          emit(parsed)
+                        } catch {
+                          // ignore malformed keepalive or partial frame
+                        }
+                      }
+                      boundary = buffer.indexOf("\n\n")
+                    }
+                  }
+                } finally {
+                  await reader.cancel().catch(() => undefined)
+                }
+
+                return { _tag: "Ended" as const }
+              } catch (err) {
+                return { _tag: "Failed" as const, err }
+              }
             })
 
-            if (response.status === 401 || response.status === 403) {
-              await Effect.runPromise(
-                Queue.fail(queue, streamError(`Stream unauthorized (${response.status})`))
-              )
+            if (fetchOutcome._tag === "Unauthorized") {
+              yield* Queue.fail(queue, streamError(`Stream unauthorized (${fetchOutcome.status})`))
               return
             }
 
-            if (!response.ok || !response.body) {
-              throw new Error(`Stream failed (${response.status})`)
-            }
-
-            const reader = response.body.getReader()
-            const decoder = new TextDecoder()
-            let buffer = ""
-
-            try {
-              while (!attempt.signal.aborted && !controller.signal.aborted) {
-                const { done, value } = await reader.read()
-                if (done) break
-                lastActivityAt = Date.now()
-                buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n")
-                let boundary = buffer.indexOf("\n\n")
-                while (boundary !== -1) {
-                  const rawFrame = buffer.slice(0, boundary)
-                  buffer = buffer.slice(boundary + 2)
-                  const dataLines = rawFrame
-                    .split("\n")
-                    .filter((line) => line.startsWith("data:"))
-                    .map((line) => (line.startsWith("data: ") ? line.slice(6) : line.slice(5)))
-                  if (dataLines.length > 0) {
-                    try {
-                      const parsed = Schema.decodeUnknownSync(SessionSnapshotFromJson)(
-                        dataLines.join("\n")
-                      )
-                      gotFrameThisAttempt = true
-                      consecutiveFailures = 0
-                      retryDelayMs = INITIAL_RETRY_DELAY_MS
-                      emit(parsed)
-                    } catch {
-                      // ignore malformed keepalive or partial frame
-                    }
-                  }
-                  boundary = buffer.indexOf("\n\n")
-                }
+            if (fetchOutcome._tag === "Failed") {
+              if (controller.signal.aborted) break
+              if (attempt.signal.aborted) {
+                continue
               }
-            } finally {
-              await reader.cancel().catch(() => undefined)
+              consecutiveFailures += 1
+              if (lastSnapshot === null && consecutiveFailures >= MAX_INITIAL_FAILURES) {
+                const detail =
+                  fetchOutcome.err instanceof Error
+                    ? fetchOutcome.err.message
+                    : String(fetchOutcome.err)
+                yield* Queue.fail(queue, streamError(detail))
+                return
+              }
+              yield* Effect.promise(() => sleepInterruptible(retryDelayMs))
+              retryDelayMs = Math.min(MAX_RETRY_DELAY_MS, retryDelayMs * 2)
+              continue
             }
 
             if (controller.signal.aborted) break
-            await sleepInterruptible(gotFrameThisAttempt ? CLEAN_RECONNECT_DELAY_MS : retryDelayMs)
+            yield* Effect.promise(() =>
+              sleepInterruptible(gotFrameThisAttempt ? CLEAN_RECONNECT_DELAY_MS : retryDelayMs)
+            )
             if (!gotFrameThisAttempt) {
               retryDelayMs = Math.min(MAX_RETRY_DELAY_MS, retryDelayMs * 2)
             }
-          } catch (err) {
-            if (controller.signal.aborted) break
-            if (attempt.signal.aborted) {
-              continue
-            }
-            consecutiveFailures += 1
-            if (lastSnapshot === null && consecutiveFailures >= MAX_INITIAL_FAILURES) {
-              await Effect.runPromise(
-                Queue.fail(
-                  queue,
-                  streamError(err instanceof Error ? err.message : String(err))
-                )
-              )
-              return
-            }
-            await sleepInterruptible(retryDelayMs)
-            retryDelayMs = Math.min(MAX_RETRY_DELAY_MS, retryDelayMs * 2)
           } finally {
             controller.signal.removeEventListener("abort", onRootAbort)
             if (activeAttempt === attempt) activeAttempt = null
           }
         }
 
-        await Effect.runPromise(Queue.end(queue))
-      }
+        yield* Queue.end(queue)
+      })
 
-      void pump()
+      yield* Effect.forkScoped(pump)
     })
   )
 
@@ -331,15 +345,13 @@ export const makeConvexSessionStream = (
         Effect.gen(function*() {
           const conn = yield* convex.getClient()
           if (conn === null) {
-            return createSseSessionStream(sessionId, {
-              onSnapshot: (snap) => {
-                if (hintedAccount !== null && isCacheableSnapshot(snap)) {
-                  void Effect.runPromise(
-                    cache.setSnapshot(hintedAccount, sessionId, snap).pipe(Effect.ignore)
-                  )
-                }
-              }
-            })
+            return createSseSessionStream(sessionId).pipe(
+              Stream.tap((snap) =>
+                hintedAccount !== null && isCacheableSnapshot(snap)
+                  ? cache.setSnapshot(hintedAccount, sessionId, snap).pipe(Effect.ignore)
+                  : Effect.void
+              )
+            )
           }
 
           yield* cache.setLastAccountId(conn.accountId).pipe(Effect.ignore)
@@ -385,15 +397,13 @@ export const makeConvexSessionStream = (
                   : Effect.void
               ),
               Stream.catch(() =>
-                createSseSessionStream(sessionId, {
-                  onSnapshot: (snap) => {
-                    if (isCacheableSnapshot(snap)) {
-                      void Effect.runPromise(
-                        cache.setSnapshot(conn.accountId, sessionId, snap).pipe(Effect.ignore)
-                      )
-                    }
-                  }
-                })
+                createSseSessionStream(sessionId).pipe(
+                  Stream.tap((snap) =>
+                    isCacheableSnapshot(snap)
+                      ? cache.setSnapshot(conn.accountId, sessionId, snap).pipe(Effect.ignore)
+                      : Effect.void
+                  )
+                )
               )
             )
 

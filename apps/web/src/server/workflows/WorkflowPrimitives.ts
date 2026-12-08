@@ -124,17 +124,34 @@ interface PoolState {
 }
 
 export class ConcurrencyPoolManager {
-  private readonly poolsRef = Ref.makeUnsafe<Map<string, PoolState>>(new Map())
-  private readonly mutex = Semaphore.makeUnsafe(1)
+  private readonly poolsRef: Ref.Ref<Map<string, PoolState>>
+  private readonly mutex: Semaphore.Semaphore
 
-  private getPool(name: string): PoolState {
-    const pools = Ref.getUnsafe(this.poolsRef)
-    let state = pools.get(name)
-    if (!state) {
-      state = { holders: new Map(), queue: [] }
-      pools.set(name, state)
-    }
-    return state
+  constructor(state?: {
+    readonly poolsRef: Ref.Ref<Map<string, PoolState>>
+    readonly mutex: Semaphore.Semaphore
+  }) {
+    this.poolsRef = state?.poolsRef ?? Ref.makeUnsafe<Map<string, PoolState>>(new Map())
+    this.mutex = state?.mutex ?? Semaphore.makeUnsafe(1)
+  }
+
+  static readonly make: Effect.Effect<ConcurrencyPoolManager> = Effect.gen(function*() {
+    const poolsRef = yield* Ref.make<Map<string, PoolState>>(new Map())
+    const mutex = yield* Semaphore.make(1)
+    return new ConcurrencyPoolManager({ poolsRef, mutex })
+  })
+
+  private getPoolEffect(name: string): Effect.Effect<PoolState> {
+    const self = this
+    return Effect.gen(function*() {
+      const pools = yield* Ref.get(self.poolsRef)
+      let state = pools.get(name)
+      if (!state) {
+        state = { holders: new Map(), queue: [] }
+        pools.set(name, state)
+      }
+      return state
+    })
   }
 
   private canAdmit(state: PoolState, limit: number): boolean {
@@ -147,13 +164,15 @@ export class ConcurrencyPoolManager {
   }
 
   private drainPoolUnlocked(poolName: string): Effect.Effect<void> {
-    return Effect.suspend(() => {
-      const state = Ref.getUnsafe(this.poolsRef).get(poolName)
-      if (!state) return Effect.void
+    const self = this
+    return Effect.gen(function*() {
+      const pools = yield* Ref.get(self.poolsRef)
+      const state = pools.get(poolName)
+      if (!state) return
       const granted: Array<PoolWaiter> = []
       while (state.queue.length > 0) {
         const next = state.queue[0]!
-        if (!this.canAdmit(state, next.limit)) break
+        if (!self.canAdmit(state, next.limit)) break
         state.queue.shift()
         state.holders.set(next.holderId, {
           holderId: next.holderId,
@@ -163,8 +182,8 @@ export class ConcurrencyPoolManager {
         })
         granted.push(next)
       }
-      if (granted.length === 0) return Effect.void
-      return Effect.forEach(
+      if (granted.length === 0) return
+      yield* Effect.forEach(
         granted,
         (w) => Deferred.succeed(w.deferred, void 0).pipe(Effect.asVoid),
         { discard: true }
@@ -185,7 +204,7 @@ export class ConcurrencyPoolManager {
       const holderId = `${input.runId}::${input.stepName}::${randomUUID().slice(0, 8)}`
       const outcome = yield* self.mutex.withPermits(1)(
         Effect.gen(function*() {
-          const state = self.getPool(input.pool)
+          const state = yield* self.getPoolEffect(input.pool)
           const hasAhead = input.priority ? false : state.queue.length > 0
           if (!hasAhead && self.canAdmit(state, limit)) {
             state.holders.set(holderId, {
@@ -231,14 +250,14 @@ export class ConcurrencyPoolManager {
       yield* Deferred.await(outcome.deferred).pipe(
         Effect.onInterrupt(() =>
           self.mutex.withPermits(1)(
-            Effect.suspend(() => {
-              const state = Ref.getUnsafe(self.poolsRef).get(input.pool)
+            Effect.gen(function*() {
+              const state = (yield* Ref.get(self.poolsRef)).get(input.pool)
               if (state) {
                 const idx = state.queue.indexOf(outcome.waiter)
                 if (idx >= 0) state.queue.splice(idx, 1)
                 state.holders.delete(holderId)
               }
-              return self.drainPoolUnlocked(input.pool)
+              yield* self.drainPoolUnlocked(input.pool)
             })
           )
         )
@@ -282,21 +301,24 @@ export class ConcurrencyPoolManager {
       (lease) => this.release(input.pool, lease.holderId)
     )
 
-  readonly release = (pool: string, holderId: string): Effect.Effect<void> =>
-    this.mutex.withPermits(1)(
-      Effect.suspend(() => {
-        const state = Ref.getUnsafe(this.poolsRef).get(pool)
-        if (!state) return Effect.void
+  readonly release = (pool: string, holderId: string): Effect.Effect<void> => {
+    const self = this
+    return this.mutex.withPermits(1)(
+      Effect.gen(function*() {
+        const state = (yield* Ref.get(self.poolsRef)).get(pool)
+        if (!state) return
         state.holders.delete(holderId)
-        return this.drainPoolUnlocked(pool)
+        yield* self.drainPoolUnlocked(pool)
       })
     )
+  }
 
-  readonly releaseAllForRun = (runId: string): Effect.Effect<void> =>
-    this.mutex.withPermits(1)(
-      Effect.suspend(() => {
+  readonly releaseAllForRun = (runId: string): Effect.Effect<void> => {
+    const self = this
+    return this.mutex.withPermits(1)(
+      Effect.gen(function*() {
         const affected: Array<string> = []
-        for (const [poolName, state] of Ref.getUnsafe(this.poolsRef).entries()) {
+        for (const [poolName, state] of (yield* Ref.get(self.poolsRef)).entries()) {
           let changed = false
           for (const [holderId, holder] of state.holders.entries()) {
             if (holder.runId === runId) {
@@ -312,9 +334,21 @@ export class ConcurrencyPoolManager {
           }
           if (changed) affected.push(poolName)
         }
-        return Effect.forEach(affected, (name) => this.drainPoolUnlocked(name), { discard: true })
+        yield* Effect.forEach(affected, (name) => self.drainPoolUnlocked(name), { discard: true })
       })
     )
+  }
+
+  readonly snapshotPoolEffect = (
+    pool: string
+  ): Effect.Effect<{ readonly active: number; readonly queued: number }> =>
+    Effect.map(Ref.get(this.poolsRef), (pools) => {
+      const state = pools.get(pool)
+      return {
+        active: state?.holders.size ?? 0,
+        queued: state?.queue.length ?? 0
+      }
+    })
 
   readonly snapshotPool = (
     pool: string
@@ -333,7 +367,7 @@ export class ConcurrencyPoolService extends Context.Service<
 >()("@openagentsinc/web/ConcurrencyPoolService") {
   static readonly layer: Layer.Layer<ConcurrencyPoolService> = Layer.effect(
     ConcurrencyPoolService,
-    Effect.sync(() => new ConcurrencyPoolManager())
+    ConcurrencyPoolManager.make
   )
 }
 

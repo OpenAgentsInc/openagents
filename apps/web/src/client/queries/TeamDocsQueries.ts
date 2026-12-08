@@ -3,7 +3,7 @@
 // a `TeamDocsApi` per team: the in-memory one in tests, and the one in
 // services/TeamDocsRemoteApi.ts in the web app and the app shells.
 import { Command, Query, UiSchema } from "effect/ui"
-import { Effect, Fiber, Layer, Queue, Schema, Stream } from "effect"
+import { Effect, Fiber, Layer, ManagedRuntime, Queue, Schema, Stream } from "effect"
 import { TeamDocRejectedError, type TeamDocsApi } from "@openagentsinc/ui/docs"
 import refs from "../../../confect/_generated/refs.ts"
 import { ConvexBrowserClient, type ConvexConnection } from "../services/ConvexClientLayer.ts"
@@ -366,12 +366,14 @@ const isTeamDocError = (cause: unknown): boolean =>
   typeof cause === "object" && cause !== null &&
   TEAM_DOC_ERROR_TAGS.includes(String((cause as { readonly _tag?: unknown })._tag))
 
+const teamDocsRuntime = ManagedRuntime.make(Layer.empty)
+
 /**
  * Runs one call. A mutation sent while the socket is down waits for it, so
  * after eight seconds the call counts as not reaching the server.
  */
 const runLive = async <A, E>(effect: Effect.Effect<A, E>): Promise<A> => {
-  const outcome = await Effect.runPromise(
+  const outcome = await teamDocsRuntime.runPromise(
     effect.pipe(
       Effect.timeoutOrElse({
         duration: "8 seconds",
@@ -393,13 +395,13 @@ const watchLive = <A, E>(
   onValue: (value: A) => void,
   onError: (error: unknown) => void
 ): () => void => {
-  const fiber = Effect.runFork(
+  const fiber = teamDocsRuntime.runFork(
     stream.pipe(
       Stream.runForEach((value) => Effect.sync(() => onValue(value))),
       Effect.catch((cause) => Effect.sync(() => onError(cause)))
     )
   )
-  return () => void Effect.runFork(Fiber.interrupt(fiber))
+  return () => void teamDocsRuntime.runFork(Fiber.interrupt(fiber))
 }
 
 const liveFromConnection = (conn: ConvexConnection): TeamDocsLive => {
@@ -441,7 +443,9 @@ export const TeamDocsLayersConvex = Layer.unwrap(
   Effect.gen(function*() {
     const convex = yield* ConvexBrowserClient
     const live = (): Promise<TeamDocsLive | null> =>
-      Effect.runPromise(convex.getClient().pipe(Effect.map((conn) => (conn === null ? null : liveFromConnection(conn)))))
+      teamDocsRuntime.runPromise(
+        convex.getClient().pipe(Effect.map((conn) => (conn === null ? null : liveFromConnection(conn))))
+      )
     return teamDocsLayersFromApi(
       teamDocsApiByTeam((teamId) => createRemoteTeamDocsApi({ teamId, rest: fetchTeamDocsRest, live }))
     )

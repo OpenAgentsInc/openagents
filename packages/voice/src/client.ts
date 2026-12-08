@@ -5,6 +5,7 @@ import {
   Effect,
   Exit,
   Layer,
+  ManagedRuntime,
   Option,
   PubSub,
   Stream,
@@ -203,9 +204,12 @@ export class GeminiLiveVoiceSession {
       thinkingLevel: this.config.thinkingLevel,
       resumptionHandle: this.config.resumptionHandle ?? null
     }
-    this.snapshotRef = Effect.runSync(SubscriptionRef.make(this.snapshot))
-    this.eventsPubSub = Effect.runSync(PubSub.sliding<VoiceSessionEvent>(128))
+    this.effectRuntime = ManagedRuntime.make(Layer.empty)
+    this.snapshotRef = this.effectRuntime.runSync(SubscriptionRef.make(this.snapshot))
+    this.eventsPubSub = this.effectRuntime.runSync(PubSub.sliding<VoiceSessionEvent>(128))
   }
+
+  private readonly effectRuntime: ManagedRuntime.ManagedRuntime<never, never>
 
   /** Reactive `SubscriptionRef` stream of voice session snapshots (#14508). */
   get snapshotStream(): Stream.Stream<VoiceSessionSnapshot> {
@@ -647,7 +651,7 @@ export class GeminiLiveVoiceSession {
   }
 
   async connect(grant: VoiceAuthGrant, options?: VoiceConnectOptions): Promise<void> {
-    await Effect.runPromise(this.connectEffect(grant, options))
+    await this.effectRuntime.runPromise(this.connectEffect(grant, options))
   }
 
   private abortRunningTools(): void {

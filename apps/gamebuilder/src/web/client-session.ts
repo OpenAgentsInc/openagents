@@ -4,7 +4,7 @@
  * 4-Bus Web Audio with Streamer Safe Mode + dynamic runtime `WorldContentPack`).
  */
 
-import { Effect } from "effect"
+import { Layer, ManagedRuntime } from "effect"
 import {
   FixedClock,
   createWebAudioService,
@@ -44,6 +44,7 @@ export {
 } from "./session-types.ts"
 
 export class GameBuilderClientSession {
+  private readonly effectRuntime = ManagedRuntime.make(Layer.empty)
   readonly audio: AudioEngineService
   readonly clock = new FixedClock({ hz: 30 })
   readonly prediction = new ClientPredictionEngine()
@@ -221,10 +222,10 @@ export class GameBuilderClientSession {
 
   toggleMusic(): void {
     if (this.state.musicPlaying) {
-      Effect.runSync(this.audio.stopAmbientLoop())
+      this.effectRuntime.runSync(this.audio.stopAmbientLoop())
       this.patch({ musicPlaying: false })
     } else {
-      Effect.runSync(this.audio.startAmbientLoop())
+      this.effectRuntime.runSync(this.audio.startAmbientLoop())
       this.patch({ musicPlaying: true })
       this.notify("Music on")
     }
@@ -232,7 +233,7 @@ export class GameBuilderClientSession {
 
   toggleStreamerSafeMode(): void {
     const next = !this.state.streamerSafeMode
-    Effect.runSync(this.audio.setStreamerSafeMode(next))
+    this.effectRuntime.runSync(this.audio.setStreamerSafeMode(next))
     this.patch({ streamerSafeMode: next })
     this.notify(
       next
@@ -243,7 +244,7 @@ export class GameBuilderClientSession {
   }
 
   testUnverifiedModAudio(): void {
-    const res = Effect.runSync(
+    const res = this.effectRuntime.runSync(
       this.audio.play({
         cue: "third_party_mod_bgm",
         bus: "music",
@@ -259,7 +260,7 @@ export class GameBuilderClientSession {
   }
 
   private playCue(cue: string): void {
-    Effect.runSync(
+    this.effectRuntime.runSync(
       this.audio.play({
         cue,
         bus: "sfx",

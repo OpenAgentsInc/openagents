@@ -61,7 +61,14 @@ export interface AcpHttpStreamTransport extends AcpTransport {
 export class AcpCookieJar {
   private readonly cookiesRef: Ref.Ref<Map<string, string>>
 
-  constructor(initial?: Readonly<Record<string, string>>) {
+  constructor(
+    initial?: Readonly<Record<string, string>>,
+    cookiesRef?: Ref.Ref<Map<string, string>>
+  ) {
+    if (cookiesRef) {
+      this.cookiesRef = cookiesRef
+      return
+    }
     const map = new Map<string, string>()
     if (initial) {
       for (const [k, v] of Object.entries(initial)) {
@@ -69,6 +76,19 @@ export class AcpCookieJar {
       }
     }
     this.cookiesRef = Ref.makeUnsafe(map)
+  }
+
+  static make(initial?: Readonly<Record<string, string>>): Effect.Effect<AcpCookieJar> {
+    return Effect.gen(function*() {
+      const map = new Map<string, string>()
+      if (initial) {
+        for (const [k, v] of Object.entries(initial)) {
+          map.set(k, v)
+        }
+      }
+      const ref = yield* Ref.make(map)
+      return new AcpCookieJar(undefined, ref)
+    })
   }
 
   ingestResponseHeaders(headers: Headers): void {
@@ -129,25 +149,27 @@ export class AcpCookieJar {
     return [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join("; ")
   }
 
-  readonly toCookieHeaderEffect: Effect.Effect<string | undefined> = Effect.sync(() =>
-    this.toCookieHeader()
-  )
+  get toCookieHeaderEffect(): Effect.Effect<string | undefined> {
+    return Effect.map(Ref.get(this.cookiesRef), (cookies) =>
+      cookies.size === 0 ? undefined : [...cookies.entries()].map(([k, v]) => `${k}=${v}`).join("; ")
+    )
+  }
 
   snapshot(): Readonly<Record<string, string>> {
     return Object.fromEntries(Ref.getUnsafe(this.cookiesRef).entries())
   }
 
-  readonly snapshotEffect: Effect.Effect<Readonly<Record<string, string>>> = Effect.sync(() =>
-    this.snapshot()
-  )
+  get snapshotEffect(): Effect.Effect<Readonly<Record<string, string>>> {
+    return Effect.map(Ref.get(this.cookiesRef), (cookies) => Object.fromEntries(cookies.entries()))
+  }
 
   clear(): void {
     Ref.getUnsafe(this.cookiesRef).clear()
   }
 
-  readonly clearEffect: Effect.Effect<void> = Effect.sync(() => {
-    this.clear()
-  })
+  get clearEffect(): Effect.Effect<void> {
+    return Effect.flatMap(Ref.get(this.cookiesRef), (cookies) => Effect.sync(() => cookies.clear()))
+  }
 }
 
 export class AcpCookieJarService extends Context.Service<
@@ -158,10 +180,7 @@ export class AcpCookieJarService extends Context.Service<
 export const makeAcpCookieJarLayer = (
   initial?: Readonly<Record<string, string>>
 ): Layer.Layer<AcpCookieJarService> =>
-  Layer.effect(
-    AcpCookieJarService,
-    Effect.sync(() => new AcpCookieJar(initial))
-  )
+  Layer.effect(AcpCookieJarService, AcpCookieJar.make(initial))
 
 // ---- SSE Frame Parser ----
 

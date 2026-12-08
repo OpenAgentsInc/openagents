@@ -5,7 +5,7 @@
  */
 
 import crypto from "node:crypto"
-import { Duration, Effect, Exit, FiberMap, PubSub, Schedule, Scope, Stream } from "effect"
+import { Duration, Effect, Exit, FiberMap, Layer, ManagedRuntime, PubSub, Schedule, Scope, Stream } from "effect"
 import type WebSocket from "ws"
 import type { InputFrame } from "@openagentsinc/effect-3d/sim"
 import {
@@ -116,6 +116,8 @@ export class WorldManager {
   readonly scheduleCheckIntervalMs: number
   readonly now: () => number
 
+  private readonly effectRuntime = ManagedRuntime.make(Layer.empty)
+  private runtimeDisposed = false
   private readonly activeWorlds = new Map<string, ActiveWorldRuntime>()
   private readonly sseListeners = new Map<string, Set<SseEventListener>>()
   private readonly ssePubSub: PubSub.PubSub<WorldSseEvent>
@@ -151,9 +153,9 @@ export class WorldManager {
       policy: options.backupPolicy,
       now: this.now
     })
-    this.ssePubSub = Effect.runSync(PubSub.sliding<WorldSseEvent>(256))
-    this.managerScope = Effect.runSync(Scope.make())
-    this.worldLoops = Effect.runSync(
+    this.ssePubSub = this.effectRuntime.runSync(PubSub.sliding<WorldSseEvent>(256))
+    this.managerScope = this.effectRuntime.runSync(Scope.make())
+    this.worldLoops = this.effectRuntime.runSync(
       FiberMap.make<string, unknown, never>().pipe(Scope.provide(this.managerScope))
     )
   }
@@ -421,7 +423,7 @@ export class WorldManager {
       Effect.asVoid
     )
 
-    Effect.runSync(FiberMap.run(this.worldLoops, worldId, combinedWorldLoops))
+    this.effectRuntime.runSync(FiberMap.run(this.worldLoops, worldId, combinedWorldLoops))
     return runtime
   }
 
@@ -1416,7 +1418,7 @@ export class WorldManager {
     if (!runtime) return
     await this.flushWorld(runtime)
     this.activeWorlds.delete(worldId)
-    await Effect.runPromise(FiberMap.remove(this.worldLoops, worldId))
+    await this.effectRuntime.runPromise(FiberMap.remove(this.worldLoops, worldId))
   }
 
   async drainAll(): Promise<{ readonly flushedWorlds: number }> {
@@ -1441,11 +1443,15 @@ export class WorldManager {
       }
       await this.hibernateWorld(worldId)
     }
-    await Effect.runPromise(
-      FiberMap.clear(this.worldLoops).pipe(
-        Effect.andThen(Scope.close(this.managerScope, Exit.void))
+    if (!this.runtimeDisposed) {
+      await this.effectRuntime.runPromise(
+        FiberMap.clear(this.worldLoops).pipe(
+          Effect.andThen(Scope.close(this.managerScope, Exit.void))
+        )
       )
-    )
+      this.runtimeDisposed = true
+      await this.effectRuntime.dispose()
+    }
     this.twitch.disconnectAll()
     return { flushedWorlds: ids.length }
   }

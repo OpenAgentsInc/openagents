@@ -477,13 +477,24 @@ export interface Nip98VerifiedEvent extends Nip98ParsedEvent {
  * duplicate event IDs within TTL (#14510).
  */
 export class Nip98ReplayCache {
-  private readonly seenRef = Ref.makeUnsafe<Map<string, number>>(new Map())
+  private readonly seenRef: Ref.Ref<Map<string, number>>
   private readonly maxEntries: number
   private readonly ttlMs: number
 
-  constructor(opts?: { readonly maxEntries?: number | undefined; readonly ttlMs?: number | undefined }) {
+  constructor(
+    opts?: { readonly maxEntries?: number | undefined; readonly ttlMs?: number | undefined },
+    seenRef?: Ref.Ref<Map<string, number>>
+  ) {
+    this.seenRef = seenRef ?? Ref.makeUnsafe<Map<string, number>>(new Map())
     this.maxEntries = Math.max(16, opts?.maxEntries ?? 4_096)
     this.ttlMs = Math.max(10_000, opts?.ttlMs ?? 180_000)
+  }
+
+  static make(opts?: {
+    readonly maxEntries?: number | undefined
+    readonly ttlMs?: number | undefined
+  }): Effect.Effect<Nip98ReplayCache> {
+    return Effect.map(Ref.make<Map<string, number>>(new Map()), (seenRef) => new Nip98ReplayCache(opts, seenRef))
   }
 
   private evictExpired(nowMs: number): void {

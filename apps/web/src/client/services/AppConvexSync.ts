@@ -184,10 +184,10 @@ interface RetryableConvexFailure {
 
 export class AppConvexSyncClient {
   private readonly runtime = ManagedRuntime.make(Layer.empty)
-  private readonly cachedTokenRef = Ref.makeUnsafe<AppConvexSyncToken | null>(null)
-  private readonly inFlightWritesRef = Ref.makeUnsafe<ReadonlyMap<string, number>>(new Map())
-  private readonly minCommittedSeqRef = Ref.makeUnsafe<ReadonlyMap<string, number>>(new Map())
-  private readonly finalizedTurnsRef = Ref.makeUnsafe<ReadonlyArray<string>>([])
+  private readonly cachedTokenRef: Ref.Ref<AppConvexSyncToken | null>
+  private readonly inFlightWritesRef: Ref.Ref<ReadonlyMap<string, number>>
+  private readonly minCommittedSeqRef: Ref.Ref<ReadonlyMap<string, number>>
+  private readonly finalizedTurnsRef: Ref.Ref<ReadonlyArray<string>>
   private readonly convSemaphores = new Map<string, Semaphore.Semaphore>()
   private readonly writeSettledPubSub: PubSub.PubSub<string>
   private readonly writeSettledListeners = new Set<(conversationId: string) => void>()
@@ -204,17 +204,35 @@ export class AppConvexSyncClient {
     this.fetchImpl = opts.fetchImpl ?? globalThis.fetch.bind(globalThis)
     this.retryDelaysMs = opts.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS
     this.e2eeManager = opts.e2eeManager ?? null
-    this.writeSettledPubSub = this.runtime.runSync(PubSub.sliding<string>(256))
+    const state = this.runtime.runSync(
+      Effect.gen(function*() {
+        return {
+          cachedTokenRef: yield* Ref.make<AppConvexSyncToken | null>(null),
+          inFlightWritesRef: yield* Ref.make<ReadonlyMap<string, number>>(new Map()),
+          minCommittedSeqRef: yield* Ref.make<ReadonlyMap<string, number>>(new Map()),
+          finalizedTurnsRef: yield* Ref.make<ReadonlyArray<string>>([]),
+          writeSettledPubSub: yield* PubSub.sliding<string>(256)
+        }
+      })
+    )
+    this.cachedTokenRef = state.cachedTokenRef
+    this.inFlightWritesRef = state.inFlightWritesRef
+    this.minCommittedSeqRef = state.minCommittedSeqRef
+    this.finalizedTurnsRef = state.finalizedTurnsRef
+    this.writeSettledPubSub = state.writeSettledPubSub
     this.writeSettledStream = Stream.fromPubSub(this.writeSettledPubSub)
   }
 
-  private getConversationSemaphore(id: string): Semaphore.Semaphore {
-    let sem = this.convSemaphores.get(id)
-    if (!sem) {
-      sem = Semaphore.makeUnsafe(1)
-      this.convSemaphores.set(id, sem)
-    }
-    return sem
+  private getConversationSemaphoreEffect(id: string): Effect.Effect<Semaphore.Semaphore> {
+    const self = this
+    return Effect.gen(function*() {
+      let sem = self.convSemaphores.get(id)
+      if (!sem) {
+        sem = yield* Semaphore.make(1)
+        self.convSemaphores.set(id, sem)
+      }
+      return sem
+    })
   }
 
   setE2eeManager(manager: E2eeDeviceManager | null): void {
@@ -357,15 +375,18 @@ export class AppConvexSyncClient {
     })
   }
 
-  private emitWriteSettled(conversationId: string): void {
-    PubSub.publishUnsafe(this.writeSettledPubSub, conversationId)
-    for (const listener of this.writeSettledListeners) {
-      try {
-        listener(conversationId)
-      } catch {
-        // ignore listener errors
+  private emitWriteSettledEffect(conversationId: string): Effect.Effect<void> {
+    const self = this
+    return Effect.gen(function*() {
+      yield* PubSub.publish(self.writeSettledPubSub, conversationId)
+      for (const listener of self.writeSettledListeners) {
+        try {
+          listener(conversationId)
+        } catch {
+          // ignore listener errors
+        }
       }
-    }
+    })
   }
 
   private enqueueConversationWriteEffect<T>(
@@ -375,9 +396,9 @@ export class AppConvexSyncClient {
     const id = conversationId.trim()
     if (id.length === 0) return task
     const self = this
-    const sem = this.getConversationSemaphore(id)
 
     return Effect.gen(function*() {
+      const sem = yield* self.getConversationSemaphoreEffect(id)
       yield* Ref.update(self.inFlightWritesRef, (map) => {
         const next = new Map(map)
         next.set(id, (next.get(id) ?? 0) + 1)
@@ -399,7 +420,7 @@ export class AppConvexSyncClient {
               return next
             })
             if (settled) {
-              self.emitWriteSettled(id)
+              yield* self.emitWriteSettledEffect(id)
             }
           })
         )

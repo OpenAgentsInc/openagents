@@ -1,5 +1,5 @@
 import vm from "node:vm"
-import { Context, Data, Effect, Layer, Option, Schema, Stream } from "effect"
+import { Context, Data, Effect, Layer, ManagedRuntime, Option, Schema, Stream } from "effect"
 import { McpServer, Tool, Toolkit } from "effect/ai"
 import { AcpRegistryService } from "../server/AcpRegistryService.ts"
 import { AgentRuntimeStore } from "../server/AgentRuntimeStore.ts"
@@ -1664,50 +1664,43 @@ export class ProgressiveGateway extends Context.Service<
           const callLog: Array<GatewayExecuteCallLog> = []
           let callCount = 0
 
-          const dispatchToolFromScript = async (
+          const scriptToolRuntime = ManagedRuntime.make(Layer.empty)
+          const dispatchToolEffect = (
             path: string,
             rawArgs: unknown
-          ): Promise<unknown> => {
-            callCount += 1
-            if (callCount > maxCalls) {
-              throw new Error(`BudgetExceeded: exceeded maxToolCalls (${maxCalls})`)
-            }
-            const started = Date.now()
-            if (path === "search") {
-              const res = await Effect.runPromise(
-                searchImpl(account, {
+          ): Effect.Effect<
+            { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly message: string },
+            string
+          > =>
+            Effect.gen(function*() {
+              const started = Date.now()
+              if (path === "search") {
+                const res = yield* searchImpl(account, {
                   ...((rawArgs as Record<string, unknown>) ?? {}),
                   ...(input.project_id ? { project_id: input.project_id } : {})
                 })
-              )
-              callLog.push({ path: "search", ok: true, durationMs: Date.now() - started })
-              return res
-            }
-            if (path === "describe") {
-              const res = await Effect.runPromise(
-                describeImpl(account, {
+                callLog.push({ path: "search", ok: true, durationMs: Date.now() - started })
+                return { ok: true as const, value: res }
+              }
+              if (path === "describe") {
+                const res = yield* describeImpl(account, {
                   paths: Array.isArray((rawArgs as { paths?: unknown })?.paths)
                     ? ((rawArgs as { paths: Array<string> }).paths)
                     : [],
                   ...(input.project_id ? { project_id: input.project_id } : {})
                 })
-              )
-              callLog.push({ path: "describe", ok: true, durationMs: Date.now() - started })
-              return res
-            }
-            if (path === "skills") {
-              const res = await Effect.runPromise(
-                skillsImpl(account, {
+                callLog.push({ path: "describe", ok: true, durationMs: Date.now() - started })
+                return { ok: true as const, value: res }
+              }
+              if (path === "skills") {
+                const res = yield* skillsImpl(account, {
                   ...((rawArgs as Record<string, unknown>) ?? {}),
                   ...(input.project_id ? { project_id: input.project_id } : {})
                 })
-              )
-              callLog.push({ path: "skills", ok: true, durationMs: Date.now() - started })
-              return res
-            }
-
-            const outcome = await Effect.runPromise(
-              invokeSingleEntry(
+                callLog.push({ path: "skills", ok: true, durationMs: Date.now() - started })
+                return { ok: true as const, value: res }
+              }
+              const outcome = yield* invokeSingleEntry(
                 account,
                 {
                   path,
@@ -1719,19 +1712,32 @@ export class ProgressiveGateway extends Context.Service<
                 input.project_id,
                 catalog
               )
-            )
-            callLog.push({
-              path: outcome.path,
-              ok: outcome.ok,
-              durationMs: outcome.durationMs,
-              ...(outcome.error ? { error: `${outcome.error.code}: ${outcome.error.message}` } : {})
+              callLog.push({
+                path: outcome.path,
+                ok: outcome.ok,
+                durationMs: outcome.durationMs,
+                ...(outcome.error ? { error: `${outcome.error.code}: ${outcome.error.message}` } : {})
+              })
+              if (!outcome.ok) {
+                return {
+                  ok: false as const,
+                  message: `${outcome.error?.code ?? "tool_error"}: ${outcome.error?.message ?? "Tool call failed"}`
+                }
+              }
+              return { ok: true as const, value: outcome.value }
             })
-            if (!outcome.ok) {
-              throw new Error(
-                `${outcome.error?.code ?? "tool_error"}: ${outcome.error?.message ?? "Tool call failed"}`
-              )
+
+          const dispatchToolFromScript = async (
+            path: string,
+            rawArgs: unknown
+          ): Promise<unknown> => {
+            callCount += 1
+            if (callCount > maxCalls) {
+              throw new Error(`BudgetExceeded: exceeded maxToolCalls (${maxCalls})`)
             }
-            return outcome.value
+            const dispatched = await scriptToolRuntime.runPromise(dispatchToolEffect(path, rawArgs))
+            if (!dispatched.ok) throw new Error(dispatched.message)
+            return dispatched.value
           }
 
           const FORBIDDEN_PROPS = new Set(["constructor", "__proto__", "prototype", "toString", "valueOf"])
@@ -1786,6 +1792,7 @@ export class ProgressiveGateway extends Context.Service<
               return { ok: false as const, code: codeTag, message }
             } finally {
               if (timer !== undefined) clearTimeout(timer)
+              await scriptToolRuntime.dispose().catch(() => {})
             }
           })
 

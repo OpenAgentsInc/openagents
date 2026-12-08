@@ -1348,10 +1348,10 @@ export const attachAcpElicitationHandler = (
           Deferred.await(promptRaceDeferred)
         ).pipe(
           Effect.onInterrupt(() =>
-            Effect.sync(() => {
+            Effect.gen(function*() {
               tracked.promptSettled = true
               activeUrls.delete(elicitationId)
-              Deferred.doneUnsafe(completionDeferred, Exit.succeed(false))
+              yield* Deferred.succeed(completionDeferred, false)
             })
           )
         )
@@ -1361,7 +1361,7 @@ export const attachAcpElicitationHandler = (
 
         if (decision.action !== "accept") {
           activeUrls.delete(elicitationId)
-          Deferred.doneUnsafe(completionDeferred, Exit.succeed(false))
+          yield* Deferred.succeed(completionDeferred, false)
         }
 
         emitAudit({
@@ -1402,15 +1402,15 @@ export const attachAcpElicitationHandler = (
     const unregisterLegacy1 = yield* client.registerRequestHandler("session/elicitation", handleCreate)
     const unregisterLegacy2 = yield* client.registerRequestHandler("_session/elicitation", handleCreate)
 
-    const dispose: Effect.Effect<void> = Effect.sync(() => {
+    const dispose: Effect.Effect<void> = Effect.gen(function*() {
       detachNotification()
       unregisterCreate()
       unregisterLegacy1()
       unregisterLegacy2()
       for (const tracked of activeUrls.values()) {
         tracked.promptSettled = true
-        Deferred.doneUnsafe(tracked.completionDeferred, Exit.succeed(false))
-        Deferred.doneUnsafe(tracked.promptRaceDeferred, Exit.succeed({ action: "cancel" }))
+        yield* Deferred.succeed(tracked.completionDeferred, false)
+        yield* Deferred.succeed(tracked.promptRaceDeferred, { action: "cancel" })
       }
       activeUrls.clear()
     })

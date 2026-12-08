@@ -3,6 +3,8 @@ import path from "node:path"
 import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
 import * as Exit from "effect/Exit"
+import * as Layer from "effect/Layer"
+import * as ManagedRuntime from "effect/ManagedRuntime"
 import * as Scope from "effect/Scope"
 import {
   makeAcpClient,
@@ -147,6 +149,8 @@ export class AcpAgentRunner {
   private pendingSteerSegmentBreak = false
   private insertBreakBeforeNextMessageChunk = false
   private primaryPromptDone: Promise<unknown> | null = null
+  private readonly runtime = ManagedRuntime.make(Layer.empty)
+  private runtimeDisposed = false
   private wasCancelled = false
   private turnSeq = 0
 
@@ -290,7 +294,7 @@ export class AcpAgentRunner {
       const client = this.activeClient
       for (const connectionId of [...this.pendingMcpInitConnections]) {
         this.pendingMcpInitConnections.delete(connectionId)
-        Effect.runFork(client.notify("mcp/disconnect", { connectionId }).pipe(Effect.ignore))
+        this.runtime.runFork(client.notify("mcp/disconnect", { connectionId }).pipe(Effect.ignore))
       }
     } else {
       this.pendingMcpInitConnections.clear()
@@ -902,9 +906,9 @@ export class AcpAgentRunner {
             openAntigravitySessionWithLazyAuth({
               authMode: self.opts.authMode ?? "oauth_personal",
               env: mergedEnv,
-              openSession: () => Effect.runPromise(openWaterfallEffect),
+              openSession: () => self.runtime.runPromise(openWaterfallEffect),
               authenticate: (methodId) =>
-                Effect.runPromise(client.authenticate({ methodId }, { timeoutMs: controlTimeoutMs }))
+                self.runtime.runPromise(client.authenticate({ methodId }, { timeoutMs: controlTimeoutMs }))
             }),
           catch: (err) => new ExternalDelegateError({ delegate: "antigravity", message: err instanceof Error ? err.message : String(err), cause: err })
         })
@@ -1286,7 +1290,7 @@ export class AcpAgentRunner {
   }
 
   async runTurn(turnInput: AcpRunnerTurnInput): Promise<AcpRunnerTurnResult> {
-    return await Effect.runPromise(this.runTurnEffect(turnInput))
+    return await this.runtime.runPromise(this.runTurnEffect(turnInput))
   }
 
   readonly steerEffect = (
@@ -1360,7 +1364,7 @@ export class AcpAgentRunner {
   }
 
   async steer(steerText: string): Promise<void> {
-    await Effect.runPromise(this.steerEffect(steerText))
+    await this.runtime.runPromise(this.steerEffect(steerText))
   }
 
   replyPermission(
@@ -1453,7 +1457,7 @@ export class AcpAgentRunner {
   }
 
   async cancel(): Promise<void> {
-    await Effect.runPromise(this.cancelEffect())
+    await this.runtime.runPromise(this.cancelEffect())
   }
 
   private disposeProcessOnlyEffect(): Effect.Effect<void> {
@@ -1484,6 +1488,9 @@ export class AcpAgentRunner {
   }
 
   async close(): Promise<void> {
-    await Effect.runPromise(this.closeEffect())
+    if (this.runtimeDisposed) return
+    await this.runtime.runPromise(this.closeEffect())
+    this.runtimeDisposed = true
+    await this.runtime.dispose()
   }
 }

@@ -1,5 +1,5 @@
 // Firm reason: 6 (Qwen4-35B-A3B Effect 3D scene orchestrator with resilient WebGPU/Canvas2D/Headless fallback and interactive picking).
-import { Context, Effect, Exit, Layer, Scope } from "effect"
+import { Context, Effect, Exit, Layer, ManagedRuntime, Scope } from "effect"
 import {
   BrowserCanvasLayer,
   BrowserWebGpuLayer,
@@ -409,8 +409,9 @@ export const mountQwen4VizScene = async (
   }
   recordTokSample(currentFrame.metrics.decodeTokPerSec, Date.now())
 
-  // arch-allow-effect-run: Scope.make + mountQwen4VizScene boundary bridges DOM mount lifecycle to Effect v4
-  const outerScope = Effect.runSync(Scope.make())
+  // Single boundary ManagedRuntime owns the scene Scope + Effect 3D execution lifecycle (#14518)
+  const sceneBoundary = ManagedRuntime.make(Layer.empty)
+  const outerScope = sceneBoundary.runSync(Scope.make())
   let runtimeRef: InternalSceneRuntime | null = null
 
   const gpuLayer = makeResilientGpuLayer(
@@ -499,8 +500,7 @@ export const mountQwen4VizScene = async (
           liveDims.backingH !== runtimeRef.gpu.height
         ) {
           currentDpr = liveDims.dpr
-          // arch-allow-effect-run: Synchronize GPU framebuffer size before rendering current frame
-          Effect.runSync(
+          sceneBoundary.runSync(
             runtimeRef.gpu
               .resize(liveDims.backingW, liveDims.backingH)
               .pipe(Effect.catch(() => Effect.void))
@@ -548,8 +548,7 @@ export const mountQwen4VizScene = async (
     }
   }
 
-  // arch-allow-effect-run: Mounts Effect 3D scene graph inside DOM container promise boundary
-  const sceneRuntime = await Effect.runPromise(
+  const sceneRuntime = await sceneBoundary.runPromise(
     buildQwen4SceneEffect(
       canvas,
       gpuLayer,
@@ -563,14 +562,16 @@ export const mountQwen4VizScene = async (
   )
   runtimeRef = sceneRuntime
 
-  // Step one post-assign frame so HUD overlay & subsystem instances reflect initialFrame immediately
-  // arch-allow-effect-run: Synchronous initial warm-up frame render after runtimeRef binding
-  const warmup = Effect.runSync(
-    stepAndRender(1 / 60).pipe(
-      Effect.provideService(World, sceneRuntime.world),
-      Effect.provideService(GpuBackend, sceneRuntime.gpu)
+  const runStepAndRender = (dtSec: number, rt: InternalSceneRuntime): RenderedFrame =>
+    sceneBoundary.runSync(
+      stepAndRender(dtSec).pipe(
+        Effect.provideService(World, rt.world),
+        Effect.provideService(GpuBackend, rt.gpu)
+      )
     )
-  )
+
+  // Step one post-assign frame so HUD overlay & subsystem instances reflect initialFrame immediately
+  const warmup = runStepAndRender(1 / 60, sceneRuntime)
   hooks.onFrameRendered(warmup)
 
   let resizeObserver: ResizeObserver | null = null
@@ -581,21 +582,14 @@ export const mountQwen4VizScene = async (
     currentDpr = next.dpr
     if (runtimeRef.gpu.width !== next.backingW || runtimeRef.gpu.height !== next.backingH) {
       if (runtimeRef.gpu.resize) {
-        // arch-allow-effect-run: Resize WebGPU/Canvas2D render targets & swapchain to match live DOM bounds
-        Effect.runSync(
+        sceneBoundary.runSync(
           runtimeRef.gpu.resize(next.backingW, next.backingH).pipe(Effect.catch(() => Effect.void))
         )
       } else if (runtimeRef.gpu.kind === "canvas2d") {
         canvas.width = next.backingW
         canvas.height = next.backingH
       }
-      // arch-allow-effect-run: Immediately render a crisp frame at the updated aspect ratio
-      const resizedFrame = Effect.runSync(
-        stepAndRender(1 / 60).pipe(
-          Effect.provideService(World, runtimeRef.world),
-          Effect.provideService(GpuBackend, runtimeRef.gpu)
-        )
-      )
+      const resizedFrame = runStepAndRender(1 / 60, runtimeRef)
       hooks.onFrameRendered(resizedFrame)
     }
     hooks.markActivity()
@@ -627,8 +621,8 @@ export const mountQwen4VizScene = async (
       }
       resizeObserver?.disconnect()
       resizeObserver = null
-      // arch-allow-effect-run: Cleanly release all GPU/World resources held in outerScope
-      await Effect.runPromise(Scope.close(outerScope, Exit.void))
+      await sceneBoundary.runPromise(Scope.close(outerScope, Exit.void))
+      await sceneBoundary.dispose()
       if (canvas.parentElement === container) {
         container.replaceChildren()
       }
@@ -665,13 +659,7 @@ export const mountQwen4VizScene = async (
     resizeNow: applyLiveResize,
     stepFrame: (dtSec = 1 / 60) => {
       if (disposed || !runtimeRef) return null
-      // arch-allow-effect-run: Deterministic synchronous test/scrub frame step
-      const rendered = Effect.runSync(
-        stepAndRender(dtSec).pipe(
-          Effect.provideService(World, runtimeRef.world),
-          Effect.provideService(GpuBackend, runtimeRef.gpu)
-        )
-      )
+      const rendered = runStepAndRender(dtSec, runtimeRef)
       hooks.onFrameRendered(rendered)
       return rendered
     },

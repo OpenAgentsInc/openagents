@@ -418,7 +418,7 @@ export const createOfflineOutbox = (options: OfflineOutboxOptions): OfflineOutbo
   const nowFn = options.now ?? (() => Date.now())
   const uuidFn = options.randomId ?? defaultUuid
   const runtime = ManagedRuntime.make(Layer.empty)
-  const mutationSemaphore = Semaphore.makeUnsafe(1)
+  const mutationSemaphore = runtime.runSync(Semaphore.make(1))
   const snapshotPubSub = runtime.runSync(PubSub.sliding<OutboxSnapshot>(64))
 
   let activeAccountId = options.defaultAccountId?.trim() || DEFAULT_OUTBOX_ACCOUNT_ID
