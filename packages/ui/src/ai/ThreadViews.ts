@@ -12,7 +12,7 @@ import { ViewDock, type ViewDockItem, type ViewDockItems } from "../ViewDock.ts"
  * sits beside it as a column at 1440px and wider when `Split` is on. A view
  * is another way to look at the one conversation, so the composer stays.
  */
-export type ThreadViewName = "thread" | "structure" | "changes" | "files" | "terminal" | "preview" | "doc"
+export type ThreadViewName = "thread" | "structure" | "changes" | "files" | "preview" | "doc"
 
 export const threadViewWords: Record<
   ThreadViewName,
@@ -22,7 +22,6 @@ export const threadViewWords: Record<
   structure: { title: "Structure", icon: "rail" },
   changes: { title: "Changes", icon: "diff" },
   files: { title: "Files", icon: "folder" },
-  terminal: { title: "Terminal", icon: "terminal" },
   preview: { title: "Preview", icon: "play" },
   doc: { title: "Doc", icon: "file-text" }
 }
@@ -38,7 +37,7 @@ export interface ThreadViewDockOptions<Msg> {
   readonly onSelect: (view: ThreadViewName) => Msg
   /**
    * The views this host can show. A view the host cannot back has no tile.
-   * Thread is always there. Default: all five tiles and Preview.
+   * Thread is always there. Default: all four tiles and Preview.
    */
   readonly views?: ReadonlyArray<ThreadViewName> | undefined
   /** Shows `Split`: the view sits beside the stream. Offer it at 1440px and wider only. */
@@ -55,15 +54,15 @@ export interface ThreadViewDockOptions<Msg> {
   readonly testId?: string | undefined
 }
 
-/** Five tiles and `···`. Preview and Split are behind `···`, the dock's own or the host's. */
+/** Four tiles and `···`. Preview and Split are behind `···`, the dock's own or the host's. */
 export const ThreadViewDock = <Msg>(h: Html.H<Msg>, options: ThreadViewDockOptions<Msg>) => {
   const prefix = options.testId ?? "thread-view"
   const { view } = options
   const has = (name: ThreadViewName): boolean =>
     name === "thread" || options.views === undefined || options.views.includes(name)
-  const [a, b, c, d] = (["structure", "changes", "files", "terminal"] as const).filter(has).map(dockItem)
+  const [a, b, c] = (["structure", "changes", "files"] as const).filter(has).map(dockItem)
   const thread = dockItem("thread")
-  // At most five: Thread and the four the host backs.
+  // At most four: Thread and the three the host backs.
   const tiles: ViewDockItems<ThreadViewName> =
     a === undefined
       ? [thread]
@@ -71,9 +70,7 @@ export const ThreadViewDock = <Msg>(h: Html.H<Msg>, options: ThreadViewDockOptio
         ? [thread, a]
         : c === undefined
           ? [thread, a, b]
-          : d === undefined
-            ? [thread, a, b, c]
-            : [thread, a, b, c, d]
+          : [thread, a, b, c]
   const menuItems: ReadonlyArray<MenuActionItem> = [
     ...(has("doc")
       ? [

@@ -1,4 +1,3 @@
-import { Mount } from "effect/ui"
 import { AsyncResult } from "effect/reactivity"
 import { inferWorkspaceMode } from "@openagentsinc/shared/briefings.ts"
 import type { ComposerMentionFile, ComposerMentionPr, ComposerMentionThread, PromptHistoryEntry } from "@openagentsinc/shared/composer.ts"
@@ -14,9 +13,8 @@ import { ErrorBanner, OfflineOutboxIndicator, renderEmptyHero, renderTodosPanel,
 import { SuggestionStack } from "@openagentsinc/ui"
 import type { OAComposerRuntimeOption } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
-import { Alert, Button, EmptyMessage, LoadingIndicator, MoreMenu, Select } from "@openagentsinc/ui/primitives"
+import { Button, EmptyMessage, LoadingIndicator, MoreMenu, Select } from "@openagentsinc/ui/primitives"
 import { ComposerStatusBanner } from "@openagentsinc/ui/workbench"
-import { LazyTerminalWorkspace } from "@openagentsinc/ui/terminal"
 import { resolveTheme } from "@openagentsinc/ui/tokens"
 import { generateFallbackPromptSuggestions } from "../../acp/normalizer.ts"
 import { ApprovalCard } from "../components/ApprovalCard.ts"
@@ -24,7 +22,6 @@ import { Composer } from "../components/Composer.ts"
 import type { PlatformCapabilitiesInfo } from "../services/PlatformCapabilities.ts"
 import { AppMessage, type AppModel, type AppViewH, type DesktopHostSelectSummary } from "./AppTypes.ts"
 import { orderThreadsForDirectJump } from "./KeybindingAndMruSlice.ts"
-import { AttachTerminalDrawerResize } from "./SessionViewSlice.ts"
 import {
   activeThreadView,
   renderThreadViewDock,
@@ -671,58 +668,6 @@ export const renderActiveSessionChatMain = (
 
       isEmptyChat ? h.div.class("flex-1") : null,
 
-      model.terminalDrawerOpen
-        ? h.section
-            .class("oa-terminal-drawer")
-            .style({ height: `${model.terminalDrawerHeight}px` })
-            .attrs({
-              "aria-label": "Interactive terminal drawer",
-              "data-thread-terminal-drawer": "true",
-              "data-testid": "terminal-bottom-drawer"
-            })
-            .children(
-              h.div
-                .class("oa-terminal-drawer-resize-handle")
-                .attrs({
-                  role: "separator",
-                  "aria-orientation": "horizontal",
-                  "aria-label": "Resize terminal drawer",
-                  "data-testid": "terminal-drawer-resize-handle"
-                })
-                .onMount(
-                  AttachTerminalDrawerResize({
-                    currentHeight: model.terminalDrawerHeight
-                  }).pipe(Mount.map((height) => AppMessage.ResizedTerminalDrawer({ height })))
-                ),
-              LazyTerminalWorkspace(h, {
-                key: `drawer-pty-${model.sessionId}`,
-                props: {
-                  sessionId: model.sessionId,
-                  dockMode: "drawer"
-                },
-                onEmit: (ev) => {
-                  if (ev._tag === "SentSelectionToComposer") {
-                    return AppMessage.SentDrawerTerminalSelection(ev)
-                  }
-                  if (ev._tag === "RequestedToggleDock") {
-                    return AppMessage.ToggledTerminalDrawer()
-                  }
-                  return undefined
-                },
-                fallback: (result) =>
-                  h.div.class("flex flex-1 items-center justify-center p-4").children(
-                    result._tag === "Failure"
-                      ? Alert(h, {
-                          color: "danger",
-                          variant: "soft",
-                          title: "Terminal bundle failed to load",
-                          description: "Reload the page to retry."
-                        })
-                      : LoadingIndicator(h, { size: 16, label: "Loading interactive terminal" })
-                  )
-              })
-            )
-        : null
     )
 
   const primaryWithDetailsSidebar = h.div

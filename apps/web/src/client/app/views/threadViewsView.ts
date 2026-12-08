@@ -1,8 +1,6 @@
 import { Component } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { RingGlyph } from "@openagentsinc/ui"
 import { ThreadStructure, ThreadViewDock, ThreadViewPane } from "@openagentsinc/ui/ai"
-import { LazyTerminalWorkspace } from "@openagentsinc/ui/terminal"
 import { ThreadWorkspaceView } from "../../components/ThreadWorkspaceView.ts"
 import { IdeWorkspaceQueries } from "../../services/IdeWorkspace.ts"
 import { isElectronLocalModelHost } from "../bridge.ts"
@@ -78,27 +76,6 @@ export const renderAppThreadViewPane = (h: Html.H<AppMsg>, model: AppModel, colu
             }
           })
         )
-      case "terminal":
-        return LazyTerminalWorkspace(h, {
-          key: `app-view-pty-${sessionId}`,
-          // This shell has no bottom drawer to move the terminal to.
-          props: { sessionId, dockMode: "inspector", dockToggle: false },
-          onEmit: (ev) =>
-            ev._tag === "SentSelectionToComposer" ? AppMsg.SentThreadTerminalSelection(ev) : undefined,
-          fallback: (result) =>
-            h.div
-              .class("oa-thread-view-note")
-              .attrs({ role: result._tag === "Failure" ? "alert" : "status" })
-              .children(
-                RingGlyph(
-                  h,
-                  result._tag === "Failure"
-                    ? { state: "semantic", tone: "alert", decorative: true }
-                    : { state: "working", decorative: true }
-                ),
-                h.span(result._tag === "Failure" ? "The terminal didn't load. Reload." : "Loading")
-              )
-        })
       case "doc": {
         const teamId = model.docs.teamId.length > 0 ? model.docs.teamId : (model.tp.activeTeamId ?? "")
         return teamId.length > 0

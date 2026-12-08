@@ -23,7 +23,6 @@ import { TeamDocsRoutes } from "./routes/teamDocsRoutes.ts"
 import { TeamsRoutes } from "./routes/teamsRoutes.ts"
 import { TraceRoutes } from "./routes/traceRoutes.ts"
 
-export { TERMINAL_ROUTE_SPECS, TerminalRoutes } from "./routes/terminalRoutes.ts"
 
 const CoreApiRoutes = HttpRouter.addAll(
   Effect.gen(function*() {

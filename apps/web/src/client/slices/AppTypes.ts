@@ -195,7 +195,6 @@ export const ThreadViewName = Schema.Literals([
   "structure",
   "changes",
   "files",
-  "terminal",
   "preview",
   "doc"
 ])

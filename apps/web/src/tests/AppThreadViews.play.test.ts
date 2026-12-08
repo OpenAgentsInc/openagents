@@ -165,8 +165,7 @@ describe("thread views in the desktop and phone shell", () => {
     assert.deepStrictEqual(appThreadViews({ changes: true, files: false, terminal: true }), [
       "thread",
       "structure",
-      "changes",
-      "terminal"
+      "changes"
     ])
   })
 

@@ -1,6 +1,5 @@
-import { RingGlyph, type UiSlot } from "@openagentsinc/ui"
+import { type UiSlot } from "@openagentsinc/ui"
 import { ThreadStructure, ThreadViewDock, ThreadViewPane } from "@openagentsinc/ui/ai"
-import { LazyTerminalWorkspace } from "@openagentsinc/ui/terminal"
 import { PreviewPane } from "@openagentsinc/ui/workbench"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
 import { ThreadWorkspaceView } from "../components/ThreadWorkspaceView.ts"
@@ -96,31 +95,6 @@ export const renderThreadViewPane = (h: AppViewH, model: AppModel, ctx: ThreadVi
             }
           })
         )
-      )
-    case "terminal":
-      return wrap(
-        LazyTerminalWorkspace(h, {
-          key: `view-pty-${sessionId}`,
-          props: { sessionId, dockMode: "inspector" },
-          onEmit: (ev) => {
-            if (ev._tag === "SentSelectionToComposer") return AppMessage.SentDrawerTerminalSelection(ev)
-            if (ev._tag === "RequestedToggleDock") return AppMessage.ToggledTerminalDrawer()
-            return undefined
-          },
-          fallback: (result) =>
-            h.div
-              .class("oa-thread-view-note")
-              .attrs({ role: result._tag === "Failure" ? "alert" : "status" })
-              .children(
-                RingGlyph(
-                  h,
-                  result._tag === "Failure"
-                    ? { state: "semantic", tone: "alert", decorative: true }
-                    : { state: "working", decorative: true }
-                ),
-                h.span(result._tag === "Failure" ? "The terminal didn't load. Reload." : "Loading")
-              )
-        })
       )
     case "preview":
       return wrap(

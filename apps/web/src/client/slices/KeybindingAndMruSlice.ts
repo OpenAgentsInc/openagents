@@ -646,11 +646,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
         }).run(Command.map(Router.push(AppRoute, AppRoute.SettingsUsage()), () => Component.noop))
       case "toggle-sidebar":
         return $.evolve({ paletteOpen: false, sidebarOpen: !$.model.sidebarOpen })
-      case "toggle-terminal-drawer":
-        return $.evolve({
-          paletteOpen: false,
-          terminalDrawerOpen: !$.model.terminalDrawerOpen
-        })
       case "open-btw":
         return $.evolve({
           paletteOpen: false,
@@ -1116,8 +1111,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
         return $.evolve({ sidebarOpen: !$.model.sidebarOpen })
       case "sideChat.open":
         return $.evolve({ btwOpen: true, btwError: "" })
-      case "terminal.toggle":
-        return $.evolve({ terminalDrawerOpen: !$.model.terminalDrawerOpen })
       case "chat.new": {
         const nextId = mintFreshSessionId()
         return $.evolve({

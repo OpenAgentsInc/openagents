@@ -500,7 +500,7 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       yield* play
         .expect(Locator.testId("thread-view-dock-thread"))
         .toHaveAttribute("aria-selected", "true")
-      for (const view of ["structure", "changes", "files", "terminal"]) {
+      for (const view of ["structure", "changes", "files"]) {
         yield* play.expect(Locator.testId(`thread-view-dock-${view}`)).toExist()
       }
 

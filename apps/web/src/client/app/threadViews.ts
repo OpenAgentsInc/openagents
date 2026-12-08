@@ -36,8 +36,6 @@ export const isAppThreadViewBacked = (caps: AppThreadViewCaps, view: AppThreadVi
       return caps.changes
     case "files":
       return caps.files
-    case "terminal":
-      return caps.terminal
     case "preview":
       return false
     case "doc":
@@ -45,7 +43,7 @@ export const isAppThreadViewBacked = (caps: AppThreadViewCaps, view: AppThreadVi
   }
 }
 
-const dockOrder: ReadonlyArray<AppThreadViewName> = ["thread", "structure", "changes", "files", "terminal"]
+const dockOrder: ReadonlyArray<AppThreadViewName> = ["thread", "structure", "changes", "files"]
 
 /** The tiles of the dock on this host, in order. */
 export const appThreadViews = (caps: AppThreadViewCaps): ReadonlyArray<AppThreadViewName> =>

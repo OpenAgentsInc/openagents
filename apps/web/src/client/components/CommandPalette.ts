@@ -31,7 +31,6 @@ export const PaletteActionId = Schema.Literals([
   "open-keybindings",
   "open-credits",
   "toggle-sidebar",
-  "toggle-terminal-drawer",
   "open-btw",
   "toggle-split-compare",
   "find-in-thread",
@@ -228,15 +227,6 @@ const buildItems = (props: CommandPaletteProps): ReadonlyArray<PaletteActionItem
       group: "View",
       icon: "panel-left",
       shortcut: "⌘B"
-    },
-    {
-      kind: "action",
-      id: "toggle-terminal-drawer",
-      label: "Terminal",
-      keywords: "toggle interactive terminal drawer workspace",
-      group: "View",
-      icon: "terminal",
-      shortcut: "⌃`"
     },
     { kind: "action", id: "focus-next-landmark", label: "Next area", keywords: "focus next workspace area", group: "View", icon: "arrow-right", shortcut: "F6" },
     { kind: "action", id: "focus-prev-landmark", label: "Previous area", keywords: "focus previous workspace area", group: "View", icon: "arrow-left", shortcut: "⇧F6" },

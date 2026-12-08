@@ -28,7 +28,6 @@ export const KEYBINDING_COMMANDS = [
   "navigation.settings",
   "navigation.keybindings",
   // Right Panel Surfaces & Terminal
-  "terminal.toggle",
   "diff.toggle",
   "files.toggle",
   "preview.toggle",
@@ -236,14 +235,6 @@ export const DEFAULT_KEYBINDING_DESCRIPTORS: ReadonlyArray<KeybindingCommandDesc
     category: "Right Panel",
     defaultKey: "mod+alt+arrowleft",
     defaultWhen: "rightPanelOpen"
-  },
-  {
-    command: "terminal.toggle",
-    label: "Toggle Terminal",
-    category: "Right Panel",
-    defaultKey: "ctrl+`",
-    defaultWhen: "threadOpen",
-    description: "Shows or hides the terminal drawer."
   },
   {
     command: "diff.toggle",

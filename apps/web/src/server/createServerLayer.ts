@@ -148,7 +148,6 @@ import { SessionControlRoutes } from "./routes/sessionControlRoutes.ts"
 import { SourceControlRoutes } from "./routes/sourceControlRoutes.ts"
 import { TeamDocsRoutes } from "./routes/teamDocsRoutes.ts"
 import { TeamsRoutes } from "./routes/teamsRoutes.ts"
-import { TerminalRoutes } from "./routes/terminalRoutes.ts"
 import { ThreadHygieneRoutes } from "./routes/threadHygieneRoutes.ts"
 import { TraceRoutes } from "./routes/traceRoutes.ts"
 import { UpdateRoutes } from "./routes/updateRoutes.ts"
@@ -634,7 +633,6 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     NostrIdentityRoutes,
     SourceControlRoutes,
     WorkspaceProxyRoutes,
-    TerminalRoutes,
     WorkbenchRoutes,
     ProviderExecutionRoutes,
     WorkflowRoutes,

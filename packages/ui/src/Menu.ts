@@ -2,7 +2,6 @@ import { UiSchema } from "effect/ui"
 import { Menu as KitMenu } from "effect/ui/kit"
 import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { DimBehind } from "./DimBehind.ts"
 import { Icon, IconName } from "./Icon.ts"
 import { shouldSuppressOutsidePressOnWindowRefocus } from "./dom/outsidePressGuard.ts"
 import { ButtonVariant, ControlSize, SemanticColor } from "./types.ts"
@@ -96,7 +95,6 @@ export const Menu = Html.component({
       },
       view: (menu) =>
         h.div.class("inline-block").children(
-          DimBehind(h, model.open),
           menu
             .trigger({
               element: h.button.class("oa-btn").attrs({

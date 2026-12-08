@@ -870,7 +870,6 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "providerAccountRoutes",
   "providerExecutionRoutes",
   "workspaceProxyRoutes",
-  "terminalRoutes",
   "previewRoutes",
   "workbenchRoutes",
   "mobilePushRoutes",
