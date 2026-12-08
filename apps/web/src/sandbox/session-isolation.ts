@@ -1,4 +1,4 @@
-import { Data } from "effect"
+import { Context, Effect, Layer, Option, Schema } from "effect"
 /**
  * Per-session OS-level multi-tenant isolation for Cloud Run Sandbox Bridge
  * (`src/sandbox/bridge-server.ts`).
@@ -62,13 +62,33 @@ export interface SessionAccountCheckResult {
   readonly ownerAccountId: string
 }
 
-export class SessionTenantConflictError extends Data.TaggedError("SessionTenantConflictError")<{
-  readonly message: string
-  readonly status: 403
-  readonly code: "tenant_mismatch"
-}> {
+export class SessionTenantConflictError extends Schema.TaggedError<SessionTenantConflictError>()(
+  "SessionTenantConflictError",
+  {
+    message: Schema.String,
+    status: Schema.Literal(403),
+    code: Schema.Literal("tenant_mismatch")
+  }
+) {
   constructor(message = "Session belongs to a different account") {
     super({ message, status: 403, code: "tenant_mismatch" })
+  }
+}
+
+const PersistedSessionMetaSchema = Schema.Struct({
+  sessionId: Schema.optional(Schema.String),
+  accountId: Schema.String,
+  uid: Schema.optional(Schema.Number),
+  gid: Schema.optional(Schema.Number),
+  createdAtMs: Schema.optional(Schema.Number)
+})
+
+const PersistedSessionMetaJsonSchema = Schema.fromJsonString(PersistedSessionMetaSchema)
+
+const logIsolationDebug = (op: string, err: unknown): void => {
+  if (process.env["OA_SANDBOX_DEBUG"] === "1") {
+    const msg = err instanceof Error ? err.message : String(err)
+    process.stderr.write(`[sandbox-isolation] ${op}: ${msg}\n`)
   }
 }
 
@@ -86,8 +106,8 @@ const formatSandboxUsername = (slot: number): string =>
 const safeChmod = (target: string, mode: number): void => {
   try {
     fs.chmodSync(target, mode)
-  } catch {
-    // ignore on platforms/filesystems without POSIX chmod support
+  } catch (err) {
+    logIsolationDebug("chmod", err)
   }
 }
 
@@ -95,8 +115,8 @@ const safeChown = (target: string, uid: number | undefined, gid: number | undefi
   if (uid === undefined || gid === undefined) return
   try {
     fs.chownSync(target, uid, gid)
-  } catch {
-    // ignore if non-root or unavailable
+  } catch (err) {
+    logIsolationDebug("chown", err)
   }
 }
 
@@ -141,12 +161,12 @@ export const killProcessesByUid = (targetUid: number): number => {
         try {
           process.kill(pid, "SIGKILL")
           killed += 1
-        } catch {
-          // already exited
+        } catch (err) {
+          logIsolationDebug(`killPid:${pid}`, err)
         }
       }
-    } catch {
-      // process exited while scanning /proc
+    } catch (err) {
+      logIsolationDebug(`readProc:${pid}`, err)
     }
   }
   return killed
@@ -175,8 +195,8 @@ export const cleanSystemTmpForUid = (targetUid: number, systemTmpDir = "/tmp"): 
         fs.rmSync(full, { recursive: true, force: true })
         removed += 1
       }
-    } catch {
-      // ignore concurrent unlink
+    } catch (err) {
+      logIsolationDebug(`cleanTmp:${name}`, err)
     }
   }
   return removed
@@ -235,8 +255,8 @@ export const chownSessionTree = (
     if (st.isSymbolicLink()) {
       try {
         fs.lchownSync(cur, ctx.uid, ctx.gid)
-      } catch {
-        // ignore if unsupported
+      } catch (err) {
+        logIsolationDebug("lchown", err)
       }
       continue
     }
@@ -246,8 +266,8 @@ export const chownSessionTree = (
         for (const entry of fs.readdirSync(cur)) {
           stack.push(path.join(cur, entry))
         }
-      } catch {
-        // ignore unreadable entries
+      } catch (err) {
+        logIsolationDebug("readdir", err)
       }
     }
   }
@@ -318,8 +338,9 @@ export class SessionIsolationManager {
     if (!isValidWorkspaceSessionId(sessionId)) return null
     try {
       const raw = fs.readFileSync(this.metaPathFor(sessionId), "utf8")
-      const parsed = JSON.parse(raw) as Partial<PersistedSessionMeta>
-      if (typeof parsed.accountId !== "string") return null
+      const parsedOpt = Schema.decodeUnknownOption(PersistedSessionMetaJsonSchema)(raw)
+      if (Option.isNone(parsedOpt)) return null
+      const parsed = parsedOpt.value
       return {
         sessionId,
         accountId: parsed.accountId.trim(),
@@ -327,7 +348,8 @@ export class SessionIsolationManager {
         gid: typeof parsed.gid === "number" && Number.isInteger(parsed.gid) ? parsed.gid : undefined,
         createdAtMs: typeof parsed.createdAtMs === "number" ? parsed.createdAtMs : Date.now()
       }
-    } catch {
+    } catch (err) {
+      logIsolationDebug("readPersistedMeta", err)
       return null
     }
   }
@@ -341,8 +363,8 @@ export class SessionIsolationManager {
         safeChown(p, 0, 0)
       }
       safeChmod(p, 0o600)
-    } catch {
-      // non-fatal on read-only test harnesses
+    } catch (err) {
+      logIsolationDebug("writePersistedMeta", err)
     }
   }
 
@@ -525,24 +547,24 @@ export class SessionIsolationManager {
 
     try {
       fs.rmSync(homeDir, { recursive: true, force: true })
-    } catch {
-      // ignore
+    } catch (err) {
+      logIsolationDebug("rmHomeDir", err)
     }
     try {
       fs.rmSync(tmpDir, { recursive: true, force: true })
-    } catch {
-      // ignore
+    } catch (err) {
+      logIsolationDebug("rmTmpDir", err)
     }
     if (opts?.removeWorkspace !== false) {
       try {
         fs.rmSync(cwd, { recursive: true, force: true })
-      } catch {
-        // ignore
+      } catch (err) {
+        logIsolationDebug("rmWorkspace", err)
       }
       try {
         fs.rmSync(this.metaPathFor(sessionId), { force: true })
-      } catch {
-        // ignore
+      } catch (err) {
+        logIsolationDebug("rmMeta", err)
       }
       this.sessionOwners.delete(sessionId)
     }
@@ -550,6 +572,12 @@ export class SessionIsolationManager {
     this.sessions.delete(sessionId)
     if (uid !== undefined && this.uidToSession.get(uid) === sessionId) {
       this.uidToSession.delete(uid)
+    }
+  }
+
+  reapAllSessions(opts?: { readonly removeWorkspace?: boolean | undefined }): void {
+    for (const sessionId of Array.from(this.sessions.keys())) {
+      this.reapSession(sessionId, opts)
     }
   }
 
@@ -564,4 +592,20 @@ export class SessionIsolationManager {
       activeIsolatedSessions: this.sessions.size
     }
   }
+}
+
+export class SessionIsolationService extends Context.Service<
+  SessionIsolationService,
+  SessionIsolationManager
+>()("openagents/sandbox/SessionIsolationService") {
+  static readonly layer = (
+    opts: SessionIsolationManagerOptions
+  ): Layer.Layer<SessionIsolationService> =>
+    Layer.effect(
+      SessionIsolationService,
+      Effect.acquireRelease(
+        Effect.sync(() => new SessionIsolationManager(opts)),
+        (mgr) => Effect.sync(() => mgr.reapAllSessions({ removeWorkspace: false }))
+      )
+    )
 }

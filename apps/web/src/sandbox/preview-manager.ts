@@ -1,4 +1,4 @@
-import { Data } from "effect"
+import { Schema } from "effect"
 /**
  * Cloud Sandbox & Local Dev Live App Preview Manager (zero-`effect`, Node 24 ESM).
  *
@@ -17,12 +17,11 @@ import { Data } from "effect"
  * IMPORTANT: Zero `effect` imports! Runs natively under `node --experimental-strip-types`
  * inside `Dockerfile.sandbox` where only `convex` is installed.
  */
-import { execFile, spawn, type ChildProcess } from "node:child_process"
+import { execFile } from "node:child_process"
 import { randomBytes } from "node:crypto"
 import fsSync from "node:fs"
 import fs from "node:fs/promises"
 import type http from "node:http"
-import os from "node:os"
 import path from "node:path"
 import {
   buildBlockedPreviewPorts,
@@ -75,14 +74,33 @@ import {
 } from "@openagentsinc/shared/browser-policy.ts"
 import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
 import { hasGitMetadataPathSegment, isValidWorkspaceSessionId } from "@openagentsinc/shared/workspace-core.ts"
+import {
+  buildHeadlessChromiumArgs,
+  CdpConnection,
+  LazyChromiumHost,
+  LazyChromiumHostService,
+  logPreviewDebug,
+  type CdpEventMessage,
+  type RunningChromium
+} from "./preview-chromium-host.ts"
 
-export class SandboxPreviewError extends Data.TaggedError("SandboxPreviewError")<{
-  readonly message: string
-  readonly status: number
-  readonly code: PreviewErrorCode
-}> {
+export {
+  buildHeadlessChromiumArgs,
+  CdpConnection,
+  LazyChromiumHost,
+  LazyChromiumHostService,
+  type CdpEventMessage,
+  type RunningChromium
+}
+
+export class SandboxPreviewError extends Schema.TaggedError<SandboxPreviewError>()(
+  "SandboxPreviewError",
+  { message: Schema.String, status: Schema.Number, code: Schema.String }
+) {
+  override readonly code: PreviewErrorCode
   constructor(message: string, status: number, code: PreviewErrorCode) {
     super({ message, status, code })
+    this.code = code
   }
 }
 
@@ -118,16 +136,16 @@ export const detectChromiumExecutable = (
     try {
       fsSync.accessSync(candidate, fsSync.constants.X_OK)
       return candidate
-    } catch {
-      // try next
+    } catch (err) {
+      logPreviewDebug(`detectChromeEnv:${candidate}`, err)
     }
   }
   for (const candidate of CHROME_CANDIDATE_PATHS) {
     try {
       fsSync.accessSync(candidate, fsSync.constants.X_OK)
       return candidate
-    } catch {
-      // try next
+    } catch (err) {
+      logPreviewDebug(`detectChromePath:${candidate}`, err)
     }
   }
   return null
@@ -166,8 +184,8 @@ const readLinuxProcListeners = async (
     try {
       const content = await fs.readFile(procPath, "utf8")
       tables.push(content)
-    } catch {
-      // tcp6 may not exist in IPv4-only containers
+    } catch (err) {
+      logPreviewDebug(`readProc:${procPath}`, err)
     }
   }
   if (tables.length === 0) return null
@@ -213,8 +231,8 @@ const readLinuxProcListeners = async (
         inodeMap.set(inode, { pid, name: comm, isDevTools, uid: procUid })
       }
     }
-  } catch {
-    // ignore /proc permission errors
+  } catch (err) {
+    logPreviewDebug("scanProcFds", err)
   }
 
   const out: Array<RawListeningPortEntry> = []
@@ -346,333 +364,6 @@ export const discoverListeningPorts = async (
 }
 
 // ---- Minimal Built-In CDP WebSocket Client (Node 24 global WebSocket) ----
-
-interface CdpPending {
-  readonly resolve: (result: unknown) => void
-  readonly reject: (err: Error) => void
-  readonly timer: ReturnType<typeof setTimeout>
-}
-
-class CdpConnection {
-  private readonly ws: WebSocket
-  private nextId = 0
-  private readonly pending = new Map<number, CdpPending>()
-  private readonly listeners = new Map<string, Set<(params: Record<string, unknown>, sessionId?: string) => void>>()
-  private closed = false
-
-  private constructor(ws: WebSocket) {
-    this.ws = ws
-    ws.addEventListener("message", (event) => {
-      const text = typeof event.data === "string" ? event.data : String(event.data ?? "")
-      let msg: Record<string, unknown>
-      try {
-        msg = JSON.parse(text) as Record<string, unknown>
-      } catch {
-        return
-      }
-      if (typeof msg["id"] === "number") {
-        const waiter = this.pending.get(msg["id"])
-        if (!waiter) return
-        this.pending.delete(msg["id"])
-        clearTimeout(waiter.timer)
-        if (msg["error"] && typeof msg["error"] === "object") {
-          const errRec = msg["error"] as Record<string, unknown>
-          waiter.reject(new Error(String(errRec["message"] ?? "CDP command failed")))
-        } else {
-          waiter.resolve(msg["result"] ?? {})
-        }
-        return
-      }
-      if (typeof msg["method"] === "string") {
-        const method = msg["method"]
-        const params =
-          typeof msg["params"] === "object" && msg["params"] !== null
-            ? (msg["params"] as Record<string, unknown>)
-            : {}
-        const sid = typeof msg["sessionId"] === "string" ? msg["sessionId"] : undefined
-        const handlers = this.listeners.get(method)
-        if (handlers) {
-          for (const fn of handlers) {
-            try {
-              fn(params, sid)
-            } catch {
-              // isolate listener errors
-            }
-          }
-        }
-      }
-    })
-    ws.addEventListener("close", () => {
-      this.closed = true
-      for (const [, waiter] of this.pending) {
-        clearTimeout(waiter.timer)
-        waiter.reject(new Error("CDP connection closed"))
-      }
-      this.pending.clear()
-    })
-  }
-
-  static connect(wsUrl: string, timeoutMs = 8_000): Promise<CdpConnection> {
-    return new Promise((resolve, reject) => {
-      if (typeof WebSocket !== "function") {
-        reject(new Error("Global WebSocket API is unavailable in this Node runtime."))
-        return
-      }
-      const ws = new WebSocket(wsUrl)
-      const timer = setTimeout(() => {
-        try {
-          ws.close()
-        } catch {
-          // ignore
-        }
-        reject(new Error("Timed out connecting to Chromium CDP WebSocket."))
-      }, timeoutMs)
-      ws.addEventListener(
-        "open",
-        () => {
-          clearTimeout(timer)
-          resolve(new CdpConnection(ws))
-        },
-        { once: true }
-      )
-      ws.addEventListener(
-        "error",
-        () => {
-          clearTimeout(timer)
-          reject(new Error("Failed to connect to Chromium CDP WebSocket."))
-        },
-        { once: true }
-      )
-    })
-  }
-
-  get isOpen(): boolean {
-    return !this.closed && this.ws.readyState === WebSocket.OPEN
-  }
-
-  on(
-    method: string,
-    handler: (params: Record<string, unknown>, sessionId?: string) => void
-  ): () => void {
-    let set = this.listeners.get(method)
-    if (!set) {
-      set = new Set()
-      this.listeners.set(method, set)
-    }
-    set.add(handler)
-    return () => {
-      set?.delete(handler)
-    }
-  }
-
-  send<T = Record<string, unknown>>(
-    method: string,
-    params: Record<string, unknown> = {},
-    sessionId?: string,
-    timeoutMs = 10_000
-  ): Promise<T> {
-    if (!this.isOpen) {
-      return Promise.reject(new Error("CDP connection is not open."))
-    }
-    const id = ++this.nextId
-    return new Promise<T>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id)
-        reject(new Error(`CDP ${method} timed out after ${timeoutMs}ms`))
-      }, timeoutMs)
-      this.pending.set(id, {
-        resolve: (val) => resolve(val as T),
-        reject,
-        timer
-      })
-      const payload: Record<string, unknown> = { id, method, params }
-      if (sessionId) payload["sessionId"] = sessionId
-      try {
-        this.ws.send(JSON.stringify(payload))
-      } catch (err) {
-        this.pending.delete(id)
-        clearTimeout(timer)
-        reject(err instanceof Error ? err : new Error(String(err)))
-      }
-    })
-  }
-
-  close(): void {
-    this.closed = true
-    try {
-      this.ws.close()
-    } catch {
-      // ignore
-    }
-  }
-}
-
-// ---- Lazy Headless Chromium Process Manager ----
-
-interface RunningChromium {
-  readonly proc: ChildProcess
-  readonly cdp: CdpConnection
-  readonly devtoolsPort: number
-  readonly userDataDir: string
-}
-
-export const buildHeadlessChromiumArgs = (opts: {
-  readonly userDataDir: string
-  readonly noSandbox: boolean
-}): ReadonlyArray<string> => [
-  "--headless=new", "--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
-  "--no-first-run", "--no-default-browser-check",
-  "--use-mock-keychain", "--password-store=basic",
-  "--disable-gpu", "--disable-dev-shm-usage", "--mute-audio",
-  "--disable-background-networking", "--disable-sync", "--metrics-recording-only",
-  ...(opts.noSandbox ? ["--no-sandbox", "--disable-setuid-sandbox"] : []),
-  `--user-data-dir=${opts.userDataDir}`,
-  "about:blank"
-]
-
-class LazyChromiumHost {
-  private running: RunningChromium | null = null
-  private launching: Promise<RunningChromium | null> | null = null
-  private readonly extraBlockedPorts: Set<number>
-  private readonly chromeBinOverride: string | null | undefined
-  private readonly chromeUid: number | undefined
-  private readonly chromeGid: number | undefined
-
-  constructor(
-    extraBlockedPorts: Set<number>,
-    chromeBinOverride?: string | null | undefined,
-    opts?: { readonly chromeUid?: number | undefined; readonly chromeGid?: number | undefined }
-  ) {
-    this.extraBlockedPorts = extraBlockedPorts
-    this.chromeBinOverride = chromeBinOverride
-    this.chromeUid = opts?.chromeUid
-    this.chromeGid = opts?.chromeGid
-  }
-
-  get devtoolsPort(): number | null {
-    return this.running?.devtoolsPort ?? null
-  }
-
-  async ensure(): Promise<RunningChromium | null> {
-    if (this.chromeBinOverride === null) return null
-    if (this.running && this.running.cdp.isOpen && this.running.proc.exitCode === null) {
-      return this.running
-    }
-    if (this.launching) return this.launching
-    this.launching = this.launch().finally(() => {
-      this.launching = null
-    })
-    return this.launching
-  }
-
-  private async launch(): Promise<RunningChromium | null> {
-    const bin =
-      this.chromeBinOverride === null
-        ? null
-        : typeof this.chromeBinOverride === "string" && this.chromeBinOverride.length > 0
-          ? this.chromeBinOverride
-          : detectChromiumExecutable()
-    if (!bin) return null
-    const userDataDir = await fs.mkdtemp(path.join(os.tmpdir(), "oa-preview-chrome-"))
-    await fs.chmod(userDataDir, 0o700).catch(() => undefined)
-    if (this.chromeUid !== undefined && this.chromeGid !== undefined) {
-      await fs.chown(userDataDir, this.chromeUid, this.chromeGid).catch(() => undefined)
-    }
-    const noSandbox =
-      process.env["OA_PREVIEW_NO_SANDBOX"] === "1" ||
-      process.env["OA_PREVIEW_NO_SANDBOX"] === "true" ||
-      (process.platform === "linux" && typeof process.getuid === "function" && process.getuid() === 0)
-
-    const args = [...buildHeadlessChromiumArgs({ userDataDir, noSandbox })]
-
-    const proc = spawn(bin, args, {
-      stdio: ["ignore", "ignore", "pipe"],
-      env: buildSanitizedChildEnv(process.env, {
-        HOME: userDataDir,
-        TMPDIR: userDataDir,
-        XDG_CONFIG_HOME: userDataDir,
-        XDG_CACHE_HOME: userDataDir
-      }),
-      ...(this.chromeUid !== undefined ? { uid: this.chromeUid } : {}),
-      ...(this.chromeGid !== undefined ? { gid: this.chromeGid } : {})
-    })
-
-    const wsUrl = await new Promise<string | null>((resolve) => {
-      let stderrBuf = ""
-      let settled = false
-      const finish = (url: string | null) => {
-        if (settled) return
-        settled = true
-        clearTimeout(timer)
-        resolve(url)
-      }
-      const timer = setTimeout(() => finish(null), 10_000)
-      proc.stderr?.on("data", (chunk: Buffer) => {
-        stderrBuf += chunk.toString("utf8")
-        const match = /DevTools listening on (ws:\/\/127\.0\.0\.1:(\d+)\/[^\s\r\n]+)/.exec(stderrBuf)
-        if (match && match[1]) {
-          finish(match[1])
-        }
-      })
-      proc.once("error", () => finish(null))
-      proc.once("exit", () => finish(null))
-    })
-
-    if (!wsUrl) {
-      try {
-        proc.kill("SIGKILL")
-      } catch {
-        // ignore
-      }
-      await fs.rm(userDataDir, { recursive: true, force: true }).catch(() => undefined)
-      return null
-    }
-
-    const parsedWs = new URL(wsUrl)
-    const devtoolsPort = Number.parseInt(parsedWs.port, 10)
-    if (Number.isInteger(devtoolsPort) && devtoolsPort > 0) {
-      this.extraBlockedPorts.add(devtoolsPort)
-    }
-
-    try {
-      const cdp = await CdpConnection.connect(wsUrl)
-      const instance: RunningChromium = { proc, cdp, devtoolsPort, userDataDir }
-      this.running = instance
-      proc.once("exit", () => {
-        if (this.running === instance) {
-          this.running = null
-        }
-        if (Number.isInteger(devtoolsPort) && devtoolsPort > 0) {
-          this.extraBlockedPorts.delete(devtoolsPort)
-        }
-        void fs.rm(userDataDir, { recursive: true, force: true }).catch(() => undefined)
-      })
-      return instance
-    } catch {
-      try {
-        proc.kill("SIGKILL")
-      } catch {
-        // ignore
-      }
-      await fs.rm(userDataDir, { recursive: true, force: true }).catch(() => undefined)
-      return null
-    }
-  }
-
-  async dispose(): Promise<void> {
-    const cur = this.running
-    this.running = null
-    if (!cur) return
-    cur.cdp.close()
-    try {
-      cur.proc.kill("SIGTERM")
-    } catch {
-      // ignore
-    }
-    this.extraBlockedPorts.delete(cur.devtoolsPort)
-    await fs.rm(cur.userDataDir, { recursive: true, force: true }).catch(() => undefined)
-  }
-}
 
 // ---- Element Picker JS Evaluator (runs inside CDP page) ----
 
@@ -1023,7 +714,8 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
   const allowLoopbackOnly = opts.allowLoopbackOnly !== false
   const chromiumHost = new LazyChromiumHost(dynamicBlockedPorts, opts.chromeBin, {
     chromeUid: opts.chromeUid,
-    chromeGid: opts.chromeGid
+    chromeGid: opts.chromeGid,
+    detectExecutable: detectChromiumExecutable
   })
   const sessions = new Map<string, ManagedPreviewSession>()
 
@@ -1057,8 +749,8 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
     for (const fn of s.listeners) {
       try {
         fn(snap)
-      } catch {
-        // isolate subscriber errors
+      } catch (err) {
+        logPreviewDebug("preview.notifyListener", err)
       }
     }
   }
@@ -1286,8 +978,8 @@ export const createPreviewManager = (opts: PreviewManagerOptions = {}): SandboxP
       if (typeof ctx.browserContextId === "string" && ctx.browserContextId.length > 0) {
         browserContextId = ctx.browserContextId
       }
-    } catch {
-      // fall back to default context if unsupported
+    } catch (err) {
+      logPreviewDebug("preview.createBrowserContext", err)
     }
     const created = await chrome.cdp.send<{ readonly targetId: string }>("Target.createTarget", {
       url: "about:blank",

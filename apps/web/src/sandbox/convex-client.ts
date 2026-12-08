@@ -1,4 +1,14 @@
-import { Data } from "effect"
+import {
+  Context,
+  Duration,
+  Effect,
+  Fiber,
+  Layer,
+  ManagedRuntime,
+  Schedule,
+  Schema,
+  Semaphore
+} from "effect"
 /**
  * Lean Node 24 Convex client for the OpenAgents Linux Sandbox Bridge and desktop relays.
  *
@@ -69,13 +79,16 @@ export const splitUtf8ByCap = (value: string, capBytes: number): ReadonlyArray<s
   return chunks
 }
 
-export class ConvexBridgeError extends Data.TaggedError("ConvexBridgeError")<{
-  readonly message: string
-  readonly status: number
-  readonly path: string
-  readonly errorData?: unknown
-  readonly retryable: boolean
-}> {
+export class ConvexBridgeError extends Schema.TaggedError<ConvexBridgeError>()(
+  "ConvexBridgeError",
+  {
+    message: Schema.String,
+    status: Schema.Number,
+    path: Schema.String,
+    errorData: Schema.optional(Schema.Unknown),
+    retryable: Schema.Boolean
+  }
+) {
   constructor(
     message: string,
     opts: {
@@ -85,7 +98,13 @@ export class ConvexBridgeError extends Data.TaggedError("ConvexBridgeError")<{
       readonly retryable: boolean
     }
   ) {
-    super({ message, status: opts.status, path: opts.path, retryable: opts.retryable, ...(opts.errorData !== undefined ? { errorData: opts.errorData } : {}) })
+    super({
+      message,
+      status: opts.status,
+      path: opts.path,
+      retryable: opts.retryable,
+      ...(opts.errorData !== undefined ? { errorData: opts.errorData } : {})
+    })
   }
 }
 
@@ -425,12 +444,14 @@ export class SandboxConvexClient {
     this.baseRetryDelayMs = Math.max(10, Math.floor(config.baseRetryDelayMs ?? 150))
   }
 
-  private async callHttp<T>(
+  private readonly runtime = ManagedRuntime.make(Layer.empty)
+  private callHttpEffect<T>(
     endpoint: "query" | "mutation",
     fnPath: string,
     args: Record<string, unknown>,
     opts: { readonly accountId?: string | undefined; readonly timeoutMs?: number | undefined } = {}
-  ): Promise<T> {
+  ): Effect.Effect<T, ConvexBridgeError> {
+    const self = this
     const url = `${this.convexUrl}/api/${endpoint}`
     const authHeader = buildConvexAuthHeader(this.auth, opts.accountId)
     const body = JSON.stringify({
@@ -440,88 +461,95 @@ export class SandboxConvexClient {
     })
     const reqTimeoutMs = Math.max(500, opts.timeoutMs ?? this.timeoutMs)
 
-    let lastErr: unknown
-    for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), reqTimeoutMs)
-      try {
-        const res = await this.fetchImpl(url, {
-          method: "POST",
-          headers: {
-            "content-type": "application/json",
-            accept: "application/json",
-            ...(authHeader !== undefined ? { authorization: authHeader } : {})
-          },
-          body,
-          signal: controller.signal
-        })
-
-        const rawText = await res.text()
-        let parsed: Record<string, unknown> | null = null
+    const attemptEffect: Effect.Effect<T, ConvexBridgeError> = Effect.tryPromise({
+      try: async () => {
+        const controller = new AbortController()
+        const timer = setTimeout(() => controller.abort(), reqTimeoutMs)
         try {
-          const decoded: unknown = JSON.parse(rawText)
-          if (typeof decoded === "object" && decoded !== null && !Array.isArray(decoded)) {
-            parsed = decoded as Record<string, unknown>
-          }
-        } catch {
-          parsed = null
-        }
-
-        if (res.ok && parsed?.["status"] === "success") {
-          return parsed["value"] as T
-        }
-
-        if (parsed?.["status"] === "error") {
-          const errorMessage =
-            typeof parsed["errorMessage"] === "string"
-              ? parsed["errorMessage"]
-              : `Convex ${endpoint} ${fnPath} failed`
-          const retryable =
-            res.status === 429 ||
-            (res.status >= 500 && res.status !== 560) ||
-            /OCC|optimistic concurrency|Write conflict/i.test(errorMessage)
-          const err = new ConvexBridgeError(errorMessage, {
-            status: res.status,
-            path: fnPath,
-            ...(parsed["errorData"] !== undefined ? { errorData: parsed["errorData"] } : {}),
-            retryable
+          const res = await self.fetchImpl(url, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              accept: "application/json",
+              ...(authHeader !== undefined ? { authorization: authHeader } : {})
+            },
+            body,
+            signal: controller.signal
           })
-          if (!retryable || attempt >= this.maxRetries) {
-            throw err
+
+          const rawText = await res.text()
+          let parsed: Record<string, unknown> | null = null
+          try {
+            const decoded: unknown = JSON.parse(rawText)
+            if (typeof decoded === "object" && decoded !== null && !Array.isArray(decoded)) {
+              parsed = decoded as Record<string, unknown>
+            }
+          } catch {
+            parsed = null
           }
-          lastErr = err
-        } else {
+
+          if (res.ok && parsed?.["status"] === "success") {
+            return parsed["value"] as T
+          }
+
+          if (parsed?.["status"] === "error") {
+            const errorMessage =
+              typeof parsed["errorMessage"] === "string"
+                ? parsed["errorMessage"]
+                : `Convex ${endpoint} ${fnPath} failed`
+            const retryable =
+              res.status === 429 ||
+              (res.status >= 500 && res.status !== 560) ||
+              /OCC|optimistic concurrency|Write conflict/i.test(errorMessage)
+            throw new ConvexBridgeError(errorMessage, {
+              status: res.status,
+              path: fnPath,
+              ...(parsed["errorData"] !== undefined ? { errorData: parsed["errorData"] } : {}),
+              retryable
+            })
+          }
+
           const retryable = res.status === 429 || res.status >= 500
-          const err = new ConvexBridgeError(
+          throw new ConvexBridgeError(
             rawText.slice(0, 300) || `Convex ${endpoint} ${fnPath} returned HTTP ${res.status}`,
             { status: res.status, path: fnPath, retryable }
           )
-          if (!retryable || attempt >= this.maxRetries) {
-            throw err
-          }
-          lastErr = err
+        } finally {
+          clearTimeout(timer)
         }
-      } catch (err) {
-        if (err instanceof ConvexBridgeError && !err.retryable) {
-          throw err
-        }
-        lastErr = err
-        if (attempt >= this.maxRetries) {
-          if (err instanceof ConvexBridgeError) throw err
-          throw new ConvexBridgeError(
-            `Convex ${endpoint} ${fnPath} request failed: ${err instanceof Error ? err.message : String(err)}`,
-            { status: 503, path: fnPath, retryable: true }
-          )
-        }
-      } finally {
-        clearTimeout(timer)
-      }
+      },
+      catch: (err) =>
+        err instanceof ConvexBridgeError
+          ? err
+          : new ConvexBridgeError(
+              `Convex ${endpoint} ${fnPath} request failed: ${err instanceof Error ? err.message : String(err)}`,
+              { status: 503, path: fnPath, retryable: true }
+            )
+    })
 
-      const delayMs = Math.min(5_000, this.baseRetryDelayMs * Math.pow(2, attempt))
-      await sleep(delayMs)
+    if (this.maxRetries <= 0) {
+      return attemptEffect
     }
+    return attemptEffect.pipe(
+      Effect.retry({
+        schedule: Schedule.exponential(Duration.millis(this.baseRetryDelayMs), 2),
+        times: this.maxRetries,
+        while: (err) => err.retryable
+      })
+    )
+  }
 
-    throw lastErr instanceof Error ? lastErr : new Error(String(lastErr))
+  private async callHttp<T>(
+    endpoint: "query" | "mutation",
+    fnPath: string,
+    args: Record<string, unknown>,
+    opts: { readonly accountId?: string | undefined; readonly timeoutMs?: number | undefined } = {}
+  ): Promise<T> {
+    return this.runtime.runPromise(this.callHttpEffect<T>(endpoint, fnPath, args, opts))
+  }
+
+  dispose(): Promise<void> {
+    return this.runtime.dispose()
   }
 
   query<T = unknown>(
@@ -1216,7 +1244,25 @@ interface PendingDeltaChunk {
  * Coalesces rapid `MWW_THOUGHT` / `MWW_REPLY` chunks into 250 ms debounced
  * `events:appendStreamDelta` mutations with monotonic `deltaSeq` ordering.
  */
+export class SandboxConvexClientService extends Context.Service<
+  SandboxConvexClientService,
+  SandboxConvexClient
+>()("openagents/sandbox/SandboxConvexClientService") {
+  static readonly layer = (
+    config: SandboxConvexClientConfig
+  ): Layer.Layer<SandboxConvexClientService> =>
+    Layer.effect(
+      SandboxConvexClientService,
+      Effect.acquireRelease(
+        Effect.sync(() => new SandboxConvexClient(config)),
+        (client) => Effect.promise(() => client.dispose()).pipe(Effect.ignore)
+      )
+    )
+}
+
 export class StreamDeltaBatcher {
+  private readonly runtime = ManagedRuntime.make(Layer.empty)
+  private readonly flushSemaphore = Semaphore.makeUnsafe(1)
   private readonly client: Pick<SandboxConvexClient, "appendStreamDelta">
   private readonly accountId?: string | undefined
   private readonly conversationId: string
@@ -1224,8 +1270,7 @@ export class StreamDeltaBatcher {
   private readonly debounceMs: number
   private readonly onError?: ((err: unknown) => void) | undefined
   private readonly queue: Array<PendingDeltaChunk> = []
-  private timer: ReturnType<typeof setTimeout> | null = null
-  private inflight: Promise<void> | null = null
+  private debounceFiber: Fiber.Fiber<unknown, never> | null = null
   private nextSeq: number
   private _flushedCount = 0
 
@@ -1247,6 +1292,14 @@ export class StreamDeltaBatcher {
     return this._flushedCount
   }
 
+  private cancelDebounceFiber(): void {
+    if (this.debounceFiber !== null) {
+      const fiber = this.debounceFiber
+      this.debounceFiber = null
+      this.runtime.runFork(Fiber.interrupt(fiber))
+    }
+  }
+
   push(kind: StreamDeltaKind, text: string): void {
     if (text.length === 0) return
     const tail = this.queue[this.queue.length - 1]
@@ -1259,63 +1312,88 @@ export class StreamDeltaBatcher {
     } else {
       this.queue.push({ kind, text })
     }
-    if (this.timer === null) {
-      this.timer = setTimeout(() => {
-        this.timer = null
-        void this.flush()
-      }, this.debounceMs)
+    if (this.debounceFiber === null) {
+      const self = this
+      this.debounceFiber = this.runtime.runFork(
+        Effect.sleep(Duration.millis(this.debounceMs)).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              self.debounceFiber = null
+            })
+          ),
+          Effect.andThen(self.flushEffect()),
+          Effect.ignore
+        )
+      )
     }
   }
 
-  async flush(): Promise<void> {
-    if (this.timer !== null) {
-      clearTimeout(this.timer)
-      this.timer = null
-    }
-    if (this.inflight !== null) {
-      await this.inflight
-      if (this.queue.length === 0) return
-    }
-    const run = (async () => {
-      while (this.queue.length > 0) {
-        const item = this.queue.shift()!
-        const chunks = splitUtf8ByCap(item.text, CONVEX_INLINE_EVENT_CAP_BYTES)
-        const startSeq = this.nextSeq
-        this.nextSeq += chunks.length
-        try {
-          await this.client.appendStreamDelta({
-            accountId: this.accountId,
-            conversationId: this.conversationId,
-            turnId: this.turnId,
-            kind: item.kind,
-            text: item.text,
-            deltaSeq: startSeq
-          })
-          this._flushedCount += chunks.length
-        } catch (err) {
-          if (this.onError) {
-            this.onError(err)
-          } else {
-            throw err
+  flushEffect(): Effect.Effect<void, ConvexBridgeError> {
+    const self = this
+    return Effect.suspend(() => {
+      self.cancelDebounceFiber()
+      return self.flushSemaphore.withPermits(1)(
+        Effect.gen(function*() {
+          while (self.queue.length > 0) {
+            const item = self.queue.shift()!
+            const chunks = splitUtf8ByCap(item.text, CONVEX_INLINE_EVENT_CAP_BYTES)
+            const startSeq = self.nextSeq
+            self.nextSeq += chunks.length
+            const outcome = yield* Effect.tryPromise({
+              try: () =>
+                self.client.appendStreamDelta({
+                  accountId: self.accountId,
+                  conversationId: self.conversationId,
+                  turnId: self.turnId,
+                  kind: item.kind,
+                  text: item.text,
+                  deltaSeq: startSeq
+                }),
+              catch: (err) =>
+                err instanceof ConvexBridgeError
+                  ? err
+                  : new ConvexBridgeError(err instanceof Error ? err.message : String(err), {
+                      status: 500,
+                      path: "events:appendStreamDelta",
+                      retryable: false
+                    })
+            }).pipe(Effect.result)
+            if (outcome._tag === "Success") {
+              self._flushedCount += chunks.length
+            } else if (self.onError) {
+              self.onError(outcome.failure)
+            } else {
+              return yield* Effect.fail(outcome.failure)
+            }
           }
-        }
-      }
-    })()
-    this.inflight = run
-    try {
-      await run
-    } finally {
-      if (this.inflight === run) {
-        this.inflight = null
-      }
-    }
+        })
+      )
+    })
+  }
+
+  flush(): Promise<void> {
+    return this.runtime.runPromise(this.flushEffect())
   }
 
   dispose(): void {
-    if (this.timer !== null) {
-      clearTimeout(this.timer)
-      this.timer = null
-    }
+    this.cancelDebounceFiber()
     this.queue.length = 0
+    void this.runtime.dispose().catch(() => undefined)
   }
+}
+
+export class StreamDeltaBatcherService extends Context.Service<
+  StreamDeltaBatcherService,
+  StreamDeltaBatcher
+>()("openagents/sandbox/StreamDeltaBatcherService") {
+  static readonly layer = (
+    config: StreamDeltaBatcherConfig
+  ): Layer.Layer<StreamDeltaBatcherService> =>
+    Layer.effect(
+      StreamDeltaBatcherService,
+      Effect.acquireRelease(
+        Effect.sync(() => new StreamDeltaBatcher(config)),
+        (batcher) => Effect.sync(() => batcher.dispose())
+      )
+    )
 }

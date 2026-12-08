@@ -1,4 +1,4 @@
-import { Data } from "effect"
+import { Schema } from "effect"
 /**
  * Zero-Secret Loopback Provider Proxy & Single-Session Access-Token Broker (#28).
  *
@@ -249,7 +249,7 @@ const sendProxyJson = (
   res.end(payload)
 }
 
-class BodyTooLargeError extends Data.TaggedError("BodyTooLargeError")<{ readonly message: string; readonly limitBytes: number }> {
+class BodyTooLargeError extends Schema.TaggedError<BodyTooLargeError>()("BodyTooLargeError", { message: Schema.String, limitBytes: Schema.Number }) {
   constructor(limitBytes: number) { super({ limitBytes, message: `Request body exceeded ${limitBytes} bytes limit` }) }
 }
 
