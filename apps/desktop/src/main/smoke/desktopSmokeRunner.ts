@@ -998,8 +998,7 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
       harnessDiag.shellSandboxWraps === 0 &&
       clientReady
 
-    console.log(
-      `OA_SMOKE_RESULT ${JSON.stringify({
+    const smokeResultLine = `OA_SMOKE_RESULT ${JSON.stringify({
         ok,
         isPackaged: app.isPackaged,
         url: domCheck.url,
@@ -1074,7 +1073,8 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
           : null,
         clientReady
       })}`
-    )
+    rt.logger.info("smoke", smokeResultLine)
+    process.stdout.write(`${smokeResultLine}\n`)
     await rt.localModels.dispose().catch((err) => { recordNonFatalError("desktop/smoke-runner", err, "dispose-local-models") })
     await rt.ergoLocal.dispose().catch((err) => { recordNonFatalError("desktop/smoke-runner", err, "dispose-ergo-local") })
     await rt.qwen4Local.dispose().catch((err) => { recordNonFatalError("desktop/smoke-runner", err, "dispose-qwen4-local") })
@@ -1084,7 +1084,9 @@ export async function runPackagedSmokeCheck(rt: DesktopRuntime, win: BrowserWind
     rt.store.close()
     app.exit(ok ? 0 : 1)
   } catch (err) {
-    console.error("OA_SMOKE_ERROR", err instanceof Error ? err.stack ?? err.message : String(err))
+    const errMsg = err instanceof Error ? err.stack ?? err.message : String(err)
+    rt.logger.error("smoke", `OA_SMOKE_ERROR ${errMsg}`)
+    process.stderr.write(`OA_SMOKE_ERROR ${errMsg}\n`)
     await rt.localModels.dispose().catch((disposeErr) => { recordNonFatalError("desktop/smoke-runner", disposeErr, "err-dispose-local-models") })
     await rt.ergoLocal.dispose().catch((disposeErr) => { recordNonFatalError("desktop/smoke-runner", disposeErr, "err-dispose-ergo-local") })
     await rt.qwen4Local.dispose().catch((disposeErr) => { recordNonFatalError("desktop/smoke-runner", disposeErr, "err-dispose-qwen4-local") })

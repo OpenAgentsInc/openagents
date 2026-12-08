@@ -5,7 +5,9 @@ import fs from "node:fs"
 import http from "node:http"
 import os from "node:os"
 import path from "node:path"
-import { Context, Effect, Layer } from "effect"
+import { Context, Data, Effect, Layer, ManagedRuntime, Stream } from "effect"
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import {
   HttpSidecarSupervisor,
   SidecarSpawnError,
@@ -252,6 +254,12 @@ function allocateLoopbackPort(): Promise<number> {
   return findFreeLocalPort({ allowEphemeralFallback: true, label: "psionic-transcribe-serve" })
 }
 
+const transcribeHttpRuntime = ManagedRuntime.make(FetchHttpClient.layer)
+
+class TranscribeDownloadError extends Data.TaggedError("TranscribeDownloadError")<{
+  readonly message: string
+}> {}
+
 async function fetchFileWithProgress(
   url: string,
   destPath: string,
@@ -261,37 +269,42 @@ async function fetchFileWithProgress(
 ): Promise<void> {
   fs.mkdirSync(path.dirname(destPath), { recursive: true })
   const tmpPath = `${destPath}.tmp-${process.pid}-${Date.now()}`
+  let ws: fs.WriteStream | null = null
   try {
-    const response = await fetch(url, {
-      redirect: "follow",
-      ...(signal ? { signal } : {})
-    })
-    if (!response.ok || !response.body) {
-      throw new Error(`HTTP ${response.status} downloading ${url}`)
-    }
-    const total = Number(response.headers.get("content-length") ?? "0")
     const hash = crypto.createHash("sha256")
-    const ws = fs.createWriteStream(tmpPath)
+    ws = fs.createWriteStream(tmpPath)
+    const writeStream = ws
     let downloaded = 0
-    const reader = response.body.getReader()
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (value) {
-          hash.update(value)
-          ws.write(value)
-          downloaded += value.byteLength
-          onProgress?.(downloaded, total)
+    await transcribeHttpRuntime.runPromise(
+      Effect.gen(function*() {
+        const client = yield* HttpClient.HttpClient
+        const response = yield* client.execute(HttpClientRequest.get(url)).pipe(
+          Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+          Effect.provideService(FetchHttpClient.RequestInit, {
+            redirect: "follow",
+            ...(signal ? { signal } : {})
+          })
+        )
+        if (response.status < 200 || response.status >= 300) {
+          return yield* Effect.fail(
+            new TranscribeDownloadError({ message: `HTTP ${response.status} downloading ${url}` })
+          )
         }
-      }
-    } finally {
-      reader.releaseLock()
-    }
+        const total = Number(response.headers["content-length"] ?? "0")
+        yield* Stream.runForEach(response.stream, (value) =>
+          Effect.sync(() => {
+            hash.update(value)
+            writeStream.write(value)
+            downloaded += value.byteLength
+            onProgress?.(downloaded, total)
+          })
+        )
+      })
+    )
     await new Promise<void>((resolve, reject) => {
-      ws.on("finish", resolve)
-      ws.on("error", reject)
-      ws.end()
+      writeStream.on("finish", resolve)
+      writeStream.on("error", reject)
+      writeStream.end()
     })
     if (expectedSha256) {
       const actual = hash.digest("hex")
@@ -303,6 +316,7 @@ async function fetchFileWithProgress(
     }
     fs.renameSync(tmpPath, destPath)
   } catch (err) {
+    ws?.destroy()
     try {
       if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath)
     } catch {
@@ -338,7 +352,13 @@ export class TranscribeLocalSupervisor {
       fetchFn: async (input, init) => {
         const headers = new Headers(init?.headers)
         headers.set("Authorization", `Bearer ${this.authToken}`)
-        return await fetch(input, { ...init, headers })
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : input.url
+        return await defaultApiHttpBoundary.fetch(url, { ...init, headers })
       },
       parseHealth: (body) => {
         if (body && typeof body === "object" && (body as Record<string, unknown>)["ok"] === true) {

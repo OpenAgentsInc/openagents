@@ -10,11 +10,13 @@
 import crypto from "node:crypto"
 import dgram from "node:dgram"
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import http from "node:http"
 import os from "node:os"
 import path from "node:path"
-import { Clock, Data, Duration, Effect, Exit, FiberMap, Schedule, Schema, Scope } from "effect"
+import { Clock, Data, Duration, Effect, Exit, FiberMap, Layer, ManagedRuntime, Schedule, Schema, Scope } from "effect"
 import { WebSocketServer, type WebSocket } from "ws"
+import { recordNonFatalError } from "../nonfatal.ts"
 import {
   LAN_PROTOCOL_VERSION,
   createLanTransportMetadata,
@@ -269,18 +271,23 @@ const bindUdpSocketEffect = (
     } else {
       sock.bind(port)
     }
-    return Effect.sync(() => {
+    return Effect.gen(function*() {
       settled = true
       cleanup()
-      try {
-        sock.close()
-      } catch (err) {
-        Effect.runFork(
-          Effect.logDebug(
-            `[gamebuilder] UDP socket close on bind interrupt ignored: ${err instanceof Error ? err.message : String(err)}`
-          )
+      yield* Effect.try({
+        try: () => {
+          sock.close()
+        },
+        catch: (err) =>
+          new LanHostIoError({
+            message: err instanceof Error ? err.message : String(err),
+            cause: err
+          })
+      }).pipe(
+        Effect.catch((err) =>
+          Effect.logDebug(`[gamebuilder] UDP socket close on bind interrupt ignored: ${err.message}`)
         )
-      }
+      )
     })
   })
 
@@ -295,11 +302,7 @@ const closeUdpSocketEffect = (sock: dgram.Socket): Effect.Effect<void> =>
     try {
       sock.close(done)
     } catch (err) {
-      Effect.runFork(
-        Effect.logDebug(
-          `[gamebuilder] UDP socket close ignored: ${err instanceof Error ? err.message : String(err)}`
-        )
-      )
+      recordNonFatalError("gamebuilder/lan-host", err, "udp-socket-close")
       done()
     }
     return Effect.sync(() => {
@@ -333,18 +336,25 @@ const listenHttpServerEffect = (
     server.once("error", onError)
     server.once("listening", onListening)
     server.listen(port, host)
-    return Effect.sync(() => {
+    return Effect.gen(function*() {
       settled = true
       cleanup()
-      try {
-        server.close()
-      } catch (err) {
-        Effect.runFork(
+      yield* Effect.try({
+        try: () => {
+          server.close()
+        },
+        catch: (err) =>
+          new LanHostIoError({
+            message: err instanceof Error ? err.message : String(err),
+            cause: err
+          })
+      }).pipe(
+        Effect.catch((err) =>
           Effect.logDebug(
-            `[gamebuilder] LAN HTTP server close on listen interrupt ignored: ${err instanceof Error ? err.message : String(err)}`
+            `[gamebuilder] LAN HTTP server close on listen interrupt ignored: ${err.message}`
           )
         )
-      }
+      )
     })
   })
 
@@ -393,6 +403,7 @@ export class LanDiscoveryService {
   readonly includeSelf: boolean
   readonly senderId: string
 
+  private readonly effectRuntime = ManagedRuntime.make(Layer.empty)
   private readonly unicastTargets: ReadonlyArray<string>
   private readonly nowFn: () => number
   private readonly advertised = new Map<string, LanWorldBeaconPayload>()
@@ -442,9 +453,7 @@ export class LanDiscoveryService {
         self.socket = sock
 
         sock.on("error", (err) => {
-          Effect.runFork(
-            Effect.logDebug(`[gamebuilder] LAN UDP socket non-fatal error: ${err.message}`)
-          )
+          recordNonFatalError("gamebuilder/lan-discovery", err, "udp-socket-error")
         })
 
         sock.on("message", (buf, rinfo) => {
@@ -563,7 +572,7 @@ export class LanDiscoveryService {
   }
 
   async start(): Promise<void> {
-    await Effect.runPromise(this.startEffect())
+    await this.effectRuntime.runPromise(this.startEffect())
   }
 
   advertise(beacon: LanWorldBeaconPayload, nowMs = this.nowFn()): void {
@@ -684,7 +693,7 @@ export class LanDiscoveryService {
   }
 
   async stop(options: { readonly sendBye?: boolean | undefined } = {}): Promise<void> {
-    await Effect.runPromise(this.stopEffect(options))
+    await this.effectRuntime.runPromise(this.stopEffect(options))
   }
 
   private broadcastAllAdvertised(nowMs = this.nowFn()): void {
@@ -708,11 +717,7 @@ export class LanDiscoveryService {
         try {
           listener(packet)
         } catch (err) {
-          Effect.runFork(
-            Effect.logDebug(
-              `[gamebuilder] LAN fallback bus listener error: ${err instanceof Error ? err.message : String(err)}`
-            )
-          )
+          recordNonFatalError("gamebuilder/lan-discovery", err, "fallback-bus-listener")
         }
       }
       return
@@ -734,11 +739,7 @@ export class LanDiscoveryService {
       try {
         this.socket.send(payload, 0, payload.byteLength, this.port, addr)
       } catch (err) {
-        Effect.runFork(
-          Effect.logDebug(
-            `[gamebuilder] LAN UDP send(${addr}) failed: ${err instanceof Error ? err.message : String(err)}`
-          )
-        )
+        recordNonFatalError("gamebuilder/lan-discovery", err, `udp-send:${addr}`)
       }
     }
   }
@@ -749,11 +750,7 @@ export class LanDiscoveryService {
       const packet = Schema.decodeUnknownSync(LanBeaconPacketSchema)(raw)
       this.handlePacket(packet, sourceAddress)
     } catch (err) {
-      Effect.runFork(
-        Effect.logDebug(
-          `[gamebuilder] ignored malformed LAN datagram from ${sourceAddress}: ${err instanceof Error ? err.message : String(err)}`
-        )
-      )
+      recordNonFatalError("gamebuilder/lan-discovery", err, `malformed-datagram:${sourceAddress}`)
     }
   }
 
@@ -791,11 +788,7 @@ export class LanDiscoveryService {
       try {
         listener(snapshot)
       } catch (err) {
-        Effect.runFork(
-          Effect.logDebug(
-            `[gamebuilder] LAN peer listener error: ${err instanceof Error ? err.message : String(err)}`
-          )
-        )
+        recordNonFatalError("gamebuilder/lan-discovery", err, "peer-listener")
       }
     }
   }
@@ -1028,7 +1021,13 @@ export const startLanWorldHost = async (
           return
         }
         const indexHtml = options.staticDir ? path.join(options.staticDir, "index.html") : null
-        if (indexHtml && fs.existsSync(indexHtml)) {
+        const hasIndexHtml = indexHtml
+          ? await fsp
+              .access(indexHtml)
+              .then(() => true)
+              .catch(() => false)
+          : false
+        if (indexHtml && hasIndexHtml) {
           res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache" })
           fs.createReadStream(indexHtml).pipe(res)
           return
@@ -1201,29 +1200,36 @@ export const startLanWorldHost = async (
 
   const bindHost = options.host ?? "0.0.0.0"
   const bindPort = options.port ?? 0
+  const hostRuntime = ManagedRuntime.make(Layer.empty)
 
-  await Effect.runPromise(listenHttpServerEffect(server, bindPort, bindHost))
+  const started = await hostRuntime.runPromise(
+    Effect.gen(function*() {
+      yield* listenHttpServerEffect(server, bindPort, bindHost)
+      const addr = server.address()
+      actualPort = typeof addr === "object" && addr ? addr.port : bindPort
+      lanIp = resolveLocalLanIp(options.advertiseIp ?? (bindHost === "0.0.0.0" ? undefined : bindHost))
+      const meta = createLanTransportMetadata({
+        hostAddress: lanIp,
+        port: actualPort,
+        worldId,
+        inviteCode,
+        protocolVersion: LAN_PROTOCOL_VERSION,
+        discoveredVia: "multicast"
+      })
+      transportMetadata = meta
+      lanUrl = meta.lanUrl ?? `http://${lanIp}:${actualPort}/j/${inviteCode}`
+      wsUrl = meta.wsUrl
+      qrSvg = renderQrSvg(lanUrl, 176)
 
-  const addr = server.address()
-  actualPort = typeof addr === "object" && addr ? addr.port : bindPort
-  lanIp = resolveLocalLanIp(options.advertiseIp ?? (bindHost === "0.0.0.0" ? undefined : bindHost))
-  transportMetadata = createLanTransportMetadata({
-    hostAddress: lanIp,
-    port: actualPort,
-    worldId,
-    inviteCode,
-    protocolVersion: LAN_PROTOCOL_VERSION,
-    discoveredVia: "multicast"
-  })
-  lanUrl = transportMetadata.lanUrl ?? `http://${lanIp}:${actualPort}/j/${inviteCode}`
-  wsUrl = transportMetadata.wsUrl
-  qrSvg = renderQrSvg(lanUrl, 176)
+      if (ownedDiscovery) {
+        yield* ownedDiscovery.startEffect()
+      }
+      syncBeacon()
+      return meta
+    })
+  )
 
-  if (ownedDiscovery) {
-    await ownedDiscovery.start()
-  }
-  syncBeacon()
-
+  let closed = false
   return {
     worldId,
     worldName,
@@ -1235,7 +1241,7 @@ export const startLanWorldHost = async (
     wsUrl,
     qrSvg,
     protocolVersion: LAN_PROTOCOL_VERSION,
-    transportMetadata,
+    transportMetadata: started,
     server,
     wss,
     manager,
@@ -1245,17 +1251,27 @@ export const startLanWorldHost = async (
     getSnapshot: async () => (await manager.getWorldSnapshot(worldId)) ?? initialSnapshot,
     getPlayerCount,
     close: async () => {
-      if (discovery) {
-        discovery.unadvertise(worldId, true)
+      if (closed) return
+      closed = true
+      try {
+        await hostRuntime.runPromise(
+          Effect.gen(function*() {
+            if (discovery) {
+              discovery.unadvertise(worldId, true)
+            }
+            if (ownedDiscovery) {
+              yield* ownedDiscovery.stopEffect({ sendBye: true })
+            }
+            yield* Effect.promise(() => manager.drainAll())
+            yield* closeWebSocketServerEffect(wss)
+            server.closeAllConnections?.()
+            yield* closeHttpServerEffect(server)
+            yield* Effect.promise(() => db.close())
+          })
+        )
+      } finally {
+        await hostRuntime.dispose()
       }
-      if (ownedDiscovery) {
-        await ownedDiscovery.stop({ sendBye: true })
-      }
-      await manager.drainAll()
-      await Effect.runPromise(closeWebSocketServerEffect(wss))
-      server.closeAllConnections?.()
-      await Effect.runPromise(closeHttpServerEffect(server))
-      await db.close()
     }
   }
 }

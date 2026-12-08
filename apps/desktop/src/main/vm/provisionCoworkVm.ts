@@ -23,8 +23,7 @@ import {
   CoworkVmOperationError,
   inspectCoworkVmHostReadinessEffect,
   resolveOpenAgentsVmRoot,
-  syncCoworkFileSystem,
-  syncCoworkPersistenceLayer,
+  syncCoworkPersistenceRuntime,
   toCoworkVmOperationError
 } from "./coworkVmManager.ts"
 
@@ -471,6 +470,197 @@ export const ensureCoworkVmProvisionedEffect = (options?: {
     }).pipe(Effect.ensuring(fsSvc.remove(workDir, { recursive: true, force: true }).pipe(Effect.ignore)))
   })
 
+const ensureCoworkVmProvisionedSyncEffect = (options?: {
+  readonly vmRootDir?: string | undefined
+  readonly cacheDir?: string | undefined
+  readonly forceRebuildInitrd?: boolean | undefined
+}): Effect.Effect<
+  {
+    readonly vmRootDir: string
+    readonly kernelPath: string
+    readonly initrdPath: string
+    readonly compressedRootfsPath: string
+  },
+  CoworkVmOperationError,
+  FileSystem.FileSystem | Path.Path
+> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    const p = yield* Path.Path
+    const vmRootDir = resolveOpenAgentsVmRoot(options?.vmRootDir)
+    yield* fsSvc
+      .makeDirectory(vmRootDir, { recursive: true })
+      .pipe(Effect.mapError(toCoworkVmOperationError))
+
+    const plan = yield* planCoworkVmProvisioningEffect({ ...options, vmRootDir })
+    if (plan.alreadyProvisioned) {
+      return {
+        vmRootDir: plan.vmRootDir,
+        kernelPath: plan.kernelPath,
+        initrdPath: plan.initrdPath,
+        compressedRootfsPath: plan.compressedRootfsPath
+      }
+    }
+
+    yield* fsSvc
+      .makeDirectory(plan.cacheDir, { recursive: true })
+      .pipe(Effect.mapError(toCoworkVmOperationError))
+    for (const item of plan.downloadsNeeded) {
+      yield* fsSvc
+        .makeDirectory(p.dirname(item.destPath), { recursive: true })
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+      yield* Effect.try({
+        try: () => {
+          execFileSync("curl", ["-fsSL", "--retry", "2", "-o", item.destPath, item.url], {
+            stdio: ["ignore", "pipe", "pipe"],
+            timeout: 120_000
+          })
+        },
+        catch: toCoworkVmOperationError
+      })
+      if (item.expectedSha256) {
+        const bytes = yield* fsSvc
+          .readFile(item.destPath)
+          .pipe(Effect.mapError(toCoworkVmOperationError))
+        const actual = crypto.createHash("sha256").update(bytes).digest("hex")
+        if (actual !== item.expectedSha256) {
+          yield* fsSvc.remove(item.destPath, { force: true }).pipe(Effect.ignore)
+          return yield* Effect.fail(
+            new CoworkVmOperationError({
+              message: `SHA-256 mismatch for downloaded ${item.url}: expected ${item.expectedSha256}, got ${actual}`
+            })
+          )
+        }
+      }
+    }
+
+    const workDir = p.join(os.tmpdir(), `oa-vm-prov-${crypto.randomBytes(6).toString("hex")}`)
+    yield* fsSvc
+      .makeDirectory(workDir, { recursive: true, mode: 0o700 })
+      .pipe(Effect.mapError(toCoworkVmOperationError))
+
+    return yield* Effect.gen(function*() {
+      const kDir = p.join(workDir, "kernel")
+      const rDir = p.join(workDir, "rootfs")
+      const qDir = p.join(workDir, "qjs")
+      yield* fsSvc
+        .makeDirectory(kDir, { recursive: true })
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+      yield* fsSvc
+        .makeDirectory(rDir, { recursive: true })
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+      yield* fsSvc
+        .makeDirectory(qDir, { recursive: true })
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+
+      yield* Effect.try({
+        try: () => {
+          execFileSync("bsdtar", ["-xf", plan.linuxVirtApk, "-C", kDir], {
+            stdio: ["ignore", "pipe", "pipe"],
+            timeout: 60_000
+          })
+          execFileSync("bsdtar", ["-xf", plan.minirootfsTar, "-C", rDir], {
+            stdio: ["ignore", "pipe", "pipe"],
+            timeout: 60_000
+          })
+          execFileSync("bsdtar", ["-xf", plan.quickjsApk, "-C", qDir], {
+            stdio: ["ignore", "pipe", "pipe"],
+            timeout: 60_000
+          })
+        },
+        catch: toCoworkVmOperationError
+      })
+
+      const staged = yield* stageCoworkVmKernelAndModulesEffect({
+        kDir,
+        rDir,
+        kernelPath: plan.kernelPath
+      })
+
+      yield* fsSvc
+        .makeDirectory(p.join(rDir, "usr", "bin"), { recursive: true })
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+      yield* fsSvc
+        .makeDirectory(p.join(rDir, "usr", "local", "bin"), { recursive: true })
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+      const qjsDst = p.join(rDir, "usr", "bin", "qjs")
+      const qjsBytes = yield* fsSvc
+        .readFile(p.join(qDir, "usr", "bin", "qjs"))
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+      yield* fsSvc.writeFile(qjsDst, qjsBytes).pipe(Effect.mapError(toCoworkVmOperationError))
+
+      const thisDir = p.dirname(fileURLToPath(import.meta.url))
+      const cSrc = p.join(thisDir, "oa-cowork-vsockd.c")
+      const jsSrc = p.join(thisDir, "oa-cowork-agent.js")
+      const vsockdOut = p.join(rDir, "usr", "local", "bin", "oa-cowork-vsockd")
+      const agentJsOut = p.join(rDir, "usr", "local", "bin", "oa-cowork-agent.js")
+
+      yield* Effect.try({
+        try: () => {
+          execFileSync(
+            "zig",
+            ["cc", "-target", "aarch64-linux-musl", "-O2", "-static", "-pthread", cSrc, "-o", vsockdOut],
+            {
+              stdio: ["ignore", "pipe", "pipe"],
+              timeout: 120_000
+            }
+          )
+        },
+        catch: toCoworkVmOperationError
+      })
+      const jsBytes = yield* fsSvc
+        .readFile(jsSrc)
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+      yield* fsSvc.writeFile(agentJsOut, jsBytes).pipe(Effect.mapError(toCoworkVmOperationError))
+
+      yield* Effect.try({
+        try: () => {
+          for (const [target, mode] of [
+            [qjsDst, 0o755],
+            [vsockdOut, 0o755],
+            [agentJsOut, 0o644],
+            [staged.initPath, 0o755]
+          ] as const) {
+            fs.chmodSync(target, mode)
+          }
+          execFileSync(
+            "bsdtar",
+            ["--format=newc", "--uid", "0", "--gid", "0", "-czf", plan.initrdPath, "-C", rDir, "."],
+            {
+              stdio: ["ignore", "pipe", "pipe"],
+              timeout: 120_000
+            }
+          )
+        },
+        catch: toCoworkVmOperationError
+      })
+
+      const rawDiskPath = p.join(workDir, "rootfs.raw")
+      yield* fsSvc
+        .writeFileString(rawDiskPath, "")
+        .pipe(Effect.mapError(toCoworkVmOperationError))
+      yield* Effect.try({
+        try: () => {
+          fs.truncateSync(rawDiskPath, 64 * 1024 * 1024)
+          execFileSync("zstd", ["-1", "-f", rawDiskPath, "-o", plan.compressedRootfsPath], {
+            stdio: ["ignore", "pipe", "pipe"],
+            timeout: 60_000
+          })
+        },
+        catch: toCoworkVmOperationError
+      })
+
+      return {
+        vmRootDir: plan.vmRootDir,
+        kernelPath: plan.kernelPath,
+        initrdPath: plan.initrdPath,
+        compressedRootfsPath: plan.compressedRootfsPath
+      }
+    }).pipe(
+      Effect.ensuring(fsSvc.remove(workDir, { recursive: true, force: true }).pipe(Effect.ignore))
+    )
+  })
+
 export const ensureCoworkVmProvisioned = (options?: {
   readonly vmRootDir?: string | undefined
   readonly cacheDir?: string | undefined
@@ -480,136 +670,4 @@ export const ensureCoworkVmProvisioned = (options?: {
   readonly kernelPath: string
   readonly initrdPath: string
   readonly compressedRootfsPath: string
-} => {
-  const vmRootDir = resolveOpenAgentsVmRoot(options?.vmRootDir)
-  Effect.runSync(syncCoworkFileSystem.makeDirectory(vmRootDir, { recursive: true }))
-
-  const plan = Effect.runSync(
-    planCoworkVmProvisioningEffect({ ...options, vmRootDir }).pipe(
-      Effect.provide(syncCoworkPersistenceLayer)
-    )
-  )
-  if (plan.alreadyProvisioned) {
-    return {
-      vmRootDir: plan.vmRootDir,
-      kernelPath: plan.kernelPath,
-      initrdPath: plan.initrdPath,
-      compressedRootfsPath: plan.compressedRootfsPath
-    }
-  }
-
-  Effect.runSync(syncCoworkFileSystem.makeDirectory(plan.cacheDir, { recursive: true }))
-  for (const item of plan.downloadsNeeded) {
-    Effect.runSync(syncCoworkFileSystem.makeDirectory(path.dirname(item.destPath), { recursive: true }))
-    execFileSync("curl", ["-fsSL", "--retry", "2", "-o", item.destPath, item.url], {
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 120_000
-    })
-    if (item.expectedSha256) {
-      const bytes = Effect.runSync(syncCoworkFileSystem.readFile(item.destPath))
-      const actual = crypto.createHash("sha256").update(bytes).digest("hex")
-      if (actual !== item.expectedSha256) {
-        Effect.runSync(syncCoworkFileSystem.remove(item.destPath, { force: true }))
-        throw new Error(
-          `SHA-256 mismatch for downloaded ${item.url}: expected ${item.expectedSha256}, got ${actual}`
-        )
-      }
-    }
-  }
-
-  const workDir = path.join(os.tmpdir(), `oa-vm-prov-${crypto.randomBytes(6).toString("hex")}`)
-  Effect.runSync(syncCoworkFileSystem.makeDirectory(workDir, { recursive: true, mode: 0o700 }))
-  try {
-    const kDir = path.join(workDir, "kernel")
-    const rDir = path.join(workDir, "rootfs")
-    const qDir = path.join(workDir, "qjs")
-    Effect.runSync(syncCoworkFileSystem.makeDirectory(kDir, { recursive: true }))
-    Effect.runSync(syncCoworkFileSystem.makeDirectory(rDir, { recursive: true }))
-    Effect.runSync(syncCoworkFileSystem.makeDirectory(qDir, { recursive: true }))
-
-    execFileSync("bsdtar", ["-xf", plan.linuxVirtApk, "-C", kDir], {
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 60_000
-    })
-    execFileSync("bsdtar", ["-xf", plan.minirootfsTar, "-C", rDir], {
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 60_000
-    })
-    execFileSync("bsdtar", ["-xf", plan.quickjsApk, "-C", qDir], {
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 60_000
-    })
-
-    const staged = Effect.runSync(
-      stageCoworkVmKernelAndModulesEffect({
-        kDir,
-        rDir,
-        kernelPath: plan.kernelPath
-      }).pipe(Effect.provide(syncCoworkPersistenceLayer))
-    )
-
-    Effect.runSync(syncCoworkFileSystem.makeDirectory(path.join(rDir, "usr", "bin"), { recursive: true }))
-    Effect.runSync(
-      syncCoworkFileSystem.makeDirectory(path.join(rDir, "usr", "local", "bin"), { recursive: true })
-    )
-    const qjsDst = path.join(rDir, "usr", "bin", "qjs")
-    Effect.runSync(
-      syncCoworkFileSystem.writeFile(
-        qjsDst,
-        Effect.runSync(syncCoworkFileSystem.readFile(path.join(qDir, "usr", "bin", "qjs")))
-      )
-    )
-
-    const thisDir = path.dirname(fileURLToPath(import.meta.url))
-    const cSrc = path.join(thisDir, "oa-cowork-vsockd.c")
-    const jsSrc = path.join(thisDir, "oa-cowork-agent.js")
-    const vsockdOut = path.join(rDir, "usr", "local", "bin", "oa-cowork-vsockd")
-    const agentJsOut = path.join(rDir, "usr", "local", "bin", "oa-cowork-agent.js")
-
-    execFileSync(
-      "zig",
-      ["cc", "-target", "aarch64-linux-musl", "-O2", "-static", "-pthread", cSrc, "-o", vsockdOut],
-      {
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 120_000
-      }
-    )
-    Effect.runSync(
-      syncCoworkFileSystem.writeFile(agentJsOut, Effect.runSync(syncCoworkFileSystem.readFile(jsSrc)))
-    )
-    for (const [target, mode] of [
-      [qjsDst, 0o755],
-      [vsockdOut, 0o755],
-      [agentJsOut, 0o644],
-      [staged.initPath, 0o755]
-    ] as const) {
-      fs.chmodSync(target, mode)
-    }
-
-    execFileSync(
-      "bsdtar",
-      ["--format=newc", "--uid", "0", "--gid", "0", "-czf", plan.initrdPath, "-C", rDir, "."],
-      {
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 120_000
-      }
-    )
-
-    const rawDiskPath = path.join(workDir, "rootfs.raw")
-    Effect.runSync(syncCoworkFileSystem.writeFileString(rawDiskPath, ""))
-    fs.truncateSync(rawDiskPath, 64 * 1024 * 1024)
-    execFileSync("zstd", ["-1", "-f", rawDiskPath, "-o", plan.compressedRootfsPath], {
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 60_000
-    })
-
-    return {
-      vmRootDir: plan.vmRootDir,
-      kernelPath: plan.kernelPath,
-      initrdPath: plan.initrdPath,
-      compressedRootfsPath: plan.compressedRootfsPath
-    }
-  } finally {
-    Effect.runSync(syncCoworkFileSystem.remove(workDir, { recursive: true, force: true }))
-  }
-}
+} => syncCoworkPersistenceRuntime.runSync(ensureCoworkVmProvisionedSyncEffect(options))

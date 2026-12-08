@@ -1,9 +1,12 @@
 // Firm reason: 6 (Electron main-process SQLite persistence for centralized MCP servers, encrypted Vault secrets, local MCP discovery/import, per-repo exclusions, external sessions, and diff comments #14345 #14417).
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto"
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
+import { Config, ConfigProvider, Data, Effect, FileSystem, ManagedRuntime, Path } from "effect"
+import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import {
   RECOMMENDED_LOCAL_MCP_CATALOG,
   type DiffCommentRecord,
@@ -74,49 +77,133 @@ const canonicalRepoKey = (repoRoot: string): string => {
   }
 }
 
+const McpPlaintextSecretConfig = Config.all({
+  allowInsecure: Config.String("OA_ALLOW_INSECURE_PLAINTEXT_SECRETS").pipe(Config.withDefault("")),
+  nodeEnv: Config.String("NODE_ENV").pipe(Config.withDefault(""))
+})
+
 function allowInsecurePlaintextSecrets(): boolean {
-  return (
-    process.env["OA_ALLOW_INSECURE_PLAINTEXT_SECRETS"] === "1" &&
-    process.env["NODE_ENV"] !== "production"
+  const parsed = mcpPersistenceRuntime.runSync(
+    McpPlaintextSecretConfig.parse(ConfigProvider.fromEnv()).pipe(
+      Effect.catch(() => Effect.succeed({ allowInsecure: "", nodeEnv: "" }))
+    )
   )
+  return parsed.allowInsecure === "1" && parsed.nodeEnv !== "production"
 }
 
-function hardenSqlitePermissions(dbPath: string): void {
-  if (dbPath === ":memory:") return
-  try {
-    fs.chmodSync(path.dirname(dbPath), 0o700)
-  } catch (err) { recordNonFatalError("desktopMcpStore", err) }
-  for (const candidate of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
-    try {
-      if (fs.existsSync(candidate)) {
-        fs.chmodSync(candidate, 0o600)
-      }
-    } catch (err) { recordNonFatalError("desktopMcpStore", err) }
-  }
-}
+const mcpPersistenceRuntime = ManagedRuntime.make(NodePersistenceLayer)
 
-function securelyWipeAndUnlinkFile(filePath: string): void {
-  try {
-    if (!fs.existsSync(filePath)) return
-    const stat = fs.statSync(filePath)
-    const size = Math.max(32, stat.size)
-    try {
-      const fd = fs.openSync(filePath, "r+")
-      try {
-        const zeros = Buffer.alloc(size, 0)
-        fs.writeSync(fd, zeros, 0, zeros.byteLength, 0)
-        fs.fsyncSync(fd)
-      } finally {
-        fs.closeSync(fd)
-      }
-    } catch {
-      try {
-        fs.writeFileSync(filePath, Buffer.alloc(size, 0), { mode: 0o600 })
-      } catch (err) { recordNonFatalError("desktopMcpStore", err) }
+class DesktopMcpFsError extends Data.TaggedError("DesktopMcpFsError")<{
+  readonly cause: unknown
+}> {}
+
+export const hardenSqlitePermissionsEffect = (
+  dbPath: string
+): Effect.Effect<void, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    if (dbPath === ":memory:") return
+    const fsSvc = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    yield* Effect.tryPromise({
+      try: () => fsp.chmod(pathSvc.dirname(dbPath), 0o700),
+      catch: (cause) => new DesktopMcpFsError({ cause })
+    }).pipe(
+      Effect.catch((err) => {
+        recordNonFatalError("desktopMcpStore", err.cause)
+        return Effect.void
+      })
+    )
+    for (const candidate of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
+      const present = yield* fsSvc.exists(candidate).pipe(Effect.catch(() => Effect.succeed(false)))
+      if (!present) continue
+      yield* Effect.tryPromise({
+        try: () => fsp.chmod(candidate, 0o600),
+        catch: (cause) => new DesktopMcpFsError({ cause })
+      }).pipe(
+        Effect.catch((err) => {
+          recordNonFatalError("desktopMcpStore", err.cause)
+          return Effect.void
+        })
+      )
     }
-    fs.unlinkSync(filePath)
-  } catch (err) { recordNonFatalError("desktopMcpStore", err) }
-}
+  })
+
+export const securelyWipeAndUnlinkFileEffect = (
+  filePath: string
+): Effect.Effect<void, never, FileSystem.FileSystem> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    const exists = yield* fsSvc.exists(filePath).pipe(Effect.catch(() => Effect.succeed(false)))
+    if (!exists) return
+    const size = yield* fsSvc.stat(filePath).pipe(
+      Effect.map((st) => Math.max(32, Number(st.size))),
+      Effect.catch(() => Effect.succeed(32))
+    )
+    const zeros = Buffer.alloc(size, 0)
+    yield* Effect.tryPromise({
+      try: async () => {
+        const fh = await fsp.open(filePath, "r+")
+        try {
+          await fh.write(zeros, 0, zeros.byteLength, 0)
+          await fh.sync()
+        } finally {
+          await fh.close()
+        }
+      },
+      catch: (cause) => new DesktopMcpFsError({ cause })
+    }).pipe(
+      Effect.catch(() =>
+        fsSvc.writeFile(filePath, new Uint8Array(zeros)).pipe(
+          Effect.catch((err) => {
+            recordNonFatalError("desktopMcpStore", err)
+            return Effect.void
+          })
+        )
+      )
+    )
+    yield* fsSvc.remove(filePath, { force: true }).pipe(
+      Effect.catch((err) => {
+        recordNonFatalError("desktopMcpStore", err)
+        return Effect.void
+      })
+    )
+  })
+
+const readFallbackAesKeyEffect = (
+  keyPath: string
+): Effect.Effect<Buffer | null, never, FileSystem.FileSystem> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    const exists = yield* fsSvc.exists(keyPath).pipe(Effect.catch(() => Effect.succeed(false)))
+    if (!exists) return null
+    return yield* fsSvc.readFile(keyPath).pipe(
+      Effect.map((raw) => (raw.byteLength === 32 ? Buffer.from(raw) : null)),
+      Effect.catch(() => Effect.succeed(null))
+    )
+  })
+
+const writeFallbackAesKeyEffect = (
+  keyPath: string,
+  key: Buffer
+): Effect.Effect<void, never, FileSystem.FileSystem> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    yield* fsSvc.writeFile(keyPath, new Uint8Array(key)).pipe(
+      Effect.catch((err) => {
+        recordNonFatalError("desktopMcpStore", err)
+        return Effect.void
+      })
+    )
+    yield* Effect.tryPromise({
+      try: () => fsp.chmod(keyPath, 0o600),
+      catch: (cause) => new DesktopMcpFsError({ cause })
+    }).pipe(
+      Effect.catch((err) => {
+        recordNonFatalError("desktopMcpStore", err.cause)
+        return Effect.void
+      })
+    )
+  })
 
 export interface ExternalSessionRecord {
   readonly id: string
@@ -133,70 +220,120 @@ export interface ExternalSessionRecord {
 
 export class DesktopMcpAndReviewStore {
   readonly dbPath: string
+  readonly ready: Promise<void>
   private readonly homeDir: string
   private readonly db: DatabaseSync
   private readonly defaultCipher: McpSecretCipher | undefined
   private readonly localKey: Uint8Array | undefined
   private fallbackAesKey: Buffer | null = null
+  private closed = false
 
   constructor(opts?: {
     readonly dbPath?: string | undefined
     readonly homeDir?: string | undefined
     readonly cipher?: McpSecretCipher | undefined
     readonly localKey?: Uint8Array | undefined
+    readonly _dirReady?: boolean | undefined
+    readonly _skipAutoPostInit?: boolean | undefined
   }) {
     this.homeDir = opts?.homeDir ?? os.homedir()
     this.dbPath = opts?.dbPath ?? defaultDesktopMcpDbPath(this.homeDir)
     this.defaultCipher = opts?.cipher
     this.localKey = opts?.localKey
-    if (this.dbPath !== ":memory:") {
+    if (this.dbPath !== ":memory:" && !opts?._dirReady) {
       const dir = path.dirname(this.dbPath)
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
     }
     this.db = new DatabaseSync(this.dbPath)
     this.initSchema()
-    hardenSqlitePermissions(this.dbPath)
-    if (this.defaultCipher && this.defaultCipher.isEncryptionAvailable()) {
-      this.migrateLegacyFallbackSecrets(this.defaultCipher)
+    if (opts?._skipAutoPostInit) {
+      this.ready = Promise.resolve()
+    } else {
+      this.ready = mcpPersistenceRuntime.runPromise(this.postInitEffect())
     }
+  }
+
+  /**
+   * Composable Effect constructor that prepares parent directories, hardens
+   * SQLite permissions, and migrates/shreds any legacy `.vault.key` sidecar
+   * entirely via Effect `FileSystem` & `Path` with zero blocking `fs.*Sync` I/O.
+   */
+  static createEffect(opts?: {
+    readonly dbPath?: string | undefined
+    readonly homeDir?: string | undefined
+    readonly cipher?: McpSecretCipher | undefined
+    readonly localKey?: Uint8Array | undefined
+  }): Effect.Effect<DesktopMcpAndReviewStore, unknown, FileSystem.FileSystem | Path.Path> {
+    return Effect.gen(function*() {
+      const fsSvc = yield* FileSystem.FileSystem
+      const pathSvc = yield* Path.Path
+      const homeDir = opts?.homeDir ?? os.homedir()
+      const dbPath = opts?.dbPath ?? defaultDesktopMcpDbPath(homeDir)
+      if (dbPath !== ":memory:") {
+        yield* fsSvc.makeDirectory(pathSvc.dirname(dbPath), { recursive: true, mode: 0o700 })
+      }
+      const store = new DesktopMcpAndReviewStore({
+        ...opts,
+        homeDir,
+        dbPath,
+        _dirReady: true,
+        _skipAutoPostInit: true
+      })
+      yield* store.postInitEffect()
+      return store
+    })
+  }
+
+  static create(opts?: {
+    readonly dbPath?: string | undefined
+    readonly homeDir?: string | undefined
+    readonly cipher?: McpSecretCipher | undefined
+    readonly localKey?: Uint8Array | undefined
+  }): Promise<DesktopMcpAndReviewStore> {
+    return mcpPersistenceRuntime.runPromise(DesktopMcpAndReviewStore.createEffect(opts))
+  }
+
+  private postInitEffect(): Effect.Effect<void, never, FileSystem.FileSystem | Path.Path> {
+    const self = this
+    return Effect.gen(function*() {
+      if (self.closed) return
+      yield* hardenSqlitePermissionsEffect(self.dbPath)
+      if (self.defaultCipher && self.defaultCipher.isEncryptionAvailable()) {
+        yield* self.migrateLegacyFallbackSecretsEffect(self.defaultCipher)
+      }
+    })
   }
 
   private fallbackKeyPath(): string | null {
     return this.dbPath === ":memory:" ? null : `${this.dbPath}.vault.key`
   }
 
-  private readExistingFallbackAesKey(): Buffer | null {
-    if (this.fallbackAesKey) return this.fallbackAesKey
-    const keyPath = this.fallbackKeyPath()
-    if (!keyPath) return null
-    try {
-      if (fs.existsSync(keyPath)) {
-        const raw = fs.readFileSync(keyPath)
-        if (raw.byteLength === 32) {
-          this.fallbackAesKey = raw
-          return raw
-        }
+  private readExistingFallbackAesKeyEffect(): Effect.Effect<
+    Buffer | null,
+    never,
+    FileSystem.FileSystem
+  > {
+    const self = this
+    return Effect.gen(function*() {
+      if (self.fallbackAesKey) return self.fallbackAesKey
+      const keyPath = self.fallbackKeyPath()
+      if (!keyPath) return null
+      const loaded = yield* readFallbackAesKeyEffect(keyPath)
+      if (loaded) {
+        self.fallbackAesKey = loaded
       }
-    } catch {
-      return null
-    }
-    return null
+      return loaded
+    })
   }
 
   private getOrInitFallbackAesKey(): Buffer {
-    const existing = this.readExistingFallbackAesKey()
-    if (existing) return existing
-    if (this.dbPath === ":memory:") {
-      this.fallbackAesKey = randomBytes(32)
-      return this.fallbackAesKey
-    }
-    const keyPath = this.fallbackKeyPath()!
+    if (this.fallbackAesKey) return this.fallbackAesKey
     const fresh = randomBytes(32)
-    try {
-      fs.writeFileSync(keyPath, fresh, { mode: 0o600 })
-      fs.chmodSync(keyPath, 0o600)
-    } catch (err) { recordNonFatalError("desktopMcpStore", err) }
     this.fallbackAesKey = fresh
+    const keyPath = this.fallbackKeyPath()
+    if (keyPath) {
+      mcpPersistenceRuntime.runFork(writeFallbackAesKeyEffect(keyPath, fresh))
+    }
     return fresh
   }
 
@@ -204,81 +341,91 @@ export class DesktopMcpAndReviewStore {
    * When `safeStorage` is available and legacy `aes_256_gcm` secrets or a plaintext
    * `.vault.key` sidecar exist on disk, transparently re-encrypt all fallback secrets
    * under `safeStorage`, zero-fill the key in memory, and securely overwrite + unlink
-   * the `.vault.key` file.
+   * the `.vault.key` file via Effect `FileSystem`.
    */
-  migrateLegacyFallbackSecrets(cipher?: McpSecretCipher): number {
-    const activeCipher = cipher ?? this.defaultCipher
-    if (!activeCipher || !activeCipher.isEncryptionAvailable()) return 0
+  migrateLegacyFallbackSecretsEffect(
+    cipher?: McpSecretCipher
+  ): Effect.Effect<number, never, FileSystem.FileSystem> {
+    const self = this
+    return Effect.gen(function*() {
+      if (self.closed) return 0
+      const activeCipher = cipher ?? self.defaultCipher
+      if (!activeCipher || !activeCipher.isEncryptionAvailable()) return 0
 
-    const legacyRows = this.db
-      .prepare(
-        `SELECT server_id, secret_kind, secret_key, ciphertext_b64, iv_b64, auth_tag_b64
-         FROM mcp_server_secrets
-         WHERE enc_mode = 'aes_256_gcm'`
-      )
-      .all() as Array<{
-      server_id: string
-      secret_kind: string
-      secret_key: string
-      ciphertext_b64: string
-      iv_b64: string | null
-      auth_tag_b64: string | null
-    }>
+      const legacyRows = self.db
+        .prepare(
+          `SELECT server_id, secret_kind, secret_key, ciphertext_b64, iv_b64, auth_tag_b64
+           FROM mcp_server_secrets
+           WHERE enc_mode = 'aes_256_gcm'`
+        )
+        .all() as Array<{
+        server_id: string
+        secret_kind: string
+        secret_key: string
+        ciphertext_b64: string
+        iv_b64: string | null
+        auth_tag_b64: string | null
+      }>
 
-    let migratedCount = 0
-    let failedCount = 0
-    if (legacyRows.length > 0) {
-      const aesKey = this.readExistingFallbackAesKey()
-      if (!aesKey) {
-        return 0
-      }
-      const updateStmt = this.db.prepare(
-        `UPDATE mcp_server_secrets
-         SET enc_mode = 'safe_storage',
-             ciphertext_b64 = ?,
-             iv_b64 = NULL,
-             auth_tag_b64 = NULL,
-             updated_at_ms = ?
-         WHERE server_id = ? AND secret_kind = ? AND secret_key = ?`
-      )
-      const now = Date.now()
-      for (const row of legacyRows) {
-        if (!row.iv_b64 || !row.auth_tag_b64 || !row.ciphertext_b64) {
-          failedCount += 1
-          continue
+      let migratedCount = 0
+      let failedCount = 0
+      if (legacyRows.length > 0) {
+        const aesKey = yield* self.readExistingFallbackAesKeyEffect()
+        if (!aesKey) {
+          return 0
         }
-        try {
-          const decipher = createDecipheriv(
-            "aes-256-gcm",
-            aesKey,
-            Buffer.from(row.iv_b64, "base64")
-          )
-          decipher.setAuthTag(Buffer.from(row.auth_tag_b64, "base64"))
-          const plain = Buffer.concat([
-            decipher.update(Buffer.from(row.ciphertext_b64, "base64")),
-            decipher.final()
-          ]).toString("utf8")
-          const reEncrypted = activeCipher.encryptString(plain).toString("base64")
-          updateStmt.run(reEncrypted, now, row.server_id, row.secret_kind, row.secret_key)
-          migratedCount += 1
-        } catch {
-          failedCount += 1
+        const updateStmt = self.db.prepare(
+          `UPDATE mcp_server_secrets
+           SET enc_mode = 'safe_storage',
+               ciphertext_b64 = ?,
+               iv_b64 = NULL,
+               auth_tag_b64 = NULL,
+               updated_at_ms = ?
+           WHERE server_id = ? AND secret_kind = ? AND secret_key = ?`
+        )
+        const now = Date.now()
+        for (const row of legacyRows) {
+          if (!row.iv_b64 || !row.auth_tag_b64 || !row.ciphertext_b64) {
+            failedCount += 1
+            continue
+          }
+          try {
+            const decipher = createDecipheriv(
+              "aes-256-gcm",
+              aesKey,
+              Buffer.from(row.iv_b64, "base64")
+            )
+            decipher.setAuthTag(Buffer.from(row.auth_tag_b64, "base64"))
+            const plain = Buffer.concat([
+              decipher.update(Buffer.from(row.ciphertext_b64, "base64")),
+              decipher.final()
+            ]).toString("utf8")
+            const reEncrypted = activeCipher.encryptString(plain).toString("base64")
+            updateStmt.run(reEncrypted, now, row.server_id, row.secret_kind, row.secret_key)
+            migratedCount += 1
+          } catch {
+            failedCount += 1
+          }
         }
       }
-    }
 
-    if (failedCount === 0) {
-      if (this.fallbackAesKey) {
-        this.fallbackAesKey.fill(0)
-        this.fallbackAesKey = null
+      if (failedCount === 0) {
+        if (self.fallbackAesKey) {
+          self.fallbackAesKey.fill(0)
+          self.fallbackAesKey = null
+        }
+        const keyPath = self.fallbackKeyPath()
+        if (keyPath) {
+          yield* securelyWipeAndUnlinkFileEffect(keyPath)
+        }
       }
-      const keyPath = this.fallbackKeyPath()
-      if (keyPath && fs.existsSync(keyPath)) {
-        securelyWipeAndUnlinkFile(keyPath)
-      }
-    }
 
-    return migratedCount
+      return migratedCount
+    })
+  }
+
+  migrateLegacyFallbackSecrets(cipher?: McpSecretCipher): Promise<number> {
+    return mcpPersistenceRuntime.runPromise(this.migrateLegacyFallbackSecretsEffect(cipher))
   }
 
   private initSchema(): void {
@@ -395,7 +542,7 @@ export class DesktopMcpAndReviewStore {
     const now = Date.now()
 
     if (cipher && cipher.isEncryptionAvailable()) {
-      this.migrateLegacyFallbackSecrets(cipher)
+      mcpPersistenceRuntime.runFork(this.migrateLegacyFallbackSecretsEffect(cipher))
       const encrypted = cipher.encryptString(value).toString("base64")
       this.db
         .prepare(
@@ -410,7 +557,7 @@ export class DesktopMcpAndReviewStore {
             updated_at_ms = excluded.updated_at_ms`
         )
         .run(serverId, opts.kind, key, encrypted, now)
-      hardenSqlitePermissions(this.dbPath)
+      mcpPersistenceRuntime.runFork(hardenSqlitePermissionsEffect(this.dbPath))
       return
     }
 
@@ -446,7 +593,7 @@ export class DesktopMcpAndReviewStore {
         authTag.toString("base64"),
         now
       )
-    hardenSqlitePermissions(this.dbPath)
+    mcpPersistenceRuntime.runFork(hardenSqlitePermissionsEffect(this.dbPath))
   }
 
   getServerSecret(opts: {
@@ -457,7 +604,7 @@ export class DesktopMcpAndReviewStore {
   }): string | null {
     const cipher = opts.cipher ?? this.defaultCipher
     if (cipher && cipher.isEncryptionAvailable()) {
-      this.migrateLegacyFallbackSecrets(cipher)
+      mcpPersistenceRuntime.runFork(this.migrateLegacyFallbackSecretsEffect(cipher))
     }
 
     const row = this.db
@@ -482,7 +629,7 @@ export class DesktopMcpAndReviewStore {
         return cipher.decryptString(Buffer.from(row.ciphertext_b64, "base64"))
       }
       if (row.enc_mode === "aes_256_gcm" && row.iv_b64 && row.auth_tag_b64) {
-        const aesKey = this.readExistingFallbackAesKey()
+        const aesKey = this.fallbackAesKey
         if (!aesKey) return null
         const decipher = createDecipheriv(
           "aes-256-gcm",
@@ -1298,6 +1445,7 @@ export class DesktopMcpAndReviewStore {
   }
 
   close(): void {
+    this.closed = true
     try {
       this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);")
     } catch (err) { recordNonFatalError("desktopMcpStore", err) }

@@ -5,7 +5,8 @@
  * - Client-side `.e3dworld.zip` export & offline drag-and-drop import
  */
 
-import { Data, Effect } from "effect"
+import { Data, Effect, Layer, ManagedRuntime } from "effect"
+import { recordNonFatalError } from "../nonfatal.ts"
 import {
   decodeE3dWorldZip,
   encodeE3dWorldZip,
@@ -125,8 +126,8 @@ const idbGetEffect = <T>(storeName: string, key: string): Effect.Effect<T | null
         cleanup()
         try {
           tx.abort()
-        } catch {
-          // transaction already completed
+        } catch (err) {
+          recordNonFatalError("gamebuilder/storage", err, "idb-tx-abort")
         }
       })
     })
@@ -184,8 +185,8 @@ const idbPutEffect = (
         cleanup()
         try {
           tx.abort()
-        } catch {
-          // transaction already completed
+        } catch (err) {
+          recordNonFatalError("gamebuilder/storage", err, "idb-tx-abort")
         }
       })
     })
@@ -232,8 +233,8 @@ const idbGetAllEffect = <T>(storeName: string): Effect.Effect<ReadonlyArray<T>> 
         cleanup()
         try {
           tx.abort()
-        } catch {
-          // transaction already completed
+        } catch (err) {
+          recordNonFatalError("gamebuilder/storage", err, "idb-tx-abort")
         }
       })
     })
@@ -294,8 +295,8 @@ const idbDeleteEffect = (storeName: string, key: string): Effect.Effect<boolean>
         cleanup()
         try {
           tx.abort()
-        } catch {
-          // transaction already completed
+        } catch (err) {
+          recordNonFatalError("gamebuilder/storage", err, "idb-tx-abort")
         }
       })
     })
@@ -315,17 +316,19 @@ const idbDeleteEffect = (storeName: string, key: string): Effect.Effect<boolean>
     )
   )
 
+const storageRuntime = ManagedRuntime.make(Layer.empty)
+
 const idbGet = <T>(storeName: string, key: string): Promise<T | null> =>
-  Effect.runPromise(idbGetEffect<T>(storeName, key))
+  storageRuntime.runPromise(idbGetEffect<T>(storeName, key))
 
 const idbPut = (
   storeName: string,
   value: Record<string, unknown>,
   fallbackKey: string
-): Promise<void> => Effect.runPromise(idbPutEffect(storeName, value, fallbackKey))
+): Promise<void> => storageRuntime.runPromise(idbPutEffect(storeName, value, fallbackKey))
 
 const idbGetAll = <T>(storeName: string): Promise<ReadonlyArray<T>> =>
-  Effect.runPromise(idbGetAllEffect<T>(storeName))
+  storageRuntime.runPromise(idbGetAllEffect<T>(storeName))
 
 const toHex = (buf: ArrayBuffer | Uint8Array): string => {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf)
@@ -360,8 +363,9 @@ export const getOrCreateGuestIdentity = async (
       const rawPub = await crypto.subtle.exportKey("raw", kp.publicKey)
       pubHex = `ed25519:${toHex(rawPub)}`
     }
-  } catch {
+  } catch (err) {
     // Fallback on non-HTTPS LAN origins
+    recordNonFatalError("gamebuilder/storage", err, "ed25519-keygen-fallback")
   }
   if (!pubHex) {
     const rand = new Uint8Array(32)
@@ -407,8 +411,9 @@ export const saveWorldLocal = async (
         await nativeStorage.writeMeta("last_world_id", snapshot.manifest.worldId)
       }
       return
-    } catch {
+    } catch (err) {
       // Fall back to backup bridge or IndexedDB/localStorage if native bridge write fails
+      recordNonFatalError("gamebuilder/storage", err, "native-save-world-fallback")
     }
   }
   const native = getNativeWorldStorageBridge()
@@ -438,8 +443,9 @@ export const loadWorldLocal = async (
         return "snapshot" in parsed ? parsed.snapshot : parsed
       }
       return null
-    } catch {
+    } catch (err) {
       // Fall back to backup bridge or IndexedDB/localStorage
+      recordNonFatalError("gamebuilder/storage", err, "native-load-world-fallback")
     }
   }
   const native = getNativeWorldStorageBridge()
@@ -464,8 +470,9 @@ export const loadLastLocalWorld = async (
       }
       const all = await listLocalWorlds(env)
       return all[0]?.snapshot ?? null
-    } catch {
+    } catch (err) {
       // Fall back to backup bridge or IndexedDB/localStorage
+      recordNonFatalError("gamebuilder/storage", err, "native-load-last-world-fallback")
     }
   }
   const native = getNativeWorldStorageBridge()
@@ -505,13 +512,15 @@ export const listLocalWorlds = async (
               snapshot: parsed
             })
           }
-        } catch {
+        } catch (err) {
           // Skip malformed stored snapshot entries
+          recordNonFatalError("gamebuilder/storage", err, "native-list-world-parse")
         }
       }
       return rows.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
-    } catch {
+    } catch (err) {
       // Fall back to backup bridge or IndexedDB/localStorage
+      recordNonFatalError("gamebuilder/storage", err, "native-list-worlds-fallback")
     }
   }
   const native = getNativeWorldStorageBridge()
@@ -530,11 +539,12 @@ export const deleteWorldLocal = async (
   if (nativeStorage) {
     try {
       return await nativeStorage.deleteWorld(worldId)
-    } catch {
+    } catch (err) {
+      recordNonFatalError("gamebuilder/storage", err, "native-delete-world")
       return false
     }
   }
-  return Effect.runPromise(idbDeleteEffect(STORE_WORLDS, worldId))
+  return storageRuntime.runPromise(idbDeleteEffect(STORE_WORLDS, worldId))
 }
 
 export const buildE3dWorldZipFilename = (snapshot: WorldSnapshot): string => {

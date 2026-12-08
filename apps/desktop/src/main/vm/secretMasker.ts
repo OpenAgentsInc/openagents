@@ -6,8 +6,38 @@
  * `.pypirc`, SSH/AWS/GPG credentials, and private key files remain invisible inside the
  * autonomous Linux guest mount while preserving non-secret workspace edits.
  */
-import fs from "node:fs"
+import { constants as fsConstants } from "node:fs"
+import fsp from "node:fs/promises"
 import path from "node:path"
+import { Effect, FileSystem, ManagedRuntime, Path, PlatformError } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
+
+const secretMaskerRuntime = ManagedRuntime.make(NodePersistenceLayer)
+
+const toFsPlatformError = (
+  method: string,
+  pathOrDescriptor: string,
+  cause: unknown
+): PlatformError.PlatformError => {
+  const code = (cause as { readonly code?: string } | null)?.code
+  const tag: PlatformError.SystemErrorTag =
+    code === "ENOENT"
+      ? "NotFound"
+      : code === "EACCES" || code === "EPERM"
+        ? "PermissionDenied"
+        : code === "EEXIST"
+          ? "AlreadyExists"
+          : "Unknown"
+  return PlatformError.systemError({
+    _tag: tag,
+    module: "FileSystem",
+    method,
+    pathOrDescriptor,
+    description: cause instanceof Error ? cause.message : String(cause),
+    cause
+  })
+}
 
 export const DEFAULT_VIRTIOFS_MOUNT_TAG = "oa_workspace"
 
@@ -149,30 +179,60 @@ export interface VirtioFsHideJsonManifest {
   readonly hiddenRelativePaths: ReadonlyArray<string>
 }
 
-const walkRelativePaths = (
+const walkRelativePathsEffect = (
   rootDir: string,
   curRel = "",
   out: Array<string> = []
-): ReadonlyArray<string> => {
-  const absDir = curRel ? path.join(rootDir, curRel) : rootDir
-  let entries: Array<fs.Dirent> = []
-  try {
-    entries = fs.readdirSync(absDir, { withFileTypes: true })
-  } catch {
+): Effect.Effect<ReadonlyArray<string>, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const absDir = curRel ? pathSvc.join(rootDir, curRel) : rootDir
+    const names = yield* fsSvc.readDirectory(absDir).pipe(
+      Effect.catch((err) => {
+        recordNonFatalError("desktop/secret-masker", err, `read-dir:${absDir}`)
+        return Effect.succeed<ReadonlyArray<string>>([])
+      })
+    )
+    for (const name of names) {
+      if (name === "node_modules" || name === ".git") {
+        continue
+      }
+      const rel = curRel ? `${curRel}/${name}` : name
+      out.push(rel)
+      const entryPath = pathSvc.join(absDir, name)
+      const isDir = yield* Effect.tryPromise({
+        try: async () => (await fsp.lstat(entryPath)).isDirectory(),
+        catch: (err) => toFsPlatformError("lstat", entryPath, err)
+      }).pipe(Effect.catch(() => Effect.succeed(false)))
+      if (isDir) {
+        yield* walkRelativePathsEffect(rootDir, rel, out)
+      }
+    }
     return out
+  })
+
+export const buildVirtioFsHideJsonManifestEffect = (
+  workspaceRoot: string,
+  options?: {
+    readonly mountTag?: string | undefined
+    readonly extraPatterns?: ReadonlyArray<string> | undefined
   }
-  for (const entry of entries) {
-    if (entry.name === "node_modules" || entry.name === ".git") {
-      continue
+): Effect.Effect<VirtioFsHideJsonManifest, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const pathSvc = yield* Path.Path
+    const absRoot = pathSvc.resolve(workspaceRoot)
+    const candidates = yield* walkRelativePathsEffect(absRoot)
+    const hidden = candidates
+      .filter((rel) => isMaskedWorkspaceSecretPath(rel, options?.extraPatterns))
+      .sort()
+    return {
+      version: 1,
+      mountTag: options?.mountTag ?? DEFAULT_VIRTIOFS_MOUNT_TAG,
+      workspaceRoot: absRoot,
+      hiddenRelativePaths: hidden
     }
-    const rel = curRel ? `${curRel}/${entry.name}` : entry.name
-    out.push(rel)
-    if (entry.isDirectory()) {
-      walkRelativePaths(rootDir, rel, out)
-    }
-  }
-  return out
-}
+  })
 
 export const buildVirtioFsHideJsonManifest = (
   workspaceRoot: string,
@@ -180,207 +240,291 @@ export const buildVirtioFsHideJsonManifest = (
     readonly mountTag?: string | undefined
     readonly extraPatterns?: ReadonlyArray<string> | undefined
   }
-): VirtioFsHideJsonManifest => {
-  const absRoot = path.resolve(workspaceRoot)
-  const candidates = walkRelativePaths(absRoot)
-  const hidden = candidates
-    .filter((rel) => isMaskedWorkspaceSecretPath(rel, options?.extraPatterns))
-    .sort()
-  return {
-    version: 1,
-    mountTag: options?.mountTag ?? DEFAULT_VIRTIOFS_MOUNT_TAG,
-    workspaceRoot: absRoot,
-    hiddenRelativePaths: hidden
-  }
-}
+): Promise<VirtioFsHideJsonManifest> =>
+  secretMaskerRuntime.runPromise(buildVirtioFsHideJsonManifestEffect(workspaceRoot, options))
 
-const cloneOrCopyFile = (src: string, dst: string): void => {
-  fs.mkdirSync(path.dirname(dst), { recursive: true })
-  const st = fs.statSync(src)
-  try {
-    fs.copyFileSync(src, dst, fs.constants.COPYFILE_FICLONE)
-  } catch {
-    fs.copyFileSync(src, dst)
-  }
-  fs.chmodSync(dst, st.mode)
-}
+const cloneOrCopyFileEffect = (
+  src: string,
+  dst: string
+): Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    yield* fsSvc.makeDirectory(pathSvc.dirname(dst), { recursive: true })
+    const st = yield* Effect.tryPromise({
+      try: () => fsp.stat(src),
+      catch: (err) => toFsPlatformError("stat", src, err)
+    })
+    yield* Effect.tryPromise({
+      try: () => fsp.copyFile(src, dst, fsConstants.COPYFILE_FICLONE),
+      catch: (err) => toFsPlatformError("copyFile", dst, err)
+    }).pipe(
+      Effect.catch(() =>
+        Effect.tryPromise({
+          try: () => fsp.copyFile(src, dst),
+          catch: (err) => toFsPlatformError("copyFile", dst, err)
+        })
+      )
+    )
+    yield* Effect.tryPromise({
+      try: () => fsp.chmod(dst, st.mode),
+      catch: (err) => toFsPlatformError("chmod", dst, err)
+    })
+  })
 
 export interface MaskedVirtioFsMountView {
   readonly mountPath: string
   readonly hideJsonPath: string
   readonly manifest: VirtioFsHideJsonManifest
-  readonly syncBackToWorkspace: () => ReadonlyArray<string>
+  readonly syncBackToWorkspace: () => Promise<ReadonlyArray<string>>
+  readonly syncBackToWorkspaceEffect: () => Effect.Effect<
+    ReadonlyArray<string>,
+    PlatformError.PlatformError,
+    FileSystem.FileSystem | Path.Path
+  >
   readonly getCumulativeSyncedPaths: () => ReadonlyArray<string>
 }
 
-const isPathWithinRoot = (rootReal: string, candidateReal: string): boolean => {
-  const rel = path.relative(rootReal, candidateReal)
-  return rel === "" || (!rel.startsWith("..") && !path.isAbsolute(rel))
+const isPathWithinRoot = (
+  pathSvc: Path.Path,
+  rootReal: string,
+  candidateReal: string
+): boolean => {
+  const rel = pathSvc.relative(rootReal, candidateReal)
+  return rel === "" || (!rel.startsWith("..") && !pathSvc.isAbsolute(rel))
 }
 
-const isSafeHostSyncTarget = (
+const isSafeHostSyncTargetEffect = (
   absWorkspace: string,
   absWorkspaceReal: string,
   relPath: string
-): boolean => {
-  const normalized = relPath.replace(/\\/g, "/")
-  const segments = normalized.split("/").filter(Boolean)
-  if (segments.length === 0) return false
-  let cur = absWorkspace
-  for (const seg of segments) {
-    if (seg === "." || seg === "..") return false
-    cur = path.join(cur, seg)
-    try {
-      const lst = fs.lstatSync(cur)
-      if (lst.isSymbolicLink()) {
+): Effect.Effect<boolean, never, FileSystem.FileSystem | Path.Path> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const normalized = relPath.replace(/\\/g, "/")
+    const segments = normalized.split("/").filter(Boolean)
+    if (segments.length === 0) return false
+    let cur = absWorkspace
+    for (const seg of segments) {
+      if (seg === "." || seg === "..") return false
+      cur = pathSvc.join(cur, seg)
+      const probe = yield* Effect.tryPromise({
+        try: async () => {
+          const lst = await fsp.lstat(cur)
+          return { exists: true as const, isSymlink: lst.isSymbolicLink() }
+        },
+        catch: (err) => toFsPlatformError("lstat", cur, err)
+      }).pipe(
+        Effect.catch((err) => {
+          if (err.reason._tag === "NotFound") {
+            return Effect.succeed({ exists: false as const, isSymlink: false })
+          }
+          return Effect.fail(err)
+        }),
+        Effect.option
+      )
+      if (probe._tag === "None") {
         return false
       }
-      const realCur = fs.realpathSync(cur)
-      if (!isPathWithinRoot(absWorkspaceReal, realCur)) {
-        return false
-      }
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException)?.code
-      if (code === "ENOENT") {
+      if (!probe.value.exists) {
         break
       }
-      return false
+      if (probe.value.isSymlink) {
+        return false
+      }
+      const realCur = yield* fsSvc.realPath(cur).pipe(Effect.option)
+      if (realCur._tag === "None") {
+        return false
+      }
+      if (!isPathWithinRoot(pathSvc, absWorkspaceReal, realCur.value)) {
+        return false
+      }
     }
-  }
-  return true
-}
+    return true
+  })
 
 /**
  * Stages a selective `VirtioFS` directory share excluding all secret-masked files (`hideJson` pattern)
  * so the Linux micro-VM kernel never receives host credentials over `VirtioFS`.
  */
+export const createMaskedVirtioFsMountViewEffect = (options: {
+  readonly workspaceRoot: string
+  readonly stagingRoot: string
+  readonly mountTag?: string | undefined
+  readonly extraPatterns?: ReadonlyArray<string> | undefined
+}): Effect.Effect<
+  MaskedVirtioFsMountView,
+  PlatformError.PlatformError,
+  FileSystem.FileSystem | Path.Path
+> =>
+  Effect.gen(function*() {
+    const fsSvc = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const absWorkspace = pathSvc.resolve(options.workspaceRoot)
+    const absWorkspaceReal = yield* fsSvc
+      .realPath(absWorkspace)
+      .pipe(Effect.catch(() => Effect.succeed(absWorkspace)))
+    const absStaging = pathSvc.resolve(options.stagingRoot)
+    const mountPath = pathSvc.join(absStaging, "workspace")
+    yield* fsSvc.remove(mountPath, { recursive: true, force: true })
+    yield* fsSvc.makeDirectory(mountPath, { recursive: true })
+
+    const hiddenPaths: Array<string> = []
+
+    const stageTreeEffect = (
+      relDir: string
+    ): Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+      Effect.gen(function*() {
+        const srcDir = relDir ? pathSvc.join(absWorkspace, relDir) : absWorkspace
+        const names = yield* fsSvc.readDirectory(srcDir)
+        for (const name of names) {
+          const relPath = relDir ? `${relDir}/${name}` : name
+          if (name === ".git") {
+            // Never leak `.git` (especially `.git/config` with embedded HTTPS credentials) into guest VMs
+            const gitConfigPath = pathSvc.join(absWorkspace, relPath, "config")
+            const hasGitConfig = yield* fsSvc.exists(gitConfigPath)
+            hiddenPaths.push(hasGitConfig ? `${relPath}/config` : relPath)
+            continue
+          }
+          if (isMaskedWorkspaceSecretPath(relPath, options.extraPatterns)) {
+            hiddenPaths.push(relPath)
+            continue
+          }
+          const srcPath = pathSvc.join(absWorkspace, relPath)
+          const dstPath = pathSvc.join(mountPath, relPath)
+          const lst = yield* Effect.tryPromise({
+            try: () => fsp.lstat(srcPath),
+            catch: (err) => toFsPlatformError("lstat", srcPath, err)
+          })
+          if (lst.isSymbolicLink()) {
+            // Refuse symlinks pointing outside workspace or targeting masked secret paths
+            const linkOk = yield* Effect.gen(function*() {
+              const realTarget = yield* fsSvc.realPath(srcPath)
+              const relFromWs = pathSvc.relative(absWorkspaceReal, realTarget).replace(/\\/g, "/")
+              if (
+                relFromWs.startsWith("..") ||
+                pathSvc.isAbsolute(relFromWs) ||
+                isMaskedWorkspaceSecretPath(relFromWs, options.extraPatterns)
+              ) {
+                return false
+              }
+              const linkTarget = yield* Effect.tryPromise({
+                try: () => fsp.readlink(srcPath),
+                catch: (err) => toFsPlatformError("readlink", srcPath, err)
+              })
+              yield* fsSvc.makeDirectory(pathSvc.dirname(dstPath), { recursive: true })
+              yield* Effect.tryPromise({
+                try: () => fsp.symlink(linkTarget, dstPath),
+                catch: (err) => toFsPlatformError("symlink", dstPath, err)
+              })
+              return true
+            }).pipe(Effect.catch(() => Effect.succeed(false)))
+            if (!linkOk) {
+              hiddenPaths.push(relPath)
+            }
+            continue
+          }
+          if (lst.isDirectory()) {
+            yield* fsSvc.makeDirectory(dstPath, { recursive: true })
+            yield* stageTreeEffect(relPath)
+          } else if (lst.isFile()) {
+            yield* cloneOrCopyFileEffect(srcPath, dstPath)
+          }
+        }
+      })
+
+    yield* stageTreeEffect("")
+    hiddenPaths.sort()
+
+    const manifest: VirtioFsHideJsonManifest = {
+      version: 1,
+      mountTag: options.mountTag ?? DEFAULT_VIRTIOFS_MOUNT_TAG,
+      workspaceRoot: absWorkspace,
+      hiddenRelativePaths: hiddenPaths
+    }
+    const hideJsonPath = pathSvc.join(absStaging, "hide.json")
+    yield* fsSvc.writeFileString(hideJsonPath, JSON.stringify(manifest, null, 2))
+
+    const cumulativeSynced = new Set<string>()
+
+    const syncBackToWorkspaceEffect = (): Effect.Effect<
+      ReadonlyArray<string>,
+      PlatformError.PlatformError,
+      FileSystem.FileSystem | Path.Path
+    > =>
+      Effect.gen(function*() {
+        const synced: Array<string> = []
+        const walkMountEffect = (
+          relDir: string
+        ): Effect.Effect<void, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> =>
+          Effect.gen(function*() {
+            const curMountDir = relDir ? pathSvc.join(mountPath, relDir) : mountPath
+            if (!(yield* fsSvc.exists(curMountDir))) return
+            const names = yield* fsSvc.readDirectory(curMountDir)
+            for (const name of names) {
+              if (name === ".git") {
+                continue
+              }
+              const relPath = relDir ? `${relDir}/${name}` : name
+              const guestFile = pathSvc.join(mountPath, relPath)
+              const lst = yield* Effect.tryPromise({
+                try: () => fsp.lstat(guestFile),
+                catch: (err) => toFsPlatformError("lstat", guestFile, err)
+              })
+              if (lst.isSymbolicLink()) {
+                continue
+              }
+              if (isMaskedWorkspaceSecretPath(relPath, options.extraPatterns)) {
+                // Never allow a guest write to overwrite or plant a masked credential file on the host
+                continue
+              }
+              const safeTarget = yield* isSafeHostSyncTargetEffect(
+                absWorkspace,
+                absWorkspaceReal,
+                relPath
+              )
+              if (!safeTarget) {
+                // Refuse host symlink targets or any parent component traversing a symlink outside absWorkspace
+                continue
+              }
+              const hostFile = pathSvc.join(absWorkspace, relPath)
+              if (lst.isDirectory()) {
+                yield* fsSvc.makeDirectory(hostFile, { recursive: true })
+                yield* walkMountEffect(relPath)
+              } else if (lst.isFile()) {
+                let changed = !(yield* fsSvc.exists(hostFile))
+                if (!changed) {
+                  const gBuf = yield* fsSvc.readFile(guestFile)
+                  const hBuf = yield* fsSvc.readFile(hostFile)
+                  changed = !Buffer.from(gBuf).equals(Buffer.from(hBuf))
+                }
+                if (changed) {
+                  yield* cloneOrCopyFileEffect(guestFile, hostFile)
+                  synced.push(relPath)
+                  cumulativeSynced.add(relPath)
+                }
+              }
+            }
+          })
+        yield* walkMountEffect("")
+        return synced.sort()
+      })
+
+    return {
+      mountPath,
+      hideJsonPath,
+      manifest,
+      syncBackToWorkspaceEffect,
+      syncBackToWorkspace: () => secretMaskerRuntime.runPromise(syncBackToWorkspaceEffect()),
+      getCumulativeSyncedPaths: () => [...cumulativeSynced].sort()
+    }
+  })
+
 export const createMaskedVirtioFsMountView = (options: {
   readonly workspaceRoot: string
   readonly stagingRoot: string
   readonly mountTag?: string | undefined
   readonly extraPatterns?: ReadonlyArray<string> | undefined
-}): MaskedVirtioFsMountView => {
-  const absWorkspace = path.resolve(options.workspaceRoot)
-  let absWorkspaceReal = absWorkspace
-  try {
-    absWorkspaceReal = fs.realpathSync(absWorkspace)
-  } catch {
-    absWorkspaceReal = absWorkspace
-  }
-  const absStaging = path.resolve(options.stagingRoot)
-  const mountPath = path.join(absStaging, "workspace")
-  fs.rmSync(mountPath, { recursive: true, force: true })
-  fs.mkdirSync(mountPath, { recursive: true })
-
-  const hiddenPaths: Array<string> = []
-
-  const stageTree = (relDir: string): void => {
-    const srcDir = relDir ? path.join(absWorkspace, relDir) : absWorkspace
-    for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
-      const relPath = relDir ? `${relDir}/${entry.name}` : entry.name
-      if (entry.name === ".git") {
-        // Never leak `.git` (especially `.git/config` with embedded HTTPS credentials) into guest VMs
-        const gitConfigPath = path.join(absWorkspace, relPath, "config")
-        hiddenPaths.push(fs.existsSync(gitConfigPath) ? `${relPath}/config` : relPath)
-        continue
-      }
-      if (isMaskedWorkspaceSecretPath(relPath, options.extraPatterns)) {
-        hiddenPaths.push(relPath)
-        continue
-      }
-      const srcPath = path.join(absWorkspace, relPath)
-      const dstPath = path.join(mountPath, relPath)
-      if (entry.isSymbolicLink()) {
-        // Refuse symlinks pointing outside workspace or targeting masked secret paths
-        try {
-          const realTarget = fs.realpathSync(srcPath)
-          const relFromWs = path.relative(absWorkspaceReal, realTarget).replace(/\\/g, "/")
-          if (
-            relFromWs.startsWith("..") ||
-            path.isAbsolute(relFromWs) ||
-            isMaskedWorkspaceSecretPath(relFromWs, options.extraPatterns)
-          ) {
-            hiddenPaths.push(relPath)
-            continue
-          }
-          const linkTarget = fs.readlinkSync(srcPath)
-          fs.mkdirSync(path.dirname(dstPath), { recursive: true })
-          fs.symlinkSync(linkTarget, dstPath)
-        } catch {
-          hiddenPaths.push(relPath)
-        }
-        continue
-      }
-      if (entry.isDirectory()) {
-        fs.mkdirSync(dstPath, { recursive: true })
-        stageTree(relPath)
-      } else if (entry.isFile()) {
-        cloneOrCopyFile(srcPath, dstPath)
-      }
-    }
-  }
-
-  stageTree("")
-  hiddenPaths.sort()
-
-  const manifest: VirtioFsHideJsonManifest = {
-    version: 1,
-    mountTag: options.mountTag ?? DEFAULT_VIRTIOFS_MOUNT_TAG,
-    workspaceRoot: absWorkspace,
-    hiddenRelativePaths: hiddenPaths
-  }
-  const hideJsonPath = path.join(absStaging, "hide.json")
-  fs.writeFileSync(hideJsonPath, JSON.stringify(manifest, null, 2), "utf8")
-
-  const cumulativeSynced = new Set<string>()
-
-  const syncBackToWorkspace = (): ReadonlyArray<string> => {
-    const synced: Array<string> = []
-    const walkMount = (relDir: string): void => {
-      const curMountDir = relDir ? path.join(mountPath, relDir) : mountPath
-      if (!fs.existsSync(curMountDir)) return
-      for (const entry of fs.readdirSync(curMountDir, { withFileTypes: true })) {
-        if (entry.isSymbolicLink() || entry.name === ".git") {
-          continue
-        }
-        const relPath = relDir ? `${relDir}/${entry.name}` : entry.name
-        if (isMaskedWorkspaceSecretPath(relPath, options.extraPatterns)) {
-          // Never allow a guest write to overwrite or plant a masked credential file on the host
-          continue
-        }
-        if (!isSafeHostSyncTarget(absWorkspace, absWorkspaceReal, relPath)) {
-          // Refuse host symlink targets or any parent component traversing a symlink outside absWorkspace
-          continue
-        }
-        const guestFile = path.join(mountPath, relPath)
-        const hostFile = path.join(absWorkspace, relPath)
-        if (entry.isDirectory()) {
-          fs.mkdirSync(hostFile, { recursive: true })
-          walkMount(relPath)
-        } else if (entry.isFile()) {
-          let changed = !fs.existsSync(hostFile)
-          if (!changed) {
-            const gBuf = fs.readFileSync(guestFile)
-            const hBuf = fs.readFileSync(hostFile)
-            changed = !gBuf.equals(hBuf)
-          }
-          if (changed) {
-            cloneOrCopyFile(guestFile, hostFile)
-            synced.push(relPath)
-            cumulativeSynced.add(relPath)
-          }
-        }
-      }
-    }
-    walkMount("")
-    return synced.sort()
-  }
-
-  return {
-    mountPath,
-    hideJsonPath,
-    manifest,
-    syncBackToWorkspace,
-    getCumulativeSyncedPaths: () => [...cumulativeSynced].sort()
-  }
-}
+}): Promise<MaskedVirtioFsMountView> =>
+  secretMaskerRuntime.runPromise(createMaskedVirtioFsMountViewEffect(options))

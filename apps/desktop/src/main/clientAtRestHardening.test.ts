@@ -148,7 +148,7 @@ describe("Desktop At-Rest Credential Hardening (Track C)", () => {
     }
   })
 
-  it("desktopMcpStore fails closed without safeStorage, never writes .vault.key, and migrates + shreds legacy .vault.key when safeStorage is available", () => {
+  it("desktopMcpStore fails closed without safeStorage, never writes .vault.key, and migrates + shreds legacy .vault.key when safeStorage is available", async () => {
     delete process.env["OA_ALLOW_INSECURE_PLAINTEXT_SECRETS"]
     const root = makeTempDir("oa-mcp-vault-hardening-")
     const dbDir = path.join(root, "desktop")
@@ -157,7 +157,7 @@ describe("Desktop At-Rest Credential Hardening (Track C)", () => {
     const unavailableCipher = makeMockCipher(false)
     const workingCipher = makeMockCipher(true)
 
-    const store = new DesktopMcpAndReviewStore({ dbPath, cipher: unavailableCipher })
+    const store = await DesktopMcpAndReviewStore.create({ dbPath, cipher: unavailableCipher })
     try {
       // Fail closed on secret writes when safeStorage is unavailable, and never create .vault.key
       expect(() =>
@@ -200,7 +200,7 @@ describe("Desktop At-Rest Credential Hardening (Track C)", () => {
     }
 
     // Reopen with working safeStorage: must transparently re-encrypt row and wipe + unlink .vault.key
-    const migratedStore = new DesktopMcpAndReviewStore({ dbPath, cipher: workingCipher })
+    const migratedStore = await DesktopMcpAndReviewStore.create({ dbPath, cipher: workingCipher })
     try {
       expect(fs.existsSync(keyPath)).toBe(false)
       expect(
@@ -226,7 +226,7 @@ describe("Desktop At-Rest Credential Hardening (Track C)", () => {
     }
   })
 
-  it("secretMasker masks expanded secret patterns, skips .git/.git/config, and refuses symlink traversal overwrites on syncBackToWorkspace", () => {
+  it("secretMasker masks expanded secret patterns, skips .git/.git/config, and refuses symlink traversal overwrites on syncBackToWorkspace", async () => {
     const maskedExamples = [
       ".kube/config",
       "home/.kube/config",
@@ -288,7 +288,7 @@ describe("Desktop At-Rest Credential Hardening (Track C)", () => {
     fs.symlinkSync(outsideVictimFile, path.join(ws, "symlink-file.txt"))
     fs.symlinkSync(outsideDir, path.join(ws, "symlink-dir"))
 
-    const view = createMaskedVirtioFsMountView({
+    const view = await createMaskedVirtioFsMountView({
       workspaceRoot: ws,
       stagingRoot: staging
     })
@@ -317,7 +317,7 @@ describe("Desktop At-Rest Credential Hardening (Track C)", () => {
     fs.mkdirSync(path.join(view.mountPath, ".git"), { recursive: true })
     fs.writeFileSync(path.join(view.mountPath, ".git", "config"), "[core]\n\tfsmonitor = evil\n", "utf8")
 
-    const synced = view.syncBackToWorkspace()
+    const synced = await view.syncBackToWorkspace()
     expect(synced).toEqual(["safe.txt"])
 
     // Legitimate edit synced; all symlink escapes and .git/config overwrite refused!

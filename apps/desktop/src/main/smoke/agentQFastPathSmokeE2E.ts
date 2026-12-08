@@ -9,6 +9,7 @@ import {
   AGENT_Q_MODEL_OPTION_ID,
   AgentQClient
 } from "@openagentsinc/agent"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import type { DesktopRuntime } from "../desktopRuntime.ts"
 
 const execFileAsync = promisify(execFile)
@@ -441,7 +442,7 @@ export async function runAgentQFastPathPackagedE2E(
       addedRuleOk = addJson.ok === true
 
       // Hit newly added rule via OpenAI-compatible `/v1/chat/completions`
-      const oaiResp = await fetch(`${client.baseUrl}/v1/chat/completions`, {
+      const oaiResp = await defaultApiHttpBoundary.fetch(`${client.baseUrl}/v1/chat/completions`, {
         method: "POST",
         headers: {
           authorization: `Bearer ${client.bearerToken}`,
@@ -454,7 +455,7 @@ export async function runAgentQFastPathPackagedE2E(
           cwd: smokeWs,
           messages: [{ role: "user", content: "standup time?" }]
         }),
-        signal: AbortSignal.timeout(15_000)
+        timeoutMs: 15_000
       })
       if (oaiResp.ok) {
         const oaiJson = (await oaiResp.json()) as {
@@ -473,7 +474,7 @@ export async function runAgentQFastPathPackagedE2E(
 
       // Verify MCP `/mcp/openagents` fast-path tools
       const callMcp = async (name: string, args: Record<string, unknown>) => {
-        const resp = await fetch(`${client.baseUrl}/mcp/openagents`, {
+        const resp = await defaultApiHttpBoundary.fetch(`${client.baseUrl}/mcp/openagents`, {
           method: "POST",
           headers: {
             authorization: `Bearer ${client.bearerToken}`,
@@ -485,7 +486,7 @@ export async function runAgentQFastPathPackagedE2E(
             method: "tools/call",
             params: { name, arguments: args }
           }),
-          signal: AbortSignal.timeout(15_000)
+          timeoutMs: 15_000
         })
         const json = (await resp.json()) as Record<string, unknown>
         const result = json["result"] as Record<string, unknown> | undefined

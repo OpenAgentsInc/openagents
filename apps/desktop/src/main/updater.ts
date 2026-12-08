@@ -4,7 +4,9 @@ import electronUpdater from "electron-updater"
 import os from "node:os"
 import path from "node:path"
 import type { QuitScope } from "@openagentsinc/agent"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import { getDesktopLogger } from "./logging.ts"
 import { isSmokeExitEnabled } from "./smoke/smokeEnv.ts"
 import {
   bundlePathFromExecutable,
@@ -103,7 +105,7 @@ async function checkDevMainManifest(manual: boolean): Promise<boolean> {
   if (buildIdentity.channel !== "dev" || !buildIdentity.commit) return false
   const url = `${DEFAULT_CLOUD_ORIGIN}/api/updates/manifest?app=desktop-bare&channel=dev&platform=${buildIdentity.platform}&arch=${buildIdentity.arch}`
   try {
-    const resp = await fetch(url, { headers: { accept: "application/json" } })
+    const resp = await defaultApiHttpBoundary.fetch(url, { headers: { accept: "application/json" } })
     if (!resp.ok) return false
     const manifest = (await resp.json()) as DesktopManifestPayload
     const evaluated = evaluateDesktopManifestUpdate(buildIdentity, manifest)
@@ -143,7 +145,7 @@ function handleUpdaterFailure(err: unknown): void {
   const formatted = formatUpdaterError(err)
   const wasManual = manualCheckInFlight
   manualCheckInFlight = false
-  console.warn("[updater] check failed:", formatted.message)
+  getDesktopLogger().warn("updater", `check failed: ${formatted.message}`)
 
   // Background startup checks and unpublished update feeds (404) must fail silently
   // without cluttering the sidebar with an error banner.

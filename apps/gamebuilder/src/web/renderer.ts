@@ -5,7 +5,8 @@
  * Refactored onto a single root `ManagedRuntime` + `Effect.fn` pipelines (#14500).
  */
 
-import { Effect, Exit, Layer, ManagedRuntime, Scope } from "effect"
+import { Duration, Effect, Exit, Layer, ManagedRuntime, Scope } from "effect"
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import {
   BoxGeometry,
   BrowserCanvasLayer,
@@ -166,14 +167,29 @@ export class GameBuilderViewportRenderer {
       gpu.uploadGeometry(buildPlayerAvatarGeometry([0.92, 0.94, 0.98, 1.0]))
     )
 
-    const glbBytes = yield* Effect.tryPromise({
-      try: async () => {
-        const resp = await fetch(botGlbPath, { signal: AbortSignal.timeout(3500) })
-        if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
-        return new Uint8Array(await resp.arrayBuffer())
-      },
-      catch: (err) => (err instanceof Error ? err.message : String(err))
-    }).pipe(Effect.catch(() => Effect.sync(() => buildUtilityBotGlbBytes())))
+    const resolvedBotUrl = /^https?:\/\//i.test(botGlbPath)
+      ? botGlbPath
+      : typeof window !== "undefined" &&
+          window.location?.origin &&
+          window.location.origin !== "null"
+        ? `${window.location.origin}${botGlbPath.startsWith("/") ? botGlbPath : `/${botGlbPath}`}`
+        : `http://localhost${botGlbPath.startsWith("/") ? botGlbPath : `/${botGlbPath}`}`
+
+    const glbBytes = yield* Effect.gen(function*() {
+      const http = yield* HttpClient.HttpClient
+      const res = yield* http.execute(HttpClientRequest.get(resolvedBotUrl)).pipe(
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false)
+      )
+      if (res.status < 200 || res.status >= 300) {
+        return yield* Effect.fail(`HTTP ${res.status}`)
+      }
+      const ab = yield* res.arrayBuffer
+      return new Uint8Array(ab)
+    }).pipe(
+      Effect.timeout(Duration.millis(3500)),
+      Effect.provide(FetchHttpClient.layer),
+      Effect.catch(() => Effect.sync(() => buildUtilityBotGlbBytes()))
+    )
 
     const parsedBot = yield* parseGlbToGeometryData(glbBytes, botGlbPath)
     this.botGeo = yield* scoped(gpu.uploadGeometry(parsedBot.geometry))

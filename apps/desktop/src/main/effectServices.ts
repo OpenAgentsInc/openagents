@@ -1,5 +1,6 @@
 // Firm reason: 6 (Scoped Effect v4 Context.Service & Layer.effect bindings for Electron main managers #14507).
 import { Context, Effect, Layer } from "effect"
+import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import type { Duplex } from "node:stream"
 import { DesktopArtifactStore, OffThreadArtifactRewriter } from "./artifacts/artifactProtocol.ts"
 import { DesktopAuthManager, type DesktopAuthManagerOptions } from "./auth.ts"
@@ -119,10 +120,10 @@ export const makeDesktopMcpStoreLayer = (
   Layer.effect(
     DesktopMcpStoreService,
     Effect.acquireRelease(
-      Effect.try({
-        try: () => new DesktopMcpAndReviewStore(options),
-        catch: (err) => toServiceError("DesktopMcpAndReviewStore", err)
-      }),
+      DesktopMcpAndReviewStore.createEffect(options).pipe(
+        Effect.provide(NodePersistenceLayer),
+        Effect.mapError((err) => toServiceError("DesktopMcpAndReviewStore", err))
+      ),
       (store) =>
         Effect.sync(() => {
           store.close()

@@ -14,7 +14,7 @@ import {
 } from "./security/artifactFrameAndTls.ts"
 
 describe("Desktop MCP SQLite Store, Out-of-Process Artifacts, CDP AX Snapshot & Virtualized Diffs (#14345)", () => {
-  it("persists MCP servers, per-repository exclusions with monotonic revisions, and diff comments in 0600 SQLite", () => {
+  it("persists MCP servers, per-repository exclusions with monotonic revisions, and diff comments in 0600 SQLite", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-desktop-mcp-store-"))
     const dbPath = path.join(tmp, "mcp-and-reviews.sqlite")
     const repoA = path.join(tmp, "repo-a")
@@ -22,7 +22,7 @@ describe("Desktop MCP SQLite Store, Out-of-Process Artifacts, CDP AX Snapshot & 
     fs.mkdirSync(repoA, { recursive: true })
     fs.mkdirSync(repoB, { recursive: true })
 
-    const store = new DesktopMcpAndReviewStore({ dbPath })
+    const store = await DesktopMcpAndReviewStore.create({ dbPath })
     try {
       const mode = fs.statSync(dbPath).mode & 0o777
       expect(mode).toBe(0o600)

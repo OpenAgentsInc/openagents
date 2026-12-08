@@ -4,13 +4,15 @@ import "@openagentsinc/ui/styles/tokens-standalone.css"
 // The kit does not export its primitives sheet on its own yet, so this reads it by path.
 import "@openagentsinc/ui/styles/darklit-primitives.css"
 import "./styles.css"
-import { Effect, Scope } from "effect"
+import { Effect, Layer, ManagedRuntime, Scope } from "effect"
 import { UnifiedControls } from "./controls.ts"
 import { getRawNativeHostBridge, importWorldZipViaHost } from "./native-bridge.ts"
 import { GameBuilderViewportRenderer } from "./renderer.ts"
 import { GameBuilderClientSession, fetchRuntimeContentPack } from "./client-session.ts"
 import { uploadCustomGlbAssetApi } from "./ui/CustomModsSection.ts"
 import { mountGameBuilderHud } from "./ui/HudApp.ts"
+
+const mainRuntime = ManagedRuntime.make(Layer.empty)
 
 const boot = async () => {
   const canvas = document.getElementById("viewport") as HTMLCanvasElement
@@ -100,16 +102,18 @@ const boot = async () => {
     fileInput.click()
   }
 
-  const hudScope = Effect.runSync(Scope.make())
-  const hud = await Effect.runPromise(
-    mountGameBuilderHud(
-      hudRoot,
-      session,
-      controls,
-      triggerImportZip,
-      hudScope,
-      () => glbInput.click()
-    )
+  const hud = await mainRuntime.runPromise(
+    Effect.gen(function*() {
+      const hudScope = yield* Scope.make()
+      return yield* mountGameBuilderHud(
+        hudRoot,
+        session,
+        controls,
+        triggerImportZip,
+        hudScope,
+        () => glbInput.click()
+      )
+    })
   )
 
   session.subscribe(() => {
@@ -204,7 +208,7 @@ const boot = async () => {
 }
 
 void boot().catch((err) => {
-  console.error("[openagents-gamebuilder] boot failed:", err)
+  void mainRuntime.runPromise(Effect.logError("[openagents-gamebuilder] boot failed", err))
   const root = document.getElementById("hud-root")
   if (root) {
     const ring = document.createElement("span")

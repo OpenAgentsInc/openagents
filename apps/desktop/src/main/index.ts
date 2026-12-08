@@ -5,6 +5,7 @@ import {
   validateIdeInvokePayload,
   type DesktopInitialState
 } from "../shared/ipc.ts"
+import { getDesktopLogger } from "./logging.ts"
 import { prewarmLoginShellEnvOffThread } from "./shell-env.ts"
 import { consumeDesktopSmokeEnv, isSmokeExitEnabled } from "./smoke/smokeEnv.ts"
 import { loadPersistedCwdState } from "./state.ts"
@@ -165,10 +166,9 @@ if (!gotSingleInstanceLock) {
     desktop.bootstrapDesktop(pendingDeepLinks.splice(0, pendingDeepLinks.length))
     resolveDesktopReady(desktop)
   }).catch((err: unknown) => {
-    console.error(
-      "OpenAgents Desktop failed to boot:",
-      err instanceof Error ? (err.stack ?? err.message) : String(err)
-    )
+    const detail = err instanceof Error ? (err.stack ?? err.message) : String(err)
+    getDesktopLogger().error("boot", `OpenAgents Desktop failed to boot: ${detail}`)
+    process.stderr.write(`OpenAgents Desktop failed to boot: ${detail}\n`)
     if (isSmokeExitEnabled()) {
       app.exit(1)
     }

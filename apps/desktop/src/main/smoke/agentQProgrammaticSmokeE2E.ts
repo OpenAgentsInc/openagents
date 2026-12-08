@@ -9,6 +9,7 @@ import {
   AGENT_Q_MODEL_OPTION_ID,
   AgentQClient
 } from "@openagentsinc/agent"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import type { DesktopRuntime } from "../desktopRuntime.ts"
 
 const execFileAsync = promisify(execFile)
@@ -306,7 +307,7 @@ export async function runAgentQPackagedProgrammaticE2E(
     }
 
     // ── 4. OpenAI-Compatible `/v1/chat/completions` (`stream: true`) ──
-    const oaiStreamResp = await fetch(`${client.baseUrl}/v1/chat/completions`, {
+    const oaiStreamResp = await defaultApiHttpBoundary.fetch(`${client.baseUrl}/v1/chat/completions`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${client.bearerToken}`,
@@ -319,7 +320,7 @@ export async function runAgentQPackagedProgrammaticE2E(
         cwd: smokeWs,
         messages: [{ role: "user", content: "Reply with the single word READY." }]
       }),
-      signal: AbortSignal.timeout(45_000)
+      timeoutMs: 45_000
     })
     let oaiStreamedContent = ""
     let oaiChunks = 0
@@ -342,7 +343,7 @@ export async function runAgentQPackagedProgrammaticE2E(
 
     // ── 5. Loopback MCP `/mcp/openagents` (`ListModels`, `CreateSession`, `WaitForSessions`, `ListSessionMessages`, `GetAgentQLedger`) ──
     const callMcp = async (name: string, args: Record<string, unknown>) => {
-      const resp = await fetch(`${client.baseUrl}/mcp/openagents`, {
+      const resp = await defaultApiHttpBoundary.fetch(`${client.baseUrl}/mcp/openagents`, {
         method: "POST",
         headers: {
           authorization: `Bearer ${client.bearerToken}`,
@@ -354,7 +355,7 @@ export async function runAgentQPackagedProgrammaticE2E(
           method: "tools/call",
           params: { name, arguments: args }
         }),
-        signal: AbortSignal.timeout(55_000)
+        timeoutMs: 55_000
       })
       const json = (await resp.json()) as Record<string, unknown>
       const result = json["result"] as Record<string, unknown> | undefined

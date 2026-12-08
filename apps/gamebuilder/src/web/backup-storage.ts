@@ -3,6 +3,8 @@
  * bridge (`~/.openagents/worlds/`), offline cloud backup sync, and backup API client.
  */
 
+import { Data, Effect, FileSystem, Layer, ManagedRuntime, Path, PlatformError } from "effect"
+import { recordNonFatalError } from "../nonfatal.ts"
 import { migrateWorldSnapshot, type WorldSnapshot } from "@openagentsinc/worlds"
 
 export type BackupReason =
@@ -87,7 +89,10 @@ export const getStoragePersistenceStatus = async (): Promise<StoragePersistenceS
         : false
     const est =
       typeof navigator.storage.estimate === "function"
-        ? await navigator.storage.estimate().catch(() => undefined)
+        ? await navigator.storage.estimate().catch((err) => {
+            recordNonFatalError("gamebuilder/backup-storage", err, "storage-estimate")
+            return undefined
+          })
         : undefined
     return {
       supported: true,
@@ -118,7 +123,10 @@ export const requestPersistentStorage = async (): Promise<StoragePersistenceStat
     }
     const est =
       typeof navigator.storage.estimate === "function"
-        ? await navigator.storage.estimate().catch(() => undefined)
+        ? await navigator.storage.estimate().catch((err) => {
+            recordNonFatalError("gamebuilder/backup-storage", err, "storage-estimate")
+            return undefined
+          })
         : undefined
     return {
       supported: true,
@@ -131,104 +139,174 @@ export const requestPersistentStorage = async (): Promise<StoragePersistenceStat
   }
 }
 
-export interface FilesystemAdapter {
-  readonly mkdirSync: (dirPath: string, options: { readonly recursive: true }) => void
-  readonly writeFileSync: (filePath: string, data: string, encoding: "utf8") => void
-  readonly renameSync: (oldPath: string, newPath: string) => void
-  readonly readFileSync: (filePath: string, encoding: "utf8") => string
-  readonly readdirSync: (dirPath: string) => ReadonlyArray<string>
-  readonly existsSync: (filePath: string) => boolean
-  readonly rmSync: (filePath: string, options: { readonly force: true }) => void
-  readonly join: (...parts: ReadonlyArray<string>) => string
-}
-
 const sanitizeFileKey = (raw: string): string => {
   const safe = raw.replace(/[^a-zA-Z0-9._-]+/g, "_").replace(/^\.+/, "_")
   return safe || "item"
 }
 
+class BackupStorageParseError extends Data.TaggedError("BackupStorageParseError")<{
+  readonly cause: unknown
+}> {}
+
+const toFsSystemError = (
+  method: string,
+  pathOrDescriptor: string,
+  cause: unknown
+): PlatformError.PlatformError => {
+  const code = (cause as { readonly code?: string } | null)?.code
+  const tag: PlatformError.SystemErrorTag =
+    code === "ENOENT"
+      ? "NotFound"
+      : code === "EACCES" || code === "EPERM"
+        ? "PermissionDenied"
+        : code === "EEXIST"
+          ? "AlreadyExists"
+          : "Unknown"
+  return PlatformError.systemError({
+    _tag: tag,
+    module: "FileSystem",
+    method,
+    pathOrDescriptor,
+    description: cause instanceof Error ? cause.message : String(cause),
+    cause
+  })
+}
+
 /**
- * Pure filesystem-backed `NativeWorldStorageBridge` using atomic temp-file + rename writes
- * so abrupt app exits or reinstalls never corrupt saved worlds.
+ * Pure Effect `FileSystem` + `Path`-backed `NativeWorldStorageBridge` using atomic
+ * temp-file + rename writes so abrupt app exits or reinstalls never corrupt saved worlds.
  */
 export const createFilesystemWorldStorage = (
-  fsOps: FilesystemAdapter,
+  persistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path>,
   baseDir: string
 ): NativeWorldStorageBridge => {
-  const worldsDir = fsOps.join(baseDir, "worlds")
-  const metaDir = fsOps.join(baseDir, "meta")
+  const runtime = ManagedRuntime.make(persistenceLayer)
 
-  const ensureDirs = () => {
-    fsOps.mkdirSync(worldsDir, { recursive: true })
-    fsOps.mkdirSync(metaDir, { recursive: true })
-  }
+  const ensureDirsEffect = Effect.gen(function*() {
+    const fs = yield* FileSystem.FileSystem
+    const pathSvc = yield* Path.Path
+    const worldsDir = pathSvc.join(baseDir, "worlds")
+    const metaDir = pathSvc.join(baseDir, "meta")
+    yield* fs.makeDirectory(worldsDir, { recursive: true })
+    yield* fs.makeDirectory(metaDir, { recursive: true })
+    return { worldsDir, metaDir }
+  })
 
-  const writeAtomicJson = (targetPath: string, value: unknown) => {
-    const tmpPath = `${targetPath}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`
-    fsOps.writeFileSync(tmpPath, JSON.stringify(value, null, 2), "utf8")
-    fsOps.renameSync(tmpPath, targetPath)
-  }
-
-  ensureDirs()
+  const writeAtomicJsonEffect = (targetPath: string, value: unknown) =>
+    Effect.gen(function*() {
+      const fs = yield* FileSystem.FileSystem
+      const tmpPath = `${targetPath}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`
+      yield* fs.writeFileString(tmpPath, JSON.stringify(value, null, 2))
+      yield* fs.rename(tmpPath, targetPath)
+    })
 
   return {
     kind: "filesystem",
     baseDir,
-    saveWorld: async (entry) => {
-      ensureDirs()
-      const file = fsOps.join(worldsDir, `${sanitizeFileKey(entry.worldId)}.json`)
-      writeAtomicJson(file, entry)
-    },
-    loadWorld: async (worldId) => {
-      const file = fsOps.join(worldsDir, `${sanitizeFileKey(worldId)}.json`)
-      if (!fsOps.existsSync(file)) return null
-      const parsed = JSON.parse(fsOps.readFileSync(file, "utf8")) as Partial<StoredWorldEntry>
-      if (!parsed.snapshot) return null
-      return migrateWorldSnapshot(parsed.snapshot).snapshot
-    },
-    listWorlds: async () => {
-      if (!fsOps.existsSync(worldsDir)) return []
-      const files = fsOps.readdirSync(worldsDir)
-      const out: Array<StoredWorldEntry> = []
-      for (const name of files) {
-        if (!name.endsWith(".json")) continue
-        try {
-          const raw = fsOps.readFileSync(fsOps.join(worldsDir, name), "utf8")
+    saveWorld: (entry) =>
+      runtime.runPromise(
+        Effect.gen(function*() {
+          const pathSvc = yield* Path.Path
+          const { worldsDir } = yield* ensureDirsEffect
+          const file = pathSvc.join(worldsDir, `${sanitizeFileKey(entry.worldId)}.json`)
+          yield* writeAtomicJsonEffect(file, entry)
+        })
+      ),
+    loadWorld: (worldId) =>
+      runtime.runPromise(
+        Effect.gen(function*() {
+          const fs = yield* FileSystem.FileSystem
+          const pathSvc = yield* Path.Path
+          const file = pathSvc.join(baseDir, "worlds", `${sanitizeFileKey(worldId)}.json`)
+          if (!(yield* fs.exists(file))) return null
+          const raw = yield* fs.readFileString(file)
           const parsed = JSON.parse(raw) as Partial<StoredWorldEntry>
-          if (!parsed.snapshot) continue
-          const migrated = migrateWorldSnapshot(parsed.snapshot).snapshot
-          out.push({
-            worldId: parsed.worldId ?? migrated.manifest.worldId,
-            updatedAtMs: typeof parsed.updatedAtMs === "number" ? parsed.updatedAtMs : migrated.manifest.updatedAtMs,
-            snapshot: migrated
-          })
-        } catch {
-          // Skip unreadable temp/corrupt entries without losing healthy worlds
-        }
-      }
-      return out.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
-    },
-    deleteWorld: async (worldId) => {
-      const file = fsOps.join(worldsDir, `${sanitizeFileKey(worldId)}.json`)
-      if (fsOps.existsSync(file)) {
-        fsOps.rmSync(file, { force: true })
-      }
-    },
-    getMeta: async <T>(key: string): Promise<T | null> => {
-      const file = fsOps.join(metaDir, `${sanitizeFileKey(key)}.json`)
-      if (!fsOps.existsSync(file)) return null
-      try {
-        const parsed = JSON.parse(fsOps.readFileSync(file, "utf8")) as { value?: T }
-        return parsed.value ?? null
-      } catch {
-        return null
-      }
-    },
-    setMeta: async (key: string, value: unknown): Promise<void> => {
-      ensureDirs()
-      const file = fsOps.join(metaDir, `${sanitizeFileKey(key)}.json`)
-      writeAtomicJson(file, { key, value, updatedAtMs: Date.now() })
-    }
+          if (!parsed.snapshot) return null
+          return migrateWorldSnapshot(parsed.snapshot).snapshot
+        })
+      ),
+    listWorlds: () =>
+      runtime.runPromise(
+        Effect.gen(function*() {
+          const fs = yield* FileSystem.FileSystem
+          const pathSvc = yield* Path.Path
+          const worldsDir = pathSvc.join(baseDir, "worlds")
+          if (!(yield* fs.exists(worldsDir))) return []
+          const files = yield* fs.readDirectory(worldsDir)
+          const out: Array<StoredWorldEntry> = []
+          for (const name of files) {
+            if (!name.endsWith(".json")) continue
+            const entry = yield* fs.readFileString(pathSvc.join(worldsDir, name)).pipe(
+              Effect.flatMap((raw) =>
+                Effect.try({
+                  try: () => {
+                    const parsed = JSON.parse(raw) as Partial<StoredWorldEntry>
+                    if (!parsed.snapshot) return null
+                    const migrated = migrateWorldSnapshot(parsed.snapshot).snapshot
+                    return {
+                      worldId: parsed.worldId ?? migrated.manifest.worldId,
+                      updatedAtMs:
+                        typeof parsed.updatedAtMs === "number"
+                          ? parsed.updatedAtMs
+                          : migrated.manifest.updatedAtMs,
+                      snapshot: migrated
+                    } satisfies StoredWorldEntry
+                  },
+                  catch: (cause) => new BackupStorageParseError({ cause })
+                })
+              ),
+              Effect.catch((err) => {
+                // Skip unreadable temp/corrupt entries without losing healthy worlds
+                recordNonFatalError("gamebuilder/backup-storage", err, `list-world:${name}`)
+                return Effect.succeed(null)
+              })
+            )
+            if (entry) out.push(entry)
+          }
+          return out.sort((a, b) => b.updatedAtMs - a.updatedAtMs)
+        })
+      ),
+    deleteWorld: (worldId) =>
+      runtime.runPromise(
+        Effect.gen(function*() {
+          const fs = yield* FileSystem.FileSystem
+          const pathSvc = yield* Path.Path
+          const file = pathSvc.join(baseDir, "worlds", `${sanitizeFileKey(worldId)}.json`)
+          if (yield* fs.exists(file)) {
+            yield* fs.remove(file, { force: true })
+          }
+        })
+      ),
+    getMeta: <T>(key: string): Promise<T | null> =>
+      runtime.runPromise(
+        Effect.gen(function*() {
+          const fs = yield* FileSystem.FileSystem
+          const pathSvc = yield* Path.Path
+          const file = pathSvc.join(baseDir, "meta", `${sanitizeFileKey(key)}.json`)
+          if (!(yield* fs.exists(file))) return null
+          return yield* fs.readFileString(file).pipe(
+            Effect.flatMap((raw) =>
+              Effect.try({
+                try: () => (JSON.parse(raw) as { value?: T }).value ?? null,
+                catch: (cause) => new BackupStorageParseError({ cause })
+              })
+            ),
+            Effect.catch((err) => {
+              recordNonFatalError("gamebuilder/backup-storage", err, `get-meta:${key}`)
+              return Effect.succeed(null)
+            })
+          )
+        })
+      ),
+    setMeta: (key: string, value: unknown): Promise<void> =>
+      runtime.runPromise(
+        Effect.gen(function*() {
+          const pathSvc = yield* Path.Path
+          const { metaDir } = yield* ensureDirsEffect
+          const file = pathSvc.join(metaDir, `${sanitizeFileKey(key)}.json`)
+          yield* writeAtomicJsonEffect(file, { key, value, updatedAtMs: Date.now() })
+        })
+      )
   }
 }
 
@@ -239,30 +317,73 @@ const loadNodeBuiltin = async <T>(builtinName: string): Promise<T> => {
 
 /**
  * Creates a reinstall-safe Node/Electron filesystem world store rooted at
- * `~/.openagents/worlds/` (or `overrideDir` if specified).
+ * `~/.openagents/worlds/` (or `overrideDir` if specified) backed by Effect
+ * `FileSystem` & `Path`.
  */
 export const createNodeFilesystemWorldStorage = async (
   overrideDir?: string
 ): Promise<NativeWorldStorageBridge> => {
-  const [fsMod, osMod, pathMod] = await Promise.all([
-    loadNodeBuiltin<typeof import("node:fs")>("fs"),
+  const [fsp, osMod, pathMod] = await Promise.all([
+    loadNodeBuiltin<typeof import("node:fs/promises")>("fs/promises"),
     loadNodeBuiltin<typeof import("node:os")>("os"),
     loadNodeBuiltin<typeof import("node:path")>("path")
   ])
   const baseDir = overrideDir ?? pathMod.join(osMod.homedir(), ".openagents", "worlds")
-  return createFilesystemWorldStorage(
-    {
-      mkdirSync: (p, opts) => fsMod.mkdirSync(p, opts),
-      writeFileSync: (p, data, enc) => fsMod.writeFileSync(p, data, enc),
-      renameSync: (oldP, newP) => fsMod.renameSync(oldP, newP),
-      readFileSync: (p, enc) => fsMod.readFileSync(p, enc),
-      readdirSync: (p) => fsMod.readdirSync(p),
-      existsSync: (p) => fsMod.existsSync(p),
-      rmSync: (p, opts) => fsMod.rmSync(p, opts),
-      join: (...parts) => pathMod.join(...parts)
-    },
-    baseDir
+  const nodeFs: FileSystem.FileSystem = FileSystem.makeNoop({
+    exists: (p) =>
+      Effect.promise(() =>
+        fsp
+          .access(p)
+          .then(() => true)
+          .catch(() => false)
+      ),
+    readFileString: (p, encoding) =>
+      Effect.tryPromise({
+        try: () => fsp.readFile(p, { encoding: (encoding as BufferEncoding | undefined) ?? "utf8" }),
+        catch: (cause) => toFsSystemError("readFileString", p, cause)
+      }),
+    writeFileString: (p, data) =>
+      Effect.tryPromise({
+        try: () => fsp.writeFile(p, data, "utf8"),
+        catch: (cause) => toFsSystemError("writeFileString", p, cause)
+      }),
+    makeDirectory: (p, options) =>
+      Effect.tryPromise({
+        try: async () => {
+          await fsp.mkdir(p, {
+            recursive: options?.recursive ?? false,
+            ...(options?.mode !== undefined ? { mode: options.mode } : {})
+          })
+        },
+        catch: (cause) => toFsSystemError("makeDirectory", p, cause)
+      }),
+    readDirectory: (p) =>
+      Effect.tryPromise({
+        try: () => fsp.readdir(p),
+        catch: (cause) => toFsSystemError("readDirectory", p, cause)
+      }),
+    remove: (p, options) =>
+      Effect.tryPromise({
+        try: () =>
+          fsp.rm(p, {
+            recursive: options?.recursive ?? false,
+            force: options?.force ?? false
+          }),
+        catch: (cause) => toFsSystemError("remove", p, cause)
+      }),
+    rename: (oldPath, newPath) =>
+      Effect.tryPromise({
+        try: () => fsp.rename(oldPath, newPath),
+        catch: (cause) => toFsSystemError("rename", oldPath, cause)
+      })
+  })
+  const persistenceLayer = Layer.mergeAll(
+    Layer.succeed(FileSystem.FileSystem, nodeFs),
+    Path.layer
   )
+  await fsp.mkdir(pathMod.join(baseDir, "worlds"), { recursive: true })
+  await fsp.mkdir(pathMod.join(baseDir, "meta"), { recursive: true })
+  return createFilesystemWorldStorage(persistenceLayer, baseDir)
 }
 
 export interface BackupApiOptions {

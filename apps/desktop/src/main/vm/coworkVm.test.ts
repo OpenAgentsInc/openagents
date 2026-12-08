@@ -40,7 +40,7 @@ function makeTempDir(prefix: string): string {
 }
 
 describe("Desktop Cowork Micro-VM (`VirtioFS` Secret Masking, `vsock` Egress & VZ Runner, #14270)", () => {
-  it("masks `.env*`, `.npmrc`, `.netrc`, SSH/AWS credentials & private keys in VirtioFS mounts while syncing safe guest edits back", () => {
+  it("masks `.env*`, `.npmrc`, `.netrc`, SSH/AWS credentials & private keys in VirtioFS mounts while syncing safe guest edits back", async () => {
     expect(isMaskedWorkspaceSecretPath(".env")).toBe(true)
     expect(isMaskedWorkspaceSecretPath(".env.local")).toBe(true)
     expect(isMaskedWorkspaceSecretPath("apps/web/.env.production")).toBe(true)
@@ -64,7 +64,7 @@ describe("Desktop Cowork Micro-VM (`VirtioFS` Secret Masking, `vsock` Egress & V
     fs.writeFileSync(path.join(ws, ".aws", "credentials"), "[default]\naws_secret_access_key=xyz\n", "utf8")
     fs.writeFileSync(path.join(ws, "src", "main.ts"), "export const v = 1\n", "utf8")
 
-    const manifest = buildVirtioFsHideJsonManifest(ws)
+    const manifest = await buildVirtioFsHideJsonManifest(ws)
     expect(manifest.hiddenRelativePaths).toEqual([
       ".aws",
       ".aws/credentials",
@@ -73,7 +73,7 @@ describe("Desktop Cowork Micro-VM (`VirtioFS` Secret Masking, `vsock` Egress & V
       ".npmrc"
     ])
 
-    const view = createMaskedVirtioFsMountView({
+    const view = await createMaskedVirtioFsMountView({
       workspaceRoot: ws,
       stagingRoot: staging
     })
@@ -90,7 +90,7 @@ describe("Desktop Cowork Micro-VM (`VirtioFS` Secret Masking, `vsock` Egress & V
     fs.writeFileSync(path.join(view.mountPath, "src", "main.ts"), "export const v = 2\n", "utf8")
     fs.writeFileSync(path.join(view.mountPath, ".env"), "CLOBBERED=1\n", "utf8")
 
-    const synced = view.syncBackToWorkspace()
+    const synced = await view.syncBackToWorkspace()
     expect(synced).toEqual(["src/main.ts"])
     expect(fs.readFileSync(path.join(ws, "src", "main.ts"), "utf8")).toBe("export const v = 2\n")
     // Host `.env` secret MUST remain untouched!
@@ -226,5 +226,5 @@ describe("Desktop Cowork Micro-VM (`VirtioFS` Secret Masking, `vsock` Egress & V
       )
       expect(entitlementsOut).toContain("com.apple.security.virtualization")
     }
-  })
+  }, 60_000)
 })

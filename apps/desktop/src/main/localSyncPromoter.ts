@@ -7,6 +7,7 @@ import {
   type RuntimeTrack,
   type SyncScopeKind
 } from "@openagentsinc/shared/mode.ts"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import type { LocalMemoryBridge } from "./localMemoryBridge.ts"
 import type { LocalProjectsStore } from "./localProjectsStore.ts"
 import type { LocalTranscriptsStore } from "./localTranscriptsStore.ts"
@@ -56,7 +57,9 @@ interface CandidatePayload {
  * - Local `syncState` is only updated to `"synced"` after a confirmed server receipt.
  */
 export function createLocalSyncPromoter(deps: LocalSyncPromoterDeps) {
-  const fetchFn = deps.fetchImpl ?? ((input, init) => globalThis.fetch(input, init))
+  const fetchFn: (input: string, init?: RequestInit) => Promise<Response> = deps.fetchImpl
+    ? (input, init) => deps.fetchImpl!(input, init)
+    : (input, init) => defaultApiHttpBoundary.fetch(input, init)
 
   const collectCandidates = (
     scopeKind: SyncScopeKind,

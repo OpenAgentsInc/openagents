@@ -7,6 +7,7 @@ import {
   Exit,
   FileSystem,
   Layer,
+  ManagedRuntime,
   Option,
   Path,
   PlatformError,
@@ -31,9 +32,10 @@ import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import {
-  createMaskedVirtioFsMountView,
+  createMaskedVirtioFsMountViewEffect,
   DEFAULT_VIRTIOFS_MOUNT_TAG,
   type MaskedVirtioFsMountView
 } from "./secretMasker.ts"
@@ -302,14 +304,17 @@ export const inspectCoworkVmHostReadinessEffect = (options?: {
     }
   })
 
+export const syncCoworkPersistenceRuntime: ManagedRuntime.ManagedRuntime<
+  FileSystem.FileSystem | Path.Path,
+  never
+> = ManagedRuntime.make(syncCoworkPersistenceLayer)
+
 export const inspectCoworkVmHostReadiness = (options?: {
   readonly vmRootDir?: string | undefined
   readonly platform?: NodeJS.Platform | undefined
   readonly arch?: string | undefined
 }): CoworkVmHostReadiness =>
-  Effect.runSync(
-    inspectCoworkVmHostReadinessEffect(options).pipe(Effect.provide(syncCoworkPersistenceLayer))
-  )
+  syncCoworkPersistenceRuntime.runSync(inspectCoworkVmHostReadinessEffect(options))
 
 /**
  * Effect-native per-session copy-on-write scratch disk preparation using `FileSystem.FileSystem`
@@ -382,30 +387,35 @@ export const prepareCoworkSessionDisk = (options: {
   readonly baseRootfsPath: string
   readonly sessionDir: string
   readonly scratchBytes?: number | undefined
-}): { readonly sessionRootfsPath: string; readonly sessionScratchPath: string } => {
-  Effect.runSync(syncCoworkFileSystem.makeDirectory(options.sessionDir, { recursive: true }))
-  const sessionRootfsPath = path.join(options.sessionDir, "rootfs-cow.img")
-  const sessionScratchPath = path.join(options.sessionDir, "sessiondata.img")
+}): { readonly sessionRootfsPath: string; readonly sessionScratchPath: string } =>
+  syncCoworkPersistenceRuntime.runSync(
+    Effect.gen(function*() {
+      const fsSvc = yield* FileSystem.FileSystem
+      const p = yield* Path.Path
+      yield* fsSvc.makeDirectory(options.sessionDir, { recursive: true })
+      const sessionRootfsPath = p.join(options.sessionDir, "rootfs-cow.img")
+      const sessionScratchPath = p.join(options.sessionDir, "sessiondata.img")
 
-  if (!Effect.runSync(syncCoworkFileSystem.exists(sessionRootfsPath))) {
-    for (const flags of [fs.constants.COPYFILE_FICLONE, 0]) {
-      try {
-        fs.copyFileSync(options.baseRootfsPath, sessionRootfsPath, flags)
-        break
-      } catch (err) {
-        if (flags === 0) throw err
+      if (!(yield* fsSvc.exists(sessionRootfsPath))) {
+        for (const flags of [fs.constants.COPYFILE_FICLONE, 0]) {
+          try {
+            fs.copyFileSync(options.baseRootfsPath, sessionRootfsPath, flags)
+            break
+          } catch (err) {
+            if (flags === 0) throw err
+          }
+        }
       }
-    }
-  }
 
-  if (!Effect.runSync(syncCoworkFileSystem.exists(sessionScratchPath))) {
-    const scratchBytes = Math.max(16 * 1024 * 1024, options.scratchBytes ?? 512 * 1024 * 1024)
-    Effect.runSync(syncCoworkFileSystem.writeFileString(sessionScratchPath, ""))
-    fs.truncateSync(sessionScratchPath, scratchBytes)
-  }
+      if (!(yield* fsSvc.exists(sessionScratchPath))) {
+        const scratchBytes = Math.max(16 * 1024 * 1024, options.scratchBytes ?? 512 * 1024 * 1024)
+        yield* fsSvc.writeFileString(sessionScratchPath, "")
+        fs.truncateSync(sessionScratchPath, scratchBytes)
+      }
 
-  return { sessionRootfsPath, sessionScratchPath }
-}
+      return { sessionRootfsPath, sessionScratchPath }
+    })
+  )
 
 const VIRTUALIZATION_ENTITLEMENTS_PLIST = [
   '<?xml version="1.0" encoding="UTF-8"?>',
@@ -467,33 +477,35 @@ export const ensureCompiledCoworkVzRunnerEffect = (
     return binPath
   })
 
-export const ensureCompiledCoworkVzRunner = (binDir?: string | undefined): string => {
-  const outDir = binDir ? path.resolve(binDir) : path.join(os.homedir(), ".openagents", "bin")
-  Effect.runSync(syncCoworkFileSystem.makeDirectory(outDir, { recursive: true }))
-  const swiftSrc = path.join(path.dirname(fileURLToPath(import.meta.url)), "oa-cowork-vz.swift")
-  const binPath = path.join(outDir, "oa-cowork-vz")
-  const plistPath = path.join(outDir, "oa-cowork-vz.entitlements.plist")
+export const ensureCompiledCoworkVzRunner = (binDir?: string | undefined): string =>
+  syncCoworkPersistenceRuntime.runSync(
+    Effect.gen(function*() {
+      const fsSvc = yield* FileSystem.FileSystem
+      const p = yield* Path.Path
+      const outDir = binDir ? p.resolve(binDir) : p.join(os.homedir(), ".openagents", "bin")
+      yield* fsSvc.makeDirectory(outDir, { recursive: true })
+      const swiftSrc = p.join(p.dirname(fileURLToPath(import.meta.url)), "oa-cowork-vz.swift")
+      const binPath = p.join(outDir, "oa-cowork-vz")
+      const plistPath = p.join(outDir, "oa-cowork-vz.entitlements.plist")
 
-  const needsBuild = Effect.runSync(
-    needsCoworkVzBuildEffect(swiftSrc, binPath).pipe(Effect.provide(syncCoworkPersistenceLayer))
-  )
-  if (needsBuild) {
-    Effect.runSync(syncCoworkFileSystem.writeFileString(plistPath, VIRTUALIZATION_ENTITLEMENTS_PLIST))
-    execFileSync("xcrun", ["swiftc", "-parse-as-library", "-O", swiftSrc, "-o", binPath], {
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 60_000
-    })
-    execFileSync(
-      "codesign",
-      ["--force", "--sign", "-", "--entitlements", plistPath, binPath],
-      {
-        stdio: ["ignore", "pipe", "pipe"],
-        timeout: 15_000
+      if (yield* needsCoworkVzBuildEffect(swiftSrc, binPath)) {
+        yield* fsSvc.writeFileString(plistPath, VIRTUALIZATION_ENTITLEMENTS_PLIST)
+        execFileSync("xcrun", ["swiftc", "-parse-as-library", "-O", swiftSrc, "-o", binPath], {
+          stdio: ["ignore", "pipe", "pipe"],
+          timeout: 60_000
+        })
+        execFileSync(
+          "codesign",
+          ["--force", "--sign", "-", "--entitlements", plistPath, binPath],
+          {
+            stdio: ["ignore", "pipe", "pipe"],
+            timeout: 15_000
+          }
+        )
       }
-    )
-  }
-  return binPath
-}
+      return binPath
+    })
+  )
 
 export interface ActiveCoworkSessionVm {
   readonly sessionId: string
@@ -508,6 +520,7 @@ export interface ActiveCoworkSessionVm {
 
 export class CoworkVmManager {
   private readonly vmRootDir: string
+  private readonly persistenceRuntime = ManagedRuntime.make(NodePersistenceLayer)
   private readonly sessions = new Map<
     string,
     {
@@ -581,11 +594,11 @@ export class CoworkVmManager {
         sessionDir
       })
 
-      const maskedMount = createMaskedVirtioFsMountView({
+      const maskedMount = yield* createMaskedVirtioFsMountViewEffect({
         workspaceRoot: options.workspaceRoot,
         stagingRoot: p.join(sessionDir, "virtiofs"),
         mountTag: DEFAULT_VIRTIOFS_MOUNT_TAG
-      })
+      }).pipe(Effect.mapError(toCoworkVmOperationError))
 
       const runnerBin = yield* ensureCompiledCoworkVzRunnerEffect()
       // Keep Unix domain socket paths short (`< 64` bytes) under `/tmp` so Darwin `sun_path` (`104` bytes) never overflows.
@@ -733,8 +746,8 @@ export class CoworkVmManager {
           if (Option.isNone(maybeSocket)) {
             try {
               proc.kill("SIGKILL")
-            } catch {
-              // ignore
+            } catch (err) {
+              recordNonFatalError("desktop/cowork-vm", err, "boot-timeout-sigkill")
             }
             return Effect.fail(
               new CoworkVmOperationError({
@@ -763,8 +776,8 @@ export class CoworkVmManager {
         yield* Effect.tryPromise(() => egressProxy.close()).pipe(Effect.ignore)
         try {
           proc.kill("SIGTERM")
-        } catch {
-          // already exited
+        } catch (err) {
+          recordNonFatalError("desktop/cowork-vm", err, "stop-sigterm")
         }
         const exitedGracefully = yield* Effect.callback<void>((resume) => {
           if (proc.exitCode !== null || proc.signalCode !== null) {
@@ -792,12 +805,12 @@ export class CoworkVmManager {
         if (Option.isNone(exitedGracefully)) {
           try {
             proc.kill("SIGKILL")
-          } catch {
-            // ignore
+          } catch (err) {
+            recordNonFatalError("desktop/cowork-vm", err, "stop-sigkill")
           }
         }
         yield* fsSvc.remove(unixBridgeSock, { force: true }).pipe(Effect.ignore)
-        maskedMount.syncBackToWorkspace()
+        yield* maskedMount.syncBackToWorkspaceEffect().pipe(Effect.ignore)
         return maskedMount.getCumulativeSyncedPaths()
       })
 
@@ -809,7 +822,7 @@ export class CoworkVmManager {
         egressProxy,
         router,
         checkEgress: (host: string) => evaluateVsockEgressHost(host, egressPolicy),
-        syncAndStop: () => Effect.runPromise(syncAndStopEffect)
+        syncAndStop: () => self.persistenceRuntime.runPromise(syncAndStopEffect)
       }
 
       self.sessions.set(options.sessionId, { proc, handle })
@@ -828,9 +841,7 @@ export class CoworkVmManager {
     readonly memoryMiB?: number | undefined
     readonly bootTimeoutMs?: number | undefined
   }): Promise<ActiveCoworkSessionVm> {
-    const exit = await Effect.runPromiseExit(
-      this.bootSessionVmEffect(options).pipe(Effect.provide(NodePersistenceLayer))
-    )
+    const exit = await this.persistenceRuntime.runPromiseExit(this.bootSessionVmEffect(options))
     if (Exit.isFailure(exit)) {
       throw Cause.squash(exit.cause)
     }

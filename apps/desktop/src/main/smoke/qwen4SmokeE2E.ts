@@ -5,6 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import zlib from "node:zlib"
 import type { PsionicTurnTelemetry } from "@openagentsinc/agent"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import type { DesktopRuntime } from "../desktopRuntime.ts"
 import { resolveQwen4LocalPaths } from "../psionic/qwen4-local.ts"
 import { getDesktopSmokeEnv } from "./smokeEnv.ts"
@@ -154,8 +155,8 @@ async function probeHttpHealthJson(
 ): Promise<Record<string, unknown> | null> {
   try {
     const clean = rawUrl.replace(/\/v1\/?$/, "").replace(/\/+$/, "")
-    const resp = await fetch(`${clean}/health`, {
-      signal: AbortSignal.timeout(timeoutMs)
+    const resp = await defaultApiHttpBoundary.fetch(`${clean}/health`, {
+      timeoutMs
     })
     if (!resp.ok) return null
     const parsed = (await resp.json()) as unknown

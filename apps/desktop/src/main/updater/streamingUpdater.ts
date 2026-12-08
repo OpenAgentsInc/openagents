@@ -4,8 +4,9 @@ import { createPublicKey, verify as cryptoVerify } from "node:crypto"
 import fsNode from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { Readable } from "node:stream"
-import type { ReadableStream as NodeReadableStream } from "node:stream/web"
+import { PassThrough } from "node:stream"
+import { Data, Duration, Effect, ManagedRuntime, Stream } from "effect"
+import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   resolveOriginalFsPromises,
@@ -98,6 +99,39 @@ export function verifyUpdateEd25519Signature(opts: {
  * is true (default in packaged Electron), runs inside a separate Node/utility process
  * so decompression and file I/O never stall the Electron UI main thread.
  */
+const streamingHttpRuntime = ManagedRuntime.make(FetchHttpClient.layer)
+
+class StreamingUpdateError extends Data.TaggedError("StreamingUpdateError")<{
+  readonly message: string
+  readonly cause?: unknown
+}> {}
+
+const writeStreamChunkEffect = (passThrough: PassThrough, chunk: Uint8Array): Effect.Effect<void> =>
+  Effect.callback<void>((resume) => {
+    if (passThrough.destroyed || passThrough.writableEnded) {
+      resume(Effect.void)
+      return
+    }
+    if (passThrough.write(chunk)) {
+      resume(Effect.void)
+      return
+    }
+    const onDone = () => {
+      passThrough.off("drain", onDone)
+      passThrough.off("close", onDone)
+      passThrough.off("error", onDone)
+      resume(Effect.void)
+    }
+    passThrough.once("drain", onDone)
+    passThrough.once("close", onDone)
+    passThrough.once("error", onDone)
+    return Effect.sync(() => {
+      passThrough.off("drain", onDone)
+      passThrough.off("close", onDone)
+      passThrough.off("error", onDone)
+    })
+  })
+
 export async function downloadAndUnpackAppUpdate(
   req: StreamingUpdateDownloadRequest & {
     readonly fsImpl?: RawFsPromises | undefined
@@ -121,29 +155,69 @@ export async function downloadAndUnpackAppUpdate(
     return runDownloadUnpackSubprocess(req)
   }
 
-  const resp = await fetch(req.archiveUrl, {
-    redirect: "follow",
-    signal: AbortSignal.timeout(10 * 60 * 1000)
-  })
-  if (!resp.ok || !resp.body) {
-    throw new Error(`Update archive HTTP ${resp.status} from ${req.archiveUrl}`)
-  }
-  const lenHeader = resp.headers.get("content-length")
-  const contentLength = lenHeader ? Number.parseInt(lenHeader, 10) || null : null
-
   const extractedAppDir = path.join(path.resolve(req.stagingDir), "app")
-  const nodeStream = Readable.fromWeb(resp.body as unknown as NodeReadableStream<Uint8Array>)
 
-  const unpacked = await streamVerifyAndUnpackTarGz({
-    source: nodeStream,
-    destinationDir: extractedAppDir,
-    expectedSha256Hex: req.expectedSha256Hex,
-    stripComponents: req.stripComponents ?? 1,
-    fsImpl,
-    onProgress: ({ downloadedBytes }) => {
-      req.onProgress?.({ downloadedBytes, contentLength })
-    }
-  })
+  const unpacked = await streamingHttpRuntime.runPromise(
+    Effect.gen(function*() {
+      const http = yield* HttpClient.HttpClient
+      const resp = yield* http.execute(HttpClientRequest.get(req.archiveUrl)).pipe(
+        Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+        Effect.provideService(FetchHttpClient.RequestInit, { redirect: "follow" })
+      )
+      if (resp.status < 200 || resp.status >= 300) {
+        return yield* Effect.fail(
+          new StreamingUpdateError({
+            message: `Update archive HTTP ${resp.status} from ${req.archiveUrl}`
+          })
+        )
+      }
+      const lenHeader = resp.headers["content-length"]
+      const contentLength =
+        typeof lenHeader === "string" ? Number.parseInt(lenHeader, 10) || null : null
+
+      const passThrough = new PassThrough()
+      const pumpEffect = Stream.runForEach(resp.stream, (chunk) =>
+        writeStreamChunkEffect(passThrough, chunk)
+      ).pipe(
+        Effect.tap(() => Effect.sync(() => { passThrough.end() })),
+        Effect.tapError((err) =>
+          Effect.sync(() => {
+            passThrough.destroy(err instanceof Error ? err : new Error(String(err)))
+          })
+        )
+      )
+
+      const unpackEffect = Effect.tryPromise({
+        try: () =>
+          streamVerifyAndUnpackTarGz({
+            source: passThrough,
+            destinationDir: extractedAppDir,
+            expectedSha256Hex: req.expectedSha256Hex,
+            stripComponents: req.stripComponents ?? 1,
+            fsImpl,
+            onProgress: ({ downloadedBytes }) => {
+              req.onProgress?.({ downloadedBytes, contentLength })
+            }
+          }),
+        catch: (err) =>
+          new StreamingUpdateError({
+            message: err instanceof Error ? err.message : String(err),
+            cause: err
+          })
+      }).pipe(
+        Effect.tapError((err) =>
+          Effect.sync(() => {
+            passThrough.destroy(err)
+          })
+        )
+      )
+
+      const [, result] = yield* Effect.all([pumpEffect, unpackEffect], {
+        concurrency: "unbounded"
+      })
+      return result
+    }).pipe(Effect.timeout(Duration.minutes(10)))
+  )
 
   return {
     extractedAppDir,
