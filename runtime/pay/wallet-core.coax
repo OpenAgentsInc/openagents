@@ -1,0 +1,246 @@
+// Unified #authority Wallet Policy Core (#14550, Epic #14549).
+//
+// Aggregates all OpenAgents Bitcoin/Lightning/Spark money, BOLT11, x402,
+// PQ custody, and Psionic 3-leg settlement policies into ONE #export_c
+// surface dual-compiled to:
+//   1. packages/wallet/generated/wallet-policy.wasm  (wasm32 for Node/Electron/Web/Cloud)
+//   2. liboa_wallet_policy.a + wallet-policy.h       (C11 for iOS/Android/CLI/Daemon/Psionic)
+//
+// Invariant: NO seed, mnemonic, private key, or raw SDK error string ever
+// enters this file. Only plain numbers, enum codes, public BOLT11 strings,
+// and byte views cross the boundary.
+//   ./vendor/coax/coax/bin/coax test runtime/pay/wallet-core.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/pay/wallet-core.coax --root-only
+#run_steps 250000000;
+#load "wallet.coax";
+#load "wallet-rpc.coax";
+#load "wallet-policy.coax";
+#load "wallet-backup.coax";
+#load "wallet-balance-policy.coax";
+#load "@coax/lightning/invoice.coax";
+#load "@coax/x402/x402.coax";
+#load "@psionic/peer/executor-settlement.coax";
+#authority;
+
+OA_WALLET_CORE_ABI_VERSION :: 1;
+
+// ABI version for host/WASM compatibility handshake.
+oa_wallet_core_version :: () -> int #export_c #effects(all) {
+  return OA_WALLET_CORE_ABI_VERSION;
+}
+
+// Flat scalar wrapper around `metaverse_wallet_step` so wasm32 and FFI callers
+// never need struct-by-value ABI marshalling.
+// Writes `[next_state, next_quote, next_sends]` into `out_flow[0..<3]` and
+// returns `next_state` (or `-1` if inputs or buffer are out of range).
+oa_wallet_flow_step :: (
+  state: int,
+  quote: int,
+  sends: int,
+  event: int,
+  out_flow: [] int
+) -> int #export_c #effects(all) {
+  if out_flow.count < 3 { return -1; }
+  if state < 0 || state > 5 || event < 0 || event > 7 { return -1; }
+  f := Flow.{state = cast(Pay) state, quote = quote, sends = sends};
+  n := metaverse_wallet_step(f, cast(Event) event);
+  out_flow[0] = cast(int) n.state;
+  out_flow[1] = n.quote;
+  out_flow[2] = n.sends;
+  return cast(int) n.state;
+}
+
+// Independent Coax second-opinion BOLT11 verification (`@coax/lightning/invoice.coax`):
+// decodes Bech32 HRP, amount, timestamp, expiry, and payment_hash, and verifies the
+// recoverable secp256k1 signature.
+//
+// On `INV_OK (0)`, writes:
+//   out_fields[0] = network (1=mainnet, 2=testnet, 3=signet, 4=regtest)
+//   out_fields[1] = has_amount (1 or 0)
+//   out_fields[2] = amount_msat (0 if amountless)
+//   out_fields[3] = timestamp (Unix seconds)
+//   out_fields[4] = expiry (seconds; expires_at = timestamp + expiry)
+//   out_hash32[0..<32] = payment_hash bytes
+// Returns `INV_OK` (0) or a non-zero `INV_*` error code (`-1` on undersized output buffers).
+oa_wallet_bolt11_verify :: (
+  text: string,
+  out_fields: [] int,
+  out_hash32: [] u8
+) -> int #export_c #effects(all) {
+  if out_fields.count < 5 || out_hash32.count < 32 { return -1; }
+  inv: [1] Invoice;
+  rc := invoice_decode_vartime(text, inv[..]);
+  if rc != INV_OK { return rc; }
+  sc := inv_check_signature_vartime(inv[..]);
+  if sc != INV_OK { return sc; }
+  out_fields[0] = inv[0].network;
+  out_fields[1] = ifx inv[0].has_amount then 1 else 0;
+  out_fields[2] = cast(int) inv[0].amount_msat;
+  out_fields[3] = cast(int) inv[0].timestamp;
+  out_fields[4] = cast(int) inv[0].expiry;
+  for i: 0..<32 { out_hash32[i] = inv[0].payment_hash[i]; }
+  return INV_OK;
+}
+
+// Flat scalar wrapper around `@psionic/peer/executor-settlement.coax` `es_admit_payout`.
+oa_wallet_es_admit_payout :: (
+  owner_armed: bool,
+  per_payout_cap_sat: int,
+  per_pubkey_daily_cap_sat: int,
+  global_daily_cap_sat: int,
+  state_utc_day: int,
+  global_spent_sat: int,
+  pubkey_spent_sat: int,
+  leg: int,
+  verdict: int,
+  amount_sat: int,
+  req_utc_day: int,
+  already_paid_leg: bool
+) -> int #export_c #effects(all) {
+  pol := EsPolicy.{
+    owner_armed = owner_armed,
+    per_payout_cap_sat = per_payout_cap_sat,
+    per_pubkey_daily_cap_sat = per_pubkey_daily_cap_sat,
+    global_daily_cap_sat = global_daily_cap_sat
+  };
+  st := EsPeriodState.{
+    utc_day = state_utc_day,
+    global_spent_sat = global_spent_sat,
+    pubkey_spent_sat = pubkey_spent_sat
+  };
+  req := EsPayoutRequest.{
+    leg = leg,
+    verdict = verdict,
+    amount_sat = amount_sat,
+    utc_day = req_utc_day,
+    already_paid_leg = already_paid_leg
+  };
+  return es_admit_payout(pol, st, req);
+}
+
+// Flat scalar wrapper around `es_admit_three_leg_split`.
+oa_wallet_es_admit_three_leg_split :: (
+  worker_sat: int,
+  validator_sat: int,
+  author_sat: int,
+  max_royalty_bps: int
+) -> int #export_c #effects(all) {
+  return es_admit_three_leg_split(worker_sat, validator_sat, author_sat, max_royalty_bps);
+}
+
+// Flat scalar wrapper around `es_receipt_truthful`.
+oa_wallet_es_receipt_truthful :: (
+  real_bitcoin_moved: bool,
+  settled_sat: int,
+  has_payment_id: bool
+) -> bool #export_c #effects(all) {
+  return es_receipt_truthful(real_bitcoin_moved, settled_sat, has_payment_id);
+}
+
+#test "wallet-core: ABI version and flow step scalar wrapper" {
+  #assert oa_wallet_core_version() == 1;
+  out: [3] int;
+  small: [2] int;
+  #assert oa_wallet_flow_step(0, 0, 0, 0, small[..]) == -1;
+  #assert oa_wallet_flow_step(-1, 0, 0, 0, out[..]) == -1;
+  #assert oa_wallet_flow_step(6, 0, 0, 0, out[..]) == -1;
+  #assert oa_wallet_flow_step(0, 0, 0, -1, out[..]) == -1;
+  #assert oa_wallet_flow_step(0, 0, 0, 8, out[..]) == -1;
+
+  // idle (0) + quote (0) -> quoted (1), quote=1, sends=0
+  #assert oa_wallet_flow_step(0, 0, 0, 0, out[..]) == 1 && out[0] == 1 && out[1] == 1 && out[2] == 0;
+  // quoted (1) + confirm (1) -> sending (2), quote=1, sends=1
+  #assert oa_wallet_flow_step(1, 1, 0, 1, out[..]) == 2 && out[0] == 2 && out[1] == 1 && out[2] == 1;
+  // sending (2) + timed_out (6) -> unknown (5), quote=1, sends=1
+  #assert oa_wallet_flow_step(2, 1, 1, 6, out[..]) == 5 && out[0] == 5 && out[1] == 1 && out[2] == 1;
+  // unknown (5) + done (7) stays unknown (5) until resolved
+  #assert oa_wallet_flow_step(5, 1, 1, 7, out[..]) == 5 && out[0] == 5;
+}
+
+#test "wallet-core: BOLT11 second-opinion verifier decodes valid vector and refuses invalid input" {
+  fields: [5] int;
+  h32: [32] u8;
+  bad_fields: [4] int;
+  bad_h32: [31] u8;
+  #assert oa_wallet_bolt11_verify("lnbc1", bad_fields[..], h32[..]) == -1;
+  #assert oa_wallet_bolt11_verify("lnbc1", fields[..], bad_h32[..]) == -1;
+  #assert oa_wallet_bolt11_verify("not-an-invoice", fields[..], h32[..]) != INV_OK;
+
+  // Sign a valid mainnet BOLT11 invoice with amount + payment_hash + payment_secret and verify round-trip
+  key: [32] u8;
+  for i: 0..<32 { key[i] = cast(u8) (i + 1); }
+  ph: [32] u8;
+  sec: [32] u8;
+  for i: 0..<32 { ph[i] = cast(u8) (0xa0 + i); sec[i] = cast(u8) (0x30 + i); }
+  w: [1] InvoiceWriter;
+  #assert invoice_begin_vartime(w[..], INV_MAINNET, true, 250000, 1795296000) == INV_OK;
+  #assert invoice_put_bytes_vartime(w[..], INV_P, ph[..]) == INV_OK;
+  #assert invoice_put_bytes_vartime(w[..], INV_S, sec[..]) == INV_OK;
+  desc: [15] u8;
+  ds := "OpenAgents W4.3";
+  for i: 0..<15 { desc[i] = ds[i]; }
+  #assert invoice_put_bytes_vartime(w[..], INV_D, desc[..]) == INV_OK;
+  #assert invoice_put_number_vartime(w[..], INV_X, 900) == INV_OK;
+  buf: [1024] u8;
+  signed := invoice_sign_vartime(w[..], key[..], buf[..]);
+  #assert signed.code == INV_OK;
+  rc := oa_wallet_bolt11_verify(cast(string) buf[0..<signed.length], fields[..], h32[..]);
+  #assert rc == INV_OK;
+  #assert fields[0] == INV_MAINNET && fields[1] == 1 && fields[2] == 250000 && fields[3] == 1795296000 && fields[4] == 900;
+  for i: 0..<32 { #assert h32[i] == ph[i]; }
+
+  // Amountless testnet invoice
+  w2: [1] InvoiceWriter;
+  #assert invoice_begin_vartime(w2[..], INV_TESTNET, false, 0, 1795296100) == INV_OK;
+  #assert invoice_put_bytes_vartime(w2[..], INV_P, ph[..]) == INV_OK;
+  #assert invoice_put_bytes_vartime(w2[..], INV_S, sec[..]) == INV_OK;
+  #assert invoice_put_bytes_vartime(w2[..], INV_D, desc[..]) == INV_OK;
+  buf2: [1024] u8;
+  s2 := invoice_sign_vartime(w2[..], key[..], buf2[..]);
+  #assert s2.code == INV_OK;
+  #assert oa_wallet_bolt11_verify(cast(string) buf2[0..<s2.length], fields[..], h32[..]) == INV_OK;
+  #assert fields[0] == INV_TESTNET && fields[1] == 0 && fields[2] == 0 && fields[3] == 1795296100 && fields[4] == 3600;
+
+  // Invoice with mismatched explicit payee `n` field must fail signature check (`sc != INV_OK`)
+  w3: [1] InvoiceWriter;
+  other_key: [32] u8;
+  for i: 0..<32 { other_key[i] = cast(u8) (i + 7); }
+  other_pub := inv_public(other_key[..]);
+  #assert invoice_begin_vartime(w3[..], INV_MAINNET, true, 1000, 1795296200) == INV_OK;
+  #assert invoice_put_bytes_vartime(w3[..], INV_P, ph[..]) == INV_OK;
+  #assert invoice_put_bytes_vartime(w3[..], INV_S, sec[..]) == INV_OK;
+  #assert invoice_put_bytes_vartime(w3[..], INV_D, desc[..]) == INV_OK;
+  #assert invoice_put_bytes_vartime(w3[..], INV_N, other_pub[..]) == INV_OK;
+  buf3: [1024] u8;
+  s3 := invoice_sign_vartime(w3[..], key[..], buf3[..]);
+  #assert s3.code == INV_OK;
+  #assert oa_wallet_bolt11_verify(cast(string) buf3[0..<s3.length], fields[..], h32[..]) == INV_BAD_SIGNATURE;
+}
+
+#test "wallet-core: Psionic Executor 3-leg settlement wrappers enforce caps, arming, royalties, and truthfulness" {
+  // Unarmed -> hold
+  #assert oa_wallet_es_admit_payout(false, 500, 1000, 1200, 20778, 0, 0, ES_LEG_WORKER, ES_VERDICT_EXACT_REPLAY, 200, 20778, false) == ES_HOLD_OWNER;
+  // Armed & within caps -> release
+  #assert oa_wallet_es_admit_payout(true, 500, 1000, 1200, 20778, 900, 750, ES_LEG_WORKER, ES_VERDICT_EXACT_REPLAY, 200, 20778, false) == ES_RELEASE;
+  // Duplicate -> refuse
+  #assert oa_wallet_es_admit_payout(true, 500, 1000, 1200, 20778, 0, 0, ES_LEG_WORKER, ES_VERDICT_EXACT_REPLAY, 200, 20778, true) == ES_REFUSE_DUPLICATE;
+  // Over global daily cap on same day -> hold; next day rolls over -> release
+  #assert oa_wallet_es_admit_payout(true, 500, 1000, 1200, 20778, 900, 0, ES_LEG_VALIDATOR, ES_VERDICT_EXACT_REPLAY, 350, 20778, false) == ES_HOLD_OWNER;
+  #assert oa_wallet_es_admit_payout(true, 500, 1000, 1200, 20778, 900, 0, ES_LEG_VALIDATOR, ES_VERDICT_EXACT_REPLAY, 350, 20779, false) == ES_RELEASE;
+  // Over per-pubkey daily cap -> hold
+  #assert oa_wallet_es_admit_payout(true, 500, 800, 5000, 20778, 0, 700, ES_LEG_AUTHOR, ES_VERDICT_EXACT_REPLAY, 200, 20778, false) == ES_HOLD_OWNER;
+  // Over per-payout cap -> hold
+  #assert oa_wallet_es_admit_payout(true, 100, 1000, 5000, 20778, 0, 0, ES_LEG_WORKER, ES_VERDICT_EXACT_REPLAY, 200, 20778, false) == ES_HOLD_OWNER;
+  // Failed verdict -> withhold
+  #assert oa_wallet_es_admit_payout(true, 500, 1000, 5000, 20778, 0, 0, ES_LEG_WORKER, ES_VERDICT_FAILED, 200, 20778, false) == ES_WITHHOLD_FAILED;
+
+  // 3-leg royalty split (25% cap)
+  #assert oa_wallet_es_admit_three_leg_split(200, 50, 25, 2500) == ES_RELEASE;
+  #assert oa_wallet_es_admit_three_leg_split(200, 50, 100, 2500) == ES_REFUSE_BAD_INPUT;
+
+  // Receipt truthfulness
+  #assert oa_wallet_es_receipt_truthful(true, 200, true);
+  #assert !oa_wallet_es_receipt_truthful(true, 0, true);
+  #assert !oa_wallet_es_receipt_truthful(true, 200, false);
+  #assert oa_wallet_es_receipt_truthful(false, 0, false);
+}

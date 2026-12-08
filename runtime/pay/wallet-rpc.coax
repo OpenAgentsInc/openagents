@@ -3,7 +3,6 @@
 // any satoshis can move. No seed, mnemonic, or private key ever enters here.
 //   coax/bin/coax test runtime/pay/wallet-rpc.coax
 //   coax/bin/coax mutate runtime/pay/wallet-rpc.coax
-#import "Basic";
 #authority;
 
 WRPC_MAX_SAT :: 2_100_000_000_000_000;

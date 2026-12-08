@@ -33,8 +33,11 @@ raw SDK error strings to Coax or JavaScript:
 
 Checks: `./vendor/coax/coax/web/tool.sh runtime/pay/wallet-balance-profile.coax`,
 `./vendor/coax/coax/bin/coax test runtime/pay/wallet-rpc.coax`,
-`./vendor/coax/coax/bin/coax test runtime/pay/wallet.coax`, and
-`./vendor/coax/coax/bin/coax mutate runtime/pay/wallet.coax --changed origin/main` (0 survivors).
+`./vendor/coax/coax/bin/coax test runtime/pay/wallet.coax`,
+`./vendor/coax/coax/bin/coax test runtime/pay/wallet-core.coax`,
+`./vendor/coax/coax/bin/coax mutate runtime/pay/wallet-core.coax --root-only --native` (59/59 killed, 0 survivors),
+`scripts/build-wallet-policy.sh` (`wallet-policy.wasm` + `liboa_wallet_policy.a` C11 parity),
+and `./vendor/coax/coax/bin/coax mutate runtime/pay/wallet.coax --changed origin/main` (0 survivors).
 
 ## Prepaid Lightning/Spark top-ups credit only verified, non-replayed mainnet settlements
 
