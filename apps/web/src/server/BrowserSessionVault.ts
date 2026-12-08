@@ -29,6 +29,7 @@ import {
   resolveConvexAdminEnv
 } from "./ConvexAdminClient.ts"
 import { ManagedPolicy, type ManagedPolicyApi } from "./ManagedPolicy.ts"
+import { workspaceBrowserCdpEnvConfig } from "./ServerEnvConfig.ts"
 import {
   buildProviderVaultKeyRingFromEnv,
   makeProviderVaultKeyRing,
@@ -690,6 +691,7 @@ export interface IssuedBrowserActionApproval {
 
 export interface BrowserSessionVaultApi {
   readonly mode: "convex" | "memory"
+  readonly allowLoopbackHttpsForTest?: boolean | undefined
   readonly policySummary: () => {
     readonly managed: boolean
     readonly allowExternalBrowserSessions: boolean
@@ -753,11 +755,13 @@ export interface BrowserSessionVaultDeps {
   readonly approvalSecret?: string | undefined
   readonly now?: (() => number) | undefined
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly allowLoopbackHttpsForTest?: boolean | undefined
 }
 
 const sanitizeCookiesForOrigins = (
   rawCookies: ReadonlyArray<BrowserSessionCookie>,
-  grantedOrigins: ReadonlyArray<string>
+  grantedOrigins: ReadonlyArray<string>,
+  policy?: ExternalBrowserPolicyOptions | null | undefined
 ): Array<BrowserSessionCookie> => {
   const out: Array<BrowserSessionCookie> = []
   for (const c of rawCookies) {
@@ -766,7 +770,7 @@ const sanitizeCookiesForOrigins = (
     const domain = (c.domain ?? "").trim().toLowerCase()
     const cookiePath = (c.path ?? "/").trim() || "/"
     if (name.length === 0 || domain.length === 0) continue
-    if (!isCookieDomainAllowedForOrigins(domain, grantedOrigins)) continue
+    if (!isCookieDomainAllowedForOrigins(domain, grantedOrigins, policy)) continue
     out.push({
       name,
       value: String(c.value ?? ""),
@@ -811,12 +815,16 @@ const buildVault = (
       : deriveBrowserApprovalSecret(keyRing, env)
   const pendingApprovals = new Map<string, PendingApprovalEntry>()
 
+  const allowLoopbackHttpsForTest =
+    !isProductionEnvironment(env) && deps.allowLoopbackHttpsForTest === true
+
   const getPolicyOptions = (): ExternalBrowserPolicyOptions => {
     const pol = deps.policy?.summary ?? UNMANAGED_POLICY_SUMMARY
     return {
       organization: pol.organization,
       allowExternalBrowserSessions: pol.allowExternalBrowserSessions !== false,
-      allowedBrowserOrigins: pol.allowedBrowserOrigins ?? null
+      allowedBrowserOrigins: pol.allowedBrowserOrigins ?? null,
+      ...(allowLoopbackHttpsForTest ? { allowLoopbackHttpsForTest: true } : {})
     }
   }
 
@@ -898,6 +906,7 @@ const buildVault = (
 
   return {
     mode: backend.mode,
+    ...(allowLoopbackHttpsForTest ? { allowLoopbackHttpsForTest: true } : {}),
     policySummary: getPolicySummary,
 
     listSessions: (accountId) => backend.listByAccount(accountId),
@@ -923,7 +932,7 @@ const buildVault = (
           )
         }
 
-        const norm = normalizeExternalBrowserOrigin(input.url)
+        const norm = normalizeExternalBrowserOrigin(input.url, policyOpts)
         if (!norm.ok) {
           return yield* Effect.fail(
             new BrowserSessionVaultError(norm.error, norm.status, norm.code)
@@ -1016,7 +1025,7 @@ const buildVault = (
         const grantedOrigins = new Set<string>([existing.origin, ...existing.grantedOrigins])
         if (input.grantedOrigins) {
           for (const rawOrigin of input.grantedOrigins) {
-            const norm = normalizeExternalBrowserOrigin(rawOrigin)
+            const norm = normalizeExternalBrowserOrigin(rawOrigin, policyOpts)
             if (!norm.ok) {
               return yield* Effect.fail(
                 new BrowserSessionVaultError(norm.error, norm.status, norm.code)
@@ -1033,7 +1042,7 @@ const buildVault = (
         }
         const grantedList = [...grantedOrigins]
 
-        const cleanCookies = sanitizeCookiesForOrigins(input.cookies, grantedList)
+        const cleanCookies = sanitizeCookiesForOrigins(input.cookies, grantedList, policyOpts)
         const cleanLocalStorage = sanitizeLocalStorageSnapshot(input.localStorage)
         const nowMs = nowFn()
 
@@ -1431,8 +1440,10 @@ export class BrowserSessionVault extends Context.Service<
     BrowserSessionVault,
     Effect.gen(function*() {
       const policyOpt = yield* Effect.serviceOption(ManagedPolicy)
+      const cdpCfg = yield* workspaceBrowserCdpEnvConfig.pipe(Effect.orDie)
       const deps: BrowserSessionVaultDeps = {
         keyRing: buildProviderVaultKeyRingFromEnv(process.env),
+        ...(cdpCfg.allowLoopbackHttpsForTest ? { allowLoopbackHttpsForTest: true } : {}),
         ...(Option.isSome(policyOpt) ? { policy: policyOpt.value } : {})
       }
       const convexEnv = resolveConvexAdminEnv()

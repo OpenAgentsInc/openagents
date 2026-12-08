@@ -119,6 +119,11 @@ export interface ExternalBrowserPolicyOptions {
   readonly allowExternalBrowserSessions?: boolean | undefined
   readonly allowedBrowserOrigins?: ReadonlyArray<string> | null | undefined
   readonly organization?: string | null | undefined
+  /**
+   * Explicit non-production test/dev opt-in allowing exact `https://127.0.0.1:<port>` or
+   * `https://localhost:<port>` origins for local TLS fixture servers. Strictly disabled by default.
+   */
+  readonly allowLoopbackHttpsForTest?: boolean | undefined
 }
 
 export type ExternalBrowserUrlErrorCode =
@@ -194,7 +199,8 @@ const effectiveHttpsPort = (parsed: URL): number => {
  *  - Zero control-plane / infrastructure ports
  */
 export const normalizeExternalBrowserOrigin = (
-  rawUrl: string
+  rawUrl: string,
+  policy?: ExternalBrowserPolicyOptions | null | undefined
 ): ExternalBrowserOriginResult => {
   if (typeof rawUrl !== "string") {
     return {
@@ -299,13 +305,19 @@ export const normalizeExternalBrowserOrigin = (
   }
 
   // Reuse the battle-tested SSRF validator from provider-security.ts on the origin.
-  const ssrfCheck = validateProviderBaseUrl(parsed.origin)
-  if (!ssrfCheck.ok) {
-    return {
-      ok: false,
-      status: 403,
-      code: "ssrf_blocked",
-      error: `Blocked target "${parsed.hostname}" by external browser SSRF policy (loopback, private RFC1918, IPv6 ULA, and cloud metadata addresses are forbidden).`
+  const isAllowedLoopbackTlsFixture =
+    policy?.allowLoopbackHttpsForTest === true &&
+    parsed.protocol === "https:" &&
+    (parsed.hostname.toLowerCase() === "127.0.0.1" || parsed.hostname.toLowerCase() === "localhost")
+  if (!isAllowedLoopbackTlsFixture) {
+    const ssrfCheck = validateProviderBaseUrl(parsed.origin)
+    if (!ssrfCheck.ok) {
+      return {
+        ok: false,
+        status: 403,
+        code: "ssrf_blocked",
+        error: `Blocked target "${parsed.hostname}" by external browser SSRF policy (loopback, private RFC1918, IPv6 ULA, and cloud metadata addresses are forbidden).`
+      }
     }
   }
 
@@ -428,7 +440,8 @@ export const isBrowserOriginAllowedByManagedPolicy = (
 
 const isOriginInGrantedList = (
   normalizedOrigin: string,
-  grantedOrigins: ReadonlyArray<string | BrowserSessionOriginGrant>
+  grantedOrigins: ReadonlyArray<string | BrowserSessionOriginGrant>,
+  policy?: ExternalBrowserPolicyOptions | null | undefined
 ): boolean => {
   let targetHost: string
   try {
@@ -444,7 +457,7 @@ const isOriginInGrantedList = (
       }
       continue
     }
-    const normGrant = normalizeExternalBrowserOrigin(grant.origin)
+    const normGrant = normalizeExternalBrowserOrigin(grant.origin, policy)
     if (!normGrant.ok) continue
     if (normGrant.origin === normalizedOrigin) return true
     if (grant.allowSubdomains === true && targetHost.endsWith(`.${normGrant.hostname}`)) {
@@ -479,7 +492,7 @@ export const validateExternalBrowserUrl = (
     }
   }
 
-  const normalized = normalizeExternalBrowserOrigin(url)
+  const normalized = normalizeExternalBrowserOrigin(url, policy)
   if (!normalized.ok) {
     return normalized
   }
@@ -494,7 +507,7 @@ export const validateExternalBrowserUrl = (
     }
   }
 
-  if (!isOriginInGrantedList(normalized.origin, grantedOrigins)) {
+  if (!isOriginInGrantedList(normalized.origin, grantedOrigins, policy)) {
     return {
       ok: false,
       status: 403,
@@ -778,12 +791,16 @@ export const classifyBrowserActionRisk = (
  */
 export const isCookieDomainAllowedForOrigins = (
   cookieDomain: string,
-  grantedOrigins: ReadonlyArray<string>
+  grantedOrigins: ReadonlyArray<string>,
+  policy?: ExternalBrowserPolicyOptions | null | undefined
 ): boolean => {
   const cleanDomain = cookieDomain.trim().toLowerCase().replace(/^\./, "")
-  if (cleanDomain.length === 0 || !cleanDomain.includes(".")) return false
+  if (cleanDomain.length === 0) return false
+  if (!cleanDomain.includes(".") && !(policy?.allowLoopbackHttpsForTest === true && cleanDomain === "localhost")) {
+    return false
+  }
   for (const rawOrigin of grantedOrigins) {
-    const norm = normalizeExternalBrowserOrigin(rawOrigin)
+    const norm = normalizeExternalBrowserOrigin(rawOrigin, policy)
     if (!norm.ok) continue
     const host = norm.hostname
     if (host === cleanDomain || host.endsWith(`.${cleanDomain}`)) {

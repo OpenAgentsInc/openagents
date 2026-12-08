@@ -1,0 +1,161 @@
+// #authority Workspace Browser Live CDP Step Safety Policy (#14558):
+//   - Navigation & frame origin confinement (exact https:// origin matching, rejecting drift & bad schemes)
+//   - Bounded e1..eN accessibility snapshot table size & deterministic ref-index admission
+//   - Host-only cookie-domain isolation on restoreSnapshotForOrigin
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/cloud/workspace-browser-cdp-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/cloud/workspace-browser-cdp-policy.coax --changed origin/main
+#authority;
+
+CDP_MAX_SNAPSHOT_REFS          :: 500;
+CDP_MAX_INJECTED_COOKIES       :: 256;
+
+CDP_ORIGIN_ADMIT               :: 0;
+CDP_ORIGIN_ADMIT_SUBFRAME      :: 1;
+CDP_ORIGIN_REJECT_SCHEME       :: 2;
+CDP_ORIGIN_REJECT_EMPTY        :: 3;
+CDP_ORIGIN_REJECT_DRIFT        :: 4;
+
+CDP_COOKIE_ADMIT               :: 0;
+CDP_COOKIE_REJECT_INVALID      :: 1;
+CDP_COOKIE_REJECT_WILDCARD     :: 2;
+CDP_COOKIE_REJECT_CROSS_HOST   :: 3;
+CDP_COOKIE_REJECT_INSECURE     :: 4;
+
+// Enforce strict https:// scheme and exact origin confinement for CDP navigations & frames.
+cdp_admit_frame_origin :: (
+  scheme: string,
+  observed_origin: string,
+  expected_origin: string,
+  is_main_frame: bool,
+  allow_cross_origin_subframe: bool
+) -> int #export_c #effects(all) {
+  if scheme != "https" {
+    return CDP_ORIGIN_REJECT_SCHEME;
+  }
+  if observed_origin.count == 0 || expected_origin.count == 0 {
+    return CDP_ORIGIN_REJECT_EMPTY;
+  }
+  if observed_origin == expected_origin {
+    return CDP_ORIGIN_ADMIT;
+  }
+  if !is_main_frame && allow_cross_origin_subframe {
+    return CDP_ORIGIN_ADMIT_SUBFRAME;
+  }
+  return CDP_ORIGIN_REJECT_DRIFT;
+}
+
+// Clamp raw accessibility snapshot node count to [0, CDP_MAX_SNAPSHOT_REFS].
+// Returns -1 when raw_count is negative (fail-closed).
+cdp_admit_snapshot_table_size :: (raw_count: int) -> int #export_c #effects(all) {
+  if raw_count < 0 {
+    return -1;
+  }
+  if raw_count > CDP_MAX_SNAPSHOT_REFS { // mutant: equivalent (when raw_count == CDP_MAX_SNAPSHOT_REFS, returning CDP_MAX_SNAPSHOT_REFS and returning raw_count are identical)
+    return CDP_MAX_SNAPSHOT_REFS;
+  }
+  return raw_count;
+}
+
+// Admit 1-based eN element ref lookup strictly within a bounded snapshot table [1..table_size].
+cdp_admit_ref_lookup :: (ref_index: int, table_size: int) -> bool #export_c #effects(all) {
+  if table_size < 1 || table_size > CDP_MAX_SNAPSHOT_REFS {
+    return false;
+  }
+  return ref_index >= 1 && ref_index <= table_size;
+}
+
+// Enforce host-only cookie-domain isolation on restoreSnapshotForOrigin.
+// Rejects empty hosts, leading-dot/wildcard domains, cross-host cookies, oversized batches,
+// and secure cookies targeting non-HTTPS contexts.
+cdp_admit_cookie_for_host :: (
+  cookie_domain: string,
+  expected_host: string,
+  cookie_index: int,
+  is_secure: bool,
+  target_is_https: bool
+) -> int #export_c #effects(all) {
+  if cookie_index < 0 || cookie_index >= CDP_MAX_INJECTED_COOKIES {
+    return CDP_COOKIE_REJECT_INVALID;
+  }
+  if cookie_domain.count == 0 || expected_host.count == 0 {
+    return CDP_COOKIE_REJECT_INVALID;
+  }
+  if cookie_domain[0] == 46 {
+    return CDP_COOKIE_REJECT_WILDCARD;
+  }
+  for i: 0..<cookie_domain.count {
+    if cookie_domain[i] == 42 {
+      return CDP_COOKIE_REJECT_WILDCARD;
+    }
+  }
+  if cookie_domain != expected_host {
+    return CDP_COOKIE_REJECT_CROSS_HOST;
+  }
+  if is_secure && !target_is_https {
+    return CDP_COOKIE_REJECT_INSECURE;
+  }
+  return CDP_COOKIE_ADMIT;
+}
+
+#test "CDP frame origin confinement rejects non-https schemes, empty origins, and cross-origin drift" {
+  #assert cdp_admit_frame_origin("https", "https://app.example.com", "https://app.example.com", true, false) == CDP_ORIGIN_ADMIT;
+  #assert cdp_admit_frame_origin("https", "https://127.0.0.1:4443", "https://127.0.0.1:4443", true, false) == CDP_ORIGIN_ADMIT;
+  #assert cdp_admit_frame_origin("http", "http://app.example.com", "https://app.example.com", true, false) == CDP_ORIGIN_REJECT_SCHEME;
+  #assert cdp_admit_frame_origin("file", "file:///etc/passwd", "https://app.example.com", true, false) == CDP_ORIGIN_REJECT_SCHEME;
+  #assert cdp_admit_frame_origin("javascript", "javascript:alert(1)", "https://app.example.com", true, false) == CDP_ORIGIN_REJECT_SCHEME;
+  #assert cdp_admit_frame_origin("https", "", "https://app.example.com", true, false) == CDP_ORIGIN_REJECT_EMPTY;
+  #assert cdp_admit_frame_origin("https", "https://app.example.com", "", true, false) == CDP_ORIGIN_REJECT_EMPTY;
+  #assert cdp_admit_frame_origin("https", "https://evil.example.com", "https://app.example.com", true, true) == CDP_ORIGIN_REJECT_DRIFT;
+  #assert cdp_admit_frame_origin("https", "https://cdn.example.com", "https://app.example.com", false, false) == CDP_ORIGIN_REJECT_DRIFT;
+  #assert cdp_admit_frame_origin("https", "https://cdn.example.com", "https://app.example.com", false, true) == CDP_ORIGIN_ADMIT_SUBFRAME;
+}
+
+#test "Bounded e1..eN accessibility snapshot table size and ref lookup admission" {
+  #assert cdp_admit_snapshot_table_size(-1) == -1;
+  #assert cdp_admit_snapshot_table_size(0) == 0;
+  #assert cdp_admit_snapshot_table_size(1) == 1;
+  #assert cdp_admit_snapshot_table_size(499) == 499;
+  #assert cdp_admit_snapshot_table_size(500) == 500;
+  #assert cdp_admit_snapshot_table_size(501) == 500;
+  #assert cdp_admit_snapshot_table_size(10000) == 500;
+
+  #assert !cdp_admit_ref_lookup(1, 0);
+  #assert !cdp_admit_ref_lookup(1, 501);
+  #assert !cdp_admit_ref_lookup(0, 10);
+  #assert !cdp_admit_ref_lookup(11, 10);
+  #assert cdp_admit_ref_lookup(1, 1);
+  #assert cdp_admit_ref_lookup(1, 500);
+  #assert cdp_admit_ref_lookup(500, 500);
+  #assert !cdp_admit_ref_lookup(501, 500);
+}
+
+#test "Host-only cookie-domain isolation on restoreSnapshotForOrigin" {
+  // Valid host-only cookies at boundaries
+  #assert cdp_admit_cookie_for_host("app.example.com", "app.example.com", 0, true, true) == CDP_COOKIE_ADMIT;
+  #assert cdp_admit_cookie_for_host("127.0.0.1", "127.0.0.1", 255, true, true) == CDP_COOKIE_ADMIT;
+  #assert cdp_admit_cookie_for_host("app.example.com", "app.example.com", 10, false, true) == CDP_COOKIE_ADMIT;
+  #assert cdp_admit_cookie_for_host("app.example.com", "app.example.com", 10, false, false) == CDP_COOKIE_ADMIT;
+
+  // Out-of-bounds cookie index
+  #assert cdp_admit_cookie_for_host("app.example.com", "app.example.com", -1, true, true) == CDP_COOKIE_REJECT_INVALID;
+  #assert cdp_admit_cookie_for_host("app.example.com", "app.example.com", 256, true, true) == CDP_COOKIE_REJECT_INVALID;
+
+  // Empty host/domain
+  #assert cdp_admit_cookie_for_host("", "app.example.com", 0, true, true) == CDP_COOKIE_REJECT_INVALID;
+  #assert cdp_admit_cookie_for_host("app.example.com", "", 0, true, true) == CDP_COOKIE_REJECT_INVALID;
+
+  // Leading-dot and wildcard domains strictly rejected (host-only isolation)
+  #assert cdp_admit_cookie_for_host(".example.com", "app.example.com", 0, true, true) == CDP_COOKIE_REJECT_WILDCARD;
+  #assert cdp_admit_cookie_for_host(".app.example.com", "app.example.com", 0, true, true) == CDP_COOKIE_REJECT_WILDCARD;
+  #assert cdp_admit_cookie_for_host("*.example.com", "app.example.com", 0, true, true) == CDP_COOKIE_REJECT_WILDCARD;
+  #assert cdp_admit_cookie_for_host("app.*.com", "app.example.com", 0, true, true) == CDP_COOKIE_REJECT_WILDCARD;
+
+  // Cross-host cookie rejected even when subdomain or parent domain
+  #assert cdp_admit_cookie_for_host("example.com", "app.example.com", 0, true, true) == CDP_COOKIE_REJECT_CROSS_HOST;
+  #assert cdp_admit_cookie_for_host("other.example.com", "app.example.com", 0, true, true) == CDP_COOKIE_REJECT_CROSS_HOST;
+
+  // Secure cookie cannot be injected into non-HTTPS target
+  #assert cdp_admit_cookie_for_host("app.example.com", "app.example.com", 0, true, false) == CDP_COOKIE_REJECT_INSECURE;
+}

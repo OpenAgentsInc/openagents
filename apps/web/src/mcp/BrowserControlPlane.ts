@@ -4,6 +4,10 @@ import {
   BrowserSessionVault,
   type BrowserSessionVaultApi
 } from "../server/BrowserSessionVault.ts"
+import {
+  WorkspaceBrowserCdpRunner,
+  type WorkspaceBrowserCdpRunnerApi
+} from "../server/WorkspaceBrowserCdpRunner.ts"
 import { ManagedPolicy } from "../server/ManagedPolicy.ts"
 import {
   BrowserApprovalCardMetadataSchema,
@@ -190,6 +194,7 @@ export const BrowserMcpToolkit = Toolkit.make(
 
 export interface BrowserToolkitDeps {
   readonly vault: BrowserSessionVaultApi
+  readonly cdpRunner?: WorkspaceBrowserCdpRunnerApi | undefined
 }
 
 export const makeBrowserToolkitHandlers = (deps: BrowserToolkitDeps) =>
@@ -259,6 +264,32 @@ export const makeBrowserToolkitHandlers = (deps: BrowserToolkitDeps) =>
               : {})
           })
           .pipe(Effect.mapError((e) => `${e.code}: ${e.message}`))
+        if (
+          evaluated.status === "allowed" &&
+          deps.cdpRunner &&
+          (yield* deps.cdpRunner.isAvailable())
+        ) {
+          const restored = yield* deps.vault
+            .restoreSnapshotForOrigin(account.accountId, sid, evaluated.session.origin)
+            .pipe(Effect.mapError((e) => `${e.code}: ${e.message}`))
+          yield* deps.cdpRunner
+            .withIsolatedSession((liveSession) =>
+              Effect.gen(function*() {
+                yield* liveSession.injectHostOnlyCookies(
+                  evaluated.session.origin,
+                  restored.snapshot.cookies
+                )
+                yield* liveSession.executeStep({
+                  index: 0,
+                  step: { op: "navigate", url: evaluated.targetUrl ?? params.url },
+                  expectedOrigin: evaluated.session.origin,
+                  grantedOrigins: evaluated.session.grantedOrigins ?? [evaluated.session.origin],
+                  risk: evaluated.risk
+                })
+              })
+            )
+            .pipe(Effect.mapError((e) => `${e.code}: ${e.message}`))
+        }
         return {
           status: evaluated.status,
           executed: evaluated.executed,
@@ -326,13 +357,17 @@ export const makeBrowserControlPlaneRegistrations = () =>
     Effect.gen(function*() {
       const vaultOpt = yield* Effect.serviceOption(BrowserSessionVault)
       const policyOpt = yield* Effect.serviceOption(ManagedPolicy)
+      const cdpRunnerOpt = yield* Effect.serviceOption(WorkspaceBrowserCdpRunner)
       const vault =
         vaultOpt._tag === "Some"
           ? vaultOpt.value
           : BrowserSessionVault.makeMemory({
               policy: Option.getOrUndefined(policyOpt)
             })
-      const handlers = makeBrowserToolkitHandlers({ vault })
+      const handlers = makeBrowserToolkitHandlers({
+        vault,
+        cdpRunner: Option.getOrUndefined(cdpRunnerOpt)
+      })
       return McpServer.toolkit(BrowserMcpToolkit).pipe(Layer.provide(handlers))
     })
   )

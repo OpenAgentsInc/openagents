@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto"
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, Layer, Option } from "effect"
 import type { ActionScopeKind } from "@openagentsinc/shared/action-catalog.ts"
 import {
   classifyBrowserActionRisk,
@@ -32,6 +32,10 @@ import {
   type BrowserSessionVaultError
 } from "./BrowserSessionVault.ts"
 import { PersistedMap, type SubstratePersistenceAdapter } from "./substrateSqliteStore.ts"
+import {
+  WorkspaceBrowserCdpRunner,
+  type WorkspaceBrowserCdpRunnerApi
+} from "./WorkspaceBrowserCdpRunner.ts"
 
 interface StoredBrowserProfileLeaseDoc {
   readonly leaseId: string
@@ -146,10 +150,15 @@ const parseStepSpec = (raw: unknown, idx: number): BrowserBatchStepSpec | Action
 export const makeWorkspaceBrowserServiceImpl = (deps: {
   readonly actionInvoke: ActionInvokeServiceApi
   readonly browserVault: BrowserSessionVaultApi
+  readonly cdpRunner?: WorkspaceBrowserCdpRunnerApi | undefined
   readonly persistence?: SubstratePersistenceAdapter | undefined
 }): WorkspaceBrowserServiceApi => {
-  const { actionInvoke, browserVault, persistence } = deps
+  const { actionInvoke, browserVault, cdpRunner, persistence } = deps
   const store = persistence ?? actionInvoke.persistence
+  const urlPolicyOpts =
+    browserVault.allowLoopbackHttpsForTest || cdpRunner?.allowLoopbackHttpsForTest
+      ? { allowLoopbackHttpsForTest: true as const }
+      : undefined
 
   const profileLeases = new PersistedMap<StoredBrowserProfileLeaseDoc>(
     store,
@@ -541,156 +550,228 @@ export const makeWorkspaceBrowserServiceImpl = (deps: {
       }
 
       const grantedOrigins = session.grantedOrigins ?? [session.origin]
-      const domState =
-        params.snapshotOverride ?? getOrDefaultElements(sessionId, session.origin)
-      const elemByRef = new Map(domState.elements.map((e) => [e.ref, e]))
+      const canUseLiveCdp =
+        cdpRunner !== undefined &&
+        params.snapshotOverride === undefined &&
+        !domFixtures.has(sessionId) &&
+        (yield* cdpRunner.isAvailable())
 
-      const completedSteps: Array<Record<string, unknown>> = []
-      const extractedRows: Array<Record<string, unknown>> = []
+      const runStepLoop = (liveSession?: {
+        readonly executeStep: (p: {
+          readonly index: number
+          readonly step: BrowserBatchStepSpec
+          readonly expectedOrigin: string
+          readonly grantedOrigins: ReadonlyArray<string>
+          readonly risk: "read" | "write"
+        }) => Effect.Effect<{
+          readonly completedStep: Record<string, unknown>
+          readonly extractedRow?: Record<string, unknown> | undefined
+          readonly snapshot?: {
+            readonly currentOrigin: string
+            readonly elements: ReadonlyArray<StoredBrowserSnapshotElement>
+          } | undefined
+        }, ActionInvokeError>
+      }) =>
+        Effect.gen(function*() {
+          let domState: {
+            readonly currentOrigin: string
+            readonly elements: ReadonlyArray<StoredBrowserSnapshotElement>
+          } =
+            params.snapshotOverride ??
+            (liveSession
+              ? { currentOrigin: session.origin.toLowerCase(), elements: [] }
+              : getOrDefaultElements(sessionId, session.origin))
+          const elemByRef = new Map(domState.elements.map((e) => [e.ref, e]))
 
-      for (let i = 0; i < rawSteps.length; i += 1) {
-        const step = rawSteps[i]!
-        const needsTarget = stepRequiresElementTarget(step.op)
-        const hasValidRef = step.ref !== undefined && isValidBrowserElementRef(step.ref)
-        const selectorLen = (step.selector ?? "").length
-        const isPwd = isPasswordFieldStep(step)
+          const completedSteps: Array<Record<string, unknown>> = []
+          const extractedRows: Array<Record<string, unknown>> = []
 
-        if (step.op === "navigate") {
-          if (!step.url) {
-            cleanupEphemeral()
-            return yield* Effect.fail(
-              new ActionInvokeError({
-                status: 400,
-                code: "invalid_input",
-                message: `Navigate step ${i} requires 'url'.`
-              })
-            )
-          }
-          const urlCheck = validateExternalBrowserUrl(step.url, grantedOrigins)
-          if (!urlCheck.ok) {
-            cleanupEphemeral()
-            return yield* Effect.fail(
-              new ActionInvokeError({
-                status: urlCheck.status,
-                code: urlCheck.code,
-                message: urlCheck.error
-              })
-            )
-          }
-        }
+          for (let i = 0; i < rawSteps.length; i += 1) {
+            const step = rawSteps[i]!
+            const needsTarget = stepRequiresElementTarget(step.op)
+            const hasValidRef = step.ref !== undefined && isValidBrowserElementRef(step.ref)
+            const selectorLen = (step.selector ?? "").length
+            const isPwd = isPasswordFieldStep(step)
 
-        const vaultKind = mapBatchVerbToVaultActionKind(step.op)
-        const riskClass = classifyBrowserActionRisk({
-          kind: vaultKind,
-          sessionOrigin: session.origin,
-          ...(step.url ? { targetUrl: step.url } : {}),
-          ...(step.selector ? { selector: step.selector } : {}),
-          ...(step.label ? { label: step.label } : {}),
-          ...(step.field_type ? { fieldType: step.field_type } : {})
-        })
+            if (step.op === "navigate") {
+              if (!step.url) {
+                return yield* Effect.fail(
+                  new ActionInvokeError({
+                    status: 400,
+                    code: "invalid_input",
+                    message: `Navigate step ${i} requires 'url'.`
+                  })
+                )
+              }
+              const urlCheck = validateExternalBrowserUrl(step.url, grantedOrigins, urlPolicyOpts)
+              if (!urlCheck.ok) {
+                return yield* Effect.fail(
+                  new ActionInvokeError({
+                    status: urlCheck.status,
+                    code: urlCheck.code,
+                    message: urlCheck.error
+                  })
+                )
+              }
+            }
 
-        // Preliminary #authority check before hitting vault approval token consumption
-        const preAdmit = admitBrowserBatchStep({
-          batchLen: rawSteps.length,
-          stepNeedsTarget: needsTarget,
-          hasValidElemRef: hasValidRef,
-          selectorLen,
-          isPasswordField: isPwd,
-          isWriteRisk: riskClass.risk === "write",
-          hasStepApproval: Boolean(step.approval_token)
-        })
-
-        if (preAdmit === "reject_password") {
-          cleanupEphemeral()
-          return yield* Effect.fail(
-            new ActionInvokeError({
-              status: 422,
-              code: "password_field_rejected",
-              message: `Step ${i} targets a password field; zero-password policy forbids automated password capture or entry.`
+            const vaultKind = mapBatchVerbToVaultActionKind(step.op)
+            const riskClass = classifyBrowserActionRisk({
+              kind: vaultKind,
+              sessionOrigin: session.origin,
+              ...(step.url ? { targetUrl: step.url } : {}),
+              ...(step.selector ? { selector: step.selector } : {}),
+              ...(step.label ? { label: step.label } : {}),
+              ...(step.field_type ? { fieldType: step.field_type } : {})
             })
-          )
-        }
-        if (preAdmit === "reject_bad_target") {
-          cleanupEphemeral()
-          return yield* Effect.fail(
-            new ActionInvokeError({
-              status: 400,
-              code: "invalid_element_target",
-              message: `Step ${i} ('${step.op}') requires a valid eN ref (e.g. 'e1') or 1..512 char CSS selector.`
+
+            // Preliminary #authority check before hitting vault approval token consumption
+            const preAdmit = admitBrowserBatchStep({
+              batchLen: rawSteps.length,
+              stepNeedsTarget: needsTarget,
+              hasValidElemRef: hasValidRef,
+              selectorLen,
+              isPasswordField: isPwd,
+              isWriteRisk: riskClass.risk === "write",
+              hasStepApproval: Boolean(step.approval_token)
             })
-          )
-        }
 
-        // Evaluate through BrowserSessionVault (mints ApprovalCard on unapproved write, or verifies single-use approval_token!)
-        const evaluated = yield* browserVault
-          .evaluateAction(accountId, sessionId, {
-            kind: vaultKind,
-            sessionOrigin: session.origin,
-            ...(step.url ? { targetUrl: step.url } : {}),
-            ...(step.selector ? { selector: step.selector } : {}),
-            ...(step.label ? { label: step.label } : {}),
-            ...(step.field_type ? { fieldType: step.field_type } : {}),
-            ...(step.approval_token ? { approvalToken: step.approval_token } : {})
-          })
-          .pipe(Effect.mapError(mapVaultError))
+            if (preAdmit === "reject_password") {
+              return yield* Effect.fail(
+                new ActionInvokeError({
+                  status: 422,
+                  code: "password_field_rejected",
+                  message: `Step ${i} targets a password field; zero-password policy forbids automated password capture or entry.`
+                })
+              )
+            }
+            if (preAdmit === "reject_bad_target") {
+              return yield* Effect.fail(
+                new ActionInvokeError({
+                  status: 400,
+                  code: "invalid_element_target",
+                  message: `Step ${i} ('${step.op}') requires a valid eN ref (e.g. 'e1') or 1..512 char CSS selector.`
+                })
+              )
+            }
 
-        if (evaluated.status === "approval_required") {
-          cleanupEphemeral()
+            // Evaluate through BrowserSessionVault (mints ApprovalCard on unapproved write, or verifies single-use approval_token!)
+            const evaluated = yield* browserVault
+              .evaluateAction(accountId, sessionId, {
+                kind: vaultKind,
+                sessionOrigin: session.origin,
+                ...(step.url ? { targetUrl: step.url } : {}),
+                ...(step.selector ? { selector: step.selector } : {}),
+                ...(step.label ? { label: step.label } : {}),
+                ...(step.field_type ? { fieldType: step.field_type } : {}),
+                ...(step.approval_token ? { approvalToken: step.approval_token } : {})
+              })
+              .pipe(Effect.mapError(mapVaultError))
+
+            if (evaluated.status === "approval_required") {
+              return {
+                status: "approval_required" as const,
+                session_id: sessionId,
+                paused_at_index: i,
+                completed_steps: completedSteps,
+                extracted_rows: extractedRows,
+                approval_id: evaluated.approvalId,
+                approval_card: evaluated.approvalCard
+              }
+            }
+
+            if (liveSession) {
+              const stepOutcome = yield* liveSession.executeStep({
+                index: i,
+                step,
+                expectedOrigin: session.origin,
+                grantedOrigins,
+                risk: evaluated.risk
+              })
+              completedSteps.push(stepOutcome.completedStep)
+              if (stepOutcome.extractedRow) {
+                extractedRows.push(stepOutcome.extractedRow)
+              }
+              if (stepOutcome.snapshot) {
+                domState = stepOutcome.snapshot
+                elemByRef.clear()
+                for (const el of domState.elements) elemByRef.set(el.ref, el)
+              }
+              continue
+            }
+
+            const targetElem = step.ref ? elemByRef.get(step.ref) : undefined
+            if (step.op === "snapshot") {
+              completedSteps.push({
+                index: i,
+                op: "snapshot",
+                origin: domState.currentOrigin,
+                elements: domState.elements
+              })
+            } else if (step.op === "extract_text") {
+              const textVal =
+                targetElem?.text ?? targetElem?.label ?? `extracted:${step.ref ?? step.selector ?? ""}`
+              const row = {
+                ref: step.ref ?? null,
+                selector: step.selector ?? null,
+                label: targetElem?.label ?? step.label ?? null,
+                text: textVal
+              }
+              extractedRows.push(row)
+              completedSteps.push({
+                index: i,
+                op: "extract_text",
+                extracted: row
+              })
+            } else {
+              completedSteps.push({
+                index: i,
+                op: step.op,
+                ...(step.url ? { url: step.url } : {}),
+                ...(step.ref ? { ref: step.ref } : {}),
+                ...(step.selector ? { selector: step.selector } : {}),
+                risk: evaluated.risk
+              })
+            }
+          }
+
           return {
-            status: "approval_required" as const,
+            status: "completed" as const,
             session_id: sessionId,
-            paused_at_index: i,
+            paused_at_index: null,
             completed_steps: completedSteps,
             extracted_rows: extractedRows,
-            approval_id: evaluated.approvalId,
-            approval_card: evaluated.approvalCard
+            dom_state: domState
           }
-        }
+        })
 
-        const targetElem = step.ref ? elemByRef.get(step.ref) : undefined
-        if (step.op === "snapshot") {
-          completedSteps.push({
-            index: i,
-            op: "snapshot",
-            origin: domState.currentOrigin,
-            elements: domState.elements
-          })
-        } else if (step.op === "extract_text") {
-          const textVal =
-            targetElem?.text ?? targetElem?.label ?? `extracted:${step.ref ?? step.selector ?? ""}`
-          const row = {
-            ref: step.ref ?? null,
-            selector: step.selector ?? null,
-            label: targetElem?.label ?? step.label ?? null,
-            text: textVal
-          }
-          extractedRows.push(row)
-          completedSteps.push({
-            index: i,
-            op: "extract_text",
-            extracted: row
-          })
-        } else {
-          completedSteps.push({
-            index: i,
-            op: step.op,
-            ...(step.url ? { url: step.url } : {}),
-            ...(step.ref ? { ref: step.ref } : {}),
-            ...(step.selector ? { selector: step.selector } : {}),
-            risk: evaluated.risk
-          })
-        }
+      if (canUseLiveCdp && cdpRunner) {
+        const restored = yield* browserVault
+          .restoreSnapshotForOrigin(accountId, sessionId, session.origin)
+          .pipe(
+            Effect.mapError(mapVaultError),
+            Effect.ensuring(Effect.sync(cleanupEphemeral))
+          )
+        return yield* cdpRunner
+          .withIsolatedSession((liveSession) =>
+            Effect.gen(function*() {
+              const cookieRes = yield* liveSession.injectHostOnlyCookies(
+                session.origin,
+                restored.snapshot.cookies
+              )
+              const batchOut = yield* runStepLoop(liveSession)
+              return {
+                ...batchOut,
+                execution_mode: "live_cdp" as const,
+                injected_cookies: cookieRes.injectedCount,
+                rejected_cookies: cookieRes.rejectedCount
+              }
+            })
+          )
+          .pipe(Effect.ensuring(Effect.sync(cleanupEphemeral)))
       }
 
-      cleanupEphemeral()
-      return {
-        status: "completed" as const,
-        session_id: sessionId,
-        paused_at_index: null,
-        completed_steps: completedSteps,
-        extracted_rows: extractedRows,
-        dom_state: domState
-      }
+      return yield* runStepLoop().pipe(Effect.ensuring(Effect.sync(cleanupEphemeral)))
     })
 
   const batchAction = Effect.fn("WorkspaceBrowserService.batch")(function*({
@@ -771,7 +852,7 @@ export const makeWorkspaceBrowserServiceImpl = (deps: {
       )
     }
     const rawOrigin = typeof input["origin"] === "string" ? input["origin"].trim() : ""
-    const normOrigin = normalizeExternalBrowserOrigin(rawOrigin)
+    const normOrigin = normalizeExternalBrowserOrigin(rawOrigin, urlPolicyOpts)
     if (!normOrigin.ok) {
       return yield* Effect.fail(
         new ActionInvokeError({
@@ -991,6 +1072,47 @@ export const makeWorkspaceBrowserServiceImpl = (deps: {
         ? `${caller.accountId}:${input["holder_id"].trim()}`
         : caller.accountId
 
+    const emitDomDriftAndFail = (details: {
+      readonly matchedLandmarks: number
+      readonly actualExtractedRows: number
+      readonly reason: string
+    }) =>
+      Effect.gen(function*() {
+        if (recipe.emitDriftEvent) {
+          yield* actionInvoke
+            .invoke({
+              caller,
+              request: {
+                action: "openagents.event.dispatch",
+                scope,
+                scope_id: scopeId,
+                input: {
+                  event_type: "browser.dom_drift",
+                  data: {
+                    recipe_slug: recipeSlug,
+                    session_id: sessionId,
+                    origin: recipe.origin,
+                    required_landmarks: recipe.expectedLandmarks.length,
+                    matched_landmarks: details.matchedLandmarks,
+                    min_extracted_rows: recipe.minExtractedRows,
+                    actual_extracted_rows: details.actualExtractedRows,
+                    reason: details.reason
+                  }
+                },
+                options: { version: 1 }
+              }
+            })
+            .pipe(Effect.ignore)
+        }
+        return yield* Effect.fail(
+          new ActionInvokeError({
+            status: 422,
+            code: "dom_drift_detected",
+            message: details.reason
+          })
+        )
+      })
+
     const batchRes = yield* executeStepBatchInternal({
       accountId: caller.accountId,
       scope,
@@ -1001,7 +1123,17 @@ export const makeWorkspaceBrowserServiceImpl = (deps: {
       holderId,
       nowMs: Date.now(),
       snapshotOverride
-    })
+    }).pipe(
+      Effect.catch((err) =>
+        err.code === "invalid_element_target" || err.code === "element_not_found"
+          ? emitDomDriftAndFail({
+              matchedLandmarks: 0,
+              actualExtractedRows: 0,
+              reason: `DOM drift detected during recipe '${recipeSlug}' replay: ${err.message}`
+            })
+          : Effect.fail(err)
+      )
+    )
 
     if (batchRes.status === "approval_required") {
       return {
@@ -1080,6 +1212,7 @@ export const makeWorkspaceBrowserServiceImpl = (deps: {
 
     return {
       status: "replay_ok",
+      ...("execution_mode" in batchRes ? { execution_mode: batchRes.execution_mode } : {}),
       recipe_slug: recipeSlug,
       session_id: sessionId,
       origin: recipe.origin,
@@ -1170,6 +1303,43 @@ export const makeWorkspaceBrowserServiceImpl = (deps: {
       idempotency: "idempotency_key",
       inputSchema: objSchema(["recipe_slug"]),
       invoke: replayRecipeAction
+    },
+    {
+      name: "openagents.browser.list_recipes",
+      version: 1,
+      description:
+        "List recorded zero-LLM browser recipes and active single-writer profile lease status in a workspace scope.",
+      effect: "view",
+      idempotency: "no_side_effects",
+      inputSchema: objSchema(),
+      invoke: Effect.fn("WorkspaceBrowserService.list_recipes")(function*({ scope, scopeId }) {
+        const nowMs = Date.now()
+        const items = Array.from(recipes.values())
+          .filter((r) => r.scope === scope && r.scopeId === scopeId)
+          .map((r) => {
+            const lease = r.sessionId
+              ? getActiveLeaseSync(scope, scopeId, r.sessionId, nowMs)
+              : undefined
+            return {
+              recipe_slug: r.recipeSlug,
+              origin: r.origin,
+              session_id: r.sessionId,
+              step_count: r.steps.length,
+              landmark_count: r.expectedLandmarks.length,
+              min_extracted_rows: r.minExtractedRows,
+              emit_drift_event: r.emitDriftEvent,
+              active_lease: lease
+                ? {
+                    lease_id: lease.leaseId,
+                    holder_id: lease.holderId,
+                    expires_at_ms: lease.expiresAtMs
+                  }
+                : null,
+              updated_at_ms: r.updatedAtMs
+            }
+          })
+        return { recipes: items, count: items.length }
+      })
     }
   ]
 
@@ -1192,7 +1362,12 @@ export class WorkspaceBrowserService extends Context.Service<
     Effect.gen(function*() {
       const actionInvoke = yield* ActionInvokeService
       const browserVault = yield* BrowserSessionVault
-      return makeWorkspaceBrowserServiceImpl({ actionInvoke, browserVault })
+      const cdpRunnerOpt = yield* Effect.serviceOption(WorkspaceBrowserCdpRunner)
+      return makeWorkspaceBrowserServiceImpl({
+        actionInvoke,
+        browserVault,
+        cdpRunner: Option.getOrUndefined(cdpRunnerOpt)
+      })
     })
   )
 }

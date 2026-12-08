@@ -9,6 +9,7 @@ import os from "node:os"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { canonicalJsonStringify } from "@openagentsinc/shared/action-catalog.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   admitSchedulerLeaderLease,
   nextSchedulerFencingEpoch,
@@ -247,8 +248,8 @@ export const makeSqliteSubstratePersistence = (opts?: {
       } catch (err) {
         try {
           db.exec("ROLLBACK;")
-        } catch {
-          // ignore rollback error
+        } catch (rollbackErr) {
+          recordNonFatalError("substrateSqliteStore.rollbackLeaderLease", rollbackErr)
         }
         throw err
       }

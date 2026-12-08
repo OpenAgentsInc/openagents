@@ -188,6 +188,7 @@ import { WorkOSService } from "./WorkOSContract.ts"
 import { WorkloadGovernanceService } from "./WorkloadGovernanceService.ts"
 import { WorkspaceArchAndSkillsService } from "./WorkspaceArchAndSkillsService.ts"
 import { WorkspaceBrowserService } from "./WorkspaceBrowserService.ts"
+import { WorkspaceBrowserCdpRunner } from "./WorkspaceBrowserCdpRunner.ts"
 import { WorkspaceDatabaseService } from "./WorkspaceDatabaseService.ts"
 import { WorkspaceFunctionService } from "./WorkspaceFunctionService.ts"
 import { WorkspaceKnowledgeAndTelemetryService } from "./WorkspaceKnowledgeAndTelemetryService.ts"
@@ -405,9 +406,15 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
         )
       )
     )
+  const WorkspaceBrowserCdpRunnerLive = WorkspaceBrowserCdpRunner.layerFromEnv
   const WorkspaceBrowserServiceLive = WorkspaceBrowserService.layerFromEnv.pipe(
     Layer.provideMerge(
-      Layer.mergeAll(ActionInvokeServiceLive, AutonomousSubstrateServiceLive, BrowserSessionVaultLive)
+      Layer.mergeAll(
+        ActionInvokeServiceLive,
+        AutonomousSubstrateServiceLive,
+        BrowserSessionVaultLive,
+        WorkspaceBrowserCdpRunnerLive
+      )
     )
   )
   const DogfoodSystemsServiceLive = DogfoodSystemsService.layerFromEnv.pipe(

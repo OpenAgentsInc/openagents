@@ -539,9 +539,24 @@ export const substrateSchedulerEnvConfig: Config.Config<SubstrateSchedulerEnvCon
   slackSupportBridgeEnabled: boolWithDefault("OA_SUBSTRATE_SCHEDULER_SLACK_BRIDGE_ENABLED", true)
 })
 
-export const loadSubstrateSchedulerEnvConfigEffect = (
-  env: Readonly<Record<string, string | undefined>> = process.env
-): Effect.Effect<SubstrateSchedulerEnvConfig> =>
-  substrateSchedulerEnvConfig
-    .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
-    .pipe(Effect.orDie)
+// ---------------------------------------------------------------------------
+// Workspace Browser Live CDP Env Config (#14558)
+// ---------------------------------------------------------------------------
+
+export interface WorkspaceBrowserCdpEnvConfig {
+  readonly enabled: boolean
+  readonly chromeBin: Option.Option<string>
+  readonly allowLoopbackHttpsForTest: boolean
+  readonly ignoreCertErrorsForTest: boolean
+  readonly stepTimeoutMs: number
+  readonly waitTimeoutMs: number
+}
+
+export const workspaceBrowserCdpEnvConfig: Config.Config<WorkspaceBrowserCdpEnvConfig> = Config.all({
+  enabled: boolWithDefault("OA_BROWSER_CDP_ENABLED", true),
+  chromeBin: firstString(["OA_BROWSER_CDP_CHROME_BIN", "CHROME_BIN"]),
+  allowLoopbackHttpsForTest: flagEqualsOne("OA_BROWSER_CDP_ALLOW_LOOPBACK_HTTPS"),
+  ignoreCertErrorsForTest: flagEqualsOne("OA_BROWSER_CDP_IGNORE_CERT_ERRORS"),
+  stepTimeoutMs: positiveIntWithDefault("OA_BROWSER_CDP_STEP_TIMEOUT_MS", 15_000),
+  waitTimeoutMs: positiveIntWithDefault("OA_BROWSER_CDP_WAIT_TIMEOUT_MS", 10_000)
+})

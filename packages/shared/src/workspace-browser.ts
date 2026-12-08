@@ -158,3 +158,92 @@ export const verifyBrowserReplayDrift = (params: {
   }
   return "replay_ok"
 }
+
+// ---------------------------------------------------------------------------
+// Live CDP Step Safety Policy Mirror (`runtime/cloud/workspace-browser-cdp-policy.coax`, #14558)
+// ---------------------------------------------------------------------------
+
+export const CDP_MAX_SNAPSHOT_REFS = 500
+export const CDP_MAX_INJECTED_COOKIES = 256
+
+export type CdpOriginDecision =
+  | "admit"
+  | "admit_subframe"
+  | "reject_scheme"
+  | "reject_empty"
+  | "reject_drift"
+
+export type CdpCookieDecision =
+  | "admit"
+  | "reject_invalid"
+  | "reject_wildcard"
+  | "reject_cross_host"
+  | "reject_insecure"
+
+export const admitCdpFrameOrigin = (params: {
+  readonly scheme: string
+  readonly observedOrigin: string
+  readonly expectedOrigin: string
+  readonly isMainFrame: boolean
+  readonly allowCrossOriginSubframe?: boolean | undefined
+}): CdpOriginDecision => {
+  const scheme = params.scheme.trim().toLowerCase().replace(/:$/, "")
+  if (scheme !== "https") {
+    return "reject_scheme"
+  }
+  const observed = params.observedOrigin.trim().toLowerCase()
+  const expected = params.expectedOrigin.trim().toLowerCase()
+  if (observed.length === 0 || expected.length === 0) {
+    return "reject_empty"
+  }
+  if (observed === expected) {
+    return "admit"
+  }
+  if (!params.isMainFrame && params.allowCrossOriginSubframe === true) {
+    return "admit_subframe"
+  }
+  return "reject_drift"
+}
+
+export const admitCdpSnapshotTableSize = (rawCount: number): number => {
+  if (!Number.isInteger(rawCount) || rawCount < 0) return -1
+  return rawCount > CDP_MAX_SNAPSHOT_REFS ? CDP_MAX_SNAPSHOT_REFS : rawCount
+}
+
+export const admitCdpRefLookup = (refIndex: number, tableSize: number): boolean => {
+  if (!Number.isInteger(tableSize) || tableSize < 1 || tableSize > CDP_MAX_SNAPSHOT_REFS) {
+    return false
+  }
+  return Number.isInteger(refIndex) && refIndex >= 1 && refIndex <= tableSize
+}
+
+export const admitCdpCookieForHost = (params: {
+  readonly cookieDomain: string
+  readonly expectedHost: string
+  readonly cookieIndex: number
+  readonly isSecure: boolean
+  readonly targetIsHttps: boolean
+}): CdpCookieDecision => {
+  if (
+    !Number.isInteger(params.cookieIndex) ||
+    params.cookieIndex < 0 ||
+    params.cookieIndex >= CDP_MAX_INJECTED_COOKIES
+  ) {
+    return "reject_invalid"
+  }
+  const domain = params.cookieDomain.trim().toLowerCase()
+  const expectedHost = params.expectedHost.trim().toLowerCase()
+  if (domain.length === 0 || expectedHost.length === 0) {
+    return "reject_invalid"
+  }
+  if (domain.startsWith(".") || domain.includes("*")) {
+    return "reject_wildcard"
+  }
+  if (domain !== expectedHost) {
+    return "reject_cross_host"
+  }
+  if (params.isSecure && !params.targetIsHttps) {
+    return "reject_insecure"
+  }
+  return "admit"
+}
