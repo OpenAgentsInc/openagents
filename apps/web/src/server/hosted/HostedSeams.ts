@@ -734,11 +734,36 @@ export class SarahHostedBroker extends Context.Service<
   )
 }
 
+// ---- 6. WorkspaceDatabaseProvisionerService (#14471) ----
+
+export type WorkspaceDatabaseBackendKind = "sqlite_wal_local" | "neon_postgres" | "turso_libsql"
+
+export interface WorkspaceDatabaseProvisionerServiceApi {
+  readonly kind: WorkspaceDatabaseBackendKind
+  readonly maxDatabasesPerScope: number
+}
+
+export class WorkspaceDatabaseProvisionerService extends Context.Service<
+  WorkspaceDatabaseProvisionerService,
+  WorkspaceDatabaseProvisionerServiceApi
+>()("openagents/WorkspaceDatabaseProvisionerService") {
+  static readonly makeSelfHost = (): WorkspaceDatabaseProvisionerServiceApi =>
+    WorkspaceDatabaseProvisionerService.of({
+      kind: "sqlite_wal_local",
+      maxDatabasesPerScope: 64
+    })
+
+  static readonly layerSelfHost = Layer.sync(WorkspaceDatabaseProvisionerService, () =>
+    WorkspaceDatabaseProvisionerService.makeSelfHost()
+  )
+}
+
 export const SelfHostControlPlaneSeamsLive = Layer.mergeAll(
   WorkOSService.layerDisabled,
   AuthProviderService.layerOpenSelfHost,
   SandboxProvisionerService.layerOpenSelfHost,
   HostedQuotaAndAbusePolicy.layerSelfHost,
   HostedCatalogOverlay.layerSelfHost,
-  SarahHostedBroker.layerSelfHost
+  SarahHostedBroker.layerSelfHost,
+  WorkspaceDatabaseProvisionerService.layerSelfHost
 )

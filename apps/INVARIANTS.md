@@ -249,8 +249,16 @@ workload authority, and zero-secret autonomous execution:
   `CreditLedgerService` balance transitions emit `billing.credit_low`, `billing.credit_exhausted`,
   and `billing.credit_topped_up` (`#authority` `apps/cli/rpc-rules.coax`), while `openagents rpc`
   and `oa-pro rpc` enforce `--preview`, `<= 8,192` B `--get`, and exit codes `0/2/3/4/5`.
+- **3-tier isolated workspace SQL databases (`openagents.database.*`, `#14471`).**
+  `#authority` `workspace-database-policy.coax` separates `query` (`read`, single `SELECT` /
+  `WITH ... SELECT` / `EXPLAIN` opened via `SQLITE_OPEN_READONLY` + `PRAGMA query_only = ON`),
+  `execute` (`use`, `1..100` parameterized DML statements in an atomic `BEGIN IMMEDIATE`
+  transaction), and `migrate` (`manage`, CAS `expected_schema_version` recorded in
+  `_oa_migrations`), refusing `ATTACH`, `PRAGMA`, `LOAD_EXTENSION`, and exposing zero filesystem
+  paths or connection strings.
 
 Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`,
 `runtime/cloud/workspace-action-policy.coax`, `runtime/cloud/workload-boundary-policy.coax`,
-`runtime/cloud/workflow-cutoff-policy.coax` (`0` surviving mutants), and
-`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts`.
+`runtime/cloud/workflow-cutoff-policy.coax`, `runtime/cloud/workspace-database-policy.coax`
+(`0` surviving mutants), and
+`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts`.

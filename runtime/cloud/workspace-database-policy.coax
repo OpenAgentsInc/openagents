@@ -1,0 +1,142 @@
+// #authority 3-Tier Workspace SQL Database Isolation & Admission Policy (#14471).
+//   ./vendor/coax/coax/bin/coax test runtime/cloud/workspace-database-policy.coax --library
+//   ./vendor/coax/coax/bin/coax mutate runtime/cloud/workspace-database-policy.coax --changed origin/main
+#authority;
+
+DB_KIND_FORBIDDEN :: 0;
+DB_KIND_READ :: 1;
+DB_KIND_DML :: 2;
+DB_KIND_DDL :: 3;
+
+DB_MAX_SQL_BYTES :: 65536;
+DB_MAX_QUERY_ROWS :: 5000;
+DB_MAX_EXECUTE_STMTS :: 100;
+DB_MAX_MIGRATE_STMTS :: 50;
+
+DB_MIGRATE_OK :: 0;
+DB_MIGRATE_INVALID :: 1;
+DB_MIGRATE_CONFLICT :: 2;
+
+db_slug_valid :: (slug: string) -> bool #effects(all) {
+  if slug.count < 2 || slug.count > 63 { return false; }
+  c0 := slug[0];
+  if c0 < 'a' || c0 > 'z' { return false; }
+  for i: 1..<slug.count {
+    c := slug[i];
+    lower := c >= 'a' && c <= 'z';
+    digit := c >= '0' && c <= '9';
+    if !(lower || digit || c == '_' || c == '-') { return false; }
+  }
+  return true;
+}
+
+db_classify_keyword :: (kw: string) -> int #effects(all) {
+  if kw == "select" || kw == "explain" { return DB_KIND_READ; }
+  if kw == "insert" || kw == "update" || kw == "delete" || kw == "replace" {
+    return DB_KIND_DML;
+  }
+  if kw == "create" || kw == "alter" || kw == "drop" { return DB_KIND_DDL; }
+  return DB_KIND_FORBIDDEN;
+}
+
+db_classify_cte_body :: (has_dml: bool, has_ddl: bool, has_forbidden: bool, has_select: bool) -> int #effects(all) {
+  if has_forbidden || has_ddl { return DB_KIND_FORBIDDEN; }
+  if has_dml { return DB_KIND_DML; }
+  if has_select { return DB_KIND_READ; }
+  return DB_KIND_FORBIDDEN;
+}
+
+db_admit_query :: (sql_bytes: int, stmt_count: int, stmt_kind: int, max_rows: int) -> bool #effects(all) {
+  return sql_bytes >= 1 && sql_bytes <= DB_MAX_SQL_BYTES &&
+         stmt_count == 1 && stmt_kind == DB_KIND_READ &&
+         max_rows >= 1 && max_rows <= DB_MAX_QUERY_ROWS;
+}
+
+db_admit_execute :: (sql_bytes: int, stmt_count: int, all_dml: bool, any_forbidden_or_ddl: bool) -> bool #effects(all) {
+  return sql_bytes >= 1 && sql_bytes <= DB_MAX_SQL_BYTES &&
+         stmt_count >= 1 && stmt_count <= DB_MAX_EXECUTE_STMTS &&
+         all_dml && !any_forbidden_or_ddl;
+}
+
+db_admit_migrate :: (sql_bytes: int, stmt_count: int, all_ddl_or_dml: bool, any_forbidden: bool, expected_version: int, current_version: int) -> int #effects(all) {
+  if sql_bytes < 1 || sql_bytes > DB_MAX_SQL_BYTES ||
+     stmt_count < 1 || stmt_count > DB_MAX_MIGRATE_STMTS ||
+     !all_ddl_or_dml || any_forbidden ||
+     expected_version < 0 || current_version < 0 {
+    return DB_MIGRATE_INVALID;
+  }
+  if expected_version != current_version { return DB_MIGRATE_CONFLICT; }
+  return DB_MIGRATE_OK;
+}
+
+#test "database slug grammar and SQL keyword / CTE classification" {
+  #assert db_slug_valid("db");
+  #assert db_slug_valid("zdb");
+  #assert db_slug_valid("prod_watch-09z");
+  s63 := "a12345678901234567890123456789012345678901234567890123456789012";
+  #assert s63.count == 63 && db_slug_valid(s63);
+  s64 := "a123456789012345678901234567890123456789012345678901234567890123";
+  #assert s64.count == 64 && !db_slug_valid(s64);
+  #assert !db_slug_valid("a");
+  #assert !db_slug_valid("a/");
+  #assert !db_slug_valid("9db");
+  #assert !db_slug_valid("`db");
+  #assert !db_slug_valid("{db");
+  #assert !db_slug_valid("db/1");
+  #assert !db_slug_valid("db:1");
+  #assert !db_slug_valid("db`1");
+  #assert !db_slug_valid("db{1");
+  #assert !db_slug_valid("db.1");
+
+  #assert db_classify_keyword("select") == DB_KIND_READ;
+  #assert db_classify_keyword("explain") == DB_KIND_READ;
+  #assert db_classify_keyword("insert") == DB_KIND_DML;
+  #assert db_classify_keyword("update") == DB_KIND_DML;
+  #assert db_classify_keyword("delete") == DB_KIND_DML;
+  #assert db_classify_keyword("replace") == DB_KIND_DML;
+  #assert db_classify_keyword("create") == DB_KIND_DDL;
+  #assert db_classify_keyword("alter") == DB_KIND_DDL;
+  #assert db_classify_keyword("drop") == DB_KIND_DDL;
+  #assert db_classify_keyword("attach") == DB_KIND_FORBIDDEN;
+  #assert db_classify_keyword("pragma") == DB_KIND_FORBIDDEN;
+  #assert db_classify_keyword("begin") == DB_KIND_FORBIDDEN;
+
+  #assert db_classify_cte_body(false, false, false, true) == DB_KIND_READ;
+  #assert db_classify_cte_body(true, false, false, true) == DB_KIND_DML;
+  #assert db_classify_cte_body(true, true, false, true) == DB_KIND_FORBIDDEN;
+  #assert db_classify_cte_body(false, false, true, true) == DB_KIND_FORBIDDEN;
+  #assert db_classify_cte_body(false, false, false, false) == DB_KIND_FORBIDDEN;
+}
+
+#test "3-tier query / execute / migrate bounds and CAS schema fencing" {
+  #assert db_admit_query(1, 1, DB_KIND_READ, 1);
+  #assert db_admit_query(65536, 1, DB_KIND_READ, 5000);
+  #assert !db_admit_query(0, 1, DB_KIND_READ, 100);
+  #assert !db_admit_query(65537, 1, DB_KIND_READ, 100);
+  #assert !db_admit_query(10, 2, DB_KIND_READ, 100);
+  #assert !db_admit_query(10, 0, DB_KIND_READ, 100);
+  #assert !db_admit_query(10, 1, DB_KIND_DML, 100);
+  #assert !db_admit_query(10, 1, DB_KIND_READ, 0);
+  #assert !db_admit_query(10, 1, DB_KIND_READ, 5001);
+
+  #assert db_admit_execute(1, 1, true, false);
+  #assert db_admit_execute(65536, 100, true, false);
+  #assert !db_admit_execute(0, 1, true, false);
+  #assert !db_admit_execute(65537, 1, true, false);
+  #assert !db_admit_execute(10, 0, true, false);
+  #assert !db_admit_execute(10, 101, true, false);
+  #assert !db_admit_execute(10, 1, false, false);
+  #assert !db_admit_execute(10, 1, true, true);
+
+  #assert db_admit_migrate(1, 1, true, false, 0, 0) == DB_MIGRATE_OK;
+  #assert db_admit_migrate(65536, 50, true, false, 3, 3) == DB_MIGRATE_OK;
+  #assert db_admit_migrate(10, 1, true, false, 2, 3) == DB_MIGRATE_CONFLICT;
+  #assert db_admit_migrate(0, 1, true, false, 0, 0) == DB_MIGRATE_INVALID;
+  #assert db_admit_migrate(65537, 1, true, false, 0, 0) == DB_MIGRATE_INVALID;
+  #assert db_admit_migrate(10, 0, true, false, 0, 0) == DB_MIGRATE_INVALID;
+  #assert db_admit_migrate(10, 51, true, false, 0, 0) == DB_MIGRATE_INVALID;
+  #assert db_admit_migrate(10, 1, false, false, 0, 0) == DB_MIGRATE_INVALID;
+  #assert db_admit_migrate(10, 1, true, true, 0, 0) == DB_MIGRATE_INVALID;
+  #assert db_admit_migrate(10, 1, true, false, -1, 0) == DB_MIGRATE_INVALID;
+  #assert db_admit_migrate(10, 1, true, false, 0, -1) == DB_MIGRATE_INVALID;
+}
