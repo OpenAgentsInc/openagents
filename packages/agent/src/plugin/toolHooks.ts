@@ -41,7 +41,9 @@ import {
   computeToolPulseErrorSig,
   detectShellModifiedFiles,
   evaluateQuestionToolCall,
+  evaluateReadOnlySpinGuard,
   evaluateToolCallLoopWindow,
+  extractChunkSliceTargetKey,
   findDepSyncConsumerHint,
   formatDuplicateToolHardBlockMessage,
   isAllowedExtraPrefix,
@@ -52,6 +54,7 @@ import {
   isWriteOrEditToolCall,
   LOOP_WINDOW_SIZE,
   resolveAgentCapabilityProfile,
+  resolveSpinCapModelId,
   resolveToolSpillBudget,
   STREAM_TRUNCATION_RECOVERY_CUE,
   type ParentForkSnapshot,
@@ -81,7 +84,11 @@ import {
   evaluateTrajectorySupervisorStep
 } from "../sidecars/olmicroLayer2Sidecars.ts"
 import { extractBackgroundOutputPathFromText } from "../engine/engineHelpers.ts"
-import { replaceOversizedToolResult, stampToolResultTruncatedMeta } from "./contextAndSpillHelpers.ts"
+import {
+  checkMountedStoreWriteQuotaError,
+  replaceOversizedToolResult,
+  stampToolResultTruncatedMeta
+} from "./contextAndSpillHelpers.ts"
 import {
   appendNoticeToToolResult,
   asRecord,
@@ -469,50 +476,19 @@ export const registerHarnessToolHooks = (
           }
 
           // Pre-flight 100 MiB SQLite quota check for direct `write`/`edit` calls targeting mounted stores (#14256).
-          if (event.tool === "write" || event.tool === "edit") {
-            const inpRec = asRecord(event.input)
-            const rawTarget = strField(inpRec, "path", "filePath", "file_path")
-            if (rawTarget) {
-              const absTarget = path.isAbsolute(rawTarget) ? path.resolve(rawTarget) : path.resolve(cwd, rawTarget)
-              const matchedStoreRoot = isAllowedExtraPrefix(absTarget, [stores.sessionStoreFilesDir])
-                ? stores.sessionStoreRoot
-                : isAllowedExtraPrefix(absTarget, [stores.personalStoreFilesDir])
-                  ? stores.personalStoreRoot
-                  : null
-              if (matchedStoreRoot) {
-                const store = new PersistentAgentFileStore({
-                  storeRoot: matchedStoreRoot,
-                  quotaBytes: options.storeQuotaBytes
-                })
-                try {
-                  const rel = path.relative(store.filesDir, absTarget).replace(/\\/g, "/")
-                  let projectedBytes = 0
-                  if (event.tool === "write") {
-                    const content = typeof inpRec["content"] === "string" ? inpRec["content"] : ""
-                    projectedBytes = Buffer.byteLength(content, "utf8")
-                  } else {
-                    const oldStr = strField(inpRec, "oldString", "old_string")
-                    const newStr = strField(inpRec, "newString", "new_string")
-                    const curBytes = fs.existsSync(absTarget) ? fs.statSync(absTarget).size : 0
-                    projectedBytes = Math.max(
-                      0,
-                      curBytes - Buffer.byteLength(oldStr, "utf8") + Buffer.byteLength(newStr, "utf8")
-                    )
-                  }
-                  const q = store.checkQuotaForWrite(rel, projectedBytes)
-                  if (!q.allowed) {
-                    diag.storeQuotaRejections += 1
-                    return Effect.fail(
-                      new Tool.Error({
-                        message: `Refused: store write to '${rel}' (${projectedBytes.toLocaleString("en-US")} bytes) exceeds store quota (${q.quotaBytes.toLocaleString("en-US")} bytes; projected=${q.projectedBytes.toLocaleString("en-US")}).`
-                      })
-                    )
-                  }
-                } finally {
-                  store.close()
-                }
-              }
-            }
+          const quotaErr = checkMountedStoreWriteQuotaError({
+            tool: event.tool,
+            rawInput: asRecord(event.input),
+            cwd,
+            sessionStoreFilesDir: stores.sessionStoreFilesDir,
+            sessionStoreRoot: stores.sessionStoreRoot,
+            personalStoreFilesDir: stores.personalStoreFilesDir,
+            personalStoreRoot: stores.personalStoreRoot,
+            storeQuotaBytes: options.storeQuotaBytes
+          })
+          if (quotaErr) {
+            diag.storeQuotaRejections += 1
+            return Effect.fail(new Tool.Error({ message: quotaErr }))
           }
 
           // Count per-turn steps by distinct assistant LLM message (`event.messageID`) rather than
@@ -532,6 +508,39 @@ export const registerHarnessToolHooks = (
                 message: `Per-turn step cap reached (${maxSteps} steps executed in this turn). Summarize your progress and reply concisely to the user, or ask to continue.`
               })
             )
+          }
+
+          // Enforce hard read-only spin ceiling on local Qwen / Agent Q turns (#14487).
+          const preInpRec = asRecord(event.input)
+          const preMutatingCall =
+            isWriteOrEditToolCall(event.tool, preInpRec) ||
+            event.tool === "todowrite" ||
+            event.tool === "question" ||
+            event.tool === Q_LEDGER_TOOL_NAME ||
+            event.tool === "ack_notification" ||
+            ((event.tool === "shell" || event.tool === "bash") &&
+              isPotentiallyMutatingShellCommand(strField(preInpRec, "command")))
+          const preSpinCap = resolveAgentCapabilityProfile({
+            providerID: active.providerID,
+            modelID: resolveSpinCapModelId(active.providerID),
+            contextTokens: active.contextTokens,
+            agentRole: activeAgentRole,
+            dynamicToolsEnabled: cfg.dynamicTools,
+            diskToolSpill: cfg.diskToolSpill
+          }).readOnlySpinSteps
+          const preSpinEval = evaluateReadOnlySpinGuard({
+            consecutiveReadOnlySteps: st.consecutiveReadOnlySteps,
+            softSpinCap: preSpinCap,
+            enforceLocalCap: isLocalQwen || active.contextTokens <= 32_768,
+            isGoalModeTurn: st.isGoalModeTurn,
+            isSpecialistRole: isSpecialistAgentRole(activeAgentRole),
+            isIncomingToolReadOnly: !preMutatingCall,
+            readOnlySpinCueAlreadySent: st.readOnlySpinCueSent
+          })
+          if (preSpinEval.shouldHardBlock) {
+            diag.loopHardBlocks += 1
+            diag.toolPulseCues += 1
+            return Effect.fail(new Tool.Error({ message: preSpinEval.hardBlockMessage }))
           }
 
           // Agent Q Phase Q6.3 (#14378): Live Predict-Before-Verify extraction, Counterexample
@@ -652,11 +661,13 @@ export const registerHarnessToolHooks = (
             const csig = computeToolCallSig(event.tool, event.input)
             const canonical = canonicalizeToolCallInput(event.tool, event.input)
             const callSummary = `${event.tool}(${canonical.slice(0, 72)})`
+            const sliceTargetKey = extractChunkSliceTargetKey(event.tool, event.input)
             const entry: ToolCallWindowEntry = {
               sig: csig,
               tool: event.tool,
               summary: callSummary,
-              editEpoch: st.editEpoch
+              editEpoch: st.editEpoch,
+              ...(sliceTargetKey ? { sliceTargetKey } : {})
             }
             const evalRes = evaluateToolCallLoopWindow(st.recentToolWindow, entry)
             st.recentToolWindow.push(entry)
@@ -669,7 +680,10 @@ export const registerHarnessToolHooks = (
               diag.loopHardBlocks += 1
               diag.toolPulseCues += 1
               const priorSnippet = st.lastToolOutputBySig.get(`${st.editEpoch}:${csig}`)
-              return Effect.fail(new Tool.Error({ message: formatDuplicateToolHardBlockMessage(priorSnippet) }))
+              const blockMsg = sliceTargetKey && evalRes.reason.startsWith("Repeated shell chunk-slicing")
+                ? evalRes.reason
+                : formatDuplicateToolHardBlockMessage(priorSnippet)
+              return Effect.fail(new Tool.Error({ message: blockMsg }))
             }
 
             if (evalRes.action === "warn") {
@@ -677,12 +691,14 @@ export const registerHarnessToolHooks = (
               setRepeatBumpLevel(event.sessionID, st, nextLevel)
               st.pendingLoopWarnByCallId.set(
                 String(event.id),
-                evalRes.isPeriodicCycle
-                  ? "[ToolPulse: Calling Repetition — periodic duplicate inspection cycle detected since last edit. Next repeat will be blocked; edit code now, change strategy, or reply to the user.]"
-                  : "[ToolPulse: Calling Repetition — duplicate tool call detected since last edit. Next identical call will be blocked; edit code now, change strategy, or reply to the user.]"
+                sliceTargetKey && evalRes.reason.startsWith("Repeated shell chunk-slicing")
+                  ? `[ToolPulse: ${evalRes.reason}]`
+                  : evalRes.isPeriodicCycle
+                    ? "[ToolPulse: Calling Repetition — periodic duplicate inspection cycle detected since last edit. Next repeat will be blocked; edit code now, change strategy, or reply to the user.]"
+                    : "[ToolPulse: Calling Repetition — duplicate tool call detected since last edit. Next identical call will be blocked; edit code now, change strategy, or reply to the user.]"
               )
-            } else if (st.samplingRepeatBumpLevel > 0) {
-              // A genuinely distinct tool call succeeded after a repeat bump: step down cleanly.
+            } else if (st.samplingRepeatBumpLevel > 0 && preMutatingCall) {
+              // Step down repeat bump once a concrete mutating action executes.
               setRepeatBumpLevel(event.sessionID, st, 0)
             }
           }
@@ -1345,23 +1361,25 @@ export const registerHarnessToolHooks = (
               }
               const currentSpinCap = resolveAgentCapabilityProfile({
                 providerID: active.providerID,
-                modelID: st.lastProviderID === PSIONIC_PROVIDER_ID ? "inkling-2-mini" : "google/gemini-4-neon",
+                modelID: resolveSpinCapModelId(active.providerID),
                 contextTokens: active.contextTokens,
                 agentRole: String(event.agent ?? "build"),
                 dynamicToolsEnabled: cfg.dynamicTools,
                 diskToolSpill: cfg.diskToolSpill
               }).readOnlySpinSteps
-              if (
-                currentSpinCap > 0 &&
-                (isPsionic || active.contextTokens <= 32_768) &&
-                st.consecutiveReadOnlySteps >= currentSpinCap &&
-                !st.readOnlySpinCueSent
-              ) {
+              const postSpinEval = evaluateReadOnlySpinGuard({
+                consecutiveReadOnlySteps: st.consecutiveReadOnlySteps,
+                softSpinCap: currentSpinCap,
+                enforceLocalCap: isPsionic || isAgentQ || active.contextTokens <= 32_768,
+                isGoalModeTurn: st.isGoalModeTurn,
+                isSpecialistRole: isSpecialistAgentRole(String(event.agent ?? "build").toLowerCase()),
+                isIncomingToolReadOnly: true,
+                readOnlySpinCueAlreadySent: st.readOnlySpinCueSent
+              })
+              if (postSpinEval.shouldWarnAfter) {
                 st.readOnlySpinCueSent = true
                 diag.toolPulseCues += 1
-                cues.push(
-                  `[Harness: Read-Only Spin Budget] You have run ${st.consecutiveReadOnlySteps} consecutive read-only steps without making an edit. Summarize your plan and apply your first edit now, or answer the user.`
-                )
+                cues.push(postSpinEval.softWarnMessage)
               }
             }
 

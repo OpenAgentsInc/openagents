@@ -46,6 +46,7 @@ import {
   wrapPsionicQwen4ResponseForToolCalls,
   type Qwen4ToolParamSchemaMap
 } from "./providers/qwen4XmlToolCalls.ts"
+import { detectReasoningRepeatSeverity } from "./harness/loopBreaker.ts"
 import { PSIONIC_QWEN4_MODEL_ID, type PsionicTurnStatusUpdate } from "./psionicProviderPlugin.ts"
 import {
   DEFAULT_OPENAGENTS_MODULES_DIR,
@@ -151,6 +152,8 @@ export interface AgentQProviderPluginOptions {
   readonly onStreamProgress?: ((progress: ProviderStreamProgress) => void) | undefined
   readonly onTurnStatus?: ((status: PsionicTurnStatusUpdate) => void) | undefined
   readonly onThinkingCapHit?: ((receipt: QThinkingCapHitReceipt) => void) | undefined
+  /** Optional repeat-loop bump query from the harness (`0 | 1 | 2` or `boolean`, #14487). */
+  readonly shouldBumpSampling?: ((sessionId?: string) => boolean | 0 | 1 | 2) | undefined
   readonly onStreamPhaseChange?:
     | ((sessionId: string | undefined, phase: "no_output" | "thinking" | "tool_call" | "streaming") => void)
     | undefined
@@ -398,22 +401,56 @@ export const normalizeAgentQQwen4RequestBody = (
   options?: {
     readonly reasoningEffort?: QReasoningEffortLevel | undefined
     readonly maxOutputTokens?: number | undefined
+    readonly repeatSamplingBump?: boolean | 0 | 1 | 2 | undefined
   }
 ): Record<string, unknown> => {
   const next: Record<string, unknown> = { ...bodyObj }
   next["model"] = PSIONIC_QWEN4_MODEL_ID
   ensureStreamIncludeUsage(next)
 
-  next["temperature"] = 0.0
-  next["repeat_penalty"] = 1.0
-  next["presence_penalty"] = 0
-  next["frequency_penalty"] = 0
+  const signalLevel: 0 | 1 | 2 =
+    options?.repeatSamplingBump === true
+      ? 1
+      : options?.repeatSamplingBump === 2
+        ? 2
+        : options?.repeatSamplingBump === 1
+          ? 1
+          : 0
+  const reasoningSeverity: 0 | 1 | 2 = Array.isArray(next["messages"])
+    ? detectReasoningRepeatSeverity(next["messages"])
+    : 0
+  const repeatLevel: 0 | 1 | 2 =
+    signalLevel >= 2 || reasoningSeverity >= 2
+      ? 2
+      : signalLevel >= 1 || reasoningSeverity >= 1
+        ? 1
+        : 0
+
+  if (repeatLevel >= 2) {
+    next["temperature"] = 0.6
+    next["repeat_penalty"] = 1.12
+    next["presence_penalty"] = 0.8
+    next["frequency_penalty"] = 0.3
+  } else if (repeatLevel === 1) {
+    next["temperature"] = 0.35
+    next["repeat_penalty"] = 1.08
+    next["presence_penalty"] = 0.4
+    next["frequency_penalty"] = 0.15
+  } else {
+    next["temperature"] = 0.0
+    next["repeat_penalty"] = 1.0
+    next["presence_penalty"] = 0
+    next["frequency_penalty"] = 0
+  }
   next["top_p"] = 0.95
   next["top_k"] = 40
   next["cache_prompt"] = true
   next["preserve_thinking"] = true
 
-  const effort = options?.reasoningEffort ?? "low"
+  // Step down reasoning_effort to "off" at repeat severity >= 2 so Qwen4 cannot re-enter a
+  // memorized verbatim `<think>` clone loop (#14487).
+  const requestedEffort = options?.reasoningEffort ?? "low"
+  const effort: QReasoningEffortLevel = repeatLevel >= 2 ? "off" : requestedEffort
   next["reasoning_effort"] = effort
   if (effort === "off") {
     next["enable_thinking"] = false
@@ -726,9 +763,13 @@ export const createAgentQProviderPlugin = (
                   }
                 }
 
+                const repeatBump = isAuxiliary
+                  ? 0
+                  : (options.shouldBumpSampling?.(sid) ?? 0)
                 bodyText = JSON.stringify(
                   normalizeAgentQQwen4RequestBody(effectiveParsedBody, {
-                    reasoningEffort: effectiveEffort
+                    reasoningEffort: effectiveEffort,
+                    repeatSamplingBump: repeatBump
                   })
                 )
               }

@@ -20,9 +20,13 @@ import {
   detectLatestTruncatedWriteToolFailure,
   detectSecretInMemoryText,
   encodeOutboundInferencePayload,
+  evaluateReadOnlySpinGuard,
   evaluateToolCallLoopWindow,
   EXECUTE_BATCH_DEFAULT_TIMEOUT_MS,
   EXECUTE_BATCH_MAX_TIMEOUT_MS,
+  extractChunkSliceTargetKey,
+  normalizeAgentQQwen4RequestBody,
+  resolveAgentCapabilityProfile,
   FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID,
   FIREWORKS_PROVIDER_ID,
   hammingDistance256,
@@ -510,4 +514,112 @@ describe("@openagentsinc/agent TCC confinement, loop breaker, execute_batch & ve
     await Effect.runPromise(toolAfter!(afterErrEvent))
     expect(afterErrEvent.error.message).toContain(STREAM_TRUNCATION_RECOVERY_CUE)
   })
+
+  it("enforces read-only spin ceiling, shell chunk-slice loop detection, and Agent Q reasoning-repeat escape (#14487)", () => {
+    // 1. Agent Q resolves to tight 14-step soft / 20-step hard read-only spin profile
+    const qProfile = resolveAgentCapabilityProfile({
+      providerID: "agent-q",
+      modelID: "agent-q",
+      contextTokens: 262_144,
+      agentRole: "build"
+    })
+    expect(qProfile.readOnlySpinSteps).toBe(14)
+
+    const spinSoft = evaluateReadOnlySpinGuard({
+      consecutiveReadOnlySteps: 14,
+      softSpinCap: qProfile.readOnlySpinSteps,
+      enforceLocalCap: true,
+      isGoalModeTurn: false,
+      isSpecialistRole: false,
+      isIncomingToolReadOnly: true,
+      readOnlySpinCueAlreadySent: false
+    })
+    expect(spinSoft.shouldWarnAfter).toBe(true)
+    expect(spinSoft.shouldHardBlock).toBe(false)
+    expect(spinSoft.softWarnMessage).toContain("informational or explanation question")
+
+    const spinHard = evaluateReadOnlySpinGuard({
+      consecutiveReadOnlySteps: 20,
+      softSpinCap: qProfile.readOnlySpinSteps,
+      enforceLocalCap: true,
+      isGoalModeTurn: false,
+      isSpecialistRole: false,
+      isIncomingToolReadOnly: true,
+      readOnlySpinCueAlreadySent: true
+    })
+    expect(spinHard.shouldHardBlock).toBe(true)
+
+    // Mutating tools (`edit`) and `/goal` turns remain unblocked at the read-only ceiling
+    expect(
+      evaluateReadOnlySpinGuard({
+        consecutiveReadOnlySteps: 25,
+        softSpinCap: qProfile.readOnlySpinSteps,
+        enforceLocalCap: true,
+        isGoalModeTurn: false,
+        isSpecialistRole: false,
+        isIncomingToolReadOnly: false,
+        readOnlySpinCueAlreadySent: true
+      }).shouldHardBlock
+    ).toBe(false)
+    expect(
+      evaluateReadOnlySpinGuard({
+        consecutiveReadOnlySteps: 25,
+        softSpinCap: qProfile.readOnlySpinSteps,
+        enforceLocalCap: true,
+        isGoalModeTurn: true,
+        isSpecialistRole: false,
+        isIncomingToolReadOnly: true,
+        readOnlySpinCueAlreadySent: true
+      }).shouldHardBlock
+    ).toBe(false)
+
+    // 2. Shell chunk-slicing (`git show <rev>:<path> | sed -n ...`) warns at 4x and hard-blocks at 6x
+    const makeSliceEntry = (range: string): ToolCallWindowEntry => {
+      const cmd = `cd /repo && git show 3c29e03815^:apps/openagents-desktop/page/layout/layout.coax | sed -n '${range}p'`
+      return {
+        sig: computeToolCallSig("shell", { command: cmd }),
+        tool: "shell",
+        summary: cmd,
+        editEpoch: 0,
+        sliceTargetKey: extractChunkSliceTargetKey("shell", { command: cmd })
+      }
+    }
+    expect(makeSliceEntry("1,60").sliceTargetKey).toBe(
+      "git-show:3c29e03815^:apps/openagents-desktop/page/layout/layout.coax"
+    )
+    const sliceHistory = [makeSliceEntry("1,60"), makeSliceEntry("60,120"), makeSliceEntry("120,200")]
+    expect(evaluateToolCallLoopWindow(sliceHistory, makeSliceEntry("200,300")).action).toBe("warn")
+    const sliceHistory5 = [...sliceHistory, makeSliceEntry("200,300"), makeSliceEntry("300,400")]
+    expect(evaluateToolCallLoopWindow(sliceHistory5, makeSliceEntry("400,500")).action).toBe("hard_block")
+
+    // 3. Agent Q reasoning-repeat escape breaks deterministic greedy `<think>` clone loops
+    const repeatedReasoning =
+      "The user is asking about the Linux desktop app header — where the header is defined, where the colors are defined. I found the source in git history (deleted in commit 3c29e03815)."
+    const normalReq = normalizeAgentQQwen4RequestBody(
+      { messages: [{ role: "user", content: "explain header" }] },
+      { reasoningEffort: "low" }
+    )
+    expect(normalReq["temperature"]).toBe(0.0)
+    expect(normalReq["reasoning_effort"]).toBe("low")
+
+    const cloneLoopReq = normalizeAgentQQwen4RequestBody(
+      {
+        messages: [
+          { role: "user", content: "explain header" },
+          { role: "assistant", reasoning_content: repeatedReasoning, content: "" },
+          { role: "tool", content: "chunk 1" },
+          { role: "assistant", reasoning_content: repeatedReasoning, content: "" },
+          { role: "tool", content: "chunk 2" },
+          { role: "assistant", reasoning_content: repeatedReasoning, content: "" },
+          { role: "tool", content: "chunk 3" }
+        ]
+      },
+      { reasoningEffort: "low" }
+    )
+    expect(cloneLoopReq["temperature"]).toBeGreaterThan(0)
+    expect(cloneLoopReq["presence_penalty"]).toBeGreaterThan(0)
+    expect(cloneLoopReq["reasoning_effort"]).toBe("off")
+    expect(cloneLoopReq["enable_thinking"]).toBe(false)
+  })
+
 })

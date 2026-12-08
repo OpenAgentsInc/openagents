@@ -1,10 +1,13 @@
 import fs from "node:fs"
+import path from "node:path"
 import { Tool } from "@opencode/plugin/effect"
 import { Effect, Schema } from "effect"
+import { PersistentAgentFileStore } from "../agentStores.ts"
 import {
   buildMaskedObservationStub,
   CLOUD_OBS_MASK_COOLDOWN_TURNS,
   CLOUD_OBS_MASK_KEEP_RECENT,
+  isAllowedExtraPrefix,
   obsMaskBreakEven,
   PSIONIC_OBS_MASK_COOLDOWN_TURNS,
   PSIONIC_OBS_MASK_KEEP_RECENT,
@@ -729,4 +732,56 @@ export const buildVerifiedMemoryTools = (
         })
     }
   ]
+}
+
+export const checkMountedStoreWriteQuotaError = (input: {
+  readonly tool: string
+  readonly rawInput: Record<string, unknown>
+  readonly cwd: string
+  readonly sessionStoreFilesDir: string
+  readonly sessionStoreRoot: string
+  readonly personalStoreFilesDir: string
+  readonly personalStoreRoot: string
+  readonly storeQuotaBytes?: number | undefined
+}): string | null => {
+  if (input.tool !== "write" && input.tool !== "edit") return null
+  const rawTarget = strField(input.rawInput, "path", "filePath", "file_path")
+  if (!rawTarget) return null
+  const absTarget = path.isAbsolute(rawTarget)
+    ? path.resolve(rawTarget)
+    : path.resolve(input.cwd, rawTarget)
+  const matchedStoreRoot = isAllowedExtraPrefix(absTarget, [input.sessionStoreFilesDir])
+    ? input.sessionStoreRoot
+    : isAllowedExtraPrefix(absTarget, [input.personalStoreFilesDir])
+      ? input.personalStoreRoot
+      : null
+  if (!matchedStoreRoot) return null
+
+  const store = new PersistentAgentFileStore({
+    storeRoot: matchedStoreRoot,
+    quotaBytes: input.storeQuotaBytes
+  })
+  try {
+    const rel = path.relative(store.filesDir, absTarget).replace(/\\/g, "/")
+    let projectedBytes = 0
+    if (input.tool === "write") {
+      const content = typeof input.rawInput["content"] === "string" ? input.rawInput["content"] : ""
+      projectedBytes = Buffer.byteLength(content, "utf8")
+    } else {
+      const oldStr = strField(input.rawInput, "oldString", "old_string")
+      const newStr = strField(input.rawInput, "newString", "new_string")
+      const curBytes = fs.existsSync(absTarget) ? fs.statSync(absTarget).size : 0
+      projectedBytes = Math.max(
+        0,
+        curBytes - Buffer.byteLength(oldStr, "utf8") + Buffer.byteLength(newStr, "utf8")
+      )
+    }
+    const q = store.checkQuotaForWrite(rel, projectedBytes)
+    if (!q.allowed) {
+      return `Refused: store write to '${rel}' (${projectedBytes.toLocaleString("en-US")} bytes) exceeds store quota (${q.quotaBytes.toLocaleString("en-US")} bytes; projected=${q.projectedBytes.toLocaleString("en-US")}).`
+    }
+    return null
+  } finally {
+    store.close()
+  }
 }

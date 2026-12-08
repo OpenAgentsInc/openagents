@@ -469,6 +469,9 @@ export const makeOpenAgentsOpenCodeLayer = (
       ? { onStreamProgress: options.psionic.onQwen4StreamProgress }
       : {}),
     ...(options.psionic?.onTurnStatus ? { onTurnStatus: options.psionic.onTurnStatus } : {}),
+    ...(options.psionic?.shouldBumpSampling
+      ? { shouldBumpSampling: options.psionic.shouldBumpSampling }
+      : {}),
     ...(options.onStreamPhaseChange ? { onStreamPhaseChange: options.onStreamPhaseChange } : {}),
     ...(options.registerActiveStreamCanceller
       ? { registerActiveStreamCanceller: options.registerActiveStreamCanceller }

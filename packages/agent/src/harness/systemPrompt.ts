@@ -507,7 +507,16 @@ export const resolveAgentCapabilityProfile = (
   }
 
   const baseSpill = resolveToolSpillBudget(provider, ctxTokens, diskSpill)
-  const spinSteps = ctxTokens <= 16_384 ? 12 : ctxTokens <= 65_536 ? 18 : 24
+  const spinSteps =
+    provider === "agent-q" || isAgentQIdentity(model)
+      ? ctxTokens <= 16_384
+        ? 12
+        : 14
+      : ctxTokens <= 16_384
+        ? 12
+        : ctxTokens <= 65_536
+          ? 18
+          : 24
   if (isPatchEditingModel(model)) {
     return {
       profileId: "cloud_patch_family",

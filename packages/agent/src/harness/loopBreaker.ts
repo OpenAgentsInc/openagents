@@ -12,9 +12,13 @@ import {
 // 7. ToolPulse Runtime Cueing & Sliding-Window Loop Breaker (`2611.19275`, `#14225`)
 // ============================================================================
 
-export const LOOP_WINDOW_SIZE = 16
-export const LOOP_CYCLE_LOOKBACK = 12
+export const LOOP_WINDOW_SIZE = 28
+export const LOOP_CYCLE_LOOKBACK = 24
 export const PSIONIC_READ_ONLY_SPIN_CUE_STEPS = 18
+export const AGENT_Q_READ_ONLY_SPIN_CUE_STEPS = 14
+export const READ_ONLY_SPIN_HARD_GRACE_STEPS = 6
+export const SHELL_CHUNK_SLICE_WARN_COUNT = 4
+export const SHELL_CHUNK_SLICE_BLOCK_COUNT = 6
 export const TURN_STEP_WRAPUP_CUE = 70
 export const TURN_STEP_HARD_CAP = 80
 export const DUPLICATE_TOOL_HARD_BLOCK_MESSAGE =
@@ -97,11 +101,50 @@ export const computeToolCallSig = (toolName: string, input: unknown): string => 
     .slice(0, 16)
 }
 
+/**
+ * Extracts a canonical target object key when a `shell`/`bash` call is performing
+ * repeated line-range chunk slicing of the same file or git object (e.g.
+ * `git show 3c29e03815^:apps/foo/layout.coax | sed -n '120,200p'` or `sed -n '1,80p' src/a.ts`),
+ * catching chunk-slicing loops even when line offsets change each step (#14487).
+ */
+export const extractChunkSliceTargetKey = (toolName: string, input: unknown): string | undefined => {
+  const lowerTool = toolName.trim().toLowerCase()
+  if (lowerTool !== "shell" && lowerTool !== "bash") return undefined
+  let rawCmd = ""
+  if (typeof input === "string") {
+    rawCmd = input
+  } else if (typeof input === "object" && input !== null) {
+    const rec = input as Record<string, unknown>
+    if (typeof rec["command"] === "string") rawCmd = rec["command"]
+  }
+  const cmd = rawCmd.replace(/\s+/g, " ").trim()
+  if (!cmd) return undefined
+
+  // 1. `git show <rev>:<path> | sed -n ...` / `| head ...` / `| tail ...` / `| awk ...`
+  const gitShowMatch =
+    /\bgit\s+show\s+([^\s|;&"']+?:[^\s|;&"']+)\s*\|\s*(?:sed\s+-n|head\b|tail\b|awk\b)/i.exec(cmd)
+  if (gitShowMatch?.[1]) {
+    return `git-show:${gitShowMatch[1]}`
+  }
+
+  // 2. Direct `sed -n '<range>p' <file>` or `awk 'NR>=...' <file>` without semicolon/&& multi-target chains
+  if (!/[;&]/.test(cmd)) {
+    const sedFileMatch =
+      /^sed\s+-n\s+(?:'[^']*p'|"[^"]*p"|\d+,\d+p)\s+([^\s|>'"]+)\s*$/i.exec(cmd)
+    if (sedFileMatch?.[1] && !sedFileMatch[1].startsWith("-")) {
+      return `sed-slice:${sedFileMatch[1]}`
+    }
+  }
+
+  return undefined
+}
+
 export interface ToolCallWindowEntry {
   readonly sig: string
   readonly tool: string
   readonly summary: string
   readonly editEpoch: number
+  readonly sliceTargetKey?: string | undefined
 }
 
 export type LoopBreakerAction = "allow" | "warn" | "hard_block"
@@ -112,6 +155,64 @@ export interface LoopBreakerEvaluation {
   readonly action: LoopBreakerAction
   readonly reason: string
 }
+
+export interface ReadOnlySpinGuardEvaluation {
+  readonly softSpinCap: number
+  readonly hardSpinCap: number
+  readonly shouldHardBlock: boolean
+  readonly shouldWarnAfter: boolean
+  readonly hardBlockMessage: string
+  readonly softWarnMessage: string
+}
+
+/**
+ * Evaluates consecutive read-only step budgets (`#14487`), distinguishing soft synthesis
+ * warnings from the hard read-only ceiling that refuses infinite read-only spinning while
+ * keeping mutating tools (`edit`/`write`/`patch`) and `/goal` or specialist sessions open.
+ */
+export const evaluateReadOnlySpinGuard = (input: {
+  readonly consecutiveReadOnlySteps: number
+  readonly softSpinCap: number
+  readonly enforceLocalCap: boolean
+  readonly isGoalModeTurn: boolean
+  readonly isSpecialistRole: boolean
+  readonly isIncomingToolReadOnly: boolean
+  readonly readOnlySpinCueAlreadySent: boolean
+}): ReadOnlySpinGuardEvaluation => {
+  const softCap = Math.max(0, Math.floor(input.softSpinCap))
+  const hardCap = softCap > 0 ? softCap + READ_ONLY_SPIN_HARD_GRACE_STEPS : 0
+  const active =
+    softCap > 0 &&
+    input.enforceLocalCap &&
+    !input.isGoalModeTurn &&
+    !input.isSpecialistRole
+
+  const shouldHardBlock =
+    active &&
+    input.isIncomingToolReadOnly &&
+    input.consecutiveReadOnlySteps >= hardCap
+
+  const shouldWarnAfter =
+    active &&
+    !input.readOnlySpinCueAlreadySent &&
+    input.consecutiveReadOnlySteps >= softCap
+
+  return {
+    softSpinCap: softCap,
+    hardSpinCap: hardCap,
+    shouldHardBlock,
+    shouldWarnAfter,
+    hardBlockMessage: `[Harness: Read-Only Spin Ceiling] Refused read-only tool call after ${input.consecutiveReadOnlySteps} consecutive read-only steps with zero workspace edits. Stop running further searches/reads and reply concisely to the user with the evidence already gathered (or apply a concrete edit/write if code changes were requested).`,
+    softWarnMessage: `[Harness: Read-Only Spin Budget] You have run ${input.consecutiveReadOnlySteps} consecutive read-only steps without making workspace changes (hard read-only ceiling: ${hardCap}). If the user asked an informational or explanation question, stop calling tools and answer concisely now; if making a code change, apply your concrete edit now.`
+  }
+}
+
+export const resolveSpinCapModelId = (providerID: string): string =>
+  providerID === "psionic"
+    ? "inkling-2-mini"
+    : providerID === "agent-q"
+      ? "agent-q"
+      : "google/gemini-4-neon"
 
 /**
  * Evaluates an incoming `(tool, canonicalInput, editEpoch)` call against a sliding window
@@ -176,6 +277,37 @@ export const evaluateToolCallLoopWindow = (
       reason: isPeriodicCycle
         ? `Periodic cycle detected: "${candidate.summary}" repeated ${occurrenceNumber}× since last edit.`
         : `Duplicate call detected (${consecutiveSame + 1}× consecutive / ${occurrenceNumber}× in window): "${candidate.summary}".`
+    }
+  }
+
+  // Catch repeated shell chunk-slicing (`git show <rev>:<path> | sed -n ...`) targeting the same object (#14487)
+  if (candidate.sliceTargetKey) {
+    let priorSliceMatches = 0
+    for (let i = lookback.length - 1; i >= 0; i--) {
+      const entry = lookback[i]!
+      if (
+        entry.sliceTargetKey === candidate.sliceTargetKey &&
+        entry.editEpoch === candidate.editEpoch
+      ) {
+        priorSliceMatches += 1
+      }
+    }
+    const sliceOccurrence = priorSliceMatches + 1
+    if (sliceOccurrence >= SHELL_CHUNK_SLICE_BLOCK_COUNT) {
+      return {
+        occurrenceNumber: sliceOccurrence,
+        isPeriodicCycle: true,
+        action: "hard_block",
+        reason: `Repeated shell chunk-slicing blocked ("${candidate.sliceTargetKey}" sliced ${sliceOccurrence}× since last edit). Use the observed lines to answer or edit now.`
+      }
+    }
+    if (sliceOccurrence === SHELL_CHUNK_SLICE_WARN_COUNT) {
+      return {
+        occurrenceNumber: sliceOccurrence,
+        isPeriodicCycle: true,
+        action: "warn",
+        reason: `Repeated shell chunk-slicing warning ("${candidate.sliceTargetKey}" sliced ${sliceOccurrence}× since last edit). Read any remaining needed lines in one pass or reply now.`
+      }
     }
   }
 
