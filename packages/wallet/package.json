@@ -1,0 +1,29 @@
+{
+  "name": "@openagentsinc/wallet",
+  "version": "0.1.0",
+  "description": "Cross-platform Breez Spark + Coax #authority wallet policy and Effect v4 driver package.",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./*.ts": "./src/*.ts",
+    "./*": "./src/*.ts",
+    "./bin/oa-spark-bridge": "./bin/oa-spark-bridge.ts"
+  },
+  "scripts": {
+    "build:policy": "bash ../../scripts/build-wallet-policy.sh",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@breeztech/breez-sdk-spark": "0.29.0",
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@effect/vitest": "catalog:effect",
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}
