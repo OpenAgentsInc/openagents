@@ -16,6 +16,15 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import type { ActionCatalogEntry } from "@openagentsinc/shared/action-catalog.ts"
+import {
+  admitSdkOutputDirectory,
+  evaluateSdkCheckExitCode,
+  extractGeneratedSdkDigestHeader,
+  generateWorkspaceSdk,
+  parseSdkTargetLanguage,
+  selectSdkCatalogSource
+} from "@openagentsinc/shared/sdk-codegen.ts"
 import { asOptionalString, asString, isRecord, parseEnvFile, parseJsonSafe } from "./env-utils.ts"
 
 const DEFAULT_ORIGIN = "https://openagents.com"
@@ -379,7 +388,12 @@ const parseFlagArgs = (argv: ReadonlyArray<string>) => {
     "help",
     "auto-resume",
     "get",
-    "preview"
+    "preview",
+    "check",
+    "confine-cwd",
+    "dry-run",
+    "force-local",
+    "force-remote"
   ])
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -443,6 +457,7 @@ const printUsage = (write: (s: string) => void) => {
       "  resume         List or apply answered [ASK] decisions back into a local/Desktop session",
       "  rpc            Invoke any registered openagents.<domain>.<verb> action uniformly (--input, --get, --preview)",
       "  docs           Read or search the OpenAgents Programmable Workspace catalog",
+      "  sdk            Generate deterministic TypeScript or Python workspace clients (--lang ts|py --out <dir> [--check])",
       ""
     ].join("\n")
   )
@@ -502,6 +517,162 @@ export const runCli = async (
         `Installed OpenAgents Pro plugin (${rawTarget}) in ${res.targetDir} (${res.writtenFiles.length} files):\n` +
           res.writtenFiles.map((f) => `  - ${f}`).join("\n") +
           "\n"
+      )
+    }
+    return 0
+  }
+
+  if (subcommand === "sdk") {
+    const verb = (parsed.positional[0] ?? "").trim()
+    if (verb !== "generate") {
+      stderr("Usage: oa-pro sdk generate --lang ts|py [--catalog <path> | --origin <url>] --out <dir> [--check]\n")
+      return 2
+    }
+    const lang = parseSdkTargetLanguage(parsed.getOne("lang") ?? "")
+    if (!lang) {
+      stderr('oa-pro sdk generate requires --lang ts|py.\n')
+      return 2
+    }
+    const outDirRaw = (parsed.getOne("out") ?? "").trim()
+    const confineCwd = parsed.bools.has("confine-cwd")
+    if (!admitSdkOutputDirectory(outDirRaw, confineCwd)) {
+      stderr("oa-pro sdk generate: invalid or disallowed --out directory path.\n")
+      return 2
+    }
+    const catalogFlag = parsed.getOne("catalog")
+    const explicitOriginFlag = parsed.getOne("origin")
+    const envOrigin =
+      opts.env?.["OA_CONTROL_PLANE_ORIGIN"] ?? process.env["OA_CONTROL_PLANE_ORIGIN"] ?? ""
+    const sourceMode = selectSdkCatalogSource({
+      hasCatalogFlag: catalogFlag !== undefined,
+      hasExplicitOriginFlag: explicitOriginFlag !== undefined,
+      hasDefaultOrigin: Boolean(envOrigin.trim() || DEFAULT_ORIGIN)
+    })
+    if (sourceMode === "conflict") {
+      stderr("oa-pro sdk generate: pass either --catalog <file> or --origin <url>, not both.\n")
+      return 2
+    }
+    if (sourceMode === "missing") {
+      stderr("oa-pro sdk generate: missing catalog source (--catalog or --origin).\n")
+      return 2
+    }
+
+    let rawCatalogJson: unknown
+    if (sourceMode === "file" && catalogFlag) {
+      const resolvedCatPath = path.resolve(defaultCwd, catalogFlag)
+      let rawText: string
+      try {
+        rawText = fs.readFileSync(resolvedCatPath, "utf8")
+      } catch (e) {
+        stderr(`oa-pro sdk generate: cannot read --catalog "${catalogFlag}": ${e instanceof Error ? e.message : String(e)}\n`)
+        return 2
+      }
+      const decoded = parseJsonSafe(rawText)
+      if (!decoded.ok) {
+        stderr("oa-pro sdk generate: --catalog file is not valid JSON.\n")
+        return 2
+      }
+      rawCatalogJson = decoded.value
+    } else {
+      const targetOrigin = (explicitOriginFlag || envOrigin || DEFAULT_ORIGIN)
+        .trim()
+        .replace(/\/+$/, "")
+      const headers: Record<string, string> = { accept: "application/json" }
+      const explicitToken = (parsed.getOne("token") ?? "").trim()
+      if (explicitToken) {
+        headers["authorization"] = `Bearer ${explicitToken}`
+      } else {
+        try {
+          const auth = resolveProAuth(targetOrigin, opts)
+          Object.assign(headers, auth.headers)
+        } catch {
+          // Allow unauthenticated / open-mode catalog export fetch
+        }
+      }
+      const res = await fetchImpl(`${targetOrigin}/api/v1/catalog/export?mode=all`, {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(HTTP_TIMEOUT_MS)
+      })
+      if (!res.ok) {
+        stderr(`oa-pro sdk generate: failed to fetch catalog (${res.status}).\n`)
+        return mapRpcExitCode(res.status)
+      }
+      rawCatalogJson = await res.json()
+    }
+
+    const actionsArr = Array.isArray(rawCatalogJson)
+      ? rawCatalogJson
+      : isRecord(rawCatalogJson) && Array.isArray(rawCatalogJson["actions"])
+        ? rawCatalogJson["actions"]
+        : null
+    if (!actionsArr) {
+      stderr("oa-pro sdk generate: catalog payload must contain an 'actions' array.\n")
+      return 2
+    }
+
+    const generated = generateWorkspaceSdk({
+      actions: actionsArr as ReadonlyArray<ActionCatalogEntry>,
+      lang
+    })
+    const resolvedOutDir = path.resolve(defaultCwd, outDirRaw)
+    const targetFile = path.join(resolvedOutDir, generated.fileName)
+
+    if (parsed.bools.has("check")) {
+      const exists = fs.existsSync(targetFile)
+      const currentContent = exists ? fs.readFileSync(targetFile, "utf8") : ""
+      const headerSha = exists ? extractGeneratedSdkDigestHeader(currentContent) : null
+      const exitCode = evaluateSdkCheckExitCode({
+        fileExists: exists,
+        digestMatches: headerSha === generated.catalogSha256,
+        bytesMatch: currentContent === generated.content
+      })
+      if (exitCode !== 0) {
+        stderr(
+          `SDK drift detected in ${targetFile} (expected sha256=${generated.catalogSha256}, found=${headerSha ?? "missing"}).\n`
+        )
+        return 1
+      }
+      if (parsed.bools.has("json")) {
+        stdout(
+          `${JSON.stringify(
+            {
+              ok: true,
+              checked: true,
+              file: targetFile,
+              lang,
+              actionCount: generated.actionCount,
+              catalogSha256: generated.catalogSha256
+            },
+            null,
+            2
+          )}\n`
+        )
+      } else {
+        stdout(`SDK check passed: ${targetFile} (${generated.actionCount} actions, sha256=${generated.catalogSha256.slice(0, 12)}).\n`)
+      }
+      return 0
+    }
+
+    fs.mkdirSync(resolvedOutDir, { recursive: true })
+    fs.writeFileSync(targetFile, generated.content, "utf8")
+    if (parsed.bools.has("json")) {
+      stdout(
+        `${JSON.stringify(
+          {
+            ok: true,
+            file: targetFile,
+            lang,
+            actionCount: generated.actionCount,
+            catalogSha256: generated.catalogSha256
+          },
+          null,
+          2
+        )}\n`
+      )
+    } else {
+      stdout(
+        `Generated ${lang.toUpperCase()} Workspace SDK: ${targetFile} (${generated.actionCount} actions, sha256=${generated.catalogSha256.slice(0, 12)}).\n`
       )
     }
     return 0

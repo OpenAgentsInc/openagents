@@ -309,12 +309,17 @@ enforce uniform action admission, non-transitive workload authority, and zero-se
   `use` vs `manage`), pre-send `inputSchema` JSON Schema validation (`422 invalid_tool_arguments`
   with `0` upstream network calls on schema mismatch), and host-sealed `McpCredentialVault` token
   injection with zero plaintext/ciphertext credential exposure to guest callers.
+- **Deterministic Offline Workspace SDK Codegen (`openagents sdk generate`, `oa-pro sdk generate`, `#14529`).**
+  `#authority` `apps/cli/sdk-rules.coax` enforces target language (`ts | py`), source conflict
+  disambiguation (`--catalog` vs `--origin`), `--confine-cwd` output path traversal rejection, and
+  deterministic SHA-256 + byte-equality `--check` drift exit codes (`0` fresh, `1` drift, `2` usage)
+  over zero-dependency TypeScript and Python `3.11+` clients synthesized from `/api/v1/catalog/export`.
 
-Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`,
+Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`, `apps/cli/sdk-rules.coax`,
 `runtime/cloud/workspace-action-policy.coax`, `runtime/cloud/workload-boundary-policy.coax`,
 `runtime/cloud/workflow-cutoff-policy.coax`, `runtime/cloud/workspace-database-policy.coax`,
 `runtime/cloud/workspace-function-schedule-policy.coax`, `runtime/cloud/workspace-machine-policy.coax`,
 `runtime/cloud/workspace-website-policy.coax`, `runtime/cloud/workspace-knowledge-telemetry-policy.coax`,
 `runtime/cloud/dogfood-refinery-policy.coax`, `runtime/cloud/workspace-session-policy.coax`,
 `runtime/cloud/workspace-mcp-proxy-policy.coax` (`0` surviving mutants), and
-`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts src/tests/ProjectAutomationsInspector.play.test.ts src/tests/DogfoodWaveP2Foundation.test.ts src/tests/WorkspaceSessionFoundation.test.ts src/tests/WorkspaceMcpConnectionFoundation.test.ts`.
+`pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts src/tests/ProjectAutomationsInspector.play.test.ts src/tests/DogfoodWaveP2Foundation.test.ts src/tests/WorkspaceSessionFoundation.test.ts src/tests/WorkspaceMcpConnectionFoundation.test.ts src/tests/WorkspaceSdkCodegenFoundation.test.ts`.

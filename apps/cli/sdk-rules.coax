@@ -1,0 +1,127 @@
+// #authority CLI & Drift-Gate Rules for Deterministic Offline Workspace SDK Codegen (#14529).
+//   ./vendor/coax/coax/bin/coax test apps/cli/sdk-rules.coax --library
+//   ./vendor/coax/coax/bin/coax mutate apps/cli/sdk-rules.coax --changed origin/main
+#authority;
+
+SDK_LANG_INVALID :: 0;
+SDK_LANG_TS :: 1;
+SDK_LANG_PY :: 2;
+
+SDK_SRC_MISSING :: 0;
+SDK_SRC_FILE :: 1;
+SDK_SRC_ORIGIN :: 2;
+SDK_SRC_CONFLICT :: 3;
+
+SDK_EXIT_OK :: 0;
+SDK_EXIT_DRIFT :: 1;
+SDK_EXIT_USAGE :: 2;
+
+sdk_lang_parse :: (lang: string) -> int #effects(all) {
+  if lang == "ts" || lang == "typescript" { return SDK_LANG_TS; }
+  if lang == "py" || lang == "python" { return SDK_LANG_PY; }
+  return SDK_LANG_INVALID;
+}
+
+sdk_source_select :: (has_catalog_flag: bool, has_explicit_origin_flag: bool, has_default_origin: bool) -> int #effects(all) {
+  if has_catalog_flag && has_explicit_origin_flag { return SDK_SRC_CONFLICT; }
+  if has_catalog_flag { return SDK_SRC_FILE; }
+  if has_explicit_origin_flag || has_default_origin { return SDK_SRC_ORIGIN; }
+  return SDK_SRC_MISSING;
+}
+
+sdk_has_dotdot_segment :: (p: string) -> bool #effects(all) {
+  seg_len := 0;
+  dots := 0;
+  for i: 0..<p.count {
+    c := p[i];
+    if c == '/' || c == '\\' {
+      if seg_len == 2 && dots == 2 { return true; }
+      seg_len = 0;
+      dots = 0;
+    } else {
+      seg_len += 1;
+      if c == '.' { dots += 1; }
+    }
+  }
+  return seg_len == 2 && dots == 2;
+}
+
+sdk_out_dir_admit :: (out_dir: string, confine_cwd: bool) -> bool #effects(all) {
+  if out_dir.count < 1 || out_dir.count > 512 { return false; }
+  for i: 0..<out_dir.count {
+    c := out_dir[i];
+    if c < 32 || c == 127 { return false; }
+  }
+  if confine_cwd {
+    if out_dir[0] == '/' || out_dir[0] == '\\' { return false; }
+    if sdk_has_dotdot_segment(out_dir) { return false; }
+  }
+  return true;
+}
+
+sdk_check_exit_code :: (file_exists: bool, digest_matches: bool, bytes_match: bool) -> int #effects(all) {
+  if file_exists && digest_matches && bytes_match {
+    return SDK_EXIT_OK;
+  }
+  return SDK_EXIT_DRIFT;
+}
+
+#test "SDK language target, source conflict resolution, path confinement, and --check drift exit code" {
+  #assert sdk_lang_parse("ts") == SDK_LANG_TS;
+  #assert sdk_lang_parse("typescript") == SDK_LANG_TS;
+  #assert sdk_lang_parse("py") == SDK_LANG_PY;
+  #assert sdk_lang_parse("python") == SDK_LANG_PY;
+  #assert sdk_lang_parse("") == SDK_LANG_INVALID;
+  #assert sdk_lang_parse("go") == SDK_LANG_INVALID;
+
+  #assert sdk_source_select(true, true, true) == SDK_SRC_CONFLICT;
+  #assert sdk_source_select(true, true, false) == SDK_SRC_CONFLICT;
+  #assert sdk_source_select(true, false, false) == SDK_SRC_FILE;
+  #assert sdk_source_select(true, false, true) == SDK_SRC_FILE;
+  #assert sdk_source_select(false, true, false) == SDK_SRC_ORIGIN;
+  #assert sdk_source_select(false, false, true) == SDK_SRC_ORIGIN;
+  #assert sdk_source_select(false, false, false) == SDK_SRC_MISSING;
+
+  #assert sdk_has_dotdot_segment("..");
+  #assert sdk_has_dotdot_segment("../out");
+  #assert sdk_has_dotdot_segment("a/../b");
+  #assert sdk_has_dotdot_segment("a\\..\\b");
+  #assert sdk_has_dotdot_segment("a/..");
+  #assert !sdk_has_dotdot_segment(".");
+  #assert !sdk_has_dotdot_segment(".a");
+  #assert !sdk_has_dotdot_segment("a.");
+  #assert !sdk_has_dotdot_segment(".a/.b");
+  #assert !sdk_has_dotdot_segment("a/.x/b");
+  #assert !sdk_has_dotdot_segment("a/.../b");
+  #assert !sdk_has_dotdot_segment("src/sdk..gen");
+
+  #assert !sdk_out_dir_admit("", false);
+  #assert !sdk_out_dir_admit("\nbad", false);
+  #assert !sdk_out_dir_admit("bad\n", false);
+  #assert sdk_out_dir_admit("a", true);
+  #assert sdk_out_dir_admit("/tmp/sdk", false);
+  #assert sdk_out_dir_admit("../sdk", false);
+  #assert !sdk_out_dir_admit("/tmp/sdk", true);
+  #assert !sdk_out_dir_admit("\\tmp\\sdk", true);
+  #assert !sdk_out_dir_admit("a/../sdk", true);
+  #assert !sdk_out_dir_admit("bad\npath", false);
+  b31: [3] u8; b31[0] = 'a'; b31[1] = 31; b31[2] = 'b';
+  #assert !sdk_out_dir_admit(cast(string) b31[..], false);
+  #assert sdk_out_dir_admit(" path", false);
+  b126: [3] u8; b126[0] = 'a'; b126[1] = 126; b126[2] = 'b';
+  #assert sdk_out_dir_admit(cast(string) b126[..], false);
+  b127: [3] u8; b127[0] = 'a'; b127[1] = 127; b127[2] = 'b';
+  #assert !sdk_out_dir_admit(cast(string) b127[..], false);
+
+  s512_buf: [512] u8;
+  for i: 0..<512 { s512_buf[i] = 'a'; }
+  #assert sdk_out_dir_admit(cast(string) s512_buf[..], true);
+  s513_buf: [513] u8;
+  for i: 0..<513 { s513_buf[i] = 'a'; }
+  #assert !sdk_out_dir_admit(cast(string) s513_buf[..], false);
+
+  #assert sdk_check_exit_code(true, true, true) == SDK_EXIT_OK;
+  #assert sdk_check_exit_code(false, true, true) == SDK_EXIT_DRIFT;
+  #assert sdk_check_exit_code(true, false, true) == SDK_EXIT_DRIFT;
+  #assert sdk_check_exit_code(true, true, false) == SDK_EXIT_DRIFT;
+}
