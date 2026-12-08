@@ -363,6 +363,15 @@
     -webkit-app-region: no-drag;
     transition: color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease);
   }
+  /* The right pane's switch sits at the top right, before the menu. */
+  .oa-shell-header-end > .oa-shell-header-toggle {
+    margin-inline: 0 -4px;
+  }
+  .oa-shell-header-end > .oa-shell-header-toggle[aria-label]::before {
+    right: 0;
+    left: auto;
+    transform: translate(0, -2px);
+  }
   .oa-shell-header-toggle[aria-pressed="true"] {
     color: var(--oa-ink-body);
   }

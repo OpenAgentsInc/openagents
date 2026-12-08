@@ -36,7 +36,6 @@ export const SETTINGS_SECTIONS: ReadonlyArray<SettingsSectionEntry> = [
       "approvals",
       "auto",
       "activity",
-      "minimap",
       "auto-settle",
       "screen reader",
       "environments",

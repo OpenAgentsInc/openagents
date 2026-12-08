@@ -34,7 +34,6 @@ export const PaletteActionId = Schema.Literals([
   "open-btw",
   "toggle-split-compare",
   "find-in-thread",
-  "toggle-minimap",
   "cycle-activity-mode",
   "toggle-zen-mode",
   "compact-session",
@@ -95,7 +94,6 @@ export const CommandPaletteProps = Schema.Struct({
   sidebarOpen: Schema.Boolean,
   executionMode: Schema.Literals(["ask", "plan", "auto"]),
   activityLogMode: Schema.optional(Schema.Literals(["show_all", "hide_successful", "hide_all", "zen"])),
-  minimapEnabled: Schema.optional(Schema.Boolean),
   isDesktop: Schema.optional(Schema.Boolean),
   canPickLocalFolder: Schema.optional(Schema.Boolean)
 })
@@ -209,15 +207,6 @@ const buildItems = (props: CommandPaletteProps): ReadonlyArray<PaletteActionItem
       group: "View",
       icon: "sliders",
       shortcut: "⌘⌥L"
-    },
-    {
-      kind: "action",
-      id: "toggle-minimap",
-      label: props.minimapEnabled === false ? "Show minimap" : "Hide minimap",
-      keywords: "timeline minimap",
-      group: "View",
-      icon: "layers",
-      shortcut: "⌘⇧M"
     },
     {
       kind: "action",

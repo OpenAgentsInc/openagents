@@ -3945,7 +3945,7 @@
     flex-shrink: 0;
   }
 
-  /* Thread Hygiene, Multi-Tab Right Panel, Find, Minimap & F6 Landmark Focus */
+  /* Thread Hygiene, Multi-Tab Right Panel, Find & F6 Landmark Focus */
 
   [data-slot="session-unread-dot"] {
     display: inline-block;

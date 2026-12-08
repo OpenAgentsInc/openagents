@@ -34,6 +34,15 @@ export interface ShellHeaderOptions<Msg> {
   readonly sidebarToggle?:
     | { readonly open: boolean; readonly onToggle: Msg; readonly testId?: string | undefined }
     | undefined
+  /** Shows or hides the right pane. Sits at the top right, before `···`. Hidden in focus mode. */
+  readonly panelToggle?:
+    | {
+      readonly open: boolean
+      readonly onToggle: Msg
+      readonly label: string
+      readonly testId?: string | undefined
+    }
+    | undefined
   /** The one `···`. A `MoreMenu`. */
   readonly menu?: UiSlot<Msg> | undefined
   /** Focus mode: the menu is hidden. The leading control, title, and exit control stay. */
@@ -105,9 +114,24 @@ export const ShellHeader = <Msg>(h: Html.H<Msg>, options: ShellHeaderOptions<Msg
             .on("click", options.onExitFocus)
             .children(Icon(h, { name: "minimize-2", size: 14 }), h.span("Exit focus"))
         )
-        : !focus && (options.menu !== undefined || options.dock !== undefined)
+        : !focus &&
+            (options.menu !== undefined || options.dock !== undefined || options.panelToggle !== undefined)
           ? h.div.class("oa-shell-header-end").children(
             options.dock ?? null,
+            options.panelToggle !== undefined
+              ? h.button
+                .class("oa-shell-header-toggle")
+                .attrs({
+                  type: "button",
+                  "aria-label": options.panelToggle.open
+                    ? `Hide ${options.panelToggle.label}`
+                    : `Show ${options.panelToggle.label}`,
+                  "aria-pressed": options.panelToggle.open ? "true" : "false",
+                  "data-testid": options.panelToggle.testId
+                })
+                .on("click", options.panelToggle.onToggle)
+                .children(Icon(h, { name: "panel-right", size: 16 }))
+              : null,
             options.menu ?? null
           )
           : null

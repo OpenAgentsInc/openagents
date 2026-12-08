@@ -8,7 +8,6 @@ import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar.ts"
 import { EmptyChat } from "./EmptyChat.ts"
 import { type McpElicitationResolvedState } from "./McpElicitationCard.ts"
 import { formatTurnInfoText } from "./Message.ts"
-import { TimelineMinimap, type TimelineMinimapMarker } from "./TimelineMinimap.ts"
 import {
   renderMessageRow,
   type McpAppMessagePayload,
@@ -63,13 +62,8 @@ export const renderTranscript = <Msg>(
     readonly findMatchedMessageIds?: ReadonlySet<string> | undefined
     readonly activeFindMessageId?: string | null | undefined
     readonly activeFindOccurrenceIndex?: number | null | undefined
-    readonly minimapEnabled?: boolean | undefined
-    readonly activeMinimapMessageId?: string | null | undefined
     readonly detailsCardVisible?: boolean | undefined
     readonly scrollToMessageIndex?: number | null | undefined
-    readonly onMinimapJump?: ((messageId: string) => Msg) | undefined
-    readonly onMinimapPrevTurn?: (() => Msg) | undefined
-    readonly onMinimapNextTurn?: (() => Msg) | undefined
     readonly onForkFromMessage?:
       | ((args: { readonly messageId: string; readonly turn: number }) => Msg)
       | undefined
@@ -104,43 +98,6 @@ export const renderTranscript = <Msg>(
       prevUserByIndex[i] = lastUserText
     }
   }
-
-  const minimapMarkers: Array<TimelineMinimapMarker> = messages.map((m) => {
-    const hasFailedTool =
-      m.ending === "interrupted" ||
-      m.tools.some(
-        (t) =>
-          t.timedOut ||
-          (t.kind === "command" && t.exit !== null && t.exit !== 0) ||
-          (t.kind === "view" && !t.found)
-      )
-    const kind: TimelineMinimapMarker["kind"] =
-      m.role === "user"
-        ? "user"
-        : hasFailedTool
-          ? "error"
-          : m.tools.length > 0 && m.text.trim().length === 0
-            ? "tool"
-            : "assistant"
-    const rawPreview =
-      m.role === "user"
-        ? stripInternalCoordinatorPreamble(m.text)
-        : m.text || (m.tools[0]?.command || m.tools[0]?.path || "Assistant step")
-    const label = rawPreview.replace(/\s+/g, " ").trim().slice(0, 80) || (m.role === "user" ? "User message" : "Assistant response")
-    const hasMatch = options?.findMatchedMessageIds?.has(m.id) ?? false
-    return {
-      id: `mm-${m.id}`,
-      messageId: m.id,
-      kind,
-      label,
-      ...(hasMatch ? { hasFindMatch: true } : {})
-    }
-  })
-
-  const showMinimap =
-    options?.minimapEnabled !== false &&
-    options?.activityLogMode !== "zen" &&
-    minimapMarkers.length > 0
 
   const scrollTarget =
     typeof options?.scrollToMessageIndex === "number" &&
@@ -244,20 +201,6 @@ export const renderTranscript = <Msg>(
               })
             )
           )
-      }),
-      showMinimap
-        ? TimelineMinimap(h, {
-            key: "transcript-timeline-minimap",
-            props: {
-              markers: minimapMarkers,
-              activeMessageId: options?.activeMinimapMessageId ?? options?.activeFindMessageId ?? null
-            },
-            onEmit: {
-              JumpedToMessage: ({ messageId }) => options?.onMinimapJump?.(messageId),
-              RequestedPrevTurn: () => options?.onMinimapPrevTurn?.(),
-              RequestedNextTurn: () => options?.onMinimapNextTurn?.()
-            }
-          })
-        : null
+      })
     )
 }

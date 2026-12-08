@@ -143,10 +143,9 @@ export const threadViewsUpdateHandlers = defineAppUpdateHandlers({
       teamDocShareOpen: false
     }),
   // `>` on a Structure row opens that point in the stream.
-  OpenedStructurePoint: ($, { messageId, messageIndex }) =>
+  OpenedStructurePoint: ($, { messageIndex }) =>
     $.evolve({
       ...($.model.threadViewSplit && $.model.isWide ? {} : { threadView: "thread" as const }),
-      activeMinimapMessageId: messageId,
       scrollToMessageIndex: messageIndex
     })
 })

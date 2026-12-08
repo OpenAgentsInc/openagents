@@ -26,7 +26,6 @@ import {
   writeLocalAdvancedProjectView,
   writeLocalAnnouncerLevel,
   writeLocalAutoSettleDays,
-  writeLocalMinimapEnabled
 } from "@openagentsinc/shared/thread-hygiene.ts"
 import type { KeybindingOverrideEntry, MruThreadSwitcherItem } from "@openagentsinc/ui/workbench"
 import { CreateConversationCommand, FocusComposerCommand } from "../commands/SessionCommands.ts"
@@ -728,15 +727,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
           findOpen: true,
           announcerPolite: "Opened find in thread."
         }).run(FocusFindInputCmd.make())
-      case "toggle-minimap": {
-        const next = !$.model.minimapEnabled
-        writeLocalMinimapEnabled(next)
-        return $.evolve({
-          paletteOpen: false,
-          minimapEnabled: next,
-          announcerPolite: next ? "Timeline minimap shown." : "Timeline minimap hidden."
-        })
-      }
       case "cycle-activity-mode": {
         const next = nextActivityLogMode($.model.activityLogMode)
         writeLocalActivityLogMode(next)
@@ -1003,12 +993,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
       announcerPolite: `Match ${nextIdx + 1} of ${totalMatches}.`
     })
   },
-  JumpedMinimapMessage: ($, { messageId, messageIndex }) =>
-    $.evolve({
-      activeMinimapMessageId: messageId,
-      scrollToMessageIndex: messageIndex,
-      announcerPolite: `Jumped to message ${messageIndex + 1}.`
-    }),
   ChangedActivityLogMode: ($, { mode }) => {
     writeLocalActivityLogMode(mode)
     return $.evolve({
@@ -1034,13 +1018,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
       activityLogMode: next,
       ...buildZenTransitionPatch($.model, next),
       announcerPolite: `Activity log display mode set to ${next}.`
-    })
-  },
-  ChangedMinimapEnabled: ($, { enabled }) => {
-    writeLocalMinimapEnabled(enabled)
-    return $.evolve({
-      minimapEnabled: enabled,
-      announcerPolite: enabled ? "Timeline minimap enabled." : "Timeline minimap disabled."
     })
   },
   ChangedAdvancedProjectView: ($, { enabled }) => {
@@ -1234,14 +1211,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
           announcerPolite: `Activity log mode: ${next}.`
         })
       }
-      case "timeline.toggleMinimap": {
-        const next = !$.model.minimapEnabled
-        writeLocalMinimapEnabled(next)
-        return $.evolve({
-          minimapEnabled: next,
-          announcerPolite: next ? "Timeline minimap shown." : "Timeline minimap hidden."
-        })
-      }
       case "workspace.focusNext":
       case "workspace.focusPrevious": {
         const target = nextWorkspaceLandmark(
@@ -1356,7 +1325,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
             findQuery: "",
             findActiveIndex: 0,
             scrollToMessageIndex: null,
-            activeMinimapMessageId: null,
             pendingPrompt: null,
             pendingSteers: [],
             announcerPolite: `Switched to thread ${jumpSlot + 1}: ${target.title || target.id}.`
@@ -1414,7 +1382,6 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
       findQuery: "",
       findActiveIndex: 0,
       scrollToMessageIndex: null,
-      activeMinimapMessageId: null,
       pendingPrompt: null,
       pendingSteers: [],
       announcerPolite: `Switched to recent thread ${items.find((i) => i.id === targetId)?.title ?? targetId}.`

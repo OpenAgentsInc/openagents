@@ -201,7 +201,6 @@ export const AccountPreferencesSchema = Schema.Struct({
   theme: Schema.optional(Schema.String),
   notifications: Schema.optional(NotificationPreferencesSchema),
   activityLogMode: Schema.optional(ActivityLogDisplayModeSchema),
-  timelineMinimapEnabled: Schema.optional(Schema.Boolean),
   autoSettleInactiveDays: Schema.optional(Schema.Number),
   keybindings: Schema.optional(Schema.Record(Schema.String, Schema.String)),
 });

@@ -108,7 +108,6 @@ export const SettingsPageProps = Schema.Struct({
   voiceRemoveFillerWords: Schema.optional(Schema.Boolean),
   voiceCustomDictionary: Schema.optional(Schema.Array(Schema.String)),
   activityLogMode: Schema.optional(ActivityLogDisplayMode),
-  minimapEnabled: Schema.optional(Schema.Boolean),
   advancedProjectView: Schema.optional(Schema.Boolean),
   autoSettleInactiveDays: Schema.optional(Schema.Number),
   announcerLevel: Schema.optional(ScreenReaderAnnouncerLevel),
@@ -147,7 +146,6 @@ const SettingsPageMessage = UiSchema.TaggedEnum({
   SelectedSection: { section: SettingsSection },
   SelectedMode: { mode: Schema.String },
   SelectedActivityLogMode: { mode: Schema.String },
-  ToggledMinimap: { enabled: Schema.Boolean },
   ToggledAdvancedProjectView: { enabled: Schema.Boolean },
   SelectedAutoSettleDays: { days: Schema.String },
   SelectedAnnouncerLevel: { level: Schema.String },
@@ -198,7 +196,6 @@ export const SettingsPageEmit = UiSchema.TaggedEnum({
   SelectedSection: { section: SettingsSection },
   SelectedMode: { mode: SettingsExecutionMode },
   ChangedActivityLogMode: { mode: ActivityLogDisplayMode },
-  ChangedMinimapEnabled: { enabled: Schema.Boolean },
   ChangedAdvancedProjectView: { enabled: Schema.Boolean },
   ChangedAutoSettleDays: { days: Schema.Number },
   ChangedAnnouncerLevel: { level: ScreenReaderAnnouncerLevel },
@@ -1063,9 +1060,6 @@ export const SettingsPage = Html.component({
       return $.emit(SettingsPageEmit.ChangedActivityLogMode({ mode: safe }))
     },
 
-    ToggledMinimap: ($, { enabled }) =>
-      $.emit(SettingsPageEmit.ChangedMinimapEnabled({ enabled })),
-
     ToggledAdvancedProjectView: ($, { enabled }) =>
       $.emit(SettingsPageEmit.ChangedAdvancedProjectView({ enabled })),
 
@@ -1391,23 +1385,6 @@ export const SettingsPage = Html.component({
                       { value: "zen", label: "Zen" }
                     ],
                     onChange: (mode) => SettingsPageMessage.SelectedActivityLogMode({ mode })
-                  })
-                })
-                : null,
-              extendedUi
-                ? SettingsRow(h, {
-                  key: "settings-row-minimap",
-                  icon: "rows",
-                  label: "Minimap",
-                  hint: {
-                    id: "settings-hint-minimap",
-                    sentence: "Show a scroll map beside long threads."
-                  },
-                  control: Switch(h, {
-                    checked: props.minimapEnabled !== false,
-                    ariaLabel: "Minimap",
-                    testId: "settings-minimap-toggle",
-                    onCheckedChange: (enabled) => SettingsPageMessage.ToggledMinimap({ enabled })
                   })
                 })
                 : null,

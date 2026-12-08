@@ -42,8 +42,7 @@ import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspac
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
   ThreadActivityAnnouncer,
-  ThreadFindBar,
-  TimelineMinimap
+  ThreadFindBar
 } from "@openagentsinc/ui/ai"
 import { UndoToast } from "@openagentsinc/ui/primitives"
 import {
@@ -177,7 +176,7 @@ const makeAppLayer = (url = "/chat/sess_ergo_34") =>
   )
 
 describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
-  it.effect("renders ThreadFindBar, TimelineMinimap, UndoToast, KeybindingsEditor, and ThreadActivityAnnouncer cleanly", () =>
+  it.effect("renders ThreadFindBar, UndoToast, KeybindingsEditor, and ThreadActivityAnnouncer cleanly", () =>
     Effect.gen(function*() {
       const findPlay = yield* HtmlPlay.make(ThreadFindBar, {
         open: true,
@@ -188,18 +187,6 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       })
       yield* findPlay.expect(Locator.testId("thread-find-bar")).toExist()
       yield* findPlay.expect(Locator.testId("thread-find-count")).toHaveText("2 of 3")
-
-      const minimapPlay = yield* HtmlPlay.make(TimelineMinimap, {
-        markers: [
-          { id: "m1", messageId: "msg-1", kind: "user", label: "Check parser" },
-          { id: "m2", messageId: "msg-2", kind: "assistant", label: "Found edge case", hasFindMatch: true },
-          { id: "m3", messageId: "msg-3", kind: "error", label: "Failed test" }
-        ],
-        activeMessageId: "msg-2"
-      })
-      yield* minimapPlay.expect(Locator.testId("minimap-marker-msg-1")).toExist()
-      yield* minimapPlay.expect(Locator.testId("minimap-marker-msg-2")).toExist()
-      yield* minimapPlay.expect(Locator.testId("minimap-marker-msg-3")).toExist()
 
       const toastPlay = yield* HtmlPlay.make(UndoToast, {
         toast: {
@@ -246,14 +233,14 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       })
       yield* TestClock.adjust("80 millis")
 
-      // Sidebar lifecycle filter (extended UI), Transcript Fork button & Minimap exist
+      // Sidebar lifecycle filter (extended UI), Transcript Fork button exist
       if (ENABLE_WEB_EXTENDED_WORKSPACE_UI) {
         yield* play.expect(Locator.testId("sidebar-filter-active")).toExist()
       } else {
         yield* play.expect(Locator.testId("sidebar-filter-active")).toBeAbsent()
       }
       yield* play.expect(Locator.testId("message-fork-msg-2")).toExist()
-      yield* play.expect(Locator.testId("timeline-minimap")).toExist()
+      yield* play.expect(Locator.testId("timeline-minimap")).toBeAbsent()
       yield* play.expect(Locator.testId("thread-activity-announcer")).toExist()
 
       // Open Command Palette -> Find in Thread

@@ -126,10 +126,6 @@ export const renderActiveSessionChatMain = (
     ? activeFindOccurrenceParsed
     : null
   const findMatchedMessageIds = new Set(findMatches.map((m) => m.messageId))
-  const activeMinimapIdx =
-    model.activeMinimapMessageId !== null
-      ? displayMessages.findIndex((m) => m.id === model.activeMinimapMessageId)
-      : -1
   const effectiveScrollIndex =
     model.findOpen && activeFindMatch !== null
       ? activeFindMatch.messageIndex
@@ -342,35 +338,8 @@ export const renderActiveSessionChatMain = (
               findMatchedMessageIds,
               activeFindMessageId: activeFindMatch?.messageId ?? null,
               activeFindOccurrenceIndex,
-              minimapEnabled: model.minimapEnabled,
-              activeMinimapMessageId: model.activeMinimapMessageId,
               detailsCardVisible: threadViewColumn,
               scrollToMessageIndex: effectiveScrollIndex,
-              onMinimapJump: (messageId) => {
-                const idx = displayMessages.findIndex((m) => m.id === messageId)
-                return AppMessage.JumpedMinimapMessage({
-                  messageId,
-                  messageIndex: idx >= 0 ? idx : 0
-                })
-              },
-              onMinimapPrevTurn: () => {
-                const cur = activeMinimapIdx >= 0 ? activeMinimapIdx : displayMessages.length - 1
-                const nextIdx = Math.max(0, cur - 1)
-                const target = displayMessages[nextIdx]
-                return AppMessage.JumpedMinimapMessage({
-                  messageId: target?.id ?? "",
-                  messageIndex: nextIdx
-                })
-              },
-              onMinimapNextTurn: () => {
-                const cur = activeMinimapIdx >= 0 ? activeMinimapIdx : 0
-                const nextIdx = Math.min(Math.max(0, displayMessages.length - 1), cur + 1)
-                const target = displayMessages[nextIdx]
-                return AppMessage.JumpedMinimapMessage({
-                  messageId: target?.id ?? "",
-                  messageIndex: nextIdx
-                })
-              },
               onForkFromMessage: ({ messageId }) => AppMessage.ForkedFromMessage({ messageId }),
               onEditPrompt: (text) => AppMessage.EditedPrompt({ text }),
               onToggleSpeak: ({ messageId, text }) =>

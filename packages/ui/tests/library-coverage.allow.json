@@ -82,7 +82,6 @@
   "ThemeProvider",
   "ThreadActivityAnnouncer",
   "ThreadFindBar",
-  "TimelineMinimap",
   "TlsProbeBarView",
   "ToastProvider",
   "ToastStack",

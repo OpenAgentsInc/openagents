@@ -380,7 +380,6 @@ export const filterActivityItemsForMode = <T extends ActivityFilterableItem>(
 // Bump to v2 so browsers accidentally trapped in "zen" by the old Cmd+Shift+Z
 // (macOS Redo) shortcut automatically recover to "show_all" on load.
 const ACTIVITY_MODE_STORAGE_KEY = "openagents:activity-log-mode:v2"
-const MINIMAP_STORAGE_KEY = "openagents:timeline-minimap:v1"
 const ADVANCED_PROJECT_VIEW_STORAGE_KEY = "openagents:advanced-project-view:v1"
 const AUTO_SETTLE_DAYS_STORAGE_KEY = "openagents:auto-settle-days:v1"
 const ANNOUNCER_LEVEL_STORAGE_KEY = "openagents:sr-announcer-level:v1"
@@ -410,27 +409,6 @@ export const writeLocalActivityLogMode = (mode: ActivityLogDisplayMode): void =>
     window.localStorage.setItem(ACTIVITY_MODE_STORAGE_KEY, mode)
   } catch {
     // ignore storage errors
-  }
-}
-
-export const readLocalMinimapEnabled = (): boolean => {
-  if (typeof window === "undefined") return true
-  try {
-    const raw = window.localStorage.getItem(MINIMAP_STORAGE_KEY)
-    if (raw === "false") return false
-    if (raw === "true") return true
-  } catch {
-    // ignore
-  }
-  return true
-}
-
-export const writeLocalMinimapEnabled = (enabled: boolean): void => {
-  if (typeof window === "undefined") return
-  try {
-    window.localStorage.setItem(MINIMAP_STORAGE_KEY, String(enabled))
-  } catch {
-    // ignore
   }
 }
 

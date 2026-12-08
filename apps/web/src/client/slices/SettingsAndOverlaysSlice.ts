@@ -740,7 +740,6 @@ export const renderDomainWorkspaceScreen = (
         voiceRemoveFillerWords: model.voiceRemoveFillerWords,
         voiceCustomDictionary: [...model.voiceCustomDictionary],
         activityLogMode: model.activityLogMode,
-        minimapEnabled: model.minimapEnabled,
         advancedProjectView: model.advancedProjectView,
         autoSettleInactiveDays: model.autoSettleInactiveDays,
         announcerLevel: model.announcerLevel,
@@ -752,7 +751,6 @@ export const renderDomainWorkspaceScreen = (
         SelectedSection: ({ section }) => AppMessage.OpenedSettings({ section }),
         SelectedMode: ({ mode }) => AppMessage.SelectedMode({ mode }),
         ChangedActivityLogMode: ({ mode }) => AppMessage.ChangedActivityLogMode({ mode }),
-        ChangedMinimapEnabled: ({ enabled }) => AppMessage.ChangedMinimapEnabled({ enabled }),
         ChangedAdvancedProjectView: ({ enabled }) =>
           AppMessage.ChangedAdvancedProjectView({ enabled }),
         ChangedAutoSettleDays: ({ days }) => AppMessage.ChangedAutoSettleDays({ days }),
@@ -918,7 +916,6 @@ export const renderWorkspaceOverlays = (
         sidebarOpen: model.sidebarOpen,
         executionMode: model.executionMode,
         activityLogMode: model.activityLogMode,
-        minimapEnabled: model.minimapEnabled,
         isDesktop: opts.isDesktop,
         canPickLocalFolder: opts.canPickLocalFolder
       },

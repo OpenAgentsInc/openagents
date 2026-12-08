@@ -734,13 +734,6 @@ export const buildWorkspaceHeaderMenu = (
     ...(ctx.onProjectWorkspaceScreen
       ? [
           {
-            value: "overview",
-            label: "Overview",
-            icon: "panel-right" as const,
-            ...(model.projectOverviewOpen ? { checked: true } : {}),
-            testId: "toggle-project-overview-btn"
-          },
-          {
             value: "project-settings",
             label: "Project settings",
             icon: "settings" as const,
@@ -959,6 +952,16 @@ export const renderWorkspaceHeader = (
             },
             { menu: false }
           )
+        }
+      : {}),
+    ...(ctx.onProjectWorkspaceScreen && !model.isMobile
+      ? {
+          panelToggle: {
+            open: model.projectOverviewOpen,
+            onToggle: AppMessage.ToggledProjectOverview(),
+            label: "overview",
+            testId: "toggle-project-overview-btn"
+          }
         }
       : {}),
     menu: MoreMenu(h, {

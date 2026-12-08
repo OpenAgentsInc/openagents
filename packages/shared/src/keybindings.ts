@@ -60,7 +60,6 @@ export const KEYBINDING_COMMANDS = [
   "thread.toggleSplitCompare",
   // Timeline & Display Modes
   "chat.find",
-  "timeline.toggleMinimap",
   "view.toggleZenMode",
   "view.cycleActivityMode",
   // Composer, Voice & Theme
@@ -462,14 +461,6 @@ export const DEFAULT_KEYBINDING_DESCRIPTORS: ReadonlyArray<KeybindingCommandDesc
     defaultKey: "mod+f",
     defaultWhen: "threadOpen && !modalOpen",
     description: "Searches the messages in this thread."
-  },
-  {
-    command: "timeline.toggleMinimap",
-    label: "Toggle Minimap",
-    category: "Timeline",
-    defaultKey: "mod+alt+m",
-    defaultWhen: "threadOpen && !modalOpen",
-    description: "Shows or hides the scroll map beside the thread."
   },
   {
     command: "view.toggleZenMode",

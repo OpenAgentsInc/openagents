@@ -151,7 +151,7 @@ const SETTINGS_CATALOG: ReadonlyArray<SettingsCatalogEntry> = [
     section: "general",
     title: "General Settings",
     subtitle: "Workspace defaults, models, and thread hygiene",
-    keywords: "general workspace model defaults auto settle inactive days thread hygiene activity log zen mode minimap screen reader announcer"
+    keywords: "general workspace model defaults auto settle inactive days thread hygiene activity log zen mode screen reader announcer"
   },
   {
     id: "setting:keybindings",

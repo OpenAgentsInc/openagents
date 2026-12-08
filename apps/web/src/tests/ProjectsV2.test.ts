@@ -1023,9 +1023,8 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
           // 1. Split-pane workspace renders Coordinator (standard OAComposer) + Overview + project header
           yield* play.expect(Locator.testId("project-workspace-page")).toExist()
           yield* play.expect(Locator.testId("project-coordinator-pane")).toExist()
-          // The Overview is closed until asked for, from the header's menu.
+          // The Overview is closed until asked for, from the header's right-pane switch.
           yield* play.expect(Locator.testId("project-overview-pane")).toBeAbsent()
-          yield* play.click(Locator.testId("workspace-header-menu"))
           yield* play.click(Locator.testId("toggle-project-overview-btn"))
           yield* TestClock.adjust("30 millis")
           yield* play.expect(Locator.testId("project-overview-pane")).toExist()

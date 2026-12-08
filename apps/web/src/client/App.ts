@@ -36,7 +36,6 @@ import {
   readLocalAdvancedProjectView,
   readLocalAnnouncerLevel,
   readLocalAutoSettleDays,
-  readLocalMinimapEnabled
 } from "@openagentsinc/shared/thread-hygiene.ts"
 import { resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
 import { estimateSessionContextPct } from "@openagentsinc/shared/usage.ts"
@@ -473,7 +472,6 @@ export const App = AppSpec.make({
         dispatchMode: readLocalDispatchMode(),
         stashEntries: [...readLocalPromptStash()],
         activityLogMode: readLocalActivityLogMode(),
-        minimapEnabled: readLocalMinimapEnabled(),
         advancedProjectView: readLocalAdvancedProjectView(),
         autoSettleInactiveDays: readLocalAutoSettleDays(),
         announcerLevel: readLocalAnnouncerLevel(),
@@ -1055,7 +1053,6 @@ export const App = AppSpec.make({
         findQuery: "",
         findActiveIndex: 0,
         scrollToMessageIndex: null,
-        activeMinimapMessageId: null,
         ...($.model.isMobile ? { sidebarOpen: false } : {}),
         pendingPrompt: null,
         pendingSteers: [],

@@ -47,8 +47,7 @@ import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspace-flags.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import {
-  formatTurnInfoText,
-  TimelineMinimap
+  formatTurnInfoText
 } from "@openagentsinc/ui/ai"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { Switch } from "@openagentsinc/ui/primitives"
@@ -322,7 +321,7 @@ const makePolishAppLayer = (opts?: {
   )
 }
 
-describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer & thread views", () => {
+describe("Stream B Polish: Sidebar Shelves, Find Highlights, Composer & thread views", () => {
   it.effect("renders non-overflowing sidebar lifecycle shelves with live archived count & read-only archive mode", () =>
     Effect.gen(function*() {
       window.localStorage.clear()
@@ -367,7 +366,7 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
     }).pipe(Effect.provide(makePolishAppLayer()))
   )
 
-  it.effect("positions TimelineMinimap on right edge, floats ThreadFindBar, highlights inline <mark> matches, and hides raw ended: end_turn", () =>
+  it.effect("floats ThreadFindBar, highlights inline <mark> matches, and hides raw ended: end_turn", () =>
     Effect.gen(function*() {
       window.localStorage.clear()
       const play = yield* HtmlPlay.make(App, {
@@ -379,12 +378,8 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       const viewportClass = attrOf(play.root.get(Locator.testId("transcript-viewport")), "class") ?? ""
       expect(viewportClass).toContain("pt-6")
 
-      // TimelineMinimap is right-docked overlay and visible (not auto-hidden) with 3 messages
-      const minimapNode = play.root.get(Locator.testId("timeline-minimap"))
-      const minimapClass = attrOf(minimapNode, "class") ?? ""
-      expect(minimapClass).toContain("absolute")
-      expect(minimapClass).toContain("right-2")
-      expect(attrOf(minimapNode, "data-auto-hidden")).toBeUndefined()
+      // No scroll map beside the thread.
+      yield* play.expect(Locator.testId("timeline-minimap")).toBeAbsent()
 
       // Raw `ended: end_turn` is hidden inline, while abnormal `max_tokens` renders clean notice
       yield* play.expect(Locator.text("ended: end_turn")).toBeAbsent()
@@ -426,19 +421,6 @@ describe("Stream B Polish: Sidebar Shelves, Minimap, Find Highlights, Composer &
       expect(play.root.all(Locator.testId("thread-find-active-mark")).length).toBe(0)
       expect(play.root.all(Locator.testId("thread-find-mark")).length).toBe(0)
     }).pipe(Effect.provide(makePolishAppLayer()))
-  )
-
-  it.effect("auto-hides TimelineMinimap when fewer than 3 messages exist", () =>
-    Effect.gen(function*() {
-      const play = yield* HtmlPlay.make(TimelineMinimap, {
-        markers: [
-          { id: "m1", messageId: "msg-1", kind: "user", label: "Hello" },
-          { id: "m2", messageId: "msg-2", kind: "assistant", label: "Hi there" }
-        ],
-        activeMessageId: "msg-2"
-      })
-      yield* play.expect(Locator.testId("timeline-minimap")).toHaveAttribute("data-auto-hidden", "true")
-    }).pipe(Effect.provide(TestHost.layer()))
   )
 
   it.effect("declutters OAComposer inside row and moves Environment, Handoff & Permissions to quiet sub-bar + model popover footer", () =>
