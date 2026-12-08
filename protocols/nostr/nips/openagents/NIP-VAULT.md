@@ -1,15 +1,21 @@
 # NIP-VAULT — Sealed Personal Data
 
-`draft` `optional` — v1, 2026-10-10. **Tier `user` is implemented** (#11240):
-`crates/oa-vault`, the browser vault at openagents.com, and `openagents vault`.
-**Tier `sealed` is implemented in Rust** (#11743): the HPKE wrap, session
-request and reply in `oa-vault`, and the client and attested-workload roles in
-`crates/vault-sealed`. **Tier `operator` is implemented in Rust** (#11744) as an
-explicitly labeled custody profile: the wrap in `oa-vault` and the audited
-custody service in `crates/vault-operator`.
-The [shared contracts](contracts.md) are normative. The design, the threat
-model and the honest limits are in the
-[sensitive data vault](../../../../docs/security/sensitive-data-vault.md).
+`draft` `optional` — v1, 2026-10-10 (PQC & KMS/CMEK alignment updated 2026-12-08).
+**Implementation status:** The v1 `OAVAULT1` wallet-seed backup codec is live in
+`#authority` Coax (`vendor/coax/coax/lib/nostr/vault*.coax`, `runtime/pay/wallet-policy.coax`,
+`#13217`). Full production vault encryption across Desktop, Web, iOS, Android,
+and Pro Cloud is now live via [`RFC-001`](../../../../docs/encryption/RFC-001-openagents-encryption-and-pqc.md)
+and [`05 · Implementation Reference`](../../../../docs/encryption/05-implementation-reference.md):
+**Tier `user` (PQ E2EE)** via `OA3E` (`runtime/crypto/pqc_envelope_v3.coax` +
+zero-`.wasm` `packages/shared/src/e2ee-v3-browser.ts`), `Argon2id`
+(`runtime/crypto/argon2id.coax`), Passkey PRF + 256-bit Crockford Base32
+Recovery Kit (`e2ee-key-hierarchy.ts`), and Layer-1 device encryption (`oa_loc1:` /
+`oa_wloc1:`); **Tier `operator` (KMS/CMEK)** via live GCP Cloud KMS
+`VaultCryptoV2` (`oa_v2:`) + Enterprise BYOK/CMEK (`<= 60 s` TTL + `/evict` +
+`423 Locked` kill-switch); and **Tier `sealed`** aligned with [`RFC-002`](../../../../docs/encryption/RFC-002-confidential-inference.md)
+(`OACI v1` `tee-cloud`). Earlier pre-Nuke Rust reference crates (`crates/oa-vault`,
+`crates/vault-sealed`, `crates/vault-operator`) are archived at commit `0b401561a0^`.
+The [shared contracts](contracts.md) are normative.
 
 This NIP defines how a client stores a person's sensitive files so that a
 storage operator holds only ciphertext. The files are then opened either:
@@ -546,7 +552,18 @@ in a project.
   digest (Subresource Integrity, and the same NIP-ATT release log) and
   prefer native clients for `user` and `sealed`.
 - **Loss.** Losing every slot and the recovery code loses `user`- and
-  `sealed`-tier data. There is no recovery path by design.
+  `sealed`-tier data. There is no server recovery path by design (unless the user
+  explicitly opts into an attested TEE rate-limited PIN escrow per
+  [`RFC-001` §4.3](../../../../docs/encryption/RFC-001-openagents-encryption-and-pqc.md#4-key-architectural-decisions--adversarial-review-targets)).
+- **Post-quantum upgrade (`OA3E` / `Argon2id`):** While v1 `OAVAULT1` preserves
+  classical X25519 HPKE and `scrypt` compatibility for existing wallet backups
+  (`#wallet-seed-backup`), all new personal vaults, multi-device sync, and
+  `sealed` TEE sessions SHOULD use **`openagents.e2ee.v3` (`OA3E`)**
+  (`0x0201` `X25519 + ML-KEM-768` or CNSA 2.0 `0x0202` `X25519 + ML-KEM-1024 + ML-DSA-87`,
+  explicit 32-byte `BLAKE3-Keyed` commitment) and **Argon2id** (RFC 9106:
+  `m = 256 MiB, t = 4, p = 1` for offline exports) as specified in
+  [`RFC-001`](../../../../docs/encryption/RFC-001-openagents-encryption-and-pqc.md)
+  and [`RFC-002`](../../../../docs/encryption/RFC-002-confidential-inference.md).
 - **Device copy.** A `user` wrap on a `sealed` object means a stolen, unlocked
   device alone opens it.
 - **Passkey PRF** support differs by platform. A vault MUST have a second

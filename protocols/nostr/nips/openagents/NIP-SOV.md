@@ -1,18 +1,17 @@
 # NIP-SOV — Sovereign Agents
 
-`draft` `optional` — v1, 2026-09-26. **Partly implemented:** `openagents sov` validates
-profiles and runs a finite local lifecycle with explicit local-key custody.
-[`sov-custody`](../../../crates/sov-custody/README.md) implements NIP-46 remote
-custody and guardian quorum admission (see the
-[Rust custody profile](#rust-custody-profile)), and
-[`sov-lifecycle`](../../../crates/sov-lifecycle/README.md) implements fenced
-two-host transfer and bounded recovery (see the
-[Rust lifecycle profile](#rust-lifecycle-profile)).
-[`sov-treasury`](../../../crates/sov-treasury/README.md) implements the treasury
-binding over the existing ledger, wallet, and X402 owners (see the
-[Rust treasury profile](#rust-treasury-profile)). Hardware and threshold
-custody and real-money qualification remain unfinished
-([backlog](https://github.com/OpenAgentsInc/openagents/issues/11729)).
+`draft` `optional` — v1, 2026-09-26 (PQC & confidential-runtime alignment updated 2026-12-08).
+**Implementation status:** Historical pre-Nuke Rust reference crates
+(`crates/sov-custody`, `crates/sov-lifecycle`, `crates/sov-treasury`, archived
+at commit `0b401561a0^`) established the v1 custody, fenced two-host transfer,
+and treasury bindings described in the profiles below. Current active
+OpenAgents cryptographic custody, hybrid post-quantum sync, and attested
+runtime foundations live in `#authority` **Coax** (`vendor/coax/coax/lib/crypto/`,
+`runtime/crypto/{pqc_envelope_v3,pq_mls_tree,argon2id}.coax`,
+`runtime/convex-sync/sync-egress-gate.coax`), **OpenAgents OS** (TPM2-sealed
+`oa-signer` & M7 `seL4` freestanding Coax signer PD), and the TypeScript/Effect
+platform (`docs/encryption/RFC-001-openagents-encryption-and-pqc.md`,
+`docs/encryption/RFC-002-confidential-inference.md`).
 The [shared contracts](contracts.md) are normative. SOV composes durable agent
 identity, bounded initiative, private state, key custody, and economic activity
 using existing contracts. It allocates no event kinds.
@@ -292,14 +291,48 @@ sign, so that Bitcoin script, not the host, enforces the quorum. It is a
 design draft and refuses until implemented.
 
 Local custody, remote custody, hardware-protected storage, and threshold
-custody are possible integration profiles. Local custody runs in
-`openagents sov`, and NIP-46 remote custody in `sov-custody`. Hardware and
-threshold custody are not implemented and refuse.
-A profile claiming independent control must identify the actual parties and
-every quorum and recovery path. A dealer that first creates a whole key cannot
-claim the key never existed. Two shares under one administrator are not two
-independent authorities. Hardware-backed storage, an isolated runtime, and
-remote attestation are different assurances with different evidence.
+custody are possible integration profiles. A profile claiming independent
+control must identify the actual parties and every quorum and recovery path. A
+dealer that first creates a whole key cannot claim the key never existed. Two
+shares under one administrator are not two independent authorities.
+Hardware-backed storage, an isolated runtime, and remote attestation are
+different assurances with different evidence.
+
+### Post-quantum custody, private state & confidential runtime alignment (`RFC-001` / `RFC-002`)
+
+While SOV v1 preserves compatibility with classical NIP-01/BIP-340 Nostr
+identities and NIP-44/NIP-46 transport, OpenAgents' current production
+cryptography ([`RFC-001`](../../../../docs/encryption/RFC-001-openagents-encryption-and-pqc.md))
+and confidential execution model ([`RFC-002`](../../../../docs/encryption/RFC-002-confidential-inference.md))
+upgrade three areas of a sovereign agent's security boundary:
+
+1. **Hybrid Post-Quantum Private State & Device Custody (`OA3E` / `PQ-MLS`):**
+   - Sovereign private context, memory, transcripts, and synced vaults use
+     **`openagents.e2ee.v3` (`OA3E`)** (`runtime/crypto/pqc_envelope_v3.coax` /
+     `packages/shared/src/e2ee-v3-browser.ts`) with hybrid `X25519 + ML-KEM-768`
+     (`0x0201`) or CNSA 2.0 `X25519 + ML-KEM-1024 + ML-DSA-87` (`0x0202`) and a
+     32-byte `BLAKE3-Keyed` commitment tag, defending stored agent memory
+     against Harvest-Now-Decrypt-Later (HNDL) quantum adversaries.
+   - Multi-device and team agent custody uses monotonic dual-signed
+     (`Ed25519 + ML-DSA-65`) `EpochDirectory` rotations (`EpochHistoryBox`) and
+     `O(log N)` PQ-MLS TreeKEM (`runtime/crypto/pq_mls_tree.coax`), with
+     `OA-Device-Proof v2` (`P-256 + ML-DSA-65`) proving device identity.
+2. **Hardware & Microkernel Signer Isolation (`OpenAgents OS`):**
+   - Rather than keeping signing material inside the agent's execution address
+     space, hardware-backed custody profiles delegate signing to an isolated
+     daemon or microkernel Protection Domain: **TPM2-sealed `oa-signer`**
+     (`openagents-os/linux/signer/`, `#authority` `signer-policy.coax`) or the
+     **M7 `seL4` Microkit `oa_signer` PD** (`301 KiB` freestanding Coax, zero
+     libc, static CapDL key isolation), enforcing per-kind allowlists, spend
+     caps, and instant epoch revocation independently of the agent runtime.
+3. **4-Tier Confidential Inference Runtime (`OACI v1` / `NIP-ATT`):**
+   - Protecting an agent's key never protects plaintext prompts once sent to an
+     untrusted inference host. Sovereign agents declaring confidential runtime
+     requirements bind their [POL](NIP-POL.md) disclosure policy to client-verified
+     [NIP-ATT](NIP-ATT.md) tiers (`open` < `hardened-os` < `measured-bare-metal`
+     < `tee` < `tee-gpu` < `tee-cloud`) and seal inference traffic via `OACI v1`
+     (`OA3E` + mandatory Tier 2–4 hardware-bound PSK `0x0004`) so neither relays
+     nor cold RAM dumps can recover private context.
 
 If a required nonexportable profile cannot sign and decrypt without exposing
 key material to an untrusted runtime, admission refuses; it must not quietly

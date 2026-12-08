@@ -42,6 +42,29 @@ or choose an explicitly admitted trusted executor contract; do not claim
 host-enforced isolation. Endpoint geography and organizational exclusions are
 explicit operator policy inputs, never assumptions from provider nationality.
 
+### Encryption-tier & confidential-inference egress enforcement (`RFC-001` / `RFC-002`)
+
+In OpenAgents' active Coax/Effect architecture, disclosure policy enforcement
+operates across two `#authority` fail-closed egress gates:
+
+1. **Storage & Sync Tier Transition Gate (`RFC-001`, `runtime/convex-sync/sync-egress-gate.coax`):**
+   - Strictly separates local/zero-knowledge post-quantum workspaces (`e2ee_pq`,
+     `OA3E`) from server-processed Pro Cloud workspaces (`pro_cloud_cmek`,
+     `oa_v2:` Cloud KMS / BYOK CMEK) and attested enclave compute (`pro_tee`).
+   - Promoting an `e2ee_pq` thread or workspace to a cloud-processed tier
+     requires explicit, recorded user consent (`cxs_admit_tier_transition`,
+     `EncryptionTierConsentModal`); silent downgrade or plaintext fallback
+     refuses fail-closed.
+2. **4-Tier Confidential Inference Routing Gate (`RFC-002`, `runtime/agent/q_split_routing.coax`):**
+   - Disclosure rules for remote inference specify a minimum verified
+     [NIP-ATT](NIP-ATT.md) tier (`min_tier`: `open` < `hardened-os` <
+     `measured-bare-metal` < `tee` < `tee-gpu` < `tee-cloud`), verified
+     locally by the client (`@coax/att` or zero-`.wasm` `att-verifier.ts`)
+     **before** sealing the prompt under `OA3E` (`OACI v1`).
+   - Unverified, expired, forged, or lower-tier endpoints fail closed
+     (`REFUSE_TIER_MISMATCH`); a disclosure policy requiring `measured-bare-metal`
+     or `tee-gpu` MUST NEVER silently route to `open` or `hardened-os`.
+
 ## Instruction sets and scoped activation
 
 An instruction set has `v: "openagents.instructions.v1"`, `task` (common ID),

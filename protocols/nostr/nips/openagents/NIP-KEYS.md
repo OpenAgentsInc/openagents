@@ -74,6 +74,25 @@ signatures such as MuSig2 or FROST, where the quorum looks like one key on
 chain, are out of scope for v1 and refuse; they need their own profile with
 interactive key generation and nonce handling.
 
+### Post-quantum Bitcoin & isolated co-signer roadmap
+
+While KEYS v1 keeps standard classical Bitcoin descriptors so any external
+wallet can recover coins today, three active OpenAgents foundations establish
+the v2 post-quantum and hardware-isolated co-signer path:
+
+- **Post-Quantum Bitcoin Phase 1 (`OpenAgentsInc/coax@168fcf1`):** `#authority`
+  Coax already ships **SHRINCS**, **BIP-360 P2MR**, `0xc2` post-quantum
+  tapscript, `m/360'` HD derivation, and v2 encrypted wallet backups, ready for
+  a versioned `openagents.keys-wallet.v2` PQ script profile.
+- **Interactive Threshold Primitives (`OpenAgentsInc/coax#12`):** Pure-Coax
+  `#authority` FROST (RFC 9591) and MuSig2 (BIP-327) are tracked for a future
+  non-v1 threshold-quorum profile.
+- **Attested Co-Signer Substrate (`OpenAgents OS` + `RFC-002`):** `class: "attested"`
+  key agents map directly onto `openagents-os`'s TPM2-sealed `oa-signer`
+  daemon, the verified **M7 `seL4` Microkit `oa_signer` PD** (`301 KiB`
+  freestanding Coax, static CapDL key isolation), and `NIP-ATT` (`openagents.att.v2`)
+  `tee` / `tee-cloud` enclaves.
+
 ## Encoding
 
 Every KEYS body has required `v` and `requires: []`, optional inert `meta`,

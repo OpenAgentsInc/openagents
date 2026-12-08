@@ -1,5 +1,15 @@
 # OpenAgents protocols
 
+> **Post-Quantum Encryption, Confidential Inference & Multi-Class XP (December 2026):**
+> These Nostr protocol contracts compose directly with OpenAgents' live post-quantum
+> encryption stack ([`RFC-001 · Securing OpenAgents`](../../../../docs/encryption/RFC-001-openagents-encryption-and-pqc.md)),
+> 4-tier device-agnostic Confidential Inference ([`RFC-002 · Confidential Inference (OACI v1)`](../../../../docs/encryption/RFC-002-confidential-inference.md)),
+> and unified `Earn Mode` / multi-class `NIP-XP` rewards ([`docs/xp/02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md`](../../../../docs/xp/02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md)).
+> Earlier pre-Nuke Rust crate paths (`crates/*`) mentioned in historical v1 notes
+> below were archived at commit `0b401561a0^`; active implementations live in
+> `#authority` **Coax** (`vendor/coax/coax/lib/`, `runtime/`), **Psionic**,
+> **OpenAgents OS**, and the TypeScript/Effect workspace (`packages/`, `apps/`).
+
 [NIP-AGENT](NIP-AGENT.md) defines private, revisioned custom-agent exports using existing artifact events, and public agents: an agent key of its own, owned through a NIP-OA tag, with a kind 0 and a public definition (`30187`), exact NIP-ATT runtime references, and owner-selected public gateway receipts (`3204`). It adds no execution authority.
 
 OpenAgents defines general agent infrastructure. Coding agents are the first
@@ -32,23 +42,23 @@ profile uses private `3188` artifacts with MKT/CJ/RUN and claims no legacy
 wire compatibility. See [LAB's provenance note](NIP-LAB.md) and the
 [upstream sync review](../../../../docs/protocol/2026-09-26-upstream-nip-sync.md).
 
-[NIP-SOV](NIP-SOV.md) has profile validation and a bounded local lifecycle in
-`openagents sov`: local-key custody, signed admission, finite activation, and
-checkpoints. Treasury, guardians, remote custody, and portable recovery remain
-unfinished. See the [CLI guide](../../../../docs/cli/README.md#sovereign-agents-nip-sov).
+[NIP-SOV](NIP-SOV.md) composes durable agent identity, bounded initiative,
+custody, guardians, and treasury using existing contracts; its post-quantum
+private state (`OA3E` / `PQ-MLS`), hardware/microkernel signer isolation
+(`openagents-os` TPM2 / M7 `seL4` `oa-signer`), and 4-tier confidential runtime
+alignment are synced with [`RFC-001`](../../../../docs/encryption/RFC-001-openagents-encryption-and-pqc.md)
+and [`RFC-002`](../../../../docs/encryption/RFC-002-confidential-inference.md).
 
-[NIP-KEYS](NIP-KEYS.md) is a design draft for collaborative custody of
-on-chain bitcoin: wallets whose coins need signatures from several
-independently operated key agents, PSBT signing requests and receipts,
-timelocked recovery, rotation away from a failed agent, an attested co-signer
-that enforces SOV treasury limits with its own key, and key agency sold
-through MKT. Nothing implements it yet.
+[NIP-KEYS](NIP-KEYS.md) specifies collaborative custody of on-chain bitcoin
+(descriptors, miniscript recovery, PSBT coordination, attested co-signers) and
+notes OpenAgents' shipped Post-Quantum Bitcoin Phase 1 primitives (`SHRINCS`,
+`BIP-360 P2MR`, `m/360'` in `OpenAgentsInc/coax`) and `seL4` co-signer path.
 
-[NIP-PYLON](NIP-PYLON.md) has beacon, service receipt, pool, checker, text-job,
-and decision-job implementations in `crates/nostr` and `crates/pylon`, with
-Metaverse consumers. Receipt, aggregate, and policy v2 keep payment proofs private
-and count paid claims only from explicitly trusted issuers. Live-wallet
-qualification and additional projection/relay roles remain unfinished.
+[NIP-PYLON](NIP-PYLON.md) defines public Pylon beacons (`30200`), service
+receipts (`3201`), pool aggregates (`30201`), and check labels (`1985`), now
+aligned with [`RFC-002`](../../../../docs/encryption/RFC-002-confidential-inference.md)
+4-tier `OACI v1` confidential inference (`blind_usage`, `IR7` top-128 logit
+audits) and multi-class `Earn Mode` / `NIP-XP`.
 
 [NIP-ATIF](NIP-ATIF.md) has a Rust publisher and reader for carrying agent trajectories
 in the Agent Trajectory Interchange Format that Coder already records. Trajectories
@@ -89,13 +99,15 @@ conditional Git integration, and finite background-observation roles in
 unknown outcomes. Other effect adapters, paid workers, and controller migration
 require separate admission.
 
-[NIP-VAULT](NIP-VAULT.md)'s device-only `user` tier is implemented in
-`crates/oa-vault`, its browser client, and `openagents vault`. The `sealed` and
-`operator` tiers remain designed. [NIP-ATT](NIP-ATT.md) supports Google
-Confidential Space on Intel TDX, including its NVIDIA H100 submodule, through
-`crates/oa-att` and Pylon's attested serving mode. Other platform verifiers,
-HPKE, transparency/rebuild evidence, personal approvals, streamed output,
-gift wrapping, and public sealed-job receipts remain unfinished.
+[NIP-VAULT](NIP-VAULT.md)'s v1 `OAVAULT1` wallet backup codec lives in Coax
+(`coax/lib/nostr/vault*.coax`), while full production personal & enterprise
+vault encryption is live via [`RFC-001`](../../../../docs/encryption/RFC-001-openagents-encryption-and-pqc.md)
+(`OA3E` PQ E2EE, `Argon2id`, Passkey PRF + Recovery Kit, GCP Cloud KMS `oa_v2:`
+& BYOK/CMEK `423 Locked` kill-switch). [NIP-ATT](NIP-ATT.md) aligns with
+[`RFC-002`](../../../../docs/encryption/RFC-002-confidential-inference.md)
+(`openagents.att.v2`, 4-tier trust ladder including `measured-bare-metal` and
+`tee-gpu`, `#authority` `coax/lib/nostr/att.coax`, and real TDX/SEV-SNP/NVIDIA
+CC verification in `packages/agent/src/q/teeQuoteVerifier.ts`).
 
 The [Rust implementation backlog](https://github.com/OpenAgentsInc/openagents/issues/11729)
 tracks the remaining roles referenced by the Dhruv proposal. Each issue needs

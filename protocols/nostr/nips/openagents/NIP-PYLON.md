@@ -789,3 +789,26 @@ signed request and buyer, with the exact model and zero amount. Its monitor
 profile also requires the expected final control word within a finite deadline.
 This declares a bounded implementation subset of NIP-90; it adds no new
 published payload version or event kind.
+
+## Confidential inference (`OACI v1`) & multi-class `Earn Mode` alignment (`RFC-002`)
+
+For private and confidential workloads, Pylon beacons (`30200`) pair directly
+with [`NIP-ATT`](NIP-ATT.md) attested endpoints (`30203`, `openagents.att.v2`)
+and the 4-tier **`OACI v1`** protocol specified in
+[`RFC-002`](../../../../docs/encryption/RFC-002-confidential-inference.md):
+
+- **Evidence-graded routing (`NIP-POL`):** A beacon's declared hardware class
+  remains an unverified advertisement. Buyers MUST verify the referenced `30203`
+  attestation evidence locally (`@coax/att` or zero-`.wasm` `att-verifier.ts`)
+  to derive `AtLevel` (`open` / `hardened-os` / `measured-bare-metal` / `tee` /
+  `tee-gpu` / `tee-cloud`) and confirm `model_merkle_root` + `lora_sha256`
+  before sealing prompts under `OA3E` (`0x0201` / `0x0202` + `HW-PSK` `0x0004`).
+- **Blind usage & verifiable compute:** Confidential turns settle via
+  hardware-signed `blind_usage` receipts committing to `frames_sha256`,
+  `sealed_usage_sha256`, and optional encrypted `logit_commit_sha256` (checked
+  via `IR7` top-128 logit audits and indistinguishable blind `OA3E` canary
+  probes).
+- **Two-ledger `Earn Mode` integration:** Pylon serving feeds both
+  non-spendable multi-class `NIP-XP` (`pylon-serve`, scaled by verified
+  `AtLevel`) and separate Convex USD-micro credit settlement as detailed in
+  [`docs/xp/02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md`](../../../../docs/xp/02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md).

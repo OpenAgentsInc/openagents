@@ -1,15 +1,17 @@
 # NIP-ATT — Attested Workloads and Sealed Jobs
 
-`draft` `optional` — v1, 2026-10-10. **Implemented for Google Confidential
-Space on Intel TDX** (see [Implementation status](#implementation-status)):
-`crates/nostr` (`att`), `crates/oa-att` (the client verifier, native and
-WebAssembly), `crates/pylon` (`serve --attested`), and the live demo at
-<https://openagents.com/att>. Client verification of raw TDX quotes, raw
-SEV-SNP reports and NRAS GPU evidence is in `crates/att-platforms`
-(fixture-tested, not yet hardware-qualified).
-The [shared contracts](contracts.md) are normative. The designs this profile
-serves are the [sensitive data vault](../../../../docs/security/sensitive-data-vault.md)
-and [private inference](../../../../docs/security/private-inference.md).
+`draft` `optional` — v1, 2026-10-10 (v2 PQ & 4-tier confidential inference alignment updated 2026-12-08).
+**Implementation status:** Current active implementations live in `#authority`
+Coax (`vendor/coax/coax/lib/nostr/att.coax`, `runtime/agent/q_split_routing.coax`)
+and zero-`.wasm` TypeScript (`packages/agent/src/q/teeQuoteVerifier.ts`, verifying
+real binary Intel TDX DCAP v4 quotes, AMD SEV-SNP v2+ reports, and NVIDIA CC
+SPDM/RIM chains), paired with the normative confidential-inference specification
+in [`RFC-002`](../../../../docs/encryption/RFC-002-confidential-inference.md)
+and [`OpenAgents OS`](../../../../docs/research/2026-12-08-darkbloom-audit-psionic-coax-confidential-inference.md)
+(Profiles A/B/M7). Earlier pre-Nuke Rust reference crates (`crates/nostr`,
+`crates/oa-att`, `crates/pylon`, `crates/att-platforms`, `crates/att-seal`,
+`crates/att-release`) are archived at commit `0b401561a0^`.
+The [shared contracts](contracts.md) are normative.
 
 This NIP lets a client check, before it sends anything, that a remote program
 is an exact, publicly logged build running inside a hardware trusted execution
@@ -53,18 +55,22 @@ These are OpenAgents draft assignments, not upstream registrations.
 ## Attestation levels
 
 Every endpoint has exactly one level, computed by the **client** from
-evidence, never taken from a claim:
+cryptographic evidence, never taken from a provider self-claim (aligned with
+[`RFC-002` §2](../../../../docs/encryption/RFC-002-confidential-inference.md#2-normative-4-tier-evidence-graded-trust-ladder)):
 
 | Level | Evidence | Who can still read the plaintext |
 | --- | --- | --- |
-| `open` | None. | The provider operator and anyone with access to the machine. |
-| `hardened` | Apple App Attest or a Secure Enclave-bound key chain, and code identity. | A provider with root or physical access (process memory is not hardware-encrypted). Not private. |
-| `tee` | A verified TEE report (Intel TDX, AMD SEV-SNP) binding the key, with a measurement in an admitted release; GPU confidential-computing evidence when a GPU is used. Hardware held by the provider. | Physical attackers on that machine (memory-bus interposers have broken both TDX and SEV-SNP), side channels, and the vendors' roots of trust. |
-| `tee-cloud` | As `tee`, and the evidence proves the machine is in a named cloud provider's data center (for example a Google Confidential Space token). | The cloud provider as a hardware root (its attestation service and physical security), side channels, and the vendors. |
+| `open` | None (ephemeral `OA3E` wire encryption & `--zdr` only). | The provider operator (with root) and anyone with physical access to the machine. |
+| `hardened` (`hardened-os`) | Apple App Attest v3 + Secure Enclave + SIP/Hardened Runtime (`macOS 27+`), **`openagents-os-linux`** (`lockdown=confidentiality` + signed UKI + `oa-lsm.coax` BPF-LSM + TPM 2.0 PCR quote), or Windows VBS/HVCI + Pluton. | A host OS kernel exploit; physical DRAM/PCIe probing on socketed-DIMM PCs (on soldered-RAM Apple Silicon & unified SoCs, physical probing is destructive). Not hardware memory encryption. |
+| `measured-bare-metal` | UEFI Secure Boot + TPM 2.0 EK chain + PCR `{0, 2, 4, 7, 9, 14}` quote + TCG event log matching an admitted `3202`/`3203` release of zero-Linux **`openagents-os-bare` (`BOOTX64.EFI`)** + audited `.coaxgpu` SASS + `model_merkle_root`. | UEFI/SMM & GPU GSP firmware. On soldered-RAM unified SoCs, approaches Apple PCC physical parity; on socketed-DIMM / discrete PCIe rigs, physical bus interposers remain in scope. Eliminates the entire ~30M-LOC general-purpose OS kernel TCB. |
+| `tee` | A verified CPU TEE report (Intel TDX DCAP v4, AMD SEV-SNP v2+, ARM CCA) binding the endpoint key, with a measurement in an admitted release. Hardware held by the provider. | Physical attackers on that machine (memory-bus interposers on CPU or unencrypted discrete GPU PCIe), side channels, and the silicon vendors' roots of trust. |
+| `tee-gpu` | As `tee`, **plus** verified GPU Confidential Computing evidence (NVIDIA CC SPDM/RIM or NRAS attestation with `cc_mode == ON`, debug disabled) bound to the same nonce. | Physical facility attackers (if operator-held), microarchitectural side channels, and silicon vendors (Intel/AMD/NVIDIA). |
+| `tee-cloud` | As `tee` (or `tee-gpu` when a GPU is used), **plus** evidence proving the machine resides in an attested cloud provider's physically secured data center (for example, a Google Confidential Space PKI token with `submods.nvidia_gpu`). | The cloud provider as a physical/attestation root, side channels, and the silicon vendors. |
 
-`tee` and `tee-cloud` differ because physical-access attacks are cheap for
-whoever holds the box. Data whose policy requires `tee-cloud` MUST NOT go to
-`tee`.
+`hardened`, `measured-bare-metal`, `tee`, `tee-gpu`, and `tee-cloud` are strictly
+ordered by evidence. Data whose [POL](NIP-POL.md) `min_tier` requires `tee-gpu`
+or `tee-cloud` MUST NEVER silently downgrade to `measured-bare-metal`,
+`hardened`, or `open`.
 
 ## Attested workload release — kind `3202`
 
@@ -547,11 +553,35 @@ personal approval set (sealed as a self-addressed `3188`); and builds and
 verifies sealed-job `3201` receipts over ciphertext. `crates/nostr` admits
 the sealed-job receipt form and registers `3203`.
 
-Not yet: an attested workload image that emits raw quotes or NRAS
-evidence or serves HPKE carriage, collateral fetching from Intel PCS, AMD
-KDS and NRAS, publishing a real release to Rekor, and these checks in the
-gateway and apps. The [private inference](../../../../docs/security/private-inference.md)
-milestones P2–P4 track them.
+Not yet: live production deployment of attested workloads emitting raw quotes
+or NRAS evidence with automatic PCS/KDS collateral refresh and live Rekor
+publication in the gateway.
+
+### v2 Post-Quantum & Confidential Inference Profile (`openagents.att.v2`, `RFC-002`)
+
+Preserving `openagents.att-endpoint.v1` verbatim for backward compatibility,
+[`RFC-002` (`OACI v1`)](../../../../docs/encryption/RFC-002-confidential-inference.md)
+defines the versioned `openagents.att.v2` endpoint binding for post-quantum
+sealed inference across all four trust tiers:
+
+- **Hybrid KEM + Hardware-PSK + Model/LoRA Binding:**
+  ```text
+  binding_v2 = SHA-256(
+    "openagents.att.v2\0" || endpoint_pk(32) || SHA-256(oa3e_kem_pk)(32) ||
+    u16_be(len(hw_psk_pk)) || hw_psk_pk(0 or 65) ||
+    release_event_id(32) || model_merkle_root(32) || lora_sha256(32)
+  )
+  ```
+  This upgrades v1's classical X25519 `hpke` field to `OA3E` (`X25519 + ML-KEM-768/1024`,
+  suites `0x0201`/`0x0202`), adds a hardware-resident P-256 PSK (`OA3E_FLAG_HW_PSK = 0x0004`,
+  mandatory on Tier 2–4 so cold RAM dumps cannot decrypt captured requests), and
+  cryptographically pins both the BEP 52 **`model_merkle_root`** and any
+  hot-swapped Surgical LoRA **`lora_sha256`** (`#14548`) into the hardware quote.
+- **Zero-`.wasm` Cross-Platform Verification:** Desktop/CLI/OS clients verify via
+  `#authority` Coax `@coax/att` (`vendor/coax/coax/lib/nostr/att.coax`); Web,
+  iOS `WKWebView`, and Android clients verify locally via zero-`.wasm` pure
+  TypeScript (`packages/shared/src/att-verifier.ts`, promoting shipped
+  `packages/agent/src/q/teeQuoteVerifier.ts`) with bit-exact shared KAT vectors.
 
 ## Conformance
 
