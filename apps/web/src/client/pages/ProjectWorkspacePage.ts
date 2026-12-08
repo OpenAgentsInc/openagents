@@ -16,12 +16,10 @@ import { Icon } from "@openagentsinc/ui/icons"
 import {
   Alert,
   Button,
-  Dialog,
   EmptyMessage,
   Input,
   LoadingIndicator,
   MarkdownView,
-  Switch,
   Textarea
 } from "@openagentsinc/ui/primitives"
 import {
@@ -57,6 +55,11 @@ import { ApprovalCard } from "../components/ApprovalCard.ts"
 import { ScopedConnectorsHost } from "../components/ScopedConnectorsHost.ts"
 import { ProjectArtifactSurfaceModal } from "../components/ProjectArtifactSurfaceModal.ts"
 import { ProjectKnowledgeSearchHost } from "../components/ProjectKnowledgeSearchHost.ts"
+import {
+  renderNewThreadDialog,
+  renderProjectScheduledTab
+} from "../components/ProjectScheduledTab.ts"
+import { ProjectScopeTrackerModal } from "../components/ProjectScopeTrackerModal.ts"
 import { ProjectSettingsModal } from "../components/ProjectSettingsModal.ts"
 import { ProjectThreadDetail } from "../components/ProjectThreadDetail.ts"
 import { applyOutboxTriageOverlay, getDefaultOfflineOutbox } from "../services/OfflineOutbox.ts"
@@ -189,6 +192,7 @@ export const ProjectWorkspacePage = Html.component({
           return null
         }
       })(),
+    scopeTrackerOpen: false,
     threadSearchOpen: false,
     threadSearchQuery: "",
     executionTarget: "cloud" as const,
@@ -636,6 +640,7 @@ export const ProjectWorkspacePage = Html.component({
         : $.evolve({ refreshNonce: $.model.refreshNonce + 1, error: null }),
 
     DismissedError: ($) => $.evolve({ error: null }),
+    ToggledScopeTracker: ($, { open }) => $.evolve({ scopeTrackerOpen: open }),
     DismissedStreamError: ($, { error }) => $.evolve({ dismissedStreamError: error }),
     DismissedWorkerError: ($, { error }) => $.evolve({ dismissedWorkerError: error }),
     ClickedDictation: ($) => $.emit(ProjectWorkspacePageEmit.RequestedToggleDictation()),
@@ -847,54 +852,15 @@ export const ProjectWorkspacePage = Html.component({
       .class("flex min-h-0 flex-1 overflow-hidden")
       .children(
         // New Thread Dialog (triggered from `+` in right pane top bar)
-        Dialog(h, {
-          key: `new-thread-dialog-${project.id}`,
+        renderNewThreadDialog(h, {
+          projectId: project.id,
           open: model.newThreadOpen,
-          title: "New thread",
-          size: "sm",
-          testId: "new-thread-sheet",
+          title: model.newThreadTitle,
+          prompt: model.newThreadPrompt,
           onClose: ProjectWorkspacePageMessage.ToggledNewThreadForm(),
-          children: h.div.class("flex flex-col gap-3 p-4").children(
-            Input(h, {
-              value: model.newThreadTitle,
-              placeholder: "Title",
-              size: "sm",
-              ariaLabel: "Thread title",
-              testId: "new-thread-title-input",
-              onInput: (value) => ProjectWorkspacePageMessage.UpdatedNewThreadTitle({ value })
-            }),
-            Textarea(h, {
-              value: model.newThreadPrompt,
-              placeholder: "What should this thread work on?",
-              rows: 4,
-              size: "sm",
-              attrs: {
-                "aria-label": "Thread prompt",
-                "data-testid": "new-thread-prompt-input"
-              },
-              onInput: (value) => ProjectWorkspacePageMessage.UpdatedNewThreadPrompt({ value })
-            }),
-            h.div.class("flex justify-end gap-1.5").children(
-              Button(h, {
-                color: "secondary",
-                variant: "ghost",
-                size: "sm",
-                onClick: ProjectWorkspacePageMessage.ToggledNewThreadForm(),
-                children: "Cancel"
-              }),
-              Button(h, {
-                color: "primary",
-                variant: "solid",
-                size: "sm",
-                disabled:
-                  model.newThreadTitle.trim().length === 0 ||
-                  model.newThreadPrompt.trim().length === 0,
-                attrs: { "data-testid": "new-thread-submit-btn" },
-                onClick: ProjectWorkspacePageMessage.SubmittedNewThread(),
-                children: "Start"
-              })
-            )
-          )
+          onUpdateTitle: (value) => ProjectWorkspacePageMessage.UpdatedNewThreadTitle({ value }),
+          onUpdatePrompt: (value) => ProjectWorkspacePageMessage.UpdatedNewThreadPrompt({ value }),
+          onSubmit: ProjectWorkspacePageMessage.SubmittedNewThread()
         }),
 
         // Artifact / live MCP App decision surface dialog
@@ -1305,6 +1271,26 @@ export const ProjectWorkspacePage = Html.component({
                               props: { projectId: project.id }
                             }),
 
+                            // Opt-in Scope & Capacity Tracker entry point (#14493)
+                            h.div.class("flex items-center justify-between gap-2 rounded-lg border border-subtle bg-surface-tertiary px-3 py-2").children(
+                              h.div.class("flex min-w-0 flex-col").children(
+                                h.span
+                                  .class("text-xs font-medium text-primary")
+                                  .children("Scope & Capacity"),
+                                h.span
+                                  .class("text-xs text-tertiary")
+                                  .children("Keep, reduce, defer, or cut workstreams against engineer-days.")
+                              ),
+                              Button(h, {
+                                color: "secondary",
+                                variant: "outline",
+                                size: "xs",
+                                attrs: { "data-testid": "open-scope-tracker-btn" },
+                                onClick: ProjectWorkspacePageMessage.ToggledScopeTracker({ open: true }),
+                                children: "Open tracker"
+                              })
+                            ),
+
                             // Instructions & Memory
                             h.div.class("flex flex-col gap-2").children(
                               h.div.class("flex items-center justify-between gap-2").children(
@@ -1422,126 +1408,45 @@ export const ProjectWorkspacePage = Html.component({
                               : null
                           )
                       : // Scheduled tab
-                        h.div
-                          .attrs({ "data-testid": "project-scheduled-tab" })
-                          .class("oa-proj-pane-body px-3.5")
-                          .children(
-                            h.div.class("flex items-center justify-between gap-2").children(
-                              h.span
-                                .class("text-xs font-medium text-secondary")
-                                .children("Scheduled tasks"),
-                              Button(h, {
-                                color: "secondary",
-                                variant: "outline",
-                                size: "2xs",
-                                attrs: { "data-testid": "scheduled-new-btn" },
-                                onClick: ProjectWorkspacePageMessage.ToggledNewRoutineForm(),
-                                children: model.newRoutineOpen ? "Close" : "+ New"
-                              })
-                            ),
-
-                            model.newRoutineOpen
-                              ? h.div
-                                  .class("flex flex-col gap-2 rounded-lg border border-subtle bg-surface-tertiary p-3")
-                                  .children(
-                                    Input(h, {
-                                      value: model.newRoutineName,
-                                      placeholder: "Task name",
-                                      size: "xs",
-                                      ariaLabel: "Scheduled task name",
-                                      onInput: (value) =>
-                                        ProjectWorkspacePageMessage.UpdatedNewRoutineName({ value })
-                                    }),
-                                    Input(h, {
-                                      value: model.newRoutineSchedule,
-                                      placeholder: "Every weekday at 9am",
-                                      size: "xs",
-                                      ariaLabel: "Schedule",
-                                      onInput: (value) =>
-                                        ProjectWorkspacePageMessage.UpdatedNewRoutineSchedule({
-                                          value
-                                        })
-                                    }),
-                                    Textarea(h, {
-                                      value: model.newRoutinePrompt,
-                                      placeholder: "What should run on this schedule?",
-                                      rows: 3,
-                                      size: "sm",
-                                      attrs: { "aria-label": "Scheduled prompt" },
-                                      onInput: (value) =>
-                                        ProjectWorkspacePageMessage.UpdatedNewRoutinePrompt({
-                                          value
-                                        })
-                                    }),
-                                    h.div.class("flex justify-end").children(
-                                      Button(h, {
-                                        color: "primary",
-                                        variant: "solid",
-                                        size: "2xs",
-                                        onClick: ProjectWorkspacePageMessage.SubmittedNewRoutine(),
-                                        children: "Create"
-                                      })
-                                    )
-                                  )
-                              : null,
-
-                            workspace.routines.length === 0
-                              ? h.p
-                                  .class("py-6 text-center text-xs text-tertiary")
-                                  .children("No scheduled tasks yet.")
-                              : h.div.class("flex flex-col gap-2").children(
-                                  ...workspace.routines.map((r) =>
-                                    h.div
-                                      .key(r.id)
-                                      .attrs({ "data-testid": `routine-card-${r.id}` })
-                                      .class("flex flex-col gap-2 rounded-lg border border-subtle bg-surface-tertiary p-3")
-                                      .children(
-                                        h.div.class("flex items-center justify-between gap-2").children(
-                                          h.div.class("min-w-0 flex-1").children(
-                                            h.div
-                                              .class("truncate text-xs font-medium text-primary")
-                                              .children(r.name),
-                                            h.div
-                                              .class("text-xs text-tertiary")
-                                              .children(r.scheduleLabel)
-                                          ),
-                                          Switch(h, {
-                                            checked: r.enabled,
-                                            label: r.enabled ? "On" : "Off",
-                                            onCheckedChange: (enabled) =>
-                                              ProjectWorkspacePageMessage.ClickedToggleRoutine({
-                                                routineId: r.id,
-                                                enabled
-                                              })
-                                          })
-                                        ),
-                                        h.div.class("flex items-center gap-1.5").children(
-                                          Button(h, {
-                                            color: "secondary",
-                                            variant: "outline",
-                                            size: "2xs",
-                                            attrs: { "data-testid": `routine-run-btn-${r.id}` },
-                                            onClick: ProjectWorkspacePageMessage.ClickedRunRoutine({
-                                              routineId: r.id
-                                            }),
-                                            children: "Run now"
-                                          }),
-                                          Button(h, {
-                                            color: "danger",
-                                            variant: "ghost",
-                                            size: "2xs",
-                                            onClick: ProjectWorkspacePageMessage.ClickedDeleteRoutine({
-                                              routineId: r.id
-                                            }),
-                                            children: "Delete"
-                                          })
-                                        )
-                                      )
-                                  )
-                                )
-                          )
+                        renderProjectScheduledTab(h, {
+                          routines: workspace.routines,
+                          newRoutineOpen: model.newRoutineOpen,
+                          newRoutineName: model.newRoutineName,
+                          newRoutineSchedule: model.newRoutineSchedule,
+                          newRoutinePrompt: model.newRoutinePrompt,
+                          onToggleForm: ProjectWorkspacePageMessage.ToggledNewRoutineForm(),
+                          onUpdateName: (value) =>
+                            ProjectWorkspacePageMessage.UpdatedNewRoutineName({ value }),
+                          onUpdateSchedule: (value) =>
+                            ProjectWorkspacePageMessage.UpdatedNewRoutineSchedule({ value }),
+                          onUpdatePrompt: (value) =>
+                            ProjectWorkspacePageMessage.UpdatedNewRoutinePrompt({ value }),
+                          onSubmitRoutine: ProjectWorkspacePageMessage.SubmittedNewRoutine(),
+                          onToggleRoutine: (routineId, enabled) =>
+                            ProjectWorkspacePageMessage.ClickedToggleRoutine({
+                              routineId,
+                              enabled
+                            }),
+                          onRunRoutine: (routineId) =>
+                            ProjectWorkspacePageMessage.ClickedRunRoutine({ routineId }),
+                          onDeleteRoutine: (routineId) =>
+                            ProjectWorkspacePageMessage.ClickedDeleteRoutine({ routineId })
+                        })
               )
           : null,
+
+        // Opt-in Scope & Capacity Tracker Modal (#14493)
+        ProjectScopeTrackerModal(h, {
+          key: `project-scope-tracker-${project.id}`,
+          props: {
+            projectId: project.id,
+            projectName: project.name,
+            open: model.scopeTrackerOpen
+          },
+          onEmit: {
+            Closed: () => ProjectWorkspacePageMessage.ToggledScopeTracker({ open: false })
+          }
+        }),
 
         // Slim Project Settings Modal
         ProjectSettingsModal(h, {

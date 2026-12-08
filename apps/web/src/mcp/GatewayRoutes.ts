@@ -3,6 +3,7 @@ import { Effect, Layer, Schema } from "effect"
 import { FetchHttpClient, HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Auth, AuthError } from "../server/Auth.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
+import { TeamProjectStore } from "../server/TeamProjectStore.ts"
 import {
   executeWithSideEffectOutbox,
   extractSideEffectMetadataFromObject,
@@ -31,7 +32,8 @@ const UpsertConnectorBodySchema = Schema.Struct({
   scopes: Schema.optional(Schema.Array(Schema.String)),
   protocolPreference: Schema.optional(Schema.Literals(["2026-07-28", "auto"])),
   deferTools: Schema.optional(Schema.Boolean),
-  customHeaders: Schema.optional(Schema.Record(Schema.String, Schema.String))
+  customHeaders: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  roleToolAllowlist: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.String)))
 })
 
 const StartOAuthBodySchema = Schema.Struct({
@@ -62,7 +64,8 @@ const CallToolBodySchema = Schema.Struct({
   readOnly: Schema.optional(Schema.Boolean),
   // Used only for bridge-authenticated `/api/internal/mcp/call`
   accountId: Schema.optional(Schema.String),
-  projectId: Schema.optional(Schema.String)
+  projectId: Schema.optional(Schema.String),
+  callerRole: Schema.optional(Schema.String)
 })
 
 const InternalToolsBodySchema = Schema.Struct({
@@ -70,7 +73,8 @@ const InternalToolsBodySchema = Schema.Struct({
   projectId: Schema.String,
   connectorId: Schema.optional(Schema.String),
   query: Schema.optional(Schema.String),
-  bypassCache: Schema.optional(Schema.Boolean)
+  bypassCache: Schema.optional(Schema.Boolean),
+  callerRole: Schema.optional(Schema.String)
 })
 
 const InternalSkillsBodySchema = Schema.Struct({
@@ -234,6 +238,26 @@ export const McpGatewayRoutes = HttpRouter.addAll(
     const oauth = yield* McpOAuthClient
     const gateway = yield* McpGateway
     const eventStoreOpt = yield* Effect.serviceOption(SessionEventStore)
+    const teamStoreOpt = yield* Effect.serviceOption(TeamProjectStore)
+
+    const resolveCallerRole = (
+      accountId: string,
+      projectId: string,
+      fallbackRole?: string | undefined
+    ): Effect.Effect<string | undefined> => {
+      if (teamStoreOpt._tag !== "Some") return Effect.succeed(fallbackRole)
+      return Effect.gen(function*() {
+        const proj = yield* teamStoreOpt.value
+          .getProject(accountId, projectId)
+          .pipe(Effect.orElseSucceed(() => null))
+        if (!proj) return fallbackRole
+        if (!proj.teamId) return proj.accountId === accountId ? "owner" : (fallbackRole ?? "member")
+        const teamDetail = yield* teamStoreOpt.value
+          .getTeam(accountId, proj.teamId)
+          .pipe(Effect.orElseSucceed(() => null))
+        return teamDetail?.currentUserRole ?? fallbackRole ?? "member"
+      })
+    }
 
     const authenticate = (req: HttpServerRequest.HttpServerRequest) =>
       auth.resolveHeaders(toLowercaseHeaders(req), req.method)
@@ -271,17 +295,25 @@ export const McpGatewayRoutes = HttpRouter.addAll(
         undefined
 
       const invokeGateway = (idempotencyKey?: string | undefined) =>
-        gateway.callConnectorTool({
-          accountId: opts.accountId,
-          projectId: opts.projectId,
-          connectorId: opts.connectorId,
-          toolName: opts.toolName,
-          arguments: opts.body.arguments,
-          inputResponses: opts.body.inputResponses as any,
-          requestState: opts.body.requestState,
-          publicOrigin: opts.publicOrigin,
-          timeoutMs: opts.body.timeoutMs,
-          ...(idempotencyKey !== undefined ? { idempotencyKey } : {})
+        Effect.gen(function*() {
+          const callerRole = yield* resolveCallerRole(
+            opts.accountId,
+            opts.projectId,
+            opts.body.callerRole
+          )
+          return yield* gateway.callConnectorTool({
+            accountId: opts.accountId,
+            projectId: opts.projectId,
+            connectorId: opts.connectorId,
+            toolName: opts.toolName,
+            arguments: opts.body.arguments,
+            inputResponses: opts.body.inputResponses as any,
+            requestState: opts.body.requestState,
+            publicOrigin: opts.publicOrigin,
+            timeoutMs: opts.body.timeoutMs,
+            ...(callerRole ? { callerRole } : {}),
+            ...(idempotencyKey !== undefined ? { idempotencyKey } : {})
+          })
         })
 
       if (
@@ -576,6 +608,11 @@ export const McpGatewayRoutes = HttpRouter.addAll(
           const query = url.searchParams.get("q") ?? undefined
           const connectorId = url.searchParams.get("connectorId")?.trim() || undefined
           const bypassCache = url.searchParams.get("refresh") === "1"
+          const callerRole = yield* resolveCallerRole(
+            principal.accountId,
+            projectId,
+            url.searchParams.get("callerRole")?.trim() || undefined
+          )
           const publicOrigin = resolveRequestOrigin(toLowercaseHeaders(req))
           const res = yield* gateway.listProjectTools({
             accountId: principal.accountId,
@@ -583,7 +620,8 @@ export const McpGatewayRoutes = HttpRouter.addAll(
             publicOrigin,
             connectorId,
             query,
-            bypassCache
+            bypassCache,
+            ...(callerRole ? { callerRole } : {})
           })
           return yield* jsonResp(res, 200)
         }).pipe(Effect.catch(mapGatewayRouteError))
@@ -655,13 +693,15 @@ export const McpGatewayRoutes = HttpRouter.addAll(
             accountId = principal.accountId
           }
           const publicOrigin = resolveRequestOrigin(toLowercaseHeaders(req))
+          const callerRole = yield* resolveCallerRole(accountId, body.projectId, body.callerRole)
           const res = yield* gateway.listProjectTools({
             accountId,
             projectId: body.projectId,
             publicOrigin,
             connectorId: body.connectorId,
             query: body.query,
-            bypassCache: body.bypassCache
+            bypassCache: body.bypassCache,
+            ...(callerRole ? { callerRole } : {})
           })
           return yield* jsonResp(res, 200)
         }).pipe(Effect.catch(mapGatewayRouteError))

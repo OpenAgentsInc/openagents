@@ -316,11 +316,15 @@ export const DropboxResourceFilter = Schema.Struct({
 })
 export type DropboxResourceFilter = typeof DropboxResourceFilter.Type
 
+export const RoleToolAllowlist = Schema.Record(Schema.String, Schema.Array(Schema.String))
+export type RoleToolAllowlist = typeof RoleToolAllowlist.Type
+
 export const GenericResourceFilter = Schema.Struct({
   kind: Schema.Literal("generic"),
   resourceId: Schema.optional(Schema.String),
   resourceName: Schema.optional(Schema.String),
-  includeChildren: Schema.optional(Schema.Boolean)
+  includeChildren: Schema.optional(Schema.Boolean),
+  roleToolAllowlist: Schema.optional(RoleToolAllowlist)
 })
 export type GenericResourceFilter = typeof GenericResourceFilter.Type
 
@@ -566,4 +570,104 @@ export const sanitizeMountAlias = (raw: string, fallback = "connector"): string 
     .replace(/^-+|-+$/g, "")
     .slice(0, 64)
   return cleaned.length > 0 ? cleaned : fallback
+}
+
+export const parseToolPatternList = (raw: string): ReadonlyArray<string> =>
+  raw
+    .split(/[,\n]+/)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0)
+
+export const matchesToolPattern = (toolName: string, pattern: string): boolean => {
+  const normTool = toolName.trim().toLowerCase()
+  const normPat = pattern.trim().toLowerCase()
+  if (normTool.length === 0 || normPat.length === 0) return false
+  if (normPat === "*") return true
+  if (normPat.startsWith("*") && normPat.endsWith("*") && normPat.length > 2) {
+    return normTool.includes(normPat.slice(1, -1))
+  }
+  if (normPat.endsWith("*")) {
+    return normTool.startsWith(normPat.slice(0, -1))
+  }
+  if (normPat.startsWith("*")) {
+    return normTool.endsWith(normPat.slice(1))
+  }
+  return normTool === normPat
+}
+
+export interface RoleToolAccessDecision {
+  readonly allowed: boolean
+  readonly reason?: string | undefined
+}
+
+/**
+ * Evaluates a per-role tool allowlist (`Record<role, string[]>`) for custom MCP mounts.
+ *
+ * Rules:
+ *  - Empty / undefined allowlist permits all tools.
+ *  - `"owner"` and `"admin"` are permitted unless explicitly restricted under their own role key.
+ *  - Non-admin roles (e.g. `"member"`, `"viewer"`, `"sales"`) use `allowlist[role]`, falling back
+ *    to `allowlist["member"]` then `allowlist["*"]`.
+ *  - Patterns prefixed with `!` deny matching tools (evaluated first).
+ *  - Positive patterns (`exact`, `prefix*`, `*suffix`, `*`) form an explicit allowlist when present.
+ */
+export const isToolAllowedForMemberRole = (
+  allowlist: Readonly<Record<string, ReadonlyArray<string>>> | undefined,
+  memberRole: string | undefined,
+  toolName: string
+): RoleToolAccessDecision => {
+  if (!allowlist) return { allowed: true }
+  const normalizedEntries = Object.entries(allowlist).reduce<Record<string, ReadonlyArray<string>>>(
+    (acc, [k, v]) => {
+      const key = k.trim().toLowerCase()
+      if (key.length > 0 && Array.isArray(v)) {
+        acc[key] = v.map((p) => String(p).trim()).filter((p) => p.length > 0)
+      }
+      return acc
+    },
+    {}
+  )
+  if (Object.keys(normalizedEntries).length === 0) return { allowed: true }
+
+  const role = (memberRole ?? "member").trim().toLowerCase() || "member"
+  const isPrivileged = role === "owner" || role === "admin"
+  const patterns =
+    normalizedEntries[role] ??
+    (isPrivileged ? undefined : (normalizedEntries["member"] ?? normalizedEntries["*"]))
+
+  if (!patterns || patterns.length === 0) {
+    return { allowed: true }
+  }
+
+  const denyPatterns: Array<string> = []
+  const allowPatterns: Array<string> = []
+  for (const pat of patterns) {
+    if (pat.startsWith("!")) {
+      const stripped = pat.slice(1).trim()
+      if (stripped.length > 0) denyPatterns.push(stripped)
+    } else {
+      allowPatterns.push(pat)
+    }
+  }
+
+  for (const deny of denyPatterns) {
+    if (matchesToolPattern(toolName, deny)) {
+      return {
+        allowed: false,
+        reason: `Tool "${toolName}" is denied for role "${role}" by rule "!${deny}".`
+      }
+    }
+  }
+
+  if (allowPatterns.length > 0) {
+    const matched = allowPatterns.some((allow) => matchesToolPattern(toolName, allow))
+    if (!matched) {
+      return {
+        allowed: false,
+        reason: `Tool "${toolName}" is not permitted for role "${role}".`
+      }
+    }
+  }
+
+  return { allowed: true }
 }

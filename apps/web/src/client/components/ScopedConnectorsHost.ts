@@ -91,6 +91,10 @@ const ScopedConnectorsHostMessage = UiSchema.TaggedEnum({
   RequestedSyncMount: { mountId: Schema.String },
   RequestedUnmount: { mountId: Schema.String },
   RequestedToggleProjectOverride: { teamMountId: Schema.String, enabled: Schema.Boolean },
+  RequestedUpdateMountAllowlist: {
+    mountId: Schema.String,
+    memberPatterns: Schema.Array(Schema.String)
+  },
   SettledMutation: { result: MutationResult },
   RequestedRefresh: {}
 })
@@ -444,6 +448,41 @@ const ToggleProjectOverrideCmd = Command.make(
     })
 )
 
+const UpdateMountAllowlistCmd = Command.make(
+  "openagents/ScopedConnectorsUpdateAllowlist",
+  {
+    args: {
+      scope: ConnectorScope,
+      scopeId: Schema.String,
+      mountId: Schema.String,
+      resourceFilter: Schema.Unknown
+    },
+    mode: "switch"
+  },
+  ({ scope, scopeId, mountId, resourceFilter }) =>
+    Effect.promise(async () => {
+      const res = await fetch(
+        `/api/scopes/${encodeURIComponent(scope)}/${encodeURIComponent(scopeId)}/connectors/${encodeURIComponent(mountId)}`,
+        {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ resourceFilter })
+        }
+      )
+      if (!res.ok) {
+        return ScopedConnectorsHostMessage.SettledMutation({
+          result: MutationResult.Failed({
+            message: await extractError(res, "Could not update role tool allowlist")
+          })
+        })
+      }
+      return ScopedConnectorsHostMessage.SettledMutation({
+        result: MutationResult.Ok({ notice: "Role tool allowlist updated." })
+      })
+    })
+)
+
 export const ScopedConnectorsHost = Html.component({
   name: "ScopedConnectorsHost",
   props: ScopedConnectorsHostProps,
@@ -572,6 +611,30 @@ export const ScopedConnectorsHost = Html.component({
         })
       ),
 
+    RequestedUpdateMountAllowlist: ($, { mountId, memberPatterns }) => {
+      const target = $.model.mounts.find((m) => m.mountId === mountId)
+      const baseFilter =
+        target && target.resourceFilter.kind === "generic"
+          ? target.resourceFilter
+          : { kind: "generic" as const }
+      const nextAllowlist =
+        memberPatterns.length > 0
+          ? { ...(baseFilter.roleToolAllowlist ?? {}), member: [...memberPatterns] }
+          : undefined
+      const resourceFilter = {
+        ...baseFilter,
+        ...(nextAllowlist ? { roleToolAllowlist: nextAllowlist } : { roleToolAllowlist: undefined })
+      }
+      return $.evolve({ busyId: mountId, error: null, notice: null }).run(
+        UpdateMountAllowlistCmd.make({
+          scope: $.props.scope,
+          scopeId: $.props.scopeId,
+          mountId,
+          resourceFilter
+        })
+      )
+    },
+
     SettledMutation: ($, { result }) =>
       result._tag === "Failed"
         ? $.evolve({ busyId: null, error: result.message })
@@ -609,6 +672,8 @@ export const ScopedConnectorsHost = Html.component({
         RequestedUnmount: (args) => ScopedConnectorsHostMessage.RequestedUnmount(args),
         RequestedToggleProjectOverride: (args) =>
           ScopedConnectorsHostMessage.RequestedToggleProjectOverride(args),
+        RequestedUpdateMountAllowlist: (args) =>
+          ScopedConnectorsHostMessage.RequestedUpdateMountAllowlist(args),
         RequestedRefresh: () => ScopedConnectorsHostMessage.RequestedRefresh()
       }
     })

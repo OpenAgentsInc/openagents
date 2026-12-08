@@ -9,6 +9,7 @@ import {
   ConnectorSyncMode,
   ConnectorVisibility,
   OAuthConnectionPublicRecord,
+  parseToolPatternList,
   ScopedOAuthProviderKind,
   validateConnectorMountPolicy
 } from "@openagentsinc/shared/scoped-connectors.ts"
@@ -58,6 +59,9 @@ export const ScopedConnectorsSectionModel = Schema.Struct({
   browseParentId: Schema.String,
   browseDriveId: Schema.String,
   localError: Schema.NullOr(Schema.String),
+  /** Active custom_mcp mount whose member tool allowlist is being edited. */
+  editingAllowlistMountId: Schema.NullOr(Schema.String),
+  allowlistMemberDraft: Schema.String,
   /** The open `Advanced` folds. */
   advancedOpen: Schema.Array(Schema.String)
 })
@@ -84,6 +88,10 @@ export const ScopedConnectorsSectionMessage = UiSchema.TaggedEnum({
   ClickedSyncMount: { mountId: Schema.String },
   ClickedUnmount: { mountId: Schema.String },
   ClickedToggleProjectOverride: { teamMountId: Schema.String, enabled: Schema.Boolean },
+  ClickedEditAllowlist: { mountId: Schema.String, initialCsv: Schema.String },
+  ClickedCancelAllowlist: {},
+  UpdatedAllowlistDraft: { value: Schema.String },
+  SubmittedAllowlist: {},
   ClickedRefresh: {},
   ToggledAdvanced: { id: Schema.String, open: Schema.Boolean }
 })
@@ -124,6 +132,10 @@ export const ScopedConnectorsSectionEvents = UiSchema.TaggedEnum({
     teamMountId: Schema.String,
     enabled: Schema.Boolean
   },
+  RequestedUpdateMountAllowlist: {
+    mountId: Schema.String,
+    memberPatterns: Schema.Array(Schema.String)
+  },
   RequestedRefresh: {}
 })
 export type ScopedConnectorsSectionEvents = typeof ScopedConnectorsSectionEvents.Type
@@ -161,6 +173,8 @@ export const ScopedConnectorsSection = Html.component({
     browseParentId: "",
     browseDriveId: "",
     localError: null,
+    editingAllowlistMountId: null,
+    allowlistMemberDraft: "",
     advancedOpen: []
   }),
   update: {
@@ -340,6 +354,30 @@ export const ScopedConnectorsSection = Html.component({
         ScopedConnectorsSectionEvents.RequestedToggleProjectOverride({ teamMountId, enabled })
       ),
 
+    ClickedEditAllowlist: ($, { mountId, initialCsv }) =>
+      $.evolve({
+        editingAllowlistMountId: mountId,
+        allowlistMemberDraft: initialCsv,
+        localError: null
+      }),
+
+    ClickedCancelAllowlist: ($) =>
+      $.evolve({ editingAllowlistMountId: null, allowlistMemberDraft: "", localError: null }),
+
+    UpdatedAllowlistDraft: ($, { value }) => $.evolve({ allowlistMemberDraft: value }),
+
+    SubmittedAllowlist: ($) => {
+      const mountId = $.model.editingAllowlistMountId
+      if (!mountId) return $.model
+      const memberPatterns = [...parseToolPatternList($.model.allowlistMemberDraft)]
+      return $.evolve({ editingAllowlistMountId: null, localError: null }).emit(
+        ScopedConnectorsSectionEvents.RequestedUpdateMountAllowlist({
+          mountId,
+          memberPatterns
+        })
+      )
+    },
+
     ClickedRefresh: ($) =>
       $.evolve({ localError: null }).emit(ScopedConnectorsSectionEvents.RequestedRefresh()),
 
@@ -370,6 +408,15 @@ export const ScopedConnectorsSection = Html.component({
           : mount.resourceFilter.resourceName ?? mount.alias
       const isDisabled = !mount.enabled || mount.overriddenDisabled === true
       const files = mount.syncedFileCount !== undefined ? `, ${mount.syncedFileCount} files` : ""
+      const isCustomMcp = mount.provider === "custom_mcp"
+      const memberPatterns =
+        mount.resourceFilter.kind === "generic" && mount.resourceFilter.roleToolAllowlist?.["member"]
+          ? mount.resourceFilter.roleToolAllowlist["member"]
+          : []
+      const policySummary =
+        isCustomMcp && memberPatterns.length > 0
+          ? `Member tools: ${memberPatterns.join(", ")}`
+          : null
       return SettingsRow(h, {
         key: `mount-${mount.mountId}-${isInherited ? "inh" : "own"}`,
         testId: `scoped-mount-card-${mount.mountId}`,
@@ -382,13 +429,14 @@ export const ScopedConnectorsSection = Html.component({
               : { state: "semantic", tone: "ok", label: "On" },
         pair: {
           primary: mount.displayName,
-          muted: isInherited && mount.inheritedFromTeamName
-            ? mount.inheritedFromTeamName
-            : accessLabel(mount.accessMode)
+          muted: policySummary
+            ?? (isInherited && mount.inheritedFromTeamName
+              ? mount.inheritedFromTeamName
+              : accessLabel(mount.accessMode))
         },
         hint: {
           id: `scoped-mount-hint-${mount.mountId}`,
-          name: "Folder",
+          name: isCustomMcp ? "MCP Server" : "Folder",
           sentence: mount.syncStatus === "error" || mount.syncError !== undefined
             ? `${folderLabel}: the last sync failed.`
             : `${folderLabel}${files}.`
@@ -400,6 +448,16 @@ export const ScopedConnectorsSection = Html.component({
           testId: `scoped-mount-more-${mount.mountId}`,
           disabled: busy,
           items: [
+            ...(isCustomMcp && !isInherited
+              ? [
+                {
+                  value: "tool_policy",
+                  label: "Role tool allowlist",
+                  icon: "settings" as const,
+                  testId: `scoped-mount-policy-btn-${mount.mountId}`
+                }
+              ]
+              : []),
             {
               value: "sync",
               label: "Sync",
@@ -423,16 +481,21 @@ export const ScopedConnectorsSection = Html.component({
               }
           ],
           onPick: (value) =>
-            value === "sync"
-              ? ScopedConnectorsSectionMessage.ClickedSyncMount({ mountId: mount.mountId })
-              : value === "override"
-                ? ScopedConnectorsSectionMessage.ClickedToggleProjectOverride({
-                  teamMountId: mount.mountId,
-                  enabled: mount.overriddenDisabled === true
-                })
-                : value === "unmount"
-                  ? ScopedConnectorsSectionMessage.ClickedUnmount({ mountId: mount.mountId })
-                  : undefined
+            value === "tool_policy"
+              ? ScopedConnectorsSectionMessage.ClickedEditAllowlist({
+                mountId: mount.mountId,
+                initialCsv: memberPatterns.join(", ")
+              })
+              : value === "sync"
+                ? ScopedConnectorsSectionMessage.ClickedSyncMount({ mountId: mount.mountId })
+                : value === "override"
+                  ? ScopedConnectorsSectionMessage.ClickedToggleProjectOverride({
+                    teamMountId: mount.mountId,
+                    enabled: mount.overriddenDisabled === true
+                  })
+                  : value === "unmount"
+                    ? ScopedConnectorsSectionMessage.ClickedUnmount({ mountId: mount.mountId })
+                    : undefined
         })
       })
     }
@@ -653,6 +716,41 @@ export const ScopedConnectorsSection = Html.component({
           ? SettingsNote(h, { text: "No folders yet." })
           : null,
         mountForm,
+        model.editingAllowlistMountId
+          ? h.div
+            .attrs({ "data-testid": "scoped-mount-allowlist-editor" })
+            .class("oa-settings-fields")
+            .children(
+              SettingsNote(h, {
+                text: "Member allowed tools (comma-separated patterns, e.g. sales_*, read_*, !delete_*). Owners and admins keep full access."
+              }),
+              Input(h, {
+                value: model.allowlistMemberDraft,
+                placeholder: "e.g. sales_*, lookup_account, !delete_*",
+                size: "sm",
+                ariaLabel: "Member allowed MCP tools",
+                attrs: { "data-testid": "scoped-mount-allowlist-input" },
+                onInput: (value) => ScopedConnectorsSectionMessage.UpdatedAllowlistDraft({ value })
+              }),
+              h.div.class("flex justify-end gap-2").children(
+                Button(h, {
+                  color: "secondary",
+                  variant: "ghost",
+                  size: "xs",
+                  onClick: ScopedConnectorsSectionMessage.ClickedCancelAllowlist(),
+                  children: "Cancel"
+                }),
+                Button(h, {
+                  color: "primary",
+                  variant: "solid",
+                  size: "xs",
+                  attrs: { "data-testid": "scoped-mount-allowlist-save-btn" },
+                  onClick: ScopedConnectorsSectionMessage.SubmittedAllowlist(),
+                  children: "Save allowlist"
+                })
+              )
+            )
+          : null,
         SettingsAdvanced(h, {
           id: sectionFold,
           openIds: model.advancedOpen,

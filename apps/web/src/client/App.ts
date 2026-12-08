@@ -1651,16 +1651,12 @@ export const App = AppSpec.make({
       projectsCloud,
       envCloud,
       teamsLoading:
-        !isBrowserHydrated(model.invalidations) ||
-        !authChecked ||
-        AsyncResult.isInitial(teamsResult) ||
-        AsyncResult.isWaiting(teamsResult) ||
+        !isBrowserHydrated(model.invalidations) || !authChecked ||
+        AsyncResult.isInitial(teamsResult) || AsyncResult.isWaiting(teamsResult) ||
         (AsyncResult.isSuccess(teamsResult) && teamsResult.value.confirmed === false),
       projectsLoading:
-        !isBrowserHydrated(model.invalidations) ||
-        !authChecked ||
-        AsyncResult.isInitial(projectsResult) ||
-        AsyncResult.isWaiting(projectsResult) ||
+        !isBrowserHydrated(model.invalidations) || !authChecked ||
+        AsyncResult.isInitial(projectsResult) || AsyncResult.isWaiting(projectsResult) ||
         (AsyncResult.isSuccess(projectsResult) && projectsResult.value.confirmed === false)
     })
 
@@ -1732,28 +1728,18 @@ export const App = AppSpec.make({
                   extendedWorkspaceUi: extendedUi,
                   webUpdate: model.webUpdate,
                   ...(desktopHost
-                    ? {
-                        localFolderLabel: desktopHost.folderLabel,
-                        localBranch: desktopHost.gitBranch
-                      }
+                    ? { localFolderLabel: desktopHost.folderLabel, localBranch: desktopHost.gitBranch }
                     : {})
                 },
                 onEmit: {
                   SelectedConversation: ({ id, archived }) =>
-                    AppMessage.SelectedConversation({
-                      id,
-                      ...(archived !== undefined ? { archived } : {})
-                    }),
+                    AppMessage.SelectedConversation({ id, ...(archived !== undefined ? { archived } : {}) }),
                   PerformedUndoableAction: ({ toast }) => AppMessage.ShownUndoToast({ toast }),
-                  RequestedNewConversation: () =>
-                    AppMessage.ExecutedPaletteAction({ action: "new-chat" }),
-                  SelectedExternalSession: ({ session }) =>
-                    AppMessage.OpenedExternalSession({ session }),
+                  RequestedNewConversation: () => AppMessage.ExecutedPaletteAction({ action: "new-chat" }),
+                  SelectedExternalSession: ({ session }) => AppMessage.OpenedExternalSession({ session }),
                   SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
                   SelectedProject: ({ projectId }) => {
-                    const picked = projectId
-                      ? projects.find((p) => p.id === projectId)
-                      : undefined
+                    const picked = projectId ? projects.find((p) => p.id === projectId) : undefined
                     return AppMessage.SelectedProject({
                       projectId,
                       defaultEnvironmentId: picked?.defaultEnvironmentId ?? null,

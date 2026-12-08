@@ -1,6 +1,7 @@
 import { Clock, Context, Data, Duration, Effect, Layer, Schedule } from "effect"
 import { McpClient, McpClientError, McpProtocol, type McpSchema } from "effect/ai"
 import { HttpClient } from "effect/http"
+import { isToolAllowedForMemberRole } from "@openagentsinc/shared/scoped-connectors.ts"
 import { McpCacheStore, type McpCacheHint } from "./CacheStore.ts"
 import {
   McpCredentialVault,
@@ -151,6 +152,7 @@ export interface GatewayCallToolInput {
   readonly capabilities?: McpClient.InputCapabilities | undefined
   readonly timeoutMs?: number | undefined
   readonly idempotencyKey?: string | undefined
+  readonly callerRole?: string | undefined
 }
 
 export interface McpGatewayApi {
@@ -161,6 +163,7 @@ export interface McpGatewayApi {
     readonly connectorId?: string | undefined
     readonly query?: string | undefined
     readonly bypassCache?: boolean | undefined
+    readonly callerRole?: string | undefined
   }) => Effect.Effect<GatewayListToolsResult, McpGatewayError>
   readonly callConnectorTool: (
     input: GatewayCallToolInput
@@ -1019,6 +1022,9 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
                 }
                 if (!res.success.fromCache) allFromCache = false
                 for (const t of res.success.tools) {
+                  if (!isToolAllowedForMemberRole(connector.roleToolAllowlist, options.callerRole, t.name).allowed) {
+                    continue
+                  }
                   if (!options.query || matchesToolQuery(t, options.query)) {
                     tools.push(t)
                   }
@@ -1060,6 +1066,23 @@ export class McpGateway extends Context.Service<McpGateway, McpGatewayApi>()(
                     status: 403,
                     code: "disabled",
                     message: `MCP connector '${input.connectorId}' is disabled`
+                  })
+                )
+              }
+              const roleDecision = isToolAllowedForMemberRole(
+                connector.roleToolAllowlist,
+                input.callerRole,
+                input.toolName
+              )
+              if (!roleDecision.allowed) {
+                return yield* Effect.fail(
+                  new McpGatewayError({
+                    connectorId: input.connectorId,
+                    status: 403,
+                    code: "tool_not_allowed_for_role",
+                    message:
+                      roleDecision.reason ??
+                      `Tool '${input.toolName}' is not permitted for your workspace role`
                   })
                 )
               }

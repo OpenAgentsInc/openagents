@@ -117,6 +117,7 @@ export default defineStories({
           RequestedSyncMount: ({ mountId }) => ctx.action("Sync", mountId),
           RequestedUnmount: ({ mountId }) => ctx.action("Remove", mountId),
           RequestedToggleProjectOverride: ({ teamMountId }) => ctx.action("Use", teamMountId),
+          RequestedUpdateMountAllowlist: ({ mountId }) => ctx.action("Allowlist", mountId),
           RequestedRefresh: () => ctx.action("Refresh", "")
         }
       })

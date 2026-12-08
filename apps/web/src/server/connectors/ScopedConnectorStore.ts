@@ -682,6 +682,18 @@ export const parseStoredResourceFilter = (json: string): ConnectorResourceFilter
           : {})
       }
     }
+    const rawAllowlist = parsed?.["roleToolAllowlist"]
+    let roleToolAllowlist: Record<string, ReadonlyArray<string>> | undefined
+    if (rawAllowlist && typeof rawAllowlist === "object" && !Array.isArray(rawAllowlist)) {
+      const out: Record<string, ReadonlyArray<string>> = {}
+      for (const [role, list] of Object.entries(rawAllowlist as Record<string, unknown>)) {
+        const cleanRole = role.trim().toLowerCase()
+        if (cleanRole.length > 0 && Array.isArray(list)) {
+          out[cleanRole] = list.map(String).map((s) => s.trim()).filter((s) => s.length > 0)
+        }
+      }
+      if (Object.keys(out).length > 0) roleToolAllowlist = out
+    }
     return {
       kind: "generic",
       ...(typeof parsed?.["resourceId"] === "string" ? { resourceId: parsed["resourceId"] } : {}),
@@ -690,7 +702,8 @@ export const parseStoredResourceFilter = (json: string): ConnectorResourceFilter
         : {}),
       ...(typeof parsed?.["includeChildren"] === "boolean"
         ? { includeChildren: parsed["includeChildren"] }
-        : {})
+        : {}),
+      ...(roleToolAllowlist ? { roleToolAllowlist } : {})
     }
   } catch {
     return { kind: "generic" }

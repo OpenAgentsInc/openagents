@@ -101,6 +101,7 @@ export const ProjectWorkspacePageModel = Schema.Struct({
   overviewExpanded: Schema.Boolean,
   selectedThreadId: Schema.NullOr(Schema.String),
   selectedArtifactId: Schema.NullOr(Schema.String),
+  scopeTrackerOpen: Schema.Boolean,
   threadSearchOpen: Schema.Boolean,
   threadSearchQuery: Schema.String,
   executionTarget: ThreadExecutionTarget,
@@ -179,6 +180,7 @@ export const ProjectWorkspacePageMessage = UiSchema.TaggedEnum({
   SettledSpawnThread: { result: SpawnProjectThreadAck },
   OpenedArtifact: { itemId: Schema.String },
   ClosedArtifact: {},
+  ToggledScopeTracker: { open: Schema.Boolean },
   ClickedFeedInteractionReply: { interactionId: Schema.String },
   ClickedResolveInteractionChoice: { interactionId: Schema.String, choiceId: Schema.String },
   SettledInteractionMutation: {

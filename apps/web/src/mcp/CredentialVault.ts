@@ -56,6 +56,7 @@ export interface McpConnectorInput {
   readonly protocolPreference?: ConnectorProtocolPreference | undefined
   readonly deferTools?: boolean | undefined
   readonly customHeaders?: Readonly<Record<string, string>> | undefined
+  readonly roleToolAllowlist?: Readonly<Record<string, ReadonlyArray<string>>> | undefined
 }
 
 export interface McpConnectorRecord {
@@ -72,6 +73,7 @@ export interface McpConnectorRecord {
   readonly protocolPreference: ConnectorProtocolPreference
   readonly deferTools: boolean
   readonly customHeaders: Readonly<Record<string, string>>
+  readonly roleToolAllowlist?: Readonly<Record<string, ReadonlyArray<string>>> | undefined
   readonly lastIssuer?: string | undefined
   readonly createdAtMs: number
   readonly updatedAtMs: number
@@ -93,6 +95,7 @@ export interface McpConnectorPublicView {
   readonly scopes: ReadonlyArray<string>
   readonly protocolPreference: ConnectorProtocolPreference
   readonly deferTools: boolean
+  readonly roleToolAllowlist?: Readonly<Record<string, ReadonlyArray<string>>> | undefined
   readonly createdAtMs: number
   readonly updatedAtMs: number
 }
@@ -586,6 +589,7 @@ export class McpCredentialVault extends Context.Service<
         scopes: [...c.scopes],
         protocolPreference: c.protocolPreference,
         deferTools: c.deferTools,
+        ...(c.roleToolAllowlist ? { roleToolAllowlist: c.roleToolAllowlist } : {}),
         createdAtMs: c.createdAtMs,
         updatedAtMs: c.updatedAtMs
       }
@@ -667,6 +671,11 @@ export class McpCredentialVault extends Context.Service<
             protocolPreference: input.protocolPreference ?? existing?.protocolPreference ?? "2026-07-28",
             deferTools: input.deferTools ?? existing?.deferTools ?? false,
             customHeaders: input.customHeaders ?? existing?.customHeaders ?? {},
+            ...(input.roleToolAllowlist !== undefined
+              ? { roleToolAllowlist: input.roleToolAllowlist }
+              : existing?.roleToolAllowlist !== undefined
+                ? { roleToolAllowlist: existing.roleToolAllowlist }
+                : {}),
             ...(existing?.lastIssuer !== undefined ? { lastIssuer: existing.lastIssuer } : {}),
             createdAtMs: existing?.createdAtMs ?? nowMs,
             updatedAtMs: nowMs
@@ -1205,6 +1214,7 @@ export class McpCredentialVault extends Context.Service<
           scopes: [...c.scopes],
           protocolPreference: c.protocolPreference,
           deferTools: c.deferTools,
+          ...(c.roleToolAllowlist ? { roleToolAllowlist: c.roleToolAllowlist } : {}),
           createdAtMs: c.createdAtMs,
           updatedAtMs: c.updatedAtMs
         }
@@ -1291,6 +1301,11 @@ export class McpCredentialVault extends Context.Service<
               input.protocolPreference ?? existing?.protocolPreference ?? "2026-07-28",
             deferTools: input.deferTools ?? existing?.deferTools ?? false,
             customHeaders: input.customHeaders ?? existing?.customHeaders ?? {},
+            ...(input.roleToolAllowlist !== undefined
+              ? { roleToolAllowlist: input.roleToolAllowlist }
+              : existing?.roleToolAllowlist !== undefined
+                ? { roleToolAllowlist: existing.roleToolAllowlist }
+                : {}),
             ...(existing?.lastIssuer !== undefined ? { lastIssuer: existing.lastIssuer } : {}),
             createdAtMs: existing?.createdAtMs ?? nowMs,
             updatedAtMs: nowMs
