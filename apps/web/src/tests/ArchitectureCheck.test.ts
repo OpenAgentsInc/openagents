@@ -4,13 +4,16 @@ import * as checkArchMod from "../../scripts/check-architecture.mjs"
 
 const {
   ALLOWED_ROUTE_AUTH_SCOPES,
+  EFFECT_RATCHET_CEILINGS,
   auditEffectHygiene,
+  auditEffectRatchetFile,
   auditRouteFile,
   auditTestFile,
   parseRouteAuthRegistry,
   runArchitectureCheck
 } = checkArchMod as {
   readonly ALLOWED_ROUTE_AUTH_SCOPES: ReadonlySet<string>
+  readonly EFFECT_RATCHET_CEILINGS: Readonly<Record<string, number>>
   readonly parseRouteAuthRegistry: (
     content: string,
     filePath?: string
@@ -27,12 +30,21 @@ const {
   ) => { readonly routeCount: number; readonly violations: ReadonlyArray<string> }
   readonly auditTestFile: (relPath: string, content: string) => ReadonlyArray<string>
   readonly auditEffectHygiene: (relPath: string, content: string) => ReadonlyArray<string>
+  readonly auditEffectRatchetFile: (
+    relPath: string,
+    content: string
+  ) => {
+    readonly counts: Readonly<Record<string, number>>
+    readonly hardViolations: ReadonlyArray<string>
+  }
   readonly runArchitectureCheck: (rootDir?: string) => Promise<{
     readonly ok: boolean
     readonly routeFilesAudited: number
     readonly totalRoutesAudited: number
     readonly testFilesAudited: number
     readonly hygieneFilesAudited: number
+    readonly effectRatchetFilesAudited: number
+    readonly effectRatchetCounts: Readonly<Record<string, number>>
     readonly violations: ReadonlyArray<string>
   }>
 }
@@ -184,6 +196,53 @@ describe("scripts/check-architecture.mjs static route-auth, Effect & anti-flake 
     expect(secretViolations[1]).toContain('must NEVER write to "appendEvent"')
   })
 
+  it("enforces Effect v4 architecture ratchet gates (hard-zero EventEmitter/plain Error + AST debt counters)", () => {
+    expect(EFFECT_RATCHET_CEILINGS.eventEmitterClasses).toBe(0)
+    expect(EFFECT_RATCHET_CEILINGS.nonWorkerPlainErrorClasses).toBe(0)
+
+    const badSource = `
+      import { EventEmitter } from "node:events"
+      import * as fs from "node:fs"
+      export class BadBus extends EventEmitter {}
+      export class BadFailure extends Error {}
+      export async function sloppy() {
+        const raw = fs.readFileSync("/tmp/x", "utf8")
+        const key = process.env.SECRET
+        try { await fetch("https://example.com") } catch {}
+        Promise.resolve().catch(() => {})
+        Effect.runSync(Effect.succeed(raw + key))
+        Ref.makeUnsafe(0)
+      }
+    `
+    const bad = auditEffectRatchetFile("packages/agent/src/badService.ts", badSource)
+    expect(bad.hardViolations.length).toBe(2)
+    expect(bad.hardViolations[0]).toContain("extends EventEmitter")
+    expect(bad.hardViolations[1]).toContain("extends Error")
+    expect(bad.counts.fsSyncCalls).toBe(1)
+    expect(bad.counts.rawProcessEnvReads).toBe(1)
+    expect(bad.counts.rawFetchCalls).toBe(1)
+    expect(bad.counts.swallowedCatches).toBe(2)
+    expect(bad.counts.effectRunCalls).toBe(1)
+    expect(bad.counts.unsafePrimitiveCalls).toBe(1)
+
+    // Worker files and string literals containing codegen templates must not false-positive
+    const allowedWorker = `
+      export class IsolatedWorkerError extends Error {}
+      const codegen = "export class GeneratedError extends Error {}"
+      // class Commented extends EventEmitter {}
+    `
+    const workerRes = auditEffectRatchetFile("apps/web/src/client/previewWorker.ts", allowedWorker)
+    expect(workerRes.hardViolations).toEqual([])
+    expect(workerRes.counts.eventEmitterClasses).toBe(0)
+    expect(workerRes.counts.nonWorkerPlainErrorClasses).toBe(0)
+
+    const codegenRes = auditEffectRatchetFile("packages/shared/src/sdk-codegen.ts", `
+      const line = "export class WorkspaceActionError extends Error {"
+    `)
+    expect(codegenRes.hardViolations).toEqual([])
+    expect(codegenRes.counts.nonWorkerPlainErrorClasses).toBe(0)
+  })
+
   it("passes full workspace architectural check across all current routes, tests, and modules", async () => {
     const result = await runArchitectureCheck(process.cwd())
     expect(result.violations).toEqual([])
@@ -192,5 +251,8 @@ describe("scripts/check-architecture.mjs static route-auth, Effect & anti-flake 
     expect(result.totalRoutesAudited).toBeGreaterThanOrEqual(200)
     expect(result.testFilesAudited).toBeGreaterThan(50)
     expect(result.hygieneFilesAudited).toBeGreaterThanOrEqual(400)
+    expect(result.effectRatchetFilesAudited).toBeGreaterThanOrEqual(1000)
+    expect(result.effectRatchetCounts.eventEmitterClasses).toBe(0)
+    expect(result.effectRatchetCounts.nonWorkerPlainErrorClasses).toBe(0)
   }, 25_000)
 })

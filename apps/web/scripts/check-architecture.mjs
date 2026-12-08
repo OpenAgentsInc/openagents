@@ -27,6 +27,13 @@ import fs from "node:fs/promises"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
 import ts from "typescript"
+import {
+  EFFECT_RATCHET_CEILINGS,
+  auditEffectRatchetFile,
+  auditEffectWorkspaceRatchet
+} from "./check-effect-ratchet.mjs"
+
+export { EFFECT_RATCHET_CEILINGS, auditEffectRatchetFile, auditEffectWorkspaceRatchet }
 
 export const ALLOWED_ROUTE_AUTH_SCOPES = new Set([
   "public",
@@ -842,12 +849,18 @@ export const runArchitectureCheck = async (rootDir = process.cwd()) => {
   const monorepoRoot = path.resolve(rootDir, "../..")
   violations.push(...(await auditMonolithRatchetAndDuplicateScripts(monorepoRoot)))
 
+  // 7. Effect v4 architecture ratchet gates (hard-zero EventEmitter / plain Error + monotonic ceilings, #14547)
+  const effectRatchet = await auditEffectWorkspaceRatchet(monorepoRoot)
+  violations.push(...effectRatchet.violations)
+
   return {
     ok: violations.length === 0,
     routeFilesAudited: allRouteFiles.length,
     totalRoutesAudited,
     testFilesAudited: testFiles.length,
     hygieneFilesAudited,
+    effectRatchetFilesAudited: effectRatchet.filesAudited,
+    effectRatchetCounts: effectRatchet.counts,
     violations
   }
 }
@@ -1104,6 +1117,6 @@ if (isDirectCli) {
     process.exit(1)
   }
   console.log(
-    `check:arch passed (${result.routeFilesAudited} route files / ${result.totalRoutesAudited} routes verified, ${result.testFilesAudited} test files anti-flake clean, ${result.hygieneFilesAudited} modules checked)`
+    `check:arch passed (${result.routeFilesAudited} route files / ${result.totalRoutesAudited} routes verified, ${result.testFilesAudited} test files anti-flake clean, ${result.hygieneFilesAudited} modules checked, ${result.effectRatchetFilesAudited} prod files Effect-ratchet clean)`
   )
 }
