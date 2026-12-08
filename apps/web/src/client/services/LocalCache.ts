@@ -434,220 +434,253 @@ const makeIndexedDbBackend = (
 ): LocalCacheApi => {
   const memoryFallback = makeMemoryBackend()
   const cryptoCtrl = opts?.crypto ?? webLocalCrypto
-  let dbPromise: Promise<IDBDatabase | null> | null = null
+  let cachedDb: IDBDatabase | null = null
 
-  const openDb = (): Promise<IDBDatabase | null> => {
-    if (typeof globalThis.indexedDB === "undefined") {
-      return Promise.resolve(null)
-    }
-    if (dbPromise !== null) return dbPromise
-    dbPromise = new Promise<IDBDatabase | null>((resolve) => {
-      try {
-        const req = globalThis.indexedDB.open(dbName, 1)
-        req.onupgradeneeded = () => {
-          const db = req.result
-          const store = db.objectStoreNames.contains(STORE_NAME)
-            ? req.transaction!.objectStore(STORE_NAME)
-            : db.createObjectStore(STORE_NAME, { keyPath: "key" })
-          if (!store.indexNames.contains(ACCOUNT_INDEX)) {
-            store.createIndex(ACCOUNT_INDEX, "accountId", { unique: false })
+  const openDbEffect = (): Effect.Effect<IDBDatabase | null> =>
+    Effect.suspend(() => {
+      if (typeof globalThis.indexedDB === "undefined") {
+        return Effect.succeed(null)
+      }
+      if (cachedDb !== null) return Effect.succeed(cachedDb)
+      return Effect.callback<IDBDatabase | null>((resume) => {
+        try {
+          const req = globalThis.indexedDB.open(dbName, 1)
+          req.onupgradeneeded = () => {
+            const db = req.result
+            const store = db.objectStoreNames.contains(STORE_NAME)
+              ? req.transaction!.objectStore(STORE_NAME)
+              : db.createObjectStore(STORE_NAME, { keyPath: "key" })
+            if (!store.indexNames.contains(ACCOUNT_INDEX)) {
+              store.createIndex(ACCOUNT_INDEX, "accountId", { unique: false })
+            }
           }
+          req.onsuccess = () => {
+            cachedDb = req.result
+            resume(Effect.succeed(req.result))
+          }
+          req.onerror = () => resume(Effect.succeed(null))
+          req.onblocked = () => resume(Effect.succeed(null))
+        } catch {
+          resume(Effect.succeed(null))
         }
-        req.onsuccess = () => resolve(req.result)
-        req.onerror = () => resolve(null)
-        req.onblocked = () => resolve(null)
-      } catch {
-        resolve(null)
-      }
+      })
     })
-    return dbPromise
-  }
 
-  const putRawRecord = async (record: CacheRecord<unknown>): Promise<void> => {
-    const db = await openDb()
-    if (!db) return
-    await new Promise<void>((resolve) => {
+  const runReadwriteTxEffect = (
+    db: IDBDatabase,
+    run: (store: IDBObjectStore) => void
+  ): Effect.Effect<void> =>
+    Effect.callback<void>((resume) => {
+      let tx: IDBTransaction | null = null
       try {
-        const tx = db.transaction(STORE_NAME, "readwrite")
-        tx.objectStore(STORE_NAME).put(record)
-        tx.oncomplete = () => resolve()
-        tx.onerror = () => resolve()
-        tx.onabort = () => resolve()
+        tx = db.transaction(STORE_NAME, "readwrite")
+        run(tx.objectStore(STORE_NAME))
+        tx.oncomplete = () => resume(Effect.void)
+        tx.onerror = () => resume(Effect.void)
+        tx.onabort = () => resume(Effect.void)
       } catch {
-        resolve()
+        resume(Effect.void)
       }
+      return Effect.sync(() => {
+        try {
+          tx?.abort()
+        } catch {
+          // transaction already completed
+        }
+      })
     })
-  }
 
-  const migrateLegacyPlaintextRecord = async (rec: CacheRecord<unknown>): Promise<void> => {
-    if (!cryptoCtrl.hasActiveKey() || isWebLocalEncryptedEnvelope(rec.value)) return
-    try {
-      const sealed = await cryptoCtrl.encryptJson(dbName, rec.key, rec.value)
-      await putRawRecord({
+  const putRawRecordEffect = (record: CacheRecord<unknown>): Effect.Effect<void> =>
+    Effect.gen(function*() {
+      const db = yield* openDbEffect()
+      if (!db) return
+      yield* runReadwriteTxEffect(db, (store) => {
+        store.put(record)
+      })
+    })
+
+  const migrateLegacyPlaintextRecordEffect = (rec: CacheRecord<unknown>): Effect.Effect<void> =>
+    Effect.gen(function*() {
+      if (!cryptoCtrl.hasActiveKey() || isWebLocalEncryptedEnvelope(rec.value)) return
+      const sealed = yield* Effect.tryPromise({
+        try: () => cryptoCtrl.encryptJson(dbName, rec.key, rec.value),
+        catch: () => null
+      }).pipe(Effect.orElseSucceed(() => null))
+      if (sealed === null) return
+      yield* putRawRecordEffect({
         key: rec.key,
         accountId: rec.accountId,
         kind: rec.kind,
         value: sealed,
         updatedAtMs: rec.updatedAtMs
       })
-    } catch {
-      // best-effort background migration
-    }
-  }
+    })
 
-  const readRecord = async <T>(
+  const readRecordEffect = <T>(
     accountId: string,
     kind: string,
     subKey?: string
-  ): Promise<{ readonly idbAvailable: boolean; readonly value: T | null }> => {
-    const cleanAcct = accountId.trim()
-    if (cleanAcct.length === 0) return { idbAvailable: true, value: null }
-    await cryptoCtrl.ensureInitializedFromNativeBridge().catch(() => false)
-    const db = await openDb()
-    if (!db) return { idbAvailable: false, value: null }
-    const rawRec = await new Promise<CacheRecord<unknown> | null>((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, "readonly")
-        const store = tx.objectStore(STORE_NAME)
-        const req = store.get(makeKey(cleanAcct, kind, subKey))
-        req.onsuccess = () => {
-          const rec = req.result as CacheRecord<unknown> | undefined
-          resolve(rec && rec.accountId === cleanAcct ? rec : null)
+  ): Effect.Effect<{ readonly idbAvailable: boolean; readonly value: T | null }> =>
+    Effect.gen(function*() {
+      const cleanAcct = accountId.trim()
+      if (cleanAcct.length === 0) return { idbAvailable: true, value: null }
+      yield* Effect.promise(() =>
+        cryptoCtrl.ensureInitializedFromNativeBridge().catch(() => false)
+      )
+      const db = yield* openDbEffect()
+      if (!db) return { idbAvailable: false, value: null }
+      const rawRec = yield* Effect.callback<CacheRecord<unknown> | null>((resume) => {
+        let tx: IDBTransaction | null = null
+        try {
+          tx = db.transaction(STORE_NAME, "readonly")
+          const store = tx.objectStore(STORE_NAME)
+          const req = store.get(makeKey(cleanAcct, kind, subKey))
+          req.onsuccess = () => {
+            const rec = req.result as CacheRecord<unknown> | undefined
+            resume(Effect.succeed(rec && rec.accountId === cleanAcct ? rec : null))
+          }
+          req.onerror = () => resume(Effect.succeed(null))
+        } catch {
+          resume(Effect.succeed(null))
         }
-        req.onerror = () => resolve(null)
-      } catch {
-        resolve(null)
-      }
-    })
-    if (!rawRec) return { idbAvailable: true, value: null }
-    if (isWebLocalEncryptedEnvelope(rawRec.value)) {
-      if (!cryptoCtrl.hasActiveKey()) {
-        return { idbAvailable: true, value: null }
-      }
-      try {
-        const plain = await cryptoCtrl.decryptJson<T>(dbName, rawRec.key, rawRec.value)
+        return Effect.sync(() => {
+          try {
+            tx?.abort()
+          } catch {
+            // transaction already completed
+          }
+        })
+      })
+      if (!rawRec) return { idbAvailable: true, value: null }
+      if (isWebLocalEncryptedEnvelope(rawRec.value)) {
+        if (!cryptoCtrl.hasActiveKey()) {
+          return { idbAvailable: true, value: null }
+        }
+        const plain = yield* Effect.tryPromise({
+          try: () => cryptoCtrl.decryptJson<T>(dbName, rawRec.key, rawRec.value),
+          catch: () => null
+        }).pipe(Effect.orElseSucceed(() => null))
         return { idbAvailable: true, value: plain }
-      } catch {
-        return { idbAvailable: true, value: null }
       }
-    }
-    if (cryptoCtrl.hasActiveKey()) {
-      await migrateLegacyPlaintextRecord(rawRec)
-    }
-    return { idbAvailable: true, value: rawRec.value as T }
-  }
+      if (cryptoCtrl.hasActiveKey()) {
+        yield* migrateLegacyPlaintextRecordEffect(rawRec)
+      }
+      return { idbAvailable: true, value: rawRec.value as T }
+    })
 
-  const writeRecord = async <T>(
+  const writeRecordEffect = <T>(
     accountId: string,
     kind: string,
     value: T,
     subKey?: string
-  ): Promise<void> => {
-    const cleanAcct = accountId.trim()
-    if (cleanAcct.length === 0) return
-    await cryptoCtrl.ensureInitializedFromNativeBridge().catch(() => false)
-    const db = await openDb()
-    if (!db) return
-    const recordKey = makeKey(cleanAcct, kind, subKey)
-    const persistedValue: unknown = cryptoCtrl.hasActiveKey()
-      ? await cryptoCtrl.encryptJson(dbName, recordKey, value)
-      : value
-    await putRawRecord({
-      key: recordKey,
-      accountId: cleanAcct,
-      kind,
-      value: persistedValue,
-      updatedAtMs: Date.now()
+  ): Effect.Effect<void> =>
+    Effect.gen(function*() {
+      const cleanAcct = accountId.trim()
+      if (cleanAcct.length === 0) return
+      yield* Effect.promise(() =>
+        cryptoCtrl.ensureInitializedFromNativeBridge().catch(() => false)
+      )
+      const db = yield* openDbEffect()
+      if (!db) return
+      const recordKey = makeKey(cleanAcct, kind, subKey)
+      const persistedValue: unknown = cryptoCtrl.hasActiveKey()
+        ? yield* Effect.promise(() => cryptoCtrl.encryptJson(dbName, recordKey, value))
+        : value
+      yield* putRawRecordEffect({
+        key: recordKey,
+        accountId: cleanAcct,
+        kind,
+        value: persistedValue,
+        updatedAtMs: Date.now()
+      })
     })
-  }
 
-  const deleteRecord = async (
+  const deleteRecordEffect = (
     accountId: string,
     kind: string,
     subKey?: string
-  ): Promise<void> => {
-    const cleanAcct = accountId.trim()
-    if (cleanAcct.length === 0) return
-    const db = await openDb()
-    if (!db) return
-    await new Promise<void>((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, "readwrite")
-        tx.objectStore(STORE_NAME).delete(makeKey(cleanAcct, kind, subKey))
-        tx.oncomplete = () => resolve()
-        tx.onerror = () => resolve()
-        tx.onabort = () => resolve()
-      } catch {
-        resolve()
-      }
+  ): Effect.Effect<void> =>
+    Effect.gen(function*() {
+      const cleanAcct = accountId.trim()
+      if (cleanAcct.length === 0) return
+      const db = yield* openDbEffect()
+      if (!db) return
+      yield* runReadwriteTxEffect(db, (store) => {
+        store.delete(makeKey(cleanAcct, kind, subKey))
+      })
     })
-  }
 
-  const listRecordsByKind = async <T>(
+  const listRecordsByKindEffect = <T>(
     accountId: string,
     kind: string
-  ): Promise<ReadonlyArray<T> | null> => {
-    const cleanAcct = accountId.trim()
-    if (cleanAcct.length === 0) return []
-    await cryptoCtrl.ensureInitializedFromNativeBridge().catch(() => false)
-    const db = await openDb()
-    if (!db) return null
-    const rawRecords = await new Promise<Array<CacheRecord<unknown>> | null>((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, "readonly")
-        const store = tx.objectStore(STORE_NAME)
-        const index = store.index(ACCOUNT_INDEX)
-        const recs: Array<CacheRecord<unknown>> = []
-        const cursorReq = index.openCursor(IDBKeyRange.only(cleanAcct))
-        cursorReq.onsuccess = () => {
-          const cursor = cursorReq.result
-          if (cursor) {
-            const rec = cursor.value as CacheRecord<unknown> | undefined
-            if (rec && rec.accountId === cleanAcct && rec.kind === kind) {
-              recs.push(rec)
+  ): Effect.Effect<ReadonlyArray<T> | null> =>
+    Effect.gen(function*() {
+      const cleanAcct = accountId.trim()
+      if (cleanAcct.length === 0) return []
+      yield* Effect.promise(() =>
+        cryptoCtrl.ensureInitializedFromNativeBridge().catch(() => false)
+      )
+      const db = yield* openDbEffect()
+      if (!db) return null
+      const rawRecords = yield* Effect.callback<Array<CacheRecord<unknown>> | null>((resume) => {
+        let tx: IDBTransaction | null = null
+        try {
+          tx = db.transaction(STORE_NAME, "readonly")
+          const store = tx.objectStore(STORE_NAME)
+          const index = store.index(ACCOUNT_INDEX)
+          const recs: Array<CacheRecord<unknown>> = []
+          const cursorReq = index.openCursor(IDBKeyRange.only(cleanAcct))
+          cursorReq.onsuccess = () => {
+            const cursor = cursorReq.result
+            if (cursor) {
+              const rec = cursor.value as CacheRecord<unknown> | undefined
+              if (rec && rec.accountId === cleanAcct && rec.kind === kind) {
+                recs.push(rec)
+              }
+              cursor.continue()
+            } else {
+              resume(Effect.succeed(recs))
             }
-            cursor.continue()
-          } else {
-            resolve(recs)
+          }
+          cursorReq.onerror = () => resume(Effect.succeed(null))
+        } catch {
+          resume(Effect.succeed(null))
+        }
+        return Effect.sync(() => {
+          try {
+            tx?.abort()
+          } catch {
+            // transaction already completed
+          }
+        })
+      })
+      if (rawRecords === null) return null
+      const items: Array<T> = []
+      for (const rec of rawRecords) {
+        if (isWebLocalEncryptedEnvelope(rec.value)) {
+          if (!cryptoCtrl.hasActiveKey()) continue
+          const plain = yield* Effect.tryPromise({
+            try: () => cryptoCtrl.decryptJson<T>(dbName, rec.key, rec.value),
+            catch: () => null
+          }).pipe(Effect.orElseSucceed(() => null))
+          if (plain !== null) items.push(plain)
+        } else {
+          items.push(rec.value as T)
+          if (cryptoCtrl.hasActiveKey()) {
+            yield* migrateLegacyPlaintextRecordEffect(rec)
           }
         }
-        cursorReq.onerror = () => resolve(null)
-      } catch {
-        resolve(null)
       }
+      return items
     })
-    if (rawRecords === null) return null
-    const items: Array<T> = []
-    for (const rec of rawRecords) {
-      if (isWebLocalEncryptedEnvelope(rec.value)) {
-        if (!cryptoCtrl.hasActiveKey()) continue
-        try {
-          items.push(await cryptoCtrl.decryptJson<T>(dbName, rec.key, rec.value))
-        } catch {
-          // fail closed on tampered or wrong-key entry
-        }
-      } else {
-        items.push(rec.value as T)
-        if (cryptoCtrl.hasActiveKey()) {
-          await migrateLegacyPlaintextRecord(rec)
-        }
-      }
-    }
-    return items
-  }
 
-  const clearAccountKindRecords = async (
-    accountId: string,
-    kind: string
-  ): Promise<void> => {
-    const cleanAcct = accountId.trim()
-    if (cleanAcct.length === 0) return
-    const db = await openDb()
-    if (!db) return
-    await new Promise<void>((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, "readwrite")
-        const store = tx.objectStore(STORE_NAME)
+  const clearAccountKindRecordsEffect = (accountId: string, kind: string): Effect.Effect<void> =>
+    Effect.gen(function*() {
+      const cleanAcct = accountId.trim()
+      if (cleanAcct.length === 0) return
+      const db = yield* openDbEffect()
+      if (!db) return
+      yield* runReadwriteTxEffect(db, (store) => {
         const index = store.index(ACCOUNT_INDEX)
         const cursorReq = index.openCursor(IDBKeyRange.only(cleanAcct))
         cursorReq.onsuccess = () => {
@@ -660,24 +693,16 @@ const makeIndexedDbBackend = (
             cursor.continue()
           }
         }
-        tx.oncomplete = () => resolve()
-        tx.onerror = () => resolve()
-        tx.onabort = () => resolve()
-      } catch {
-        resolve()
-      }
+      })
     })
-  }
 
-  const clearAccountRecords = async (accountId: string): Promise<void> => {
-    const cleanAcct = accountId.trim()
-    if (cleanAcct.length === 0) return
-    const db = await openDb()
-    if (!db) return
-    await new Promise<void>((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, "readwrite")
-        const store = tx.objectStore(STORE_NAME)
+  const clearAccountRecordsEffect = (accountId: string): Effect.Effect<void> =>
+    Effect.gen(function*() {
+      const cleanAcct = accountId.trim()
+      if (cleanAcct.length === 0) return
+      const db = yield* openDbEffect()
+      if (!db) return
+      yield* runReadwriteTxEffect(db, (store) => {
         const index = store.index(ACCOUNT_INDEX)
         const cursorReq = index.openCursor(IDBKeyRange.only(cleanAcct))
         cursorReq.onsuccess = () => {
@@ -687,36 +712,24 @@ const makeIndexedDbBackend = (
             cursor.continue()
           }
         }
-        tx.oncomplete = () => resolve()
-        tx.onerror = () => resolve()
-        tx.onabort = () => resolve()
-      } catch {
-        resolve()
-      }
+      })
     })
-  }
 
-  const clearAllRecords = async (): Promise<void> => {
-    const db = await openDb()
-    if (!db) return
-    await new Promise<void>((resolve) => {
-      try {
-        const tx = db.transaction(STORE_NAME, "readwrite")
-        tx.objectStore(STORE_NAME).clear()
-        tx.oncomplete = () => resolve()
-        tx.onerror = () => resolve()
-        tx.onabort = () => resolve()
-      } catch {
-        resolve()
-      }
+  const clearAllRecordsEffect = (): Effect.Effect<void> =>
+    Effect.gen(function*() {
+      const db = yield* openDbEffect()
+      if (!db) return
+      yield* runReadwriteTxEffect(db, (store) => {
+        store.clear()
+      })
     })
-  }
 
   return LocalCache.of({
     backend: "indexeddb",
     getConversations: Effect.fn("LocalCache.getConversations")(function*(accountId) {
-      const res = yield* Effect.promise(() =>
-        readRecord<ReadonlyArray<ConversationSummary>>(accountId, "conversations")
+      const res = yield* readRecordEffect<ReadonlyArray<ConversationSummary>>(
+        accountId,
+        "conversations"
       )
       if (res.idbAvailable) return res.value
       return yield* memoryFallback.getConversations(accountId)
@@ -726,45 +739,40 @@ const makeIndexedDbBackend = (
       conversations
     ) {
       yield* memoryFallback.setConversations(accountId, conversations)
-      yield* Effect.promise(() => writeRecord(accountId, "conversations", [...conversations]))
+      yield* writeRecordEffect(accountId, "conversations", [...conversations])
     }),
     getSnapshot: Effect.fn("LocalCache.getSnapshot")(function*(accountId, sessionId) {
-      const res = yield* Effect.promise(() =>
-        readRecord<SessionSnapshot>(accountId, "snapshot", sessionId)
-      )
+      const res = yield* readRecordEffect<SessionSnapshot>(accountId, "snapshot", sessionId)
       if (res.idbAvailable) return res.value
       return yield* memoryFallback.getSnapshot(accountId, sessionId)
     }),
     setSnapshot: Effect.fn("LocalCache.setSnapshot")(function*(accountId, sessionId, snapshot) {
       yield* memoryFallback.setSnapshot(accountId, sessionId, snapshot)
-      yield* Effect.promise(() => writeRecord(accountId, "snapshot", snapshot, sessionId))
+      yield* writeRecordEffect(accountId, "snapshot", snapshot, sessionId)
     }),
     getEnvironments: Effect.fn("LocalCache.getEnvironments")(function*(accountId) {
-      const res = yield* Effect.promise(() =>
-        readRecord<ReadonlyArray<SandboxEnvironment>>(accountId, "environments")
+      const res = yield* readRecordEffect<ReadonlyArray<SandboxEnvironment>>(
+        accountId,
+        "environments"
       )
       if (res.idbAvailable) return res.value
       return yield* memoryFallback.getEnvironments(accountId)
     }),
     setEnvironments: Effect.fn("LocalCache.setEnvironments")(function*(accountId, environments) {
       yield* memoryFallback.setEnvironments(accountId, environments)
-      yield* Effect.promise(() => writeRecord(accountId, "environments", [...environments]))
+      yield* writeRecordEffect(accountId, "environments", [...environments])
     }),
     getDesktopHosts: Effect.fn("LocalCache.getDesktopHosts")(function*(accountId) {
-      const res = yield* Effect.promise(() =>
-        readRecord<DesktopHostsResponse>(accountId, "desktopHosts")
-      )
+      const res = yield* readRecordEffect<DesktopHostsResponse>(accountId, "desktopHosts")
       if (res.idbAvailable) return res.value
       return yield* memoryFallback.getDesktopHosts(accountId)
     }),
     setDesktopHosts: Effect.fn("LocalCache.setDesktopHosts")(function*(accountId, data) {
       yield* memoryFallback.setDesktopHosts(accountId, data)
-      yield* Effect.promise(() => writeRecord(accountId, "desktopHosts", data))
+      yield* writeRecordEffect(accountId, "desktopHosts", data)
     }),
     listOutboxItems: Effect.fn("LocalCache.listOutboxItems")(function*(accountId) {
-      const fromIdb = yield* Effect.promise(() =>
-        listRecordsByKind<PersistedOutboxRecord>(accountId, "outbox")
-      )
+      const fromIdb = yield* listRecordsByKindEffect<PersistedOutboxRecord>(accountId, "outbox")
       if (fromIdb !== null) {
         return [...fromIdb].sort((a, b) =>
           a.sequence !== b.sequence ? a.sequence - b.sequence : a.createdAtMs - b.createdAtMs
@@ -774,48 +782,45 @@ const makeIndexedDbBackend = (
     }),
     putOutboxItem: Effect.fn("LocalCache.putOutboxItem")(function*(accountId, item) {
       yield* memoryFallback.putOutboxItem(accountId, item)
-      yield* Effect.promise(() => writeRecord(accountId, "outbox", item, item.id))
+      yield* writeRecordEffect(accountId, "outbox", item, item.id)
     }),
     deleteOutboxItem: Effect.fn("LocalCache.deleteOutboxItem")(function*(accountId, itemId) {
       yield* memoryFallback.deleteOutboxItem(accountId, itemId)
-      yield* Effect.promise(() => deleteRecord(accountId, "outbox", itemId))
+      yield* deleteRecordEffect(accountId, "outbox", itemId)
     }),
     clearOutbox: Effect.fn("LocalCache.clearOutbox")(function*(accountId) {
       yield* memoryFallback.clearOutbox(accountId)
-      yield* Effect.promise(() => clearAccountKindRecords(accountId, "outbox"))
+      yield* clearAccountKindRecordsEffect(accountId, "outbox")
     }),
     getDraft: Effect.fn("LocalCache.getDraft")(function*(accountId, sessionId) {
-      const res = yield* Effect.promise(() =>
-        readRecord<PersistedDraftRecord>(accountId, "draft", sessionId)
-      )
+      const res = yield* readRecordEffect<PersistedDraftRecord>(accountId, "draft", sessionId)
       if (res.idbAvailable) return res.value
       return yield* memoryFallback.getDraft(accountId, sessionId)
     }),
     setDraft: Effect.fn("LocalCache.setDraft")(function*(accountId, sessionId, draft) {
       yield* memoryFallback.setDraft(accountId, sessionId, draft)
-      yield* Effect.promise(() => writeRecord(accountId, "draft", draft, sessionId))
+      yield* writeRecordEffect(accountId, "draft", draft, sessionId)
     }),
     deleteDraft: Effect.fn("LocalCache.deleteDraft")(function*(accountId, sessionId) {
       yield* memoryFallback.deleteDraft(accountId, sessionId)
-      yield* Effect.promise(() => deleteRecord(accountId, "draft", sessionId))
+      yield* deleteRecordEffect(accountId, "draft", sessionId)
     }),
     getPromptStash: Effect.fn("LocalCache.getPromptStash")(function*(accountId) {
-      const res = yield* Effect.promise(() =>
-        readRecord<ReadonlyArray<PromptStashEntry>>(accountId, "promptStash")
+      const res = yield* readRecordEffect<ReadonlyArray<PromptStashEntry>>(
+        accountId,
+        "promptStash"
       )
       if (res.idbAvailable) return res.value
       return yield* memoryFallback.getPromptStash(accountId)
     }),
     setPromptStash: Effect.fn("LocalCache.setPromptStash")(function*(accountId, entries) {
       yield* memoryFallback.setPromptStash(accountId, entries)
-      yield* Effect.promise(() => writeRecord(accountId, "promptStash", [...entries]))
+      yield* writeRecordEffect(accountId, "promptStash", [...entries])
     }),
     getComposerDispatchMode: Effect.fn("LocalCache.getComposerDispatchMode")(function*(
       accountId
     ) {
-      const res = yield* Effect.promise(() =>
-        readRecord<ComposerDispatchMode>(accountId, "composerDispatchMode")
-      )
+      const res = yield* readRecordEffect<ComposerDispatchMode>(accountId, "composerDispatchMode")
       if (res.idbAvailable) return res.value
       return yield* memoryFallback.getComposerDispatchMode(accountId)
     }),
@@ -824,7 +829,7 @@ const makeIndexedDbBackend = (
       mode
     ) {
       yield* memoryFallback.setComposerDispatchMode(accountId, mode)
-      yield* Effect.promise(() => writeRecord(accountId, "composerDispatchMode", mode))
+      yield* writeRecordEffect(accountId, "composerDispatchMode", mode)
     }),
     getLastAccountId: Effect.fn("LocalCache.getLastAccountId")(function*() {
       const hint = readStorageHint()
@@ -840,13 +845,13 @@ const makeIndexedDbBackend = (
         writeStorageHint(null)
       }
       yield* memoryFallback.clearAccount(accountId)
-      yield* Effect.promise(() => clearAccountRecords(accountId))
+      yield* clearAccountRecordsEffect(accountId)
     }),
     clearAll: Effect.fn("LocalCache.clearAll")(function*() {
       writeStorageHint(null)
       cryptoCtrl.clearKey()
       yield* memoryFallback.clearAll()
-      yield* Effect.promise(() => clearAllRecords())
+      yield* clearAllRecordsEffect()
     })
   })
 }

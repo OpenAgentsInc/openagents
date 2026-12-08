@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto"
-import { Data, Context, Effect, Layer } from "effect"
+import { Data, Context, Effect, Layer, Option } from "effect"
+import {
+  awaitHubSignalEffect,
+  awaitHubWaiterEffect,
+  sleepHubEffect
+} from "./DesktopHostHubTimers.ts"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,
@@ -852,8 +857,7 @@ const attachDesktopWorkspaceMethods = (
 
 const makeId = (_prefix?: string): string => randomUUID()
 
-const sleepMs = (ms: number): Effect.Effect<void> =>
-  Effect.promise(() => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+const sleepMs = sleepHubEffect
 
 const clampText = (raw: string | undefined, maxBytes = NIP_TERM_MAX_OUTPUT_BYTES): { readonly text: string; readonly truncated: boolean } => {
   const s = raw ?? ""
@@ -1488,22 +1492,7 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
               host.lastSeenMs = Date.now()
               return { request: null, epoch: host.epoch }
             }
-            yield* Effect.promise(
-              () =>
-                new Promise<void>((resolve) => {
-                  let done = false
-                  const finish = () => {
-                    if (done) return
-                    done = true
-                    clearTimeout(timer)
-                    resolve()
-                  }
-                  const timer = setTimeout(finish, remaining)
-                  const arr = pollWaiters.get(key) ?? []
-                  arr.push(finish)
-                  pollWaiters.set(key, arr)
-                })
-            )
+            yield* awaitHubSignalEffect(pollWaiters, key, remaining)
             const claimed = tryClaim(Date.now())
             if (claimed !== null) return claimed
           }
@@ -1692,41 +1681,32 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
           pendingByHost.set(key, q)
           notifyPollers(key)
 
-          const res = yield* Effect.promise(
-            () =>
-              new Promise<DesktopExecResult>((resolve) => {
-                if (memExec.result) {
-                  resolve(memExec.result)
-                  return
-                }
-                let finished = false
-                const done = (r: DesktopExecResult) => {
-                  if (finished) return
-                  finished = true
-                  clearTimeout(timer)
-                  resolve(r)
-                }
-                const timer = setTimeout(() => {
-                  memExec.status = "timeout"
-                  done({
-                    requestId,
-                    hostId: host!.id,
-                    grantId: grant!.id,
-                    epoch: host!.epoch,
-                    status: "timeout",
-                    exitCode: null,
-                    signal: null,
-                    stdout: "",
-                    stderr: `Desktop command timed out after ${timeoutMs}ms`,
-                    truncated: false,
-                    durationMs: Date.now() - now,
-                    refusalCode: "timeout",
-                    error: `Desktop command timed out after ${timeoutMs}ms`
-                  })
-                }, timeoutMs + 5_000)
-                memExec.waiters.push(done)
-              })
-          )
+          const resOpt = yield* awaitHubWaiterEffect<DesktopExecResult>({
+            waiters: memExec.waiters,
+            timeoutMs: timeoutMs + 5_000,
+            getReady: () => memExec.result
+          })
+          const res: DesktopExecResult = Option.match(resOpt, {
+            onSome: (r) => r,
+            onNone: () => {
+              memExec.status = "timeout"
+              return {
+                requestId,
+                hostId: host!.id,
+                grantId: grant!.id,
+                epoch: host!.epoch,
+                status: "timeout",
+                exitCode: null,
+                signal: null,
+                stdout: "",
+                stderr: `Desktop command timed out after ${timeoutMs}ms`,
+                truncated: false,
+                durationMs: Date.now() - now,
+                refusalCode: "timeout",
+                error: `Desktop command timed out after ${timeoutMs}ms`
+              }
+            }
+          })
 
           pushAudit({
             accountId,
@@ -1845,24 +1825,12 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
           if (waitMs === 0) {
             return { queued: true as const, ok: true as const, requestId, hostId: host.id, op: "start_exec" as const }
           }
-          const res = yield* Effect.promise(
-            () =>
-              new Promise<DesktopExecOpResult | null>((resolve) => {
-                if (entry.result) {
-                  resolve(entry.result)
-                  return
-                }
-                let finished = false
-                const done = (r: DesktopExecOpResult | null) => {
-                  if (finished) return
-                  finished = true
-                  clearTimeout(timer)
-                  resolve(r)
-                }
-                const timer = setTimeout(() => done(null), waitMs)
-                entry.waiters.push((r) => done(r))
-              })
-          )
+          const resOpt = yield* awaitHubWaiterEffect<DesktopExecOpResult>({
+            waiters: entry.waiters,
+            timeoutMs: waitMs,
+            getReady: () => entry.result
+          })
+          const res = Option.getOrNull(resOpt)
           if (res === null) {
             return yield* Effect.fail(new DesktopHostError("timeout", `Desktop start_exec timed out after ${waitMs}ms.`, 504))
           }
@@ -1935,24 +1903,12 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
           if (waitMs === 0) {
             return { queued: true as const, ok: true as const, requestId, hostId: host.id, op: opKind }
           }
-          const res = yield* Effect.promise(
-            () =>
-              new Promise<DesktopExecOpResult | null>((resolve) => {
-                if (entry.result) {
-                  resolve(entry.result)
-                  return
-                }
-                let finished = false
-                const done = (r: DesktopExecOpResult | null) => {
-                  if (finished) return
-                  finished = true
-                  clearTimeout(timer)
-                  resolve(r)
-                }
-                const timer = setTimeout(() => done(null), waitMs)
-                entry.waiters.push((r) => done(r))
-              })
-          )
+          const resOpt = yield* awaitHubWaiterEffect<DesktopExecOpResult>({
+            waiters: entry.waiters,
+            timeoutMs: waitMs,
+            getReady: () => entry.result
+          })
+          const res = Option.getOrNull(resOpt)
           if (res === null) {
             return yield* Effect.fail(new DesktopHostError("timeout", `Desktop ${opKind} timed out after ${waitMs}ms.`, 504))
           }
@@ -2011,24 +1967,12 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
           if (waitMs === 0) {
             return { queued: true as const, ok: true as const, requestId, hostId: host.id, op: "kill_exec" as const }
           }
-          const res = yield* Effect.promise(
-            () =>
-              new Promise<DesktopExecOpResult | null>((resolve) => {
-                if (entry.result) {
-                  resolve(entry.result)
-                  return
-                }
-                let finished = false
-                const done = (r: DesktopExecOpResult | null) => {
-                  if (finished) return
-                  finished = true
-                  clearTimeout(timer)
-                  resolve(r)
-                }
-                const timer = setTimeout(() => done(null), waitMs)
-                entry.waiters.push((r) => done(r))
-              })
-          )
+          const resOpt = yield* awaitHubWaiterEffect<DesktopExecOpResult>({
+            waiters: entry.waiters,
+            timeoutMs: waitMs,
+            getReady: () => entry.result
+          })
+          const res = Option.getOrNull(resOpt)
           if (res === null) {
             return yield* Effect.fail(new DesktopHostError("timeout", `Desktop kill_exec timed out after ${waitMs}ms.`, 504))
           }

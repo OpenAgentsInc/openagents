@@ -1,6 +1,6 @@
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Effect, Queue, Schema, Stream } from "effect"
+import { Context, Effect, Layer, Queue, Schema, Stream } from "effect"
 import { resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
 import { ModeStateSchema } from "@openagentsinc/shared/mode.ts"
 import { ActivityLogDisplayMode, AUTO_SETTLE_DEFAULT_INACTIVE_DAYS, ScreenReaderAnnouncerLevel } from "@openagentsinc/shared/thread-hygiene.ts"
@@ -246,7 +246,7 @@ interface MicTestSnapshot {
  * Local-only 10-second browser microphone loopback controller.
  * Audio stays strictly on-device and never leaves the browser.
  */
-class LocalMicLoopbackController {
+export class LocalMicLoopbackController {
   private listeners = new Set<(snap: MicTestSnapshot) => void>()
   private snap: MicTestSnapshot = {
     phase: "idle",
@@ -572,6 +572,20 @@ class LocalMicLoopbackController {
 }
 
 const micLoopback = new LocalMicLoopbackController()
+
+export class LocalMicLoopbackService extends Context.Service<
+  LocalMicLoopbackService,
+  LocalMicLoopbackController
+>()("@openagentsinc/web/LocalMicLoopbackService") {}
+
+export const makeLocalMicLoopbackLayer = (): Layer.Layer<LocalMicLoopbackService> =>
+  Layer.effect(
+    LocalMicLoopbackService,
+    Effect.acquireRelease(
+      Effect.sync(() => new LocalMicLoopbackController()),
+      (ctrl) => Effect.sync(() => { ctrl.discard() })
+    )
+  )
 
 const enumerateBrowserMicrophones = async (): Promise<Array<MicDeviceItem>> => {
   const out: Array<MicDeviceItem> = [DEFAULT_MIC_DEVICE]

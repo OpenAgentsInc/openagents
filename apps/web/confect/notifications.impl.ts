@@ -2,6 +2,7 @@ import { FunctionImpl, GroupImpl } from "@confect/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import refs from "./_generated/refs";
 import schema from "./_generated/schema";
 import {
@@ -806,17 +807,17 @@ const sendFcmRequest = async (input: {
   }
 };
 
+const JsonUnknownArraySchema = Schema.fromJsonString(Schema.Array(Schema.Unknown));
+const JsonObjectSchema = Schema.fromJsonString(Schema.Unknown);
+
 const parsePreviousAggregate = (
   raw: string | null,
 ): LiveActivityAggregateState | null => {
   if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw) as LiveActivityAggregateState;
-    if (parsed && Array.isArray(parsed.activities)) return parsed;
-    return null;
-  } catch {
-    return null;
-  }
+  const decoded = Schema.decodeUnknownOption(JsonObjectSchema)(raw);
+  if (Option.isNone(decoded)) return null;
+  const parsed = decoded.value as LiveActivityAggregateState | null;
+  return parsed && Array.isArray(parsed.activities) ? parsed : null;
 };
 
 // ---- Registered Confect Functions ----
@@ -1610,15 +1611,12 @@ const listDispatchesInternal = FunctionImpl.make(
               .pipe(Effect.orDie);
 
       return docs.map((d) => {
-        let deliveries: Array<DispatchDeliveryReceipt> = [];
-        if (d.deliveriesJson) {
-          try {
-            const parsed = JSON.parse(d.deliveriesJson);
-            if (Array.isArray(parsed)) deliveries = parsed;
-          } catch {
-            deliveries = [];
-          }
-        }
+        const deliveries: Array<DispatchDeliveryReceipt> = d.deliveriesJson
+          ? Option.match(Schema.decodeUnknownOption(JsonUnknownArraySchema)(d.deliveriesJson), {
+              onNone: () => [],
+              onSome: (arr) => [...(arr as ReadonlyArray<DispatchDeliveryReceipt>)],
+            })
+          : [];
         return {
           dispatchId: d.dispatchId,
           accountId: d.accountId,

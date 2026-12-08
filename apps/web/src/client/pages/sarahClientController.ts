@@ -1,4 +1,5 @@
 // Firm reason: 2 (Client-side controller for /sarah: Vercel AI Gateway Live voice session, WAV turn uploads, in-page WorkOS Magic/Popup auth, GitHub repo PQC scanner, and synced Web UI workspace chat).
+import { Context, Effect, Layer } from "effect"
 import {
   INITIAL_EXPOSURE_PROFILE,
   type DealEvaluationResult,
@@ -879,3 +880,18 @@ export class SarahFunnelClientController {
 }
 
 export const sarahFunnelController = new SarahFunnelClientController()
+
+export class SarahFunnelClientControllerService extends Context.Service<
+  SarahFunnelClientControllerService,
+  SarahFunnelClientController
+>()("@openagentsinc/web/SarahFunnelClientControllerService") {}
+
+export const makeSarahFunnelClientControllerLayer = (): Layer.Layer<SarahFunnelClientControllerService> =>
+  Layer.effect(
+    SarahFunnelClientControllerService,
+    Effect.acquireRelease(
+      Effect.sync(() => new SarahFunnelClientController()),
+      (ctrl) =>
+        Effect.promise(() => ctrl.disconnectVoice().catch(() => undefined))
+    )
+  )

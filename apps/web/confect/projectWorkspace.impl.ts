@@ -2144,13 +2144,10 @@ const cancelWorkpoolJobBestEffort = (
   workId: string | undefined,
 ) =>
   workId !== undefined && workId.length > 0
-    ? Effect.promise(async () => {
-        try {
-          await routineWorkpool.cancel(mutationCtx, workId as WorkId);
-        } catch {
-          // Work item may already be finished or absent; never abort the parent mutation.
-        }
-      })
+    ? Effect.tryPromise({
+        try: () => routineWorkpool.cancel(mutationCtx, workId as WorkId),
+        catch: () => "cancel_ignored" as const,
+      }).pipe(Effect.ignore)
     : Effect.void;
 
 const enqueueRoutineRunInWorkpool = (

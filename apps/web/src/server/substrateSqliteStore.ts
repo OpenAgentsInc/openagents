@@ -1,4 +1,4 @@
-import { Effect, FileSystem, Option, Path, PlatformError, Schema } from "effect"
+import { Context, Effect, FileSystem, Layer, Option, Path, PlatformError, Ref, Schema } from "effect"
 import {
   ensureParentDirEffect,
   readJsonFileEffect,
@@ -288,3 +288,54 @@ export const readSubstrateSnapshotEffect = (
   PlatformError.PlatformError,
   FileSystem.FileSystem
 > => readJsonFileEffect(filePath, SubstrateSnapshotSchema)
+
+export class SubstratePersistenceService extends Context.Service<
+  SubstratePersistenceService,
+  SubstratePersistenceAdapter
+>()("@openagentsinc/web/SubstratePersistenceService") {}
+
+/** Scoped `Layer.effect` acquiring SQLite substrate persistence and closing cleanly on scope close (#14525). */
+export const makeSubstratePersistenceLayer = (opts?: {
+  readonly dbPath?: string | undefined
+}): Layer.Layer<SubstratePersistenceService> =>
+  Layer.effect(
+    SubstratePersistenceService,
+    Effect.acquireRelease(
+      Effect.sync(() => makeSqliteSubstratePersistence(opts)),
+      (persistence) =>
+        Effect.sync(() => {
+          persistence.flushAll()
+          persistence.close()
+        })
+    )
+  )
+
+export interface PersistedMapEffectApi<V> {
+  readonly get: (key: string) => Effect.Effect<Option.Option<V>>
+  readonly set: (key: string, value: V) => Effect.Effect<void>
+  readonly delete: (key: string) => Effect.Effect<boolean>
+  readonly clear: Effect.Effect<void>
+  readonly entries: Effect.Effect<ReadonlyArray<readonly [string, V]>>
+}
+
+/** Effect `Ref`-backed `PersistedMap` view synchronized with `SubstratePersistenceAdapter` (#14525). */
+export const makePersistedMapEffect = <V>(
+  persistence: SubstratePersistenceAdapter | undefined,
+  namespace: string,
+  codec?: PersistedMapCodec<V, unknown>
+): Effect.Effect<PersistedMapEffectApi<V>> =>
+  Effect.gen(function*() {
+    const mapRef = yield* Ref.make(new PersistedMap<V>(persistence, namespace, codec))
+    return {
+      get: (key) => Effect.map(Ref.get(mapRef), (m) => Option.fromNullishOr(m.get(key))),
+      set: (key, value) =>
+        Effect.flatMap(Ref.get(mapRef), (m) =>
+          Effect.sync(() => {
+            m.set(key, value)
+          })
+        ),
+      delete: (key) => Effect.flatMap(Ref.get(mapRef), (m) => Effect.sync(() => m.delete(key))),
+      clear: Effect.flatMap(Ref.get(mapRef), (m) => Effect.sync(() => m.clear())),
+      entries: Effect.map(Ref.get(mapRef), (m) => [...m.entries()])
+    }
+  })
