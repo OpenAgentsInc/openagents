@@ -2,9 +2,6 @@ import { uiFetch } from "../dom/httpTransport.ts"
 import { Command, Mount, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
-import {
-  formatTerminalContextChipBlock
-} from "@openagentsinc/shared/pty-protocol.ts"
 import { PreviewContextChipSchema } from "@openagentsinc/shared/preview-schema.ts"
 import {
   buildMentionPopoverItems,
@@ -82,7 +79,6 @@ import {
   OAComposerEvents,
   OAComposerProps,
   OAComposerRuntimeOptionSchema,
-  OAContextChipSchema,
   OAControlSize,
   OAEditorEngine,
   OAEffortLevel,
@@ -107,7 +103,6 @@ import {
   resolveModelsCatalog,
   runtimeKindIcon,
   type OAComposerRuntimeOption,
-  type OAContextChip,
   type OAModelOption
 } from "./composer/types.ts"
 
@@ -117,7 +112,6 @@ export {
   OAComposerEvents,
   OAComposerProps,
   OAComposerRuntimeOptionSchema,
-  OAContextChipSchema,
   OAControlSize,
   OAEditorEngine,
   OAEffortLevel,
@@ -132,7 +126,6 @@ export {
   providerKindIcon,
   runtimeKindIcon,
   type OAComposerRuntimeOption,
-  type OAContextChip,
   type OAModelOption
 }
 
@@ -141,7 +134,6 @@ const OAComposerModel = Schema.Struct({
   promptSyncVersion: Schema.Number,
   chips: Schema.Array(ContextChipRecord),
   attachments: Schema.Array(ImageAttachment),
-  contextChips: Schema.Array(OAContextChipSchema),
   fileAttachments: Schema.Array(FileAttachmentRef),
   processingImages: Schema.Boolean,
   processingDocuments: Schema.Boolean,
@@ -184,9 +176,7 @@ const OAComposerMessage = UiSchema.TaggedEnum({
   Noop: {},
   UpdatedPrompt: { value: Schema.String },
   AppliedExternalPrefill: { text: Schema.String, append: Schema.Boolean },
-  AddedContextChip: { chip: OAContextChipSchema },
   AddedDiffReviewChip: { chip: DiffReviewCommentChip },
-  RemovedContextChip: { id: Schema.String },
   ReceivedPreviewChip: { chip: PreviewContextChipSchema },
   AppliedExternalDraft: {
     draftKey: Schema.String,
@@ -545,11 +535,7 @@ const composerExternalPrefillSubscription = Subscription.make(
             Queue.offerUnsafe(queue, OAComposerMessage.AppliedExternalPrefill({ text, append }))
           },
           onContextChip: (chip) => {
-            if ("terminalId" in chip) {
-              Queue.offerUnsafe(queue, OAComposerMessage.AddedContextChip({ chip }))
-            } else {
-              Queue.offerUnsafe(queue, OAComposerMessage.AddedDiffReviewChip({ chip }))
-            }
+            Queue.offerUnsafe(queue, OAComposerMessage.AddedDiffReviewChip({ chip }))
           },
           onPreviewChip: (chip) => {
             Queue.offerUnsafe(queue, OAComposerMessage.ReceivedPreviewChip({ chip }))
@@ -724,7 +710,6 @@ export const OAComposer = Html.component({
       promptSyncVersion: 0,
       chips: [],
       attachments: [],
-      contextChips: [],
       fileAttachments: [],
       processingImages: false,
       processingDocuments: false,
@@ -834,8 +819,7 @@ export const OAComposer = Html.component({
         $.model.prompt.length > 0 ||
         $.model.attachments.length > 0 ||
         $.model.chips.length > 0 ||
-        $.model.fileAttachments.length > 0 ||
-        $.model.contextChips.length > 0
+        $.model.fileAttachments.length > 0
       ) {
         return $.model
       }
@@ -843,15 +827,6 @@ export const OAComposer = Html.component({
         prompt,
         promptSyncVersion: $.model.promptSyncVersion + 1,
         attachments: [...attachments].slice(0, MAX_IMAGE_ATTACHMENTS)
-      })
-    },
-
-    AddedContextChip: ($, { chip }) => {
-      const trimmed = chip.text.trim()
-      if (trimmed.length === 0) return $.model
-      const deduped = $.model.contextChips.filter((c) => c.id !== chip.id)
-      return $.evolve({
-        contextChips: [...deduped, { ...chip, text: trimmed }].slice(-8)
       })
     },
 
@@ -863,10 +838,6 @@ export const OAComposer = Html.component({
       })
     },
 
-    RemovedContextChip: ($, { id }) =>
-      $.evolve({
-        contextChips: $.model.contextChips.filter((c) => c.id !== id)
-      }),
 
     ReceivedPreviewChip: ($, { chip }) => {
       const mappedKind =
@@ -1605,14 +1576,12 @@ export const OAComposer = Html.component({
     RequestedSubmit: ($, { overrideAction }) => {
       if ($.props.sendDisabled === true) return $.model
       const trimmed = $.model.prompt.trim()
-      const termChips = $.model.contextChips
-      const termPrefix = termChips.map((c) => formatTerminalContextChipBlock(c)).join("\n\n")
       const chips = [...$.model.chips]
       const diffReviewPrefix = chips
         .map((c) => (c.meta?.["source"] === "diff-review" ? (c.meta["promptBlock"] ?? "") : ""))
         .filter((s) => s.length > 0)
         .join("\n\n")
-      const chipPrefix = [termPrefix, diffReviewPrefix].filter((s) => s.length > 0).join("\n\n")
+      const chipPrefix = diffReviewPrefix
       const combinedPrompt =
         chipPrefix.length > 0
           ? trimmed.length > 0
@@ -1661,7 +1630,6 @@ export const OAComposer = Html.component({
             prompt: "",
             promptSyncVersion: $.model.promptSyncVersion + 1,
             chips: [],
-            contextChips: [],
             attachments: [],
             fileAttachments: [],
             attachmentError: null,
@@ -1687,7 +1655,6 @@ export const OAComposer = Html.component({
             prompt: "",
             promptSyncVersion: $.model.promptSyncVersion + 1,
             chips: [],
-            contextChips: [],
             attachments: [],
             fileAttachments: [],
             runtimeMode: "plan",
@@ -1819,7 +1786,6 @@ export const OAComposer = Html.component({
           prompt: "",
           promptSyncVersion: $.model.promptSyncVersion + 1,
           chips: [],
-          contextChips: [],
           attachments: [],
           fileAttachments: [],
           selectedModels: [],
@@ -1847,7 +1813,6 @@ export const OAComposer = Html.component({
         prompt: "",
         promptSyncVersion: $.model.promptSyncVersion + 1,
         chips: [],
-        contextChips: [],
         attachments: isSteer ? $.model.attachments : [],
         fileAttachments: [],
         attachmentError: null,
@@ -1994,11 +1959,10 @@ export const OAComposer = Html.component({
 
     const hasPrompt = model.prompt.trim().length > 0
     const hasAttachments = model.attachments.length > 0
-    const hasContextChips = model.contextChips.length > 0
     const hasFileAttachments = model.fileAttachments.length > 0
     const hasChips = model.chips.length > 0
     const hasDraft =
-      hasPrompt || hasAttachments || hasFileAttachments || hasChips || hasContextChips
+      hasPrompt || hasAttachments || hasFileAttachments || hasChips
     const isProcessing = model.processingImages || model.processingDocuments
     const canSend = hasDraft && !submitting && !isProcessing && props.sendDisabled !== true
     const atAttachmentLimit =
@@ -2433,7 +2397,6 @@ export const OAComposer = Html.component({
             fileAttachments: model.fileAttachments,
             processingDocuments: model.processingDocuments,
             pasteNotice: model.pasteNotice,
-            contextChips: model.contextChips,
             attachments: model.attachments,
             processingImages: model.processingImages,
             attachmentError: model.attachmentError,
@@ -2449,7 +2412,6 @@ export const OAComposer = Html.component({
             onRemoveFileAttachment: (id) =>
               OAComposerMessage.RemovedFileAttachment({ id }),
             onDismissPasteNotice: () => OAComposerMessage.DismissedPasteNotice(),
-            onRemoveContextChip: (id) => OAComposerMessage.RemovedContextChip({ id }),
             onRemoveAttachment: (id) => OAComposerMessage.RemovedAttachment({ id }),
             onDismissAttachmentError: () =>
               OAComposerMessage.DismissedAttachmentError(),

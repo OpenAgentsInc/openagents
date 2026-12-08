@@ -30,7 +30,7 @@ export interface CloudIdeModelSpec {
 export interface CloudIdePrefs {
   panelOpen: boolean
   panelWidth: number
-  activePanelTab: "files" | "review" | "terminal" | "context"
+  activePanelTab: "files" | "review" | "context"
   selectedModel: string
   colorTheme: string
   notificationsEnabled: boolean
@@ -49,26 +49,12 @@ export interface CloudIdeHttpResponse {
   readonly json: Record<string, unknown> | null
 }
 
-export interface CloudIdeSseSubscription {
-  readonly close: () => Promise<void> | void
-}
-
-export interface CloudIdeSseHandlers {
-  readonly tabId: string
-  readonly onEvent: (payload: Record<string, unknown>) => void
-  readonly onClose: () => void
-}
-
 export interface CloudIdeTransport {
   readonly requestJson: (
     method: "GET" | "POST" | "PUT" | "DELETE",
     path: string,
     body?: Record<string, unknown>
   ) => Promise<CloudIdeHttpResponse | null>
-  readonly openSse: (
-    path: string,
-    handlers: CloudIdeSseHandlers
-  ) => Promise<CloudIdeSseSubscription | null> | CloudIdeSseSubscription | null
 }
 
 export type CloudIdePlatform = "web" | "ios" | "android"
@@ -122,17 +108,6 @@ export interface CloudIdeBridgeHandle<P extends CloudIdePlatform = CloudIdePlatf
   readonly dispose: () => void
 }
 
-export interface CloudTermTab {
-  id: string
-  name: string
-  running: boolean
-  cwd: string
-  shell: string
-  scrollback: string
-  stream: CloudIdeSseSubscription | null
-  opening: boolean
-}
-
 export interface CachedGitState {
   isGitRepo: boolean
   branch: string
@@ -149,7 +124,6 @@ export interface CachedGitState {
   patches: Map<string, string>
 }
 
-export const MAX_TERM_SCROLLBACK = 64_000
 export const DEFAULT_CLOUD_IDE_MODEL_ID = "agent-q/agent-q"
 const DEFAULT_NEON_OUTPUT_LIMIT = 65_536
 
@@ -210,28 +184,6 @@ export const encodeCloudQuery = (params: Record<string, string | number | undefi
     parts.push(`${encodeURIComponent(key)}=${encodeURIComponent(str)}`)
   }
   return parts.length > 0 ? `?${parts.join("&")}` : ""
-}
-
-export const createCloudIdeSseFrameParser = (
-  onEvent: (payload: Record<string, unknown>) => void
-): ((rawChunk: string) => void) => {
-  let sseBuf = ""
-  return (rawChunk: string): void => {
-    sseBuf += rawChunk
-    const frames = sseBuf.split(/\r?\n\r?\n/)
-    sseBuf = frames.pop() ?? ""
-    for (const frame of frames) {
-      const dataLines: Array<string> = []
-      for (const line of frame.split(/\r?\n/)) {
-        if (line.startsWith("data:")) {
-          dataLines.push(line.slice(5).trimStart())
-        }
-      }
-      if (dataLines.length === 0) continue
-      const parsed = safeParseCloudJson(dataLines.join("\n"))
-      if (parsed) onEvent(parsed)
-    }
-  }
 }
 
 export const formatCloudTranscriptMarkdown = (

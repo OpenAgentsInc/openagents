@@ -10,7 +10,7 @@ export interface DesktopMenuCallbacks {
   readonly toggleSidebar: () => void
   readonly toggleQwen4InferenceHud?: (() => void) | undefined
   readonly togglePanel: () => void
-  readonly openPanelTab: (tab: "files" | "review" | "terminal" | "context") => void
+  readonly openPanelTab: (tab: "files" | "review" | "context") => void
   readonly openCommandPalette: () => void
   readonly pickFolder: () => void
   readonly revealFolder: () => void
@@ -170,11 +170,6 @@ export function installApplicationMenu(callbacks: DesktopMenuCallbacks): void {
                 label: "Review & Git Diff",
                 accelerator: "CmdOrCtrl+2",
                 click: () => callbacks.openPanelTab("review")
-              },
-              {
-                label: "Terminal",
-                accelerator: "CmdOrCtrl+3",
-                click: () => callbacks.openPanelTab("terminal")
               },
               {
                 label: "Context & Usage",

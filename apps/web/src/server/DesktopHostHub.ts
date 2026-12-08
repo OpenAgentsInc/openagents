@@ -11,13 +11,6 @@ import {
 } from "./ConvexAdminClient.ts"
 import { SyncTokenService } from "./SyncTokenService.ts"
 import {
-  DESKTOP_PTY_CAPABILITY,
-  encodeDesktopPtyCommand,
-  isPtyErrorCode,
-  type DesktopPtyRequest,
-  type DesktopPtyResponse
-} from "@openagentsinc/shared/pty-protocol.ts"
-import {
   DESKTOP_HANDOFF_CAPABILITY,
   encodeDesktopHandoffCommand,
   type DesktopHandoffRequest,
@@ -25,7 +18,6 @@ import {
   type GitHandoffApplyResult,
   type GitHandoffSnapshot
 } from "@openagentsinc/shared/git-handoff.ts"
-import { TerminalError } from "./TerminalService.ts"
 import { WorkspaceError } from "./WorkspaceService.ts"
 import {
   PreviewError,
@@ -273,14 +265,6 @@ export interface DesktopHostHubApi {
       readonly timeoutMs?: number | undefined
     } & WorkspaceDiffQueryOptionsCore
   ) => Effect.Effect<WorkspaceDiffResponse, WorkspaceError>
-  readonly invokePty: <A = unknown>(
-    accountId: string,
-    opts: {
-      readonly hostId?: string | undefined
-      readonly request: DesktopPtyRequest
-      readonly timeoutMs?: number | undefined
-    }
-  ) => Effect.Effect<A, TerminalError>
   readonly readWorkspaceGitStatus: (
     accountId: string,
     opts: {
@@ -412,35 +396,11 @@ const mapDesktopHostErrorToWorkspaceError = (err: DesktopHostError): WorkspaceEr
   }
 }
 
-const mapDesktopHostErrorToTerminalError = (err: DesktopHostError): TerminalError => {
-  switch (err.code) {
-    case "offline":
-    case "not_found":
-    case "draining":
-      return new TerminalError(err.message, 503, "desktop_host_offline")
-    case "timeout":
-      return new TerminalError(err.message, 504, "desktop_host_timeout")
-    case "outside_workspace":
-    case "forbidden":
-    case "revoked":
-    case "expired":
-    case "stale_epoch":
-    case "missing_right":
-    case "chats_read_disabled":
-      return new TerminalError(err.message, 403, "forbidden")
-    case "malformed":
-      return new TerminalError(err.message, 400, "invalid_request")
-    default:
-      return new TerminalError(err.message, err.status || 502, "upstream_error")
-  }
-}
-
 type DesktopWorkspaceMethodKeys =
   | "readWorkspaceTree"
   | "readWorkspaceFile"
   | "writeWorkspaceFile"
   | "readWorkspaceDiff"
-  | "invokePty"
   | "readWorkspaceGitStatus"
   | "runWorkspaceGitAction"
   | "generateWorkspaceGitText"
@@ -651,92 +611,6 @@ const makeDesktopWorkspaceMethods = (
         },
         opts.timeoutMs
       ),
-    invokePty: <A = unknown>(
-      accountId: string,
-      opts: {
-        readonly hostId?: string | undefined
-        readonly request: DesktopPtyRequest
-        readonly timeoutMs?: number | undefined
-      }
-    ): Effect.Effect<A, TerminalError> =>
-      Effect.gen(function*() {
-        const listed = yield* listHosts(accountId).pipe(
-          Effect.mapError(mapDesktopHostErrorToTerminalError)
-        )
-        const resolved = resolveDesktopHostSelector(listed.hosts, opts.hostId)
-        if (!resolved.ok) {
-          const isAmbiguous = resolved.reason === "ambiguous"
-          const names = resolved.candidates
-            .map((c) => `${c.label || c.hostname || c.id.slice(0, 12)} (${c.id.slice(0, 12)})`)
-            .join(", ")
-          const msg = isAmbiguous
-            ? `Ambiguous desktop host selector '${opts.hostId ?? ""}'. Matching hosts: ${names}.`
-            : listed.hosts.length > 0 && opts.hostId
-              ? `Desktop host '${opts.hostId}' is offline or not found.`
-              : "No connected desktop host found for this account."
-          return yield* Effect.fail(
-            new TerminalError(msg, isAmbiguous ? 400 : 503, isAmbiguous ? "invalid_request" : "desktop_host_offline")
-          )
-        }
-        const host = resolved.host
-        if (!host.online) {
-          return yield* Effect.fail(
-            new TerminalError(
-              `Desktop host '${host.label || host.hostname || host.id.slice(0, 12)}' is offline.`,
-              503,
-              "desktop_host_offline"
-            )
-          )
-        }
-        if (!host.capabilities.includes(DESKTOP_PTY_CAPABILITY)) {
-          return yield* Effect.fail(
-            new TerminalError(
-              "Connected desktop host bridge must be updated to use the interactive terminal.",
-              503,
-              "desktop_host_upgrade_required"
-            )
-          )
-        }
-        const command = encodeDesktopPtyCommand(opts.request)
-        const execResult = yield* execCommand(accountId, {
-          hostId: host.id,
-          command,
-          timeoutMs: opts.timeoutMs ?? 15_000
-        }).pipe(Effect.mapError(mapDesktopHostErrorToTerminalError))
-
-        const rawStdout = execResult.stdout.trim()
-        let parsed: unknown
-        try {
-          parsed = JSON.parse(rawStdout)
-        } catch {
-          return yield* Effect.fail(
-            new TerminalError("Desktop host returned a malformed PTY response.", 502, "upstream_error")
-          )
-        }
-        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-          return yield* Effect.fail(
-            new TerminalError("Desktop host returned an unexpected PTY response.", 502, "upstream_error")
-          )
-        }
-        const response = parsed as DesktopPtyResponse
-        if (!response.ok) {
-          const status =
-            typeof response.status === "number" && response.status >= 400 && response.status < 600
-              ? response.status
-              : 500
-          const code = isPtyErrorCode(response.code) ? response.code : "upstream_error"
-          return yield* Effect.fail(
-            new TerminalError(
-              typeof response.error === "string" && response.error.length > 0
-                ? response.error
-                : "Desktop terminal request failed.",
-              status,
-              code
-            )
-          )
-        }
-        return response.data as A
-      }),
     runWorkspaceGitAction: (accountId, opts) =>
       invokeWorkspace<WorkspaceGitActionResult>(
         accountId,

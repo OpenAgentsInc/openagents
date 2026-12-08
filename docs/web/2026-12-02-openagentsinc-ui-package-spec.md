@@ -5,6 +5,7 @@
 - **Canonical Package Name:** `@openagentsinc/ui`
 - **Repository Path:** `packages/ui/` *(promoted from `web/packages/ui/` during #14277)*
 - **License:** Apache-2.0
+- **Update 2026-12-07:** The interactive terminal was removed. The `@openagentsinc/ui/terminal` subpath, `TerminalLazy`, `TerminalMount`, `TerminalWorkspace`, the Ghostty WASM runtime and `shared/pty-protocol.ts` no longer exist. The sections below that mention them describe the plan as written on 2026-12-02.
 - **Target Hosts:** OpenAgents Web (`web/` SSR + SPA & `OpenAgentsInc/openagents.com`), OpenAgents Electron Desktop (`apps/desktop/` `BareApp` + IDE Workbench), OpenAgents iOS (`apps/ios/` WKWebView `build:mobile`), OpenAgents Android (`apps/android/`), and standalone external `effect/ui` consumers.
 
 ---

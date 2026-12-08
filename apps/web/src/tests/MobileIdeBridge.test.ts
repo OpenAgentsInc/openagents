@@ -96,9 +96,8 @@ describe("MobileIdeBridge", () => {
     bridge.dispose()
   })
 
-  it("handles Cloud files, edits, /btw inference, fork, revert, and interactive terminal SSE", async () => {
+  it("handles Cloud files, edits, /btw inference, fork, and revert", async () => {
     const mobileListeners: Array<(ev: MobileBridgeEvent) => void> = []
-    const ideEvents: Array<unknown> = []
     const sharedPayloads: Array<Record<string, unknown>> = []
     let copiedText = ""
 
@@ -126,9 +125,6 @@ describe("MobileIdeBridge", () => {
         if (method === "mobile.shareText") {
           sharedPayloads.push(params)
           return { ok: true } as T
-        }
-        if (method === "http.sseOpen") {
-          return { status: 200 } as T
         }
         if (method === "http.request") {
           const httpMethod = String(params["method"] ?? "GET")
@@ -169,18 +165,6 @@ describe("MobileIdeBridge", () => {
           if (httpMethod === "POST" && path === "/api/sessions/conv_abc/rewind") {
             return { status: 200, body: JSON.stringify({ ok: true }) } as T
           }
-          if (httpMethod === "GET" && path.startsWith("/api/terminal/sessions")) {
-            return { status: 200, body: JSON.stringify({ terminals: [] }) } as T
-          }
-          if (httpMethod === "POST" && path === "/api/terminal/sessions") {
-            return {
-              status: 200,
-              body: JSON.stringify({ terminal: { terminalId: "term_1", label: "Terminal 1", cwd: "/workspace" } })
-            } as T
-          }
-          if (httpMethod === "POST" && path.includes("/api/terminal/sessions/term_1/input")) {
-            return { status: 200, body: JSON.stringify({ ok: true }) } as T
-          }
           if (httpMethod === "POST" && path === "/api/sessions/conv_abc/approve") {
             return { status: 200, body: JSON.stringify({ ok: true }) } as T
           }
@@ -188,8 +172,6 @@ describe("MobileIdeBridge", () => {
         return { ok: true } as T
       }
     })
-
-    const unsub = bridge.onIdeEvent((ev) => ideEvents.push(ev))
 
     const dir = await bridge.invokeIde<Record<string, unknown>>("ideListDir", { relDir: "" })
     expect(dir["ok"]).toBe(true)
@@ -216,23 +198,6 @@ describe("MobileIdeBridge", () => {
 
     const reverted = await bridge.invokeIde<Record<string, unknown>>("ideRevertSession", { files: false })
     expect(reverted["ok"]).toBe(true)
-
-    // Terminal start + live SSE stream delivery
-    const termStart = await bridge.invokeIde<Record<string, unknown>>("ideTermStart")
-    expect(termStart["ok"]).toBe(true)
-    expect((termStart["tabs"] as Array<unknown>).length).toBe(1)
-
-    for (const fn of mobileListeners) {
-      fn({
-        topic: "http.sseChunk",
-        seq: 1,
-        payload: {
-          streamId: "mobile_term_1_term_1",
-          chunk: 'data: {"type":"output","data":"hello world\\n"}\n\n'
-        }
-      })
-    }
-    expect(ideEvents).toContainEqual({ kind: "term_data", tabId: "term_1", chunk: "hello world\n" })
 
     // Transcript export & diagnostics share sheet
     bridge.setTranscriptMessages([
@@ -268,7 +233,6 @@ describe("MobileIdeBridge", () => {
     const perms = await bridge.invokeIde<Record<string, unknown>>("ideSavedPermissions")
     expect((perms["permissions"] as Array<unknown>).length).toBe(1)
 
-    unsub()
     bridge.dispose()
   })
 

@@ -27,7 +27,7 @@ export const KEYBINDING_COMMANDS = [
   "navigation.environments",
   "navigation.settings",
   "navigation.keybindings",
-  // Right Panel Surfaces & Terminal
+  // Right Panel Surfaces
   "diff.toggle",
   "files.toggle",
   "preview.toggle",
@@ -158,8 +158,7 @@ export const DEFAULT_KEYBINDING_DESCRIPTORS: ReadonlyArray<KeybindingCommandDesc
     command: "sidebar.toggle",
     label: "Toggle Sidebar",
     category: "Navigation",
-    defaultKey: "mod+b",
-    defaultWhen: "!terminalFocus"
+    defaultKey: "mod+b"
   },
   {
     command: "navigation.projects",
@@ -298,7 +297,7 @@ export const DEFAULT_KEYBINDING_DESCRIPTORS: ReadonlyArray<KeybindingCommandDesc
     category: "Threads",
     defaultKey: "mod+shift+e",
     defaultWhen: "threadOpen && !modalOpen",
-    description: "Marks the thread settled and closes idle terminals."
+    description: "Marks the thread settled."
   },
   {
     command: "thread.snooze",
@@ -461,7 +460,7 @@ export const DEFAULT_KEYBINDING_DESCRIPTORS: ReadonlyArray<KeybindingCommandDesc
     label: "Find in Thread",
     category: "Timeline",
     defaultKey: "mod+f",
-    defaultWhen: "threadOpen && !terminalFocus && !modalOpen",
+    defaultWhen: "threadOpen && !modalOpen",
     description: "Searches the messages in this thread."
   },
   {
@@ -538,7 +537,6 @@ export const KEYBINDING_CONTEXT_KEYS = [
   "sidebarFocus",
   "timelineFocus",
   "rightPanelFocus",
-  "terminalFocus",
   "editableFocus",
   "modalOpen",
   "paletteOpen",
@@ -1042,7 +1040,7 @@ export const nextWorkspaceLandmark = (
 
 /**
  * Inspects the active DOM element to determine keyboard context keys (`composerFocus`,
- * `sidebarFocus`, `timelineFocus`, `rightPanelFocus`, `terminalFocus`, `editableFocus`).
+ * `sidebarFocus`, `timelineFocus`, `rightPanelFocus`, `editableFocus`).
  */
 export const detectDomFocusContext = (): Partial<KeybindingContext> => {
   if (typeof document === "undefined") return {}
@@ -1050,9 +1048,6 @@ export const detectDomFocusContext = (): Partial<KeybindingContext> => {
   if (!(active instanceof Element)) return {}
   const landmarkEl = active.closest("[data-workspace-landmark]")
   const landmark = landmarkEl?.getAttribute("data-workspace-landmark") ?? null
-  const inTerminal = Boolean(
-    active.closest("[data-thread-terminal-drawer], [data-testid^='terminal-workspace'], .oa-terminal")
-  )
   const tag = active.tagName.toLowerCase()
   const editableFocus =
     tag === "input" ||
@@ -1066,7 +1061,6 @@ export const detectDomFocusContext = (): Partial<KeybindingContext> => {
     sidebarFocus: landmark === "sidebar",
     timelineFocus: landmark === "timeline",
     rightPanelFocus: landmark === "right-panel",
-    terminalFocus: inTerminal,
     editableFocus
   }
 }

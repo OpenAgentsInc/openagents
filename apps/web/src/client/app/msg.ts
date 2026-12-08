@@ -156,13 +156,6 @@ export const AppMsg = UiSchema.TaggedEnum({
   ToggledThreadViewSplit: {},
   OpenedStructurePoint: { messageId: Schema.String, messageIndex: Schema.Number },
   ThreadViewCapsProbed: { caps: AppThreadViewCaps },
-  SentThreadTerminalSelection: {
-    terminalId: Schema.String,
-    terminalLabel: Schema.String,
-    text: Schema.String,
-    lineStart: Schema.Number,
-    lineEnd: Schema.Number
-  },
   ToggledRecentGroup: {},
   ClickedLoadMoreConversations: {},
   DraftChanged: { value: Schema.String },

@@ -27,7 +27,7 @@ import { CLIENT_METHODS } from "../_generated/meta.gen.ts"
 import type { AcpClient } from "../client.ts"
 import { normalizeEnvToMap } from "../compat.ts"
 import { AcpProtocolError, type AcpError } from "../errors.ts"
-import { spawnPythonPosixPty, type PtySpawnDriverFn } from "../../sandbox/pty-manager.ts"
+import { spawnPythonPosixPty, type PtySpawnDriverFn } from "../../sandbox/pty-spawn.ts"
 import { isInsideRealRoot } from "../../sandbox/workspace.ts"
 import {
   clampRuntimeModeToPolicy,

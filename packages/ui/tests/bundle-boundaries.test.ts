@@ -77,27 +77,6 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
     expect(violations).toEqual([])
   })
 
-  it("isolates ghostty .wasm strictly to @openagentsinc/ui/terminal (0 wasm in root/core/primitives/ai/composer)", () => {
-    const nonTerminalEntries = [
-      "src/index.ts",
-      "src/contracts/index.ts",
-      "src/tokens/index.ts",
-      "src/icons/index.ts",
-      "src/dom/index.ts",
-      "src/primitives/index.ts",
-      "src/ai/index.ts",
-      "src/composer/index.ts",
-      "src/workbench/index.ts",
-      "src/desktop-kit/index.ts",
-      "src/voice/index.ts"
-    ]
-    for (const rel of nonTerminalEntries) {
-      const graph = collectTransitiveGraph(path.join(pkgRoot, rel))
-      const wasmHits = [...graph].filter((node) => node.includes("ghostty") || node.endsWith(".wasm"))
-      expect(wasmHits, `${rel} must not transitively import ghostty/wasm`).toEqual([])
-    }
-  })
-
   it("isolates prosemirror-* strictly to @openagentsinc/ui/composer/prosemirror (0 prosemirror in root, ai, primitives & core composer)", () => {
     const nonProseMirrorEntries = [
       "src/index.ts",
@@ -180,7 +159,7 @@ describe("@openagentsinc/ui package & bundle boundaries", () => {
     const violations: Array<string> = []
     for (const file of files) {
       const rel = path.relative(srcRoot, file).replaceAll(path.sep, "/")
-      if (rel.startsWith("dom/") || rel.startsWith("terminal/ghostty/")) continue
+      if (rel.startsWith("dom/")) continue
       const source = fs.readFileSync(file, "utf8")
       if (/(?<![.\w])fetch\s*\(/.test(source) || /\bglobalThis\.fetch\s*\(/.test(source)) {
         violations.push(`${rel}: direct fetch() call (route through dom/httpTransport.ts uiFetch)`)

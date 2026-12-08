@@ -167,10 +167,6 @@ export async function handleSessionIdeInvoke(
         externalApps: detectInstalledExternalApps(),
         pendingQuestions: Array.from(rt.pendingQuestions?.values() ?? []),
         diagnostics: rt.engine.getDiagnostics(),
-        terminalTabs: rt.terminalManager.listTabs(),
-        activeTerminalId: rt.terminalManager.getActiveTabId(),
-        terminalStatus: rt.terminalManager.getStatus(),
-        terminalScrollback: rt.terminalManager.getScrollback(),
         updater: getUpdateSnapshot(),
         version: getBuildIdentity().version,
         channel: getBuildIdentity().channel,
@@ -213,7 +209,6 @@ export async function handleSessionIdeInvoke(
           : {}),
         ...(params["activePanelTab"] === "files" ||
         params["activePanelTab"] === "review" ||
-        params["activePanelTab"] === "terminal" ||
         params["activePanelTab"] === "context"
           ? { activePanelTab: params["activePanelTab"] as DesktopPanelTab }
           : {}),

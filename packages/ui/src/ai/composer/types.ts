@@ -595,16 +595,6 @@ export const OAComposerEvents = UiSchema.TaggedEnum({
 })
 export type OAComposerEvents = typeof OAComposerEvents.Type
 
-export const OAContextChipSchema = Schema.Struct({
-  id: Schema.String,
-  terminalId: Schema.String,
-  terminalLabel: Schema.String,
-  lineStart: Schema.Number,
-  lineEnd: Schema.Number,
-  text: Schema.String
-})
-export type OAContextChip = typeof OAContextChipSchema.Type
-
 export const parseLeadingSlashCommand = (
   prompt: string
 ): { readonly command: ComposerSlashCommandName; readonly args: string } | null => {

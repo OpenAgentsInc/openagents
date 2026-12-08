@@ -5,7 +5,6 @@ import type { ProjectRecord } from "@openagentsinc/shared/teams-projects.ts"
 import type { UsageSummary } from "@openagentsinc/shared/usage.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { McpElicitationResolvedState } from "@openagentsinc/ui/ai"
-import { dispatchComposerContextChip } from "@openagentsinc/ui/composer/prosemirror"
 import { type MenuActionItem, MoreMenu } from "@openagentsinc/ui/primitives"
 import { ConnectorTree, type ConnectorTreeNode, NavTree, ShellHeader } from "@openagentsinc/ui/workbench"
 import { CallMcpAppToolCommand, CreateConversationCommand, FocusComposerCommand, OpenExternalLinkCommand, PersistWorkspaceContextCommand, PrefillComposerCommand, RespondMcpElicitationCommand, StartTurnCommand, SteerCommand } from "../commands/SessionCommands.ts"
@@ -81,32 +80,6 @@ export const DiscardOfflineOutboxItemCommand = Command.make(
   ({ id }) =>
     Effect.promise(async () => {
       await getDefaultOfflineOutbox().discardEntry(id)
-      return Component.noop
-    })
-)
-
-export const SendDrawerSelectionCommand = Command.make(
-  "openagents/SendDrawerSelectionToComposer",
-  {
-    args: {
-      terminalId: Schema.String,
-      terminalLabel: Schema.String,
-      text: Schema.String,
-      lineStart: Schema.Number,
-      lineEnd: Schema.Number
-    },
-    mode: "queue"
-  },
-  (payload) =>
-    Effect.sync(() => {
-      dispatchComposerContextChip({
-        id: `term_${payload.terminalId}_${payload.lineStart}_${payload.lineEnd}_${Date.now()}`,
-        terminalId: payload.terminalId,
-        terminalLabel: payload.terminalLabel,
-        lineStart: payload.lineStart,
-        lineEnd: payload.lineEnd,
-        text: payload.text
-      })
       return Component.noop
     })
 )
@@ -228,69 +201,7 @@ export const AttachSidebarResize = Mount.makeStream(
     )
 )
 
-export const AttachTerminalDrawerResize = Mount.makeStream(
-  "AttachTerminalDrawerResize",
-  { args: { currentHeight: Schema.Number } },
-  (node: HTMLElement, initialArgs) =>
-    Stream.callback<number>((queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          let activePointer: number | null = null
-          let startY = 0
-          let startHeight = initialArgs.currentHeight
-
-          const onPointerDown = (ev: PointerEvent) => {
-            if (ev.button !== 0) return
-            ev.preventDefault()
-            activePointer = ev.pointerId
-            startY = ev.clientY
-            const drawer = node.parentElement
-            startHeight = drawer ? drawer.getBoundingClientRect().height : startHeight
-            node.setPointerCapture(ev.pointerId)
-          }
-
-          const onPointerMove = (ev: PointerEvent) => {
-            if (activePointer !== ev.pointerId) return
-            const deltaY = startY - ev.clientY
-            const nextHeight = Math.max(160, Math.min(640, Math.round(startHeight + deltaY)))
-            Queue.offerUnsafe(queue, nextHeight)
-          }
-
-          const onPointerUp = (ev: PointerEvent) => {
-            if (activePointer !== ev.pointerId) return
-            activePointer = null
-            if (node.hasPointerCapture(ev.pointerId)) {
-              node.releasePointerCapture(ev.pointerId)
-            }
-          }
-
-          node.addEventListener("pointerdown", onPointerDown)
-          node.addEventListener("pointermove", onPointerMove)
-          node.addEventListener("pointerup", onPointerUp)
-          node.addEventListener("pointercancel", onPointerUp)
-          return () => {
-            node.removeEventListener("pointerdown", onPointerDown)
-            node.removeEventListener("pointermove", onPointerMove)
-            node.removeEventListener("pointerup", onPointerUp)
-            node.removeEventListener("pointercancel", onPointerUp)
-          }
-        }),
-        (cleanup) => Effect.sync(cleanup)
-      )
-    )
-)
-
 export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
-  ToggledTerminalDrawer: ($) =>
-    $.evolve({
-      terminalDrawerOpen: !$.model.terminalDrawerOpen
-    }),
-  ResizedTerminalDrawer: ($, { height }) =>
-    $.evolve({
-      terminalDrawerHeight: Math.max(160, Math.min(640, Math.round(height)))
-    }),
-  SentDrawerTerminalSelection: ($, payload) =>
-    $.run(SendDrawerSelectionCommand.make(payload)),
   ReceivedOutboxSnapshot: ($, { online, syncing, items }) =>
     $.evolve({
       outboxOnline: online,

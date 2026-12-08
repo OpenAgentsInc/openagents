@@ -9,7 +9,7 @@ export default defineStories({
   status: "stable",
   tokens: ["--oa-tile", "--oa-dock-tile", "--oa-hairline", "--oa-ink-primary", "--oa-ink-inverse", "--oa-ink-body"],
   args: {
-    value: control.select(["thread", "structure", "canvas", "changes", "files", "terminal"], "thread"),
+    value: control.select(["thread", "structure", "canvas", "changes", "files"], "thread"),
     size: control.select(["tile", "dock"], "tile")
   },
   render: (h, args, ctx) =>
@@ -21,8 +21,7 @@ export default defineStories({
         { value: "structure", icon: "rail", label: "Structure" },
         { value: "canvas", icon: "grid-dots", label: "Canvas" },
         { value: "changes", icon: "diff", label: "Changes" },
-        { value: "files", icon: "folder", label: "Files" },
-        { value: "terminal", icon: "terminal", label: "Terminal" }
+        { value: "files", icon: "folder", label: "Files" }
       ],
       value: args.value,
       size: args.size,

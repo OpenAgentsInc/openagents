@@ -476,7 +476,6 @@ function ensureRuntime(): DesktopRuntime {
     windowBus,
     authCoordinator: c.authCoordinator,
     authManager,
-    terminalManager: c.terminalManager,
     psionic,
     ergoLocal,
     qwen4Local,
@@ -584,9 +583,6 @@ function applyWorkingDirectory(rawPath: string): boolean {
   rt.logger.info("workspace", `Switched cwd to ${canonical}`)
   rt.windowBus.pushCwdStateToWeb()
   void rt.windowBus.refreshGitStatusAndPush().catch(() => undefined)
-  if (rt.terminalManager.isRunning()) {
-    void rt.terminalManager.restart(canonical).catch(() => undefined)
-  }
   rt.windowBus.focusWebInput()
   return true
 }
@@ -829,7 +825,6 @@ export function bootstrapDesktop(pendingDeepLinks: ReadonlyArray<string>): void 
     removeDesktopControlManifest(rt.desktopControlManifestPaths)
     rt.agentQControl.dispose()
     void Promise.allSettled([
-      rt.terminalManager.kill(),
       rt.localModels.dispose(),
       rt.ergoLocal.dispose(),
       rt.qwen4Local.dispose(),

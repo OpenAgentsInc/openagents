@@ -18,7 +18,6 @@ import type { AuthModeCoordinator } from "./authModeCoordinator.ts"
 import type { ClaudeDelegateManager } from "./delegates/claudeDelegateManager.ts"
 import type { ClaudeDelegateStatus } from "./delegates/claudeDelegateTypes.ts"
 import type { GitReviewSnapshot } from "./ide/git.ts"
-import type { DesktopTerminalManager } from "./ide/terminal.ts"
 import type { getDesktopLogger } from "./logging.ts"
 import type { DesktopLocalKeyManager } from "./localEncryptionKeyManager.ts"
 import type { LocalMemoryBridge } from "./localMemoryBridge.ts"
@@ -129,7 +128,6 @@ export interface DesktopRuntime {
   readonly windowBus: DesktopWindowBus
   readonly authCoordinator: AuthModeCoordinator
   readonly authManager: DesktopAuthManager
-  readonly terminalManager: DesktopTerminalManager
   readonly psionic: PsionicLocalModelManager
   readonly ergoLocal: ErgoLocalSupervisor
   readonly qwen4Local: Qwen4LocalSupervisor

@@ -329,7 +329,6 @@ describe("Desktop OpenAgents OS IPC & HostControlMcpBackend wiring", () => {
       getRecentCwds: () => [],
       authManager: { currentSession: null } as never,
       mcpStore: {} as never,
-      terminalManager: {} as never,
       windowBus: {} as never,
       getNotificationsEnabled: () => false,
       getEngine: () => null,

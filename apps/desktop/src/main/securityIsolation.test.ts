@@ -24,7 +24,6 @@ import {
   OutOfProcessComputerUseHelper,
   type ComputerUseEnvironmentSnapshot
 } from "./computer-use/computerUseGate.ts"
-import { DesktopTerminalManager } from "./ide/terminal.ts"
 import {
   buildMcpAppFrameDocument,
   DesktopMcpAppRegistry,
@@ -241,7 +240,7 @@ describe("Desktop Artifact & MCP UI Isolation, Worker PTY/Shell-Path & 5-Invaria
     })
   })
 
-  it("harvests login-shell PATH off-main-thread without blocking cold start and recovers cleanly when `pty-host` is SIGKILLed", async () => {
+  it("harvests login-shell PATH off-main-thread without blocking cold start", async () => {
     const startFast = performance.now()
     const fastEnv = getFastFallbackShellEnv()
     const fastElapsedMs = performance.now() - startFast
@@ -270,88 +269,6 @@ describe("Desktop Artifact & MCP UI Isolation, Worker PTY/Shell-Path & 5-Invaria
     // Proves main thread stayed responsive (event-loop timer ticked continuously while worker ran!)
     expect(timerTicksDuringWorker).toBeGreaterThanOrEqual(3)
     expect(resolvedSlow["PATH"]).toBeTruthy()
-
-    // Crash-isolated `pty-host` test + `SIGKILL` recovery + `<sessionsDir>/<sid>/terminals/` mirror
-    const ws = makeTempDir("oa-pty-ws-")
-    const sessionsDir = makeTempDir("oa-pty-sessions-")
-    const receivedChunks: Array<string> = []
-    let notifyData: (() => void) | null = null
-
-    const term = new DesktopTerminalManager(
-      ws,
-      {
-        onData: (chunk) => {
-          receivedChunks.push(chunk)
-          notifyData?.()
-        },
-        onStatus: () => {}
-      },
-      {
-        getSessionId: () => "ses_pty_test",
-        sessionsDir
-      }
-    )
-
-    try {
-      const waitForOutput = (substr: string, timeoutMs = 5_000): Promise<void> =>
-        new Promise((resolve, reject) => {
-          if (receivedChunks.join("").includes(substr)) {
-            resolve()
-            return
-          }
-          const deadline = setTimeout(() => {
-            notifyData = null
-            reject(new Error(`Timed out waiting for terminal output "${substr}"`))
-          }, timeoutMs)
-          notifyData = () => {
-            if (receivedChunks.join("").includes(substr)) {
-              clearTimeout(deadline)
-              notifyData = null
-              resolve()
-            }
-          }
-        })
-
-      await term.createTab(ws, "Build Shell")
-      const ping1 = await term.pingPtyHost()
-      expect(ping1.pong).toBe(true)
-      expect(ping1.pid).toBeGreaterThan(1)
-      expect(ping1.pid).not.toBe(process.pid)
-
-      await term.write("echo PTY_BEFORE_CRASH_OK\n")
-      await waitForOutput("PTY_BEFORE_CRASH_OK")
-
-      const mirrorFile = path.join(sessionsDir, "ses_pty_test", "terminals", "term-1.txt")
-      expect(fs.existsSync(mirrorFile)).toBe(true)
-      expect(fs.readFileSync(mirrorFile, "utf8")).toContain("PTY_BEFORE_CRASH_OK")
-
-      // Murder `pty-host` with SIGKILL — main process MUST NOT crash and MUST auto-recover!
-      process.kill(ping1.pid, "SIGKILL")
-
-      // Wait deterministically via `pingPtyHost` retry after old daemon closes
-      let ping2 = { pong: false, pid: ping1.pid }
-      for (let attempt = 0; attempt < 25; attempt++) {
-        try {
-          const candidate = await term.pingPtyHost()
-          if (candidate.pong && candidate.pid !== ping1.pid) {
-            ping2 = candidate
-            break
-          }
-        } catch {
-          // old process closing
-        }
-        await new Promise((r) => setTimeout(r, 40))
-      }
-      expect(ping2.pong).toBe(true)
-      expect(ping2.pid).not.toBe(ping1.pid)
-      expect(term.getPtyHostCrashCount()).toBeGreaterThanOrEqual(1)
-
-      await term.write("echo PTY_AFTER_RECOVERY_OK\n")
-      await waitForOutput("PTY_AFTER_RECOVERY_OK")
-      expect(fs.readFileSync(mirrorFile, "utf8")).toContain("PTY_AFTER_RECOVERY_OK")
-    } finally {
-      await term.kill()
-    }
   })
 
   it("deterministically refuses synthetic Computer Use actions across all 5 safety refusal invariants in out-of-process helper", async () => {

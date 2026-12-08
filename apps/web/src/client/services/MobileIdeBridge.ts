@@ -1,14 +1,13 @@
 /**
  * OpenAgents iOS & Android Mobile Cloud IDE Workbench Bridge (`window.__oaIdeBridge`).
  *
- * Thin native `MobileBridge` (`http.request` + `http.sseOpen`, haptics, Share Sheet, logout)
+ * Thin native `MobileBridge` (`http.request`, haptics, Share Sheet, logout)
  * transport adapter over `CloudIdeBridge.ts`.
  */
 import type { AppMessage } from "../OpenAgentsApp.ts"
 import {
   CLOUD_IDE_NEON_MODELS,
   createCloudIdeBridge,
-  createCloudIdeSseFrameParser,
   safeParseCloudJson,
   type CloudIdeTransport
 } from "./CloudIdeBridge.ts"
@@ -50,9 +49,6 @@ export const createMobileIdeBridge = (deps: MobileIdeBridgeDeps = {}): MobileIde
   const postAppNative = deps.postAppNative ?? (() => {})
   const getMeta = deps.getMeta ?? getInitialMobileMeta
 
-  const activeStreams = new Map<string, { feed: (chunk: string) => void; onClose: () => void }>()
-  let sseSeq = 0
-
   const transport: CloudIdeTransport = {
     requestJson: async (method, path, body) => {
       try {
@@ -71,35 +67,6 @@ export const createMobileIdeBridge = (deps: MobileIdeBridgeDeps = {}): MobileIde
         if (!res) return null
         return { status: res.status, json: safeParseCloudJson(res.body) }
       } catch {
-        return null
-      }
-    },
-    openSse: async (path, handlers) => {
-      sseSeq += 1
-      const streamId = `mobile_term_${sseSeq}_${handlers.tabId}`
-      activeStreams.set(streamId, {
-        feed: createCloudIdeSseFrameParser(handlers.onEvent),
-        onClose: handlers.onClose
-      })
-      try {
-        const res = await rpc<Record<string, unknown>>("http.sseOpen", {
-          streamId,
-          path,
-          headers: { accept: "text/event-stream" }
-        })
-        const status = Number(res?.["status"] ?? 200)
-        if (status < 200 || status >= 300) {
-          activeStreams.delete(streamId)
-          return null
-        }
-        return {
-          close: async () => {
-            if (!activeStreams.delete(streamId)) return
-            await rpc("http.sseClose", { streamId }).catch(() => undefined)
-          }
-        }
-      } catch {
-        activeStreams.delete(streamId)
         return null
       }
     }
@@ -157,19 +124,6 @@ export const createMobileIdeBridge = (deps: MobileIdeBridgeDeps = {}): MobileIde
         : null
     if (!payload) return
 
-    if (ev.topic === "http.sseChunk") {
-      activeStreams.get(String(payload["streamId"] ?? ""))?.feed(String(payload["chunk"] ?? ""))
-      return
-    }
-    if (ev.topic === "http.sseEnd" || ev.topic === "http.sseError") {
-      const sid = String(payload["streamId"] ?? "")
-      const entry = activeStreams.get(sid)
-      if (entry) {
-        activeStreams.delete(sid)
-        entry.onClose()
-      }
-      return
-    }
     if (ev.topic === "ide.event") {
       core.pushExternalIdeEvent(payload)
     }
@@ -186,7 +140,6 @@ export const createMobileIdeBridge = (deps: MobileIdeBridgeDeps = {}): MobileIde
     appendTranscriptMessage: core.appendTranscriptMessage,
     dispose: () => {
       unsubMobileEvents()
-      activeStreams.clear()
       core.dispose()
     }
   }

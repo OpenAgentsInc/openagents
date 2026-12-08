@@ -791,7 +791,7 @@ export const runArchitectureCheck = async (rootDir = process.cwd()) => {
         if (subpath.endsWith(".ts") && !abs.startsWith(uiPkgSrcDir)) {
           const rel = path.relative(rootDir, abs).replaceAll(path.sep, "/")
           violations.push(
-            `${rel}: deep wildcard import "${spec}" bypasses @openagentsinc/ui subpath exports (import from @openagentsinc/ui/{primitives,ai,tokens,icons,dom,contracts,composer,composer/prosemirror,workbench,desktop-kit,voice,terminal})`
+            `${rel}: deep wildcard import "${spec}" bypasses @openagentsinc/ui subpath exports (import from @openagentsinc/ui/{primitives,ai,tokens,icons,dom,contracts,composer,composer/prosemirror,workbench,desktop-kit,voice})`
           )
         }
         resolved = path.resolve(uiPkgSrcDir, subpath)
@@ -917,7 +917,6 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/src/client/components/Sidebar.ts": 1550,
   "packages/ui/src/DiffView.ts": 1576,
   "packages/shared/src/workspace-core.ts": 1560,
-  "apps/web/src/sandbox/pty-manager.ts": 1526,
   "apps/desktop/src/main/psionic/store.ts": 1505
 }
 

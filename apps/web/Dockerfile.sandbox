@@ -129,7 +129,6 @@ RUN CONVEX_VER="$(node -e 'const p = require("./package.root.json"); process.std
 COPY src/sandbox/convex-client.ts ./src/sandbox/convex-client.ts
 COPY src/sandbox/session-isolation.ts ./src/sandbox/session-isolation.ts
 COPY src/sandbox/workspace.ts ./src/sandbox/workspace.ts
-COPY src/sandbox/pty-manager.ts ./src/sandbox/pty-manager.ts
 COPY src/sandbox/preview-manager.ts ./src/sandbox/preview-manager.ts
 COPY src/sandbox/handoff.ts ./src/sandbox/handoff.ts
 COPY src/sandbox/providers.ts ./src/sandbox/providers.ts

@@ -14,23 +14,21 @@ import {
  *   1. `diff`
  *   2. `files`
  *   3. `file` (supports multiple open file tabs)
- *   4. `terminal`
- *   5. `preview`
- *   6. `pull-request`
- *   7. `side-chat` (`/side` and `/btw` side conversations)
- *   8. `activity` (session telemetry & turn checkpoints)
- *   9. `remote-session` (hosted SaaS / remote daemon session overview)
- *  10. `artifacts` (synced remote artifacts & outputs)
- *  11. `sources` (Knowledge/Reader mode ingested URLs, PDFs, arXiv papers & citations)
- *  12. `canvas` (Knowledge/Reader mode `html_render` multi-perspective visual explainers)
- *  13. `drafts` (Knowledge/Reader mode pending replies, notes & write-ups)
+ *   4. `preview`
+ *   5. `pull-request`
+ *   6. `side-chat` (`/side` and `/btw` side conversations)
+ *   7. `activity` (session telemetry & turn checkpoints)
+ *   8. `remote-session` (hosted SaaS / remote daemon session overview)
+ *   9. `artifacts` (synced remote artifacts & outputs)
+ *  10. `sources` (Knowledge/Reader mode ingested URLs, PDFs, arXiv papers & citations)
+ *  11. `canvas` (Knowledge/Reader mode `html_render` multi-perspective visual explainers)
+ *  12. `drafts` (Knowledge/Reader mode pending replies, notes & write-ups)
  */
 
 export const RIGHT_PANEL_TAB_KINDS = [
   "diff",
   "files",
   "file",
-  "terminal",
   "preview",
   "pull-request",
   "side-chat",
@@ -60,9 +58,7 @@ export const RightPanelTab = Schema.Struct({
   projectId: Schema.optional(Schema.String),
   repoSlug: Schema.optional(Schema.String),
   prNumber: Schema.optional(Schema.Number),
-  prProvider: Schema.optional(Schema.Literals(["github", "gitlab"])),
-  /** Optional terminal resource identifier. */
-  terminalId: Schema.optional(Schema.String)
+  prProvider: Schema.optional(Schema.Literals(["github", "gitlab"]))
 })
 export type RightPanelTab = typeof RightPanelTab.Type
 
@@ -100,7 +96,6 @@ export const fileBasename = (relativePath: string): string => {
 export const makeDefaultRightPanelTabs = (): ReadonlyArray<RightPanelTab> => [
   { id: "diff", kind: "diff", title: "Diff" },
   { id: "files", kind: "files", title: "Files" },
-  { id: "terminal", kind: "terminal", title: "Terminal" },
   { id: "preview", kind: "preview", title: "Preview" },
   { id: "activity", kind: "activity", title: "Activity" }
 ]
@@ -144,7 +139,7 @@ export interface ResolveAdaptiveWorkbenchOptions {
  *   with zero git/code chrome and zero broken local-disk queries.
  * - Full workspace runtimes (native, local ACP, Cloud Sandbox, or omitted
  *   capabilities in `"code"` mode) retain the complete workspace tabs (`Diff`,
- *   `Files`, `Terminal`, `Preview`, `Activity` + addable `Pull Request` & `Side Chat`).
+ *   `Files`, `Preview`, `Activity` + addable `Pull Request` & `Side Chat`).
  * - Hosted SaaS loops & non-repo daemons (`hasWorkspaceFs === false` or
  *   `hasDiffs === false && hasTerminal === false`) adapt cleanly to `Remote Session`,
  *   `Linked PR`, `Artifacts`, `Activity`, and `Side Chat`.
@@ -186,7 +181,7 @@ export const resolveAdaptiveWorkbenchTabs = (
     mode: "workspace",
     defaultTabs,
     defaultActiveTabId: "diff",
-    addableKinds: ["diff", "files", "terminal", "preview", "pull-request", "side-chat", "activity"],
+    addableKinds: ["diff", "files", "preview", "pull-request", "side-chat", "activity"],
     supportsLocalWorkspaceQueries: true
   }
 }
@@ -216,7 +211,6 @@ export const makeSingletonTab = (
   kind:
     | "diff"
     | "files"
-    | "terminal"
     | "preview"
     | "activity"
     | "remote-session"
@@ -230,8 +224,6 @@ export const makeSingletonTab = (
       return { id: "diff", kind: "diff", title: "Diff" }
     case "files":
       return { id: "files", kind: "files", title: "Files" }
-    case "terminal":
-      return { id: "terminal", kind: "terminal", title: "Terminal" }
     case "preview":
       return { id: "preview", kind: "preview", title: "Preview" }
     case "activity":
@@ -517,9 +509,9 @@ export const updateThreadRightPanelState = (
   }
 }
 
-/** Maps legacy InspectorTab values (`diffs | files | preview | terminal | activity`) to RightPanelTab ids. */
+/** Maps legacy InspectorTab values (`diffs | files | preview | activity`) to RightPanelTab ids. */
 export const legacyInspectorTabToRightPanelTab = (
-  tab: "diffs" | "files" | "preview" | "terminal" | "activity"
+  tab: "diffs" | "files" | "preview" | "activity"
 ): RightPanelTab => {
   switch (tab) {
     case "diffs":
@@ -528,8 +520,6 @@ export const legacyInspectorTabToRightPanelTab = (
       return makeSingletonTab("files")
     case "preview":
       return makeSingletonTab("preview")
-    case "terminal":
-      return makeSingletonTab("terminal")
     case "activity":
       return makeSingletonTab("activity")
   }
@@ -537,7 +527,7 @@ export const legacyInspectorTabToRightPanelTab = (
 
 export const rightPanelTabToLegacyInspectorTab = (
   tab: RightPanelTab | null
-): "diffs" | "files" | "preview" | "terminal" | "activity" => {
+): "diffs" | "files" | "preview" | "activity" => {
   if (!tab) return "diffs"
   switch (tab.kind) {
     case "diff":
@@ -547,8 +537,6 @@ export const rightPanelTabToLegacyInspectorTab = (
       return "files"
     case "preview":
       return "preview"
-    case "terminal":
-      return "terminal"
     case "activity":
     case "pull-request":
     case "side-chat":

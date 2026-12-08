@@ -321,7 +321,7 @@ export function createHapticCooldownGate(cooldownMs = 50): {
 
 // ── Shared Local Model, BYOK Endpoint & Typed Desktop IDE Invoke Contracts (#14325) ──
 
-export type DesktopIdeTab = "files" | "review" | "terminal" | "context"
+export type DesktopIdeTab = "files" | "review" | "context"
 
 export interface DesktopIdeInvokeRequest<
   TMethod extends string = string,
@@ -395,18 +395,6 @@ export type DesktopFilesIdeMethod =
   | "ideOpenInApp"
   | "idePickFolder"
   | "ideSwitchFolder"
-
-export type DesktopTerminalIdeMethod =
-  | "ideTermList"
-  | "ideTermCreate"
-  | "ideTermClose"
-  | "ideTermRename"
-  | "ideTermStart"
-  | "ideTermWrite"
-  | "ideTermInterrupt"
-  | "ideTermClear"
-  | "ideTermRestart"
-  | "ideTermResize"
 
 export type DesktopSessionIdeMethod =
   | "ideGetState"
@@ -506,7 +494,6 @@ export type DesktopIdeInvokeMethod =
   | DesktopProviderIdeMethod
   | DesktopGitIdeMethod
   | DesktopFilesIdeMethod
-  | DesktopTerminalIdeMethod
   | DesktopSessionIdeMethod
   | DesktopAuthIdeMethod
   | DesktopLocalModelIdeMethod

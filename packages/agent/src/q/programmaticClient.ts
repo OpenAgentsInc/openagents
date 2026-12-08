@@ -664,7 +664,6 @@ export async function createProgrammaticAgentQ(
         addDiffComment: async () => {
           throw new Error("addDiffComment is not supported in headless mode")
         },
-        getTerminalOutput: async () => ({ tabs: [] }),
         setTargetBranch: async () => ({ ok: true, targetBranch: "main" }),
         notifyUser: async () => ({ ok: true }),
         getAgentQLedger: async ({ sessionId }) =>

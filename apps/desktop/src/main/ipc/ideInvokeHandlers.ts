@@ -1,4 +1,4 @@
-// Firm reason: 6 (Typed Electron main IDE IPC invoke router delegating to domain ipc/{providers,git,files,terminal,session,auth} modules #14325).
+// Firm reason: 6 (Typed Electron main IDE IPC invoke router delegating to domain ipc/{providers,git,files,session,auth} modules #14325).
 import {
   validateIdeInvokePayload,
   type DesktopIdeInvokeRequest
@@ -12,7 +12,6 @@ import { handleProviderIdeInvoke, isProviderIdeMethod } from "./providers.ts"
 import { handleQwen4VizIdeInvoke, isQwen4VizIdeMethod } from "./qwen4VizIpc.ts"
 import { handleSessionIdeInvoke, isSessionIdeMethod } from "./session.ts"
 import { handleSplitRoutingIdeInvoke, isSplitRoutingIdeMethod } from "./splitRoutingIpc.ts"
-import { handleTerminalIdeInvoke, isTerminalIdeMethod } from "./terminal.ts"
 
 export type { IdeInvokeContext } from "./ipcTypes.ts"
 
@@ -60,9 +59,6 @@ export async function handleIdeInvokeWithContext(
   }
   if (isGitIdeMethod(method)) {
     return await handleGitIdeInvoke(ctx, method, params)
-  }
-  if (isTerminalIdeMethod(method)) {
-    return await handleTerminalIdeInvoke(ctx, method, params)
   }
   if (isAuthIdeMethod(method)) {
     return await handleAuthIdeInvoke(ctx, method, params)

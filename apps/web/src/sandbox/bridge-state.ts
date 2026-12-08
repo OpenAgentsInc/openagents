@@ -20,7 +20,6 @@ import type {
 } from "./bridge-types.ts"
 import { createSandboxConvexClient } from "./convex-client.ts"
 import { createPreviewManager } from "./preview-manager.ts"
-import { HostPtyManager } from "./pty-manager.ts"
 import { SessionIsolationManager } from "./session-isolation.ts"
 
 export const PORT = Number(process.env["PORT"] ?? process.env["OA_SANDBOX_BRIDGE_PORT"] ?? "8787")
@@ -198,10 +197,6 @@ export const desktopHostsCache = new Map<
   string,
   { readonly hosts: ReadonlyArray<ConnectedDesktopSummary>; readonly fetchedAtMs: number }
 >()
-
-export const sandboxPtyManager = new HostPtyManager({
-  plane: "cloud_sandbox"
-})
 
 let shuttingDownServer = false
 export const isShuttingDownServer = (): boolean => shuttingDownServer

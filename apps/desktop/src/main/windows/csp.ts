@@ -64,7 +64,7 @@ function normalizeOrigin(raw: string | undefined): ReadonlyArray<string> {
  * OpenAgents Desktop Electron renderer.
  *
  * Blocks inline `<script>` execution, `eval()`, and remote scripts while permitting
- * bundled ES modules (`'self'`), `ghostty-vt` WebAssembly (`'wasm-unsafe-eval'`),
+ * bundled ES modules (`'self'`), WebAssembly (`'wasm-unsafe-eval'`),
  * Tailwind/inline styles, local/blob/data media, and OpenAgents API / local daemon sockets.
  */
 export function buildDesktopRendererCsp(options?: DesktopCspOptions): string {

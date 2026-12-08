@@ -191,7 +191,6 @@ describe("Wave D3 (#14406) — Warm Antigravity ACP Router Pool, /mcp/q-context 
       addDiffComment: async () => {
         throw new Error("unused")
       },
-      getTerminalOutput: async () => ({ tabs: [] }),
       setTargetBranch: async () => ({ ok: true, targetBranch: "main" }),
       notifyUser: async () => ({ ok: true }),
       getAgentQLedger: async ({ sessionId }) => ({

@@ -178,7 +178,7 @@ Every product noun has one glyph and one name. The glyph is the same in navigati
 - **Critically damped only (`bounce: 0`):** `cubic-bezier(0.22, 1, 0.36, 1)` (swift exit, silent landing).
 - **Durations:** `140ms` hover/opacity shift · `220ms` sidebar slide / inspector reveal · `1100ms` active ring sweep.
 - **Presence Orb:** Smooth organic liquid-chrome deformation in pure black space; degrades to a calm breathing brushed torus ring under `prefers-reduced-motion: reduce`.
-- **Dim, don't cover:** An open menu or tree lowers the content behind it to `15%` opacity over `220ms`. It adds no scrim colour, blur or shadow.
+- **Dim, don't cover:** Only the full-screen navigation tree dims the page. When open it lowers the content behind it to `15%` opacity over `220ms`, with no scrim colour, blur or shadow. Menus and popovers don't dim the page.
 - **Skeleton fill:** New cards and rows arrive as a `--oa-surface-2` block that fades to content in `220ms`. They don't show a spinner.
 
 ---
@@ -242,7 +242,7 @@ Source: [REFERENCE-INTERFACE-STUDY.md](REFERENCE-INTERFACE-STUDY.md) §1.1.
 
 ### 5.9 Thread Views and the View Dock
 - **Dock:** A row of `GlyphTile`s above the composer on phone and at the right of the header on desktop. At most 6 tiles. The active tile is inverted.
-- **Views:** `Thread` (the stream), `Structure`, `Canvas`, `Changes`, `Files`, `Terminal`. Each replaces the content area. None opens a second column by default.
+- **Views:** `Thread` (the stream), `Structure`, `Canvas`, `Changes`, `Files`. Each replaces the content area. None opens a second column by default.
 - **Panel header:** Glyph, one word, `×`. Nothing else.
 - **Structure view:** An `ExecutionRail` of typed rows: `GlyphTile` on the rail, a type word in `--oa-ink-muted` (`Prompt`, `Plan`, `Edit`, `Test`, `PR`), then the content in `--oa-ink-primary`, truncated to one line, then `>`. Where the agent offered options, the rail curves into sub-nodes: `●` chosen, `○` not chosen. A dotted segment marks a gap of more than 10 minutes. `+ Branch` at the end forks the thread.
 - **Canvas view:** The same rows as cards on a dot grid, joined by `1px` elbows with an `8px` radius. Long content fades at the bottom of its card.

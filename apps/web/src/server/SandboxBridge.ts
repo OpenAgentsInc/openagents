@@ -82,12 +82,6 @@ import {
   type WorkspaceWriteFileResponse
 } from "@openagentsinc/shared/workspace.ts"
 import {
-  isPtyErrorCode,
-  type PtyPollResponse,
-  type PtyTerminalInfo,
-  type PtyTerminalListResponse
-} from "@openagentsinc/shared/pty-protocol.ts"
-import {
   probeWorkerAuth,
   resolveWorkerBin,
   spawnOaWorker,
@@ -98,7 +92,6 @@ import {
   probeOpenCodeAuth,
   spawnOpenCodeWorker
 } from "./OpenCodeWorkerProcess.ts"
-import { TerminalError } from "./TerminalService.ts"
 import { WorkspaceError } from "./WorkspaceService.ts"
 
 export type WorkerBackendMode = "remote_sandbox" | "local_worker" | "unattached"
@@ -232,52 +225,6 @@ export interface RemoteWorkspaceClient {
   ) => Effect.Effect<WorkspaceCheckpointRestoreResultCore, WorkspaceError>
 }
 
-export interface RemotePtyClient {
-  readonly listTerminals: (
-    sessionId: string
-  ) => Effect.Effect<PtyTerminalListResponse, TerminalError>
-  readonly createTerminal: (
-    sessionId: string,
-    opts?: {
-      readonly terminalId?: string | undefined
-      readonly label?: string | undefined
-      readonly cols?: number | undefined
-      readonly rows?: number | undefined
-      readonly splitParentId?: string | undefined
-    }
-  ) => Effect.Effect<PtyTerminalInfo, TerminalError>
-  readonly writeInput: (
-    sessionId: string,
-    terminalId: string,
-    data: string,
-    encoding?: "utf8" | "base64" | undefined
-  ) => Effect.Effect<PtyTerminalInfo, TerminalError>
-  readonly resizeTerminal: (
-    sessionId: string,
-    terminalId: string,
-    cols: number,
-    rows: number
-  ) => Effect.Effect<PtyTerminalInfo, TerminalError>
-  readonly clearTerminal: (
-    sessionId: string,
-    terminalId: string
-  ) => Effect.Effect<PtyTerminalInfo, TerminalError>
-  readonly closeTerminal: (
-    sessionId: string,
-    terminalId: string
-  ) => Effect.Effect<{ readonly closed: boolean }, TerminalError>
-  readonly pollEvents: (
-    sessionId: string,
-    terminalId: string,
-    opts?: { readonly afterSeq?: number | undefined; readonly waitMs?: number | undefined }
-  ) => Effect.Effect<PtyPollResponse, TerminalError>
-  readonly openStream: (
-    sessionId: string,
-    terminalId: string,
-    opts?: { readonly afterSeq?: number | undefined; readonly signal?: AbortSignal | undefined }
-  ) => Effect.Effect<Response, TerminalError>
-}
-
 export interface RemotePreviewClient {
   readonly discoverServers: (
     sessionId: string
@@ -374,7 +321,6 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
   readonly health: () => Effect.Effect<WorkerBackendHealth>
   readonly direct?: DirectRemoteCommands | undefined
   readonly workspace?: RemoteWorkspaceClient | undefined
-  readonly pty?: RemotePtyClient | undefined
   readonly preview?: RemotePreviewClient | undefined
   readonly handoff?: RemoteHandoffClient | undefined
   readonly attach: (opts: {
@@ -1317,64 +1263,6 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
         )
     }
 
-    const fetchPtyJson = <T>(
-      method: "GET" | "POST" | "DELETE",
-      urlPath: string,
-      body: unknown,
-      timeoutMs: number
-    ): Effect.Effect<T, TerminalError> =>
-      Effect.tryPromise({
-        try: async () => {
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), timeoutMs)
-          try {
-            const headers: Record<string, string> = {
-              accept: "application/json",
-              ...(body !== undefined ? { "content-type": "application/json" } : {}),
-              ...(config.token.length > 0 ? { "x-oa-sandbox-token": config.token } : {})
-            }
-            const res = await fetchFn(`${base}${urlPath}`, {
-              method,
-              headers,
-              ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-              signal: controller.signal
-            })
-            if (!res.ok) {
-              const rawText = await res.text().catch(() => "")
-              const parsedErr = parseBridgeErrorBody(rawText, `Sandbox PTY request failed (${res.status})`)
-              const message = parsedErr.message
-              const code = isPtyErrorCode(parsedErr.code) ? parsedErr.code : undefined
-              const status =
-                res.status >= 400 && res.status < 600
-                  ? res.status >= 500 && res.status !== 503 && res.status !== 504
-                    ? 503
-                    : res.status
-                  : 503
-              throw new TerminalError(
-                message,
-                status,
-                code ?? (status >= 500 ? "sandbox_unavailable" : "invalid_request")
-              )
-            }
-            return (await res.json()) as T
-          } finally {
-            clearTimeout(timer)
-          }
-        },
-        catch: (err) => {
-          if (err instanceof TerminalError) return err
-          const isAbort =
-            err instanceof Error && (err.name === "AbortError" || err.message.includes("aborted"))
-          return new TerminalError(
-            isAbort
-              ? "Cloud sandbox terminal request timed out."
-              : `Cloud sandbox bridge unreachable: ${err instanceof Error ? err.message : String(err)}`,
-            isAbort ? 504 : 503,
-            "sandbox_unavailable"
-          )
-        }
-      })
-
     const fetchPreviewJson = <T>(
       pathname: string,
       opts?: { readonly method?: "GET" | "POST" | "DELETE"; readonly body?: unknown; readonly timeoutMs?: number }
@@ -1426,104 +1314,6 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
           )
         }
       })
-
-    const ptyClient: RemotePtyClient = {
-      listTerminals: (sessionId) =>
-        fetchPtyJson<PtyTerminalListResponse>(
-          "GET",
-          `/sessions/${encodeURIComponent(sessionId)}/pty`,
-          undefined,
-          15_000
-        ),
-      createTerminal: (sessionId, opts) =>
-        fetchPtyJson<{ readonly terminal: PtyTerminalInfo }>(
-          "POST",
-          `/sessions/${encodeURIComponent(sessionId)}/pty`,
-          opts ?? {},
-          20_000
-        ).pipe(Effect.map((r) => r.terminal)),
-      writeInput: (sessionId, terminalId, data, encoding = "utf8") =>
-        fetchPtyJson<{ readonly terminal: PtyTerminalInfo }>(
-          "POST",
-          `/sessions/${encodeURIComponent(sessionId)}/pty/${encodeURIComponent(terminalId)}/input`,
-          { data, encoding },
-          10_000
-        ).pipe(Effect.map((r) => r.terminal)),
-      resizeTerminal: (sessionId, terminalId, cols, rows) =>
-        fetchPtyJson<{ readonly terminal: PtyTerminalInfo }>(
-          "POST",
-          `/sessions/${encodeURIComponent(sessionId)}/pty/${encodeURIComponent(terminalId)}/resize`,
-          { cols, rows },
-          10_000
-        ).pipe(Effect.map((r) => r.terminal)),
-      clearTerminal: (sessionId, terminalId) =>
-        fetchPtyJson<{ readonly terminal: PtyTerminalInfo }>(
-          "POST",
-          `/sessions/${encodeURIComponent(sessionId)}/pty/${encodeURIComponent(terminalId)}/clear`,
-          {},
-          10_000
-        ).pipe(Effect.map((r) => r.terminal)),
-      closeTerminal: (sessionId, terminalId) =>
-        fetchPtyJson<{ readonly closed: boolean }>(
-          "DELETE",
-          `/sessions/${encodeURIComponent(sessionId)}/pty/${encodeURIComponent(terminalId)}`,
-          undefined,
-          10_000
-        ),
-      pollEvents: (sessionId, terminalId, opts) => {
-        const qs = new URLSearchParams()
-        if (opts?.afterSeq !== undefined) qs.set("afterSeq", String(opts.afterSeq))
-        if (opts?.waitMs !== undefined) qs.set("waitMs", String(opts.waitMs))
-        const suffix = qs.toString()
-        return fetchPtyJson<PtyPollResponse>(
-          "GET",
-          `/sessions/${encodeURIComponent(sessionId)}/pty/${encodeURIComponent(terminalId)}/poll${suffix ? `?${suffix}` : ""}`,
-          undefined,
-          Math.max(15_000, (opts?.waitMs ?? 0) + 5_000)
-        )
-      },
-      openStream: (sessionId, terminalId, opts) =>
-        Effect.tryPromise({
-          try: async () => {
-            const qs = opts?.afterSeq !== undefined && opts.afterSeq > 0
-              ? `?afterSeq=${Math.floor(opts.afterSeq)}`
-              : ""
-            const res = await fetchFn(
-              `${base}/sessions/${encodeURIComponent(sessionId)}/pty/${encodeURIComponent(terminalId)}/stream${qs}`,
-              {
-                method: "GET",
-                headers: {
-                  accept: "text/event-stream",
-                  ...(config.token.length > 0 ? { "x-oa-sandbox-token": config.token } : {})
-                },
-                ...(opts?.signal ? { signal: opts.signal } : {})
-              }
-            )
-            if (!res.ok) {
-              const rawText = await res.text().catch(() => "")
-              let message = `Sandbox PTY stream failed (${res.status})`
-              let code: TerminalError["code"] = res.status === 404 ? "terminal_not_found" : "sandbox_unavailable"
-              try {
-                const parsed = JSON.parse(rawText) as { error?: unknown; code?: unknown }
-                if (typeof parsed.error === "string" && parsed.error.length > 0) message = parsed.error
-                if (isPtyErrorCode(parsed.code)) code = parsed.code
-              } catch {
-                if (rawText.trim().length > 0) message = rawText.slice(0, 240)
-              }
-              throw new TerminalError(message, res.status, code)
-            }
-            return res
-          },
-          catch: (err) =>
-            err instanceof TerminalError
-              ? err
-              : new TerminalError(
-                  `Cannot open cloud sandbox PTY stream: ${err instanceof Error ? err.message : String(err)}`,
-                  503,
-                  "sandbox_unavailable"
-                )
-        })
-    }
 
     const previewClient: RemotePreviewClient = {
       discoverServers: (sessionId) =>
@@ -1639,7 +1429,6 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
       mode: "remote_sandbox",
       direct: directCommands,
       workspace: workspaceClient,
-      pty: ptyClient,
       preview: previewClient,
       handoff: handoffClient,
       health: () =>

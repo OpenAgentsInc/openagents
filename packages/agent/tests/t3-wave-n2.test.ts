@@ -80,7 +80,6 @@ function makeStubHostBackend(workspacePath: string): HostControlMcpBackend {
       resolved: false,
       createdAtMs: 1
     }),
-    getTerminalOutput: async () => ({ tabs: [] }),
     setTargetBranch: async (input) => ({ ok: true, targetBranch: input.targetBranch }),
     notifyUser: async () => ({ ok: true }),
     runLocalCommand: async () => ({ approved: true, exitCode: 0, timedOut: false, output: "" })

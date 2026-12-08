@@ -3,19 +3,16 @@
  * Unified OpenAgents Cloud IDE Workbench Bridge (`window.__oaIdeBridge`).
  *
  * Implements the shared `invokeIde` / `onIdeEvent` state machine, preferences, permission rules,
- * workspace file tree/read/write, Git diff/branch/worktree/commit parsing, interactive PTY
- * terminal tab & SSE scrollback management, `/btw` side inference, conversation compaction,
+ * workspace file tree/read/write, Git diff/branch/worktree/commit parsing, `/btw` side inference, conversation compaction,
  * session fork/revert, and Markdown/diagnostics export across Web (`WebIdeBridge.ts`) and
- * Mobile (`MobileIdeBridge.ts`), parameterized over a `CloudIdeTransport` (`requestJson` + `openSse`).
+ * Mobile (`MobileIdeBridge.ts`), parameterized over a `CloudIdeTransport` (`requestJson`).
  */
 import {
   ALLOWED_MODEL_IDS,
   CLOUD_IDE_NEON_MODELS,
   DEFAULT_CLOUD_IDE_MODEL_ID,
   DEFAULT_PREFS,
-  MAX_TERM_SCROLLBACK,
   copyTextToClipboard,
-  createCloudIdeSseFrameParser,
   defaultCloudStorage,
   downloadJsonFile,
   encodeCloudQuery,
@@ -30,10 +27,7 @@ import {
   type CloudIdeModelSpec,
   type CloudIdePlatform,
   type CloudIdePrefs,
-  type CloudIdeSseHandlers,
-  type CloudIdeSseSubscription,
   type CloudIdeTransport,
-  type CloudTermTab,
   type CloudTranscriptActivity,
   type CloudTranscriptMessage,
   type SavedPermissionRule
@@ -43,7 +37,6 @@ export {
   CLOUD_IDE_NEON_MODELS,
   DEFAULT_CLOUD_IDE_MODEL_ID,
   copyTextToClipboard,
-  createCloudIdeSseFrameParser,
   defaultCloudStorage,
   downloadJsonFile,
   encodeCloudQuery,
@@ -57,8 +50,6 @@ export {
   type CloudIdeModelSpec,
   type CloudIdePlatform,
   type CloudIdePrefs,
-  type CloudIdeSseHandlers,
-  type CloudIdeSseSubscription,
   type CloudIdeTransport,
   type CloudTranscriptActivity,
   type CloudTranscriptMessage,
@@ -215,7 +206,7 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
         : DEFAULT_PREFS.selectedModel
       const rawTab = String(parsed["activePanelTab"] ?? DEFAULT_PREFS.activePanelTab)
       const activePanelTab: CloudIdePrefs["activePanelTab"] =
-        rawTab === "files" || rawTab === "review" || rawTab === "terminal" || rawTab === "context"
+        rawTab === "files" || rawTab === "review" || rawTab === "context"
           ? rawTab
           : DEFAULT_PREFS.activePanelTab
       return {
@@ -300,8 +291,6 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
     costUsd: 0
   }
   let recentTools: Array<{ name: string; command: string; ok: boolean; atMs: number }> = []
-  const termTabs = new Map<string, CloudTermTab>()
-  let activeTermId = ""
 
   if (config.syncPrefsOnBoot) {
     postAppNative({ method: "setModel", model: prefs.selectedModel })
@@ -311,95 +300,6 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
   const requireSessionId = (): string | null => {
     const trimmed = activeConversationId.trim()
     return trimmed.length > 0 ? trimmed : null
-  }
-
-  const serializeTermTabs = (): Array<Record<string, unknown>> =>
-    Array.from(termTabs.values()).map((t) => ({
-      id: t.id,
-      name: t.name,
-      running: t.running,
-      cwd: t.cwd,
-      shell: t.shell,
-      scrollback: t.scrollback
-    }))
-
-  const closeTermStream = async (tab: CloudTermTab): Promise<void> => {
-    tab.opening = false
-    const stream = tab.stream
-    if (!stream) return
-    tab.stream = null
-    try {
-      await stream.close()
-    } catch {
-      // ignore close errors
-    }
-  }
-
-  const closeAllTermStreams = (): void => {
-    for (const tab of termTabs.values()) {
-      void closeTermStream(tab)
-    }
-    termTabs.clear()
-    activeTermId = ""
-  }
-
-  const appendTermChunk = (tab: CloudTermTab, chunk: string): void => {
-    if (!chunk) return
-    const combined = tab.scrollback + chunk
-    tab.scrollback =
-      combined.length > MAX_TERM_SCROLLBACK
-        ? combined.slice(combined.length - MAX_TERM_SCROLLBACK)
-        : combined
-    emitIdeEvent({ kind: "term_data", tabId: tab.id, chunk })
-  }
-
-  const handleTermSseEvent = (tab: CloudTermTab, parsed: Record<string, unknown>): void => {
-    const evType = String(parsed["type"] ?? "")
-    if (evType === "output" || evType === "snapshot") {
-      const text =
-        typeof parsed["data"] === "string"
-          ? parsed["data"]
-          : typeof parsed["scrollback"] === "string"
-            ? parsed["scrollback"]
-            : ""
-      if (text) appendTermChunk(tab, text)
-    } else if (evType === "exit") {
-      tab.running = false
-      emitIdeEvent({
-        kind: "term_status",
-        status: {
-          tabId: tab.id,
-          name: tab.name,
-          running: false,
-          cwd: tab.cwd,
-          shell: tab.shell
-        }
-      })
-    }
-  }
-
-  const openTermStream = async (sessionId: string, tab: CloudTermTab): Promise<void> => {
-    if (tab.stream || tab.opening) return
-    tab.opening = true
-    const path = `/api/terminal/sessions/${encodeURIComponent(tab.id)}/stream${encodeCloudQuery({ sessionId })}`
-    try {
-      const sub = await transport.openSse(path, {
-        tabId: tab.id,
-        onEvent: (payload) => handleTermSseEvent(tab, payload),
-        onClose: () => {
-          void closeTermStream(tab)
-        }
-      })
-      if (!tab.opening || termTabs.get(tab.id) !== tab) {
-        if (sub) await sub.close()
-        return
-      }
-      tab.opening = false
-      tab.stream = sub
-    } catch {
-      tab.opening = false
-      tab.stream = null
-    }
   }
 
   const refreshGitState = async (): Promise<CachedGitState> => {
@@ -489,76 +389,6 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
     return cachedGit
   }
 
-  const refreshTermSessions = async (ensureOne: boolean): Promise<Array<Record<string, unknown>>> => {
-    const sid = requireSessionId()
-    if (!sid) return []
-    const listRes = await transport.requestJson(
-      "GET",
-      `/api/terminal/sessions${encodeCloudQuery({ sessionId: sid })}`
-    )
-    const listJson = listRes && listRes.status >= 200 && listRes.status < 300 ? listRes.json : null
-    const rawList = Array.isArray(listJson?.["terminals"]) ? listJson["terminals"] : []
-    const liveIds = new Set<string>()
-    for (const item of rawList) {
-      if (typeof item !== "object" || item === null) continue
-      const rec = item as Record<string, unknown>
-      const tid = String(rec["terminalId"] ?? rec["id"] ?? "")
-      if (!tid) continue
-      liveIds.add(tid)
-      const existing = termTabs.get(tid)
-      const tab: CloudTermTab = existing ?? {
-        id: tid,
-        name: String(rec["label"] ?? rec["name"] ?? `Terminal ${termTabs.size + 1}`),
-        running: String(rec["status"] ?? "running") === "running",
-        cwd: String(rec["cwd"] ?? workspaceCwd),
-        shell: String(rec["shell"] ?? "sh"),
-        scrollback: "",
-        stream: null,
-        opening: false
-      }
-      tab.running = String(rec["status"] ?? "running") === "running"
-      tab.cwd = String(rec["cwd"] ?? tab.cwd)
-      termTabs.set(tid, tab)
-      await openTermStream(sid, tab)
-    }
-    for (const [id, tab] of termTabs.entries()) {
-      if (!liveIds.has(id)) {
-        await closeTermStream(tab)
-        termTabs.delete(id)
-      }
-    }
-    if (ensureOne && termTabs.size === 0) {
-      const createRes = await transport.requestJson("POST", "/api/terminal/sessions", {
-        sessionId: sid,
-        label: "Terminal 1"
-      })
-      const createJson =
-        createRes && createRes.status >= 200 && createRes.status < 300 ? createRes.json : null
-      const info =
-        (createJson?.["terminal"] as Record<string, unknown> | undefined) ?? createJson
-      const tid = String(info?.["terminalId"] ?? info?.["id"] ?? "")
-      if (tid) {
-        const tab: CloudTermTab = {
-          id: tid,
-          name: String(info?.["label"] ?? "Terminal 1"),
-          running: true,
-          cwd: String(info?.["cwd"] ?? workspaceCwd),
-          shell: String(info?.["shell"] ?? "sh"),
-          scrollback: "",
-          stream: null,
-          opening: false
-        }
-        termTabs.set(tid, tab)
-        activeTermId = tid
-        await openTermStream(sid, tab)
-      }
-    }
-    if (!activeTermId || !termTabs.has(activeTermId)) {
-      activeTermId = Array.from(termTabs.keys())[0] ?? ""
-    }
-    return serializeTermTabs()
-  }
-
   const syncToolsFromMessages = (messages: ReadonlyArray<CloudTranscriptMessage>): void => {
     const tools: Array<{ name: string; command: string; ok: boolean; atMs: number }> = []
     for (const msg of messages) {
@@ -641,7 +471,6 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
     switch (method) {
       case "ideGetState": {
         const git = await refreshGitState()
-        const tabs = serializeTermTabs()
         return reply({
           ok: true,
           platform: host.platform,
@@ -662,8 +491,6 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
             usage: usageSnapshot,
             recentTools
           },
-          terminalTabs: tabs,
-          activeTerminalId: activeTermId,
           version: host.version,
           buildNumber: host.buildNumber,
           channel: host.channel,
@@ -694,7 +521,6 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
         if (
           params["activePanelTab"] === "files" ||
           params["activePanelTab"] === "review" ||
-          params["activePanelTab"] === "terminal" ||
           params["activePanelTab"] === "context"
         ) {
           next.activePanelTab = params["activePanelTab"]
@@ -949,112 +775,6 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
         })
       }
 
-      case "ideTermStart": {
-        const tabs = await refreshTermSessions(true)
-        return reply({ ok: true, tabs, activeTabId: activeTermId })
-      }
-
-      case "ideTermCreate": {
-        const sid = requireSessionId()
-        if (!sid) return reply({ ok: false, tabs: [], error: "Start a Cloud conversation first." })
-        const createRes = await transport.requestJson("POST", "/api/terminal/sessions", {
-          sessionId: sid,
-          label: `Terminal ${termTabs.size + 1}`
-        })
-        if (!createRes || createRes.status < 200 || createRes.status >= 300) {
-          return reply({
-            ok: false,
-            tabs: serializeTermTabs(),
-            error: extractCloudHttpError(createRes, "Could not start Cloud terminal")
-          })
-        }
-        const info =
-          (createRes.json?.["terminal"] as Record<string, unknown> | undefined) ?? createRes.json
-        const tid = String(info?.["terminalId"] ?? info?.["id"] ?? "")
-        if (tid) {
-          const tab: CloudTermTab = {
-            id: tid,
-            name: String(info?.["label"] ?? `Terminal ${termTabs.size + 1}`),
-            running: true,
-            cwd: String(info?.["cwd"] ?? workspaceCwd),
-            shell: String(info?.["shell"] ?? "sh"),
-            scrollback: "",
-            stream: null,
-            opening: false
-          }
-          termTabs.set(tid, tab)
-          activeTermId = tid
-          await openTermStream(sid, tab)
-          return reply({ ok: true, tab, tabs: serializeTermTabs(), activeTabId: tid })
-        }
-        return reply({ ok: true, tabs: serializeTermTabs(), activeTabId: activeTermId })
-      }
-
-      case "ideTermWrite": {
-        const sid = requireSessionId()
-        const tabId = String(params["tabId"] ?? activeTermId)
-        const data = String(params["data"] ?? "")
-        if (!sid || !tabId || !data) return reply({ ok: false })
-        const res = await transport.requestJson(
-          "POST",
-          `/api/terminal/sessions/${encodeURIComponent(tabId)}/input`,
-          { sessionId: sid, data }
-        )
-        return reply({ ok: Boolean(res && res.status >= 200 && res.status < 300) })
-      }
-
-      case "ideTermInterrupt": {
-        const sid = requireSessionId()
-        const tabId = String(params["tabId"] ?? activeTermId)
-        if (!sid || !tabId) return reply({ ok: false })
-        await transport.requestJson(
-          "POST",
-          `/api/terminal/sessions/${encodeURIComponent(tabId)}/input`,
-          { sessionId: sid, data: "\u0003" }
-        )
-        triggerHaptic("medium")
-        return reply({ ok: true })
-      }
-
-      case "ideTermClear": {
-        const sid = requireSessionId()
-        const tabId = String(params["tabId"] ?? activeTermId)
-        const tab = termTabs.get(tabId)
-        if (tab) tab.scrollback = ""
-        if (sid && tabId) {
-          await transport.requestJson(
-            "POST",
-            `/api/terminal/sessions/${encodeURIComponent(tabId)}/clear`,
-            { sessionId: sid }
-          )
-        }
-        return reply({ ok: true })
-      }
-
-      case "ideTermClose": {
-        const sid = requireSessionId()
-        const tabId = String(params["tabId"] ?? activeTermId)
-        const tab = termTabs.get(tabId)
-        if (tab) {
-          await closeTermStream(tab)
-          termTabs.delete(tabId)
-        }
-        if (sid && tabId) {
-          await transport.requestJson(
-            "DELETE",
-            `/api/terminal/sessions/${encodeURIComponent(tabId)}${encodeCloudQuery({ sessionId: sid })}`
-          )
-        }
-        activeTermId = Array.from(termTabs.keys())[0] ?? ""
-        return reply({ ok: true, tabs: serializeTermTabs(), activeTabId: activeTermId })
-      }
-
-      case "ideTermRestart": {
-        const tabId = String(params["tabId"] ?? activeTermId)
-        if (tabId) await invokeIde("ideTermClose", { tabId })
-        return invokeIde<T>("ideTermCreate", {})
-      }
-
       case "ideAskBtw": {
         const question = String(params["question"] ?? "")
         const res = await askCloudBtwInference(
@@ -1288,7 +1008,6 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
       if (trimmed === activeConversationId) return
       activeConversationId = trimmed
       usageSnapshot = { ...usageSnapshot, sessionId: trimmed }
-      closeAllTermStreams()
       cachedGit = {
         isGitRepo: false,
         branch: "",
@@ -1328,7 +1047,6 @@ export const createCloudIdeBridge = <P extends CloudIdePlatform = CloudIdePlatfo
       syncToolsFromMessages(next)
     },
     dispose: () => {
-      closeAllTermStreams()
       listeners.clear()
     }
   }

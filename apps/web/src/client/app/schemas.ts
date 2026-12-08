@@ -1329,8 +1329,7 @@ export type AppThreadViewName = typeof AppThreadViewName.Type
 /** The thread views this host backs. A view it cannot back has no tile. */
 export const AppThreadViewCaps = Schema.Struct({
   changes: Schema.Boolean,
-  files: Schema.Boolean,
-  terminal: Schema.Boolean
+  files: Schema.Boolean
 })
 export type AppThreadViewCaps = typeof AppThreadViewCaps.Type
 

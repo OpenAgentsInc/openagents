@@ -58,7 +58,7 @@ export default defineStories({
   group: "Screens",
   title: "DiffPanel",
   covers: ["DiffView", "GitActionsBar"],
-  spec: "COMPONENT-LIBRARY.md#429-code-surfaces-codeblock-diffview-terminalworkspace-fileeditor",
+  spec: "COMPONENT-LIBRARY.md#429-code-surfaces-codeblock-diffview-fileeditor",
   status: "draft",
   tokens: ["--oa-hairline", "--oa-hairline-subtle", "--oa-surface-0", "--oa-sem-ok", "--oa-sem-alert", "--oa-ink-muted"],
   args: {

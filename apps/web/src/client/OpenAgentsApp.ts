@@ -256,7 +256,7 @@ export const OpenAgentsApp = Html.component({
       preFocusSidebarOpen: true,
       threadView: "thread" as const,
       threadViewSplit: false,
-      threadViewCaps: { changes: false, files: false, terminal: false },
+      threadViewCaps: { changes: false, files: false },
       recentCollapsed: false,
       olderConversationsRevealed: 0,
       settingsOpen: false,

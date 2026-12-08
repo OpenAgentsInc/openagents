@@ -29,7 +29,6 @@
     "./desktop-kit": "./src/desktop-kit/index.ts",
     "./voice": "./src/voice/index.ts",
     "./slots": "./src/slots/SlotRegistry.ts",
-    "./terminal": "./src/terminal/index.ts",
     "./showcase": "./src/showcase/index.ts",
     "./library": "./src/library/index.ts",
     "./docs": "./src/docs/index.ts",

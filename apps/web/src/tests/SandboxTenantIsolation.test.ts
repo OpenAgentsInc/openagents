@@ -143,7 +143,7 @@ describe("Multi-Tenant Sandbox & Convex Authorization Isolation", () => {
     }
   })
 
-  it("live sandbox bridge enforces immutable account binding across all routes, blocks cwd sibling escapes, and scrubs secrets", async () => {
+  it("live sandbox bridge enforces immutable account binding across all routes and blocks cwd sibling escapes", async () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "oa-bridge-iso-"))
     const wsRoot = path.join(root, "workspace")
     const homesRoot = path.join(root, "homes")
@@ -211,7 +211,6 @@ describe("Multi-Tenant Sandbox & Convex Authorization Isolation", () => {
         bobPrepare,
         bobTurn,
         bobTree,
-        bobPty,
         bobPreview,
         bobHandoff,
         anonStream,
@@ -229,11 +228,6 @@ describe("Multi-Tenant Sandbox & Convex Authorization Isolation", () => {
           body: JSON.stringify({ accountId: "wos_user_bob", task: "steal files" })
         }),
         fetch(`${baseUrl}/sessions/sess-alice-1/workspace/tree`, { headers: bobHeaders }),
-        fetch(`${baseUrl}/sessions/sess-alice-1/pty`, {
-          method: "POST",
-          headers: bobHeaders,
-          body: JSON.stringify({})
-        }),
         fetch(`${baseUrl}/sessions/sess-alice-1/preview/servers`, { headers: bobHeaders }),
         fetch(`${baseUrl}/sessions/sess-alice-1/handoff/snapshot`, {
           method: "POST",
@@ -258,7 +252,6 @@ describe("Multi-Tenant Sandbox & Convex Authorization Isolation", () => {
       expect(bobPrepare.status).toBe(403)
       expect(bobTurn.status).toBe(403)
       expect(bobTree.status).toBe(403)
-      expect(bobPty.status).toBe(403)
       expect(bobPreview.status).toBe(403)
       expect(bobHandoff.status).toBe(403)
       expect(anonStream.status).toBe(403)
@@ -277,66 +270,6 @@ describe("Multi-Tenant Sandbox & Convex Authorization Isolation", () => {
       expect(bobEscape.status).toBe(200)
       const bobEscapeJson = (await bobEscape.json()) as { cwd: string }
       expect(bobEscapeJson.cwd).toBe(path.join(wsRoot, "sess-bob-1"))
-
-      // 5. Alice's PTY receives isolated HOME/TMPDIR and ZERO bridge secrets
-      const ptyRes = await fetch(`${baseUrl}/sessions/sess-alice-1/pty`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-oa-sandbox-token": token,
-          "x-oa-account-id": "wos_user_alice"
-        },
-        body: JSON.stringify({ label: "iso-check" })
-      })
-      expect(ptyRes.status).toBe(201)
-      const ptyJson = (await ptyRes.json()) as { terminal: { terminalId: string } }
-      const tid = ptyJson.terminal.terminalId
-
-      await fetch(`${baseUrl}/sessions/sess-alice-1/pty/${encodeURIComponent(tid)}/input`, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          "x-oa-sandbox-token": token,
-          "x-oa-account-id": "wos_user_alice"
-        },
-        body: JSON.stringify({
-          data: "printf 'ISO_HOME=%s ISO_TOK=%s ISO_INT=%s\\n' \"$HOME\" \"${OA_SANDBOX_BRIDGE_TOKEN:-NONE}\" \"${OA_CONVEX_INTERNAL_SECRET:-NONE}\"\n"
-        })
-      })
-
-      let output = ""
-      const pollDeadline = Date.now() + 8_000
-      // arch-allow-timer: real OS PTY child process output synchronization
-      while (Date.now() < pollDeadline && !output.includes("ISO_INT=NONE")) {
-        const snapRes = await fetch(
-          `${baseUrl}/sessions/sess-alice-1/pty/${encodeURIComponent(tid)}`,
-          {
-            headers: {
-              "x-oa-sandbox-token": token,
-              "x-oa-account-id": "wos_user_alice"
-            }
-          }
-        )
-        const snap = (await snapRes.json()) as { history?: string }
-        output = snap.history ?? ""
-        if (!output.includes("ISO_INT=NONE")) {
-          // arch-allow-timer: bounded 150ms wait for real PTY shell stdout flush
-          await new Promise((r) => setTimeout(r, 150))
-        }
-      }
-      expect(output).toContain(`ISO_HOME=${path.join(homesRoot, "sess-alice-1")}`)
-      expect(output).toContain("ISO_TOK=NONE")
-      expect(output).toContain("ISO_INT=NONE")
-      expect(output).not.toContain(token)
-      expect(output).not.toContain("should-never-leak-internal-secret")
-
-      await fetch(`${baseUrl}/sessions/sess-alice-1/pty/${encodeURIComponent(tid)}`, {
-        method: "DELETE",
-        headers: {
-          "x-oa-sandbox-token": token,
-          "x-oa-account-id": "wos_user_alice"
-        }
-      })
     } finally {
       if (child && child.exitCode === null) {
         child.kill("SIGKILL")

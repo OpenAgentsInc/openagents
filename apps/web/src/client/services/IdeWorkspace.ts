@@ -2,7 +2,7 @@
  * The workspace of a thread, read through the IDE bridge.
  *
  * The desktop and phone app shell has no `/api/workspace` origin. Its host
- * exposes one bridge (`invokeIde`) with git, file and terminal methods:
+ * exposes one bridge (`invokeIde`) with git and file methods:
  * Electron answers from the folder on this machine, the web and phone bridges
  * answer from the cloud sandbox. These adapters turn the bridge's answers into
  * the shapes the thread views already read, so Changes and Files are the same
@@ -130,13 +130,11 @@ export const IdeWorkspaceQueries = Layer.mergeAll(
 export interface IdeThreadCapabilities {
   readonly changes: boolean
   readonly files: boolean
-  readonly terminal: boolean
 }
 
 export const NO_IDE_THREAD_CAPABILITIES: IdeThreadCapabilities = {
   changes: false,
-  files: false,
-  terminal: false
+  files: false
 }
 
 const answers = (method: string, params: Record<string, unknown> = {}): Promise<boolean> =>
@@ -152,12 +150,9 @@ const answers = (method: string, params: Record<string, unknown> = {}): Promise<
 export const probeIdeThreadCapabilities = async (): Promise<IdeThreadCapabilities> => {
   const bridge = getAppIdeBridge()
   if (bridge?.invokeIde === undefined) return NO_IDE_THREAD_CAPABILITIES
-  // The terminal view is wired to the PTY of this machine only.
-  const localPty = bridge.platform === undefined || bridge.platform === "electron"
-  const [changes, files, terminal] = await Promise.all([
+  const [changes, files] = await Promise.all([
     answers("ideGitStatus"),
-    answers("ideListDir", { relDir: "" }),
-    localPty ? answers("ideTermList") : Promise.resolve(false)
+    answers("ideListDir", { relDir: "" })
   ])
-  return { changes, files, terminal }
+  return { changes, files }
 }

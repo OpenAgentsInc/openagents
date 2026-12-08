@@ -1,7 +1,7 @@
 /**
  * Authenticated Thread Hygiene, Side-Chat (`/side` & `/btw`), and Global Full-Text Search routes:
  * - `POST /api/sessions/:id/fork` — Fork conversation from any turn or assistant message
- * - `POST /api/sessions/:id/settle` — Settle / unsettle thread & close idle PTY terminals
+ * - `POST /api/sessions/:id/settle` — Settle / unsettle thread
  * - `POST /api/sessions/:id/snooze` — Snooze (preset / custom timestamp) or wake thread
  * - `POST /api/sessions/:id/archive` — Archive or restore thread
  * - `POST /api/sessions/:id/read` — Mark thread read or unread
@@ -32,7 +32,6 @@ import { ProjectWorkspaceStore } from "../ProjectWorkspaceStore.ts"
 import { EventStoreError, SessionEventStore } from "../SessionEventStore.ts"
 import { SyncTokenService } from "../SyncTokenService.ts"
 import { TeamProjectStore } from "../TeamProjectStore.ts"
-import { TerminalService } from "../TerminalService.ts"
 import { declareRoute, type DeclaredRouteSpec } from "./routeAuth.ts"
 
 const ROUTE_FORK: DeclaredRouteSpec = {
@@ -46,7 +45,7 @@ const ROUTE_SETTLE: DeclaredRouteSpec = {
   method: "POST",
   path: "/api/sessions/:id/settle",
   authScope: "authenticated",
-  summary: "Settle or unsettle a conversation, toggle auto-settle opt-out, and close idle PTY terminals on settle"
+  summary: "Settle or unsettle a conversation, and toggle auto-settle opt-out"
 }
 
 const ROUTE_SNOOZE: DeclaredRouteSpec = {
@@ -205,27 +204,6 @@ const SETTINGS_CATALOG: ReadonlyArray<SettingsCatalogEntry> = [
   }
 ]
 
-const closeIdleSessionTerminals = (
-  terminalService: typeof TerminalService.Service,
-  sessionId: string
-): Effect.Effect<ReadonlyArray<string>> =>
-  Effect.gen(function*() {
-    if (!terminalService.attached) return []
-    const listed = yield* terminalService
-      .listTerminals(sessionId)
-      .pipe(Effect.catch(() => Effect.succeed({ sessionId, terminals: [] })))
-    const closedIds: Array<string> = []
-    for (const term of listed.terminals) {
-      if (term.status === "exited" || term.status === "running") {
-        const res = yield* terminalService
-          .closeTerminal(sessionId, term.terminalId)
-          .pipe(Effect.catch(() => Effect.succeed({ closed: false })))
-        if (res.closed) closedIds.push(term.terminalId)
-      }
-    }
-    return closedIds
-  })
-
 const buildParentContextSummary = (
   title: string,
   events: ReadonlyArray<Parameters<typeof foldCloudEventsToSnapshot>[2][number]>
@@ -253,7 +231,6 @@ export const ThreadHygieneRoutes = HttpRouter.addAll(
     const store = yield* SessionEventStore
     const teamProjectStore = yield* TeamProjectStore
     const projectWorkspaceStore = yield* ProjectWorkspaceStore
-    const terminalService = yield* TerminalService
 
     const authenticate = (
       req: HttpServerRequest.HttpServerRequest
@@ -344,14 +321,9 @@ export const ThreadHygieneRoutes = HttpRouter.addAll(
             ...(autoSettleOptOut !== undefined ? { autoSettleOptOut } : {})
           })
 
-          const closedTerminalIds = settled
-            ? yield* closeIdleSessionTerminals(terminalService, sessionId)
-            : []
-
           return yield* jsonResponse({
             conversation: updated,
-            settled,
-            closedTerminalIds
+            settled
           })
         }).pipe(Effect.catch(mapAnyError))
       ),
@@ -408,13 +380,9 @@ export const ThreadHygieneRoutes = HttpRouter.addAll(
             archived,
             archivedAtMs: archived ? now : null
           })
-          const closedTerminalIds = archived
-            ? yield* closeIdleSessionTerminals(terminalService, sessionId)
-            : []
           return yield* jsonResponse({
             conversation: updated,
-            archived,
-            closedTerminalIds
+            archived
           })
         }).pipe(Effect.catch(mapAnyError))
       ),
@@ -477,16 +445,7 @@ export const ThreadHygieneRoutes = HttpRouter.addAll(
                 ...(nowMs !== undefined ? { nowMs } : {})
               })
 
-          const closedTerminalsByConversation: Record<string, ReadonlyArray<string>> = {}
-          for (const convId of result.settledConversationIds) {
-            const closed = yield* closeIdleSessionTerminals(terminalService, convId)
-            if (closed.length > 0) closedTerminalsByConversation[convId] = closed
-          }
-
-          return yield* jsonResponse({
-            ...result,
-            closedTerminalsByConversation
-          })
+          return yield* jsonResponse(result)
         }).pipe(Effect.catch(mapAnyError))
       ),
 

@@ -1,4 +1,4 @@
-// Firm reason: 6 (Electron main HostControlMcpBackend wiring git worktrees, diff comments, terminal output, cross-harness sessions, and paired-Mac RunLocalCommand #14345).
+// Firm reason: 6 (Electron main HostControlMcpBackend wiring git worktrees, diff comments, cross-harness sessions, and paired-Mac RunLocalCommand #14345).
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import fs from "node:fs"
@@ -20,7 +20,6 @@ import {
 } from "@openagentsinc/agent"
 import type { DesktopAuthManager } from "../auth.ts"
 import { createGitWorktree, getGitFileDiff, getGitReviewSnapshot, listGitWorktreesAndBranches } from "../ide/git.ts"
-import type { DesktopTerminalManager } from "../ide/terminal.ts"
 import { showBackgroundNotification } from "../native.ts"
 import type { DesktopWindowBus } from "../windows/windowBus.ts"
 import type { DesktopMcpAndReviewStore } from "./desktopMcpStore.ts"
@@ -32,7 +31,6 @@ export interface DesktopHostControlBackendDeps {
   readonly getRecentCwds: () => ReadonlyArray<string>
   readonly authManager: DesktopAuthManager
   readonly mcpStore: DesktopMcpAndReviewStore
-  readonly terminalManager: DesktopTerminalManager
   readonly windowBus: DesktopWindowBus
   readonly getNotificationsEnabled: () => boolean
   readonly getEngine: () => OpenAgentsEngine | null
@@ -625,22 +623,6 @@ export function createDesktopHostControlBackend(
         comments: deps.mcpStore.listDiffComments({ repoRoot })
       })
       return created
-    },
-
-    async getTerminalOutput(input) {
-      const maxChars = Math.min(32_000, Math.max(256, input.maxChars ?? 8_000))
-      const tabs = deps.terminalManager.listTabs()
-      const scrollback = deps.terminalManager.getScrollback().slice(-maxChars)
-      const activeId = deps.terminalManager.getActiveTabId()
-      const filtered = input.tabId ? tabs.filter((t) => t.id === input.tabId) : tabs
-      return {
-        tabs: filtered.map((t) => ({
-          id: t.id,
-          name: t.name,
-          running: t.running,
-          output: t.id === activeId ? scrollback : ""
-        }))
-      }
     },
 
     async setTargetBranch(input) {

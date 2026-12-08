@@ -23,7 +23,6 @@ import { createAuthModeCoordinator } from "./authModeCoordinator.ts"
 import type { DesktopRuntime } from "./desktopRuntime.ts"
 import { getGitReviewSnapshot } from "./ide/git.ts"
 import { mcpTokenSecretKey } from "./ipc/antigravityAndMcpIpc.ts"
-import { DesktopTerminalManager } from "./ide/terminal.ts"
 import { getDesktopLogger } from "./logging.ts"
 import { DesktopLocalKeyManager } from "./localEncryptionKeyManager.ts"
 import { createLocalMemoryBridge } from "./localMemoryBridge.ts"
@@ -326,15 +325,6 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
   hostSwarmSyncRef = desktopHostSwarmSync
   desktopHostSwarmSync.start()
 
-  const terminalManager = new DesktopTerminalManager(
-    persistedCwd.cwd,
-    {
-      onData: (chunk, tabId) => windowBus.pushIdeEventToWeb({ kind: "term_data", tabId, chunk }),
-      onStatus: (status) => windowBus.pushIdeEventToWeb({ kind: "term_status", status })
-    },
-    { getSessionId: () => opts.getRuntime()?.engine.getDiagnostics().activeSessionId ?? null }
-  )
-
   const coworkVmManager = new CoworkVmManager()
 
   const detachedRunner = new DetachedAgentRunnerClient({
@@ -491,7 +481,6 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
       getRecentCwds: () => opts.getRuntime()?.recentCwds ?? persistedCwd.recentCwds,
       authManager,
       mcpStore,
-      terminalManager,
       windowBus,
       getNotificationsEnabled: () => getCurrentPrefs().notificationsEnabled,
       getEngine: opts.getEngine,
@@ -560,7 +549,6 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     dictation,
     qwen4TelemetryHub,
     qwen4Popout,
-    terminalManager,
     coworkVmManager,
     claudeDelegate,
     antigravityDelegate,
@@ -609,13 +597,6 @@ export async function exportDesktopRuntimeDiagnostics(
       psionic: psionicDiag,
       openAgentsOs,
       updater: getUpdateSnapshot(),
-      terminalTabs: rt.terminalManager.listTabs().map((t) => ({
-        id: t.id,
-        name: t.name,
-        running: t.running,
-        cwd: t.cwd,
-        shell: t.shell
-      })),
       logs: rt.logger.getRecentEntries()
     }),
     outputPath ? { outputPath, reveal: false } : undefined

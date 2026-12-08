@@ -222,8 +222,6 @@ export const AppModel = Schema.Struct({
   /** Doc open inside the docked thread Doc side panel, or null for the team list. */
   threadDocId: Schema.NullOr(Schema.String),
   lastAutoOpenedDocKey: Schema.NullOr(Schema.String),
-  terminalDrawerOpen: Schema.Boolean,
-  terminalDrawerHeight: Schema.Number,
   previewMiniPlayerOpen: Schema.Boolean,
   previewSession: Schema.NullOr(PreviewSessionSnapshotSchema),
   paletteOpen: Schema.Boolean,
@@ -344,15 +342,6 @@ export const AppMessage = UiSchema.TaggedEnum({
   ToggledThreadViewSplit: {},
   OpenedThreadDoc: { docId: Schema.NullOr(Schema.String) },
   OpenedStructurePoint: { messageId: Schema.String, messageIndex: Schema.Number },
-  ToggledTerminalDrawer: {},
-  ResizedTerminalDrawer: { height: Schema.Number },
-  SentDrawerTerminalSelection: {
-    terminalId: Schema.String,
-    terminalLabel: Schema.String,
-    text: Schema.String,
-    lineStart: Schema.Number,
-    lineEnd: Schema.Number
-  },
   ToggledFloatingPreview: {
     floating: Schema.Boolean,
     session: Schema.NullOr(PreviewSessionSnapshotSchema)
@@ -751,8 +740,6 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     threadViewSplit: false,
     threadDocId: null,
     lastAutoOpenedDocKey: null,
-    terminalDrawerOpen: false,
-    terminalDrawerHeight: 260,
     previewMiniPlayerOpen: false,
     previewSession: null,
     paletteOpen: false,

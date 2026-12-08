@@ -778,29 +778,7 @@
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
-/* Monochrome terminal & preview selection ContextChips */
-.oa-composer-context-chips {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.375rem;
-  padding: 0.625rem 0.875rem 0;
-}
-
-.oa-composer-context-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.375rem;
-  max-width: 100%;
-  padding: 0.1875rem 0.375rem 0.1875rem 0.5rem;
-  border-radius: 0.5rem;
-  border: 1px solid var(--color-border-default);
-  background-color: var(--oa-composer-accent);
-  color: var(--color-text-primary);
-  font-size: 0.75rem;
-  line-height: 1.25;
-}
-
+/* Context chip image thumbnail */
 .oa-composer-context-chip-thumb {
   width: 1.25rem;
   height: 1.25rem;
@@ -808,25 +786,6 @@
   object-fit: cover;
   border: 1px solid var(--color-border-subtle);
   flex-shrink: 0;
-}
-
-.oa-composer-context-chip-remove {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 1.125rem;
-  height: 1.125rem;
-  border-radius: 9999px;
-  border: 0;
-  background: transparent;
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  padding: 0;
-}
-
-.oa-composer-context-chip-remove:hover {
-  background-color: var(--oa-composer-accent-strong);
-  color: var(--color-text-primary);
 }
 
 /* ==========================================================================

@@ -20,7 +20,6 @@ import {
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SyncTokenService } from "../server/SyncTokenService.ts"
 import { TeamProjectStore } from "../server/TeamProjectStore.ts"
-import { TerminalService } from "../server/TerminalService.ts"
 import {
   DEFAULT_KEYBINDING_DESCRIPTORS,
   evaluateWhenExpression,
@@ -64,59 +63,6 @@ const modules: Record<string, () => Promise<unknown>> = {
 }
 
 const makeRouteHarness = () => {
-  const closedTerminals: Array<{ readonly sessionId: string; readonly terminalId: string }> = []
-  const terminalsBySession = new Map<
-    string,
-    Array<{ readonly terminalId: string; readonly status: "running" | "exited" }>
-  >()
-
-  const terminalStub = TerminalService.of({
-    attached: true,
-    root: "/workspace",
-    listTerminals: (sessionId) =>
-      Effect.succeed({
-        sessionId,
-        plane: "local" as const,
-        terminals: (terminalsBySession.get(sessionId) ?? []).map((t) => ({
-          terminalId: t.terminalId,
-          sessionId,
-          label: t.terminalId,
-          title: t.terminalId,
-          cwd: "/workspace",
-          shell: "/bin/sh",
-          pid: 1234,
-          cols: 80,
-          rows: 24,
-          status: t.status,
-          exitCode: t.status === "exited" ? 0 : null,
-          signal: null,
-          createdAtMs: 1000,
-          lastActivityMs: 1000,
-          lastOutputAtMs: 1000,
-          seq: 1,
-          plane: "local" as const
-        }))
-      }),
-    createTerminal: () => Effect.die("unused"),
-    getSnapshot: () => Effect.die("unused"),
-    writeInput: () => Effect.die("unused"),
-    resizeTerminal: () => Effect.die("unused"),
-    clearTerminal: () => Effect.die("unused"),
-    closeTerminal: (sessionId, terminalId) =>
-      Effect.sync(() => {
-        closedTerminals.push({ sessionId, terminalId })
-        const list = terminalsBySession.get(sessionId) ?? []
-        terminalsBySession.set(
-          sessionId,
-          list.filter((t) => t.terminalId !== terminalId)
-        )
-        return { closed: true }
-      }),
-    pollEvents: () => Effect.die("unused"),
-    subscribe: () => Effect.die("unused"),
-    disposeAll: () => Effect.void
-  })
-
   const storeLayer = SessionEventStore.layerMemory
   const teamLayer = TeamProjectStore.layerMemory
   const workspaceLayer = ProjectWorkspaceStore.layerMemory.pipe(Layer.provideMerge(teamLayer))
@@ -125,11 +71,10 @@ const makeRouteHarness = () => {
     SyncTokenService.layer(),
     storeLayer,
     workspaceLayer,
-    Layer.succeed(TerminalService, terminalStub),
     HttpServer.layerServices
   )
 
-  return { servicesLayer, closedTerminals, terminalsBySession }
+  return { servicesLayer }
 }
 
 describe("Issue #34: Thread Hygiene, Multi-Tab Right Panel, Side Chats, Search & Keybindings", () => {
@@ -143,9 +88,9 @@ describe("Issue #34: Thread Hygiene, Multi-Tab Right Panel, Side Chats, Search &
     expect(crons.cronJobs["auto-settle inactive conversations"]).toBeDefined()
   })
 
-  it.effect("supports fork, settle (closing idle PTYs), snooze presets + auto-wake, archive, unread, side-chat promote & full-text search over HTTP", () =>
+  it.effect("supports fork, settle, snooze presets + auto-wake, archive, unread, side-chat promote & full-text search over HTTP", () =>
     Effect.gen(function*() {
-      const { servicesLayer, closedTerminals, terminalsBySession } = makeRouteHarness()
+      const { servicesLayer } = makeRouteHarness()
 
       const program = Effect.gen(function*() {
         const auth = yield* Auth
@@ -153,15 +98,13 @@ describe("Issue #34: Thread Hygiene, Multi-Tab Right Panel, Side Chats, Search &
         const store = yield* SessionEventStore
         const teams = yield* TeamProjectStore
         const wsStore = yield* ProjectWorkspaceStore
-        const terminalService = yield* TerminalService
 
         const sharedLayer = Layer.mergeAll(
           Layer.succeed(Auth, auth),
           Layer.succeed(SyncTokenService, syncTokens),
           Layer.succeed(SessionEventStore, store),
           Layer.succeed(TeamProjectStore, teams),
-          Layer.succeed(ProjectWorkspaceStore, wsStore),
-          Layer.succeed(TerminalService, terminalService)
+          Layer.succeed(ProjectWorkspaceStore, wsStore)
         )
         const { handler, dispose } = HttpRouter.toWebHandler(
           Layer.mergeAll(ThreadHygieneRoutes, HttpServer.layerServices).pipe(
@@ -291,11 +234,7 @@ describe("Issue #34: Thread Hygiene, Multi-Tab Right Panel, Side Chats, Search &
         expect(wokenConv?.snoozedUntilMs).toBeUndefined()
         expect(wokenConv?.unread).toBe(true)
 
-        // 4. Settle thread closes attached PTY terminals
-        terminalsBySession.set(mainConv.id, [
-          { terminalId: "pty_idle_1", status: "running" },
-          { terminalId: "pty_exited_2", status: "exited" }
-        ])
+        // 4. Settle thread
         const settleRes = yield* Effect.promise(() =>
           handler(
             new Request(`http://localhost/api/sessions/${mainConv.id}/settle`, {
@@ -308,11 +247,8 @@ describe("Issue #34: Thread Hygiene, Multi-Tab Right Panel, Side Chats, Search &
         expect(settleRes.status).toBe(200)
         const settleBody = (yield* Effect.promise(() => settleRes.json())) as {
           readonly settled: boolean
-          readonly closedTerminalIds: ReadonlyArray<string>
         }
         expect(settleBody.settled).toBe(true)
-        expect(settleBody.closedTerminalIds).toEqual(["pty_idle_1", "pty_exited_2"])
-        expect(closedTerminals.length).toBe(2)
 
         // 5. Auto-settle inactive threads respects autoSettleOptOut
         const oldConv = yield* store.createConversation("dev-local", {

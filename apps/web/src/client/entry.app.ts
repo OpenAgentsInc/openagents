@@ -28,7 +28,6 @@ import {
   VerifyAppMagicAuth
 } from "./OpenAgentsApp.ts"
 import { installDesktopHost } from "./services/DesktopHost.ts"
-import { installIdeTerminalTransport } from "./services/IdeTerminalTransport.ts"
 import {
   installViewportScrollRestoration,
   installWindowRefocusGuard
@@ -87,9 +86,6 @@ const installKeyboardShortcuts = () => {
 const webIdeBridge = installWebIdeBridgeIfBrowser({
   postAppNative: (msg) => postNativeMessage(msg)
 })
-
-// On the desktop the Terminal view talks to the PTY tabs behind the IDE bridge.
-installIdeTerminalTransport()
 
 const AppSetConversationLayer = SetAppConversation.toLayer(({ conversationId }) =>
   Effect.sync(() => {

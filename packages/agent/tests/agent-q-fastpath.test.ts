@@ -460,7 +460,6 @@ describe("Agent Q Fast-Path & Reflex Response System (Waves F0–F5)", () => {
           addDiffComment: async () => {
             throw new Error("unused")
           },
-          getTerminalOutput: async () => ({ tabs: [] }),
           setTargetBranch: async () => ({ ok: true, targetBranch: "main" }),
           notifyUser: async () => ({ ok: true }),
           listFastPathRules: async () => handle.coordinator.listFastPathRules(),

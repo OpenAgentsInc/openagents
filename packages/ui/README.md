@@ -31,7 +31,6 @@ Browse every primitive at `/library` in the web dev server.
 | `@openagentsinc/ui/composer/prosemirror` | Isolated headless ProseMirror `OAComposer` adapter & plugins | Optional rich-text adapter |
 | `@openagentsinc/ui/workbench` | `Sidebar`, `DiffView`, `FileEditor`, `GitActionsBar`, `RightPanelTabs`, `PullRequestReviewPane`, `IssuesInboxPane`, `WorkflowRunsPanel`, `MruThreadSwitcher`, `ProjectArtifactViewer`, `ProjectConnectorsPanel`, `ProjectTriageCard`, `WorkspaceBanner` | Zero WASM, zero ProseMirror |
 | `@openagentsinc/ui/desktop-kit` | `DesktopFrame`, `DesktopArtifactPane`, `DesktopMcpPanel`, `DesktopMessages`, `DesktopOverlays` | Zero WASM |
-| `@openagentsinc/ui/terminal` | `TerminalLazy`, `TerminalMount`, `TerminalWorkspace`, Ghostty WASM runtime (`ghostty-vt.wasm`) | **Strictly isolated `.wasm` subpath** |
 | `@openagentsinc/ui/showcase` | Interactive component galleries (`UiShowcase`, `UiComposerPage`, `UiDesktopKitPage`, `UiSidebarShowcase`) | Gallery / dev routes |
 
 ## Layered CSS Entrypoints

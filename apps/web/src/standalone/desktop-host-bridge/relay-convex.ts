@@ -26,7 +26,6 @@ import {
   type WorktreeOptions
 } from "./worktree.ts"
 import { executeDesktopChatsCommand, probeLocalProviderClis } from "./cli-and-chats.ts"
-import { defaultDesktopPtyManager, executeDesktopPtyCommand } from "./pty.ts"
 import { executeDesktopWorkspaceCommand } from "./workspace-handler.ts"
 import { executeDesktopHandoffCommand } from "./handoff.ts"
 import { executeDesktopAcpRuntimeCommand } from "./acp-runtimes.ts"
@@ -694,7 +693,6 @@ export const runConvexRelay = async <TFnRef = unknown>({
     if (stopping) return
     stopping = true
     clearInterval(heartbeatTimer)
-    await defaultDesktopPtyManager.disposeAll().catch(() => undefined)
     try {
       if (typeof unsubPending === "function") unsubPending()
       else if (unsubPending && typeof unsubPending.unsubscribe === "function") {
@@ -894,24 +892,6 @@ export const runConvexRelay = async <TFnRef = unknown>({
       const payload = await prepareCompleteExecPayload({
         execId,
         result: handoffOutcome,
-        convexUrl: syncAuth.convexUrl,
-        generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
-        fetchImpl
-      })
-      await client.mutation(refCompleteExec, payload)
-      return
-    }
-
-    // Intercept interactive __oa_pty__ commands strictly in-process BEFORE NIP-WS cwd check and BEFORE any shell spawn
-    const ptyOutcome = await executeDesktopPtyCommand(reqCommand, {
-      realRoots: [...realRoots],
-      admittedWorktreeRoots: Array.from(admittedWorktreeRoots),
-      ...(worktreeOpts !== undefined ? { worktreeOpts } : {})
-    })
-    if (ptyOutcome !== null) {
-      const payload = await prepareCompleteExecPayload({
-        execId,
-        result: ptyOutcome,
         convexUrl: syncAuth.convexUrl,
         generateUploadUrl: () => client.mutation(refGenerateUploadUrl, {}),
         fetchImpl

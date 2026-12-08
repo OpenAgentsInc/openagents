@@ -65,7 +65,6 @@ import {
   probeWorkerAuth,
   readCgroupMemory,
   readHeaderAccountId,
-  sandboxPtyManager,
   sendJson,
   sessionIsolation,
   WORKER_BIN,
@@ -83,7 +82,6 @@ import { handleSandboxHandoffRequest } from "./handoff.ts"
 import { handleSandboxPreviewRequest } from "./preview-manager.ts"
 import { createSandboxDriver } from "./provider-drivers.ts"
 import { handleLocalGatewayMcpRequest } from "./providers.ts"
-import { handleSandboxPtyRequest } from "./pty-manager.ts"
 import {
   handleSandboxWorkspaceRequest,
   rejectRawSessionPathIfInvalid
@@ -221,16 +219,6 @@ export const handleBridgeHttpRequest = async (
   })
   if (handledWorkspace) return
 
-  const handledPty = await handleSandboxPtyRequest(req, res, {
-    workspaceRoot: WORKSPACE_ROOT,
-    ptyManager: sandboxPtyManager,
-    getLiveSession: handledWorkspaceRoutesHint,
-    getSessionIsolation: (sid) =>
-      sessionIsolation.ensureSession(sid, { accountId: readHeaderAccountId(req) || undefined }),
-    assertSessionAccount: (incoming, sid) => assertSessionAccountAccess(incoming, sid)
-  })
-  if (handledPty) return
-
   const handledPreview = await handleSandboxPreviewRequest(req, res, {
     manager: previewManager,
     resolveSessionCwd: (sid) => {
@@ -328,7 +316,6 @@ const startBridgeDaemon = () => {
         workers.delete(sid)
         clearSessionGitAuth(sid)
         clearSessionDesktopAuth(live)
-        void sandboxPtyManager.closeSessionTerminals(sid).catch(() => undefined)
         reaped += 1
         const reapedChild = live.child
         live.child = null
@@ -385,7 +372,6 @@ const startBridgeDaemon = () => {
 
     const activeWorkers = Array.from(workers.values())
     const drainAll = async () => {
-      await sandboxPtyManager.disposeAll().catch(() => undefined)
       await Promise.all(
         activeWorkers.map(async (live) => {
           live.shuttingDown = true

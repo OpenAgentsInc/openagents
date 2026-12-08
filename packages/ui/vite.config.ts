@@ -24,7 +24,6 @@ export default {
         workbench: path.resolve(here, "src/workbench/index.ts"),
         "desktop-kit": path.resolve(here, "src/desktop-kit/index.ts"),
         voice: path.resolve(here, "src/voice/index.ts"),
-        terminal: path.resolve(here, "src/terminal/index.ts"),
         showcase: path.resolve(here, "src/showcase/index.ts")
       },
       formats: ["es"]

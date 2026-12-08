@@ -4,8 +4,7 @@ import {
   compactWebConversation,
   createWebIdeBridge,
   formatWebTranscriptMarkdown,
-  WEB_NEON_MODELS,
-  type EventSourceLike
+  WEB_NEON_MODELS
 } from "../client/services/WebIdeBridge.ts"
 
 const makeMemoryStorage = () => {
@@ -82,24 +81,13 @@ describe("WebIdeBridge", () => {
     bridge.dispose()
   })
 
-  it("handles Cloud files, edits, /btw inference, compact, fork, revert, terminal SSE, and diagnostics download", async () => {
-    const sources: Array<EventSourceLike> = []
-    const ideEvents: Array<unknown> = []
+  it("handles Cloud files, edits, /btw inference, compact, fork, revert, and diagnostics download", async () => {
     let copiedText = ""
     let downloadedName = ""
     let downloadedBody = ""
 
     const bridge = createWebIdeBridge({
       storage: makeMemoryStorage(),
-      createEventSource: () => {
-        const es: EventSourceLike = {
-          onmessage: null,
-          onerror: null,
-          close: () => {}
-        }
-        sources.push(es)
-        return es
-      },
       copyClipboard: async (text) => {
         copiedText = text
         return true
@@ -144,14 +132,6 @@ describe("WebIdeBridge", () => {
         if (method === "POST" && url === "/api/sessions/conv_web_2/rewind") {
           return makeJsonResponse({ ok: true })
         }
-        if (method === "GET" && url.startsWith("/api/terminal/sessions")) {
-          return makeJsonResponse({ terminals: [] })
-        }
-        if (method === "POST" && url === "/api/terminal/sessions") {
-          return makeJsonResponse({
-            terminal: { terminalId: "term_web_1", label: "Terminal 1", cwd: "/workspace" }
-          })
-        }
         if (method === "POST" && url === "/api/sessions/conv_web_2/approve") {
           return makeJsonResponse({ ok: true })
         }
@@ -159,7 +139,6 @@ describe("WebIdeBridge", () => {
       }
     })
 
-    const unsub = bridge.onIdeEvent((ev) => ideEvents.push(ev))
     bridge.setActiveConversation("conv_web_2")
 
     const dir = await bridge.invokeIde<Record<string, unknown>>("ideListDir", { relDir: "" })
@@ -186,12 +165,6 @@ describe("WebIdeBridge", () => {
 
     const reverted = await bridge.invokeIde<Record<string, unknown>>("ideRevertSession", { files: false })
     expect(reverted["ok"]).toBe(true)
-
-    const term = await bridge.invokeIde<Record<string, unknown>>("ideTermStart")
-    expect(term["ok"]).toBe(true)
-    expect(sources.length).toBe(1)
-    sources[0]?.onmessage?.({ data: JSON.stringify({ type: "output", data: "web pty ok\n" }) })
-    expect(ideEvents).toContainEqual({ kind: "term_data", tabId: "term_web_1", chunk: "web pty ok\n" })
 
     bridge.setTranscriptMessages([
       { id: "u1", role: "user", text: "Explain web parity" },
@@ -229,7 +202,6 @@ describe("WebIdeBridge", () => {
       "## User\n\nHello"
     )
 
-    unsub()
     bridge.dispose()
   })
 })

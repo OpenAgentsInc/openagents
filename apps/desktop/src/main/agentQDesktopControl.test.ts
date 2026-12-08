@@ -15,7 +15,6 @@ import {
   SessionMcpHost
 } from "@openagentsinc/agent"
 import type { DesktopAuthManager } from "./auth.ts"
-import type { DesktopTerminalManager } from "./ide/terminal.ts"
 import { createDesktopHostControlBackend } from "./mcp/desktopHostControlBackend.ts"
 import { DesktopMcpAndReviewStore } from "./mcp/desktopMcpStore.ts"
 import type { DesktopWindowBus } from "./windows/windowBus.ts"
@@ -73,10 +72,6 @@ describe("Desktop Agent Q Programmatic + MCP + UI Bridge Control", () => {
 
     const authManager = { currentSession: null } as unknown as DesktopAuthManager
     const mcpStore = new DesktopMcpAndReviewStore({ dbPath: ":memory:" })
-    const terminalManager = {
-      listTabs: () => [],
-      getScrollback: () => ""
-    } as unknown as DesktopTerminalManager
     const windowBus = {
       primaryWindow: () => null,
       pushIdeEventToWeb: (ev: Record<string, unknown>) => {
@@ -111,7 +106,6 @@ describe("Desktop Agent Q Programmatic + MCP + UI Bridge Control", () => {
         getRecentCwds: () => [activeCwd],
         authManager,
         mcpStore,
-        terminalManager,
         windowBus,
         getNotificationsEnabled: () => false,
         getEngine: () => engine,

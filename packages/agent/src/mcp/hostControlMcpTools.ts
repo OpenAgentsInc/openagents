@@ -164,17 +164,6 @@ export interface HostControlMcpBackend {
     readonly side?: "LEFT" | "RIGHT" | undefined
     readonly body: string
   }) => Promise<DiffCommentRecord>
-  readonly getTerminalOutput: (input: {
-    readonly tabId?: string | undefined
-    readonly maxChars?: number | undefined
-  }) => Promise<{
-    readonly tabs: ReadonlyArray<{
-      readonly id: string
-      readonly name: string
-      readonly running: boolean
-      readonly output: string
-    }>
-  }>
   readonly setTargetBranch: (input: {
     readonly workspacePath?: string | undefined
     readonly targetBranch: string
@@ -533,18 +522,6 @@ export const HOST_CONTROL_MCP_TOOLS: ReadonlyArray<HostControlMcpToolSpec> = [
         body: { type: "string" }
       },
       required: ["filePath", "line", "body"],
-      additionalProperties: false
-    }
-  },
-  {
-    name: "GetTerminalOutput",
-    description: "Reads recent output from live or stopped workspace terminal tabs.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        tabId: { type: "string" },
-        maxChars: { type: "number" }
-      },
       additionalProperties: false
     }
   },
@@ -933,11 +910,6 @@ export async function dispatchHostControlMcpTool(
         body
       })
     }
-    case "GetTerminalOutput":
-      return await backend.getTerminalOutput({
-        ...(asStr(args["tabId"]).trim() ? { tabId: asStr(args["tabId"]).trim() } : {}),
-        ...(typeof args["maxChars"] === "number" ? { maxChars: Math.max(256, Math.floor(args["maxChars"])) } : {})
-      })
     case "SetTargetBranch": {
       const targetBranch = asStr(args["targetBranch"]).trim()
       if (!targetBranch || targetBranch.startsWith("-")) {

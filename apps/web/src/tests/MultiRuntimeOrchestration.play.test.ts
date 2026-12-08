@@ -953,7 +953,6 @@ describe("ACP-6: Runtime-First Multi-Agent Orchestration, Cross-Runtime 16k Hand
         expect(workspacePlan.defaultTabs.map((t) => t.kind)).toEqual([
           "diff",
           "files",
-          "terminal",
           "preview",
           "activity"
         ])

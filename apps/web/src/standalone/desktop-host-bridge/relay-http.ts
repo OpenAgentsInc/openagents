@@ -29,7 +29,6 @@ import { acquireSyncToken, apiJson, executeDesktopPreviewCommand } from "./previ
 import { executeDesktopChatsCommand, probeLocalProviderClis } from "./cli-and-chats.ts"
 import { executeDesktopWorkspaceCommand } from "./workspace-handler.ts"
 import { executeDesktopHandoffCommand } from "./handoff.ts"
-import { defaultDesktopPtyManager, executeDesktopPtyCommand } from "./pty.ts"
 import { executeDesktopAcpRuntimeCommand } from "./acp-runtimes.ts"
 import { executeDesktopProviderTurnCommand } from "./provider-turn.ts"
 
@@ -438,32 +437,6 @@ export const runHttpLongPollRelay = async ({
           continue
         }
 
-        // Intercept interactive __oa_pty__ commands strictly in-process BEFORE NIP-WS cwd check and BEFORE any shell spawn
-        const ptyOutcome = await executeDesktopPtyCommand(reqCommand, {
-          realRoots: [...realRoots],
-          admittedWorktreeRoots: Array.from(admittedWorktreeRoots),
-          ...(worktreeOpts !== undefined ? { worktreeOpts } : {})
-        })
-        if (ptyOutcome !== null) {
-          await apiJson(
-            opts,
-            "POST",
-            `/api/desktop/hosts/${encodeURIComponent(hostId)}/results/${encodeURIComponent(reqId)}`,
-            {
-              status: ptyOutcome.status,
-              exitCode: ptyOutcome.exitCode,
-              signal: ptyOutcome.signal,
-              stdout: ptyOutcome.stdout,
-              stderr: ptyOutcome.stderr,
-              truncated: ptyOutcome.truncated,
-              durationMs: ptyOutcome.durationMs
-            },
-            fetchImpl
-          )
-          if (opts.once) break
-          continue
-        }
-
         // Intercept loopback-only __oa_preview__ commands strictly in-process BEFORE NIP-WS cwd check and BEFORE any shell spawn (#35)
         const previewOutcome = await executeDesktopPreviewCommand(reqCommand, { fetchImpl })
         if (previewOutcome !== null) {
@@ -628,7 +601,6 @@ export const runHttpLongPollRelay = async ({
       }
     }
   } finally {
-    await defaultDesktopPtyManager.disposeAll().catch(() => undefined)
     process.removeListener("SIGINT", onSigInt)
     process.removeListener("SIGTERM", onSigTerm)
   }

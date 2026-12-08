@@ -273,7 +273,6 @@ describe("ADE-4 Pure Knowledge Mode, XML Feed Parser, SSRF Guard & Anti-Slop Sco
     expect(codePlan.defaultTabs.map((t) => t.kind)).toEqual([
       "diff",
       "files",
-      "terminal",
       "preview",
       "activity"
     ])

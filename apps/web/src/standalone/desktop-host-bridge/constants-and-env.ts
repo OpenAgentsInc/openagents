@@ -40,10 +40,6 @@ export const DESKTOP_HANDOFF_COMMAND_PREFIX = "__oa_handoff__ "
 
 export const DESKTOP_HANDOFF_CAPABILITY = "git_handoff"
 
-export const DESKTOP_PTY_COMMAND_PREFIX = "__oa_pty__ "
-
-export const DESKTOP_PTY_CAPABILITY = "pty_terminal"
-
 export const DESKTOP_WORKSPACE_WRITE_CAPABILITY = "workspace_write"
 
 export const DESKTOP_WORKSPACE_GIT_CAPABILITY = "workspace_git"
@@ -868,7 +864,6 @@ export const createHostTelemetryCollector = (
       DESKTOP_WORKTREE_CAPABILITY,
       DESKTOP_WORKSPACE_CAPABILITY,
       DESKTOP_HANDOFF_CAPABILITY,
-      DESKTOP_PTY_CAPABILITY,
       DESKTOP_WORKSPACE_WRITE_CAPABILITY,
       DESKTOP_WORKSPACE_GIT_CAPABILITY,
       DESKTOP_WORKSPACE_CHECKPOINT_CAPABILITY,

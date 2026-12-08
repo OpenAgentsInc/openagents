@@ -247,8 +247,6 @@ import {
   stageAllGitFiles,
   switchGitBranch
 } from "./ide/git.ts"
-import { PtyHostSupervisor } from "./ide/ptyHostProcess.ts"
-import { DesktopTerminalManager } from "./ide/terminal.ts"
 import { handleDesktopMessageWithContext } from "./ipc/desktopMessageRouter.ts"
 import { handleIdeInvokeWithContext } from "./ipc/ideInvokeHandlers.ts"
 import { exportDiagnosticsBundle } from "./native.ts"
@@ -299,15 +297,6 @@ function makeTestAesCipher(): DesktopSecretCipher {
       decipher.setAuthTag(tag)
       return Buffer.concat([decipher.update(enc), decipher.final()]).toString("utf8")
     }
-  }
-}
-
-function isPidAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
   }
 }
 
@@ -892,99 +881,8 @@ describe("Desktop security & process hardening (#14314)", () => {
     }
   })
 
-  it("reaps POSIX -pid process groups (SIGTERM -> SIGKILL), self-terminates pty-host on stdin EOF, handles ergo-local spawn errors, and walks files via fs.promises", async () => {
-    const ws = makeTempDir("oa-pty-pgroup-")
-    const sessionsDir = makeTempDir("oa-pty-pgroup-sess-")
-
-    // 1. Verify `DesktopTerminalManager.kill()` is async and reaps a SIGTERM-ignoring grandchild in `-pid`
-    let outBuf = ""
-    const term = new DesktopTerminalManager(
-      ws,
-      {
-        onData: (chunk) => {
-          outBuf += chunk
-        },
-        onStatus: () => {}
-      },
-      { sessionsDir }
-    )
-
-    let stubbornPid = 0
-    let ptyHostPid1 = 0
-    try {
-      await term.createTab(ws, "PG Test")
-      ptyHostPid1 = (await term.pingPtyHost()).pid
-      expect(ptyHostPid1).toBeGreaterThan(1)
-
-      await term.write(
-        `${JSON.stringify(process.execPath)} -e "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)" & echo STUBBORN_PID=$!\n`
-      )
-      for (let i = 0; i < 60; i++) {
-        const m = outBuf.match(/STUBBORN_PID=(\d+)/)
-        if (m) {
-          stubbornPid = Number(m[1])
-          break
-        }
-        await new Promise((r) => setTimeout(r, 40))
-      }
-      expect(stubbornPid).toBeGreaterThan(1)
-      expect(isPidAlive(stubbornPid)).toBe(true)
-    } finally {
-      await term.kill()
-    }
-    expect(isPidAlive(stubbornPid)).toBe(false)
-    expect(isPidAlive(ptyHostPid1)).toBe(false)
-
-    // 2. Verify `pty-host` self-terminates on `stdin` EOF (`rl.on("close")` / `process.stdin.on("end")`) and kills `-pid`
-    let rawSupervisorOut = ""
-    const supervisor = new PtyHostSupervisor({
-      onData: (_tabId, chunk) => {
-        rawSupervisorOut += chunk
-      },
-      onExit: () => {}
-    })
-    const ping2 = await supervisor.ping()
-    expect(ping2.pong).toBe(true)
-    await supervisor.spawnSession({
-      tabId: "eof-tab",
-      command: "/bin/sh",
-      args: [],
-      cwd: ws,
-      env: { ...(process.env as Record<string, string>) }
-    })
-    await supervisor.write(
-      "eof-tab",
-      `${JSON.stringify(process.execPath)} -e "setInterval(() => {}, 1000)" & echo EOF_BG_PID=$!\n`
-    )
-    let eofBgPid = 0
-    for (let i = 0; i < 60; i++) {
-      const m = rawSupervisorOut.match(/EOF_BG_PID=(\d+)/)
-      if (m) {
-        eofBgPid = Number(m[1])
-        break
-      }
-      await new Promise((r) => setTimeout(r, 40))
-    }
-    expect(eofBgPid).toBeGreaterThan(1)
-    expect(isPidAlive(eofBgPid)).toBe(true)
-
-    // Close `pty-host` stdin without sending `op: "shutdown"` -> must self-terminate and reap `eofBgPid`!
-    supervisor.closeHostStdinForTests()
-    for (let i = 0; i < 50; i++) {
-      if (!isPidAlive(ping2.pid) && !isPidAlive(eofBgPid)) break
-      await new Promise((r) => setTimeout(r, 40))
-    }
-    expect(isPidAlive(ping2.pid)).toBe(false)
-    expect(isPidAlive(eofBgPid)).toBe(false)
-
-    // Verify `desktop.ts` awaits `rt.terminalManager.kill()` inside `before-quit` `Promise.allSettled`
-    const desktopSrc = fs.readFileSync(path.join(import.meta.dirname, "desktop.ts"), "utf8")
-    const beforeQuitIdx = desktopSrc.indexOf('app.on("before-quit"')
-    expect(beforeQuitIdx).toBeGreaterThan(-1)
-    const beforeQuitSlice = desktopSrc.slice(beforeQuitIdx, beforeQuitIdx + 520)
-    expect(beforeQuitSlice).toContain("Promise.allSettled([\n      rt.terminalManager.kill(),")
-
-    // 3. Verify `ErgoLocalSupervisor` attaches `proc.once("error")` and rejects cleanly without uncaught error
+  it("handles ergo-local spawn errors and walks files via fs.promises", async () => {
+    // 1. Verify `ErgoLocalSupervisor` attaches `proc.once("error")` and rejects cleanly without uncaught error
     if (process.platform === "darwin" && process.arch === "arm64") {
       const ergoTmp = makeTempDir("oa-ergo-spawn-err-")
       const binDir = path.join(ergoTmp, "resources", "psionic", "darwin-arm64")
@@ -1008,11 +906,12 @@ describe("Desktop security & process hardening (#14314)", () => {
       await ergoSup.dispose()
     }
 
-    // 4. Verify `ide/files.ts` uses async `fs.promises` with zero synchronous `*Sync` FS calls
+    // 2. Verify `ide/files.ts` uses async `fs.promises` with zero synchronous `*Sync` FS calls
     const filesSrc = fs.readFileSync(path.join(import.meta.dirname, "ide/files.ts"), "utf8")
     expect(filesSrc).toContain('from "node:fs/promises"')
     expect(filesSrc).not.toMatch(/\b(readdirSync|statSync|realpathSync|openSync|readSync|writeFileSync|renameSync)\b/)
 
+    const ws = makeTempDir("oa-files-ws-")
     fs.mkdirSync(path.join(ws, "nested"), { recursive: true })
     fs.writeFileSync(path.join(ws, "nested", "hello.ts"), "export const ok = true\n")
     const listed = await listWorkspaceDirectory(ws, "nested")

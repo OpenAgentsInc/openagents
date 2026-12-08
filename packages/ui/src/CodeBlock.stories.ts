@@ -10,7 +10,7 @@ const samples = {
 export default defineStories({
   group: "Primitives",
   title: "CodeBlock",
-  spec: "COMPONENT-LIBRARY.md#429-code-surfaces-codeblock-diffview-terminalworkspace-fileeditor",
+  spec: "COMPONENT-LIBRARY.md#429-code-surfaces-codeblock-diffview-fileeditor",
   status: "draft",
   tokens: ["--oa-surface-0", "--oa-hairline", "--oa-radius-control", "--text-code"],
   args: {

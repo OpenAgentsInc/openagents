@@ -171,7 +171,6 @@ import { SyncTokenService } from "./SyncTokenService.ts"
 import { TeamEmailService } from "./TeamEmailService.ts"
 import { TeamDocStore } from "./TeamDocStore.ts"
 import { TeamProjectStore } from "./TeamProjectStore.ts"
-import { TerminalService } from "./TerminalService.ts"
 import { TestTimeCapabilityService } from "./TestTimeCapabilityService.ts"
 import { TraceArchiveStore } from "./TraceArchiveStore.ts"
 import { UrlReaderService } from "./UrlReaderService.ts"
@@ -377,7 +376,6 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     IssueTrackerRegistryLive,
     IssueThreadLinkStore.layerMemory,
     WorkspaceService.layerFromEnv,
-    TerminalService.layerFromEnv,
     ManagedPolicyLive,
     BrowserSessionVaultLive,
     ConsumerOAuthServiceLive,

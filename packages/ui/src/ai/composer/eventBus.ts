@@ -1,9 +1,8 @@
 import type { PreviewContextChipSchema } from "@openagentsinc/shared/preview-schema.ts"
-import type { TerminalContextChip } from "@openagentsinc/shared/pty-protocol.ts"
 import type { ImageAttachment } from "@openagentsinc/shared/wire.ts"
 import type { DiffReviewCommentChip } from "@openagentsinc/shared/workspace.ts"
 
-export type ComposerContextChipInput = TerminalContextChip | DiffReviewCommentChip
+export type ComposerContextChipInput = DiffReviewCommentChip
 
 export interface ComposerEventBusHandlers {
   readonly onPrefill: (text: string, append: boolean) => void

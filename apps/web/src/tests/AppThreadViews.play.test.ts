@@ -28,7 +28,6 @@ import {
   VerifyAppMagicAuth
 } from "../client/OpenAgentsApp.ts"
 import { appThreadViews } from "../client/app/threadViews.ts"
-import { answerIdeTerminalRequest } from "../client/services/IdeTerminalTransport.ts"
 import {
   fetchIdeWorkspaceDiff,
   fetchIdeWorkspaceFile,
@@ -118,11 +117,6 @@ const installBridge = (methods: ReadonlyArray<string>, platform: "electron" | "w
           }
         case "ideReadFile":
           return { ok: true, relPath: params["relPath"], content: "const a = 1\n", size: 12, binary: false }
-        case "ideTermList":
-          return { ok: true, tabs: [{ id: "tab-1", name: "zsh", running: true, cwd: "/work/acme", shell: "/bin/zsh" }] }
-        case "ideTermResize":
-        case "ideTermWrite":
-          return { ok: true }
         default:
           return { ok: true }
       }
@@ -158,29 +152,28 @@ const seedThread = () => {
 
 describe("thread views in the desktop and phone shell", () => {
   it("offers a tile only for the views the host backs", () => {
-    assert.deepStrictEqual(appThreadViews({ changes: false, files: false, terminal: false }), [
+    assert.deepStrictEqual(appThreadViews({ changes: false, files: false }), [
       "thread",
       "structure"
     ])
-    assert.deepStrictEqual(appThreadViews({ changes: true, files: false, terminal: true }), [
+    assert.deepStrictEqual(appThreadViews({ changes: true, files: false }), [
       "thread",
       "structure",
       "changes"
     ])
   })
 
-  it("probes the bridge once per view and keeps the terminal to this machine", async () => {
-    const all = installBridge(["ideGitStatus", "ideListDir", "ideTermList"])
-    assert.deepStrictEqual(await probeIdeThreadCapabilities(), { changes: true, files: true, terminal: true })
+  it("probes the bridge once per view", async () => {
+    const all = installBridge(["ideGitStatus", "ideListDir"])
+    assert.deepStrictEqual(await probeIdeThreadCapabilities(), { changes: true, files: true })
     all.restore()
 
-    const noGit = installBridge(["ideListDir", "ideTermList"])
-    assert.deepStrictEqual(await probeIdeThreadCapabilities(), { changes: false, files: true, terminal: true })
+    const noGit = installBridge(["ideListDir"])
+    assert.deepStrictEqual(await probeIdeThreadCapabilities(), { changes: false, files: true })
     noGit.restore()
 
-    const cloud = installBridge(["ideGitStatus", "ideListDir", "ideTermList"], "web")
-    assert.deepStrictEqual(await probeIdeThreadCapabilities(), { changes: true, files: true, terminal: false })
-    assert.isFalse(cloud.calls.includes("ideTermList"))
+    const cloud = installBridge(["ideGitStatus", "ideListDir"], "web")
+    assert.deepStrictEqual(await probeIdeThreadCapabilities(), { changes: true, files: true })
     cloud.restore()
   })
 
@@ -208,29 +201,9 @@ describe("thread views in the desktop and phone shell", () => {
     host.restore()
   })
 
-  it("answers the terminal routes from the bridge's PTY tabs", async () => {
-    const host = installBridge(["ideTermList", "ideTermResize", "ideTermWrite"])
-    const list = await answerIdeTerminalRequest(host.bridge, "/api/terminal/sessions?sessionId=s1", undefined)
-    assert.strictEqual(list?.status, 200)
-    const body = (await list?.json()) as { terminals: ReadonlyArray<{ terminalId: string; label: string }> }
-    assert.deepStrictEqual(
-      body.terminals.map((terminal) => [terminal.terminalId, terminal.label]),
-      [["tab-1", "zsh"]]
-    )
-    const resized = await answerIdeTerminalRequest(host.bridge, "/api/terminal/sessions/tab-1/resize", {
-      method: "POST",
-      body: JSON.stringify({ cols: 120, rows: 40 })
-    })
-    assert.strictEqual(resized?.status, 200)
-    assert.isTrue(host.calls.includes("ideTermResize"))
-    assert.isNull(await answerIdeTerminalRequest(host.bridge, "/api/workspace/tree", undefined))
-    host.restore()
-  })
-
   it.effect("mounts the dock on a thread, swaps the stream for a view and keeps the composer", () =>
     Effect.gen(function* () {
       resetAppNativeBridgeForTests()
-      // No terminal on this host: its tile is not drawn.
       const host = installBridge(["ideGitStatus", "ideGitDiff", "ideListDir", "ideReadFile"])
       const play = yield* HtmlPlay.make(OpenAgentsApp, {})
       yield* TestClock.adjust("50 millis")
@@ -246,7 +219,6 @@ describe("thread views in the desktop and phone shell", () => {
       yield* play.expect(Locator.testId("app-thread-view-dock-structure")).toExist()
       yield* play.expect(Locator.testId("app-thread-view-dock-changes")).toExist()
       yield* play.expect(Locator.testId("app-thread-view-dock-files")).toExist()
-      yield* play.expect(Locator.testId("app-thread-view-dock-terminal")).toBeAbsent()
       yield* play.expect(Locator.testId("app-thread-view-dock-preview")).toBeAbsent()
 
       yield* play.click(Locator.testId("app-thread-view-dock-structure"))

@@ -343,7 +343,7 @@ const RuntimesInstallTool = Tool.make("runtimes_install", {
 
 const RuntimesAuthenticateTool = Tool.make("runtimes_authenticate", {
   description:
-    "Return structured, secret-safe authentication instructions for a runtime (SecretRequestCard ephemeral RAM-only card, HTTPS OAuth URL elicitation, Terminal Auth command for PTY drawer, or 1Password op:// reference binding). NEVER accepts raw secret values.",
+    "Return structured, secret-safe authentication instructions for a runtime (SecretRequestCard ephemeral RAM-only card, HTTPS OAuth URL elicitation, Terminal Auth command, or 1Password op:// reference binding). NEVER accepts raw secret values.",
   parameters: Schema.Struct({
     runtime_id: Schema.String,
     mode: Schema.optional(Schema.Literals(["secret_request", "oauth_url", "terminal_auth"])),
@@ -1185,7 +1185,7 @@ export const makeRuntimesToolkitHandlers = (deps: RuntimesToolkitDeps) => {
           }
         }
 
-        // 3. ACP Terminal Auth descriptor for `libghostty-vt` PTY drawer
+        // 3. ACP Terminal Auth descriptor
         if (effectiveMode === "terminal_auth") {
           const launch = yield* deps.runtimeStore
             .resolveLaunchSpec(account.accountId, runtime.runtimeId)
@@ -1209,7 +1209,7 @@ export const makeRuntimesToolkitHandlers = (deps: RuntimesToolkitDeps) => {
             command,
             args,
             envKeys: effectiveEnvKeys,
-            instructions: `Open the interactive terminal drawer and run \`${[command, ...args].join(" ")}\` to authenticate "${runtime.displayName}", then run runtimes_health_check.`
+            instructions: `Run \`${[command, ...args].join(" ")}\` in a terminal on the machine that runs this agent to authenticate "${runtime.displayName}", then run runtimes_health_check.`
           }
         }
 

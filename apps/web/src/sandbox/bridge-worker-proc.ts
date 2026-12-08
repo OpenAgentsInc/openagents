@@ -37,7 +37,6 @@ import {
   PORT,
   readCgroupMemory,
   resolveControlPlaneOrigin,
-  sandboxPtyManager,
   sessionIsolation,
   shortModelName,
   TOKEN,
@@ -495,7 +494,6 @@ export const reclaimMemoryPressure = async (
         }
         idle.clients.clear()
         idle.primaryClient = null
-        void sandboxPtyManager.closeSessionTerminals(idle.sessionId).catch(() => undefined)
         sessionIsolation.reapSession(idle.sessionId, { removeWorkspace: false })
         await fs.promises.rm(idle.cwd, { recursive: true, force: true }).catch(() => {})
         evictedWorkers += 1

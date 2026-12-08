@@ -43,7 +43,7 @@ import java.nio.charset.StandardCharsets
  * Darklit (`#000000`) Chromium WebView served zero-port from
  * `https://appassets.androidplatform.net/` with full parity to `apps/ios`:
  *   - Bare chat + Gemini 4 Neon Cloud sessions + live Convex sync
- *   - Unified IDE Workbench (Files, Review & Git, Cloud PTY Terminal, Context & Usage,
+ *   - Unified IDE Workbench (Files, Review & Git, Context & Usage,
  *     Tool Approvals, /btw side question, Settings, Command Palette)
  *   - Android Keystore AES-256-GCM WorkOS AppAuth (Magic Auth + Custom Tabs PKCE OAuth)
  *   - Native Share Sheet, Haptics, SpeechRecognizer + TTS Voice, and Deep Links

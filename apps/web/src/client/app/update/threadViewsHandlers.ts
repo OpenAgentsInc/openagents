@@ -1,6 +1,5 @@
 import { Command, Component } from "effect/ui"
 import { Effect, Schema } from "effect"
-import { dispatchComposerContextChip } from "@openagentsinc/ui/composer/prosemirror"
 import { isAppThreadViewBacked, isAppThreadViewSplitWidth } from "../threadViews.ts"
 import { defineAppUpdateHandlers } from "./types.ts"
 
@@ -25,28 +24,6 @@ const ScrollAppThreadToMessage = Command.make(
     })
 )
 
-const SendThreadTerminalSelection = Command.make(
-  "openagents/SendThreadTerminalSelection",
-  {
-    args: {
-      terminalId: Schema.String,
-      terminalLabel: Schema.String,
-      text: Schema.String,
-      lineStart: Schema.Number,
-      lineEnd: Schema.Number
-    },
-    mode: "queue"
-  },
-  (selection) =>
-    Effect.sync(() => {
-      dispatchComposerContextChip({
-        id: `term_${selection.terminalId}_${selection.lineStart}_${selection.lineEnd}_${Date.now()}`,
-        ...selection
-      })
-      return Component.noop
-    })
-)
-
 export const threadViewsHandlers = defineAppUpdateHandlers({
   SelectedThreadView: ($, { view }) =>
     isAppThreadViewBacked($.model.threadViewCaps, view) ? $.evolve({ threadView: view }) : $.model,
@@ -64,7 +41,5 @@ export const threadViewsHandlers = defineAppUpdateHandlers({
     $.evolve({
       threadViewCaps: caps,
       ...(isAppThreadViewBacked(caps, $.model.threadView) ? {} : { threadView: "thread" as const })
-    }),
-
-  SentThreadTerminalSelection: ($, selection) => $.run(SendThreadTerminalSelection.make(selection))
+    })
 })

@@ -1,5 +1,4 @@
 import type { Html } from "effect/ui/html"
-import { formatTerminalContextChipLabel } from "@openagentsinc/shared/pty-protocol.ts"
 import { formatVoiceStateLabel } from "@openagentsinc/shared/voice.ts"
 import type { DetectedPasteableWebUrl } from "@openagentsinc/shared/web-reader.ts"
 import type { ContextChipRecord, FileAttachmentRef, ImageAttachment } from "@openagentsinc/shared/wire.ts"
@@ -9,7 +8,6 @@ import { renderContextChip, renderFileAttachmentChip } from "../ContextChip.ts"
 import { attachmentPreviewUrl } from "../ImageAttachments.ts"
 import {
   modelTargetKey,
-  type OAContextChip,
   type OASelectedModelTarget,
   type OAVoiceState
 } from "./types.ts"
@@ -27,7 +25,6 @@ export interface RenderAttachmentsTrayOpts<Msg> {
   readonly fileAttachments: ReadonlyArray<FileAttachmentRef>
   readonly processingDocuments: boolean
   readonly pasteNotice: string | null
-  readonly contextChips: ReadonlyArray<OAContextChip>
   readonly attachments: ReadonlyArray<ImageAttachment>
   readonly processingImages: boolean
   readonly attachmentError: string | null
@@ -42,7 +39,6 @@ export interface RenderAttachmentsTrayOpts<Msg> {
   readonly onRemoveChip: (id: string) => Msg
   readonly onRemoveFileAttachment: (id: string) => Msg
   readonly onDismissPasteNotice: () => Msg
-  readonly onRemoveContextChip: (id: string) => Msg
   readonly onRemoveAttachment: (id: string) => Msg
   readonly onDismissAttachmentError: () => Msg
   readonly onRemoveMultiModel: (key: string) => Msg
@@ -57,7 +53,6 @@ export const renderAttachmentsTray = <Msg>(
   const isSpeaking = opts.voiceState === "speaking"
   const hasChips = opts.chips.length > 0
   const hasFileAttachments = opts.fileAttachments.length > 0
-  const hasContextChips = opts.contextChips.length > 0
   const hasAttachments = opts.attachments.length > 0
 
   return [
@@ -181,39 +176,6 @@ export const renderAttachmentsTray = <Msg>(
               .attrs({ type: "button", "aria-label": "Dismiss paste notice" })
               .on("click", () => opts.onDismissPasteNotice())
               .children(Icon(h, { name: "x", size: 14 }))
-          )
-      : null,
-
-    hasContextChips
-      ? h.div
-          .key("composer-terminal-context-chips")
-          .class("oa-composer-context-chips")
-          .attrs({ "data-testid": "composer-context-chips" })
-          .children(
-            ...opts.contextChips.map((chip) =>
-              h.span
-                .key(chip.id)
-                .class("oa-composer-context-chip")
-                .attrs({
-                  title: chip.text.slice(0, 240),
-                  "data-testid": `composer-context-chip-${chip.id}`
-                })
-                .children(
-                  Icon(h, { name: "terminal", size: 14, className: "shrink-0 opacity-80" }),
-                  h.span
-                    .class("truncate max-w-52 font-mono text-2xs")
-                    .children(formatTerminalContextChipLabel(chip)),
-                  primitiveButton(h)
-                    .class("oa-composer-context-chip-remove")
-                    .attrs({
-                      type: "button",
-                      "aria-label": `Remove ${formatTerminalContextChipLabel(chip)}`,
-                      "data-testid": `composer-context-chip-remove-${chip.id}`
-                    })
-                    .on("click", () => opts.onRemoveContextChip(chip.id))
-                    .children(Icon(h, { name: "x", size: 14 }))
-                )
-            )
           )
       : null,
 

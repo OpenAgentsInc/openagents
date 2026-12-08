@@ -16,7 +16,7 @@ import {
 } from "@openagentsinc/shared/agent-q-routing.ts"
 import type { WindowState } from "./windows/window-state.ts"
 
-export type DesktopPanelTab = "files" | "review" | "terminal" | "context"
+export type DesktopPanelTab = "files" | "review" | "context"
 export type LocalModelReasoningEffort = "low" | "medium" | "high"
 export type LocalModelEntryReasoningEffort = "off" | "low" | "medium" | "high" | "xhigh"
 
@@ -209,7 +209,7 @@ export interface DesktopStore {
   readonly close: () => void
 }
 
-const VALID_TABS = new Set<DesktopPanelTab>(["files", "review", "terminal", "context"])
+const VALID_TABS = new Set<DesktopPanelTab>(["files", "review", "context"])
 const VALID_REASONING_EFFORTS = new Set<LocalModelReasoningEffort>(["low", "medium", "high"])
 const VALID_ENTRY_REASONING_EFFORTS = new Set<LocalModelEntryReasoningEffort>([
   "off",

@@ -171,8 +171,8 @@ describe("Centralized MCP, Org-Scoped PKCE, Harness Collision Dedup & Host Contr
     }
   })
 
-  it("serves all 33 mcp__openagents__* tools over loopback SessionMcpHost and enforces symlink-safe >32KB RunLocalCommand spill", async () => {
-    assert.equal(HOST_CONTROL_MCP_TOOLS.length, 33)
+  it("serves all 32 mcp__openagents__* tools over loopback SessionMcpHost and enforces symlink-safe >32KB RunLocalCommand spill", async () => {
+    assert.equal(HOST_CONTROL_MCP_TOOLS.length, 32)
     assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "ListConnectedHosts"))
     assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "GetAgentQLedger"))
     assert.ok(HOST_CONTROL_MCP_TOOLS.some((t) => t.name === "ListFastPathRules"))
@@ -256,7 +256,6 @@ describe("Centralized MCP, Org-Scoped PKCE, Harness Collision Dedup & Host Contr
         comments.push(rec)
         return rec
       },
-      getTerminalOutput: async () => ({ tabs: [] }),
       setTargetBranch: async (input) => ({ ok: true, targetBranch: input.targetBranch }),
       notifyUser: async () => ({ ok: true }),
       runLocalCommand: async () => ({

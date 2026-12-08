@@ -308,7 +308,6 @@ Three different GitHub rows exist (`settingsPaneView.ts:286-325`, `SettingsPage.
 | FileEditor | tests only | 65% | 2 badges; mono hints | S |
 | DiffView, DiffPanel | live | 60% | 3 filled badges per file; text toggles | M |
 | PreviewPane | tests only | 35% | About 13 toolbar controls; shadows | L |
-| TerminalWorkspace | live | 75% | Mono tab labels; spinner | S |
 | ArtifactPreviewCard | tests only | 70% | Its classes have no CSS | S |
 | CoordinatorPlanCard | live | 40% | 2 selects per task row; 4 to 5-word buttons | M |
 | LibraryFilePicker | flag off | 90% | Icon stroke only | S |

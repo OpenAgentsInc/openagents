@@ -209,7 +209,7 @@ Status: **new** (doesn't exist), **rework** (exists, fails `v2`), **ok** (minor 
 | `SettingsSection` | rework | §5.5 |
 | `ApprovalCard`, `QuestionCard` | rework | §5.4 |
 | `CommandPalette` | rework | §5.7 |
-| `DiffView`, `TerminalWorkspace`, `FileEditor`, `PreviewPane`, `GitActionsBar` | rework | code surfaces: mono allowed in content, not chrome |
+| `DiffView`, `FileEditor`, `PreviewPane`, `GitActionsBar` | rework | code surfaces: mono allowed in content, not chrome |
 | `ModelPicker` | rework | `ValueChip` plus a menu |
 | `KeybindingsEditor` | rework | hints on focus |
 | `ThemePicker` | rework | swatches and names only |
@@ -370,7 +370,7 @@ Each entry gives the purpose, anatomy, states, tokens, word budget and rules. Va
 - **Row folds:** When several rows each have their own technical fields, each row opens its own `SettingsFold`. Don't repeat an `Advanced` line under every row.
 - **Failures:** A failed row shows a coral ring and one muted reason in plain words, with a `Retry` action. The raw message stays in the row's fold.
 
-### 4.29 Code surfaces: `CodeBlock`, `DiffView`, `TerminalWorkspace`, `FileEditor`
+### 4.29 Code surfaces: `CodeBlock`, `DiffView`, `FileEditor`
 - **Rules:** Mono at 12.5/20 inside the content. Chrome around it (tabs, toolbars, counters) is Inter. Diff additions and removals use a 2 px semantic bar at the left and tabular `+N −N` counts, not filled rows or badges. `#000000` or `--oa-surface-0` ground, 8 px radius, hairline.
 
 ## 5. Build order

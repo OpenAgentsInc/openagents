@@ -29,7 +29,6 @@ export function createDesktopEngineEventHandler(
 
     if (event.kind === "turn_started") {
       curRt.replyPreviewByConv.delete(event.conversationId || "__default__")
-      curRt.terminalManager.syncAllMirrors(event.sessionId)
       windowBus.pushEventToWeb(event as unknown as Record<string, unknown>)
       return
     }

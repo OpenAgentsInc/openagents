@@ -9,7 +9,7 @@ const outputs = {
 export default defineStories({
   group: "Patterns",
   title: "TerminalBlock",
-  spec: "COMPONENT-LIBRARY.md#429-code-surfaces-codeblock-diffview-terminalworkspace-fileeditor",
+  spec: "COMPONENT-LIBRARY.md#429-code-surfaces-codeblock-diffview-fileeditor",
   status: "draft",
   tokens: ["--oa-surface-0", "--oa-hairline", "--text-code"],
   args: {

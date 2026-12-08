@@ -11,17 +11,15 @@
  *       - Strictly constructs invocation from configured agent base launch command
  *         (`baseCommand`, `baseArgs`, `baseEnv`, `cwd`) + appended descriptor `args` +
  *         overridden descriptor `env` (**NEVER allowing a descriptor to replace `baseCommand`**)
- *       - Integrates with OpenAgents' PTY runner (`pty-manager.ts` / `TerminalService` /
- *         direct child process / injectable test runner)
+ *       - Runs through OpenAgents' POSIX PTY spawn driver (`pty-spawn.ts`), a direct
+ *         child process, or an injectable test runner
  *       - Awaits exit code `0`, fails cleanly with typed `AcpTerminalAuthError` on non-zero
  *         exit/signal/cancellation, and on exit `0` automatically reconnects and reinitializes
  *         the `AcpClient`!
  */
 import { spawn } from "node:child_process"
 import * as Data from "effect/Data"
-import * as Deferred from "effect/Deferred"
 import * as Effect from "effect/Effect"
-import * as Exit from "effect/Exit"
 import * as Stream from "effect/Stream"
 
 import { CLIENT_METHODS } from "../_generated/meta.gen.ts"
@@ -36,12 +34,7 @@ import {
 } from "../compat.ts"
 import { AcpProtocolError, type AcpError } from "../errors.ts"
 import type { AcpRpcRequestOptions } from "../rpc.ts"
-import {
-  spawnPythonPosixPty,
-  type HostPtyManager,
-  type PtySpawnDriverFn
-} from "../../sandbox/pty-manager.ts"
-import type { TerminalServiceApi } from "../../server/TerminalService.ts"
+import { spawnPythonPosixPty, type PtySpawnDriverFn } from "../../sandbox/pty-spawn.ts"
 
 // ---- Typed Errors ----
 
@@ -126,7 +119,6 @@ export interface AcpTerminalAuthRunResult {
   readonly signal?: string | null | undefined
   readonly cancelled?: boolean | undefined
   readonly output?: string | undefined
-  readonly terminalId?: string | undefined
 }
 
 export type AcpTerminalAuthRunner = (
@@ -508,9 +500,8 @@ export const makeChildProcessTerminalAuthRunner = (opts?: {
 }
 
 /**
- * POSIX PTY runner backed by OpenAgents' `spawnPythonPosixPty` (`src/sandbox/pty-manager.ts`)
- * so interactive terminal login flows run inside a real PTY compatible with the
- * `libghostty-vt` PTY drawer.
+ * POSIX PTY runner backed by OpenAgents' `spawnPythonPosixPty` (`src/sandbox/pty-spawn.ts`)
+ * so interactive terminal login flows run inside a real PTY.
  */
 export const makePosixPtyTerminalAuthRunner = (opts?: {
   readonly cols?: number | undefined
@@ -588,144 +579,6 @@ export const makePosixPtyTerminalAuthRunner = (opts?: {
         }
       })
     })
-}
-
-/**
- * Adapts an existing `HostPtyManager` or `TerminalServiceApi` session drawer to execute
- * a terminal auth flow inside the user's interactive session terminal drawer.
- */
-export const makeSessionDrawerTerminalAuthRunner = (opts: {
-  readonly sessionId: string
-  readonly ptyManager?: HostPtyManager | undefined
-  readonly terminalService?: TerminalServiceApi | undefined
-  readonly label?: string | undefined
-  readonly cols?: number | undefined
-  readonly rows?: number | undefined
-}): AcpTerminalAuthRunner => {
-  return (invocation) => {
-    // When running a binary with explicit args, `HostPtyManager` uses constructor-level `shellArgs`,
-    // so if args are non-empty or neither manager is attached, fall back to `makePosixPtyTerminalAuthRunner`
-    // while still routing zero-arg interactive login shells through the session drawer!
-    if (invocation.args.length === 0 && opts.terminalService && opts.terminalService.attached) {
-      const svc = opts.terminalService
-      return Effect.gen(function* () {
-        const info = yield* svc
-          .createTerminal({
-            sessionId: opts.sessionId,
-            label: opts.label ?? `Auth: ${invocation.methodId}`,
-            cwd: invocation.cwd,
-            shell: invocation.command,
-            cols: opts.cols ?? 100,
-            rows: opts.rows ?? 30,
-            extraEnv: invocation.env
-          })
-          .pipe(
-            Effect.mapError(
-              (err) =>
-                new AcpTerminalAuthError({
-                  reason: "spawn_failed",
-                  methodId: invocation.methodId,
-                  detail: err.message,
-                  cause: err
-                })
-            )
-          )
-
-        const exitDeferred = yield* Deferred.make<AcpTerminalAuthRunResult>()
-        let output = ""
-        const unsub = yield* svc
-          .subscribe(opts.sessionId, info.terminalId, (ev) => {
-            if (ev.type === "output") {
-              output = (output + ev.data).slice(-MAX_AUTH_OUTPUT_BYTES)
-            } else if (ev.type === "exited") {
-              Deferred.doneUnsafe(
-                exitDeferred,
-                Exit.succeed({
-                  exitCode: ev.exitCode,
-                  signal: ev.signal,
-                  output,
-                  terminalId: info.terminalId
-                })
-              )
-            }
-          })
-          .pipe(
-            Effect.mapError(
-              (err) =>
-                new AcpTerminalAuthError({
-                  reason: "spawn_failed",
-                  methodId: invocation.methodId,
-                  detail: err.message,
-                  cause: err
-                })
-            )
-          )
-
-        return yield* Deferred.await(exitDeferred).pipe(
-          Effect.onInterrupt(() => svc.closeTerminal(opts.sessionId, info.terminalId).pipe(Effect.ignore)),
-          Effect.ensuring(Effect.sync(() => unsub()))
-        )
-      })
-    }
-
-    if (invocation.args.length === 0 && opts.ptyManager) {
-      const mgr = opts.ptyManager
-      return Effect.tryPromise({
-        try: () =>
-          mgr.createOrGetTerminal({
-            sessionId: opts.sessionId,
-            label: opts.label ?? `Auth: ${invocation.methodId}`,
-            cwd: invocation.cwd ?? process.cwd(),
-            shell: invocation.command,
-            cols: opts.cols ?? 100,
-            rows: opts.rows ?? 30,
-            extraEnv: invocation.env
-          }),
-        catch: (cause) =>
-          new AcpTerminalAuthError({
-            reason: "spawn_failed",
-            methodId: invocation.methodId,
-            detail: cause instanceof Error ? cause.message : String(cause),
-            cause
-          })
-      }).pipe(
-        Effect.flatMap((info) =>
-          Effect.callback<AcpTerminalAuthRunResult, AcpTerminalAuthError>((resume) => {
-            let output = ""
-            let settled = false
-            const unsub = mgr.subscribe(opts.sessionId, info.terminalId, (ev) => {
-              if (ev.type === "output") {
-                output = (output + ev.data).slice(-MAX_AUTH_OUTPUT_BYTES)
-              } else if (ev.type === "exited" && !settled) {
-                settled = true
-                unsub()
-                resume(
-                  Effect.succeed({
-                    exitCode: ev.exitCode,
-                    signal: ev.signal,
-                    output,
-                    terminalId: info.terminalId
-                  })
-                )
-              }
-            })
-            return Effect.sync(() => {
-              unsub()
-              if (!settled) {
-                settled = true
-                void mgr.closeTerminal(opts.sessionId, info.terminalId)
-              }
-            })
-          })
-        )
-      )
-    }
-
-    return makePosixPtyTerminalAuthRunner({
-      cols: opts.cols,
-      rows: opts.rows
-    })(invocation)
-  }
 }
 
 // ---- Complete Terminal Auth + Automatic Reconnect & Reinitialize Flow ----
