@@ -2,7 +2,11 @@ import { timingSafeEqual } from "node:crypto"
 import { accessSync, constants as fsConstants } from "node:fs"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
-import { Context, Data, Duration, Effect, Exit, Layer, Option, Scope } from "effect"
+import { Context, Data, Duration, Effect, Exit, Layer, Option, Redacted, Scope } from "effect"
+import {
+  loadWorkerBackendEnvConfig,
+  loadWorkerBackendEnvConfigEffect
+} from "./ServerEnvConfig.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type {
   ApproveRequest,
@@ -276,7 +280,8 @@ const constantTimeSecretEquals = (candidate: string, expected: string): boolean 
 }
 
 const resolveLocalGatewayControlPlaneOrigin = (callbackUrl: string): string | null => {
-  for (const candidate of [callbackUrl, process.env["OA_CONTROL_PLANE_ORIGIN"] ?? ""]) {
+  const envOrigin = Option.getOrElse(loadWorkerBackendEnvConfig().controlPlaneOrigin, () => "")
+  for (const candidate of [callbackUrl, envOrigin]) {
     const trimmed = candidate.trim()
     if (!trimmed) continue
     try {
@@ -387,7 +392,7 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
       handoff: localHandoffClient,
       health: () =>
         Effect.map(
-          process.env["OA_LEGACY_OA_WORKER"] === "1"
+          loadWorkerBackendEnvConfig().legacyOaWorker
             ? probeWorkerAuth(binary)
             : probeOpenCodeAuth(),
           (worker) => ({
@@ -439,7 +444,10 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
                   }
                 }
               }
-              const bridgeToken = (process.env["OA_SANDBOX_BRIDGE_TOKEN"] ?? "").trim()
+              const bridgeToken = Option.getOrElse(
+                Option.map(loadWorkerBackendEnvConfig().sandboxBridgeToken, Redacted.value),
+                () => ""
+              )
               const upRes = await fetch(`${cpOrigin}/api/internal/mcp/gateway/${op}`, {
                 method: "POST",
                 headers: {
@@ -616,7 +624,7 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
                 yield* Scope.close(prevScope, Exit.void).pipe(Effect.ignore)
               }
               const childScope = yield* Scope.make()
-              const useLegacyWorker = process.env["OA_LEGACY_OA_WORKER"] === "1"
+              const useLegacyWorker = (yield* loadWorkerBackendEnvConfigEffect()).legacyOaWorker
               const spawned = yield* (
                 useLegacyWorker
                   ? spawnOaWorker({
@@ -1824,15 +1832,16 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
   }
 
   static readonly layerFromEnv = Layer.sync(WorkerBackend, () => {
-    const bridgeUrl = (process.env["OA_SANDBOX_BRIDGE_URL"] ?? "").trim()
+    const envCfg = loadWorkerBackendEnvConfig()
+    const bridgeUrl = Option.getOrElse(envCfg.sandboxBridgeUrl, () => "")
     if (bridgeUrl.length > 0) {
       return WorkerBackend.makeRemote({
         baseUrl: bridgeUrl,
-        token: (process.env["OA_SANDBOX_BRIDGE_TOKEN"] ?? "").trim()
+        token: Option.getOrElse(Option.map(envCfg.sandboxBridgeToken, Redacted.value), () => "")
       })
     }
 
-    if (process.env["OA_LEGACY_OA_WORKER"] === "1") {
+    if (envCfg.legacyOaWorker) {
       const localBin = resolveWorkerBin()
       try {
         accessSync(localBin, fsConstants.X_OK)

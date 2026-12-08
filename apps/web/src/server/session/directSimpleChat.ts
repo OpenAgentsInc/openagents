@@ -11,7 +11,9 @@
  * before streaming begins, `tryStartDirectSimpleChat` returns `false` so the caller
  * falls back seamlessly to the sandbox bridge.
  */
+import { Option, Redacted } from "effect"
 import { isCanonicalAgentQModelId } from "@openagentsinc/shared/agent-q-routing.ts"
+import { loadDirectSimpleChatEnvConfig } from "../ServerEnvConfig.ts"
 import type { WorkerEvent } from "@openagentsinc/shared/wire.ts"
 import { applyWorkerEvent } from "./sessionEventReducer.ts"
 import type { ManagedSession } from "./sessionHubTypes.ts"
@@ -326,17 +328,22 @@ export type PreparedDirectSimpleChat = ProviderStream
 export async function prepareDirectSimpleChatStream(
   input: DirectSimpleChatInput
 ): Promise<PreparedDirectSimpleChat | null> {
-  if (process.env["OA_DIRECT_SIMPLE_CHAT"] === "0") return null
-  if (process.env["VITEST"] === "true" && process.env["OA_DIRECT_SIMPLE_CHAT"] !== "1") {
+  const envCfg = loadDirectSimpleChatEnvConfig()
+  const directMode = Option.getOrUndefined(envCfg.directSimpleChatMode)
+  if (directMode === "0") return null
+  if (envCfg.isVitest && directMode !== "1") {
     return null
   }
 
-  const geminiKey = (process.env["GEMINI_API_KEY"] ?? process.env["GOOGLE_API_KEY"] ?? "").trim()
-  const openRouterKey = (process.env["OPENROUTER_API_KEY"] ?? "").trim()
+  const geminiKey = Option.getOrElse(Option.map(envCfg.geminiApiKey, Redacted.value), () => "")
+  const openRouterKey = Option.getOrElse(
+    Option.map(envCfg.openRouterApiKey, Redacted.value),
+    () => ""
+  )
   if (geminiKey.length === 0 && openRouterKey.length === 0) return null
 
   const effectiveModel = isCanonicalAgentQModelId(input.model)
-    ? (process.env["OA_DEFAULT_MODEL"] ?? "").trim() || "google/gemini-4-neon"
+    ? envCfg.defaultModel
     : input.model
 
   let stream: ProviderStream | null = null

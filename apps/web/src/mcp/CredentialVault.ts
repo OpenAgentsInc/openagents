@@ -1,8 +1,8 @@
 import { randomBytes, randomUUID } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { Clock, Context, Data, Effect, Layer } from "effect"
-import { isProductionEnvironment } from "../server/Auth.ts"
+import { Clock, Context, Data, Effect, Layer, Option, Redacted } from "effect"
+import { loadMcpCredentialVaultEnvConfig } from "../server/ServerEnvConfig.ts"
 import {
   ConvexAdminClient,
   resolveConvexAdminEnv,
@@ -1683,13 +1683,16 @@ export class McpCredentialVault extends Context.Service<
   static readonly layerFromEnv: Layer.Layer<McpCredentialVault> = Layer.unwrap(
     Effect.sync(() => {
       const convex = resolveConvexAdminEnv()
-      const configuredSecret =
-        (process.env["OA_MCP_VAULT_SECRET"] ?? "").trim() ||
-        (process.env["OA_SESSION_SECRET"] ?? "").trim()
-      const keyVersion =
-        (process.env["OA_MCP_VAULT_KEY_VERSION"] ?? "").trim() || DEFAULT_KEY_VERSION
-      const fallbackSecrets = parseFallbackSecrets(process.env["OA_MCP_VAULT_PREVIOUS_SECRETS"])
-      const missingProdSecret = configuredSecret.length === 0 && isProductionEnvironment(process.env)
+      const envCfg = loadMcpCredentialVaultEnvConfig()
+      const configuredSecret = Option.getOrElse(
+        Option.map(envCfg.vaultSecret, Redacted.value),
+        () => ""
+      )
+      const keyVersion = Option.getOrElse(envCfg.keyVersion, () => DEFAULT_KEY_VERSION)
+      const fallbackSecrets = parseFallbackSecrets(
+        Option.getOrUndefined(Option.map(envCfg.previousSecrets, Redacted.value))
+      )
+      const missingProdSecret = configuredSecret.length === 0 && envCfg.isProduction
 
       if (convex !== null) {
         return McpCredentialVault.layerConvex({
@@ -1701,7 +1704,7 @@ export class McpCredentialVault extends Context.Service<
         })
       }
 
-      const persistPath = (process.env["OA_MCP_VAULT_PATH"] ?? "").trim() || undefined
+      const persistPath = Option.getOrUndefined(envCfg.persistPath)
       return Layer.succeed(
         McpCredentialVault,
         McpCredentialVault.make({

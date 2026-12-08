@@ -6,6 +6,10 @@ import os from "node:os"
 import path from "node:path"
 import { asObj, isObj, type UnknownRecord } from "./bridge-types.ts"
 import {
+  getDesktopHostBaseProcessEnv,
+  loadDesktopHostProviderTurnEnvConfig
+} from "./providerTurnEnvConfig.ts"
+import {
   DESKTOP_PROVIDER_TURN_COMMAND_PREFIX,
   buildSanitizedDesktopChildEnv,
   isRealPathAllowed,
@@ -429,12 +433,11 @@ export const executeDesktopProviderTurnCommand = async (
     tempCodexHomeDir = null
   }
 
+  const providerTurnEnv = loadDesktopHostProviderTurnEnvConfig()
+
   try {
     if (harness === "oa-worker") {
-      binary =
-        binary ||
-        process.env["OA_WORKER_BIN"] ||
-        "/Applications/OpenAgents.app/Contents/Resources/oa-worker"
+      binary = binary || providerTurnEnv.workerBin
       spawnArgs = [...prefixArgs]
       if (provider === "anthropic" || provider === "openai" || provider === "google") {
         envOverrides["OA_AGENT_BACKEND"] = "openrouter"
@@ -443,7 +446,7 @@ export const executeDesktopProviderTurnCommand = async (
       }
       envOverrides["OA_AGENT_PERMISSION_MODE"] = gated ? "default" : "bypass"
     } else if (harness === "claude-code") {
-      binary = binary || process.env["OA_CLAUDE_BIN"] || "claude"
+      binary = binary || providerTurnEnv.claudeBin
       const mcpPath = path.join(tmpBase, `oa-claude-mcp-${randomBytes(8).toString("hex")}.json`)
       fs.writeFileSync(mcpPath, JSON.stringify(mcpCfg.claudeMcpConfig, null, 2), { mode: 0o600 })
       tempMcpConfigPath = mcpPath
@@ -481,7 +484,7 @@ export const executeDesktopProviderTurnCommand = async (
         envOverrides["ANTHROPIC_API_KEY"] = loopback.providerProxySecret
       }
     } else if (harness === "codex-app-server") {
-      binary = binary || process.env["OA_CODEX_BIN"] || "codex"
+      binary = binary || providerTurnEnv.codexBin
       spawnArgs = prefixArgs.length > 0 ? [...prefixArgs] : ["app-server"]
       if (authKind === "local_cli_discovered" && payload["localConfigDir"]) {
         envOverrides["CODEX_HOME"] = String(payload["localConfigDir"])
@@ -524,10 +527,10 @@ export const executeDesktopProviderTurnCommand = async (
         launchCommand ||
         binary ||
         (harness === "gemini-acp"
-          ? process.env["OA_GEMINI_BIN"] || "gemini"
+          ? providerTurnEnv.geminiBin
           : harness === "antigravity-acp"
-            ? process.env["OA_ANTIGRAVITY_BIN"] || "agy"
-            : process.env["OA_ACP_BIN"] || "")
+            ? providerTurnEnv.antigravityBin
+            : providerTurnEnv.acpBin)
       spawnArgs =
         launchArgs !== null
           ? [...launchArgs]
@@ -556,7 +559,7 @@ export const executeDesktopProviderTurnCommand = async (
       }
     }
 
-    const childEnv = buildSanitizedDesktopChildEnv(process.env, envOverrides, {
+    const childEnv = buildSanitizedDesktopChildEnv(getDesktopHostBaseProcessEnv(), envOverrides, {
       stripGoogleAppCredentials: true
     })
 

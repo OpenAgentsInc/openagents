@@ -7,9 +7,11 @@ import {
   DESKTOP_RENDERER_PROTOCOL,
   isTrustedAppUrl
 } from "@openagentsinc/shared/electron-bridge.ts"
+import { Option } from "effect"
 import * as electronNs from "electron"
 import type { BrowserWindow } from "electron"
 import { ARTIFACT_PROTOCOL, MCP_APP_PROTOCOL } from "../../shared/ipc.ts"
+import { loadDesktopWindowSchemeEnvConfig } from "../desktopEnvConfig.ts"
 import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
 
 function getElectronApp(): typeof import("electron").app | undefined {
@@ -43,7 +45,8 @@ export interface IpcSenderEventLike {
 function resolveChannel(): string {
   const viteChannel =
     typeof import.meta.env !== "undefined" ? import.meta.env.OA_CHANNEL : undefined
-  return String(viteChannel ?? process.env["OA_CHANNEL"] ?? "prod").trim().toLowerCase()
+  const envChannel = Option.getOrUndefined(loadDesktopWindowSchemeEnvConfig().channel)
+  return String(viteChannel ?? envChannel ?? "prod").trim().toLowerCase()
 }
 
 export function isPackagedProdChannel(): boolean {
@@ -62,8 +65,8 @@ export function isPackagedProdChannel(): boolean {
 export function getDevRendererUrl(): string | undefined {
   const app = getElectronApp()
   if (app?.isPackaged) return undefined
-  const raw = (process.env["ELECTRON_RENDERER_URL"] ?? process.env["OA_WEB_ORIGIN"])?.trim()
-  return raw && raw.length > 0 ? raw : undefined
+  const cfg = loadDesktopWindowSchemeEnvConfig()
+  return Option.getOrUndefined(Option.orElse(cfg.electronRendererUrl, () => cfg.webOrigin))
 }
 
 /**
@@ -72,14 +75,15 @@ export function getDevRendererUrl(): string | undefined {
  * honoring `OA_DESKTOP_OFFLINE=1` to force the packaged `openagents://app/` fallback.
  */
 export function getLiveWebAppUrl(): string | undefined {
-  if (process.env["OA_DESKTOP_OFFLINE"] === "1") return undefined
+  const cfg = loadDesktopWindowSchemeEnvConfig()
+  if (cfg.desktopOffline) return undefined
   if (isSmokeExitEnabled()) return undefined
 
   const app = getElectronApp()
   const channel = resolveChannel()
   const isNonProd = !app?.isPackaged || channel === "dev" || channel === "local" || channel === "beta"
 
-  const explicitOrigin = process.env["OA_WEB_ORIGIN"]?.trim()
+  const explicitOrigin = Option.getOrUndefined(cfg.webOrigin)
   if (explicitOrigin && isNonProd) {
     try {
       const parsed = new URL(explicitOrigin)
@@ -91,7 +95,7 @@ export function getLiveWebAppUrl(): string | undefined {
     }
   }
 
-  if (process.env["OA_DESKTOP_LIVE_WEB"] === "1" && isNonProd) {
+  if (cfg.desktopLiveWeb && isNonProd) {
     const origin = channel === "beta" ? DEFAULT_STAGING_APP_ORIGIN : DEFAULT_LIVE_APP_ORIGIN
     return `${origin}${DEFAULT_LIVE_APP_PATH}`
   }
@@ -189,7 +193,7 @@ export function isRendererUrl(value?: string | null): boolean {
   const app = getElectronApp()
   const allowedOrigins: Array<string> = []
   if (!isPackagedProdChannel()) {
-    const cloudOrigin = process.env["OA_CLOUD_ORIGIN"]?.trim()
+    const cloudOrigin = Option.getOrUndefined(loadDesktopWindowSchemeEnvConfig().cloudOrigin)
     if (cloudOrigin) allowedOrigins.push(cloudOrigin)
   }
   return isTrustedAppUrl(value, {

@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { Context, Data, Effect, Layer } from "effect"
+import { Context, Data, Effect, Layer, Option, Redacted } from "effect"
+import { buildChildProcessEnv, loadGoalVerifierEnvConfig } from "./ServerEnvConfig.ts"
 import {
   buildFreshVerifierInput,
   clampMaxIterations,
@@ -126,7 +127,7 @@ const spawnCaptured = (
           child = spawn(bin, [...args], {
             cwd: opts.cwd,
             stdio: ["ignore", "pipe", "pipe"],
-            env: opts.env ?? process.env
+            ...(opts.env !== undefined ? { env: opts.env } : {})
           })
         } catch (err) {
           resolve({
@@ -203,11 +204,10 @@ export const defaultGitRunner: GitRunner = (opts) =>
   spawnCaptured("git", opts.args, {
     cwd: opts.cwd,
     timeoutMs: opts.timeoutMs ?? DEFAULT_GIT_TIMEOUT_MS,
-    env: {
-      ...process.env,
+    env: buildChildProcessEnv({
       GIT_TERMINAL_PROMPT: "0",
       LC_ALL: "C"
-    }
+    })
   })
 
 // ---- Default live Stage B independent read-only verifier runner ----
@@ -220,27 +220,27 @@ export interface LiveStageBConfig {
   readonly fetchImpl?: typeof fetch | undefined
 }
 
-const resolveLiveVerifierApiKey = (explicit?: string | undefined): string =>
+const resolveLiveVerifierApiKey = (
+  explicit: string | undefined,
+  envCfg: ReturnType<typeof loadGoalVerifierEnvConfig>
+): string =>
   (
     explicit ??
-    process.env["OA_VERIFIER_API_KEY"] ??
-    process.env["GEMINI_API_KEY"] ??
-    process.env["GOOGLE_API_KEY"] ??
-    ""
+    Option.getOrElse(Option.map(envCfg.apiKey, Redacted.value), () => "")
   ).trim()
 
 export const makeLiveStageBRunner = (
   config?: LiveStageBConfig
 ): StageBVerifierRunner | undefined => {
-  const apiKey = resolveLiveVerifierApiKey(config?.apiKey)
+  const envCfg = loadGoalVerifierEnvConfig()
+  const apiKey = resolveLiveVerifierApiKey(config?.apiKey, envCfg)
   if (apiKey.length === 0) return undefined
 
   const model =
-    (config?.model ?? process.env["OA_VERIFIER_MODEL"] ?? "").trim() || DEFAULT_VERIFIER_MODEL
+    (config?.model ?? Option.getOrElse(envCfg.model, () => "")).trim() || DEFAULT_VERIFIER_MODEL
   const baseUrl = (
     config?.baseUrl ??
-    process.env["OA_VERIFIER_BASE_URL"] ??
-    "https://generativelanguage.googleapis.com/v1beta"
+    Option.getOrElse(envCfg.baseUrl, () => "https://generativelanguage.googleapis.com/v1beta")
   )
     .trim()
     .replace(/\/+$/, "")

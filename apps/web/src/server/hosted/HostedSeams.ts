@@ -1,4 +1,8 @@
-import { Context, Effect, Layer } from "effect"
+import { Context, Effect, Layer, Option, Redacted } from "effect"
+import {
+  loadHostedSeamsEnvConfig,
+  loadHostedSeamsEnvConfigEffect
+} from "../ServerEnvConfig.ts"
 import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { lookupPqcKnowledge } from "@openagentsinc/shared/sarah-pqc.ts"
 import { SARAH_QUANTUM_ADVISOR_SYSTEM_INSTRUCTION } from "@openagentsinc/voice"
@@ -46,12 +50,14 @@ export class AuthProviderService extends Context.Service<
     readonly oidcIssuerUrl?: string | undefined
     readonly supportsDevLocal?: boolean | undefined
   }): AuthProviderServiceApi => {
-    const issuer = (opts?.oidcIssuerUrl ?? process.env["OA_OIDC_ISSUER_URL"] ?? "").trim()
+    const cfg = loadHostedSeamsEnvConfig()
+    const issuer = (opts?.oidcIssuerUrl ?? Option.getOrElse(cfg.oidcIssuerUrl, () => "")).trim()
     return AuthProviderService.of({
       kind: issuer.length > 0 ? "oidc" : "self_host",
       supportsWorkOS: false,
       supportsNip98: true,
-      supportsDevLocal: opts?.supportsDevLocal ?? process.env["OA_AUTH_MODE"] !== "required",
+      supportsDevLocal:
+        opts?.supportsDevLocal ?? Option.getOrElse(cfg.authMode, () => "") !== "required",
       oidcIssuerUrl: issuer.length > 0 ? issuer : null,
       workos: WorkOSService.makeDisabled()
     })
@@ -67,12 +73,13 @@ export class AuthProviderService extends Context.Service<
       const workosOpt = yield* Effect.serviceOption(WorkOSService)
       const workos =
         workosOpt._tag === "Some" ? workosOpt.value : WorkOSService.makeDisabled()
-      const issuer = (process.env["OA_OIDC_ISSUER_URL"] ?? "").trim()
+      const cfg = yield* loadHostedSeamsEnvConfigEffect()
+      const issuer = Option.getOrElse(cfg.oidcIssuerUrl, () => "")
       return AuthProviderService.of({
         kind: workos.enabled ? "hosted_workos" : issuer.length > 0 ? "oidc" : "self_host",
         supportsWorkOS: workos.enabled,
         supportsNip98: true,
-        supportsDevLocal: process.env["OA_AUTH_MODE"] !== "required",
+        supportsDevLocal: Option.getOrElse(cfg.authMode, () => "") !== "required",
         oidcIssuerUrl: issuer.length > 0 ? issuer : null,
         workos
       })
@@ -92,27 +99,22 @@ export interface SandboxProvisionerServiceApi {
   readonly requiresBridgeToken: boolean
 }
 
-const parseRepoList = (raw: string | undefined): ReadonlyArray<string> =>
-  (raw ?? "")
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter((entry) => entry.length > 0)
-
 export class SandboxProvisionerService extends Context.Service<
   SandboxProvisionerService,
   SandboxProvisionerServiceApi
 >()("openagents/SandboxProvisionerService") {
   static readonly makeOpenSelfHost = (
-    env: Record<string, string | undefined> = process.env
+    env?: Record<string, string | undefined>
   ): SandboxProvisionerServiceApi => {
-    const bridgeUrl = (env["OA_SANDBOX_BRIDGE_URL"] ?? "").trim().replace(/\/+$/, "")
-    const dockerMode = (env["OA_SANDBOX_MODE"] ?? "").trim().toLowerCase() === "docker"
+    const cfg = loadHostedSeamsEnvConfig(env)
+    const bridgeUrl = Option.getOrElse(cfg.sandboxBridgeUrl, () => "")
+    const dockerMode = Option.getOrElse(cfg.sandboxMode, () => "") === "docker"
     const kind: SandboxProvisionerKind =
       bridgeUrl.length > 0 ? "http_bridge" : dockerMode ? "docker" : "local"
     return SandboxProvisionerService.of({
       kind,
       bridgeUrl: bridgeUrl.length > 0 ? bridgeUrl : null,
-      defaultRepos: parseRepoList(env["OA_DEFAULT_REPOS"]),
+      defaultRepos: cfg.defaultRepos,
       canaryEnabled: false,
       requiresBridgeToken: bridgeUrl.length > 0
     })
@@ -163,27 +165,17 @@ export interface HostedQuotaAndAbusePolicyApi {
   ) => Effect.Effect<TurnAdmissionDecision>
 }
 
-const parsePositiveInt = (raw: string | undefined, fallback: number): number => {
-  const n = Number(raw)
-  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback
-}
-
 export class HostedQuotaAndAbusePolicy extends Context.Service<
   HostedQuotaAndAbusePolicy,
   HostedQuotaAndAbusePolicyApi
 >()("openagents/HostedQuotaAndAbusePolicy") {
   static readonly makeSelfHost = (
-    env: Record<string, string | undefined> = process.env
+    env?: Record<string, string | undefined>
   ): HostedQuotaAndAbusePolicyApi => {
-    const maxConcurrentSessionsPerAccount = parsePositiveInt(
-      env["OA_SELF_HOST_MAX_CONCURRENT_SESSIONS"],
-      64
-    )
-    const maxRequestsPerMinute = parsePositiveInt(env["OA_SELF_HOST_MAX_RPM"], 600)
-    const maxSandboxTurnTimeoutMs = parsePositiveInt(
-      env["OA_SELF_HOST_MAX_TURN_TIMEOUT_MS"],
-      30 * 60_000
-    )
+    const cfg = loadHostedSeamsEnvConfig(env)
+    const maxConcurrentSessionsPerAccount = cfg.maxConcurrentSessionsPerAccount
+    const maxRequestsPerMinute = cfg.maxRequestsPerMinute
+    const maxSandboxTurnTimeoutMs = cfg.maxSandboxTurnTimeoutMs
     return HostedQuotaAndAbusePolicy.of({
       tier: "self_host",
       maxConcurrentSessionsPerAccount,
@@ -233,13 +225,12 @@ export class HostedCatalogOverlay extends Context.Service<
   HostedCatalogOverlayApi
 >()("openagents/HostedCatalogOverlay") {
   static readonly makeSelfHost = (
-    env: Record<string, string | undefined> = process.env
+    env?: Record<string, string | undefined>
   ): HostedCatalogOverlayApi => {
-    const origin =
-      (env["OA_PUBLIC_ORIGIN"] ?? "http://127.0.0.1:5173").trim().replace(/\/+$/, "") ||
-      "http://127.0.0.1:5173"
-    const docsOrigin = (env["OA_DOCS_ORIGIN"] ?? `${origin}/docs`).trim().replace(/\/+$/, "")
-    const brandName = (env["OA_BRAND_NAME"] ?? "OpenAgents").trim() || "OpenAgents"
+    const cfg = loadHostedSeamsEnvConfig(env)
+    const origin = cfg.publicOrigin
+    const docsOrigin = Option.getOrElse(cfg.docsOrigin, () => `${origin}/docs`)
+    const brandName = cfg.brandName
     return HostedCatalogOverlay.of({
       mode: "self_host",
       brandName,
@@ -369,17 +360,25 @@ export class SarahHostedBroker extends Context.Service<
   SarahHostedBrokerApi
 >()("openagents/SarahHostedBroker") {
   static readonly makeSelfHost = (
-    env: Record<string, string | undefined> = process.env
+    env?: Record<string, string | undefined>
   ): SarahHostedBrokerApi => {
+    const initialCfg = loadHostedSeamsEnvConfig(env)
     const ipMintTimestamps = new Map<string, Array<number>>()
-    const maxMintsPerHourPerIp = parsePositiveInt(env["OA_SARAH_MAX_VOICE_TOKENS_PER_HOUR"], 10)
+    const maxMintsPerHourPerIp = initialCfg.sarahMaxVoiceTokensPerHour
 
-    const resolveGatewayKey = (): string => (env["AI_GATEWAY_API_KEY"] ?? "").trim()
+    const resolveGatewayKey = (): string =>
+      Option.getOrElse(
+        Option.map(loadHostedSeamsEnvConfig(env).sarahAiGatewayApiKey, Redacted.value),
+        () => ""
+      )
     const resolveDirectGeminiKey = (): string =>
-      (env["SARAH_GEMINI_API_KEY"] ?? env["GEMINI_API_KEY"] ?? env["GOOGLE_API_KEY"] ?? "").trim()
-    const realtimeModel = (env["OA_SARAH_REALTIME_MODEL"] ?? "google/gemini-3.8-live").trim()
-    const textModel = (env["OA_SARAH_TEXT_MODEL"] ?? "google/gemini-4-neon-fast").trim()
-    const directTextModel = (env["OA_SARAH_DIRECT_TEXT_MODEL"] ?? "gemini-2.5-flash").trim()
+      Option.getOrElse(
+        Option.map(loadHostedSeamsEnvConfig(env).sarahDirectGeminiApiKey, Redacted.value),
+        () => ""
+      )
+    const realtimeModel = initialCfg.sarahRealtimeModel
+    const textModel = initialCfg.sarahTextModel
+    const directTextModel = initialCfg.sarahDirectTextModel
 
     return SarahHostedBroker.of({
       mode: "self_host",
@@ -468,7 +467,10 @@ export class SarahHostedBroker extends Context.Service<
           const bearer =
             resolveGatewayKey() ||
             (input.oidcToken ?? "").trim() ||
-            (env["VERCEL_OIDC_TOKEN"] ?? "").trim()
+            Option.getOrElse(
+              Option.map(loadHostedSeamsEnvConfig(env).sarahVercelOidcToken, Redacted.value),
+              () => ""
+            )
           if (!directKey && !bearer) return null
 
           const kbFacts = lookupPqcKnowledge(input.message)
@@ -608,7 +610,10 @@ export class SarahHostedBroker extends Context.Service<
               error: "Quote is not approved for self-serve USD checkout."
             }
           }
-          const stripeKey = (env["SARAH_STRIPE_SECRET_KEY"] ?? env["STRIPE_SECRET_KEY"] ?? "").trim()
+          const stripeKey = Option.getOrElse(
+            Option.map(loadHostedSeamsEnvConfig(env).sarahStripeSecretKey, Redacted.value),
+            () => ""
+          )
           if (!stripeKey) {
             return {
               ok: true as const,
@@ -668,9 +673,13 @@ export class SarahHostedBroker extends Context.Service<
         }),
       sendLeadOrBriefNotification: (input) =>
         Effect.promise(async () => {
-          const resendKey = (env["SARAH_RESEND_API_KEY"] ?? env["RESEND_API_KEY"] ?? "").trim()
-          const founderEmail = (env["SARAH_FOUNDER_EMAIL"] ?? "chris@openagents.com").trim()
-          const fromEmail = (env["SARAH_FROM_EMAIL"] ?? "Sarah at OpenAgents <sarah@openagents.com>").trim()
+          const liveCfg = loadHostedSeamsEnvConfig(env)
+          const resendKey = Option.getOrElse(
+            Option.map(liveCfg.sarahResendApiKey, Redacted.value),
+            () => ""
+          )
+          const founderEmail = liveCfg.sarahFounderEmail
+          const fromEmail = liveCfg.sarahFromEmail
           if (!resendKey) {
             return {
               emailedVisitor: false,

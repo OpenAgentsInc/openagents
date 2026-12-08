@@ -587,3 +587,110 @@ export function formatQwen4StartupFailure(rawMessage: string): string {
 
   return clean;
 }
+
+export interface Qwen4HealthPayload {
+  readonly ok: true;
+  readonly engine: string | null;
+  readonly ctx: number | null;
+  readonly model: string | null;
+  readonly mtpReady?: boolean | undefined;
+  readonly visionReady?: boolean | undefined;
+  readonly allocatedMb?: number | undefined;
+  readonly pleMmapMb?: number | undefined;
+}
+
+export interface Qwen4StartupStatus {
+  readonly phase: string;
+  readonly detail?: string | undefined;
+}
+
+const QWEN4_STATUS_LOG_PREFIX = "[psionic-qwen4-status] ";
+
+export function parseQwen4StartupStatusLine(line: string): Qwen4StartupStatus | null {
+  const idx = line.indexOf(QWEN4_STATUS_LOG_PREFIX);
+  if (idx === -1) return null;
+  const jsonPart = line.slice(idx + QWEN4_STATUS_LOG_PREFIX.length).trim();
+  if (!jsonPart.startsWith("{")) return null;
+  try {
+    const raw = JSON.parse(jsonPart) as unknown;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+    const rec = raw as Record<string, unknown>;
+    const rawPhase = typeof rec["phase"] === "string" ? rec["phase"].trim() : "";
+    if (rawPhase.length === 0) return null;
+    const phase =
+      rawPhase === "repack"
+        ? "Repacking 16 GB Q4 trunk…"
+        : rawPhase === "dvocab"
+          ? "Preparing 40.9K draft head…"
+          : rawPhase;
+    let detail =
+      typeof rec["detail"] === "string" && rec["detail"].trim().length > 0
+        ? rec["detail"].trim()
+        : undefined;
+    if (detail === undefined) {
+      const repackPct =
+        typeof rec["repack_pct"] === "number" && Number.isFinite(rec["repack_pct"])
+          ? Math.max(0, Math.min(100, Math.round(rec["repack_pct"])))
+          : undefined;
+      const repackDoneMb =
+        typeof rec["repack_done_mb"] === "number" && Number.isFinite(rec["repack_done_mb"])
+          ? Math.round(rec["repack_done_mb"])
+          : undefined;
+      const repackTotalMb =
+        typeof rec["repack_total_mb"] === "number" && Number.isFinite(rec["repack_total_mb"])
+          ? Math.round(rec["repack_total_mb"])
+          : undefined;
+      if (repackDoneMb !== undefined && repackTotalMb !== undefined && repackTotalMb > 0) {
+        const pct = repackPct ?? Math.min(100, Math.round((repackDoneMb / repackTotalMb) * 100));
+        detail = `${pct}% (${repackDoneMb} / ${repackTotalMb} MiB · cached in ~/.openagents/cache/psionic)`;
+      } else if (repackPct !== undefined) {
+        detail = `${repackPct}% · caching Q4 trunk repack`;
+      }
+    }
+    return {
+      phase,
+      ...(detail !== undefined ? { detail } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function parseQwen4LocalHealthPayload(raw: unknown): Qwen4HealthPayload | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const rec = raw as Record<string, unknown>;
+  const isOk = rec["ok"] === true || rec["status"] === "ok";
+  if (!isOk) return null;
+  const engine =
+    typeof rec["engine"] === "string"
+      ? rec["engine"]
+      : typeof rec["backend"] === "string"
+        ? rec["backend"]
+        : null;
+  const ctx =
+    typeof rec["ctx"] === "number" && Number.isFinite(rec["ctx"])
+      ? rec["ctx"]
+      : typeof rec["max_ctx"] === "number" && Number.isFinite(rec["max_ctx"])
+        ? rec["max_ctx"]
+        : null;
+  const mtpReady = typeof rec["mtp_ready"] === "boolean" ? rec["mtp_ready"] : undefined;
+  const visionReady = typeof rec["vision_ready"] === "boolean" ? rec["vision_ready"] : undefined;
+  const allocatedMb =
+    typeof rec["allocated_mb"] === "number" && Number.isFinite(rec["allocated_mb"])
+      ? rec["allocated_mb"]
+      : undefined;
+  const pleMmapMb =
+    typeof rec["ple_mmap_mb"] === "number" && Number.isFinite(rec["ple_mmap_mb"])
+      ? rec["ple_mmap_mb"]
+      : undefined;
+  return {
+    ok: true,
+    engine,
+    ctx,
+    model: typeof rec["model"] === "string" ? rec["model"] : null,
+    ...(mtpReady !== undefined ? { mtpReady } : {}),
+    ...(visionReady !== undefined ? { visionReady } : {}),
+    ...(allocatedMb !== undefined ? { allocatedMb } : {}),
+    ...(pleMmapMb !== undefined ? { pleMmapMb } : {}),
+  };
+}

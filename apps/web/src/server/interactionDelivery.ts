@@ -1,6 +1,10 @@
 // Firm reason: 1 (Focused outbound [ASK] email/Slack delivery & wire projection helpers extracted from InteractionService.ts).
 import { randomBytes } from "node:crypto"
-import { Data, Effect } from "effect"
+import { Data, Effect, Option, Redacted } from "effect"
+import {
+  loadInteractionDeliveryEnvConfig,
+  loadInteractionDeliveryEnvConfigEffect
+} from "./ServerEnvConfig.ts"
 import {
   buildInteractionConstraintRule,
   formatInteractionResumePrompt,
@@ -149,12 +153,10 @@ let fallbackProcessReplySecret: string | null = null
 export const resolveProcessReplySecret = (explicit?: string | undefined): string => {
   const fromArg = (explicit ?? "").trim()
   if (fromArg.length > 0) return fromArg
-  const fromEnv = (
-    process.env["OA_INTERACTION_REPLY_SECRET"] ??
-    process.env["OA_SYNC_JWT_SECRET"] ??
-    process.env["SESSION_SECRET"] ??
-    ""
-  ).trim()
+  const fromEnv = Option.getOrElse(
+    Option.map(loadInteractionDeliveryEnvConfig().replySecret, Redacted.value),
+    () => ""
+  )
   if (fromEnv.length > 0) return fromEnv
   if (!fallbackProcessReplySecret) {
     fallbackProcessReplySecret = randomBytes(32).toString("hex")
@@ -168,7 +170,7 @@ export const resolveCleanOrigin = (
 ): string => {
   const candidate =
     (configuredOrigin ?? "").trim() ||
-    (process.env["OA_PUBLIC_ORIGIN"] ?? "").trim() ||
+    Option.getOrElse(loadInteractionDeliveryEnvConfig().publicOrigin, () => "") ||
     (requestOrigin ?? "").trim()
   if (candidate.length > 0) {
     try {
@@ -283,27 +285,22 @@ export const formatAskDispatchSummary = (created: CreateInteractionResponse): st
 
 export const makeInteractionDeliveryTransport = (options?: InteractionServiceOptions) => {
   const fetchFn = options?.fetchImpl ?? fetch
+  const envCfg = loadInteractionDeliveryEnvConfig()
   const resendApiKey = (
     options?.resendApiKey ??
-    process.env["RESEND_API_KEY"] ??
-    process.env["OA_RESEND_API_KEY"] ??
-    ""
+    Option.getOrElse(Option.map(envCfg.resendApiKey, Redacted.value), () => "")
   ).trim()
   const resendApiUrl = (
     options?.resendApiUrl ??
-    process.env["OA_RESEND_API_URL"] ??
-    DEFAULT_RESEND_URL
+    Option.getOrElse(envCfg.resendApiUrl, () => DEFAULT_RESEND_URL)
   ).trim()
   const fromEmail = (
     options?.fromEmail ??
-    process.env["OA_TEAM_EMAIL_FROM"] ??
-    DEFAULT_FROM_EMAIL
+    Option.getOrElse(envCfg.teamEmailFrom, () => DEFAULT_FROM_EMAIL)
   ).trim()
   const configuredSlackWebhook = (
     options?.slackWebhookUrl ??
-    process.env["OA_SLACK_ASK_WEBHOOK_URL"] ??
-    process.env["SLACK_WEBHOOK_URL"] ??
-    ""
+    Option.getOrElse(Option.map(envCfg.slackWebhookUrl, Redacted.value), () => "")
   ).trim()
 
   const sendResendEmail = (input: {
@@ -441,7 +438,11 @@ export const makeInteractionDeliveryTransport = (options?: InteractionServiceOpt
       })
 
       // Prefer the team's connected Slack Bot API (chat.postMessage + DM lookup) over static webhook (#14491).
-      const envBotToken = (process.env["SLACK_BOT_TOKEN"] ?? "").trim()
+      const liveEnvCfg = yield* loadInteractionDeliveryEnvConfigEffect()
+      const envBotToken = Option.getOrElse(
+        Option.map(liveEnvCfg.slackBotToken, Redacted.value),
+        () => ""
+      )
       const botCred =
         options?.slackBotTokenProvider && input.accountId
           ? yield* options

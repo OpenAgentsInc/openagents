@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Firm reason: 6 (Bundled standalone desktop-host-bridge daemon from strict TypeScript source, #14322).
-import path from "node:path";
+import nodePath from "node:path";
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
@@ -72,6 +72,39 @@ var pipeArguments = (self, args) => {
 	for (let i = 0; i < args.length; i++) ret = args[i](ret);
 	return ret;
 };
+/**
+* Reusable prototype that implements `Pipeable.pipe`.
+*
+* **When to use**
+*
+* Use when classes or object prototypes can reuse this value when they need the
+* standard pipe implementation backed by `pipeArguments`.
+*
+* @stability stable
+* @category prototypes
+* @since 3.15.0
+*/
+var Prototype$1 = { pipe() {
+	return pipeArguments(this, arguments);
+} };
+/**
+* Provides a base constructor whose instances implement the standard `Pipeable.pipe`
+* method.
+*
+* **When to use**
+*
+* Use when you need to define a class that supports Effect-style method
+* chaining through `.pipe(...)`.
+*
+* @stability stable
+* @category constructors
+* @since 3.15.0
+*/
+var Class$1 = /*#__PURE__*/ function() {
+	function PipeableBase() {}
+	PipeableBase.prototype = Prototype$1;
+	return PipeableBase;
+}();
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Function.js
 /**
 * Creates a function that can be called in data-first style or data-last
@@ -285,6 +318,79 @@ var constUndefined = /*#__PURE__*/ constant(void 0);
 * @since 2.0.0
 */
 var constVoid = constUndefined;
+/**
+* Creates a memoized function whose input is an object, caching results by
+* object identity.
+*
+* **When to use**
+*
+* Use to reuse the result of a synchronous computation whose output is stable
+* for a given object reference.
+*
+* **Details**
+*
+* Each memoized wrapper owns a private `WeakMap` keyed by object identity.
+*
+* **Gotchas**
+*
+* `undefined` is reserved to represent a cache miss and is therefore not
+* supported as a return value.
+*
+* Structurally equal objects do not share cache entries. If the same object is
+* mutated after its first call, later calls still return the cached result for
+* that reference.
+*
+* @stability stable
+* @category caching
+* @since 4.0.0
+*/
+function memoize(f) {
+	const cache = /* @__PURE__ */ new WeakMap();
+	return (a) => {
+		const cached = cache.get(a);
+		if (cached !== void 0) return cached;
+		const result = f(a);
+		cache.set(a, result);
+		return result;
+	};
+}
+/**
+* Creates a memoized idempotent object transformation that caches both inputs
+* and their outputs by object identity.
+*
+* **When to use**
+*
+* Use when an object transformation is idempotent and its output can be safely
+* reused as a fixed point.
+*
+* **Details**
+*
+* After computing an input, the returned function caches both the input and
+* the output. Calling it with either reference returns the output without
+* invoking the supplied function again.
+*
+* **Gotchas**
+*
+* The returned function treats each computed output as a fixed point. If
+* applying the supplied function to an output would produce an observably
+* different value, this memoization changes that behavior.
+*
+* @see {@link memoize} for memoizing functions without an idempotence requirement
+* @stability stable
+* @category caching
+* @since 4.0.0
+*/
+function memoizeIdempotent(f) {
+	const cache = /* @__PURE__ */ new WeakMap();
+	return (a) => {
+		const cached = cache.get(a);
+		if (cached !== void 0) return cached;
+		const result = f(a);
+		cache.set(a, result);
+		if (result !== a) cache.set(result, result);
+		return result;
+	};
+}
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/equal.js
 var errorSiteKeys = [
 	"line",
@@ -438,24 +544,24 @@ var symbol$1 = "~effect/Hash";
 */
 var hash = (self) => {
 	switch (typeof self) {
-		case "number": return number(self);
-		case "bigint": return string(self.toString(10));
-		case "string": return string(self);
+		case "number": return number$1(self);
+		case "bigint": return string$1(self.toString(10));
+		case "string": return string$1(self);
 		case "function":
 		case "object": {
 			if (self === null) break;
 			const kind = objectKind(self);
 			if (kind === 1) {
-				if (Number.isNaN(self.getTime())) return string("Invalid Date");
-				return string(self.toISOString());
-			} else if (kind === 2) return string(self.toString());
+				if (Number.isNaN(self.getTime())) return string$1("Invalid Date");
+				return string$1(self.toISOString());
+			} else if (kind === 2) return string$1(self.toString());
 			else {
 				if (byReferenceInstances.has(self)) return random$1(self);
 				const cached = hashCache.get(self);
 				if (cached !== void 0) return cached;
 				if (visitedObjects.has(self)) {
 					addBackEdge();
-					return string("[Circular]");
+					return string$1("[Circular]");
 				}
 				visitedObjects.add(self);
 				const seen = backEdges;
@@ -478,7 +584,7 @@ var hash = (self) => {
 			}
 		}
 	}
-	return optimize(mix(string(String(self))));
+	return optimize(mix(string$1(String(self))));
 };
 /**
 * Generates a random hash value for an object and caches it.
@@ -635,7 +741,7 @@ var float64 = /*#__PURE__*/ new DataView(/*#__PURE__*/ new ArrayBuffer(8));
 * @category hashing
 * @since 2.0.0
 */
-var number = (n) => {
+var number$1 = (n) => {
 	const h = n | 0;
 	if (h === n) return optimize(h);
 	float64.setFloat64(0, n !== n ? NaN : n);
@@ -670,7 +776,7 @@ var number = (n) => {
 * @category hashing
 * @since 2.0.0
 */
-var string = (str) => {
+var string$1 = (str) => {
 	let h = 5381, i = str.length;
 	while (i) h = h * 33 ^ str.charCodeAt(--i);
 	return optimize(h);
@@ -793,8 +899,8 @@ var hashIndexed = (arr) => {
 	for (let i = 0; i < arr.length; i++) h = combine$1(h, hash(arr[i]));
 	return optimize(h);
 };
-var mapSeed = /*#__PURE__*/ string("Map");
-var setSeed = /*#__PURE__*/ string("Set");
+var mapSeed = /*#__PURE__*/ string$1("Map");
+var setSeed = /*#__PURE__*/ string$1("Set");
 var hashMapEntry = ([k, v]) => combine$1(hash(k), hash(v));
 var hashSetElement = (element) => combine$1(setSeed, hash(element));
 var randomHashCache = /*#__PURE__*/ new WeakMap();
@@ -1057,6 +1163,40 @@ function assignProperties(self, source) {
 * @since 2.0.0
 */
 /**
+* Checks whether a value is a `string`.
+*
+* **When to use**
+*
+* Use when you need a `Predicate` guard to narrow an `unknown` value to a
+* string.
+*
+* **Details**
+*
+* Uses `typeof input === "string"`.
+*
+* **Example** (Guarding strings)
+*
+* ```ts import.meta.vitest
+* import { Predicate } from "effect"
+*
+* const data: unknown = "hi"
+*
+* if (Predicate.isString(data)) {
+*   data.toUpperCase() // => "HI"
+* }
+* ```
+*
+* @see {@link isNumber}
+* @see {@link isBoolean}
+* @see {@link Refinement}
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+function isString$1(input) {
+	return typeof input === "string";
+}
+/**
 * Checks whether a value is a `number`.
 *
 * **When to use**
@@ -1122,6 +1262,59 @@ function isFunction(input) {
 	return typeof input === "function";
 }
 /**
+* Type guard that always returns `true`.
+*
+* **When to use**
+*
+* Use when you need a `Predicate` that always accepts, e.g. as a placeholder.
+*
+* **Example** (Matching every value)
+*
+* ```ts import.meta.vitest
+* import { Predicate } from "effect"
+*
+* Predicate.isUnknown(123) // => true
+* ```
+*
+* @see {@link isNever}
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+function isUnknown(_) {
+	return true;
+}
+/**
+* Checks whether a value is an `object` in the JavaScript sense (objects, arrays, functions).
+*
+* **When to use**
+*
+* Use when you need a `Predicate` guard that accepts arrays and functions as
+* well as objects.
+*
+* **Details**
+*
+* Returns `true` for arrays and functions, and `false` for `null`.
+*
+* **Example** (Checking object keywords)
+*
+* ```ts import.meta.vitest
+* import { Predicate } from "effect"
+*
+* Predicate.isObjectKeyword(() => 1) // => true
+* Predicate.isObjectKeyword(null) // => false
+* ```
+*
+* @see {@link isObject}
+* @see {@link isObjectOrArray}
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+function isObjectKeyword(input) {
+	return typeof input === "object" && input !== null || isFunction(input);
+}
+/**
 * Checks whether a value has a given property key.
 *
 * **When to use**
@@ -1154,6 +1347,64 @@ function isFunction(input) {
 * @since 2.0.0
 */
 var hasProperty = /*#__PURE__*/ dual(2, hasProperty$1);
+/**
+* Checks whether a value has a `_tag` property equal to the given tag.
+*
+* **When to use**
+*
+* Use when you model tagged unions with a `_tag` field and want a quick
+* `Predicate` guard for tagged values.
+*
+* **Details**
+*
+* Uses `hasProperty` and strict equality on `_tag`.
+*
+* **Example** (Guarding tagged values)
+*
+* ```ts import.meta.vitest
+* import { Predicate } from "effect"
+*
+* const isOk = Predicate.isTagged("Ok")
+*
+* isOk({ _tag: "Ok", value: 1 }) // => true
+* ```
+*
+* @see {@link hasProperty}
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isTagged = /*#__PURE__*/ dual(2, (self, tag) => hasProperty(self, "_tag") && self["_tag"] === tag);
+/**
+* Checks whether a value is iterable.
+*
+* **When to use**
+*
+* Use when you need a `Predicate` guard before iterating an unknown value.
+*
+* **Details**
+*
+* Accepts strings as iterable and uses `hasProperty` for `Symbol.iterator`.
+*
+* **Example** (Guarding iterables)
+*
+* ```ts import.meta.vitest
+* import { Predicate } from "effect"
+*
+* const data: unknown = [1, 2, 3]
+*
+* Predicate.isIterable(data) // => true
+* ```
+*
+* @see {@link isSet}
+* @see {@link isMap}
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+function isIterable(input) {
+	return hasProperty(input, Symbol.iterator) || isString$1(input);
+}
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Redactable.js
 /**
 * Defines the symbol used to identify objects that implement the {@link Redactable}
@@ -1233,7 +1484,7 @@ var isRedactable = (u) => hasProperty(u, symbolRedactable);
 * @category destructors
 * @since 3.10.0
 */
-function redact(u) {
+function redact$2(u) {
 	if (isRedactable(u)) return getRedacted(u);
 	return u;
 }
@@ -1355,7 +1606,7 @@ var emptyContext$1 = {
 * @category formatting
 * @since 2.0.0
 */
-function format(input, options) {
+function format$1(input, options) {
 	const space = options?.space ?? 0;
 	const ancestors = /* @__PURE__ */ new WeakSet();
 	const gap = !space ? "" : typeof space === "number" ? " ".repeat(space) : space;
@@ -1417,6 +1668,14 @@ var CIRCULAR = "[Circular]";
 */
 function formatPropertyKey(name) {
 	return typeof name === "string" ? JSON.stringify(name) : String(name);
+}
+/**
+* Formats an array of property keys as a bracket-notation path string.
+*
+* @internal
+*/
+function formatPath(path) {
+	return path.map((key) => `[${formatPropertyKey(key)}]`).join("");
 }
 /**
 * Formats a `Date` as an ISO 8601 string, returning `"Invalid Date"` for
@@ -1510,8 +1769,8 @@ function formatJson(input, options) {
 	let sources;
 	return JSON.stringify(input, function(key, value) {
 		const original = Object.getOwnPropertyDescriptor(sources?.get(this) ?? this, key)?.value;
-		const redacted = hasProperty$1(original, symbolRedactable) ? redact(original) : redact(value);
-		if (typeof redacted === "bigint") return format(redacted);
+		const redacted = hasProperty$1(original, symbolRedactable) ? redact$2(original) : redact$2(value);
+		if (typeof redacted === "bigint") return format$1(redacted);
 		if (typeof redacted !== "object" || redacted === null) return redacted;
 		const current = redacted instanceof Error && !hasProperty$1(redacted, "toJSON") ? {
 			...redacted,
@@ -1542,7 +1801,7 @@ function redactingView(object) {
 		enumerable: true,
 		get: () => {
 			const value = Reflect.get(object, key);
-			return Object.getOwnPropertyDescriptor(object, key)?.get !== void 0 ? redact(value) : value;
+			return Object.getOwnPropertyDescriptor(object, key)?.get !== void 0 ? redact$2(value) : value;
 		}
 	});
 	return view;
@@ -1630,7 +1889,7 @@ var NodeInspectSymbol = /*#__PURE__*/ Symbol.for("nodejs.util.inspect.custom");
 */
 var toJson = (input) => {
 	try {
-		input = redact(input);
+		input = redact$2(input);
 		if (hasProperty(input, "toJSON") && isFunction(input["toJSON"]) && input["toJSON"].length === 0) return input.toJSON();
 		else if (Array.isArray(input)) return input.map(toJson);
 		return input;
@@ -1658,9 +1917,57 @@ var toJson = (input) => {
 var toStringUnknown = (u, whitespace = 2) => {
 	if (typeof u === "string") return u;
 	try {
-		return typeof u === "object" ? formatJson(u, { space: whitespace }) : format(u, { space: whitespace });
+		return typeof u === "object" ? formatJson(u, { space: whitespace }) : format$1(u, { space: whitespace });
 	} catch {
 		return String(u);
+	}
+};
+/**
+* A base prototype object that implements the {@link Inspectable} interface.
+*
+* **When to use**
+*
+* Use as a prototype for plain objects that should share standard inspectable behavior.
+*
+* **Details**
+*
+* This object provides default implementations for the {@link Inspectable} methods.
+* It can be used as a prototype for objects that want to be inspectable,
+* or as a mixin to add inspection capabilities to existing objects.
+*
+* **Example** (Using the base inspectable prototype)
+*
+* ```ts import.meta.vitest
+* import { Inspectable } from "effect"
+*
+* // Use as prototype
+* const myObject = Object.create(Inspectable.BaseProto)
+* myObject.name = "example"
+* myObject.value = 42
+*
+* myObject.toString() // => "\"[toJSON threw]\""
+*
+* // Or extend in a constructor
+* function MyClass(this: any, name: string) {
+*   this.name = name
+* }
+* MyClass.prototype = Object.create(Inspectable.BaseProto)
+* MyClass.prototype.constructor = MyClass
+* ```
+*
+* @stability stable
+* @category prototypes
+* @since 2.0.0
+*/
+var BaseProto = {
+	toJSON() {
+		return toJson(this);
+	},
+	[NodeInspectSymbol]() {
+		return this.toJSON();
+	},
+	toString() {
+		return format$1(this.toJSON());
 	}
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stackTraceLimit.js
@@ -1809,7 +2116,7 @@ var PipeInspectableProto = {
 		return { ...this };
 	},
 	toString() {
-		return format(this.toJSON(), {
+		return format$1(this.toJSON(), {
 			ignoreToString: true,
 			space: 2
 		});
@@ -1852,7 +2159,7 @@ var CauseImpl = class {
 		};
 	}
 	toString() {
-		return `Cause(${format(this.reasons)})`;
+		return `Cause(${format$1(this.reasons)})`;
 	}
 	[NodeInspectSymbol]() {
 		return this.toJSON();
@@ -1906,7 +2213,7 @@ var Fail = class extends ReasonBase {
 		this.error = error;
 	}
 	toString() {
-		return `Fail(${format(this.error)})`;
+		return `Fail(${format$1(this.error)})`;
 	}
 	toJSON() {
 		return {
@@ -1915,11 +2222,11 @@ var Fail = class extends ReasonBase {
 		};
 	}
 	[symbol](that) {
-		return isFailReason(that) && equals$1(this.error, that.error) && equals$1(this.annotations, that.annotations);
+		return isFailReason$1(that) && equals$1(this.error, that.error) && equals$1(this.annotations, that.annotations);
 	}
 	[symbol$1]() {
 		const error = hash(this.error);
-		return combine$1(combine$1(hash(this.annotations), error), string(this._tag));
+		return combine$1(combine$1(hash(this.annotations), error), string$1(this._tag));
 	}
 };
 /** @internal */
@@ -1967,7 +2274,7 @@ var Die = class extends ReasonBase {
 		this.defect = defect;
 	}
 	toString() {
-		return `Die(${format(this.defect)})`;
+		return `Die(${format$1(this.defect)})`;
 	}
 	toJSON() {
 		return {
@@ -1976,11 +2283,11 @@ var Die = class extends ReasonBase {
 		};
 	}
 	[symbol](that) {
-		return isDieReason(that) && equals$1(this.defect, that.defect) && equals$1(this.annotations, that.annotations);
+		return isDieReason$1(that) && equals$1(this.defect, that.defect) && equals$1(this.annotations, that.annotations);
 	}
 	[symbol$1]() {
 		const defect = hash(this.defect);
-		return combine$1(combine$1(hash(this.annotations), defect), string(this._tag));
+		return combine$1(combine$1(hash(this.annotations), defect), string$1(this._tag));
 	}
 };
 /** @internal */
@@ -1996,9 +2303,9 @@ var causeAnnotateMap = (self, annotations, options) => {
 	return new CauseImpl(self.reasons.map((f) => annotateReasonMap(f, annotations, options)));
 };
 /** @internal */
-var isFailReason = (self) => self._tag === "Fail";
+var isFailReason$1 = (self) => self._tag === "Fail";
 /** @internal */
-var isDieReason = (self) => self._tag === "Die";
+var isDieReason$1 = (self) => self._tag === "Die";
 /** @internal */
 var isInterruptReason = (self) => self._tag === "Interrupt";
 function defaultEvaluate(_fiber) {
@@ -2033,7 +2340,7 @@ var makePrimitive = (options) => {
 };
 /** @internal */
 var makeExit = (options) => {
-	const opHash = string(options.op);
+	const opHash = string$1(options.op);
 	const Proto = {
 		[ExitTypeId]: ExitTypeId,
 		_tag: options.op,
@@ -2044,7 +2351,7 @@ var makeExit = (options) => {
 		[identifier]: options.op,
 		[evaluate]: options[evaluate],
 		toString() {
-			return `${options.op}(${format(this[args])})`;
+			return `${options.op}(${format$1(this[args])})`;
 		},
 		toJSON() {
 			return {
@@ -2150,7 +2457,7 @@ var YieldableError = /*#__PURE__*/ function() {
 	return YieldableError;
 }();
 /** @internal */
-var Error$1 = /*#__PURE__*/ function() {
+var Error$2 = /*#__PURE__*/ function() {
 	const plainArgsSymbol = /*#__PURE__*/ Symbol.for("effect/Data/Error/plainArgs");
 	return class Base extends YieldableError {
 		constructor(args) {
@@ -2173,7 +2480,7 @@ var Error$1 = /*#__PURE__*/ function() {
 }();
 /** @internal */
 var TaggedError$1 = (tag) => {
-	class Base extends Error$1 {
+	class Base extends Error$2 {
 		_tag = tag;
 	}
 	Base.prototype.name = tag;
@@ -2277,9 +2584,9 @@ var fiberCachedKeys = /*#__PURE__*/ new Set([
 /**
 * @since 2.0.0
 */
-var TypeId$8 = "~effect/Option";
+var TypeId$28 = "~effect/Option";
 var CommonProto$1 = {
-	[TypeId$8]: { _A: (_) => _ },
+	[TypeId$28]: { _A: (_) => _ },
 	...PipeInspectableProto,
 	[Symbol.iterator]() {
 		return new SingleShotGen(this);
@@ -2295,7 +2602,7 @@ var SomeProto = /*#__PURE__*/ Object.defineProperty(/*#__PURE__*/ Object.assign(
 		return combine(hash(this._tag))(hash(this.value));
 	},
 	toString() {
-		return `some(${format(this.value)})`;
+		return `some(${format$1(this.value)})`;
 	},
 	toJSON() {
 		return {
@@ -2329,7 +2636,7 @@ var NoneProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonPr
 	}
 });
 /** @internal */
-var isOption = (input) => hasProperty(input, TypeId$8);
+var isOption = (input) => hasProperty(input, TypeId$28);
 /** @internal */
 var isNone$1 = (fa) => fa._tag === "None";
 /** @internal */
@@ -2344,9 +2651,9 @@ SomeImpl.prototype = SomeProto;
 /** @internal */
 var some$1 = (value) => new SomeImpl(value);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/result.js
-var TypeId$7 = "~effect/Result";
+var TypeId$27 = "~effect/Result";
 var CommonProto = {
-	[TypeId$7]: {
+	[TypeId$27]: {
 		/* v8 ignore next 2 */
 		_A: (_) => _,
 		_E: (_) => _
@@ -2360,13 +2667,13 @@ var SuccessProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(Commo
 	_tag: "Success",
 	_op: "Success",
 	[symbol](that) {
-		return isResult(that) && isSuccess(that) && equals$1(this.success, that.success);
+		return isResult(that) && isSuccess$2(that) && equals$1(this.success, that.success);
 	},
 	[symbol$1]() {
 		return combine(hash(this._tag))(hash(this.success));
 	},
 	toString() {
-		return `success(${format(this.success)})`;
+		return `success(${format$1(this.success)})`;
 	},
 	toJSON() {
 		return {
@@ -2386,7 +2693,7 @@ var FailureProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(Commo
 		return combine(hash(this._tag))(hash(this.failure));
 	},
 	toString() {
-		return `failure(${format(this.failure)})`;
+		return `failure(${format$1(this.failure)})`;
 	},
 	toJSON() {
 		return {
@@ -2397,25 +2704,25 @@ var FailureProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(Commo
 	}
 });
 /** @internal */
-var isResult = (input) => hasProperty(input, TypeId$7);
+var isResult = (input) => hasProperty(input, TypeId$27);
 /** @internal */
 var isFailure$2 = (result) => result._tag === "Failure";
 /** @internal */
-var isSuccess = (result) => result._tag === "Success";
+var isSuccess$2 = (result) => result._tag === "Success";
 /** @internal */
 var FailureImpl = function(failure) {
 	this.failure = failure;
 };
 FailureImpl.prototype = FailureProto;
 /** @internal */
-var fail$4 = (failure) => new FailureImpl(failure);
+var fail$8 = (failure) => new FailureImpl(failure);
 /** @internal */
 var SuccessImpl = function(success) {
 	this.success = success;
 };
 SuccessImpl.prototype = SuccessProto;
 /** @internal */
-var succeed$4 = (success) => new SuccessImpl(success);
+var succeed$6 = (success) => new SuccessImpl(success);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Order.js
 /**
 * Defines comparison functions for ordered values.
@@ -2466,9 +2773,38 @@ var succeed$4 = (success) => new SuccessImpl(success);
 * @category constructors
 * @since 2.0.0
 */
-function make$6(compare) {
+function make$19(compare) {
 	return (self, that) => self === that ? 0 : compare(self, that);
 }
+/**
+* Order instance for strings that compares them lexicographically using JavaScript's `<` operator.
+*
+* **When to use**
+*
+* Use when you need lexicographic string ordering.
+*
+* **Details**
+*
+* Uses lexicographic dictionary ordering. The empty string is less than any
+* non-empty string, and comparisons are case-sensitive.
+*
+* **Example** (Ordering strings)
+*
+* ```ts import.meta.vitest
+* import { Order } from "effect"
+*
+* Order.String("apple", "banana") // => -1
+* Order.String("banana", "apple") // => 1
+* Order.String("apple", "apple") // => 0
+* ```
+*
+* @see {@link mapInput} to compare objects by a string property
+* @see {@link Struct} to combine with other orders for struct comparison
+* @stability stable
+* @category instances
+* @since 4.0.0
+*/
+var String$6 = /*#__PURE__*/ make$19((self, that) => self < that ? -1 : 1);
 /**
 * Order instance for numbers that compares them numerically.
 *
@@ -2501,7 +2837,7 @@ function make$6(compare) {
 * @category instances
 * @since 4.0.0
 */
-var Number$1 = /*#__PURE__*/ make$6((self, that) => {
+var Number$4 = /*#__PURE__*/ make$19((self, that) => {
 	if (globalThis.Number.isNaN(self) && globalThis.Number.isNaN(that)) return 0;
 	if (globalThis.Number.isNaN(self)) return -1;
 	if (globalThis.Number.isNaN(that)) return 1;
@@ -2540,7 +2876,7 @@ var Number$1 = /*#__PURE__*/ make$6((self, that) => {
 * @category mapping
 * @since 2.0.0
 */
-var mapInput = /*#__PURE__*/ dual(2, (self, f) => make$6((b1, b2) => self(f(b1), f(b2))));
+var mapInput = /*#__PURE__*/ dual(2, (self, f) => make$19((b1, b2) => self(f(b1), f(b2))));
 /**
 * Checks whether one value is strictly greater than another according to the given order.
 *
@@ -2571,7 +2907,7 @@ var mapInput = /*#__PURE__*/ dual(2, (self, f) => make$6((b1, b2) => self(f(b1),
 * @category predicates
 * @since 4.0.0
 */
-var isGreaterThan = (O) => dual(2, (self, that) => O(self, that) === 1);
+var isGreaterThan$1 = (O) => dual(2, (self, that) => O(self, that) === 1);
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Option.js
 /**
 * Creates an `Option` representing the absence of a value.
@@ -2748,7 +3084,51 @@ var getOrElse = /*#__PURE__*/ dual(2, (self, onNone) => isNone(self) ? onNone() 
 * @category getters
 * @since 2.0.0
 */
-var getOrUndefined = /*#__PURE__*/ getOrElse(constUndefined);
+var getOrUndefined$1 = /*#__PURE__*/ getOrElse(constUndefined);
+/**
+* Applies a function that returns an `Option` to the value of a `Some`,
+* flattening the result. Returns `None` if the input is `None`.
+*
+* **When to use**
+*
+* Use when you need to chain dependent `Option` computations where each step
+* may return `None`.
+*
+* **Details**
+*
+* - `Some` → applies `f` to the value and returns its `Option` result
+* - `None` → returns `None` without calling `f`
+* - Equivalent to `map` followed by {@link flatten}
+*
+* **Example** (Chaining optional lookups)
+*
+* ```ts import.meta.vitest
+* import { Option } from "effect"
+*
+* interface User {
+*   readonly name: string
+*   readonly address: Option.Option<{ readonly street: Option.Option<string> }>
+* }
+*
+* const user: User = {
+*   name: "John",
+*   address: Option.some({ street: Option.some("123 Main St") })
+* }
+*
+* user.address.pipe(
+*   Option.flatMap((addr) => addr.street)
+* ) // => Option.some("123 Main St")
+* ```
+*
+* @see {@link map} when `f` returns a plain value
+* @see {@link andThen} for a more flexible variant
+* @see {@link flatten} to unwrap a nested `Option<Option<A>>`
+*
+* @stability stable
+* @category sequencing
+* @since 2.0.0
+*/
+var flatMap$3 = /*#__PURE__*/ dual(2, (self, f) => isNone(self) ? none() : f(self.value));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Context.js
 /**
 * Runtime type identifier attached to `Context` service keys and used by
@@ -2842,7 +3222,7 @@ var ServiceProto = /*#__PURE__*/ Object.assign({ [ServiceTypeId]: ServiceTypeId 
 		return self;
 	},
 	context(self) {
-		return make$5(this, self);
+		return make$18(this, self);
 	},
 	use(f) {
 		return withFiber$1((fiber) => f(get$1(fiber.context, this)));
@@ -2852,10 +3232,10 @@ var ServiceProto = /*#__PURE__*/ Object.assign({ [ServiceTypeId]: ServiceTypeId 
 	}
 });
 var ReferenceTypeId = "~effect/Context/Reference";
-var TypeId$6 = "~effect/Context";
+var TypeId$26 = "~effect/Context";
 var FlattenAfterBaseHits = 8;
 var makeFlat = (cacheRoot, base, maxDepth) => {
-	const self = Object.create(Proto$1);
+	const self = Object.create(Proto$8);
 	self.cacheRoot = cacheRoot ?? {};
 	self.base = base;
 	self.depth = 0;
@@ -2913,17 +3293,17 @@ var copyMap = (self) => {
 	if (!self._flat) applyOverlays(map, self.overlay);
 	return map;
 };
-var notFound = /*#__PURE__*/ Symbol();
+var notFound$1 = /*#__PURE__*/ Symbol();
 var lookup = (self, key) => {
 	const impl = self;
 	if (impl.overlay !== void 0) return overlayLookup(impl, key);
 	const value = impl.base.get(key);
-	return value === void 0 && !impl.base.has(key) ? notFound : value;
+	return value === void 0 && !impl.base.has(key) ? notFound$1 : value;
 };
 var overlayLookup = (self, key) => {
 	for (let overlay = self.overlay; overlay; overlay = overlay.parent) if (overlay.key === key) return overlay.value;
 	const value = self.base.get(key);
-	if (value === void 0 && !self.base.has(key)) return notFound;
+	if (value === void 0 && !self.base.has(key)) return notFound$1;
 	if (++self.baseHits >= self.base.size && self.baseHits >= FlattenAfterBaseHits) {
 		self.base = self.mapUnsafe;
 		self.overlay = void 0;
@@ -2979,16 +3359,16 @@ var overlayLookup = (self, key) => {
 * @category constructors
 * @since 4.0.0
 */
-var makeUnsafe$2 = (mapUnsafe, options) => {
+var makeUnsafe$5 = (mapUnsafe, options) => {
 	const maxDepth = options?.maxDepth;
 	return makeFlat(void 0, mapUnsafe, Number.isInteger(maxDepth) && maxDepth >= 0 ? maxDepth : 8);
 };
-var Proto$1 = {
+var Proto$8 = {
 	get mapUnsafe() {
 		return this.base;
 	},
 	...PipeInspectableProto,
-	[TypeId$6]: { _Services: identity },
+	[TypeId$26]: { _Services: identity },
 	toJSON() {
 		return {
 			_id: "Context",
@@ -3007,10 +3387,10 @@ var Proto$1 = {
 		return true;
 	},
 	[symbol$1]() {
-		return number(this.mapUnsafe.size);
+		return number$1(this.mapUnsafe.size);
 	}
 };
-var OverlayProto = /*#__PURE__*/ Object.create(Proto$1, { mapUnsafe: {
+var OverlayProto = /*#__PURE__*/ Object.create(Proto$8, { mapUnsafe: {
 	get() {
 		return flatten(this);
 	},
@@ -3051,7 +3431,7 @@ var hasSameCache = (self, that) => self.cacheRoot === that.cacheRoot;
 * @category guards
 * @since 2.0.0
 */
-var isContext = (u) => hasProperty$1(u, TypeId$6);
+var isContext = (u) => hasProperty$1(u, TypeId$26);
 /**
 * Checks whether the provided argument is a `Reference`.
 *
@@ -3087,8 +3467,8 @@ var isReference = (u) => !!u[ReferenceTypeId];
 * @category constructors
 * @since 2.0.0
 */
-var empty$3 = () => emptyContext;
-var emptyContext = /*#__PURE__*/ makeUnsafe$2(/*#__PURE__*/ new Map());
+var empty$4 = () => emptyContext;
+var emptyContext = /*#__PURE__*/ makeUnsafe$5(/*#__PURE__*/ new Map());
 /**
 * Creates a new `Context` with a single service associated to the key.
 *
@@ -3108,7 +3488,7 @@ var emptyContext = /*#__PURE__*/ makeUnsafe$2(/*#__PURE__*/ new Map());
 * @category constructors
 * @since 2.0.0
 */
-var make$5 = (key, service) => makeUnsafe$2(/* @__PURE__ */ new Map([[key.key, service]]));
+var make$18 = (key, service) => makeUnsafe$5(/* @__PURE__ */ new Map([[key.key, service]]));
 /**
 * Adds a service to a given `Context`.
 *
@@ -3170,10 +3550,31 @@ var addUnsafe = (self, key, service) => {
 		parent: impl.overlay
 	}, impl.depth + 1, impl.maxDepth);
 };
+/**
+* Returns the service currently stored for a key, or `undefined` when the key
+* is absent.
+*
+* **When to use**
+*
+* Use when you need to read the service stored for a key without resolving
+* `Context.Reference` defaults.
+*
+* **Gotchas**
+*
+* This is a raw lookup and does not resolve default values for
+* `Context.Reference` keys.
+*
+* @see {@link getOption} for a reference-aware optional lookup
+*
+* @stability stable
+* @category getters
+* @since 4.0.0
+*/
+var getOrUndefined = /*#__PURE__*/ dual(2, (self, key) => getOrUndefinedUnsafe(self, key.key));
 /** @internal */
 var getOrUndefinedUnsafe = (self, key) => {
 	const value = lookup(self, key);
-	return value === notFound ? void 0 : value;
+	return value === notFound$1 ? void 0 : value;
 };
 /**
 * Gets a service from the context that corresponds to the given key.
@@ -3208,7 +3609,7 @@ var getOrUndefinedUnsafe = (self, key) => {
 */
 var get$1 = /* @__PURE__ */ dual(2, (self, service) => {
 	const value = lookup(self, service.key);
-	if (value === notFound) {
+	if (value === notFound$1) {
 		if (isReference(service)) return getDefaultValue(service);
 		throw serviceNotFoundError(service);
 	}
@@ -3226,7 +3627,7 @@ var getDefaultValue = (ref) => {
 */
 var getReferenceUnsafe = (self, ref) => {
 	const value = lookup(self, ref.key);
-	return value === notFound ? getDefaultValue(ref) : value;
+	return value === notFound$1 ? getDefaultValue(ref) : value;
 };
 var ServiceNotFoundErrorTypeId = "~effect/Context/ServiceNotFoundError";
 var serviceNotFoundError = (service) => {
@@ -3311,6 +3712,53 @@ var merge = /*#__PURE__*/ dual(2, (self, that) => {
 	return makeFlat(cacheRoot, map, impl.maxDepth);
 });
 /**
+* Merges any number of `Context`s into one.
+*
+* **When to use**
+*
+* Use when you need to combine a variadic list of contexts.
+*
+* **Details**
+*
+* When multiple contexts contain the same service key, the service from the
+* last context with that key is kept.
+*
+* **Example** (Merging multiple contexts)
+*
+* ```ts import.meta.vitest
+* import { Context } from "effect"
+*
+* const Port = Context.Service<{ PORT: number }>("Port")
+* const Timeout = Context.Service<{ TIMEOUT: number }>("Timeout")
+* const Host = Context.Service<{ HOST: string }>("Host")
+*
+* const firstContext = Context.make(Port, { PORT: 8080 })
+* const secondContext = Context.make(Timeout, { TIMEOUT: 5000 })
+* const thirdContext = Context.make(Host, { HOST: "localhost" })
+*
+* const context = Context.mergeAll(
+*   firstContext,
+*   secondContext,
+*   thirdContext
+* )
+*
+* context.mapUnsafe.size // => 3
+* ```
+*
+* @see {@link merge} for merging two contexts
+*
+* @stability stable
+* @category combining
+* @since 3.12.0
+*/
+var mergeAll$1 = (...ctxs) => {
+	const map = /* @__PURE__ */ new Map();
+	for (let i = 0; i < ctxs.length; i++) ctxs[i].mapUnsafe.forEach((value, key) => {
+		map.set(key, value);
+	});
+	return makeUnsafe$5(map);
+};
+/**
 * Creates a context key with a default value.
 *
 * **When to use**
@@ -3358,6 +3806,12 @@ var merge = /*#__PURE__*/ dual(2, (self, that) => {
 * @since 3.11.0
 */
 var Reference = Service;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/array.js
+/**
+* @since 2.0.0
+*/
+/** @internal */
+var isArrayNonEmpty$1 = (self) => self.length > 0;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Result.js
 /**
 * Creates a `Result` holding a `Success` value.
@@ -3382,7 +3836,7 @@ var Reference = Service;
 * @category constructors
 * @since 4.0.0
 */
-var succeed$3 = succeed$4;
+var succeed$5 = succeed$6;
 /**
 * Creates a `Result` holding a `Failure` value.
 *
@@ -3409,7 +3863,7 @@ var succeed$3 = succeed$4;
 * @category constructors
 * @since 4.0.0
 */
-var fail$3 = fail$4;
+var fail$7 = fail$8;
 /**
 * Checks whether a `Result` is a `Failure`.
 *
@@ -3442,6 +3896,165 @@ var fail$3 = fail$4;
 * @since 4.0.0
 */
 var isFailure$1 = isFailure$2;
+/**
+* Checks whether a `Result` is a `Success`.
+*
+* **When to use**
+*
+* Use to narrow a known `Result` to the `Success` variant.
+*
+* **Details**
+*
+* - Acts as a TypeScript type guard, narrowing to `Success<A, E>`
+* - After narrowing, you can access `.success` to read the value
+*
+* **Example** (Narrowing to success)
+*
+* ```ts import.meta.vitest
+* import { Result } from "effect"
+*
+* const result = Result.succeed(42)
+*
+* if (Result.isSuccess(result)) {
+*   result.success // => 42
+* }
+* ```
+*
+* @see {@link isFailure} for the opposite check
+* @see {@link isResult} to check if a value is any Result
+*
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+var isSuccess$1 = isSuccess$2;
+/**
+* Transforms the success channel of a `Result`, leaving the failure channel unchanged.
+*
+* **When to use**
+*
+* Use to apply a transformation to the success value of a `Result` while
+* preserving any existing failure.
+*
+* **Details**
+*
+* - If the result is a `Success`, applies `f` to the value and returns a new `Success`
+* - If the result is a `Failure`, returns it as-is
+* - Use {@link flatMap} if `f` returns a `Result` (to avoid nested Results)
+*
+* **Example** (Doubling the success value)
+*
+* ```ts import.meta.vitest
+* import { pipe, Result } from "effect"
+*
+* pipe(
+*   Result.succeed(3),
+*   Result.map((n) => n * 2)
+* ) // => Result.succeed(6)
+* ```
+*
+* @see {@link mapError} to transform only the error value
+* @see {@link mapBoth} to transform both channels
+* @see {@link flatMap} when `f` returns a `Result`
+*
+* @stability stable
+* @category mapping
+* @since 2.0.0
+*/
+var map$5 = /*#__PURE__*/ dual(2, (self, f) => isSuccess$1(self) ? succeed$5(f(self.success)) : self);
+/**
+* Folds a `Result` into a single value by applying one of two functions.
+*
+* **When to use**
+*
+* Use when a `Result`'s success and failure branches should be collapsed into
+* one plain output type.
+*
+* **Details**
+*
+* - Applies `onSuccess` if the result is a `Success`
+* - Applies `onFailure` if the result is a `Failure`
+* - Both branches must return the same type (or a common supertype)
+*
+* **Example** (Folding to a string)
+*
+* ```ts import.meta.vitest
+* import { pipe, Result } from "effect"
+*
+* const format = Result.match({
+*   onSuccess: (n: number) => `Got ${n}`,
+*   onFailure: (e: string) => `Err: ${e}`
+* })
+*
+* format(Result.succeed(42)) // => "Got 42"
+*
+* format(Result.fail("timeout")) // => "Err: timeout"
+* ```
+*
+* @see {@link merge} to extract `A | E` without mapping
+* @see {@link getOrElse} to unwrap only the success with a fallback
+*
+* @stability stable
+* @category pattern matching
+* @since 2.0.0
+*/
+var match$2 = /*#__PURE__*/ dual(2, (self, { onFailure, onSuccess }) => isFailure$1(self) ? onFailure(self.failure) : onSuccess(self.success));
+/**
+* Collects a structure of `Result`s into a single `Result` of collected values.
+*
+* **When to use**
+*
+* Use to collect independent `Result` values into one `Result` while preserving
+* the original structure.
+*
+* **Details**
+*
+* Accepts:
+* - A tuple/array: returns `Result` with a tuple/array of success values
+* - A struct (record): returns `Result` with a struct of success values
+* - An iterable: returns `Result` with an array of success values
+*
+* Short-circuits on the first `Failure` encountered; later elements are not inspected.
+* Struct inputs use own enumerable string and symbol properties.
+* Non-enumerable and inherited properties are ignored.
+*
+* **Example** (Collecting a tuple and a struct)
+*
+* ```ts import.meta.vitest
+* import { Result } from "effect"
+*
+* // Tuple
+* Result.all([Result.succeed(1), Result.succeed("two")]) // => Result.succeed([1, "two"])
+*
+* // Struct
+* Result.all({ x: Result.succeed(1), y: Result.fail("err") }) // => Result.fail("err")
+* ```
+*
+* @see {@link flatMap} for chaining two Results sequentially
+* @see {@link gen} for generator-based composition of multiple Results
+*
+* @stability stable
+* @category sequencing
+* @since 2.0.0
+*/
+var all$3 = (input) => {
+	if (Symbol.iterator in input) {
+		const out = [];
+		for (const e of input) {
+			if (isFailure$1(e)) return e;
+			out.push(e.success);
+		}
+		return succeed$5(out);
+	}
+	const fields = input;
+	const out = {};
+	for (const key of ownEnumerableKeys(fields)) {
+		const e = fields[key];
+		if (isFailure$1(e)) return e;
+		assignProperty(out, key, e.success);
+	}
+	return succeed$5(out);
+};
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Iterable.js
 var constEmpty = { [Symbol.iterator]() {
 	return constEmptyIterator;
@@ -3472,8 +4085,122 @@ var constEmptyIterator = { next() {
 * @category constructors
 * @since 2.0.0
 */
-var empty$2 = () => constEmpty;
-globalThis.Array.isArray;
+var empty$3 = () => constEmpty;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Array.js
+/**
+* Exposes the global array constructor.
+*
+* **When to use**
+*
+* Use to access native JavaScript array constructor methods such as `isArray`
+* or `from` from the Effect module namespace.
+*
+* **Example** (Accessing the Array constructor)
+*
+* ```ts import.meta.vitest
+* import { Array } from "effect"
+*
+* Array.Array === globalThis.Array // => true
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Array$1 = globalThis.Array;
+/**
+* Converts an `Iterable` to an `Array`.
+*
+* **When to use**
+*
+* Use to convert any `Iterable` (Set, Generator, etc.) into an array.
+*
+* **Details**
+*
+* If the input is already an array, this returns it by reference without
+* copying. Otherwise, it creates a new array from the iterable. Use `copy` if
+* you need a fresh array even when the input is already an array.
+*
+* **Example** (Converting a Set to an array)
+*
+* ```ts import.meta.vitest
+* import { Array } from "effect"
+*
+* Array.fromIterable(new Set([1, 2, 3])) // => [1, 2, 3]
+* ```
+*
+* @see {@link ensure} — wrap a single value or return an existing array
+* @see {@link copy} — create a shallow copy of an array
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var fromIterable$1 = (collection) => Array$1.isArray(collection) ? collection : Array$1.from(collection);
+Array$1.isArray;
+/**
+* Checks whether a mutable `Array` is non-empty, narrowing the type to
+* `NonEmptyArray`.
+*
+* **When to use**
+*
+* Use when you need the narrowed value to remain a mutable `Array` after proving
+* it has at least one element.
+*
+* **Example** (Checking for a non-empty array)
+*
+* ```ts import.meta.vitest
+* import { Array } from "effect"
+*
+* Array.isArrayNonEmpty([]) // => false
+* Array.isArrayNonEmpty([1, 2, 3]) // => true
+* ```
+*
+* @see {@link isReadonlyArrayNonEmpty} — readonly variant
+* @see {@link isArrayEmpty} — opposite check
+*
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+var isArrayNonEmpty = isArrayNonEmpty$1;
+/**
+* Checks whether a `ReadonlyArray` is non-empty, narrowing the type to
+* `NonEmptyReadonlyArray`.
+*
+* **When to use**
+*
+* Use when you need to prove a readonly array has at least one element without
+* requiring mutable array methods afterward.
+*
+* **Example** (Checking for a non-empty readonly array)
+*
+* ```ts import.meta.vitest
+* import { Array } from "effect"
+*
+* Array.isReadonlyArrayNonEmpty([]) // => false
+* Array.isReadonlyArrayNonEmpty([1, 2, 3]) // => true
+* ```
+*
+* @see {@link isArrayNonEmpty} — mutable variant
+* @see {@link isReadonlyArrayEmpty} — opposite check
+*
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+var isReadonlyArrayNonEmpty = isArrayNonEmpty$1;
+/**
+* Checks whether a string represents a JavaScript array index: a non-negative
+* integer below `2 ** 32 - 1`, written without leading zeroes, a sign, or
+* exponent notation.
+*
+* @internal
+*/
+function isCanonicalArrayIndex(key) {
+	const index = Number(key);
+	return String(index) === key && Number.isInteger(index) && index >= 0 && index < 2 ** 32 - 1;
+}
 /**
 * Creates an empty array.
 *
@@ -3496,13 +4223,40 @@ globalThis.Array.isArray;
 * @category constructors
 * @since 2.0.0
 */
-var empty$1 = () => [];
+var empty$2 = () => [];
+/**
+* Transforms each element using a function, returning a new array.
+*
+* **When to use**
+*
+* Use to transform each element independently while preserving the array shape.
+*
+* **Details**
+*
+* The function receives `(element, index)`. The return type preserves
+* `NonEmptyArray`.
+*
+* **Example** (Doubling values)
+*
+* ```ts import.meta.vitest
+* import { Array } from "effect"
+*
+* Array.map([1, 2, 3], (x) => x * 2) // => [2, 4, 6]
+* ```
+*
+* @see {@link flatMap} — map and flatten
+*
+* @stability stable
+* @category mapping
+* @since 2.0.0
+*/
+var map$4 = /*#__PURE__*/ dual(2, (self, f) => self.map(f));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Duration.js
-var TypeId$5 = "~effect/Duration";
-var bigint0$1 = /*#__PURE__*/ BigInt(0);
-var bigint1 = /*#__PURE__*/ BigInt(1);
+var TypeId$25 = "~effect/Duration";
+var bigint0$3 = /*#__PURE__*/ BigInt(0);
+var bigint1$2 = /*#__PURE__*/ BigInt(1);
 var bigint2 = /*#__PURE__*/ BigInt(2);
-var bigint10 = /*#__PURE__*/ BigInt(10);
+var bigint10$1 = /*#__PURE__*/ BigInt(10);
 var bigint1e3 = /*#__PURE__*/ BigInt(1e3);
 var bigint1e6 = /*#__PURE__*/ BigInt(1e6);
 var bigint1e9 = /*#__PURE__*/ BigInt(1e9);
@@ -3512,7 +4266,7 @@ var bigintNanosPerDay = /*#__PURE__*/ BigInt(864e11);
 var bigintNanosPerWeek = /*#__PURE__*/ BigInt(6048e11);
 var roundTiesAwayFromZero = (input) => BigInt(Math.sign(input) * Math.round(Math.abs(input)));
 var roundMillisToNanos = (millis) => Number.isInteger(millis) ? BigInt(millis) * bigint1e6 : roundTiesAwayFromZero(millis * 1e6);
-var fromNanosNumber = (nanos) => make$4(Number.isFinite(nanos) ? roundTiesAwayFromZero(nanos) : nanos);
+var fromNanosNumber = (nanos) => make$17(Number.isFinite(nanos) ? roundTiesAwayFromZero(nanos) : nanos);
 var nanosToUnit = (nanos, divisor) => {
 	const value = Number(nanos);
 	if (Number.isFinite(value)) return value / divisor;
@@ -3524,20 +4278,20 @@ var parseNanos = (input, scale) => {
 	if (decimalIndex === -1) return BigInt(input) * scale;
 	const isNegative = input[0] === "-";
 	const fractional = input.slice(decimalIndex + 1);
-	const fractionalScale = bigint10 ** BigInt(fractional.length);
+	const fractionalScale = bigint10$1 ** BigInt(fractional.length);
 	const scaled = (BigInt(input.slice(isNegative ? 1 : 0, decimalIndex)) * fractionalScale + BigInt(fractional)) * scale;
 	return divideTiesAwayFromZero(isNegative ? -scaled : scaled, fractionalScale);
 };
 var divideTiesAwayFromZero = (numerator, denominator) => {
-	const absolute = numerator < bigint0$1 ? -numerator : numerator;
-	const rounded = absolute / denominator + (absolute % denominator * bigint2 >= denominator ? bigint1 : bigint0$1);
-	return numerator < bigint0$1 ? -rounded : rounded;
+	const absolute = numerator < bigint0$3 ? -numerator : numerator;
+	const rounded = absolute / denominator + (absolute % denominator * bigint2 >= denominator ? bigint1$2 : bigint0$3);
+	return numerator < bigint0$3 ? -rounded : rounded;
 };
 var fromMillisString = (input, scale) => {
 	const millis = Number(input) * scale;
-	if (!Number.isFinite(millis)) return make$4(millis);
+	if (!Number.isFinite(millis)) return make$17(millis);
 	const nanos = parseNanos(input, BigInt(scale) * bigint1e6);
-	return make$4(Number.isInteger(millis) && BigInt(millis) * bigint1e6 === nanos ? millis : nanos);
+	return make$17(Number.isInteger(millis) && BigInt(millis) * bigint1e6 === nanos ? millis : nanos);
 };
 var DURATION_REGEXP = /^(-?\d+(?:\.\d+)?)\s+(nanos?|micros?|millis?|seconds?|minutes?|hours?|days?|weeks?)$/;
 /**
@@ -3567,7 +4321,7 @@ var DURATION_REGEXP = /^(-?\d+(?:\.\d+)?)\s+(nanos?|micros?|millis?|seconds?|min
 * @category constructors
 * @since 4.0.0
 */
-var fromInputUnsafe = (input) => {
+var fromInputUnsafe$1 = (input) => {
 	switch (typeof input) {
 		case "number": return millis(input);
 		case "bigint": return nanos(input);
@@ -3577,7 +4331,7 @@ var fromInputUnsafe = (input) => {
 			const match = DURATION_REGEXP.exec(input);
 			if (!match) break;
 			const [_, valueStr, unit] = match;
-			if (unit === "nano" || unit === "nanos") return nanos(parseNanos(valueStr, bigint1));
+			if (unit === "nano" || unit === "nanos") return nanos(parseNanos(valueStr, bigint1$2));
 			if (unit === "micro" || unit === "micros") return nanos(parseNanos(valueStr, bigint1e3));
 			switch (unit) {
 				case "milli":
@@ -3597,14 +4351,14 @@ var fromInputUnsafe = (input) => {
 		}
 		case "object": {
 			if (input === null) break;
-			if (TypeId$5 in input) return input;
+			if (TypeId$25 in input) return input;
 			if (Array.isArray(input)) {
-				if (input.length !== 2 || !input.every(isNumber)) return invalid(input);
-				if (Number.isNaN(input[0]) || Number.isNaN(input[1])) return zero;
+				if (input.length !== 2 || !input.every(isNumber)) return invalid$2(input);
+				if (Number.isNaN(input[0]) || Number.isNaN(input[1])) return zero$1;
 				if (input[0] === -Infinity || input[1] === -Infinity) return negativeInfinity;
 				if (input[0] === Infinity || input[1] === Infinity) return infinity;
 				const nanos = input[0] * 1e9 + input[1];
-				return Number.isFinite(nanos) && Number.isInteger(input[0]) && Number.isInteger(input[1]) ? make$4(BigInt(input[0]) * bigint1e9 + BigInt(input[1])) : fromNanosNumber(nanos);
+				return Number.isFinite(nanos) && Number.isInteger(input[0]) && Number.isInteger(input[1]) ? make$17(BigInt(input[0]) * bigint1e9 + BigInt(input[1])) : fromNanosNumber(nanos);
 			}
 			const obj = input;
 			let millis = 0;
@@ -3615,21 +4369,21 @@ var fromInputUnsafe = (input) => {
 			if (obj.seconds) millis += obj.seconds * 1e3;
 			if (obj.milliseconds) millis += obj.milliseconds;
 			if (!obj.microseconds && !obj.nanoseconds) {
-				if (!Number.isFinite(millis)) return make$4(millis);
+				if (!Number.isFinite(millis)) return make$17(millis);
 				const exact = sumObjectNanos(obj);
-				return exact === void 0 || BigInt(millis) * bigint1e6 === exact ? make$4(millis) : make$4(exact);
+				return exact === void 0 || BigInt(millis) * bigint1e6 === exact ? make$17(millis) : make$17(exact);
 			}
 			const nanos = millis * 1e6 + (obj.microseconds ?? 0) * 1e3 + (obj.nanoseconds ?? 0);
 			const exact = Number.isFinite(nanos) ? sumObjectNanos(obj) : void 0;
-			return exact === void 0 ? fromNanosNumber(nanos) : make$4(exact);
+			return exact === void 0 ? fromNanosNumber(nanos) : make$17(exact);
 		}
 	}
-	return invalid(input);
+	return invalid$2(input);
 };
 var isIntegerOrUnset = (n) => !n || Number.isInteger(n);
 var sumObjectNanos = (obj) => {
 	if (!isIntegerOrUnset(obj.weeks) || !isIntegerOrUnset(obj.days) || !isIntegerOrUnset(obj.hours) || !isIntegerOrUnset(obj.minutes) || !isIntegerOrUnset(obj.seconds) || !isIntegerOrUnset(obj.milliseconds) || !isIntegerOrUnset(obj.microseconds) || !isIntegerOrUnset(obj.nanoseconds)) return void 0;
-	let nanos = bigint0$1;
+	let nanos = bigint0$3;
 	if (obj.weeks) nanos += BigInt(obj.weeks) * bigintNanosPerWeek;
 	if (obj.days) nanos += BigInt(obj.days) * bigintNanosPerDay;
 	if (obj.hours) nanos += BigInt(obj.hours) * bigintNanosPerHour;
@@ -3640,7 +4394,7 @@ var sumObjectNanos = (obj) => {
 	if (obj.nanoseconds) nanos += BigInt(obj.nanoseconds);
 	return nanos;
 };
-var invalid = (input) => {
+var invalid$2 = (input) => {
 	throw new Error(`Invalid Input: ${input}`);
 };
 var zeroDurationValue = {
@@ -3650,7 +4404,7 @@ var zeroDurationValue = {
 var infinityDurationValue = { _tag: "Infinity" };
 var negativeInfinityDurationValue = { _tag: "NegativeInfinity" };
 var DurationProto = {
-	[TypeId$5]: TypeId$5,
+	[TypeId$25]: TypeId$25,
 	[symbol$1]() {
 		switch (this.value._tag) {
 			case "Millis": return hash(roundMillisToNanos(this.value.millis));
@@ -3698,7 +4452,7 @@ var DurationProto = {
 		return pipeArguments(this, arguments);
 	}
 };
-var make$4 = (input) => {
+var make$17 = (input) => {
 	const duration = Object.create(DurationProto);
 	if (typeof input === "number") {
 		if (isNaN(input) || input === 0 || Object.is(input, -0)) duration.value = zeroDurationValue;
@@ -3711,7 +4465,7 @@ var make$4 = (input) => {
 			_tag: "Millis",
 			millis: input
 		};
-	} else if (input === bigint0$1) duration.value = zeroDurationValue;
+	} else if (input === bigint0$3) duration.value = zeroDurationValue;
 	else duration.value = {
 		_tag: "Nanos",
 		nanos: input
@@ -3734,7 +4488,7 @@ var make$4 = (input) => {
 * @category guards
 * @since 2.0.0
 */
-var isDuration = (u) => hasProperty(u, TypeId$5);
+var isDuration = (u) => hasProperty(u, TypeId$25);
 /**
 * A Duration representing zero time.
 *
@@ -3750,7 +4504,7 @@ var isDuration = (u) => hasProperty(u, TypeId$5);
 * @category constructors
 * @since 2.0.0
 */
-var zero = /*#__PURE__*/ make$4(0);
+var zero$1 = /*#__PURE__*/ make$17(0);
 /**
 * A Duration representing infinite time.
 *
@@ -3766,7 +4520,7 @@ var zero = /*#__PURE__*/ make$4(0);
 * @category constructors
 * @since 2.0.0
 */
-var infinity = /*#__PURE__*/ make$4(Infinity);
+var infinity = /*#__PURE__*/ make$17(Infinity);
 /**
 * A Duration representing negative infinite time.
 *
@@ -3782,7 +4536,7 @@ var infinity = /*#__PURE__*/ make$4(Infinity);
 * @category constructors
 * @since 4.0.0
 */
-var negativeInfinity = /*#__PURE__*/ make$4(-Infinity);
+var negativeInfinity = /*#__PURE__*/ make$17(-Infinity);
 /**
 * Creates a Duration from nanoseconds.
 *
@@ -3798,7 +4552,7 @@ var negativeInfinity = /*#__PURE__*/ make$4(-Infinity);
 * @category constructors
 * @since 2.0.0
 */
-var nanos = (nanos) => make$4(nanos);
+var nanos = (nanos) => make$17(nanos);
 /**
 * Creates a Duration from milliseconds.
 *
@@ -3814,7 +4568,7 @@ var nanos = (nanos) => make$4(nanos);
 * @category constructors
 * @since 2.0.0
 */
-var millis = (millis) => make$4(millis);
+var millis = (millis) => make$17(millis);
 /**
 * Converts a Duration to milliseconds.
 *
@@ -3831,7 +4585,7 @@ var millis = (millis) => make$4(millis);
 * @category getters
 * @since 2.0.0
 */
-var toMillis = (self) => match(fromInputUnsafe(self), {
+var toMillis = (self) => match$1(fromInputUnsafe$1(self), {
 	onMillis: identity,
 	onNanos: (nanos) => nanosToUnit(nanos, 1e6),
 	onInfinity: () => Infinity,
@@ -3870,7 +4624,7 @@ var toMillis = (self) => match(fromInputUnsafe(self), {
 * @since 4.0.0
 */
 var toNanosUnsafe = (input) => {
-	const self = fromInputUnsafe(input);
+	const self = fromInputUnsafe$1(input);
 	switch (self.value._tag) {
 		case "Infinity":
 		case "NegativeInfinity": throw new Error("Cannot convert infinite duration to nanos");
@@ -3903,7 +4657,7 @@ var toNanosUnsafe = (input) => {
 * @category pattern matching
 * @since 2.0.0
 */
-var match = /*#__PURE__*/ dual(2, (self, options) => {
+var match$1 = /*#__PURE__*/ dual(2, (self, options) => {
 	switch (self.value._tag) {
 		case "Millis": return options.onMillis(self.value.millis);
 		case "Nanos": return options.onNanos(self.value.nanos);
@@ -3950,7 +4704,7 @@ var matchPair = /*#__PURE__*/ dual(3, (self, that, options) => {
 * @category instances
 * @since 2.0.0
 */
-var Equivalence = (self, that) => matchPair(self, that, {
+var Equivalence$3 = (self, that) => matchPair(self, that, {
 	onMillis: (self, that) => self === that,
 	onNanos: (self, that) => self === that,
 	onInfinity: (self, that) => self.value._tag === that.value._tag
@@ -3970,7 +4724,7 @@ var Equivalence = (self, that) => matchPair(self, that, {
 * @category predicates
 * @since 2.0.0
 */
-var equals = /*#__PURE__*/ dual(2, (self, that) => Equivalence(self, that));
+var equals = /*#__PURE__*/ dual(2, (self, that) => Equivalence$3(self, that));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Filter.js
 /**
 * Converts a Filter into a predicate function.
@@ -4006,7 +4760,7 @@ var toPredicate = (self) => (input) => !isFailure$1(self(input));
 * @category constructors
 * @since 4.0.0
 */
-var has$1 = (key) => (input) => input.has(key) ? succeed$3(input) : fail$3(input);
+var has$1 = (key) => (input) => input.has(key) ? succeed$5(input) : fail$7(input);
 /**
 * Composes two filters sequentially, feeding the output of the first into the second.
 *
@@ -4195,6 +4949,46 @@ var MixedSchedulerDispatcher = class {
 	}
 };
 /**
+* Provides a base class for yieldable errors.
+*
+* **When to use**
+*
+* Use when you need yieldable errors that do **not** need tag-based
+* discrimination.
+*
+* **Details**
+*
+* Extends `Cause.YieldableError`, so instances can be yielded inside
+* `Effect.gen` to fail the enclosing effect. Fields are passed as a single
+* object; when there are no fields the argument is optional. If a `message`
+* field is provided, it becomes the error's `.message`.
+*
+* **Example** (Defining a yieldable error)
+*
+* ```ts import.meta.vitest
+* import { Data, Effect, Exit } from "effect"
+*
+* class NetworkError extends Data.Error<{
+*   readonly code: number
+*   readonly message: string
+* }> {}
+*
+* const program = Effect.gen(function*() {
+*   return yield* new NetworkError({ code: 500, message: "timeout" })
+* })
+*
+* Effect.runSync(Effect.exit(program)) // => Exit.fail(new NetworkError({ code: 500, message: "timeout" }))
+* ```
+*
+* @see {@link TaggedError} — adds a `_tag` for `Effect.catchTag`
+* @see {@link Class} — non-error data class
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var Error$1 = Error$2;
+/**
 * Creates a tagged error class with a `_tag` discriminator.
 *
 * **When to use**
@@ -4241,7 +5035,6 @@ var MixedSchedulerDispatcher = class {
 * @since 2.0.0
 */
 var TaggedError = TaggedError$1;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/encoding/Hex.js
 /**
 * Generates a random lowercase hexadecimal string, optimized for lengths that
 * are multiples of 8.
@@ -4324,7 +5117,7 @@ var random32 = () => {
 * @category constructors
 * @since 2.0.0
 */
-var make$3 = (options) => options;
+var make$16 = (options) => options;
 /**
 * Context reference for disabling trace propagation.
 *
@@ -4416,7 +5209,7 @@ var MinimumTraceLevel = /*#__PURE__*/ Reference("effect/Tracer/MinimumTraceLevel
 * @category references
 * @since 4.0.0
 */
-var nativeTracer = /*#__PURE__*/ make$3({ span: (options) => new NativeSpan(options) });
+var nativeTracer = /*#__PURE__*/ make$16({ span: (options) => new NativeSpan(options) });
 /**
 * Default in-memory `Span` implementation used by the native tracer. It
 * generates span and trace identifiers, stores attributes, events, and links,
@@ -4465,7 +5258,7 @@ var NativeSpan = class {
 		};
 	}
 	get traceId() {
-		return this._traceId ??= getOrUndefined(this.parent)?.traceId ?? random(32);
+		return this._traceId ??= getOrUndefined$1(this.parent)?.traceId ?? random(32);
 	}
 	get spanId() {
 		return this._spanId ??= random(16);
@@ -4533,23 +5326,23 @@ var Interrupt = class extends ReasonBase {
 		return isInterruptReason(that) && this.fiberId === that.fiberId && this.annotations === that.annotations;
 	}
 	[symbol$1]() {
-		return string(`${this._tag}:${this.fiberId}`);
+		return string$1(`${this._tag}:${this.fiberId}`);
 	}
 };
 /** @internal */
 var causeInterrupt = (fiberId) => new CauseImpl([new Interrupt(fiberId)]);
 /** @internal */
-var hasFails = (self) => self.reasons.some(isFailReason);
+var hasFails = (self) => self.reasons.some(isFailReason$1);
 /** @internal */
 var findError = (self) => {
 	for (let i = 0; i < self.reasons.length; i++) {
 		const reason = self.reasons[i];
-		if (reason._tag === "Fail") return succeed$3(reason.error);
+		if (reason._tag === "Fail") return succeed$5(reason.error);
 	}
-	return fail$3(self);
+	return fail$7(self);
 };
 /** @internal */
-var hasDies = (self) => self.reasons.some(isDieReason);
+var hasDies = (self) => self.reasons.some(isDieReason$1);
 /**
 * Defects take precedence over typed failures when causes are combined: if
 * the cause contains a `Die`, every `Fail` becomes a `Die`. `Done` signals
@@ -4564,7 +5357,7 @@ var causeElectDefects = (self) => hasDies(self) && hasFails(self) ? causeFromRea
 *
 * @internal
 */
-var findRecoverableError = (self) => hasDies(self) ? fail$3(causeElectDefects(self)) : findError(self);
+var findRecoverableError = (self) => hasDies(self) ? fail$7(causeElectDefects(self)) : findError(self);
 /** @internal */
 var hasInterrupts = (self) => self.reasons.some(isInterruptReason);
 /** @internal */
@@ -4576,10 +5369,24 @@ var causeFilterInterruptors = (self) => {
 		interruptors ??= /* @__PURE__ */ new Set();
 		if (f.fiberId !== void 0) interruptors.add(f.fiberId);
 	}
-	return interruptors ? succeed$3(interruptors) : fail$3(self);
+	return interruptors ? succeed$5(interruptors) : fail$7(self);
 };
 /** @internal */
 var hasInterruptsOnly$1 = (self) => self.reasons.length > 0 && self.reasons.every(isInterruptReason);
+/** @internal */
+var reasonAnnotations$1 = (self) => makeUnsafe$5(self.annotations);
+/** @internal */
+var causeMap = /*#__PURE__*/ dual(2, (self, f) => {
+	let hasFail = false;
+	const failures = self.reasons.map((failure) => {
+		if (isFailReason$1(failure)) {
+			hasFail = true;
+			return new Fail(f(failure.error), failure.annotations);
+		}
+		return failure;
+	});
+	return hasFail ? causeFromReasons(failures) : self;
+});
 /** @internal */
 var causeSquash = (self) => {
 	let die;
@@ -4775,7 +5582,7 @@ var FiberImpl = class {
 		this._interruptedCause = this._interruptedCause ? causeAddInterrupts(this._interruptedCause, cause) : cause;
 		if (this.interruptible) {
 			if (this._running) this._deferredInterrupt = true;
-			else this.evaluate(failCause(this._interruptedCause));
+			else this.evaluate(failCause$2(this._interruptedCause));
 		}
 	}
 	pollUnsafe() {
@@ -4826,7 +5633,7 @@ var FiberImpl = class {
 			for (let i = 0; i < observers.length; i++) observers[i](exit);
 		}
 		this._children = void 0;
-		this.context = empty$3();
+		this.context = empty$4();
 		const cache = this.cache;
 		if (cache.span !== void 0 || cache.stackFrame !== void 0) this.cache = {
 			...cache,
@@ -4848,7 +5655,7 @@ var FiberImpl = class {
 			while (true) try {
 				if (this._deferredInterrupt) {
 					this._deferredInterrupt = false;
-					current = failCause(this._interruptedCause);
+					current = failCause$2(this._interruptedCause);
 				}
 				this.currentOpCount++;
 				const cache = this.cache;
@@ -4976,10 +5783,10 @@ var makeFiberContextCache = (context) => {
 };
 var deferredInterruptCont = {
 	[contA](_value, fiber) {
-		return failCause(fiber._interruptedCause);
+		return failCause$2(fiber._interruptedCause);
 	},
 	[contE](_cause, fiber) {
-		return failCause(fiber._interruptedCause);
+		return failCause$2(fiber._interruptedCause);
 	}
 };
 var maxInlineSteps = 32;
@@ -4988,19 +5795,19 @@ var fiberStackAnnotations = (fiber) => {
 	if (!fiber.cache.stackFrame) return void 0;
 	const annotations = /* @__PURE__ */ new Map();
 	annotations.set(InterruptorStackTrace.key, fiber.cache.stackFrame);
-	return makeUnsafe$2(annotations);
+	return makeUnsafe$5(annotations);
 };
 var fiberInterruptChildren = (fiber, exit) => {
 	if (fiber._children === void 0 || fiber._children.size === 0) return;
-	return flatMap(fiberInterruptAll(fiber._children), () => exit);
+	return flatMap$1(fiberInterruptAll(fiber._children), () => exit);
 };
 /** @internal */
 var fiberAwait = (self) => {
 	const impl = self;
-	if (impl._exit) return succeed$2(impl._exit);
+	if (impl._exit) return succeed$4(impl._exit);
 	return callbackNoSignal((resume) => {
-		if (impl._exit) return resume(succeed$2(impl._exit));
-		return sync$1(self.addObserver((exit) => resume(succeed$2(exit))));
+		if (impl._exit) return resume(succeed$4(impl._exit));
+		return sync$1(self.addObserver((exit) => resume(succeed$4(exit))));
 	}, impl);
 };
 /** @internal */
@@ -5022,7 +5829,7 @@ var fiberAwaitAll = (self) => suspend$1(() => {
 				});
 				return;
 			}
-			resume(succeed$2(exits));
+			resume(succeed$4(exits));
 		}
 		loop();
 		return sync$1(() => cancel?.());
@@ -5040,7 +5847,7 @@ var fiberInterruptAs = /*#__PURE__*/ dual((args) => hasProperty$1(args[0], Fiber
 /** @internal */
 var fiberInterruptAll = (fibers) => withFiber$1((parent) => {
 	const annotations = fiberStackAnnotations(parent);
-	let fiberArr = empty$1();
+	let fiberArr = empty$2();
 	for (const fiber of fibers) {
 		fiber.interruptUnsafe(parent.id, annotations);
 		fiberArr.push(fiber);
@@ -5048,11 +5855,11 @@ var fiberInterruptAll = (fibers) => withFiber$1((parent) => {
 	return asVoid$1(fiberAwaitAll(fiberArr));
 });
 /** @internal */
-var succeed$2 = exitSucceed;
+var succeed$4 = exitSucceed;
 /** @internal */
-var failCause = exitFailCause;
+var failCause$2 = exitFailCause;
 /** @internal */
-var fail$2 = exitFail;
+var fail$6 = exitFail;
 /** @internal */
 var sync$1 = /*#__PURE__*/ makePrimitive({
 	op: "Sync",
@@ -5072,6 +5879,11 @@ var suspend$1 = /*#__PURE__*/ makePrimitive({
 	}
 });
 /** @internal */
+var fromResult$1 = /*#__PURE__*/ match$2({
+	onFailure: fail$6,
+	onSuccess: succeed$4
+});
+/** @internal */
 var yieldNow = /*#__PURE__*/ (/* @__PURE__ */ makePrimitive({
 	op: "Yield",
 	[evaluate](fiber) {
@@ -5079,23 +5891,29 @@ var yieldNow = /*#__PURE__*/ (/* @__PURE__ */ makePrimitive({
 	}
 }))(0);
 /** @internal */
-var succeedNone = /*#__PURE__*/ succeed$2(/*#__PURE__*/ none());
+var succeedNone = /*#__PURE__*/ succeed$4(/*#__PURE__*/ none());
 /** @internal */
-var die = (defect) => exitDie(defect);
+var failCauseSync$1 = (evaluate) => suspend$1(() => failCause$2(evaluate()));
 /** @internal */
-var void_$2 = /*#__PURE__*/ succeed$2(void 0);
+var die$2 = (defect) => exitDie(defect);
+/** @internal */
+var void_$2 = /*#__PURE__*/ succeed$4(void 0);
 /** @internal */
 var try_$1 = (options) => {
 	const evaluate = typeof options === "function" ? options : options.try;
 	const catcher = typeof options === "function" ? (cause) => new UnknownError(cause, "An error occurred in Effect.try") : options.catch;
 	return suspend$1(() => {
 		try {
-			return succeed$2(evaluate());
+			return succeed$4(evaluate());
 		} catch (err) {
-			return fail$2(catcher(err));
+			return fail$6(catcher(err));
 		}
 	});
 };
+/** @internal */
+var promise$1 = (evaluate) => callbackOptions(function(resume, signal) {
+	evaluate(signal).then((a) => resume(succeed$4(a)), (e) => resume(die$2(e)));
+}, evaluate.length !== 0);
 /** @internal */
 var tryPromise$1 = (options) => {
 	const f = typeof options === "function" ? options : options.try;
@@ -5103,13 +5921,13 @@ var tryPromise$1 = (options) => {
 	return callbackOptions(function(resume, signal) {
 		const failWithCatch = (cause) => suspend$1(() => {
 			try {
-				return fail$2(internalCall(() => catcher(cause)));
+				return fail$6(internalCall(() => catcher(cause)));
 			} catch (err) {
-				return die(err);
+				return die$2(err);
 			}
 		});
 		try {
-			f(signal).then((a) => resume(succeed$2(a)), (e) => resume(failWithCatch(e)));
+			f(signal).then((a) => resume(succeed$4(a)), (e) => resume(failWithCatch(e)));
 		} catch (err) {
 			resume(failWithCatch(err));
 		}
@@ -5162,7 +5980,7 @@ var asyncFinalizer = /*#__PURE__*/ makePrimitive({
 		}
 	},
 	[contE](cause, _fiber) {
-		return hasInterrupts(cause) ? new ContImpl(combineFinalizerCause(exitFailCause(cause), this[args]), returnPayload, failCause(cause)) : failCause(cause);
+		return hasInterrupts(cause) ? new ContImpl(combineFinalizerCause(exitFailCause(cause), this[args]), returnPayload, failCause$2(cause)) : failCause$2(cause);
 	}
 });
 /** @internal */
@@ -5192,7 +6010,7 @@ var gen$1 = (...args) => {
 };
 var fnBody = (bodyOrOptions, pipeables) => typeof bodyOrOptions === "function" ? bodyOrOptions : pipeables.shift().bind(bodyOrOptions.self);
 /** @internal */
-var fnUntraced = (bodyOrOptions, ...pipeables) => {
+var fnUntraced$1 = (bodyOrOptions, ...pipeables) => {
 	const body = fnBody(bodyOrOptions, pipeables);
 	const fn = pipeables.length === 0 ? function() {
 		return suspend$1(() => fromIteratorUnsafe(body.apply(this, arguments)));
@@ -5236,7 +6054,7 @@ var fromIteratorUnsafe = /*#__PURE__*/ function() {
 	};
 }();
 /** @internal */
-var as$1 = /*#__PURE__*/ dual(2, (self, value) => new ContImpl(self, returnPayload, succeed$2(value)));
+var as$1 = /*#__PURE__*/ dual(2, (self, value) => new ContImpl(self, returnPayload, succeed$4(value)));
 var evaluateCont = function(fiber) {
 	fiber._stack.push(this);
 	return this[args];
@@ -5285,7 +6103,7 @@ var tapEffectCont = function(value) {
 	return new ContImpl(this.payload, succeedPayload, value);
 };
 /** @internal */
-var asSome = (self) => map(self, some);
+var asSome = (self) => map$3(self, some);
 /** @internal */
 var andThen$1 = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, isEffect$1(f) ? returnPayload : andThenCont, f));
 /** @internal */
@@ -5331,11 +6149,28 @@ var interruptRaceLosers = (fibers, parent) => {
 /** @internal */
 var raceFirst = /*#__PURE__*/ dual((args) => isEffect$1(args[1]), (self, that, options) => raceAllFirst([self, that], options));
 /** @internal */
-var flatMap = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, andThenCont, f));
+var flatMap$1 = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, andThenCont, f));
 /** @internal */
 var effectIsExit = (effect) => effect[ExitTypeId] !== void 0;
 /** @internal */
-var map = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, mapCont, f));
+var flatMapEager$1 = /*#__PURE__*/ dual(2, (self, f) => {
+	if (effectIsExit(self)) return self._tag === "Success" ? f(self.value) : self;
+	return flatMap$1(self, f);
+});
+/** @internal */
+var map$3 = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, mapCont, f));
+/** @internal */
+var mapEager$1 = /*#__PURE__*/ dual(2, (self, f) => effectIsExit(self) ? exitMap(self, f) : map$3(self, f));
+/** @internal */
+var catchEager$1 = /*#__PURE__*/ dual(2, (self, f) => {
+	if (effectIsExit(self)) {
+		if (self._tag === "Success") return self;
+		const error = findRecoverableError(self.cause);
+		if (isFailure$1(error)) return exitFailCause(error.failure);
+		return f(error.success);
+	}
+	return catch_$1(self, f);
+});
 /** @internal */
 var exitIsSuccess = (self) => self._tag === "Success";
 /** @internal */
@@ -5343,13 +6178,15 @@ var exitIsFailure = (self) => self._tag === "Failure";
 /** @internal */
 var exitVoid = /*#__PURE__*/ exitSucceed(void 0);
 /** @internal */
+var exitMap = /*#__PURE__*/ dual(2, (self, f) => self._tag === "Success" ? exitSucceed(f(self.value)) : self);
+/** @internal */
 var exitAsVoidAll = (exits) => {
 	const failures = [];
 	for (const exit of exits) if (exit._tag === "Failure") failures.push(...exit.cause.reasons);
 	return failures.length === 0 ? exitVoid : exitFailCause(causeFromReasons(failures));
 };
 /** @internal */
-var updateContext = /*#__PURE__*/ dual(2, (self, f) => withFiber$1((fiber) => {
+var updateContext$1 = /*#__PURE__*/ dual(2, (self, f) => withFiber$1((fiber) => {
 	const prevContext = fiber.context;
 	const nextContext = f(prevContext);
 	if (prevContext === nextContext) return self;
@@ -5361,13 +6198,13 @@ var updateContext = /*#__PURE__*/ dual(2, (self, f) => withFiber$1((fiber) => {
 }));
 /** @internal */
 var context$1 = () => getContext;
-var getContext = /*#__PURE__*/ withFiber$1((fiber) => succeed$2(fiber.context));
+var getContext = /*#__PURE__*/ withFiber$1((fiber) => succeed$4(fiber.context));
 /** @internal */
 var contextWith = (f) => withFiber$1((fiber) => f(fiber.context));
 /** @internal */
 var provideContext = /*#__PURE__*/ dual(2, (self, context) => {
 	if (effectIsExit(self)) return self;
-	return updateContext(self, merge(context));
+	return updateContext$1(self, merge(context));
 });
 /** @internal */
 var provideService = function(first, second, third) {
@@ -5377,9 +6214,9 @@ var provideService = function(first, second, third) {
 	}
 	return provideServiceImpl(first, second, third);
 };
-var provideServiceImpl = (self, service, implementation) => updateContext(self, add(service, implementation));
+var provideServiceImpl = (self, service, implementation) => updateContext$1(self, add(service, implementation));
 /** @internal */
-var catchCause = /*#__PURE__*/ dual(2, (self, f) => catchCauseUnary(self, f.length !== 1 ? (cause) => f(cause) : f));
+var catchCause$1 = /*#__PURE__*/ dual(2, (self, f) => catchCauseUnary(self, f.length !== 1 ? (cause) => f(cause) : f));
 var catchCauseUnary = (self, f) => new OnFailureImpl(self, f);
 var OnFailureProto = /*#__PURE__*/ makePrimitiveProto({
 	op: "OnFailure",
@@ -5393,10 +6230,32 @@ OnFailureImpl.prototype = OnFailureProto;
 /** @internal */
 var catchCauseFilter = /*#__PURE__*/ dual(3, (self, filter, f) => catchCauseUnary(self, (cause) => {
 	const eb = filter(cause);
-	return isFailure$1(eb) ? failCause(eb.failure) : f(eb.success, cause);
+	return isFailure$1(eb) ? failCause$2(eb.failure) : f(eb.success, cause);
 }));
 /** @internal */
 var catch_$1 = /*#__PURE__*/ dual(2, (self, f) => catchCauseFilter(self, findRecoverableError, (e) => f(e)));
+/** @internal */
+var tapCauseFilter = /*#__PURE__*/ dual(3, (self, filter, f) => catchCauseUnary(self, (cause) => {
+	const result = filter(cause);
+	if (isFailure$1(result)) return failCause$2(cause);
+	return andThen$1(f(result.success, cause), failCause$2(cause));
+}));
+/** @internal */
+var tapError$1 = /*#__PURE__*/ dual(2, (self, f) => tapCauseFilter(self, findError, (e) => f(e)));
+/** @internal */
+var orDie$1 = (self) => catch_$1(self, die$2);
+/** @internal */
+var orElseSucceed$1 = /*#__PURE__*/ dual(2, (self, f) => catch_$1(self, (error) => sync$1(() => f(error))));
+/** @internal */
+var option$2 = (self) => match(self, {
+	onFailure: none,
+	onSuccess: some
+});
+/** @internal */
+var result = (self) => matchEager(self, {
+	onFailure: fail$7,
+	onSuccess: succeed$5
+});
 /** @internal */
 var matchCauseEffect = /*#__PURE__*/ dual(2, (self, options) => new OnSuccessAndFailureImpl(self, options.onSuccess.length !== 1 ? (a) => options.onSuccess(a) : options.onSuccess, options.onFailure.length !== 1 ? (cause) => options.onFailure(cause) : options.onFailure));
 var OnSuccessAndFailureProto = /*#__PURE__*/ makePrimitiveProto({
@@ -5409,16 +6268,52 @@ var OnSuccessAndFailureImpl = function(self, onSuccess, onFailure) {
 	this[contE] = onFailure;
 };
 OnSuccessAndFailureImpl.prototype = OnSuccessAndFailureProto;
+var matchSuccess = function(value, fiber) {
+	const handlers = this.payload;
+	return fiber.succeedWith(continuationMarksStack ? handlers.onSuccess(value) : internalCall(() => handlers.onSuccess(value)));
+};
+var makeMatch = (op, onFailure) => {
+	const Proto = makePrimitiveProto({
+		op,
+		[evaluate]: evaluateCont,
+		[contA]: matchSuccess,
+		[contE]: onFailure
+	});
+	const MatchImpl = function(self, handlers) {
+		this[args] = self;
+		this.payload = handlers;
+	};
+	MatchImpl.prototype = Proto;
+	return MatchImpl;
+};
+var MatchImpl = /*#__PURE__*/ makeMatch("Match", function(cause, fiber) {
+	const error = findRecoverableError(cause);
+	if (isFailure$1(error)) return failCause$2(error.failure);
+	const handlers = this.payload;
+	return fiber.succeedWith(continuationMarksStack ? handlers.onFailure(error.success) : internalCall(() => handlers.onFailure(error.success)));
+});
 /** @internal */
 var matchEffect$2 = /*#__PURE__*/ dual(2, (self, options) => matchCauseEffect(self, {
 	onFailure: (cause) => {
 		const error = findRecoverableError(cause);
-		return isFailure$1(error) ? failCause(error.failure) : options.onFailure(error.success);
+		return isFailure$1(error) ? failCause$2(error.failure) : options.onFailure(error.success);
 	},
 	onSuccess: options.onSuccess
 }));
 /** @internal */
-var exit = (self) => effectIsExit(self) ? exitSucceed(self) : exitPrimitive(self);
+var match = /*#__PURE__*/ dual(2, (self, options) => new MatchImpl(self, options));
+/** @internal */
+var matchEager = /*#__PURE__*/ dual(2, (self, options) => {
+	if (effectIsExit(self)) {
+		if (self._tag === "Success") return exitSucceed(options.onSuccess(self.value));
+		const error = findRecoverableError(self.cause);
+		if (isFailure$1(error)) return exitFailCause(error.failure);
+		return exitSucceed(options.onFailure(error.success));
+	}
+	return match(self, options);
+});
+/** @internal */
+var exit$1 = (self) => effectIsExit(self) ? exitSucceed(self) : exitPrimitive(self);
 var exitPrimitive = /*#__PURE__*/ makePrimitive({
 	op: "Exit",
 	[evaluate](fiber) {
@@ -5441,6 +6336,11 @@ var ScopeCloseableTypeId = "~effect/Scope/Closeable";
 /** @internal */
 var scopeTag = /*#__PURE__*/ Service("effect/Scope");
 /** @internal */
+var scopeClose = (self, exit_) => withFiber$1((fiber) => {
+	fiberEnterUninterruptibleUnsafe(fiber);
+	return scopeCloseUnsafe(self, exit_) ?? void_$2;
+});
+/** @internal */
 var scopeCloseUnsafe = (self, exit_) => {
 	const state = self.state;
 	if (state._tag === "Closed") return;
@@ -5462,20 +6362,30 @@ var runFinalizer = (finalizer, exit_) => {
 		return exitDie(defect);
 	}
 };
-var combineFinalizerCause = (exit_, finalizer) => exitIsSuccess(exit_) ? finalizer : catchCauseUnary(finalizer, (cause) => failCause(causeElectDefects(causeCombine(exit_.cause, cause))));
-var scopeCloseFinalizers = /*#__PURE__*/ fnUntraced(function* (self, finalizers, exit_) {
+var combineFinalizerCause = (exit_, finalizer) => exitIsSuccess(exit_) ? finalizer : catchCauseUnary(finalizer, (cause) => failCause$2(causeElectDefects(causeCombine(exit_.cause, cause))));
+var scopeCloseFinalizers = /*#__PURE__*/ fnUntraced$1(function* (self, finalizers, exit_) {
 	let exits = [];
 	const fibers = [];
 	const arr = Array.from(finalizers);
 	const parent = getCurrentFiber();
 	for (let i = arr.length - 1; i >= 0; i--) {
 		const [key, finalizer] = arr[i];
-		if (self.strategy === "sequential") exits.push(yield* exit(runFinalizer(finalizer, exit_)));
-		else if (key !== parent) fibers.push(forkUnsafe(parent, runFinalizer(finalizer, exit_), true, true, "inherit"));
+		if (self.strategy === "sequential") exits.push(yield* exit$1(runFinalizer(finalizer, exit_)));
+		else if (key !== parent) fibers.push(forkUnsafe$1(parent, runFinalizer(finalizer, exit_), true, true, "inherit"));
 	}
 	if (fibers.length > 0) exits = yield* fiberAwaitAll(fibers);
 	return yield* exitAsVoidAll(exits);
 });
+/** @internal */
+var scopeForkUnsafe = (scope, finalizerStrategy) => {
+	const child = makeScope(finalizerStrategy, scope);
+	if (scope.state._tag === "Closed") {
+		child.state = scope.state;
+		return child;
+	}
+	scopeAddFinalizerUnsafe(scope, child, (exit) => scopeClose(child, exit));
+	return child;
+};
 /** @internal */
 var scopeAddFinalizerExit = (scope, finalizer) => {
 	return suspend$1(() => {
@@ -5538,9 +6448,14 @@ var scoped$1 = (self) => withFiber$1((fiber) => {
 	return self;
 });
 /** @internal */
-var acquireRelease$1 = (acquire, release, options) => contextWith((context) => uninterruptibleMask((restore) => flatMap(scope, (scope) => tap(options?.interruptible ? restore(acquire) : acquire, (a) => scopeAddFinalizerExit(scope, (exit) => provideContext(release(a, exit), context))))));
+var scopedWith = (f) => suspend$1(() => {
+	const scope = scopeMakeUnsafe();
+	return onExit(f(scope), (exit) => suspend$1(() => scopeCloseUnsafe(scope, exit) ?? void_$2));
+});
 /** @internal */
-var addFinalizer$1 = (finalizer) => flatMap(scope, (scope) => contextWith((context) => scopeAddFinalizerExit(scope, (exit) => provideContext(finalizer(exit), context))));
+var acquireRelease$1 = (acquire, release, options) => contextWith((context) => uninterruptibleMask((restore) => flatMap$1(scope, (scope) => tap(options?.interruptible ? restore(acquire) : acquire, (a) => scopeAddFinalizerExit(scope, (exit) => provideContext(release(a, exit), context))))));
+/** @internal */
+var addFinalizer$1 = (finalizer) => flatMap$1(scope, (scope) => contextWith((context) => scopeAddFinalizerExit(scope, (exit) => provideContext(finalizer(exit), context))));
 var OnExitImpl = /*#__PURE__*/ function() {
 	const Proto = /*#__PURE__*/ makePrimitiveProto({
 		op: "OnExit",
@@ -5597,14 +6512,21 @@ var onExit = /*#__PURE__*/ dual(2, onExitPrimitive);
 /** @internal */
 var ensuring$1 = /*#__PURE__*/ dual(2, (self, finalizer) => onExit(self, (_) => finalizer));
 /** @internal */
-var acquireUseRelease$1 = (acquire, use, release) => uninterruptibleMask((restore) => flatMap(acquire, (a) => onExitPrimitive(suspend$1(() => restore(use(a))), (exit) => release(a, exit), true)));
+var acquireUseRelease$1 = (acquire, use, release) => uninterruptibleMask((restore) => flatMap$1(acquire, (a) => onExitPrimitive(suspend$1(() => restore(use(a))), (exit) => release(a, exit), true)));
 /** @internal */
-var interrupt$2 = /*#__PURE__*/ withFiber$1((fiber) => failCause(causeInterrupt(fiber.id)));
+var interrupt$2 = /*#__PURE__*/ withFiber$1((fiber) => failCause$2(causeInterrupt(fiber.id)));
+/** @internal */
+var uninterruptible = (self) => withFiber$1((fiber) => {
+	if (!fiber.interruptible) return self;
+	fiber.interruptible = false;
+	fiber._stack.push(setInterruptibleTrue);
+	return self;
+});
 var setInterruptible = /*#__PURE__*/ makePrimitive({
 	op: "SetInterruptible",
 	[contAll](fiber) {
 		fiber.interruptible = this[args];
-		if (fiber._interruptedCause && fiber.interruptible) return () => failCause(fiber._interruptedCause);
+		if (fiber._interruptedCause && fiber.interruptible) return () => failCause$2(fiber._interruptedCause);
 	}
 });
 var setInterruptibleTrue = /*#__PURE__*/ setInterruptible(true);
@@ -5612,7 +6534,19 @@ var setInterruptibleFalse = /*#__PURE__*/ setInterruptible(false);
 var setFiberInterruptible = (fiber) => {
 	fiber.interruptible = true;
 	fiber._stack.push(setInterruptibleFalse);
-	if (fiber._interruptedCause) return failCause(fiber._interruptedCause);
+	if (fiber._interruptedCause) return failCause$2(fiber._interruptedCause);
+};
+/**
+* Makes the current fiber uninterruptible for the returned effect without an
+* extra primitive. Call only within `withFiber`.
+*
+* @internal
+*/
+var fiberEnterUninterruptibleUnsafe = (fiber) => {
+	const impl = fiber;
+	if (!impl.interruptible) return;
+	impl.interruptible = false;
+	impl._stack.push(setInterruptibleTrue);
 };
 /** @internal */
 var interruptible = (self) => withFiber$1((fiber) => {
@@ -5626,14 +6560,235 @@ var uninterruptibleMask = (f) => withFiber$1((fiber) => {
 	fiber._stack.push(setInterruptibleTrue);
 	return f(interruptible);
 });
-Array.prototype[Symbol.iterator];
+/** @internal */
+var all$2 = (arg, options) => {
+	if (isIterable(arg)) return forEach(arg, options?.mode === "result" ? result : identity, options);
+	const fields = arg;
+	if (options?.discard) return forEach(ownEnumerableKeys(fields).map((key) => fields[key]), options.mode === "result" ? result : identity, options);
+	const f = (effect) => options?.mode === "result" ? result(effect) : effect;
+	return suspend$1(() => {
+		const keys = ownEnumerableKeys(fields);
+		return map$3(forEach(keys.map((key) => fields[key]), f, { concurrency: options?.concurrency }), (values) => {
+			const out = {};
+			for (let i = 0; i < keys.length; i++) {
+				const key = keys[i];
+				if (key in out) Object.defineProperty(out, key, {
+					value: values[i],
+					writable: true,
+					enumerable: true,
+					configurable: true
+				});
+				else out[key] = values[i];
+			}
+			return out;
+		});
+	});
+};
+/** @internal */
+var whileLoop = /*#__PURE__*/ makePrimitive({
+	op: "While",
+	[contA](value, fiber) {
+		this[args].step(value);
+		if (this["~effect/Effect/args"].while()) {
+			fiber._stack.push(this);
+			return this[args].body();
+		}
+		return exitVoid;
+	},
+	[evaluate](fiber) {
+		if (this["~effect/Effect/args"].while()) {
+			fiber._stack.push(this);
+			return this[args].body();
+		}
+		return exitVoid;
+	}
+});
+/** @internal */
+var forEach = /*#__PURE__*/ dual((args) => typeof args[1] === "function", (iterable, f, options) => suspend$1(() => {
+	const concurrency = resolveConcurrency(options?.concurrency);
+	if (concurrency === 1) return forEachSequential(iterable, f, options);
+	const items = fromIterable$1(iterable);
+	let length = items.length;
+	if (length === 0) return options?.discard ? void_$2 : succeed$4([]);
+	const out = options?.discard ? void 0 : new Array(length);
+	const eff = forEachConcurrent({
+		f,
+		out
+	}, items, { concurrency });
+	return eff ? as$1(eff, out) : succeed$4(out);
+}));
+var arrayValues = Array.prototype[Symbol.iterator];
+var noArgs = [];
+var forEachSequential = (iterable, f, options) => {
+	const out = options?.discard ? void 0 : [];
+	const iterate = iterable[Symbol.iterator];
+	let index = 0;
+	let loop;
+	if (iterate === arrayValues && Array.isArray(iterable)) {
+		const items = iterable;
+		let length = Math.trunc(items.length);
+		if (!(length > 0)) return out ? succeed$4(out) : void_$2;
+		loop = whileLoop({
+			while: () => index < length,
+			body: () => f(items[index], index++),
+			step: (b) => {
+				if (out) out.push(b);
+				length = Math.trunc(items.length);
+			}
+		});
+	} else {
+		const iterator = Reflect.apply(iterate, iterable, noArgs);
+		let state = iterator.next();
+		loop = whileLoop({
+			while: () => !state.done,
+			body: () => f(state.value, index++),
+			step: (b) => {
+				if (out) out.push(b);
+				state = iterator.next();
+			}
+		});
+	}
+	return out ? as$1(loop, out) : loop;
+};
+/** @internal */
+var resolveConcurrency = (concurrency) => concurrency === "unbounded" ? Number.POSITIVE_INFINITY : Math.max(1, concurrency ?? 1);
+/** @internal */
+var iterateEager = () => (options) => {
+	const onItem = options.onItem;
+	const step = options.step;
+	const resumeSequential = (state, items, index, end, effect) => flatMap$1(exit$1(effect), (itemExit) => step(state, items[index], itemExit, index) ?? runSequential(state, items, index + 1, end) ?? void_$2);
+	const runSequential = (state, items, index = 0, end = items.length) => {
+		for (; index < end; index++) {
+			const item = items[index];
+			const effect = onItem(state, item, index);
+			if (!effectIsExit(effect)) return resumeSequential(state, items, index, end, effect);
+			const terminal = step(state, item, effect, index);
+			if (terminal) return terminal._tag === "Failure" ? terminal : void 0;
+		}
+	};
+	return runSequential;
+};
+var iterateConcurrentImpl = (options) => {
+	const onItem = options.onItem;
+	const step = options.step;
+	return (state, items, opts) => {
+		let index = 0;
+		const end = opts.end ?? items.length;
+		const concurrency = opts.concurrency;
+		let done = false;
+		let parentFiber;
+		let fibers;
+		let resume;
+		let terminal;
+		let effect;
+		const failDefect = (error) => {
+			const defect = exitDie(error);
+			terminal = defect;
+			done = true;
+			return fibers && fibers.size > 0 ? flatMap$1(uninterruptible(fiberInterruptAll(Array.from(fibers))), () => terminal ?? defect) : defect;
+		};
+		const go = () => {
+			let paused = false;
+			for (; !terminal && index < end; index++) {
+				const item = items[index];
+				const eff = effect ?? onItem(state, item, index);
+				if (effectIsExit(eff)) {
+					terminal = step(state, item, eff, index);
+					if (terminal) break;
+				} else if (!parentFiber) {
+					fibers = /* @__PURE__ */ new Set();
+					return callbackNoSignal((cb) => {
+						parentFiber = getCurrentFiber();
+						effect = eff;
+						resume = cb;
+						let result;
+						try {
+							result = go();
+						} catch (error) {
+							return cb(failDefect(error));
+						}
+						if (result) return cb(result);
+						return suspend$1(() => {
+							terminal ??= exitVoid;
+							return flatMap$1(fibers ? fiberInterruptAll(fibers) : void_$2, () => terminal?._tag === "Failure" ? terminal : void_$2);
+						});
+					}, fibers);
+				} else {
+					effect = void 0;
+					const fiber = forkUnsafe$1(parentFiber, eff, true, true, "inherit");
+					if (fiber._exit) {
+						terminal = step(state, item, fiber._exit, index);
+						if (terminal) break;
+						continue;
+					}
+					fibers.add(fiber);
+					const currentIndex = index;
+					fiber.addObserver((exit) => {
+						fibers.delete(fiber);
+						try {
+							if (terminal) {
+								if (exit._tag === "Failure") {
+									const reasons = exit.cause.reasons.filter((reason) => reason._tag !== "Interrupt");
+									if (reasons.length > 0) {
+										const cause = causeFromReasons(reasons);
+										terminal = exitFailCause(terminal._tag === "Failure" ? causeElectDefects(causeCombine(terminal.cause, cause)) : cause);
+									}
+								}
+							} else {
+								const result = step(state, item, exit, currentIndex);
+								if (result) {
+									terminal = result;
+									go();
+								}
+							}
+							if (paused) {
+								const eff = go();
+								if (eff) resume(eff);
+							} else if (done && fibers.size === 0) resume(terminal ?? void_$2);
+						} catch (error) {
+							resume(failDefect(error));
+						}
+					});
+					if (fibers.size < concurrency) continue;
+					paused = true;
+					index++;
+					return;
+				}
+			}
+			done = true;
+			if (terminal) {
+				if (fibers && fibers.size > 0) {
+					const annotations = fiberStackAnnotations(parentFiber);
+					fibers.forEach((f) => f.interruptUnsafe(parentFiber.id, annotations));
+					return;
+				}
+				if (resume || terminal._tag === "Failure") return terminal;
+			} else if (resume) {
+				if (!fibers) return exitVoid;
+				else if (fibers.size === 0) resume(void_$2);
+			}
+		};
+		return go();
+	};
+};
+/** @internal */
+var iterateConcurrent = () => (options) => iterateConcurrentImpl(options);
+var forEachConcurrent = /*#__PURE__*/ iterateConcurrentImpl({
+	onItem(state, item, index) {
+		return state.f(item, index);
+	},
+	step(state, _, exit, index) {
+		if (exit._tag === "Failure") return exit;
+		else if (state.out) state.out[index] = exit.value;
+	}
+});
 /** @internal */
 var forkChild$1 = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, options) => withFiberSucceed((fiber) => {
 	interruptChildrenPatch();
-	return forkUnsafe(fiber, self, options?.startImmediately, false, options?.uninterruptible ?? false);
+	return forkUnsafe$1(fiber, self, options?.startImmediately, false, options?.uninterruptible ?? false);
 }));
 /** @internal */
-var forkUnsafe = (parent, effect, immediate = false, daemon = false, uninterruptible = false) => {
+var forkUnsafe$1 = (parent, effect, immediate = false, daemon = false, uninterruptible = false) => {
 	const parentRuntime = parent;
 	const interruptible = uninterruptible === "inherit" ? parentRuntime.interruptible : !uninterruptible;
 	const child = new FiberImpl(parentRuntime.context, interruptible, parentRuntime);
@@ -5651,17 +6806,17 @@ var forkUnsafe = (parent, effect, immediate = false, daemon = false, uninterrupt
 var fiberScopeFinalizer = (fiber) => () => withFiber$1((current) => current === fiber ? void_$2 : fiberInterrupt(fiber));
 /** @internal */
 var forkIn = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, scope, options) => withFiber$1((parent) => {
-	const fiber = scope.state._tag === "Closed" ? new FiberImpl(parent.context, true, parent) : forkUnsafe(parent, self, options?.startImmediately, true, options?.uninterruptible);
+	const fiber = scope.state._tag === "Closed" ? new FiberImpl(parent.context, true, parent) : forkUnsafe$1(parent, self, options?.startImmediately, true, options?.uninterruptible);
 	if (!fiber._exit) {
 		if (scope.state._tag !== "Closed") {
 			scopeAddFinalizerUnsafe(scope, fiber, fiberScopeFinalizer(fiber));
 			fiber.addObserver(() => scopeRemoveFinalizerUnsafe(scope, fiber));
 		} else fiber.interruptUnsafe(parent.id, fiberStackAnnotations(parent));
 	}
-	return succeed$2(fiber);
+	return succeed$4(fiber);
 }));
 /** @internal */
-var forkScoped$1 = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, options) => flatMap(scope, (scope) => forkIn(self, scope, options)));
+var forkScoped$1 = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, options) => flatMap$1(scope, (scope) => forkIn(self, scope, options)));
 var runFiber = (context, effect, options) => {
 	const fiber = new FiberImpl(context, options?.uninterruptible !== true);
 	fiber.evaluate(effect);
@@ -5682,7 +6837,7 @@ var runFiber = (context, effect, options) => {
 /** @internal */
 var runForkWith$1 = (context) => (effect, options) => runFiber(options?.scheduler ? addUnsafe(context, SchedulerKey, options.scheduler) : context, effect, options);
 /** @internal */
-var runFork$1 = (effect, options) => runFiber(options?.scheduler ? makeUnsafe$2(/* @__PURE__ */ new Map([[SchedulerKey, options.scheduler]])) : empty$3(), effect, options);
+var runFork$1 = (effect, options) => runFiber(options?.scheduler ? makeUnsafe$5(/* @__PURE__ */ new Map([[SchedulerKey, options.scheduler]])) : empty$4(), effect, options);
 /** @internal */
 var runPromiseExitWith = (context) => {
 	const runFork = runForkWith$1(context);
@@ -5702,8 +6857,32 @@ var runPromiseWith$1 = (context) => {
 	});
 };
 /** @internal */
-var runPromise$1 = /*#__PURE__*/ runPromiseWith$1(/*#__PURE__*/ empty$3());
-var bigint0 = /*#__PURE__*/ BigInt(0);
+var runPromise$1 = /*#__PURE__*/ runPromiseWith$1(/*#__PURE__*/ empty$4());
+/** @internal */
+var runSyncExitWith = (context) => {
+	const runFork = runForkWith$1(context);
+	return (effect) => {
+		if (effectIsExit(effect)) return effect;
+		const scheduler = new MixedScheduler("sync");
+		const fiber = runFork(effect, { scheduler });
+		fiber._dispatcher?.flush();
+		return fiber._exit ?? exitDie(new AsyncFiberError(fiber));
+	};
+};
+/** @internal */
+var runSyncExit$1 = /*#__PURE__*/ runSyncExitWith(/*#__PURE__*/ empty$4());
+/** @internal */
+var runSyncWith = (context) => {
+	const runSyncExit = runSyncExitWith(context);
+	return (effect) => {
+		const exit = runSyncExit(effect);
+		if (exit._tag === "Failure") throw causeSquash(exit.cause);
+		return exit.value;
+	};
+};
+/** @internal */
+var runSync$2 = /*#__PURE__*/ runSyncWith(/*#__PURE__*/ empty$4());
+var bigint0$2 = /*#__PURE__*/ BigInt(0);
 var NoopSpanProto = {
 	_tag: "Span",
 	spanId: "noop",
@@ -5711,8 +6890,8 @@ var NoopSpanProto = {
 	sampled: false,
 	status: {
 		_tag: "Ended",
-		startTime: bigint0,
-		endTime: bigint0,
+		startTime: bigint0$2,
+		endTime: bigint0$2,
 		exit: exitVoid
 	},
 	attributes: /*#__PURE__*/ new Map(),
@@ -5728,7 +6907,7 @@ var noopSpan = (options) => Object.assign(Object.create(NoopSpanProto), options)
 /** @internal */
 var filterDisablePropagation = (span) => {
 	if (!span) return none();
-	return get$1(span.annotations, DisablePropagation) ? span._tag === "Span" ? filterDisablePropagation(getOrUndefined(span.parent)) : none() : some(span);
+	return get$1(span.annotations, DisablePropagation) ? span._tag === "Span" ? filterDisablePropagation(getOrUndefined$1(span.parent)) : none() : some(span);
 };
 /** @internal */
 var makeSpanUnsafe = (fiber, name, options) => {
@@ -5738,7 +6917,7 @@ var makeSpanUnsafe = (fiber, name, options) => {
 	if (disablePropagation) span = noopSpan({
 		name,
 		parent,
-		annotations: add(options?.annotations ?? empty$3(), DisablePropagation, true)
+		annotations: add(options?.annotations ?? empty$4(), DisablePropagation, true)
 	});
 	else {
 		const tracer = fiber.cache.tracer ?? nativeTracer;
@@ -5751,9 +6930,9 @@ var makeSpanUnsafe = (fiber, name, options) => {
 		span = tracer.span({
 			name,
 			parent,
-			annotations: options?.annotations ?? empty$3(),
+			annotations: options?.annotations ?? empty$4(),
 			links,
-			startTime: timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0,
+			startTime: timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0$2,
 			kind: options?.kind ?? "internal",
 			root: options?.root ?? false,
 			sampled: options?.sampled ?? (isSome(parent) && parent.value.sampled === false ? false : !isLogLevelGreaterThan(fiber.getRef(MinimumTraceLevel), level))
@@ -5766,7 +6945,7 @@ var makeSpanUnsafe = (fiber, name, options) => {
 /** @internal */
 var endSpanUnsafe = (span, exit, clock, timingEnabled) => {
 	if (span.status._tag === "Ended") return;
-	span.end(timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0, exit);
+	span.end(timingEnabled ? clock.currentTimeNanosUnsafe() : bigint0$2, exit);
 };
 /** @internal */
 var ClockRef = /*#__PURE__*/ Reference("effect/Clock", { defaultValue: () => new ClockImpl() });
@@ -5826,9 +7005,21 @@ var wallTimeNanos = /*#__PURE__*/ function() {
 /** @internal */
 var clockWith = (f) => withFiber$1((fiber) => f(fiber.getRef(ClockRef)));
 /** @internal */
-var sleep$1 = (duration) => clockWith((clock) => clock.sleep(fromInputUnsafe(duration)));
+var sleep$1 = (duration) => clockWith((clock) => clock.sleep(fromInputUnsafe$1(duration)));
 /** @internal */
 var currentTimeMillis$1 = /*#__PURE__*/ clockWith((clock) => clock.currentTimeMillis);
+/** @internal */
+var AsyncFiberErrorTypeId = "~effect/Cause/AsyncFiberError";
+/** @internal */
+var AsyncFiberError = class extends (/*#__PURE__*/ TaggedError$1("AsyncFiberError")) {
+	[AsyncFiberErrorTypeId] = AsyncFiberErrorTypeId;
+	constructor(fiber) {
+		super({
+			message: "An asynchronous Effect was executed with Effect.runSync",
+			fiber
+		});
+	}
+};
 /** @internal */
 var UnknownErrorTypeId = "~effect/Cause/UnknownError";
 /** @internal */
@@ -5857,7 +7048,7 @@ var logLevelToOrder = (level) => {
 	}
 };
 /** @internal */
-var isLogLevelGreaterThan = /*#__PURE__*/ isGreaterThan(/* @__PURE__ */ mapInput(Number$1, logLevelToOrder));
+var isLogLevelGreaterThan = /*#__PURE__*/ isGreaterThan$1(/* @__PURE__ */ mapInput(Number$4, logLevelToOrder));
 /** @internal */
 var CurrentLoggers = /*#__PURE__*/ Reference("effect/Logger/CurrentLoggers", { defaultValue: () => /* @__PURE__ */ new Set([defaultLogger, tracerLogger]) });
 /** @internal */
@@ -5969,6 +7160,58 @@ function interruptChildrenPatch() {
 }
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Cause.js
 /**
+* Narrows a `Reason` to `Fail`.
+*
+* **When to use**
+*
+* Use as a predicate for `Array.filter` to pick out typed `Fail` reasons when
+* iterating over `cause.reasons`.
+*
+* **Example** (Filtering fail reasons)
+*
+* ```ts import.meta.vitest
+* import { Cause } from "effect"
+*
+* const cause = Cause.fail("error")
+* const fails = cause.reasons.filter(Cause.isFailReason)
+* fails[0].error // => "error"
+* ```
+*
+* @see {@link isDieReason} — narrow to `Die`
+* @see {@link isInterruptReason} — narrow to `Interrupt`
+*
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+var isFailReason = isFailReason$1;
+/**
+* Narrows a `Reason` to `Die`.
+*
+* **When to use**
+*
+* Use as a predicate for `Array.filter` to pick out `Die` (defect) reasons when
+* iterating over `cause.reasons`.
+*
+* **Example** (Filtering die reasons)
+*
+* ```ts import.meta.vitest
+* import { Cause } from "effect"
+*
+* const cause = Cause.die("defect")
+* const dies = cause.reasons.filter(Cause.isDieReason)
+* dies[0].defect // => "defect"
+* ```
+*
+* @see {@link isFailReason} — narrow to `Fail`
+* @see {@link isInterruptReason} — narrow to `Interrupt`
+*
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+var isDieReason = isDieReason$1;
+/**
 * Creates a `Cause` from an array of `Reason` values.
 *
 * **When to use**
@@ -6007,6 +7250,78 @@ function interruptChildrenPatch() {
 */
 var fromReasons = causeFromReasons;
 /**
+* Creates a `Cause` containing a single `Die` reason with the
+* given defect.
+*
+* **When to use**
+*
+* Use to construct a cause from an untyped defect or unexpected thrown value.
+*
+* **Example** (Creating a die cause)
+*
+* ```ts import.meta.vitest
+* import { Cause } from "effect"
+*
+* Cause.die("Unexpected") // => Cause.fromReasons([Cause.makeDieReason("Unexpected")])
+* ```
+*
+* @see {@link fail} — for typed errors
+* @see {@link interrupt} — for fiber interruptions
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var die$1 = causeDie;
+/**
+* Creates a standalone `Fail` reason (not wrapped in a `Cause`).
+*
+* **When to use**
+*
+* Use when constructing a standalone typed failure reason for
+* {@link fromReasons} or direct comparison.
+*
+* **Example** (Creating a Fail reason)
+*
+* ```ts import.meta.vitest
+* import { Cause } from "effect"
+*
+* Cause.makeFailReason("error") // => Cause.fail("error").reasons[0]
+* ```
+*
+* @see {@link makeDieReason} — create a `Die` reason
+* @see {@link makeInterruptReason} — create an `Interrupt` reason
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var makeFailReason = (error) => new Fail(error);
+/**
+* Creates a standalone `Die` reason (not wrapped in a `Cause`).
+*
+* **When to use**
+*
+* Use when constructing a standalone defect reason for {@link fromReasons} or
+* direct comparison.
+*
+* **Example** (Creating a Die reason)
+*
+* ```ts import.meta.vitest
+* import { Cause } from "effect"
+*
+* Cause.makeDieReason("bug") // => Cause.die("bug").reasons[0]
+* ```
+*
+* @see {@link makeFailReason} — create a `Fail` reason
+* @see {@link makeInterruptReason} — create an `Interrupt` reason
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var makeDieReason = (defect) => new Die(defect);
+/**
 * Returns `true` if every reason in the cause is an `Interrupt` (and
 * there is at least one reason).
 *
@@ -6031,6 +7346,40 @@ var fromReasons = causeFromReasons;
 * @since 4.0.0
 */
 var hasInterruptsOnly = hasInterruptsOnly$1;
+/**
+* Transforms the typed error values inside a `Cause` using the
+* provided function. Only `Fail` reasons are affected; `Die` and `Interrupt`
+* reasons pass through unchanged.
+*
+* **When to use**
+*
+* Use to transform expected typed failures while preserving defects and
+* interruptions unchanged.
+*
+* **Details**
+*
+* If at least one `Fail` reason exists, this returns a new `Cause`
+* containing the mapped failures. If the cause has no `Fail` reasons, the
+* original cause is returned unchanged.
+*
+* **Example** (Mapping errors to uppercase)
+*
+* ```ts import.meta.vitest
+* import { Cause } from "effect"
+*
+* const cause = Cause.fail("error")
+* const mapped = Cause.map(cause, (e) => e.toUpperCase())
+* const reason = mapped.reasons[0]
+* if (Cause.isFailReason(reason)) {
+*   reason.error // => "ERROR"
+* }
+* ```
+*
+* @stability stable
+* @category mapping
+* @since 2.0.0
+*/
+var map$2 = causeMap;
 /**
 * Returns a `Result` whose success value is the set of defined fiber IDs from
 * the cause's `Interrupt` reasons. If the cause has no `Interrupt`
@@ -6104,6 +7453,34 @@ var isDone = isDone$1;
 * @since 4.0.0
 */
 var done$1 = done$2;
+/**
+* Reads the annotations from a single `Reason` as a `Context`.
+*
+* **When to use**
+*
+* Use when you need tracing metadata (e.g. `StackTrace`) from
+* a specific reason rather than the whole cause.
+*
+* **Example** (Reading reason annotations)
+*
+* ```ts import.meta.vitest
+* import { Cause, Context } from "effect"
+*
+* class RequestId extends Context.Service<RequestId, string>()("RequestId") {}
+*
+* const reason = Cause.makeFailReason("error")
+* const annotated = reason.annotate(Context.make(RequestId, "req-1"))
+*
+* Context.getOrUndefined(Cause.reasonAnnotations(annotated), RequestId) // => "req-1"
+* ```
+*
+* @see {@link annotations} — merged annotations from all reasons in a cause
+*
+* @stability stable
+* @category annotations
+* @since 4.0.0
+*/
+var reasonAnnotations = reasonAnnotations$1;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Exit.js
 /**
 * Creates a successful Exit containing the given value.
@@ -6132,7 +7509,37 @@ var done$1 = done$2;
 * @category constructors
 * @since 2.0.0
 */
-var succeed$1 = exitSucceed;
+var succeed$3 = exitSucceed;
+/**
+* Creates a failed Exit from a Cause.
+*
+* **When to use**
+*
+* Use when you already have a `Cause<E>` and want to wrap it in an Exit
+* for advanced error handling where you need full control over the Cause
+* structure.
+*
+* **Details**
+*
+* Returns a `Failure<never, E>`. If you only have an error value, use
+* {@link fail} instead.
+*
+* **Example** (Creating a failed Exit from a Cause)
+*
+* ```ts import.meta.vitest
+* import { Cause, Exit } from "effect"
+*
+* Exit.failCause(Cause.fail("Something went wrong")) // => Exit.fail("Something went wrong")
+* ```
+*
+* @see {@link fail} to create a Failure from a plain error value
+* @see {@link die} to create a Failure from a defect
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var failCause$1 = exitFailCause;
 /**
 * Creates a failed Exit from a typed error value.
 *
@@ -6162,8 +7569,36 @@ var succeed$1 = exitSucceed;
 * @category constructors
 * @since 2.0.0
 */
-var fail$1 = exitFail;
+var fail$5 = exitFail;
 var void_$1 = exitVoid;
+/**
+* Checks whether an Exit is a Success.
+*
+* **When to use**
+*
+* Use as a type guard to narrow `Exit<A, E>` to `Success<A, E>` and access the
+* `value` property.
+*
+* **Example** (Narrowing to success)
+*
+* ```ts import.meta.vitest
+* import { Exit } from "effect"
+*
+* const exit = Exit.succeed(42)
+*
+* if (Exit.isSuccess(exit)) {
+*   exit.value // => 42
+* }
+* ```
+*
+* @see {@link isFailure} for the opposite check
+* @see {@link match} for exhaustive pattern matching
+*
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isSuccess = exitIsSuccess;
 /**
 * Checks whether an Exit is a Failure.
 *
@@ -6227,7 +7662,7 @@ DeferredImpl.prototype = DeferredProto;
 * @category unsafe
 * @since 4.0.0
 */
-var makeUnsafe$1 = () => new DeferredImpl();
+var makeUnsafe$4 = () => new DeferredImpl();
 /**
 * Creates a new `Deferred`.
 *
@@ -6253,7 +7688,7 @@ var makeUnsafe$1 = () => new DeferredImpl();
 * @category constructors
 * @since 2.0.0
 */
-var make$2 = () => sync$1(() => makeUnsafe$1());
+var make$15 = () => sync$1(() => makeUnsafe$4());
 var _await = (self) => callbackNoSignal((resume) => {
 	if (self.effect) return resume(self.effect);
 	self.resumes ??= [];
@@ -6377,7 +7812,619 @@ var doneUnsafe = (self, effect) => {
 * @category completion
 * @since 4.0.0
 */
-var into = /*#__PURE__*/ dual(2, (self, deferred) => uninterruptibleMask((restore) => flatMap(exit(restore(self)), (exit) => done(deferred, exit))));
+var into = /*#__PURE__*/ dual(2, (self, deferred) => uninterruptibleMask((restore) => flatMap$1(exit$1(restore(self)), (exit) => done(deferred, exit))));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Scope.js
+/**
+* Controls how long resources stay open.
+*
+* A scope is a lifetime boundary. Code can register cleanup effects on it, and
+* closing the scope runs those cleanups with the `Exit` value that ended the
+* work. Most application code uses higher-level APIs such as `Effect.scoped`
+* and `Layer`, while this module is useful when code needs to create, provide,
+* fork, close, or inspect scopes directly.
+*
+* By default, closing a scope runs finalizers one at a time, most recently
+* registered first. A scope with the parallel strategy runs them concurrently.
+*
+* @stability stable
+* @since 2.0.0
+*/
+/**
+* Creates a new `Scope` synchronously without wrapping it in an `Effect`.
+* The finalizer strategy defaults to `"sequential"`.
+*
+* **When to use**
+*
+* Use when a scope must be allocated synchronously and the caller will close it
+* manually.
+*
+* **Example** (Creating a scope synchronously)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit, Scope } from "effect"
+*
+* const scope = Scope.makeUnsafe("sequential")
+* const cleanups: Array<string> = []
+* const program = Effect.gen(function*() {
+*   yield* Scope.addFinalizer(scope, Effect.sync(() => cleanups.push("Cleanup")))
+*   yield* Scope.close(scope, Exit.void)
+* })
+*
+* Effect.runSync(program)
+* cleanups // => ["Cleanup"]
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var makeUnsafe$3 = scopeMakeUnsafe;
+/**
+* Creates a closeable child scope synchronously and registers it with a parent scope.
+*
+* **When to use**
+*
+* Use when a child scope must be created synchronously and the caller controls
+* both parent and child scope lifetimes.
+*
+* **Details**
+*
+* Closing the parent closes the child with the same exit value, and closing the
+* child detaches it from the parent. The optional finalizer strategy configures
+* the child scope and defaults to `"sequential"` when omitted.
+*
+* **Example** (Creating a child scope synchronously)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit, Scope } from "effect"
+*
+* const cleanups: Array<string> = []
+* const program = Effect.gen(function*() {
+*   const parentScope = Scope.makeUnsafe("sequential")
+*   const childScope = Scope.forkUnsafe(parentScope, "parallel")
+*   yield* Scope.addFinalizer(parentScope, Effect.sync(() => cleanups.push("parent")))
+*   yield* Scope.addFinalizer(childScope, Effect.sync(() => cleanups.push("child")))
+*   yield* Scope.close(childScope, Exit.void)
+*   yield* Scope.close(parentScope, Exit.void)
+* })
+*
+* Effect.runSync(program)
+* cleanups // => ["child", "parent"]
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 4.0.0
+*/
+var forkUnsafe = scopeForkUnsafe;
+/**
+* Closes a scope and runs its registered finalizers.
+*
+* **When to use**
+*
+* Use to close a scope manually with a specific exit value.
+*
+* **Details**
+*
+* Each finalizer receives the supplied `Exit`. A sequential scope runs them
+* one at a time in reverse registration order; a parallel scope runs them
+* concurrently.
+*
+* By default, finalizers run uninterruptibly, so interrupting the closing fiber
+* waits for them to finish. A finalizer can use `Effect.interruptible` to
+* allow interruption within part of its cleanup.
+*
+* **Gotchas**
+*
+* Closing a scope that is already closed returns immediately, even when the
+* finalizers of an earlier close are still running.
+*
+* **Example** (Running scope finalizers)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit, Scope } from "effect"
+*
+* const events: Array<string> = []
+* const resourceManagement = Effect.gen(function*() {
+*   const scope = yield* Scope.make("sequential")
+*   yield* Scope.addFinalizer(scope, Effect.sync(() => events.push("database")))
+*   yield* Scope.addFinalizer(scope, Effect.sync(() => events.push("file")))
+*   yield* Scope.addFinalizer(scope, Effect.sync(() => events.push("memory")))
+*   events.push("work")
+*   yield* Scope.close(scope, Exit.succeed("Success!"))
+* })
+*
+* Effect.runSync(resourceManagement)
+* events // => ["work", "memory", "file", "database"]
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 2.0.0
+*/
+var close = scopeClose;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Layer.js
+var TypeId$23 = "~effect/Layer";
+var MemoMapTypeId = "~effect/Layer/MemoMap";
+var makeMemoMapEntry = (memoMap, layer) => {
+	const entry = {
+		observers: 0,
+		deferred: makeUnsafe$4(),
+		scope: makeUnsafe$3(),
+		finalizer: (exit) => suspend$1(() => {
+			if (--entry.observers > 0) return void_$2;
+			memoMap.map.delete(layer);
+			return close(entry.scope, exit);
+		})
+	};
+	return entry;
+};
+var memoMapObserve = (entry, scope) => {
+	if (scope.state._tag === "Closed") return false;
+	entry.observers++;
+	scopeAddFinalizerUnsafe(scope, {}, entry.finalizer);
+	return true;
+};
+var LayerProto = {
+	[TypeId$23]: {
+		_ROut: identity,
+		_E: identity,
+		_RIn: identity
+	},
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+var fromBuildUnsafe = (build) => {
+	const self = Object.create(LayerProto);
+	self.build = build;
+	return self;
+};
+/**
+* Constructs a `Layer` from a function that uses a `MemoMap` and `Scope` to
+* build the layer.
+*
+* **Details**
+*
+* The function receives a `MemoMap` for memoization and a `Scope` for resource management.
+* A child scope is created, and if the build fails, the child scope is closed.
+*
+* **Example** (Constructing a layer from a build function)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer } from "effect"
+*
+* class Database extends Context.Service<Database, {
+*   readonly query: (sql: string) => Effect.Effect<string>
+* }>()("Database") {}
+*
+* const databaseLayer = Layer.fromBuild(() =>
+*   Effect.sync(() =>
+*     Context.make(Database, {
+*       query: (sql: string) => Effect.succeed("result")
+*     })
+*   )
+* )
+*
+* const program = Database.use((database) => database.query("SELECT 1"))
+* Effect.runSync(Effect.provide(program, databaseLayer)) // => "result"
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromBuild = (build) => fromBuildUnsafe((memoMap, scope) => {
+	const layerScope = forkUnsafe(scope);
+	return onExit(build(memoMap, layerScope), (exit) => exit._tag === "Failure" ? close(layerScope, exit) : void_$2);
+});
+/**
+* Constructs a `Layer` from a function that uses a `MemoMap` and `Scope` to
+* build the layer, with automatic memoization.
+*
+* **Details**
+*
+* This is similar to `fromBuild` but provides automatic memoization of the layer construction.
+* The layer will be memoized based on the provided `MemoMap`.
+*
+* **Example** (Memoizing layer construction)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer } from "effect"
+*
+* class Database extends Context.Service<Database, {
+*   readonly query: (sql: string) => Effect.Effect<string>
+* }>()("Database") {}
+*
+* const databaseLayer = Layer.fromBuildMemo(() =>
+*   Effect.sync(() =>
+*     Context.make(Database, {
+*       query: (sql: string) => Effect.succeed("result")
+*     })
+*   )
+* )
+*
+* const program = Database.use((database) => database.query("SELECT 1"))
+* Effect.runSync(Effect.provide(program, databaseLayer)) // => "result"
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromBuildMemo = (build) => {
+	const self = fromBuild((memoMap, scope) => memoMap.getOrElseMemoize(self, scope, build));
+	return self;
+};
+var MemoMapImpl = class {
+	get [MemoMapTypeId]() {
+		return MemoMapTypeId;
+	}
+	parent;
+	fresh;
+	constructor(parent, fresh) {
+		this.parent = parent;
+		this.fresh = fresh;
+	}
+	map = /*#__PURE__*/ new Map();
+	get(layer, scope) {
+		const local = this.map.get(layer);
+		if (local) {
+			memoMapObserve(local, scope);
+			return local.deferred.effect ?? _await(local.deferred);
+		}
+		if (this.fresh?.has(layer)) return void 0;
+		return this.parent?.get(layer, scope);
+	}
+	getOrElseMemoize(layer, scope, build) {
+		return suspend$1(() => {
+			let deferred;
+			return onExitPrimitive(suspend$1(() => {
+				const existing = this.get(layer, scope);
+				if (existing) return existing;
+				const entry = makeMemoMapEntry(this, layer);
+				if (!memoMapObserve(entry, scope)) return build(this, scope);
+				deferred = entry.deferred;
+				this.map.set(layer, entry);
+				return build(this, entry.scope);
+			}), (exit) => {
+				if (deferred) doneUnsafe(deferred, exit);
+			});
+		});
+	}
+};
+/**
+* Constructs a `MemoMap` synchronously so it can be used to build additional layers.
+*
+* **Example** (Creating a memo map unsafely)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer } from "effect"
+*
+* class Database extends Context.Service<Database, {
+*   readonly query: (sql: string) => Effect.Effect<string>
+* }>()("Database") {}
+*
+* // Create a memo map for manual layer building
+* const program = Effect.gen(function*() {
+*   const memoMap = Layer.makeMemoMapUnsafe()
+*   const scope = yield* Effect.scope
+*
+*   const dbLayer = Layer.succeed(Database, {
+*     query: Effect.fn("Database.query")((sql: string) => Effect.succeed("result"))
+*   })
+*   const context = yield* Layer.buildWithMemoMap(dbLayer, memoMap, scope)
+*
+*   return Context.get(context, Database)
+* })
+*
+* const database = Effect.runSync(Effect.scoped(program))
+* Effect.runSync(database.query("SELECT 1")) // => "result"
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var makeMemoMapUnsafe = () => new MemoMapImpl();
+/**
+* Constructs a child `MemoMap` synchronously, allowing it to reuse layers
+* already memoized in the parent while isolating any new layer allocations to
+* the child map.
+*
+* **When to use**
+*
+* Use to synchronously fork a memo map for manual layer building when child
+* builds should see parent memoized layers without writing newly built layers
+* back to the parent.
+*
+* **Details**
+*
+* Layers listed in the `fresh` option (since 4.2.0) are never looked up in the
+* parent. Each is built again the first time the child uses it, then memoized
+* in the child.
+*
+* @see {@link forkMemoMap} for allocating the child memo map inside `Effect`
+* @see {@link makeMemoMapUnsafe} for creating a root memo map without a parent
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var forkMemoMapUnsafe = (parent, options) => new MemoMapImpl(parent, options?.fresh ? new Set(options.fresh) : void 0);
+/**
+* Context service for the current `MemoMap` used in layer construction.
+*
+* **When to use**
+*
+* Use when building custom layer operations that need to access the current
+* memoization map from the fiber context.
+*
+* **Details**
+*
+* This service wraps a `MemoMap` as a `Context.Service`, making it available
+* for dependency injection during layer construction.
+*
+* @see {@link MemoMap} the memoization map type wrapped by this service
+*
+* @stability stable
+* @category services
+* @since 3.13.0
+*/
+var CurrentMemoMap = class CurrentMemoMap extends (/*#__PURE__*/ Service()("effect/Layer/CurrentMemoMap")) {
+	static forkOrCreate(self, options) {
+		const current = getOrUndefined(self, CurrentMemoMap);
+		return current ? forkMemoMapUnsafe(current, options) : makeMemoMapUnsafe();
+	}
+};
+/**
+* Builds a layer into an `Effect` value, using the specified `MemoMap` to memoize
+* the layer construction.
+*
+* **Example** (Building layers with an explicit memo map)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer } from "effect"
+*
+* class Database extends Context.Service<Database, {
+*   readonly query: (sql: string) => Effect.Effect<string>
+* }>()("Database") {}
+*
+* class Logger extends Context.Service<Logger, {
+*   readonly log: (msg: string) => Effect.Effect<void>
+* }>()("Logger") {}
+*
+* const logs: Array<string> = []
+*
+* // Build layers with explicit memoization control
+* const program = Effect.gen(function*() {
+*   const memoMap = yield* Layer.makeMemoMap
+*   const scope = yield* Effect.scope
+*
+*   // Build database layer with memoization
+*   const dbLayer = Layer.succeed(Database, {
+*     query: Effect.fn("Database.query")((sql: string) => Effect.succeed("result"))
+*   })
+*   const dbContext = yield* Layer.buildWithMemoMap(dbLayer, memoMap, scope)
+*
+*   // Build logger layer with same memoization (reuses memo if same layer)
+*   const loggerLayer = Layer.succeed(Logger, {
+*     log: Effect.fn("Logger.log")((msg: string) => Effect.sync(() => logs.push(msg)))
+*   })
+*   const loggerContext = yield* Layer.buildWithMemoMap(
+*     loggerLayer,
+*     memoMap,
+*     scope
+*   )
+*
+*   return {
+*     database: Context.get(dbContext, Database),
+*     logger: Context.get(loggerContext, Logger)
+*   }
+* })
+*
+* const services = Effect.runSync(Effect.scoped(program))
+* Effect.runSync(services.logger.log("ready"))
+* logs // => ["ready"]
+* ```
+*
+* @stability stable
+* @category destructors
+* @since 2.0.0
+*/
+var buildWithMemoMap = /*#__PURE__*/ dual(3, (self, memoMap, scope) => provideService(map$3(suspend$1(() => self.build(memoMap, scope)), add(CurrentMemoMap, memoMap)), CurrentMemoMap, memoMap));
+/**
+* Builds a layer using an explicit scope.
+*
+* **When to use**
+*
+* Use to control the lifetime of layer resources with a scope supplied by the
+* caller.
+*
+* **Details**
+*
+* Resources created by the layer are released when the supplied scope is
+* closed, unless a resource extends its own scope.
+*
+* **Example** (Building a layer with an explicit scope)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer, Scope } from "effect"
+*
+* class Database extends Context.Service<Database, {
+*   readonly query: (sql: string) => Effect.Effect<string>
+* }>()("Database") {}
+*
+* const logs: Array<string> = []
+*
+* // Build a layer with explicit scope control
+* const program = Effect.gen(function*() {
+*   const scope = yield* Effect.scope
+*
+*   const dbLayer = Layer.effect(Database, Effect.gen(function*() {
+*     logs.push("Initializing database...")
+*     yield* Scope.addFinalizer(
+*       scope,
+*       Effect.sync(() => logs.push("Database closed"))
+*     )
+*     return { query: Effect.fn("Database.query")((sql: string) => Effect.succeed(`Result: ${sql}`)) }
+*   }))
+*
+*   // Build with specific scope - resources tied to this scope
+*   const context = yield* Layer.buildWithScope(dbLayer, scope)
+*   const database = Context.get(context, Database)
+*
+*   return yield* database.query("SELECT * FROM users")
+*   // Database will be closed when scope is closed
+* })
+*
+* Effect.runSync(Effect.scoped(program)) // => "Result: SELECT * FROM users"
+* logs // => ["Initializing database...", "Database closed"]
+* ```
+*
+* @stability stable
+* @category destructors
+* @since 2.0.0
+*/
+var buildWithScope = /*#__PURE__*/ dual(2, (self, scope) => withFiber$1((fiber) => buildWithMemoMap(self, CurrentMemoMap.forkOrCreate(fiber.context), scope)));
+/**
+* Constructs a layer that provides a single service from an already available
+* value.
+*
+* **When to use**
+*
+* Use when you need a `Layer` that provides a service from an already
+* constructed implementation without effectful acquisition.
+*
+* **Example** (Creating a layer from a service implementation)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer } from "effect"
+*
+* class Database extends Context.Service<Database, {
+*   readonly query: (sql: string) => Effect.Effect<string>
+* }>()("Database") {}
+*
+* const DatabaseLayer = Layer.succeed(Database, {
+*   query: Effect.fn("Database.query")((sql: string) => Effect.succeed(`Query result: ${sql}`))
+* })
+* const program = Database.use((database) => database.query("SELECT 1"))
+* Effect.runSync(Effect.provide(program, DatabaseLayer)) // => "Query result: SELECT 1"
+* ```
+*
+* @see {@link sync} for constructing layers from lazy values
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var succeed$2 = function() {
+	if (arguments.length === 1) return (resource) => succeedContext(make$18(arguments[0], resource));
+	return succeedContext(make$18(arguments[0], arguments[1]));
+};
+/**
+* Constructs a layer that provides all services in an already available
+* `Context`.
+*
+* **When to use**
+*
+* Use when you need a `Layer` built from an existing `Context`, including when
+* you need to provide multiple services at once.
+*
+* **Details**
+*
+* This is a more general version of `succeed` that allows you to provide
+* multiple services at once through a `Context`.
+*
+* **Example** (Providing multiple services from a context)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer } from "effect"
+*
+* class Database extends Context.Service<Database, {
+*   readonly query: (sql: string) => Effect.Effect<string>
+* }>()("Database") {}
+*
+* class Logger extends Context.Service<Logger, {
+*   readonly log: (msg: string) => Effect.Effect<void>
+* }>()("Logger") {}
+*
+* const logs: Array<string> = []
+* const context = Context.make(Database, {
+*   query: Effect.fn("Database.query")((sql: string) => Effect.succeed("result"))
+* }).pipe(
+*   Context.add(Logger, {
+*     log: (msg: string) => Effect.sync(() => logs.push(msg))
+*   })
+* )
+*
+* const layer = Layer.succeedContext(context)
+* const program = Logger.use((logger) => logger.log("ready"))
+* Effect.runSync(Effect.provide(program, layer))
+* logs // => ["ready"]
+* ```
+*
+* @see {@link succeed} for providing a single service from a value
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var succeedContext = (context) => fromBuildUnsafe(constant(succeed$4(context)));
+var mergeAllEffect = (layers, memoMap, scope) => {
+	const parentScope = forkUnsafe(scope, "parallel");
+	return forEach(layers, (layer) => layer.build(memoMap, forkUnsafe(parentScope, "sequential")), { concurrency: layers.length }).pipe(map$3((context) => mergeAll$1(...context)));
+};
+/**
+* Combines all the provided layers concurrently, creating a new layer with
+* merged input, error, and output types.
+*
+* **When to use**
+*
+* Use when you need to combine multiple independent layers.
+*
+* **Details**
+*
+* All layers are built concurrently, and their outputs are merged into a single layer.
+*
+* If multiple merged layers depend on the same layer value, that dependency is
+* shared by default. Reuse a named layer value when you want services to share
+* the same resource, such as one database pool.
+*
+* **Example** (Merging independent layers)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer } from "effect"
+*
+* class Database extends Context.Service<Database, {
+*   readonly query: (sql: string) => Effect.Effect<string>
+* }>()("Database") {}
+*
+* class Logger extends Context.Service<Logger, {
+*   readonly log: (msg: string) => Effect.Effect<void>
+* }>()("Logger") {}
+*
+* const dbLayer = Layer.succeed(Database, {
+*   query: Effect.fn("Database.query")((sql: string) => Effect.succeed("result"))
+* })
+* const logs: Array<string> = []
+* const loggerLayer = Layer.succeed(Logger, {
+*   log: Effect.fn("Logger.log")((msg: string) => Effect.sync(() => logs.push(msg)))
+* })
+*
+* const mergedLayer = Layer.mergeAll(dbLayer, loggerLayer)
+* const program = Logger.use((logger) => logger.log("ready"))
+* Effect.runSync(Effect.provide(program, mergedLayer))
+* logs // => ["ready"]
+* ```
+*
+* @see {@link merge} for merging one layer with another layer or array
+*
+* @stability stable
+* @category zipping
+* @since 2.0.0
+*/
+var mergeAll = (...layers) => fromBuildMemo((memoMap, scope) => mergeAllEffect(layers, memoMap, scope));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Clock.js
 /**
 * Returns an Effect that succeeds with the current Unix time in milliseconds.
@@ -6419,6 +8466,142 @@ var into = /*#__PURE__*/ dual(2, (self, deferred) => uninterruptibleMask((restor
 * @since 2.0.0
 */
 var currentTimeMillis = currentTimeMillis$1;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/dateTime.js
+/** @internal */
+var TypeId$22 = "~effect/DateTime";
+/** @internal */
+var TimeZoneTypeId = "~effect/DateTime/TimeZone";
+var Proto$7 = {
+	[TypeId$22]: TypeId$22,
+	pipe() {
+		return pipeArguments(this, arguments);
+	},
+	[NodeInspectSymbol]() {
+		return this.toString();
+	},
+	toJSON() {
+		return toDateUtc$1(this).toJSON();
+	}
+};
+var ProtoUtc = {
+	...Proto$7,
+	_tag: "Utc",
+	[symbol$1]() {
+		return number$1(this.epochMilliseconds);
+	},
+	[symbol](that) {
+		return isDateTime$1(that) && that._tag === "Utc" && this.epochMilliseconds === that.epochMilliseconds;
+	},
+	toString() {
+		return `DateTime.Utc(${toDateUtc$1(this).toJSON()})`;
+	}
+};
+var ProtoZoned = {
+	...Proto$7,
+	_tag: "Zoned",
+	[symbol$1]() {
+		return combine(number$1(this.epochMilliseconds))(hash(this.zone));
+	},
+	[symbol](that) {
+		return isDateTime$1(that) && that._tag === "Zoned" && this.epochMilliseconds === that.epochMilliseconds && equals$1(this.zone, that.zone);
+	},
+	toString() {
+		return `DateTime.Zoned(${formatIsoZoned(this)})`;
+	}
+};
+var ProtoTimeZone = {
+	[TimeZoneTypeId]: TimeZoneTypeId,
+	[NodeInspectSymbol]() {
+		return this.toString();
+	}
+};
+({ ...ProtoTimeZone });
+({ ...ProtoTimeZone });
+var cacheSlot = {
+	value: void 0,
+	enumerable: false,
+	writable: true
+};
+var sealedCaches = /*#__PURE__*/ new WeakMap();
+var cacheAccessor = (key, slots) => ({
+	get() {
+		return Object.isExtensible(this) ? void 0 : sealedCaches.get(this)?.[key];
+	},
+	set(value) {
+		if (Object.isExtensible(this)) {
+			for (const slot of slots) Object.defineProperty(this, slot, cacheSlot);
+			this[key] = value;
+		} else {
+			let caches = sealedCaches.get(this);
+			if (caches === void 0) {
+				caches = {};
+				sealedCaches.set(this, caches);
+			}
+			caches[key] = value;
+		}
+	}
+});
+var zonedSlots = [
+	"partsUtc",
+	"adjustedEpochMilliseconds",
+	"partsAdjusted"
+];
+Object.defineProperty(ProtoUtc, "partsUtc", cacheAccessor("partsUtc", ["partsUtc"]));
+Object.defineProperties(ProtoZoned, {
+	partsUtc: cacheAccessor("partsUtc", zonedSlots),
+	adjustedEpochMilliseconds: cacheAccessor("adjustedEpochMilliseconds", zonedSlots),
+	partsAdjusted: cacheAccessor("partsAdjusted", zonedSlots)
+});
+/** @internal */
+var isDateTime$1 = (u) => hasProperty(u, TypeId$22);
+/** @internal */
+var toDateUtc$1 = (self) => new Date(self.epochMilliseconds);
+/** @internal */
+var toDate = (self) => {
+	if (self._tag === "Utc") return new Date(self.epochMilliseconds);
+	else if (self.zone._tag === "Offset") return new Date(self.epochMilliseconds + self.zone.offset);
+	else if (self.adjustedEpochMilliseconds !== void 0) return new Date(self.adjustedEpochMilliseconds);
+	let bc = false;
+	const parts = self.zone.format.formatToParts(self.epochMilliseconds).filter((_) => {
+		if (_.type === "era") {
+			bc = _.value === "BC";
+			return false;
+		}
+		return _.type !== "literal";
+	});
+	const year = Number(parts[2].value);
+	const date = /* @__PURE__ */ new Date(0);
+	date.setUTCFullYear(bc ? 1 - year : year, Number(parts[0].value) - 1, Number(parts[1].value));
+	date.setUTCHours(Number(parts[3].value), Number(parts[4].value), Number(parts[5].value), parts[6]?.type === "fractionalSecond" ? Number(parts[6].value) : (self.epochMilliseconds % 1e3 + 1e3) % 1e3);
+	self.adjustedEpochMilliseconds = date.getTime();
+	return date;
+};
+/** @internal */
+var zonedOffset = (self) => {
+	return toDate(self).getTime() - toEpochMillis$1(self);
+};
+var offsetToString = (offset) => {
+	const abs = Math.abs(offset);
+	let hours = Math.floor(abs / 36e5);
+	let minutes = Math.round(abs % 36e5 / 6e4);
+	if (minutes === 60) {
+		hours += 1;
+		minutes = 0;
+	}
+	return `${offset < 0 ? "-" : "+"}${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
+};
+/** @internal */
+var zonedOffsetIso = (self) => offsetToString(zonedOffset(self));
+/** @internal */
+var toEpochMillis$1 = (self) => self.epochMilliseconds;
+/** @internal */
+var formatIsoOffset = (self) => {
+	const date = toDate(self);
+	return self._tag === "Utc" ? date.toISOString() : `${date.toISOString().slice(0, -1)}${zonedOffsetIso(self)}`;
+};
+/** @internal */
+var formatIsoZoned = (self) => self.zone._tag === "Offset" ? formatIsoOffset(self) : `${formatIsoOffset(self)}[${self.zone.id}]`;
+globalThis.String;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Pull.js
 /**
 * Models one low-level pull step for stream-like consumers.
@@ -6476,8 +8659,8 @@ var filterDone = (cause) => {
 	let hasFailure = false;
 	for (const reason of cause.reasons) if (isDoneFailure(reason)) done ??= reason.error;
 	else if (reason._tag !== "Interrupt") hasFailure = true;
-	if (done === void 0) return fail$3(cause);
-	return hasFailure ? fail$3(fromReasons(cause.reasons.filter((reason) => !isDoneFailure(reason)))) : succeed$3(done);
+	if (done === void 0) return fail$7(cause);
+	return hasFailure ? fail$7(fromReasons(cause.reasons.filter((reason) => !isDoneFailure(reason)))) : succeed$5(done);
 };
 /**
 * Pattern matches on a Pull, handling success, failure, and done cases.
@@ -6514,7 +8697,7 @@ var matchEffect$1 = /*#__PURE__*/ dual(2, (self, options) => matchCauseEffect(se
 	}
 }));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Schedule.js
-var TypeId$3 = "~effect/Schedule";
+var TypeId$21 = "~effect/Schedule";
 /**
 * Context reference containing metadata for the currently running schedule step.
 *
@@ -6532,7 +8715,7 @@ var TypeId$3 = "~effect/Schedule";
 var CurrentMetadata = /*#__PURE__*/ Reference("effect/Schedule/CurrentMetadata", { defaultValue: /*#__PURE__*/ constant({
 	input: void 0,
 	output: void 0,
-	duration: zero,
+	duration: zero$1,
 	attempt: 0,
 	start: 0,
 	now: 0,
@@ -6540,7 +8723,7 @@ var CurrentMetadata = /*#__PURE__*/ Reference("effect/Schedule/CurrentMetadata",
 	elapsedSincePrevious: 0
 }) });
 var ScheduleProto = {
-	[TypeId$3]: {
+	[TypeId$21]: {
 		_Out: identity,
 		_In: identity,
 		_Env: identity
@@ -6570,7 +8753,7 @@ var ScheduleProto = {
 * @category guards
 * @since 2.0.0
 */
-var isSchedule = (u) => hasProperty(u, TypeId$3);
+var isSchedule = (u) => hasProperty(u, TypeId$21);
 /**
 * Creates a Schedule from a step function that returns a Pull.
 *
@@ -6659,7 +8842,7 @@ var metadataFn = () => {
 * @category constructors
 * @since 4.0.0
 */
-var fromStepWithMetadata = (step) => fromStep(map(step, (f) => {
+var fromStepWithMetadata = (step) => fromStep(map$3(step, (f) => {
 	const meta = metadataFn();
 	return (now, input) => f(meta(now, input));
 }));
@@ -6690,7 +8873,7 @@ var fromStepWithMetadata = (step) => fromStep(map(step, (f) => {
 * @category destructors
 * @since 4.0.0
 */
-var toStep = (schedule) => catchCause(schedule.step, (cause) => succeed$2(() => failCause(cause)));
+var toStep = (schedule) => catchCause$1(schedule.step, (cause) => succeed$4(() => failCause$2(cause)));
 /**
 * Extracts a step function from a `Schedule` that sleeps for each computed
 * delay and returns metadata for the completed step.
@@ -6713,11 +8896,11 @@ var toStep = (schedule) => catchCause(schedule.step, (cause) => succeed$2(() => 
 * @category destructors
 * @since 4.0.0
 */
-var toStepWithMetadata = (schedule) => clockWith((clock) => map(toStep(schedule), (step) => {
+var toStepWithMetadata = (schedule) => clockWith((clock) => map$3(toStep(schedule), (step) => {
 	const metaFn = metadataFn();
 	return (input) => suspend$1(() => {
 		const now = clock.currentTimeMillisUnsafe();
-		return flatMap(step(now, input), ([output, duration]) => {
+		return flatMap$1(step(now, input), ([output, duration]) => {
 			const meta = metaFn(now, input);
 			meta.output = output;
 			meta.duration = duration;
@@ -6749,9 +8932,9 @@ var toStepWithMetadata = (schedule) => clockWith((clock) => map(toStep(schedule)
 * @category mapping
 * @since 2.0.0
 */
-var passthrough = (self) => fromStep(map(toStep(self), (step) => (now, input) => matchEffect$1(step(now, input), {
-	onSuccess: (result) => succeed$2([input, result[1]]),
-	onFailure: failCause,
+var passthrough$2 = (self) => fromStep(map$3(toStep(self), (step) => (now, input) => matchEffect$1(step(now, input), {
+	onSuccess: (result) => succeed$4([input, result[1]]),
+	onFailure: failCause$2,
 	onDone: () => done$1(input)
 })));
 /**
@@ -6782,19 +8965,19 @@ var passthrough = (self) => fromStep(map(toStep(self), (step) => (now, input) =>
 * @since 2.0.0
 */
 var spaced = (duration) => {
-	const decoded = fromInputUnsafe(duration);
-	return fromStepWithMetadata(succeed$2((meta) => succeed$2([meta.attempt - 1, decoded])));
+	const decoded = fromInputUnsafe$1(duration);
+	return fromStepWithMetadata(succeed$4((meta) => succeed$4([meta.attempt - 1, decoded])));
 };
-var while_ = /*#__PURE__*/ dual(2, (self, predicate) => fromStep(map(toStep(self), (step) => {
+var while_ = /*#__PURE__*/ dual(2, (self, predicate) => fromStep(map$3(toStep(self), (step) => {
 	const meta = metadataFn();
-	return (now, input) => flatMap(step(now, input), (result) => {
+	return (now, input) => flatMap$1(step(now, input), (result) => {
 		const [output, duration] = result;
 		const eff = predicate({
 			...meta(now, input),
 			output,
 			duration
 		});
-		return flatMap(isEffect$1(eff) ? eff : succeed$2(eff), (check) => check ? succeed$2(result) : done$1(output));
+		return flatMap$1(isEffect$1(eff) ? eff : succeed$4(eff), (check) => check ? succeed$4(result) : done$1(output));
 	});
 })));
 /**
@@ -6825,49 +9008,53 @@ var while_ = /*#__PURE__*/ dual(2, (self, predicate) => fromStep(map(toStep(self
 * @category constructors
 * @since 2.0.0
 */
-var forever = /*#__PURE__*/ spaced(zero);
+var forever = /*#__PURE__*/ spaced(zero$1);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/layer.js
+var provideLayer = (self, layer, options) => scopedWith((scope) => flatMap$1(options?.local ? buildWithMemoMap(layer, makeMemoMapUnsafe(), scope) : buildWithScope(layer, scope), (context) => provideContext(self, context)));
+/** @internal */
+var provide$1 = /*#__PURE__*/ dual((args) => isEffect$1(args[0]), (self, source, options) => isContext(source) ? provideContext(self, source) : provideLayer(self, Array.isArray(source) ? mergeAll(...source) : source, options));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schedule.js
 /** @internal */
-var repeatOrElse = /*#__PURE__*/ dual(3, (self, schedule, orElse) => flatMap(toStepWithMetadata(schedule), (step) => {
+var repeatOrElse = /*#__PURE__*/ dual(3, (self, schedule, orElse) => flatMap$1(toStepWithMetadata(schedule), (step) => {
 	let meta = CurrentMetadata.defaultValue();
 	const loop = (input) => matchEffect$1(step(input), {
 		onSuccess(meta_) {
 			meta = meta_;
-			return flatMap(provideService(self, CurrentMetadata, meta), loop);
+			return flatMap$1(provideService(self, CurrentMetadata, meta), loop);
 		},
-		onFailure: failCause,
-		onDone: succeed$2
+		onFailure: failCause$2,
+		onDone: succeed$4
 	});
-	return catchCauseFilter(flatMap(provideService(self, CurrentMetadata, meta), loop), findRecoverableError, (error) => orElse(error, meta.attempt === 0 ? none() : some(meta)));
+	return catchCauseFilter(flatMap$1(provideService(self, CurrentMetadata, meta), loop), findRecoverableError, (error) => orElse(error, meta.attempt === 0 ? none() : some(meta)));
 }));
 /** @internal */
 var repeat$1 = /*#__PURE__*/ dual(2, (self, options) => {
-	return repeatOrElse(self, typeof options === "function" ? options(identity) : isSchedule(options) ? options : buildFromOptions(options), fail$2);
+	return repeatOrElse(self, typeof options === "function" ? options(identity) : isSchedule(options) ? options : buildFromOptions(options), fail$6);
 });
-var passthroughForever = /*#__PURE__*/ passthrough(forever);
+var passthroughForever = /*#__PURE__*/ passthrough$2(forever);
 /** @internal */
 var buildFromOptions = (options) => {
-	let schedule = options.schedule ? passthrough(options.schedule) : passthroughForever;
+	let schedule = options.schedule ? passthrough$2(options.schedule) : passthroughForever;
 	if (options.while) schedule = while_(schedule, ({ input }) => {
 		const applied = options.while(input);
-		return isEffect$1(applied) ? applied : succeed$2(applied);
+		return isEffect$1(applied) ? applied : succeed$4(applied);
 	});
 	if (options.until) schedule = while_(schedule, ({ input }) => {
 		const applied = options.until(input);
-		return isEffect$1(applied) ? map(applied, (b) => !b) : succeed$2(!applied);
+		return isEffect$1(applied) ? map$3(applied, (b) => !b) : succeed$4(!applied);
 	});
-	if (options.times !== void 0) schedule = while_(schedule, ({ attempt }) => succeed$2(attempt <= options.times));
+	if (options.times !== void 0) schedule = while_(schedule, ({ attempt }) => succeed$4(attempt <= options.times));
 	return schedule;
 };
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/MutableHashMap.js
-var TypeId$2 = "~effect/MutableHashMap";
+var TypeId$20 = "~effect/MutableHashMap";
 var MutableHashMapProto = {
-	[TypeId$2]: TypeId$2,
+	[TypeId$20]: TypeId$20,
 	[Symbol.iterator]() {
 		return this.backing[Symbol.iterator]();
 	},
 	toString() {
-		return `MutableHashMap(${format(Array.from(this))})`;
+		return `MutableHashMap(${format$1(Array.from(this))})`;
 	},
 	toJSON() {
 		return {
@@ -6914,7 +9101,7 @@ var MutableHashMapProto = {
 * @category constructors
 * @since 2.0.0
 */
-var empty = () => {
+var empty$1 = () => {
 	const self = Object.create(MutableHashMapProto);
 	self.backing = /* @__PURE__ */ new Map();
 	self.buckets = /* @__PURE__ */ new Map();
@@ -7141,6 +9328,184 @@ var remove = /*#__PURE__*/ dual(2, (self, key_) => {
 */
 var isEffect = isEffect$1;
 /**
+* Combines an iterable or record of effects into one effect whose success shape
+* follows the input.
+*
+* **When to use**
+*
+* Use to run a known collection of effects and collect results in the same
+* tuple, iterable, or record shape.
+*
+* **Details**
+*
+* Tuple and iterable inputs collect results in order. Record inputs collect
+* results under the same keys. By default, the combined effect fails on the
+* first failure; with concurrent execution, effects that have already started
+* may be interrupted, while effects not yet started are skipped.
+* Record inputs use own enumerable string and symbol properties.
+* Non-enumerable and inherited properties are ignored.
+*
+* Options:
+*
+* Use `concurrency` to control sequential or concurrent execution. Use
+* `mode: "result"` to run every effect and collect each success or failure as a
+* `Result` in the same output shape. Use `discard: true` to ignore successful
+* values and return `void`.
+*
+* With concurrent execution, a failure requests interruption of other effects
+* that have already started. The returned effect waits for those fibers to finish,
+* including their finalizers. Uninterruptible regions can delay completion.
+* This fail-fast behavior does not apply to `mode: "result"`. Concurrent
+* effects inherit the surrounding region's interruptibility.
+*
+* **Gotchas**
+*
+* Waiting for fiber cleanup does not ensure external work stops: a Promise
+* can keep running unless the operation honors cancellation. Fibers started
+* with `forkDetach` are not awaited.
+*
+* **Example** (Collecting tuple results in order)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const tupleOfEffects = [
+*   Effect.succeed(42),
+*   Effect.succeed("Hello")
+* ] as const
+*
+* //      ┌─── Effect<[number, string], never, never>
+* //      ▼
+* const resultsAsTuple = Effect.all(tupleOfEffects)
+*
+* await Effect.runPromise(resultsAsTuple) // => [42, "Hello"]
+* ```
+*
+* **Example** (Collecting iterable results in order)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const iterableOfEffects: Iterable<Effect.Effect<number>> = [1, 2, 3].map(
+*   Effect.succeed
+* )
+*
+* //      ┌─── Effect<number[], never, never>
+* //      ▼
+* const resultsAsArray = Effect.all(iterableOfEffects)
+*
+* await Effect.runPromise(resultsAsArray) // => [1, 2, 3]
+* ```
+*
+* **Example** (Collecting struct results by key)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const structOfEffects = {
+*   a: Effect.succeed(42),
+*   b: Effect.succeed("Hello")
+* }
+*
+* //      ┌─── Effect<{ a: number; b: string; }, never, never>
+* //      ▼
+* const resultsAsStruct = Effect.all(structOfEffects)
+*
+* await Effect.runPromise(resultsAsStruct) // => { a: 42, b: "Hello" }
+* ```
+*
+* **Example** (Collecting record results by key)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const recordOfEffects: Record<string, Effect.Effect<number>> = {
+*   key1: Effect.succeed(1),
+*   key2: Effect.succeed(2)
+* }
+*
+* //      ┌─── Effect<{ [x: string]: number; }, never, never>
+* //      ▼
+* const resultsAsRecord = Effect.all(recordOfEffects)
+*
+* await Effect.runPromise(resultsAsRecord) // => { key1: 1, key2: 2 }
+* ```
+*
+* **Example** (Stopping on the first failure)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit } from "effect"
+* const output: Array<unknown> = []
+* const record = (value: unknown) => Effect.sync(() => { output.push(value) })
+*
+* const program = Effect.all([
+*   Effect.succeed("Task1").pipe(Effect.tap(record)),
+*   Effect.fail("Task2: Oh no!").pipe(Effect.tap(record)),
+*   // Won't execute due to earlier failure
+*   Effect.succeed("Task3").pipe(Effect.tap(record))
+* ])
+*
+* const outcome = await Effect.runPromiseExit(program)
+* const observation = [output, outcome] // => [["Task1"], Exit.fail("Task2: Oh no!")]
+* ```
+*
+* @see {@link forEach} for iterating over elements and applying an effect.
+* @stability stable
+* @category collecting
+* @since 2.0.0
+*/
+var all$1 = all$2;
+/**
+* Creates an `Effect` that represents an asynchronous computation guaranteed to
+* succeed.
+*
+* **When to use**
+*
+* Use to convert a `Promise` into an `Effect` when the async operation is
+* guaranteed to succeed and will not reject.
+*
+* **Details**
+*
+* If `evaluate` declares a parameter, it receives an `AbortSignal` that is
+* aborted if the effect is interrupted. Zero-argument thunks do not allocate
+* an `AbortController`.
+*
+* **Gotchas**
+*
+* The `Promise` must not reject. If it rejects, the rejection is treated as a
+* defect, not as a typed failure. Use `tryPromise` when rejection is expected.
+*
+* Interruption aborts the provided `AbortSignal`, but the underlying
+* asynchronous operation only stops if it observes that signal.
+*
+* The parameter check reads the `length` property of `evaluate`, which does
+* not count a rest parameter or any parameter from the first default value
+* onward. `(...args) => ...` and `(signal = fallback) => ...` therefore
+* receive `undefined` instead of a signal, as do wrappers that forward
+* arguments through rest parameters. Declare the signal as an ordinary
+* parameter: `(signal) => ...`.
+*
+* **Example** (Wrapping a non-rejecting Promise)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const succeedAsync = (message: string) =>
+*   Effect.promise<string>(() => Promise.resolve(message))
+*
+* //      ┌─── Effect<string, never, never>
+* //      ▼
+* const program = succeedAsync("Async operation completed successfully!")
+* await Effect.runPromise(program) // => "Async operation completed successfully!"
+* ```
+*
+* @see {@link tryPromise} for a version that can handle failures.
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var promise = promise$1;
+/**
 * Creates an `Effect` from an asynchronous computation that may throw or
 * reject, mapping failures into the error channel.
 *
@@ -7246,7 +9611,7 @@ var tryPromise = tryPromise$1;
 * @category constructors
 * @since 2.0.0
 */
-var succeed = succeed$2;
+var succeed$1 = succeed$4;
 /**
 * Creates an `Effect` lazily, delaying construction until it is needed.
 *
@@ -7524,7 +9889,106 @@ var gen = gen$1;
 * @category constructors
 * @since 2.0.0
 */
-var fail = fail$2;
+var fail$4 = fail$6;
+/**
+* Creates an `Effect` that represents a failure with a specific `Cause`.
+*
+* **When to use**
+*
+* Use when you already have a full `Cause` and need to preserve defects,
+* interruptions, annotations, or combined failures in the effect's failure
+* channel.
+*
+* **Details**
+*
+* This function allows you to create effects that fail with complex error
+* structures, including multiple errors, defects, interruptions, and more.
+*
+* **Example** (Failing with a full Cause)
+*
+* ```ts import.meta.vitest
+* import { Cause, Effect } from "effect"
+*
+* const program = Effect.failCause(
+*   Cause.fail("Network error")
+* )
+*
+* Effect.runSync(Effect.flip(program)) // => "Network error"
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var failCause = failCause$2;
+/**
+* Creates an `Effect` that represents a failure with a `Cause` computed lazily.
+*
+* **When to use**
+*
+* Use to defer computing a full `Cause` until the effect is run.
+*
+* **Details**
+*
+* The cause-producing function is evaluated each time the effect is executed.
+*
+* **Example** (Lazily creating a Cause)
+*
+* ```ts import.meta.vitest
+* import { Cause, Effect } from "effect"
+*
+* const program = Effect.failCauseSync(() =>
+*   Cause.fail("Error computed at runtime")
+* )
+*
+* Effect.runSync(Effect.flip(program)) // => "Error computed at runtime"
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var failCauseSync = failCauseSync$1;
+/**
+* Creates an effect that terminates a fiber with a specified error.
+*
+* **When to use**
+*
+* Use when you need an `Effect` to report an unrecoverable defect instead of a
+* typed error.
+*
+* **Details**
+*
+* The `die` function is used to signal a defect, which represents a critical
+* and unexpected error in the code. When invoked, it produces an effect that
+* does not handle the error and instead terminates the fiber.
+*
+* The error channel of the resulting effect is of type `never`, indicating that
+* it cannot recover from this failure.
+*
+* **Example** (Failing on division by zero)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit } from "effect"
+*
+* const defect = new Error("Cannot divide by zero")
+* const divide = (a: number, b: number) =>
+*   b === 0
+*     ? Effect.die(defect)
+*     : Effect.succeed(a / b)
+*
+* //      ┌─── Effect<number, never, never>
+* //      ▼
+* const program = divide(1, 0)
+*
+* Effect.runSyncExit(program) // => Exit.die(defect)
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var die = die$2;
 var try_ = try_$1;
 /**
 * Provides access to the current fiber within an effect computation.
@@ -7544,6 +10008,106 @@ var try_ = try_$1;
 * @since 4.0.0
 */
 var withFiber = withFiber$1;
+/**
+* Converts a `Result` to an `Effect`.
+*
+* **Example** (Converting a Result into an Effect)
+*
+* ```ts import.meta.vitest
+* import { Effect, Result } from "effect"
+* const output: Array<unknown> = []
+*
+* const success = Result.succeed(42)
+* const failure = Result.fail("Something went wrong")
+*
+* const effect1 = Effect.fromResult(success)
+* const effect2 = Effect.fromResult(failure)
+*
+* void output.push(Effect.runSync(effect1))
+* void output.push(Effect.runSync(Effect.flip(effect2)))
+* output // => [42, "Something went wrong"]
+* ```
+*
+* @stability stable
+* @category converting
+* @since 4.0.0
+*/
+var fromResult = fromResult$1;
+/**
+* Chains effects to produce new `Effect` instances, useful for combining
+* operations that depend on previous results.
+*
+* **When to use**
+*
+* Use when you need to chain multiple effects, ensuring that each
+* step produces a new `Effect` while flattening any nested effects that may
+* occur.
+*
+* **Details**
+*
+* `flatMap` lets you sequence effects so that the result of one effect can be
+* used in the next step. It is similar to `flatMap` used with arrays but works
+* specifically with `Effect` instances, allowing you to avoid deeply nested
+* effect structures.
+*
+* Since effects are immutable, `flatMap` always returns a new effect instead of
+* changing the original one.
+*
+* **Example** (Choosing flatMap syntax variants)
+*
+* ```ts import.meta.vitest
+* import { Effect, pipe } from "effect"
+* const output: Array<unknown> = []
+*
+* const myEffect = Effect.succeed(1)
+* const transformation = (n: number) => Effect.succeed(n + 1)
+*
+* const flatMappedWithPipe = pipe(myEffect, Effect.flatMap(transformation))
+* const flatMappedWithDataFirst = Effect.flatMap(myEffect, transformation)
+* const flatMappedWithMethod = myEffect.pipe(Effect.flatMap(transformation))
+*
+* void output.push(Effect.runSync(Effect.all([
+*   flatMappedWithPipe,
+*   flatMappedWithDataFirst,
+*   flatMappedWithMethod
+* ])))
+* output // => [[2, 2, 2]]
+* ```
+*
+* **Example** (Sequencing dependent effects)
+*
+* ```ts import.meta.vitest
+* import { Data, Effect, pipe } from "effect"
+*
+* class DiscountRateError extends Data.TaggedError("DiscountRateError")<{}> {}
+*
+* // Function to apply a discount safely to a transaction amount
+* const applyDiscount = (
+*   total: number,
+*   discountRate: number
+* ): Effect.Effect<number, DiscountRateError> =>
+*   discountRate === 0
+*     ? Effect.fail(new DiscountRateError())
+*     : Effect.succeed(total - (total * discountRate) / 100)
+*
+* // Simulated asynchronous task to fetch a transaction amount from database
+* const fetchTransactionAmount = Effect.promise(() => Promise.resolve(100))
+*
+* // Chaining the fetch and discount application using `flatMap`
+* const finalAmount = pipe(
+*   fetchTransactionAmount,
+*   Effect.flatMap((amount) => applyDiscount(amount, 5))
+* )
+*
+* await Effect.runPromise(finalAmount) // => 95
+* ```
+*
+* @see {@link tap} for a version that ignores the result of the effect.
+* @stability stable
+* @category sequencing
+* @since 2.0.0
+*/
+var flatMap = flatMap$1;
 /**
 * Runs this effect and then runs another effect, optionally using the first
 * effect's success value to choose the next effect.
@@ -7628,6 +10192,116 @@ var withFiber = withFiber$1;
 */
 var andThen = andThen$1;
 /**
+* Converts success to `Option.some` and failure to `Option.none`.
+*
+* **When to use**
+*
+* Use when you only care whether an effect succeeds and want recoverable
+* failures represented as `Option.none`.
+*
+* **Details**
+*
+* Success values become `Option.some`, recoverable failures become
+* `Option.none`, and defects still fail the effect.
+*
+* **Gotchas**
+*
+* `option` only captures typed, recoverable failures as `Option.none`. If the
+* cause contains a defect, nothing is captured and every typed error is
+* converted to a defect, preserving reason order and interrupts. A cause with
+* only interruptions still fails the effect, but an interruption alongside a
+* typed error does not prevent capture. The effect succeeds with
+* `Option.none()` and the interruption is discarded.
+*
+* `option` also discards typed failure values. Use `result` if the failure
+* value matters.
+*
+* **Example** (Capturing success or failure as Option)
+*
+* ```ts import.meta.vitest
+* import { Effect, Option } from "effect"
+*
+* const program = Effect.all([
+*   Effect.option(Effect.succeed(1)),
+*   Effect.option(Effect.fail("missing"))
+* ])
+*
+* Effect.runSync(program) // => [Option.some(1), Option.none()]
+* ```
+*
+* @see {@link result} for a version that uses `Result` instead.
+* @see {@link exit} for a version that encapsulates both recoverable errors and defects in an `Exit`.
+*
+* @stability stable
+* @category error handling
+* @since 2.0.0
+*/
+var option$1 = option$2;
+/**
+* Transforms the value inside an effect by applying a function to it.
+*
+* **When to use**
+*
+* Use to transform an effect's success value with a function that returns a
+* plain value, producing a new effect without changing the original effect's
+* typed error or context requirements.
+*
+* **Details**
+*
+* `map` takes a function and applies it to the value contained within an
+* effect, creating a new effect with the transformed value.
+*
+* It's important to note that effects are immutable, meaning that the original
+* effect is not modified. Instead, a new effect is returned with the updated
+* value.
+*
+* **Example** (Choosing map syntax variants)
+*
+* ```ts import.meta.vitest
+* import { Effect, pipe } from "effect"
+* const output: Array<unknown> = []
+*
+* const myEffect = Effect.succeed(1)
+* const transformation = (n: number) => n + 1
+*
+* const mappedWithPipe = pipe(myEffect, Effect.map(transformation))
+* const mappedWithDataFirst = Effect.map(myEffect, transformation)
+* const mappedWithMethod = myEffect.pipe(Effect.map(transformation))
+*
+* void output.push(Effect.runSync(Effect.all([
+*   mappedWithPipe,
+*   mappedWithDataFirst,
+*   mappedWithMethod
+* ])))
+* output // => [[2, 2, 2]]
+* ```
+*
+* **Example** (Adding a service charge)
+*
+* ```ts import.meta.vitest
+* import { Effect, pipe } from "effect"
+*
+* const addServiceCharge = (amount: number) => amount + 1
+*
+* const fetchTransactionAmount = Effect.promise(() => Promise.resolve(100))
+*
+* const finalAmount = pipe(
+*   fetchTransactionAmount,
+*   Effect.map(addServiceCharge)
+* )
+*
+* await Effect.runPromise(finalAmount) // => 101
+* ```
+*
+* @see {@link mapError} for a version that operates on the error channel.
+* @see {@link mapBoth} for a version that operates on both channels.
+* @see {@link flatMap} or {@link andThen} for a version that can return a new effect.
+* @stability stable
+* @category mapping
+* @since 2.0.0
+*/
+var map$1 = map$3;
+/**
 * Replaces the value inside an effect with a constant value.
 *
 * **When to use**
@@ -7678,6 +10352,169 @@ var as = as$1;
 */
 var asVoid = asVoid$1;
 var catch_ = catch_$1;
+/**
+* Runs a recovery effect with the full cause of failure.
+*
+* **When to use**
+*
+* Use when you need to recover from an `Effect` by inspecting the full `Cause`,
+* including recoverable failures, defects, and interruptions, instead of only
+* the typed error value.
+*
+* **Details**
+*
+* The handler can recover from an interruption in the cause, such as one from
+* `Effect.interrupt` or from joining an interrupted fiber.
+*
+* Interruption of the fiber running `catchCause` is different. In an
+* interruptible region, the handler is skipped and the fiber runs its cleanup
+* before exiting. A handler in an uninterruptible region can handle an
+* interruption delivered in an inner interruptible region. A pending request
+* alone neither invokes that handler nor adds an interruption to an unrelated
+* failure while the fiber remains uninterruptible.
+*
+* Defects are unexpected errors that typically shouldn't be recovered from, as
+* they often indicate serious issues. However, in some cases, such as
+* dynamically loaded plugins, controlled recovery might be needed.
+*
+* **Example** (Recovering from full failure causes)
+*
+* ```ts import.meta.vitest
+* import { Cause, Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* // An effect that might fail in different ways
+* const program = Effect.die("Something went wrong")
+*
+* // Recover from any cause (including defects)
+* const recovered = Effect.catchCause(program, (cause) => {
+*   if (Cause.hasDies(cause)) {
+*     return Effect.sync(() => { output.push("Caught defect") }).pipe(
+*       Effect.as("Recovered from defect")
+*     )
+*   }
+*   return Effect.succeed("Unknown error")
+* })
+*
+* void output.push(Effect.runSync(recovered))
+* output // => ["Caught defect", "Recovered from defect"]
+* ```
+*
+* @stability stable
+* @category error handling
+* @since 4.0.0
+*/
+var catchCause = catchCause$1;
+/**
+* Converts typed failures from the error channel into defects, removing the
+* error type from the returned effect.
+*
+* **When to use**
+*
+* Use when you need to turn an `Effect` typed failure that represents an
+* unrecoverable bug or invalid state into a defect.
+*
+* **Example** (Converting typed failures into defects)
+*
+* ```ts import.meta.vitest
+* import { Data, Effect, Exit } from "effect"
+*
+* class DivideByZeroError extends Data.TaggedError("DivideByZeroError")<{}> {}
+*
+* const divide = (a: number, b: number) =>
+*   b === 0
+*     ? Effect.fail(new DivideByZeroError())
+*     : Effect.succeed(a / b)
+*
+* //      ┌─── Effect<number, never, never>
+* //      ▼
+* const program = Effect.orDie(divide(1, 0))
+*
+* Effect.runSyncExit(program) // => Exit.die(new DivideByZeroError())
+* ```
+*
+* @stability stable
+* @category error handling
+* @since 2.0.0
+*/
+var orDie = orDie$1;
+/**
+* Runs an effectful operation when the source effect fails, while preserving
+* the original failure when the operation succeeds.
+*
+* **Details**
+*
+* Use this for logging, metrics, or other failure-side observations. If the
+* operation passed to `tapError` fails, that error is also represented in the
+* returned effect's error channel.
+*
+* **Example** (Running effects on failure)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit } from "effect"
+* const output: Array<unknown> = []
+*
+* // Simulate a task that fails with an error
+* const task: Effect.Effect<number, string> = Effect.fail("NetworkError")
+*
+* // Use tapError to log the error message when the task fails
+* const tapping = Effect.tapError(
+*   task,
+*   (error) => Effect.sync(() => { output.push(`expected error: ${error}`) })
+* )
+*
+* void output.push(Effect.runSyncExit(tapping))
+* output // => ["expected error: NetworkError", Exit.fail("NetworkError")]
+* ```
+*
+* @stability stable
+* @category error handling
+* @since 2.0.0
+*/
+var tapError = tapError$1;
+/**
+* Recovers from a typed failure by producing a fallback success value.
+*
+* **Details**
+*
+* If the source effect succeeds, its value is preserved. If it fails in the
+* error channel, `orElseSucceed` evaluates the fallback with that error and
+* succeeds with the returned value, removing the typed error from the returned
+* effect.
+*
+* Defects and interruptions are not recovered by this operator.
+*
+* **Gotchas**
+*
+* If the cause contains a defect, the handler is skipped and every typed error
+* is converted to a defect, preserving reason order and interrupts. An
+* interruption alongside a typed error does not prevent recovery.
+*
+* **Example** (Replacing failures with a value)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit } from "effect"
+*
+* const validate = (age: number): Effect.Effect<number, string> => {
+*   if (age < 0) {
+*     return Effect.fail("NegativeAgeError")
+*   } else if (age < 18) {
+*     return Effect.fail("IllegalAgeError")
+*   } else {
+*     return Effect.succeed(age)
+*   }
+* }
+*
+* const program = Effect.orElseSucceed(validate(-1), (error) => error === "IllegalAgeError" ? 18 : 0)
+*
+* Effect.runSyncExit(program) // => Exit.succeed(0)
+* ```
+*
+* @stability stable
+* @category error handling
+* @since 2.0.0
+*/
+var orElseSucceed = orElseSucceed$1;
 /**
 * Runs an effect with a time limit and represents only the timeout case as
 * `Option.none`.
@@ -7863,6 +10700,41 @@ var matchEffect = matchEffect$2;
 * @since 2.0.0
 */
 var context = context$1;
+/**
+* Provides dependencies to an effect using layers or a context. A layer already
+* built by an enclosing `provide` or runtime is reused. Sibling `provide` calls
+* build their own copies. Use `options.local` to build a fresh layer subtree.
+*
+* **Example** (Providing dependencies with a layer)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer } from "effect"
+*
+* interface Database {
+*   readonly query: (sql: string) => Effect.Effect<string>
+* }
+*
+* const Database = Context.Service<Database>("Database")
+*
+* const DatabaseLayer = Layer.succeed(Database)({
+*   query: Effect.fn("Database.query")((sql: string) => Effect.succeed(`Result for: ${sql}`))
+* })
+*
+* const program = Effect.gen(function*() {
+*   const db = yield* Database
+*   return yield* db.query("SELECT * FROM users")
+* })
+*
+* const provided = Effect.provide(program, DatabaseLayer)
+*
+* await Effect.runPromise(provided) // => "Result for: SELECT * FROM users"
+* ```
+*
+* @stability stable
+* @category providing services
+* @since 2.0.0
+*/
+var provide = provide$1;
 /**
 * Runs an effect with a scope that closes when the effect completes.
 *
@@ -8519,6 +11391,212 @@ var runPromise = runPromise$1;
 */
 var runPromiseWith = runPromiseWith$1;
 /**
+* Executes an effect synchronously and returns its success value.
+*
+* **When to use**
+*
+* Use when you need to execute an effect that is guaranteed to complete
+* synchronously.
+*
+* **Details**
+*
+* If the effect fails, dies, or is interrupted, `runSync` throws the squashed
+* cause instead of returning a value. Typed errors can be thrown directly,
+* including non-Error values. Asynchronous work throws `Cause.AsyncFiberError`.
+* Use `runSyncExit` when you want the failure captured as an `Exit`.
+*
+* **Example** (Running a synchronous effect)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* const program = Effect.sync(() => {
+*   void output.push("Hello, World!")
+*   return 1
+* })
+*
+* const result = Effect.runSync(program)
+* void output.push(result)
+* output // => ["Hello, World!", 1]
+* ```
+*
+* **Example** (Throwing for failed or async effects)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* try {
+*   // Attempt to run an effect that fails
+*   Effect.runSync(Effect.fail("my error"))
+* } catch (e) {
+*   void output.push("failed effect")
+* }
+* try {
+*   // Attempt to run an effect that involves async work
+*   Effect.runSync(Effect.promise(() => Promise.resolve(1)))
+* } catch (e) {
+*   void output.push("async effect")
+* }
+* output // => ["failed effect", "async effect"]
+* ```
+*
+* @see {@link runSyncExit} for a version that returns an `Exit` type instead of
+* throwing an error.
+* @stability stable
+* @category running
+* @since 2.0.0
+*/
+var runSync$1 = runSync$2;
+/**
+* Runs an effect synchronously and captures the outcome safely as an `Exit` type, which
+* represents the outcome (success or failure) of the effect.
+*
+* **When to use**
+*
+* Use to find out whether an effect succeeded or failed,
+* including any defects, without dealing with asynchronous operations.
+*
+* **Details**
+*
+* The `Exit` type represents the result of the effect. Successful effects are
+* wrapped in `Success`, and failed effects are wrapped in `Failure` with a
+* `Cause`.
+*
+* If the effect contains asynchronous operations, `runSyncExit` will
+* return an `Failure` with a `Die` cause, indicating that the effect cannot be
+* resolved synchronously.
+*
+* **Example** (Observing synchronous results as Exit)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit } from "effect"
+*
+* Effect.runSyncExit(Effect.succeed(1)) // => Exit.succeed(1)
+*
+* Effect.runSyncExit(Effect.fail("my error")) // => Exit.fail("my error")
+* ```
+*
+* **Example** (Capturing async work as a Die cause)
+*
+* ```ts import.meta.vitest
+* import { Cause, Effect, Exit } from "effect"
+*
+* const exit = Effect.runSyncExit(Effect.promise(() => Promise.resolve(1)))
+* const isAsyncDie = Exit.isFailure(exit) && Exit.hasDies(exit) && exit.cause.reasons.some(
+*   (reason) => Cause.isDieReason(reason) && Cause.isAsyncFiberError(reason.defect)
+* )
+*
+* isAsyncDie // => true
+* ```
+*
+* @see {@link runSync} for a version that throws on failure.
+*
+* @stability stable
+* @category running
+* @since 2.0.0
+*/
+var runSyncExit = runSyncExit$1;
+/**
+* Creates an Effect-returning function without tracing.
+*
+* **When to use**
+*
+* Use when you are defining a reusable Effect function whose implementation
+* would otherwise be a normal function returning {@link gen}, especially when
+* tracing spans or stack-frame capture are not needed.
+*
+* **Details**
+*
+* Compared to a plain function that returns {@link gen}, `Effect.fnUntraced`
+* reuses the generator body instead of allocating a fresh generator closure
+* around the arguments on every call. It does not record an Effect stack-frame
+* boundary and does not create tracing spans. Use {@link fn} when you need
+* those stack frames or spans. Additional arguments after the generator body
+* act like `pipe` transforms: each transform receives the previous result and
+* the original function arguments. Generator bodies may declare a `this`
+* parameter; pass `{ self }` before the body to bind `this` when the function
+* is created. Annotate the generator return type with
+* `Effect.fn.Return<A, E, R>` when the produced `Effect` type needs to be
+* stated explicitly.
+*
+* **Example** (Defining untraced effect functions)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const f = Effect.fnUntraced(function*(
+*   value: string
+* ) {
+*   return yield* Effect.succeed(value.length)
+* })
+*
+* //      ┌─── Effect.Effect<number>
+* //      ▼
+* const program = f("hello")
+* Effect.runSync(program) // => 5
+* ```
+*
+* **Example** (Transforming the returned Effect)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const f = Effect.fnUntraced(
+*   function*(value: string) {
+*     return yield* Effect.succeed(value.length)
+*   },
+*   (effect, value) =>
+*     effect.pipe(Effect.map((length) => `${value}: ${length}`))
+* )
+*
+* //      ┌─── Effect.Effect<string>
+* //      ▼
+* const program = f("hello")
+* Effect.runSync(program) // => "hello: 5"
+* ```
+*
+* **Example** (Annotating an untraced non-parametric function)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const f = Effect.fnUntraced(function*(
+*   value: string
+* ): Effect.fn.Return<number> {
+*   return yield* Effect.succeed(value.length)
+* })
+*
+* //      ┌─── Effect.Effect<number>
+* //      ▼
+* const program = f("hello")
+* Effect.runSync(program) // => 5
+* ```
+*
+* **Example** (Annotating an untraced parametric function)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const f = Effect.fnUntraced(function*<A>(
+*   value: A
+* ): Effect.fn.Return<A> {
+*   return yield* Effect.succeed(value)
+* })
+*
+* //      ┌─── Effect.Effect<string>
+* //      ▼
+* const program = f("hello")
+* Effect.runSync(program) // => "hello"
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 3.12.0
+*/
+var fnUntraced = fnUntraced$1;
+/**
 * Logs one or more messages at the WARNING level.
 *
 * **Example** (Logging warnings)
@@ -8622,6 +11700,138 @@ var logInfo = /*#__PURE__*/ logWithLevel("Info");
 * @since 2.0.0
 */
 var logDebug = /*#__PURE__*/ logWithLevel("Debug");
+/**
+* Applies `map` eagerly when an effect is already resolved.
+*
+* **When to use**
+*
+* Use when an already-resolved effect should apply a success transformation
+* immediately while pending effects still use regular mapping.
+*
+* **Details**
+*
+* Success effects apply the mapping function immediately. Failure effects pass
+* through unchanged, and pending effects fall back to regular `map` behavior.
+*
+* **Example** (Mapping already completed effects)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* // For resolved effects, the mapping is applied immediately
+* const resolved = Effect.succeed(5)
+* const mapped = Effect.mapEager(resolved, (n) => n * 2) // Applied eagerly
+*
+* // For pending effects, behaves like regular map
+* const pending = Effect.delay(Effect.succeed(5), 0)
+* const mappedPending = Effect.mapEager(pending, (n) => n * 2) // Uses regular map
+*
+* await Effect.runPromise(Effect.all([mapped, mappedPending])) // => [10, 10]
+* ```
+*
+* @stability stable
+* @category mapping
+* @since 4.0.0
+*/
+var mapEager = mapEager$1;
+/**
+* Applies `flatMap` eagerly when an effect is already resolved.
+*
+* **When to use**
+*
+* Use when an already-resolved successful effect should bind immediately to the
+* next effect while pending effects still use regular flat mapping.
+*
+* **Details**
+*
+* Success effects apply the flatMap function immediately. Failure effects pass
+* through unchanged, and pending effects fall back to regular `flatMap`
+* behavior.
+*
+* **Example** (Flat mapping eagerly when possible)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* // For resolved effects, the flatMap is applied immediately
+* const resolved = Effect.succeed(5)
+* const flatMapped = Effect.flatMapEager(resolved, (n) => Effect.succeed(n * 2)) // Applied eagerly
+*
+* // For pending effects, behaves like regular flatMap
+* const pending = Effect.delay(Effect.succeed(5), 0)
+* const flatMappedPending = Effect.flatMapEager(
+*   pending,
+*   (n) => Effect.succeed(n * 2)
+* ) // Uses regular flatMap
+*
+* await Effect.runPromise(Effect.all([flatMapped, flatMappedPending])) // => [10, 10]
+* ```
+*
+* @stability stable
+* @category sequencing
+* @since 4.0.0
+*/
+var flatMapEager = flatMapEager$1;
+/**
+* Applies `catch` eagerly when an effect is already resolved.
+*
+* **When to use**
+*
+* Use when an already-resolved failed effect should recover immediately while
+* pending effects still use regular error recovery.
+*
+* **Details**
+*
+* Success effects pass through unchanged because there is no error to catch.
+* Failure effects apply the catch function immediately, and pending effects
+* fall back to regular `catch` behavior.
+*
+* **Gotchas**
+*
+* If the cause contains a defect, the handler is skipped and every typed error
+* is converted to a defect, preserving reason order and interrupts. An
+* interruption alongside a typed error does not prevent recovery.
+*
+* **Example** (Catching failures eagerly when possible)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* // For resolved failure effects, the catch function is applied immediately
+* const failed = Effect.fail("original error")
+* const recovered = Effect.catchEager(
+*   failed,
+*   (err: string) => Effect.succeed(`recovered from: ${err}`)
+* ) // Applied eagerly
+*
+* // For success effects, returns success as-is
+* const success = Effect.succeed(42)
+* const unchanged = Effect.catchEager(
+*   success,
+*   (err: string) => Effect.succeed(`recovered from: ${err}`)
+* ) // Returns success as-is
+*
+* // For pending effects, behaves like regular catch
+* const pending = Effect.delay(Effect.fail("error"), 0)
+* const recoveredPending = Effect.catchEager(
+*   pending,
+*   (err: string) => Effect.succeed(`recovered from: ${err}`)
+* ) // Uses regular catch
+*
+* void output.push(await Effect.runPromise(Effect.all([
+*   recovered,
+*   unchanged,
+*   recoveredPending
+* ])))
+* output // => [['recovered from: original error', 42, 'recovered from: error']]
+* ```
+*
+* @stability stable
+* @category error handling
+* @since 4.0.0
+*/
+var catchEager = catchEager$1;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Fiber.js
 /**
 * Interrupts a fiber, causing it to stop executing and clean up any
@@ -8741,10 +11951,10 @@ var takePermits = (self, n, onAcquire, restore = identity, spanName, options) =>
 		remove(exitVoid);
 		return acquired;
 	});
-	const loop = flatMap(wait, () => claim);
+	const loop = flatMap$1(wait, () => claim);
 	return loop;
 });
-var TypeId$1 = "~effect/Semaphore";
+var TypeId$19 = "~effect/Semaphore";
 var withPermitsImpl = (self, n, spanName, options) => (effect) => uninterruptibleMask((restore) => takePermits(self, n, (fiber) => {
 	onExitUnsafe(fiber, () => {
 		self.releaseUnsafe(fiber, n);
@@ -8752,7 +11962,7 @@ var withPermitsImpl = (self, n, spanName, options) => (effect) => uninterruptibl
 	return restore(effect);
 }, restore, spanName, options));
 var SemaphoreImpl = class {
-	[TypeId$1] = TypeId$1;
+	[TypeId$19] = TypeId$19;
 	waiters = /*#__PURE__*/ new Set();
 	waiterPermitsLowerBound = Infinity;
 	taken = 0;
@@ -8764,16 +11974,16 @@ var SemaphoreImpl = class {
 		return this.permits - this.taken;
 	}
 	take(n) {
-		return takePermits(this, n, () => succeed$2(n));
+		return takePermits(this, n, () => succeed$4(n));
 	}
 	takeScoped(n) {
-		return uninterruptibleMask((restore) => flatMap(scope, (scope) => takePermits(this, n, () => scopeAddFinalizer(scope, this.release(n)), restore)));
+		return uninterruptibleMask((restore) => flatMap$1(scope, (scope) => takePermits(this, n, () => scopeAddFinalizer(scope, this.release(n)), restore)));
 	}
 	takeIfAvailable(n) {
 		return suspend$1(() => {
-			if (this.free < n) return succeed$2(false);
+			if (this.free < n) return succeed$4(false);
 			this.taken += n;
-			return succeed$2(true);
+			return succeed$4(true);
 		});
 	}
 	releaseUnsafe(fiber, n) {
@@ -8805,10 +12015,10 @@ var SemaphoreImpl = class {
 		});
 	}
 	release(n) {
-		return withFiber$1((fiber) => succeed$2(this.releaseUnsafe(fiber, n)));
+		return withFiber$1((fiber) => succeed$4(this.releaseUnsafe(fiber, n)));
 	}
 	get releaseAll() {
-		return withFiber$1((fiber) => succeed$2(this.releaseUnsafe(fiber, this.taken)));
+		return withFiber$1((fiber) => succeed$4(this.releaseUnsafe(fiber, this.taken)));
 	}
 	withPermits(n) {
 		return withPermitsImpl(this, n);
@@ -8859,7 +12069,5430 @@ var SemaphoreImpl = class {
 * @category constructors
 * @since 4.0.0
 */
-var make$1 = (permits) => sync$1(() => new SemaphoreImpl(permits));
+var make$13 = (permits) => sync$1(() => new SemaphoreImpl(permits));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/BigDecimal.js
+/**
+* Decimal numbers and arithmetic for cases where JavaScript `number` rounding
+* is not precise enough. A `BigDecimal` stores digits as a `bigint` plus a
+* decimal scale, which lets the module parse, compare, add, subtract, multiply,
+* divide, round, and format decimal values such as money, quantities, and
+* measurements.
+*
+* Parsed scales are limited to ±10,000, and operations that align scales throw
+* a `RangeError` when the scales differ by more than 20,000.
+*
+* @stability stable
+* @since 2.0.0
+*/
+var TypeId$18 = "~effect/BigDecimal";
+var BigDecimalProto = {
+	[TypeId$18]: TypeId$18,
+	[symbol$1]() {
+		const normalized = normalize(this);
+		return combine(string$1(String(normalized.value)), number$1(normalized.scale));
+	},
+	[symbol](that) {
+		return isBigDecimal(that) && compare(this, that) === 0;
+	},
+	toString() {
+		return `BigDecimal(${format(this)})`;
+	},
+	toJSON() {
+		return {
+			_id: "BigDecimal",
+			value: String(this.value),
+			scale: this.scale
+		};
+	},
+	[NodeInspectSymbol]() {
+		return this.toJSON();
+	},
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+/**
+* Checks whether a given value is a `BigDecimal`.
+*
+* **When to use**
+*
+* Use to validate unknown input and narrow it to `BigDecimal`.
+*
+* **Example** (Checking BigDecimal values)
+*
+* ```ts import.meta.vitest
+* import { BigDecimal } from "effect"
+*
+* const decimal = BigDecimal.fromNumber(123.45)
+* BigDecimal.isBigDecimal(decimal) // => false
+* BigDecimal.isBigDecimal(BigDecimal.fromStringUnsafe("123.45")) // => true
+* BigDecimal.isBigDecimal(123.45) // => false
+* BigDecimal.isBigDecimal("123.45") // => false
+* ```
+*
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isBigDecimal = (u) => hasProperty(u, TypeId$18);
+/**
+* Creates a `BigDecimal` from a `bigint` value and a safe integer scale.
+*
+* **When to use**
+*
+* Use to construct a decimal directly from its unscaled integer value and
+* decimal scale.
+*
+* **Gotchas**
+*
+* Throws a `RangeError` if `scale` is not a safe integer.
+*
+* **Example** (Creating decimals from bigint and scale)
+*
+* ```ts import.meta.vitest
+* import { BigDecimal } from "effect"
+*
+* // Create 123.45 (12345 with scale 2)
+* const decimal = BigDecimal.make(12345n, 2)
+* decimal // => BigDecimal.fromStringUnsafe("123.45")
+*
+* // Create 42 (42 with scale 0)
+* const integer = BigDecimal.make(42n, 0)
+* integer // => BigDecimal.fromBigInt(42n)
+* ```
+*
+* @see {@link fromBigInt} for constructing an integer decimal from a `bigint`
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var make$12 = (value, scale) => {
+	if (!Number.isSafeInteger(scale)) throw new RangeError(`Scale must be a safe integer, got ${scale}`);
+	const o = Object.create(BigDecimalProto);
+	o.value = value;
+	o.scale = scale;
+	return o;
+};
+var makeNormalized = (value, scale) => {
+	const o = make$12(value, scale);
+	o.normalized = o;
+	return o;
+};
+var bigint0$1 = /*#__PURE__*/ BigInt(0);
+var bigint1$1 = /*#__PURE__*/ BigInt(1);
+var bigint10 = /*#__PURE__*/ BigInt(10);
+var zero = /*#__PURE__*/ makeNormalized(bigint0$1, 0);
+/**
+* Normalizes a given `BigDecimal` by removing trailing zeros.
+*
+* **When to use**
+*
+* Use to canonicalize decimals that have equivalent values but different
+* internal scales.
+*
+* **Example** (Normalizing trailing zeros)
+*
+* ```ts import.meta.vitest
+* import { BigDecimal } from "effect"
+*
+* const decimal = BigDecimal.normalize(BigDecimal.fromStringUnsafe("123.00000"))
+* const decimalStorage = [decimal.value, decimal.scale] // => [123n, 0]
+*
+* const largeDecimal = BigDecimal.normalize(BigDecimal.fromStringUnsafe("12300000"))
+* const largeDecimalStorage = [largeDecimal.value, largeDecimal.scale] // => [123n, -5]
+* ```
+*
+* @see {@link format} for rendering normalized decimals as strings
+*
+* @stability stable
+* @category scaling
+* @since 2.0.0
+*/
+var normalize = (self) => {
+	if (self.normalized === void 0) {
+		if (self.value === bigint0$1) self.normalized = zero;
+		else {
+			const digits = `${self.value}`;
+			const zeros = trailingZeros(digits);
+			self.normalized = makeNormalized(BigInt(digits.slice(0, digits.length - zeros)), self.scale - zeros);
+		}
+	}
+	return self.normalized;
+};
+var trailingZeros = (digits) => {
+	let end = digits.length;
+	while (digits[end - 1] === "0") end--;
+	return digits.length - end;
+};
+var MAX_COMPARISON_SCALE_ALIGNMENT = 100;
+var comparisonPowersOfTen = [bigint1$1];
+var compareBigInt = (self, that) => self === that ? 0 : self < that ? -1 : 1;
+var compareMagnitude = (self, that) => {
+	const selfDigits = `${self.value < bigint0$1 ? -self.value : self.value}`;
+	const thatDigits = `${that.value < bigint0$1 ? -that.value : that.value}`;
+	const exponentDifference = BigInt(selfDigits.length - thatDigits.length) - BigInt(self.scale) + BigInt(that.scale);
+	if (exponentDifference !== bigint0$1) return exponentDifference < bigint0$1 ? -1 : 1;
+	const length = Math.max(selfDigits.length, thatDigits.length);
+	return String$6(selfDigits.padEnd(length, "0"), thatDigits.padEnd(length, "0"));
+};
+var compare = (self, that) => {
+	if (self.scale === that.scale) return compareBigInt(self.value, that.value);
+	const selfSign = sign(self);
+	const thatSign = sign(that);
+	if (selfSign !== thatSign) return selfSign < thatSign ? -1 : 1;
+	if (selfSign === 0) return 0;
+	const scaleDifference = self.scale - that.scale;
+	const absoluteScaleDifference = Math.abs(scaleDifference);
+	if (absoluteScaleDifference > MAX_COMPARISON_SCALE_ALIGNMENT) return selfSign === -1 ? compareMagnitude(that, self) : compareMagnitude(self, that);
+	const powerOfTen = comparisonPowersOfTen[absoluteScaleDifference] ??= bigint10 ** BigInt(absoluteScaleDifference);
+	return scaleDifference > 0 ? compareBigInt(self.value, that.value * powerOfTen) : compareBigInt(self.value * powerOfTen, that.value);
+};
+/**
+* Determines the sign of a given `BigDecimal`.
+*
+* **When to use**
+*
+* Use to classify a `BigDecimal` as negative, zero, or positive.
+*
+* **Example** (Reading decimal signs)
+*
+* ```ts import.meta.vitest
+* import { BigDecimal } from "effect"
+*
+* BigDecimal.sign(BigDecimal.fromStringUnsafe("-5")) // => -1
+* BigDecimal.sign(BigDecimal.fromStringUnsafe("0")) // => 0
+* BigDecimal.sign(BigDecimal.fromStringUnsafe("5")) // => 1
+* ```
+*
+* @stability stable
+* @category math
+* @since 2.0.0
+*/
+var sign = (n) => n.value === bigint0$1 ? 0 : n.value < bigint0$1 ? -1 : 1;
+/**
+* Formats a `BigDecimal` as a string.
+*
+* **When to use**
+*
+* Use to render a `BigDecimal` as plain decimal text when possible.
+*
+* **Details**
+*
+* The value is normalized before formatting. Scientific notation is used when
+* the absolute value of the normalized scale is at least `16`; otherwise plain
+* decimal notation is used.
+*
+* **Example** (Formatting decimals)
+*
+* ```ts import.meta.vitest
+* import { BigDecimal } from "effect"
+*
+* BigDecimal.format(BigDecimal.fromStringUnsafe("-5")) // => "-5"
+* BigDecimal.format(BigDecimal.fromStringUnsafe("123.456")) // => "123.456"
+* BigDecimal.format(BigDecimal.fromStringUnsafe("-0.00000123")) // => "-0.00000123"
+* ```
+*
+* @see {@link toExponential} for always rendering scientific notation
+*
+* @stability stable
+* @category converting
+* @since 2.0.0
+*/
+var format = (n) => {
+	const normalized = normalize(n);
+	if (Math.abs(normalized.scale) >= 16) return toExponential(normalized);
+	const negative = normalized.value < bigint0$1;
+	const absolute = `${negative ? -normalized.value : normalized.value}`;
+	const digits = normalized.scale > 0 ? absolute.padStart(normalized.scale + 1, "0") : absolute.padEnd(absolute.length - normalized.scale, "0");
+	const point = digits.length - normalized.scale;
+	const complete = normalized.scale > 0 ? `${digits.slice(0, point)}.${digits.slice(point)}` : digits;
+	return negative ? `-${complete}` : complete;
+};
+/**
+* Formats a given `BigDecimal` as a `string` in scientific notation.
+*
+* **When to use**
+*
+* Use to render a `BigDecimal` in scientific notation.
+*
+* **Example** (Formatting decimals exponentially)
+*
+* ```ts import.meta.vitest
+* import { BigDecimal } from "effect"
+*
+* BigDecimal.toExponential(BigDecimal.make(123456n, -5)) // => "1.23456e+10"
+* ```
+*
+* @see {@link format} for plain decimal formatting when possible
+*
+* @stability stable
+* @category converting
+* @since 3.11.0
+*/
+var toExponential = (n) => {
+	if (isZero(n)) return "0e+0";
+	const normalized = normalize(n);
+	const digits = `${normalized.value}`;
+	const point = normalized.value < bigint0$1 ? 2 : 1;
+	const head = digits.slice(0, point);
+	const tail = digits.slice(point);
+	const exp = tail.length - normalized.scale;
+	return `${head}${tail === "" ? "" : `.${tail}`}e${exp >= 0 ? "+" : ""}${exp}`;
+};
+/**
+* Checks whether a given `BigDecimal` is `0`.
+*
+* **When to use**
+*
+* Use to test whether a `BigDecimal` is exactly zero.
+*
+* **Example** (Checking zero decimals)
+*
+* ```ts import.meta.vitest
+* import { BigDecimal } from "effect"
+*
+* BigDecimal.isZero(BigDecimal.fromStringUnsafe("0")) // => true
+* BigDecimal.isZero(BigDecimal.fromStringUnsafe("1")) // => false
+* ```
+*
+* @stability stable
+* @category predicates
+* @since 2.0.0
+*/
+var isZero = (n) => n.value === bigint0$1;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/ByteSize.js
+var bigint0 = /*#__PURE__*/ BigInt(0);
+var bigint1 = /*#__PURE__*/ BigInt(1);
+var decimalBase = /*#__PURE__*/ BigInt(1e3);
+var binaryBase = /*#__PURE__*/ BigInt(1024);
+var decimalUnits = [
+	{
+		symbol: "B",
+		factor: bigint1,
+		names: [
+			"B",
+			"byte",
+			"bytes"
+		]
+	},
+	{
+		symbol: "kB",
+		factor: decimalBase,
+		names: [
+			"kB",
+			"kilobyte",
+			"kilobytes"
+		]
+	},
+	{
+		symbol: "MB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(2),
+		names: [
+			"MB",
+			"megabyte",
+			"megabytes"
+		]
+	},
+	{
+		symbol: "GB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(3),
+		names: [
+			"GB",
+			"gigabyte",
+			"gigabytes"
+		]
+	},
+	{
+		symbol: "TB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(4),
+		names: [
+			"TB",
+			"terabyte",
+			"terabytes"
+		]
+	},
+	{
+		symbol: "PB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(5),
+		names: [
+			"PB",
+			"petabyte",
+			"petabytes"
+		]
+	},
+	{
+		symbol: "EB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(6),
+		names: [
+			"EB",
+			"exabyte",
+			"exabytes"
+		]
+	},
+	{
+		symbol: "ZB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(7),
+		names: [
+			"ZB",
+			"zettabyte",
+			"zettabytes"
+		]
+	},
+	{
+		symbol: "YB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(8),
+		names: [
+			"YB",
+			"yottabyte",
+			"yottabytes"
+		]
+	},
+	{
+		symbol: "RB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(9),
+		names: [
+			"RB",
+			"ronnabyte",
+			"ronnabytes"
+		]
+	},
+	{
+		symbol: "QB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(10),
+		names: [
+			"QB",
+			"quettabyte",
+			"quettabytes"
+		]
+	}
+];
+var binaryUnits = [
+	decimalUnits[0],
+	{
+		symbol: "KiB",
+		factor: binaryBase,
+		names: [
+			"KiB",
+			"kibibyte",
+			"kibibytes"
+		]
+	},
+	{
+		symbol: "MiB",
+		factor: binaryBase ** /*#__PURE__*/ BigInt(2),
+		names: [
+			"MiB",
+			"mebibyte",
+			"mebibytes"
+		]
+	},
+	{
+		symbol: "GiB",
+		factor: binaryBase ** /*#__PURE__*/ BigInt(3),
+		names: [
+			"GiB",
+			"gibibyte",
+			"gibibytes"
+		]
+	},
+	{
+		symbol: "TiB",
+		factor: binaryBase ** /*#__PURE__*/ BigInt(4),
+		names: [
+			"TiB",
+			"tebibyte",
+			"tebibytes"
+		]
+	},
+	{
+		symbol: "PiB",
+		factor: binaryBase ** /*#__PURE__*/ BigInt(5),
+		names: [
+			"PiB",
+			"pebibyte",
+			"pebibytes"
+		]
+	},
+	{
+		symbol: "EiB",
+		factor: binaryBase ** /*#__PURE__*/ BigInt(6),
+		names: [
+			"EiB",
+			"exbibyte",
+			"exbibytes"
+		]
+	},
+	{
+		symbol: "ZiB",
+		factor: binaryBase ** /*#__PURE__*/ BigInt(7),
+		names: [
+			"ZiB",
+			"zebibyte",
+			"zebibytes"
+		]
+	},
+	{
+		symbol: "YiB",
+		factor: binaryBase ** /*#__PURE__*/ BigInt(8),
+		names: [
+			"YiB",
+			"yobibyte",
+			"yobibytes"
+		]
+	}
+];
+var allUnits = [...decimalUnits, .../*#__PURE__*/ binaryUnits.slice(1)];
+var unitsByName = /*#__PURE__*/ new Map(/*#__PURE__*/ allUnits.flatMap((unit) => unit.names.map((name) => [name, unit])));
+var make$11 = (value) => value;
+var invalid$1 = (message) => {
+	throw new Error(`Invalid ByteSize: ${message}`);
+};
+var fromNumber = (input) => {
+	if (!Number.isSafeInteger(input) || input < 0) return invalid$1(`expected a non-negative safe integer, received ${input}`);
+	return make$11(BigInt(input));
+};
+var scaleDecimal = (quantity, factor) => {
+	const match = /^(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(quantity);
+	if (match === null) return void 0;
+	const fraction = match[2] ?? "";
+	const numerator = BigInt(match[1] + fraction) * factor;
+	const shift = Number(match[3] ?? 0) - fraction.length;
+	if (shift >= 0) return numerator * BigInt(10) ** BigInt(shift);
+	const scale = BigInt(10) ** BigInt(-shift);
+	return numerator % scale === bigint0 ? numerator / scale : void 0;
+};
+/**
+* Parses a byte-size string and throws for invalid syntax, unsupported units,
+* or quantities that do not represent non-negative integral bytes.
+*
+* **Details**
+*
+* Accepts decimal fractions, canonical SI and IEC symbols, lowercase unit
+* names, and whitespace around the quantity and unit. Parsing uses exact
+* bigint arithmetic, including above the safe integer range.
+*
+* @see {@link fromString} for non-throwing validation
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var fromStringUnsafe = (input) => {
+	const match = /^\s*(\d+(?:\.\d+)?)\s*([A-Za-z]+)\s*$/.exec(input);
+	if (match === null) return invalid$1(`unsupported syntax ${JSON.stringify(input)}`);
+	const unit = unitsByName.get(match[2]);
+	if (unit === void 0) return invalid$1(`unsupported unit ${JSON.stringify(match[2])}`);
+	const value = scaleDecimal(match[1], unit.factor);
+	if (value === void 0) return invalid$1(`${JSON.stringify(input)} does not represent an integral number of bytes`);
+	return make$11(value);
+};
+/**
+* Decodes a trusted input into a byte size and throws for invalid input.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var fromInputUnsafe = (input) => {
+	switch (typeof input) {
+		case "bigint":
+			if (input < bigint0) return invalid$1(`expected a non-negative bigint, received ${input}`);
+			return make$11(input);
+		case "number": return fromNumber(input);
+		case "string": return fromStringUnsafe(input);
+	}
+	return invalid$1(`unsupported input ${input}`);
+};
+/**
+* Creates a byte size from a non-negative byte count.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var bytes = (value) => typeof value === "bigint" ? fromInputUnsafe(value) : fromNumber(value);
+var typedArrayPrototype = /*#__PURE__*/ Object.getPrototypeOf(Uint8Array.prototype);
+(/*#__PURE__*/ Object.getOwnPropertyDescriptor(typedArrayPrototype, "buffer")).get;
+(/*#__PURE__*/ Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteOffset")).get;
+(/*#__PURE__*/ Object.getOwnPropertyDescriptor(typedArrayPrototype, "byteLength")).get;
+var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+var codes = /*#__PURE__*/ (/* @__PURE__ */ new Uint8Array(123)).fill(255);
+for (let i = 0; i < 64; i++) codes[/*#__PURE__*/ alphabet.charCodeAt(i)] = i;
+codes[/*#__PURE__*/ "=".charCodeAt(0)] = 0;
+({ ...BaseProto });
+({ ...BaseProto });
+({ ...PipeInspectableProto });
+BaseProto.toString, BaseProto[NodeInspectSymbol];
+({ ...PipeInspectableProto });
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/annotations.js
+/** @internal */
+function resolve$2(ast) {
+	return ast.checks ? ast.checks[ast.checks.length - 1].annotations : ast.annotations;
+}
+/** @internal */
+var SENTINELS_ANNOTATION_KEY = "~sentinels";
+/** @internal */
+var CONSTRUCTOR_ANNOTATION_KEY = "~constructor";
+/** @internal */
+var getExpected = /*#__PURE__*/ memoize((ast) => {
+	const identifier = resolve$2(ast)?.identifier;
+	if (typeof identifier === "string") return identifier;
+	return ast.getExpected(getExpected);
+});
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/parser.js
+/** @internal */
+var missing = /*#__PURE__*/ Symbol.for("effect/schema/parser/missing");
+/** @internal */
+var succeed = succeed$3;
+/** @internal */
+var missingExit = /*#__PURE__*/ succeed(missing);
+/** @internal */
+var sameExit = /*#__PURE__*/ Object.assign(/*#__PURE__*/ succeed(missing), { [missing]: true });
+/** @internal */
+var isSameExit = (result) => result[missing] === true;
+/** @internal */
+var toOption = (value) => value === missing ? none() : some(value);
+/** @internal */
+var fromOptionExit = (option) => option._tag === "None" ? missingExit : succeed(option.value);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaIssue.js
+/**
+* Describes problems found while decoding, encoding, or checking data with
+* schemas.
+*
+* An `Issue` records what failed and, for nested data, where the failure
+* happened. The Schema system uses these values for missing keys, unexpected
+* keys, invalid types, invalid values, failed filters, failed transformations,
+* and alternatives that did not match. This module also formats issues.
+*
+* @stability stable
+* @since 4.0.0
+*/
+var TypeId$13 = "~effect/SchemaIssue/Issue";
+/**
+* Returns `true` if the given value is an {@link Issue}.
+*
+* **When to use**
+*
+* Use when you need to narrow an `unknown` value to `Issue` in error-handling
+* code, such as distinguishing an `Issue` from other error types in a catch-all
+* handler.
+*
+* **Details**
+*
+* - Checks for the internal `TypeId` brand on the value.
+*
+* **Example** (Type-guarding an unknown error)
+*
+* ```ts import.meta.vitest
+* import { SchemaIssue } from "effect"
+*
+* const issue = new SchemaIssue.MissingKey(undefined)
+* SchemaIssue.isIssue(issue) // => true
+* SchemaIssue.isIssue("not an issue") // => false
+* ```
+*
+* @see {@link Issue}
+*
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+function isIssue(u) {
+	return hasProperty(u, TypeId$13) && u[TypeId$13] === TypeId$13;
+}
+/**
+* Returns `true` when an issue contains an input reported by the schema parser.
+*
+* **When to use**
+*
+* Use when reading `Issue.input`, especially when `undefined` is a valid input
+* value.
+*
+* **Details**
+*
+* Reported input is stored as an own property. This guard checks for that
+* property and narrows `input` from optional to required.
+*
+* **Example** (Reading a reported input)
+*
+* ```ts import.meta.vitest
+* import { Result, Schema, SchemaIssue } from "effect"
+*
+* const result = Schema.decodeUnknownResult(Schema.String)(1, { reportInput: true })
+* if (Result.isFailure(result) && SchemaIssue.hasInput(result.failure.issue)) {
+*   result.failure.issue.input // => 1
+* }
+* ```
+*
+* @see {@link Issue} for the complete issue model
+*
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+function hasInput(issue) {
+	return Object.hasOwn(issue, "input");
+}
+var IssueNodeImpl = class {
+	[TypeId$13] = TypeId$13;
+	constructor(input, options) {
+		if (options?.reportInput === true && input !== missing) this.input = input;
+	}
+};
+/**
+* Constructs a schema issue for a failed refinement check.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Filter$1 = class extends IssueNodeImpl {
+	_tag = "Filter";
+	/**
+	* The filter that failed.
+	*/
+	filter;
+	/**
+	* The issue that occurred.
+	*/
+	issue;
+	constructor(filter, issue, input, options) {
+		super(input, options);
+		this.filter = filter;
+		this.issue = issue;
+	}
+};
+/**
+* Constructs a schema issue for a failed transformation.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Encoding = class extends IssueNodeImpl {
+	_tag = "Encoding";
+	/**
+	* The schema that caused the issue.
+	*/
+	ast;
+	/**
+	* The issue that occurred.
+	*/
+	issue;
+	constructor(ast, issue, input, options) {
+		super(input, options);
+		this.ast = ast;
+		this.issue = issue;
+	}
+};
+/**
+* Constructs a schema issue that points to a nested location.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Pointer = class extends IssueNodeImpl {
+	_tag = "Pointer";
+	/**
+	* The path to the location in the input that caused the issue.
+	*/
+	path;
+	/**
+	* The issue that occurred.
+	*/
+	issue;
+	constructor(path, issue) {
+		super();
+		this.path = path;
+		this.issue = issue;
+	}
+};
+/**
+* Constructs a schema issue for a missing key or tuple index.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var MissingKey = class extends IssueNodeImpl {
+	_tag = "MissingKey";
+	/**
+	* The metadata for the issue.
+	*/
+	annotations;
+	constructor(annotations) {
+		super();
+		this.annotations = annotations;
+	}
+};
+/**
+* Constructs a schema issue for an unexpected key or tuple index.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var UnexpectedKey = class extends IssueNodeImpl {
+	_tag = "UnexpectedKey";
+	/**
+	* The schema that caused the issue.
+	*/
+	ast;
+	constructor(ast, input, options) {
+		super(input, options);
+		this.ast = ast;
+	}
+};
+/**
+* Constructs a schema issue that groups multiple child issues.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Composite = class extends IssueNodeImpl {
+	_tag = "Composite";
+	/**
+	* The schema that caused the issue.
+	*/
+	ast;
+	/**
+	* The issues that occurred.
+	*/
+	issues;
+	constructor(ast, issues, input, options) {
+		super(input, options);
+		this.ast = ast;
+		this.issues = issues;
+	}
+};
+/**
+* Constructs a schema issue for an input with an invalid runtime type.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var InvalidType = class extends IssueNodeImpl {
+	_tag = "InvalidType";
+	/**
+	* The schema that caused the issue.
+	*/
+	ast;
+	constructor(ast, input, options) {
+		super(input, options);
+		this.ast = ast;
+	}
+};
+/**
+* Constructs a schema issue for a value that violates a constraint.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var InvalidValue = class extends IssueNodeImpl {
+	_tag = "InvalidValue";
+	/**
+	* The metadata for the issue.
+	*/
+	annotations;
+	constructor(annotations, input, options) {
+		super(input, options);
+		this.annotations = annotations;
+	}
+};
+/**
+* Constructs a schema issue for a value that matches no union member.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var AnyOf = class extends IssueNodeImpl {
+	_tag = "AnyOf";
+	/**
+	* The schema that caused the issue.
+	*/
+	ast;
+	/**
+	* The issues that occurred.
+	*/
+	issues;
+	constructor(ast, issues, input, options) {
+		super(input, options);
+		this.ast = ast;
+		this.issues = issues;
+	}
+};
+/**
+* Constructs a schema issue for a value that matches multiple union members.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var OneOf = class extends IssueNodeImpl {
+	_tag = "OneOf";
+	/**
+	* The schema that caused the issue.
+	*/
+	ast;
+	/**
+	* The schemas that were successful.
+	*/
+	successes;
+	constructor(ast, successes, input, options) {
+		super(input, options);
+		this.ast = ast;
+		this.successes = successes;
+	}
+};
+function makeFilterIssue(entry, input, options) {
+	if (isIssue(entry)) return entry;
+	if (typeof entry === "string") return new InvalidValue({ message: entry }, input, options);
+	const inner = typeof entry.issue === "string" ? new InvalidValue({ message: entry.issue }, input, options) : entry.issue;
+	return new Pointer(entry.path, inner);
+}
+/** @internal */
+function makeSingle(out, input, options) {
+	if (out === void 0) return;
+	if (typeof out === "boolean") return out ? void 0 : new InvalidValue(void 0, input, options);
+	return makeFilterIssue(out, input, options);
+}
+/** @internal */
+function normalizeFilterOutput(ast, out, input, options) {
+	if (Array.isArray(out)) {
+		if (!isReadonlyArrayNonEmpty(out)) return;
+		return out.length === 1 ? makeFilterIssue(out[0], input, options) : new Composite(ast, map$4(out, (entry) => makeFilterIssue(entry, input, options)), input, options);
+	}
+	return makeSingle(out, input, options);
+}
+/**
+* Returns the built-in {@link LeafHook} used by default formatters.
+*
+* **When to use**
+*
+* Use as the default leaf renderer when customizing only the {@link CheckHook}.
+*
+* **Details**
+*
+* - Checks for a `message` annotation first; returns it if present.
+* - For `InvalidValue`, an `expected` annotation uses the standard expected
+*   value message and includes reported input when available.
+* - Otherwise generates a default message per `_tag`. When the issue reports
+*   input, the message includes its formatted value where applicable:
+*   - `InvalidType` → `"Expected <type>"` or `"Expected <type>, got <input>"`
+*   - `InvalidValue` → `"Expected a valid value"` or `"Invalid data <input>"`
+*   - `MissingKey` → `"Missing key"`
+*   - `UnexpectedKey` → `"Expected no excess property"` or
+*     `"Unexpected key with value <input>"`
+*   - `Forbidden` → `"Forbidden operation"`
+*   - `OneOf` → `"Expected exactly one member to match"` or
+*     `"Expected exactly one member to match the input <input>"`
+*
+* **Example** (Formatting Standard Schema issues with defaultLeafHook)
+*
+* ```ts import.meta.vitest
+* import { SchemaIssue } from "effect"
+*
+* const formatter = SchemaIssue.makeFormatterStandardSchemaV1({
+*   leafHook: SchemaIssue.defaultLeafHook
+* })
+* formatter(new SchemaIssue.MissingKey(undefined)) // => { issues: [{ path: [], message: "Missing key" }] }
+* ```
+*
+* @see {@link LeafHook}
+* @see {@link makeFormatterStandardSchemaV1}
+*
+* @stability stable
+* @category formatting
+* @since 4.0.0
+*/
+var defaultLeafHook = (issue) => {
+	const message = findMessage(issue);
+	if (message !== void 0) return message;
+	switch (issue._tag) {
+		case "InvalidType": return getExpectedMessage(getExpected(issue.ast), issue);
+		case "InvalidValue": {
+			const expected = findExpected(issue);
+			if (expected !== void 0) return getExpectedMessage(expected, issue);
+			const input = formatInput(issue);
+			return input === void 0 ? "Expected a valid value" : `Invalid data ${input}`;
+		}
+		case "MissingKey": return "Missing key";
+		case "UnexpectedKey": {
+			const input = formatInput(issue);
+			return input === void 0 ? "Expected no excess property" : `Unexpected key with value ${input}`;
+		}
+		case "Forbidden": return "Forbidden operation";
+		case "OneOf": {
+			const input = formatInput(issue);
+			return input === void 0 ? "Expected exactly one member to match" : `Expected exactly one member to match the input ${input}`;
+		}
+	}
+};
+/**
+* Returns the built-in {@link CheckHook} used by default formatters.
+*
+* **When to use**
+*
+* Use as the default filter renderer when customizing only the {@link LeafHook}.
+*
+* **Details**
+*
+* - Looks for a `message` annotation on the filter first, then on the inner
+*   issue.
+* - Returns `undefined` when no annotation is found, causing the formatter to
+*   fall back to `"Expected <filter>"` or, when the filter reports input,
+*   `"Expected <filter>, got <input>"`.
+*
+* @see {@link CheckHook}
+* @see {@link makeFormatterStandardSchemaV1}
+*
+* @stability stable
+* @category formatting
+* @since 4.0.0
+*/
+var defaultCheckHook = (issue) => findMessage(issue) ?? findMessage(issue.issue);
+function formatInput(issue) {
+	return hasInput(issue) ? format$1(issue.input) : void 0;
+}
+function findExpected(issue) {
+	const expected = issue.annotations?.expected;
+	return typeof expected === "string" ? expected : void 0;
+}
+function getExpectedMessage(expected, issue) {
+	const input = formatInput(issue);
+	return input === void 0 ? `Expected ${expected}` : `Expected ${expected}, got ${input}`;
+}
+function getFilterMessage(issue, checkHook) {
+	const message = checkHook(issue);
+	if (message !== void 0 || issue.issue._tag !== "InvalidValue") return message;
+	const expected = findExpected(issue.issue);
+	return expected === void 0 ? getExpectedMessage(formatCheck(issue.filter), issue) : getExpectedMessage(expected, issue.issue);
+}
+function formatCheck(check) {
+	const expected = check.annotations?.expected;
+	if (typeof expected === "string") return expected;
+	switch (check._tag) {
+		case "Filter": return "<filter>";
+		case "FilterGroup": return check.checks.map((check) => formatCheck(check)).join(" & ");
+	}
+}
+/**
+* Creates a {@link Formatter} that converts an {@link Issue} into a
+* human-readable multi-line string.
+*
+* **When to use**
+*
+* Use when you need to format a `SchemaIssue.Issue` as error messages for
+* logging, CLI output, or developer-facing diagnostics.
+*
+* **Details**
+*
+* - Flattens the issue tree into `{ message, path }` entries using
+*   {@link defaultLeafHook} and {@link defaultCheckHook}.
+* - Includes reported input in default messages when the node producing the
+*   message has an `input` field.
+* - Each entry is rendered as `"<message>"` or `"<message>\n  at <path>"`.
+* - Multiple entries are joined with newlines.
+*
+* **Gotchas**
+*
+* Formatting an issue can disclose input retained with `reportInput: true`.
+* Wrapper inputs are not inherited by child messages, and custom messages are
+* returned unchanged.
+*
+* **Example** (Formatting an issue as a string)
+*
+* ```ts import.meta.vitest
+* import { SchemaIssue } from "effect"
+*
+* const formatter = SchemaIssue.makeFormatterDefault()
+* formatter(new SchemaIssue.MissingKey(undefined)) // => "Missing key"
+* ```
+*
+* @see {@link makeFormatterStandardSchemaV1} — produces Standard Schema V1 format instead
+* @see {@link Formatter}
+*
+* @stability stable
+* @category formatting
+* @since 4.0.0
+*/
+function makeFormatterDefault() {
+	return (issue) => formatIssue(issue, "");
+}
+/** @internal */
+var defaultFormatter = /*#__PURE__*/ makeFormatterDefault();
+function formatIssue(issue, path, messageOverride) {
+	let message;
+	switch (issue._tag) {
+		case "Filter": return formatIssue(issue.issue, path, messageOverride ?? getFilterMessage(issue, defaultCheckHook));
+		case "Encoding": return formatIssue(issue.issue, path, messageOverride);
+		case "Pointer": return formatIssue(issue.issue, path + formatPath(issue.path), messageOverride);
+		case "Composite":
+		case "AnyOf":
+			if (issue._tag === "Composite" || issue.issues.length > 0) return issue.issues.map((issue) => formatIssue(issue, path, messageOverride)).join("\n");
+			message = messageOverride ?? findMessage(issue) ?? getExpectedMessage(getExpected(issue.ast), issue);
+			break;
+		default: message = messageOverride ?? defaultLeafHook(issue);
+	}
+	return path ? `${message}\n  at ${path}` : message;
+}
+function findMessage(issue) {
+	if (issue._tag === "Pointer" || issue._tag === "Composite") return;
+	if (issue._tag === "Encoding") return findMessage(issue.issue);
+	const message = (issue._tag === "Filter" ? issue.filter.annotations : "annotations" in issue ? issue.annotations : issue.ast.annotations)?.[issue._tag === "MissingKey" ? "messageMissingKey" : issue._tag === "UnexpectedKey" ? "messageUnexpectedKey" : "message"];
+	if (typeof message === "string") return message;
+}
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/cause.js
+/** @internal */
+function getSchemaIssue(cause) {
+	let issue;
+	for (const reason of cause.reasons) {
+		if (!isFailReason(reason) || !isIssue(reason.error)) return;
+		issue ??= reason.error;
+	}
+	return issue;
+}
+/** @internal */
+function getSchemaIssueOrThrow(cause, message) {
+	const issue = getSchemaIssue(cause);
+	if (issue === void 0) throw new Error(message, { cause });
+	return issue;
+}
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaGetter.js
+var makeGetter = (fields) => Object.assign(Object.create(Prototype$1), fields);
+var passthrough_$1 = /*#__PURE__*/ makeGetter({ _tag: "Passthrough" });
+function passthrough$1() {
+	return passthrough_$1;
+}
+/**
+* Creates a getter that applies a pure function to present values.
+*
+* **When to use**
+*
+* Use when you need a schema getter for a pure, infallible transformation
+* between types.
+* - Building encode/decode pairs for `Schema.decodeTo`.
+*
+* **Details**
+*
+* - This is the most commonly used constructor.
+* - Transforms `Some(e)` to `Some(f(e))` and leaves `None` unchanged.
+* - Skips `None` inputs — only called when a value is present.
+* - Never fails.
+*
+* **Example** (Transforming strings to numbers)
+*
+* ```ts import.meta.vitest
+* import { Schema, SchemaGetter } from "effect"
+*
+* const NumberFromString = Schema.String.pipe(
+*   Schema.decodeTo(Schema.Number, {
+*     decode: SchemaGetter.transform((s) => Number(s)),
+*     encode: SchemaGetter.transform((n) => String(n))
+*   })
+* )
+* Schema.decodeSync(NumberFromString)("42") // => 42
+* ```
+*
+* @see {@link transformEffect} when the transformation returns an `Effect`
+* @see {@link transformOptional} when you need to handle `None` inputs
+* @see {@link passthrough} when no transformation is needed
+*
+* @stability stable
+* @category transforming
+* @since 4.0.0
+*/
+function transform$1(f) {
+	return makeGetter({
+		_tag: "Transform",
+		transform: f
+	});
+}
+/**
+* Creates a getter that applies an effectful transformation to present values.
+*
+* **When to use**
+*
+* Use when you need a schema getter for a transformation that may fail, require
+* Effect services, or run asynchronously.
+*
+* **Details**
+*
+* - Skips `None` inputs — only called when a value is present.
+* - On success, wraps the result in `Some`.
+* - On failure, propagates the `Issue`.
+*
+* **Example** (Parsing with failure)
+*
+* ```ts import.meta.vitest
+* import { Effect, Option, SchemaGetter, SchemaIssue } from "effect"
+*
+* const safeParseInt = SchemaGetter.transformEffect<number, string>(
+*   (s, options) => {
+*     const n = parseInt(s, 10)
+*     return isNaN(n)
+*       ? Effect.fail(new SchemaIssue.InvalidValue({ message: "not an integer" }, s, options))
+*       : Effect.succeed(n)
+*   }
+* )
+* await Effect.runPromise(SchemaGetter.run(safeParseInt, Option.some("42"), {})) // => Option.some(42)
+* ```
+*
+* @see {@link transform} when transformation cannot fail
+* @see {@link transformOptionalEffect} when you need full `Option` control over the output
+*
+* @stability stable
+* @category transforming
+* @since 4.0.0
+*/
+function transformEffect$1(f) {
+	return makeGetter({
+		_tag: "TransformEffect",
+		transform: f
+	});
+}
+/**
+* Coerces any value to a `string` using the global `String()` constructor.
+*
+* **When to use**
+*
+* Use when you need a schema getter to coerce a present encoded value to a
+* string with `String()`.
+*
+* **Details**
+*
+* The getter is pure, never fails, and delegates to `globalThis.String`.
+*
+* **Example** (Coercing to a string)
+*
+* ```ts import.meta.vitest
+* import { Effect, Option, SchemaGetter } from "effect"
+*
+* const toString = SchemaGetter.String<number>()
+* Effect.runSync(SchemaGetter.run(toString, Option.some(42), {})) // => Option.some("42")
+* ```
+*
+* @see {@link transform} for custom string conversions
+*
+* @stability stable
+* @category converting
+* @since 4.0.0
+*/
+function String$4() {
+	return transform$1(globalThis.String);
+}
+/**
+* Coerces any value to a `number` using the global `Number()` constructor.
+*
+* **When to use**
+*
+* Use when you need a schema getter to coerce a present encoded value to a
+* number with `Number()`.
+*
+* **Details**
+*
+* The getter is pure, never fails, and delegates to `globalThis.Number`. It may
+* produce `NaN` for non-numeric inputs.
+*
+* **Example** (Coercing to a number)
+*
+* ```ts import.meta.vitest
+* import { Effect, Option, SchemaGetter } from "effect"
+*
+* const toNumber = SchemaGetter.Number<string>()
+* Effect.runSync(SchemaGetter.run(toNumber, Option.some("42"), {})) // => Option.some(42)
+* ```
+*
+* @see {@link transformEffect} for effectful or validated number parsing
+*
+* @stability stable
+* @category converting
+* @since 4.0.0
+*/
+function Number$3() {
+	return transform$1(globalThis.Number);
+}
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaTransformation.js
+/**
+* Constructs schema middleware from its decode and encode functions.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Middleware = class extends Class$1 {
+	_tag = "Middleware";
+	decode;
+	encode;
+	constructor(decode, encode) {
+		super();
+		this.decode = decode;
+		this.encode = encode;
+	}
+	flip() {
+		return new Middleware(this.encode, this.decode);
+	}
+};
+var TypeId$12 = "~effect/SchemaTransformation/Transformation";
+/**
+* Constructs a bidirectional schema transformation from its decode and encode getters.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Transformation = class extends Class$1 {
+	[TypeId$12] = TypeId$12;
+	_tag = "Transformation";
+	decode;
+	encode;
+	constructor(decode, encode) {
+		super();
+		this.decode = decode;
+		this.encode = encode;
+	}
+	flip() {
+		return new Transformation(this.encode, this.decode);
+	}
+};
+var passthrough_ = /*#__PURE__*/ new Transformation(/*#__PURE__*/ passthrough$1(), /*#__PURE__*/ passthrough$1());
+function passthrough() {
+	return passthrough_;
+}
+/**
+* Decodes a `string` into a `number` and encodes a `number` back to a
+* `string`.
+*
+* **When to use**
+*
+* Use when you need a schema transformation to parse numeric strings from APIs,
+* form data, or URL parameters.
+*
+* **Details**
+*
+* Decoding coerces the string to a number like `Number(s)`. Encoding coerces
+* the number to a string like `String(n)`, except that negative zero is
+* preserved as `"-0"`. This does not validate that the result is finite;
+* combine with `Schema.Finite` or `Schema.Int` for stricter checks.
+*
+* **Example** (Converting a string to a number)
+*
+* ```ts import.meta.vitest
+* import { Schema, SchemaTransformation } from "effect"
+*
+* const schema = Schema.String.pipe(
+*   Schema.decodeTo(Schema.Number, SchemaTransformation.numberFromString)
+* )
+* Schema.decodeSync(schema)("42") // => 42
+* ```
+*
+* @see {@link bigintFromString}
+* @see {@link transform}
+*
+* @stability stable
+* @category converting
+* @since 4.0.0
+*/
+var numberFromString = /*#__PURE__*/ new Transformation(/*#__PURE__*/ Number$3(), /*#__PURE__*/ transform$1((n) => Object.is(n, -0) ? "-0" : globalThis.String(n)));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaAST.js
+/**
+* Represents Effect schemas as runtime trees.
+*
+* Every `Schema` has an AST made from nodes for declarations, primitives,
+* literals, arrays, objects, unions, suspended schemas, checks, annotations,
+* encoding links, and parsing context. Most users work with the higher-level
+* `Schema` module. Use `SchemaAST` when you need to inspect schema nodes, build
+* ASTs programmatically, change encoded or decoded views, collect issues, or
+* run low-level schema checks.
+*
+* @stability stable
+* @since 4.0.0
+*/
+function makeGuard(tag) {
+	return (ast) => ast._tag === tag;
+}
+/**
+* Narrows an {@link AST} to {@link Declaration}.
+*
+* **When to use**
+*
+* Use to recognize declaration AST nodes before running declaration-specific
+* handling.
+*
+* @see {@link Declaration} for the AST node type narrowed by this guard
+*
+* @stability stable
+* @category guards
+* @since 3.10.0
+*/
+var isDeclaration = /*#__PURE__*/ makeGuard("Declaration");
+/**
+* Narrows an {@link AST} to {@link Never}.
+*
+* **When to use**
+*
+* Use to detect the AST node for a schema that can never match before handling
+* other schema variants.
+*
+* @see {@link Never} for the AST node type narrowed by this guard
+* @see {@link never} for the singleton `Never` AST instance
+*
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+var isNever = /*#__PURE__*/ makeGuard("Never");
+/**
+* Narrows an {@link AST} to {@link Literal}.
+*
+* **When to use**
+*
+* Use to recognize exact string, number, boolean, or bigint literal AST nodes.
+*
+* @see {@link Literal} for the AST node type narrowed by this guard
+* @see {@link LiteralValue} for the values stored by literal nodes
+*
+* @stability stable
+* @category guards
+* @since 3.10.0
+*/
+var isLiteral = /*#__PURE__*/ makeGuard("Literal");
+/**
+* Narrows an {@link AST} to {@link UniqueSymbol}.
+*
+* @stability stable
+* @category guards
+* @since 3.10.0
+*/
+var isUniqueSymbol = /*#__PURE__*/ makeGuard("UniqueSymbol");
+/**
+* Narrows an {@link AST} to {@link Arrays}.
+*
+* **When to use**
+*
+* Use to recognize array-like AST nodes before reading their element, rest, or
+* mutability metadata.
+*
+* @see {@link Arrays} for the AST node type narrowed by this guard
+*
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+var isArrays = /*#__PURE__*/ makeGuard("Arrays");
+/**
+* Narrows an {@link AST} to {@link Objects}.
+*
+* @stability stable
+* @category guards
+* @since 4.0.0
+*/
+var isObjects = /*#__PURE__*/ makeGuard("Objects");
+/**
+* Narrows an {@link AST} to {@link Suspend}.
+*
+* @stability stable
+* @category guards
+* @since 3.10.0
+*/
+var isSuspend = /*#__PURE__*/ makeGuard("Suspend");
+/**
+* Constructs a {@link Link}.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Link = class {
+	to;
+	transformation;
+	constructor(to, transformation) {
+		this.to = to;
+		this.transformation = transformation;
+	}
+};
+/** @internal */
+var defaultParseOptions = {};
+/**
+* Constructs a {@link Context}.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Context = class {
+	isOptional;
+	isMutable;
+	/** Used for constructor default values (e.g. `withConstructorDefault` API) */
+	constructorDefault;
+	annotations;
+	constructor(isOptional, isMutable, constructorDefault = void 0, annotations = void 0) {
+		this.isOptional = isOptional;
+		this.isMutable = isMutable;
+		this.constructorDefault = constructorDefault;
+		this.annotations = annotations;
+	}
+};
+var TypeId$11 = "~effect/Schema";
+var ASTNodeImpl = class {
+	[TypeId$11] = TypeId$11;
+	annotations;
+	checks;
+	encoding;
+	context;
+	constructor(annotations = void 0, checks = void 0, encoding = void 0, context = void 0) {
+		this.annotations = annotations;
+		this.checks = checks;
+		this.encoding = encoding;
+		this.context = context;
+	}
+	toString() {
+		return `<${this._tag}>`;
+	}
+};
+function flipChecks(ast) {
+	return ast.checks === ast.encodingChecks ? ast : copy(ast, {
+		checks: ast.encodingChecks,
+		encodingChecks: ast.checks,
+		encoding: void 0
+	});
+}
+/**
+* Constructs a {@link Declaration}.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Declaration = class extends ASTNodeImpl {
+	_tag = "Declaration";
+	typeParameters;
+	run;
+	encodingChecks;
+	/**
+	* Parser factory {@link flip} swaps in, so a declaration can behave
+	* differently when encoding. `undefined` reuses `run`.
+	*/
+	encodingRun;
+	constructor(typeParameters, run, annotations, checks, encoding, context, encodingChecks, encodingRun) {
+		super(annotations, checks, encoding, context);
+		this.typeParameters = typeParameters;
+		this.run = run;
+		this.encodingChecks = encodingChecks;
+		this.encodingRun = encodingRun;
+	}
+	/** @internal */
+	getParser() {
+		let run;
+		return (input, options) => {
+			if (input === missing) return missingExit;
+			run ??= this.run(this.typeParameters);
+			try {
+				return run(input, this, options);
+			} catch (error) {
+				return die(error);
+			}
+		};
+	}
+	/** @internal */
+	recur(recur) {
+		const typeParameters = mapOrSame(this.typeParameters, recur);
+		return typeParameters === this.typeParameters ? this : copy(this, {
+			typeParameters,
+			encoding: void 0
+		});
+	}
+	/** @internal */
+	flip(recur) {
+		const out = flipChecks(this.recur(recur));
+		return this.run === this.encodingRun ? out : copy(out, {
+			run: this.encodingRun ?? this.run,
+			encodingRun: this.run,
+			encoding: void 0
+		});
+	}
+	/** @internal */
+	getExpected() {
+		const expected = this.annotations?.expected;
+		if (typeof expected === "string") return expected;
+		return "<Declaration>";
+	}
+};
+/**
+* Constructs a {@link Unknown}.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Unknown = class extends ASTNodeImpl {
+	_tag = "Unknown";
+	/** @internal */
+	getParser() {
+		return fromRefinement(this, isUnknown);
+	}
+	/** @internal */
+	getExpected() {
+		return "unknown";
+	}
+};
+/**
+* Provides the singleton {@link Unknown} AST instance.
+*
+* **When to use**
+*
+* Use when you need the reusable AST singleton for a schema node that accepts
+* every value while keeping parsed values opaque.
+*
+* @see {@link any} for the singleton that accepts every value as `any`
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var unknown = /*#__PURE__*/ new Unknown();
+/**
+* Constructs a {@link Literal}.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Literal$1 = class extends ASTNodeImpl {
+	_tag = "Literal";
+	literal;
+	constructor(literal, annotations, checks, encoding, context) {
+		super(annotations, checks, encoding, context);
+		if (typeof literal === "number" && !globalThis.Number.isFinite(literal)) throw new Error(`A numeric literal must be finite, got ${format$1(literal)}`);
+		this.literal = literal;
+	}
+	/** @internal */
+	getParser() {
+		return fromConst(this, this.literal);
+	}
+	/** @internal */
+	matchPart(s, _options) {
+		return s === globalThis.String(this.literal) ? this.literal : void 0;
+	}
+	/** @internal */
+	toCodecJson() {
+		return typeof this.literal === "bigint" ? literalToString(this) : this;
+	}
+	/** @internal */
+	toCodecStringTree() {
+		return typeof this.literal === "string" ? this : literalToString(this);
+	}
+	/** @internal */
+	getExpected() {
+		return typeof this.literal === "string" ? JSON.stringify(this.literal) : globalThis.String(this.literal);
+	}
+};
+function literalToString(ast) {
+	const literalAsString = globalThis.String(ast.literal);
+	return replaceEncoding(ast, [new Link(new Literal$1(literalAsString), new Transformation(transform$1(() => ast.literal), transform$1(() => literalAsString)))]);
+}
+/**
+* Constructs a {@link String}.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var String$3 = class extends ASTNodeImpl {
+	_tag = "String";
+	/** @internal */
+	getParser() {
+		return fromRefinement(this, isString$1);
+	}
+	/** @internal */
+	matchPart(s, options) {
+		const checks = this.checks;
+		return checks && !options.disableChecks && collectIssues(checks, s, void 0, this, options) ? void 0 : s;
+	}
+	/** @internal */
+	getExpected() {
+		return "string";
+	}
+};
+/**
+* Provides the singleton {@link String} AST instance.
+*
+* **When to use**
+*
+* Use as the shared `SchemaAST` node for unconstrained JavaScript strings.
+*
+* @see {@link String} for the AST node class
+* @see {@link isString} for narrowing an AST to a string node
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var string = /*#__PURE__*/ new String$3();
+/**
+* Constructs a {@link Number}.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Number$2 = class extends ASTNodeImpl {
+	_tag = "Number";
+	/** @internal */
+	getParser() {
+		return fromRefinement(this, isNumber);
+	}
+	/** @internal */
+	matchKey(s, options) {
+		return this._match(isStringNumberRegExp, s, options);
+	}
+	/** @internal */
+	matchPart(s, options) {
+		return this._match(isStringFiniteRegExp, s, options);
+	}
+	_match(regexp, s, options) {
+		if (!regexp.test(s)) return void 0;
+		const value = globalThis.Number(s);
+		if (options.disableChecks || !this.checks) return value;
+		return collectIssues(this.checks, value, void 0, this, options) ? void 0 : value;
+	}
+	/** @internal */
+	toCodecJson() {
+		if (this.checks && (hasCheck(this.checks, "effect/schema/isFinite") || hasCheck(this.checks, "effect/schema/isInt"))) return this;
+		return replaceEncoding(this, [numberToJson]);
+	}
+	/** @internal */
+	toCodecStringTree() {
+		if (this.toCodecJson() === this) return replaceEncoding(this, [finiteToString]);
+		return replaceEncoding(this, [numberToString]);
+	}
+	/** @internal */
+	getExpected() {
+		return "number";
+	}
+};
+function hasCheck(checks, id) {
+	return checks.some((check) => check.annotations?.representation?.id === id || check._tag === "FilterGroup" && hasCheck(check.checks, id));
+}
+/**
+* Provides the singleton {@link Number} AST instance.
+*
+* **When to use**
+*
+* Use when you need the canonical `SchemaAST` node for schemas that accept any
+* JavaScript number value.
+*
+* @see {@link Number} for the AST node class and serialization behavior
+* @see {@link Literal} for exact finite numeric literal AST nodes
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var number = /*#__PURE__*/ new Number$2();
+/**
+* Constructs a {@link Arrays}.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Arrays = class extends ASTNodeImpl {
+	_tag = "Arrays";
+	isMutable;
+	elements;
+	rest;
+	encodingChecks;
+	constructor(isMutable, elements, rest, annotations, checks, encoding, context, encodingChecks) {
+		super(annotations, checks, encoding, context);
+		this.isMutable = isMutable;
+		this.elements = elements;
+		this.rest = rest;
+		this.encodingChecks = encodingChecks;
+		let hasOptional = false;
+		for (let i = 0; i < elements.length; i++) if (isOptional(elements[i])) hasOptional = true;
+		else if (hasOptional) throw new Error("A required element cannot follow an optional element. ts(1257)");
+		if (hasOptional && rest.length > 1) throw new Error("A required element cannot follow an optional element. ts(1257)");
+		for (let i = 1; i < rest.length; i++) if (isOptional(rest[i])) throw new Error("An optional element cannot follow a rest element. ts(1266)");
+	}
+	/** @internal */
+	getParser(compile, compileField = compile) {
+		const ast = this;
+		let elements;
+		let rest;
+		let itemRefinement;
+		const elementLen = ast.elements.length;
+		const tailLen = Math.max(0, ast.rest.length - 1);
+		function getParser(tailThreshold, index) {
+			if (index < elementLen) return elements[index];
+			else if (index >= tailThreshold) return rest[index - tailThreshold + 1];
+			return rest[0];
+		}
+		const finish = (state) => {
+			const { input, len, options } = state;
+			if (ast.rest.length === 0 && len > elementLen) for (let i = elementLen; i < len; i++) {
+				const unexpected = new UnexpectedKey(ast, input[i], options);
+				const failure = addIssue(state, ast, new Pointer([i], unexpected));
+				if (failure) return failure;
+			}
+			if (state.issues) return fail$4(new Composite(ast, state.issues, input, options));
+			return succeed(state.output);
+		};
+		const parse = (input, options) => {
+			const len = input.length;
+			const concurrency = options.concurrency === void 0 ? 1 : resolveConcurrency(options.concurrency);
+			const output = [];
+			const refinement = concurrency === 1 ? itemRefinement : void 0;
+			let start = 0;
+			let item;
+			if (refinement !== void 0) {
+				while (start < len && refinement(item = input[start])) output[start++] = item;
+				if (start === len) return succeed(output);
+			}
+			const state = {
+				ast,
+				getParser,
+				input,
+				len,
+				tailThreshold: Math.max(elementLen, len - tailLen),
+				output,
+				issues: void 0,
+				options
+			};
+			if (refinement !== void 0) {
+				const exit = rest[0].parser(item, options);
+				const terminal = stepArray(state, item, exit, start++);
+				if (terminal) return terminal;
+			}
+			const end = ast.rest.length === 0 ? elementLen : Math.max(len, elementLen + tailLen);
+			const eff = concurrency === 1 ? parseArray(state, input, start, end) : parseArrayConcurrent(state, input, {
+				concurrency,
+				end
+			});
+			if (!eff) return finish(state);
+			if (effectIsExit(eff)) return flatMapEager(eff, () => finish(state));
+			let first = true;
+			return suspend(() => {
+				if (!first) return parse(input, options);
+				first = false;
+				return flatMap(eff, () => finish(state));
+			});
+		};
+		return (input, options) => {
+			if (input === missing) return missingExit;
+			try {
+				if (!Array.isArray(input)) return fail$4(new InvalidType(ast, input, options));
+				if (!elements) {
+					elements = ast.elements.map((ast) => ({
+						ast,
+						parser: compileField(ast)
+					}));
+					rest = ast.rest.map((ast) => ({
+						ast,
+						parser: compileField(ast)
+					}));
+					if (elementLen === 0 && rest.length === 1) itemRefinement = refinements.get(rest[0].parser);
+				}
+				return parse(input, options);
+			} catch (error) {
+				return die(error);
+			}
+		};
+	}
+	/** @internal */
+	recur(recur) {
+		const elements = mapOrSame(this.elements, recur);
+		const rest = mapOrSame(this.rest, recur);
+		return elements === this.elements && rest === this.rest ? this : new Arrays(this.isMutable, elements, rest, this.annotations, this.checks, void 0, this.context, this.encodingChecks);
+	}
+	/** @internal */
+	flip(recur) {
+		return flipChecks(this.recur(recur));
+	}
+	/** @internal */
+	getExpected() {
+		return "array";
+	}
+};
+/** @internal */
+function stepArray(s, item, exit, i) {
+	if (exit._tag === "Failure") return wrapPropertyKeyIssue(s, s.ast, i, exit);
+	const value = isSameExit(exit) ? item : exit[args];
+	if (value !== missing) s.output[i] = value;
+	else {
+		const p = s.getParser(s.tailThreshold, i);
+		if (isOptional(p.ast)) return;
+		return addIssue(s, s.ast, new Pointer([i], new MissingKey(p.ast.context?.annotations)));
+	}
+}
+var parseArrayOptions = {
+	onItem(s, item, i) {
+		const value = i < s.len ? item : missing;
+		return s.getParser(s.tailThreshold, i).parser(value, s.options);
+	},
+	step: stepArray
+};
+/** @internal */
+var parseArray = /*#__PURE__*/ iterateEager()(parseArrayOptions);
+var parseArrayConcurrent = /*#__PURE__*/ iterateConcurrent()(parseArrayOptions);
+var wrapPropertyKeyIssue = (s, ast, key, exit) => {
+	if (exit.cause.reasons.length === 0) return exit;
+	const issue = getSchemaIssue(exit.cause);
+	if (issue === void 0) return failCause$1(map$2(exit.cause, (issue) => new Composite(ast, [new Pointer([key], issue)], s.input, s.options)));
+	return addIssue(s, ast, new Pointer([key], issue));
+};
+var addIssue = (s, ast, issue) => {
+	if (s.options.errors !== "all") return fail$5(new Composite(ast, [issue], s.input, s.options));
+	if (s.issues) s.issues.push(issue);
+	else s.issues = [issue];
+};
+/**
+* floating point or integer, with optional exponent
+*
+* The mantissa alternation keeps rejection linear: `\d*\.?\d+` retries
+* every split of a long digit run.
+* @internal
+*/
+var FINITE_PATTERN = "[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:[Ee][+-]?\\d+)?";
+/**
+* Returns the object keys that match the index signature parameter schema.
+* @internal
+*/
+function getIndexSignatureKeys(input, parameter, options = defaultParseOptions) {
+	let stringKeys;
+	let symbolKeys;
+	function go(parameter) {
+		switch (parameter._tag) {
+			case "String":
+			case "TemplateLiteral": return (stringKeys ??= Object.keys(input)).filter((k) => parameter.matchPart(k, options) !== void 0);
+			case "Number": return (stringKeys ??= Object.keys(input)).filter((k) => parameter.matchKey(k, options) !== void 0);
+			case "Symbol": return (symbolKeys ??= Object.getOwnPropertySymbols(input)).filter((k) => Object.prototype.propertyIsEnumerable.call(input, k) && parameter.matchKey(k, options) !== void 0);
+			case "Union": return [...new Set(parameter.types.flatMap(go))];
+			default: return [];
+		}
+	}
+	return go(parameterFromPropertyKey(toEncoded(parameter)));
+}
+function combineChecks(a, b) {
+	if (!a) return b;
+	if (!b) return a;
+	return [...a, ...b];
+}
+/** @internal */
+var toCandidate = /*#__PURE__*/ memoizeIdempotent((ast) => {
+	while (true) {
+		if (isSuspend(ast)) return unknown;
+		const encoding = ast.encoding;
+		if (!encoding) return ast.recur?.(toCandidate, identity) ?? ast;
+		if (encoding.some((link) => link.transformation._tag === "Middleware" && link.transformation.decode !== identity)) return unknown;
+		ast = encoding[encoding.length - 1].to;
+	}
+});
+function getCandidateTypes(ast) {
+	switch (ast._tag) {
+		case "Null": return ["null"];
+		case "Undefined": return ["undefined"];
+		case "String":
+		case "TemplateLiteral": return ["string"];
+		case "Number": return ["number"];
+		case "Boolean": return ["boolean"];
+		case "Symbol":
+		case "UniqueSymbol": return ["symbol"];
+		case "BigInt": return ["bigint"];
+		case "Arrays": return ["array"];
+		case "ObjectKeyword": return [
+			"object",
+			"array",
+			"function"
+		];
+		case "Objects": return ast.propertySignatures.length || ast.indexSignatures.length ? ["object"] : [
+			"string",
+			"number",
+			"boolean",
+			"symbol",
+			"bigint",
+			"object",
+			"array",
+			"function"
+		];
+		case "Enum": return Array.from(new Set(ast.enums.map(([, v]) => typeof v)));
+		case "Literal": return [typeof ast.literal];
+		case "Union": return Array.from(new Set(ast.types.flatMap(getCandidateTypes)));
+		default: return [
+			"null",
+			"undefined",
+			"string",
+			"number",
+			"boolean",
+			"symbol",
+			"bigint",
+			"object",
+			"array",
+			"function"
+		];
+	}
+}
+/** @internal */
+function collectSentinels(ast) {
+	switch (ast._tag) {
+		default: return [];
+		case "Declaration": {
+			const s = ast.annotations?.[SENTINELS_ANNOTATION_KEY];
+			return Array.isArray(s) ? s : [];
+		}
+		case "Objects": return ast.propertySignatures.flatMap((ps) => {
+			const type = ps.type;
+			if (!isOptional(type)) {
+				if (isLiteral(type)) return [{
+					key: ps.name,
+					literal: type.literal
+				}];
+				if (isUniqueSymbol(type)) return [{
+					key: ps.name,
+					literal: type.symbol
+				}];
+			}
+			return [];
+		});
+		case "Arrays": return ast.elements.flatMap((e, i) => {
+			if (!isOptional(e)) {
+				if (isLiteral(e)) return [{
+					key: i,
+					literal: e.literal
+				}];
+				if (isUniqueSymbol(e)) return [{
+					key: i,
+					literal: e.symbol
+				}];
+			}
+			return [];
+		});
+		case "Union": {
+			if (ast.types.length === 0) return [];
+			const members = ast.types.map((type) => collectSentinels(toCandidate(type)));
+			return members[0].filter((s) => members.every((sentinels) => sentinels.some((o) => o.key === s.key && o.literal === s.literal)));
+		}
+		case "Suspend": return collectSentinels(ast.thunk());
+	}
+}
+var candidateIndexCache = /*#__PURE__*/ new WeakMap();
+var emptyCandidates = /*#__PURE__*/ Object.freeze([]);
+var getRuntimeType = (input) => input === null ? "null" : Array.isArray(input) ? "array" : typeof input;
+var objectPrototypeKeys = /*#__PURE__*/ new Set(Reflect.ownKeys(Object.prototype)).add("__proto__");
+/**
+* Fields named after `Object.prototype` members must be own properties.
+*
+* @internal
+*/
+var requiresOwnProperty = (key) => objectPrototypeKeys.has(typeof key === "number" ? globalThis.String(key) : key);
+var hasPropertySignature = (input, key) => Object.hasOwn(input, key) || key in input && !requiresOwnProperty(key);
+/** @internal */
+function getCandidateIndex(types) {
+	let index = candidateIndexCache.get(types);
+	if (index) return index;
+	let bySentinel;
+	let sentinelCandidateCount = 0;
+	let otherwise;
+	let literalCandidates;
+	let onlyLiterals = true;
+	const literalOf = [];
+	for (let i = 0; i < types.length; i++) {
+		const a = types[i];
+		const encoded = toCandidate(a);
+		if (isNever(encoded)) continue;
+		if (isLiteral(encoded) || isUniqueSymbol(encoded)) {
+			literalCandidates ??= /* @__PURE__ */ new Map();
+			const literal = isLiteral(encoded) ? encoded.literal : encoded.symbol;
+			literalOf[i] = literal;
+			let arr = literalCandidates.get(literal);
+			if (!arr) literalCandidates.set(literal, arr = []);
+			arr.push(i);
+		} else onlyLiterals = false;
+		const sentinels = collectSentinels(encoded);
+		if (sentinels.length) {
+			bySentinel ??= /* @__PURE__ */ new Map();
+			sentinelCandidateCount++;
+			for (const { key, literal } of sentinels) {
+				let entry = bySentinel.get(key);
+				if (!entry) bySentinel.set(key, entry = [/* @__PURE__ */ new Map(), /* @__PURE__ */ new Set()]);
+				entry[1].add(i);
+				let indexes = entry[0].get(literal);
+				if (!indexes) entry[0].set(literal, indexes = /* @__PURE__ */ new Set());
+				indexes.add(i);
+			}
+		} else {
+			otherwise ??= {};
+			const candidateTypes = getCandidateTypes(encoded);
+			for (const t of candidateTypes) (otherwise[t] ??= []).push(i);
+		}
+	}
+	const fallbacks = {};
+	const getFallback = (type) => fallbacks[type] ??= Object.freeze(otherwise?.[type] ?? emptyCandidates);
+	if (onlyLiterals && literalCandidates) {
+		literalCandidates.forEach(Object.freeze);
+		index = (input) => literalCandidates.get(input) ?? emptyCandidates;
+	} else if (bySentinel?.size === 1 && !otherwise) {
+		const [key, [byValue]] = bySentinel.entries().next().value;
+		const candidates = /* @__PURE__ */ new Map();
+		for (const [literal, indexes] of byValue) candidates.set(literal, Object.freeze(Array.from(indexes)));
+		const all = Object.freeze(types.map((_, i) => i));
+		index = (input, isConstructor) => {
+			if (isObjectKeyword(input)) {
+				const value = hasPropertySignature(input, key) ? input[key] : void 0;
+				if (value !== void 0) return candidates.get(value) ?? emptyCandidates;
+				if (isConstructor) return all;
+			}
+			return emptyCandidates;
+		};
+	} else if (bySentinel) {
+		let commonSentinel;
+		for (const entry of bySentinel) if ((!commonSentinel || entry[1][0].size > commonSentinel[1][0].size) && entry[1][1].size === sentinelCandidateCount) commonSentinel = entry;
+		index = (input, isConstructor) => {
+			const runtimeType = getRuntimeType(input);
+			if (!isObjectKeyword(input)) return getFallback(runtimeType);
+			const selected = new Set(otherwise?.[runtimeType]);
+			let directKey;
+			if (commonSentinel) {
+				const [key, [byValue]] = commonSentinel;
+				const hasKey = hasPropertySignature(input, key);
+				const value = hasKey ? input[key] : void 0;
+				if (hasKey && (!isConstructor || value !== void 0)) {
+					const match = byValue.get(value);
+					if (!match) return getFallback(runtimeType);
+					for (const i of match) selected.add(i);
+					directKey = key;
+				}
+			}
+			if (directKey === void 0) for (const [key, [byValue, all]] of bySentinel) {
+				const hasKey = hasPropertySignature(input, key);
+				const value = hasKey ? input[key] : void 0;
+				if (hasKey && (!isConstructor || value !== void 0)) {
+					const match = byValue.get(value);
+					if (match) for (const i of match) selected.add(i);
+				} else if (isConstructor) for (const i of all) selected.add(i);
+			}
+			for (const [key, [byValue, all]] of bySentinel) {
+				if (key === directKey) continue;
+				const hasKey = hasPropertySignature(input, key);
+				const value = hasKey ? input[key] : void 0;
+				if (hasKey && (!isConstructor || value !== void 0)) {
+					const match = byValue.get(value);
+					for (const i of selected) if (all.has(i) && !match?.has(i)) selected.delete(i);
+				}
+			}
+			return Array.from(selected).sort((a, b) => a - b);
+		};
+	} else index = (input) => {
+		const fallback = getFallback(getRuntimeType(input));
+		return literalCandidates ? fallback.filter((i) => literalOf[i] === void 0 || literalOf[i] === input) : fallback;
+	};
+	candidateIndexCache.set(types, index);
+	return index;
+}
+/**
+* Constructs a {@link Union}.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Union$1 = class extends ASTNodeImpl {
+	_tag = "Union";
+	types;
+	options;
+	encodingChecks;
+	constructor(types, options, annotations, checks, encoding, context, encodingChecks) {
+		super(annotations, checks, encoding, context);
+		this.types = types;
+		this.options = options;
+		this.encodingChecks = encodingChecks;
+	}
+	/** @internal */
+	getParser(compile, compileField) {
+		const ast = this;
+		const isConstructor = compileField !== void 0;
+		const parsers = [];
+		const parser = (i) => parsers[i] ??= compile(ast.types[i]);
+		let index;
+		return (input, options) => {
+			if (input === missing) return missingExit;
+			const candidates = (index ??= getCandidateIndex(ast.types))(input, isConstructor);
+			if (candidates.length === 0) return fail$4(new AnyOf(ast, [], input, options));
+			if (candidates.length === 1) {
+				const result = parser(candidates[0])(input, options);
+				if (result._tag === "Success") return result;
+				return effectIsExit(result) ? failSingleUnionCandidate(ast, result.cause, input, options) : catchSingleUnionCandidate(ast, result, input, options);
+			}
+			return parseUnionCandidates(ast, parser, candidates, input, options);
+		};
+	}
+	/** @internal */
+	recur(recur) {
+		const types = mapOrSame(this.types, recur);
+		return types === this.types ? this : copy(this, {
+			types,
+			encoding: void 0
+		});
+	}
+	/** @internal */
+	flip(recur) {
+		return flipChecks(this.recur(recur));
+	}
+	/** @internal */
+	matchPart(s, options) {
+		for (const type of this.types) {
+			const out = type.matchPart(s, options);
+			if (out !== void 0) return out;
+		}
+	}
+	/** @internal */
+	getExpected(getExpected) {
+		const expected = this.annotations?.expected;
+		if (typeof expected === "string") return expected;
+		if (this.types.length === 0) return "never";
+		const types = this.types.map((type) => {
+			const encoded = toEncoded(type);
+			switch (encoded._tag) {
+				case "Arrays": {
+					const literals = encoded.elements.filter(isLiteral);
+					if (literals.length > 0) return `${formatIsMutable(encoded.isMutable)}[ ${literals.map((e) => getExpected(e) + formatIsOptional(e.context?.isOptional)).join(", ")}, ... ]`;
+					break;
+				}
+				case "Objects": {
+					const literals = encoded.propertySignatures.filter((ps) => isLiteral(ps.type));
+					if (literals.length > 0) return `{ ${literals.map((ps) => `${formatIsMutable(ps.type.context?.isMutable)}${formatPropertyKey(ps.name)}${formatIsOptional(ps.type.context?.isOptional)}: ${getExpected(ps.type)}`).join(", ")}, ... }`;
+					break;
+				}
+			}
+			return getExpected(encoded);
+		});
+		return Array.from(new Set(types)).join(" | ");
+	}
+};
+function failSingleUnionCandidate(ast, cause, input, options) {
+	const issue = getSchemaIssue(cause);
+	if (!issue) return failCause$1(cause);
+	return fail$5(new AnyOf(ast, [issue], input, options));
+}
+function catchSingleUnionCandidate(ast, result, input, options) {
+	return catchCause(result, (cause) => failSingleUnionCandidate(ast, cause, input, options));
+}
+function parseUnionCandidates(ast, parser, candidates, input, options) {
+	const state = {
+		ast,
+		parser,
+		input,
+		out: void 0,
+		successes: ast.options?.mode === "oneOf" ? [] : void 0,
+		issues: void 0,
+		options
+	};
+	const eff = parseUnion(state, candidates);
+	if (!eff) {
+		if (state.out) return state.out;
+		return fail$4(new AnyOf(ast, state.issues ?? [], input, options));
+	}
+	if (effectIsExit(eff)) return resumeUnion(eff, state);
+	let first = true;
+	return suspend(() => {
+		if (!first) return parseUnionCandidates(ast, parser, candidates, input, options);
+		first = false;
+		return resumeUnion(eff, state);
+	});
+}
+function resumeUnion(eff, state) {
+	return flatMapEager(eff, (_) => {
+		if (state.out) return isSameExit(state.out) ? succeed$1(state.input) : state.out;
+		return fail$4(new AnyOf(state.ast, state.issues ?? [], state.input, state.options));
+	});
+}
+var parseUnion = /*#__PURE__*/ iterateEager()({
+	onItem(s, i) {
+		return s.parser(i)(s.input, s.options);
+	},
+	step(s, i, exit) {
+		if (exit._tag === "Failure") {
+			const issue = getSchemaIssue(exit.cause);
+			if (issue === void 0) return exit;
+			if (s.issues) s.issues.push(issue);
+			else s.issues = [issue];
+		} else {
+			if (s.out && s.successes) {
+				s.successes.push(s.ast.types[i]);
+				return fail$5(new OneOf(s.ast, s.successes, s.input, s.options));
+			}
+			s.out = exit;
+			if (s.successes) s.successes.push(s.ast.types[i]);
+			else return void_$1;
+		}
+	}
+});
+var nonFiniteLiterals = /*#__PURE__*/ new Union$1([
+	/*#__PURE__*/ new Literal$1("Infinity"),
+	/*#__PURE__*/ new Literal$1("-Infinity"),
+	/*#__PURE__*/ new Literal$1("NaN")
+]);
+function formatIsMutable(isMutable) {
+	return isMutable ? "" : "readonly ";
+}
+function formatIsOptional(isOptional) {
+	return isOptional ? "?" : "";
+}
+function memoizeThunk(thunk) {
+	let ast;
+	return () => ast ??= thunk();
+}
+/**
+* Constructs a {@link Filter}.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Filter = class extends Class$1 {
+	_tag = "Filter";
+	run;
+	annotations;
+	/**
+	* Whether the parsing process should be aborted after this check has failed.
+	*/
+	aborted;
+	constructor(run, annotations = void 0, aborted = false) {
+		super();
+		this.run = run;
+		this.annotations = annotations;
+		this.aborted = aborted;
+	}
+	annotate(annotations) {
+		return new Filter(this.run, {
+			...this.annotations,
+			...annotations
+		}, this.aborted);
+	}
+	abort() {
+		return new Filter(this.run, this.annotations, true);
+	}
+	and(other, annotations) {
+		return new FilterGroup([this, other], annotations);
+	}
+};
+/**
+* Constructs a {@link FilterGroup}.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var FilterGroup = class extends Class$1 {
+	_tag = "FilterGroup";
+	checks;
+	annotations;
+	constructor(checks, annotations = void 0) {
+		super();
+		this.checks = checks;
+		this.annotations = annotations;
+	}
+	annotate(annotations) {
+		return new FilterGroup(this.checks, {
+			...this.annotations,
+			...annotations
+		});
+	}
+	and(other, annotations) {
+		return new FilterGroup([this, other], annotations);
+	}
+};
+/** @internal */
+function makeFilter$1(filter, annotations, aborted = false) {
+	return new Filter((input, ast, options) => normalizeFilterOutput(ast, filter(input, ast, options), input, options), annotations, aborted);
+}
+/** @internal */
+function isFinite(annotations) {
+	return makeFilter$1((n) => globalThis.Number.isFinite(n), {
+		expected: "a finite number",
+		representation: {
+			id: "effect/schema/isFinite",
+			payload: null
+		},
+		toJsonSchema: () => ({ type: "number" }),
+		arbitraryConstraint: { number: "finite" },
+		...annotations
+	});
+}
+var numberToJson = /*#__PURE__*/ new Link(/*#__PURE__*/ new Union$1([/* @__PURE__ */ appendChecks(number, [/*#__PURE__*/ isFinite()]), nonFiniteLiterals]), /*#__PURE__*/ new Transformation(/*#__PURE__*/ Number$3(), /*#__PURE__*/ transform$1((n) => globalThis.Number.isFinite(n) ? n : globalThis.String(n))));
+/**
+* Creates a {@link Filter} that validates strings by running `RegExp.test`.
+*
+* **When to use**
+*
+* Use when string validation should be represented as a schema `Filter` backed
+* by a regular expression.
+*
+* **Details**
+*
+* The filter can be used with `Schema.check` or attached directly to a
+* `String` AST node through checks. The regular expression is cloned and its
+* `lastIndex` is reset before each test, so global and sticky expressions are
+* deterministic and the provided regular expression is not mutated. The
+* regular expression source is stored in annotations for serialization and
+* arbitrary generation.
+*
+* **Gotchas**
+*
+* Arbitrary metadata preserves both `regExp.source` and `regExp.flags`.
+* Implementations that cannot consume all flags may still use the source as a
+* generation hint because the Schema filter validates every generated value.
+* JSON Schema has no way to carry JavaScript regular-expression flags. Unless
+* annotations provide `toJsonSchema`, the RegExp constraint is omitted from
+* JSON Schema export.
+*
+* **Example** (Validating an email pattern)
+*
+* ```ts import.meta.vitest
+* import { SchemaAST } from "effect"
+*
+* const emailFilter = SchemaAST.isPattern(/^[^@]+@[^@]+$/)
+* emailFilter.run("alice@example.com", SchemaAST.string, {}) // => undefined
+* emailFilter.run("invalid", SchemaAST.string, {})?._tag // => "InvalidValue"
+* ```
+*
+* @see {@link Filter}
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+function isPattern(regExp, annotations) {
+	const copy = new globalThis.RegExp(regExp);
+	const payload = {
+		source: copy.source,
+		flags: copy.flags
+	};
+	return makeFilter$1((s) => {
+		copy.lastIndex = 0;
+		return copy.test(s);
+	}, {
+		expected: `a string matching the RegExp ${payload.source}`,
+		representation: {
+			id: "effect/schema/isPattern",
+			payload
+		},
+		toJsonSchema: () => [{}, true],
+		arbitraryConstraint: { patterns: [payload] },
+		...annotations
+	});
+}
+var bodyOwners = /*#__PURE__*/ new WeakMap();
+function copy(ast, changes) {
+	return Object.assign(Object.create(Object.getPrototypeOf(ast)), ast, changes);
+}
+function copyBody(ast, changes) {
+	const out = copy(ast, changes);
+	bodyOwners.set(out, getContextOwner(ast));
+	return out;
+}
+/** @internal */
+function getContextOwner(ast) {
+	const existing = bodyOwners.get(ast);
+	if (existing !== void 0) return existing;
+	if (ast.encoding === void 0) return ast;
+	const owner = copy(ast, { encoding: void 0 });
+	bodyOwners.set(ast, owner);
+	return owner;
+}
+/** @internal */
+function replaceEncoding(ast, encoding) {
+	return ast.encoding === encoding ? ast : copyBody(ast, { encoding });
+}
+/** @internal */
+function replaceContext(ast, context) {
+	if (ast.context === context) return ast;
+	const owner = getContextOwner(ast);
+	if (owner.context === context && owner.encoding === ast.encoding) return owner;
+	return copyBody(ast, { context });
+}
+/** @internal */
+function annotate(ast, annotations) {
+	if (ast.checks) return replaceChecks(ast, mapLast(ast.checks, (check) => check.annotate(annotations)));
+	return copy(ast, { annotations: {
+		...ast.annotations,
+		...annotations
+	} });
+}
+/** @internal */
+function replaceChecks(ast, checks) {
+	if (ast._tag === "Suspend" && checks) throw new Error("Cannot add checks to Suspend");
+	if (ast.checks === checks) return ast;
+	return copy(ast, { checks });
+}
+/** @internal */
+function appendChecks(ast, checks) {
+	return replaceChecks(ast, combineChecks(ast.checks, checks));
+}
+/** @internal */
+function mapLink(link, f) {
+	const to = f(link.to);
+	return to === link.to ? link : new Link(to, link.transformation);
+}
+function mapLast(items, f) {
+	const last = items[items.length - 1];
+	const out = f(last);
+	if (last === out) return items;
+	const copy = [...items];
+	copy[copy.length - 1] = out;
+	return copy;
+}
+function updateLastLink(encoding, f) {
+	return mapLast(encoding, (link) => mapLink(link, f));
+}
+/** @internal */
+function applyToLastLink(f) {
+	return (ast) => ast.encoding ? replaceEncoding(ast, updateLastLink(ast.encoding, f)) : ast;
+}
+/** @internal */
+function replaceContextLastLink(ast, context) {
+	return applyToLastLink((ast) => replaceContext(ast, context))(ast);
+}
+/** @internal */
+function applyToSelfOrLastLinkEncoding(f) {
+	function out(ast) {
+		return ast.encoding ? replaceEncoding(ast, updateLastLink(ast.encoding, out)) : f(ast);
+	}
+	return memoize(out);
+}
+/** @internal */
+function applyToSelfOrLastLinkEncodingIdempotent(f, options) {
+	function out(ast) {
+		if (ast.encoding) {
+			const last = ast.encoding[ast.encoding.length - 1];
+			return options?.stopAt?.(last) ? ast : replaceEncoding(ast, updateLastLink(ast.encoding, out));
+		}
+		return f(ast);
+	}
+	return memoizeIdempotent(out);
+}
+function appendTransformation(from, transformation, to) {
+	const link = new Link(from, transformation);
+	return replaceEncoding(to, to.encoding ? [...to.encoding, link] : [link]);
+}
+function mapOrSame(as, f) {
+	let out;
+	for (let i = 0; i < as.length; i++) {
+		const a = as[i];
+		const fa = f(a);
+		if (out) out[i] = fa;
+		else if (fa !== a) {
+			out = new Array(as.length);
+			for (let j = 0; j < i; j++) out[j] = as[j];
+			out[i] = fa;
+		}
+	}
+	return out ?? as;
+}
+function updateContext(ast, optional = isOptional(ast), mutable = isMutable(ast), constructorDefault = ast.context?.constructorDefault, annotations = ast.context?.annotations) {
+	return replaceContext(ast, new Context(optional, mutable, constructorDefault, annotations));
+}
+/** @internal */
+function annotateKey(ast, annotations) {
+	return updateContext(ast, void 0, void 0, void 0, ast.context ? {
+		...ast.context.annotations,
+		...annotations
+	} : annotations);
+}
+/**
+* Attaches a `Transformation` to the `to` AST, making it decode from the
+* `from` AST and encode back to it.
+*
+* **Details**
+*
+* This is the low-level primitive behind `Schema.decodeTo`. It appends a
+* {@link Link} to the `to` node's encoding chain.
+*
+* - Returns a new AST with the same type as `to`.
+*
+* @see {@link Link}
+* @see {@link Encoding}
+* @see {@link flip}
+* @stability stable
+* @category transforming
+* @since 4.0.0
+*/
+function decodeTo$1(from, to, transformation) {
+	return appendTransformation(from, transformation, to);
+}
+/**
+* Returns `true` if the AST node represents an optional property.
+*
+* **Details**
+*
+* Checks `ast.context?.isOptional`. Defaults to `false` when no
+* {@link Context} is set.
+*
+* @see `Schema.optionalKey`
+* @see {@link Context}
+* @stability stable
+* @category predicates
+* @since 4.0.0
+*/
+function isOptional(ast) {
+	return ast.context?.isOptional ?? false;
+}
+/** @internal */
+function isMutable(ast) {
+	return ast.context?.isMutable ?? false;
+}
+function isStructuralCheck(check) {
+	return check.annotations?.["~structural"] === true || check._tag === "FilterGroup" && check.checks.every(isStructuralCheck);
+}
+function extractStructuralChecks(checks) {
+	function extract(check) {
+		if (isStructuralCheck(check)) return [check];
+		return check._tag === "FilterGroup" ? check.checks.flatMap(extract) : [];
+	}
+	const out = checks.flatMap(extract);
+	return isArrayNonEmpty(out) ? out : void 0;
+}
+function everyNode(root, predicate, proven) {
+	const nodes = /* @__PURE__ */ new Set([root]);
+	for (const ast of nodes) {
+		if (proven?.has(ast)) continue;
+		if (!predicate(ast)) return false;
+		if (!isSuspend(ast) && "recur" in ast) ast.recur(visit);
+	}
+	if (proven) for (const ast of nodes) proven.add(ast);
+	return true;
+	function visit(child) {
+		nodes.add(child);
+		return child;
+	}
+}
+var preservesShape = /*#__PURE__*/ new WeakSet();
+function projectChecks(ast, checks) {
+	const structural = isArrays(ast) || isObjects(ast) || isDeclaration(ast) && ast.typeParameters.length > 0;
+	if (structural && checks.every(isStructuralCheck) || everyNode(ast, (node) => !node.encoding && !isSuspend(node), preservesShape)) return checks;
+	if (structural) return extractStructuralChecks(checks);
+}
+function hasDirectionalParser(ast) {
+	return isDeclaration(ast) && ast.encodingRun !== void 0 && ast.encodingRun !== ast.run;
+}
+function canReuse(root, edge) {
+	function same(ast) {
+		if (isSuspend(ast)) return ast.thunk === edge;
+		return !hasDirectionalParser(ast) && !("encodingChecks" in ast && ast.checks && projectChecks(ast, ast.checks) !== ast.checks);
+	}
+	return everyNode(root, same);
+}
+var types = /*#__PURE__*/ new WeakMap();
+var reversed = /*#__PURE__*/ new WeakMap();
+var encoded = /*#__PURE__*/ new WeakSet();
+var reprojected = /*#__PURE__*/ new WeakSet();
+var flippedFrom = /*#__PURE__*/ new WeakMap();
+var flippedThunks = /*#__PURE__*/ new WeakMap();
+/**
+* Strips all encoding transformations from an AST, returning the decoded
+* (type-level) representation.
+*
+* **Details**
+*
+* - Memoized: same input reference → same output reference.
+* - Recursively walks into composite nodes ({@link Arrays}, {@link Objects},
+*   {@link Union}, {@link Suspend}).
+*
+* **Example** (Getting the type AST)
+*
+* ```ts import.meta.vitest
+* import { Schema, SchemaAST } from "effect"
+*
+* const schema = Schema.NumberFromString
+* const typeAst = SchemaAST.toType(schema.ast)
+* typeAst._tag // => "Number"
+* ```
+*
+* @see {@link toEncoded}
+* @see {@link flip}
+* @stability stable
+* @category transforming
+* @since 4.0.0
+*/
+var toType = (ast) => flippedFrom.has(ast) ? toFlippedType(ast) : stripEncoding(ast);
+var toFlippedType = /*#__PURE__*/ memoize((ast) => {
+	const source = flippedFrom.get(ast);
+	if (source && encoded.has(source)) return source;
+	const out = stripEncoding(ast);
+	if (source) encoded.add(out);
+	return out;
+});
+function stripEncoding(ast) {
+	const cached = types.get(ast);
+	if (cached) return cached;
+	const source = flippedFrom.get(ast);
+	const wasProjected = source && types.get(source) === source;
+	const out = source && reversed.get(source) || projectType(ast);
+	if (wasProjected) reversed.set(source, out);
+	types.set(ast, out);
+	if (out !== ast) types.set(out, out);
+	return out;
+}
+function projectOwner(ast, project) {
+	const owner = getContextOwner(ast);
+	if (owner !== ast) {
+		const out = project(owner);
+		return out === owner && !ast.encoding ? ast : replaceContext(out, ast.context);
+	}
+}
+function projectType(ast) {
+	const owned = projectOwner(ast, stripEncoding);
+	if (owned) return owned;
+	if (isSuspend(ast)) return flippedThunks.get(ast.thunk)?.project(ast) ?? ast.recur(stripEncoding);
+	const type = "recur" in ast ? ast.recur(stripEncoding) : ast;
+	if ("encodingChecks" in type && type.encodingChecks) return copy(type, {
+		encodingChecks: void 0,
+		checks: combineChecks(projectChecks(ast, type.encodingChecks), type.checks)
+	});
+	return type === ast && hasDirectionalParser(type) && flippedFrom.has(ast) ? copy(type, {}) : type;
+}
+/**
+* Returns the encoded (wire-format) AST by flipping and then stripping
+* encodings.
+*
+* **Details**
+*
+* Equivalent to `toType(flip(ast))`. This gives you the AST that describes
+* the shape of the serialized/encoded data.
+*
+* - Memoized: same input reference → same output reference.
+*
+* **Example** (Getting the encoded AST)
+*
+* ```ts import.meta.vitest
+* import { Schema, SchemaAST } from "effect"
+*
+* const schema = Schema.NumberFromString
+* const encodedAst = SchemaAST.toEncoded(schema.ast)
+* encodedAst._tag // => "String"
+* ```
+*
+* @see {@link toType}
+* @see {@link flip}
+* @stability stable
+* @category transforming
+* @since 4.0.0
+*/
+var toEncoded = (ast) => toType(flip(ast));
+function flipEncoding(ast, encoding) {
+	let from = replaceEncoding(ast, void 0);
+	const reversed = encoding.map((link) => {
+		const out = new Link(flip(from), link.transformation.flip());
+		from = link.to;
+		return out;
+	}).reverse();
+	const to = flip(from);
+	return replaceEncoding(to, to.encoding ? [...to.encoding, ...reversed] : reversed);
+}
+/**
+* Swaps the decode and encode directions of an AST's {@link Encoding} chain.
+*
+* **Details**
+*
+* After flipping, what was decoding becomes encoding and vice versa. This is
+* the core operation behind `Schema.encodeEffect` — encoding a value is decoding
+* with a flipped SchemaAST.
+*
+* - Memoized: same input reference → same output reference.
+* - Recursively walks composite nodes.
+*
+* @see {@link toType}
+* @see {@link toEncoded}
+* @stability stable
+* @category transforming
+* @since 4.0.0
+*/
+var flip = /*#__PURE__*/ memoize((ast) => {
+	const out = flipAST(ast);
+	if (out !== ast) flippedFrom.set(out, ast);
+	return out;
+});
+function flipAST(ast) {
+	if (ast.encoding) return flipEncoding(ast, ast.encoding);
+	const owned = projectOwner(ast, flip);
+	if (owned) return owned;
+	if (isSuspend(ast)) {
+		const previous = flippedThunks.get(ast.thunk);
+		if (previous) return copy(ast, { thunk: previous.source.thunk });
+		const flipped = ast.recur(flip);
+		flippedThunks.set(flipped.thunk, {
+			source: ast,
+			project(node) {
+				const thunk = memoizeThunk(() => reverseBody(ast.thunk(), thunk));
+				return copy(node, { thunk });
+			}
+		});
+		return flipped;
+	}
+	return "flip" in ast ? ast.flip(flip) : ast;
+}
+function reverseBody(body, edge) {
+	if (types.get(body) !== body) return stripEncoding(flip(body));
+	const existing = reversed.get(body);
+	if (existing) return existing;
+	if (canReuse(body, edge)) {
+		reversed.set(body, body);
+		return body;
+	}
+	const out = stripEncoding(flip(body));
+	if (reprojected.has(body) && !reversed.has(out)) reversed.set(out, body);
+	reprojected.add(out);
+	return out;
+}
+function fromConst(ast, value) {
+	const succeed$7 = value === 0 ? sameExit : succeed(value);
+	return (input, options) => {
+		if (input === missing) return missingExit;
+		if (input === value) return succeed$7;
+		return fail$4(new InvalidType(ast, input, options));
+	};
+}
+var refinements = /*#__PURE__*/ new WeakMap();
+function fromRefinement(ast, refinement) {
+	const parser = (input, options) => {
+		if (input === missing) return missingExit;
+		if (refinement(input)) return sameExit;
+		return fail$4(new InvalidType(ast, input, options));
+	};
+	refinements.set(parser, refinement);
+	return parser;
+}
+/** @internal */
+var parameterFromPropertyKey = /*#__PURE__*/ applyToSelfOrLastLinkEncodingIdempotent((ast) => {
+	switch (ast._tag) {
+		default: return ast;
+		case "Number": return ast.toCodecStringTree();
+		case "Union": return ast.recur(parameterFromPropertyKey);
+	}
+});
+/** @internal */
+var parameterFromString = /*#__PURE__*/ applyToSelfOrLastLinkEncodingIdempotent((ast) => {
+	switch (ast._tag) {
+		default: return ast;
+		case "Symbol":
+		case "UniqueSymbol": return ast.toCodecStringTree();
+		case "Union": return ast.recur(parameterFromString);
+	}
+});
+var isStringFiniteRegExp = /*#__PURE__*/ new globalThis.RegExp(`^${FINITE_PATTERN}$`);
+var isStringNumberRegExp = /*#__PURE__*/ new globalThis.RegExp(`^(?:${FINITE_PATTERN}|Infinity|-Infinity|NaN)$`);
+/** @internal */
+function isStringFinite(annotations) {
+	return isPattern(isStringFiniteRegExp, {
+		expected: "a string representing a finite number",
+		representation: {
+			id: "effect/schema/isStringFinite",
+			payload: null
+		},
+		toJsonSchema: () => ({ pattern: isStringFiniteRegExp.source }),
+		...annotations
+	});
+}
+var finiteString = /*#__PURE__*/ appendChecks(string, [/*#__PURE__*/ isStringFinite()]);
+var finiteToString = /*#__PURE__*/ new Link(finiteString, numberFromString);
+var numberToString = /*#__PURE__*/ new Link(/*#__PURE__*/ new Union$1([finiteString, nonFiniteLiterals]), numberFromString);
+/** @internal */
+function collectIssues(checks, value, issues, ast, options) {
+	for (let i = 0; i < checks.length; i++) {
+		const check = checks[i];
+		if (check._tag === "FilterGroup") {
+			issues = collectIssues(check.checks, value, issues, ast, options);
+			if (issues && (options.errors !== "all" || issues[issues.length - 1].filter.aborted)) return issues;
+		} else {
+			const issue = check.run(value, ast, options);
+			if (issue) {
+				const filter = new Filter$1(check, issue, value, options);
+				if (issues) issues.push(filter);
+				else issues = [filter];
+				if (options.errors !== "all" || check.aborted) return issues;
+			}
+		}
+	}
+	return issues;
+}
+/** @internal */
+function getConstructorDescriptor(ast) {
+	if (!isDeclaration(ast)) return void 0;
+	const getDescriptor = ast.annotations?.[CONSTRUCTOR_ANNOTATION_KEY];
+	return isFunction(getDescriptor) ? getDescriptor(ast.typeParameters) : void 0;
+}
+function isStringTreeLeaf(u) {
+	return u === void 0 || typeof u === "string";
+}
+function isTree(u, isLeaf) {
+	const cache = /* @__PURE__ */ new WeakMap();
+	const stack = [];
+	outer: while (true) {
+		if (typeof u !== "object" || u === null) {
+			if (!isLeaf(u)) return false;
+		} else {
+			const value = u;
+			const cached = cache.get(value);
+			if (cached === false) return false;
+			if (cached === void 0) {
+				const isArray = Array.isArray(value);
+				if (!isArray) {
+					const prototype = Object.getPrototypeOf(value);
+					if (prototype !== null && prototype !== Object.prototype && Object.getPrototypeOf(prototype) !== null) return false;
+				}
+				cache.set(value, false);
+				stack.push({
+					value,
+					keys: isArray ? value.length : Object.keys(value),
+					index: 0
+				});
+			}
+		}
+		while (stack.length > 0) {
+			const frame = stack[stack.length - 1];
+			const keys = frame.keys;
+			if (typeof keys === "number") {
+				if (frame.index < keys) {
+					u = frame.value[frame.index++];
+					continue outer;
+				}
+			} else if (frame.index < keys.length) {
+				u = frame.value[keys[frame.index++]];
+				continue outer;
+			}
+			cache.set(frame.value, true);
+			stack.pop();
+		}
+		return true;
+	}
+}
+/**
+* Returns true if the value is a StringTree value.
+*
+* When a cyclic reference is detected, returns false.
+*
+* @internal
+*/
+function isStringTree(u) {
+	return isTree(u, isStringTreeLeaf);
+}
+/** @internal */
+var unknownToStringTree = /*#__PURE__*/ new Link(/* @__PURE__ */ new Declaration([], () => (input, ast, options) => isStringTree(input) ? sameExit : fail$4(new InvalidType(ast, input, options)), {
+	expected: "StringTree",
+	toCodecStringTree: () => void 0
+}), /*#__PURE__*/ passthrough());
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/interpreter.js
+var flatMapTransformation = (result, current, f) => isSameExit(result) ? f(current) : flatMapEager(result, f);
+function compileTransformation(transformation) {
+	const apply = compileTransformationUnsafe(transformation);
+	return (result, current, options) => {
+		try {
+			return apply(result, current, options);
+		} catch (error) {
+			return die(error);
+		}
+	};
+}
+function compileTransformationUnsafe(transformation) {
+	if (transformation._tag === "Middleware") return (result, current, options) => {
+		return fromOptionalEffect(isSameExit(result) ? transformation.decode(succeed(toOption(current)), options) : transformation.decode(mapEager(result, toOption), options));
+	};
+	const getter = transformation.decode;
+	switch (getter._tag) {
+		case "Passthrough": return (result, current) => isSameExit(result) ? succeed(current) : result;
+		case "Transform": {
+			const transform = (value) => value === missing ? missingExit : succeed(getter.transform(value));
+			return (result, current) => flatMapTransformation(result, current, transform);
+		}
+		case "TransformOptional": {
+			const transform = (value) => fromOptionExit(getter.transform(toOption(value)));
+			return (result, current) => flatMapTransformation(result, current, transform);
+		}
+		case "TransformEffect": return (result, current, options) => flatMapTransformation(result, current, (value) => value === missing ? missingExit : getter.transform(value, options));
+		case "TransformOptionalEffect": return (result, current, options) => flatMapTransformation(result, current, (value) => fromOptionalEffect(getter.transform(toOption(value), options)));
+	}
+}
+var fromOptionalEffect = (effect) => flatMapEager(effect, fromOptionExit);
+/** @internal */
+var wrapEncoding = (ast, input, options, effect) => catchCause(effect, (cause) => failCauseSync(() => map$2(cause, (issue) => new Encoding(ast, issue, input, options))));
+function makeConstructorParser(descriptor, compile) {
+	const transform = compileTransformation(descriptor.link.transformation);
+	let sourceParser;
+	return (input, options) => {
+		if (input === missing) return missingExit;
+		if (descriptor.isConstructed(input)) return sameExit;
+		const result = (sourceParser ??= compile(descriptor.link.to))(input, options);
+		return transform(result, input, options);
+	};
+}
+function withDefault$1(ast, parser) {
+	const defaultValue = ast.context.constructorDefault;
+	return (input, options) => {
+		if (input !== missing && input !== void 0) return parser(input, options);
+		const result = defaultValue;
+		if (effectIsExit(result) && result._tag === "Success") {
+			const local = parser(result[args], options);
+			return isSameExit(local) ? result : local;
+		}
+		return flatMapEager(wrapEncoding(ast, input, options, result), (value) => {
+			const local = parser(value, options);
+			return isSameExit(local) ? succeed(value) : local;
+		});
+	};
+}
+/** @internal */
+function compileField(ast, compile) {
+	const parser = compile(ast);
+	return ast.context?.constructorDefault === void 0 ? parser : withDefault$1(ast, parser);
+}
+/** @internal */
+function compile(ast, compile, compileField, base, specialize) {
+	if (ast._tag === "Declaration") for (const parameter of ast.typeParameters) compile(parameter);
+	const descriptor = compileField ? getConstructorDescriptor(ast) : void 0;
+	const parser = descriptor ? makeConstructorParser(descriptor, compile) : base ?? ast.getParser(compile, compileField);
+	const checks = ast.checks;
+	const links = ast.encoding;
+	const transformations = links?.map((link) => compileTransformation(link.transformation));
+	const encodingChecks = ast.encodingChecks;
+	if (!links && !checks && !encodingChecks) return parser;
+	let encodingParsers;
+	const parseChecks = (input, options) => {
+		let result = parser(input, options);
+		try {
+			if (encodingChecks && !options.disableChecks) {
+				if (effectIsExit(result)) {
+					if (result._tag === "Success") {
+						const output = isSameExit(result) ? input : result[args];
+						if (input !== missing && output !== missing) {
+							const issues = collectIssues(encodingChecks, input, void 0, ast, options);
+							if (issues) result = fail$4(new Composite(ast, issues, input, options));
+						}
+					}
+				} else result = flatMap(result, (value) => {
+					if (input !== missing && value !== missing) {
+						const issues = collectIssues(encodingChecks, input, void 0, ast, options);
+						if (issues) return fail$4(new Composite(ast, issues, input, options));
+					}
+					return succeed$1(value);
+				});
+			}
+			if (checks && !options.disableChecks) {
+				if (effectIsExit(result)) {
+					if (result._tag === "Success") {
+						const value = isSameExit(result) ? input : result[args];
+						if (value === missing) return result;
+						const issues = collectIssues(checks, value, void 0, ast, options);
+						if (issues) result = fail$4(new Composite(ast, issues, value, options));
+					}
+				} else result = flatMap(result, (value) => {
+					if (value !== missing) {
+						const issues = collectIssues(checks, value, void 0, ast, options);
+						if (issues) return fail$4(new Composite(ast, issues, value, options));
+					}
+					return succeed$1(value);
+				});
+			}
+			return result;
+		} catch (error) {
+			return die(error);
+		}
+	};
+	const parseLocal = specialize === void 0 ? parseChecks : specialize(parseChecks);
+	if (!links) return parseLocal;
+	return (input, options) => {
+		const parsers = encodingParsers ??= links.map((link) => compile(link.to));
+		let current = input;
+		let result = parsers[parsers.length - 1](input, options);
+		for (let i = links.length - 1; i >= 0; i--) {
+			result = transformations[i](result, current, options);
+			if (i !== 0) {
+				const next = parsers[i - 1];
+				if (result._tag === "Success") {
+					current = result[args];
+					result = next(current, options);
+				} else result = flatMapEager(result, (value) => {
+					const nextResult = next(value, options);
+					return isSameExit(nextResult) ? succeed(value) : nextResult;
+				});
+			}
+		}
+		if (result._tag === "Success") {
+			const value = result[args];
+			const local = parseLocal(value, options);
+			return isSameExit(local) ? result : local;
+		}
+		result = wrapEncoding(ast, input, options, result);
+		return flatMapEager(result, (value) => {
+			const local = parseLocal(value, options);
+			return isSameExit(local) ? succeed(value) : local;
+		});
+	};
+}
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/compilerRegistry.js
+/** @internal */
+var invalid = /*#__PURE__*/ Symbol();
+var cache = /*#__PURE__*/ new WeakMap();
+/** @internal */
+var compilerAdaptersEnabled = false;
+var decodeChild = (ast) => compilerAdaptersEnabled ? lazyParser(resolve$1, ast, "parser") : resolve$1(ast).parser;
+var makeChild = (ast) => compilerAdaptersEnabled ? lazyParser(resolve$1, ast, "makeEffect") : resolve$1(ast).makeEffect;
+var makeField = (ast) => compileField(ast, makeChild);
+var InterpretedEntry = class {
+	ast;
+	constructor(ast) {
+		this.ast = ast;
+	}
+	get decodeEffect() {
+		return this.cachedDecodeEffect ??= compile(this.ast, decodeChild);
+	}
+	get parser() {
+		return this.decodeEffect;
+	}
+	get makeEffect() {
+		return this.cachedMakeEffect ??= compile(this.ast, makeChild, makeField);
+	}
+};
+/** @internal */
+function lazyParser(resolve, ast, operation) {
+	const entry = resolve(ast);
+	if (entry.compiled === void 0 || Object.hasOwn(entry, operation)) return entry[operation];
+	let parser;
+	return (input, options) => (parser ??= entry[operation])(input, options);
+}
+/** @internal */
+function resolve$1(ast) {
+	const cached = cache.get(ast);
+	if (cached !== void 0) return cached;
+	const entry = new InterpretedEntry(ast);
+	cache.set(ast, entry);
+	return entry;
+}
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaParser.js
+/**
+* Runs schemas against real values.
+*
+* Schema parsers construct values from schema input, check whether a value
+* matches a schema, decode encoded input, and encode decoded values back to
+* their external form. This module exposes those operations through several
+* result styles, including `Effect`, `Promise`, `Exit`, `Option`, `Result`, and
+* synchronous functions that throw. It also contains the lower-level runner that
+* walks a schema AST and reports schema failures as `SchemaIssue.Issue` values.
+*
+* @stability stable
+* @since 4.0.0
+*/
+/**
+* Creates an effectful maker for the schema's decoded type side.
+*
+* **When to use**
+*
+* Use to construct decoded schema values in `Effect` while preserving
+* construction failures as `SchemaIssue.Issue` values in the error channel.
+*
+* **Details**
+*
+* The returned function accepts constructor input, applies constructor defaults,
+* runs type-side validation unless checks are disabled, and fails with a
+* `SchemaIssue.Issue` when construction fails.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+function makeEffect(schema) {
+	const ast = schema.ast;
+	let entry;
+	return (input, options) => constructEffect(entry ??= resolve$1(toType(ast)), input, constructorParseOptions(options));
+}
+/**
+* Creates a synchronous maker that returns `Option.some` with the constructed
+* value on success, or `Option.none` when construction fails with schema issues.
+*
+* **When to use**
+*
+* Use when you need to validate schema constructor input and only care whether
+* construction succeeds, without exposing `SchemaIssue.Issue` details.
+*
+* **Gotchas**
+*
+* Only causes made entirely of schema issues are converted to `Option.none`.
+* Causes that contain defects, interruptions, or asynchronous work at this
+* synchronous boundary throw an `Error` whose cause is the underlying `Cause`.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+function makeOption(schema) {
+	const parser = makeEffect(schema);
+	return (input, options) => exitToOption(runSyncExit(parser(input, options)));
+}
+/**
+* Creates a synchronous maker for the schema's decoded type side.
+*
+* **When to use**
+*
+* Use to construct decoded schema values synchronously when invalid input
+* should throw an `Error` whose cause is `SchemaIssue.Issue`.
+*
+* **Details**
+*
+* The returned function constructs a value from constructor input and throws an
+* `Error` with the `SchemaIssue.Issue` in its `cause` when construction fails.
+* Schema validation failures use the generic message `"Schema validation failed"`.
+* Format the `cause` explicitly with `SchemaIssue.makeFormatterDefault()` when
+* human-readable details are needed.
+*
+* **Gotchas**
+*
+* Causes that contain defects, interruptions, or asynchronous work at this
+* synchronous boundary throw an `Error` whose cause is the underlying `Cause`,
+* instead of being converted to a schema validation error.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+function make$6(schema) {
+	return makeConstructorSync(toType(schema.ast));
+}
+/**
+* Creates an effectful decoder for `unknown` input.
+*
+* **When to use**
+*
+* Use when you need to decode untyped boundary input in an `Effect` whose
+* failure channel is `SchemaIssue.Issue`, while preserving transformations
+* and service requirements.
+*
+* **Details**
+*
+* The returned function succeeds with the schema's decoded `Type` or fails with a
+* `SchemaIssue.Issue`. Decoding service requirements are preserved in the returned
+* `Effect`. Parse options may be provided when creating the decoder and overridden
+* when applying it.
+*
+* @see {@link decodeEffect} for input already typed as the schema's `Encoded` type
+*
+* @stability stable
+* @category decoding
+* @since 4.0.0
+*/
+function decodeUnknownEffect(schema, options) {
+	return withParseOptions(run$1(schema.ast), options);
+}
+function withParseOptions(parse, options) {
+	return options === void 0 ? parse : (input, overrides) => parse(input, overrides ? {
+		...options,
+		...overrides
+	} : options);
+}
+var getValue = (value) => {
+	if (value === missing) return fail$4(new InvalidValue());
+	return succeed$1(value);
+};
+/** @internal */
+function run$1(ast) {
+	return runWithCompiler(normalCompiler, ast);
+}
+function parserResult(result, input) {
+	if (isSameExit(result)) return succeed$1(input);
+	if (!effectIsExit(result)) return flatMapEager(result, getValue);
+	return result["~effect/Effect/args"] === missing ? getValue(missing) : result;
+}
+function runWithCompiler(compiler, ast) {
+	let parser;
+	return (input, options) => {
+		return parserResult((parser ??= compiler(ast))(input, options ?? defaultParseOptions), input);
+	};
+}
+function exitToOption(exit) {
+	if (isSuccess(exit)) return some(exit.value);
+	getSchemaIssueOrThrow(exit.cause, "Option adapter can only return none for schema issues");
+	return none();
+}
+function runSync(effect, message) {
+	const exit = runSyncExit(effect);
+	if (isSuccess(exit)) return exit.value;
+	const issue = getSchemaIssueOrThrow(exit.cause, message);
+	throw new Error("Schema validation failed", { cause: issue });
+}
+var constructorDefectMessage = "Constructor adapter can only throw schema issues";
+function throwConstructorDefect(error) {
+	throw new Error(constructorDefectMessage, { cause: die$1(error) });
+}
+function makeConstructorSync(ast) {
+	let entry;
+	return (input, options) => constructSync(entry ??= resolve$1(ast), input, options);
+}
+function constructorParseOptions(options) {
+	return options?.disableChecks ? {
+		...options.parseOptions,
+		disableChecks: true
+	} : options?.parseOptions ?? defaultParseOptions;
+}
+function constructEffect(entry, input, options) {
+	return parserResult(entry.makeEffect(input, options), input);
+}
+function constructSync(entry, input, options) {
+	const parseOptions = constructorParseOptions(options);
+	const make = compilerAdaptersEnabled ? entry.make : void 0;
+	if (make !== void 0 && input !== missing) {
+		let output;
+		try {
+			output = make(input, parseOptions);
+		} catch (error) {
+			throwConstructorDefect(error);
+		}
+		if (output !== invalid && output !== missing) return output;
+	}
+	return runSync(constructEffect(entry, input, parseOptions), constructorDefectMessage);
+}
+var normalCompiler = (ast) => resolve$1(ast).parser;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/make.js
+/** @internal */
+var TypeId$10 = "~effect/Schema/Schema";
+var RebuildOptions = /*#__PURE__*/ Symbol();
+var SchemaProto = {
+	[TypeId$10]: TypeId$10,
+	get make() {
+		const value = make$6(this);
+		Object.defineProperty(this, "make", {
+			value,
+			enumerable: true
+		});
+		return value;
+	},
+	get makeEffect() {
+		const value = makeEffect(this);
+		Object.defineProperty(this, "makeEffect", {
+			value,
+			enumerable: true
+		});
+		return value;
+	},
+	get makeOption() {
+		const value = makeOption(this);
+		Object.defineProperty(this, "makeOption", {
+			value,
+			enumerable: true
+		});
+		return value;
+	},
+	pipe() {
+		return pipeArguments(this, arguments);
+	},
+	annotate(annotations) {
+		return this.rebuild(annotate(this.ast, annotations));
+	},
+	annotateKey(annotations) {
+		return this.rebuild(annotateKey(this.ast, annotations));
+	},
+	check(...checks) {
+		return this.rebuild(appendChecks(this.ast, checks));
+	},
+	rebuild(ast) {
+		return make$5(ast, this[RebuildOptions]);
+	}
+};
+/** @internal */
+function make$5(ast, options) {
+	function Schema() {}
+	const self = Object.setPrototypeOf(Schema, SchemaProto);
+	if (options && (Object.hasOwn(options, "name") || Object.hasOwn(options, "length") || Object.hasOwn(options, "__proto__"))) Object.defineProperties(self, Object.getOwnPropertyDescriptors({ ...options }));
+	else Object.assign(self, options);
+	self[RebuildOptions] = options;
+	self.ast = ast;
+	return self;
+}
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/toCodec.js
+function makeCodecDerivation(step, options) {
+	const deriveBody = memoize((owner) => {
+		const body = replaceContext(owner, void 0);
+		const out = step(body, recur);
+		return out === body ? null : out;
+	});
+	const recur = applyToSelfOrLastLinkEncodingIdempotent((ast) => {
+		const derived = deriveBody(getContextOwner(ast));
+		if (derived === null) return ast;
+		const out = replaceContext(derived, ast.context);
+		return ast.context === void 0 ? out : replaceContextLastLink(out, withoutConstructorDefault(ast.context));
+	}, options);
+	return recur;
+}
+function withoutConstructorDefault(context) {
+	return context.constructorDefault === void 0 ? context : new Context(context.isOptional, context.isMutable, void 0, context.annotations);
+}
+function validateCanonicalObjectPropertyNames(ast) {
+	if (ast.propertySignatures.some((ps) => typeof ps.name !== "string")) throw new globalThis.Error("Objects property names must be strings", { cause: ast });
+}
+function makeReorder(getPriority) {
+	return (types) => {
+		const sortedTypes = [...types].sort((a, b) => getPriority(toEncoded(a)) - getPriority(toEncoded(b)));
+		if (!sortedTypes.some((ast, index) => ast !== types[index])) return types;
+		return sortedTypes;
+	};
+}
+/** @internal */
+function toCodecStringTree$1(schema) {
+	return make$5(toCodecStringTreeAST(schema.ast), { schema });
+}
+var toStringTreeReorder = /*#__PURE__*/ makeReorder((ast) => {
+	switch (ast._tag) {
+		case "Null":
+		case "Boolean":
+		case "Number":
+		case "BigInt":
+		case "Symbol":
+		case "UniqueSymbol": return 0;
+		default: return 1;
+	}
+});
+function toCodecStringTreeASTStep(ast, recur, onMissingAnnotation) {
+	switch (ast._tag) {
+		case "Declaration": {
+			const typeParameters = ast.typeParameters.map((tp) => make$5(recur(toEncoded(tp))));
+			const getStringTreeLink = ast.annotations?.toCodecStringTree;
+			if (isFunction(getStringTreeLink)) {
+				const link = getStringTreeLink(typeParameters);
+				if (link === void 0) return ast;
+				return replaceEncoding(ast, [mapLink(link, recur)]);
+			}
+			const getJsonLink = ast.annotations?.toCodecJson;
+			const jsonLink = isFunction(getJsonLink) ? getJsonLink(typeParameters) : void 0;
+			const getLink = jsonLink === void 0 ? ast.annotations?.toCodec : void 0;
+			const link = jsonLink ?? (isFunction(getLink) ? getLink(typeParameters) : void 0);
+			return link === void 0 ? onMissingAnnotation(ast) : replaceEncoding(ast, [mapLink(link, recur)]);
+		}
+		case "Null": return replaceEncoding(ast, [nullToString]);
+		case "Boolean": return replaceEncoding(ast, [booleanToString]);
+		case "Unknown":
+		case "ObjectKeyword": return replaceEncoding(ast, [unknownToStringTree]);
+		case "Enum":
+		case "Number":
+		case "Literal":
+		case "UniqueSymbol":
+		case "Symbol":
+		case "BigInt": return ast.toCodecStringTree();
+		case "Objects":
+			validateCanonicalObjectPropertyNames(ast);
+			return ast.recur(recur, parameterFromString);
+		case "Union": {
+			const sortedTypes = toStringTreeReorder(ast.types);
+			if (sortedTypes !== ast.types) return new Union$1(sortedTypes, ast.options, ast.annotations, ast.checks, ast.encoding, ast.context, ast.encodingChecks).recur(recur);
+			return ast.recur(recur);
+		}
+		case "Arrays":
+		case "Suspend": return ast.recur(recur);
+	}
+	return ast;
+}
+var nullToString = /*#__PURE__*/ new Link(/*#__PURE__*/ new Literal$1("null"), /*#__PURE__*/ new Transformation(/*#__PURE__*/ transform$1(() => null), /*#__PURE__*/ transform$1(() => "null")));
+var booleanToString = /*#__PURE__*/ new Link(/*#__PURE__*/ new Union$1([/*#__PURE__*/ new Literal$1("true"), /*#__PURE__*/ new Literal$1("false")]), /*#__PURE__*/ new Transformation(/*#__PURE__*/ transform$1((s) => s === "true"), /*#__PURE__*/ String$4()));
+var arrayFromSingleTransformation = /*#__PURE__*/ new Transformation(/*#__PURE__*/ transform$1((input) => typeof input === "string" ? [input] : input), /*#__PURE__*/ passthrough$1());
+var isCodecArrayFromSingleLink = (link) => link.transformation === arrayFromSingleTransformation;
+var toCodecStringTreeAST = /*#__PURE__*/ makeCodecDerivation((ast, recur) => toCodecStringTreeASTStep(ast, recur, (ast) => {
+	throw new globalThis.Error("Missing structural codec for StringTree", { cause: ast });
+}), { stopAt: isCodecArrayFromSingleLink });
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schemaError.js
+var SchemaErrorTypeId = "~effect/Schema/SchemaError";
+({ ...BaseProto });
+({ ...BaseProto });
+({ ...BaseProto });
+({ ...BaseProto });
+({ ...BaseProto });
+({ ...BaseProto });
+({ ...BaseProto });
+({ ...BaseProto });
+/**
+* Error thrown or returned when schema decoding or encoding fails.
+*
+* **Details**
+*
+* The `issue` field contains a structured {@link SchemaIssue.Issue} tree describing
+* every validation failure, including the path to the problematic value and
+* the expected type or constraint. The `message` field renders the issue tree
+* with the default formatter.
+*
+* **Gotchas**
+*
+* Parsing with `reportInput: true` adds an enumerable `input` field to
+* value-bearing issues. Built-in messages may include reported input, and
+* custom annotations or messages are not sanitized.
+*
+* **Example** (Inspecting a SchemaError)
+*
+* ```ts import.meta.vitest
+* import { Result, Schema } from "effect"
+*
+* const result = Schema.decodeUnknownResult(Schema.Number)("not a number")
+* const message = Result.isFailure(result) ? result.failure.message : ""
+* message // => "Expected number"
+* ```
+*
+* @see {@link isSchemaError} for narrowing unknown values
+* @stability stable
+* @category errors
+* @since 4.0.0
+*/
+var SchemaError = class extends (/*#__PURE__*/ TaggedError("SchemaError")) {
+	[SchemaErrorTypeId] = SchemaErrorTypeId;
+	constructor(issue) {
+		const stackTraceLimit = getStackTraceLimit();
+		setStackTraceLimit(0);
+		try {
+			super({ issue });
+		} finally {
+			setStackTraceLimit(stackTraceLimit);
+		}
+	}
+	get message() {
+		return defaultFormatter(this.issue);
+	}
+	toJSON() {
+		return {
+			_tag: this._tag,
+			message: this.message
+		};
+	}
+	[NodeInspectSymbol]() {
+		return this.toJSON();
+	}
+	toString() {
+		return `SchemaError(${this.message})`;
+	}
+};
+/**
+* Creates a schema from an AST (Abstract Syntax Tree) node.
+*
+* **Details**
+*
+* This is the fundamental constructor for all schemas in the Effect Schema
+* library. It takes an AST node and wraps it in a fully-typed schema that
+* preserves all type information and provides the complete schema API.
+*
+* The `make` function is used internally to create all primitive schemas like
+* `String`, `Number`, `Boolean`, etc., as well as more complex schemas. It's
+* the bridge between the untyped AST representation and the strongly-typed
+* schema.
+*
+* @stability stable
+* @category constructors
+* @since 3.10.0
+*/
+var make$4 = make$5;
+/**
+* Schema for `string` values. Validates that the input is `typeof` `"string"`.
+*
+* @stability stable
+* @category schemas
+* @since 4.0.0
+*/
+var String$2 = /*#__PURE__*/ make$4(string);
+globalThis.RegExp;
+globalThis.URL;
+globalThis.File;
+globalThis.URLSearchParams;
+globalThis.Uint8Array;
+/**
+* Converts a schema to the StringTree canonical codec, where every leaf value
+* becomes a string while preserving the original structure.
+*
+* **Details**
+*
+* Derivation does not run transformations. Annotation links may be asynchronous,
+* may fail, and may use optional services; the consuming parser chooses the
+* execution and failure handling. Links cannot require services not declared by
+* the input schema because hooks do not widen the returned service types.
+*
+* **Gotchas**
+*
+* Declarations must provide a structural `toCodecStringTree`, `toCodecJson`, or
+* `toCodec` encoding. A callback can return `undefined` when the declaration is
+* already in canonical StringTree form.
+*
+* @stability stable
+* @category converting
+* @since 4.0.0
+*/
+var toCodecStringTree = toCodecStringTree$1;
+var ChannelProto = {
+	["~effect/Channel"]: {
+		_Env: identity,
+		_InErr: identity,
+		_InElem: identity,
+		_OutErr: identity,
+		_OutElem: identity
+	},
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+/**
+* Creates a `Channel` from a transformation function that operates on upstream pulls.
+*
+* **Example** (Creating channels from transforms)
+*
+* ```ts import.meta.vitest
+* import { Channel, Effect } from "effect"
+*
+* const channel = Channel.fromTransform((upstream, scope) =>
+*   Effect.succeed(upstream)
+* )
+* await Effect.runPromise(Channel.runCollect(channel)) // => []
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromTransform$1 = (transform) => {
+	const self = Object.create(ChannelProto);
+	self.transform = (upstream, scope) => catchCause(transform(upstream, scope), (cause) => succeed$1(failCause(cause)));
+	return self;
+};
+/**
+* Creates a `Channel` from an `Effect` that produces a `Pull`.
+*
+* **Example** (Creating channels from pulls)
+*
+* ```ts import.meta.vitest
+* import { Cause, Channel, Effect } from "effect"
+*
+* const channel = Channel.fromPull(Effect.sync(() => {
+*   let emitted = false
+*   return Effect.suspend(() => {
+*     if (emitted) return Cause.done()
+*     emitted = true
+*     return Effect.succeed(42)
+*   })
+* }))
+* await Effect.runPromise(Channel.runCollect(channel)) // => [42]
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromPull = (effect) => fromTransform$1((_, __) => effect);
+/**
+* Constructs a channel that fails immediately with the specified error.
+*
+* **Example** (Failing with an error)
+*
+* ```ts import.meta.vitest
+* import { Channel, Effect, Exit } from "effect"
+*
+* const failedChannel = Channel.fail("Something went wrong")
+* Effect.runSync(Effect.exit(Channel.runCollect(failedChannel))) // => Exit.fail("Something went wrong")
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var fail$2 = (error) => fromPull(succeed$1(fail$4(error)));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/PlatformError.js
+/**
+* Normalized errors for platform APIs.
+*
+* Platform services such as file systems, terminals, and sockets use
+* `PlatformError` to report host-level failures in a consistent shape. The
+* wrapper records whether the problem came from an invalid argument or from the
+* operating system, while preserving useful details such as the module, method,
+* path, descriptor, description, and original cause when available.
+*
+* @stability unstable
+* @since 4.0.0
+*/
+var TypeId$6 = "~effect/PlatformError";
+/**
+* Error data for an invalid argument passed to a platform API.
+*
+* **When to use**
+*
+* Use when you need to model caller input rejected before a platform operation
+* runs, including invalid-argument reason data.
+*
+* **Details**
+*
+* The error records the module and method that rejected the argument, with an
+* optional description and cause. It is usually wrapped in `PlatformError`.
+*
+* @see {@link badArgument} for creating a wrapped `PlatformError` whose reason is `BadArgument`
+* @see {@link SystemError} for failures reported by the host platform or operating system
+* @see {@link PlatformError} for the wrapper used by most platform APIs
+*
+* @stability unstable
+* @category errors
+* @since 4.0.0
+*/
+var BadArgument = class extends (/*#__PURE__*/ TaggedError("BadArgument")) {
+	/**
+	* Formats the module, method, and optional description that rejected the argument.
+	*
+	* **When to use**
+	*
+	* Use to read the formatted error message for a rejected platform argument.
+	*
+	* @since 4.0.0
+	*/
+	get message() {
+		return `${this.module}.${this.method}${this.description ? `: ${this.description}` : ""}`;
+	}
+};
+/**
+* Error data for a platform or system operation failure.
+*
+* **When to use**
+*
+* Use when you need normalized reason data for a platform or system operation
+* failure, including the operation details.
+*
+* **Details**
+*
+* The error records a normalized `_tag`, the module and method that failed,
+* and optional details such as the syscall, path or descriptor, description,
+* and original cause. It is usually wrapped in `PlatformError`.
+*
+* @see {@link systemError} for creating the usual `PlatformError` wrapper from this reason data
+* @see {@link BadArgument} for platform API failures caused by rejected caller input before an operation runs
+* @see {@link SystemErrorTag} for the normalized tag values stored in `_tag`
+*
+* @stability unstable
+* @category errors
+* @since 4.0.0
+*/
+var SystemError = class extends Error$1 {
+	/**
+	* Formats the normalized system error tag with operation and path details.
+	*
+	* **When to use**
+	*
+	* Use to read the formatted error message for a normalized system failure.
+	*
+	* @since 4.0.0
+	*/
+	get message() {
+		return `${this._tag}: ${this.module}.${this.method}${this.pathOrDescriptor !== void 0 ? ` (${this.pathOrDescriptor})` : ""}${this.description ? `: ${this.description}` : ""}`;
+	}
+};
+/**
+* Tagged error used by platform APIs to report either invalid arguments or
+* system-level failures.
+*
+* **When to use**
+*
+* Use as the shared error type for platform APIs that expose invalid arguments
+* and host or operating-system failures through a single `Effect` error
+* channel.
+*
+* **Details**
+*
+* The `reason` field contains the underlying `BadArgument` or `SystemError`.
+* When that reason has a cause, the cause is preserved on the wrapper.
+*
+* @see {@link BadArgument} for invalid inputs rejected before an operation runs
+* @see {@link SystemError} for failures reported by the host platform or operating system
+* @see {@link badArgument} for creating this wrapper from rejected caller input
+* @see {@link systemError} for creating this wrapper from a host or operating-system failure
+*
+* @stability unstable
+* @category errors
+* @since 4.0.0
+*/
+var PlatformError = class extends (/*#__PURE__*/ TaggedError("PlatformError")) {
+	constructor(reason) {
+		if ("cause" in reason) super({
+			reason,
+			cause: reason.cause
+		});
+		else super({ reason });
+	}
+	/**
+	* Marks this value as a platform error wrapper for runtime guards.
+	*
+	* **When to use**
+	*
+	* Use to identify `PlatformError` values through their runtime type marker.
+	*
+	* @since 4.0.0
+	*/
+	[TypeId$6] = TypeId$6;
+	get message() {
+		return this.reason.message;
+	}
+};
+/**
+* Creates a `PlatformError` whose reason is a `SystemError`.
+*
+* **When to use**
+*
+* Use to adapt an operating-system or platform failure into the normalized
+* platform error model.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var systemError = (options) => new PlatformError(new SystemError(options));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stream.js
+var TypeId$5 = "~effect/Stream";
+var streamVariance = {
+	_R: identity,
+	_E: identity,
+	_A: identity
+};
+var Stream = function(channel) {
+	this.channel = channel;
+};
+Stream.prototype = {
+	[TypeId$5]: streamVariance,
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+/** @internal */
+var fromChannel$1 = (channel) => new Stream(channel);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Sink.js
+var TypeId$4 = "~effect/Sink";
+var sinkVariance = {
+	_A: identity,
+	_In: identity,
+	_L: identity,
+	_E: identity,
+	_R: identity
+};
+var SinkProto = {
+	[TypeId$4]: sinkVariance,
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+/**
+* Creates a `Sink` from a low-level transform function.
+*
+* **Details**
+*
+* The transform receives the upstream pull of non-empty input arrays and the
+* active scope, and returns an effect that completes with the sink's `End`
+* value.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromTransform = (transform) => {
+	const self = Object.create(SinkProto);
+	self.transform = transform;
+	return self;
+};
+/**
+* Creates a sink that ignores upstream input and completes from an effect that
+* already returns an `End`.
+*
+* **When to use**
+*
+* Use when you need to create a sink from an effect that returns both the sink
+* result value and optional leftovers.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromEffectEnd = (effect) => fromTransform(() => effect);
+/**
+* A sink that always fails with the specified error.
+*
+* **Example** (Failing with an error)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit, Sink, Stream } from "effect"
+*
+* // Create a sink that always fails
+* const sink = Sink.fail("Sink failed")
+*
+* // Use it with a stream
+* const stream = Stream.make(1, 2, 3)
+* await Effect.runPromiseExit(Stream.run(stream, sink)) // => Exit.fail("Sink failed")
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var fail$1 = (e) => fromEffectEnd(fail$4(e));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Stream.js
+/**
+* Creates a stream from a array-emitting `Channel`.
+*
+* **Example** (Creating a stream from an array-emitting channel)
+*
+* ```ts import.meta.vitest
+* import { Channel, Effect, Stream } from "effect"
+*
+* const channel = Channel.succeed([1, 2, 3] as const)
+* const stream = Stream.fromChannel(channel)
+* await Effect.runPromise(Stream.runCollect(stream)) // => [1, 2, 3]
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var fromChannel = fromChannel$1;
+/**
+* Terminates with the specified error.
+*
+* **Example** (Failing a stream)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit, Stream } from "effect"
+*
+* await Effect.runPromise(Effect.exit(Stream.runCollect(Stream.fail("Uh oh!")))) // => Exit.fail("Uh oh!")
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var fail = (error) => fromChannel(fail$2(error));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/FileSystem.js
+var TypeId$3 = "~effect/FileSystem";
+/**
+* Service tag for platform file-system operations.
+*
+* **When to use**
+*
+* Use to access or provide operations for files, directories, permissions,
+* streams, and sinks through the Effect context.
+*
+* **Details**
+*
+* This key is used to provide and access the FileSystem service in the Effect context.
+*
+* **Example** (Accessing and providing FileSystem)
+*
+* ```ts import.meta.vitest
+* import { Effect, FileSystem } from "effect"
+*
+* const customFs = FileSystem.makeNoop({
+*   exists: () => Effect.succeed(true),
+*   readFileString: () => Effect.succeed("contents")
+* })
+*
+* // Access the FileSystem service
+* const program = Effect.gen(function*() {
+*   const fs = yield* FileSystem.FileSystem
+*
+*   const exists = yield* fs.exists("./data.txt")
+*   return exists ? yield* fs.readFileString("./data.txt") : undefined
+* })
+*
+* const withCustomFs = Effect.provideService(
+*   program,
+*   FileSystem.FileSystem,
+*   customFs
+* )
+* Effect.runSync(withCustomFs) // => "contents"
+* ```
+*
+* @stability unstable
+* @category services
+* @since 4.0.0
+*/
+var FileSystem = /*#__PURE__*/ Service("effect/FileSystem");
+var notFound = (method, path) => systemError({
+	module: "FileSystem",
+	method,
+	_tag: "NotFound",
+	description: "No such file or directory",
+	pathOrDescriptor: path
+});
+/**
+* Creates a stub `FileSystem` implementation for tests.
+*
+* **Details**
+*
+* By default, `exists` returns `false`, `remove` succeeds, many file operations
+* fail with `PlatformError` `NotFound`, and temporary-directory/file operations
+* die as not implemented. Pass method overrides to provide the behavior needed
+* by a specific test without touching the real file system.
+*
+* **Example** (Creating a no-op FileSystem)
+*
+* ```ts import.meta.vitest
+* import { Effect, FileSystem, PlatformError } from "effect"
+*
+* // Create a test filesystem that only allows reading specific files
+* const testFs = FileSystem.makeNoop({
+*   readFileString: (path) => {
+*     if (path === "test-config.json") {
+*       return Effect.succeed("{\"test\": true}")
+*     }
+*     return Effect.fail(
+*       PlatformError.systemError({
+*         _tag: "NotFound",
+*         module: "FileSystem",
+*         method: "readFileString",
+*         description: "File not found",
+*         pathOrDescriptor: path
+*       })
+*     )
+*   },
+*   exists: (path) => Effect.succeed(path === "test-config.json")
+* })
+*
+* // Use in tests
+* const program = Effect.gen(function*() {
+*   const content = yield* testFs.readFileString("test-config.json")
+*   return content
+* })
+*
+* // Test with the no-op filesystem
+* const testProgram = Effect.provideService(
+*   program,
+*   FileSystem.FileSystem,
+*   testFs
+* )
+* Effect.runSync(testProgram) // => "{\"test\": true}"
+* ```
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var makeNoop = (fileSystem) => FileSystem.of({
+	[TypeId$3]: TypeId$3,
+	access(path) {
+		return fail$4(notFound("access", path));
+	},
+	chmod(path) {
+		return fail$4(notFound("chmod", path));
+	},
+	chown(path) {
+		return fail$4(notFound("chown", path));
+	},
+	copy(path) {
+		return fail$4(notFound("copy", path));
+	},
+	copyFile(path) {
+		return fail$4(notFound("copyFile", path));
+	},
+	glob(_, options) {
+		return fail$4(notFound("glob", options?.root ?? "."));
+	},
+	exists() {
+		return succeed$1(false);
+	},
+	link(path) {
+		return fail$4(notFound("link", path));
+	},
+	lstat(path) {
+		return fail$4(notFound("lstat", path));
+	},
+	makeDirectory() {
+		return die("not implemented");
+	},
+	makeTempDirectory() {
+		return die("not implemented");
+	},
+	makeTempDirectoryScoped() {
+		return die("not implemented");
+	},
+	makeTempFile() {
+		return die("not implemented");
+	},
+	makeTempFileScoped() {
+		return die("not implemented");
+	},
+	open(path) {
+		return fail$4(notFound("open", path));
+	},
+	readDirectory(path) {
+		return fail$4(notFound("readDirectory", path));
+	},
+	readDirectoryEntries(path) {
+		return fail$4(notFound("readDirectoryEntries", path));
+	},
+	readFile(path) {
+		return fail$4(notFound("readFile", path));
+	},
+	readFileString(path) {
+		return fail$4(notFound("readFileString", path));
+	},
+	readLink(path) {
+		return fail$4(notFound("readLink", path));
+	},
+	realPath(path) {
+		return fail$4(notFound("realPath", path));
+	},
+	remove() {
+		return void_;
+	},
+	rename(oldPath) {
+		return fail$4(notFound("rename", oldPath));
+	},
+	sink(path) {
+		return fail$1(notFound("sink", path));
+	},
+	stat(path) {
+		return fail$4(notFound("stat", path));
+	},
+	stream(path) {
+		return fail(notFound("stream", path));
+	},
+	symlink(fromPath) {
+		return fail$4(notFound("symlink", fromPath));
+	},
+	truncate(path) {
+		return fail$4(notFound("truncate", path));
+	},
+	utimes(path) {
+		return fail$4(notFound("utimes", path));
+	},
+	watch(path) {
+		return fail(notFound("watch", path));
+	},
+	writeFile(path) {
+		return fail$4(notFound("writeFile", path));
+	},
+	writeFileString(path) {
+		return fail$4(notFound("writeFileString", path));
+	},
+	...fileSystem
+});
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Path.js
+/**
+* Provides path operations through the Effect environment.
+*
+* The `Path` service works with file system paths without tying code to one
+* concrete platform module. It exposes common operations such as joining,
+* normalizing, parsing, formatting, resolving, and converting paths to or from
+* file URLs. This module includes the service interface, parsed path type,
+* service tag, runtime marker, and built-in POSIX path layer.
+*
+* @stability unstable
+* @since 4.0.0
+*/
+/**
+* Runtime type identifier used to mark implementations of the `Path` service.
+*
+* **Details**
+*
+* The marker is the exact string stored on `Path` service implementations.
+* Most code should depend on the `Path` service instead of inspecting this
+* value directly.
+*
+* @see {@link layer} for the built-in POSIX `Path` service layer
+*
+* @stability unstable
+* @category type IDs
+* @since 4.0.0
+*/
+var TypeId$2 = "~effect/Path";
+/**
+* Service tag for accessing the current `Path` implementation.
+*
+* **When to use**
+*
+* Use when you need path operations supplied by an effect's environment.
+*
+* **Example** (Providing a custom Path service)
+*
+* ```ts import.meta.vitest
+* import { Effect, Layer, Path } from "effect"
+*
+* // Create a custom path implementation
+* const customPath = Path.make({
+*   sep: "/",
+*   basename: (path: string, suffix?: string) => {
+*     const base = path.split("/").pop() || ""
+*     return suffix && base.endsWith(suffix)
+*       ? base.slice(0, -suffix.length)
+*       : base
+*   },
+*   dirname: (path: string) => path.split("/").slice(0, -1).join("/") || "/",
+*   extname: (path: string) => {
+*     const match = path.match(/\.[^.]*$/)
+*     return match ? match[0] : ""
+*   },
+*   format: (pathObject) => {
+*     const dir = pathObject.dir || ""
+*     const name = pathObject.name || ""
+*     const ext = pathObject.ext || ""
+*     return dir ? `${dir}/${name}${ext}` : `${name}${ext}`
+*   },
+*   fromFileUrl: (url: URL) => Effect.succeed(url.pathname),
+*   isAbsolute: (path: string) => path.startsWith("/"),
+*   join: (...paths: ReadonlyArray<string>) => paths.join("/"),
+*   normalize: (path: string) => path.replace(/\/+/g, "/"),
+*   parse: (path: string) => ({
+*     root: path.startsWith("/") ? "/" : "",
+*     dir: path.split("/").slice(0, -1).join("/") || "/",
+*     base: path.split("/").pop() || "",
+*     ext: path.match(/\.[^.]*$/)?.[0] || "",
+*     name: path.split("/").pop()?.replace(/\.[^.]*$/, "") || ""
+*   }),
+*   relative: (from: string, to: string) => to.replace(from, ""),
+*   resolve: (...pathSegments: ReadonlyArray<string>) => pathSegments.join("/"),
+*   toFileUrl: (path: string) => Effect.succeed(new URL(`file://${path}`)),
+*   toNamespacedPath: (path: string) => path
+* })
+*
+* // Provide the path service
+* const customPathLayer = Layer.succeed(Path.Path)(customPath)
+*
+* const program = Effect.gen(function*() {
+*   const path = yield* Path.Path
+*   return path.join("home", "user", "file.txt")
+* })
+*
+* // Run with custom path implementation
+* Effect.runSync(Effect.provide(program, customPathLayer)) // => "home/user/file.txt"
+* ```
+*
+* @stability unstable
+* @category services
+* @since 4.0.0
+*/
+var Path = /*#__PURE__*/ Service("effect/Path");
+/**
+* Creates a `Path` service from platform path operations.
+*
+* **When to use**
+*
+* Use to build a `Path` implementation, such as a platform layer or a test
+* double, without implementing the operations that can be derived from the
+* others.
+*
+* **Details**
+*
+* Adds the `Path` type marker and derives `resolveWithin` from the provided
+* `parse`, `resolve`, `relative`, `isAbsolute`, and `sep`, so containment
+* follows the same platform rules as those operations.
+*
+* @see {@link layer} for the built-in POSIX `Path` service layer
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var make$3 = (impl) => Path.of({
+	...impl,
+	[TypeId$2]: TypeId$2,
+	resolveWithin(root, input) {
+		if (impl.parse(input).root !== "") return none();
+		const base = impl.resolve(root);
+		const candidate = impl.resolve(base, input);
+		const relative = impl.relative(base, candidate);
+		return relative === ".." || relative.startsWith(`..${impl.sep}`) || impl.isAbsolute(relative) ? none() : some(candidate);
+	}
+});
+/**
+* The following functions are adapted from the Node.js source code:
+* https://github.com/nodejs/node/blob/main/lib/internal/url.js
+*
+* The following license applies to these functions:
+* - MIT
+*/
+function normalizeStringPosix(path, allowAboveRoot) {
+	let res = "";
+	let lastSegmentLength = 0;
+	let lastSlash = -1;
+	let dots = 0;
+	let code;
+	for (let i = 0; i <= path.length; ++i) {
+		if (i < path.length) code = path.charCodeAt(i);
+		else if (code === 47) break;
+		else code = 47;
+		if (code === 47) {
+			if (lastSlash === i - 1 || dots === 1) {} else if (lastSlash !== i - 1 && dots === 2) {
+				if (res.length < 2 || lastSegmentLength !== 2 || res.charCodeAt(res.length - 1) !== 46 || res.charCodeAt(res.length - 2) !== 46) {
+					if (res.length > 2) {
+						const lastSlashIndex = res.lastIndexOf("/");
+						if (lastSlashIndex !== res.length - 1) {
+							if (lastSlashIndex === -1) {
+								res = "";
+								lastSegmentLength = 0;
+							} else {
+								res = res.slice(0, lastSlashIndex);
+								lastSegmentLength = res.length - 1 - res.lastIndexOf("/");
+							}
+							lastSlash = i;
+							dots = 0;
+							continue;
+						}
+					} else if (res.length === 2 || res.length === 1) {
+						res = "";
+						lastSegmentLength = 0;
+						lastSlash = i;
+						dots = 0;
+						continue;
+					}
+				}
+				if (allowAboveRoot) {
+					if (res.length > 0) res += "/..";
+					else res = "..";
+					lastSegmentLength = 2;
+				}
+			} else {
+				if (res.length > 0) res += "/" + path.slice(lastSlash + 1, i);
+				else res = path.slice(lastSlash + 1, i);
+				lastSegmentLength = i - lastSlash - 1;
+			}
+			lastSlash = i;
+			dots = 0;
+		} else if (code === 46 && dots !== -1) ++dots;
+		else dots = -1;
+	}
+	return res;
+}
+function formatExt(ext) {
+	if (!ext) return "";
+	return ext.startsWith(".") ? ext : `.${ext}`;
+}
+function _format(sep, pathObject) {
+	const dir = pathObject.dir || pathObject.root;
+	const base = pathObject.base || (pathObject.name || "") + formatExt(pathObject.ext);
+	if (!dir) return base;
+	if (dir === pathObject.root) return dir + base;
+	return dir + sep + base;
+}
+function fromFileUrl(url) {
+	if (url.protocol !== "file:") return fail$4(new BadArgument({
+		module: "Path",
+		method: "fromFileUrl",
+		description: "URL must be of scheme file"
+	}));
+	else if (url.hostname !== "") return fail$4(new BadArgument({
+		module: "Path",
+		method: "fromFileUrl",
+		description: "Invalid file URL host"
+	}));
+	const pathname = url.pathname;
+	for (let n = 0; n < pathname.length; n++) if (pathname[n] === "%") {
+		const third = pathname.codePointAt(n + 2) | 32;
+		if (pathname[n + 1] === "2" && third === 102) return fail$4(new BadArgument({
+			module: "Path",
+			method: "fromFileUrl",
+			description: "must not include encoded / characters"
+		}));
+	}
+	return try_({
+		try: () => decodeURIComponent(pathname),
+		catch: (cause) => new BadArgument({
+			module: "Path",
+			method: "fromFileUrl",
+			cause
+		})
+	});
+}
+var resolve = function resolve() {
+	let resolvedPath = "";
+	let resolvedAbsolute = false;
+	let cwd = void 0;
+	for (let i = arguments.length - 1; i >= -1 && !resolvedAbsolute; i--) {
+		let path;
+		if (i >= 0) path = arguments[i];
+		else {
+			const process = globalThis.process;
+			if (cwd === void 0 && "process" in globalThis && typeof process === "object" && process !== null && typeof process.cwd === "function") cwd = process.cwd();
+			path = cwd;
+		}
+		if (path.length === 0) continue;
+		resolvedPath = path + "/" + resolvedPath;
+		resolvedAbsolute = path.charCodeAt(0) === 47;
+	}
+	resolvedPath = normalizeStringPosix(resolvedPath, !resolvedAbsolute);
+	if (resolvedAbsolute) {
+		if (resolvedPath.length > 0) return "/" + resolvedPath;
+		else return "/";
+	} else if (resolvedPath.length > 0) return resolvedPath;
+	else return ".";
+};
+var CHAR_FORWARD_SLASH = 47;
+function toFileUrl(filepath) {
+	const outURL = new URL("file://");
+	let resolved = resolve(filepath);
+	if (filepath.charCodeAt(filepath.length - 1) === CHAR_FORWARD_SLASH && resolved[resolved.length - 1] !== "/") resolved += "/";
+	outURL.pathname = encodePathChars(resolved);
+	return succeed$1(outURL);
+}
+var percentRegExp = /%/g;
+var backslashRegExp = /\\/g;
+var newlineRegExp = /\n/g;
+var carriageReturnRegExp = /\r/g;
+var tabRegExp = /\t/g;
+function encodePathChars(filepath) {
+	if (filepath.includes("%")) filepath = filepath.replace(percentRegExp, "%25");
+	if (filepath.includes("\\")) filepath = filepath.replace(backslashRegExp, "%5C");
+	if (filepath.includes("\n")) filepath = filepath.replace(newlineRegExp, "%0A");
+	if (filepath.includes("\r")) filepath = filepath.replace(carriageReturnRegExp, "%0D");
+	if (filepath.includes("	")) filepath = filepath.replace(tabRegExp, "%09");
+	return filepath;
+}
+var posixImpl = /*#__PURE__*/ make$3({
+	resolve,
+	normalize(path) {
+		if (path.length === 0) return ".";
+		const isAbsolute = path.charCodeAt(0) === 47;
+		const trailingSeparator = path.charCodeAt(path.length - 1) === 47;
+		path = normalizeStringPosix(path, !isAbsolute);
+		if (path.length === 0 && !isAbsolute) path = ".";
+		if (path.length > 0 && trailingSeparator) path += "/";
+		if (isAbsolute) return "/" + path;
+		return path;
+	},
+	isAbsolute(path) {
+		return path.length > 0 && path.charCodeAt(0) === 47;
+	},
+	join() {
+		if (arguments.length === 0) return ".";
+		let joined;
+		for (let i = 0; i < arguments.length; ++i) {
+			const arg = arguments[i];
+			if (arg.length > 0) {
+				if (joined === void 0) joined = arg;
+				else joined += "/" + arg;
+			}
+		}
+		if (joined === void 0) return ".";
+		return posixImpl.normalize(joined);
+	},
+	relative(from, to) {
+		if (from === to) return "";
+		from = posixImpl.resolve(from);
+		to = posixImpl.resolve(to);
+		if (from === to) return "";
+		let fromStart = 1;
+		for (; fromStart < from.length; ++fromStart) if (from.charCodeAt(fromStart) !== 47) break;
+		const fromEnd = from.length;
+		const fromLen = fromEnd - fromStart;
+		let toStart = 1;
+		for (; toStart < to.length; ++toStart) if (to.charCodeAt(toStart) !== 47) break;
+		const toLen = to.length - toStart;
+		const length = fromLen < toLen ? fromLen : toLen;
+		let lastCommonSep = -1;
+		let i = 0;
+		for (; i <= length; ++i) {
+			if (i === length) {
+				if (toLen > length) {
+					if (to.charCodeAt(toStart + i) === 47) return to.slice(toStart + i + 1);
+					else if (i === 0) return to.slice(toStart + i);
+				} else if (fromLen > length) {
+					if (from.charCodeAt(fromStart + i) === 47) lastCommonSep = i;
+					else if (i === 0) lastCommonSep = 0;
+				}
+				break;
+			}
+			const fromCode = from.charCodeAt(fromStart + i);
+			if (fromCode !== to.charCodeAt(toStart + i)) break;
+			else if (fromCode === 47) lastCommonSep = i;
+		}
+		let out = "";
+		for (i = fromStart + lastCommonSep + 1; i <= fromEnd; ++i) if (i === fromEnd || from.charCodeAt(i) === 47) {
+			if (out.length === 0) out += "..";
+			else out += "/..";
+		}
+		if (out.length > 0) return out + to.slice(toStart + lastCommonSep);
+		else {
+			toStart += lastCommonSep;
+			if (to.charCodeAt(toStart) === 47) ++toStart;
+			return to.slice(toStart);
+		}
+	},
+	dirname(path) {
+		if (path.length === 0) return ".";
+		let code = path.charCodeAt(0);
+		const hasRoot = code === 47;
+		let end = -1;
+		let matchedSlash = true;
+		for (let i = path.length - 1; i >= 1; --i) {
+			code = path.charCodeAt(i);
+			if (code === 47) {
+				if (!matchedSlash) {
+					end = i;
+					break;
+				}
+			} else matchedSlash = false;
+		}
+		if (end === -1) return hasRoot ? "/" : ".";
+		if (hasRoot && end === 1) return "//";
+		return path.slice(0, end);
+	},
+	basename(path, ext) {
+		let start = 0;
+		let end = -1;
+		let matchedSlash = true;
+		let i;
+		if (ext !== void 0 && ext.length > 0 && ext.length <= path.length) {
+			if (ext.length === path.length && ext === path) return "";
+			let extIdx = ext.length - 1;
+			let firstNonSlashEnd = -1;
+			for (i = path.length - 1; i >= 0; --i) {
+				const code = path.charCodeAt(i);
+				if (code === 47) {
+					if (!matchedSlash) {
+						start = i + 1;
+						break;
+					}
+				} else {
+					if (firstNonSlashEnd === -1) {
+						matchedSlash = false;
+						firstNonSlashEnd = i + 1;
+					}
+					if (extIdx >= 0) {
+						if (code === ext.charCodeAt(extIdx)) {
+							if (--extIdx === -1) end = i;
+						} else {
+							extIdx = -1;
+							end = firstNonSlashEnd;
+						}
+					}
+				}
+			}
+			if (start === end) end = firstNonSlashEnd;
+			else if (end === -1) end = path.length;
+			return path.slice(start, end);
+		} else {
+			for (i = path.length - 1; i >= 0; --i) if (path.charCodeAt(i) === 47) {
+				if (!matchedSlash) {
+					start = i + 1;
+					break;
+				}
+			} else if (end === -1) {
+				matchedSlash = false;
+				end = i + 1;
+			}
+			if (end === -1) return "";
+			return path.slice(start, end);
+		}
+	},
+	extname(path) {
+		let startDot = -1;
+		let startPart = 0;
+		let end = -1;
+		let matchedSlash = true;
+		let preDotState = 0;
+		for (let i = path.length - 1; i >= 0; --i) {
+			const code = path.charCodeAt(i);
+			if (code === 47) {
+				if (!matchedSlash) {
+					startPart = i + 1;
+					break;
+				}
+				continue;
+			}
+			if (end === -1) {
+				matchedSlash = false;
+				end = i + 1;
+			}
+			if (code === 46) {
+				if (startDot === -1) startDot = i;
+				else if (preDotState !== 1) preDotState = 1;
+			} else if (startDot !== -1) preDotState = -1;
+		}
+		if (startDot === -1 || end === -1 || preDotState === 0 || preDotState === 1 && startDot === end - 1 && startDot === startPart + 1) return "";
+		return path.slice(startDot, end);
+	},
+	format: function format(pathObject) {
+		if (pathObject === null || typeof pathObject !== "object") throw new TypeError("The \"pathObject\" argument must be of type Object. Received type " + typeof pathObject);
+		return _format("/", pathObject);
+	},
+	parse(path) {
+		const ret = {
+			root: "",
+			dir: "",
+			base: "",
+			ext: "",
+			name: ""
+		};
+		if (path.length === 0) return ret;
+		let code = path.charCodeAt(0);
+		const isAbsolute = code === 47;
+		let start;
+		if (isAbsolute) {
+			ret.root = "/";
+			start = 1;
+		} else start = 0;
+		let startDot = -1;
+		let startPart = 0;
+		let end = -1;
+		let matchedSlash = true;
+		let i = path.length - 1;
+		let preDotState = 0;
+		for (; i >= start; --i) {
+			code = path.charCodeAt(i);
+			if (code === 47) {
+				if (!matchedSlash) {
+					startPart = i + 1;
+					break;
+				}
+				continue;
+			}
+			if (end === -1) {
+				matchedSlash = false;
+				end = i + 1;
+			}
+			if (code === 46) {
+				if (startDot === -1) startDot = i;
+				else if (preDotState !== 1) preDotState = 1;
+			} else if (startDot !== -1) preDotState = -1;
+		}
+		if (startDot === -1 || end === -1 || preDotState === 0 || preDotState === 1 && startDot === end - 1 && startDot === startPart + 1) {
+			if (end !== -1) {
+				if (startPart === 0 && isAbsolute) ret.base = ret.name = path.slice(1, end);
+				else ret.base = ret.name = path.slice(startPart, end);
+			}
+		} else {
+			if (startPart === 0 && isAbsolute) {
+				ret.name = path.slice(1, startDot);
+				ret.base = path.slice(1, end);
+			} else {
+				ret.name = path.slice(startPart, startDot);
+				ret.base = path.slice(startPart, end);
+			}
+			ret.ext = path.slice(startDot, end);
+		}
+		if (startPart > 0) ret.dir = path.slice(0, startPart - 1);
+		else if (isAbsolute) ret.dir = "/";
+		return ret;
+	},
+	sep: "/",
+	fromFileUrl,
+	toFileUrl,
+	toNamespacedPath: identity
+});
+/**
+* Layer that provides the built-in POSIX `Path` implementation.
+*
+* **When to use**
+*
+* Use when you need an effect that requires the `Path` service to run with the
+* built-in POSIX path implementation.
+*
+* **Details**
+*
+* The layer provides a static service whose separator is `/` and whose
+* operations use POSIX path semantics.
+*
+* @see {@link Path} for accessing the `Path` service from an effect
+*
+* @stability unstable
+* @category layers
+* @since 4.0.0
+*/
+var layer = /*#__PURE__*/ succeed$2(Path)(posixImpl);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/ConfigProvider.js
+/**
+* Data sources used by `Config` to load raw configuration values. A
+* `ConfigProvider` reads paths from places such as environment variables,
+* JavaScript objects, `.env` contents, or directories, and returns a uniform
+* `Node` shape that config schemas can decode. The module also includes helpers
+* for composing providers, changing paths, and installing providers through
+* layers.
+*
+* @stability stable
+* @since 4.0.0
+*/
+/**
+* Creates a `Value` node representing a terminal string leaf.
+*
+* **When to use**
+*
+* Use when building nodes inside a custom `ConfigProvider`'s `get`
+* callback.
+*
+* **Details**
+*
+* The function returns a new plain object.
+*
+* **Example** (Creating a value node)
+*
+* ```ts import.meta.vitest
+* import { ConfigProvider } from "effect"
+*
+* ConfigProvider.makeValue("3000") // => { _tag: "Value", value: "3000" }
+* ```
+*
+* @see {@link makeRecord} – for object-like containers
+* @see {@link makeArray} – for array-like containers
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+function makeValue(value) {
+	return {
+		_tag: "Value",
+		value
+	};
+}
+/**
+* Creates a `Record` node representing an object-like container with known
+* child keys.
+*
+* **When to use**
+*
+* Use when you need to describe a directory or JSON object inside a custom
+* provider.
+*
+* **Details**
+*
+* The optional `value` allows a node to be both a container and a leaf at the
+* same time (for example, an env var `A=x` that also has children `A_FOO` and
+* `A_BAR`).
+*
+* **Example** (Creating a record node)
+*
+* ```ts import.meta.vitest
+* import { ConfigProvider } from "effect"
+*
+* const node = ConfigProvider.makeRecord(new Set(["host", "port"]))
+* node._tag // => "Record"
+* if (node._tag === "Record") {
+*   node.keys // => new Set(["host", "port"])
+*   node.value // => undefined
+* }
+* ```
+*
+* @see {@link makeValue} – for terminal leaves
+* @see {@link makeArray} – for array-like containers
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+function makeRecord(keys, value) {
+	return {
+		_tag: "Record",
+		keys,
+		value
+	};
+}
+/**
+* Creates an `Array` node representing an indexed container with a known
+* length.
+*
+* **When to use**
+*
+* Use when you need to describe a JSON array or numerically indexed env vars
+* inside a custom provider.
+*
+* **Details**
+*
+* The optional `value` allows a node to be both a container and a leaf at the
+* same time.
+*
+* **Example** (Creating an array node)
+*
+* ```ts import.meta.vitest
+* import { ConfigProvider } from "effect"
+*
+* ConfigProvider.makeArray(3) // => { _tag: "Array", length: 3, value: undefined }
+* ```
+*
+* @see {@link makeValue} – for terminal leaves
+* @see {@link makeRecord} – for object-like containers
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+function makeArray(length, value) {
+	return {
+		_tag: "Array",
+		length,
+		value
+	};
+}
+/**
+* Context reference for the active raw configuration provider, registered in the context with a
+* default value of `fromEnv()`. Because it is a `Context.Reference`, it is
+* available without explicit provision; `Config` schemas automatically resolve
+* it.
+*
+* **When to use**
+*
+* Use to override the active raw configuration provider for an entire program,
+* or retrieve the current provider inside an Effect.
+*
+* **Example** (Providing a custom provider)
+*
+* ```ts import.meta.vitest
+* import { ConfigProvider, Effect } from "effect"
+*
+* const provider = ConfigProvider.fromUnknown({ port: 8080 })
+*
+* const program = Effect.gen(function*() {
+*   const current = yield* ConfigProvider.ConfigProvider
+*   return current
+* }).pipe(
+*   Effect.provideService(ConfigProvider.ConfigProvider, provider)
+* )
+*
+* Effect.runSync(program) === provider // => true
+* ```
+*
+* @see {@link layer} – install a provider as a Layer
+* @see {@link layerAdd} – add a fallback provider as a Layer
+*
+* @stability stable
+* @category services
+* @since 4.0.0
+*/
+var ConfigProvider = /*#__PURE__*/ Reference("effect/ConfigProvider", { defaultValue: () => fromEnv() });
+var Proto$2 = {
+	...PipeInspectableProto,
+	toJSON() {
+		return { _id: "ConfigProvider" };
+	}
+};
+var identityPath = (path) => path;
+function makeProvider(load, mapInput) {
+	const self = Object.create(Proto$2);
+	self.load = load;
+	self.mapInput = mapInput;
+	return self;
+}
+function makeSource(get, transform) {
+	return makeProvider((path) => get(transform(path)), (f) => makeSource(get, (path) => f(transform(path))));
+}
+/**
+* Creates a `ConfigProvider` from a raw lookup function.
+*
+* **When to use**
+*
+* Use when implementing a provider backed by a custom store, such as a
+* database, remote API, or in-memory map.
+*
+* **Details**
+*
+* The `get` callback receives a `Path` and must return
+* `Effect<Node | undefined, SourceError>`. Return `undefined` when the path does
+* not exist, a `Node` when it does, and fail with `SourceError` only when the
+* source cannot be read.
+*
+* Providers created by `make` also implement the path-transformation
+* capability used by {@link mapInput}, {@link constantCase}, and
+* {@link nested}.
+*
+* **Example** (Creating a simple in-memory provider)
+*
+* ```ts import.meta.vitest
+* import { ConfigProvider, Effect } from "effect"
+*
+* const data: Record<string, string> = {
+*   host: "localhost",
+*   port: "5432"
+* }
+*
+* const provider = ConfigProvider.make((path) => {
+*   const key = path.join(".")
+*   const value = data[key]
+*   return Effect.succeed(
+*     value !== undefined ? ConfigProvider.makeValue(value) : undefined
+*   )
+* })
+*
+* Effect.runSync(provider.load(["host"])) // => ConfigProvider.makeValue("localhost")
+* ```
+*
+* @see {@link fromEnv} – pre-built provider for environment variables
+* @see {@link fromUnknown} – pre-built provider for JSON objects
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+function make$2(get) {
+	return makeSource(get, identityPath);
+}
+function emptyStringAsMissing(value, preserveEmptyStrings) {
+	return value === "" && !preserveEmptyStrings ? void 0 : value;
+}
+/**
+* Creates a `ConfigProvider` backed by an explicit environment record.
+*
+* **When to use**
+*
+* Use when a restricted runtime cannot evaluate the automatic environment
+* detection performed by {@link fromEnv}, or whenever the environment record
+* must be supplied explicitly.
+*
+* **Details**
+*
+* `undefined` values are ignored. Path lookup and child discovery otherwise
+* use the same environment-variable semantics as {@link fromEnv}.
+*
+* Environment variable names are captured at construction time to establish
+* record keys and array lengths. The supplied record remains live for value
+* lookups, so updates to known paths are observed by later loads. Keys added
+* after construction can be loaded directly, but do not appear in captured
+* parent record keys or array lengths.
+*
+* Literal empty strings are treated as missing values by default. Pass
+* `{ preserveEmptyStrings: true }` to keep empty strings as explicit values.
+*
+* @see {@link fromEnv} – automatically reads the runtime environment
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+function fromEnvRecord(env, options) {
+	const preserveEmptyStrings = options?.preserveEmptyStrings === true;
+	const trie = buildEnvTrie(env);
+	return make$2((path) => succeed$1(nodeAtEnv(trie, env, path, preserveEmptyStrings)));
+}
+/**
+* Creates a `ConfigProvider` backed by environment variables.
+*
+* **When to use**
+*
+* Use to read configuration from `process.env`, which is the default when no
+* provider is explicitly set, or pass a custom env record for testing.
+*
+* **Details**
+*
+* Path segments are joined with `_` for direct lookup, and env var names are
+* also split on `_` to build a trie for child key discovery. This means
+* `DATABASE_HOST=localhost` is accessible at both path `["DATABASE_HOST"]`
+* and `["DATABASE", "HOST"]`. If all immediate children of a trie node have
+* purely numeric names, the node is reported as an `Array`; otherwise as a
+* `Record`.
+*
+* The default environment merges `process.env` and `import.meta.env` (when
+* available). Override by passing `{ env: { ... } }`, which behaves like
+* {@link fromEnvRecord}.
+*
+* Literal empty strings are treated as missing values when loaded as values by
+* default. Pass `{ preserveEmptyStrings: true }` to keep empty strings as
+* explicit values. Child discovery still reflects the environment variable
+* names present in the source.
+*
+* Never fails with `SourceError` — all lookups are synchronous.
+*
+* **Gotchas**
+*
+* Without `env`, the environment is read once, when the first lookup effect
+* runs, not when the provider is created. Later lookups, including those
+* through providers derived with {@link mapInput}, {@link nested}, or
+* {@link constantCase}, reuse that snapshot and do not observe later
+* environment changes. Use `fromEnvRecord({ ...process.env })` to take the
+* snapshot at a chosen moment.
+*
+* **Example** (Reading from a custom env record)
+*
+* ```ts import.meta.vitest
+* import { Config, ConfigProvider, Effect } from "effect"
+*
+* const provider = ConfigProvider.fromEnv({
+*   env: {
+*     DATABASE_HOST: "localhost",
+*     DATABASE_PORT: "5432"
+*   }
+* })
+*
+* const host = Config.String("HOST").parse(
+*   provider.pipe(ConfigProvider.nested("DATABASE"))
+* )
+*
+* Effect.runSync(host) // => "localhost"
+* ```
+*
+* @see {@link fromUnknown} – for JSON objects
+* @see {@link fromEnvRecord} – for explicit records in restricted runtimes
+* @see {@link constantCase} – bridge camelCase keys to SCREAMING_SNAKE_CASE
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+function fromEnv(options) {
+	if (options?.env !== void 0) return fromEnvRecord(options.env, options);
+	let provider;
+	return make$2((path) => suspend(() => (provider ??= fromEnvRecord({
+		...globalThis.process?.env,
+		"BASE_URL": "/",
+		"DEV": false,
+		"MODE": "production",
+		"PROD": true,
+		"SSR": true
+	}, options)).load(path)));
+}
+function buildEnvTrie(env) {
+	const trie = {};
+	for (const [name, value] of Object.entries(env)) {
+		if (value === void 0) continue;
+		const segments = name.split("_");
+		let node = trie;
+		for (const seg of segments) {
+			const children = node.children ??= Object.create(null);
+			node = children[seg] ??= {};
+		}
+	}
+	return trie;
+}
+function nodeAtEnv(trie, env, path, preserveEmptyStrings) {
+	const key = path.map(String).join("_");
+	const leafValue = emptyStringAsMissing(Object.hasOwn(env, key) ? env[key] : void 0, preserveEmptyStrings);
+	const trieNode = trieNodeAt(trie, path);
+	const children = trieNode?.children ? Object.keys(trieNode.children) : [];
+	if (children.length === 0) return leafValue === void 0 ? void 0 : makeValue(leafValue);
+	if (children.every(isCanonicalArrayIndex)) return makeArray(Math.max(...children.map((k) => parseInt(k, 10))) + 1, leafValue);
+	return makeRecord(new Set(children), leafValue);
+}
+function trieNodeAt(root, path) {
+	if (path.length === 0) return root;
+	let node = root;
+	for (const seg of path) {
+		node = node?.children?.[String(seg)];
+		if (!node) return void 0;
+	}
+	return node;
+}
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Config.js
+/**
+* Descriptions of configuration values that can be read from a
+* `ConfigProvider`. A `Config<T>` explains which keys to read, how to decode
+* and validate them, and how to combine defaults, fallbacks, nested paths, and
+* multiple settings. Configs are also Effects, so they can be yielded in
+* `Effect.gen` after a provider has been supplied.
+*
+* @stability stable
+* @since 4.0.0
+*/
+var TypeId$1 = "~effect/Config";
+/**
+* Represents the error type produced when config loading or validation fails.
+*
+* **When to use**
+*
+* Use when you need to inspect config loading or validation failures.
+*
+* **Details**
+*
+* Wraps either:
+* - A `SourceError` — the provider could not read data (I/O failure).
+* - A `SchemaError` — the data was found but did not match the schema
+*   (wrong type, out of range, missing key, etc.).
+*
+* @see {@link orElse} – recover from a ConfigError
+* @see {@link withDefault} – provide a fallback when relevant input is absent
+*
+* @stability stable
+* @category errors
+* @since 4.0.0
+*/
+var ConfigError = class {
+	_tag = "ConfigError";
+	name = "ConfigError";
+	cause;
+	constructor(cause) {
+		this.cause = cause;
+		Object.defineProperty(this, "message", {
+			value: cause.toString(),
+			enumerable: false,
+			configurable: true
+		});
+	}
+	toString() {
+		return `ConfigError(${this.message})`;
+	}
+};
+var Proto$1 = {
+	.../*#__PURE__*/ Prototype({
+		label: "Config",
+		evaluate(fiber) {
+			return this.parse(fiber.getRef(ConfigProvider));
+		}
+	}),
+	[TypeId$1]: TypeId$1,
+	toJSON() {
+		return { _id: "Config" };
+	}
+};
+function make$1(evaluator) {
+	const self = Object.create(Proto$1);
+	self.evaluator = evaluator;
+	self.parse = (provider) => flatMapEager(evaluator(provider, []), fromResult);
+	return self;
+}
+var evaluateAt = (self, provider, pathPrefix) => self.evaluator(provider, pathPrefix);
+/**
+* Transforms the parsed value of a config with a pure function.
+*
+* **When to use**
+*
+* Use when you need to transform a parsed config value with a function that
+* cannot fail.
+*
+* **Gotchas**
+*
+* A function that throws, such as a brand constructor with checks, produces a
+* defect rather than a `ConfigError`. Validate in the schema passed to
+* {@link schema} instead, where `Schema.fromBrand` applies the constructor's
+* checks. For other fallible transformations, use {@link mapEffect} and fail
+* with a `ConfigError`.
+*
+* **Example** (Uppercasing a string config)
+*
+* ```ts import.meta.vitest
+* import { Config, ConfigProvider, Effect } from "effect"
+*
+* const upper = Config.String("name").pipe(
+*   Config.map((s) => s.toUpperCase())
+* )
+*
+* const provider = ConfigProvider.fromUnknown({ name: "alice" })
+* Effect.runSync(upper.parse(provider)) // => "ALICE"
+* ```
+*
+* @see {@link mapEffect} – when the transformation can fail
+* @see {@link schema} – when a schema can validate the value
+*
+* @stability stable
+* @category mapping
+* @since 2.0.0
+*/
+var map = /*#__PURE__*/ dual(2, (self, f) => {
+	return make$1((provider, pathPrefix) => map$1(evaluateAt(self, provider, pathPrefix), map$5(f)));
+});
+/**
+* Combines multiple configs into a single config that parses all of them.
+*
+* **When to use**
+*
+* Use when you need to group related configs into a tuple or named struct.
+*
+* **Details**
+*
+* Accepts a tuple (preserves positions), an iterable, or a record of configs.
+* Returns a config whose parsed value mirrors the input shape.
+* Record inputs use own enumerable string and symbol properties.
+* Non-enumerable and inherited properties are ignored.
+*
+* A combined config is absent when any child is absent and no child fails.
+* Validation and source errors propagate even when another child is absent.
+* An outer {@link withDefault} replaces the entire absent group, while
+* {@link option} returns `None`. Apply defaults to individual children to
+* preserve the values of other children.
+*
+* Unlike a `Schema.Struct` passed to {@link schema}, `all` combines independent
+* lookups. A struct validates an existing object and fails when required fields
+* are missing; `all` can recover missing children through a group default.
+*
+* **Example** (Defaulting an incomplete config group)
+*
+* ```ts import.meta.vitest
+* import { Config, ConfigProvider, Effect } from "effect"
+*
+* const dbConfig = Config.all({
+*   host: Config.String("host"),
+*   port: Config.Number("port")
+* }).pipe(Config.withDefault({ host: "localhost", port: 5432 }))
+*
+* const provider = ConfigProvider.fromUnknown({ host: "db.internal", port: 6000 })
+* await Effect.runPromise(dbConfig.parse(provider)) // => { host: "db.internal", port: 6000 }
+*
+* const missingPort = ConfigProvider.fromUnknown({ host: "db.internal" })
+* await Effect.runPromise(dbConfig.parse(missingPort)) // => { host: "localhost", port: 5432 }
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 2.0.0
+*/
+function all(arg) {
+	const configs = globalThis.Array.isArray(arg) ? arg : Symbol.iterator in arg ? [...arg] : arg;
+	return make$1((provider, pathPrefix) => globalThis.Array.isArray(configs) ? mapEager(all$1(configs.map((config) => evaluateAt(config, provider, pathPrefix))), all$3) : mapEager(all$1(Object.fromEntries(ownEnumerableKeys(configs).map((key) => [key, evaluateAt(configs[key], provider, pathPrefix)]))), all$3));
+}
+/**
+* Provides a fallback value when the config is absent.
+*
+* **When to use**
+*
+* Use when you need to make a config key optional with a sensible default.
+*
+* **Gotchas**
+*
+* Validation and source errors still propagate. For an {@link all} group, any
+* absent child causes the default to replace the entire group unless another
+* child fails. Apply defaults to individual children to preserve other values.
+*
+* A schema that successfully decodes absent input keeps its decoded value
+* instead of using the default. Schema configs first represent a missing or
+* incompatible provider shape as `undefined`; the default is used only when
+* the schema rejects that value and no relevant input was found.
+*
+* **Example** (Defaulting a missing port)
+*
+* ```ts import.meta.vitest
+* import { Config, ConfigProvider, Effect } from "effect"
+*
+* const port = Config.Number("port").pipe(Config.withDefault(3000))
+*
+* const provider = ConfigProvider.fromUnknown({})
+* Effect.runSync(port.parse(provider)) // => 3000
+* ```
+*
+* @see {@link option} – returns `Option` instead of a default value
+* @see {@link orElse} – catches all errors, not just absent input
+*
+* @stability stable
+* @category combinators
+* @since 2.0.0
+*/
+var withDefault = /*#__PURE__*/ dual(2, (self, defaultValue) => {
+	return make$1((provider, pathPrefix) => mapEager(evaluateAt(self, provider, pathPrefix), (resolution) => isFailure$1(resolution) ? succeed$5(defaultValue) : resolution));
+});
+/**
+* Makes a config optional: returns `Some(value)` on success and `None` when the
+* config is absent.
+*
+* **When to use**
+*
+* Use when you need to handle a config key that may or may not be present.
+*
+* **Gotchas**
+*
+* Validation and source errors still propagate. For an {@link all} group, any
+* absent child produces `None` unless another child fails. Successful values
+* are always wrapped in `Some`, including `undefined` when the schema
+* explicitly accepts it. Schema configs first represent a missing or
+* incompatible provider shape as `undefined`; `None` is returned only when the
+* schema rejects that value and no relevant input was found.
+*
+* **Example** (Reading optional config)
+*
+* ```ts import.meta.vitest
+* import { Config, ConfigProvider, Effect, Option } from "effect"
+*
+* const maybePort = Config.option(Config.Number("port"))
+*
+* const provider = ConfigProvider.fromUnknown({})
+* Effect.runSync(maybePort.parse(provider)) // => Option.none()
+* ```
+*
+* @see {@link withDefault} – provide a concrete fallback value instead
+*
+* @stability stable
+* @category combinators
+* @since 2.0.0
+*/
+var option = (self) => self.pipe(map(some), withDefault(none()));
+var isSourceError = (u) => isTagged(u, "SourceError");
+var cursorToString = () => "<configuration>";
+var mapReasons = (f) => (self) => catchCause(self, (cause) => failCause(fromReasons(cause.reasons.map(f))));
+var loadCursor = (provider, path) => provider.load(path).pipe(mapReasons((reason) => isFailReason(reason) ? makeDieReason(reason.error).annotate(reasonAnnotations(reason)) : reason), mapEager((node) => ({
+	provider,
+	path,
+	node,
+	toString: cursorToString
+})));
+var loadChildCursor = (cursor, segment) => loadCursor(cursor.provider, [...cursor.path, segment]);
+var decodeFromCursor = (ast, decode) => decodeTo$1(unknown, ast, new Transformation(transformEffect$1((input) => decode(input)), passthrough$1()));
+var isScalarInput = (ast) => {
+	switch (ast._tag) {
+		case "Union": return ast.types.every(isScalarInput);
+		case "Objects":
+		case "Arrays":
+		case "Suspend": return false;
+		default: return true;
+	}
+};
+var hasProviderInput = (ast, node) => {
+	switch (ast._tag) {
+		case "Objects": return node?._tag === "Record";
+		case "Arrays": return node?._tag === "Array";
+		case "Union": return ast.types.some((ast) => hasProviderInput(ast, node));
+		case "Suspend": return hasProviderInput(ast.thunk(), node);
+		default: return node?.value !== void 0;
+	}
+};
+var toConfigCursorAST = /*#__PURE__*/ memoize((root) => {
+	const seen = /* @__PURE__ */ new WeakSet();
+	const recur = applyToSelfOrLastLinkEncoding((ast) => {
+		seen.add(ast);
+		switch (ast._tag) {
+			case "Objects": {
+				const materialize = fnUntraced(function* (cursor) {
+					if (cursor.node?._tag !== "Record") return;
+					const node = cursor.node;
+					const keys = /* @__PURE__ */ new Set();
+					for (const property of ast.propertySignatures) if (typeof property.name === "string") keys.add(property.name);
+					if (ast.indexSignatures.length > 0) {
+						const input = {};
+						for (const key of node.keys) assignProperty(input, key, void 0);
+						for (const is of ast.indexSignatures) for (const key of getIndexSignatureKeys(input, is.parameter)) if (typeof key === "string") keys.add(key);
+					}
+					const out = {};
+					for (const key of keys) {
+						const child = yield* loadChildCursor(cursor, key);
+						if (child.node !== void 0) assignProperty(out, key, child);
+					}
+					return out;
+				});
+				return decodeFromCursor(ast.recur(recur, (ast) => ast), materialize);
+			}
+			case "Arrays": {
+				const materialize = fnUntraced(function* (cursor) {
+					if (cursor.node?._tag !== "Array") return;
+					const out = [];
+					for (let i = 0; i < cursor.node.length; i++) out.push(yield* loadChildCursor(cursor, i));
+					return out;
+				});
+				return decodeFromCursor(ast.recur(recur), materialize);
+			}
+			case "Union":
+				for (const member of ast.types) recur(member);
+				if (!isScalarInput(ast)) return ast.recur(recur);
+				break;
+			case "Suspend": {
+				const target = ast.thunk();
+				if (!seen.has(target)) recur(target);
+				return ast.recur(recur);
+			}
+			case "Declaration":
+			case "Any": throw new globalThis.Error("Config.schema does not support opaque StringTree encodings", { cause: ast });
+		}
+		return decodeFromCursor(ast, (cursor) => succeed$1(cursor.node?.value));
+	});
+	return recur(root);
+});
+/**
+* Creates a `Config<T>` from a `Schema.Codec`.
+*
+* **When to use**
+*
+* Use when you need to read structured or schema-validated configuration.
+*
+* **Details**
+*
+* The optional `path` sets the local path segment(s) for the config lookup.
+* It is appended to the logical path prefix accumulated from outer
+* {@link nested} calls. Pass a single string for a flat key or an array for
+* nested paths.
+*
+* Convenience constructors such as `String`, `Number`, and `Boolean` delegate
+* to this API.
+*
+* The codec is converted to its canonical `StringTree` form. Its encoded shape
+* determines how provider data is loaded: scalar schemas read a co-located
+* scalar value, object schemas read declared properties and matching record
+* keys, and array schemas read indexed children. A mixed-shape union loads each
+* member according to that member's shape before applying the union's mode and
+* checks.
+*
+* At the config's lookup path, a missing node or a node that cannot provide the
+* representation required by the schema is decoded as `undefined`. Missing
+* object properties remain omitted so the schema's property semantics still
+* apply. Decoding success always wins, even when no provider input was found.
+* For example,
+* `Schema.UndefinedOr(Schema.String)` decodes to `undefined` and is not replaced
+* by {@link withDefault}. If decoding fails and no relevant representation was
+* found, the config is absent. Invalid data in a relevant representation is a
+* validation failure. Provider `SourceError`s are always failures.
+*
+* **Gotchas**
+*
+* Plain `Schema.Array` and `Schema.Record` schemas use structural provider
+* input. Use {@link Array} or {@link Record} when a flat separated string must
+* also be accepted.
+*
+* `Schema.Struct` and {@link all} describe different lookup models. An
+* existing object, even an empty one, is validated as a whole by a struct;
+* missing required fields cause a validation failure. An `all` group combines
+* independent lookups and is absent if any child is absent and none fail.
+*
+* The canonical `StringTree` encoding must expose a concrete scalar, object,
+* array, or union shape. Opaque encodings such as `Schema.Any`,
+* `Schema.Unknown`, `Schema.ObjectKeyword`, `Schema.Json`, and
+* `Schema.MutableJson` are rejected synchronously when this config is
+* constructed, including when they are nested in another schema. Suspended
+* recursive schemas remain supported when their eventual shape is concrete.
+* Declarations such as `Schema.URL` also remain supported when their canonical
+* encoding has a concrete shape. To read arbitrary JSON from one scalar value,
+* use `Schema.fromJsonString(Schema.Json)`.
+*
+* **Example** (Reading a structured config)
+*
+* ```ts import.meta.vitest
+* import { Config, ConfigProvider, Effect, Schema } from "effect"
+*
+* const DbConfig = Config.schema(
+*   Schema.Struct({
+*     host: Schema.String,
+*     port: Schema.Int
+*   }),
+*   "db"
+* )
+*
+* const provider = ConfigProvider.fromUnknown({
+*   db: { host: "localhost", port: 5432 }
+* })
+*
+* Effect.runSync(DbConfig.parse(provider)) // => { host: "localhost", port: 5432 }
+* ```
+*
+* @see {@link String} / {@link Number} / {@link Boolean} – shortcuts for
+*   single-value configs
+*
+* @stability stable
+* @category schemas
+* @since 4.0.0
+*/
+function schema(codec, path) {
+	const codecStringTree = toCodecStringTree(codec);
+	const encodedAst = toEncoded(codecStringTree.ast);
+	const decodeCursor = decodeUnknownEffect(make$4(toConfigCursorAST(codecStringTree.ast)));
+	const localPath = typeof path === "string" ? [path] : path ?? [];
+	return make$1((provider, pathPrefix) => {
+		const fullPath = [...pathPrefix, ...localPath];
+		return loadCursor(provider, fullPath).pipe(flatMapEager((cursor) => decodeCursor(cursor).pipe(mapEager(succeed$5), catchEager((issue) => {
+			const error = new ConfigError(new SchemaError(fullPath.length > 0 ? new Pointer(fullPath, issue) : issue));
+			return hasProviderInput(encodedAst, cursor.node) ? fail$4(error) : succeed$1(fail$7(error));
+		}))), mapReasons((reason) => isDieReason(reason) && isSourceError(reason.defect) ? makeFailReason(new ConfigError(reason.defect)).annotate(reasonAnnotations(reason)) : reason));
+	});
+}
+/**
+* Creates a config for a single string value.
+*
+* **When to use**
+*
+* Use when reading a single string env var or config key.
+*
+* **Details**
+*
+* Shortcut for `Config.schema(Schema.String, name)`.
+*
+* **Example** (Reading a string config)
+*
+* ```ts import.meta.vitest
+* import { Config, ConfigProvider, Effect } from "effect"
+*
+* const host = Config.String("HOST")
+*
+* const provider = ConfigProvider.fromUnknown({ HOST: "localhost" })
+* Effect.runSync(host.parse(provider)) // => "localhost"
+* ```
+*
+* @see {@link NonEmptyString} – rejects empty strings
+* @see {@link schema} – for more complex types
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+function String$1(name) {
+	return schema(String$2, name);
+}
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/FiberMap.js
 /**
 * Manages fibers by key inside a scope.
@@ -8907,7 +17540,7 @@ var isFiberMap = (u) => hasProperty(u, TypeId);
 var Proto = {
 	[TypeId]: TypeId,
 	[Symbol.iterator]() {
-		if (this.state._tag === "Closed") return empty$2();
+		if (this.state._tag === "Closed") return empty$3();
 		return this.state.backing[Symbol.iterator]();
 	},
 	...PipeInspectableProto,
@@ -8964,7 +17597,7 @@ var makeUnsafe = (backing, deferred) => {
 * @category constructors
 * @since 2.0.0
 */
-var make = () => acquireRelease(sync(() => makeUnsafe(empty(), makeUnsafe$1())), (map) => suspend(() => {
+var make = () => acquireRelease(sync(() => makeUnsafe(empty$1(), makeUnsafe$4())), (map) => suspend(() => {
 	const state = map.state;
 	if (state._tag === "Closed") return void_;
 	map.state = { _tag: "Closed" };
@@ -9137,9 +17770,9 @@ var run = function() {
 var runImpl = (self, key, effect, options) => withFiber((parent) => {
 	if (self.state._tag === "Closed") return interrupt$1;
 	else if (options?.onlyIfMissing === true && hasUnsafe(self, key)) return sync(constInterruptedFiber);
-	const fiber = forkUnsafe(parent, effect, options?.startImmediately ?? true, true);
+	const fiber = forkUnsafe$1(parent, effect, options?.startImmediately ?? true, true);
 	setUnsafe(self, key, fiber, options);
-	return succeed(fiber);
+	return succeed$1(fiber);
 });
 // ../../packages/shared/src/error-format.ts
 var isNonFatalDebugEnabled = () => {
@@ -9165,6 +17798,145 @@ var recordNonFatalError = (scope, error, detail) => {
 	const suffix = detail ? ` (${detail})` : "";
 	console.debug(`[${scope}] non-fatal error${suffix}: ${message}`);
 };
+// ../../packages/shared/src/node/effect-filesystem.ts
+var toSystemError = (method, pathOrDescriptor, cause, tag = "Unknown") => {
+	const code = cause?.code;
+	return systemError({
+		_tag: code === "ENOENT" ? "NotFound" : code === "EACCES" || code === "EPERM" ? "PermissionDenied" : code === "EEXIST" ? "AlreadyExists" : tag,
+		module: "FileSystem",
+		method,
+		pathOrDescriptor,
+		description: cause instanceof Error ? cause.message : String(cause),
+		cause
+	});
+};
+var makeFileInfo = (type, sizeBytes, mtimeMs = Date.now()) => ({
+	type,
+	mtime: some(new Date(mtimeMs)),
+	atime: some(new Date(mtimeMs)),
+	birthtime: some(new Date(mtimeMs)),
+	dev: 0n,
+	ino: none(),
+	mode: type === "Directory" ? 493 : 420,
+	nlink: some(1n),
+	uid: none(),
+	gid: none(),
+	rdev: none(),
+	size: bytes(sizeBytes),
+	blksize: none(),
+	blocks: none()
+});
+mergeAll(succeed$2(FileSystem, makeNoop({
+	exists: (p) => promise(() => fsp.access(p).then(() => true).catch(() => false)),
+	readFile: (p) => tryPromise({
+		try: async () => new Uint8Array(await fsp.readFile(p)),
+		catch: (cause) => toSystemError("readFile", p, cause)
+	}),
+	readFileString: (p, encoding) => tryPromise({
+		try: () => fsp.readFile(p, { encoding: encoding ?? "utf8" }),
+		catch: (cause) => toSystemError("readFileString", p, cause)
+	}),
+	writeFile: (p, data) => tryPromise({
+		try: () => fsp.writeFile(p, data),
+		catch: (cause) => toSystemError("writeFile", p, cause)
+	}),
+	writeFileString: (p, data) => tryPromise({
+		try: () => fsp.writeFile(p, data, "utf8"),
+		catch: (cause) => toSystemError("writeFileString", p, cause)
+	}),
+	makeDirectory: (p, options) => tryPromise({
+		try: async () => {
+			await fsp.mkdir(p, {
+				recursive: options?.recursive ?? false,
+				...options?.mode !== void 0 ? { mode: options.mode } : {}
+			});
+		},
+		catch: (cause) => toSystemError("makeDirectory", p, cause)
+	}),
+	readDirectory: (p) => tryPromise({
+		try: () => fsp.readdir(p),
+		catch: (cause) => toSystemError("readDirectory", p, cause)
+	}),
+	remove: (p, options) => tryPromise({
+		try: () => fsp.rm(p, {
+			recursive: options?.recursive ?? false,
+			force: options?.force ?? false
+		}),
+		catch: (cause) => toSystemError("remove", p, cause)
+	}),
+	rename: (oldPath, newPath) => tryPromise({
+		try: () => fsp.rename(oldPath, newPath),
+		catch: (cause) => toSystemError("rename", oldPath, cause)
+	}),
+	realPath: (p) => tryPromise({
+		try: () => fsp.realpath(p),
+		catch: (cause) => toSystemError("realPath", p, cause)
+	}),
+	stat: (p) => tryPromise({
+		try: async () => {
+			const st = await fsp.stat(p);
+			return makeFileInfo(st.isDirectory() ? "Directory" : st.isSymbolicLink() ? "SymbolicLink" : "File", st.size, st.mtimeMs);
+		},
+		catch: (cause) => toSystemError("stat", p, cause)
+	})
+})), layer);
+// ../../packages/shared/src/node/desktop-chat-history.ts
+var toSyncFsError = (method, pathOrDescriptor, cause) => systemError({
+	_tag: cause?.code === "ENOENT" ? "NotFound" : "Unknown",
+	module: "FileSystem",
+	method,
+	pathOrDescriptor,
+	description: cause instanceof Error ? cause.message : String(cause),
+	cause
+});
+var syncStatOrNull = (p) => {
+	try {
+		return fs.statSync(p);
+	} catch {
+		return null;
+	}
+};
+var syncReadBytes = (p) => fs.readFileSync(p);
+var SyncCompatPersistenceLayer = mergeAll(succeed$2(FileSystem, makeNoop({
+	exists: (p) => sync(() => syncStatOrNull(p) !== null),
+	realPath: (p) => try_({
+		try: () => fs.realpathSync(p),
+		catch: (c) => toSyncFsError("realPath", p, c)
+	}),
+	stat: (p) => suspend(() => {
+		const st = syncStatOrNull(p);
+		if (!st) return fail$4(toSyncFsError("stat", p, /* @__PURE__ */ new Error(`ENOENT: ${p}`)));
+		return succeed$1({
+			type: st.isDirectory() ? "Directory" : st.isSymbolicLink() ? "SymbolicLink" : "File",
+			mtime: some(new Date(st.mtimeMs)),
+			atime: some(new Date(st.atimeMs)),
+			birthtime: some(new Date(st.birthtimeMs)),
+			dev: 0n,
+			ino: none(),
+			mode: st.mode,
+			nlink: some(BigInt(st.nlink)),
+			uid: none(),
+			gid: none(),
+			rdev: none(),
+			size: bytes(st.size),
+			blksize: none(),
+			blocks: none()
+		});
+	}),
+	readDirectory: (p) => try_({
+		try: () => fs.readdirSync(p),
+		catch: (c) => toSyncFsError("readDirectory", p, c)
+	}),
+	readFile: (p) => try_({
+		try: () => new Uint8Array(syncReadBytes(p)),
+		catch: (c) => toSyncFsError("readFile", p, c)
+	}),
+	readFileString: (p) => try_({
+		try: () => syncReadBytes(p).toString("utf8"),
+		catch: (c) => toSyncFsError("readFileString", p, c)
+	})
+})), layer);
+var infoMtimeMs = (info) => isSome(info.mtime) ? info.mtime.value.getTime() : 0;
 var DESKTOP_CHATS_DEFAULT_MAX_CHARS = 12e3;
 var DESKTOP_CHATS_MAX_CHARS = 32e3;
 var MAX_MESSAGE_CHARS = 4e3;
@@ -9229,35 +18001,31 @@ var parseTimestampMs = (raw) => {
 		if (Number.isFinite(parsed) && parsed > 0) return parsed;
 	}
 };
-var resolveContainedPath = (baseDir, ...segments) => {
-	try {
-		const baseReal = fs.realpathSync(path.resolve(baseDir));
-		const candidate = path.resolve(baseReal, ...segments);
-		if (candidate !== baseReal && !candidate.startsWith(`${baseReal}${path.sep}`)) return null;
-		const targetReal = fs.realpathSync(candidate);
-		if (targetReal !== baseReal && !targetReal.startsWith(`${baseReal}${path.sep}`)) return null;
-		return targetReal;
-	} catch {
-		return null;
-	}
-};
-var readBoundedBuffer = (filePath, maxBytes) => {
-	try {
-		const stat = fs.statSync(filePath);
-		if (!stat.isFile() || stat.size <= 0) return null;
-		if (stat.size <= maxBytes) return fs.readFileSync(filePath);
-		const fd = fs.openSync(filePath, "r");
-		try {
-			const buf = Buffer.allocUnsafe(maxBytes);
-			const bytesRead = fs.readSync(fd, buf, 0, maxBytes, 0);
-			return buf.subarray(0, bytesRead);
-		} finally {
-			fs.closeSync(fd);
-		}
-	} catch {
-		return null;
-	}
-};
+var resolveContainedPathEffect = (baseDir, ...segments) => gen(function* () {
+	const fileSys = yield* FileSystem;
+	const pathSvc = yield* Path;
+	const baseRealOpt = yield* fileSys.realPath(pathSvc.resolve(baseDir)).pipe(option$1);
+	if (isNone(baseRealOpt)) return null;
+	const baseReal = baseRealOpt.value;
+	const candidate = pathSvc.resolve(baseReal, ...segments);
+	if (candidate !== baseReal && !candidate.startsWith(`${baseReal}${pathSvc.sep}`)) return null;
+	const targetRealOpt = yield* fileSys.realPath(candidate).pipe(option$1);
+	if (isNone(targetRealOpt)) return null;
+	const targetReal = targetRealOpt.value;
+	if (targetReal !== baseReal && !targetReal.startsWith(`${baseReal}${pathSvc.sep}`)) return null;
+	return targetReal;
+});
+var readBoundedBufferEffect = (filePath, maxBytes) => gen(function* () {
+	const fileSys = yield* FileSystem;
+	const statOpt = yield* fileSys.stat(filePath).pipe(option$1);
+	if (isNone(statOpt)) return null;
+	const stat = statOpt.value;
+	if (stat.type !== "File" || Number(stat.size) <= 0) return null;
+	const bytesOpt = yield* fileSys.readFile(filePath).pipe(option$1);
+	if (isNone(bytesOpt)) return null;
+	const bytes = bytesOpt.value;
+	return Buffer.from(bytes.byteLength <= maxBytes ? bytes : bytes.subarray(0, maxBytes));
+});
 var extractTextFromContentField = (raw) => {
 	if (typeof raw === "string") return raw.trim();
 	if (Array.isArray(raw)) {
@@ -9311,68 +18079,60 @@ var parseAntigravityTranscriptJsonl = (raw) => {
 	}
 	return messages;
 };
-var readAntigravityArtifacts = (brainDirReal) => {
+var readAntigravityArtifactsEffect = (brainDirReal) => gen(function* () {
+	const fileSys = yield* FileSystem;
 	const artifacts = [];
-	let entries;
-	try {
-		entries = fs.readdirSync(brainDirReal, { withFileTypes: true });
-	} catch {
-		return artifacts;
-	}
-	for (const entry of entries) {
-		if (!entry.isFile() || entry.name.startsWith(".") || !entry.name.endsWith(".md")) continue;
-		const realFile = resolveContainedPath(brainDirReal, entry.name);
+	const namesOpt = yield* fileSys.readDirectory(brainDirReal).pipe(option$1);
+	if (isNone(namesOpt)) return artifacts;
+	for (const name of namesOpt.value) {
+		if (name.startsWith(".") || !name.endsWith(".md")) continue;
+		const realFile = yield* resolveContainedPathEffect(brainDirReal, name);
 		if (!realFile) continue;
-		try {
-			const stat = fs.statSync(realFile);
-			if (!stat.isFile() || stat.size <= 0) continue;
-			const buf = readBoundedBuffer(realFile, 16384);
-			if (!buf) continue;
-			const rawText = buf.toString("utf8");
-			const headingMatch = rawText.match(/^\s*#\s+(.+)$/m);
-			const fallbackTitle = entry.name.replace(/\.md$/i, "");
-			const title = collapseLine(scrubChatSecrets(headingMatch?.[1] ?? fallbackTitle), MAX_TITLE_CHARS);
-			const excerpt = collapseLine(scrubChatSecrets(rawText.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#")).join(" ") || rawText), MAX_ARTIFACT_EXCERPT_CHARS);
-			artifacts.push({
-				filename: entry.name,
-				title: title || fallbackTitle,
-				excerpt,
-				updatedAtMs: Math.floor(stat.mtimeMs)
-			});
-		} catch (err) {
-			recordNonFatalError("desktop-chat-history", err);
-		}
+		const statOpt = yield* fileSys.stat(realFile).pipe(tapError((err) => sync(() => recordNonFatalError("desktop-chat-history", err))), option$1);
+		if (isNone(statOpt)) continue;
+		const stat = statOpt.value;
+		if (stat.type !== "File" || Number(stat.size) <= 0) continue;
+		const buf = yield* readBoundedBufferEffect(realFile, 16384);
+		if (!buf) continue;
+		const rawText = buf.toString("utf8");
+		const headingMatch = rawText.match(/^\s*#\s+(.+)$/m);
+		const fallbackTitle = name.replace(/\.md$/i, "");
+		const title = collapseLine(scrubChatSecrets(headingMatch?.[1] ?? fallbackTitle), MAX_TITLE_CHARS);
+		const excerpt = collapseLine(scrubChatSecrets(rawText.split("\n").map((l) => l.trim()).filter((l) => l.length > 0 && !l.startsWith("#")).join(" ") || rawText), MAX_ARTIFACT_EXCERPT_CHARS);
+		artifacts.push({
+			filename: name,
+			title: title || fallbackTitle,
+			excerpt,
+			updatedAtMs: Math.floor(infoMtimeMs(stat))
+		});
 		if (artifacts.length >= 16) break;
 	}
 	artifacts.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
 	return artifacts;
-};
+});
 /**
-* Reads a single Antigravity chat directory (`<baseDir>/<chatId>/`).
+* Effect-native reader for a single Antigravity chat directory (`<baseDir>/<chatId>/`).
 */
-var readAntigravityChat = (baseDir, chatId, opts) => {
+var readAntigravityChatEffect = (baseDir, chatId, opts) => gen(function* () {
+	const fileSys = yield* FileSystem;
 	if (!isValidAntigravityChatId(chatId)) return null;
-	const brainDirReal = resolveContainedPath(baseDir, chatId);
+	const brainDirReal = yield* resolveContainedPathEffect(baseDir, chatId);
 	if (!brainDirReal) return null;
-	let dirStat;
-	try {
-		dirStat = fs.statSync(brainDirReal);
-		if (!dirStat.isDirectory()) return null;
-	} catch {
-		return null;
-	}
-	let updatedAtMs = Math.floor(dirStat.mtimeMs);
+	const dirStatOpt = yield* fileSys.stat(brainDirReal).pipe(option$1);
+	if (isNone(dirStatOpt) || dirStatOpt.value.type !== "Directory") return null;
+	let updatedAtMs = Math.floor(infoMtimeMs(dirStatOpt.value));
 	let messages = [];
-	const transcriptReal = resolveContainedPath(brainDirReal, ".system_generated", "logs", "transcript.jsonl");
-	if (transcriptReal) try {
-		const tStat = fs.statSync(transcriptReal);
-		if (tStat.mtimeMs > updatedAtMs) updatedAtMs = Math.floor(tStat.mtimeMs);
-		const buf = readBoundedBuffer(transcriptReal, opts?.maxBytes ?? MAX_READ_BYTES);
-		if (buf) messages = parseAntigravityTranscriptJsonl(buf.toString("utf8"));
-	} catch (err) {
-		recordNonFatalError("desktop-chat-history", err);
+	const transcriptReal = yield* resolveContainedPathEffect(brainDirReal, ".system_generated", "logs", "transcript.jsonl");
+	if (transcriptReal) {
+		const tStatOpt = yield* fileSys.stat(transcriptReal).pipe(tapError((err) => sync(() => recordNonFatalError("desktop-chat-history", err))), option$1);
+		if (isSome(tStatOpt)) {
+			const tMtime = infoMtimeMs(tStatOpt.value);
+			if (tMtime > updatedAtMs) updatedAtMs = Math.floor(tMtime);
+			const buf = yield* readBoundedBufferEffect(transcriptReal, opts?.maxBytes ?? MAX_READ_BYTES);
+			if (buf) messages = parseAntigravityTranscriptJsonl(buf.toString("utf8"));
+		}
 	}
-	const artifacts = readAntigravityArtifacts(brainDirReal);
+	const artifacts = yield* readAntigravityArtifactsEffect(brainDirReal);
 	for (const art of artifacts) if (art.updatedAtMs > updatedAtMs) updatedAtMs = art.updatedAtMs;
 	for (const msg of messages) if (msg.timestampMs !== void 0 && msg.timestampMs > updatedAtMs) updatedAtMs = msg.timestampMs;
 	if (messages.length === 0 && artifacts.length === 0) return null;
@@ -9387,7 +18147,7 @@ var readAntigravityChat = (baseDir, chatId, opts) => {
 		artifacts,
 		messages
 	};
-};
+});
 var isBinaryBuffer = (buf) => {
 	const sampleLen = Math.min(buf.length, 512);
 	for (let i = 0; i < sampleLen; i++) if (buf[i] === 0) return true;
@@ -9552,26 +18312,19 @@ var parseOpenAgentsAjrBuffer = (buf) => {
 		messages
 	};
 };
-/**
-* Reads a single OpenAgents `.ajr` session file (`<baseDir>/<chatId>.ajr`).
-*/
-var readOpenAgentsChat = (baseDir, chatIdRaw, opts) => {
+var readOpenAgentsChatEffect = (baseDir, chatIdRaw, opts) => gen(function* () {
+	const fileSys = yield* FileSystem;
 	const filename = normalizeOpenAgentsSessionFilename(chatIdRaw);
 	if (!filename) return null;
-	const fileReal = resolveContainedPath(baseDir, filename);
+	const fileReal = yield* resolveContainedPathEffect(baseDir, filename);
 	if (!fileReal) return null;
-	let stat;
-	try {
-		stat = fs.statSync(fileReal);
-		if (!stat.isFile() || stat.size <= 0) return null;
-	} catch {
-		return null;
-	}
-	const buf = readBoundedBuffer(fileReal, opts?.maxBytes ?? MAX_READ_BYTES);
+	const statOpt = yield* fileSys.stat(fileReal).pipe(option$1);
+	if (isNone(statOpt) || statOpt.value.type !== "File" || Number(statOpt.value.size) <= 0) return null;
+	const buf = yield* readBoundedBufferEffect(fileReal, opts?.maxBytes ?? MAX_READ_BYTES);
 	if (!buf) return null;
 	const parsed = parseOpenAgentsAjrBuffer(buf);
 	if (!parsed || parsed.messages.length === 0) return null;
-	let updatedAtMs = Math.floor(stat.mtimeMs);
+	let updatedAtMs = Math.floor(infoMtimeMs(statOpt.value));
 	for (const m of parsed.messages) if (m.timestampMs !== void 0 && m.timestampMs > updatedAtMs) updatedAtMs = m.timestampMs;
 	const stem = filename.replace(/\.ajr$/, "");
 	const firstUser = parsed.messages.find((m) => m.role === "user");
@@ -9587,7 +18340,7 @@ var readOpenAgentsChat = (baseDir, chatIdRaw, opts) => {
 		artifacts: [],
 		messages: parsed.messages
 	};
-};
+});
 var toSummary = (chat) => ({
 	chatId: chat.chatId,
 	source: chat.source,
@@ -9599,62 +18352,50 @@ var toSummary = (chat) => ({
 	...chat.sessionName ? { sessionName: chat.sessionName } : {},
 	...chat.cwd ? { cwd: chat.cwd } : {}
 });
-var listAntigravityCandidates = (baseDir, maxScan) => {
-	let entries;
-	try {
-		entries = fs.readdirSync(baseDir, { withFileTypes: true });
-	} catch {
-		return [];
-	}
+var listAntigravityCandidatesEffect = (baseDir, maxScan) => gen(function* () {
+	const fileSys = yield* FileSystem;
+	const pathSvc = yield* Path;
+	const namesOpt = yield* fileSys.readDirectory(baseDir).pipe(option$1);
+	if (isNone(namesOpt)) return [];
 	const candidates = [];
-	for (const entry of entries) {
-		if (!entry.isDirectory() || !isValidAntigravityChatId(entry.name)) continue;
-		try {
-			const dirPath = path.join(baseDir, entry.name);
-			let mtimeMs = fs.statSync(dirPath).mtimeMs;
-			const transcriptPath = path.join(dirPath, ".system_generated", "logs", "transcript.jsonl");
-			try {
-				const tStat = fs.statSync(transcriptPath);
-				if (tStat.mtimeMs > mtimeMs) mtimeMs = tStat.mtimeMs;
-			} catch (err) {
-				recordNonFatalError("desktop-chat-history", err);
-			}
-			candidates.push({
-				id: entry.name,
-				mtimeMs
-			});
-		} catch (err) {
-			recordNonFatalError("desktop-chat-history", err);
+	for (const name of namesOpt.value) {
+		if (!isValidAntigravityChatId(name)) continue;
+		const dirPath = pathSvc.join(baseDir, name);
+		const stOpt = yield* fileSys.stat(dirPath).pipe(tapError((err) => sync(() => recordNonFatalError("desktop-chat-history", err))), option$1);
+		if (isNone(stOpt) || stOpt.value.type !== "Directory") continue;
+		let mtimeMs = infoMtimeMs(stOpt.value);
+		const transcriptPath = pathSvc.join(dirPath, ".system_generated", "logs", "transcript.jsonl");
+		const tStatOpt = yield* fileSys.stat(transcriptPath).pipe(tapError((err) => sync(() => recordNonFatalError("desktop-chat-history", err))), option$1);
+		if (isSome(tStatOpt)) {
+			const tMtime = infoMtimeMs(tStatOpt.value);
+			if (tMtime > mtimeMs) mtimeMs = tMtime;
 		}
+		candidates.push({
+			id: name,
+			mtimeMs
+		});
 	}
 	candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
 	return candidates.slice(0, maxScan);
-};
-var listOpenAgentsCandidates = (baseDir, maxScan) => {
-	let entries;
-	try {
-		entries = fs.readdirSync(baseDir, { withFileTypes: true });
-	} catch {
-		return [];
-	}
+});
+var listOpenAgentsCandidatesEffect = (baseDir, maxScan) => gen(function* () {
+	const fileSys = yield* FileSystem;
+	const pathSvc = yield* Path;
+	const namesOpt = yield* fileSys.readDirectory(baseDir).pipe(option$1);
+	if (isNone(namesOpt)) return [];
 	const candidates = [];
-	for (const entry of entries) {
-		if (!entry.isFile() || !entry.name.endsWith(".ajr")) continue;
-		if (!normalizeOpenAgentsSessionFilename(entry.name)) continue;
-		try {
-			const stat = fs.statSync(path.join(baseDir, entry.name));
-			if (stat.size <= 0) continue;
-			candidates.push({
-				filename: entry.name,
-				mtimeMs: stat.mtimeMs
-			});
-		} catch (err) {
-			recordNonFatalError("desktop-chat-history", err);
-		}
+	for (const name of namesOpt.value) {
+		if (!name.endsWith(".ajr") || !normalizeOpenAgentsSessionFilename(name)) continue;
+		const stOpt = yield* fileSys.stat(pathSvc.join(baseDir, name)).pipe(tapError((err) => sync(() => recordNonFatalError("desktop-chat-history", err))), option$1);
+		if (isNone(stOpt) || stOpt.value.type !== "File" || Number(stOpt.value.size) <= 0) continue;
+		candidates.push({
+			filename: name,
+			mtimeMs: infoMtimeMs(stOpt.value)
+		});
 	}
 	candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
 	return candidates.slice(0, maxScan);
-};
+});
 var buildMatchSnippet = (text, lowerQuery) => {
 	const idx = text.toLowerCase().indexOf(lowerQuery);
 	if (idx === -1) return collapseLine(text, MAX_PREVIEW_CHARS);
@@ -9715,9 +18456,9 @@ var resolveBaseDirs = (opts) => {
 	const maxScanFiles = typeof opts?.maxScanFiles === "number" && Number.isFinite(opts.maxScanFiles) && opts.maxScanFiles > 0 ? Math.min(500, Math.floor(opts.maxScanFiles)) : 150;
 	const hasExplicitOtherDir = opts?.antigravityDir !== void 0 || opts?.openagentsDir !== void 0;
 	return {
-		antigravityDir: opts?.antigravityDir ?? path.join(home, ".gemini", "antigravity", "brain"),
-		openagentsDir: opts?.openagentsDir ?? path.join(home, ".openagents", "coder", "sessions"),
-		claudeDir: opts?.claudeDir ?? (hasExplicitOtherDir ? "" : path.join(home, ".claude", "projects")),
+		antigravityDir: opts?.antigravityDir ?? nodePath.join(home, ".gemini", "antigravity", "brain"),
+		openagentsDir: opts?.openagentsDir ?? nodePath.join(home, ".openagents", "coder", "sessions"),
+		claudeDir: opts?.claudeDir ?? (hasExplicitOtherDir ? "" : nodePath.join(home, ".claude", "projects")),
 		maxScanFiles
 	};
 };
@@ -9733,103 +18474,101 @@ var extractClaudeContentText = (content) => {
 	}
 	return parts.join("\n").trim();
 };
-var listClaudeCandidates = (claudeDir, maxFiles) => {
-	if (!claudeDir || !fs.existsSync(claudeDir)) return [];
-	let rootReal = "";
-	try {
-		rootReal = fs.realpathSync(claudeDir);
-	} catch {
-		return [];
-	}
+var listClaudeCandidatesEffect = (claudeDir, maxFiles) => gen(function* () {
+	const fileSys = yield* FileSystem;
+	const pathSvc = yield* Path;
+	if (!claudeDir || !(yield* fileSys.exists(claudeDir).pipe(orElseSucceed(() => false)))) return [];
+	const rootRealOpt = yield* fileSys.realPath(claudeDir).pipe(option$1);
+	if (isNone(rootRealOpt)) return [];
+	const rootReal = rootRealOpt.value;
 	const found = [];
-	const scanDir = (dir, depth) => {
+	const scanDir = (dir, depth) => gen(function* () {
 		if (depth > 2 || found.length >= maxFiles * 3) return;
-		let entries = [];
-		try {
-			entries = fs.readdirSync(dir, { withFileTypes: true });
-		} catch {
-			return;
-		}
-		for (const ent of entries) {
-			if (ent.name.startsWith(".")) continue;
-			const full = path.join(dir, ent.name);
-			try {
-				const real = fs.realpathSync(full);
-				if (real !== rootReal && !real.startsWith(`${rootReal}${path.sep}`)) continue;
-				if (ent.isDirectory()) scanDir(real, depth + 1);
-				else if (ent.isFile() && ent.name.endsWith(".jsonl")) {
-					const base = ent.name.slice(0, -6);
-					if (!CLAUDE_ID_RE.test(base)) continue;
-					const st = fs.statSync(real);
-					found.push({
-						chatId: base,
-						fullPath: real,
-						mtimeMs: st.mtimeMs
-					});
-				}
-			} catch (err) {
-				recordNonFatalError("desktop-chat-history", err);
+		const namesOpt = yield* fileSys.readDirectory(dir).pipe(option$1);
+		if (isNone(namesOpt)) return;
+		for (const name of namesOpt.value) {
+			if (name.startsWith(".")) continue;
+			const full = pathSvc.join(dir, name);
+			const realOpt = yield* fileSys.realPath(full).pipe(tapError((err) => sync(() => recordNonFatalError("desktop-chat-history", err))), option$1);
+			if (isNone(realOpt)) continue;
+			const real = realOpt.value;
+			if (real !== rootReal && !real.startsWith(`${rootReal}${pathSvc.sep}`)) continue;
+			const stOpt = yield* fileSys.stat(real).pipe(tapError((err) => sync(() => recordNonFatalError("desktop-chat-history", err))), option$1);
+			if (isNone(stOpt)) continue;
+			if (stOpt.value.type === "Directory") yield* scanDir(real, depth + 1);
+			else if (stOpt.value.type === "File" && name.endsWith(".jsonl")) {
+				const base = name.slice(0, -6);
+				if (!CLAUDE_ID_RE.test(base)) continue;
+				found.push({
+					chatId: base,
+					fullPath: real,
+					mtimeMs: infoMtimeMs(stOpt.value)
+				});
 			}
 		}
-	};
-	scanDir(rootReal, 0);
+	});
+	yield* scanDir(rootReal, 0);
 	found.sort((a, b) => b.mtimeMs - a.mtimeMs);
 	return found.slice(0, maxFiles);
-};
-var readClaudeChat = (claudeDir, fullPath, chatId, opts) => {
-	try {
-		const rootReal = fs.realpathSync(claudeDir);
-		const fileReal = fs.realpathSync(fullPath);
-		if (!fileReal.startsWith(`${rootReal}${path.sep}`)) return null;
-		const st = fs.statSync(fileReal);
-		const maxBytes = opts?.maxBytes ?? MAX_READ_BYTES;
-		const raw = st.size > maxBytes ? fs.readFileSync(fileReal, "utf8").slice(-maxBytes) : fs.readFileSync(fileReal, "utf8");
-		const messages = [];
-		let cwd;
-		for (const line of raw.split(/\r?\n/)) {
-			const trimmed = line.trim();
-			if (!trimmed.startsWith("{")) continue;
-			let obj;
-			try {
-				obj = JSON.parse(trimmed);
-			} catch {
-				continue;
-			}
-			if (!cwd && typeof obj["cwd"] === "string" && obj["cwd"].trim().length > 0) cwd = obj["cwd"].trim();
-			const rawType = obj["type"];
-			const msgObj = obj["message"] && typeof obj["message"] === "object" ? obj["message"] : null;
-			const role = rawType === "user" || msgObj?.["role"] === "user" ? "user" : rawType === "assistant" || msgObj?.["role"] === "assistant" ? "assistant" : null;
-			if (!role) continue;
-			const extracted = extractClaudeContentText(msgObj?.["content"] ?? obj["content"]);
-			if (extracted.length === 0) continue;
-			const tsRaw = obj["timestamp"];
-			const tsMs = typeof tsRaw === "string" ? Date.parse(tsRaw) : typeof tsRaw === "number" ? tsRaw : void 0;
-			messages.push({
-				role,
-				text: scrubChatSecrets(extracted).slice(0, MAX_MESSAGE_CHARS),
-				...tsMs !== void 0 && Number.isFinite(tsMs) ? { timestampMs: tsMs } : {}
-			});
+});
+var readClaudeChatEffect = (claudeDir, fullPath, chatId, opts) => gen(function* () {
+	const fileSys = yield* FileSystem;
+	const pathSvc = yield* Path;
+	const rootRealOpt = yield* fileSys.realPath(claudeDir).pipe(option$1);
+	const fileRealOpt = yield* fileSys.realPath(fullPath).pipe(option$1);
+	if (isNone(rootRealOpt) || isNone(fileRealOpt)) return null;
+	const rootReal = rootRealOpt.value;
+	const fileReal = fileRealOpt.value;
+	if (!fileReal.startsWith(`${rootReal}${pathSvc.sep}`)) return null;
+	const stOpt = yield* fileSys.stat(fileReal).pipe(option$1);
+	if (isNone(stOpt)) return null;
+	const maxBytes = opts?.maxBytes ?? MAX_READ_BYTES;
+	const rawOpt = yield* fileSys.readFileString(fileReal).pipe(option$1);
+	if (isNone(rawOpt)) return null;
+	const raw = Number(stOpt.value.size) > maxBytes ? rawOpt.value.slice(-maxBytes) : rawOpt.value;
+	const messages = [];
+	let cwd;
+	for (const line of raw.split(/\r?\n/)) {
+		const trimmed = line.trim();
+		if (!trimmed.startsWith("{")) continue;
+		let obj;
+		try {
+			obj = JSON.parse(trimmed);
+		} catch {
+			continue;
 		}
-		if (messages.length === 0) return null;
-		return {
-			chatId,
-			source: "claude",
-			title: (messages.find((m) => m.role === "user") ?? messages[0]).text.replace(/\s+/g, " ").trim().slice(0, MAX_TITLE_CHARS) || chatId,
-			preview: messages[messages.length - 1].text.replace(/\s+/g, " ").trim().slice(0, MAX_PREVIEW_CHARS),
-			updatedAtMs: Math.round(st.mtimeMs),
-			messages,
-			artifacts: [],
-			...cwd ? { cwd } : {}
-		};
-	} catch {
-		return null;
+		if (!cwd && typeof obj["cwd"] === "string" && obj["cwd"].trim().length > 0) cwd = obj["cwd"].trim();
+		const rawType = obj["type"];
+		const msgObj = obj["message"] && typeof obj["message"] === "object" ? obj["message"] : null;
+		const role = rawType === "user" || msgObj?.["role"] === "user" ? "user" : rawType === "assistant" || msgObj?.["role"] === "assistant" ? "assistant" : null;
+		if (!role) continue;
+		const extracted = extractClaudeContentText(msgObj?.["content"] ?? obj["content"]);
+		if (extracted.length === 0) continue;
+		const tsRaw = obj["timestamp"];
+		const tsMs = typeof tsRaw === "string" ? Date.parse(tsRaw) : typeof tsRaw === "number" ? tsRaw : void 0;
+		messages.push({
+			role,
+			text: scrubChatSecrets(extracted).slice(0, MAX_MESSAGE_CHARS),
+			...tsMs !== void 0 && Number.isFinite(tsMs) ? { timestampMs: tsMs } : {}
+		});
 	}
-};
+	if (messages.length === 0) return null;
+	return {
+		chatId,
+		source: "claude",
+		title: (messages.find((m) => m.role === "user") ?? messages[0]).text.replace(/\s+/g, " ").trim().slice(0, MAX_TITLE_CHARS) || chatId,
+		preview: messages[messages.length - 1].text.replace(/\s+/g, " ").trim().slice(0, MAX_PREVIEW_CHARS),
+		updatedAtMs: Math.round(infoMtimeMs(stOpt.value)),
+		messages,
+		artifacts: [],
+		...cwd ? { cwd } : {}
+	};
+});
 /**
 * Executes a read-only local chat history request (`list`, `search`, or `read`)
 * across Antigravity and OpenAgents Desktop local transcript stores.
 */
-var handleDesktopChatsRequest$1 = (req, opts) => {
+var handleDesktopChatsRequestEffect = (req, opts) => gen(function* () {
 	const { antigravityDir, claudeDir, openagentsDir, maxScanFiles } = resolveBaseDirs(opts);
 	if (!req || typeof req !== "object") return {
 		ok: false,
@@ -9841,36 +18580,30 @@ var handleDesktopChatsRequest$1 = (req, opts) => {
 		const limit = clampLimit(req.limit);
 		const summaries = [];
 		if (source === "all" || source === "antigravity") {
-			const candidates = listAntigravityCandidates(antigravityDir, Math.max(limit * 3, 40));
 			let added = 0;
-			for (const c of candidates) {
-				const chat = readAntigravityChat(antigravityDir, c.id, { maxBytes: MAX_SCAN_FILE_BYTES });
+			for (const c of yield* listAntigravityCandidatesEffect(antigravityDir, Math.max(limit * 3, 40))) {
+				const chat = yield* readAntigravityChatEffect(antigravityDir, c.id, { maxBytes: MAX_SCAN_FILE_BYTES });
 				if (!chat) continue;
 				summaries.push(toSummary(chat));
-				added += 1;
-				if (added >= limit) break;
+				if (++added >= limit) break;
 			}
 		}
 		if (source === "all" || source === "openagents") {
-			const candidates = listOpenAgentsCandidates(openagentsDir, Math.max(limit * 3, 40));
 			let added = 0;
-			for (const c of candidates) {
-				const chat = readOpenAgentsChat(openagentsDir, c.filename, { maxBytes: MAX_SCAN_FILE_BYTES });
+			for (const c of yield* listOpenAgentsCandidatesEffect(openagentsDir, Math.max(limit * 3, 40))) {
+				const chat = yield* readOpenAgentsChatEffect(openagentsDir, c.filename, { maxBytes: MAX_SCAN_FILE_BYTES });
 				if (!chat) continue;
 				summaries.push(toSummary(chat));
-				added += 1;
-				if (added >= limit) break;
+				if (++added >= limit) break;
 			}
 		}
 		if (source === "all" || source === "claude") {
-			const candidates = listClaudeCandidates(claudeDir, Math.max(limit * 3, 40));
 			let added = 0;
-			for (const c of candidates) {
-				const chat = readClaudeChat(claudeDir, c.fullPath, c.chatId, { maxBytes: MAX_SCAN_FILE_BYTES });
+			for (const c of yield* listClaudeCandidatesEffect(claudeDir, Math.max(limit * 3, 40))) {
+				const chat = yield* readClaudeChatEffect(claudeDir, c.fullPath, c.chatId, { maxBytes: MAX_SCAN_FILE_BYTES });
 				if (!chat) continue;
 				summaries.push(toSummary(chat));
-				added += 1;
-				if (added >= limit) break;
+				if (++added >= limit) break;
 			}
 		}
 		summaries.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
@@ -9892,48 +18625,18 @@ var handleDesktopChatsRequest$1 = (req, opts) => {
 		const source = normalizeSource(req.source);
 		const limit = clampLimit(req.limit);
 		const hits = [];
-		if (source === "all" || source === "antigravity") {
-			const candidates = listAntigravityCandidates(antigravityDir, maxScanFiles);
-			for (const c of candidates) {
-				const chat = readAntigravityChat(antigravityDir, c.id, { maxBytes: MAX_SCAN_FILE_BYTES });
-				if (!chat) continue;
-				const found = searchChatForQuery(chat, lowerQuery);
-				if (!found) continue;
-				hits.push({
-					...toSummary(chat),
-					matchSnippet: found.matchSnippet,
-					matchCount: found.matchCount
-				});
-			}
-		}
-		if (source === "all" || source === "openagents") {
-			const candidates = listOpenAgentsCandidates(openagentsDir, maxScanFiles);
-			for (const c of candidates) {
-				const chat = readOpenAgentsChat(openagentsDir, c.filename, { maxBytes: MAX_SCAN_FILE_BYTES });
-				if (!chat) continue;
-				const found = searchChatForQuery(chat, lowerQuery);
-				if (!found) continue;
-				hits.push({
-					...toSummary(chat),
-					matchSnippet: found.matchSnippet,
-					matchCount: found.matchCount
-				});
-			}
-		}
-		if (source === "all" || source === "claude") {
-			const candidates = listClaudeCandidates(claudeDir, maxScanFiles);
-			for (const c of candidates) {
-				const chat = readClaudeChat(claudeDir, c.fullPath, c.chatId, { maxBytes: MAX_SCAN_FILE_BYTES });
-				if (!chat) continue;
-				const found = searchChatForQuery(chat, lowerQuery);
-				if (!found) continue;
-				hits.push({
-					...toSummary(chat),
-					matchSnippet: found.matchSnippet,
-					matchCount: found.matchCount
-				});
-			}
-		}
+		const collectHit = (chat) => {
+			if (!chat) return;
+			const found = searchChatForQuery(chat, lowerQuery);
+			if (found) hits.push({
+				...toSummary(chat),
+				matchSnippet: found.matchSnippet,
+				matchCount: found.matchCount
+			});
+		};
+		if (source === "all" || source === "antigravity") for (const c of yield* listAntigravityCandidatesEffect(antigravityDir, maxScanFiles)) collectHit(yield* readAntigravityChatEffect(antigravityDir, c.id, { maxBytes: MAX_SCAN_FILE_BYTES }));
+		if (source === "all" || source === "openagents") for (const c of yield* listOpenAgentsCandidatesEffect(openagentsDir, maxScanFiles)) collectHit(yield* readOpenAgentsChatEffect(openagentsDir, c.filename, { maxBytes: MAX_SCAN_FILE_BYTES }));
+		if (source === "all" || source === "claude") for (const c of yield* listClaudeCandidatesEffect(claudeDir, maxScanFiles)) collectHit(yield* readClaudeChatEffect(claudeDir, c.fullPath, c.chatId, { maxBytes: MAX_SCAN_FILE_BYTES }));
 		hits.sort((a, b) => b.updatedAtMs - a.updatedAtMs);
 		return {
 			ok: true,
@@ -9954,19 +18657,19 @@ var handleDesktopChatsRequest$1 = (req, opts) => {
 			code: "invalid_chat_id",
 			error: `Invalid chat ID "${rawChatId}": illegal characters or path traversal rejected.`
 		};
-		const findAndReadClaude = () => {
+		const findAndReadClaude = () => gen(function* () {
 			if (!validClaude) return null;
-			const match = listClaudeCandidates(claudeDir, maxScanFiles).find((c) => c.chatId === rawChatId);
-			return match ? readClaudeChat(claudeDir, match.fullPath, match.chatId) : null;
-		};
+			const match = (yield* listClaudeCandidatesEffect(claudeDir, maxScanFiles)).find((c) => c.chatId === rawChatId);
+			return match ? yield* readClaudeChatEffect(claudeDir, match.fullPath, match.chatId) : null;
+		});
 		let chat = null;
-		if (requestedSource === "antigravity") chat = readAntigravityChat(antigravityDir, rawChatId);
-		else if (requestedSource === "openagents") chat = readOpenAgentsChat(openagentsDir, rawChatId);
-		else if (requestedSource === "claude") chat = findAndReadClaude();
+		if (requestedSource === "antigravity") chat = yield* readAntigravityChatEffect(antigravityDir, rawChatId);
+		else if (requestedSource === "openagents") chat = yield* readOpenAgentsChatEffect(openagentsDir, rawChatId);
+		else if (requestedSource === "claude") chat = yield* findAndReadClaude();
 		else {
-			if (validAg) chat = readAntigravityChat(antigravityDir, rawChatId);
-			if (!chat && validOa) chat = readOpenAgentsChat(openagentsDir, rawChatId);
-			if (!chat && validClaude) chat = findAndReadClaude();
+			if (validAg) chat = yield* readAntigravityChatEffect(antigravityDir, rawChatId);
+			if (!chat && validOa) chat = yield* readOpenAgentsChatEffect(openagentsDir, rawChatId);
+			if (!chat && validClaude) chat = yield* findAndReadClaude();
 		}
 		if (!chat) return {
 			ok: false,
@@ -10023,7 +18726,8 @@ var handleDesktopChatsRequest$1 = (req, opts) => {
 		code: "invalid_request",
 		error: "Unsupported desktop chats request action."
 	};
-};
+});
+var handleDesktopChatsRequest$1 = (req, opts) => runSync$1(handleDesktopChatsRequestEffect(req, opts).pipe(provide(SyncCompatPersistenceLayer)));
 // src/standalone/desktop-host-bridge/cli-and-chats.ts
 var DESKTOP_CHATS_COMMAND_PREFIX = "__oa_chats__ ";
 var DESKTOP_CONSULT_READ_COMMAND_PREFIX = "__oa_consult_read__ ";
@@ -10197,7 +18901,7 @@ var extractSafeJwtProfileSummary = (rawJwt) => {
 		return null;
 	}
 };
-var splitDirList = (raw) => String(raw ?? "").split(/[,\n]/).flatMap((part) => part.split(path.delimiter)).map((s) => s.trim()).filter((s) => s.length > 0);
+var splitDirList = (raw) => String(raw ?? "").split(/[,\n]/).flatMap((part) => part.split(nodePath.delimiter)).map((s) => s.trim()).filter((s) => s.length > 0);
 var probeLocalProviderClis = (probeOpts = {}) => {
 	const env = probeOpts.env ?? process.env;
 	const homeDir = probeOpts.homeDir !== void 0 ? String(probeOpts.homeDir) : os.homedir();
@@ -10221,8 +18925,8 @@ var probeLocalProviderClis = (probeOpts = {}) => {
 		}
 	};
 	const findBinary = (name, extraCandidates = []) => {
-		const dirs = String(pathEnv || "").split(path.delimiter).filter(Boolean);
-		for (const dir of dirs) if (isExecutableFile(path.join(dir, name))) return true;
+		const dirs = String(pathEnv || "").split(nodePath.delimiter).filter(Boolean);
+		for (const dir of dirs) if (isExecutableFile(nodePath.join(dir, name))) return true;
 		for (const candidate of extraCandidates) if (isExecutableFile(candidate)) return true;
 		return false;
 	};
@@ -10249,7 +18953,7 @@ var probeLocalProviderClis = (probeOpts = {}) => {
 		});
 	};
 	const claudeInstalled = findBinary("claude", [
-		...hasHomeDir ? [path.join(homeDir, ".local", "bin", "claude")] : [],
+		...hasHomeDir ? [nodePath.join(homeDir, ".local", "bin", "claude")] : [],
 		"/opt/homebrew/bin/claude",
 		"/usr/local/bin/claude"
 	]);
@@ -10257,25 +18961,25 @@ var probeLocalProviderClis = (probeOpts = {}) => {
 	const claudeProfiles = [];
 	const explicitClaudeDir = typeof env["CLAUDE_CONFIG_DIR"] === "string" ? env["CLAUDE_CONFIG_DIR"].trim() : "";
 	if (explicitClaudeDir.length > 0) {
-		const resolved = path.resolve(explicitClaudeDir);
+		const resolved = nodePath.resolve(explicitClaudeDir);
 		claudeProfiles.push({
-			profileName: path.basename(resolved) || "custom",
+			profileName: nodePath.basename(resolved) || "custom",
 			configDir: resolved,
-			accountJsonPath: path.join(resolved, ".claude.json"),
+			accountJsonPath: nodePath.join(resolved, ".claude.json"),
 			isDefault: false
 		});
 	} else if (hasHomeDir) claudeProfiles.push({
 		profileName: "default",
-		configDir: path.join(homeDir, ".claude"),
-		accountJsonPath: path.join(homeDir, ".claude.json"),
+		configDir: nodePath.join(homeDir, ".claude"),
+		accountJsonPath: nodePath.join(homeDir, ".claude.json"),
 		isDefault: true
 	});
 	for (const extraDir of splitDirList(env["OA_CLAUDE_CONFIG_DIRS"])) {
-		const resolved = path.resolve(extraDir);
+		const resolved = nodePath.resolve(extraDir);
 		if (!claudeProfiles.some((p) => p.configDir === resolved)) claudeProfiles.push({
-			profileName: path.basename(resolved) || "profile",
+			profileName: nodePath.basename(resolved) || "profile",
 			configDir: resolved,
-			accountJsonPath: path.join(resolved, ".claude.json"),
+			accountJsonPath: nodePath.join(resolved, ".claude.json"),
 			isDefault: false
 		});
 	}
@@ -10283,7 +18987,7 @@ var probeLocalProviderClis = (probeOpts = {}) => {
 	for (const prof of claudeProfiles) {
 		const claudeJson = safeReadJsonFile(prof.accountJsonPath, existsFn, readFileFn, statFn);
 		const oauthAcc = claudeJson && isObj(claudeJson["oauthAccount"]) ? claudeJson["oauthAccount"] : null;
-		const credsPath = path.join(prof.configDir, ".credentials.json");
+		const credsPath = nodePath.join(prof.configDir, ".credentials.json");
 		const hasCredsFile = Boolean(existsFn(credsPath));
 		if (!Boolean(oauthAcc || hasCredsFile)) continue;
 		claudeConnectedCount += 1;
@@ -10311,7 +19015,7 @@ var probeLocalProviderClis = (probeOpts = {}) => {
 	}
 	if (claudeInstalled || claudeConnectedCount > 0) capabilityTags.push(`cli_auth:v1:claude:anthropic:${claudeConnectedCount > 0 ? "connected" : "installed"}`);
 	const codexInstalled = findBinary("codex", [
-		...hasHomeDir ? [path.join(homeDir, ".local", "bin", "codex")] : [],
+		...hasHomeDir ? [nodePath.join(homeDir, ".local", "bin", "codex")] : [],
 		"/opt/homebrew/bin/codex",
 		"/usr/local/bin/codex"
 	]);
@@ -10319,28 +19023,28 @@ var probeLocalProviderClis = (probeOpts = {}) => {
 	const codexHomes = [];
 	const explicitCodexHome = typeof env["CODEX_HOME"] === "string" ? env["CODEX_HOME"].trim() : "";
 	if (explicitCodexHome.length > 0) {
-		const primaryCodexHome = path.resolve(explicitCodexHome);
+		const primaryCodexHome = nodePath.resolve(explicitCodexHome);
 		codexHomes.push({
-			profileName: path.basename(primaryCodexHome) || "custom",
+			profileName: nodePath.basename(primaryCodexHome) || "custom",
 			homePath: primaryCodexHome,
 			isDefault: false
 		});
 	} else if (hasHomeDir) codexHomes.push({
 		profileName: "default",
-		homePath: path.join(homeDir, ".codex"),
+		homePath: nodePath.join(homeDir, ".codex"),
 		isDefault: true
 	});
 	for (const extraHome of splitDirList(env["OA_CODEX_HOMES"])) {
-		const resolved = path.resolve(extraHome);
+		const resolved = nodePath.resolve(extraHome);
 		if (!codexHomes.some((h) => h.homePath === resolved)) codexHomes.push({
-			profileName: path.basename(resolved) || "profile",
+			profileName: nodePath.basename(resolved) || "profile",
 			homePath: resolved,
 			isDefault: false
 		});
 	}
 	let codexConnectedCount = 0;
 	for (const home of codexHomes) {
-		const authJson = safeReadJsonFile(path.join(home.homePath, "auth.json"), existsFn, readFileFn, statFn);
+		const authJson = safeReadJsonFile(nodePath.join(home.homePath, "auth.json"), existsFn, readFileFn, statFn);
 		if (!authJson) continue;
 		const tokens = isObj(authJson["tokens"]) ? authJson["tokens"] : null;
 		const hasOAuthTokens = Boolean(tokens && typeof tokens["access_token"] === "string" && tokens["access_token"].trim().length > 0 || tokens && typeof tokens["refresh_token"] === "string" && tokens["refresh_token"].trim().length > 0 || tokens && typeof tokens["id_token"] === "string" && tokens["id_token"].trim().length > 0);
@@ -10349,7 +19053,7 @@ var probeLocalProviderClis = (probeOpts = {}) => {
 		codexConnectedCount += 1;
 		const identitySummary = (hasOAuthTokens ? extractSafeJwtProfileSummary(tokens?.["id_token"]) : null) || (hasOAuthTokens ? "ChatGPT OAuth (local CLI)" : "OpenAI API Key (local CLI)");
 		let models = [...LOCAL_DISCOVERY_DEFAULT_MODELS.openai];
-		const modelsCache = safeReadJsonFile(path.join(home.homePath, "models_cache.json"), existsFn, readFileFn, statFn);
+		const modelsCache = safeReadJsonFile(nodePath.join(home.homePath, "models_cache.json"), existsFn, readFileFn, statFn);
 		if (modelsCache && Array.isArray(modelsCache["models"]) && modelsCache["models"].length > 0) models = sanitizeDiscoveredModels(modelsCache["models"].filter((m) => isObj(m) && (m["visibility"] === void 0 || m["visibility"] === "list")), LOCAL_DISCOVERY_DEFAULT_MODELS.openai, 16);
 		const profileSlug = sanitizeDiscoverySlug(home.profileName, "default");
 		const profileTag = home.isDefault ? "" : ` (${home.profileName})`;
@@ -10366,15 +19070,15 @@ var probeLocalProviderClis = (probeOpts = {}) => {
 	}
 	if (codexInstalled || codexConnectedCount > 0) capabilityTags.push(`cli_auth:v1:codex:openai:${codexConnectedCount > 0 ? "connected" : "installed"}`);
 	const explicitGeminiHome = typeof env["GEMINI_HOME"] === "string" ? env["GEMINI_HOME"].trim() : "";
-	const geminiHome = explicitGeminiHome.length > 0 ? path.resolve(explicitGeminiHome) : hasHomeDir ? path.join(homeDir, ".gemini") : "";
+	const geminiHome = explicitGeminiHome.length > 0 ? nodePath.resolve(explicitGeminiHome) : hasHomeDir ? nodePath.join(homeDir, ".gemini") : "";
 	const agyInstalled = findBinary("agy", [
-		...hasHomeDir ? [path.join(homeDir, ".local", "bin", "agy")] : [],
+		...hasHomeDir ? [nodePath.join(homeDir, ".local", "bin", "agy")] : [],
 		"/opt/homebrew/bin/agy",
 		"/usr/local/bin/agy"
 	]);
 	if (agyInstalled) installedTools.push("agy");
-	const agyTokenExists = geminiHome.length > 0 && Boolean(existsFn(path.join(geminiHome, "antigravity-acp", "acp_token.json")));
-	const agySettings = geminiHome.length > 0 ? safeReadJsonFile(path.join(geminiHome, "antigravity-acp", "settings.json"), existsFn, readFileFn, statFn) : null;
+	const agyTokenExists = geminiHome.length > 0 && Boolean(existsFn(nodePath.join(geminiHome, "antigravity-acp", "acp_token.json")));
+	const agySettings = geminiHome.length > 0 ? safeReadJsonFile(nodePath.join(geminiHome, "antigravity-acp", "settings.json"), existsFn, readFileFn, statFn) : null;
 	const agyAuthObj = agySettings && isObj(agySettings["auth"]) ? agySettings["auth"] : null;
 	const agyGcpObj = agySettings && isObj(agySettings["gcp"]) ? agySettings["gcp"] : null;
 	const agyAuthType = agyAuthObj && typeof agyAuthObj["type"] === "string" ? agyAuthObj["type"].trim() : "";
@@ -10395,13 +19099,13 @@ var probeLocalProviderClis = (probeOpts = {}) => {
 	}
 	if (agyInstalled || agyConnected) capabilityTags.push(`cli_auth:v1:agy:google:${agyConnected ? "connected" : "installed"}`);
 	const geminiInstalled = findBinary("gemini", [
-		...hasHomeDir ? [path.join(homeDir, ".local", "bin", "gemini")] : [],
+		...hasHomeDir ? [nodePath.join(homeDir, ".local", "bin", "gemini")] : [],
 		"/opt/homebrew/bin/gemini",
 		"/usr/local/bin/gemini"
 	]);
 	if (geminiInstalled) installedTools.push("gemini");
-	const geminiOAuthExists = geminiHome.length > 0 && Boolean(existsFn(path.join(geminiHome, "oauth_creds.json")));
-	const geminiAccountsJson = geminiHome.length > 0 ? safeReadJsonFile(path.join(geminiHome, "google_accounts.json"), existsFn, readFileFn, statFn) : null;
+	const geminiOAuthExists = geminiHome.length > 0 && Boolean(existsFn(nodePath.join(geminiHome, "oauth_creds.json")));
+	const geminiAccountsJson = geminiHome.length > 0 ? safeReadJsonFile(nodePath.join(geminiHome, "google_accounts.json"), existsFn, readFileFn, statFn) : null;
 	const geminiActiveEmail = geminiAccountsJson && typeof geminiAccountsJson["active"] === "string" ? geminiAccountsJson["active"].trim() : "";
 	const hasGeminiApiKeyEnv = typeof env["GEMINI_API_KEY"] === "string" && env["GEMINI_API_KEY"].trim().length > 0;
 	const googleAdcPath = env["GOOGLE_APPLICATION_CREDENTIALS"];
@@ -10646,13 +19350,13 @@ var parseArgs = (argv, env = process.env) => {
 var resolveHostId = (explicit) => {
 	if (explicit) return explicit;
 	const home = os.homedir();
-	const coderKeyPath = path.join(home, ".openagents", "coder", "host", "key");
+	const coderKeyPath = nodePath.join(home, ".openagents", "coder", "host", "key");
 	try {
 		const keyHex = fs.readFileSync(coderKeyPath, "utf8").trim();
 		if (/^[0-9a-f]{64}$/i.test(keyHex)) return createHash("sha256").update(`openagents.desktop.host.v1:${keyHex}`).digest("hex");
 	} catch {}
-	const bridgeDir = path.join(home, ".openagents", "desktop-bridge");
-	const idPath = path.join(bridgeDir, "host-id");
+	const bridgeDir = nodePath.join(home, ".openagents", "desktop-bridge");
+	const idPath = nodePath.join(bridgeDir, "host-id");
 	try {
 		const existing = fs.readFileSync(idPath, "utf8").trim();
 		if (/^[a-zA-Z0-9._-]{6,128}$/.test(existing)) return existing;
@@ -10669,7 +19373,7 @@ var resolveRealWorkspaces = (inputs) => {
 	const seen = /* @__PURE__ */ new Set();
 	const out = [];
 	for (const raw of inputs) {
-		const abs = path.resolve(raw);
+		const abs = nodePath.resolve(raw);
 		const real = fs.realpathSync(abs);
 		if (!fs.statSync(real).isDirectory()) throw new Error(`Workspace root is not a directory: ${real}`);
 		if (!seen.has(real)) {
@@ -10691,7 +19395,7 @@ var discoverLocalRepos = (realRoots, maxRepos = 12) => {
 	const seen = /* @__PURE__ */ new Set();
 	const addRepo = (dirPath) => {
 		if (found.length >= maxRepos) return;
-		const slug = parseGitHubSlugFromGitConfig(path.join(dirPath, ".git", "config"));
+		const slug = parseGitHubSlugFromGitConfig(nodePath.join(dirPath, ".git", "config"));
 		if (!slug) return;
 		const key = `${slug}=${dirPath}`;
 		if (!seen.has(key)) {
@@ -10710,7 +19414,7 @@ var discoverLocalRepos = (realRoots, maxRepos = 12) => {
 			for (const entry of entries) {
 				if (found.length >= maxRepos) break;
 				if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-				addRepo(path.join(root, entry.name));
+				addRepo(nodePath.join(root, entry.name));
 			}
 		} catch {}
 	}
@@ -10757,10 +19461,10 @@ var probeHostGpu = () => {
 };
 var commandExistsOnPath = (cmd) => {
 	const pathEnv = process.env["PATH"] || "";
-	for (const dir of pathEnv.split(path.delimiter)) {
+	for (const dir of pathEnv.split(nodePath.delimiter)) {
 		if (!dir) continue;
 		try {
-			fs.accessSync(path.join(dir, cmd), fs.constants.X_OK);
+			fs.accessSync(nodePath.join(dir, cmd), fs.constants.X_OK);
 			return true;
 		} catch {}
 	}
@@ -10775,8 +19479,8 @@ var probeInstalledTools = (hasCuda) => {
 		if (commandExistsOnPath("swift")) tools.push("swift");
 	}
 	const home = os.homedir();
-	if (fs.existsSync(path.join(home, ".openagents", "bin", "oa-worker")) || fs.existsSync("/Applications/OpenAgents.app/Contents/Resources/oa-worker")) tools.push("oa-worker");
-	if (commandExistsOnPath("coax") || fs.existsSync(path.join(home, "work", "openagents", "coax", "bin", "coax")) || fs.existsSync(path.join(home, "openagents", "coax", "bin", "coax"))) tools.push("coax");
+	if (fs.existsSync(nodePath.join(home, ".openagents", "bin", "oa-worker")) || fs.existsSync("/Applications/OpenAgents.app/Contents/Resources/oa-worker")) tools.push("oa-worker");
+	if (commandExistsOnPath("coax") || fs.existsSync(nodePath.join(home, "work", "openagents", "coax", "bin", "coax")) || fs.existsSync(nodePath.join(home, "openagents", "coax", "bin", "coax"))) tools.push("coax");
 	const discoveredClis = probeLocalProviderClis({ homeDir: home });
 	for (const cliTool of discoveredClis.installedTools) if (!tools.includes(cliTool)) tools.push(cliTool);
 	return tools;
@@ -11040,8 +19744,8 @@ var createHostTelemetryCollector = (realRoots, maxRuns, collectorOpts = {}) => {
 };
 var isRealPathAllowed = (candidate, realRoots) => {
 	try {
-		const realTarget = fs.realpathSync(path.resolve(candidate));
-		for (const root of realRoots) if (realTarget === root || realTarget.startsWith(`${root}${path.sep}`)) return {
+		const realTarget = fs.realpathSync(nodePath.resolve(candidate));
+		for (const root of realRoots) if (realTarget === root || realTarget.startsWith(`${root}${nodePath.sep}`)) return {
 			ok: true,
 			realTarget
 		};
@@ -11612,44 +20316,44 @@ var pathExistsAsync = async (targetPath) => {
 	}
 };
 var resolveCanonicalWorktreePath = (targetPath) => {
-	const abs = path.resolve(targetPath);
+	const abs = nodePath.resolve(targetPath);
 	const suffix = [];
 	let current = abs;
 	while (true) try {
 		const real = fs.realpathSync(current);
-		return suffix.length === 0 ? real : path.join(real, ...suffix.reverse());
+		return suffix.length === 0 ? real : nodePath.join(real, ...suffix.reverse());
 	} catch {
-		const parent = path.dirname(current);
+		const parent = nodePath.dirname(current);
 		if (parent === current) return abs;
-		suffix.push(path.basename(current));
+		suffix.push(nodePath.basename(current));
 		current = parent;
 	}
 };
 var resolveCanonicalWorktreePathAsync = async (targetPath) => {
-	const abs = path.resolve(targetPath);
+	const abs = nodePath.resolve(targetPath);
 	const suffix = [];
 	let current = abs;
 	while (true) try {
 		const real = await fsp.realpath(current);
-		return suffix.length === 0 ? real : path.join(real, ...suffix.reverse());
+		return suffix.length === 0 ? real : nodePath.join(real, ...suffix.reverse());
 	} catch {
-		const parent = path.dirname(current);
+		const parent = nodePath.dirname(current);
 		if (parent === current) return abs;
-		suffix.push(path.basename(current));
+		suffix.push(nodePath.basename(current));
 		current = parent;
 	}
 };
 var resolveManagedWorktreeRoot = (worktreeOpts = void 0) => {
-	return resolveCanonicalWorktreePath(typeof worktreeOpts?.worktreeRoot === "string" && worktreeOpts.worktreeRoot.trim().length > 0 ? worktreeOpts.worktreeRoot.trim() : path.join(os.homedir(), ".openagents", "worktrees"));
+	return resolveCanonicalWorktreePath(typeof worktreeOpts?.worktreeRoot === "string" && worktreeOpts.worktreeRoot.trim().length > 0 ? worktreeOpts.worktreeRoot.trim() : nodePath.join(os.homedir(), ".openagents", "worktrees"));
 };
 var resolveManagedWorktreeRootAsync = (worktreeOpts = void 0) => {
-	return resolveCanonicalWorktreePathAsync(typeof worktreeOpts?.worktreeRoot === "string" && worktreeOpts.worktreeRoot.trim().length > 0 ? worktreeOpts.worktreeRoot.trim() : path.join(os.homedir(), ".openagents", "worktrees"));
+	return resolveCanonicalWorktreePathAsync(typeof worktreeOpts?.worktreeRoot === "string" && worktreeOpts.worktreeRoot.trim().length > 0 ? worktreeOpts.worktreeRoot.trim() : nodePath.join(os.homedir(), ".openagents", "worktrees"));
 };
 var checkManagedWorktreeContainment = (candidatePath, worktreeRoot, { requireExisting = false } = {}) => {
 	const canonicalRoot = resolveCanonicalWorktreePath(worktreeRoot);
 	let canonicalTarget = "";
 	if (requireExisting) try {
-		canonicalTarget = fs.realpathSync(path.resolve(candidatePath));
+		canonicalTarget = fs.realpathSync(nodePath.resolve(candidatePath));
 	} catch {
 		return {
 			ok: false,
@@ -11659,8 +20363,8 @@ var checkManagedWorktreeContainment = (candidatePath, worktreeRoot, { requireExi
 		};
 	}
 	else canonicalTarget = resolveCanonicalWorktreePath(candidatePath);
-	const rel = path.relative(canonicalRoot, canonicalTarget);
-	if (!rel || rel === "." || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return {
+	const rel = nodePath.relative(canonicalRoot, canonicalTarget);
+	if (!rel || rel === "." || rel === ".." || rel.startsWith(`..${nodePath.sep}`) || nodePath.isAbsolute(rel)) return {
 		ok: false,
 		canonicalRoot,
 		canonicalTarget,
@@ -11676,7 +20380,7 @@ var checkManagedWorktreeContainmentAsync = async (candidatePath, worktreeRoot, {
 	const canonicalRoot = await resolveCanonicalWorktreePathAsync(worktreeRoot);
 	let canonicalTarget = "";
 	if (requireExisting) try {
-		canonicalTarget = await fsp.realpath(path.resolve(candidatePath));
+		canonicalTarget = await fsp.realpath(nodePath.resolve(candidatePath));
 	} catch {
 		return {
 			ok: false,
@@ -11686,8 +20390,8 @@ var checkManagedWorktreeContainmentAsync = async (candidatePath, worktreeRoot, {
 		};
 	}
 	else canonicalTarget = await resolveCanonicalWorktreePathAsync(candidatePath);
-	const rel = path.relative(canonicalRoot, canonicalTarget);
-	if (!rel || rel === "." || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return {
+	const rel = nodePath.relative(canonicalRoot, canonicalTarget);
+	if (!rel || rel === "." || rel === ".." || rel.startsWith(`..${nodePath.sep}`) || nodePath.isAbsolute(rel)) return {
 		ok: false,
 		canonicalRoot,
 		canonicalTarget,
@@ -11704,10 +20408,10 @@ var isDisjointFromMainCheckoutsAsync = async (candidatePath, realRoots) => {
 	for (const root of realRoots) {
 		const canonicalMain = await resolveCanonicalWorktreePathAsync(root);
 		if (canonicalWt === canonicalMain) return false;
-		const relWtInMain = path.relative(canonicalMain, canonicalWt);
-		if (relWtInMain && !relWtInMain.startsWith("..") && !path.isAbsolute(relWtInMain)) return false;
-		const relMainInWt = path.relative(canonicalWt, canonicalMain);
-		if (relMainInWt && !relMainInWt.startsWith("..") && !path.isAbsolute(relMainInWt)) return false;
+		const relWtInMain = nodePath.relative(canonicalMain, canonicalWt);
+		if (relWtInMain && !relWtInMain.startsWith("..") && !nodePath.isAbsolute(relWtInMain)) return false;
+		const relMainInWt = nodePath.relative(canonicalWt, canonicalMain);
+		if (relMainInWt && !relMainInWt.startsWith("..") && !nodePath.isAbsolute(relMainInWt)) return false;
 	}
 	return true;
 };
@@ -11751,11 +20455,11 @@ var findBaseRepoForWorktree = (normalizedSlug, repoDir, realRoots) => {
 	const checkCandidate = (dirPath) => {
 		const allowed = isRealPathAllowed(dirPath, realRoots);
 		if (!allowed.ok) return null;
-		const gitMarker = path.join(allowed.realTarget, ".git");
+		const gitMarker = nodePath.join(allowed.realTarget, ".git");
 		if (!fs.existsSync(gitMarker)) return null;
-		const remoteSlug = parseGitHubSlugFromGitConfig(path.join(allowed.realTarget, ".git", "config"));
+		const remoteSlug = parseGitHubSlugFromGitConfig(nodePath.join(allowed.realTarget, ".git", "config"));
 		if (remoteSlug && remoteSlug !== normalizedSlug) return null;
-		if (path.basename(allowed.realTarget).toLowerCase() === repoDir) return allowed.realTarget;
+		if (nodePath.basename(allowed.realTarget).toLowerCase() === repoDir) return allowed.realTarget;
 		return null;
 	};
 	for (const root of realRoots) {
@@ -11765,7 +20469,7 @@ var findBaseRepoForWorktree = (normalizedSlug, repoDir, realRoots) => {
 			const entries = fs.readdirSync(root, { withFileTypes: true });
 			for (const entry of entries) {
 				if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-				const matched = checkCandidate(path.join(root, entry.name));
+				const matched = checkCandidate(nodePath.join(root, entry.name));
 				if (matched) return matched;
 			}
 		} catch {}
@@ -11781,10 +20485,10 @@ var findBaseRepoForWorktreeAsync = async (normalizedSlug, repoDir, realRoots) =>
 	const checkCandidate = async (dirPath) => {
 		const allowed = isRealPathAllowed(dirPath, realRoots);
 		if (!allowed.ok) return null;
-		if (!await pathExistsAsync(path.join(allowed.realTarget, ".git"))) return null;
-		const remoteSlug = parseGitHubSlugFromGitConfig(path.join(allowed.realTarget, ".git", "config"));
+		if (!await pathExistsAsync(nodePath.join(allowed.realTarget, ".git"))) return null;
+		const remoteSlug = parseGitHubSlugFromGitConfig(nodePath.join(allowed.realTarget, ".git", "config"));
 		if (remoteSlug && remoteSlug !== normalizedSlug) return null;
-		if (path.basename(allowed.realTarget).toLowerCase() === repoDir) return allowed.realTarget;
+		if (nodePath.basename(allowed.realTarget).toLowerCase() === repoDir) return allowed.realTarget;
 		return null;
 	};
 	for (const root of realRoots) {
@@ -11794,7 +20498,7 @@ var findBaseRepoForWorktreeAsync = async (normalizedSlug, repoDir, realRoots) =>
 			const entries = await fsp.readdir(root, { withFileTypes: true });
 			for (const entry of entries) {
 				if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
-				const matched = await checkCandidate(path.join(root, entry.name));
+				const matched = await checkCandidate(nodePath.join(root, entry.name));
 				if (matched) return matched;
 			}
 		} catch {}
@@ -11811,15 +20515,15 @@ var resolveBaseRepoFromWorktree = async (wtPath) => {
 	if (!res.ok) return "";
 	const raw = res.stdout.trim();
 	if (!raw) return "";
-	const abs = path.resolve(wtPath, raw);
+	const abs = nodePath.resolve(wtPath, raw);
 	let realCommon = abs;
 	try {
 		realCommon = await fsp.realpath(abs);
 	} catch {}
-	return path.basename(realCommon) === ".git" ? path.dirname(realCommon) : realCommon;
+	return nodePath.basename(realCommon) === ".git" ? nodePath.dirname(realCommon) : realCommon;
 };
 var isExistingValidWorktreeForRepo = async (wtPath, baseRepo) => {
-	if (!await pathExistsAsync(path.join(wtPath, ".git"))) return false;
+	if (!await pathExistsAsync(nodePath.join(wtPath, ".git"))) return false;
 	const inside = await execGit([
 		"-C",
 		wtPath,
@@ -11841,22 +20545,22 @@ var isExistingValidWorktreeForRepo = async (wtPath, baseRepo) => {
 	]);
 	if (!wtCommon.ok || !baseCommon.ok) return false;
 	try {
-		return await fsp.realpath(path.resolve(wtPath, wtCommon.stdout.trim())) === await fsp.realpath(path.resolve(baseRepo, baseCommon.stdout.trim()));
+		return await fsp.realpath(nodePath.resolve(wtPath, wtCommon.stdout.trim())) === await fsp.realpath(nodePath.resolve(baseRepo, baseCommon.stdout.trim()));
 	} catch {
 		return false;
 	}
 };
 var hydrateCoaxBinIntoWorktree = async (baseRepo, wtPath) => {
-	const baseCoaxExe = path.join(baseRepo, "coax", "bin", "coax");
-	const wtCoaxExe = path.join(wtPath, "coax", "bin", "coax");
+	const baseCoaxExe = nodePath.join(baseRepo, "coax", "bin", "coax");
+	const wtCoaxExe = nodePath.join(wtPath, "coax", "bin", "coax");
 	if (!await pathExistsAsync(baseCoaxExe) || await pathExistsAsync(wtCoaxExe)) return false;
 	try {
 		const baseRepoReal = await fsp.realpath(baseRepo);
 		const wtReal = await fsp.realpath(wtPath);
-		const baseCoaxBinReal = await fsp.realpath(path.join(baseRepoReal, "coax", "bin"));
-		if (baseCoaxBinReal !== baseRepoReal && !baseCoaxBinReal.startsWith(`${baseRepoReal}${path.sep}`)) return false;
-		const wtCoaxDir = path.join(wtReal, "coax");
-		const wtCoaxBin = path.join(wtCoaxDir, "bin");
+		const baseCoaxBinReal = await fsp.realpath(nodePath.join(baseRepoReal, "coax", "bin"));
+		if (baseCoaxBinReal !== baseRepoReal && !baseCoaxBinReal.startsWith(`${baseRepoReal}${nodePath.sep}`)) return false;
+		const wtCoaxDir = nodePath.join(wtReal, "coax");
+		const wtCoaxBin = nodePath.join(wtCoaxDir, "bin");
 		await fsp.mkdir(wtCoaxDir, { recursive: true });
 		let wtCoaxBinExists = false;
 		let wtCoaxBinIsDir = false;
@@ -11878,8 +20582,8 @@ var hydrateCoaxBinIntoWorktree = async (baseRepo, wtPath) => {
 		if (wtCoaxBinIsDir) {
 			const entries = await fsp.readdir(baseCoaxBinReal, { withFileTypes: true });
 			for (const entry of entries) {
-				const src = path.join(baseCoaxBinReal, entry.name);
-				const dst = path.join(wtCoaxBin, entry.name);
+				const src = nodePath.join(baseCoaxBinReal, entry.name);
+				const dst = nodePath.join(wtCoaxBin, entry.name);
 				if (await pathExistsAsync(dst)) continue;
 				try {
 					await fsp.symlink(src, dst);
@@ -11922,7 +20626,7 @@ var resolveWorktreeStartPoint = async (baseRepo, baseRef) => {
 var inspectManagedWorktree = async (threadId, repoDir, wtPath, worktreeRoot) => {
 	const check = await checkManagedWorktreeContainmentAsync(wtPath, worktreeRoot, { requireExisting: true });
 	if (!check.ok) return null;
-	if (!await pathExistsAsync(path.join(check.canonicalTarget, ".git"))) return null;
+	if (!await pathExistsAsync(nodePath.join(check.canonicalTarget, ".git"))) return null;
 	const [branchRes, headRes, statusRes, baseRepo] = await Promise.all([
 		execGit([
 			"-C",
@@ -11946,7 +20650,7 @@ var inspectManagedWorktree = async (threadId, repoDir, wtPath, worktreeRoot) => 
 		resolveBaseRepoFromWorktree(check.canonicalTarget)
 	]);
 	if (!headRes.ok) return null;
-	const remoteSlug = baseRepo ? parseGitHubSlugFromGitConfig(path.join(baseRepo, ".git", "config")) : null;
+	const remoteSlug = baseRepo ? parseGitHubSlugFromGitConfig(nodePath.join(baseRepo, ".git", "config")) : null;
 	let updatedAtMs = Date.now();
 	try {
 		updatedAtMs = Math.floor((await fsp.stat(check.canonicalTarget)).mtimeMs);
@@ -12003,8 +20707,8 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 			code: "repo_not_found",
 			error: `Repository "${parsedRepo.slug}" was not found inside this host's admitted workspace roots.`
 		};
-		const threadDir = path.join(worktreeRoot, threadId);
-		const wtPath = path.join(threadDir, parsedRepo.repoDir);
+		const threadDir = nodePath.join(worktreeRoot, threadId);
+		const wtPath = nodePath.join(threadDir, parsedRepo.repoDir);
 		const threadCheck = await checkManagedWorktreeContainmentAsync(threadDir, worktreeRoot);
 		const wtCheck = await checkManagedWorktreeContainmentAsync(wtPath, worktreeRoot);
 		if (!threadCheck.ok || !wtCheck.ok) return {
@@ -12174,7 +20878,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 		};
 		const threadDirs = [];
 		if (filterThreadId) {
-			const td = path.join(worktreeRoot, filterThreadId);
+			const td = nodePath.join(worktreeRoot, filterThreadId);
 			if (await pathExistsAsync(td)) threadDirs.push({
 				threadId: filterThreadId,
 				dir: td
@@ -12185,7 +20889,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 				if (!isValidWorktreeThreadId(entry.name)) continue;
 				threadDirs.push({
 					threadId: entry.name,
-					dir: path.join(worktreeRoot, entry.name)
+					dir: nodePath.join(worktreeRoot, entry.name)
 				});
 			}
 		} catch {}
@@ -12199,7 +20903,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 			}
 			for (const re of repoEntries) {
 				if (!re.isDirectory() || re.isSymbolicLink() || re.name.startsWith(".")) continue;
-				const info = await inspectManagedWorktree(td.threadId, re.name, path.join(td.dir, re.name), worktreeRoot);
+				const info = await inspectManagedWorktree(td.threadId, re.name, nodePath.join(td.dir, re.name), worktreeRoot);
 				if (!info) continue;
 				worktrees.push({
 					threadId: info.threadId,
@@ -12233,7 +20937,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 		};
 		const rawRepo = typeof req.repo === "string" && req.repo.trim().length > 0 ? req.repo.trim() : void 0;
 		let targetRepoDir = "";
-		const threadDir = path.join(worktreeRoot, threadId);
+		const threadDir = nodePath.join(worktreeRoot, threadId);
 		if (rawRepo !== void 0) {
 			const parsedRepo = parseWorktreeRepoSlug(rawRepo);
 			if (!parsedRepo.ok) return {
@@ -12267,7 +20971,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 			};
 			targetRepoDir = repoNames[0] ?? "";
 		}
-		const candidatePath = path.join(threadDir, targetRepoDir);
+		const candidatePath = nodePath.join(threadDir, targetRepoDir);
 		let st;
 		try {
 			st = await fsp.lstat(candidatePath);
@@ -12317,7 +21021,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 			error: `Invalid threadId "${threadId}".`
 		};
 		const rawRepo = typeof req.repo === "string" && req.repo.trim().length > 0 ? req.repo.trim() : void 0;
-		const threadDir = path.join(worktreeRoot, threadId);
+		const threadDir = nodePath.join(worktreeRoot, threadId);
 		let tdStat;
 		try {
 			tdStat = await fsp.lstat(threadDir);
@@ -12359,7 +21063,7 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 		};
 		const removed = [];
 		for (const repoDir of targets) {
-			const candidatePath = path.join(tdContain.canonicalTarget, repoDir);
+			const candidatePath = nodePath.join(tdContain.canonicalTarget, repoDir);
 			let st;
 			try {
 				st = await fsp.lstat(candidatePath);
@@ -12493,7 +21197,7 @@ var wsLstatSafe = async (target) => {
 	}
 };
 var wsDiscoverGitRepos = async (realRoot) => {
-	const rootGit = await wsLstatSafe(path.join(realRoot, ".git"));
+	const rootGit = await wsLstatSafe(nodePath.join(realRoot, ".git"));
 	if (rootGit !== null && !rootGit.isSymbolicLink()) return [""];
 	const repos = [];
 	try {
@@ -12501,7 +21205,7 @@ var wsDiscoverGitRepos = async (realRoot) => {
 		for (const entry of dirents) {
 			if (repos.length >= 16) break;
 			if (!entry.isDirectory() || entry.name.startsWith(".") || WS_SKIP_DIRS.has(entry.name) || wsIsGitMetadataName(entry.name) || entry.name.startsWith(".oa-trash-")) continue;
-			const childPath = path.join(realRoot, entry.name);
+			const childPath = nodePath.join(realRoot, entry.name);
 			const lst = await wsLstatSafe(childPath);
 			if (!lst || lst.isSymbolicLink() || !lst.isDirectory()) continue;
 			let realChild;
@@ -12511,7 +21215,7 @@ var wsDiscoverGitRepos = async (realRoot) => {
 				continue;
 			}
 			if (!wsIsInsideRealRoot(realRoot, realChild)) continue;
-			const gitEntry = await wsLstatSafe(path.join(realChild, ".git"));
+			const gitEntry = await wsLstatSafe(nodePath.join(realChild, ".git"));
 			if (gitEntry !== null && !gitEntry.isSymbolicLink()) repos.push(entry.name);
 		}
 	} catch (err) {
@@ -12672,12 +21376,12 @@ var wsValidateRelativePath = (raw, { allowEmpty = false } = {}) => {
 	};
 };
 var wsIsInsideRealRoot = (realRoot, realPath, { allowEqual = false } = {}) => {
-	const rel = path.relative(realRoot, realPath);
+	const rel = nodePath.relative(realRoot, realPath);
 	if (rel === "") return allowEqual;
-	return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+	return rel !== ".." && !rel.startsWith(`..${nodePath.sep}`) && !nodePath.isAbsolute(rel);
 };
 var wsInferLanguage = (filePath) => {
-	const ext = path.extname(filePath).toLowerCase().replace(/^\./, "");
+	const ext = nodePath.extname(filePath).toLowerCase().replace(/^\./, "");
 	switch (ext) {
 		case "ts":
 		case "mts":
@@ -12878,13 +21582,13 @@ var wsRunGitEffect = (cwd, args, opts = {}) => callback((resume) => {
 		settled = true;
 		const out = typeof stdout === "string" ? stdout : String(stdout ?? "");
 		const errOut = typeof stderr === "string" ? stderr : String(stderr ?? "");
-		if (err) resume(succeed({
+		if (err) resume(succeed$1({
 			ok: false,
 			stdout: out,
 			stderr: errOut || err.message,
 			exitCode: 1
 		}));
-		else resume(succeed({
+		else resume(succeed$1({
 			ok: true,
 			stdout: out,
 			stderr: errOut,
@@ -12980,7 +21684,7 @@ var wsRunGitStreamingEffect = (cwd, args, opts = {}) => gen(function* () {
 			cleanup();
 			if (stdoutBuf) pushLine("stdout", stdoutBuf);
 			if (stderrBuf) pushLine("stderr", stderrBuf);
-			resume(succeed({
+			resume(succeed$1({
 				ok: !timedOut && code === 0,
 				exitCode: timedOut ? 124 : code,
 				stdout: stdoutChunks.join(""),
@@ -13157,7 +21861,7 @@ var wsCaptureGitCheckpointAtRoot = async (realRoot, { threadId, turnId, isBaseli
 	};
 	const repos = [];
 	for (const repoDir of repoDirs) {
-		const repoPath = repoDir ? path.join(realRoot, repoDir) : realRoot;
+		const repoPath = repoDir ? nodePath.join(realRoot, repoDir) : realRoot;
 		let realRepoRoot;
 		try {
 			realRepoRoot = await fs.promises.realpath(repoPath);
@@ -13166,7 +21870,7 @@ var wsCaptureGitCheckpointAtRoot = async (realRoot, { threadId, turnId, isBaseli
 		}
 		if (!wsIsInsideRealRoot(realRoot, realRepoRoot, { allowEqual: repoDir === "" })) continue;
 		const { branch, headSha, hasHead } = await wsGetHeadAndBranch(realRepoRoot);
-		const tmpIndex = path.join(os.tmpdir(), `oa-dckpt-${randomBytes(10).toString("hex")}.idx`);
+		const tmpIndex = nodePath.join(os.tmpdir(), `oa-dckpt-${randomBytes(10).toString("hex")}.idx`);
 		const idxEnv = buildSanitizedDesktopChildEnv(process.env, {
 			GIT_TERMINAL_PROMPT: "0",
 			GIT_ASKPASS: "",
@@ -13277,7 +21981,7 @@ var wsListGitCheckpointsAtRoot = async (realRoot, threadId) => {
 	const prefix = `${WS_CHECKPOINT_REF_PREFIX}${threadId}/`;
 	const byRef = /* @__PURE__ */ new Map();
 	for (const repoDir of repoDirs) {
-		const repoPath = repoDir ? path.join(realRoot, repoDir) : realRoot;
+		const repoPath = repoDir ? nodePath.join(realRoot, repoDir) : realRoot;
 		let realRepoRoot;
 		try {
 			realRepoRoot = await fs.promises.realpath(repoPath);
@@ -13368,7 +22072,7 @@ var wsGetGitStatusAtRoot = async (realRoot, repoDir) => {
 		const v = wsValidateRelativePath(repoDir, { allowEmpty: false });
 		if (v.ok && allRepoDirs.includes(v.path)) targetDir = v.path;
 	}
-	const repoPath = targetDir ? path.join(realRoot, targetDir) : realRoot;
+	const repoPath = targetDir ? nodePath.join(realRoot, targetDir) : realRoot;
 	const realRepoRoot = await fs.promises.realpath(repoPath);
 	const { branch, hasHead } = await wsGetHeadAndBranch(realRepoRoot);
 	const { defaultBranch } = await wsDetectBaseRefs(realRepoRoot);
@@ -13425,7 +22129,7 @@ var wsGetGitStatusAtRoot = async (realRoot, repoDir) => {
 	}
 	const remRes = await wsRunGit(realRepoRoot, ["remote"]);
 	const remotes = remRes.ok ? remRes.stdout.split("\n").map((s) => s.trim()).filter(Boolean) : [];
-	const gitEntry = await wsLstatSafe(path.join(realRepoRoot, ".git"));
+	const gitEntry = await wsLstatSafe(nodePath.join(realRepoRoot, ".git"));
 	const isWorktree = gitEntry !== null && gitEntry.isFile();
 	const branches = [];
 	const seen = /* @__PURE__ */ new Set();
@@ -13453,7 +22157,7 @@ var wsGetGitStatusAtRoot = async (realRoot, repoDir) => {
 	}
 	const repoSummaries = [];
 	for (const dir of allRepoDirs) {
-		const rPath = dir ? path.join(realRoot, dir) : realRoot;
+		const rPath = dir ? nodePath.join(realRoot, dir) : realRoot;
 		const rReal = await fs.promises.realpath(rPath).catch(() => null);
 		if (!rReal || !wsIsInsideRealRoot(realRoot, rReal, { allowEqual: dir === "" })) continue;
 		const info = await wsGetHeadAndBranch(rReal);
@@ -13534,7 +22238,7 @@ var wsRunGitBoundedEffect = (cwd, args, maxCaptureBytes) => gen(function* () {
 			if (settled) return;
 			settled = true;
 			cleanup();
-			resume(succeed(res));
+			resume(succeed$1(res));
 		};
 		timeoutFinish = () => finish({
 			ok: false,
@@ -13608,11 +22312,11 @@ var wsRunGitBounded = (cwd, args, maxCaptureBytes) => runPromise(wsRunGitBounded
 var WS_MAX_SYMLINK_EXPANSIONS = 32;
 var WS_MAX_SYMLINK_WALK_STEPS = 512;
 var wsSplitSymlinkTargetSegments = (target) => {
-	return (path.sep === "\\" ? target.split(/[\\/]+/) : target.split("/")).filter((s) => s.length > 0 && s !== ".");
+	return (nodePath.sep === "\\" ? target.split(/[\\/]+/) : target.split("/")).filter((s) => s.length > 0 && s !== ".");
 };
 var wsInspectMissingPathForSymlinkEscape = async (realRoot, relPath) => {
 	if (!relPath) return null;
-	const rootPrefix = path.parse(realRoot).root;
+	const rootPrefix = nodePath.parse(realRoot).root;
 	const queue = relPath.split("/").filter((s) => s.length > 0 && s !== ".");
 	let cur = realRoot;
 	let existsOnDisk = true;
@@ -13635,7 +22339,7 @@ var wsInspectMissingPathForSymlinkEscape = async (realRoot, relPath) => {
 				code: "symlink_escape",
 				error: "Symlink escapes workspace root"
 			};
-			cur = path.dirname(cur);
+			cur = nodePath.dirname(cur);
 			if (!wsIsInsideRealRoot(realRoot, cur, { allowEqual: true })) return {
 				ok: false,
 				status: 403,
@@ -13644,7 +22348,7 @@ var wsInspectMissingPathForSymlinkEscape = async (realRoot, relPath) => {
 			};
 			continue;
 		}
-		const next = path.join(cur, seg);
+		const next = nodePath.join(cur, seg);
 		const inRoot = wsIsInsideRealRoot(realRoot, next, { allowEqual: true });
 		const isRootAncestor = !inRoot && wsIsInsideRealRoot(next, realRoot, { allowEqual: false });
 		if (inRoot && wsIsInsideRealRoot(realRoot, next, { allowEqual: false }) && wsIsGitMetadataName(seg)) return {
@@ -13694,8 +22398,8 @@ var wsInspectMissingPathForSymlinkEscape = async (realRoot, relPath) => {
 					error: "Symlink escapes workspace root"
 				};
 			}
-			if (path.isAbsolute(target)) {
-				const targetRoot = path.parse(target).root;
+			if (nodePath.isAbsolute(target)) {
+				const targetRoot = nodePath.parse(target).root;
 				if (targetRoot.toLowerCase() !== rootPrefix.toLowerCase()) return {
 					ok: false,
 					status: 403,
@@ -13743,7 +22447,7 @@ var wsHasIncompleteOverflowHeader = (file) => {
 var wsResolveSafePath = async (realRoot, relInput, { allowEmpty = false } = {}) => {
 	const validated = wsValidateRelativePath(relInput, { allowEmpty });
 	if (!validated.ok) return validated;
-	const candidate = validated.path.length > 0 ? path.resolve(realRoot, validated.path) : realRoot;
+	const candidate = validated.path.length > 0 ? nodePath.resolve(realRoot, validated.path) : realRoot;
 	if (!wsIsInsideRealRoot(realRoot, candidate, { allowEqual: allowEmpty })) return {
 		ok: false,
 		status: 403,
@@ -13775,7 +22479,7 @@ var wsResolveSafePath = async (realRoot, relInput, { allowEmpty = false } = {}) 
 		code: "symlink_escape",
 		error: "Symlink escapes workspace root"
 	};
-	const rel = path.relative(realRoot, resolved).split(path.sep).join("/");
+	const rel = nodePath.relative(realRoot, resolved).split(nodePath.sep).join("/");
 	if (wsHasGitMetadataSegment(rel)) return {
 		ok: false,
 		status: 403,
@@ -13875,7 +22579,7 @@ var resolveDesktopWorkspaceRoot = async (req, { realRoots = [], admittedWorktree
 		error: "Invalid threadId"
 	};
 	const managedWorktreeRoot = resolveManagedWorktreeRoot(worktreeOpts);
-	const threadDir = path.join(managedWorktreeRoot, threadId);
+	const threadDir = nodePath.join(managedWorktreeRoot, threadId);
 	const threadLstat = await wsLstatSafe(threadDir);
 	if (threadLstat !== null) {
 		if (threadLstat.isSymbolicLink()) return {
@@ -13898,7 +22602,7 @@ var resolveDesktopWorkspaceRoot = async (req, { realRoots = [], admittedWorktree
 			error: containment.reason || "Worktree escapes managed worktree root."
 		};
 		const canonicalThreadDir = containment.canonicalTarget;
-		const directGit = await wsLstatSafe(path.join(canonicalThreadDir, ".git"));
+		const directGit = await wsLstatSafe(nodePath.join(canonicalThreadDir, ".git"));
 		if (directGit !== null && !directGit.isSymbolicLink()) return {
 			ok: true,
 			realRoot: canonicalThreadDir,
@@ -13907,7 +22611,7 @@ var resolveDesktopWorkspaceRoot = async (req, { realRoots = [], admittedWorktree
 		const childRepos = await wsDiscoverGitRepos(canonicalThreadDir);
 		const firstChildRepo = childRepos[0];
 		if (childRepos.length === 1 && firstChildRepo !== void 0 && firstChildRepo !== "") {
-			const singleRepoPath = path.join(canonicalThreadDir, firstChildRepo);
+			const singleRepoPath = nodePath.join(canonicalThreadDir, firstChildRepo);
 			try {
 				const realRepo = await fs.promises.realpath(singleRepoPath);
 				if (wsIsInsideRealRoot(canonicalThreadDir, realRepo)) return {
@@ -14194,7 +22898,7 @@ var handleDesktopWorkspaceRequest = async (req, { realRoots = [], admittedWorktr
 			const entryRel = safe.rel ? `${safe.rel}/${entry.name}` : entry.name;
 			let size = 0;
 			if (entry.isFile()) {
-				const lst = await wsLstatSafe(path.join(safe.abs, entry.name));
+				const lst = await wsLstatSafe(nodePath.join(safe.abs, entry.name));
 				if (!lst || lst.isSymbolicLink() || !lst.isFile()) continue;
 				size = lst.size;
 			}
@@ -14259,7 +22963,7 @@ var handleDesktopWorkspaceRequest = async (req, { realRoots = [], admittedWorktr
 		};
 		const symErr = await wsInspectMissingPathForSymlinkEscape(realRoot, validatedPath);
 		if (symErr) return symErr;
-		const candidate = path.resolve(realRoot, validatedPath);
+		const candidate = nodePath.resolve(realRoot, validatedPath);
 		if (!wsIsInsideRealRoot(realRoot, candidate, { allowEqual: false })) return {
 			ok: false,
 			status: 403,
@@ -14268,7 +22972,7 @@ var handleDesktopWorkspaceRequest = async (req, { realRoots = [], admittedWorktr
 		};
 		let realParent;
 		try {
-			realParent = await fs.promises.realpath(path.dirname(candidate));
+			realParent = await fs.promises.realpath(nodePath.dirname(candidate));
 		} catch (err) {
 			if (errCode(err) === "ELOOP") return {
 				ok: false,
@@ -14289,20 +22993,20 @@ var handleDesktopWorkspaceRequest = async (req, { realRoots = [], admittedWorktr
 			code: "symlink_escape",
 			error: "Symlink escapes workspace root"
 		};
-		if (wsHasGitMetadataSegment(path.relative(realRoot, realParent).split(path.sep).join("/"))) return {
+		if (wsHasGitMetadataSegment(nodePath.relative(realRoot, realParent).split(nodePath.sep).join("/"))) return {
 			ok: false,
 			status: 403,
 			code: "path_forbidden",
 			error: "Access to .git metadata is forbidden"
 		};
-		const baseName = path.basename(validatedPath);
+		const baseName = nodePath.basename(validatedPath);
 		if (wsIsGitMetadataName(baseName)) return {
 			ok: false,
 			status: 403,
 			code: "path_forbidden",
 			error: "Access to .git metadata is forbidden"
 		};
-		const absTarget = path.join(realParent, baseName);
+		const absTarget = nodePath.join(realParent, baseName);
 		if (!wsIsInsideRealRoot(realRoot, absTarget, { allowEqual: false })) return {
 			ok: false,
 			status: 403,
@@ -14324,7 +23028,7 @@ var handleDesktopWorkspaceRequest = async (req, { realRoots = [], admittedWorktr
 				error: "Target path is not a regular file"
 			};
 		}
-		const tmpPath = path.join(realParent, `.oa-edit-${randomBytes(8).toString("hex")}.tmp`);
+		const tmpPath = nodePath.join(realParent, `.oa-edit-${randomBytes(8).toString("hex")}.tmp`);
 		try {
 			await fs.promises.writeFile(tmpPath, rawContent, {
 				encoding: "utf8",
@@ -14347,7 +23051,7 @@ var handleDesktopWorkspaceRequest = async (req, { realRoots = [], admittedWorktr
 				error: err instanceof Error ? err.message : String(err)
 			};
 		}
-		const finalRel = path.relative(realRoot, absTarget).split(path.sep).join("/");
+		const finalRel = nodePath.relative(realRoot, absTarget).split(nodePath.sep).join("/");
 		return {
 			ok: true,
 			action: "write_file",
@@ -14395,7 +23099,7 @@ var handleDesktopWorkspaceRequest = async (req, { realRoots = [], admittedWorktr
 		const requireIsolated = req["requireIsolatedWorktree"] !== false;
 		const eligible = [];
 		for (const repoDir of repoDirs) {
-			const repoPath = repoDir ? path.join(realRoot, repoDir) : realRoot;
+			const repoPath = repoDir ? nodePath.join(realRoot, repoDir) : realRoot;
 			let realRepoRoot;
 			try {
 				realRepoRoot = await fs.promises.realpath(repoPath);
@@ -14404,7 +23108,7 @@ var handleDesktopWorkspaceRequest = async (req, { realRoots = [], admittedWorktr
 			}
 			if (!wsIsInsideRealRoot(realRoot, realRepoRoot, { allowEqual: repoDir === "" })) continue;
 			if (requireIsolated) {
-				const gitEntry = await wsLstatSafe(path.join(realRepoRoot, ".git"));
+				const gitEntry = await wsLstatSafe(nodePath.join(realRepoRoot, ".git"));
 				if (!(rootRes.isIsolatedWorktree === true || gitEntry !== null && gitEntry.isFile())) return {
 					ok: false,
 					status: 409,
@@ -14538,7 +23242,7 @@ var handleDesktopWorkspaceRequest = async (req, { realRoots = [], admittedWorktr
 			if (!v.ok) return v;
 			if (repoDirs.includes(v.path)) targetDir = v.path;
 		}
-		const realRepoRoot = await fs.promises.realpath(targetDir ? path.join(realRoot, targetDir) : realRoot);
+		const realRepoRoot = await fs.promises.realpath(targetDir ? nodePath.join(realRoot, targetDir) : realRoot);
 		const outputLines = [];
 		const pushStatus = (text, hookName) => {
 			outputLines.push({
@@ -14634,12 +23338,12 @@ var handleDesktopWorkspaceRequest = async (req, { realRoots = [], admittedWorktr
 			};
 		}
 		if (gitAction === "toggle_worktree") {
-			const gitEntry = await wsLstatSafe(path.join(realRepoRoot, ".git"));
+			const gitEntry = await wsLstatSafe(nodePath.join(realRepoRoot, ".git"));
 			const currentlyWt = gitEntry !== null && gitEntry.isFile();
 			const rawUseWorktree = gitReq["useWorktree"];
 			if (!(typeof rawUseWorktree === "boolean" ? rawUseWorktree : !currentlyWt)) {
 				const common = await wsRunGit(realRepoRoot, ["rev-parse", "--git-common-dir"]);
-				const primaryRoot = common.ok ? path.dirname(path.resolve(realRepoRoot, common.stdout.trim())) : realRepoRoot;
+				const primaryRoot = common.ok ? nodePath.dirname(nodePath.resolve(realRepoRoot, common.stdout.trim())) : realRepoRoot;
 				pushStatus("Switched to shared local checkout.");
 				const status = await wsGetGitStatusAtRoot(realRoot, gitReqRepoDir);
 				return {
@@ -14664,8 +23368,8 @@ var handleDesktopWorkspaceRequest = async (req, { realRoots = [], admittedWorktr
 				code: "invalid_path",
 				error: "Invalid threadId for isolated worktree."
 			};
-			const repoName = path.basename(realRepoRoot).replace(/[^a-zA-Z0-9._-]/g, "_") || "repo";
-			const wtPath = path.join(managedWtRoot, safeTid, repoName);
+			const repoName = nodePath.basename(realRepoRoot).replace(/[^a-zA-Z0-9._-]/g, "_") || "repo";
+			const wtPath = nodePath.join(managedWtRoot, safeTid, repoName);
 			const preCheck = checkManagedWorktreeContainment(wtPath, managedWtRoot);
 			if (!preCheck.ok) return {
 				ok: false,
@@ -14673,7 +23377,7 @@ var handleDesktopWorkspaceRequest = async (req, { realRoots = [], admittedWorktr
 				code: "symlink_escape",
 				error: preCheck.reason || "Worktree path escapes managed worktree root."
 			};
-			await fs.promises.mkdir(path.dirname(wtPath), { recursive: true });
+			await fs.promises.mkdir(nodePath.dirname(wtPath), { recursive: true });
 			const rawBranch = gitReq["branch"];
 			const targetBranch = typeof rawBranch === "string" && wsIsValidGitBranchOrRef(rawBranch.trim()) ? rawBranch.trim() : `oa/${safeTid}`;
 			if (!await wsLstatSafe(wtPath)) {
@@ -14947,7 +23651,7 @@ var handleDesktopWorkspaceRequest = async (req, { realRoots = [], admittedWorktr
 	let usedBytes = 0;
 	let truncated = false;
 	for (const repoDir of repoDirs) {
-		const repoPath = repoDir ? path.join(realRoot, repoDir) : realRoot;
+		const repoPath = repoDir ? nodePath.join(realRoot, repoDir) : realRoot;
 		let realRepoRoot;
 		try {
 			realRepoRoot = await fs.promises.realpath(repoPath);
@@ -15201,7 +23905,7 @@ var handleDesktopWorkspaceRequest = async (req, { realRoots = [], admittedWorktr
 					if (!v.ok) continue;
 					const relUntracked = v.path;
 					if (seen.has(relUntracked) || wsHasGitMetadataSegment(relUntracked)) continue;
-					const absUntracked = path.resolve(realRepoRoot, relUntracked);
+					const absUntracked = nodePath.resolve(realRepoRoot, relUntracked);
 					if (!wsIsInsideRealRoot(realRepoRoot, absUntracked)) continue;
 					const lst = await wsLstatSafe(absUntracked);
 					if (!lst || lst.isSymbolicLink() || !lst.isFile()) continue;
@@ -15212,7 +23916,7 @@ var handleDesktopWorkspaceRequest = async (req, { realRoots = [], admittedWorktr
 						continue;
 					}
 					if (!wsIsInsideRealRoot(realRepoRoot, realFile)) continue;
-					if (wsHasGitMetadataSegment(path.relative(realRepoRoot, realFile).split(path.sep).join("/"))) continue;
+					if (wsHasGitMetadataSegment(nodePath.relative(realRepoRoot, realFile).split(nodePath.sep).join("/"))) continue;
 					seen.add(relUntracked);
 					const read = await wsReadBoundedTextFile(realFile, WS_MAX_UNTRACKED_FILE_BYTES);
 					if (read.ok) {
@@ -15406,9 +24110,9 @@ var isSafeDesktopHandoffRelPath = (relPath) => {
 	return true;
 };
 var isInsideDesktopRealDir = (realRoot, realTarget, allowEqual = false) => {
-	const rel = path.relative(realRoot, realTarget);
+	const rel = nodePath.relative(realRoot, realTarget);
 	if (rel === "") return allowEqual;
-	return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+	return rel !== ".." && !rel.startsWith(`..${nodePath.sep}`) && !nodePath.isAbsolute(rel);
 };
 var resolveDesktopHandoffRepoDir = (req, { realRoots = [], admittedWorktreeRoots = [], worktreeOpts = void 0 } = {}) => {
 	const worktreeRoot = resolveManagedWorktreeRoot(worktreeOpts);
@@ -15417,13 +24121,13 @@ var resolveDesktopHandoffRepoDir = (req, { realRoots = [], admittedWorktreeRoots
 	const rawRepo = typeof req.repo === "string" && req.repo.trim().length > 0 ? req.repo.trim() : void 0;
 	const allowedRoots = [...realRoots, ...Array.from(admittedWorktreeRoots)];
 	if (isValidWorktreeThreadId(threadId)) {
-		const threadDir = path.join(worktreeRoot, threadId);
+		const threadDir = nodePath.join(worktreeRoot, threadId);
 		if (fs.existsSync(threadDir)) {
 			if (rawRepo) {
 				const parsedRepo = parseWorktreeRepoSlug(rawRepo);
 				if (parsedRepo.ok) {
-					const check = checkManagedWorktreeContainment(path.join(threadDir, parsedRepo.repoDir), worktreeRoot, { requireExisting: true });
-					if (check.ok && fs.existsSync(path.join(check.canonicalTarget, ".git"))) return {
+					const check = checkManagedWorktreeContainment(nodePath.join(threadDir, parsedRepo.repoDir), worktreeRoot, { requireExisting: true });
+					if (check.ok && fs.existsSync(nodePath.join(check.canonicalTarget, ".git"))) return {
 						ok: true,
 						repoPath: check.canonicalTarget,
 						repoDir: parsedRepo.repoDir
@@ -15432,8 +24136,8 @@ var resolveDesktopHandoffRepoDir = (req, { realRoots = [], admittedWorktreeRoots
 			} else try {
 				for (const entry of fs.readdirSync(threadDir, { withFileTypes: true })) {
 					if (!entry.isDirectory() || entry.isSymbolicLink() || entry.name.startsWith(".")) continue;
-					const check = checkManagedWorktreeContainment(path.join(threadDir, entry.name), worktreeRoot, { requireExisting: true });
-					if (check.ok && fs.existsSync(path.join(check.canonicalTarget, ".git"))) return {
+					const check = checkManagedWorktreeContainment(nodePath.join(threadDir, entry.name), worktreeRoot, { requireExisting: true });
+					if (check.ok && fs.existsSync(nodePath.join(check.canonicalTarget, ".git"))) return {
 						ok: true,
 						repoPath: check.canonicalTarget,
 						repoDir: entry.name
@@ -15446,27 +24150,27 @@ var resolveDesktopHandoffRepoDir = (req, { realRoots = [], admittedWorktreeRoots
 		const realCwd = fs.realpathSync(explicitCwd);
 		const inAdmitted = allowedRoots.some((r) => isInsideDesktopRealDir(r, realCwd, true));
 		const inWorktree = checkManagedWorktreeContainment(realCwd, worktreeRoot, { requireExisting: true }).ok;
-		if ((inAdmitted || inWorktree) && fs.existsSync(path.join(realCwd, ".git"))) return {
+		if ((inAdmitted || inWorktree) && fs.existsSync(nodePath.join(realCwd, ".git"))) return {
 			ok: true,
 			repoPath: realCwd,
-			repoDir: path.basename(realCwd) || "."
+			repoDir: nodePath.basename(realCwd) || "."
 		};
 	} catch {}
 	if (rawRepo) {
 		const parsedRepo = parseWorktreeRepoSlug(rawRepo);
 		if (parsedRepo.ok) {
 			const baseRepo = findBaseRepoForWorktree(parsedRepo.slug, parsedRepo.repoDir, realRoots);
-			if (baseRepo && fs.existsSync(path.join(baseRepo, ".git"))) return {
+			if (baseRepo && fs.existsSync(nodePath.join(baseRepo, ".git"))) return {
 				ok: true,
 				repoPath: baseRepo,
 				repoDir: parsedRepo.repoDir
 			};
 		}
 	}
-	for (const root of realRoots) if (fs.existsSync(path.join(root, ".git"))) return {
+	for (const root of realRoots) if (fs.existsSync(nodePath.join(root, ".git"))) return {
 		ok: true,
 		repoPath: root,
-		repoDir: path.basename(root) || "."
+		repoDir: nodePath.basename(root) || "."
 	};
 	return {
 		ok: false,
@@ -15541,7 +24245,7 @@ var handleDesktopHandoffRequest = async (req, { realRoots = [], admittedWorktree
 		const effectiveBranch = rawBranch && rawBranch !== "HEAD" && isValidWorktreeBranchName(rawBranch) ? rawBranch : typeof req.branchName === "string" && isValidWorktreeBranchName(req.branchName.trim()) ? req.branchName.trim() : "main";
 		const headSha = headRes.ok ? headRes.stdout.trim() : "";
 		const remoteUrl = remoteRes.ok ? remoteRes.stdout.trim() : "";
-		const repoSlug = parseGitHubSlugFromGitConfig(path.join(repoPath, ".git", "config")) || void 0;
+		const repoSlug = parseGitHubSlugFromGitConfig(nodePath.join(repoPath, ".git", "config")) || void 0;
 		let pushed = false;
 		let pushError = void 0;
 		if (req.pushBranch !== false && remoteUrl.length > 0 && headSha.length > 0 && isValidWorktreeBranchName(effectiveBranch)) {
@@ -15575,7 +24279,7 @@ var handleDesktopHandoffRequest = async (req, { realRoots = [], admittedWorktree
 			for (const relPath of relPaths) {
 				if (!isSafeDesktopHandoffRelPath(relPath)) continue;
 				dirtyFilesSet.add(relPath);
-				const absPath = path.join(repoPath, relPath);
+				const absPath = nodePath.join(repoPath, relPath);
 				try {
 					const st = fs.lstatSync(absPath);
 					if (!st.isFile() || st.isSymbolicLink()) continue;
@@ -15741,7 +24445,7 @@ var handleDesktopHandoffRequest = async (req, { realRoots = [], admittedWorktree
 			let patchError = null;
 			const patchText = typeof repo.patch === "string" ? repo.patch : "";
 			if (patchText.length > 0) {
-				const patchFile = path.join(os.tmpdir(), `oa-desktop-handoff-${randomBytes(8).toString("hex")}.patch`);
+				const patchFile = nodePath.join(os.tmpdir(), `oa-desktop-handoff-${randomBytes(8).toString("hex")}.patch`);
 				try {
 					fs.writeFileSync(patchFile, patchText, "utf8");
 					let applyRes = await execGit([
@@ -15774,10 +24478,10 @@ var handleDesktopHandoffRequest = async (req, { realRoots = [], admittedWorktree
 			const untracked = Array.isArray(repo.untrackedFiles) ? repo.untrackedFiles : [];
 			for (const uf of untracked) {
 				if (!isObj(uf) || !isSafeDesktopHandoffRelPath(uf.path) || typeof uf.content !== "string") continue;
-				const targetPath = path.resolve(realRepoPath, uf.path);
+				const targetPath = nodePath.resolve(realRepoPath, uf.path);
 				if (!isInsideDesktopRealDir(realRepoPath, targetPath, false)) continue;
 				try {
-					const parentDir = path.dirname(targetPath);
+					const parentDir = nodePath.dirname(targetPath);
 					fs.mkdirSync(parentDir, { recursive: true });
 					if (!isInsideDesktopRealDir(realRepoPath, fs.realpathSync(parentDir), true)) continue;
 					let existing = null;
@@ -16024,9 +24728,9 @@ var isSafeDesktopArchiveEntry = (rawEntry) => {
 var resolveSafeDesktopExtractPath = (baseDir, relPath) => {
 	const cleanRel = String(relPath || "").replaceAll("\\", "/").replace(/^\.\//, "");
 	if (!isSafeDesktopArchiveEntry(cleanRel)) return null;
-	const baseResolved = path.resolve(baseDir);
-	const targetResolved = path.resolve(baseResolved, cleanRel);
-	if (targetResolved === baseResolved || !targetResolved.startsWith(`${baseResolved}${path.sep}`)) return null;
+	const baseResolved = nodePath.resolve(baseDir);
+	const targetResolved = nodePath.resolve(baseResolved, cleanRel);
+	if (targetResolved === baseResolved || !targetResolved.startsWith(`${baseResolved}${nodePath.sep}`)) return null;
 	return targetResolved;
 };
 var execFileAsync = promisify(execFile);
@@ -16082,7 +24786,7 @@ var extractDesktopZipSafely = async (zipBuf, destDir) => {
 		if (method === 0) outBytes = slice;
 		else if (method === 8) outBytes = inflateRawSync(slice);
 		else throw Object.assign(/* @__PURE__ */ new Error(`Unsupported ZIP method ${method}.`), { code: "extraction_failed" });
-		await fsp.mkdir(path.dirname(targetPath), { recursive: true });
+		await fsp.mkdir(nodePath.dirname(targetPath), { recursive: true });
 		await fsp.writeFile(targetPath, outBytes);
 		if (process.platform !== "win32" && unixMode !== 0) {
 			const perms = unixMode & 511;
@@ -16110,11 +24814,11 @@ var probeLocalAcpRuntimes = (probeOpts = {}) => {
 	const existsFn = probeOpts.existsSync;
 	const statFn = probeOpts.statSync ?? ((p) => fs.statSync(p));
 	const accessFn = probeOpts.accessSync ?? ((p, mode) => fs.accessSync(p, mode));
-	const dirs = String(pathEnv || "").split(path.delimiter).filter(Boolean);
+	const dirs = String(pathEnv || "").split(nodePath.delimiter).filter(Boolean);
 	const findExecutable = (cmd) => {
 		const candidates = [
-			...dirs.map((d) => path.join(d, cmd)),
-			...homeDir ? [path.join(homeDir, ".local", "bin", cmd)] : [],
+			...dirs.map((d) => nodePath.join(d, cmd)),
+			...homeDir ? [nodePath.join(homeDir, ".local", "bin", cmd)] : [],
 			`/opt/homebrew/bin/${cmd}`,
 			`/usr/local/bin/${cmd}`
 		];
@@ -16150,11 +24854,11 @@ var probeLocalAcpRuntimesAsync = async (probeOpts = {}) => {
 	const env = probeOpts.env ?? process.env;
 	const homeDir = probeOpts.homeDir !== void 0 ? String(probeOpts.homeDir) : os.homedir();
 	const pathEnv = probeOpts.pathEnv !== void 0 ? probeOpts.pathEnv : env["PATH"] || "";
-	const dirs = String(pathEnv || "").split(path.delimiter).filter(Boolean);
+	const dirs = String(pathEnv || "").split(nodePath.delimiter).filter(Boolean);
 	const findExecutable = async (cmd) => {
 		const candidates = [
-			...dirs.map((d) => path.join(d, cmd)),
-			...homeDir ? [path.join(homeDir, ".local", "bin", cmd)] : [],
+			...dirs.map((d) => nodePath.join(d, cmd)),
+			...homeDir ? [nodePath.join(homeDir, ".local", "bin", cmd)] : [],
 			`/opt/homebrew/bin/${cmd}`,
 			`/usr/local/bin/${cmd}`
 		];
@@ -16183,7 +24887,7 @@ var probeLocalAcpRuntimesAsync = async (probeOpts = {}) => {
 		runtimes: discovered
 	};
 };
-var installDesktopAcpDistribution = async (specRaw, { installRoot = path.join(os.homedir(), ".openagents", "acp-runtimes"), fetchImpl = fetch, platform = detectDesktopAcpPlatformTarget() } = {}) => {
+var installDesktopAcpDistribution = async (specRaw, { installRoot = nodePath.join(os.homedir(), ".openagents", "acp-runtimes"), fetchImpl = fetch, platform = detectDesktopAcpPlatformTarget() } = {}) => {
 	const spec = isObj(specRaw) ? specRaw : {};
 	const kind = String(spec["kind"] || spec["distributionKind"] || "binary");
 	const extraArgs = Array.isArray(spec["args"]) ? spec["args"].map(String) : [];
@@ -16241,8 +24945,8 @@ var installDesktopAcpDistribution = async (specRaw, { installRoot = path.join(os
 	const relativeCmd = String(spec["cmd"] || spec["relativeCmd"] || "").trim();
 	const expectedSha256 = spec["sha256"] ? String(spec["sha256"]).trim().toLowerCase() : void 0;
 	if (!agentId || !/^[a-z0-9._-]+$/.test(agentId) || !archiveUrl || !relativeCmd) throw Object.assign(/* @__PURE__ */ new Error("Binary ACP distribution requires valid agentId, archiveUrl, and cmd."), { code: "invalid_request" });
-	const resolvedRoot = path.resolve(installRoot);
-	const finalDir = path.join(resolvedRoot, agentId, version, platform);
+	const resolvedRoot = nodePath.resolve(installRoot);
+	const finalDir = nodePath.join(resolvedRoot, agentId, version, platform);
 	const cachedExec = resolveSafeDesktopExtractPath(finalDir, relativeCmd);
 	if (!cachedExec) throw Object.assign(/* @__PURE__ */ new Error(`Unsafe binary cmd path: ${relativeCmd}`), { code: "unsafe_archive_path" });
 	if (await isFileAsync(cachedExec)) return {
@@ -16256,8 +24960,8 @@ var installDesktopAcpDistribution = async (specRaw, { installRoot = path.join(os
 		fromCache: true
 	};
 	await fsp.mkdir(resolvedRoot, { recursive: true });
-	const stagingDir = path.join(resolvedRoot, `.staging-${agentId}-${randomBytes(6).toString("hex")}`);
-	const extractDir = path.join(stagingDir, "extract");
+	const stagingDir = nodePath.join(resolvedRoot, `.staging-${agentId}-${randomBytes(6).toString("hex")}`);
+	const extractDir = nodePath.join(stagingDir, "extract");
 	await fsp.mkdir(extractDir, { recursive: true });
 	try {
 		const res = await fetchImpl(archiveUrl, { method: "GET" });
@@ -16279,7 +24983,7 @@ var installDesktopAcpDistribution = async (specRaw, { installRoot = path.join(os
 		if (fmt === "zip") await extractDesktopZipSafely(archiveBytes, extractDir);
 		else if (fmt === "tar.gz" || fmt === "tar.bz2") {
 			const ext = fmt === "tar.bz2" ? ".tar.bz2" : ".tar.gz";
-			const tmpArchive = path.join(stagingDir, `archive${ext}`);
+			const tmpArchive = nodePath.join(stagingDir, `archive${ext}`);
 			await fsp.writeFile(tmpArchive, archiveBytes);
 			const listFlag = fmt === "tar.bz2" ? "-tjf" : "-tzf";
 			const extractFlag = fmt === "tar.bz2" ? "-xjf" : "-xzf";
@@ -16299,15 +25003,15 @@ var installDesktopAcpDistribution = async (specRaw, { installRoot = path.join(os
 		} else {
 			const rawTarget = resolveSafeDesktopExtractPath(extractDir, relativeCmd);
 			if (!rawTarget) throw Object.assign(/* @__PURE__ */ new Error(`Unsafe raw binary path: ${relativeCmd}`), { code: "unsafe_archive_path" });
-			await fsp.mkdir(path.dirname(rawTarget), { recursive: true });
+			await fsp.mkdir(nodePath.dirname(rawTarget), { recursive: true });
 			await fsp.writeFile(rawTarget, archiveBytes);
 		}
 		const stagedExec = resolveSafeDesktopExtractPath(extractDir, relativeCmd);
 		if (!stagedExec || !await isFileAsync(stagedExec)) throw Object.assign(/* @__PURE__ */ new Error(`Extracted ACP archive did not contain expected binary "${relativeCmd}".`), { code: "extraction_failed" });
 		const realExtract = await fsp.realpath(extractDir);
-		if (!(await fsp.realpath(stagedExec)).startsWith(`${realExtract}${path.sep}`)) throw Object.assign(/* @__PURE__ */ new Error("Extracted binary escapes extraction directory."), { code: "unsafe_archive_path" });
+		if (!(await fsp.realpath(stagedExec)).startsWith(`${realExtract}${nodePath.sep}`)) throw Object.assign(/* @__PURE__ */ new Error("Extracted binary escapes extraction directory."), { code: "unsafe_archive_path" });
 		if (process.platform !== "win32") await fsp.chmod(stagedExec, 493);
-		await fsp.mkdir(path.dirname(finalDir), { recursive: true });
+		await fsp.mkdir(nodePath.dirname(finalDir), { recursive: true });
 		await fsp.rm(finalDir, {
 			recursive: true,
 			force: true
@@ -16457,6 +25161,27 @@ var executeDesktopAcpRuntimeCommand = async (command, { fetchImpl = fetch, insta
 	}
 };
 var activeDesktopProviderTurns = /* @__PURE__ */ new Map();
+// src/standalone/desktop-host-bridge/providerTurnEnvConfig.ts
+var optString = (name) => option(String$1(name)).pipe(map((opt) => flatMap$3(opt, (v) => {
+	const t = v.trim();
+	return t.length > 0 ? some(t) : none();
+})));
+var toEnvRecord = (env) => {
+	const out = {};
+	for (const [k, v] of Object.entries(env)) if (typeof v === "string") out[k] = v;
+	return out;
+};
+var desktopHostProviderTurnEnvConfig = all({
+	workerBin: optString("OA_WORKER_BIN").pipe(map((o) => getOrElse(o, () => "/Applications/OpenAgents.app/Contents/Resources/oa-worker"))),
+	claudeBin: optString("OA_CLAUDE_BIN").pipe(map((o) => getOrElse(o, () => "claude"))),
+	codexBin: optString("OA_CODEX_BIN").pipe(map((o) => getOrElse(o, () => "codex"))),
+	geminiBin: optString("OA_GEMINI_BIN").pipe(map((o) => getOrElse(o, () => "gemini"))),
+	antigravityBin: optString("OA_ANTIGRAVITY_BIN").pipe(map((o) => getOrElse(o, () => "agy"))),
+	acpBin: optString("OA_ACP_BIN").pipe(map((o) => getOrElse(o, () => "")))
+});
+var loadDesktopHostProviderTurnEnvConfigEffect = (env = process.env) => desktopHostProviderTurnEnvConfig.parse(fromEnv({ env: toEnvRecord(env) })).pipe(orDie);
+var loadDesktopHostProviderTurnEnvConfig = (env = process.env) => runSync$1(loadDesktopHostProviderTurnEnvConfigEffect(env));
+var getDesktopHostBaseProcessEnv = (env = process.env) => env;
 // src/standalone/desktop-host-bridge/provider-security-context.ts
 var isDesktopLoopbackAddr = (addr) => addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
 var safeEqualDesktopSecret = (a, b) => {
@@ -16657,9 +25382,9 @@ var isSymlinkOrDangling = (p) => {
 };
 var ensureSafeDirSegments = (baseRealDir, dirParts) => {
 	let cur = baseRealDir;
-	const rootPrefix = `${baseRealDir}${path.sep}`;
+	const rootPrefix = `${baseRealDir}${nodePath.sep}`;
 	for (const part of dirParts) {
-		cur = path.join(cur, part);
+		cur = nodePath.join(cur, part);
 		const st = lstatOrNull(cur);
 		if (st !== null) {
 			if (st.isSymbolicLink()) throw new Error(`Refusing to traverse symlink inside worktree: ${part}`);
@@ -16692,11 +25417,11 @@ var writeFileNoFollow = (filePath, content, label) => {
 	}
 };
 var materializeWorktreeProjectContext = (worktreeDir, { memoryDoc = "", libraryFiles = [] } = {}) => {
-	const realRoot = fs.realpathSync(path.resolve(worktreeDir));
-	const rootPrefix = `${realRoot}${path.sep}`;
+	const realRoot = fs.realpathSync(nodePath.resolve(worktreeDir));
+	const rootPrefix = `${realRoot}${nodePath.sep}`;
 	const written = [];
 	if (typeof memoryDoc === "string" && memoryDoc.trim().length > 0) {
-		const memPath = path.resolve(realRoot, "MEMORY.md");
+		const memPath = nodePath.resolve(realRoot, "MEMORY.md");
 		if (!memPath.startsWith(rootPrefix)) throw new Error("MEMORY.md path escaped worktree root.");
 		writeFileNoFollow(memPath, `${memoryDoc.trim()}\n`, "MEMORY.md");
 		written.push("MEMORY.md");
@@ -16714,13 +25439,13 @@ var materializeWorktreeProjectContext = (worktreeDir, { memoryDoc = "", libraryF
 		}
 		if (validatedItems.length > 0) {
 			const realLibRoot = ensureSafeDirSegments(realRoot, [".library"]);
-			const libPrefix = `${realLibRoot}${path.sep}`;
+			const libPrefix = `${realLibRoot}${nodePath.sep}`;
 			for (const { rel, content } of validatedItems) {
 				const parts = rel.split("/");
 				const dirParts = parts.slice(0, -1);
 				const fileName = parts[parts.length - 1] ?? "";
 				const realParent = ensureSafeDirSegments(realLibRoot, dirParts);
-				const target = path.join(realParent, fileName);
+				const target = nodePath.join(realParent, fileName);
 				if (!target.startsWith(libPrefix)) throw new Error(`Library file path escaped .library root: ${rel}`);
 				writeFileNoFollow(target, content, `.library/${rel}`);
 				written.push(`.library/${rel}`);
@@ -18523,7 +27248,7 @@ var readJsonBodyEffect = (req, limitBytes) => callback((resume) => {
 			settled = true;
 			cleanup();
 			req.pause();
-			resume(fail(new DesktopLoopbackError({
+			resume(fail$4(new DesktopLoopbackError({
 				message: "Body too large",
 				status: 413
 			})));
@@ -18535,13 +27260,13 @@ var readJsonBodyEffect = (req, limitBytes) => callback((resume) => {
 		if (settled) return;
 		settled = true;
 		cleanup();
-		resume(succeed(Buffer.concat(chunks)));
+		resume(succeed$1(Buffer.concat(chunks)));
 	};
 	const onError = (err) => {
 		if (settled) return;
 		settled = true;
 		cleanup();
-		resume(fail(new DesktopLoopbackError({
+		resume(fail$4(new DesktopLoopbackError({
 			message: err.message,
 			cause: err
 		})));
@@ -18550,7 +27275,7 @@ var readJsonBodyEffect = (req, limitBytes) => callback((resume) => {
 		if (settled) return;
 		settled = true;
 		cleanup();
-		resume(fail(new DesktopLoopbackError({
+		resume(fail$4(new DesktopLoopbackError({
 			message: "Request aborted",
 			status: 499
 		})));
@@ -18574,7 +27299,7 @@ var listenLoopbackServerEffect = (server) => callback((resume) => {
 		if (settled) return;
 		settled = true;
 		cleanup();
-		resume(fail(new DesktopLoopbackError({
+		resume(fail$4(new DesktopLoopbackError({
 			message: err.message,
 			cause: err
 		})));
@@ -19309,7 +28034,7 @@ var createDesktopJsonRpcLineTransport = (child, onIncoming, timeoutMs = 3e4) => 
 					const entry = pending.get(id);
 					if (entry) {
 						pending.delete(id);
-						doneUnsafe(entry, succeed$1(parsed));
+						doneUnsafe(entry, succeed$3(parsed));
 						return;
 					}
 				}
@@ -19343,13 +28068,13 @@ var createDesktopJsonRpcLineTransport = (child, onIncoming, timeoutMs = 3e4) => 
 	const failAllPending = (reason) => {
 		for (const [id, entry] of pending.entries()) {
 			pending.delete(id);
-			doneUnsafe(entry, fail$1(new DesktopLoopbackError({ message: reason })));
+			doneUnsafe(entry, fail$5(new DesktopLoopbackError({ message: reason })));
 		}
 	};
 	const sendRequestEffect = (method, params) => gen(function* () {
-		if (child.killed || child.exitCode !== null || !child.stdin || child.stdin.destroyed || !child.stdin.writable) return yield* fail(new DesktopLoopbackError({ message: `Cannot send JSON-RPC "${method}": process stdin is closed` }));
+		if (child.killed || child.exitCode !== null || !child.stdin || child.stdin.destroyed || !child.stdin.writable) return yield* fail$4(new DesktopLoopbackError({ message: `Cannot send JSON-RPC "${method}": process stdin is closed` }));
 		const id = nextId++;
-		const deferred = yield* make$2();
+		const deferred = yield* make$15();
 		pending.set(id, deferred);
 		writeJson({
 			jsonrpc: "2.0",
@@ -19360,7 +28085,7 @@ var createDesktopJsonRpcLineTransport = (child, onIncoming, timeoutMs = 3e4) => 
 		const timed = yield* _await(deferred).pipe(timeoutOption(millis(Math.max(1, timeoutMs))), ensuring(sync(() => {
 			pending.delete(id);
 		})));
-		if (isNone(timed)) return yield* fail(new DesktopLoopbackError({ message: `JSON-RPC "${method}" timed out after ${timeoutMs}ms` }));
+		if (isNone(timed)) return yield* fail$4(new DesktopLoopbackError({ message: `JSON-RPC "${method}" timed out after ${timeoutMs}ms` }));
 		return timed.value;
 	});
 	return {
@@ -19479,7 +28204,7 @@ var executeDesktopProviderTurnCommand = async (command, { realRoots = [], admitt
 	let worktreePath = "";
 	const rawRepo = payload["repo"];
 	const rawRepoRoot = payload["repoRoot"];
-	const requestedRepoSlug = typeof rawRepo === "string" && rawRepo.trim() || (typeof rawRepoRoot === "string" && rawRepoRoot.trim() ? path.basename(rawRepoRoot.trim()) : "");
+	const requestedRepoSlug = typeof rawRepo === "string" && rawRepo.trim() || (typeof rawRepoRoot === "string" && rawRepoRoot.trim() ? nodePath.basename(rawRepoRoot.trim()) : "");
 	if (requestedRepoSlug) {
 		const rawBranch = payload["branch"];
 		const rawBranchName = payload["branchName"];
@@ -19656,9 +28381,10 @@ var executeDesktopProviderTurnCommand = async (command, { realRoots = [], admitt
 		if (tempCodexHomeDir) safeDesktopUnlink(tempCodexHomeDir);
 		tempCodexHomeDir = null;
 	};
+	const providerTurnEnv = loadDesktopHostProviderTurnEnvConfig();
 	try {
 		if (harness === "oa-worker") {
-			binary = binary || process.env["OA_WORKER_BIN"] || "/Applications/OpenAgents.app/Contents/Resources/oa-worker";
+			binary = binary || providerTurnEnv.workerBin;
 			spawnArgs = [...prefixArgs];
 			if (provider === "anthropic" || provider === "openai" || provider === "google") {
 				envOverrides["OA_AGENT_BACKEND"] = "openrouter";
@@ -19667,8 +28393,8 @@ var executeDesktopProviderTurnCommand = async (command, { realRoots = [], admitt
 			}
 			envOverrides["OA_AGENT_PERMISSION_MODE"] = gated ? "default" : "bypass";
 		} else if (harness === "claude-code") {
-			binary = binary || process.env["OA_CLAUDE_BIN"] || "claude";
-			const mcpPath = path.join(tmpBase, `oa-claude-mcp-${randomBytes(8).toString("hex")}.json`);
+			binary = binary || providerTurnEnv.claudeBin;
+			const mcpPath = nodePath.join(tmpBase, `oa-claude-mcp-${randomBytes(8).toString("hex")}.json`);
 			fs.writeFileSync(mcpPath, JSON.stringify(mcpCfg.claudeMcpConfig, null, 2), { mode: 384 });
 			tempMcpConfigPath = mcpPath;
 			spawnArgs = [
@@ -19701,7 +28427,7 @@ var executeDesktopProviderTurnCommand = async (command, { realRoots = [], admitt
 				envOverrides["ANTHROPIC_API_KEY"] = loopback.providerProxySecret;
 			}
 		} else if (harness === "codex-app-server") {
-			binary = binary || process.env["OA_CODEX_BIN"] || "codex";
+			binary = binary || providerTurnEnv.codexBin;
 			spawnArgs = prefixArgs.length > 0 ? [...prefixArgs] : ["app-server"];
 			if (authKind === "local_cli_discovered" && payload["localConfigDir"]) {
 				envOverrides["CODEX_HOME"] = String(payload["localConfigDir"]);
@@ -19714,10 +28440,10 @@ var executeDesktopProviderTurnCommand = async (command, { realRoots = [], admitt
 					forceRefresh: false,
 					fetchImpl
 				});
-				const homeDir = fs.mkdtempSync(path.join(tmpBase, "oa-codex-home-"));
+				const homeDir = fs.mkdtempSync(nodePath.join(tmpBase, "oa-codex-home-"));
 				fs.chmodSync(homeDir, 448);
 				tempCodexHomeDir = homeDir;
-				const authJsonPath = path.join(homeDir, "auth.json");
+				const authJsonPath = nodePath.join(homeDir, "auth.json");
 				fs.writeFileSync(authJsonPath, JSON.stringify({
 					auth_mode: "chatgpt",
 					tokens: { access_token: brokered.token }
@@ -19734,7 +28460,7 @@ var executeDesktopProviderTurnCommand = async (command, { realRoots = [], admitt
 			const launchCommand = typeof rawLaunchCmd === "string" && rawLaunchCmd.trim().length > 0 ? rawLaunchCmd.trim() : "";
 			const rawLaunchArgs = runtimeLaunch?.["args"];
 			const launchArgs = Array.isArray(rawLaunchArgs) ? rawLaunchArgs.map(String) : null;
-			binary = launchCommand || binary || (harness === "gemini-acp" ? process.env["OA_GEMINI_BIN"] || "gemini" : harness === "antigravity-acp" ? process.env["OA_ANTIGRAVITY_BIN"] || "agy" : process.env["OA_ACP_BIN"] || "");
+			binary = launchCommand || binary || (harness === "gemini-acp" ? providerTurnEnv.geminiBin : harness === "antigravity-acp" ? providerTurnEnv.antigravityBin : providerTurnEnv.acpBin);
 			spawnArgs = launchArgs !== null ? [...launchArgs] : prefixArgs.length > 0 ? [...prefixArgs] : harness === "gemini-acp" ? ["--experimental-acp"] : harness === "antigravity-acp" ? ["acp"] : [];
 			if (harness !== "acp") {
 				if (authKind === "local_cli_discovered" && payload["localConfigDir"]) envOverrides["GEMINI_HOME"] = String(payload["localConfigDir"]);
@@ -19748,7 +28474,7 @@ var executeDesktopProviderTurnCommand = async (command, { realRoots = [], admitt
 				for (const [k, v] of Object.entries(rawLaunchEnv)) if (typeof k === "string" && k.trim().length > 0 && v !== void 0 && v !== null) envOverrides[k] = String(v);
 			}
 		}
-		const childEnv = buildSanitizedDesktopChildEnv(process.env, envOverrides, { stripGoogleAppCredentials: true });
+		const childEnv = buildSanitizedDesktopChildEnv(getDesktopHostBaseProcessEnv(), envOverrides, { stripGoogleAppCredentials: true });
 		await new Promise((resolve) => {
 			let finished = false;
 			let timer = null;
@@ -20361,7 +29087,7 @@ var runBoundedCommandEffect = (command, cwd, timeoutMs, maxCaptureBytes = MAX_OU
 			if (settled) return;
 			settled = true;
 			cleanup();
-			resume(succeed({
+			resume(succeed$1({
 				kind: "error",
 				code: null,
 				signal: null,
@@ -20372,7 +29098,7 @@ var runBoundedCommandEffect = (command, cwd, timeoutMs, maxCaptureBytes = MAX_OU
 			if (settled) return;
 			settled = true;
 			cleanup();
-			resume(succeed({
+			resume(succeed$1({
 				kind: "close",
 				code,
 				signal
@@ -20429,7 +29155,7 @@ var uploadDesktopBlobToConvexEffect = ({ convexUrl, generateUploadUrl, payload, 
 		try: () => generateUploadUrl(),
 		catch: toBridgeError
 	});
-	if (typeof rawUploadUrl !== "string" || rawUploadUrl.trim().length === 0) return yield* fail(new DesktopBridgeError({ message: "events:generateUploadUrl returned empty URL" }));
+	if (typeof rawUploadUrl !== "string" || rawUploadUrl.trim().length === 0) return yield* fail$4(new DesktopBridgeError({ message: "events:generateUploadUrl returned empty URL" }));
 	const uploadUrl = rawUploadUrl.startsWith("http://") || rawUploadUrl.startsWith("https://") ? rawUploadUrl : `${convexUrl.replace(/\/+$/, "")}${rawUploadUrl.startsWith("/") ? "" : "/"}${rawUploadUrl}`;
 	const bytes = Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload), "utf8");
 	const res = yield* tryPromise({
@@ -20440,13 +29166,13 @@ var uploadDesktopBlobToConvexEffect = ({ convexUrl, generateUploadUrl, payload, 
 		}),
 		catch: toBridgeError
 	});
-	if (!res.ok) return yield* fail(new DesktopBridgeError({ message: `Convex storage upload failed (HTTP ${res.status})` }));
+	if (!res.ok) return yield* fail$4(new DesktopBridgeError({ message: `Convex storage upload failed (HTTP ${res.status})` }));
 	const body = yield* tryPromise({
 		try: () => res.json(),
 		catch: toBridgeError
 	});
 	const storageId = asObj(body)["storageId"];
-	if (!isObj(body) || typeof storageId !== "string" || storageId.length === 0) return yield* fail(new DesktopBridgeError({ message: "Convex storage upload response missing storageId" }));
+	if (!isObj(body) || typeof storageId !== "string" || storageId.length === 0) return yield* fail$4(new DesktopBridgeError({ message: "Convex storage upload response missing storageId" }));
 	return {
 		storageId,
 		byteLength: bytes.byteLength
@@ -20475,7 +29201,7 @@ var prepareCompleteExecPayloadEffect = ({ execId, result, convexUrl, generateUpl
 			fetchImpl
 		}).pipe(matchEffect({
 			onFailure: (err) => logDebug(`[desktop-bridge] Convex storage offload failed; truncating inline output: ${err.message}`).pipe(as(null)),
-			onSuccess: (res) => succeed(res)
+			onSuccess: (res) => succeed$1(res)
 		}));
 		if (uploaded) {
 			stdoutStorageId = uploaded.storageId;
@@ -20577,7 +29303,7 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 		const refreshed = yield* tryPromise({
 			try: () => acquireSyncToken(opts, fetchImpl),
 			catch: (err) => formatBridgeError(err)
-		}).pipe(catch_((reason) => succeed({
+		}).pipe(catch_((reason) => succeed$1({
 			ok: false,
 			reason
 		})));
@@ -20591,12 +29317,12 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 		return cachedToken;
 	});
 	const fetchFreshToken = (args = {}) => runPromise(fetchFreshTokenEffect(args));
-	const authDeferred = yield* make$2();
+	const authDeferred = yield* make$15();
 	let authSettled = false;
 	client.setAuth(fetchFreshToken, (isAuthenticated) => {
 		if (!authSettled) {
 			authSettled = true;
-			doneUnsafe(authDeferred, succeed$1(Boolean(isAuthenticated)));
+			doneUnsafe(authDeferred, succeed$3(Boolean(isAuthenticated)));
 		} else if (!isAuthenticated && !stopping) runFork(logWarning("[desktop-bridge] Convex auth dropped; awaiting JWT refresh…"));
 	});
 	if (!getOrElse(yield* _await(authDeferred).pipe(timeoutOption(millis(Math.max(1, authTimeoutMs)))), () => false)) {
@@ -20658,8 +29384,8 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 	}).pipe(catch_((err) => logDebug(`[desktop-bridge] syncLocalDiscovered skipped (non-fatal): ${formatBridgeError(err)}`)));
 	const readLocalSwarmSummaryForRelay = () => {
 		try {
-			const modelsRoot = process.env["OPENAGENTS_MODELS_DIR"]?.trim() || path.join(os.homedir(), ".openagents", "models");
-			const summaryPath = path.join(modelsRoot, "swarm-summary.json");
+			const modelsRoot = process.env["OPENAGENTS_MODELS_DIR"]?.trim() || nodePath.join(os.homedir(), ".openagents", "models");
+			const summaryPath = nodePath.join(modelsRoot, "swarm-summary.json");
 			if (!fs.existsSync(summaryPath)) return void 0;
 			const st = fs.statSync(summaryPath);
 			if (!st.isFile() || st.size <= 0 || st.size > 65536) return void 0;
@@ -20708,9 +29434,9 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 	yield* logInfo(`[desktop-bridge] admitted NIP-WS roots: ${realRoots.join(", ")}`);
 	if (opts.allowChatHistory) yield* logInfo(`[desktop-bridge] opt-in read-only chat history enabled (${DESKTOP_CHATS_CAPABILITY})`);
 	let unsubPending = null;
-	const doneDeferred = yield* make$2();
+	const doneDeferred = yield* make$15();
 	const execFibers = yield* make();
-	const execSemaphore = yield* make$1(maxRuns);
+	const execSemaphore = yield* make$13(maxRuns);
 	const publishHeartbeatEffect = () => gen(function* () {
 		if (stopping) return;
 		yield* refreshLocalModelsSafeEffect();
@@ -20777,7 +29503,7 @@ var runConvexRelayEffect = ({ opts, syncAuth, hostId, realRoots, generation, fet
 			claimedBy: hostId
 		}).pipe(matchEffect({
 			onFailure: (err) => logWarning(`[desktop-bridge] claimExec skipped exec=${execId}: ${err.message}`).pipe(as(none())),
-			onSuccess: (val) => succeed(some(val))
+			onSuccess: (val) => succeed$1(some(val))
 		}));
 		if (isNone(claimedOpt)) return;
 		const claimed = claimedOpt.value;
@@ -21074,14 +29800,14 @@ var runHttpLongPollRelayEffect = ({ opts, hostId, realRoots, generation, fetchIm
 		capabilities: collectCapabilities(0)
 	});
 	const regBody = asObj(reg.body);
-	if (!reg.ok || !isObj(regBody["host"])) return yield* fail(new DesktopBridgeError({ message: `registration failed (${reg.status}): ${JSON.stringify(reg.body)}` }));
+	if (!reg.ok || !isObj(regBody["host"])) return yield* fail$4(new DesktopBridgeError({ message: `registration failed (${reg.status}): ${JSON.stringify(reg.body)}` }));
 	const grantRes = yield* apiJsonEffect("POST", `/api/desktop/hosts/${encodeURIComponent(hostId)}/grants`, {
 		rights: opts.allowChatHistory ? ["consult_read", "terminal"] : ["terminal"],
 		workspaceRoots: grantWorkspaceRoots,
 		ttlSeconds: opts.ttlSeconds
 	});
 	const rawGrant = asObj(grantRes.body)["grant"];
-	if (!grantRes.ok || !isObj(rawGrant)) return yield* fail(new DesktopBridgeError({ message: `grant issuance failed (${grantRes.status}): ${JSON.stringify(grantRes.body)}` }));
+	if (!grantRes.ok || !isObj(rawGrant)) return yield* fail$4(new DesktopBridgeError({ message: `grant issuance failed (${grantRes.status}): ${JSON.stringify(grantRes.body)}` }));
 	const activeGrantId = typeof rawGrant["id"] === "string" ? rawGrant["id"] : String(rawGrant["id"] ?? "");
 	const activeGrantEpoch = typeof rawGrant["epoch"] === "number" ? rawGrant["epoch"] : 0;
 	let currentEpoch = activeGrantEpoch;
@@ -21450,7 +30176,7 @@ var startDesktopHostBridgeEffect = (opts, deps = {}) => gen(function* () {
 });
 var startDesktopHostBridge = (opts, deps = {}) => runPromise(startDesktopHostBridgeEffect(opts, deps));
 // src/standalone/desktop-host-bridge.ts
-if (Boolean(process.argv[1]) && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) startDesktopHostBridge(parseArgs(process.argv.slice(2))).catch((err) => {
+if (Boolean(process.argv[1]) && nodePath.resolve(process.argv[1]) === nodePath.resolve(new URL(import.meta.url).pathname)) startDesktopHostBridge(parseArgs(process.argv.slice(2))).catch((err) => {
 	console.error("[desktop-bridge] fatal:", err);
 	process.exit(1);
 });

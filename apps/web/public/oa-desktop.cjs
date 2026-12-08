@@ -29,6 +29,8 @@ let node_os = require("node:os");
 node_os = __toESM(node_os, 1);
 let node_path = require("node:path");
 node_path = __toESM(node_path, 1);
+let node_fs_promises = require("node:fs/promises");
+node_fs_promises = __toESM(node_fs_promises, 1);
 // src/standalone/env-utils.ts
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var parseJsonSafe = (raw) => {
@@ -1982,7 +1984,6098 @@ var runPairSubcommand = async (argv, deps) => {
 	writeErr("pair: timed out waiting for mobile approval.\n");
 	return 1;
 };
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Pipeable.js
+/**
+* The `Pipeable` module defines the shared interface and implementation helpers
+* for values that support Effect-style method chaining with `.pipe(...)`.
+*
+* A `Pipeable` value can pass itself through a sequence of unary functions from
+* left to right, so code can be written as `value.pipe(f, g, h)` instead of
+* deeply nesting calls. This is the method form used by many Effect data types
+* to compose transformations, validations, and effectful operations while
+* keeping the original value as the starting point of the pipeline.
+*
+* @stability stable
+* @since 2.0.0
+*/
+/**
+* Applies a `pipe` method's variadic arguments to an initial value from left
+* to right.
+*
+* **When to use**
+*
+* Use to implement a custom `.pipe(...)` method from JavaScript's `arguments`
+* object.
+*
+* **Details**
+*
+* This helper is intended for implementing `Pipeable.pipe` methods that
+* receive JavaScript's `arguments` object. With no functions it returns the
+* original value; otherwise it feeds each result into the next function.
+*
+* **Example** (Implementing a pipe method)
+*
+* ```ts import.meta.vitest
+* import { Pipeable } from "effect"
+*
+* class NumberBox {
+*   constructor(readonly value: number) {}
+*
+*   pipe(..._fns: ReadonlyArray<(value: number) => number>): number {
+*     return Pipeable.pipeArguments(this.value, arguments) as number
+*   }
+* }
+*
+* const result = new NumberBox(5).pipe(
+*   (n) => n + 2,
+*   (n) => n * 3
+* )
+* result // => 21
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 2.0.0
+*/
+var pipeArguments = (self, args) => {
+	let ret = self;
+	for (let i = 0; i < args.length; i++) ret = args[i](ret);
+	return ret;
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Function.js
+/**
+* Creates a function that can be called in data-first style or data-last
+* (`pipe`-friendly) style.
+*
+* **When to use**
+*
+* Use to expose one implementation through both direct and `pipe`-friendly
+* call styles.
+*
+* **Details**
+*
+* Pass either the arity of the uncurried function or a predicate that decides
+* whether the current call is data-first. Arity is the common case. Use a
+* predicate when optional arguments make arity ambiguous.
+*
+* **Example** (Selecting data-first or data-last style by arity)
+*
+* ```ts import.meta.vitest
+* import { Function, pipe } from "effect"
+*
+* const sum = Function.dual<
+*   (that: number) => (self: number) => number,
+*   (self: number, that: number) => number
+* >(2, (self, that) => self + that)
+*
+* sum(2, 3) // => 5
+* pipe(2, sum(3)) // => 5
+* ```
+*
+* **Example** (Defining overloads with call signatures)
+*
+* ```ts import.meta.vitest
+* import { Function, pipe } from "effect"
+*
+* const sum: {
+*   (that: number): (self: number) => number
+*   (self: number, that: number): number
+* } = Function.dual(2, (self: number, that: number): number => self + that)
+*
+* sum(2, 3) // => 5
+* pipe(2, sum(3)) // => 5
+* ```
+*
+* **Example** (Selecting data-first or data-last style with a predicate)
+*
+* ```ts import.meta.vitest
+* import { Function, pipe } from "effect"
+*
+* const sum = Function.dual<
+*   (that: number) => (self: number) => number,
+*   (self: number, that: number) => number
+* >(
+*   (args) => args.length === 2,
+*   (self, that) => self + that
+* )
+*
+* sum(2, 3) // => 5
+* pipe(2, sum(3)) // => 5
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 2.0.0
+*/
+var dual = function(arity, body) {
+	switch (arity) {
+		case 0:
+		case 1: throw new RangeError(`Invalid arity ${arity}`);
+		case 2: return function(a, b) {
+			if (arguments.length >= 2) return body(a, b);
+			return function(self) {
+				return body(self, a);
+			};
+		};
+		case 3: return function(a, b, c) {
+			if (arguments.length >= 3) return body(a, b, c);
+			return function(self) {
+				return body(self, a, b);
+			};
+		};
+	}
+	return function() {
+		if (typeof arity === "function" ? arity(arguments) : arguments.length >= arity) return body.apply(this, arguments);
+		const args = Array.prototype.slice.call(arguments);
+		return (self) => body(self, ...args);
+	};
+};
+/**
+* Returns its input argument unchanged.
+*
+* **When to use**
+*
+* Use to return a value unchanged where a function is required.
+*
+* **Example** (Returning the same value)
+*
+* ```ts import.meta.vitest
+* import { identity } from "effect"
+*
+* identity(5) // => 5
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 2.0.0
+*/
+var identity = (a) => a;
+/**
+* Creates a zero-argument function that always returns the provided value.
+*
+* **When to use**
+*
+* Use when you need a thunk or callback that returns the same value on every
+* invocation.
+*
+* **Example** (Creating a constant thunk)
+*
+* ```ts import.meta.vitest
+* import { Function } from "effect"
+*
+* const constNull = Function.constant(null)
+*
+* constNull() // => null
+* constNull() // => null
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var constant = (value) => () => value;
+/**
+* Returns no meaningful value when called.
+*
+* **When to use**
+*
+* Use when you need a thunk that is called only for its effect and has no
+* meaningful return value.
+*
+* **Example** (Returning void from a thunk)
+*
+* ```ts import.meta.vitest
+* import { Function } from "effect"
+*
+* Function.constVoid() // => undefined
+* ```
+*
+* @stability stable
+* @category constants
+* @since 2.0.0
+*/
+var constVoid = /* @__PURE__ */ constant(void 0);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/equal.js
+var errorSiteKeys = [
+	"line",
+	"column",
+	"sourceURL",
+	"originalLine",
+	"originalColumn"
+];
+var ownKeys = (obj) => {
+	const names = Object.getOwnPropertyNames(obj);
+	const syms = Object.getOwnPropertySymbols(obj);
+	return syms.length > 0 ? [...names, ...syms] : names;
+};
+/** @internal */
+var getAllObjectKeys = (obj) => {
+	const own = ownKeys(obj);
+	const proto = Object.getPrototypeOf(obj);
+	if (proto === Object.prototype || proto === null) return own;
+	const keys = new Set(own);
+	if (obj instanceof Error) {
+		keys.delete("stack");
+		for (const key of errorSiteKeys) if (!Object.prototype.propertyIsEnumerable.call(obj, key)) keys.delete(key);
+	}
+	let current = proto;
+	while (current !== null && current !== Object.prototype) {
+		for (const key of ownKeys(current)) keys.add(key);
+		current = Object.getPrototypeOf(current);
+	}
+	if (typeof obj.constructor === "function" && proto === obj.constructor.prototype) keys.delete("constructor");
+	return keys;
+};
+/** @internal */
+var byReferenceInstances = /*#__PURE__*/ new WeakSet();
+/** @internal */
+var objectKind = (u) => Array.isArray(u) ? 5 : ArrayBuffer.isView(u) ? u instanceof DataView ? 7 : 6 : Object.getPrototypeOf(u) === Object.prototype ? 0 : u instanceof Date ? 1 : u instanceof RegExp ? 2 : u instanceof Map ? 3 : u instanceof Set ? 4 : u instanceof ArrayBuffer ? 8 : typeof SharedArrayBuffer !== "undefined" && u instanceof SharedArrayBuffer ? 9 : 0;
+/**
+* Returns `undefined` for detached buffers, which can no longer be read.
+*
+* @internal
+*/
+var toBytes = (u, kind) => {
+	try {
+		return kind === 7 ? new Uint8Array(u.buffer, u.byteOffset, u.byteLength) : new Uint8Array(u);
+	} catch {
+		return;
+	}
+};
+/**
+* Back-edge count used to avoid caching entry-point-dependent hashes and
+* comparisons.
+*
+* @internal
+*/
+var backEdges = 0;
+/** @internal */
+var addBackEdge = () => {
+	backEdges++;
+};
+/** @internal */
+var hashCache = /*#__PURE__*/ new WeakMap();
+/** @internal */
+var mix = (h) => {
+	h ^= h >>> 16;
+	h = Math.imul(h, 2246822507);
+	h ^= h >>> 13;
+	h = Math.imul(h, 3266489909);
+	return h ^ h >>> 16;
+};
+/**
+* Data-first `Hash.combine` used by `Hash.ts` and runtime data types so
+* hashing does not pull in `Function.dual`.
+*
+* @internal
+*/
+var combine$1 = (self, b) => mix(Math.imul(self, 2654435761) + Math.imul(b, 2246822507));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/predicate.js
+/**
+* Data-first `Predicate.hasProperty`.
+*
+* The guards of the runtime data types call this directly, so bundles that only
+* run an effect do not carry `Function.dual` for the curried form.
+*
+* @internal
+*/
+var hasProperty$1 = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && property in self;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Hash.js
+/**
+* Computes Effect hash values and defines the interface for objects that want
+* to provide their own hash implementation. Hashes are small numeric
+* fingerprints used by Effect data structures to bucket values quickly; they
+* are not cryptographic digests and they are not proof that two values are
+* equal. The module also includes helpers for primitive, structure, array, and
+* reference-based hashes, plus functions for combining and optimizing numeric
+* hash values.
+*
+* @stability stable
+* @since 2.0.0
+*/
+/**
+* Defines the unique identifier used to identify objects that implement the Hash interface.
+*
+* **When to use**
+*
+* Use as the computed property key for the method that supplies a custom hash
+* value on a `Hash` implementor.
+*
+* @see {@link Hash} for the interface implemented with this symbol
+* @see {@link isHash} for checking whether a value implements `Hash`
+* @see {@link hash} for computing hash values
+*
+* @stability stable
+* @category symbols
+* @since 2.0.0
+*/
+var symbol$1 = "~effect/Hash";
+/**
+* Computes a hash value for any given value.
+*
+* **When to use**
+*
+* Use to compute an Effect hash for primitives, collections, and hashable
+* objects.
+*
+* **Details**
+*
+* This function can hash primitives (numbers, strings, booleans, etc.) as well as
+* objects, arrays, and other complex data structures. It automatically handles
+* different types and provides a consistent hash value for equivalent inputs.
+*
+* **Gotchas**
+*
+* Objects being hashed must be treated as immutable after their first hash
+* computation. Hash results are cached, so mutating an object after hashing will
+* lead to stale cached values and broken hash-based operations. For mutable
+* objects, implement a custom `Hash` interface that hashes the object reference
+* rather than its content.
+*
+* **Example** (Hashing different values)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* Hash.hash(42) === Hash.hash(42) // => true
+* Hash.hash("hello") === Hash.hash("hello") // => true
+* Hash.hash([1, 2, 3]) === Hash.hash([1, 2, 3]) // => true
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var hash = (self) => {
+	switch (typeof self) {
+		case "number": return number(self);
+		case "bigint": return string(self.toString(10));
+		case "string": return string(self);
+		case "function":
+		case "object": {
+			if (self === null) break;
+			const kind = objectKind(self);
+			if (kind === 1) {
+				if (Number.isNaN(self.getTime())) return string("Invalid Date");
+				return string(self.toISOString());
+			} else if (kind === 2) return string(self.toString());
+			else {
+				if (byReferenceInstances.has(self)) return random(self);
+				const cached = hashCache.get(self);
+				if (cached !== void 0) return cached;
+				if (visitedObjects.has(self)) {
+					addBackEdge();
+					return string("[Circular]");
+				}
+				visitedObjects.add(self);
+				const seen = backEdges;
+				let h;
+				try {
+					if (isHash(self)) h = self[symbol$1]();
+					else if (typeof self === "function") h = random(self);
+					else if (kind >= 7) {
+						const bytes = toBytes(self, kind);
+						h = bytes === void 0 ? random(self) : hashIndexed(bytes);
+					} else if (kind >= 5) h = hashIndexed(self);
+					else if (kind === 3) h = hashUnordered(mapSeed, self, hashMapEntry);
+					else if (kind === 4) h = hashUnordered(setSeed, self, hashSetElement);
+					else h = structure(self);
+				} finally {
+					visitedObjects.delete(self);
+				}
+				if (seen === backEdges) hashCache.set(self, h);
+				return h;
+			}
+		}
+	}
+	return optimize(mix(string(String(self))));
+};
+/**
+* Generates a random hash value for an object and caches it.
+*
+* **When to use**
+*
+* Use to hash an object by reference identity instead of structural content.
+*
+* **Details**
+*
+* This function creates a random hash value for objects that don't have their own
+* hash implementation. The hash value is cached using a WeakMap, so the same object
+* will always return the same hash value during its lifetime.
+*
+* **Example** (Hashing objects by reference)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* const obj1 = { a: 1 }
+* const obj2 = { a: 1 }
+*
+* Hash.random(obj1) === Hash.random(obj1) // => true
+*
+* typeof Hash.random(obj2) // => "number"
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var random = (self) => {
+	let h = randomHashCache.get(self);
+	if (h === void 0) randomHashCache.set(self, h = optimize(Math.random() * 4294967296 | 0));
+	return h;
+};
+/**
+* Combines two hash values into a single hash value.
+*
+* **When to use**
+*
+* Use to build a hash for a composite value by folding together hash values for
+* its parts.
+*
+* **Details**
+*
+* Supports direct and pipeable usage. Argument order affects the result.
+*
+* **Example** (Combining hash values)
+*
+* ```ts import.meta.vitest
+* import { Hash, pipe } from "effect"
+*
+* const hash1 = Hash.hash("hello")
+* const hash2 = Hash.hash("world")
+*
+* const combined = Hash.combine(hash2)(hash1)
+* combined === pipe(hash1, Hash.combine(hash2)) // => true
+* ```
+*
+* @see {@link hash} for computing hash values from arbitrary inputs
+* @see {@link structureKeys} for hashing selected object fields without manual combination
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var combine = /*#__PURE__*/ dual(2, combine$1);
+/**
+* Applies bit manipulation techniques to optimize a hash value.
+*
+* **When to use**
+*
+* Use to improve the bit distribution of a raw numeric hash value.
+*
+* **Details**
+*
+* This function takes a hash value and applies bitwise operations to improve
+* the distribution of hash values, reducing the likelihood of collisions.
+*
+* **Example** (Optimizing a hash value)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* Hash.optimize(1234567890) // => 160826066
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var optimize = (n) => n & 3221225471 | n >>> 1 & 1073741824;
+/**
+* Checks whether a value implements the Hash interface.
+*
+* **When to use**
+*
+* Use to detect whether an unknown value provides a custom hash implementation.
+*
+* **Details**
+*
+* This function determines whether a given value has a function under the Hash
+* symbol, indicating that it can provide its own hash value implementation.
+* Data that merely carries the key, such as parsed JSON, is hashed as data.
+*
+* **Example** (Checking for Hash support)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* class MyHashable implements Hash.Hash {
+*   [Hash.symbol]() {
+*     return 42
+*   }
+* }
+*
+* Hash.isHash(new MyHashable()) // => true
+* Hash.isHash({}) // => false
+* Hash.isHash("string") // => false
+* ```
+*
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isHash = (u) => hasProperty$1(u, "~effect/Hash") && typeof u["~effect/Hash"] === "function";
+var float64 = /*#__PURE__*/ new DataView(/*#__PURE__*/ new ArrayBuffer(8));
+/**
+* Computes a hash value for a number.
+*
+* **When to use**
+*
+* Use to hash a JavaScript number with Effect's numeric hash semantics.
+*
+* **Details**
+*
+* Int32 values hash to themselves. Other numbers hash from their IEEE-754 bits,
+* with a canonical representation for `NaN`.
+*
+* **Example** (Hashing numbers)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* Number.isInteger(Hash.number(42)) // => true
+* Number.isInteger(Hash.number(3.14)) // => true
+* Hash.number(NaN) === Hash.number(NaN) // => true
+* Hash.number(Infinity) === Hash.number(Infinity) // => true
+* Hash.number(100) === Hash.number(100) // => true
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var number = (n) => {
+	const h = n | 0;
+	if (h === n) return optimize(h);
+	float64.setFloat64(0, n !== n ? NaN : n);
+	return optimize(combine$1(float64.getInt32(0), float64.getInt32(4)));
+};
+/**
+* Computes a hash value for a string using the djb2 algorithm.
+*
+* **When to use**
+*
+* Use when you need a string field to contribute to a custom structural hash
+* implementation.
+*
+* **Details**
+*
+* This function implements a variation of the djb2 hash algorithm, which is
+* known for its good distribution properties and speed. It processes each
+* character of the string to produce a consistent hash value.
+*
+* **Example** (Hashing strings)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* Hash.string("hello") // => 181380007
+* Hash.string("world") // => 164394279
+* Hash.string("") // => 5381
+* Hash.string("test") === Hash.string("test") // => true
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var string = (str) => {
+	let h = 5381, i = str.length;
+	while (i) h = h * 33 ^ str.charCodeAt(--i);
+	return optimize(h);
+};
+/**
+* Computes a hash value for an object using only the specified keys.
+*
+* **When to use**
+*
+* Use to hash an object by a selected set of property keys.
+*
+* **Details**
+*
+* This function allows you to hash an object by considering only specific keys,
+* which is useful when you want to create a hash based on a subset of an object's
+* properties.
+*
+* **Example** (Hashing selected object keys)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* const person = { name: "John", age: 30, city: "New York" }
+*
+* const hash1 = Hash.structureKeys(person, ["name", "age"])
+* const hash2 = Hash.structureKeys(person, ["name", "city"])
+*
+* hash1 // => -731887653
+* hash2 // => 148523102
+*
+* const person2 = { name: "John", age: 30, city: "Boston" }
+* const hash3 = Hash.structureKeys(person2, ["name", "age"])
+* hash1 === hash3 // => true
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var structureKeys = (o, keys) => hashUnordered(12289, keys, (key) => combine$1(hash(key), hash(o[key])));
+/**
+* Computes a structural hash for an object using Effect's object key collection.
+*
+* **When to use**
+*
+* Use to hash an object from all structural keys collected by Effect.
+*
+* **Details**
+*
+* The hash is based on the object's structural keys and their values, including
+* symbol keys and relevant prototype keys for non-plain objects.
+*
+* **Example** (Hashing object structures)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* const obj1 = { name: "John", age: 30 }
+* const obj2 = { name: "Jane", age: 25 }
+* const obj3 = { name: "John", age: 30 }
+*
+* Hash.structure(obj1) // => -731887653
+* Hash.structure(obj2) // => -222100417
+* Hash.structure(obj3) // => -731887653
+* Hash.structure(obj1) === Hash.structure(obj3) // => true
+* ```
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var structure = (o) => structureKeys(o, getAllObjectKeys(o));
+var hashUnordered = (seed, iter, f) => {
+	let h = seed;
+	for (const element of iter) h ^= f(element);
+	return optimize(h);
+};
+/**
+* Computes a hash value for an iterable by hashing all of its elements.
+*
+* **When to use**
+*
+* Use to hash the values yielded by an iterable with Effect hash semantics.
+*
+* **Details**
+*
+* Folds element hashes with {@link combine}, so order and length affect the
+* result.
+*
+* **Gotchas**
+*
+* A hash is not an equality proof. Distinct inputs can still share a hash.
+*
+* **Example** (Hashing arrays)
+*
+* ```ts import.meta.vitest
+* import { Hash } from "effect"
+*
+* const arr1 = [1, 2, 3]
+* const arr2 = [1, 2, 3]
+* const arr3 = [3, 2, 1]
+*
+* Hash.array(arr1) === Hash.array(arr2) // => true
+* Hash.array(arr1) === Hash.array(arr3) // => false
+* ```
+*
+* @see {@link hash} for the general-purpose hash dispatcher
+*
+* @stability stable
+* @category hashing
+* @since 2.0.0
+*/
+var array = (arr) => {
+	let h = 6151;
+	for (const element of arr) h = combine$1(h, hash(element));
+	return optimize(h);
+};
+var hashIndexed = (arr) => {
+	let h = 6151;
+	for (let i = 0; i < arr.length; i++) h = combine$1(h, hash(arr[i]));
+	return optimize(h);
+};
+var mapSeed = /*#__PURE__*/ string("Map");
+var setSeed = /*#__PURE__*/ string("Set");
+var hashMapEntry = ([k, v]) => combine$1(hash(k), hash(v));
+var hashSetElement = (element) => combine$1(setSeed, hash(element));
+var randomHashCache = /*#__PURE__*/ new WeakMap();
+var visitedObjects = /*#__PURE__*/ new WeakSet();
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Equal.js
+/**
+* Defines the unique string identifier for the `Equal` interface.
+*
+* **When to use**
+*
+* Use when you implement custom equality and need the computed property key for
+* the equality method.
+*
+* **Details**
+*
+* This is a pure constant with no allocation or side effects.
+*
+* **Example** (Implementing Equal on a class)
+*
+* ```ts import.meta.vitest
+* import { Equal, Hash } from "effect"
+*
+* class UserId implements Equal.Equal {
+*   constructor(readonly id: string) {}
+*
+*   [Equal.symbol](that: Equal.Equal): boolean {
+*     return that instanceof UserId && this.id === that.id
+*   }
+*
+*   [Hash.symbol](): number {
+*     return Hash.string(this.id)
+*   }
+* }
+*
+* Equal.equals(new UserId("1"), new UserId("1")) // => true
+* Equal.equals(new UserId("1"), new UserId("2")) // => false
+* ```
+*
+* @see {@link Equal} — the interface that uses this symbol
+* @see {@link isEqual} — type guard for `Equal` implementors
+* @stability stable
+* @category symbols
+* @since 2.0.0
+*/
+var symbol = "~effect/Equal";
+function equals() {
+	if (arguments.length === 1) return (self) => compareBoth(self, arguments[0]);
+	return compareBoth(arguments[0], arguments[1]);
+}
+function compareBoth(self, that) {
+	if (self == null || that == null) return self === that;
+	const selfType = typeof self;
+	if (selfType !== "object" && selfType !== "function") return self === that || self !== self && that !== that;
+	if (self === that) {
+		if (pathLeft.length > 0 && !hashCache.has(self)) hash(self);
+		return true;
+	}
+	if (selfType !== typeof that || byReferenceInstances.has(self) || byReferenceInstances.has(that)) return false;
+	return compareObjects(self, that);
+}
+function compareObjects(self, that) {
+	const depth = pathLeft.length;
+	const prev = seen.get(self);
+	if (prev === that) return true;
+	let known;
+	if (!depth || prev !== void 0) {
+		known = results.get(self);
+		const cached = known?.get(that);
+		if (cached !== void 0) return cached;
+	}
+	let revisited = false;
+	for (let i = depth; i-- > 0;) {
+		const sameLeft = pathLeft[i] === self;
+		if (sameLeft || pathRight[i] === that) {
+			addBackEdge();
+			if (sameLeft && pathRight[i] === that) return true;
+			revisited = true;
+		}
+	}
+	if (revisited && hash(self) !== hash(that)) return false;
+	const seenBack = backEdges;
+	pathLeft.push(self);
+	pathRight.push(that);
+	let result;
+	try {
+		result = compareStructure(self, that);
+	} finally {
+		pathLeft.pop();
+		pathRight.pop();
+		if (!depth) seen.clear();
+	}
+	if (seenBack !== backEdges) return result && hash(self) === hash(that);
+	if (depth && prev === void 0) {
+		if (result) seen.set(self, that);
+	} else {
+		if (!known) results.set(self, known = /* @__PURE__ */ new WeakMap());
+		known.set(that, result);
+	}
+	return result;
+}
+var pathLeft = [];
+var pathRight = [];
+var seen = /*#__PURE__*/ new Map();
+var results = /*#__PURE__*/ new WeakMap();
+function compareStructure(self, that) {
+	const selfHash = hashCache.get(self);
+	if (selfHash !== void 0 && selfHash !== (hashCache.get(that) ?? selfHash)) return false;
+	const kind = objectKind(self);
+	if (kind === 1 || kind === 2) {
+		if (objectKind(that) !== kind) return false;
+		if (kind === 2) return self.toString() === that.toString();
+		if (hash(self) !== hash(that)) return false;
+		const a = self.getTime();
+		const b = that.getTime();
+		return a === b || a !== a && b !== b;
+	}
+	const bothEquals = isEqual(self);
+	if (bothEquals !== isEqual(that) || typeof self === "function" && !bothEquals) return false;
+	if ((bothEquals || isHash(self) || isHash(that)) && hash(self) !== hash(that)) return false;
+	if (bothEquals) return self[symbol](that);
+	if (kind !== objectKind(that)) return false;
+	if (kind >= 7) {
+		const selfBytes = toBytes(self, kind);
+		const thatBytes = toBytes(that, kind);
+		return selfBytes !== void 0 && thatBytes !== void 0 && compareTypedArrays(selfBytes, thatBytes);
+	} else if (kind === 5) return compareArrays(self, that);
+	else if (kind === 6) return self.byteLength === that.byteLength && compareTypedArrays(self, that);
+	else if (kind === 3) return self.size === that.size && compareHashed(self, that, entryHash, equalEntries);
+	else if (kind === 4) return self.size === that.size && compareHashed(self, that, hash, compareBoth);
+	return compareRecords(self, that);
+}
+function compareArrays(self, that) {
+	if (self.length !== that.length) return false;
+	for (let i = 0; i < self.length; i++) if (!compareBoth(self[i], that[i])) return false;
+	return true;
+}
+function compareTypedArrays(self, that) {
+	if (self.length !== that.length) return false;
+	for (let i = 0; i < self.length; i++) if (self[i] !== that[i]) return false;
+	return true;
+}
+function compareRecords(self, that) {
+	const selfKeys = getAllObjectKeys(self);
+	const thatKeys = getAllObjectKeys(that);
+	const thatIsSet = thatKeys instanceof Set;
+	if ((selfKeys instanceof Set ? selfKeys.size : selfKeys.length) !== (thatIsSet ? thatKeys.size : thatKeys.length)) return false;
+	for (const key of selfKeys) if (!(thatIsSet ? thatKeys.has(key) : Object.hasOwn(that, key)) || !compareBoth(self[key], that[key])) return false;
+	return true;
+}
+function compareHashed(self, that, hashOf, equivalent) {
+	const groups = /* @__PURE__ */ new Map();
+	let remaining = 0;
+	for (const item of that) {
+		const h = hashOf(item);
+		const group = groups.get(h);
+		if (group) group.push(item);
+		else groups.set(h, [item]);
+		remaining++;
+	}
+	outer: for (const item of self) {
+		const group = groups.get(hashOf(item));
+		if (group) {
+			for (let i = 0; i < group.length; i++) if (equivalent(item, group[i])) {
+				group[i] = group[group.length - 1];
+				group.pop();
+				remaining--;
+				continue outer;
+			}
+		}
+		return false;
+	}
+	return remaining === 0;
+}
+var entryHash = (entry) => hash(entry[0]);
+var equalEntries = (self, that) => compareBoth(self[0], that[0]) && compareBoth(self[1], that[1]);
+/**
+* Checks whether a value implements the {@link Equal} interface.
+*
+* **When to use**
+*
+* Use when you need generic utility code to distinguish `Equal` implementors
+* from plain values before calling `[Equal.symbol]` directly.
+*
+* **Details**
+*
+* - Pure function, no side effects.
+* - Returns `true` if and only if `u` has a function keyed by {@link symbol}.
+*   Data that merely carries the key, such as parsed JSON, is not `Equal`.
+* - Acts as a TypeScript type guard, narrowing the input to {@link Equal}.
+*
+* **Example** (Checking Equal values)
+*
+* ```ts import.meta.vitest
+* import { Equal, Hash } from "effect"
+*
+* class Token implements Equal.Equal {
+*   constructor(readonly value: string) {}
+*   [Equal.symbol](that: Equal.Equal): boolean {
+*     return that instanceof Token && this.value === that.value
+*   }
+*   [Hash.symbol](): number {
+*     return Hash.string(this.value)
+*   }
+* }
+*
+* Equal.isEqual(new Token("abc")) // => true
+* Equal.isEqual({ x: 1 }) // => false
+* Equal.isEqual(42) // => false
+* ```
+*
+* @see {@link Equal} — the interface being checked
+* @see {@link symbol} — the property key that signals `Equal` support
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isEqual = (u) => hasProperty$1(u, "~effect/Equal") && typeof u["~effect/Equal"] === "function";
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/record.js
+/**
+* Lists own enumerable string and symbol keys without reading property values.
+* Use this when discovering struct fields; explicitly selected fields are read
+* independently of their enumerability.
+*
+* @internal
+*/
+function ownEnumerableKeys(self) {
+	const keys = Object.keys(self);
+	for (const key of Object.getOwnPropertySymbols(self)) if (Object.prototype.propertyIsEnumerable.call(self, key)) keys.push(key);
+	return keys;
+}
+/** @internal */
+function assignProperty(self, key, value) {
+	if (key === "__proto__") Object.defineProperty(self, key, {
+		value,
+		writable: true,
+		enumerable: true,
+		configurable: true
+	});
+	else self[key] = value;
+}
+/** @internal */
+function assignProperties(self, source) {
+	if (!Object.hasOwn(source, "__proto__")) {
+		Object.assign(self, source);
+		return;
+	}
+	for (const key of ownEnumerableKeys(source)) assignProperty(self, key, source[key]);
+}
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Predicate.js
+/**
+* Defines runtime checks for values.
+*
+* A `Predicate<A>` returns `true` or `false` for an `A`. A
+* `Refinement<A, B>` is a predicate that also narrows the TypeScript type when
+* it succeeds. This module includes guards for common JavaScript values,
+* property and tag checks, tuple and struct checks, boolean combinators, and
+* helpers for composing predicates and refinements.
+*
+* @stability stable
+* @since 2.0.0
+*/
+/**
+* Checks whether a value is a `function`.
+*
+* **When to use**
+*
+* Use when you need a `Predicate` guard to narrow an `unknown` value to a
+* callable function.
+*
+* **Details**
+*
+* Uses `typeof input === "function"`.
+*
+* **Example** (Guarding functions)
+*
+* ```ts import.meta.vitest
+* import { Predicate } from "effect"
+*
+* const data: unknown = () => 1
+*
+* if (Predicate.isFunction(data)) {
+*   data() // => 1
+* }
+* ```
+*
+* @see {@link isObjectKeyword}
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+function isFunction(input) {
+	return typeof input === "function";
+}
+/**
+* Checks whether a value has a given property key.
+*
+* **When to use**
+*
+* Use when you need a `Predicate` guard for property access on `unknown`
+* values with a simple structural object check.
+*
+* **Details**
+*
+* Uses the `in` operator and `isObjectKeyword`. This does not check property
+* value types.
+*
+* **Example** (Guarding object properties)
+*
+* ```ts import.meta.vitest
+* import { Predicate } from "effect"
+*
+* const hasName = Predicate.hasProperty("name")
+* const data: unknown = { name: "Ada" }
+*
+* if (hasName(data)) {
+*   data.name // => "Ada"
+* }
+* ```
+*
+* @see {@link isTagged}
+* @see {@link isObjectKeyword}
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var hasProperty = /*#__PURE__*/ dual(2, hasProperty$1);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Redactable.js
+/**
+* Defines the symbol used to identify objects that implement the {@link Redactable}
+* protocol.
+*
+* **When to use**
+*
+* Use as the property key when implementing the `Redactable` protocol.
+*
+* **Details**
+*
+* Add a method under this key to make an object redactable. The method receives
+* the current `Context` and must return the replacement value. The symbol is
+* registered globally via `Symbol.for("~effect/Redactable")`, so it is
+* identical across multiple copies of the library at runtime.
+*
+* **Example** (Masking an API key)
+*
+* ```ts import.meta.vitest
+* import { Context, Redactable } from "effect"
+*
+* class ApiKey {
+*   constructor(readonly raw: string) {}
+*
+*   [Redactable.symbolRedactable](_ctx: Context.Context<never>) {
+*     return this.raw.slice(0, 4) + "..."
+*   }
+* }
+*
+* Redactable.redact(new ApiKey("secret-key")) // => "secr..."
+* ```
+*
+* @see {@link Redactable} for the interface this symbol belongs to
+* @see {@link isRedactable} to check whether a value has this symbol
+* @stability stable
+* @category symbols
+* @since 3.10.0
+*/
+var symbolRedactable = /*#__PURE__*/ Symbol.for("~effect/Redactable");
+/**
+* Type guard that checks whether a value implements the {@link Redactable}
+* interface.
+*
+* **When to use**
+*
+* Use to narrow an unknown value before calling redaction-specific helpers.
+*
+* @see {@link Redactable} for the interface being checked
+* @see {@link redact} to apply redaction if the value is redactable
+* @stability stable
+* @category guards
+* @since 3.10.0
+*/
+var isRedactable = (u) => hasProperty(u, symbolRedactable);
+/**
+* Returns a redacted value if it implements {@link Redactable}, otherwise returns it
+* unchanged.
+*
+* **When to use**
+*
+* Use as the general-purpose entry point for redaction when the input may
+* or may not implement the redaction protocol.
+*
+* **Details**
+*
+* This function calls {@link isRedactable} and, when it returns `true`,
+* delegates to {@link getRedacted}.
+*
+* **Gotchas**
+*
+* Redaction is not recursive. Nested redactable values inside the returned
+* object are not automatically redacted.
+*
+* @see {@link isRedactable} to check before redacting
+* @see {@link getRedacted} for the lower-level variant for known redactables
+* @stability stable
+* @category destructors
+* @since 3.10.0
+*/
+function redact(u) {
+	if (isRedactable(u)) return getRedacted(u);
+	return u;
+}
+/**
+* Returns the result of calling `[symbolRedactable]` on a value that is
+* already known to be {@link Redactable}.
+*
+* **When to use**
+*
+* Use when you need to read the redacted representation from a value already
+* verified as `Redactable`.
+*
+* **Details**
+*
+* This function reads the current fiber's `Context` from the global fiber
+* reference and passes it to the redaction method.
+*
+* **Gotchas**
+*
+* If no fiber is active, an empty `Context` is passed to the redaction method.
+*
+* @see {@link redact} for the higher-level variant that handles non-redactable values
+* @see {@link isRedactable} for the type guard to verify before calling this
+* @stability stable
+* @category destructors
+* @since 4.0.0
+*/
+function getRedacted(redactable) {
+	return redactable[symbolRedactable](globalThis["~effect/Fiber/currentFiber"]?.context ?? emptyContext$1);
+}
+/** @internal */
+var currentFiberTypeId = "~effect/Fiber/currentFiber";
+var emptyMap = /*#__PURE__*/ new Map();
+var emptyContext$1 = {
+	"~effect/Context": {},
+	base: emptyMap,
+	depth: 0,
+	mapUnsafe: emptyMap,
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Formatter.js
+/**
+* Formats JavaScript values into readable strings.
+*
+* `format` is intended for logs, diagnostics, and error messages. It handles
+* primitives, objects, arrays, dates, regular expressions, maps, sets, class
+* instances, errors, circular references, and redactable values. `formatJson`
+* wraps JSON formatting with redaction and circular-reference handling, and the
+* module also includes helpers for property keys, paths, and dates.
+*
+* @stability stable
+* @since 4.0.0
+*/
+/**
+* Converts any JavaScript value into a human-readable string.
+*
+* **When to use**
+*
+* Use when you need to format arbitrary JavaScript values for debugging,
+* logging, or error messages.
+*
+* **Details**
+*
+* - Output is **not** valid JSON; use {@link formatJson} when you need
+*   parseable JSON.
+* - Handles `BigInt`, `Symbol`, `Set`, `Map`, `Date`, `RegExp`, and class
+*   instances that `JSON.stringify` cannot represent.
+* - Circular references are shown as `"[Circular]"` instead of throwing.
+* - Failures while inspecting a value are rendered as diagnostic placeholders instead of throwing.
+* - Primitives: stringified naturally (`null`, `undefined`, `123`, `true`).
+*   Strings are JSON-quoted.
+* - Objects with a custom `toString` (not `Object.prototype.toString`):
+*   `toString()` is called unless `ignoreToString` is `true`.
+* - Errors with a `cause`: formatted as `"<message> (cause: <cause>)"`.
+* - Iterables (`Set`, `Map`, etc.): formatted as
+*   `ClassName([...elements])`.
+* - Class instances: wrapped as `ClassName({...})`.
+* - When listing object properties, includes own string and symbol keys,
+*   including non-enumerable ones. Inherited properties are not listed.
+* - `Redactable` values are automatically redacted.
+* - Arrays/objects with 0–1 entries are inline; larger ones are
+*   pretty-printed when `space` is set.
+* - `space` — indentation unit (number of spaces, or a string like
+*   `"\t"`). Defaults to `0` (compact).
+* - `ignoreToString` — skip calling `toString()`. Defaults to `false`.
+*
+* **Example** (Formatting compact output)
+*
+* ```ts import.meta.vitest
+* import { Formatter } from "effect"
+*
+* Formatter.format({ a: 1, b: [2, 3] }) // => "{\"a\":1,\"b\":[2,3]}"
+* ```
+*
+* **Example** (Pretty-printed output)
+*
+* ```ts import.meta.vitest
+* import { Formatter } from "effect"
+*
+* const output = Formatter.format({ a: 1, b: [2, 3] }, { space: 2 })
+* output // => "{\n  \"a\": 1,\n  \"b\": [\n    2,\n    3\n  ]\n}"
+* ```
+*
+* **Example** (Handling circular references)
+*
+* ```ts import.meta.vitest
+* import { Formatter } from "effect"
+*
+* const obj: any = { name: "loop" }
+* obj.self = obj
+* Formatter.format(obj) // => "{\"name\":\"loop\",\"self\":[Circular]}"
+* ```
+*
+* @see {@link formatJson}
+* @see {@link Formatter}
+* @stability stable
+* @category formatting
+* @since 2.0.0
+*/
+function format(input, options) {
+	const space = options?.space ?? 0;
+	const ancestors = /* @__PURE__ */ new WeakSet();
+	const gap = !space ? "" : typeof space === "number" ? " ".repeat(space) : space;
+	const ind = (d) => gap.repeat(d);
+	const wrap = (v, body) => {
+		const ctor = v?.constructor;
+		return ctor && ctor !== Object.prototype.constructor && ctor.name ? `${ctor.name}(${body})` : body;
+	};
+	const ownKeys = (o) => {
+		try {
+			return Reflect.ownKeys(o);
+		} catch {
+			return ["[ownKeys threw]"];
+		}
+	};
+	function recur(v, d = 0) {
+		try {
+			return recurUnsafe(v, d);
+		} catch {
+			if (typeof v === "object" && v !== null || typeof v === "function") ancestors.delete(v);
+			return "[inspection threw]";
+		}
+	}
+	function recurUnsafe(v, d = 0) {
+		if (typeof v === "string") return JSON.stringify(v);
+		if (typeof v === "number" || v == null || typeof v === "boolean" || typeof v === "symbol") return String(v);
+		if (typeof v === "bigint") return String(v) + "n";
+		if (typeof v === "object" || typeof v === "function") {
+			if (ancestors.has(v)) return CIRCULAR;
+			ancestors.add(v);
+			let output;
+			if (symbolRedactable in v) output = recur(getRedacted(v), d);
+			else if (Array.isArray(v)) output = !gap || v.length <= 1 ? `[${v.map((x) => recur(x, d)).join(",")}]` : `[\n${ind(d + 1)}${v.map((x) => recur(x, d + 1)).join(",\n" + ind(d + 1))}\n${ind(d)}]`;
+			else if (v instanceof Date) output = formatDate(v);
+			else if (!options?.ignoreToString && hasProperty$1(v, "toString") && typeof v["toString"] === "function" && v["toString"] !== Object.prototype.toString && v["toString"] !== Array.prototype.toString) {
+				const s = safeToString(v);
+				output = v instanceof Error && v.cause !== void 0 ? `${s} (cause: ${recur(v.cause, d)})` : s;
+			} else if (Symbol.iterator in v) output = `${v.constructor.name}(${recur(Array.from(v), d)})`;
+			else {
+				const keys = ownKeys(v);
+				if (!gap || keys.length <= 1) {
+					const body = `{${keys.map((k) => `${formatPropertyKey(k)}:${recur(safeGet(v, k), d)}`).join(",")}}`;
+					output = wrap(v, body);
+				} else {
+					const body = `{\n${keys.map((k) => `${ind(d + 1)}${formatPropertyKey(k)}: ${recur(safeGet(v, k), d + 1)}`).join(",\n")}\n${ind(d)}}`;
+					output = wrap(v, body);
+				}
+			}
+			ancestors.delete(v);
+			return output;
+		}
+		return String(v);
+	}
+	return recur(input, 0);
+}
+var CIRCULAR = "[Circular]";
+/**
+* @internal
+*/
+function formatPropertyKey(name) {
+	return typeof name === "string" ? JSON.stringify(name) : String(name);
+}
+/**
+* Formats a `Date` as an ISO 8601 string, returning `"Invalid Date"` for
+* invalid dates instead of throwing.
+*
+* @internal
+*/
+function formatDate(date) {
+	try {
+		return date.toISOString();
+	} catch {
+		return "Invalid Date";
+	}
+}
+function safeToString(input) {
+	try {
+		const s = input.toString();
+		return typeof s === "string" ? s : String(s);
+	} catch {
+		return "[toString threw]";
+	}
+}
+function safeGet(input, key) {
+	try {
+		return input[key];
+	} catch {
+		return "[property access threw]";
+	}
+}
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Inspectable.js
+/**
+* Defines the symbol used by Node.js for custom object inspection.
+*
+* **When to use**
+*
+* Use to implement Node.js custom inspection for a value.
+*
+* **Details**
+*
+* This symbol is recognized by Node.js's `util.inspect()` function and the REPL
+* for custom object representation. When an object has a method with this symbol,
+* it will be called to determine how the object should be displayed.
+*
+* **Example** (Defining custom Node inspection)
+*
+* ```ts import.meta.vitest
+* import { Inspectable } from "effect"
+*
+* class CustomObject {
+*   constructor(private value: string) {}
+*
+*   [Inspectable.NodeInspectSymbol]() {
+*     return `CustomObject(${this.value})`
+*   }
+* }
+*
+* const obj = new CustomObject("hello")
+* obj[Inspectable.NodeInspectSymbol]() // => "CustomObject(hello)"
+* ```
+*
+* @stability stable
+* @category symbols
+* @since 2.0.0
+*/
+var NodeInspectSymbol = /*#__PURE__*/ Symbol.for("nodejs.util.inspect.custom");
+/**
+* Converts a value to its structured inspection representation.
+*
+* **When to use**
+*
+* Use when you need the structured representation of an inspectable value
+* without risking unhandled errors.
+*
+* **Details**
+*
+* This function applies redaction before extracting data from objects that
+* implement `toJSON`, recursively processes arrays, and handles errors
+* gracefully. Plain objects are returned unchanged, so the result is not
+* guaranteed to be accepted by `JSON.stringify`; it may still contain values
+* such as `BigInt`, functions, or circular references.
+*
+* @see {@link toStringUnknown} for converting unknown values to strings
+*
+* @stability stable
+* @category converting
+* @since 4.0.0
+*/
+var toJson = (input) => {
+	try {
+		input = redact(input);
+		if (hasProperty(input, "toJSON") && isFunction(input["toJSON"]) && input["toJSON"].length === 0) return input.toJSON();
+		else if (Array.isArray(input)) return input.map(toJson);
+		return input;
+	} catch {
+		return "[toJSON threw]";
+	}
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stackTraceLimit.js
+/**
+* Check if `Error.stackTraceLimit` is writable.
+* Returns `false` if the property is frozen, non-writable, or `Error` is non-extensible.
+*
+* @internal
+*/
+var isStackTraceLimitWritable = () => {
+	const desc = Object.getOwnPropertyDescriptor(Error, "stackTraceLimit");
+	if (desc === void 0) return Object.isExtensible(Error);
+	return Object.hasOwn(desc, "writable") ? desc.writable === true : desc.set !== void 0;
+};
+var canWriteStackTraceLimit = /*#__PURE__*/ isStackTraceLimitWritable();
+/**
+* Get the current `Error.stackTraceLimit` value.
+* Returns `undefined` if the property doesn't exist.
+*
+* @internal
+*/
+var getStackTraceLimit = () => Error.stackTraceLimit;
+/**
+* Safely set `Error.stackTraceLimit` if possible, otherwise no-op.
+*
+* Accepts `undefined` so a value read via {@link getStackTraceLimit} can be
+* restored faithfully.
+*
+* @internal
+*/
+var setStackTraceLimit = (value) => {
+	if (canWriteStackTraceLimit) Error.stackTraceLimit = value;
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Utils.js
+/**
+* Yields its wrapped value exactly once, then completes with the value sent
+* back in.
+*
+* **When to use**
+*
+* Use to implement `[Symbol.iterator]()` on Effect-like types so they can be
+* `yield*`-ed inside generator functions, such as `Effect.gen` and
+* `Option.gen`.
+*
+* **Details**
+*
+* The first call to `next()` returns a fresh `{ value: self, done: false }`.
+* Every subsequent call returns `{ value: a, done: true }` where `a` is the
+* argument passed to `next()`. To keep `yield*` cheap, the completion result
+* is the iterator itself rather than a new object, so only the iterator and
+* the single yielded result are allocated per `yield*`.
+*
+* **Example** (Yielding a wrapped value in a generator)
+*
+* ```ts import.meta.vitest
+* import { Utils } from "effect"
+*
+* const gen = new Utils.SingleShotGen<string, number>("hello")
+*
+* gen.next(0).value // => "hello"
+*
+* gen.next(42).value // => 42
+* ```
+*
+* @see {@link Gen} for the type-level signature that relies on `SingleShotGen`
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var SingleShotGen = class {
+	constructor(self) {
+		this.value = self;
+		this.done = false;
+	}
+	/**
+	* Yields the stored value once, then completes with the value sent back in.
+	*
+	* **When to use**
+	*
+	* Use to advance a `SingleShotGen` through its single yield and completion
+	* step.
+	*
+	* @since 2.0.0
+	*/
+	next(a) {
+		if (this.done) {
+			this.value = a;
+			return this;
+		}
+		this.done = true;
+		return {
+			value: this.value,
+			done: false
+		};
+	}
+};
+var pickInternalCall = () => {
+	const InternalTypeId = "~effect/Utils/internal";
+	const standard = { [InternalTypeId]: (body) => {
+		return body();
+	} };
+	const forced = { [InternalTypeId]: (body) => {
+		try {
+			return body();
+		} finally {}
+	} };
+	const limit = getStackTraceLimit();
+	if (limit === 0) return forced[InternalTypeId];
+	setStackTraceLimit(2);
+	const error = standard[InternalTypeId](() => /* @__PURE__ */ new Error());
+	setStackTraceLimit(limit);
+	return error.stack?.includes(InternalTypeId) === true ? standard[InternalTypeId] : forced[InternalTypeId];
+};
+/** @internal */
+var internalCall = /*#__PURE__*/ pickInternalCall();
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/core.js
+/** @internal */
+var EffectTypeId = `~effect/Effect`;
+/** @internal */
+var ExitTypeId = `~effect/Exit`;
+var effectVariance = {
+	_A: identity,
+	_E: identity,
+	_R: identity
+};
+/** @internal */
+var identifier = `${EffectTypeId}/identifier`;
+/** @internal */
+var args = `${EffectTypeId}/args`;
+/** @internal */
+var evaluate = `${EffectTypeId}/evaluate`;
+/** @internal */
+var contA = `${EffectTypeId}/successCont`;
+/** @internal */
+var contE = `${EffectTypeId}/failureCont`;
+/** @internal */
+var contAll = `${EffectTypeId}/ensureCont`;
+/** @internal */
+var Yield = /*#__PURE__*/ Symbol.for("effect/Effect/Yield");
+/** @internal */
+var PipeInspectableProto = {
+	pipe() {
+		return pipeArguments(this, arguments);
+	},
+	toJSON() {
+		return { ...this };
+	},
+	toString() {
+		return format(this.toJSON(), {
+			ignoreToString: true,
+			space: 2
+		});
+	},
+	[NodeInspectSymbol]() {
+		return this.toJSON();
+	}
+};
+/** @internal */
+var EffectProto = {
+	[EffectTypeId]: effectVariance,
+	...PipeInspectableProto,
+	[Symbol.iterator]() {
+		return new SingleShotGen(this);
+	}
+};
+/** @internal */
+var isExit = (u) => hasProperty$1(u, ExitTypeId);
+/** @internal */
+var CauseTypeId = "~effect/Cause";
+/** @internal */
+var CauseReasonTypeId = "~effect/Cause/Reason";
+/** @internal */
+var isCause = (self) => hasProperty$1(self, CauseTypeId);
+/** @internal */
+var CauseImpl = class {
+	constructor(failures) {
+		this[CauseTypeId] = CauseTypeId;
+		this.reasons = failures;
+	}
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+	toJSON() {
+		return {
+			_id: "Cause",
+			reasons: this.reasons.map((f) => f.toJSON())
+		};
+	}
+	toString() {
+		return `Cause(${format(this.reasons)})`;
+	}
+	[NodeInspectSymbol]() {
+		return this.toJSON();
+	}
+	[symbol](that) {
+		return isCause(that) && this.reasons.length === that.reasons.length && this.reasons.every((e, i) => equals(e, that.reasons[i]));
+	}
+	[symbol$1]() {
+		return array(this.reasons);
+	}
+};
+var annotationsMap = /*#__PURE__*/ new WeakMap();
+var annotateReasonMap = (reason, annotations, options) => {
+	if (annotations.size === 0) return reason;
+	const overwrite = options?.overwrite === true;
+	const newAnnotations = new Map(reason.annotations);
+	for (const [key, value] of annotations) if (overwrite || !newAnnotations.has(key)) newAnnotations.set(key, value);
+	if (!overwrite && newAnnotations.size === reason.annotations.size) return reason;
+	const self = Object.assign(Object.create(Object.getPrototypeOf(reason)), reason);
+	self.annotations = newAnnotations;
+	return self;
+};
+/** @internal */
+var ReasonBase = class {
+	constructor(_tag, annotations, originalError) {
+		if (annotations !== constEmptyAnnotations && typeof originalError === "object" && originalError !== null && annotations.size > 0) {
+			const prevAnnotations = annotationsMap.get(originalError);
+			if (prevAnnotations) annotations = new Map([...prevAnnotations, ...annotations]);
+			annotationsMap.set(originalError, annotations);
+		}
+		this[CauseReasonTypeId] = CauseReasonTypeId;
+		this.annotations = annotations;
+		this._tag = _tag;
+	}
+	annotate(annotations, options) {
+		return annotateReasonMap(this, annotations.mapUnsafe, options);
+	}
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+	[NodeInspectSymbol]() {
+		return this.toString();
+	}
+};
+/** @internal */
+var constEmptyAnnotations = /*#__PURE__*/ new Map();
+/** @internal */
+var Fail = class extends ReasonBase {
+	constructor(error, annotations = constEmptyAnnotations) {
+		super("Fail", annotations, error);
+		this.error = error;
+	}
+	toString() {
+		return `Fail(${format(this.error)})`;
+	}
+	toJSON() {
+		return {
+			_tag: "Fail",
+			error: this.error
+		};
+	}
+	[symbol](that) {
+		return isFailReason(that) && equals(this.error, that.error) && equals(this.annotations, that.annotations);
+	}
+	[symbol$1]() {
+		const error = hash(this.error);
+		return combine$1(combine$1(hash(this.annotations), error), string(this._tag));
+	}
+};
+/** @internal */
+var causeFromReasons = (reasons) => new CauseImpl(reasons);
+var dedupeReasons = (self, that) => {
+	const buckets = /* @__PURE__ */ new Map();
+	const out = [];
+	for (const reason of self.concat(that)) {
+		const hash$2 = hash(reason);
+		const bucket = buckets.get(hash$2);
+		if (bucket === void 0) buckets.set(hash$2, [reason]);
+		else if (bucket.some((previous) => equals(previous, reason))) continue;
+		else bucket.push(reason);
+		out.push(reason);
+	}
+	return out;
+};
+/** @internal */
+var causeCombine = /*#__PURE__*/ dual(2, (self, that) => {
+	if (self.reasons.length === 0) return that;
+	else if (that.reasons.length === 0) return self;
+	const reasons = dedupeReasons(self.reasons, that.reasons);
+	return reasons.length === self.reasons.length && reasons.every((reason, i) => reason === self.reasons[i]) ? self : new CauseImpl(reasons);
+});
+/**
+* Appends the interrupts from `interrupts` that `self` does not contain yet.
+* Unlike `causeCombine`, it never calls hash or equality methods, which can be
+* user-defined, random, or throwing.
+*
+* @internal
+*/
+var causeAddInterrupts = (self, interrupts) => {
+	const reasons = self.reasons.slice();
+	for (const reason of interrupts.reasons) if (isInterruptReason(reason) && !reasons.some((r) => isInterruptReason(r) && r.fiberId === reason.fiberId && r.annotations === reason.annotations)) reasons.push(reason);
+	return reasons.length === self.reasons.length ? self : new CauseImpl(reasons);
+};
+/** @internal */
+var causeFail = (error) => new CauseImpl([new Fail(error)]);
+/** @internal */
+var Die = class extends ReasonBase {
+	constructor(defect, annotations = constEmptyAnnotations) {
+		super("Die", annotations, defect);
+		this.defect = defect;
+	}
+	toString() {
+		return `Die(${format(this.defect)})`;
+	}
+	toJSON() {
+		return {
+			_tag: "Die",
+			defect: this.defect
+		};
+	}
+	[symbol](that) {
+		return isDieReason(that) && equals(this.defect, that.defect) && equals(this.annotations, that.annotations);
+	}
+	[symbol$1]() {
+		const defect = hash(this.defect);
+		return combine$1(combine$1(hash(this.annotations), defect), string(this._tag));
+	}
+};
+/** @internal */
+var causeDie = (defect) => new CauseImpl([new Die(defect)]);
+/**
+* Data-first `causeAnnotate` taking a plain annotation map, so the fiber
+* runtime does not pull in `Function.dual` or wrap maps in a `Context`.
+*
+* @internal
+*/
+var causeAnnotateMap = (self, annotations, options) => {
+	if (annotations.size === 0) return self;
+	return new CauseImpl(self.reasons.map((f) => annotateReasonMap(f, annotations, options)));
+};
+/** @internal */
+var isFailReason = (self) => self._tag === "Fail";
+/** @internal */
+var isDieReason = (self) => self._tag === "Die";
+/** @internal */
+var isInterruptReason = (self) => self._tag === "Interrupt";
+function defaultEvaluate(_fiber) {
+	return exitDie(`Effect.evaluate: Not implemented`);
+}
+/** @internal */
+var makePrimitiveProto = (options) => ({
+	...EffectProto,
+	toJSON() {
+		return {
+			_id: "Effect",
+			op: this[identifier],
+			..."~effect/Effect/args" in this ? { args: this[args] } : void 0
+		};
+	},
+	[identifier]: options.op,
+	[evaluate]: options["~effect/Effect/evaluate"] ?? defaultEvaluate,
+	[contA]: options[contA],
+	[contE]: options[contE],
+	[contAll]: options[contAll]
+});
+/** @internal */
+var makePrimitive = (options) => {
+	const Proto = makePrimitiveProto(options);
+	const PrimitiveImpl = function(value) {
+		this[args] = value;
+	};
+	PrimitiveImpl.prototype = Proto;
+	return function(value) {
+		return new PrimitiveImpl(value);
+	};
+};
+/** @internal */
+var makeExit = (options) => {
+	const opHash = string(options.op);
+	const Proto = {
+		[ExitTypeId]: ExitTypeId,
+		_tag: options.op,
+		get [options.prop]() {
+			return this[args];
+		},
+		...EffectProto,
+		[identifier]: options.op,
+		[evaluate]: options[evaluate],
+		toString() {
+			return `${options.op}(${format(this[args])})`;
+		},
+		toJSON() {
+			return {
+				_id: "Exit",
+				_tag: options.op,
+				[options.prop]: this[args]
+			};
+		},
+		[symbol](that) {
+			return isExit(that) && that._tag === this._tag && equals(this["~effect/Effect/args"], that["~effect/Effect/args"]);
+		},
+		[symbol$1]() {
+			return combine$1(opHash, hash(this[args]));
+		}
+	};
+	const ExitPrimitive = function(value) {
+		this[args] = value;
+	};
+	ExitPrimitive.prototype = Proto;
+	return function(value) {
+		return new ExitPrimitive(value);
+	};
+};
+/** @internal */
+var exitSucceed = /*#__PURE__*/ makeExit({
+	op: "Success",
+	prop: "value",
+	[evaluate](fiber) {
+		const cont = fiber.getCont(contA);
+		return cont ? cont[contA](this[args], fiber, this) : fiber.yieldWith(this);
+	}
+});
+/** @internal */
+var StackTraceKey = "effect/Cause/StackTrace";
+/** @internal */
+var InterruptorStackTrace = { key: "effect/Cause/InterruptorStackTrace" };
+var needsStackFrame = (cause) => {
+	for (let i = 0; i < cause.reasons.length; i++) if (!cause.reasons[i].annotations.has("effect/Cause/StackTrace")) return true;
+	return false;
+};
+/** @internal */
+var exitFailCause = /*#__PURE__*/ makeExit({
+	op: "Failure",
+	prop: "cause",
+	[evaluate](fiber) {
+		let cause = this[args];
+		let annotated = false;
+		if (fiber.cache.stackFrame && needsStackFrame(cause)) {
+			cause = causeAnnotateMap(cause, /* @__PURE__ */ new Map([[StackTraceKey, fiber.cache.stackFrame]]));
+			annotated = true;
+		}
+		let cont = fiber.getCont(contE);
+		const interruptedCause = fiber._interruptedCause;
+		if (interruptedCause && fiber.interruptible) {
+			let skippedHandler = false;
+			while (cont && fiber.interruptible) {
+				skippedHandler ||= identifier in cont;
+				cont = fiber.getCont(contE);
+			}
+			if (skippedHandler) cause = causeFromReasons(cause.reasons.filter((reason) => reason._tag !== "Fail"));
+			cause = causeAddInterrupts(cause, interruptedCause);
+			annotated = true;
+		}
+		return cont ? cont[contE](cause, fiber, annotated ? void 0 : this) : fiber.yieldWith(annotated ? exitFailCause(cause) : this);
+	}
+});
+/** @internal */
+var exitFail = (e) => exitFailCause(causeFail(e));
+/** @internal */
+var exitDie = (defect) => exitFailCause(causeDie(defect));
+/** @internal */
+var withFiber = /*#__PURE__*/ makePrimitive({
+	op: "WithFiber",
+	[evaluate](fiber) {
+		return this[args](fiber);
+	}
+});
+/** @internal */
+var YieldableError = /*#__PURE__*/ function() {
+	class YieldableError extends globalThis.Error {}
+	const proto = /*#__PURE__*/ makePrimitiveProto({
+		op: "YieldableError",
+		[evaluate]() {
+			return exitFail(this);
+		}
+	});
+	delete proto.toString;
+	Object.assign(YieldableError.prototype, proto);
+	return YieldableError;
+}();
+/** @internal */
+var Error$2 = /*#__PURE__*/ function() {
+	const plainArgsSymbol = /*#__PURE__*/ Symbol.for("effect/Data/Error/plainArgs");
+	return class Base extends YieldableError {
+		constructor(args) {
+			super(args?.message, args?.cause ? { cause: args.cause } : void 0);
+			if (args) {
+				assignProperties(this, args);
+				Object.defineProperty(this, plainArgsSymbol, {
+					value: args,
+					enumerable: false
+				});
+			}
+		}
+		toJSON() {
+			return {
+				...this[plainArgsSymbol],
+				...this
+			};
+		}
+	};
+}();
+/** @internal */
+var TaggedError$1 = (tag) => {
+	class Base extends Error$2 {
+		_tag = tag;
+	}
+	Base.prototype.name = tag;
+	return Base;
+};
+/** @internal */
+var DoneTypeId = "~effect/Cause/Done";
+/** @internal */
+var isDone = (u) => hasProperty$1(u, DoneTypeId);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Effectable.js
+/**
+* Create a low-level `Effect` prototype.
+*
+* **When to use**
+*
+* Use when you need to create a custom Effect-like value without extending a
+* class, by providing a label and an evaluate function that receives the
+* current fiber.
+*
+* **Details**
+*
+* When the effect is evaluated, it calls `evaluate` with the current fiber.
+*
+* @see {@link Class} for a class-based approach to defining custom Effect values
+* @see {@link Mixin} for wrapping an existing class constructor
+*
+* @stability stable
+* @category prototypes
+* @since 4.0.0
+*/
+var Prototype = (options) => makePrimitiveProto({
+	op: options.label,
+	[evaluate]: options.evaluate
+});
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/fiberCachedKeys.js
+/**
+* Reading cached services by key lets bundlers drop unused service constructors.
+*/
+/** @internal */
+var SchedulerKey = "effect/Scheduler";
+/** @internal */
+var MaxOpsBeforeYieldKey = "effect/Scheduler/MaxOpsBeforeYield";
+/** @internal */
+var PreventSchedulerYieldKey = "effect/Scheduler/PreventSchedulerYield";
+/** @internal */
+var TracerKey = "effect/Tracer";
+/** @internal */
+var ParentSpanKey = "effect/Tracer/ParentSpan";
+/** @internal */
+var TracerEnabledKey = "effect/References/TracerEnabled";
+/** @internal */
+var CurrentStackFrameKey = "effect/References/CurrentStackFrame";
+/** @internal */
+var CurrentLogLevelKey = "effect/References/CurrentLogLevel";
+/** @internal */
+var MinimumLogLevelKey = "effect/References/MinimumLogLevel";
+/** @internal */
+var FiberRuntimeMetricsKey = "effect/Metric/FiberRuntimeMetrics";
+/** @internal */
+var SupervisorKey = "effect/Supervisor";
+/**
+* Pre-register runtime keys so cache invalidation survives tree-shaking of
+* their service constructors. `fiberCached: true` registers additional keys.
+*
+* @internal
+*/
+var fiberCachedKeys = /*#__PURE__*/ new Set([
+	SchedulerKey,
+	TracerKey,
+	TracerEnabledKey,
+	ParentSpanKey,
+	CurrentLogLevelKey,
+	MinimumLogLevelKey,
+	CurrentStackFrameKey,
+	FiberRuntimeMetricsKey,
+	SupervisorKey,
+	MaxOpsBeforeYieldKey,
+	PreventSchedulerYieldKey
+]);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/option.js
+/**
+* @since 2.0.0
+*/
+var TypeId$8 = "~effect/Option";
+var CommonProto = {
+	[TypeId$8]: { _A: (_) => _ },
+	...PipeInspectableProto,
+	[Symbol.iterator]() {
+		return new SingleShotGen(this);
+	}
+};
+var SomeProto = /*#__PURE__*/ Object.defineProperty(/*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonProto), {
+	_tag: "Some",
+	_op: "Some",
+	[symbol](that) {
+		return isOption(that) && isSome(that) && equals(this.value, that.value);
+	},
+	[symbol$1]() {
+		return combine(hash(this._tag))(hash(this.value));
+	},
+	toString() {
+		return `some(${format(this.value)})`;
+	},
+	toJSON() {
+		return {
+			_id: "Option",
+			_tag: this._tag,
+			value: toJson(this.value)
+		};
+	}
+}), "valueOrUndefined", { get() {
+	return this.value;
+} });
+var NoneHash = /*#__PURE__*/ hash("None");
+var NoneProto = /*#__PURE__*/ Object.assign(/*#__PURE__*/ Object.create(CommonProto), {
+	_tag: "None",
+	_op: "None",
+	valueOrUndefined: void 0,
+	[symbol](that) {
+		return isOption(that) && isNone(that);
+	},
+	[symbol$1]() {
+		return NoneHash;
+	},
+	toString() {
+		return `none()`;
+	},
+	toJSON() {
+		return {
+			_id: "Option",
+			_tag: this._tag
+		};
+	}
+});
+/** @internal */
+var isOption = (input) => hasProperty(input, TypeId$8);
+/** @internal */
+var isNone = (fa) => fa._tag === "None";
+/** @internal */
+var isSome = (fa) => fa._tag === "Some";
+/** @internal */
+var none$1 = /*#__PURE__*/ Object.create(NoneProto);
+/** @internal */
+var SomeImpl = function(value) {
+	this.value = value;
+};
+SomeImpl.prototype = SomeProto;
+/** @internal */
+var some$1 = (value) => new SomeImpl(value);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Option.js
+/**
+* Creates an `Option` representing the absence of a value.
+*
+* **When to use**
+*
+* Use to represent a missing or uninitialized value, such as returning "no
+* result" from a function.
+*
+* **Details**
+*
+* - Returns `Option<never>`, which is a subtype of `Option<A>` for any `A`
+* - Always returns the same singleton instance
+*
+* **Example** (Creating an empty Option)
+*
+* ```ts import.meta.vitest
+* import { Option } from "effect"
+*
+* //      ┌─── Option<never>
+* //      ▼
+* const noValue = Option.none() // => Option.none()
+* ```
+*
+* @see {@link some} for the opposite operation.
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var none = () => none$1;
+/**
+* Wraps the given value into an `Option` to represent its presence.
+*
+* **When to use**
+*
+* Use to wrap a known present value as `Option`
+* - Returning a successful result from a partial function
+*
+* **Details**
+*
+* - Always returns `Some<A>`
+* - Does not filter `null` or `undefined`; use {@link fromNullishOr} for that
+*
+* **Example** (Wrapping a value)
+*
+* ```ts import.meta.vitest
+* import { Option } from "effect"
+*
+* //      ┌─── Option<number>
+* //      ▼
+* const value = Option.some(1) // => Option.some(1)
+* ```
+*
+* @see {@link none} for the opposite operation.
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var some = some$1;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Context.js
+/**
+* Runtime type identifier attached to `Context` service keys and used by
+* `isKey` to recognize them.
+*
+* @stability stable
+* @category type IDs
+* @since 4.0.0
+*/
+var ServiceTypeId = "~effect/Context/Service";
+/**
+* Creates a `Context` service key.
+*
+* **When to use**
+*
+* Use when you need to define a context service key for a dependency that must
+* be provided by the surrounding context.
+*
+* **Details**
+*
+* Call `Context.Service("Key")` for a function-style key, or use the two-stage
+* form `Context.Service<Self, Shape>()("Key")` for class-style service
+* declarations. The returned key can be yielded as an Effect and passed to
+* `Context.make`, `Context.add`, and the Context getter functions.
+*
+* **Gotchas**
+*
+* The string key is the runtime identity of the service. Reusing the same key
+* string for unrelated services makes them occupy the same slot in a
+* `Context`.
+*
+* **Example** (Creating service keys)
+*
+* ```ts import.meta.vitest
+* import { Context } from "effect"
+*
+* // Create a simple service
+* const Database = Context.Service<{
+*   query: (sql: string) => string
+* }>("Database")
+*
+* // Create a service class
+* class Config extends Context.Service<Config, {
+*   port: number
+* }>()("Config") {}
+*
+* // Use the services to create contexts
+* const db = Context.make(Database, {
+*   query: (sql) => `Result: ${sql}`
+* })
+* const config = Context.make(Config, { port: 8080 })
+* Context.get(db, Database).query("SELECT 1") // => "Result: SELECT 1"
+* Context.get(config, Config).port // => 8080
+* ```
+*
+* @see {@link Reference} for service keys with default values
+*
+* @stability stable
+* @category services
+* @since 4.0.0
+*/
+var Service = function() {
+	function KeyClass() {}
+	const self = KeyClass;
+	Object.setPrototypeOf(self, ServiceProto);
+	const init = (key, options) => {
+		self.key = key;
+		if (options?.defaultValue) {
+			self[ReferenceTypeId] = ReferenceTypeId;
+			self.defaultValue = options.defaultValue;
+		}
+		if (options?.make) self.make = options.make;
+		if (options?.fiberCached) fiberCachedKeys.add(key);
+		return self;
+	};
+	return arguments.length > 0 ? init(arguments[0], arguments[1]) : init;
+};
+var ServiceProto = /*#__PURE__*/ Object.assign({ [ServiceTypeId]: ServiceTypeId }, /*#__PURE__*/ Prototype({
+	label: "Service",
+	evaluate(fiber) {
+		return exitSucceed(get(fiber.context, this));
+	}
+}), {
+	toJSON() {
+		return {
+			_id: "Service",
+			key: this.key
+		};
+	},
+	of(self) {
+		return self;
+	},
+	context(self) {
+		return make$2(this, self);
+	},
+	use(f) {
+		return withFiber((fiber) => f(get(fiber.context, this)));
+	},
+	useSync(f) {
+		return withFiber((fiber) => exitSucceed(f(get(fiber.context, this))));
+	}
+});
+var ReferenceTypeId = "~effect/Context/Reference";
+var TypeId$7 = "~effect/Context";
+var FlattenAfterBaseHits = 8;
+var makeFlat = (cacheRoot, base, maxDepth) => {
+	const self = Object.create(Proto);
+	self.cacheRoot = cacheRoot ?? {};
+	self.base = base;
+	self.depth = 0;
+	self.maxDepth = maxDepth;
+	return self;
+};
+var notFound$1 = /*#__PURE__*/ Symbol();
+var lookup = (self, key) => {
+	const impl = self;
+	if (impl.overlay !== void 0) return overlayLookup(impl, key);
+	const value = impl.base.get(key);
+	return value === void 0 && !impl.base.has(key) ? notFound$1 : value;
+};
+var overlayLookup = (self, key) => {
+	for (let overlay = self.overlay; overlay; overlay = overlay.parent) if (overlay.key === key) return overlay.value;
+	const value = self.base.get(key);
+	if (value === void 0 && !self.base.has(key)) return notFound$1;
+	if (++self.baseHits >= self.base.size && self.baseHits >= FlattenAfterBaseHits) {
+		self.base = self.mapUnsafe;
+		self.overlay = void 0;
+		self.depth = 0;
+	}
+	return value;
+};
+/**
+* Creates a `Context` from an existing service map.
+*
+* **When to use**
+*
+* Use when constructing a low-level `Context` from a trusted map whose lifecycle
+* you control.
+*
+* **Details**
+*
+* `options.maxDepth` sets how many distinct services `add` or `merge` keep as
+* overlays before the context is rebased into a flat map (default `8`).
+* Re-adding an overlaid service replaces it and does not count toward the
+* limit. Lower values make lookups cheaper, higher values make additions to a
+* large base cheaper. Invalid values fall back to the default.
+*
+* Contexts derived with `add`, `pick`, `omit`, and `merge` keep the setting
+* (`merge` from its first non-empty argument). `make`, `empty`, and `mergeAll`
+* use the default. Layers are combined with `mergeAll`, so apply it to the
+* final context rather than inside a layer.
+*
+* **Gotchas**
+*
+* Excessively large `maxDepth` values can cause stack overflow when overlays
+* are materialized or rebased. Choose a modest value.
+*
+* The provided map is retained without copying and must not be mutated after
+* construction. Prefer `empty`, `make`, `add`, or `merge` for normal Context
+* construction.
+*
+* **Example** (Creating a context from a map)
+*
+* ```ts import.meta.vitest
+* import { Context } from "effect"
+*
+* // Create a context from a Map (unsafe)
+* const map = new Map([
+*   ["Logger", { log: (_msg: string) => {} }]
+* ])
+*
+* const context = Context.makeUnsafe(map)
+* context.mapUnsafe.size // => 1
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var makeUnsafe = (mapUnsafe, options) => {
+	const maxDepth = options?.maxDepth;
+	return makeFlat(void 0, mapUnsafe, Number.isInteger(maxDepth) && maxDepth >= 0 ? maxDepth : 8);
+};
+var Proto = {
+	get mapUnsafe() {
+		return this.base;
+	},
+	...PipeInspectableProto,
+	[TypeId$7]: { _Services: identity },
+	toJSON() {
+		return {
+			_id: "Context",
+			services: Array.from(this.mapUnsafe, ([key, value]) => ({
+				key,
+				value
+			}))
+		};
+	},
+	[symbol](that) {
+		if (!isContext(that)) return false;
+		const self = this.mapUnsafe;
+		const other = that.mapUnsafe;
+		if (self.size !== other.size) return false;
+		for (const [key, value] of self) if (!other.has(key) || !equals(value, other.get(key))) return false;
+		return true;
+	},
+	[symbol$1]() {
+		return number(this.mapUnsafe.size);
+	}
+};
+/** @internal */
+var hasSameCache = (self, that) => self.cacheRoot === that.cacheRoot;
+/**
+* Checks whether the provided argument is a `Context`.
+*
+* **When to use**
+*
+* Use to narrow an unknown value before passing it to APIs that require a
+* `Context`.
+*
+* **Details**
+*
+* This checks the runtime `Context` marker and does not inspect which services
+* the context contains.
+*
+* **Gotchas**
+*
+* This guard only proves that the value is a `Context`; it does not prove that
+* any specific service is present.
+*
+* **Example** (Checking for contexts)
+*
+* ```ts import.meta.vitest
+* import { Context } from "effect"
+* Context.isContext(Context.empty()) // => true
+* ```
+*
+* @see {@link isKey} for checking service keys
+* @see {@link isReference} for checking references with defaults
+*
+* @stability stable
+* @category guards
+* @since 2.0.0
+*/
+var isContext = (u) => hasProperty$1(u, TypeId$7);
+/**
+* Checks whether the provided argument is a `Reference`.
+*
+* **Example** (Checking for references)
+*
+* ```ts import.meta.vitest
+* import { Context } from "effect"
+*
+* const LoggerRef = Context.Reference("Logger", {
+*   defaultValue: () => ({ log: (_msg: string) => {} })
+* })
+*
+* Context.isReference(LoggerRef) // => true
+* Context.isReference(Context.Service("Key")) // => false
+* ```
+*
+* @stability stable
+* @category guards
+* @since 3.11.0
+*/
+var isReference = (u) => !!u[ReferenceTypeId];
+/**
+* Returns an empty `Context`.
+*
+* **Example** (Creating an empty context)
+*
+* ```ts import.meta.vitest
+* import { Context } from "effect"
+* Context.empty().mapUnsafe.size // => 0
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var empty$1 = () => emptyContext;
+var emptyContext = /*#__PURE__*/ makeUnsafe(/*#__PURE__*/ new Map());
+/**
+* Creates a new `Context` with a single service associated to the key.
+*
+* **Example** (Creating a context with one service)
+*
+* ```ts import.meta.vitest
+* import { Context } from "effect"
+*
+* const Port = Context.Service<{ PORT: number }>("Port")
+*
+* const context = Context.make(Port, { PORT: 8080 })
+*
+* Context.get(context, Port).PORT // => 8080
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var make$2 = (key, service) => makeUnsafe(/* @__PURE__ */ new Map([[key.key, service]]));
+/** @internal */
+var getOrUndefinedUnsafe = (self, key) => {
+	const value = lookup(self, key);
+	return value === notFound$1 ? void 0 : value;
+};
+/**
+* Gets a service from the context that corresponds to the given key.
+*
+* **When to use**
+*
+* Use when you need type-checked access to a service already included in the
+* context type.
+*
+* **Example** (Getting a service from a context)
+*
+* ```ts import.meta.vitest
+* import { Context, pipe } from "effect"
+*
+* const Port = Context.Service<{ PORT: number }>("Port")
+* const Timeout = Context.Service<{ TIMEOUT: number }>("Timeout")
+*
+* const context = pipe(
+*   Context.make(Port, { PORT: 8080 }),
+*   Context.add(Timeout, { TIMEOUT: 5000 })
+* )
+*
+* Context.get(context, Timeout).TIMEOUT // => 5000
+* ```
+*
+* @see {@link getOption} for optional service access
+* @see {@link getOrElse} for fallback values
+*
+* @stability stable
+* @category getters
+* @since 2.0.0
+*/
+var get = /* @__PURE__ */ dual(2, (self, service) => {
+	const value = lookup(self, service.key);
+	if (value === notFound$1) {
+		if (isReference(service)) return getDefaultValue(service);
+		throw serviceNotFoundError(service);
+	}
+	return value;
+});
+var defaultValueCacheKey = "~effect/Context/defaultValue";
+var getDefaultValue = (ref) => {
+	if (defaultValueCacheKey in ref) return ref[defaultValueCacheKey];
+	return ref[defaultValueCacheKey] = ref.defaultValue();
+};
+/**
+* Reads a reference, falling back to its cached default.
+*
+* @internal
+*/
+var getReferenceUnsafe = (self, ref) => {
+	const value = lookup(self, ref.key);
+	return value === notFound$1 ? getDefaultValue(ref) : value;
+};
+var ServiceNotFoundErrorTypeId = "~effect/Context/ServiceNotFoundError";
+var serviceNotFoundError = (service) => {
+	const error = Object.assign(/* @__PURE__ */ new Error(`Service not found${service.key ? `: ${service.key}` : ""}`), { key: service.key });
+	Object.defineProperty(error, ServiceNotFoundErrorTypeId, { value: ServiceNotFoundErrorTypeId });
+	if (error.stack) {
+		const lines = error.stack.split("\n");
+		lines.splice(1, 3);
+		error.stack = lines.join("\n");
+	}
+	return error;
+};
+/**
+* Merges any number of `Context`s into one.
+*
+* **When to use**
+*
+* Use when you need to combine a variadic list of contexts.
+*
+* **Details**
+*
+* When multiple contexts contain the same service key, the service from the
+* last context with that key is kept.
+*
+* **Example** (Merging multiple contexts)
+*
+* ```ts import.meta.vitest
+* import { Context } from "effect"
+*
+* const Port = Context.Service<{ PORT: number }>("Port")
+* const Timeout = Context.Service<{ TIMEOUT: number }>("Timeout")
+* const Host = Context.Service<{ HOST: string }>("Host")
+*
+* const firstContext = Context.make(Port, { PORT: 8080 })
+* const secondContext = Context.make(Timeout, { TIMEOUT: 5000 })
+* const thirdContext = Context.make(Host, { HOST: "localhost" })
+*
+* const context = Context.mergeAll(
+*   firstContext,
+*   secondContext,
+*   thirdContext
+* )
+*
+* context.mapUnsafe.size // => 3
+* ```
+*
+* @see {@link merge} for merging two contexts
+*
+* @stability stable
+* @category combining
+* @since 3.12.0
+*/
+var mergeAll$1 = (...ctxs) => {
+	const map = /* @__PURE__ */ new Map();
+	for (let i = 0; i < ctxs.length; i++) ctxs[i].mapUnsafe.forEach((value, key) => {
+		map.set(key, value);
+	});
+	return makeUnsafe(map);
+};
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Array.js
+/**
+* Exposes the global array constructor.
+*
+* **When to use**
+*
+* Use to access native JavaScript array constructor methods such as `isArray`
+* or `from` from the Effect module namespace.
+*
+* **Example** (Accessing the Array constructor)
+*
+* ```ts import.meta.vitest
+* import { Array } from "effect"
+*
+* Array.Array === globalThis.Array // => true
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var Array$1 = globalThis.Array;
+/**
+* Converts an `Iterable` to an `Array`.
+*
+* **When to use**
+*
+* Use to convert any `Iterable` (Set, Generator, etc.) into an array.
+*
+* **Details**
+*
+* If the input is already an array, this returns it by reference without
+* copying. Otherwise, it creates a new array from the iterable. Use `copy` if
+* you need a fresh array even when the input is already an array.
+*
+* **Example** (Converting a Set to an array)
+*
+* ```ts import.meta.vitest
+* import { Array } from "effect"
+*
+* Array.fromIterable(new Set([1, 2, 3])) // => [1, 2, 3]
+* ```
+*
+* @see {@link ensure} — wrap a single value or return an existing array
+* @see {@link copy} — create a shallow copy of an array
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var fromIterable = (collection) => Array$1.isArray(collection) ? collection : Array$1.from(collection);
+Array$1.isArray;
+/**
+* Creates an empty array.
+*
+* **When to use**
+*
+* Use to create a typed empty array without allocating placeholder elements.
+*
+* **Example** (Creating an empty array)
+*
+* ```ts import.meta.vitest
+* import { Array } from "effect"
+*
+* Array.empty<number>() // => []
+* ```
+*
+* @see {@link of} — create a single-element array
+* @see {@link make} — create from multiple values
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var empty = () => [];
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Scheduler.js
+var defaultScheduler;
+/**
+* The scheduler of fibers whose context provides none. `Scheduler` resolves to
+* the same instance, so a fiber and `Context.get` agree on the scheduler in use.
+*
+* @internal
+*/
+var getDefaultScheduler = () => defaultScheduler ??= new MixedScheduler();
+var setMicrotask = (f) => {
+	let cancelled = false;
+	Promise.resolve().then(() => {
+		if (!cancelled) f();
+	});
+	return () => {
+		cancelled = true;
+	};
+};
+var postTask = (scheduler, f) => {
+	let cancelled = false;
+	scheduler.postTask(() => {
+		if (cancelled) return;
+		try {
+			f();
+		} catch (error) {
+			setTimeout(() => {
+				throw error;
+			}, 0);
+		}
+	});
+	return () => {
+		cancelled = true;
+	};
+};
+var setTimer = typeof globalThis.setImmediate === "function" ? (f) => {
+	const timer = globalThis.setImmediate(f);
+	return () => globalThis.clearImmediate(timer);
+} : (f) => {
+	const scheduler = globalThis.scheduler;
+	if (typeof scheduler?.postTask === "function") return postTask(scheduler, f);
+	const timer = setTimeout(f, 0);
+	return () => clearTimeout(timer);
+};
+var setImmediate = (f) => {
+	try {
+		return setTimer(f);
+	} catch {
+		return setMicrotask(f);
+	}
+};
+/**
+* Provides a scheduler implementation that batches queued tasks and dispatches them by
+* priority.
+*
+* **When to use**
+*
+* Use when you need the default runtime scheduler directly, including a
+* scheduler that batches queued work by priority and preserves FIFO order within
+* each priority.
+*
+* **Details**
+*
+* `MixedScheduler` supports synchronous and asynchronous execution modes, uses
+* operation counts to decide when fibers should yield, and is the default
+* scheduler implementation.
+*
+* **Gotchas**
+*
+* On Cloudflare Workers, request-owned scheduler timers can be discarded,
+* leaving shared fibers suspended. Use `new MixedScheduler("sync")` for the
+* whole application; see `HttpRouter.toWebHandler` for a recipe.
+* Sync mode does not yield to the event loop: CPU-heavy work delays other
+* requests, and I/O-polling loops can exhaust the CPU limit. It does not fix
+* request-owned timers (such as `Effect.sleep`) or request-bound async contexts.
+*
+* @stability stable
+* @category models
+* @since 2.0.0
+*/
+var MixedScheduler = class {
+	executionMode;
+	setImmediate;
+	constructor(executionMode = "async", setImmediateFn) {
+		this.executionMode = executionMode;
+		this.setImmediate = setImmediateFn ?? (executionMode === "sync" ? setMicrotask : setImmediate);
+	}
+	/**
+	* Returns whether the fiber has reached its operation budget and should yield.
+	*
+	* **When to use**
+	*
+	* Use to decide whether a fiber should yield after consuming its current
+	* operation budget.
+	*
+	* @since 2.0.0
+	*/
+	shouldYield(fiber) {
+		return fiber.currentOpCount >= fiber.cache.maxOpsBeforeYield;
+	}
+	/**
+	* Creates a dispatcher that schedules work through this scheduler.
+	*
+	* **When to use**
+	*
+	* Use when you need a standalone dispatcher from a scheduler instance, for
+	* example in tests that enqueue tasks and then flush them deterministically.
+	*
+	* @since 4.0.0
+	*/
+	makeDispatcher() {
+		return new MixedSchedulerDispatcher(this.setImmediate);
+	}
+};
+var MixedSchedulerDispatcher = class {
+	buckets = [];
+	running = void 0;
+	setImmediate;
+	constructor(setImmediateFn) {
+		this.setImmediate = setImmediateFn;
+	}
+	/**
+	* @since 2.0.0
+	*/
+	scheduleTask(task, priority) {
+		const buckets = this.buckets;
+		let index = 0;
+		while (index < buckets.length && buckets[index][0] < priority) index++;
+		if (index === buckets.length) buckets.push([priority, [task]]);
+		else if (buckets[index][0] === priority) buckets[index][1].push(task);
+		else buckets.splice(index, 0, [priority, [task]]);
+		this.running ??= this.setImmediate(this.afterScheduled);
+	}
+	/**
+	* @since 2.0.0
+	*/
+	afterScheduled = () => {
+		this.running = void 0;
+		this.runTasks();
+	};
+	/**
+	* @since 2.0.0
+	*/
+	runTasks() {
+		const buckets = this.buckets;
+		this.buckets = [];
+		for (let i = 0; i < buckets.length; i++) {
+			const toRun = buckets[i][1];
+			for (let j = 0; j < toRun.length; j++) toRun[j]();
+		}
+	}
+	/**
+	* @since 2.0.0
+	*/
+	flush() {
+		while (this.buckets.length > 0) {
+			this.running?.();
+			this.running = void 0;
+			this.runTasks();
+		}
+	}
+};
+/**
+* Provides a base class for yieldable errors.
+*
+* **When to use**
+*
+* Use when you need yieldable errors that do **not** need tag-based
+* discrimination.
+*
+* **Details**
+*
+* Extends `Cause.YieldableError`, so instances can be yielded inside
+* `Effect.gen` to fail the enclosing effect. Fields are passed as a single
+* object; when there are no fields the argument is optional. If a `message`
+* field is provided, it becomes the error's `.message`.
+*
+* **Example** (Defining a yieldable error)
+*
+* ```ts import.meta.vitest
+* import { Data, Effect, Exit } from "effect"
+*
+* class NetworkError extends Data.Error<{
+*   readonly code: number
+*   readonly message: string
+* }> {}
+*
+* const program = Effect.gen(function*() {
+*   return yield* new NetworkError({ code: 500, message: "timeout" })
+* })
+*
+* Effect.runSync(Effect.exit(program)) // => Exit.fail(new NetworkError({ code: 500, message: "timeout" }))
+* ```
+*
+* @see {@link TaggedError} — adds a `_tag` for `Effect.catchTag`
+* @see {@link Class} — non-error data class
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var Error$1 = Error$2;
+/**
+* Creates a tagged error class with a `_tag` discriminator.
+*
+* **When to use**
+*
+* Use when you need domain errors with discriminated-union handling.
+*
+* **Details**
+*
+* Like {@link Error}, but instances also carry a `readonly _tag` property,
+* enabling `Effect.catchTag` and `Effect.catchTags` for tag-based recovery.
+* The `_tag` is excluded from the constructor argument. Yielding an instance
+* inside `Effect.gen` fails the effect with this error.
+*
+* **Example** (Recovering by tag)
+*
+* ```ts import.meta.vitest
+* import { Data, Effect } from "effect"
+*
+* class NotFound extends Data.TaggedError("NotFound")<{
+*   readonly resource: string
+* }> {}
+*
+* class Forbidden extends Data.TaggedError("Forbidden")<{
+*   readonly reason: string
+* }> {}
+*
+* const program = Effect.gen(function*() {
+*   return yield* new NotFound({ resource: "/users/42" })
+* })
+*
+* const recovered = program.pipe(
+*   Effect.catchTag("NotFound", (e) =>
+*     Effect.succeed(`missing: ${e.resource}`))
+* )
+*
+* await Effect.runPromise(recovered) // => "missing: /users/42"
+* ```
+*
+* @see {@link Error} — without a `_tag`
+* @see {@link TaggedClass} — tagged class that is not an error
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var TaggedError = TaggedError$1;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/effect.js
+/** @internal */
+var Interrupt = class extends ReasonBase {
+	constructor(fiberId, annotations = constEmptyAnnotations) {
+		super("Interrupt", annotations, "Interrupted");
+		this.fiberId = fiberId;
+	}
+	toString() {
+		return `Interrupt(${this.fiberId})`;
+	}
+	toJSON() {
+		return {
+			_tag: "Interrupt",
+			fiberId: this.fiberId
+		};
+	}
+	[symbol](that) {
+		return isInterruptReason(that) && this.fiberId === that.fiberId && this.annotations === that.annotations;
+	}
+	[symbol$1]() {
+		return string(`${this._tag}:${this.fiberId}`);
+	}
+};
+/** @internal */
+var causeInterrupt = (fiberId) => new CauseImpl([new Interrupt(fiberId)]);
+/** @internal */
+var hasFails = (self) => self.reasons.some(isFailReason);
+/** @internal */
+var hasDies = (self) => self.reasons.some(isDieReason);
+/**
+* Defects take precedence over typed failures when causes are combined: if
+* the cause contains a `Die`, every `Fail` becomes a `Die`. `Done` signals
+* stay typed so pulls still complete.
+*
+* @internal
+*/
+var causeElectDefects = (self) => hasDies(self) && hasFails(self) ? causeFromReasons(self.reasons.map((reason) => reason._tag === "Fail" && !isDone(reason.error) ? new Die(reason.error, reason.annotations) : reason)) : self;
+/** @internal */
+var hasInterrupts = (self) => self.reasons.some(isInterruptReason);
+/** @internal */
+var FiberTypeId = "~effect/Fiber";
+var fiberVariance = {
+	_A: identity,
+	_E: identity
+};
+var nextFiberId = 0;
+var AsyncResource = /*#__PURE__*/ (() => {
+	try {
+		return globalThis.process?.getBuiltinModule?.("node:async_hooks")?.AsyncResource;
+	} catch {
+		return;
+	}
+})();
+var captureAsyncContext = () => AsyncResource === void 0 ? void 0 : new AsyncResource("effect/Fiber");
+/** @internal */
+var getCurrentFiber = () => globalThis[currentFiberTypeId];
+/** @internal */
+var FiberImpl = class {
+	constructor(context, interruptible = true, parent) {
+		this.setContext(context);
+		this.id = ++nextFiberId;
+		this.currentOpCount = 0;
+		this.interruptible = interruptible;
+		this._stack = [];
+		this._observers = void 0;
+		this._exit = void 0;
+		this._children = void 0;
+		this._interruptedCause = void 0;
+		this._yielded = void 0;
+		this._autoYielded = false;
+		this._running = false;
+		this._deferredInterrupt = false;
+		this._parent = void 0;
+		this._asyncContext = void 0;
+		this.cache.runtimeMetrics?.recordFiberStart(this.context);
+		this.supervisor = this.cache.supervisor;
+		this.supervisor?.onStart(this, parent);
+	}
+	get [FiberTypeId]() {
+		return fiberVariance;
+	}
+	get currentDispatcher() {
+		return this._dispatcher ??= this.cache.scheduler.makeDispatcher();
+	}
+	getRef(ref) {
+		return getReferenceUnsafe(this.context, ref);
+	}
+	addObserver(cb) {
+		if (this._exit) {
+			cb(this._exit);
+			return constVoid;
+		}
+		(this._observers ??= []).push(cb);
+		return () => this.removeObserver(cb);
+	}
+	removeObserver(cb) {
+		if (this._exit || this._observers === void 0) return;
+		const index = this._observers.indexOf(cb);
+		if (index >= 0) this._observers.splice(index, 1);
+	}
+	interruptUnsafe(fiberId, annotations) {
+		if (this._exit) return;
+		let cause = causeInterrupt(fiberId);
+		if (this.cache.stackFrame) cause = causeAnnotateMap(cause, /* @__PURE__ */ new Map([[StackTraceKey, this.cache.stackFrame]]));
+		if (annotations) cause = causeAnnotateMap(cause, annotations.mapUnsafe);
+		this._interruptedCause = this._interruptedCause ? causeAddInterrupts(this._interruptedCause, cause) : cause;
+		if (this.interruptible) {
+			if (this._running) this._deferredInterrupt = true;
+			else this.evaluate(failCause$1(this._interruptedCause));
+		}
+	}
+	pollUnsafe() {
+		return this._exit;
+	}
+	evaluate(effect) {
+		if (this._exit) return;
+		else if (this._asyncContext !== void 0) {
+			const asyncContext = this._asyncContext;
+			this._asyncContext = void 0;
+			let entered = false;
+			try {
+				return asyncContext.runInAsyncScope(() => {
+					entered = true;
+					return this.evaluate(effect);
+				});
+			} catch (error) {
+				if (entered) throw error;
+			} finally {
+				asyncContext.emitDestroy();
+			}
+			return this.evaluate(effect);
+		} else if (this._yielded !== void 0) {
+			const yielded = this._yielded;
+			this._yielded = void 0;
+			yielded();
+		}
+		const exit = this.runLoop(effect);
+		if (exit === Yield) {
+			this._asyncContext = captureAsyncContext();
+			return;
+		}
+		const interruptChildren = fiberMiddleware.interruptChildren && fiberMiddleware.interruptChildren(this, exit);
+		if (interruptChildren !== void 0) {
+			this.interruptible = false;
+			return this.evaluate(interruptChildren);
+		}
+		this._exit = exit;
+		this.cache.runtimeMetrics?.recordFiberEnd(this.context, exit);
+		if (this._parent) {
+			this._parent._children?.delete(this);
+			this._parent = void 0;
+		}
+		this.supervisor?.onEnd(this, exit);
+		if (this._observers !== void 0) {
+			const observers = this._observers;
+			this._observers = void 0;
+			for (let i = 0; i < observers.length; i++) observers[i](exit);
+		}
+		this._children = void 0;
+		this.context = empty$1();
+		const cache = this.cache;
+		if (cache.span !== void 0 || cache.stackFrame !== void 0) this.cache = {
+			...cache,
+			span: void 0,
+			stackFrame: void 0
+		};
+	}
+	runLoop(effect) {
+		const prevFiber = globalThis[currentFiberTypeId];
+		globalThis[currentFiberTypeId] = this;
+		const prevRunning = this._running;
+		this._running = true;
+		let yielding = false;
+		let resuming = this._autoYielded;
+		this._autoYielded = false;
+		let current = effect;
+		this.currentOpCount = resuming ? 1 : 0;
+		try {
+			while (true) try {
+				if (this._deferredInterrupt) {
+					this._deferredInterrupt = false;
+					current = failCause$1(this._interruptedCause);
+				}
+				this.currentOpCount++;
+				const cache = this.cache;
+				if (!resuming && !yielding && !cache.preventYield && cache.scheduler.shouldYield(this)) {
+					yielding = true;
+					current = this.yieldNow(current, 0, true);
+				} else {
+					resuming = false;
+					current = cache.tracerContext ? cache.tracerContext(current, this) : current[evaluate](this);
+				}
+				if (current === Yield) {
+					const yielded = this._yielded;
+					if ("~effect/Exit" in yielded) {
+						this._deferredInterrupt = false;
+						this._yielded = void 0;
+						return yielded;
+					} else if (this._deferredInterrupt) {
+						this._yielded = void 0;
+						yielded();
+						continue;
+					}
+					return Yield;
+				}
+			} catch (error) {
+				if (!hasProperty$1(current, "~effect/Effect/evaluate")) {
+					this._stack.length = 0;
+					return exitDie(`Fiber.runLoop: Not a valid effect: ${String(current)}`);
+				}
+				current = exitDie(error);
+			}
+		} finally {
+			this._running = prevRunning;
+			globalThis[currentFiberTypeId] = prevFiber;
+		}
+	}
+	getCont(symbol) {
+		if (this._deferredInterrupt) {
+			this._deferredInterrupt = false;
+			return deferredInterruptCont;
+		}
+		while (true) {
+			const op = this._stack.pop();
+			if (!op) return void 0;
+			const all = op[contAll];
+			if (all !== void 0) {
+				const cont = all.call(op, this);
+				if (cont) {
+					cont[symbol] = cont;
+					return cont;
+				}
+			}
+			if (op[symbol]) return op;
+		}
+	}
+	succeedWith(value) {
+		if ((++this.currentOpCount & maxInlineSteps - 1) === 0) return exitSucceed(value);
+		const cont = this.getCont(contA);
+		return cont ? cont[contA](value, this) : this.yieldWith(exitSucceed(value));
+	}
+	yieldWith(value) {
+		this._yielded = value;
+		return Yield;
+	}
+	yieldNow(effect, priority = 0, automatic = false, dispatcher = this.currentDispatcher) {
+		let resumed = false;
+		dispatcher.scheduleTask(() => {
+			if (resumed) return;
+			this._autoYielded = automatic;
+			this.evaluate(effect);
+		}, priority);
+		return this.yieldWith(() => {
+			resumed = true;
+		});
+	}
+	children() {
+		return this._children ??= /* @__PURE__ */ new Set();
+	}
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+	setContext(context) {
+		const previous = this.context;
+		this.context = context;
+		if (previous !== void 0 && hasSameCache(previous, context)) return;
+		const root = context.cacheRoot;
+		const cache = root._fiberCache ??= deriveFiberContextCache(previous, context) ?? makeFiberContextCache(context);
+		if (this.cache?.scheduler !== cache.scheduler) this._dispatcher = void 0;
+		this.cache = cache;
+	}
+	get currentSpanLocal() {
+		const span = this.cache.span;
+		return span?._tag === "Span" ? span : void 0;
+	}
+};
+var deriveFiberContextCache = (previous, context) => {
+	const overlay = context.overlay;
+	const cache = previous?.cacheRoot._fiberCache;
+	if (cache === void 0 || overlay === void 0 || overlay.parent !== previous.overlay || context.base !== previous.base) return;
+	if (overlay.key === "effect/Tracer/ParentSpan") return {
+		...cache,
+		span: overlay.value
+	};
+	if (overlay.key === "effect/References/CurrentStackFrame") return {
+		...cache,
+		stackFrame: overlay.value
+	};
+};
+var makeFiberContextCache = (context) => {
+	const get = (key) => getOrUndefinedUnsafe(context, key);
+	const currentTracer = get(TracerKey);
+	return {
+		scheduler: get("effect/Scheduler") ?? getDefaultScheduler(),
+		tracer: currentTracer,
+		tracerContext: currentTracer?.["context"],
+		tracerEnabled: get("effect/References/TracerEnabled") ?? true,
+		span: get(ParentSpanKey),
+		logLevel: get("effect/References/CurrentLogLevel") ?? "Info",
+		minimumLogLevel: get("effect/References/MinimumLogLevel") ?? "Info",
+		stackFrame: get(CurrentStackFrameKey),
+		runtimeMetrics: get(FiberRuntimeMetricsKey),
+		supervisor: get(SupervisorKey),
+		maxOpsBeforeYield: get("effect/Scheduler/MaxOpsBeforeYield") ?? 2048,
+		preventYield: get("effect/Scheduler/PreventSchedulerYield") ?? false
+	};
+};
+var deferredInterruptCont = {
+	[contA](_value, fiber) {
+		return failCause$1(fiber._interruptedCause);
+	},
+	[contE](_cause, fiber) {
+		return failCause$1(fiber._interruptedCause);
+	}
+};
+var maxInlineSteps = 32;
+var fiberMiddleware = { interruptChildren: void 0 };
+var fiberStackAnnotations = (fiber) => {
+	if (!fiber.cache.stackFrame) return void 0;
+	const annotations = /* @__PURE__ */ new Map();
+	annotations.set(InterruptorStackTrace.key, fiber.cache.stackFrame);
+	return makeUnsafe(annotations);
+};
+/** @internal */
+var fiberAwaitAll = (self) => suspend$1(() => {
+	const fibers = Array.from(self);
+	return callbackNoSignal((resume) => {
+		const exits = [];
+		let cancel = void 0;
+		function loop() {
+			while (exits.length < fibers.length) {
+				const fiber = fibers[exits.length];
+				if (fiber._exit) {
+					exits.push(fiber._exit);
+					continue;
+				}
+				cancel = fiber.addObserver((exit) => {
+					exits.push(exit);
+					loop();
+				});
+				return;
+			}
+			resume(succeed$2(exits));
+		}
+		loop();
+		return sync$1(() => cancel?.());
+	}, fibers);
+});
+/** @internal */
+var fiberInterruptAll = (fibers) => withFiber((parent) => {
+	const annotations = fiberStackAnnotations(parent);
+	let fiberArr = empty();
+	for (const fiber of fibers) {
+		fiber.interruptUnsafe(parent.id, annotations);
+		fiberArr.push(fiber);
+	}
+	return asVoid(fiberAwaitAll(fiberArr));
+});
+/** @internal */
+var succeed$2 = exitSucceed;
+/** @internal */
+var failCause$1 = exitFailCause;
+/** @internal */
+var fail$4 = exitFail;
+/** @internal */
+var sync$1 = /*#__PURE__*/ makePrimitive({
+	op: "Sync",
+	[evaluate](fiber) {
+		const thunk = this[args];
+		const value = thunk();
+		const cont = fiber.getCont(contA);
+		return cont ? cont[contA](value, fiber) : fiber.yieldWith(exitSucceed(value));
+	}
+});
+/** @internal */
+var suspend$1 = /*#__PURE__*/ makePrimitive({
+	op: "Suspend",
+	[evaluate](_fiber) {
+		const thunk = this[args];
+		return thunk();
+	}
+});
+/** @internal */
+var die$1 = (defect) => exitDie(defect);
+/** @internal */
+var void_$1 = /*#__PURE__*/ succeed$2(void 0);
+/** @internal */
+var try_$1 = (options) => {
+	const evaluate = typeof options === "function" ? options : options.try;
+	const catcher = typeof options === "function" ? (cause) => new UnknownError(cause, "An error occurred in Effect.try") : options.catch;
+	return suspend$1(() => {
+		try {
+			return succeed$2(evaluate());
+		} catch (err) {
+			return fail$4(catcher(err));
+		}
+	});
+};
+/** @internal */
+var promise$1 = (evaluate) => callbackOptions(function(resume, signal) {
+	evaluate(signal).then((a) => resume(succeed$2(a)), (e) => resume(die$1(e)));
+}, evaluate.length !== 0);
+/** @internal */
+var tryPromise$1 = (options) => {
+	const f = typeof options === "function" ? options : options.try;
+	const catcher = typeof options === "function" ? (cause) => new UnknownError(cause, "An error occurred in Effect.tryPromise") : options.catch;
+	return callbackOptions(function(resume, signal) {
+		const failWithCatch = (cause) => suspend$1(() => {
+			try {
+				return fail$4(internalCall(() => catcher(cause)));
+			} catch (err) {
+				return die$1(err);
+			}
+		});
+		try {
+			f(signal).then((a) => resume(succeed$2(a)), (e) => resume(failWithCatch(e)));
+		} catch (err) {
+			resume(failWithCatch(err));
+		}
+	}, f.length !== 0);
+};
+var callbackOptions = /*#__PURE__*/ function() {
+	const Proto = /*#__PURE__*/ makePrimitiveProto({
+		op: "Async",
+		[evaluate](fiber) {
+			let resumed = false;
+			let yielded = false;
+			const controller = this.withSignal ? new AbortController() : void 0;
+			const onCancel = this.register.call(fiber.cache.scheduler, (effect) => {
+				if (resumed) return;
+				resumed = true;
+				if (yielded) fiber.evaluate(effect);
+				else yielded = effect;
+			}, controller?.signal);
+			if (yielded !== false) return yielded;
+			yielded = true;
+			fiber.supervisor?.onBlock(fiber, this.blockedOn);
+			fiber.yieldWith(() => {
+				resumed = true;
+				fiber.supervisor?.onUnblock(fiber);
+			});
+			const cancel = controller === void 0 ? onCancel : suspend$1(() => {
+				controller.abort();
+				return onCancel ?? exitVoid;
+			});
+			if (cancel !== void 0) fiber._stack.push(asyncFinalizer(cancel));
+			return Yield;
+		}
+	});
+	const AsyncImpl = function(register, withSignal, blockedOn) {
+		this.register = register;
+		this.withSignal = withSignal;
+		this.blockedOn = blockedOn;
+	};
+	AsyncImpl.prototype = Proto;
+	return function(register, withSignal, blockedOn) {
+		return new AsyncImpl(register, withSignal, blockedOn);
+	};
+}();
+var asyncFinalizer = /*#__PURE__*/ makePrimitive({
+	op: "AsyncFinalizer",
+	[contAll](fiber) {
+		if (fiber.interruptible) {
+			fiber.interruptible = false;
+			fiber._stack.push(setInterruptibleTrue);
+		}
+	},
+	[contE](cause, _fiber) {
+		return hasInterrupts(cause) ? new ContImpl(combineFinalizerCause(exitFailCause(cause), this[args]), returnPayload, failCause$1(cause)) : failCause$1(cause);
+	}
+});
+/**
+* `callback` for a register that never reads the AbortSignal. Internal waits
+* use it because reading `length` from a fresh closure, as `callback` does to
+* decide whether to create a signal, is slow in JavaScriptCore.
+*
+* @internal
+*/
+var callbackNoSignal = (register, blockedOn) => callbackOptions(register, false, blockedOn);
+var fnBody = (bodyOrOptions, pipeables) => typeof bodyOrOptions === "function" ? bodyOrOptions : pipeables.shift().bind(bodyOrOptions.self);
+/** @internal */
+var fnUntraced = (bodyOrOptions, ...pipeables) => {
+	const body = fnBody(bodyOrOptions, pipeables);
+	const fn = pipeables.length === 0 ? function() {
+		return suspend$1(() => fromIteratorUnsafe(body.apply(this, arguments)));
+	} : function(...args) {
+		let effect = suspend$1(() => fromIteratorUnsafe(body.apply(this, args)));
+		for (let i = 0; i < pipeables.length; i++) effect = pipeables[i](effect, ...args);
+		return effect;
+	};
+	return defineFunctionLength(body.length, fn);
+};
+var defineFunctionLength = (length, fn) => Object.defineProperty(fn, "length", {
+	value: length,
+	configurable: true
+});
+var fromIteratorUnsafe = /*#__PURE__*/ function() {
+	const Proto = /*#__PURE__*/ makePrimitiveProto({
+		op: "Iterator",
+		[contA](value, fiber) {
+			const iter = this.iterator;
+			while (true) {
+				const state = iter.next(value);
+				if (state.done) return fiber.succeedWith(state.value);
+				if (!effectIsExit(state.value)) {
+					fiber._stack.push(this);
+					return state.value;
+				} else if (state.value._tag === "Failure") return state.value;
+				value = state.value.value;
+			}
+		},
+		[evaluate](fiber) {
+			return this[contA](this.initial, fiber);
+		}
+	});
+	const IteratorImpl = function(iterator, initial) {
+		this.iterator = iterator;
+		this.initial = initial;
+	};
+	IteratorImpl.prototype = Proto;
+	return function(iterator, initial) {
+		return new IteratorImpl(iterator, initial);
+	};
+}();
+/** @internal */
+var as = /*#__PURE__*/ dual(2, (self, value) => new ContImpl(self, returnPayload, succeed$2(value)));
+var evaluateCont = function(fiber) {
+	fiber._stack.push(this);
+	return this[args];
+};
+var OnSuccessProto = /*#__PURE__*/ makePrimitiveProto({
+	op: "OnSuccess",
+	[evaluate]: evaluateCont
+});
+var ContImpl = function(self, cont, payload) {
+	this[args] = self;
+	this[contA] = cont;
+	this.payload = payload;
+};
+ContImpl.prototype = OnSuccessProto;
+var returnPayload = function() {
+	return this.payload;
+};
+var continuationMarksStack = /*#__PURE__*/ (() => {
+	const limit = /*#__PURE__*/ getStackTraceLimit();
+	if (limit === 0) return false;
+	const marker = "~effect/Effect/stackProbe";
+	const probe = { [marker]: function stackProbe() {
+		return /* @__PURE__ */ new Error();
+	} };
+	setStackTraceLimit(1);
+	const error = /*#__PURE__*/ probe[marker]();
+	setStackTraceLimit(limit);
+	return error.stack?.includes("[as " + marker + "]") === true;
+})();
+var mapCont = function(value, fiber) {
+	const f = this.payload;
+	return fiber.succeedWith(continuationMarksStack ? f(value) : internalCall(() => f(value)));
+};
+var andThenCont = function(value) {
+	const f = this.payload;
+	return f(value);
+};
+/** @internal */
+var asVoid = (self) => new ContImpl(self, returnPayload, exitVoid);
+/** @internal */
+var flatMap = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, andThenCont, f));
+/** @internal */
+var effectIsExit = (effect) => effect[ExitTypeId] !== void 0;
+/** @internal */
+var map = /*#__PURE__*/ dual(2, (self, f) => new ContImpl(self, mapCont, f));
+/** @internal */
+var exitIsSuccess = (self) => self._tag === "Success";
+/** @internal */
+var exitVoid = /*#__PURE__*/ exitSucceed(void 0);
+/** @internal */
+var exitAsVoidAll = (exits) => {
+	const failures = [];
+	for (const exit of exits) if (exit._tag === "Failure") failures.push(...exit.cause.reasons);
+	return failures.length === 0 ? exitVoid : exitFailCause(causeFromReasons(failures));
+};
+/** @internal */
+var catchCause$1 = /*#__PURE__*/ dual(2, (self, f) => catchCauseUnary(self, f.length !== 1 ? (cause) => f(cause) : f));
+var catchCauseUnary = (self, f) => new OnFailureImpl(self, f);
+var OnFailureProto = /*#__PURE__*/ makePrimitiveProto({
+	op: "OnFailure",
+	[evaluate]: evaluateCont
+});
+var OnFailureImpl = function(self, f) {
+	this[args] = self;
+	this[contE] = f;
+};
+OnFailureImpl.prototype = OnFailureProto;
+var OnSuccessAndFailureProto = /*#__PURE__*/ makePrimitiveProto({
+	op: "OnSuccessAndFailure",
+	[evaluate]: evaluateCont
+});
+var OnSuccessAndFailureImpl = function(self, onSuccess, onFailure) {
+	this[args] = self;
+	this[contA] = onSuccess;
+	this[contE] = onFailure;
+};
+OnSuccessAndFailureImpl.prototype = OnSuccessAndFailureProto;
+/** @internal */
+var exit = (self) => effectIsExit(self) ? exitSucceed(self) : exitPrimitive(self);
+var exitPrimitive = /*#__PURE__*/ makePrimitive({
+	op: "Exit",
+	[evaluate](fiber) {
+		fiber._stack.push(this);
+		return this[args];
+	},
+	[contA](value, fiber, exit) {
+		return fiber.succeedWith(exit ?? exitSucceed(value));
+	},
+	[contE](cause, fiber, exit) {
+		return fiber.succeedWith(exit ?? exitFailCause(cause));
+	}
+});
+/** @internal */
+var ScopeTypeId = "~effect/Scope";
+/** @internal */
+var ScopeCloseableTypeId = "~effect/Scope/Closeable";
+/** @internal */
+var scopeClose = (self, exit_) => withFiber((fiber) => {
+	fiberEnterUninterruptibleUnsafe(fiber);
+	return scopeCloseUnsafe(self, exit_) ?? void_$1;
+});
+/** @internal */
+var scopeCloseUnsafe = (self, exit_) => {
+	const state = self.state;
+	if (state._tag === "Closed") return;
+	self.state = {
+		_tag: "Closed",
+		exit: exit_
+	};
+	if (self.parent !== void 0) scopeRemoveFinalizerUnsafe(self.parent, self);
+	if (state._tag === "Empty") return;
+	if (state.finalizer !== void 0) return runFinalizer(state.finalizer, exit_);
+	const finalizers = state.finalizers;
+	if (finalizers.size === 1) return runFinalizer(finalizers.values().next().value, exit_);
+	return scopeCloseFinalizers(self, finalizers, exit_);
+};
+var runFinalizer = (finalizer, exit_) => {
+	try {
+		return finalizer(exit_);
+	} catch (defect) {
+		return exitDie(defect);
+	}
+};
+var combineFinalizerCause = (exit_, finalizer) => exitIsSuccess(exit_) ? finalizer : catchCauseUnary(finalizer, (cause) => failCause$1(causeElectDefects(causeCombine(exit_.cause, cause))));
+var scopeCloseFinalizers = /*#__PURE__*/ fnUntraced(function* (self, finalizers, exit_) {
+	let exits = [];
+	const fibers = [];
+	const arr = Array.from(finalizers);
+	const parent = getCurrentFiber();
+	for (let i = arr.length - 1; i >= 0; i--) {
+		const [key, finalizer] = arr[i];
+		if (self.strategy === "sequential") exits.push(yield* exit(runFinalizer(finalizer, exit_)));
+		else if (key !== parent) fibers.push(forkUnsafe$1(parent, runFinalizer(finalizer, exit_), true, true, "inherit"));
+	}
+	if (fibers.length > 0) exits = yield* fiberAwaitAll(fibers);
+	return yield* exitAsVoidAll(exits);
+});
+/** @internal */
+var scopeForkUnsafe = (scope, finalizerStrategy) => {
+	const child = makeScope(finalizerStrategy, scope);
+	if (scope.state._tag === "Closed") {
+		child.state = scope.state;
+		return child;
+	}
+	scopeAddFinalizerUnsafe(scope, child, (exit) => scopeClose(child, exit));
+	return child;
+};
+/** @internal */
+var scopeAddFinalizerUnsafe = (scope, key, finalizer) => {
+	if (scope.state._tag === "Empty") scope.state = {
+		_tag: "Open",
+		finalizerKey: key,
+		finalizer,
+		finalizers: void 0
+	};
+	else if (scope.state._tag === "Open") {
+		const state = scope.state;
+		if (state.finalizer !== void 0) {
+			state.finalizers = /* @__PURE__ */ new Map([[state.finalizerKey, state.finalizer]]);
+			state.finalizerKey = void 0;
+			state.finalizer = void 0;
+			state.finalizers.set(key, finalizer);
+		} else state.finalizers.set(key, finalizer);
+	}
+};
+/** @internal */
+var scopeRemoveFinalizerUnsafe = (scope, key) => {
+	if (scope.state._tag !== "Open") return;
+	const state = scope.state;
+	if (state.finalizerKey === key) scope.state = constScopeEmpty;
+	else if (state.finalizers !== void 0) {
+		state.finalizers.delete(key);
+		if (state.finalizers.size === 0) scope.state = constScopeEmpty;
+	}
+};
+var makeScope = (finalizerStrategy = "sequential", parent) => ({
+	[ScopeCloseableTypeId]: ScopeCloseableTypeId,
+	[ScopeTypeId]: ScopeTypeId,
+	strategy: finalizerStrategy,
+	parent,
+	state: constScopeEmpty
+});
+var constScopeEmpty = { _tag: "Empty" };
+var OnExitImpl = /*#__PURE__*/ function() {
+	const Proto = /*#__PURE__*/ makePrimitiveProto({
+		op: "OnExit",
+		[evaluate](fiber) {
+			fiber._stack.push(this);
+			return this.effect;
+		},
+		[contAll](fiber) {
+			if (fiber.interruptible && this.interruptible !== true) {
+				fiber._stack.push(setInterruptibleTrue);
+				fiber.interruptible = false;
+			}
+		},
+		[contA](value, _, exit) {
+			exit ??= exitSucceed(value);
+			let eff;
+			try {
+				eff = this.onExit(exit);
+			} catch (defect) {
+				eff = exitDie(defect);
+			}
+			return eff ? new ContImpl(eff, returnPayload, exit) : exit;
+		},
+		[contE](cause, _, exit) {
+			exit ??= exitFailCause(cause);
+			let eff;
+			try {
+				eff = this.onExit(exit);
+			} catch (defect) {
+				eff = exitDie(defect);
+			}
+			return eff ? new ContImpl(combineFinalizerCause(exit, eff), returnPayload, exit) : exit;
+		}
+	});
+	const OnExitImpl = function(effect, onExit, interruptible) {
+		this.effect = effect;
+		this.onExit = onExit;
+		this.interruptible = interruptible;
+	};
+	OnExitImpl.prototype = Proto;
+	return OnExitImpl;
+}();
+/** @internal */
+var onExitPrimitive = (effect, onExit, interruptible) => new OnExitImpl(effect, onExit, interruptible);
+/** @internal */
+var onExit = /*#__PURE__*/ dual(2, onExitPrimitive);
+/** @internal */
+var uninterruptible = (self) => withFiber((fiber) => {
+	if (!fiber.interruptible) return self;
+	fiber.interruptible = false;
+	fiber._stack.push(setInterruptibleTrue);
+	return self;
+});
+var setInterruptibleTrue = /*#__PURE__*/ (/* @__PURE__ */ makePrimitive({
+	op: "SetInterruptible",
+	[contAll](fiber) {
+		fiber.interruptible = this[args];
+		if (fiber._interruptedCause && fiber.interruptible) return () => failCause$1(fiber._interruptedCause);
+	}
+}))(true);
+/**
+* Makes the current fiber uninterruptible for the returned effect without an
+* extra primitive. Call only within `withFiber`.
+*
+* @internal
+*/
+var fiberEnterUninterruptibleUnsafe = (fiber) => {
+	const impl = fiber;
+	if (!impl.interruptible) return;
+	impl.interruptible = false;
+	impl._stack.push(setInterruptibleTrue);
+};
+/** @internal */
+var whileLoop = /*#__PURE__*/ makePrimitive({
+	op: "While",
+	[contA](value, fiber) {
+		this[args].step(value);
+		if (this["~effect/Effect/args"].while()) {
+			fiber._stack.push(this);
+			return this[args].body();
+		}
+		return exitVoid;
+	},
+	[evaluate](fiber) {
+		if (this["~effect/Effect/args"].while()) {
+			fiber._stack.push(this);
+			return this[args].body();
+		}
+		return exitVoid;
+	}
+});
+/** @internal */
+var forEach = /*#__PURE__*/ dual((args) => typeof args[1] === "function", (iterable, f, options) => suspend$1(() => {
+	const concurrency = resolveConcurrency(options?.concurrency);
+	if (concurrency === 1) return forEachSequential(iterable, f, options);
+	const items = fromIterable(iterable);
+	let length = items.length;
+	if (length === 0) return options?.discard ? void_$1 : succeed$2([]);
+	const out = options?.discard ? void 0 : new Array(length);
+	const eff = forEachConcurrent({
+		f,
+		out
+	}, items, { concurrency });
+	return eff ? as(eff, out) : succeed$2(out);
+}));
+var arrayValues = Array.prototype[Symbol.iterator];
+var noArgs = [];
+var forEachSequential = (iterable, f, options) => {
+	const out = options?.discard ? void 0 : [];
+	const iterate = iterable[Symbol.iterator];
+	let index = 0;
+	let loop;
+	if (iterate === arrayValues && Array.isArray(iterable)) {
+		const items = iterable;
+		let length = Math.trunc(items.length);
+		if (!(length > 0)) return out ? succeed$2(out) : void_$1;
+		loop = whileLoop({
+			while: () => index < length,
+			body: () => f(items[index], index++),
+			step: (b) => {
+				if (out) out.push(b);
+				length = Math.trunc(items.length);
+			}
+		});
+	} else {
+		const iterator = Reflect.apply(iterate, iterable, noArgs);
+		let state = iterator.next();
+		loop = whileLoop({
+			while: () => !state.done,
+			body: () => f(state.value, index++),
+			step: (b) => {
+				if (out) out.push(b);
+				state = iterator.next();
+			}
+		});
+	}
+	return out ? as(loop, out) : loop;
+};
+/** @internal */
+var resolveConcurrency = (concurrency) => concurrency === "unbounded" ? Number.POSITIVE_INFINITY : Math.max(1, concurrency ?? 1);
+var iterateConcurrentImpl = (options) => {
+	const onItem = options.onItem;
+	const step = options.step;
+	return (state, items, opts) => {
+		let index = 0;
+		const end = opts.end ?? items.length;
+		const concurrency = opts.concurrency;
+		let done = false;
+		let parentFiber;
+		let fibers;
+		let resume;
+		let terminal;
+		let effect;
+		const failDefect = (error) => {
+			const defect = exitDie(error);
+			terminal = defect;
+			done = true;
+			return fibers && fibers.size > 0 ? flatMap(uninterruptible(fiberInterruptAll(Array.from(fibers))), () => terminal ?? defect) : defect;
+		};
+		const go = () => {
+			let paused = false;
+			for (; !terminal && index < end; index++) {
+				const item = items[index];
+				const eff = effect ?? onItem(state, item, index);
+				if (effectIsExit(eff)) {
+					terminal = step(state, item, eff, index);
+					if (terminal) break;
+				} else if (!parentFiber) {
+					fibers = /* @__PURE__ */ new Set();
+					return callbackNoSignal((cb) => {
+						parentFiber = getCurrentFiber();
+						effect = eff;
+						resume = cb;
+						let result;
+						try {
+							result = go();
+						} catch (error) {
+							return cb(failDefect(error));
+						}
+						if (result) return cb(result);
+						return suspend$1(() => {
+							terminal ??= exitVoid;
+							return flatMap(fibers ? fiberInterruptAll(fibers) : void_$1, () => terminal?._tag === "Failure" ? terminal : void_$1);
+						});
+					}, fibers);
+				} else {
+					effect = void 0;
+					const fiber = forkUnsafe$1(parentFiber, eff, true, true, "inherit");
+					if (fiber._exit) {
+						terminal = step(state, item, fiber._exit, index);
+						if (terminal) break;
+						continue;
+					}
+					fibers.add(fiber);
+					const currentIndex = index;
+					fiber.addObserver((exit) => {
+						fibers.delete(fiber);
+						try {
+							if (terminal) {
+								if (exit._tag === "Failure") {
+									const reasons = exit.cause.reasons.filter((reason) => reason._tag !== "Interrupt");
+									if (reasons.length > 0) {
+										const cause = causeFromReasons(reasons);
+										terminal = exitFailCause(terminal._tag === "Failure" ? causeElectDefects(causeCombine(terminal.cause, cause)) : cause);
+									}
+								}
+							} else {
+								const result = step(state, item, exit, currentIndex);
+								if (result) {
+									terminal = result;
+									go();
+								}
+							}
+							if (paused) {
+								const eff = go();
+								if (eff) resume(eff);
+							} else if (done && fibers.size === 0) resume(terminal ?? void_$1);
+						} catch (error) {
+							resume(failDefect(error));
+						}
+					});
+					if (fibers.size < concurrency) continue;
+					paused = true;
+					index++;
+					return;
+				}
+			}
+			done = true;
+			if (terminal) {
+				if (fibers && fibers.size > 0) {
+					const annotations = fiberStackAnnotations(parentFiber);
+					fibers.forEach((f) => f.interruptUnsafe(parentFiber.id, annotations));
+					return;
+				}
+				if (resume || terminal._tag === "Failure") return terminal;
+			} else if (resume) {
+				if (!fibers) return exitVoid;
+				else if (fibers.size === 0) resume(void_$1);
+			}
+		};
+		return go();
+	};
+};
+var forEachConcurrent = /*#__PURE__*/ iterateConcurrentImpl({
+	onItem(state, item, index) {
+		return state.f(item, index);
+	},
+	step(state, _, exit, index) {
+		if (exit._tag === "Failure") return exit;
+		else if (state.out) state.out[index] = exit.value;
+	}
+});
+/** @internal */
+var forkUnsafe$1 = (parent, effect, immediate = false, daemon = false, uninterruptible = false) => {
+	const parentRuntime = parent;
+	const interruptible = uninterruptible === "inherit" ? parentRuntime.interruptible : !uninterruptible;
+	const child = new FiberImpl(parentRuntime.context, interruptible, parentRuntime);
+	if (!daemon) {
+		parentRuntime.children().add(child);
+		child._parent = parentRuntime;
+	}
+	if (immediate) child.evaluate(effect);
+	else {
+		child._asyncContext = captureAsyncContext();
+		child.yieldNow(effect, 0, false, parentRuntime.currentDispatcher);
+	}
+	return child;
+};
+/** @internal */
+var UnknownErrorTypeId = "~effect/Cause/UnknownError";
+/** @internal */
+var UnknownError = class extends (/*#__PURE__*/ TaggedError$1("UnknownError")) {
+	[UnknownErrorTypeId] = UnknownErrorTypeId;
+	constructor(cause, message) {
+		super({
+			message,
+			cause
+		});
+	}
+};
+var colors = {
+	bold: "1",
+	red: "31",
+	green: "32",
+	yellow: "33",
+	blue: "34",
+	cyan: "36",
+	white: "37",
+	gray: "90",
+	black: "30",
+	bgBrightRed: "101"
+};
+colors.gray, colors.blue, colors.green, colors.yellow, colors.red, colors.bgBrightRed, colors.black;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Scope.js
+/**
+* Controls how long resources stay open.
+*
+* A scope is a lifetime boundary. Code can register cleanup effects on it, and
+* closing the scope runs those cleanups with the `Exit` value that ended the
+* work. Most application code uses higher-level APIs such as `Effect.scoped`
+* and `Layer`, while this module is useful when code needs to create, provide,
+* fork, close, or inspect scopes directly.
+*
+* By default, closing a scope runs finalizers one at a time, most recently
+* registered first. A scope with the parallel strategy runs them concurrently.
+*
+* @stability stable
+* @since 2.0.0
+*/
+/**
+* Creates a closeable child scope synchronously and registers it with a parent scope.
+*
+* **When to use**
+*
+* Use when a child scope must be created synchronously and the caller controls
+* both parent and child scope lifetimes.
+*
+* **Details**
+*
+* Closing the parent closes the child with the same exit value, and closing the
+* child detaches it from the parent. The optional finalizer strategy configures
+* the child scope and defaults to `"sequential"` when omitted.
+*
+* **Example** (Creating a child scope synchronously)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit, Scope } from "effect"
+*
+* const cleanups: Array<string> = []
+* const program = Effect.gen(function*() {
+*   const parentScope = Scope.makeUnsafe("sequential")
+*   const childScope = Scope.forkUnsafe(parentScope, "parallel")
+*   yield* Scope.addFinalizer(parentScope, Effect.sync(() => cleanups.push("parent")))
+*   yield* Scope.addFinalizer(childScope, Effect.sync(() => cleanups.push("child")))
+*   yield* Scope.close(childScope, Exit.void)
+*   yield* Scope.close(parentScope, Exit.void)
+* })
+*
+* Effect.runSync(program)
+* cleanups // => ["child", "parent"]
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 4.0.0
+*/
+var forkUnsafe = scopeForkUnsafe;
+/**
+* Closes a scope and runs its registered finalizers.
+*
+* **When to use**
+*
+* Use to close a scope manually with a specific exit value.
+*
+* **Details**
+*
+* Each finalizer receives the supplied `Exit`. A sequential scope runs them
+* one at a time in reverse registration order; a parallel scope runs them
+* concurrently.
+*
+* By default, finalizers run uninterruptibly, so interrupting the closing fiber
+* waits for them to finish. A finalizer can use `Effect.interruptible` to
+* allow interruption within part of its cleanup.
+*
+* **Gotchas**
+*
+* Closing a scope that is already closed returns immediately, even when the
+* finalizers of an earlier close are still running.
+*
+* **Example** (Running scope finalizers)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit, Scope } from "effect"
+*
+* const events: Array<string> = []
+* const resourceManagement = Effect.gen(function*() {
+*   const scope = yield* Scope.make("sequential")
+*   yield* Scope.addFinalizer(scope, Effect.sync(() => events.push("database")))
+*   yield* Scope.addFinalizer(scope, Effect.sync(() => events.push("file")))
+*   yield* Scope.addFinalizer(scope, Effect.sync(() => events.push("memory")))
+*   events.push("work")
+*   yield* Scope.close(scope, Exit.succeed("Success!"))
+* })
+*
+* Effect.runSync(resourceManagement)
+* events // => ["work", "memory", "file", "database"]
+* ```
+*
+* @stability stable
+* @category combinators
+* @since 2.0.0
+*/
+var close = scopeClose;
+var LayerProto = {
+	["~effect/Layer"]: {
+		_ROut: identity,
+		_E: identity,
+		_RIn: identity
+	},
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+var fromBuildUnsafe = (build) => {
+	const self = Object.create(LayerProto);
+	self.build = build;
+	return self;
+};
+/**
+* Constructs a `Layer` from a function that uses a `MemoMap` and `Scope` to
+* build the layer.
+*
+* **Details**
+*
+* The function receives a `MemoMap` for memoization and a `Scope` for resource management.
+* A child scope is created, and if the build fails, the child scope is closed.
+*
+* **Example** (Constructing a layer from a build function)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer } from "effect"
+*
+* class Database extends Context.Service<Database, {
+*   readonly query: (sql: string) => Effect.Effect<string>
+* }>()("Database") {}
+*
+* const databaseLayer = Layer.fromBuild(() =>
+*   Effect.sync(() =>
+*     Context.make(Database, {
+*       query: (sql: string) => Effect.succeed("result")
+*     })
+*   )
+* )
+*
+* const program = Database.use((database) => database.query("SELECT 1"))
+* Effect.runSync(Effect.provide(program, databaseLayer)) // => "result"
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromBuild = (build) => fromBuildUnsafe((memoMap, scope) => {
+	const layerScope = forkUnsafe(scope);
+	return onExit(build(memoMap, layerScope), (exit) => exit._tag === "Failure" ? close(layerScope, exit) : void_$1);
+});
+/**
+* Constructs a `Layer` from a function that uses a `MemoMap` and `Scope` to
+* build the layer, with automatic memoization.
+*
+* **Details**
+*
+* This is similar to `fromBuild` but provides automatic memoization of the layer construction.
+* The layer will be memoized based on the provided `MemoMap`.
+*
+* **Example** (Memoizing layer construction)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer } from "effect"
+*
+* class Database extends Context.Service<Database, {
+*   readonly query: (sql: string) => Effect.Effect<string>
+* }>()("Database") {}
+*
+* const databaseLayer = Layer.fromBuildMemo(() =>
+*   Effect.sync(() =>
+*     Context.make(Database, {
+*       query: (sql: string) => Effect.succeed("result")
+*     })
+*   )
+* )
+*
+* const program = Database.use((database) => database.query("SELECT 1"))
+* Effect.runSync(Effect.provide(program, databaseLayer)) // => "result"
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromBuildMemo = (build) => {
+	const self = fromBuild((memoMap, scope) => memoMap.getOrElseMemoize(self, scope, build));
+	return self;
+};
+/**
+* Constructs a layer that provides a single service from an already available
+* value.
+*
+* **When to use**
+*
+* Use when you need a `Layer` that provides a service from an already
+* constructed implementation without effectful acquisition.
+*
+* **Example** (Creating a layer from a service implementation)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer } from "effect"
+*
+* class Database extends Context.Service<Database, {
+*   readonly query: (sql: string) => Effect.Effect<string>
+* }>()("Database") {}
+*
+* const DatabaseLayer = Layer.succeed(Database, {
+*   query: Effect.fn("Database.query")((sql: string) => Effect.succeed(`Query result: ${sql}`))
+* })
+* const program = Database.use((database) => database.query("SELECT 1"))
+* Effect.runSync(Effect.provide(program, DatabaseLayer)) // => "Query result: SELECT 1"
+* ```
+*
+* @see {@link sync} for constructing layers from lazy values
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var succeed$1 = function() {
+	if (arguments.length === 1) return (resource) => succeedContext(make$2(arguments[0], resource));
+	return succeedContext(make$2(arguments[0], arguments[1]));
+};
+/**
+* Constructs a layer that provides all services in an already available
+* `Context`.
+*
+* **When to use**
+*
+* Use when you need a `Layer` built from an existing `Context`, including when
+* you need to provide multiple services at once.
+*
+* **Details**
+*
+* This is a more general version of `succeed` that allows you to provide
+* multiple services at once through a `Context`.
+*
+* **Example** (Providing multiple services from a context)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer } from "effect"
+*
+* class Database extends Context.Service<Database, {
+*   readonly query: (sql: string) => Effect.Effect<string>
+* }>()("Database") {}
+*
+* class Logger extends Context.Service<Logger, {
+*   readonly log: (msg: string) => Effect.Effect<void>
+* }>()("Logger") {}
+*
+* const logs: Array<string> = []
+* const context = Context.make(Database, {
+*   query: Effect.fn("Database.query")((sql: string) => Effect.succeed("result"))
+* }).pipe(
+*   Context.add(Logger, {
+*     log: (msg: string) => Effect.sync(() => logs.push(msg))
+*   })
+* )
+*
+* const layer = Layer.succeedContext(context)
+* const program = Logger.use((logger) => logger.log("ready"))
+* Effect.runSync(Effect.provide(program, layer))
+* logs // => ["ready"]
+* ```
+*
+* @see {@link succeed} for providing a single service from a value
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var succeedContext = (context) => fromBuildUnsafe(constant(succeed$2(context)));
+var mergeAllEffect = (layers, memoMap, scope) => {
+	const parentScope = forkUnsafe(scope, "parallel");
+	return forEach(layers, (layer) => layer.build(memoMap, forkUnsafe(parentScope, "sequential")), { concurrency: layers.length }).pipe(map((context) => mergeAll$1(...context)));
+};
+/**
+* Combines all the provided layers concurrently, creating a new layer with
+* merged input, error, and output types.
+*
+* **When to use**
+*
+* Use when you need to combine multiple independent layers.
+*
+* **Details**
+*
+* All layers are built concurrently, and their outputs are merged into a single layer.
+*
+* If multiple merged layers depend on the same layer value, that dependency is
+* shared by default. Reuse a named layer value when you want services to share
+* the same resource, such as one database pool.
+*
+* **Example** (Merging independent layers)
+*
+* ```ts import.meta.vitest
+* import { Context, Effect, Layer } from "effect"
+*
+* class Database extends Context.Service<Database, {
+*   readonly query: (sql: string) => Effect.Effect<string>
+* }>()("Database") {}
+*
+* class Logger extends Context.Service<Logger, {
+*   readonly log: (msg: string) => Effect.Effect<void>
+* }>()("Logger") {}
+*
+* const dbLayer = Layer.succeed(Database, {
+*   query: Effect.fn("Database.query")((sql: string) => Effect.succeed("result"))
+* })
+* const logs: Array<string> = []
+* const loggerLayer = Layer.succeed(Logger, {
+*   log: Effect.fn("Logger.log")((msg: string) => Effect.sync(() => logs.push(msg)))
+* })
+*
+* const mergedLayer = Layer.mergeAll(dbLayer, loggerLayer)
+* const program = Logger.use((logger) => logger.log("ready"))
+* Effect.runSync(Effect.provide(program, mergedLayer))
+* logs // => ["ready"]
+* ```
+*
+* @see {@link merge} for merging one layer with another layer or array
+*
+* @stability stable
+* @category zipping
+* @since 2.0.0
+*/
+var mergeAll = (...layers) => fromBuildMemo((memoMap, scope) => mergeAllEffect(layers, memoMap, scope));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Effect.js
+/**
+* Creates an `Effect` that represents an asynchronous computation guaranteed to
+* succeed.
+*
+* **When to use**
+*
+* Use to convert a `Promise` into an `Effect` when the async operation is
+* guaranteed to succeed and will not reject.
+*
+* **Details**
+*
+* If `evaluate` declares a parameter, it receives an `AbortSignal` that is
+* aborted if the effect is interrupted. Zero-argument thunks do not allocate
+* an `AbortController`.
+*
+* **Gotchas**
+*
+* The `Promise` must not reject. If it rejects, the rejection is treated as a
+* defect, not as a typed failure. Use `tryPromise` when rejection is expected.
+*
+* Interruption aborts the provided `AbortSignal`, but the underlying
+* asynchronous operation only stops if it observes that signal.
+*
+* The parameter check reads the `length` property of `evaluate`, which does
+* not count a rest parameter or any parameter from the first default value
+* onward. `(...args) => ...` and `(signal = fallback) => ...` therefore
+* receive `undefined` instead of a signal, as do wrappers that forward
+* arguments through rest parameters. Declare the signal as an ordinary
+* parameter: `(signal) => ...`.
+*
+* **Example** (Wrapping a non-rejecting Promise)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const succeedAsync = (message: string) =>
+*   Effect.promise<string>(() => Promise.resolve(message))
+*
+* //      ┌─── Effect<string, never, never>
+* //      ▼
+* const program = succeedAsync("Async operation completed successfully!")
+* await Effect.runPromise(program) // => "Async operation completed successfully!"
+* ```
+*
+* @see {@link tryPromise} for a version that can handle failures.
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var promise = promise$1;
+/**
+* Creates an `Effect` from an asynchronous computation that may throw or
+* reject, mapping failures into the error channel.
+*
+* **When to use**
+*
+* Use when you need to perform asynchronous operations that might fail, such
+* as fetching data from an API, and want thrown exceptions or rejected promises
+* captured as Effect errors.
+*
+* **Details**
+*
+* The promise thunk is evaluated when the effect runs. If it returns a promise
+* that resolves, the resolved value becomes the success value. If the thunk
+* throws before returning a promise, or if the returned promise rejects, the
+* thrown or rejected value is mapped into the error channel.
+*
+* Passing the thunk directly maps failures to {@link Cause.UnknownError}.
+* Passing `{ try, catch }` uses `catch` to map failures to an error of type
+* `E`.
+*
+* If the thunk declares a parameter, it receives an `AbortSignal` that is
+* aborted if the effect is interrupted. The underlying asynchronous operation
+* only stops if it observes that signal. Zero-argument thunks do not allocate
+* an `AbortController`.
+*
+* **Gotchas**
+*
+* If `catch` throws while mapping the error, that thrown value is treated as a
+* defect. Return the error value you want in the error channel instead of
+* throwing it.
+*
+* The parameter check reads the thunk's `length` property, which does not
+* count a rest parameter or any parameter from the first default value
+* onward. `(...args) => ...` and `(signal = fallback) => ...` therefore
+* receive `undefined` instead of a signal, as do wrappers that forward
+* arguments through rest parameters. Declare the signal as an ordinary
+* parameter: `(signal) => ...`.
+*
+* **Example** (Wrapping a fetch request that may fail)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const getTodo = (id: number) =>
+*   Effect.tryPromise(() => Promise.resolve({ id, completed: false }))
+*
+* //      ┌─── Effect<{ id: number; completed: boolean }, UnknownError, never>
+* //      ▼
+* const program = getTodo(1)
+* await Effect.runPromise(program) // => { id: 1, completed: false }
+* ```
+*
+* **Example** (Mapping Promise rejections to a tagged error)
+*
+* ```ts import.meta.vitest
+* import { Data, Effect } from "effect"
+*
+* class TodoFetchError extends Data.TaggedError("TodoFetchError")<{ readonly cause: unknown }> {}
+*
+* const getTodo = (id: number) =>
+*   Effect.tryPromise({
+*     try: () => Promise.reject(`Todo ${id} is unavailable`),
+*     // remap the error
+*     catch: (cause) => new TodoFetchError({ cause })
+*   })
+*
+* //      ┌─── Effect<never, TodoFetchError, never>
+* //      ▼
+* const program = Effect.flip(getTodo(1))
+* const error = await Effect.runPromise(program)
+* error._tag // => "TodoFetchError"
+* ```
+*
+* @see {@link promise} if the effectful computation is asynchronous and does not throw errors.
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var tryPromise = tryPromise$1;
+/**
+* Creates an `Effect` that always succeeds with a given value.
+*
+* **When to use**
+*
+* Use when an effect should complete successfully with a specific value without any errors
+* or external dependencies.
+*
+* **Example** (Creating a successful effect)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* // Creating an effect that represents a successful scenario
+* //
+* //      ┌─── Effect<number, never, never>
+* //      ▼
+* const success = Effect.succeed(42)
+* Effect.runSync(success) // => 42
+* ```
+*
+* @see {@link fail} to create an effect that represents a failure.
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var succeed = succeed$2;
+/**
+* Creates an `Effect` lazily, delaying construction until it is needed.
+*
+* **When to use**
+*
+* Use when you need to defer the evaluation of an effect until it is required.
+*
+* **Details**
+*
+* `suspend` takes a thunk that represents an effect and delays creating it
+* until the suspended effect is evaluated. This is useful for optimizing
+* expensive computations, managing circular dependencies such as recursive
+* functions, and helping TypeScript unify return types when branches construct
+* different effects. Any side effects or scoped captures inside the thunk are
+* re-executed on each invocation.
+*
+* **Gotchas**
+*
+* If the thunk throws, the thrown value is treated as a defect, not as a typed
+* failure. Use `Effect.try` when a throw should become a typed failure.
+*
+* **Example** (Lazily evaluating side effects)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* let i = 0
+*
+* const bad = Effect.succeed(i++)
+*
+* const good = Effect.suspend(() => Effect.succeed(i++))
+*
+* Effect.runSync(bad) // => 0
+* Effect.runSync(bad) // => 0
+*
+* Effect.runSync(good) // => 1
+* Effect.runSync(good) // => 2
+* ```
+*
+* **Example** (Suspending recursive Fibonacci evaluation)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* const blowsUp = (n: number): Effect.Effect<number> =>
+*   n < 2
+*     ? Effect.succeed(1)
+*     : Effect.zipWith(blowsUp(n - 1), blowsUp(n - 2), (a, b) => a + b)
+*
+* // console.log(Effect.runSync(blowsUp(32)))
+* // crash: JavaScript heap out of memory
+*
+* const allGood = (n: number): Effect.Effect<number> =>
+*   n < 2
+*     ? Effect.succeed(1)
+*     : Effect.zipWith(
+*         Effect.suspend(() => allGood(n - 1)),
+*         Effect.suspend(() => allGood(n - 2)),
+*         (a, b) => a + b
+*       )
+*
+* Effect.runSync(allGood(16)) // => 1597
+* ```
+*
+* **Example** (Helping TypeScript infer recursive effect types)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+*
+* //   Without suspend, TypeScript may struggle with type inference.
+* //   Inferred type:
+* //     (a: number, b: number) =>
+* //       Effect<never, Error, never> | Effect<number, never, never>
+* const withoutSuspend = (a: number, b: number) =>
+*   b === 0
+*     ? Effect.fail(new Error("Cannot divide by zero"))
+*     : Effect.succeed(a / b)
+*
+* //   Using suspend to unify return types.
+* //   Inferred type:
+* //     (a: number, b: number) => Effect<number, Error, never>
+* const withSuspend = (a: number, b: number) =>
+*   Effect.suspend(() =>
+*     b === 0
+*       ? Effect.fail(new Error("Cannot divide by zero"))
+*       : Effect.succeed(a / b)
+*   )
+*
+* Effect.runSync(withSuspend(6, 2)) // => 3
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var suspend = suspend$1;
+/**
+* Creates an `Effect` that represents a synchronous side-effectful computation.
+*
+* **When to use**
+*
+* Use when you need to wrap a synchronous side-effectful operation that is not
+* expected to throw.
+*
+* **Details**
+*
+* The provided function is evaluated lazily when the effect runs.
+*
+* **Gotchas**
+*
+* The function must not throw. If it throws, the thrown value is treated as a
+* defect, not as a typed failure. Use `try` when throwing is expected.
+*
+* **Example** (Capturing synchronous logging in an Effect)
+*
+* ```ts import.meta.vitest
+* import { Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* const log = (message: string) =>
+*   Effect.sync(() => {
+*     void output.push(message) // side effect
+*   })
+*
+* //      ┌─── Effect<void, never, never>
+* //      ▼
+* const program = log("Hello, World!")
+* Effect.runSync(program)
+* output // => ["Hello, World!"]
+* ```
+*
+* @see {@link try_ | try} for a version that can handle failures.
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var sync = sync$1;
+var void_ = void_$1;
+/**
+* Creates an `Effect` that represents a recoverable error.
+*
+* **When to use**
+*
+* Use to explicitly signal a recoverable error in an `Effect`.
+*
+* **Details**
+*
+* The error keeps propagating unless it is handled. You can handle tagged
+* errors with functions like {@link catchTag} or {@link catchTags}.
+*
+* **Example** (Creating a failed effect)
+*
+* ```ts import.meta.vitest
+* import { Data, Effect } from "effect"
+*
+* class OperationFailedError extends Data.TaggedError("OperationFailedError")<{}> {}
+*
+* //      ┌─── Effect<never, OperationFailedError, never>
+* //      ▼
+* const failure = Effect.fail(
+*   new OperationFailedError()
+* )
+* Effect.runSync(Effect.flip(failure))._tag // => "OperationFailedError"
+* ```
+*
+* @see {@link succeed} to create an effect that represents a successful value.
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var fail$3 = fail$4;
+/**
+* Creates an `Effect` that represents a failure with a specific `Cause`.
+*
+* **When to use**
+*
+* Use when you already have a full `Cause` and need to preserve defects,
+* interruptions, annotations, or combined failures in the effect's failure
+* channel.
+*
+* **Details**
+*
+* This function allows you to create effects that fail with complex error
+* structures, including multiple errors, defects, interruptions, and more.
+*
+* **Example** (Failing with a full Cause)
+*
+* ```ts import.meta.vitest
+* import { Cause, Effect } from "effect"
+*
+* const program = Effect.failCause(
+*   Cause.fail("Network error")
+* )
+*
+* Effect.runSync(Effect.flip(program)) // => "Network error"
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var failCause = failCause$1;
+/**
+* Creates an effect that terminates a fiber with a specified error.
+*
+* **When to use**
+*
+* Use when you need an `Effect` to report an unrecoverable defect instead of a
+* typed error.
+*
+* **Details**
+*
+* The `die` function is used to signal a defect, which represents a critical
+* and unexpected error in the code. When invoked, it produces an effect that
+* does not handle the error and instead terminates the fiber.
+*
+* The error channel of the resulting effect is of type `never`, indicating that
+* it cannot recover from this failure.
+*
+* **Example** (Failing on division by zero)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit } from "effect"
+*
+* const defect = new Error("Cannot divide by zero")
+* const divide = (a: number, b: number) =>
+*   b === 0
+*     ? Effect.die(defect)
+*     : Effect.succeed(a / b)
+*
+* //      ┌─── Effect<number, never, never>
+* //      ▼
+* const program = divide(1, 0)
+*
+* Effect.runSyncExit(program) // => Exit.die(defect)
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var die = die$1;
+var try_ = try_$1;
+/**
+* Runs a recovery effect with the full cause of failure.
+*
+* **When to use**
+*
+* Use when you need to recover from an `Effect` by inspecting the full `Cause`,
+* including recoverable failures, defects, and interruptions, instead of only
+* the typed error value.
+*
+* **Details**
+*
+* The handler can recover from an interruption in the cause, such as one from
+* `Effect.interrupt` or from joining an interrupted fiber.
+*
+* Interruption of the fiber running `catchCause` is different. In an
+* interruptible region, the handler is skipped and the fiber runs its cleanup
+* before exiting. A handler in an uninterruptible region can handle an
+* interruption delivered in an inner interruptible region. A pending request
+* alone neither invokes that handler nor adds an interruption to an unrelated
+* failure while the fiber remains uninterruptible.
+*
+* Defects are unexpected errors that typically shouldn't be recovered from, as
+* they often indicate serious issues. However, in some cases, such as
+* dynamically loaded plugins, controlled recovery might be needed.
+*
+* **Example** (Recovering from full failure causes)
+*
+* ```ts import.meta.vitest
+* import { Cause, Effect } from "effect"
+* const output: Array<unknown> = []
+*
+* // An effect that might fail in different ways
+* const program = Effect.die("Something went wrong")
+*
+* // Recover from any cause (including defects)
+* const recovered = Effect.catchCause(program, (cause) => {
+*   if (Cause.hasDies(cause)) {
+*     return Effect.sync(() => { output.push("Caught defect") }).pipe(
+*       Effect.as("Recovered from defect")
+*     )
+*   }
+*   return Effect.succeed("Unknown error")
+* })
+*
+* void output.push(Effect.runSync(recovered))
+* output // => ["Caught defect", "Recovered from defect"]
+* ```
+*
+* @stability stable
+* @category error handling
+* @since 4.0.0
+*/
+var catchCause = catchCause$1;
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/ByteSize.js
+var bigint0 = /*#__PURE__*/ BigInt(0);
+var bigint1 = /*#__PURE__*/ BigInt(1);
+var decimalBase = /*#__PURE__*/ BigInt(1e3);
+var binaryBase = /*#__PURE__*/ BigInt(1024);
+var decimalUnits = [
+	{
+		symbol: "B",
+		factor: bigint1,
+		names: [
+			"B",
+			"byte",
+			"bytes"
+		]
+	},
+	{
+		symbol: "kB",
+		factor: decimalBase,
+		names: [
+			"kB",
+			"kilobyte",
+			"kilobytes"
+		]
+	},
+	{
+		symbol: "MB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(2),
+		names: [
+			"MB",
+			"megabyte",
+			"megabytes"
+		]
+	},
+	{
+		symbol: "GB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(3),
+		names: [
+			"GB",
+			"gigabyte",
+			"gigabytes"
+		]
+	},
+	{
+		symbol: "TB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(4),
+		names: [
+			"TB",
+			"terabyte",
+			"terabytes"
+		]
+	},
+	{
+		symbol: "PB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(5),
+		names: [
+			"PB",
+			"petabyte",
+			"petabytes"
+		]
+	},
+	{
+		symbol: "EB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(6),
+		names: [
+			"EB",
+			"exabyte",
+			"exabytes"
+		]
+	},
+	{
+		symbol: "ZB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(7),
+		names: [
+			"ZB",
+			"zettabyte",
+			"zettabytes"
+		]
+	},
+	{
+		symbol: "YB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(8),
+		names: [
+			"YB",
+			"yottabyte",
+			"yottabytes"
+		]
+	},
+	{
+		symbol: "RB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(9),
+		names: [
+			"RB",
+			"ronnabyte",
+			"ronnabytes"
+		]
+	},
+	{
+		symbol: "QB",
+		factor: decimalBase ** /*#__PURE__*/ BigInt(10),
+		names: [
+			"QB",
+			"quettabyte",
+			"quettabytes"
+		]
+	}
+];
+var binaryUnits = [
+	decimalUnits[0],
+	{
+		symbol: "KiB",
+		factor: binaryBase,
+		names: [
+			"KiB",
+			"kibibyte",
+			"kibibytes"
+		]
+	},
+	{
+		symbol: "MiB",
+		factor: binaryBase ** /*#__PURE__*/ BigInt(2),
+		names: [
+			"MiB",
+			"mebibyte",
+			"mebibytes"
+		]
+	},
+	{
+		symbol: "GiB",
+		factor: binaryBase ** /*#__PURE__*/ BigInt(3),
+		names: [
+			"GiB",
+			"gibibyte",
+			"gibibytes"
+		]
+	},
+	{
+		symbol: "TiB",
+		factor: binaryBase ** /*#__PURE__*/ BigInt(4),
+		names: [
+			"TiB",
+			"tebibyte",
+			"tebibytes"
+		]
+	},
+	{
+		symbol: "PiB",
+		factor: binaryBase ** /*#__PURE__*/ BigInt(5),
+		names: [
+			"PiB",
+			"pebibyte",
+			"pebibytes"
+		]
+	},
+	{
+		symbol: "EiB",
+		factor: binaryBase ** /*#__PURE__*/ BigInt(6),
+		names: [
+			"EiB",
+			"exbibyte",
+			"exbibytes"
+		]
+	},
+	{
+		symbol: "ZiB",
+		factor: binaryBase ** /*#__PURE__*/ BigInt(7),
+		names: [
+			"ZiB",
+			"zebibyte",
+			"zebibytes"
+		]
+	},
+	{
+		symbol: "YiB",
+		factor: binaryBase ** /*#__PURE__*/ BigInt(8),
+		names: [
+			"YiB",
+			"yobibyte",
+			"yobibytes"
+		]
+	}
+];
+var allUnits = [...decimalUnits, .../*#__PURE__*/ binaryUnits.slice(1)];
+var unitsByName = /*#__PURE__*/ new Map(/*#__PURE__*/ allUnits.flatMap((unit) => unit.names.map((name) => [name, unit])));
+var make$1 = (value) => value;
+var invalid = (message) => {
+	throw new Error(`Invalid ByteSize: ${message}`);
+};
+var fromNumber = (input) => {
+	if (!Number.isSafeInteger(input) || input < 0) return invalid(`expected a non-negative safe integer, received ${input}`);
+	return make$1(BigInt(input));
+};
+var scaleDecimal = (quantity, factor) => {
+	const match = /^(\d+)(?:\.(\d+))?(?:e([+-]\d+))?$/.exec(quantity);
+	if (match === null) return void 0;
+	const fraction = match[2] ?? "";
+	const numerator = BigInt(match[1] + fraction) * factor;
+	const shift = Number(match[3] ?? 0) - fraction.length;
+	if (shift >= 0) return numerator * BigInt(10) ** BigInt(shift);
+	const scale = BigInt(10) ** BigInt(-shift);
+	return numerator % scale === bigint0 ? numerator / scale : void 0;
+};
+/**
+* Parses a byte-size string and throws for invalid syntax, unsupported units,
+* or quantities that do not represent non-negative integral bytes.
+*
+* **Details**
+*
+* Accepts decimal fractions, canonical SI and IEC symbols, lowercase unit
+* names, and whitespace around the quantity and unit. Parsing uses exact
+* bigint arithmetic, including above the safe integer range.
+*
+* @see {@link fromString} for non-throwing validation
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var fromStringUnsafe = (input) => {
+	const match = /^\s*(\d+(?:\.\d+)?)\s*([A-Za-z]+)\s*$/.exec(input);
+	if (match === null) return invalid(`unsupported syntax ${JSON.stringify(input)}`);
+	const unit = unitsByName.get(match[2]);
+	if (unit === void 0) return invalid(`unsupported unit ${JSON.stringify(match[2])}`);
+	const value = scaleDecimal(match[1], unit.factor);
+	if (value === void 0) return invalid(`${JSON.stringify(input)} does not represent an integral number of bytes`);
+	return make$1(value);
+};
+/**
+* Decodes a trusted input into a byte size and throws for invalid input.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var fromInputUnsafe = (input) => {
+	switch (typeof input) {
+		case "bigint":
+			if (input < bigint0) return invalid(`expected a non-negative bigint, received ${input}`);
+			return make$1(input);
+		case "number": return fromNumber(input);
+		case "string": return fromStringUnsafe(input);
+	}
+	return invalid(`unsupported input ${input}`);
+};
+/**
+* Creates a byte size from a non-negative byte count.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var bytes = (value) => typeof value === "bigint" ? fromInputUnsafe(value) : fromNumber(value);
+var ChannelProto = {
+	["~effect/Channel"]: {
+		_Env: identity,
+		_InErr: identity,
+		_InElem: identity,
+		_OutErr: identity,
+		_OutElem: identity
+	},
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+/**
+* Creates a `Channel` from a transformation function that operates on upstream pulls.
+*
+* **Example** (Creating channels from transforms)
+*
+* ```ts import.meta.vitest
+* import { Channel, Effect } from "effect"
+*
+* const channel = Channel.fromTransform((upstream, scope) =>
+*   Effect.succeed(upstream)
+* )
+* await Effect.runPromise(Channel.runCollect(channel)) // => []
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromTransform$1 = (transform) => {
+	const self = Object.create(ChannelProto);
+	self.transform = (upstream, scope) => catchCause(transform(upstream, scope), (cause) => succeed(failCause(cause)));
+	return self;
+};
+/**
+* Creates a `Channel` from an `Effect` that produces a `Pull`.
+*
+* **Example** (Creating channels from pulls)
+*
+* ```ts import.meta.vitest
+* import { Cause, Channel, Effect } from "effect"
+*
+* const channel = Channel.fromPull(Effect.sync(() => {
+*   let emitted = false
+*   return Effect.suspend(() => {
+*     if (emitted) return Cause.done()
+*     emitted = true
+*     return Effect.succeed(42)
+*   })
+* }))
+* await Effect.runPromise(Channel.runCollect(channel)) // => [42]
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromPull = (effect) => fromTransform$1((_, __) => effect);
+/**
+* Constructs a channel that fails immediately with the specified error.
+*
+* **Example** (Failing with an error)
+*
+* ```ts import.meta.vitest
+* import { Channel, Effect, Exit } from "effect"
+*
+* const failedChannel = Channel.fail("Something went wrong")
+* Effect.runSync(Effect.exit(Channel.runCollect(failedChannel))) // => Exit.fail("Something went wrong")
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var fail$2 = (error) => fromPull(succeed(fail$3(error)));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/PlatformError.js
+/**
+* Normalized errors for platform APIs.
+*
+* Platform services such as file systems, terminals, and sockets use
+* `PlatformError` to report host-level failures in a consistent shape. The
+* wrapper records whether the problem came from an invalid argument or from the
+* operating system, while preserving useful details such as the module, method,
+* path, descriptor, description, and original cause when available.
+*
+* @stability unstable
+* @since 4.0.0
+*/
+var TypeId$4 = "~effect/PlatformError";
+/**
+* Error data for an invalid argument passed to a platform API.
+*
+* **When to use**
+*
+* Use when you need to model caller input rejected before a platform operation
+* runs, including invalid-argument reason data.
+*
+* **Details**
+*
+* The error records the module and method that rejected the argument, with an
+* optional description and cause. It is usually wrapped in `PlatformError`.
+*
+* @see {@link badArgument} for creating a wrapped `PlatformError` whose reason is `BadArgument`
+* @see {@link SystemError} for failures reported by the host platform or operating system
+* @see {@link PlatformError} for the wrapper used by most platform APIs
+*
+* @stability unstable
+* @category errors
+* @since 4.0.0
+*/
+var BadArgument = class extends (/*#__PURE__*/ TaggedError("BadArgument")) {
+	/**
+	* Formats the module, method, and optional description that rejected the argument.
+	*
+	* **When to use**
+	*
+	* Use to read the formatted error message for a rejected platform argument.
+	*
+	* @since 4.0.0
+	*/
+	get message() {
+		return `${this.module}.${this.method}${this.description ? `: ${this.description}` : ""}`;
+	}
+};
+/**
+* Error data for a platform or system operation failure.
+*
+* **When to use**
+*
+* Use when you need normalized reason data for a platform or system operation
+* failure, including the operation details.
+*
+* **Details**
+*
+* The error records a normalized `_tag`, the module and method that failed,
+* and optional details such as the syscall, path or descriptor, description,
+* and original cause. It is usually wrapped in `PlatformError`.
+*
+* @see {@link systemError} for creating the usual `PlatformError` wrapper from this reason data
+* @see {@link BadArgument} for platform API failures caused by rejected caller input before an operation runs
+* @see {@link SystemErrorTag} for the normalized tag values stored in `_tag`
+*
+* @stability unstable
+* @category errors
+* @since 4.0.0
+*/
+var SystemError = class extends Error$1 {
+	/**
+	* Formats the normalized system error tag with operation and path details.
+	*
+	* **When to use**
+	*
+	* Use to read the formatted error message for a normalized system failure.
+	*
+	* @since 4.0.0
+	*/
+	get message() {
+		return `${this._tag}: ${this.module}.${this.method}${this.pathOrDescriptor !== void 0 ? ` (${this.pathOrDescriptor})` : ""}${this.description ? `: ${this.description}` : ""}`;
+	}
+};
+/**
+* Tagged error used by platform APIs to report either invalid arguments or
+* system-level failures.
+*
+* **When to use**
+*
+* Use as the shared error type for platform APIs that expose invalid arguments
+* and host or operating-system failures through a single `Effect` error
+* channel.
+*
+* **Details**
+*
+* The `reason` field contains the underlying `BadArgument` or `SystemError`.
+* When that reason has a cause, the cause is preserved on the wrapper.
+*
+* @see {@link BadArgument} for invalid inputs rejected before an operation runs
+* @see {@link SystemError} for failures reported by the host platform or operating system
+* @see {@link badArgument} for creating this wrapper from rejected caller input
+* @see {@link systemError} for creating this wrapper from a host or operating-system failure
+*
+* @stability unstable
+* @category errors
+* @since 4.0.0
+*/
+var PlatformError = class extends (/*#__PURE__*/ TaggedError("PlatformError")) {
+	constructor(reason) {
+		if ("cause" in reason) super({
+			reason,
+			cause: reason.cause
+		});
+		else super({ reason });
+	}
+	/**
+	* Marks this value as a platform error wrapper for runtime guards.
+	*
+	* **When to use**
+	*
+	* Use to identify `PlatformError` values through their runtime type marker.
+	*
+	* @since 4.0.0
+	*/
+	[TypeId$4] = TypeId$4;
+	get message() {
+		return this.reason.message;
+	}
+};
+/**
+* Creates a `PlatformError` whose reason is a `SystemError`.
+*
+* **When to use**
+*
+* Use to adapt an operating-system or platform failure into the normalized
+* platform error model.
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var systemError = (options) => new PlatformError(new SystemError(options));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stream.js
+var TypeId$3 = "~effect/Stream";
+var streamVariance = {
+	_R: identity,
+	_E: identity,
+	_A: identity
+};
+var Stream = function(channel) {
+	this.channel = channel;
+};
+Stream.prototype = {
+	[TypeId$3]: streamVariance,
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+/** @internal */
+var fromChannel$1 = (channel) => new Stream(channel);
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Sink.js
+var TypeId$2 = "~effect/Sink";
+var sinkVariance = {
+	_A: identity,
+	_In: identity,
+	_L: identity,
+	_E: identity,
+	_R: identity
+};
+var SinkProto = {
+	[TypeId$2]: sinkVariance,
+	pipe() {
+		return pipeArguments(this, arguments);
+	}
+};
+/**
+* Creates a `Sink` from a low-level transform function.
+*
+* **Details**
+*
+* The transform receives the upstream pull of non-empty input arrays and the
+* active scope, and returns an effect that completes with the sink's `End`
+* value.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromTransform = (transform) => {
+	const self = Object.create(SinkProto);
+	self.transform = transform;
+	return self;
+};
+/**
+* Creates a sink that ignores upstream input and completes from an effect that
+* already returns an `End`.
+*
+* **When to use**
+*
+* Use when you need to create a sink from an effect that returns both the sink
+* result value and optional leftovers.
+*
+* @stability stable
+* @category constructors
+* @since 4.0.0
+*/
+var fromEffectEnd = (effect) => fromTransform(() => effect);
+/**
+* A sink that always fails with the specified error.
+*
+* **Example** (Failing with an error)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit, Sink, Stream } from "effect"
+*
+* // Create a sink that always fails
+* const sink = Sink.fail("Sink failed")
+*
+* // Use it with a stream
+* const stream = Stream.make(1, 2, 3)
+* await Effect.runPromiseExit(Stream.run(stream, sink)) // => Exit.fail("Sink failed")
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var fail$1 = (e) => fromEffectEnd(fail$3(e));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Stream.js
+/**
+* Creates a stream from a array-emitting `Channel`.
+*
+* **Example** (Creating a stream from an array-emitting channel)
+*
+* ```ts import.meta.vitest
+* import { Channel, Effect, Stream } from "effect"
+*
+* const channel = Channel.succeed([1, 2, 3] as const)
+* const stream = Stream.fromChannel(channel)
+* await Effect.runPromise(Stream.runCollect(stream)) // => [1, 2, 3]
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var fromChannel = fromChannel$1;
+/**
+* Terminates with the specified error.
+*
+* **Example** (Failing a stream)
+*
+* ```ts import.meta.vitest
+* import { Effect, Exit, Stream } from "effect"
+*
+* await Effect.runPromise(Effect.exit(Stream.runCollect(Stream.fail("Uh oh!")))) // => Exit.fail("Uh oh!")
+* ```
+*
+* @stability stable
+* @category constructors
+* @since 2.0.0
+*/
+var fail = (error) => fromChannel(fail$2(error));
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/FileSystem.js
+var TypeId$1 = "~effect/FileSystem";
+/**
+* Service tag for platform file-system operations.
+*
+* **When to use**
+*
+* Use to access or provide operations for files, directories, permissions,
+* streams, and sinks through the Effect context.
+*
+* **Details**
+*
+* This key is used to provide and access the FileSystem service in the Effect context.
+*
+* **Example** (Accessing and providing FileSystem)
+*
+* ```ts import.meta.vitest
+* import { Effect, FileSystem } from "effect"
+*
+* const customFs = FileSystem.makeNoop({
+*   exists: () => Effect.succeed(true),
+*   readFileString: () => Effect.succeed("contents")
+* })
+*
+* // Access the FileSystem service
+* const program = Effect.gen(function*() {
+*   const fs = yield* FileSystem.FileSystem
+*
+*   const exists = yield* fs.exists("./data.txt")
+*   return exists ? yield* fs.readFileString("./data.txt") : undefined
+* })
+*
+* const withCustomFs = Effect.provideService(
+*   program,
+*   FileSystem.FileSystem,
+*   customFs
+* )
+* Effect.runSync(withCustomFs) // => "contents"
+* ```
+*
+* @stability unstable
+* @category services
+* @since 4.0.0
+*/
+var FileSystem = /*#__PURE__*/ Service("effect/FileSystem");
+var notFound = (method, path) => systemError({
+	module: "FileSystem",
+	method,
+	_tag: "NotFound",
+	description: "No such file or directory",
+	pathOrDescriptor: path
+});
+/**
+* Creates a stub `FileSystem` implementation for tests.
+*
+* **Details**
+*
+* By default, `exists` returns `false`, `remove` succeeds, many file operations
+* fail with `PlatformError` `NotFound`, and temporary-directory/file operations
+* die as not implemented. Pass method overrides to provide the behavior needed
+* by a specific test without touching the real file system.
+*
+* **Example** (Creating a no-op FileSystem)
+*
+* ```ts import.meta.vitest
+* import { Effect, FileSystem, PlatformError } from "effect"
+*
+* // Create a test filesystem that only allows reading specific files
+* const testFs = FileSystem.makeNoop({
+*   readFileString: (path) => {
+*     if (path === "test-config.json") {
+*       return Effect.succeed("{\"test\": true}")
+*     }
+*     return Effect.fail(
+*       PlatformError.systemError({
+*         _tag: "NotFound",
+*         module: "FileSystem",
+*         method: "readFileString",
+*         description: "File not found",
+*         pathOrDescriptor: path
+*       })
+*     )
+*   },
+*   exists: (path) => Effect.succeed(path === "test-config.json")
+* })
+*
+* // Use in tests
+* const program = Effect.gen(function*() {
+*   const content = yield* testFs.readFileString("test-config.json")
+*   return content
+* })
+*
+* // Test with the no-op filesystem
+* const testProgram = Effect.provideService(
+*   program,
+*   FileSystem.FileSystem,
+*   testFs
+* )
+* Effect.runSync(testProgram) // => "{\"test\": true}"
+* ```
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var makeNoop = (fileSystem) => FileSystem.of({
+	[TypeId$1]: TypeId$1,
+	access(path) {
+		return fail$3(notFound("access", path));
+	},
+	chmod(path) {
+		return fail$3(notFound("chmod", path));
+	},
+	chown(path) {
+		return fail$3(notFound("chown", path));
+	},
+	copy(path) {
+		return fail$3(notFound("copy", path));
+	},
+	copyFile(path) {
+		return fail$3(notFound("copyFile", path));
+	},
+	glob(_, options) {
+		return fail$3(notFound("glob", options?.root ?? "."));
+	},
+	exists() {
+		return succeed(false);
+	},
+	link(path) {
+		return fail$3(notFound("link", path));
+	},
+	lstat(path) {
+		return fail$3(notFound("lstat", path));
+	},
+	makeDirectory() {
+		return die("not implemented");
+	},
+	makeTempDirectory() {
+		return die("not implemented");
+	},
+	makeTempDirectoryScoped() {
+		return die("not implemented");
+	},
+	makeTempFile() {
+		return die("not implemented");
+	},
+	makeTempFileScoped() {
+		return die("not implemented");
+	},
+	open(path) {
+		return fail$3(notFound("open", path));
+	},
+	readDirectory(path) {
+		return fail$3(notFound("readDirectory", path));
+	},
+	readDirectoryEntries(path) {
+		return fail$3(notFound("readDirectoryEntries", path));
+	},
+	readFile(path) {
+		return fail$3(notFound("readFile", path));
+	},
+	readFileString(path) {
+		return fail$3(notFound("readFileString", path));
+	},
+	readLink(path) {
+		return fail$3(notFound("readLink", path));
+	},
+	realPath(path) {
+		return fail$3(notFound("realPath", path));
+	},
+	remove() {
+		return void_;
+	},
+	rename(oldPath) {
+		return fail$3(notFound("rename", oldPath));
+	},
+	sink(path) {
+		return fail$1(notFound("sink", path));
+	},
+	stat(path) {
+		return fail$3(notFound("stat", path));
+	},
+	stream(path) {
+		return fail(notFound("stream", path));
+	},
+	symlink(fromPath) {
+		return fail$3(notFound("symlink", fromPath));
+	},
+	truncate(path) {
+		return fail$3(notFound("truncate", path));
+	},
+	utimes(path) {
+		return fail$3(notFound("utimes", path));
+	},
+	watch(path) {
+		return fail(notFound("watch", path));
+	},
+	writeFile(path) {
+		return fail$3(notFound("writeFile", path));
+	},
+	writeFileString(path) {
+		return fail$3(notFound("writeFileString", path));
+	},
+	...fileSystem
+});
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Path.js
+/**
+* Provides path operations through the Effect environment.
+*
+* The `Path` service works with file system paths without tying code to one
+* concrete platform module. It exposes common operations such as joining,
+* normalizing, parsing, formatting, resolving, and converting paths to or from
+* file URLs. This module includes the service interface, parsed path type,
+* service tag, runtime marker, and built-in POSIX path layer.
+*
+* @stability unstable
+* @since 4.0.0
+*/
+/**
+* Runtime type identifier used to mark implementations of the `Path` service.
+*
+* **Details**
+*
+* The marker is the exact string stored on `Path` service implementations.
+* Most code should depend on the `Path` service instead of inspecting this
+* value directly.
+*
+* @see {@link layer} for the built-in POSIX `Path` service layer
+*
+* @stability unstable
+* @category type IDs
+* @since 4.0.0
+*/
+var TypeId = "~effect/Path";
+/**
+* Service tag for accessing the current `Path` implementation.
+*
+* **When to use**
+*
+* Use when you need path operations supplied by an effect's environment.
+*
+* **Example** (Providing a custom Path service)
+*
+* ```ts import.meta.vitest
+* import { Effect, Layer, Path } from "effect"
+*
+* // Create a custom path implementation
+* const customPath = Path.make({
+*   sep: "/",
+*   basename: (path: string, suffix?: string) => {
+*     const base = path.split("/").pop() || ""
+*     return suffix && base.endsWith(suffix)
+*       ? base.slice(0, -suffix.length)
+*       : base
+*   },
+*   dirname: (path: string) => path.split("/").slice(0, -1).join("/") || "/",
+*   extname: (path: string) => {
+*     const match = path.match(/\.[^.]*$/)
+*     return match ? match[0] : ""
+*   },
+*   format: (pathObject) => {
+*     const dir = pathObject.dir || ""
+*     const name = pathObject.name || ""
+*     const ext = pathObject.ext || ""
+*     return dir ? `${dir}/${name}${ext}` : `${name}${ext}`
+*   },
+*   fromFileUrl: (url: URL) => Effect.succeed(url.pathname),
+*   isAbsolute: (path: string) => path.startsWith("/"),
+*   join: (...paths: ReadonlyArray<string>) => paths.join("/"),
+*   normalize: (path: string) => path.replace(/\/+/g, "/"),
+*   parse: (path: string) => ({
+*     root: path.startsWith("/") ? "/" : "",
+*     dir: path.split("/").slice(0, -1).join("/") || "/",
+*     base: path.split("/").pop() || "",
+*     ext: path.match(/\.[^.]*$/)?.[0] || "",
+*     name: path.split("/").pop()?.replace(/\.[^.]*$/, "") || ""
+*   }),
+*   relative: (from: string, to: string) => to.replace(from, ""),
+*   resolve: (...pathSegments: ReadonlyArray<string>) => pathSegments.join("/"),
+*   toFileUrl: (path: string) => Effect.succeed(new URL(`file://${path}`)),
+*   toNamespacedPath: (path: string) => path
+* })
+*
+* // Provide the path service
+* const customPathLayer = Layer.succeed(Path.Path)(customPath)
+*
+* const program = Effect.gen(function*() {
+*   const path = yield* Path.Path
+*   return path.join("home", "user", "file.txt")
+* })
+*
+* // Run with custom path implementation
+* Effect.runSync(Effect.provide(program, customPathLayer)) // => "home/user/file.txt"
+* ```
+*
+* @stability unstable
+* @category services
+* @since 4.0.0
+*/
+var Path = /*#__PURE__*/ Service("effect/Path");
+/**
+* Creates a `Path` service from platform path operations.
+*
+* **When to use**
+*
+* Use to build a `Path` implementation, such as a platform layer or a test
+* double, without implementing the operations that can be derived from the
+* others.
+*
+* **Details**
+*
+* Adds the `Path` type marker and derives `resolveWithin` from the provided
+* `parse`, `resolve`, `relative`, `isAbsolute`, and `sep`, so containment
+* follows the same platform rules as those operations.
+*
+* @see {@link layer} for the built-in POSIX `Path` service layer
+*
+* @stability unstable
+* @category constructors
+* @since 4.0.0
+*/
+var make = (impl) => Path.of({
+	...impl,
+	[TypeId]: TypeId,
+	resolveWithin(root, input) {
+		if (impl.parse(input).root !== "") return none();
+		const base = impl.resolve(root);
+		const candidate = impl.resolve(base, input);
+		const relative = impl.relative(base, candidate);
+		return relative === ".." || relative.startsWith(`..${impl.sep}`) || impl.isAbsolute(relative) ? none() : some(candidate);
+	}
+});
+/**
+* The following functions are adapted from the Node.js source code:
+* https://github.com/nodejs/node/blob/main/lib/internal/url.js
+*
+* The following license applies to these functions:
+* - MIT
+*/
+function normalizeStringPosix(path, allowAboveRoot) {
+	let res = "";
+	let lastSegmentLength = 0;
+	let lastSlash = -1;
+	let dots = 0;
+	let code;
+	for (let i = 0; i <= path.length; ++i) {
+		if (i < path.length) code = path.charCodeAt(i);
+		else if (code === 47) break;
+		else code = 47;
+		if (code === 47) {
+			if (lastSlash === i - 1 || dots === 1) {} else if (lastSlash !== i - 1 && dots === 2) {
+				if (res.length < 2 || lastSegmentLength !== 2 || res.charCodeAt(res.length - 1) !== 46 || res.charCodeAt(res.length - 2) !== 46) {
+					if (res.length > 2) {
+						const lastSlashIndex = res.lastIndexOf("/");
+						if (lastSlashIndex !== res.length - 1) {
+							if (lastSlashIndex === -1) {
+								res = "";
+								lastSegmentLength = 0;
+							} else {
+								res = res.slice(0, lastSlashIndex);
+								lastSegmentLength = res.length - 1 - res.lastIndexOf("/");
+							}
+							lastSlash = i;
+							dots = 0;
+							continue;
+						}
+					} else if (res.length === 2 || res.length === 1) {
+						res = "";
+						lastSegmentLength = 0;
+						lastSlash = i;
+						dots = 0;
+						continue;
+					}
+				}
+				if (allowAboveRoot) {
+					if (res.length > 0) res += "/..";
+					else res = "..";
+					lastSegmentLength = 2;
+				}
+			} else {
+				if (res.length > 0) res += "/" + path.slice(lastSlash + 1, i);
+				else res = path.slice(lastSlash + 1, i);
+				lastSegmentLength = i - lastSlash - 1;
+			}
+			lastSlash = i;
+			dots = 0;
+		} else if (code === 46 && dots !== -1) ++dots;
+		else dots = -1;
+	}
+	return res;
+}
+function formatExt(ext) {
+	if (!ext) return "";
+	return ext.startsWith(".") ? ext : `.${ext}`;
+}
+function _format(sep, pathObject) {
+	const dir = pathObject.dir || pathObject.root;
+	const base = pathObject.base || (pathObject.name || "") + formatExt(pathObject.ext);
+	if (!dir) return base;
+	if (dir === pathObject.root) return dir + base;
+	return dir + sep + base;
+}
+function fromFileUrl(url) {
+	if (url.protocol !== "file:") return fail$3(new BadArgument({
+		module: "Path",
+		method: "fromFileUrl",
+		description: "URL must be of scheme file"
+	}));
+	else if (url.hostname !== "") return fail$3(new BadArgument({
+		module: "Path",
+		method: "fromFileUrl",
+		description: "Invalid file URL host"
+	}));
+	const pathname = url.pathname;
+	for (let n = 0; n < pathname.length; n++) if (pathname[n] === "%") {
+		const third = pathname.codePointAt(n + 2) | 32;
+		if (pathname[n + 1] === "2" && third === 102) return fail$3(new BadArgument({
+			module: "Path",
+			method: "fromFileUrl",
+			description: "must not include encoded / characters"
+		}));
+	}
+	return try_({
+		try: () => decodeURIComponent(pathname),
+		catch: (cause) => new BadArgument({
+			module: "Path",
+			method: "fromFileUrl",
+			cause
+		})
+	});
+}
+var resolve = function resolve() {
+	let resolvedPath = "";
+	let resolvedAbsolute = false;
+	let cwd = void 0;
+	for (let i = arguments.length - 1; i >= -1 && !resolvedAbsolute; i--) {
+		let path;
+		if (i >= 0) path = arguments[i];
+		else {
+			const process = globalThis.process;
+			if (cwd === void 0 && "process" in globalThis && typeof process === "object" && process !== null && typeof process.cwd === "function") cwd = process.cwd();
+			path = cwd;
+		}
+		if (path.length === 0) continue;
+		resolvedPath = path + "/" + resolvedPath;
+		resolvedAbsolute = path.charCodeAt(0) === 47;
+	}
+	resolvedPath = normalizeStringPosix(resolvedPath, !resolvedAbsolute);
+	if (resolvedAbsolute) {
+		if (resolvedPath.length > 0) return "/" + resolvedPath;
+		else return "/";
+	} else if (resolvedPath.length > 0) return resolvedPath;
+	else return ".";
+};
+var CHAR_FORWARD_SLASH = 47;
+function toFileUrl(filepath) {
+	const outURL = new URL("file://");
+	let resolved = resolve(filepath);
+	if (filepath.charCodeAt(filepath.length - 1) === CHAR_FORWARD_SLASH && resolved[resolved.length - 1] !== "/") resolved += "/";
+	outURL.pathname = encodePathChars(resolved);
+	return succeed(outURL);
+}
+var percentRegExp = /%/g;
+var backslashRegExp = /\\/g;
+var newlineRegExp = /\n/g;
+var carriageReturnRegExp = /\r/g;
+var tabRegExp = /\t/g;
+function encodePathChars(filepath) {
+	if (filepath.includes("%")) filepath = filepath.replace(percentRegExp, "%25");
+	if (filepath.includes("\\")) filepath = filepath.replace(backslashRegExp, "%5C");
+	if (filepath.includes("\n")) filepath = filepath.replace(newlineRegExp, "%0A");
+	if (filepath.includes("\r")) filepath = filepath.replace(carriageReturnRegExp, "%0D");
+	if (filepath.includes("	")) filepath = filepath.replace(tabRegExp, "%09");
+	return filepath;
+}
+var posixImpl = /*#__PURE__*/ make({
+	resolve,
+	normalize(path) {
+		if (path.length === 0) return ".";
+		const isAbsolute = path.charCodeAt(0) === 47;
+		const trailingSeparator = path.charCodeAt(path.length - 1) === 47;
+		path = normalizeStringPosix(path, !isAbsolute);
+		if (path.length === 0 && !isAbsolute) path = ".";
+		if (path.length > 0 && trailingSeparator) path += "/";
+		if (isAbsolute) return "/" + path;
+		return path;
+	},
+	isAbsolute(path) {
+		return path.length > 0 && path.charCodeAt(0) === 47;
+	},
+	join() {
+		if (arguments.length === 0) return ".";
+		let joined;
+		for (let i = 0; i < arguments.length; ++i) {
+			const arg = arguments[i];
+			if (arg.length > 0) {
+				if (joined === void 0) joined = arg;
+				else joined += "/" + arg;
+			}
+		}
+		if (joined === void 0) return ".";
+		return posixImpl.normalize(joined);
+	},
+	relative(from, to) {
+		if (from === to) return "";
+		from = posixImpl.resolve(from);
+		to = posixImpl.resolve(to);
+		if (from === to) return "";
+		let fromStart = 1;
+		for (; fromStart < from.length; ++fromStart) if (from.charCodeAt(fromStart) !== 47) break;
+		const fromEnd = from.length;
+		const fromLen = fromEnd - fromStart;
+		let toStart = 1;
+		for (; toStart < to.length; ++toStart) if (to.charCodeAt(toStart) !== 47) break;
+		const toLen = to.length - toStart;
+		const length = fromLen < toLen ? fromLen : toLen;
+		let lastCommonSep = -1;
+		let i = 0;
+		for (; i <= length; ++i) {
+			if (i === length) {
+				if (toLen > length) {
+					if (to.charCodeAt(toStart + i) === 47) return to.slice(toStart + i + 1);
+					else if (i === 0) return to.slice(toStart + i);
+				} else if (fromLen > length) {
+					if (from.charCodeAt(fromStart + i) === 47) lastCommonSep = i;
+					else if (i === 0) lastCommonSep = 0;
+				}
+				break;
+			}
+			const fromCode = from.charCodeAt(fromStart + i);
+			if (fromCode !== to.charCodeAt(toStart + i)) break;
+			else if (fromCode === 47) lastCommonSep = i;
+		}
+		let out = "";
+		for (i = fromStart + lastCommonSep + 1; i <= fromEnd; ++i) if (i === fromEnd || from.charCodeAt(i) === 47) {
+			if (out.length === 0) out += "..";
+			else out += "/..";
+		}
+		if (out.length > 0) return out + to.slice(toStart + lastCommonSep);
+		else {
+			toStart += lastCommonSep;
+			if (to.charCodeAt(toStart) === 47) ++toStart;
+			return to.slice(toStart);
+		}
+	},
+	dirname(path) {
+		if (path.length === 0) return ".";
+		let code = path.charCodeAt(0);
+		const hasRoot = code === 47;
+		let end = -1;
+		let matchedSlash = true;
+		for (let i = path.length - 1; i >= 1; --i) {
+			code = path.charCodeAt(i);
+			if (code === 47) {
+				if (!matchedSlash) {
+					end = i;
+					break;
+				}
+			} else matchedSlash = false;
+		}
+		if (end === -1) return hasRoot ? "/" : ".";
+		if (hasRoot && end === 1) return "//";
+		return path.slice(0, end);
+	},
+	basename(path, ext) {
+		let start = 0;
+		let end = -1;
+		let matchedSlash = true;
+		let i;
+		if (ext !== void 0 && ext.length > 0 && ext.length <= path.length) {
+			if (ext.length === path.length && ext === path) return "";
+			let extIdx = ext.length - 1;
+			let firstNonSlashEnd = -1;
+			for (i = path.length - 1; i >= 0; --i) {
+				const code = path.charCodeAt(i);
+				if (code === 47) {
+					if (!matchedSlash) {
+						start = i + 1;
+						break;
+					}
+				} else {
+					if (firstNonSlashEnd === -1) {
+						matchedSlash = false;
+						firstNonSlashEnd = i + 1;
+					}
+					if (extIdx >= 0) {
+						if (code === ext.charCodeAt(extIdx)) {
+							if (--extIdx === -1) end = i;
+						} else {
+							extIdx = -1;
+							end = firstNonSlashEnd;
+						}
+					}
+				}
+			}
+			if (start === end) end = firstNonSlashEnd;
+			else if (end === -1) end = path.length;
+			return path.slice(start, end);
+		} else {
+			for (i = path.length - 1; i >= 0; --i) if (path.charCodeAt(i) === 47) {
+				if (!matchedSlash) {
+					start = i + 1;
+					break;
+				}
+			} else if (end === -1) {
+				matchedSlash = false;
+				end = i + 1;
+			}
+			if (end === -1) return "";
+			return path.slice(start, end);
+		}
+	},
+	extname(path) {
+		let startDot = -1;
+		let startPart = 0;
+		let end = -1;
+		let matchedSlash = true;
+		let preDotState = 0;
+		for (let i = path.length - 1; i >= 0; --i) {
+			const code = path.charCodeAt(i);
+			if (code === 47) {
+				if (!matchedSlash) {
+					startPart = i + 1;
+					break;
+				}
+				continue;
+			}
+			if (end === -1) {
+				matchedSlash = false;
+				end = i + 1;
+			}
+			if (code === 46) {
+				if (startDot === -1) startDot = i;
+				else if (preDotState !== 1) preDotState = 1;
+			} else if (startDot !== -1) preDotState = -1;
+		}
+		if (startDot === -1 || end === -1 || preDotState === 0 || preDotState === 1 && startDot === end - 1 && startDot === startPart + 1) return "";
+		return path.slice(startDot, end);
+	},
+	format: function format(pathObject) {
+		if (pathObject === null || typeof pathObject !== "object") throw new TypeError("The \"pathObject\" argument must be of type Object. Received type " + typeof pathObject);
+		return _format("/", pathObject);
+	},
+	parse(path) {
+		const ret = {
+			root: "",
+			dir: "",
+			base: "",
+			ext: "",
+			name: ""
+		};
+		if (path.length === 0) return ret;
+		let code = path.charCodeAt(0);
+		const isAbsolute = code === 47;
+		let start;
+		if (isAbsolute) {
+			ret.root = "/";
+			start = 1;
+		} else start = 0;
+		let startDot = -1;
+		let startPart = 0;
+		let end = -1;
+		let matchedSlash = true;
+		let i = path.length - 1;
+		let preDotState = 0;
+		for (; i >= start; --i) {
+			code = path.charCodeAt(i);
+			if (code === 47) {
+				if (!matchedSlash) {
+					startPart = i + 1;
+					break;
+				}
+				continue;
+			}
+			if (end === -1) {
+				matchedSlash = false;
+				end = i + 1;
+			}
+			if (code === 46) {
+				if (startDot === -1) startDot = i;
+				else if (preDotState !== 1) preDotState = 1;
+			} else if (startDot !== -1) preDotState = -1;
+		}
+		if (startDot === -1 || end === -1 || preDotState === 0 || preDotState === 1 && startDot === end - 1 && startDot === startPart + 1) {
+			if (end !== -1) {
+				if (startPart === 0 && isAbsolute) ret.base = ret.name = path.slice(1, end);
+				else ret.base = ret.name = path.slice(startPart, end);
+			}
+		} else {
+			if (startPart === 0 && isAbsolute) {
+				ret.name = path.slice(1, startDot);
+				ret.base = path.slice(1, end);
+			} else {
+				ret.name = path.slice(startPart, startDot);
+				ret.base = path.slice(startPart, end);
+			}
+			ret.ext = path.slice(startDot, end);
+		}
+		if (startPart > 0) ret.dir = path.slice(0, startPart - 1);
+		else if (isAbsolute) ret.dir = "/";
+		return ret;
+	},
+	sep: "/",
+	fromFileUrl,
+	toFileUrl,
+	toNamespacedPath: identity
+});
+/**
+* Layer that provides the built-in POSIX `Path` implementation.
+*
+* **When to use**
+*
+* Use when you need an effect that requires the `Path` service to run with the
+* built-in POSIX path implementation.
+*
+* **Details**
+*
+* The layer provides a static service whose separator is `/` and whose
+* operations use POSIX path semantics.
+*
+* @see {@link Path} for accessing the `Path` service from an effect
+*
+* @stability unstable
+* @category layers
+* @since 4.0.0
+*/
+var layer = /*#__PURE__*/ succeed$1(Path)(posixImpl);
+// ../../packages/shared/src/node/effect-filesystem.ts
+var toSystemError = (method, pathOrDescriptor, cause, tag = "Unknown") => {
+	const code = cause?.code;
+	return systemError({
+		_tag: code === "ENOENT" ? "NotFound" : code === "EACCES" || code === "EPERM" ? "PermissionDenied" : code === "EEXIST" ? "AlreadyExists" : tag,
+		module: "FileSystem",
+		method,
+		pathOrDescriptor,
+		description: cause instanceof Error ? cause.message : String(cause),
+		cause
+	});
+};
+var makeFileInfo = (type, sizeBytes, mtimeMs = Date.now()) => ({
+	type,
+	mtime: some(new Date(mtimeMs)),
+	atime: some(new Date(mtimeMs)),
+	birthtime: some(new Date(mtimeMs)),
+	dev: 0n,
+	ino: none(),
+	mode: type === "Directory" ? 493 : 420,
+	nlink: some(1n),
+	uid: none(),
+	gid: none(),
+	rdev: none(),
+	size: bytes(sizeBytes),
+	blksize: none(),
+	blocks: none()
+});
+mergeAll(succeed$1(FileSystem, makeNoop({
+	exists: (p) => promise(() => node_fs_promises.default.access(p).then(() => true).catch(() => false)),
+	readFile: (p) => tryPromise({
+		try: async () => new Uint8Array(await node_fs_promises.default.readFile(p)),
+		catch: (cause) => toSystemError("readFile", p, cause)
+	}),
+	readFileString: (p, encoding) => tryPromise({
+		try: () => node_fs_promises.default.readFile(p, { encoding: encoding ?? "utf8" }),
+		catch: (cause) => toSystemError("readFileString", p, cause)
+	}),
+	writeFile: (p, data) => tryPromise({
+		try: () => node_fs_promises.default.writeFile(p, data),
+		catch: (cause) => toSystemError("writeFile", p, cause)
+	}),
+	writeFileString: (p, data) => tryPromise({
+		try: () => node_fs_promises.default.writeFile(p, data, "utf8"),
+		catch: (cause) => toSystemError("writeFileString", p, cause)
+	}),
+	makeDirectory: (p, options) => tryPromise({
+		try: async () => {
+			await node_fs_promises.default.mkdir(p, {
+				recursive: options?.recursive ?? false,
+				...options?.mode !== void 0 ? { mode: options.mode } : {}
+			});
+		},
+		catch: (cause) => toSystemError("makeDirectory", p, cause)
+	}),
+	readDirectory: (p) => tryPromise({
+		try: () => node_fs_promises.default.readdir(p),
+		catch: (cause) => toSystemError("readDirectory", p, cause)
+	}),
+	remove: (p, options) => tryPromise({
+		try: () => node_fs_promises.default.rm(p, {
+			recursive: options?.recursive ?? false,
+			force: options?.force ?? false
+		}),
+		catch: (cause) => toSystemError("remove", p, cause)
+	}),
+	rename: (oldPath, newPath) => tryPromise({
+		try: () => node_fs_promises.default.rename(oldPath, newPath),
+		catch: (cause) => toSystemError("rename", oldPath, cause)
+	}),
+	realPath: (p) => tryPromise({
+		try: () => node_fs_promises.default.realpath(p),
+		catch: (cause) => toSystemError("realPath", p, cause)
+	}),
+	stat: (p) => tryPromise({
+		try: async () => {
+			const st = await node_fs_promises.default.stat(p);
+			return makeFileInfo(st.isDirectory() ? "Directory" : st.isSymbolicLink() ? "SymbolicLink" : "File", st.size, st.mtimeMs);
+		},
+		catch: (cause) => toSystemError("stat", p, cause)
+	})
+})), layer);
 // ../../packages/shared/src/node/desktop-chat-history.ts
+var toSyncFsError = (method, pathOrDescriptor, cause) => systemError({
+	_tag: cause?.code === "ENOENT" ? "NotFound" : "Unknown",
+	module: "FileSystem",
+	method,
+	pathOrDescriptor,
+	description: cause instanceof Error ? cause.message : String(cause),
+	cause
+});
+var syncStatOrNull = (p) => {
+	try {
+		return node_fs.default.statSync(p);
+	} catch {
+		return null;
+	}
+};
+var syncReadBytes = (p) => node_fs.default.readFileSync(p);
+mergeAll(succeed$1(FileSystem, makeNoop({
+	exists: (p) => sync(() => syncStatOrNull(p) !== null),
+	realPath: (p) => try_({
+		try: () => node_fs.default.realpathSync(p),
+		catch: (c) => toSyncFsError("realPath", p, c)
+	}),
+	stat: (p) => suspend(() => {
+		const st = syncStatOrNull(p);
+		if (!st) return fail$3(toSyncFsError("stat", p, /* @__PURE__ */ new Error(`ENOENT: ${p}`)));
+		return succeed({
+			type: st.isDirectory() ? "Directory" : st.isSymbolicLink() ? "SymbolicLink" : "File",
+			mtime: some(new Date(st.mtimeMs)),
+			atime: some(new Date(st.atimeMs)),
+			birthtime: some(new Date(st.birthtimeMs)),
+			dev: 0n,
+			ino: none(),
+			mode: st.mode,
+			nlink: some(BigInt(st.nlink)),
+			uid: none(),
+			gid: none(),
+			rdev: none(),
+			size: bytes(st.size),
+			blksize: none(),
+			blocks: none()
+		});
+	}),
+	readDirectory: (p) => try_({
+		try: () => node_fs.default.readdirSync(p),
+		catch: (c) => toSyncFsError("readDirectory", p, c)
+	}),
+	readFile: (p) => try_({
+		try: () => new Uint8Array(syncReadBytes(p)),
+		catch: (c) => toSyncFsError("readFile", p, c)
+	}),
+	readFileString: (p) => try_({
+		try: () => syncReadBytes(p).toString("utf8"),
+		catch: (c) => toSyncFsError("readFileString", p, c)
+	})
+})), layer);
 /**
 * Safe, opt-in, read-only local Desktop Chat History reader for OpenAgents
 * Project Coordinators and threads (`oa-desktop chats`).

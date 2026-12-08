@@ -29,6 +29,12 @@ const flagEnabled = (name: string): Config.Config<boolean> =>
     })
   )
 
+const flagEqualsOne = (name: string): Config.Config<boolean> =>
+  Config.String(name).pipe(
+    Config.withDefault(""),
+    Config.map((v) => v === "1")
+  )
+
 export interface DesktopMainEnvConfig {
   readonly apiOrigin: Option.Option<string>
   readonly convexUrl: Option.Option<string>
@@ -41,6 +47,9 @@ export interface DesktopMainEnvConfig {
   readonly openaiApiKey: Option.Option<Redacted.Redacted<string>>
   readonly anthropicApiKey: Option.Option<Redacted.Redacted<string>>
   readonly authToken: Option.Option<Redacted.Redacted<string>>
+  readonly ergoApiKey: Option.Option<Redacted.Redacted<string>>
+  readonly subqApiKey: Option.Option<Redacted.Redacted<string>>
+  readonly subqBaseUrl: Option.Option<string>
 }
 
 export const desktopMainEnvConfig: Config.Config<DesktopMainEnvConfig> = Config.all({
@@ -54,10 +63,13 @@ export const desktopMainEnvConfig: Config.Config<DesktopMainEnvConfig> = Config.
   geminiApiKey: optRedacted("GEMINI_API_KEY"),
   openaiApiKey: optRedacted("OPENAI_API_KEY"),
   anthropicApiKey: optRedacted("ANTHROPIC_API_KEY"),
-  authToken: optRedacted("OA_AUTH_TOKEN")
+  authToken: optRedacted("OA_AUTH_TOKEN"),
+  ergoApiKey: optRedacted("OA_PSIONIC_ERGO_API_KEY"),
+  subqApiKey: optRedacted("SUBQ_API_KEY"),
+  subqBaseUrl: optString("SUBQ_BASE_URL")
 })
 
-const toEnvRecord = (env: NodeJS.ProcessEnv): Record<string, string> => {
+const toEnvRecord = (env: Readonly<Record<string, string | undefined>>): Record<string, string> => {
   const out: Record<string, string> = {}
   for (const [k, v] of Object.entries(env)) {
     if (typeof v === "string") out[k] = v
@@ -66,12 +78,94 @@ const toEnvRecord = (env: NodeJS.ProcessEnv): Record<string, string> => {
 }
 
 export const loadDesktopMainEnvConfigEffect = (
-  env: NodeJS.ProcessEnv = process.env
+  env: Readonly<Record<string, string | undefined>> = process.env
 ): Effect.Effect<DesktopMainEnvConfig> =>
   desktopMainEnvConfig
     .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
     .pipe(Effect.orDie)
 
 export const loadDesktopMainEnvConfig = (
-  env: NodeJS.ProcessEnv = process.env
+  env: Readonly<Record<string, string | undefined>> = process.env
 ): DesktopMainEnvConfig => Effect.runSync(loadDesktopMainEnvConfigEffect(env))
+
+// ---------------------------------------------------------------------------
+// Qwen4 Local Sidecar Env Config (#14544)
+// ---------------------------------------------------------------------------
+
+export interface Qwen4LocalEnvConfig {
+  readonly url: Option.Option<string>
+  readonly prefixCacheDir: Option.Option<string>
+  readonly bin: Option.Option<string>
+  readonly kernels: Option.Option<string>
+  readonly modelPath: Option.Option<string>
+  readonly modelDir: Option.Option<string>
+  readonly mtpPath: Option.Option<string>
+  readonly mmprojPath: Option.Option<string>
+  readonly chatTemplateFile: Option.Option<string>
+  readonly loraPath: Option.Option<string>
+  readonly cacheDir: Option.Option<string>
+  readonly repackCacheDir: Option.Option<string>
+  readonly psionicMaxSlots: Option.Option<string>
+}
+
+export const qwen4LocalEnvConfig: Config.Config<Qwen4LocalEnvConfig> = Config.all({
+  url: optString("OA_PSIONIC_QWEN4_URL"),
+  prefixCacheDir: optString("QWEN4_PREFIX_CACHE_DIR"),
+  bin: optString("OA_PSIONIC_QWEN4_BIN"),
+  kernels: optString("OA_PSIONIC_QWEN4_KERNELS"),
+  modelPath: optString("OA_PSIONIC_QWEN4_MODEL_PATH"),
+  modelDir: optString("OA_PSIONIC_QWEN4_MODEL_DIR"),
+  mtpPath: optString("OA_PSIONIC_QWEN4_MTP_PATH"),
+  mmprojPath: optString("OA_PSIONIC_QWEN4_MMPROJ_PATH"),
+  chatTemplateFile: optString("OA_PSIONIC_QWEN4_CHAT_TEMPLATE_FILE"),
+  loraPath: optString("OA_PSIONIC_QWEN4_LORA_PATH"),
+  cacheDir: optString("QWEN4_CACHE_DIR"),
+  repackCacheDir: optString("QWEN4_REPACK_CACHE_DIR"),
+  psionicMaxSlots: optString("PSIONIC_MAX_SLOTS")
+})
+
+export const loadQwen4LocalEnvConfigEffect = (
+  env: Readonly<Record<string, string | undefined>> = process.env
+): Effect.Effect<Qwen4LocalEnvConfig> =>
+  qwen4LocalEnvConfig
+    .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
+    .pipe(Effect.orDie)
+
+export const loadQwen4LocalEnvConfig = (
+  env: Readonly<Record<string, string | undefined>> = process.env
+): Qwen4LocalEnvConfig => Effect.runSync(loadQwen4LocalEnvConfigEffect(env))
+
+// ---------------------------------------------------------------------------
+// Desktop Window Scheme Env Config (#14544)
+// ---------------------------------------------------------------------------
+
+export interface DesktopWindowSchemeEnvConfig {
+  readonly channel: Option.Option<string>
+  readonly electronRendererUrl: Option.Option<string>
+  readonly webOrigin: Option.Option<string>
+  readonly desktopOffline: boolean
+  readonly desktopLiveWeb: boolean
+  readonly cloudOrigin: Option.Option<string>
+}
+
+export const desktopWindowSchemeEnvConfig: Config.Config<DesktopWindowSchemeEnvConfig> = Config.all({
+  channel: optString("OA_CHANNEL"),
+  electronRendererUrl: optString("ELECTRON_RENDERER_URL"),
+  webOrigin: optString("OA_WEB_ORIGIN"),
+  desktopOffline: flagEqualsOne("OA_DESKTOP_OFFLINE"),
+  desktopLiveWeb: flagEqualsOne("OA_DESKTOP_LIVE_WEB"),
+  cloudOrigin: optString("OA_CLOUD_ORIGIN")
+})
+
+export const loadDesktopWindowSchemeEnvConfigEffect = (
+  env: Readonly<Record<string, string | undefined>> = process.env
+): Effect.Effect<DesktopWindowSchemeEnvConfig> =>
+  desktopWindowSchemeEnvConfig
+    .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
+    .pipe(Effect.orDie)
+
+export const loadDesktopWindowSchemeEnvConfig = (
+  env: Readonly<Record<string, string | undefined>> = process.env
+): DesktopWindowSchemeEnvConfig => Effect.runSync(loadDesktopWindowSchemeEnvConfigEffect(env))
+
+export const getDesktopProcessEnv = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv => env

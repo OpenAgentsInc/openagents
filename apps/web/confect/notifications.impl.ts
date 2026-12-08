@@ -2,6 +2,7 @@ import { FunctionImpl, GroupImpl } from "@confect/server";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import refs from "./_generated/refs";
 import schema from "./_generated/schema";
@@ -26,7 +27,6 @@ import {
   buildLiveActivityAggregate,
   buildResolvedApnsAlertPayload,
   buildResolvedFcmMessagePayload,
-  DEFAULT_IOS_BUNDLE_ID,
   DEFAULT_NOTIFICATION_PREFERENCES,
   isAlertableTrigger,
   isTriggerAllowedByPreferences,
@@ -43,6 +43,10 @@ import {
   shouldUpdateLiveActivity,
 } from "./shared/notifications";
 import { scheduleNotificationTransition } from "./shared/notificationTrigger";
+import {
+  loadApnsPushEnvConfig,
+  loadFcmPushEnvConfig,
+} from "./shared/notificationsEnvConfig";
 import { MAINTENANCE_DELETE_BATCH_SIZE } from "./shared/schemas";
 
 type MobilePushDeviceDoc = typeof mobilePushDevicesTable.Doc.Type;
@@ -587,29 +591,20 @@ interface ApnsEnvConfig {
 }
 
 const readApnsEnvConfig = (): ApnsEnvConfig | null => {
-  const keyId = (process.env["OA_APNS_KEY_ID"] ?? "").trim();
-  const teamId = (process.env["OA_APNS_TEAM_ID"] ?? "").trim();
-  const privateKeyPem = (process.env["OA_APNS_PRIVATE_KEY"] ?? "").trim();
+  const cfg = loadApnsPushEnvConfig();
   if (
-    keyId.length === 0 ||
-    teamId.length === 0 ||
-    privateKeyPem.length === 0
+    Option.isNone(cfg.keyId) ||
+    Option.isNone(cfg.teamId) ||
+    Option.isNone(cfg.privateKeyPem)
   ) {
     return null;
   }
-  const defaultBundleId =
-    (process.env["OA_APNS_BUNDLE_ID"] ?? "").trim() || DEFAULT_IOS_BUNDLE_ID;
-  const rawEnv = (process.env["OA_APNS_ENVIRONMENT"] ?? "")
-    .trim()
-    .toLowerCase();
-  const defaultEnvironment: ApsEnvironment =
-    rawEnv === "sandbox" ? "sandbox" : "production";
   return {
-    keyId,
-    teamId,
-    privateKeyPem,
-    defaultBundleId,
-    defaultEnvironment,
+    keyId: cfg.keyId.value,
+    teamId: cfg.teamId.value,
+    privateKeyPem: Redacted.value(cfg.privateKeyPem.value),
+    defaultBundleId: cfg.defaultBundleId,
+    defaultEnvironment: cfg.defaultEnvironment,
   };
 };
 
@@ -619,12 +614,14 @@ interface FcmEnvConfig {
 }
 
 const readFcmEnvConfig = (): FcmEnvConfig | null => {
-  const projectId = (process.env["OA_FCM_PROJECT_ID"] ?? "").trim();
-  const accessToken = (process.env["OA_FCM_ACCESS_TOKEN"] ?? "").trim();
-  if (projectId.length === 0 || accessToken.length === 0) {
+  const cfg = loadFcmPushEnvConfig();
+  if (Option.isNone(cfg.projectId) || Option.isNone(cfg.accessToken)) {
     return null;
   }
-  return { projectId, accessToken };
+  return {
+    projectId: cfg.projectId.value,
+    accessToken: Redacted.value(cfg.accessToken.value),
+  };
 };
 
 const signApnsJwt = async (

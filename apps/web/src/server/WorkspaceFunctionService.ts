@@ -4,6 +4,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Context, Effect, Layer } from "effect"
+import { loadWorkspaceFunctionEnvConfig } from "./ServerEnvConfig.ts"
 import {
   type ActionEffectKind,
   type ActionScopeKind,
@@ -119,26 +120,27 @@ interface StoredScheduleDoc {
 const NODE_RUNNER_SOURCE = `
 import fs from "node:fs";
 import path from "node:path";
+import { env } from "node:process";
 import { pathToFileURL } from "node:url";
 
-const input = JSON.parse(fs.readFileSync(process.env.OA_FN_INPUT_FILE, "utf8"));
-const modUrl = pathToFileURL(path.resolve(process.env.OA_FN_MODULE_FILE)).href;
+const input = JSON.parse(fs.readFileSync(env.OA_FN_INPUT_FILE, "utf8"));
+const modUrl = pathToFileURL(path.resolve(env.OA_FN_MODULE_FILE)).href;
 const mod = await import(modUrl);
-const entryName = process.env.OA_FN_ENTRYPOINT || "handler";
+const entryName = env.OA_FN_ENTRYPOINT || "handler";
 const fn = mod[entryName] ?? mod.default;
 if (typeof fn !== "function") {
   throw new Error(\`Exported function '\${entryName}' not found.\`);
 }
 const result = await fn(input, {
-  functionId: process.env.OA_FUNCTION_ID,
-  runId: process.env.OA_FUNCTION_RUN_ID,
-  scope: process.env.OA_SCOPE,
-  scopeId: process.env.OA_SCOPE_ID,
-  controlPlaneOrigin: process.env.OA_CONTROL_PLANE_ORIGIN,
-  workloadToken: process.env.OA_WORKLOAD_TOKEN,
-  egressProxyUrl: process.env.OA_EGRESS_PROXY_URL
+  functionId: env.OA_FUNCTION_ID,
+  runId: env.OA_FUNCTION_RUN_ID,
+  scope: env.OA_SCOPE,
+  scopeId: env.OA_SCOPE_ID,
+  controlPlaneOrigin: env.OA_CONTROL_PLANE_ORIGIN,
+  workloadToken: env.OA_WORKLOAD_TOKEN,
+  egressProxyUrl: env.OA_EGRESS_PROXY_URL
 });
-fs.writeFileSync(process.env.OA_FN_OUTPUT_FILE, JSON.stringify(result === undefined ? null : result), "utf8");
+fs.writeFileSync(env.OA_FN_OUTPUT_FILE, JSON.stringify(result === undefined ? null : result), "utf8");
 `
 
 const PYTHON_RUNNER_SOURCE = `
@@ -187,7 +189,7 @@ const buildSanitizedFunctionEnv = (params: {
   readonly origin: string
   readonly workloadToken: string
 }): NodeJS.ProcessEnv => ({
-  PATH: process.env["PATH"] ?? "/usr/local/bin:/usr/bin:/bin",
+  PATH: loadWorkspaceFunctionEnvConfig().path,
   HOME: params.runDir,
   TMPDIR: params.runDir,
   LANG: "C.UTF-8",

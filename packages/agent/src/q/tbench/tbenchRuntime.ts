@@ -9,6 +9,12 @@ import { ByteSize, Duration, Effect, Fiber, FileSystem, Layer, Option, Path, Pla
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import { resolveExecutableOnSystem, resolveOpenAgentsHomeDir } from "./tbenchCatalog.ts"
+import {
+  buildAgentChildEnv,
+  getAgentProcessEnv,
+  loadTBenchRuntimeEnvConfig,
+  loadTBenchRuntimeEnvConfigEffect
+} from "../../agentEnvConfig.ts"
 import type {
   TBenchActiveContainerSession,
   TBenchProgressCallbacks,
@@ -95,10 +101,10 @@ const buildDockerEnv = (
   dockerHost: string | null,
   extraEnv?: Record<string, string>
 ): NodeJS.ProcessEnv => {
-  const base: NodeJS.ProcessEnv = {
-    ...process.env,
+  const envCfg = loadTBenchRuntimeEnvConfig()
+  const base: NodeJS.ProcessEnv = buildAgentChildEnv({
     PATH: [
-      process.env["PATH"] ?? "",
+      envCfg.path,
       "/opt/homebrew/bin",
       "/usr/local/bin",
       "/usr/bin",
@@ -108,7 +114,7 @@ const buildDockerEnv = (
       .filter(Boolean)
       .join(":"),
     ...extraEnv
-  }
+  })
   if (dockerHost && dockerHost.trim().length > 0) {
     base["DOCKER_HOST"] = dockerHost.trim()
     base["DOCKER_CONTEXT"] = "default"
@@ -154,7 +160,7 @@ export const runStreamingCommandEffect = (options: {
     try {
       child = spawn(options.bin, [...options.args], {
         cwd: options.cwd,
-        env: options.env ?? process.env,
+        ...(options.env !== undefined ? { env: options.env } : {}),
         stdio: ["pipe", "pipe", "pipe"]
       })
     } catch (err) {
@@ -272,14 +278,14 @@ export const runStreamingCommand = (options: {
   readonly onLine?: ((line: string) => void) | undefined
 }): Promise<SpawnCommandResult> => Effect.runPromise(runStreamingCommandEffect(options))
 
-export const resolveDockerBinary = (env: NodeJS.ProcessEnv = process.env): string | null =>
-  resolveExecutableOnSystem("docker", env, [
+export const resolveDockerBinary = (env?: NodeJS.ProcessEnv): string | null =>
+  resolveExecutableOnSystem("docker", getAgentProcessEnv(env), [
     "/Applications/Docker.app/Contents/Resources/bin",
     path.join(os.homedir(), ".rd", "bin")
   ])
 
-const resolveColimaBinary = (env: NodeJS.ProcessEnv = process.env): string | null =>
-  resolveExecutableOnSystem("colima", env)
+const resolveColimaBinary = (env?: NodeJS.ProcessEnv): string | null =>
+  resolveExecutableOnSystem("colima", getAgentProcessEnv(env))
 
 export interface DockerSocketCandidate {
   readonly host: string | null
@@ -326,10 +332,11 @@ const listVisibleSubdirsEffect = (
 
 export const discoverDockerSocketCandidatesEffect = (
   homeDir = os.homedir(),
-  env: NodeJS.ProcessEnv = process.env
+  env?: NodeJS.ProcessEnv
 ): Effect.Effect<ReadonlyArray<DockerSocketCandidate>, never, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function*() {
     const pathSvc = yield* Path.Path
+    const envCfg = yield* loadTBenchRuntimeEnvConfigEffect(env)
     const candidates: Array<DockerSocketCandidate> = []
     const seenHosts = new Set<string>()
 
@@ -340,19 +347,17 @@ export const discoverDockerSocketCandidatesEffect = (
       candidates.push({ host, label })
     }
 
-    const explicitHost = env["DOCKER_HOST"]?.trim()
-    if (explicitHost) {
-      pushHost(explicitHost, `env DOCKER_HOST (${explicitHost})`)
+    if (Option.isSome(envCfg.dockerHost)) {
+      pushHost(envCfg.dockerHost.value, `env DOCKER_HOST (${envCfg.dockerHost.value})`)
     }
 
     pushHost(`unix://${pathSvc.join(homeDir, ".docker", "run", "docker.sock")}`, "Docker Desktop")
     pushHost(`unix://${pathSvc.join(homeDir, ".orbstack", "run", "docker.sock")}`, "OrbStack")
     pushHost(`unix://${pathSvc.join(homeDir, ".rd", "docker.sock")}`, "Rancher Desktop")
 
-    const xdgRuntime = env["XDG_RUNTIME_DIR"]?.trim()
-    if (xdgRuntime) {
-      pushHost(`unix://${pathSvc.join(xdgRuntime, "docker.sock")}`, "Rootless Docker")
-      pushHost(`unix://${pathSvc.join(xdgRuntime, "podman", "podman.sock")}`, "Podman")
+    if (Option.isSome(envCfg.xdgRuntimeDir)) {
+      pushHost(`unix://${pathSvc.join(envCfg.xdgRuntimeDir.value, "docker.sock")}`, "Rootless Docker")
+      pushHost(`unix://${pathSvc.join(envCfg.xdgRuntimeDir.value, "podman", "podman.sock")}`, "Podman")
     }
     pushHost("unix:///var/run/docker.sock", "System Docker (/var/run/docker.sock)")
 
@@ -383,7 +388,7 @@ export const discoverDockerSocketCandidatesEffect = (
 
 export const discoverDockerSocketCandidates = (
   homeDir = os.homedir(),
-  env: NodeJS.ProcessEnv = process.env
+  env?: NodeJS.ProcessEnv
 ): ReadonlyArray<DockerSocketCandidate> =>
   Effect.runSync(
     discoverDockerSocketCandidatesEffect(homeDir, env).pipe(
@@ -458,7 +463,7 @@ const probeDockerDaemon = async (
 export const ensureTBenchContainerRuntime = async (
   progress?: TBenchProgressCallbacks,
   homeDir = os.homedir(),
-  env: NodeJS.ProcessEnv = process.env
+  env?: NodeJS.ProcessEnv
 ): Promise<TBenchRuntimeInfo> => {
   const stepId = "tbench-runtime"
   progress?.onStatus?.("Checking container runtime…", "Probing Docker / OrbStack / Colima sockets")

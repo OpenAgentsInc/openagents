@@ -1,5 +1,5 @@
 // Firm reason: 6 (Deterministic Effect v4 ManagedRuntime & Layer unit tests for Electron main without booting Electron #14507).
-import { Duration, Effect, Fiber, Layer, ManagedRuntime, Option, Redacted, Ref, Schema } from "effect"
+import { ConfigProvider, Duration, Effect, Fiber, Layer, ManagedRuntime, Option, Redacted, Ref, Schema } from "effect"
 import { TestClock } from "effect/testing"
 import { EventEmitter } from "node:events"
 import fs from "node:fs"
@@ -8,7 +8,14 @@ import path from "node:path"
 import { PassThrough } from "node:stream"
 import { afterEach, describe, expect, it } from "vitest"
 import { makeMemoryFileSystem } from "@openagentsinc/shared/node/effect-filesystem.ts"
-import { loadDesktopMainEnvConfig } from "./desktopEnvConfig.ts"
+import {
+  desktopMainEnvConfig,
+  desktopWindowSchemeEnvConfig,
+  loadDesktopMainEnvConfig,
+  loadDesktopWindowSchemeEnvConfig,
+  loadQwen4LocalEnvConfig,
+  qwen4LocalEnvConfig
+} from "./desktopEnvConfig.ts"
 import {
   canonicalExistingDirectoryEffect,
   readDesktopStateJsonEffect,
@@ -345,22 +352,90 @@ describe("Desktop Main Effect v4 ManagedRuntime & Services (#14507)", () => {
     expect(ticks).toBeGreaterThanOrEqual(1)
   })
 
-  it("loads DesktopMainEnvConfig with defaults and Config.Redacted secret masking (#14523)", () => {
+  it("loads DesktopMainEnvConfig, Qwen4LocalEnvConfig, and DesktopWindowSchemeEnvConfig via ConfigProvider.fromEnv({ env }) with Config.Redacted masking (#14523, #14544)", () => {
     const def = loadDesktopMainEnvConfig({})
     expect(def.skipPsionic).toBe(false)
     expect(def.smokeExit).toBe(false)
     expect(Option.isNone(def.authToken)).toBe(true)
+    expect(Option.isNone(def.ergoApiKey)).toBe(true)
+    expect(Option.isNone(def.subqApiKey)).toBe(true)
+    expect(Option.isNone(def.subqBaseUrl)).toBe(true)
 
-    const cfg = loadDesktopMainEnvConfig({
-      OA_SKIP_PSIONIC: "1",
-      OA_AUTH_TOKEN: "tok_secret_desktop_123",
-      GEMINI_API_KEY: "AIza_secret_456"
-    })
+    const cfg = Effect.runSync(
+      desktopMainEnvConfig.parse(
+        ConfigProvider.fromEnv({
+          env: {
+            OA_SKIP_PSIONIC: "1",
+            OA_AUTH_TOKEN: "tok_secret_desktop_123",
+            GEMINI_API_KEY: "AIza_secret_456",
+            OA_PSIONIC_ERGO_API_KEY: "ergo_secret_desktop_789",
+            SUBQ_API_KEY: "subq_secret_desktop_321",
+            SUBQ_BASE_URL: "https://subq.internal.example/v1"
+          }
+        })
+      )
+    )
     expect(cfg.skipPsionic).toBe(true)
-    expect(JSON.stringify(cfg)).not.toContain("tok_secret_desktop_123")
-    expect(JSON.stringify(cfg)).not.toContain("AIza_secret_456")
+    expect(Option.getOrUndefined(cfg.subqBaseUrl)).toBe("https://subq.internal.example/v1")
+    for (const secretOpt of [cfg.authToken, cfg.geminiApiKey, cfg.ergoApiKey, cfg.subqApiKey]) {
+      expect(String(Option.getOrThrow(secretOpt))).toBe("<redacted>")
+    }
+    const serialized = JSON.stringify(cfg)
+    expect(serialized).not.toContain("tok_secret_desktop_123")
+    expect(serialized).not.toContain("AIza_secret_456")
+    expect(serialized).not.toContain("ergo_secret_desktop_789")
+    expect(serialized).not.toContain("subq_secret_desktop_321")
+    expect(serialized).toContain("<redacted>")
     expect(Redacted.value(Option.getOrThrow(cfg.authToken))).toBe("tok_secret_desktop_123")
     expect(Redacted.value(Option.getOrThrow(cfg.geminiApiKey))).toBe("AIza_secret_456")
+    expect(Redacted.value(Option.getOrThrow(cfg.ergoApiKey))).toBe("ergo_secret_desktop_789")
+    expect(Redacted.value(Option.getOrThrow(cfg.subqApiKey))).toBe("subq_secret_desktop_321")
+
+    const qwenDef = loadQwen4LocalEnvConfig({})
+    expect(Option.isNone(qwenDef.url)).toBe(true)
+    expect(Option.isNone(qwenDef.prefixCacheDir)).toBe(true)
+    const qwenCfg = Effect.runSync(
+      qwen4LocalEnvConfig.parse(
+        ConfigProvider.fromEnv({
+          env: {
+            OA_PSIONIC_QWEN4_URL: "http://127.0.0.1:8093",
+            QWEN4_PREFIX_CACHE_DIR: "/tmp/qwen4-cache",
+            OA_PSIONIC_QWEN4_BIN: "/opt/bin/psionic-qwen4-serve",
+            OA_PSIONIC_QWEN4_LORA_PATH: "/tmp/adapter.gguf",
+            PSIONIC_MAX_SLOTS: "4"
+          }
+        })
+      )
+    )
+    expect(Option.getOrUndefined(qwenCfg.url)).toBe("http://127.0.0.1:8093")
+    expect(Option.getOrUndefined(qwenCfg.prefixCacheDir)).toBe("/tmp/qwen4-cache")
+    expect(Option.getOrUndefined(qwenCfg.bin)).toBe("/opt/bin/psionic-qwen4-serve")
+    expect(Option.getOrUndefined(qwenCfg.loraPath)).toBe("/tmp/adapter.gguf")
+    expect(Option.getOrUndefined(qwenCfg.psionicMaxSlots)).toBe("4")
+
+    const schemeDef = loadDesktopWindowSchemeEnvConfig({})
+    expect(schemeDef.desktopOffline).toBe(false)
+    expect(schemeDef.desktopLiveWeb).toBe(false)
+    const schemeCfg = Effect.runSync(
+      desktopWindowSchemeEnvConfig.parse(
+        ConfigProvider.fromEnv({
+          env: {
+            OA_CHANNEL: "beta",
+            ELECTRON_RENDERER_URL: "http://localhost:5173",
+            OA_WEB_ORIGIN: "https://staging.openagents.com",
+            OA_DESKTOP_OFFLINE: "1",
+            OA_DESKTOP_LIVE_WEB: "1",
+            OA_CLOUD_ORIGIN: "https://cloud.internal.example"
+          }
+        })
+      )
+    )
+    expect(Option.getOrUndefined(schemeCfg.channel)).toBe("beta")
+    expect(Option.getOrUndefined(schemeCfg.electronRendererUrl)).toBe("http://localhost:5173")
+    expect(Option.getOrUndefined(schemeCfg.webOrigin)).toBe("https://staging.openagents.com")
+    expect(schemeCfg.desktopOffline).toBe(true)
+    expect(schemeCfg.desktopLiveWeb).toBe(true)
+    expect(Option.getOrUndefined(schemeCfg.cloudOrigin)).toBe("https://cloud.internal.example")
   })
 
   it("reads/writes DesktopCwdState and checks directories via in-memory FileSystem with zero disk I/O (#14524)", async () => {

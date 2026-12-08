@@ -7,7 +7,8 @@
  * and perform a single bounded restart-and-retry on loopback connection failures.
  */
 import { Plugin, Provider } from "@opencode/plugin/effect"
-import { Effect } from "effect"
+import { Effect, Option, Redacted } from "effect"
+import { loadPsionicProviderEnvConfigEffect } from "./agentEnvConfig.ts"
 import { stripForeignGoogleThoughtSignatures } from "@openagentsinc/shared/vertex-thoughts.ts"
 import {
   detectReasoningRepeatSeverity,
@@ -1045,6 +1046,8 @@ export const createPsionicProviderPlugin = (
                 }
               }
 
+              const psionicEnv = yield* loadPsionicProviderEnvConfigEffect()
+
               if (isQwen4) {
                 if (!isAuxiliaryKind) {
                   try {
@@ -1076,7 +1079,7 @@ export const createPsionicProviderPlugin = (
                 try {
                   resolvedFromCallback = options.ensureQwen4ServerBaseUrl
                     ? yield* Effect.promise(() => options.ensureQwen4ServerBaseUrl!())
-                    : (process.env["OA_PSIONIC_QWEN4_URL"] ?? DEFAULT_QWEN4_BASE_URL)
+                    : Option.getOrElse(psionicEnv.qwen4Url, () => DEFAULT_QWEN4_BASE_URL)
                 } finally {
                   if (startupPoll !== null) {
                     clearInterval(startupPoll)
@@ -1103,7 +1106,7 @@ export const createPsionicProviderPlugin = (
                   bodyText = JSON.stringify(
                     normalizePsionicQwen4RequestBody(parsedBody, {
                       reasoningEffort: options.getReasoningEffort?.() ?? "medium",
-                      deterministic: process.env["OA_PSIONIC_DETERMINISTIC"] === "1",
+                      deterministic: psionicEnv.deterministic,
                       visionReady: options.isQwen4VisionReady?.() === true,
                       repeatSamplingBump: repeatBump
                     })
@@ -1115,7 +1118,7 @@ export const createPsionicProviderPlugin = (
                 emitStatus("Starting Ergo 1.1T…", "Local Metal 4 runtime")
                 const rawErgoLocalBase = options.ensureErgoLocalServerBaseUrl
                   ? yield* Effect.promise(() => options.ensureErgoLocalServerBaseUrl!())
-                  : (process.env["OA_PSIONIC_ERGO_LOCAL_URL"] ?? DEFAULT_ERGO_LOCAL_BASE_URL)
+                  : Option.getOrElse(psionicEnv.ergoLocalUrl, () => DEFAULT_ERGO_LOCAL_BASE_URL)
                 targetUrl = resolvePsionicErgoChatCompletionsUrl(rawErgoLocalBase)
                 if (parsedBody !== null) {
                   const rawBump = options.shouldBumpSampling?.(event.sessionID)
@@ -1123,7 +1126,7 @@ export const createPsionicProviderPlugin = (
                     rawBump === true || rawBump === 1 || rawBump === 2 ? rawBump : 0
                   bodyText = JSON.stringify(
                     normalizePsionicErgoRequestBody(parsedBody, PSIONIC_ERGO_LOCAL_MODEL_ID, {
-                      deterministic: process.env["OA_PSIONIC_DETERMINISTIC"] === "1",
+                      deterministic: psionicEnv.deterministic,
                       repeatSamplingBump: repeatBump
                     })
                   )
@@ -1135,12 +1138,11 @@ export const createPsionicProviderPlugin = (
                   ? yield* Effect.promise(() =>
                       Promise.resolve(options.resolveErgoServerBaseUrl!())
                     )
-                  : (process.env["OA_PSIONIC_ERGO_URL"] ?? "")
+                  : Option.getOrElse(psionicEnv.ergoUrl, () => "")
                 targetUrl = resolvePsionicErgoChatCompletionsUrl(rawErgoBase)
                 const apiKey = (
                   options.getErgoApiKey?.() ??
-                  process.env["OA_PSIONIC_ERGO_API_KEY"] ??
-                  ""
+                  Option.getOrElse(Option.map(psionicEnv.ergoApiKey, Redacted.value), () => "")
                 ).trim()
                 if (apiKey.length > 0) {
                   ergoApiKey = apiKey
@@ -1151,7 +1153,7 @@ export const createPsionicProviderPlugin = (
                     rawBump === true || rawBump === 1 || rawBump === 2 ? rawBump : 0
                   bodyText = JSON.stringify(
                     normalizePsionicErgoRequestBody(parsedBody, PSIONIC_ERGO_MODEL_ID, {
-                      deterministic: process.env["OA_PSIONIC_DETERMINISTIC"] === "1",
+                      deterministic: psionicEnv.deterministic,
                       repeatSamplingBump: repeatBump
                     })
                   )
@@ -1167,7 +1169,7 @@ export const createPsionicProviderPlugin = (
                     rawBump === true || rawBump === 1 || rawBump === 2 ? rawBump : 0
                   const normalized = normalizePsionicRequestBody(parsedBody, {
                     reasoningEffort: toInklingReasoningEffort(options.getReasoningEffort?.()),
-                    deterministic: process.env["OA_PSIONIC_DETERMINISTIC"] === "1",
+                    deterministic: psionicEnv.deterministic,
                     repeatSamplingBump: repeatBump
                   })
                   bodyText = JSON.stringify(normalized)

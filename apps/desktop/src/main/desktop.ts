@@ -1,5 +1,6 @@
 // Firm reason: 6 (Electron main desktop controller delegating to ManagedRuntime, DesktopWindowBus, AuthModeCoordinator, runtimeFactory, and domain ipc/* modules #14325 #14507).
-import { Effect } from "effect"
+import { Effect, Option, Redacted } from "effect"
+import { loadDesktopMainEnvConfig } from "./desktopEnvConfig.ts"
 import { app, type BrowserWindow, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage } from "electron"
 import {
   AgentQControlCoordinator,
@@ -238,7 +239,7 @@ function ensureRuntime(): DesktopRuntime {
           isSubqAvailable: () => {
             const hasKey =
               store.hasSecret(SUBQ_API_KEY_SECRET_NAME) ||
-              Boolean(process.env["SUBQ_API_KEY"]?.trim())
+              Option.isSome(loadDesktopMainEnvConfig().subqApiKey)
             if (!hasKey) return false
             const sq = rt?.subqStatus
             return !sq || sq.reachable || !sq.error
@@ -287,8 +288,7 @@ function ensureRuntime(): DesktopRuntime {
       resolveErgoServerBaseUrl: () => resolveEffectiveErgoEndpointUrl(c.getCurrentPrefs()),
       getErgoApiKey: () =>
         store.getSecret(ERGO_API_KEY_SECRET_NAME, safeStorage) ??
-        process.env["OA_PSIONIC_ERGO_API_KEY"] ??
-        null,
+        Option.getOrNull(Option.map(loadDesktopMainEnvConfig().ergoApiKey, Redacted.value)),
       getErgoContextLimit: () => rt?.ergoStatus.maxCtx ?? DEFAULT_ERGO_CONTEXT_TOKENS,
       ensureErgoLocalServerBaseUrl: sidecarMutex.ensureErgoLocalServerBaseUrl,
       restartErgoLocalServer: sidecarMutex.restartErgoLocalServer,
@@ -312,9 +312,8 @@ function ensureRuntime(): DesktopRuntime {
     subq: {
       getApiKey: () =>
         store.getSecret(SUBQ_API_KEY_SECRET_NAME, safeStorage) ??
-        process.env["SUBQ_API_KEY"]?.trim() ??
-        null,
-      getBaseUrl: () => process.env["SUBQ_BASE_URL"]?.trim() || DEFAULT_SUBQ_BASE_URL,
+        Option.getOrNull(Option.map(loadDesktopMainEnvConfig().subqApiKey, Redacted.value)),
+      getBaseUrl: () => Option.getOrElse(loadDesktopMainEnvConfig().subqBaseUrl, () => DEFAULT_SUBQ_BASE_URL),
       onTelemetry: () => {
         windowBus.pushIdeEventToWeb({ kind: "diagnostics", diagnostics: engine.getDiagnostics() })
       }
@@ -602,11 +601,11 @@ function ensureRuntime(): DesktopRuntime {
     ergoStatus: makeDefaultErgoEndpointStatus(
       resolveEffectiveErgoEndpointUrl(c.initialPrefs),
       store.hasSecret(ERGO_API_KEY_SECRET_NAME) ||
-        Boolean(process.env["OA_PSIONIC_ERGO_API_KEY"]?.trim())
+        Option.isSome(loadDesktopMainEnvConfig().ergoApiKey)
     ),
     subqStatus: makeDefaultSubqEndpointStatus(
-      store.hasSecret(SUBQ_API_KEY_SECRET_NAME) || Boolean(process.env["SUBQ_API_KEY"]?.trim()),
-      process.env["SUBQ_BASE_URL"]?.trim() || DEFAULT_SUBQ_BASE_URL
+      store.hasSecret(SUBQ_API_KEY_SECRET_NAME) || Option.isSome(loadDesktopMainEnvConfig().subqApiKey),
+      Option.getOrElse(loadDesktopMainEnvConfig().subqBaseUrl, () => DEFAULT_SUBQ_BASE_URL)
     ),
     fireworksStatus: makeDefaultFireworksEndpointStatus(
       Boolean(fwResolved.apiKey),
