@@ -1,6 +1,6 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Desktop, iOS, Android, web, CLI, daemon & agent worker (7 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Desktop, iOS, Android, web, CLI, daemon & agent worker (8 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Coder reads foreign conversations as bounded inert data
 
@@ -361,3 +361,33 @@ Checks: `./vendor/coax/coax/bin/coax mutate apps/cli/rpc-rules.coax`, `apps/cli/
 `runtime/cloud/dogfood-reliability-policy.coax`, `runtime/cloud/dogfood-support-policy.coax`,
 `runtime/cloud/workspace-browser-policy.coax`, `runtime/cloud/substrate-scheduler-leader-policy.coax` (`0` surviving mutants), and
 `pnpm --dir apps/web exec vitest run src/tests/ActionInvokeFoundation.test.ts src/tests/WorkloadGovernanceFoundation.test.ts src/tests/AutonomousSubstrateFoundation.test.ts src/tests/SubstratePersistenceAndCliFoundation.test.ts src/tests/WorkspaceDatabaseFoundation.test.ts src/tests/WorkspaceFunctionsScheduleDecide.test.ts src/tests/WorkspaceMachineFoundation.test.ts src/tests/WorkspaceWebsiteFoundation.test.ts src/tests/WorkspaceKnowledgeAndTelemetryFoundation.test.ts src/tests/ProjectAutomationsInspector.play.test.ts src/tests/DogfoodWaveP2Foundation.test.ts src/tests/WorkspaceSessionFoundation.test.ts src/tests/WorkspaceMcpConnectionFoundation.test.ts src/tests/WorkspaceSdkCodegenFoundation.test.ts src/tests/WorkspaceArchAndSkillsFoundation.test.ts src/tests/DogfoodReliabilityFoundation.test.ts src/tests/DogfoodSupportOpsFoundation.test.ts src/tests/WorkspaceBrowserFoundation.test.ts`.
+
+## Multi-part conversation imports encrypt parts at rest, survive serverless calls, expire in 1 hour, and enforce single-import ACLs
+
+Multi-part conversation uploads (`POST /api/v1/conversations/import/uploads`,
+`PUT /api/v1/conversations/import/uploads/:uploadId/parts/:index`,
+`POST /api/v1/conversations/import/uploads/:uploadId/complete`, and
+`DELETE /api/v1/conversations/import/uploads/:uploadId` in
+`apps/web/src/server/routes/conversationSyncRoutes.ts` and
+`apps/web/src/server/ConversationImportUploadStore.ts`) enforce the same security,
+encryption, and team/project ACL boundaries as single conversation imports:
+
+- **Zero in-memory or local-disk state between serverless invocations.** In Convex mode,
+  upload session metadata lives in `atifTraceUploads` (`externalSessionId = "conv_import_v1"`)
+  and uploaded parts live in Convex File Storage referenced by `atifTraceUploadChunks`.
+  All parts and start metadata are envelope-encrypted at rest (`oa_v2:`) scoped to the
+  uploading account (`tenantScope = "account"`, `tableName = "conversationImportUploads"`).
+- **Strict account isolation, 1-hour expiry, and cleanup.** Unknown, foreign-account, or
+  expired uploads (`expiresMs <= nowMs`, 1-hour TTL) fail closed with HTTP `404`. Parts
+  are joined in `0..partCount-1` order before `decodeImportContent` (missing part indices
+  fail with HTTP `409 Conflict`, keeping uploaded parts intact for retry), and all upload
+  records and parts are deleted immediately on successful completion or `DELETE` abort.
+- **Bounded limits and team/project ACL parity.** Each part is capped at `3,500,000` bytes
+  (`413 part_too_large`), each upload is capped at `32` parts (`400`), and decoded content
+  is capped at `64 MiB` (`MAX_DECODED_IMPORT_CONTENT_BYTES` / `MAX_CONVERSATION_IMPORT_BYTES`,
+  `413`). Completion validates team/project membership via `validateImportTargetScope` and
+  routes through `importConversationFromRaw` (or `previewConversationImportOnServer` on
+  `dryRun: true`) so `access: "team" | "private" | "people"` behaves identically to
+  `POST /api/v1/conversations/import`.
+
+Checks: `pnpm --dir apps/web exec vitest run src/tests/ImportContentEncoding.test.ts src/tests/ConversationImport.test.ts src/tests/TeamImportEncryptionAndAcl.test.ts src/tests/AgentDeviceAuthFlow.test.ts` and `pnpm --dir apps/web check:arch`.

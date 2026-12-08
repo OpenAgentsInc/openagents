@@ -38,7 +38,9 @@ import {
   decodeImportContent,
   importConversationFromRaw,
   importConversationsBatch,
-  previewConversationImportOnServer
+  MAX_DECODED_IMPORT_CONTENT_BYTES,
+  previewConversationImportOnServer,
+  validateImportTargetScope
 } from "../ConversationImportService.ts"
 import { loadAllConversationEvents } from "../SessionEventStore.ts"
 import {
@@ -86,6 +88,34 @@ const ROUTE_IMPORT_CONVERSATIONS_BATCH: DeclaredRouteSpec = {
   path: "/api/v1/conversations/import/batch",
   authScope: "authenticated",
   summary: "Batch-import or dry-run preview multiple local coding conversations with KMS/CMEK encryption and team ACLs"
+}
+
+const ROUTE_START_CONVERSATION_IMPORT_UPLOAD: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/v1/conversations/import/uploads",
+  authScope: "authenticated",
+  summary: "Start an account-scoped, encrypted multi-part conversation import upload session"
+}
+
+const ROUTE_PUT_CONVERSATION_IMPORT_UPLOAD_PART: DeclaredRouteSpec = {
+  method: "PUT",
+  path: "/api/v1/conversations/import/uploads/:uploadId/parts/:index",
+  authScope: "authenticated",
+  summary: "Idempotently upload one encrypted part of a multi-part conversation import"
+}
+
+const ROUTE_COMPLETE_CONVERSATION_IMPORT_UPLOAD: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/v1/conversations/import/uploads/:uploadId/complete",
+  authScope: "authenticated",
+  summary: "Join encrypted parts, decode content, run single-conversation import or dry-run preview, and delete parts"
+}
+
+const ROUTE_ABORT_CONVERSATION_IMPORT_UPLOAD: DeclaredRouteSpec = {
+  method: "DELETE",
+  path: "/api/v1/conversations/import/uploads/:uploadId",
+  authScope: "authenticated",
+  summary: "Abort an in-progress multi-part conversation import upload and delete its parts"
 }
 
 const ROUTE_SANDBOX_EVENTS: DeclaredRouteSpec = {
@@ -170,6 +200,10 @@ export const CONVERSATION_SYNC_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_CREATE_CONVERSATION,
   ROUTE_IMPORT_CONVERSATION,
   ROUTE_IMPORT_CONVERSATIONS_BATCH,
+  ROUTE_START_CONVERSATION_IMPORT_UPLOAD,
+  ROUTE_PUT_CONVERSATION_IMPORT_UPLOAD_PART,
+  ROUTE_COMPLETE_CONVERSATION_IMPORT_UPLOAD,
+  ROUTE_ABORT_CONVERSATION_IMPORT_UPLOAD,
   ROUTE_SANDBOX_EVENTS,
   ROUTE_SANDBOX_CHECKPOINT,
   ROUTE_SANDBOX_RECOVER,
@@ -234,6 +268,41 @@ const ImportConversationsBatchEnvelopeRequest = Schema.Struct({
   dryRun: Schema.optional(Schema.Boolean)
 })
 
+const StartConversationImportUploadRequest = Schema.Struct({
+  contentEncoding: Schema.optional(ImportContentEncodingSchema),
+  format: Schema.optional(ImportConversationFormatSchema),
+  source: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String),
+  teamId: Schema.optional(Schema.String),
+  access: Schema.optional(ConversationAccessSchema),
+  memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
+  tags: Schema.optional(Schema.Array(Schema.String)),
+  workspace: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.String),
+  redact: Schema.optional(Schema.Boolean),
+  archiveTrace: Schema.optional(Schema.Boolean)
+})
+
+const CompleteConversationImportUploadRequest = Schema.Struct({
+  partCount: Schema.Number,
+  sha256: Schema.optional(Schema.String),
+  dryRun: Schema.optional(Schema.Boolean),
+  contentEncoding: Schema.optional(ImportContentEncodingSchema),
+  format: Schema.optional(ImportConversationFormatSchema),
+  source: Schema.optional(Schema.String),
+  title: Schema.optional(Schema.String),
+  projectId: Schema.optional(Schema.String),
+  teamId: Schema.optional(Schema.String),
+  access: Schema.optional(ConversationAccessSchema),
+  memberAccountIds: Schema.optional(Schema.Array(Schema.String)),
+  tags: Schema.optional(Schema.Array(Schema.String)),
+  workspace: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.String),
+  redact: Schema.optional(Schema.Boolean),
+  archiveTrace: Schema.optional(Schema.Boolean)
+})
+
 const SandboxRecoverRequest = Schema.Struct({
   reason: Schema.optional(Schema.String)
 })
@@ -243,6 +312,7 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
     const {
       store,
       traceStore,
+      importUploadStore,
       hub,
       teamProjectStore,
       creditLedger,
@@ -527,6 +597,274 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
               body.dryRun ? 200 : 201,
               { "cache-control": "no-store" }
             )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_START_CONVERSATION_IMPORT_UPLOAD,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const rawText = yield* req.text.pipe(
+              Effect.mapError(
+                () =>
+                  new ConversationImportError(
+                    "Failed to read upload start request body.",
+                    400,
+                    "invalid_body"
+                  )
+              )
+            )
+            let metadata: typeof StartConversationImportUploadRequest.Type = {}
+            if (rawText.trim().length > 0) {
+              const parsed = yield* Effect.try({
+                try: () => JSON.parse(rawText) as unknown,
+                catch: () =>
+                  new ConversationImportError("Request body must be valid JSON.", 400, "invalid_json")
+              })
+              metadata = yield* Schema.decodeUnknownEffect(StartConversationImportUploadRequest)(
+                parsed
+              ).pipe(
+                Effect.mapError(
+                  () =>
+                    new ConversationImportError(
+                      "Invalid multi-part upload start request.",
+                      400,
+                      "invalid_request"
+                    )
+                )
+              )
+            }
+            if (metadata.teamId !== undefined || metadata.projectId !== undefined) {
+              yield* validateImportTargetScope(teamProjectStore, principal.accountId, {
+                teamId: metadata.teamId,
+                projectId: metadata.projectId
+              })
+            }
+            const receipt = yield* importUploadStore.startUpload(principal.accountId, metadata)
+            return yield* jsonResponse(
+              { ok: true, ...receipt },
+              201,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_PUT_CONVERSATION_IMPORT_UPLOAD_PART,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const params = yield* HttpRouter.params
+            const uploadId = (params["uploadId"] ?? "").trim()
+            const rawIndex = (params["index"] ?? "").trim()
+            if (uploadId.length === 0) {
+              return yield* Effect.fail(
+                new ConversationImportError("Invalid uploadId.", 400, "invalid_upload_id")
+              )
+            }
+            if (!/^\d+$/.test(rawIndex)) {
+              return yield* Effect.fail(
+                new ConversationImportError(
+                  `Invalid part index "${rawIndex}". Expected a non-negative integer.`,
+                  400,
+                  "invalid_part_index"
+                )
+              )
+            }
+            const partIndex = Number(rawIndex)
+            const arrayBuf = yield* req.arrayBuffer.pipe(
+              Effect.mapError(
+                () =>
+                  new ConversationImportError(
+                    "Failed to read upload part body.",
+                    400,
+                    "invalid_body"
+                  )
+              )
+            )
+            const expectedShaHeader =
+              typeof req.headers["x-part-sha256"] === "string"
+                ? req.headers["x-part-sha256"].trim()
+                : undefined
+            const receipt = yield* importUploadStore.putPart(
+              principal.accountId,
+              uploadId,
+              partIndex,
+              new Uint8Array(arrayBuf),
+              expectedShaHeader && expectedShaHeader.length > 0 ? expectedShaHeader : undefined
+            )
+            return yield* jsonResponse(receipt, 200, { "cache-control": "no-store" })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_COMPLETE_CONVERSATION_IMPORT_UPLOAD,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const params = yield* HttpRouter.params
+            const uploadId = (params["uploadId"] ?? "").trim()
+            if (uploadId.length === 0) {
+              return yield* Effect.fail(
+                new ConversationImportError("Invalid uploadId.", 400, "invalid_upload_id")
+              )
+            }
+            const rawText = yield* req.text.pipe(
+              Effect.mapError(
+                () =>
+                  new ConversationImportError(
+                    "Failed to read upload completion body.",
+                    400,
+                    "invalid_body"
+                  )
+              )
+            )
+            const parsed = yield* Effect.try({
+              try: () => JSON.parse(rawText) as unknown,
+              catch: () =>
+                new ConversationImportError("Request body must be valid JSON.", 400, "invalid_json")
+            })
+            const body = yield* Schema.decodeUnknownEffect(CompleteConversationImportUploadRequest)(
+              parsed
+            ).pipe(
+              Effect.mapError(
+                () =>
+                  new ConversationImportError(
+                    "Invalid multi-part upload completion request.",
+                    400,
+                    "invalid_request"
+                  )
+              )
+            )
+
+            const assembled = yield* importUploadStore.assembleUpload(
+              principal.accountId,
+              uploadId,
+              body.partCount,
+              body.sha256
+            )
+            const startMeta = assembled.metadata
+            const contentEncoding = body.contentEncoding ?? startMeta.contentEncoding
+            const format = body.format ?? startMeta.format
+            const source = body.source ?? startMeta.source
+            const title = body.title ?? startMeta.title
+            let projectId = body.projectId?.trim() || startMeta.projectId?.trim() || undefined
+            let teamId = body.teamId?.trim() || startMeta.teamId?.trim() || undefined
+            let access = body.access ?? startMeta.access
+            const memberAccountIds = body.memberAccountIds ?? startMeta.memberAccountIds
+            const tags = body.tags ?? startMeta.tags
+            const workspace = body.workspace ?? startMeta.workspace
+            const model = body.model ?? startMeta.model
+            const redact = body.redact ?? startMeta.redact
+            const archiveTrace = body.archiveTrace ?? startMeta.archiveTrace
+            const dryRun = body.dryRun === true
+
+            if (teamId === undefined && projectId === undefined && principal.defaultTeamId !== undefined) {
+              teamId = principal.defaultTeamId
+            }
+            if (projectId === undefined && principal.defaultProjectId !== undefined) {
+              projectId = principal.defaultProjectId
+            }
+            if (access === undefined && principal.defaultAccess !== undefined) {
+              access = principal.defaultAccess
+            }
+
+            const resolvedScope = yield* validateImportTargetScope(
+              teamProjectStore,
+              principal.accountId,
+              { teamId, projectId }
+            )
+            teamId = resolvedScope.effectiveTeamId
+            projectId = resolvedScope.effectiveProjectId
+
+            if (
+              contentEncoding !== "gzip+base64" &&
+              assembled.joinedBytes.byteLength > MAX_DECODED_IMPORT_CONTENT_BYTES
+            ) {
+              return yield* Effect.fail(
+                new ConversationImportError(
+                  `Transcript is larger than ${MAX_DECODED_IMPORT_CONTENT_BYTES / (1024 * 1024)} MB.`,
+                  413,
+                  "content_too_large"
+                )
+              )
+            }
+
+            const content = yield* decodeImportContent(
+              assembled.joinedBytes.toString("utf8"),
+              contentEncoding
+            )
+
+            if (dryRun) {
+              const preview = yield* previewConversationImportOnServer({
+                content,
+                ...(format !== undefined ? { format } : {}),
+                ...(source !== undefined ? { source } : {}),
+                ...(title !== undefined ? { title } : {}),
+                ...(workspace !== undefined ? { workspace } : {}),
+                ...(model !== undefined ? { model } : {}),
+                ...(redact !== undefined ? { redact } : {})
+              })
+              yield* importUploadStore.cleanupUpload(principal.accountId, uploadId)
+              return yield* jsonResponse(
+                {
+                  ok: true,
+                  dryRun: true,
+                  preview,
+                  effectiveScope: {
+                    ...(teamId !== undefined ? { teamId } : {}),
+                    ...(projectId !== undefined ? { projectId } : {}),
+                    ...(access !== undefined ? { access } : {})
+                  }
+                },
+                200,
+                { "cache-control": "no-store" }
+              )
+            }
+
+            const result = yield* importConversationFromRaw(
+              { store, traceStore, teamProjectStore },
+              principal.accountId,
+              {
+                content,
+                ...(format !== undefined ? { format } : {}),
+                ...(source !== undefined ? { source } : {}),
+                ...(title !== undefined ? { title } : {}),
+                ...(projectId !== undefined ? { projectId } : {}),
+                ...(teamId !== undefined ? { teamId } : {}),
+                ...(access !== undefined ? { access } : {}),
+                ...(memberAccountIds !== undefined ? { memberAccountIds } : {}),
+                ...(tags !== undefined ? { tags } : {}),
+                ...(workspace !== undefined ? { workspace } : {}),
+                ...(model !== undefined ? { model } : {}),
+                ...(redact !== undefined ? { redact } : {}),
+                ...(archiveTrace !== undefined ? { archiveTrace } : {})
+              }
+            )
+            yield* importUploadStore.cleanupUpload(principal.accountId, uploadId)
+            return yield* jsonResponse(
+              { ok: true, schema: CC_CONV_DETAIL_SCHEMA, ...result },
+              201,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_ABORT_CONVERSATION_IMPORT_UPLOAD,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const params = yield* HttpRouter.params
+            const uploadId = (params["uploadId"] ?? "").trim()
+            if (uploadId.length === 0) {
+              return yield* Effect.fail(
+                new ConversationImportError("Invalid uploadId.", 400, "invalid_upload_id")
+              )
+            }
+            const res = yield* importUploadStore.abortUpload(principal.accountId, uploadId)
+            return yield* jsonResponse(res, 200, { "cache-control": "no-store" })
           }).pipe(Effect.catch(mapAnyError))
       ),
 

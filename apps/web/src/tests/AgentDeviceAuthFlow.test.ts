@@ -150,6 +150,8 @@ describe("Issue #14514: Zero-Install Pasteable Agent Auth (/import.md + /activat
       assert.include(importMdText, "/api/auth/device/start")
       assert.include(importMdText, "/api/auth/device/poll")
       assert.include(importMdText, "/api/v1/conversations/import/batch")
+      assert.include(importMdText, "Sessions over 4 MB")
+      assert.include(importMdText, "/api/v1/conversations/import/uploads")
       assert.include(importMdText, "import_conversations_batch")
 
       const skillsRes = await handler(

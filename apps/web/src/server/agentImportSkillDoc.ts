@@ -117,6 +117,50 @@ Every conversation imported into an OpenAgents Team is envelope-encrypted at res
 
 **Large sessions:** a request body must stay under about 4.5 MB. Gzip the raw JSONL, base64-encode it, and send it with \`"contentEncoding": "gzip+base64"\` (JSONL usually shrinks about 10x). Images are not imported, so first remove every base64 run longer than about 2,000 characters (Claude Code keeps screenshots in \`message\`, \`toolUseResult\` and nested strings). Screenshots are often most of a session file. Send large sessions one per request. Up to 64 MB of decompressed transcript is accepted per session.
 
+### Sessions over 4 MB
+
+Try the normal single upload (\`POST ${o}/api/v1/conversations/import\`) first. If the request body would still exceed about **4 MB** after dropping image base64 and compressing with \`gzip+base64\`, switch to a multi-part upload so the entire session still becomes one conversation (up to 32 parts of \`<= 3.5 MB\` each, up to 64 MB decompressed; parts are encrypted at rest and expire after 1 hour):
+
+1. **Compress once and split into \`<= 3.5 MB\` parts:**
+\`\`\`sh
+gzip -c session.jsonl | base64 | tr -d '\\n' > payload.gz.b64
+split -b 3500000 payload.gz.b64 part_
+\`\`\`
+
+2. **Start the upload** (carry metadata here or at completion):
+\`\`\`sh
+UPLOAD_ID=$(curl -sS -X POST "${o}/api/v1/conversations/import/uploads" \\
+  -H "Authorization: Bearer $OPENAGENTS_TOKEN" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "title": "Optional clean session title",
+    "teamId": "<TEAM_ID>",
+    "access": "team",
+    "redact": true,
+    "contentEncoding": "gzip+base64"
+  }' | jq -r .uploadId)
+\`\`\`
+
+3. **Upload each part** (\`0\`-indexed; retries overwrite the same index and parts may arrive in any order):
+\`\`\`sh
+i=0
+for f in part_*; do
+  curl -sS -X PUT "${o}/api/v1/conversations/import/uploads/\${UPLOAD_ID}/parts/\${i}" \\
+    -H "Authorization: Bearer $OPENAGENTS_TOKEN" \\
+    -H "Content-Type: application/octet-stream" \\
+    --data-binary @"$f"
+  i=$((i + 1))
+done
+\`\`\`
+
+4. **Complete the upload** (set \`"dryRun": true\` first to preview counts, or \`false\` to import; call \`DELETE ${o}/api/v1/conversations/import/uploads/\${UPLOAD_ID}\` to abort):
+\`\`\`sh
+curl -sS -X POST "${o}/api/v1/conversations/import/uploads/\${UPLOAD_ID}/complete" \\
+  -H "Authorization: Bearer $OPENAGENTS_TOKEN" \\
+  -H "Content-Type: application/json" \\
+  -d "{\\"partCount\\": \${i}, \\"dryRun\\": false}"
+\`\`\`
+
 Upload a single session (\`POST ${o}/api/v1/conversations/import\`) or a batch of up to 25 sessions (\`POST ${o}/api/v1/conversations/import/batch\`), or call the MCP \`import_conversations_batch\` / \`import_trace_conversation\` tools on \`POST ${o}/mcp\`:
 
 \`\`\`sh

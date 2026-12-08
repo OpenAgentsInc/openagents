@@ -56,6 +56,8 @@ import { TeamEmailService } from "../TeamEmailService.ts"
 import { TeamProjectStore, TeamProjectStoreError } from "../TeamProjectStore.ts"
 import { AgentDeviceAuthError } from "../AgentDeviceAuthService.ts"
 import { ConversationImportError } from "../ConversationImportService.ts"
+import { ConversationImportUploadStore } from "../ConversationImportUploadStore.ts"
+import { EncryptionKeyService } from "../crypto/EncryptionKeyService.ts"
 import { TraceArchiveStore, TraceArchiveStoreError } from "../TraceArchiveStore.ts"
 import { WorkOSError, type WorkOSOAuthProvider, WorkOSService } from "../WorkOSContract.ts"
 import { WorkspaceError } from "../WorkspaceService.ts"
@@ -746,6 +748,7 @@ export interface ApiRouteSharedContextShape {
   readonly providerAccountServiceOpt: Option.Option<Context.Service.Shape<typeof ProviderAccountService>>
   readonly memoryStore: Context.Service.Shape<typeof MemoryLedgerStore>
   readonly traceStore: Context.Service.Shape<typeof TraceArchiveStore>
+  readonly importUploadStore: Context.Service.Shape<typeof ConversationImportUploadStore>
   readonly webhookStateStore: Context.Service.Shape<typeof GitHubWebhookStateStore>
   readonly authRateLimitStore: Context.Service.Shape<typeof AuthRateLimitStore>
   readonly authenticate: (
@@ -849,6 +852,15 @@ export const ApiRouteSharedContextLive = Layer.effect(
     const traceStoreOpt = yield* Effect.serviceOption(TraceArchiveStore)
     const traceStore =
       traceStoreOpt._tag === "Some" ? traceStoreOpt.value : TraceArchiveStore.makeMemory()
+    const encryptionServiceOpt = yield* Effect.serviceOption(EncryptionKeyService)
+    const importUploadStoreOpt = yield* Effect.serviceOption(ConversationImportUploadStore)
+    const importUploadStore =
+      importUploadStoreOpt._tag === "Some"
+        ? importUploadStoreOpt.value
+        : ConversationImportUploadStore.makeMemory({
+            encryptionService:
+              encryptionServiceOpt._tag === "Some" ? encryptionServiceOpt.value : null
+          })
     const webhookStateStoreOpt = yield* Effect.serviceOption(GitHubWebhookStateStore)
     const webhookStateStore =
       webhookStateStoreOpt._tag === "Some"
@@ -1068,6 +1080,7 @@ export const ApiRouteSharedContextLive = Layer.effect(
       providerAccountServiceOpt,
       memoryStore,
       traceStore,
+      importUploadStore,
       webhookStateStore,
       authRateLimitStore,
       authenticate,

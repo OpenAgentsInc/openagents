@@ -19,6 +19,18 @@ describe("decodeImportContent", () => {
     expect(Exit.isFailure(exit)).toBe(true)
     expect(JSON.stringify(exit)).toContain("invalid_content_encoding")
   })
+
+  it("rejects plain or decompressed content larger than 64 MB", async () => {
+    const huge = "a".repeat(65 * 1024 * 1024)
+    const plainExit = await Effect.runPromiseExit(decodeImportContent(huge, "identity"))
+    expect(Exit.isFailure(plainExit)).toBe(true)
+    expect(JSON.stringify(plainExit)).toContain("content_too_large")
+
+    const bomb = gzipSync(Buffer.from(huge)).toString("base64")
+    const gzipExit = await Effect.runPromiseExit(decodeImportContent(bomb, "gzip+base64"))
+    expect(Exit.isFailure(gzipExit)).toBe(true)
+    expect(JSON.stringify(gzipExit)).toContain("content_too_large")
+  })
 })
 
 describe("tool result images", () => {

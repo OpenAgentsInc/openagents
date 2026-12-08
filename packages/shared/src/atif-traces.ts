@@ -459,6 +459,7 @@ export interface ParseAtifOptions {
   readonly expectedStepsDigest?: string | undefined
   readonly expectedArtifactSha256?: string | undefined
   readonly skipSecretScan?: boolean | undefined
+  readonly maxBytes?: number | undefined
 }
 
 const extractStepSummary = (
@@ -568,16 +569,17 @@ export const parseAndValidateAtif = (
   rawInput: string,
   options?: ParseAtifOptions
 ): ParseAtifResult => {
+  const maxBytes = options?.maxBytes ?? MAX_ATIF_TRACE_BYTES
   const inputBytes = utf8ByteLength(rawInput)
   if (inputBytes === 0) {
     return { ok: false, status: 400, code: "empty_trace", message: "ATIF trace payload cannot be empty." }
   }
-  if (inputBytes > MAX_ATIF_TRACE_BYTES) {
+  if (inputBytes > maxBytes) {
     return {
       ok: false,
       status: 413,
       code: "trace_too_large",
-      message: `ATIF trace exceeds the ${Math.round(MAX_ATIF_TRACE_BYTES / (1024 * 1024))} MiB limit (${inputBytes} bytes).`
+      message: `ATIF trace exceeds the ${Math.round(maxBytes / (1024 * 1024))} MiB limit (${inputBytes} bytes).`
     }
   }
 
@@ -880,12 +882,12 @@ export const parseAndValidateAtif = (
       ? rawInput
       : `${rawInput}\n`
   const byteLength = utf8ByteLength(canonicalAtifJsonl)
-  if (byteLength > MAX_ATIF_TRACE_BYTES) {
+  if (byteLength > maxBytes) {
     return {
       ok: false,
       status: 413,
       code: "trace_too_large",
-      message: `Normalized ATIF trace exceeds ${Math.round(MAX_ATIF_TRACE_BYTES / (1024 * 1024))} MiB.`
+      message: `Normalized ATIF trace exceeds ${Math.round(maxBytes / (1024 * 1024))} MiB.`
     }
   }
 

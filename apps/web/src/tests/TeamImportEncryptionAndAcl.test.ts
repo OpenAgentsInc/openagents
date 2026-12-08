@@ -1,12 +1,21 @@
+import { gzipSync } from "node:zlib"
 import { assert, describe, it } from "@effect/vitest"
 import { Cause, Effect, Exit, Layer } from "effect"
+import { HttpRouter, HttpServer } from "effect/http"
 import { markdownToTeamDocJson } from "@openagentsinc/shared/team-doc-schema.ts"
+import { ApiRoutes } from "../server/apiRoutes.ts"
+import { Auth, signNativeAccessToken } from "../server/Auth.ts"
+import { ConversationImportUploadStore } from "../server/ConversationImportUploadStore.ts"
 import { LocalDevKmsAdapter } from "../server/crypto/CloudKmsProvider.ts"
 import {
   EncryptionKeyService,
   makeEncryptionKeyService
 } from "../server/crypto/EncryptionKeyService.ts"
 import { isVaultCryptoV2Envelope } from "../server/crypto/VaultCryptoV2.ts"
+import { DesktopHostHub } from "../server/DesktopHostHub.ts"
+import { GoalVerifier } from "../server/GoalVerifier.ts"
+import { SyncTokenService } from "../server/SyncTokenService.ts"
+import { WorkspaceService } from "../server/WorkspaceService.ts"
 import type { ConvexAdminClientApi } from "../server/ConvexAdminClient.ts"
 import {
   importConversationFromRaw,
@@ -713,5 +722,213 @@ describe("Issues #14512 & #14513: KMS/CMEK Parity Across Import, TraceArchive, T
     )
     assert.isNotNull(bobAfterPromote)
     assert.strictEqual(bobAfterPromote!.access, "team")
+  })
+
+  it("enforces Team ACL parity (access: team vs private and non-member rejection) for multi-part chunked imports", async () => {
+    const SECRET = "team-acl-chunked-import-secret-0123456789abcdef0123456789"
+    const teamProjectStore = TeamProjectStore.makeMemory()
+    const aliceId = "acct_chunk_acl_alice"
+    const bobId = "acct_chunk_acl_bob"
+    const eveId = "acct_chunk_acl_eve"
+
+    const team = await Effect.runPromise(
+      teamProjectStore.createTeam(
+        aliceId,
+        { name: "Chunked ACL Team", visibility: "private" },
+        { email: "alice@chunk.example", displayName: "Alice" }
+      )
+    )
+    const inv = await Effect.runPromise(
+      teamProjectStore.inviteMember(aliceId, team.id, {
+        email: "bob@chunk.example",
+        role: "member"
+      })
+    )
+    assert.isNotNull(inv.invitation)
+    await Effect.runPromise(
+      teamProjectStore.acceptInvitation(bobId, inv.invitation!.id, {
+        email: "bob@chunk.example",
+        displayName: "Bob"
+      })
+    )
+
+    const resolveTeamRole = (accountId: string, teamId: string) =>
+      Effect.runSync(
+        teamProjectStore.getTeam(accountId, teamId).pipe(
+          Effect.map((t) => t?.currentUserRole ?? null),
+          Effect.orElseSucceed(() => null)
+        )
+      )
+
+    const encryptionService = makeEncryptionKeyService({
+      kmsProvider: new LocalDevKmsAdapter({ seed: "chunked-acl-test-seed" }),
+      defaultKeyResource: EXAMPLE_KEK
+    })
+    const sessionStore = await Effect.runPromise(
+      SessionEventStore.makeMemoryEffect({ resolveTeamRole, encryptionService })
+    )
+    const traceStore = TraceArchiveStore.makeMemory({ resolveTeamRole, encryptionService })
+    const importUploadStore = ConversationImportUploadStore.makeMemory({ encryptionService })
+
+    const baseLayer = Layer.mergeAll(
+      Layer.succeed(
+        Auth,
+        Auth.make({
+          mode: "required",
+          sessionSecret: SECRET,
+          apiTokens: new Map(),
+          defaultDevAccount: "acct_dev"
+        })
+      ),
+      GoalVerifier.layerFromEnv,
+      Layer.succeed(TeamProjectStore, teamProjectStore),
+      Layer.succeed(SessionEventStore, sessionStore),
+      Layer.succeed(TraceArchiveStore, traceStore),
+      Layer.succeed(ConversationImportUploadStore, importUploadStore),
+      Layer.succeed(EncryptionKeyService, encryptionService),
+      WorkerBackend.layerUnattached(),
+      WorkspaceService.layerFromEnv,
+      DesktopHostHub.layerMemory.pipe(
+        Layer.provideMerge(Layer.succeed(SyncTokenService, SyncTokenService.makeEphemeral()))
+      )
+    )
+    const router = Layer.mergeAll(ApiRoutes, HttpServer.layerServices).pipe(
+      Layer.provide(SessionHub.layer.pipe(Layer.provideMerge(baseLayer)))
+    )
+    const { handler, dispose } = HttpRouter.toWebHandler(router)
+
+    const bearer = (acct: string) =>
+      `Bearer ${signNativeAccessToken({ accountId: acct, kind: "person", label: acct }, SECRET)}`
+
+    const uploadChunked = async (
+      acct: string,
+      opts: {
+        readonly title: string
+        readonly access: "team" | "private"
+        readonly teamId: string
+        readonly sessionId: string
+      }
+    ) => {
+      const jsonl = makeClaudeJsonl({
+        sessionId: opts.sessionId,
+        turns: [{ user: `Hello ${opts.title}`, assistant: `Reply for ${opts.title}` }]
+      })
+      const encoded = gzipSync(Buffer.from(jsonl, "utf8")).toString("base64")
+      const mid = Math.ceil(encoded.length / 2)
+      const p0 = encoded.slice(0, mid)
+      const p1 = encoded.slice(mid)
+
+      const startRes = await handler(
+        new Request("http://localhost/api/v1/conversations/import/uploads", {
+          method: "POST",
+          headers: { authorization: bearer(acct), "content-type": "application/json" },
+          body: JSON.stringify({
+            title: opts.title,
+            teamId: opts.teamId,
+            access: opts.access,
+            contentEncoding: "gzip+base64"
+          })
+        })
+      )
+      if (startRes.status !== 201) return { status: startRes.status, body: await startRes.json() }
+      const { uploadId } = (await startRes.json()) as { uploadId: string }
+
+      for (const [idx, data] of [
+        [1, p1],
+        [0, p0]
+      ] as const) {
+        const putRes = await handler(
+          new Request(
+            `http://localhost/api/v1/conversations/import/uploads/${uploadId}/parts/${idx}`,
+            {
+              method: "PUT",
+              headers: { authorization: bearer(acct) },
+              body: data
+            }
+          )
+        )
+        assert.strictEqual(putRes.status, 200)
+      }
+
+      const completeRes = await handler(
+        new Request(`http://localhost/api/v1/conversations/import/uploads/${uploadId}/complete`, {
+          method: "POST",
+          headers: { authorization: bearer(acct), "content-type": "application/json" },
+          body: JSON.stringify({ partCount: 2 })
+        })
+      )
+      return { status: completeRes.status, body: await completeRes.json() }
+    }
+
+    try {
+      // 1. Alice imports with access: "team" -> Bob (teammate) can read & list it; Eve (outsider) cannot
+      const teamImport = await uploadChunked(aliceId, {
+        title: "Chunked Team Shared Thread",
+        access: "team",
+        teamId: team.id,
+        sessionId: "chunk_team_1"
+      })
+      assert.strictEqual(teamImport.status, 201)
+      const teamConvId = (teamImport.body as { conversation: { id: string } }).conversation.id
+
+      const bobTeamRead = await handler(
+        new Request(`http://localhost/api/v1/conversations/${teamConvId}`, {
+          headers: { authorization: bearer(bobId) }
+        })
+      )
+      assert.strictEqual(bobTeamRead.status, 200)
+
+      const eveTeamRead = await handler(
+        new Request(`http://localhost/api/v1/conversations/${teamConvId}`, {
+          headers: { authorization: bearer(eveId) }
+        })
+      )
+      assert.strictEqual(eveTeamRead.status, 404)
+
+      // 2. Alice imports with access: "private" -> Alice can read; Bob (teammate) gets 404 & doesn't see it in team list
+      const privImport = await uploadChunked(aliceId, {
+        title: "Chunked Team Private Thread",
+        access: "private",
+        teamId: team.id,
+        sessionId: "chunk_priv_1"
+      })
+      assert.strictEqual(privImport.status, 201)
+      const privConvId = (privImport.body as { conversation: { id: string } }).conversation.id
+
+      const alicePrivRead = await handler(
+        new Request(`http://localhost/api/v1/conversations/${privConvId}`, {
+          headers: { authorization: bearer(aliceId) }
+        })
+      )
+      assert.strictEqual(alicePrivRead.status, 200)
+
+      const bobPrivRead = await handler(
+        new Request(`http://localhost/api/v1/conversations/${privConvId}`, {
+          headers: { authorization: bearer(bobId) }
+        })
+      )
+      assert.strictEqual(bobPrivRead.status, 404)
+
+      const bobListRes = await handler(
+        new Request(`http://localhost/api/v1/conversations?teamId=${encodeURIComponent(team.id)}`, {
+          headers: { authorization: bearer(bobId) }
+        })
+      )
+      assert.strictEqual(bobListRes.status, 200)
+      const bobList = (await bobListRes.json()) as { conversations: Array<{ id: string }> }
+      assert.isTrue(bobList.conversations.some((c) => c.id === teamConvId))
+      assert.isFalse(bobList.conversations.some((c) => c.id === privConvId))
+
+      // 3. Non-member Eve cannot start or complete a chunked upload into the team (403)
+      const eveStart = await uploadChunked(eveId, {
+        title: "Outsider Attempt",
+        access: "team",
+        teamId: team.id,
+        sessionId: "chunk_eve_1"
+      })
+      assert.strictEqual(eveStart.status, 403)
+    } finally {
+      await dispose()
+    }
   })
 })

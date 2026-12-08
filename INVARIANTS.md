@@ -10,7 +10,7 @@ The repository's invariants are partitioned by context (#13845) so agents and hu
 | [runtime/pay/INVARIANTS.md](runtime/pay/INVARIANTS.md) | 5 | Payments, Spark wallet, Lightning, LNURL, tips, voice-meter, capability economy payouts, referrals, promo credit, managed credit conservation |
 | [protocols/nostr/INVARIANTS.md](protocols/nostr/INVARIANTS.md) | 4 | Nostr relays, NIPs, events, signing, NIP-44 |
 | [vendor/psionic/psionic/INVARIANTS.md](vendor/psionic/psionic/INVARIANTS.md) | 89 | Psionic ML, tensors, kernels, models, serving, Pylon, robotics, ASR (`OpenAgentsInc/psionic`) |
-| [apps/INVARIANTS.md](apps/INVARIANTS.md) | 7 | Desktop, iOS, Android, web, CLI, daemon, dictation & `oa-worker` tool invariance |
+| [apps/INVARIANTS.md](apps/INVARIANTS.md) | 8 | Desktop, iOS, Android, web, CLI, daemon, dictation & `oa-worker` tool invariance |
 | [vendor/coax/coax/INVARIANTS.md](vendor/coax/coax/INVARIANTS.md) | 105 | Coax language, compiler, runtime, `#authority`, stdlib, `coax/web` host (`OpenAgentsInc/coax`) |
 | [docs/INVARIANTS-CROSS-CUTTING.md](docs/INVARIANTS-CROSS-CUTTING.md) | 8 | Cross-cutting UI, security, submodule, `#authority`, branding, worktree & E2E verification invariants |
 

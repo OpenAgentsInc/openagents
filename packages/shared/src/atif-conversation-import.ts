@@ -17,7 +17,6 @@
  */
 import {
   ATIF_TRACE_SOURCES,
-  MAX_ATIF_TRACE_BYTES,
   normalizeAtifSource,
   parseAndValidateAtif,
   redactAtifContent,
@@ -39,6 +38,9 @@ export {
   type DetectedImportFormat,
   type ImportConversationFormat
 }
+
+/** Maximum decoded conversation transcript size accepted by single, batch, and multi-part imports (64 MiB). */
+export const MAX_CONVERSATION_IMPORT_BYTES = 64 * 1024 * 1024
 
 /** Max UTF-16 characters per individual turnEvent text / toolArgs field so Convex 1 MiB doc limits are never breached. */
 export const MAX_IMPORT_EVENT_TEXT_CHARS = 60_000
@@ -602,12 +604,12 @@ export const convertConversationImport = (
       message: "Import payload is empty."
     }
   }
-  if (byteLength > MAX_ATIF_TRACE_BYTES) {
+  if (byteLength > MAX_CONVERSATION_IMPORT_BYTES) {
     return {
       ok: false,
       status: 413,
       code: "payload_too_large",
-      message: `Import payload (${byteLength} bytes) exceeds 16 MiB limit.`
+      message: `Import payload (${byteLength} bytes) exceeds 64 MiB limit.`
     }
   }
 
@@ -700,7 +702,8 @@ export const convertConversationImport = (
     ...(explicitSource !== undefined ? { source: explicitSource } : {}),
     title: opts.title ?? headerTitle,
     // When redact=true we already scrubbed rawText; keep server tripwire active on canonical ATIF too as defense-in-depth!
-    skipSecretScan: false
+    skipSecretScan: false,
+    maxBytes: MAX_CONVERSATION_IMPORT_BYTES
   })
 
   if (!parsedRes.ok) {

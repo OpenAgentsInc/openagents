@@ -61,6 +61,7 @@ import { CapabilityGrantService } from "./CapabilityGrantService.ts"
 import { ChatAuthGuard } from "./chatAuthGuard.ts"
 import { ConsumerOAuthService } from "./ConsumerOAuthService.ts"
 import { ScopedConnectorService } from "./connectors/ScopedConnectorService.ts"
+import { ConversationImportUploadStore } from "./ConversationImportUploadStore.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { EncryptionKeyService } from "./crypto/EncryptionKeyService.ts"
 import { DesktopHostHub } from "./DesktopHostHub.ts"
@@ -243,7 +244,8 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       SessionEventStore.layerFromEnv,
       SessionUploadStore.layerFromEnv.pipe(Layer.provide(DocumentText.layer)),
       MemoryLedgerStore.layerFromEnv,
-      TraceArchiveStore.layerFromEnv
+      TraceArchiveStore.layerFromEnv,
+      ConversationImportUploadStore.layerFromEnv
     ).pipe(Layer.provideMerge(EncryptionKeyService.layerFromEnv)),
     workosLayer,
     teamEmailLayer,

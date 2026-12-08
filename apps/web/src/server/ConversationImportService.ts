@@ -124,38 +124,26 @@ export const previewConversationImportOnServer = (
     }
   })
 
-export const importConversationFromRaw = (
-  deps: ImportConversationDeps,
+export const validateImportTargetScope = (
+  teamProjectStore: TeamProjectStoreApi | null | undefined,
   accountId: string,
-  input: ImportConversationInput
-): Effect.Effect<ImportConversationResult, ConversationImportError> =>
+  scope: {
+    readonly teamId?: string | undefined
+    readonly projectId?: string | undefined
+  }
+): Effect.Effect<
+  {
+    readonly effectiveTeamId?: string | undefined
+    readonly effectiveProjectId?: string | undefined
+  },
+  ConversationImportError
+> =>
   Effect.gen(function*() {
-    const converted = convertConversationImport(input.content, {
-      format: input.format,
-      source: input.source,
-      title: input.title,
-      workspace: input.workspace,
-      model: input.model,
-      redact: input.redact
-    })
-
-    if (!converted.ok) {
-      return yield* Effect.fail(
-        new ConversationImportError(
-          converted.message,
-          converted.status,
-          converted.code,
-          converted.rule
-        )
-      )
-    }
-
-    const { plan } = converted
-    let effectiveTeamId = input.teamId?.trim() || undefined
-    const effectiveProjectId = input.projectId?.trim() || undefined
-    if (deps.teamProjectStore && (effectiveTeamId || effectiveProjectId)) {
+    let effectiveTeamId = scope.teamId?.trim() || undefined
+    const effectiveProjectId = scope.projectId?.trim() || undefined
+    if (teamProjectStore && (effectiveTeamId || effectiveProjectId)) {
       if (effectiveProjectId) {
-        const proj = yield* deps.teamProjectStore
+        const proj = yield* teamProjectStore
           .getProject(accountId, effectiveProjectId)
           .pipe(
             Effect.mapError(
@@ -185,7 +173,7 @@ export const importConversationFromRaw = (
         }
       }
       if (effectiveTeamId) {
-        const team = yield* deps.teamProjectStore
+        const team = yield* teamProjectStore
           .getTeam(accountId, effectiveTeamId)
           .pipe(
             Effect.mapError(
@@ -203,6 +191,47 @@ export const importConversationFromRaw = (
         }
       }
     }
+    return {
+      ...(effectiveTeamId !== undefined ? { effectiveTeamId } : {}),
+      ...(effectiveProjectId !== undefined ? { effectiveProjectId } : {})
+    }
+  })
+
+export const importConversationFromRaw = (
+  deps: ImportConversationDeps,
+  accountId: string,
+  input: ImportConversationInput
+): Effect.Effect<ImportConversationResult, ConversationImportError> =>
+  Effect.gen(function*() {
+    const converted = convertConversationImport(input.content, {
+      format: input.format,
+      source: input.source,
+      title: input.title,
+      workspace: input.workspace,
+      model: input.model,
+      redact: input.redact
+    })
+
+    if (!converted.ok) {
+      return yield* Effect.fail(
+        new ConversationImportError(
+          converted.message,
+          converted.status,
+          converted.code,
+          converted.rule
+        )
+      )
+    }
+
+    const { plan } = converted
+    const { effectiveTeamId, effectiveProjectId } = yield* validateImportTargetScope(
+      deps.teamProjectStore,
+      accountId,
+      {
+        teamId: input.teamId,
+        projectId: input.projectId
+      }
+    )
 
     const created = yield* deps.store
       .createConversation(accountId, {
@@ -356,7 +385,15 @@ export const decodeImportContent = (
   contentEncoding: "identity" | "gzip+base64" | undefined
 ): Effect.Effect<string, ConversationImportError> =>
   contentEncoding !== "gzip+base64"
-    ? Effect.succeed(content)
+    ? Buffer.byteLength(content, "utf8") > MAX_DECODED_IMPORT_CONTENT_BYTES
+      ? Effect.fail(
+          new ConversationImportError(
+            `Transcript is larger than ${MAX_DECODED_IMPORT_CONTENT_BYTES / (1024 * 1024)} MB.`,
+            413,
+            "content_too_large"
+          )
+        )
+      : Effect.succeed(content)
     : Effect.try({
         try: () =>
           gunzipSync(Buffer.from(content, "base64"), {
