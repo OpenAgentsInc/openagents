@@ -44,6 +44,12 @@ import {
   type ReSealEntryFn
 } from "@openagentsinc/shared/offline-outbox-core.ts"
 import { sha256Hex, utf8Encode } from "@openagentsinc/shared/sha256.ts"
+import type { WebLocalCryptoController } from "./WebLocalCrypto.ts"
+import {
+  unlockLocalAndE2eeWithPasskeyPrf,
+  type EvaluatePasskeyPrfOptions,
+  type UnlockLocalAndE2eeWithPasskeyPrfResult
+} from "./WebPasskeyPrf.ts"
 
 const UTF8_DECODER = new TextDecoder()
 
@@ -394,6 +400,27 @@ export class E2eeDeviceManager {
       }
     })
     return { device, epoch: verified.latestEpoch }
+  }
+
+  /**
+   * Path A (Browser convenience): evaluates WebAuthn Passkey PRF once in a single
+   * biometric tap, derives the non-extractable `WebLocalCrypto` IndexedDB `CryptoKey`,
+   * and unwraps/enrolls this device's E2EE `ASK_current + AIK_sk`.
+   */
+  async unlockWithBrowserPasskeyPrf(options?: {
+    readonly credentialIds?: ReadonlyArray<string | Uint8Array> | undefined
+    readonly expectedRootAikPublicKey?: Uint8Array | undefined
+    readonly localCrypto?: WebLocalCryptoController | undefined
+    readonly prfOptions?: EvaluatePasskeyPrfOptions | undefined
+  }): Promise<UnlockLocalAndE2eeWithPasskeyPrfResult<E2eeDeviceDoc>> {
+    return unlockLocalAndE2eeWithPasskeyPrf({
+      accountId: this.accountId,
+      e2eeManager: this,
+      localCrypto: options?.localCrypto,
+      credentialIds: options?.credentialIds,
+      expectedRootAikPublicKey: options?.expectedRootAikPublicKey,
+      options: options?.prfOptions
+    })
   }
 
   /**

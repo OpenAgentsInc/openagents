@@ -23,6 +23,12 @@ import {
 } from "@openagentsinc/shared/composer.ts"
 import type { FileAttachmentRef } from "@openagentsinc/shared/wire.ts"
 import { ConvexAdminClient, resolveConvexAdminEnv } from "./ConvexAdminClient.ts"
+import {
+  EncryptionKeyService,
+  type EncryptionKeyServiceApi,
+  hasVaultV2BytesPrefix
+} from "./crypto/EncryptionKeyService.ts"
+import { isVaultCryptoV2Envelope, type VaultCryptoError } from "./crypto/VaultCryptoV2.ts"
 import { DocumentText, DocumentTextError } from "./DocumentText.ts"
 
 const MAX_STORED_UPLOADS_PER_SESSION = 64
@@ -32,12 +38,17 @@ export class SessionUploadError {
   readonly status: number
   readonly code: string
   readonly message: string
-  constructor(message: string, status = 400, code = "upload_failed") {
+  readonly cause?: unknown
+  constructor(message: string, status = 400, code = "upload_failed", cause?: unknown) {
     this.message = message
     this.status = status
     this.code = code
+    if (cause !== undefined) this.cause = cause
   }
 }
+
+const mapUploadCryptoError = (err: VaultCryptoError): SessionUploadError =>
+  new SessionUploadError(err.message, err.status, err.reason, err)
 
 export interface StoredSessionUpload {
   readonly uploadId: string
@@ -46,6 +57,9 @@ export interface StoredSessionUpload {
   readonly attachment: FileAttachmentRef
   readonly diskPath: string
   readonly storageId?: string | undefined
+  readonly teamId?: string | undefined
+  readonly encrypted?: boolean | undefined
+  readonly cmkKeyId?: string | undefined
   readonly createdAtMs: number
 }
 
@@ -56,6 +70,7 @@ export interface SaveUploadInput {
   readonly mimeType?: string | undefined
   readonly bytes: Uint8Array
   readonly source?: "upload" | "pasted-text" | undefined
+  readonly teamId?: string | undefined
 }
 
 export interface SessionUploadStoreApi {
@@ -71,7 +86,7 @@ export interface SessionUploadStoreApi {
   readonly listSessionUploads: (
     accountId: string,
     sessionId: string
-  ) => Effect.Effect<ReadonlyArray<FileAttachmentRef>>
+  ) => Effect.Effect<ReadonlyArray<FileAttachmentRef>, SessionUploadError>
   readonly readUploadBytes: (
     accountId: string,
     sessionId: string,
@@ -82,6 +97,17 @@ export interface SessionUploadStoreApi {
     sessionId: string,
     refs: ReadonlyArray<FileAttachmentRef>
   ) => Effect.Effect<ReadonlyArray<FileAttachmentRef>>
+  readonly getRawStoredUploadForInspection?: (
+    accountId: string,
+    sessionId: string,
+    uploadId: string
+  ) => Effect.Effect<{
+    readonly diskPath: string
+    readonly storedExtractedText?: string | undefined
+    readonly encrypted: boolean
+    readonly teamId?: string | undefined
+    readonly cmkKeyId?: string | undefined
+  } | null>
 }
 
 const isPathInside = (parentDir: string, childPath: string): boolean => {
@@ -156,6 +182,8 @@ export interface SessionUploadStoreConfig {
   readonly storageRoot?: string | undefined
   readonly documentText?: typeof DocumentText.Service | undefined
   readonly convexAdmin?: typeof ConvexAdminClient.Service | null | undefined
+  readonly encryptionService?: EncryptionKeyServiceApi | null | undefined
+  readonly encryptAtRest?: boolean | undefined
 }
 
 export class SessionUploadStore extends Context.Service<
@@ -169,11 +197,94 @@ export class SessionUploadStore extends Context.Service<
         : defaultUploadStorageRoot()
     const docText = config?.documentText ?? DocumentText.make()
     const convexAdmin = config?.convexAdmin ?? null
+    const encryptionService = config?.encryptionService ?? null
+    const encryptAtRest = config?.encryptAtRest
 
     // Keyed by `${accountId}\0${sessionId}` -> Map<uploadId, StoredSessionUpload>
     const bySession = new Map<string, Map<string, StoredSessionUpload>>()
 
     const sessionKey = (accountId: string, sessionId: string) => `${accountId}\0${sessionId}`
+
+    const decryptStoredText = (
+      record: StoredSessionUpload,
+      storedText: string | undefined
+    ): Effect.Effect<string | undefined, SessionUploadError> => {
+      if (storedText === undefined || !isVaultCryptoV2Envelope(storedText)) {
+        return Effect.succeed(storedText)
+      }
+      if (!encryptionService) {
+        return Effect.fail(
+          new SessionUploadError(
+            "Encrypted session upload requires EncryptionKeyService.",
+            503,
+            "kms_unconfigured"
+          )
+        )
+      }
+      const cleanTeam = record.teamId?.trim() || undefined
+      return encryptionService
+        .decryptRecordString({
+          tableName: "sessionUploads",
+          tenantScope: cleanTeam ? "team" : "account",
+          tenantId: cleanTeam ?? record.accountId,
+          recordId: record.uploadId,
+          stored: storedText,
+          subPurpose: "extracted_text",
+          ...(cleanTeam ? { teamId: cleanTeam } : {})
+        })
+        .pipe(Effect.mapError(mapUploadCryptoError))
+    }
+
+    const decryptStoredBytes = (
+      record: StoredSessionUpload,
+      rawBytes: Uint8Array
+    ): Effect.Effect<Uint8Array, SessionUploadError> => {
+      if (!hasVaultV2BytesPrefix(rawBytes)) {
+        return Effect.succeed(rawBytes)
+      }
+      const asUtf8 = Buffer.from(rawBytes).toString("utf8")
+      if (!isVaultCryptoV2Envelope(asUtf8)) {
+        return Effect.succeed(rawBytes)
+      }
+      if (!encryptionService) {
+        return Effect.fail(
+          new SessionUploadError(
+            "Encrypted session upload bytes require EncryptionKeyService.",
+            503,
+            "kms_unconfigured"
+          )
+        )
+      }
+      const cleanTeam = record.teamId?.trim() || undefined
+      return encryptionService
+        .decryptRecordBytes({
+          tableName: "sessionUploads",
+          tenantScope: cleanTeam ? "team" : "account",
+          tenantId: cleanTeam ?? record.accountId,
+          recordId: record.uploadId,
+          stored: rawBytes,
+          subPurpose: "file_bytes",
+          ...(cleanTeam ? { teamId: cleanTeam } : {})
+        })
+        .pipe(Effect.mapError(mapUploadCryptoError))
+    }
+
+    const hydrateUploadRecord = (
+      record: StoredSessionUpload
+    ): Effect.Effect<StoredSessionUpload, SessionUploadError> =>
+      Effect.gen(function*() {
+        const plainText = yield* decryptStoredText(record, record.attachment.extractedText)
+        if (plainText === record.attachment.extractedText) {
+          return record
+        }
+        return {
+          ...record,
+          attachment: {
+            ...record.attachment,
+            ...(plainText !== undefined ? { extractedText: plainText } : {})
+          }
+        }
+      })
 
     const uploadToConvexBlob = (
       accountId: string,
@@ -235,6 +346,7 @@ export class SessionUploadStore extends Context.Service<
         }
 
         const uploadId = `upl_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`
+        const cleanTeam = input.teamId?.trim() || undefined
         const ext = extractExtension(cleanName)
         const sessionDir = path.join(
           storageRoot,
@@ -243,58 +355,136 @@ export class SessionUploadStore extends Context.Service<
         )
         const diskPath = path.join(sessionDir, `${uploadId}${ext || ".bin"}`)
 
-        yield* Effect.tryPromise({
-          try: async () => {
-            await fs.mkdir(sessionDir, { recursive: true, mode: 0o700 })
-            await fs.writeFile(diskPath, input.bytes, { mode: 0o600 })
-          },
-          catch: (err) =>
-            new SessionUploadError(
-              `Failed to persist upload outside repository: ${err instanceof Error ? err.message : String(err)}`,
-              500,
-              "storage_error"
-            )
-        })
+        const bytesEnc = encryptionService
+          ? yield* encryptionService
+              .encryptRecordBytes({
+                tableName: "sessionUploads",
+                tenantScope: cleanTeam ? "team" : "account",
+                tenantId: cleanTeam ?? input.accountId,
+                recordId: uploadId,
+                plaintext: input.bytes,
+                subPurpose: "file_bytes",
+                ...(cleanTeam ? { teamId: cleanTeam } : {}),
+                ...(encryptAtRest !== undefined ? { forceEncrypt: encryptAtRest } : {})
+              })
+              .pipe(Effect.mapError(mapUploadCryptoError))
+          : { encrypted: false, bytes: input.bytes }
 
-        // Extract text in isolated child process for all non-image attachments
+        // Extract text in isolated child process for all non-image attachments.
+        // When KMS/CMEK encryption is active, stage plaintext in an ephemeral 0o600
+        // file solely for extraction and immediately unlink it before writing oa_v2: bytes.
         let extractedText: string | undefined = undefined
         let extractedChars: number | undefined = undefined
         let truncated: boolean | undefined = undefined
         let pageCount: number | undefined = undefined
         let likelyVisualOrScanned: boolean | undefined = undefined
 
-        if (classified.category !== "image") {
-          const extraction = yield* docText
-            .extractFile(diskPath, { fileName: cleanName })
-            .pipe(
-              Effect.mapError((err: DocumentTextError) => {
-                void fs.rm(diskPath, { force: true }).catch(() => undefined)
-                return new SessionUploadError(err.message, err.status, err.code)
-              })
-            )
-          extractedText = extraction.text
-          extractedChars = extraction.charCount
-          truncated = extraction.truncated
-          pageCount = extraction.pageCount
-          likelyVisualOrScanned = extraction.likelyVisualOrScanned
+        if (bytesEnc.encrypted) {
+          if (classified.category !== "image") {
+            const tempExtractPath = path.join(sessionDir, `${uploadId}.extract.tmp${ext || ".bin"}`)
+            yield* Effect.tryPromise({
+              try: async () => {
+                await fs.mkdir(sessionDir, { recursive: true, mode: 0o700 })
+                await fs.writeFile(tempExtractPath, input.bytes, { mode: 0o600 })
+              },
+              catch: (err) =>
+                new SessionUploadError(
+                  `Failed to stage upload for extraction: ${err instanceof Error ? err.message : String(err)}`,
+                  500,
+                  "storage_error"
+                )
+            })
+            const extraction = yield* docText
+              .extractFile(tempExtractPath, { fileName: cleanName })
+              .pipe(
+                Effect.ensuring(
+                  Effect.promise(() => fs.rm(tempExtractPath, { force: true }).catch(() => undefined))
+                ),
+                Effect.mapError((err: DocumentTextError) =>
+                  new SessionUploadError(err.message, err.status, err.code)
+                )
+              )
+            extractedText = extraction.text
+            extractedChars = extraction.charCount
+            truncated = extraction.truncated
+            pageCount = extraction.pageCount
+            likelyVisualOrScanned = extraction.likelyVisualOrScanned
+          }
+          yield* Effect.tryPromise({
+            try: async () => {
+              await fs.mkdir(sessionDir, { recursive: true, mode: 0o700 })
+              await fs.writeFile(diskPath, bytesEnc.bytes, { mode: 0o600 })
+            },
+            catch: (err) =>
+              new SessionUploadError(
+                `Failed to persist encrypted upload outside repository: ${err instanceof Error ? err.message : String(err)}`,
+                500,
+                "storage_error"
+              )
+          })
+        } else {
+          yield* Effect.tryPromise({
+            try: async () => {
+              await fs.mkdir(sessionDir, { recursive: true, mode: 0o700 })
+              await fs.writeFile(diskPath, input.bytes, { mode: 0o600 })
+            },
+            catch: (err) =>
+              new SessionUploadError(
+                `Failed to persist upload outside repository: ${err instanceof Error ? err.message : String(err)}`,
+                500,
+                "storage_error"
+              )
+          })
+          if (classified.category !== "image") {
+            const extraction = yield* docText
+              .extractFile(diskPath, { fileName: cleanName })
+              .pipe(
+                Effect.mapError((err: DocumentTextError) => {
+                  void fs.rm(diskPath, { force: true }).catch(() => undefined)
+                  return new SessionUploadError(err.message, err.status, err.code)
+                })
+              )
+            extractedText = extraction.text
+            extractedChars = extraction.charCount
+            truncated = extraction.truncated
+            pageCount = extraction.pageCount
+            likelyVisualOrScanned = extraction.likelyVisualOrScanned
+          }
         }
+
+        const storedExtractedText =
+          extractedText !== undefined && encryptionService && bytesEnc.encrypted
+            ? (
+                yield* encryptionService
+                  .encryptRecordString({
+                    tableName: "sessionUploads",
+                    tenantScope: cleanTeam ? "team" : "account",
+                    tenantId: cleanTeam ?? input.accountId,
+                    recordId: uploadId,
+                    plaintext: extractedText,
+                    subPurpose: "extracted_text",
+                    ...(cleanTeam ? { teamId: cleanTeam } : {}),
+                    ...(encryptAtRest !== undefined ? { forceEncrypt: encryptAtRest } : {})
+                  })
+                  .pipe(Effect.mapError(mapUploadCryptoError))
+              ).value
+            : extractedText
 
         const storageId = yield* uploadToConvexBlob(
           input.accountId,
-          input.bytes,
-          classified.mimeType
+          bytesEnc.bytes,
+          bytesEnc.encrypted ? "application/octet-stream" : classified.mimeType
         )
 
         const category =
           input.source === "pasted-text" ? ("pasted-text" as const) : classified.category
-        const attachment: FileAttachmentRef = {
+        const baseAttachment: FileAttachmentRef = {
           id: uploadId,
           uploadId,
           name: cleanName,
           mimeType: classified.mimeType,
           sizeBytes: input.bytes.byteLength,
           category,
-          ...(extractedText !== undefined ? { extractedText } : {}),
           ...(extractedChars !== undefined ? { extractedChars } : {}),
           ...(truncated !== undefined ? { truncated } : {}),
           ...(pageCount !== undefined ? { pageCount } : {}),
@@ -303,15 +493,29 @@ export class SessionUploadStore extends Context.Service<
           source: input.source ?? "upload",
           status: "ready"
         }
-
-        const record: StoredSessionUpload = {
+        const storedRecord: StoredSessionUpload = {
           uploadId,
           accountId: input.accountId,
           sessionId: input.sessionId,
-          attachment,
+          attachment: {
+            ...baseAttachment,
+            ...(storedExtractedText !== undefined ? { extractedText: storedExtractedText } : {})
+          },
           diskPath,
           ...(storageId !== undefined ? { storageId } : {}),
+          ...(cleanTeam !== undefined ? { teamId: cleanTeam } : {}),
+          encrypted: bytesEnc.encrypted,
+          ...("cmkKeyId" in bytesEnc && bytesEnc.cmkKeyId !== undefined
+            ? { cmkKeyId: bytesEnc.cmkKeyId }
+            : {}),
           createdAtMs: Date.now()
+        }
+        const returnRecord: StoredSessionUpload = {
+          ...storedRecord,
+          attachment: {
+            ...baseAttachment,
+            ...(extractedText !== undefined ? { extractedText } : {})
+          }
         }
 
         const key = sessionKey(input.accountId, input.sessionId)
@@ -320,7 +524,7 @@ export class SessionUploadStore extends Context.Service<
           bucket = new Map()
           bySession.set(key, bucket)
         }
-        bucket.set(uploadId, record)
+        bucket.set(uploadId, storedRecord)
         if (bucket.size > MAX_STORED_UPLOADS_PER_SESSION) {
           const oldest = Array.from(bucket.values()).sort((a, b) => a.createdAtMs - b.createdAtMs)[0]
           if (oldest) {
@@ -329,22 +533,24 @@ export class SessionUploadStore extends Context.Service<
           }
         }
 
-        return record
+        return returnRecord
       })
 
     const getUpload: SessionUploadStoreApi["getUpload"] = (accountId, sessionId, uploadId) =>
-      Effect.sync(() => {
+      Effect.gen(function*() {
         const bucket = bySession.get(sessionKey(accountId, sessionId))
-        return bucket?.get(uploadId) ?? null
+        const raw = bucket?.get(uploadId) ?? null
+        if (!raw) return null
+        return yield* hydrateUploadRecord(raw)
       })
 
     const listSessionUploads: SessionUploadStoreApi["listSessionUploads"] = (accountId, sessionId) =>
-      Effect.sync(() => {
+      Effect.gen(function*() {
         const bucket = bySession.get(sessionKey(accountId, sessionId))
         if (!bucket) return []
-        return Array.from(bucket.values())
-          .sort((a, b) => a.createdAtMs - b.createdAtMs)
-          .map((rec) => rec.attachment)
+        const sorted = Array.from(bucket.values()).sort((a, b) => a.createdAtMs - b.createdAtMs)
+        const hydrated = yield* Effect.forEach(sorted, hydrateUploadRecord)
+        return hydrated.map((rec) => rec.attachment)
       })
 
     const readUploadBytes: SessionUploadStoreApi["readUploadBytes"] = (
@@ -353,24 +559,26 @@ export class SessionUploadStore extends Context.Service<
       uploadId
     ) =>
       Effect.gen(function*() {
-        const record = yield* getUpload(accountId, sessionId, uploadId)
-        if (!record) return null
+        const bucket = bySession.get(sessionKey(accountId, sessionId))
+        const rawRecord = bucket?.get(uploadId) ?? null
+        if (!rawRecord) return null
         const localBytes = yield* Effect.tryPromise({
-          try: () => fs.readFile(record.diskPath),
+          try: () => fs.readFile(rawRecord.diskPath),
           catch: () => null
         }).pipe(Effect.orElseSucceed(() => null))
         if (localBytes !== null) {
+          const plainBytes = yield* decryptStoredBytes(rawRecord, new Uint8Array(localBytes))
           return {
-            bytes: new Uint8Array(localBytes),
-            mimeType: record.attachment.mimeType,
-            name: record.attachment.name
+            bytes: plainBytes,
+            mimeType: rawRecord.attachment.mimeType,
+            name: rawRecord.attachment.name
           }
         }
-        if (convexAdmin !== null && record.storageId) {
+        if (convexAdmin !== null && rawRecord.storageId) {
           const blobUrl = yield* convexAdmin
             .query<string | null>(
               "events:getBlobUrl",
-              { storageId: record.storageId },
+              { storageId: rawRecord.storageId },
               { actingAsAccountId: accountId }
             )
             .pipe(Effect.orElseSucceed(() => null))
@@ -384,10 +592,11 @@ export class SessionUploadStore extends Context.Service<
               catch: () => null
             }).pipe(Effect.orElseSucceed(() => null))
             if (remoteBytes !== null) {
+              const plainBytes = yield* decryptStoredBytes(rawRecord, remoteBytes)
               return {
-                bytes: remoteBytes,
-                mimeType: record.attachment.mimeType,
-                name: record.attachment.name
+                bytes: plainBytes,
+                mimeType: rawRecord.attachment.mimeType,
+                name: rawRecord.attachment.name
               }
             }
           }
@@ -445,7 +654,22 @@ export class SessionUploadStore extends Context.Service<
       getUpload,
       listSessionUploads,
       readUploadBytes,
-      resolveAttachmentsForTurn
+      resolveAttachmentsForTurn,
+      getRawStoredUploadForInspection: (accountId, sessionId, uploadId) =>
+        Effect.sync(() => {
+          const bucket = bySession.get(sessionKey(accountId, sessionId))
+          const raw = bucket?.get(uploadId) ?? null
+          if (!raw) return null
+          return {
+            diskPath: raw.diskPath,
+            ...(raw.attachment.extractedText !== undefined
+              ? { storedExtractedText: raw.attachment.extractedText }
+              : {}),
+            encrypted: Boolean(raw.encrypted || isVaultCryptoV2Envelope(raw.attachment.extractedText)),
+            ...(raw.teamId !== undefined ? { teamId: raw.teamId } : {}),
+            ...(raw.cmkKeyId !== undefined ? { cmkKeyId: raw.cmkKeyId } : {})
+          }
+        })
     })
   }
 
@@ -453,6 +677,7 @@ export class SessionUploadStore extends Context.Service<
     SessionUploadStore,
     Effect.gen(function*() {
       const docText = yield* DocumentText
+      const ctxEnc = yield* Effect.serviceOption(EncryptionKeyService)
       const convexEnv = resolveConvexAdminEnv()
       const convexAdmin =
         convexEnv !== null
@@ -463,7 +688,8 @@ export class SessionUploadStore extends Context.Service<
           : null
       return SessionUploadStore.make({
         documentText: docText,
-        convexAdmin
+        convexAdmin,
+        encryptionService: ctxEnc._tag === "Some" ? ctxEnc.value : null
       })
     })
   )

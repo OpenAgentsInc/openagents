@@ -195,9 +195,25 @@ export interface WorkspaceFileDecryptionResult {
   readonly extractedText?: string | undefined
 }
 
+export interface RecordStringEncryptionResult {
+  readonly encrypted: boolean
+  readonly value: string
+  readonly keyEpoch?: number | undefined
+  readonly cmkKeyId?: string | undefined
+}
+
+export interface RecordBytesEncryptionResult {
+  readonly encrypted: boolean
+  readonly bytes: Uint8Array
+  readonly envelope?: string | undefined
+  readonly keyEpoch?: number | undefined
+  readonly cmkKeyId?: string | undefined
+}
+
 export interface EncryptionKeyServiceApi {
   readonly manager: TenantDekManager
   readonly kmsProviderKind: KmsProviderKind
+  readonly cloudKmsConfigured: boolean
   readonly getStatus: (params: {
     readonly accountId: string
     readonly teamId?: string | undefined
@@ -238,6 +254,44 @@ export interface EncryptionKeyServiceApi {
     readonly extractedText?: string | undefined
     readonly bytesEnvelope?: string | undefined
   }) => Effect.Effect<WorkspaceFileDecryptionResult, VaultCryptoError>
+  readonly encryptRecordString: (params: {
+    readonly tableName: string
+    readonly tenantScope: VaultTenantScope
+    readonly tenantId: string
+    readonly recordId: string
+    readonly plaintext: string
+    readonly subPurpose?: string | undefined
+    readonly teamId?: string | undefined
+    readonly forceEncrypt?: boolean | undefined
+  }) => Effect.Effect<RecordStringEncryptionResult, VaultCryptoError>
+  readonly decryptRecordString: (params: {
+    readonly tableName: string
+    readonly tenantScope: VaultTenantScope
+    readonly tenantId: string
+    readonly recordId: string
+    readonly stored: string
+    readonly subPurpose?: string | undefined
+    readonly teamId?: string | undefined
+  }) => Effect.Effect<string, VaultCryptoError>
+  readonly encryptRecordBytes: (params: {
+    readonly tableName: string
+    readonly tenantScope: VaultTenantScope
+    readonly tenantId: string
+    readonly recordId: string
+    readonly plaintext: Uint8Array
+    readonly subPurpose?: string | undefined
+    readonly teamId?: string | undefined
+    readonly forceEncrypt?: boolean | undefined
+  }) => Effect.Effect<RecordBytesEncryptionResult, VaultCryptoError>
+  readonly decryptRecordBytes: (params: {
+    readonly tableName: string
+    readonly tenantScope: VaultTenantScope
+    readonly tenantId: string
+    readonly recordId: string
+    readonly stored: Uint8Array
+    readonly subPurpose?: string | undefined
+    readonly teamId?: string | undefined
+  }) => Effect.Effect<Uint8Array, VaultCryptoError>
 }
 
 const mapUnknownToCryptoError = (err: unknown): VaultCryptoError => {
@@ -265,6 +319,27 @@ const resolveWorkspaceFileTenant = (params: {
     return { tenantScope: "workspace", tenantId: params.ownerId }
   }
   return { tenantScope: "account", tenantId: params.ownerId }
+}
+
+const resolveRecordTenant = (params: {
+  readonly tenantScope: VaultTenantScope
+  readonly tenantId: string
+  readonly teamId?: string | undefined
+}): { readonly tenantScope: VaultTenantScope; readonly tenantId: string } => {
+  if (params.teamId && params.teamId.trim().length > 0) {
+    return { tenantScope: "team", tenantId: params.teamId.trim() }
+  }
+  return { tenantScope: params.tenantScope, tenantId: params.tenantId }
+}
+
+const OA_V2_ASCII_PREFIX = [0x6f, 0x61, 0x5f, 0x76, 0x32, 0x3a] as const // "oa_v2:"
+
+export const hasVaultV2BytesPrefix = (bytes: Uint8Array): boolean => {
+  if (bytes.byteLength < OA_V2_ASCII_PREFIX.length) return false
+  for (let i = 0; i < OA_V2_ASCII_PREFIX.length; i += 1) {
+    if (bytes[i] !== OA_V2_ASCII_PREFIX[i]) return false
+  }
+  return true
 }
 
 /**
@@ -338,6 +413,7 @@ export const makeEncryptionKeyService = (opts?: {
   return {
     manager,
     kmsProviderKind,
+    cloudKmsConfigured,
 
     getStatus: ({ accountId, teamId }) =>
       Effect.tryPromise({
@@ -463,6 +539,114 @@ export const makeEncryptionKeyService = (opts?: {
             ...(bytes !== undefined ? { bytes } : {}),
             ...(extractedText !== undefined ? { extractedText } : {})
           }
+        },
+        catch: mapUnknownToCryptoError
+      }),
+
+    encryptRecordString: (params) =>
+      Effect.tryPromise({
+        try: async (): Promise<RecordStringEncryptionResult> => {
+          const tenant = resolveRecordTenant(params)
+          const teamCmk =
+            tenant.tenantScope === "team" ? await manager.store.getTeamCmk(tenant.tenantId) : null
+          const hasTeamCmk = Boolean(teamCmk && teamCmk.status !== "revoked")
+          if (!hasTeamCmk && !cloudKmsConfigured && !params.forceEncrypt) {
+            return { encrypted: false, value: params.plaintext }
+          }
+          const enc = await manager.encryptString({
+            tableName: params.tableName,
+            tenantScope: tenant.tenantScope,
+            tenantId: tenant.tenantId,
+            recordId: params.recordId,
+            plaintext: params.plaintext,
+            subPurpose: params.subPurpose
+          })
+          return {
+            encrypted: true,
+            value: enc.envelope,
+            keyEpoch: enc.keyEpoch,
+            ...(teamCmk?.cmkKeyId
+              ? { cmkKeyId: teamCmk.cmkKeyId }
+              : enc.cmkConfigId
+                ? { cmkKeyId: enc.cmkConfigId }
+                : {})
+          }
+        },
+        catch: mapUnknownToCryptoError
+      }),
+
+    decryptRecordString: (params) =>
+      Effect.tryPromise({
+        try: async (): Promise<string> => {
+          if (!isVaultCryptoV2Envelope(params.stored)) {
+            return params.stored
+          }
+          const tenant = resolveRecordTenant(params)
+          return await manager.decryptString({
+            tableName: params.tableName,
+            tenantScope: tenant.tenantScope,
+            tenantId: tenant.tenantId,
+            recordId: params.recordId,
+            envelope: params.stored,
+            subPurpose: params.subPurpose
+          })
+        },
+        catch: mapUnknownToCryptoError
+      }),
+
+    encryptRecordBytes: (params) =>
+      Effect.tryPromise({
+        try: async (): Promise<RecordBytesEncryptionResult> => {
+          const tenant = resolveRecordTenant(params)
+          const teamCmk =
+            tenant.tenantScope === "team" ? await manager.store.getTeamCmk(tenant.tenantId) : null
+          const hasTeamCmk = Boolean(teamCmk && teamCmk.status !== "revoked")
+          if (!hasTeamCmk && !cloudKmsConfigured && !params.forceEncrypt) {
+            return { encrypted: false, bytes: params.plaintext }
+          }
+          const enc = await manager.encryptBytes({
+            tableName: params.tableName,
+            tenantScope: tenant.tenantScope,
+            tenantId: tenant.tenantId,
+            recordId: params.recordId,
+            plaintext: params.plaintext,
+            subPurpose: params.subPurpose
+          })
+          return {
+            encrypted: true,
+            envelope: enc.envelope,
+            bytes: Buffer.from(enc.envelope, "utf8"),
+            keyEpoch: enc.keyEpoch,
+            ...(teamCmk?.cmkKeyId
+              ? { cmkKeyId: teamCmk.cmkKeyId }
+              : enc.cmkConfigId
+                ? { cmkKeyId: enc.cmkConfigId }
+                : {})
+          }
+        },
+        catch: mapUnknownToCryptoError
+      }),
+
+    decryptRecordBytes: (params) =>
+      Effect.tryPromise({
+        try: async (): Promise<Uint8Array> => {
+          if (!hasVaultV2BytesPrefix(params.stored)) {
+            return params.stored
+          }
+          const asUtf8 = Buffer.from(params.stored).toString("utf8")
+          if (!isVaultCryptoV2Envelope(asUtf8)) {
+            return params.stored
+          }
+          const tenant = resolveRecordTenant(params)
+          const buf = await manager.decryptBytes({
+            tableName: params.tableName,
+            tenantScope: tenant.tenantScope,
+            tenantId: tenant.tenantId,
+            recordId: params.recordId,
+            envelope: asUtf8,
+            subPurpose: params.subPurpose
+          })
+          return new Uint8Array(buf)
         },
         catch: mapUnknownToCryptoError
       })
