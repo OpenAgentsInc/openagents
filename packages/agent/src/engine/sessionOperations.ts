@@ -22,6 +22,7 @@ import { SUBQ_PROVIDER_ID } from "../subqProviderPlugin.ts"
 import type { OpenAgentsEngineContext } from "./engineInternals.ts"
 import type { QuestionAnswerValue } from "./engineTypes.ts"
 import { parseModelRef } from "./openCodeLayer.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export async function replyPermission(
   ctx: OpenAgentsEngineContext,
@@ -48,9 +49,7 @@ export async function replyPermission(
         })
         return true
       }
-    } catch {
-      // Continue checking other adapters / native OpenCode permission bridge.
-    }
+    } catch (err) { recordNonFatalError("sessionOperations", err) }
   }
   if (!ctx.opencode) return false
   const targetSession = sessionId?.trim()
@@ -105,9 +104,7 @@ export async function replyQuestion(
       if (handled) {
         return true
       }
-    } catch {
-      // Continue checking other adapters / native OpenCode form bridge.
-    }
+    } catch (err) { recordNonFatalError("sessionOperations", err) }
   }
   if (!ctx.opencode) return false
   const cleanSessionId = sessionId?.trim()
@@ -148,9 +145,7 @@ export async function cancelQuestion(
       if (handled) {
         return true
       }
-    } catch {
-      // Continue checking other adapters / native OpenCode form bridge.
-    }
+    } catch (err) { recordNonFatalError("sessionOperations", err) }
   }
   if (!ctx.opencode) return false
   const cleanSessionId = sessionId?.trim()
@@ -195,16 +190,14 @@ export function getConfigFilePath(ctx: OpenAgentsEngineContext): string {
         "utf8"
       )
     }
-  } catch {
-    // ignore create failure
-  }
+  } catch (err) { recordNonFatalError("sessionOperations", err) }
   return file
 }
 
 export async function compactSession(
   ctx: OpenAgentsEngineContext
 ): Promise<{ readonly ok: boolean; readonly error?: string }> {
-  const oc = await ctx.start().catch(() => null)
+  const oc = await ctx.start().catch((err) => { recordNonFatalError("sessionOperations", err); return null })
   if (!oc || !ctx.activeSessionId) {
     return { ok: false, error: "No active session to compact." }
   }
@@ -236,7 +229,7 @@ export async function compactSession(
 export async function forkSession(
   ctx: OpenAgentsEngineContext
 ): Promise<{ readonly ok: boolean; readonly sessionId?: string; readonly error?: string }> {
-  const oc = await ctx.start().catch(() => null)
+  const oc = await ctx.start().catch((err) => { recordNonFatalError("sessionOperations", err); return null })
   if (!oc || !ctx.activeSessionId) {
     return { ok: false, error: "No active session to fork." }
   }
@@ -264,7 +257,7 @@ export async function revertLastTurn(
   ctx: OpenAgentsEngineContext,
   includeFiles = true
 ): Promise<{ readonly ok: boolean; readonly error?: string }> {
-  const oc = await ctx.start().catch(() => null)
+  const oc = await ctx.start().catch((err) => { recordNonFatalError("sessionOperations", err); return null })
   if (!oc || !ctx.activeSessionId) {
     return { ok: false, error: "No active session to revert." }
   }
@@ -303,7 +296,7 @@ export async function revertLastTurn(
 export async function exportSessionMarkdown(
   ctx: OpenAgentsEngineContext
 ): Promise<{ readonly ok: boolean; readonly markdown: string; readonly error?: string }> {
-  const oc = await ctx.start().catch(() => null)
+  const oc = await ctx.start().catch((err) => { recordNonFatalError("sessionOperations", err); return null })
   if (!oc || !ctx.activeSessionId) {
     return { ok: false, markdown: "", error: "No active session to export." }
   }
@@ -350,7 +343,7 @@ export async function exportSessionMarkdown(
 export async function listSavedPermissions(
   ctx: OpenAgentsEngineContext
 ): Promise<ReadonlyArray<{ readonly id: string; readonly action: string; readonly resource: string }>> {
-  const oc = await ctx.start().catch(() => null)
+  const oc = await ctx.start().catch((err) => { recordNonFatalError("sessionOperations", err); return null })
   if (!oc) return []
   try {
     const list = await ctx.runPromise(oc.permission.saved.list())
@@ -371,7 +364,7 @@ export async function removeSavedPermission(
   ctx: OpenAgentsEngineContext,
   id: string
 ): Promise<boolean> {
-  const oc = await ctx.start().catch(() => null)
+  const oc = await ctx.start().catch((err) => { recordNonFatalError("sessionOperations", err); return null })
   if (!oc || !id.trim()) return false
   try {
     await ctx.runPromise(
@@ -386,7 +379,7 @@ export async function removeSavedPermission(
 export async function listMcpServers(
   ctx: OpenAgentsEngineContext
 ): Promise<ReadonlyArray<{ readonly name: string; readonly status: string; readonly error: string }>> {
-  const oc = await ctx.start().catch(() => null)
+  const oc = await ctx.start().catch((err) => { recordNonFatalError("sessionOperations", err); return null })
   if (!oc) return []
   try {
     const res = await ctx.runPromise(
@@ -422,7 +415,7 @@ export async function toggleMcpServer(
   name: string,
   connect: boolean
 ): Promise<{ readonly ok: boolean; readonly error?: string }> {
-  const oc = await ctx.start().catch(() => null)
+  const oc = await ctx.start().catch((err) => { recordNonFatalError("sessionOperations", err); return null })
   if (!oc || !name.trim()) return { ok: false, error: "MCP server name required." }
   try {
     const input = { server: name.trim(), location: { directory: ctx.cwd } }
@@ -673,9 +666,7 @@ export async function waitForIdleTree(
               })
             }
           }
-        } catch {
-          // Ignore transient adapter inspection errors during idle settlement.
-        }
+        } catch (err) { recordNonFatalError("sessionOperations", err) }
       }
     }
 
@@ -692,7 +683,7 @@ export async function waitForIdleTree(
       }
     }
     for (const extChild of runningExternalChildren) {
-      await extChild.awaitIdle().catch(() => undefined)
+      await extChild.awaitIdle().catch((err) => { recordNonFatalError("sessionOperations", err); })
     }
     for (const childId of runningOpenCodeChildren) {
       await ctx.runPromise(oc.sessions.wait({ sessionID: childId }).pipe(Effect.ignore))

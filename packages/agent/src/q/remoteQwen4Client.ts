@@ -27,6 +27,7 @@ import {
   type ConnectRemoteTunnelOptions,
   type RemoteTunnelP2pResult
 } from "./remoteTunnelTransport.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export interface CachedRemoteInferGrant {
   readonly hostId: string
@@ -405,16 +406,12 @@ export class RemoteQwen4Client {
     try {
       const existing = fs.readFileSync(idPath, "utf8").trim().toLowerCase()
       if (isHex64(existing)) return existing
-    } catch {
-      // create fresh
-    }
+    } catch (err) { recordNonFatalError("remoteQwen4Client", err) }
     const created = crypto.randomBytes(32).toString("hex")
     try {
       fs.mkdirSync(this.stateDir, { recursive: true, mode: 0o700 })
       fs.writeFileSync(idPath, `${created}\n`, { mode: 0o600 })
-    } catch {
-      // non-fatal
-    }
+    } catch (err) { recordNonFatalError("remoteQwen4Client", err) }
     return created
   }
 
@@ -440,9 +437,7 @@ export class RemoteQwen4Client {
           this.grantsByBaseUrl.set(g.baseUrl, g as CachedRemoteInferGrant)
         }
       }
-    } catch {
-      // ignore absent/corrupt cache
-    }
+    } catch (err) { recordNonFatalError("remoteQwen4Client", err) }
   }
 
   private persistCachedGrants(): void {
@@ -453,9 +448,7 @@ export class RemoteQwen4Client {
       fs.writeFileSync(file, JSON.stringify([...this.grantsByBaseUrl.values()], null, 2), {
         mode: 0o600
       })
-    } catch {
-      // non-fatal
-    }
+    } catch (err) { recordNonFatalError("remoteQwen4Client", err) }
   }
 
   invalidateGrant(baseUrl: string): void {
@@ -463,9 +456,7 @@ export class RemoteQwen4Client {
       const ep = resolvePsionicQwen4Endpoint(baseUrl, { allowRemote: true })
       this.grantsByBaseUrl.delete(ep.origin)
       this.persistCachedGrants()
-    } catch {
-      // ignore
-    }
+    } catch (err) { recordNonFatalError("remoteQwen4Client", err) }
   }
 
   async ensureInferGrant(
@@ -841,9 +832,7 @@ export class RemoteQwen4Client {
               const parsed = (await resp.json()) as Record<string, unknown>
               return localAborted || parsed["cancelled"] === true
             }
-          } catch {
-            // out-of-band CANCEL_STREAM already sent if stream was tracked
-          }
+          } catch (err) { recordNonFatalError("remoteQwen4Client", err) }
           return localAborted
         }
       },
@@ -936,9 +925,7 @@ export class RemoteQwen4Client {
       if (infoRes.ok) {
         infoJson = (await infoRes.json()) as Record<string, unknown>
       }
-    } catch {
-      // non-fatal
-    }
+    } catch (err) { recordNonFatalError("remoteQwen4Client", err) }
 
     // 3. Spin up authenticated 127.0.0.1:0 bridge enforcing SPKI pin for @opencode/sdk/effect
     const bridgeToken = crypto.randomBytes(32).toString("hex")
@@ -996,9 +983,7 @@ export class RemoteQwen4Client {
             } finally {
               try {
                 await reader.cancel()
-              } catch {
-                // ignore
-              }
+              } catch (err) { recordNonFatalError("remoteQwen4Client", err) }
               if (!res.writableEnded) res.end()
             }
           })
@@ -1112,9 +1097,7 @@ export class RemoteQwen4Client {
       close: () => {
         try {
           bridgeServer.close()
-        } catch {
-          // ignore
-        }
+        } catch (err) { recordNonFatalError("remoteQwen4Client", err) }
       }
     }
   }

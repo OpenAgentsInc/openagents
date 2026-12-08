@@ -61,6 +61,7 @@ import {
   type PsionicVariantStatus,
   type VerifyFileResult,
 } from "./storeIo.ts";
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export {
   expectedArchitectureForVariant,
@@ -501,14 +502,10 @@ export class PsionicModelStore extends EffectPubSubEmitter {
             sum += finalSt.size;
             continue;
           }
-        } catch {
-          // Check .part next.
-        }
+        } catch (err) { recordNonFatalError("sidecars/store", err) }
         try {
           sum += fs.statSync(this.shardPartPath(variant, shard)).size;
-        } catch {
-          // Missing shard.
-        }
+        } catch (err) { recordNonFatalError("sidecars/store", err) }
       }
       return sum;
     }
@@ -711,13 +708,11 @@ export class PsionicModelStore extends EffectPubSubEmitter {
 
   async resolveHFToken(): Promise<string | null> {
     if (this.secretStorage) {
-      const stored = await this.secretStorage.load().catch(() => null);
+      const stored = await this.secretStorage.load().catch((err) => { recordNonFatalError("sidecars/store", err); return null });
       if (stored) {
         try {
           return validateHFToken(stored);
-        } catch {
-          // Ignore malformed stored secret and fall through.
-        }
+        } catch (err) { recordNonFatalError("sidecars/store", err) }
       }
     }
 
@@ -725,9 +720,7 @@ export class PsionicModelStore extends EffectPubSubEmitter {
     if (envToken) {
       try {
         return validateHFToken(envToken);
-      } catch {
-        // Ignore malformed env token.
-      }
+      } catch (err) { recordNonFatalError("sidecars/store", err) }
     }
 
     const fallbackPaths = [
@@ -738,9 +731,7 @@ export class PsionicModelStore extends EffectPubSubEmitter {
       try {
         const content = await fsp.readFile(tokenPath, "utf8");
         return validateHFToken(content);
-      } catch {
-        // Continue to next fallback path.
-      }
+      } catch (err) { recordNonFatalError("sidecars/store", err) }
     }
     return null;
   }
@@ -811,10 +802,10 @@ export class PsionicModelStore extends EffectPubSubEmitter {
     this.activeDownload.mode = "canceling";
     this.pausedVariants.delete(variantId);
     controller.abort();
-    await promise.catch(() => {});
+    await promise.catch((err) => { recordNonFatalError("sidecars/store", err) });
     for (const pPath of partPaths) {
-      await fsp.rm(pPath, { force: true }).catch(() => {});
-      await fsp.rm(`${pPath}.state.json`, { force: true }).catch(() => {});
+      await fsp.rm(pPath, { force: true }).catch((err) => { recordNonFatalError("sidecars/store", err) });
+      await fsp.rm(`${pPath}.state.json`, { force: true }).catch((err) => { recordNonFatalError("sidecars/store", err) });
     }
     this.variantErrors.delete(variantId);
     if (isCompanion) {
@@ -897,9 +888,7 @@ export class PsionicModelStore extends EffectPubSubEmitter {
     if (this.hasCompanionFile(companion)) {
       try {
         return await this.verifyCompanion(companion);
-      } catch {
-        // Corrupt or mismatched file on disk: proceed to re-download cleanly.
-      }
+      } catch (err) { recordNonFatalError("sidecars/store", err) }
     }
 
     this.pausedVariants.delete(companion.id);
@@ -952,11 +941,11 @@ export class PsionicModelStore extends EffectPubSubEmitter {
 
       const verified = await this.verifyFileSha256(pPath, companion.sha256, companion.id);
       if (!verified.ok) {
-        await fsp.rm(pPath, { force: true }).catch(() => {});
+        await fsp.rm(pPath, { force: true }).catch((err) => { recordNonFatalError("sidecars/store", err) });
         throw new Error(verified.error ?? `Verification failed for ${companion.fileName}.`);
       }
       if (companion.expectedBytes > 0 && verified.bytes !== companion.expectedBytes) {
-        await fsp.rm(pPath, { force: true }).catch(() => {});
+        await fsp.rm(pPath, { force: true }).catch((err) => { recordNonFatalError("sidecars/store", err) });
         throw new Error(
           `Size mismatch for ${companion.fileName} (expected ${companion.expectedBytes} bytes, got ${verified.bytes} bytes).`,
         );
@@ -1160,14 +1149,14 @@ export class PsionicModelStore extends EffectPubSubEmitter {
         expectedArch,
       );
       if (headerError) {
-        await fsp.rm(pPath, { force: true }).catch(() => {});
+        await fsp.rm(pPath, { force: true }).catch((err) => { recordNonFatalError("sidecars/store", err) });
         throw new Error(headerError);
       }
     }
 
     const verified = await this.verifyFileSha256(pPath, variant.sha256, variant.id);
     if (!verified.ok) {
-      await fsp.rm(pPath, { force: true }).catch(() => {});
+      await fsp.rm(pPath, { force: true }).catch((err) => { recordNonFatalError("sidecars/store", err) });
       throw new Error(verified.error ?? `Verification failed for ${variant.fileName}.`);
     }
 
@@ -1200,9 +1189,7 @@ export class PsionicModelStore extends EffectPubSubEmitter {
         if (st.isFile() && st.size === shard.expectedBytes) {
           existingBytes = st.size;
         }
-      } catch {
-        // Check .part next.
-      }
+      } catch (err) { recordNonFatalError("sidecars/store", err) }
       if (existingBytes === 0) {
         try {
           existingBytes = Math.min(shard.expectedBytes, (await fsp.stat(partPath)).size);
@@ -1434,7 +1421,7 @@ export class PsionicModelStore extends EffectPubSubEmitter {
       await fsp.copyFile(sourcePath, pPath);
       const verified = await this.verifyFileSha256(pPath, "", targetCustom.id);
       if (!verified.ok) {
-        await fsp.rm(pPath, { force: true }).catch(() => {});
+        await fsp.rm(pPath, { force: true }).catch((err) => { recordNonFatalError("sidecars/store", err) });
         throw new Error(verified.error ?? "Custom model verification failed.");
       }
       await fsp.rename(pPath, wPath);
@@ -1482,9 +1469,9 @@ export class PsionicModelStore extends EffectPubSubEmitter {
       ...repackCacheFiles,
       this.manifestPath(v),
     ]) {
-      await fsp.rm(targetPath, { force: true }).catch(() => {});
+      await fsp.rm(targetPath, { force: true }).catch((err) => { recordNonFatalError("sidecars/store", err) });
     }
-    await fsp.rmdir(this.variantDir(v)).catch(() => {});
+    await fsp.rmdir(this.variantDir(v)).catch((err) => { recordNonFatalError("sidecars/store", err) });
 
     this.pausedVariants.delete(v.id);
     this.variantErrors.delete(v.id);

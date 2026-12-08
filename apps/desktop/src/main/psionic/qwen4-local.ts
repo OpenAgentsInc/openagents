@@ -48,6 +48,7 @@ import {
   describeCompanionSkipLog,
   doesGgufEmbedNextNMtpBlock,
 } from "./qwen4-server-args.ts";
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export {
   doesGgufEmbedNextNMtpBlock,
@@ -527,9 +528,7 @@ export function resolveQwen4LocalPaths(opts: Qwen4LocalPathOptions = {}): Qwen4L
           modelPath = full;
           break;
         }
-      } catch {
-        // Directory does not exist yet.
-      }
+      } catch (err) { recordNonFatalError("qwen4-local", err) }
     }
   }
 
@@ -563,9 +562,7 @@ export function resolveQwen4LocalPaths(opts: Qwen4LocalPathOptions = {}): Qwen4L
           if (match) {
             mtpPath = path.join(modelDir, match);
           }
-        } catch {
-          // Ignore missing dir.
-        }
+        } catch (err) { recordNonFatalError("qwen4-local", err) }
       }
     }
 
@@ -586,9 +583,7 @@ export function resolveQwen4LocalPaths(opts: Qwen4LocalPathOptions = {}): Qwen4L
           if (match) {
             mmprojPath = path.join(modelDir, match);
           }
-        } catch {
-          // Ignore missing dir.
-        }
+        } catch (err) { recordNonFatalError("qwen4-local", err) }
       }
     }
   }
@@ -784,9 +779,7 @@ export class Qwen4LocalSupervisor {
     for (const listener of this.statusListeners) {
       try {
         listener(status);
-      } catch {
-        // Never let status listeners break sidecar startup.
-      }
+      } catch (err) { recordNonFatalError("qwen4-local", err) }
     }
   }
 
@@ -806,7 +799,7 @@ export class Qwen4LocalSupervisor {
 
   async waitForPrewarmIdle(): Promise<void> {
     if (this.activePrewarmPromise) {
-      await this.activePrewarmPromise.catch(() => false);
+      await this.activePrewarmPromise.catch((err) => { recordNonFatalError("qwen4-local", err); return false });
     }
   }
 
@@ -867,7 +860,7 @@ export class Qwen4LocalSupervisor {
           }),
           signal,
         });
-        await resp.body?.cancel().catch(() => undefined);
+        await resp.body?.cancel().catch((err) => { recordNonFatalError("qwen4-local", err); });
         if (resp.ok) {
           return true;
         }
@@ -909,7 +902,7 @@ export class Qwen4LocalSupervisor {
             try {
               await reader.read();
             } finally {
-              await reader.cancel().catch(() => undefined);
+              await reader.cancel().catch((err) => { recordNonFatalError("qwen4-local", err); });
             }
           }
           if (controller.signal.aborted) {
@@ -959,7 +952,7 @@ export class Qwen4LocalSupervisor {
     return this.ensureServerBaseUrl({ preservePrewarm: true })
       .then((baseUrl) => {
         if (this.opts.autoPrewarmPrefix !== false && this.opts.isTurnActive?.() !== true) {
-          void this.prewarmPrefixSnapshot().catch(() => false);
+          void this.prewarmPrefixSnapshot().catch((err) => { recordNonFatalError("qwen4-local", err); return false });
         }
         return baseUrl;
       })
@@ -1268,9 +1261,7 @@ export class Qwen4LocalSupervisor {
     const prefixCacheDir = resolveQwen4PrefixCacheDir(homeDir, env);
     try {
       fs.mkdirSync(prefixCacheDir, { recursive: true });
-    } catch {
-      // Best-effort cache directory creation; never block sidecar spawn on read-only test roots.
-    }
+    } catch (err) { recordNonFatalError("qwen4-local", err) }
 
     const rawChatTemplateFile =
       this.opts.getChatTemplateFile?.() ??
@@ -1404,9 +1395,7 @@ export class Qwen4LocalSupervisor {
       for (const listener of this.statusListeners) {
         try {
           listener(null);
-        } catch {
-          // Ignore listener errors.
-        }
+        } catch (err) { recordNonFatalError("qwen4-local", err) }
       }
       throw new Error(formatted);
     } finally {

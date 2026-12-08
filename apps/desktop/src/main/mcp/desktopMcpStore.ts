@@ -24,6 +24,7 @@ import {
   openLocalField,
   sealLocalField
 } from "../localEncryptionKeyManager.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export interface McpSecretCipher {
   readonly isEncryptionAvailable: () => boolean
@@ -84,17 +85,13 @@ function hardenSqlitePermissions(dbPath: string): void {
   if (dbPath === ":memory:") return
   try {
     fs.chmodSync(path.dirname(dbPath), 0o700)
-  } catch {
-    // ignore on platforms without POSIX chmod
-  }
+  } catch (err) { recordNonFatalError("desktopMcpStore", err) }
   for (const candidate of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
     try {
       if (fs.existsSync(candidate)) {
         fs.chmodSync(candidate, 0o600)
       }
-    } catch {
-      // ignore on platforms without POSIX chmod
-    }
+    } catch (err) { recordNonFatalError("desktopMcpStore", err) }
   }
 }
 
@@ -115,14 +112,10 @@ function securelyWipeAndUnlinkFile(filePath: string): void {
     } catch {
       try {
         fs.writeFileSync(filePath, Buffer.alloc(size, 0), { mode: 0o600 })
-      } catch {
-        // best-effort zero overwrite before unlink
-      }
+      } catch (err) { recordNonFatalError("desktopMcpStore", err) }
     }
     fs.unlinkSync(filePath)
-  } catch {
-    // ignore if already removed
-  }
+  } catch (err) { recordNonFatalError("desktopMcpStore", err) }
 }
 
 export interface ExternalSessionRecord {
@@ -202,9 +195,7 @@ export class DesktopMcpAndReviewStore {
     try {
       fs.writeFileSync(keyPath, fresh, { mode: 0o600 })
       fs.chmodSync(keyPath, 0o600)
-    } catch {
-      // keep in-memory key if filesystem write fails
-    }
+    } catch (err) { recordNonFatalError("desktopMcpStore", err) }
     this.fallbackAesKey = fresh
     return fresh
   }
@@ -1309,14 +1300,10 @@ export class DesktopMcpAndReviewStore {
   close(): void {
     try {
       this.db.exec("PRAGMA wal_checkpoint(TRUNCATE);")
-    } catch {
-      // best-effort checkpoint
-    }
+    } catch (err) { recordNonFatalError("desktopMcpStore", err) }
     try {
       this.db.close()
-    } catch {
-      // ignore close errors
-    }
+    } catch (err) { recordNonFatalError("desktopMcpStore", err) }
   }
 }
 

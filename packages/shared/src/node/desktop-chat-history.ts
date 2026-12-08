@@ -1,6 +1,7 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { recordNonFatalError } from "../error-format.ts"
 
 /**
  * Safe, opt-in, read-only local Desktop Chat History reader for OpenAgents
@@ -414,9 +415,7 @@ const readAntigravityArtifacts = (brainDirReal: string): ReadonlyArray<DesktopCh
         excerpt,
         updatedAtMs: Math.floor(stat.mtimeMs)
       })
-    } catch {
-      // ignore unreadable artifact
-    }
+    } catch (err) { recordNonFatalError("desktop-chat-history", err) }
     if (artifacts.length >= 16) break
   }
 
@@ -455,9 +454,7 @@ export const readAntigravityChat = (
       if (buf) {
         messages = parseAntigravityTranscriptJsonl(buf.toString("utf8"))
       }
-    } catch {
-      // ignore unreadable transcript
-    }
+    } catch (err) { recordNonFatalError("desktop-chat-history", err) }
   }
 
   const artifacts = readAntigravityArtifacts(brainDirReal)
@@ -541,9 +538,7 @@ const extractAjrAssistantReply = (rawPayload: string): string => {
           return ""
         }
       }
-    } catch {
-      // fall through as plain text
-    }
+    } catch (err) { recordNonFatalError("desktop-chat-history", err) }
   }
   return trimmed
 }
@@ -621,9 +616,7 @@ export const parseOpenAgentsAjrBuffer = (
           if (typeof hdr["cwd"] === "string" && hdr["cwd"].trim()) {
             cwd = collapseLine(scrubChatSecrets(hdr["cwd"]), 200)
           }
-        } catch {
-          // ignore malformed header
-        }
+        } catch (err) { recordNonFatalError("desktop-chat-history", err) }
       } else if (g.kind === 1) {
         if (payload.length > 512 * 1024) continue
         try {
@@ -637,9 +630,7 @@ export const parseOpenAgentsAjrBuffer = (
             seenUserTexts.add(dedupeKey)
             messages.push({ role: "user", text: scrubbed })
           }
-        } catch {
-          // ignore partial/truncated request JSON
-        }
+        } catch (err) { recordNonFatalError("desktop-chat-history", err) }
       } else if (g.kind === 3) {
         const reply = extractAjrAssistantReply(payload)
         if (!reply) continue
@@ -833,13 +824,9 @@ const listAntigravityCandidates = (baseDir: string, maxScan: number): ReadonlyAr
       try {
         const tStat = fs.statSync(transcriptPath)
         if (tStat.mtimeMs > mtimeMs) mtimeMs = tStat.mtimeMs
-      } catch {
-        // transcript optional if top-level .md artifacts exist
-      }
+      } catch (err) { recordNonFatalError("desktop-chat-history", err) }
       candidates.push({ id: entry.name, mtimeMs })
-    } catch {
-      // ignore unreadable entry
-    }
+    } catch (err) { recordNonFatalError("desktop-chat-history", err) }
   }
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
   return candidates.slice(0, maxScan)
@@ -860,9 +847,7 @@ const listOpenAgentsCandidates = (baseDir: string, maxScan: number): ReadonlyArr
       const stat = fs.statSync(path.join(baseDir, entry.name))
       if (stat.size <= 0) continue
       candidates.push({ filename: entry.name, mtimeMs: stat.mtimeMs })
-    } catch {
-      // ignore unreadable file
-    }
+    } catch (err) { recordNonFatalError("desktop-chat-history", err) }
   }
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
   return candidates.slice(0, maxScan)
@@ -1010,9 +995,7 @@ const listClaudeCandidates = (
           const st = fs.statSync(real)
           found.push({ chatId: base, fullPath: real, mtimeMs: st.mtimeMs })
         }
-      } catch {
-        // ignore unreadable entries
-      }
+      } catch (err) { recordNonFatalError("desktop-chat-history", err) }
     }
   }
   scanDir(rootReal, 0)

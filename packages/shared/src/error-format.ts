@@ -1,3 +1,5 @@
+import { Effect } from "effect"
+
 /**
  * Parses raw HTTP / JSON / stream / sandbox worker error strings into
  * human-readable headlines, actionable summaries, error codes, and structured
@@ -172,4 +174,46 @@ export const formatUiError = (
     ...(code !== undefined ? { code } : {}),
     details: detailLines.join("\n")
   }
+}
+
+const isNonFatalDebugEnabled = (): boolean => {
+  try {
+    if (typeof process !== "undefined" && process.env) {
+      const flag = process.env["OA_DEBUG_ERRORS"] ?? process.env["DEBUG"]
+      return flag === "1" || flag === "true" || Boolean(flag && flag.includes("openagents"))
+    }
+    if (typeof globalThis !== "undefined") {
+      return Boolean((globalThis as Record<string, unknown>)["__OA_DEBUG_ERRORS__"])
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+
+/**
+ * Records a non-fatal caught error in structured debug logs when `OA_DEBUG_ERRORS=1`
+ * (or `DEBUG` / `globalThis.__OA_DEBUG_ERRORS__`) is enabled, eliminating silent empty
+ * `catch {}` blocks without altering non-fatal recovery semantics (#14521).
+ */
+export const recordNonFatalError = (
+  scope: string,
+  error: unknown,
+  detail?: string
+): void => {
+  if (!isNonFatalDebugEnabled()) return
+  const message = error instanceof Error ? error.message : String(error)
+  const suffix = detail ? ` (${detail})` : ""
+  console.debug(`[${scope}] non-fatal error${suffix}: ${message}`)
+}
+
+/** Effectful variant routing non-fatal errors to `Effect.logDebug` (#14521). */
+export const recordNonFatalErrorEffect = (
+  scope: string,
+  error: unknown,
+  detail?: string
+): Effect.Effect<void> => {
+  const message = error instanceof Error ? error.message : String(error)
+  const suffix = detail ? ` (${detail})` : ""
+  return Effect.logDebug(`[${scope}] non-fatal error${suffix}: ${message}`)
 }

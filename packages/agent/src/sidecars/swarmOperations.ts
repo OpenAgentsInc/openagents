@@ -24,6 +24,7 @@ import type {
   SwarmTorrentState,
   SwarmTrackerSnapshot,
 } from "@openagentsinc/shared/electron-bridge.ts";
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 const SEEDABLE_WEIGHT_EXTS = [".gguf", ".safetensors", ".bin", ".onnx"] as const;
 const MAX_SEED_DISCOVERY_SLOTS = 96;
@@ -363,9 +364,7 @@ export function discoverSeedableModelPaths(opts: {
       let realFile = fullPath;
       try {
         realFile = fs.realpathSync(fullPath);
-      } catch {
-        // Keep fullPath if realpath fails.
-      }
+      } catch (err) { recordNonFatalError("sidecars/swarmOperations", err) }
       if (seenRealPaths.has(realFile)) continue;
       seenPaths.add(fullPath);
       seenRealPaths.add(realFile);
@@ -404,9 +403,7 @@ async function execSwarmJsonCommand(opts: {
       settled = true;
       try {
         child.kill("SIGKILL");
-      } catch {
-        // Ignore.
-      }
+      } catch (err) { recordNonFatalError("sidecars/swarmOperations", err) }
       reject(new Error(`openagents-swarm ${opts.args[0] ?? ""} timed out after ${opts.timeoutMs}ms`));
     }, opts.timeoutMs);
 
@@ -445,9 +442,7 @@ function parseLastJsonLine(stdout: string): Record<string, unknown> | null {
     try {
       const parsed: unknown = JSON.parse(line);
       if (isRecord(parsed)) return parsed;
-    } catch {
-      // Try earlier line.
-    }
+    } catch (err) { recordNonFatalError("sidecars/swarmOperations", err) }
   }
   return null;
 }
@@ -465,7 +460,7 @@ export async function runSwarmSearchCli(opts: {
       args: ["index", "--sync", "--json"],
       timeoutMs: 15_000,
       env: opts.env,
-    }).catch(() => undefined);
+    }).catch((err) => { recordNonFatalError("sidecars/swarmOperations", err); });
   }
   const args = ["search"];
   if (opts.query.length > 0) args.push(opts.query);
@@ -859,9 +854,7 @@ export class SwarmTransferSupervisor {
     if (!entry.proc || entry.proc.killed || !entry.proc.stdin.writable) return;
     try {
       entry.proc.stdin.write(`${line}\n`);
-    } catch {
-      // Ignore closed pipe.
-    }
+    } catch (err) { recordNonFatalError("sidecars/swarmOperations", err) }
   }
 
   pause(idOrPath: string): boolean {
@@ -932,9 +925,7 @@ export class SwarmTransferSupervisor {
         const timer = setTimeout(() => {
           try {
             proc.kill("SIGKILL");
-          } catch {
-            // Ignore.
-          }
+          } catch (err) { recordNonFatalError("sidecars/swarmOperations", err) }
           resolve();
         }, 1200);
         proc.once("close", () => {
@@ -947,9 +938,7 @@ export class SwarmTransferSupervisor {
         } catch {
           try {
             proc.kill("SIGTERM");
-          } catch {
-            // Ignore.
-          }
+          } catch (err) { recordNonFatalError("sidecars/swarmOperations", err) }
         }
       });
     }
@@ -1083,7 +1072,7 @@ export class SwarmTransferSupervisor {
     if (this.getHfFirst() && webseedUrl) args.push("--hf-first");
 
     const id = `dl:${folderSlug}/${fileSlug}`;
-    const hfToken = await this.getHfToken().catch(() => null);
+    const hfToken = await this.getHfToken().catch((err) => { recordNonFatalError("sidecars/swarmOperations", err); return null });
     const pfKey = this.getPiratefaceKey?.() ?? null;
     const childEnv: NodeJS.ProcessEnv = { ...(this.env ?? process.env) };
     if (hfToken) childEnv["HF_TOKEN"] = hfToken;
@@ -1216,9 +1205,7 @@ export class SwarmTransferSupervisor {
             ],
           };
           this.onChange();
-        } catch {
-          // Ignore malformed stdout line.
-        }
+        } catch (err) { recordNonFatalError("sidecars/swarmOperations", err) }
       }
     });
 

@@ -43,6 +43,7 @@ import type {
   SandboxDriverStartTurnInput,
   SandboxDriverSteerInput
 } from "./driver-types.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export {
   createAcpSandboxDriver,
@@ -78,9 +79,7 @@ const safeUnlink = (targetPath: string | null | undefined) => {
   if (!targetPath) return
   try {
     fs.rmSync(targetPath, { force: true, recursive: true })
-  } catch {
-    // ignore cleanup failures
-  }
+  } catch (err) { recordNonFatalError("provider-drivers", err) }
 }
 
 const buildProjectInstructionsBlock = (input: SandboxDriverStartTurnInput): string => {
@@ -172,16 +171,12 @@ const killChildGracefully = (child: ChildProcessWithoutNullStreams | null): Prom
 
     try {
       child.kill("SIGINT")
-    } catch {
-      // ignore
-    }
+    } catch (err) { recordNonFatalError("provider-drivers", err) }
     termTimer = setTimeout(() => {
       if (child.exitCode === null && child.signalCode === null) {
         try {
           child.kill("SIGTERM")
-        } catch {
-          // ignore
-        }
+        } catch (err) { recordNonFatalError("provider-drivers", err) }
       }
     }, 250)
     if (typeof termTimer.unref === "function") termTimer.unref()
@@ -190,9 +185,7 @@ const killChildGracefully = (child: ChildProcessWithoutNullStreams | null): Prom
       if (child.exitCode === null && child.signalCode === null) {
         try {
           child.kill("SIGKILL")
-        } catch {
-          // ignore
-        }
+        } catch (err) { recordNonFatalError("provider-drivers", err) }
       }
       startPostCloseFallback()
     }, 1500)
@@ -284,9 +277,7 @@ const createJsonRpcLineTransport = (
           onIncoming(msg)
         }
       }
-    } catch {
-      // ignore non-json stdout noise
-    }
+    } catch (err) { recordNonFatalError("provider-drivers", err) }
   }
 
   let buf = ""
@@ -447,9 +438,7 @@ const createClaudeCodeDriver = (opts: CreateSandboxDriverOptions): SandboxDriver
       if (input.uid !== undefined && input.gid !== undefined) {
         try {
           fs.chownSync(mcpPath, input.uid, input.gid)
-        } catch {
-          // ignore if non-root
-        }
+        } catch (err) { recordNonFatalError("provider-drivers", err) }
       }
       procMcpPath = mcpPath
       tempMcpConfigPath = mcpPath
@@ -548,9 +537,7 @@ const createClaudeCodeDriver = (opts: CreateSandboxDriverOptions): SandboxDriver
         }
         const canonical = turnNormalizer.push(parsed)
         emitThroughSettler(turnSettler, canonical, opts.onEvent)
-      } catch {
-        // ignore malformed lines
-      }
+      } catch (err) { recordNonFatalError("provider-drivers", err) }
     }
     const flushStdoutBuf = () => {
       if (child !== proc) return
@@ -817,9 +804,7 @@ const createCodexAppServerDriver = (opts: CreateSandboxDriverOptions): SandboxDr
         if (input.uid !== undefined && input.gid !== undefined) {
           try {
             fs.chownSync(homeDir, input.uid, input.gid)
-          } catch {
-            // ignore if non-root
-          }
+          } catch (err) { recordNonFatalError("provider-drivers", err) }
         }
         procHomeDir = homeDir
         tempCodexHomeDir = homeDir
@@ -837,9 +822,7 @@ const createCodexAppServerDriver = (opts: CreateSandboxDriverOptions): SandboxDr
         if (input.uid !== undefined && input.gid !== undefined) {
           try {
             fs.chownSync(authJsonPath, input.uid, input.gid)
-          } catch {
-            // ignore if non-root
-          }
+          } catch (err) { recordNonFatalError("provider-drivers", err) }
         }
         procAuthFilePath = authJsonPath
         tempAuthFilePath = authJsonPath

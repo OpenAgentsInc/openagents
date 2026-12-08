@@ -20,6 +20,7 @@ import {
   type PsionicModelShard,
   type PsionicModelVariant,
 } from "./catalog.ts";
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export type ExpectedGgufArchitecture = "inkling2_loop" | "qwen4exp";
 
@@ -125,7 +126,7 @@ export async function validateGGUFHeader(
     return `Could not open ${baseName} to validate GGUF header: ${message}`;
   } finally {
     if (fh) {
-      await fh.close().catch(() => {});
+      await fh.close().catch((err) => { recordNonFatalError("sidecars/storeIo", err) });
     }
   }
 }
@@ -204,7 +205,7 @@ export async function inspectManifestGgufMetaOnDisk(
         return undefined;
       }
     } finally {
-      await fh.close().catch(() => {});
+      await fh.close().catch((err) => { recordNonFatalError("sidecars/storeIo", err) });
     }
     const res = await inspectLocalGgufFile(filePath);
     if (!res.ok) return undefined;
@@ -400,7 +401,7 @@ export async function verifyFileSha256OnDisk(opts: {
     }
   } finally {
     if (fh) {
-      await fh.close().catch(() => {});
+      await fh.close().catch((err) => { recordNonFatalError("sidecars/storeIo", err) });
     }
   }
 
@@ -640,7 +641,7 @@ export async function streamRangeUrlToPartFile(opts: {
       emitDownloadProgress(true);
     } catch (err) {
       writer.destroy();
-      await reader.cancel().catch(() => {});
+      await reader.cancel().catch((err) => { recordNonFatalError("sidecars/storeIo", err) });
       if (signal.aborted) {
         throw err;
       }
@@ -685,9 +686,7 @@ export function readVerifiedVariantManifestFromDisk(opts: {
         raw = text;
         break;
       }
-    } catch {
-      // Try next candidate.
-    }
+    } catch (err) { recordNonFatalError("sidecars/storeIo", err) }
   }
   if (raw === null) return null;
 
@@ -937,8 +936,8 @@ export async function downloadUrlToPartFileWithSwarm(
       }
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes("piece-0 header gate")) {
-        await fsp.rm(opts.partPath, { force: true }).catch(() => {});
-        await fsp.rm(`${opts.partPath}.state.json`, { force: true }).catch(() => {});
+        await fsp.rm(opts.partPath, { force: true }).catch((err) => { recordNonFatalError("sidecars/storeIo", err) });
+        await fsp.rm(`${opts.partPath}.state.json`, { force: true }).catch((err) => { recordNonFatalError("sidecars/storeIo", err) });
         throw err;
       }
       if (!opts.downloadURL.startsWith("http")) {
@@ -1056,7 +1055,7 @@ export async function verifyAndPromoteShardsOnDisk(opts: {
     const expectedArch = expectedArchitectureForVariant(opts.variant);
     const headerError = await validateGGUFHeader(firstTarget.checkPath, false, expectedArch);
     if (headerError) {
-      await fsp.rm(firstTarget.checkPath, { force: true }).catch(() => {});
+      await fsp.rm(firstTarget.checkPath, { force: true }).catch((err) => { recordNonFatalError("sidecars/storeIo", err) });
       throw new Error(headerError);
     }
   }
@@ -1075,13 +1074,13 @@ export async function verifyAndPromoteShardsOnDisk(opts: {
     );
     if (!verified.ok) {
       if (item.isPart) {
-        await fsp.rm(item.checkPath, { force: true }).catch(() => {});
+        await fsp.rm(item.checkPath, { force: true }).catch((err) => { recordNonFatalError("sidecars/storeIo", err) });
       }
       throw new Error(verified.error ?? `Verification failed for ${item.shard.fileName}.`);
     }
     if (item.shard.expectedBytes > 0 && verified.bytes !== item.shard.expectedBytes) {
       if (item.isPart) {
-        await fsp.rm(item.checkPath, { force: true }).catch(() => {});
+        await fsp.rm(item.checkPath, { force: true }).catch((err) => { recordNonFatalError("sidecars/storeIo", err) });
       }
       throw new Error(
         `Size mismatch for ${item.shard.fileName} (expected ${item.shard.expectedBytes} bytes, got ${verified.bytes} bytes).`,

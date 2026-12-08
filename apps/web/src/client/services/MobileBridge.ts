@@ -7,6 +7,7 @@ import {
   type RegisterMobilePushDeviceRequest,
   type RotateMobilePushTokensRequest
 } from "@openagentsinc/shared/mobile-notifications.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export type MobileOS = "ios" | "android"
 
@@ -122,9 +123,7 @@ const dispatchIncoming = (raw: unknown): void => {
       for (const listener of eventListeners) {
         try {
           listener(ev)
-        } catch {
-          // isolate subscriber failures
-        }
+        } catch (err) { recordNonFatalError("MobileBridge", err) }
       }
     }
   }
@@ -260,7 +259,7 @@ export const mobileEventStream = (): Stream.Stream<MobileBridgeEvent> =>
 
 export const triggerMobileHaptic = (style: "light" | "medium" | "selection" = "light"): void => {
   if (!isMobileHost()) return
-  void invokeMobileRpc("mobile.haptic", { style }, 5_000).catch(() => {})
+  void invokeMobileRpc("mobile.haptic", { style }, 5_000).catch((err) => { recordNonFatalError("MobileBridge", err) })
 }
 
 export interface MobileNativePushTokensResult {
@@ -610,9 +609,7 @@ const resolveProxiedApiPath = (input: RequestInfo | URL): string | null => {
     ) {
       return `${parsed.pathname}${parsed.search}`
     }
-  } catch {
-    // non-API URL
-  }
+  } catch (err) { recordNonFatalError("MobileBridge", err) }
   return null
 }
 
@@ -699,7 +696,7 @@ const openBridgedSseResponse = async (
     closed = true
     unsubscribe?.()
     unsubscribe = null
-    void invokeMobileRpc("http.sseClose", { streamId }, 5_000).catch(() => {})
+    void invokeMobileRpc("http.sseClose", { streamId }, 5_000).catch((err) => { recordNonFatalError("MobileBridge", err) })
   }
 
   let closeStream = () => {}
@@ -708,9 +705,7 @@ const openBridgedSseResponse = async (
       closeStream = () => {
         try {
           controller.close()
-        } catch {
-          // noop
-        }
+        } catch (err) { recordNonFatalError("MobileBridge", err) }
       }
       unsubscribe = subscribeMobileEvents((ev) => {
         if (closed) return
@@ -736,9 +731,7 @@ const openBridgedSseResponse = async (
           unsubscribe = null
           try {
             controller.close()
-          } catch {
-            // already closed
-          }
+          } catch (err) { recordNonFatalError("MobileBridge", err) }
           return
         }
         if (ev.topic === "http.sseError") {
@@ -749,9 +742,7 @@ const openBridgedSseResponse = async (
           unsubscribe = null
           try {
             controller.error(new Error(msg))
-          } catch {
-            // already errored
-          }
+          } catch (err) { recordNonFatalError("MobileBridge", err) }
         }
       })
 
@@ -760,9 +751,7 @@ const openBridgedSseResponse = async (
           closeRemote()
           try {
             controller.close()
-          } catch {
-            // noop
-          }
+          } catch (err) { recordNonFatalError("MobileBridge", err) }
         } else {
           signal.addEventListener(
             "abort",
@@ -770,9 +759,7 @@ const openBridgedSseResponse = async (
               closeRemote()
               try {
                 controller.close()
-              } catch {
-                // noop
-              }
+              } catch (err) { recordNonFatalError("MobileBridge", err) }
             },
             { once: true }
           )

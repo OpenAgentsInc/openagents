@@ -57,6 +57,7 @@ import {
   type SandboxProviderKind
 } from "./providers.ts"
 import { buildSessionIsolationEnv } from "./session-isolation.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export const desktopAuthFilePath = (sessionId: string): string => {
   const safeId = sessionId.replace(/[^a-zA-Z0-9._-]/g, "_") || "default"
@@ -232,9 +233,7 @@ export const reportProviderStatusToControlPlane = async (
       }),
       redirect: "error"
     })
-  } catch {
-    // non-fatal status sync failure
-  }
+  } catch (err) { recordNonFatalError("bridge-worker-proc", err) }
 }
 
 export const fetchProviderExecutionFromControlPlane = async (params: {
@@ -374,13 +373,11 @@ export const clearSessionDesktopAuth = (
   if (live.nativeDriver) {
     const drv = live.nativeDriver
     live.nativeDriver = null
-    void drv.dispose().catch(() => undefined)
+    void drv.dispose().catch((err) => { recordNonFatalError("bridge-worker-proc", err); })
   }
   try {
     fs.rmSync(live.desktopAuthFile, { force: true })
-  } catch {
-    // ignore
-  }
+  } catch (err) { recordNonFatalError("bridge-worker-proc", err) }
 }
 
 let reclaimingMemory = false
@@ -406,12 +403,10 @@ export const reclaimMemoryPressure = async (
         if (entry.isDirectory() && entry.name.startsWith(".oa-trash-")) {
           await fs.promises
             .rm(path.join(WORKSPACE_ROOT, entry.name), { recursive: true, force: true })
-            .catch(() => {})
+            .catch((err) => { recordNonFatalError("bridge-worker-proc", err) })
         }
       }
-    } catch {
-      // ignore
-    }
+    } catch (err) { recordNonFatalError("bridge-worker-proc", err) }
 
     let cur = readCgroupMemory()
     if (!cur || cur.pct < targetPct) return
@@ -432,14 +427,12 @@ export const reclaimMemoryPressure = async (
 
       for (const entry of entries) {
         sessionIsolation.reapSession(entry.name, { removeWorkspace: false })
-        await fs.promises.rm(entry.full, { recursive: true, force: true }).catch(() => {})
+        await fs.promises.rm(entry.full, { recursive: true, force: true }).catch((err) => { recordNonFatalError("bridge-worker-proc", err) })
         evictedDirs += 1
         cur = readCgroupMemory()
         if (!cur || cur.pct < targetPct) break
       }
-    } catch {
-      // ignore
-    }
+    } catch (err) { recordNonFatalError("bridge-worker-proc", err) }
 
     cur = readCgroupMemory()
     if (!cur || cur.pct < targetPct) return
@@ -460,10 +453,10 @@ export const reclaimMemoryPressure = async (
         if (idle.nativeDriver) {
           const drv = idle.nativeDriver
           idle.nativeDriver = null
-          await drv.dispose().catch(() => undefined)
+          await drv.dispose().catch((err) => { recordNonFatalError("bridge-worker-proc", err); })
         }
         if (isBridgePersisting(idle) && idle.activeRepos.length > 0) {
-          await sendWorkspaceCheckpoint(idle, "pre_exit").catch(() => false)
+          await sendWorkspaceCheckpoint(idle, "pre_exit").catch((err) => { recordNonFatalError("bridge-worker-proc", err); return false })
         }
         workers.delete(idle.sessionId)
         clearSessionGitAuth(idle.sessionId)
@@ -476,9 +469,7 @@ export const reclaimMemoryPressure = async (
               idleChild.stdin.write(encodeStopLine(), "utf8")
             }
             idleChild.kill("SIGTERM")
-          } catch {
-            // ignore
-          }
+          } catch (err) { recordNonFatalError("bridge-worker-proc", err) }
         }
         for (const client of Array.from(idle.clients)) {
           if (!client.writableEnded && !client.destroyed) {
@@ -487,19 +478,15 @@ export const reclaimMemoryPressure = async (
                 `${JSON.stringify({ kind: "stream_rollover", reason: "memory_pressure" })}\n`
               )
               client.end()
-            } catch {
-              // ignore
-            }
+            } catch (err) { recordNonFatalError("bridge-worker-proc", err) }
           }
         }
         idle.clients.clear()
         idle.primaryClient = null
         sessionIsolation.reapSession(idle.sessionId, { removeWorkspace: false })
-        await fs.promises.rm(idle.cwd, { recursive: true, force: true }).catch(() => {})
+        await fs.promises.rm(idle.cwd, { recursive: true, force: true }).catch((err) => { recordNonFatalError("bridge-worker-proc", err) })
         evictedWorkers += 1
-      } catch {
-        // continue reclaiming
-      }
+      } catch (err) { recordNonFatalError("bridge-worker-proc", err) }
       cur = readCgroupMemory()
       if (!cur || cur.pct < targetPct) break
     }
@@ -658,9 +645,7 @@ export const attachOaWorkerChildListeners = (
           writeWorkerLine(live, `${JSON.stringify({ op: "permit", ticket, allow: true })}\n`)
           suppressBroadcast = true
         }
-      } catch {
-        // ignore non-json line
-      }
+      } catch (err) { recordNonFatalError("bridge-worker-proc", err) }
       if (!suppressBroadcast) {
         recordAndBroadcastLine(live, line)
       }
@@ -765,9 +750,7 @@ export const recycleOaWorkerForRuntime = (
         prevChild.stdin.write(encodeStopLine(), "utf8")
       }
       prevChild.kill("SIGTERM")
-    } catch {
-      // ignore old worker cleanup errors
-    }
+    } catch (err) { recordNonFatalError("bridge-worker-proc", err) }
   }
 }
 
@@ -813,9 +796,7 @@ export const ensureWorker = (
   // secrets over loopback HTTP (`127.0.0.1`). Remove any legacy /tmp file if present.
   try {
     fs.rmSync(desktopAuthFile, { force: true })
-  } catch {
-    // ignore
-  }
+  } catch (err) { recordNonFatalError("bridge-worker-proc", err) }
 
   const shouldSpawnOaWorker = opts?.spawnOaWorker !== false
   const child = shouldSpawnOaWorker
@@ -913,9 +894,7 @@ export const ensureWorker = (
         p.detachTimers()
         try {
           p.res.end()
-        } catch {
-          // ignore
-        }
+        } catch (err) { recordNonFatalError("bridge-worker-proc", err) }
         continue
       }
       if (!live.accountId && p.accountId.length > 0) {

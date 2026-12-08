@@ -11,6 +11,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export const DEFAULT_MAX_SHELL_OUTPUT_BYTES = 2 * 1024 * 1024 * 1024 // 2 GiB
 
@@ -84,9 +85,7 @@ export const resolveCanonicalSandboxPath = (rawPath: string): string => {
       try {
         const realBase = fs.realpathSync.native(cur)
         return path.join(realBase, ...missingParts)
-      } catch {
-        // continue climbing to existing ancestor
-      }
+      } catch (err) { recordNonFatalError("hostShellSandbox", err) }
     }
   }
 }
@@ -166,9 +165,7 @@ export const resolveGitLayoutForSandbox = (rawCwd: string): GitSandboxLayout => 
         }
       }
     }
-  } catch {
-    // check ancestor git root
-  }
+  } catch (err) { recordNonFatalError("hostShellSandbox", err) }
 
   // Climb ancestors to see if `canonicalCwd` is a subdirectory inside an existing git checkout
   let cur = canonicalCwd
@@ -410,9 +407,7 @@ export const buildLinuxBubblewrapArgs = (
         if (fs.statSync(readDeny).isDirectory()) {
           args.push("--tmpfs", readDeny)
         }
-      } catch {
-        // ignore stat race
-      }
+      } catch (err) { recordNonFatalError("hostShellSandbox", err) }
     }
   }
 
@@ -593,9 +588,7 @@ export const captureBareGitPreSnapshot = (rawCwd: string): BareGitPreSnapshot =>
     for (const name of fs.readdirSync(layout.canonicalCwd)) {
       entries.add(name)
     }
-  } catch {
-    // ignore missing cwd
-  }
+  } catch (err) { recordNonFatalError("hostShellSandbox", err) }
   return {
     canonicalCwd: layout.canonicalCwd,
     isNonGitCwd: layout.kind === "non_git",
@@ -633,18 +626,14 @@ export const scrubPlantedBareGitEscape = (snapshot: BareGitPreSnapshot): {
           fs.rmSync(headPath, { force: true })
           details.push("removed planted bare-git HEAD")
         }
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("hostShellSandbox", err) }
     }
 
     if (!snapshot.preExistingTopEntries.has("hooks") && fs.existsSync(hooksDir)) {
       try {
         fs.rmSync(hooksDir, { recursive: true, force: true })
         details.push("removed planted bare-git hooks/ directory")
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("hostShellSandbox", err) }
     }
 
     if (!snapshot.preExistingTopEntries.has("config") && fs.existsSync(configPath)) {
@@ -654,9 +643,7 @@ export const scrubPlantedBareGitEscape = (snapshot: BareGitPreSnapshot): {
           fs.rmSync(configPath, { force: true })
           details.push("removed planted bare-git config")
         }
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("hostShellSandbox", err) }
     }
   }
 
@@ -671,9 +658,7 @@ export const scrubPlantedBareGitEscape = (snapshot: BareGitPreSnapshot): {
           fs.writeFileSync(newGitCfg, cleaned, "utf8")
           details.push("scrubbed dangerous core directive from newly initialized .git/config")
         }
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("hostShellSandbox", err) }
     }
     const newHooksDir = path.join(cwd, ".git", "hooks")
     if (fs.existsSync(newHooksDir)) {
@@ -684,9 +669,7 @@ export const scrubPlantedBareGitEscape = (snapshot: BareGitPreSnapshot): {
             details.push(`removed planted git hook .git/hooks/${h}`)
           }
         }
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("hostShellSandbox", err) }
     }
   }
 

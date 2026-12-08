@@ -15,6 +15,7 @@ import {
   type QSplitFailoverPolicy
 } from "@openagentsinc/shared/agent-q-routing.ts"
 import type { WindowState } from "./windows/window-state.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export type DesktopPanelTab = "files" | "review" | "context"
 export type LocalModelReasoningEffort = "low" | "medium" | "high"
@@ -427,17 +428,13 @@ function hardenSqlitePermissions(dbPath: string): void {
   if (dbPath === ":memory:") return
   try {
     fs.chmodSync(path.dirname(dbPath), 0o700)
-  } catch {
-    // best-effort on platforms without POSIX chmod
-  }
+  } catch (err) { recordNonFatalError("desktop/storage", err) }
   for (const candidate of [dbPath, `${dbPath}-wal`, `${dbPath}-shm`]) {
     try {
       if (fs.existsSync(candidate)) {
         fs.chmodSync(candidate, 0o600)
       }
-    } catch {
-      // best-effort on platforms without POSIX chmod
-    }
+    } catch (err) { recordNonFatalError("desktop/storage", err) }
   }
 }
 
@@ -499,9 +496,7 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
   const setJson = (key: string, val: unknown): void => {
     try {
       setKvStmt.run(key, JSON.stringify(val), Date.now())
-    } catch {
-      // ignore transient write errors
-    }
+    } catch (err) { recordNonFatalError("desktop/storage", err) }
   }
 
   // One-time migration from legacy flat desktop-state.json when SQLite store is fresh.
@@ -533,9 +528,7 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
           }
         }
       }
-    } catch {
-      // ignore malformed legacy state
-    }
+    } catch (err) { recordNonFatalError("desktop/storage", err) }
   }
 
   const getWindowState = (): WindowState | null => {
@@ -1378,9 +1371,7 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
               payload: cipher.encryptString(plain).toString("base64")
             })
             hardenSqlitePermissions(dbPath)
-          } catch {
-            // Still return legacy plaintext secret if opportunistic re-encryption fails
-          }
+          } catch (err) { recordNonFatalError("desktop/storage", err) }
         }
         return plain
       }
@@ -1395,9 +1386,7 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
     if (!cleanKey) return
     try {
       deleteKvStmt.run(secretKey(cleanKey))
-    } catch {
-      // ignore transient delete errors
-    }
+    } catch (err) { recordNonFatalError("desktop/storage", err) }
   }
 
   const hasSecret = (key: string): boolean => {
@@ -1447,9 +1436,7 @@ export function createDesktopStore(dbPath: string = defaultDesktopDbPath()): Des
     close: () => {
       try {
         db.close()
-      } catch {
-        // ignore double-close
-      }
+      } catch (err) { recordNonFatalError("desktop/storage", err) }
     }
   }
 }

@@ -50,6 +50,7 @@ import {
   chownSessionTree,
   type SessionIsolationContext
 } from "./session-isolation.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export const parseGitAuth = (raw: unknown): GitAuthPayload | undefined => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined
@@ -130,14 +131,10 @@ export const clearSessionGitAuth = (sessionId: string) => {
   const { authFile, ghDir } = gitAuthPaths(sessionId)
   try {
     fs.rmSync(authFile, { force: true })
-  } catch {
-    // ignore
-  }
+  } catch (err) { recordNonFatalError("bridge-git-hydration", err) }
   try {
     fs.rmSync(ghDir, { recursive: true, force: true })
-  } catch {
-    // ignore
-  }
+  } catch (err) { recordNonFatalError("bridge-git-hydration", err) }
 }
 
 export const sessionGitEnv = (sessionId: string, auth?: GitAuthPayload): NodeJS.ProcessEnv => {
@@ -274,9 +271,7 @@ export const scanCachedRepos = async (): Promise<Map<string, string>> => {
         }
       }
     }
-  } catch {
-    // ignore cache scan errors
-  }
+  } catch (err) { recordNonFatalError("bridge-git-hydration", err) }
   cachedRepoIndex = map
   return map
 }
@@ -332,17 +327,15 @@ export const pruneOldWorkspaces = (keepSessionId: string) => {
         )
         try {
           fs.renameSync(entry.full, trashPath)
-          void fs.promises.rm(trashPath, { recursive: true, force: true }).catch(() => {})
+          void fs.promises.rm(trashPath, { recursive: true, force: true }).catch((err) => { recordNonFatalError("bridge-git-hydration", err) })
         } catch {
-          void fs.promises.rm(entry.full, { recursive: true, force: true }).catch(() => {})
+          void fs.promises.rm(entry.full, { recursive: true, force: true }).catch((err) => { recordNonFatalError("bridge-git-hydration", err) })
         }
       } else {
         kept += 1
       }
     }
-  } catch {
-    // non-fatal cleanup
-  }
+  } catch (err) { recordNonFatalError("bridge-git-hydration", err) }
 }
 
 export const resolveSessionCwd = (
@@ -505,9 +498,7 @@ export const refreshCachedRepo = async (
         )
         cacheRefreshedAt.set(key, Date.now())
       }
-    } catch {
-      // non-fatal; fall back to existing cached HEAD
-    }
+    } catch (err) { recordNonFatalError("bridge-git-hydration", err) }
   })()
   inflightCacheRefresh.set(key, work)
   try {
@@ -620,9 +611,7 @@ export const hydrateFromCachedRepoZeroCopy = async (
   } catch {
     try {
       fs.rmSync(targetDir, { recursive: true, force: true })
-    } catch {
-      // ignore cleanup error
-    }
+    } catch (err) { recordNonFatalError("bridge-git-hydration", err) }
     return false
   }
 }
@@ -660,7 +649,7 @@ export const hydrateSingleRepo = async (
         onStage?.("syncing")
         await refreshCachedRepo(cachedDir, repo.slug, targetRef, env)
       } else {
-        void refreshCachedRepo(cachedDir, repo.slug, targetRef, env).catch(() => {})
+        void refreshCachedRepo(cachedDir, repo.slug, targetRef, env).catch((err) => { recordNonFatalError("bridge-git-hydration", err) })
       }
     }
     onStage?.("cloning")
@@ -823,9 +812,7 @@ export const fetchLiveDesktopHosts = async (
           capabilities: s.host.capabilities
         }))
       )
-    } catch {
-      // fall through to control-plane HTTP fallback if available
-    }
+    } catch (err) { recordNonFatalError("bridge-git-hydration", err) }
   }
   const cpOrigin = resolveControlPlaneOrigin(live.callbackUrl)
   if (!cpOrigin) return []
@@ -908,9 +895,7 @@ export const writeWorkspaceManifest = async (
     try {
       fs.writeFileSync(manifestPath, content, { encoding: "utf8", mode: 0o600 })
       chownSessionPath(iso, manifestPath, 0o600)
-    } catch {
-      // non-fatal manifest write failure
-    }
+    } catch (err) { recordNonFatalError("bridge-git-hydration", err) }
   }
 }
 

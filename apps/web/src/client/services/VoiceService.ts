@@ -19,6 +19,7 @@ import {
   subscribeMobileEvents,
   triggerMobileHaptic
 } from "./MobileBridge.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export type VoiceEvent =
   | { readonly kind: "snapshot"; readonly snapshot: VoiceSnapshot }
@@ -182,9 +183,7 @@ class VoiceController {
     this.clearWebVadTimer()
     try {
       this.recognition?.abort()
-    } catch {
-      // ignore
-    }
+    } catch (err) { recordNonFatalError("VoiceService", err) }
     this.recognition = null
     this.webAccumulatedFinal = ""
     this.speechQueue = []
@@ -238,9 +237,7 @@ class VoiceController {
     for (const listener of this.listeners) {
       try {
         listener(ev)
-      } catch {
-        // isolate subscriber failures
-      }
+      } catch (err) { recordNonFatalError("VoiceService", err) }
     }
   }
 
@@ -370,9 +367,7 @@ class VoiceController {
         }
       }
       this.emitSnapshot()
-    } catch {
-      // Older native host before WP1 upgrade — degrade gracefully
-    }
+    } catch (err) { recordNonFatalError("VoiceService", err) }
     return this.getSnapshot()
   }
 
@@ -429,9 +424,7 @@ class VoiceController {
     if (host === "desktop" || host === "mobile") {
       try {
         await this.invokeHostRpc("voice.stopDictation", {})
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("VoiceService", err) }
       this.state = "off"
       this.level = 0
       this.partial = ""
@@ -501,9 +494,7 @@ class VoiceController {
     if (host === "desktop" || host === "mobile") {
       try {
         await this.invokeHostRpc("voice.stopDuplex", {})
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("VoiceService", err) }
       this.state = "off"
       this.level = 0
       this.partial = ""
@@ -596,7 +587,7 @@ class VoiceController {
         itemId,
         fullText,
         complete
-      }).catch(() => {})
+      }).catch((err) => { recordNonFatalError("VoiceService", err) })
       return
     }
 
@@ -622,9 +613,7 @@ class VoiceController {
     if (host === "desktop" || host === "mobile") {
       try {
         await this.invokeHostRpc("voice.stopSpeaking", {})
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("VoiceService", err) }
       if (this.state === "speaking") {
         this.state = this.duplexActive ? "listening" : "off"
         this.emitSnapshot()
@@ -635,9 +624,7 @@ class VoiceController {
     if (hasWebSpeechSynthesis()) {
       try {
         window.speechSynthesis.cancel()
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("VoiceService", err) }
     }
     if (this.state === "speaking") {
       this.state = this.duplexActive ? "listening" : "off"
@@ -671,7 +658,7 @@ class VoiceController {
     }
     const host = this.detectHost()
     if (host === "desktop" || host === "mobile") {
-      void this.invokeHostRpc("voice.saveSettings", { ...this.settings }).catch(() => {})
+      void this.invokeHostRpc("voice.saveSettings", { ...this.settings }).catch((err) => { recordNonFatalError("VoiceService", err) })
     }
     return this.settings
   }
@@ -784,9 +771,7 @@ class VoiceController {
           try {
             rec.start()
             return
-          } catch {
-            // fall through to clean stop
-          }
+          } catch (err) { recordNonFatalError("VoiceService", err) }
         }
         if (!duplex && this.state === "dictating") {
           const rawCommitted = [this.webAccumulatedFinal, this.partial].find((s) => s.trim().length > 0) ?? ""
@@ -829,9 +814,7 @@ class VoiceController {
       rec.onresult = null
       try {
         rec.stop()
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("VoiceService", err) }
     }
     this.webAccumulatedFinal = ""
     this.partial = ""

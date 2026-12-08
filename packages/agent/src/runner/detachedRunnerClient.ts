@@ -18,6 +18,7 @@ import type {
   SpawnRunnerSessionRequest
 } from "./runnerTypes.ts"
 import { defaultIsProcessAlive } from "./sessionEventOutbox.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 const STARTUP_TIMEOUT_MS = 10_000
 const RPC_TIMEOUT_MS = 10_000
@@ -59,9 +60,7 @@ function resolveRunnerNodeExecutable(): string {
     try {
       const st = fs.statSync(candidate)
       if (st.isFile() && st.size > 0) return candidate
-    } catch {
-      // continue
-    }
+    } catch (err) { recordNonFatalError("detachedRunnerClient", err) }
   }
   return process.execPath
 }
@@ -144,9 +143,7 @@ export class DetachedAgentRunnerClient {
         body: "{}",
         signal: AbortSignal.timeout(2_500)
       })
-    } catch {
-      // prior runner already exited
-    }
+    } catch (err) { recordNonFatalError("detachedRunnerClient", err) }
   }
 
   private async connectOrSpawn(): Promise<RunnerDescriptor> {
@@ -157,7 +154,7 @@ export class DetachedAgentRunnerClient {
         if (health.version === this.opts.version) {
           await this.openSockets(saved)
           this.activeRecord = saved
-          await this.invoke("mergeAdoptedOutboxes", {}).catch(() => undefined)
+          await this.invoke("mergeAdoptedOutboxes", {}).catch((err) => { recordNonFatalError("detachedRunnerClient", err); })
           return saved.descriptor
         }
         // Version changed across an update: supersede the old runner so its in-flight
@@ -213,9 +210,7 @@ export class DetachedAgentRunnerClient {
       const timer = setTimeout(() => {
         try {
           child.kill("SIGKILL")
-        } catch {
-          // ignore
-        }
+        } catch (err) { recordNonFatalError("detachedRunnerClient", err) }
         reject(new Error(`Detached runner failed to report readiness within ${STARTUP_TIMEOUT_MS}ms: ${stderrBuf}`))
       }, STARTUP_TIMEOUT_MS)
 
@@ -336,9 +331,7 @@ export class DetachedAgentRunnerClient {
               else pending.reject(new Error(msg.error ?? "Runner RPC failed"))
             }
           }
-        } catch {
-          // ignore malformed line
-        }
+        } catch (err) { recordNonFatalError("detachedRunnerClient", err) }
       }
     })
 
@@ -370,9 +363,7 @@ export class DetachedAgentRunnerClient {
               fSock.write(`${JSON.stringify({ type: "ack", seq: msg.event.seq })}\n`)
             }
           }
-        } catch {
-          // ignore
-        }
+        } catch (err) { recordNonFatalError("detachedRunnerClient", err) }
       }
     })
 
@@ -384,14 +375,10 @@ export class DetachedAgentRunnerClient {
   private closeLocalSockets(): void {
     try {
       this.runnerSocket?.destroy()
-    } catch {
-      // ignore
-    }
+    } catch (err) { recordNonFatalError("detachedRunnerClient", err) }
     try {
       this.frontendSocket?.destroy()
-    } catch {
-      // ignore
-    }
+    } catch (err) { recordNonFatalError("detachedRunnerClient", err) }
     this.runnerSocket = null
     this.frontendSocket = null
   }
@@ -496,18 +483,14 @@ export class DetachedAgentRunnerClient {
       if (opts.scope === "quit" && defaultIsProcessAlive(record.descriptor.pid)) {
         try {
           process.kill(record.descriptor.pid, "SIGTERM")
-        } catch {
-          // ignore
-        }
+        } catch (err) { recordNonFatalError("detachedRunnerClient", err) }
       }
     }
     if (opts.scope === "quit") {
       this.activeRecord = null
       try {
         fs.rmSync(this.activeRecordPath, { force: true })
-      } catch {
-        // ignore
-      }
+      } catch (err) { recordNonFatalError("detachedRunnerClient", err) }
     } else {
       this.activeRecord = null
     }

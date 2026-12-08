@@ -4,6 +4,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export const WORKSPACE_INDEX_SCHEMA_VERSION = 2
 export const WORKSPACE_MAP_TOOL_NAME = "workspace_map"
@@ -1088,9 +1089,7 @@ const loadCachedLandmarksIfFresh = (
     if (raw.merkleRoot === merkleRootHex && Array.isArray(raw.landmarks)) {
       return raw.landmarks
     }
-  } catch {
-    // recompute
-  }
+  } catch (err) { recordNonFatalError("workspaceIndex", err) }
   return null
 }
 
@@ -1146,9 +1145,7 @@ export const indexWorkspace = (
       const idxSt = fs.statSync(gitLayout.indexPath, { bigint: true })
       gitIndexMtimeNs = idxSt.mtimeNs.toString()
       gitIndexSize = Number(idxSt.size)
-    } catch {
-      // git repo without commits/index yet
-    }
+    } catch (err) { recordNonFatalError("workspaceIndex", err) }
   }
 
   // Check if a valid persisted index already exists for this exact workspaceId
@@ -1180,9 +1177,7 @@ export const indexWorkspace = (
         const parsed = parseGitignoreContent(fs.readFileSync(infoExclude, "utf8"), "")
         if (parsed.length > 0) rootIgnoreRules.push(parsed)
       }
-    } catch {
-      // ignore
-    }
+    } catch (err) { recordNonFatalError("workspaceIndex", err) }
   }
 
   // ==========================================================================
@@ -1451,9 +1446,7 @@ export const indexWorkspace = (
               frames.push(rules)
               pushedLocalIgnore = true
             }
-          } catch {
-            // ignore unreadable .gitignore
-          }
+          } catch (err) { recordNonFatalError("workspaceIndex", err) }
           break
         }
       }
